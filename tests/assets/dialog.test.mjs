@@ -397,6 +397,24 @@ test('Escape, backdrop and close button requests close, then restore content int
 	);
 });
 
+test('canClose returning false keeps the dialog open against close requests', () => {
+	const page = install();
+	let busy = true;
+	const handle = page.open(page.trigger, page.content, {
+		title: 'Switch',
+		canClose: () => !busy,
+	});
+
+	page.root().props.onOpenChange(false);
+	assert.equal(page.root().props.open, true, 'held while busy');
+	assert.equal(handle.isOpen, true);
+
+	busy = false;
+	page.root().props.onOpenChange(false);
+	assert.equal(page.root().props.open, false);
+	assert.equal(handle.isOpen, false);
+});
+
 test('focus returns to a connected trigger only', () => {
 	const page = install();
 	page.open(page.trigger, page.content, { title: 'Details' });

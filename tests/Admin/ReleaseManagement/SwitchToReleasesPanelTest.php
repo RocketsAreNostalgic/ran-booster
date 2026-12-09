@@ -168,8 +168,14 @@ final class SwitchToReleasesPanelTest extends TestCase {
 
 		self::assertStringContainsString( 'ran-booster-switch-confirmation__summary', $html );
 		self::assertStringContainsString( 'ran-booster-switch-confirmation__overview', $html );
-		self::assertStringContainsString( 'ran-booster-switch-confirmation__note" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"', $html );
-		self::assertStringContainsString( 'ran-booster-switch-confirmation__database" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"', $html );
+		// One combined warning and one consent gate the switch for a same-version reinstall.
+		self::assertSame( 1, substr_count( $html, 'data-ran-booster-switch-notice' ) );
+		self::assertStringContainsString( 'ran-booster-switch-confirmation__note" data-ran-booster-switch-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"', $html );
+		self::assertStringNotContainsString( 'ran-booster-switch-confirmation__database', $html );
+		self::assertStringContainsString( 'Same version: this replaces the installed files with the release. Installs immediately. After switching, Updates will be set to Manual.', $html );
+		self::assertStringContainsString( '<input type="checkbox" form="ran-booster-switch-confirmation-form-0" required data-ran-booster-switch-consent>', $html );
+		self::assertStringContainsString( 'I understand this replaces the installed files and sets Updates to Manual.', $html );
+		self::assertStringContainsString( '<form id="ran-booster-switch-confirmation-form-0"', $html );
 		self::assertStringContainsString( '<h5>What changes</h5>', $html );
 		self::assertStringContainsString( 'main @ abc1234 → v1.0.0 (built ZIP)', $html );
 		self::assertStringContainsString( 'Pushes to main are ignored on this site.', $html );

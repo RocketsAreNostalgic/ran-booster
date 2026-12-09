@@ -25,6 +25,7 @@ function createFakeDom({
 	serverConfirmOlder = false,
 	disclosureDisabled = false,
 	disclosureDescribedBy = '',
+	webhookTemplate = false,
 } = {}) {
 	const documentListeners = [];
 	const mutationObservers = [];
@@ -255,6 +256,21 @@ function createFakeDom({
 				this === node ||
 				this.children.some((child) => child.contains(node))
 			);
+		}
+
+		cloneNode(deep) {
+			const copy = new FakeElement(this.tagName);
+			copy.className = this.className;
+			copy._textContent = this._textContent;
+			this.attributes.forEach((value, name) =>
+				copy.setAttribute(name, value)
+			);
+			if (deep) {
+				this.children.forEach((child) =>
+					copy.appendChild(child.cloneNode(true))
+				);
+			}
+			return copy;
 		}
 
 		closest(selector) {
@@ -539,6 +555,10 @@ function createFakeDom({
 			confirmOlderCheckbox.type = 'checkbox';
 			confirmOlderCheckbox.name = 'confirm_older_branch';
 			confirmOlderCheckbox.value = '1';
+			confirmOlderCheckbox.setAttribute(
+				'data-ran-booster-switch-consent',
+				''
+			);
 			confirmForm.appendChild(confirmOlderCheckbox);
 		}
 		confirmSubmitButton = new FakeElement('button');
@@ -566,6 +586,25 @@ function createFakeDom({
 		confirmStep.appendChild(container);
 	}
 
+	if (webhookTemplate) {
+		// The server renders the webhook readiness rows into this template.
+		const template = new FakeElement('template');
+		template.setAttribute('data-ran-booster-return-webhook-readiness', '');
+		template.content = new FakeElement('#fragment');
+		for (const [label, text] of [
+			[
+				'Webhook secret',
+				'A shared owner webhook secret covers this repository.',
+			],
+			['Webhook receiver', 'Webhook receiver is ready.'],
+		]) {
+			const row = new FakeElement('li');
+			row.className = 'ran-booster-readiness-item is-ok';
+			row.textContent = `${label} ${text}`;
+			template.content.appendChild(row);
+		}
+		panel.appendChild(template);
+	}
 	panel.append(chooseStep, confirmStep);
 	contentParent.appendChild(panel);
 	doc.body.appendChild(disclosureHost);
@@ -856,35 +895,424 @@ function bootPanelRuntime({
 	};
 }
 
-test('source removes legacy return-to-branch dialog, duplicate JS Step-2 builder, and currently active copy', () => {
-	assert.doesNotMatch(source, /openReturnConfirmationDialog/);
+test('source removes the inline-only return confirmation builder and currently active copy', () => {
 	assert.doesNotMatch(source, /renderInlineReturnConfirmation/);
 	assert.doesNotMatch(source, /Branch currently active\./);
 	assert.doesNotMatch(source, /Releases currently active\./);
 });
 
-test('Use branch submits normally to the server-rendered Step 2 PRG flow without modal or AJAX preflight swap', async () => {
-	let fetchCalls = 0;
-	let dialogOpened = 0;
+// The shared Dialog keeps its content in place in this fake document.
+function fakeSwitchDialog(dialogs) {
+	return (trigger, content, options) => {
+		const handle = {
+			trigger,
+			content,
+			options,
+			isOpen: true,
+			torndown: false,
+			close() {
+				if (!handle.isOpen) {
+					return;
+				}
+				handle.isOpen = false;
+				options.onClose?.();
+			},
+			dismiss() {
+				if (options.canClose?.() !== false) {
+					handle.close();
+				}
+			},
+			teardown() {
+				handle.torndown = true;
+				handle.close();
+			},
+		};
+		dialogs.push(handle);
+		return handle;
+	};
+}
 
+function returnPreview(relationship = 'newer') {
+	return {
+		ok: true,
+		async json() {
+			return {
+				successful: true,
+				code: 'ready',
+				data: {
+					branch: 'develop',
+					commit: COMMIT_SHA,
+					short_commit: 'abcdef1',
+					branch_version:
+						relationship === 'older' ? '0.9.0' : '1.2.0',
+					installed_version: '1.0.0',
+					relationship,
+					version_relationship: relationship,
+					is_older: relationship === 'older',
+					return_nonce: 'return-nonce-2',
+					confirmed_return_nonce: 'confirmed-return-nonce',
+				},
+			};
+		},
+	};
+}
+
+function bootDialogReturn(relationship = 'newer') {
+	const dialogs = [];
+	const fetchCalls = [];
+	let resolveFetch;
+	const env = bootPanelRuntime({
+		targetBranch: 'develop',
+		startsOpen: true,
+		webhookTemplate: true,
+		fetchImpl(url, init) {
+			fetchCalls.push({ url, init });
+			return new Promise((resolve) => {
+				resolveFetch = () => resolve(returnPreview(relationship));
+			});
+		},
+		openDialogImpl: fakeSwitchDialog(dialogs),
+	});
+	const submits = [];
+	env.form.requestSubmit = () => {
+		const field = (name) =>
+			env.form.querySelector(`input[type="hidden"][name="${name}"]`)
+				?.value ?? null;
+		submits.push(
+			Object.fromEntries(
+				[
+					'_wpnonce',
+					'confirm_return',
+					'confirmed_branch',
+					'confirmed_commit',
+					'confirmed_branch_version',
+					'confirmed_installed_version',
+					'confirmed_branch_older',
+					'confirmed_return_nonce',
+					'confirm_older_branch',
+				].map((name) => [name, field(name)])
+			)
+		);
+	};
+	return {
+		env,
+		dialogs,
+		fetchCalls,
+		submits,
+		resolve: () => resolveFetch(),
+	};
+}
+
+async function loadReturnStepTwo(relationship) {
+	const boot = bootDialogReturn(relationship);
+	const pending = boot.env.triggerSubmit();
+	await new Promise((tick) => setTimeout(tick, 0));
+	boot.resolve();
+	await pending;
+	return boot;
+}
+
+test('Use branch checks the branch over AJAX with focusable progress and loads readiness into the card', async () => {
+	const { env, dialogs, fetchCalls, resolve } = bootDialogReturn();
+	const pending = env.triggerSubmit();
+	await new Promise((tick) => setTimeout(tick, 0));
+	assert.equal(fetchCalls.length, 1);
+	assert.equal(env.submitButton.disabled, false);
+	assert.equal(env.submitButton.getAttribute('aria-busy'), 'true');
+	assert.equal(env.submitButton.textContent, 'Checking…');
+	assert.equal(env.lookupButton.getAttribute('aria-disabled'), 'true');
+	assert.equal(env.cancelLink.getAttribute('aria-disabled'), 'true');
+	assert.equal(env.branchInput.disabled, true);
+	assert.equal(
+		env.lookupButton.click().defaultPrevented,
+		true,
+		'Look up is ignored while checking.'
+	);
+	const params = new URLSearchParams(fetchCalls[0].init.body);
+	assert.equal(params.get('action'), 'ran_booster_branch_return_preflight');
+	assert.equal(params.get('target_branch'), 'develop');
+	assert.equal(params.get('_wpnonce'), 'pf-ret-1');
+	assert.equal(params.get('expected_identifier'), 'example/example.php');
+
+	resolve();
+	const event = await pending;
+	assert.equal(event.defaultPrevented, true);
+	assert.equal(env.submitButton.getAttribute('aria-busy'), null);
+	assert.equal(env.branchInput.disabled, false);
+	assert.equal(env.chooseStep.hidden, true);
+	assert.equal(env.confirmStep.hidden, false);
+	assert.equal(dialogs.length, 0, 'Step 2 stays in the card.');
+	const text = env.confirmStep.textContent;
+	assert.match(text, /Branch readiness/);
+	assert.match(text, /Branch develop found @ abcdef1\./);
+	assert.match(text, /Version 1\.2\.0 found at repository root\./);
+	assert.match(
+		text,
+		/Webhook secret A shared owner webhook secret covers this repository\./
+	);
+	assert.match(text, /Webhook receiver Webhook receiver is ready\./);
+	assert.equal(
+		env.confirmStep.findAll((el) => el.tagName === 'CODE').length,
+		3,
+		'Branch, commit and version render as code.'
+	);
+	const heading = env.confirmStep.querySelector(
+		'.ran-booster-return-readiness__heading'
+	);
+	assert.equal(heading.focused, true);
+	assert.equal(heading.focusOptions.preventScroll, true);
+	const footerLabels = env.confirmStep
+		.querySelector('.ran-booster-switch-panel__footer')
+		.children.map((button) => button.textContent);
+	assert.deepEqual(footerLabels, [
+		'Review switch',
+		'Change branch',
+		'Cancel',
+	]);
+});
+
+test('Review switch opens the final confirmation Dialog with one warning and a consent-gated signed submit', async () => {
+	const { env, dialogs, submits } = await loadReturnStepTwo('newer');
+	const review = env.confirmStep.querySelector(
+		'[data-ran-booster-return-review]'
+	);
+	review.click();
+	assert.equal(dialogs.length, 1);
+	const [dialog] = dialogs;
+	assert.equal(dialog.trigger, review);
+	assert.equal(dialog.options.title, 'Switch to Branch?');
+	assert.equal(dialog.options.disablePointerDismissal, true);
+	assert.match(
+		dialog.content.textContent,
+		/Installed: 1\.0\.0 → Branch develop @ abcdef1 \(1\.2\.0\)\./
+	);
+	const notices = dialog.content.querySelectorAll(
+		'[data-ran-booster-switch-notice]'
+	);
+	assert.equal(notices.length, 1, 'One warning instead of two.');
+	assert.equal(
+		notices[0].textContent,
+		'Installs immediately. After switching, Updates will be set to Manual. Existing repository webhook configuration is unchanged.'
+	);
+	const consent = dialog.content.querySelector(
+		'[data-ran-booster-switch-consent]'
+	);
+	assert.match(
+		consent.parentNode.textContent,
+		/I understand this replaces the installed files and sets Updates to Manual\./
+	);
+	const confirm = dialog.options.footer.querySelector(
+		'[data-ran-booster-return-confirm-submit]'
+	);
+	assert.equal(confirm.textContent, 'Switch and update to 1.2.0');
+	assert.equal(confirm.disabled, true);
+	confirm.click();
+	assert.equal(submits.length, 0);
+	consent.checked = true;
+	consent.dispatchChange();
+	assert.equal(confirm.disabled, false);
+	confirm.click();
+	assert.deepEqual(submits, [
+		{
+			_wpnonce: 'return-nonce-2',
+			confirm_return: '1',
+			confirmed_branch: 'develop',
+			confirmed_commit: COMMIT_SHA,
+			confirmed_branch_version: '1.2.0',
+			confirmed_installed_version: '1.0.0',
+			confirmed_branch_older: '0',
+			confirmed_return_nonce: 'confirmed-return-nonce',
+			confirm_older_branch: null,
+		},
+	]);
+	assert.equal(confirm.disabled, false, 'Progress keeps it focusable.');
+	assert.equal(confirm.getAttribute('aria-busy'), 'true');
+	assert.equal(confirm.textContent, 'Switching…');
+	confirm.click();
+	assert.equal(submits.length, 1, 'Repeat presses are ignored.');
+	dialog.dismiss();
+	assert.equal(dialog.isOpen, true, 'A submitting switch stays open.');
+	const passed = await env.triggerSubmit(null);
+	assert.equal(passed.defaultPrevented, false, 'The signed submit goes on.');
+});
+
+test('a downgrade needs the database consent, and Cancel or Change branch clear the confirmation', async () => {
+	const { env, dialogs, submits } = await loadReturnStepTwo('older');
+	const review = env.confirmStep.querySelector(
+		'[data-ran-booster-return-review]'
+	);
+	review.click();
+	let [dialog] = dialogs;
+	assert.equal(
+		dialog.content.querySelector('[data-ran-booster-switch-notice]')
+			.textContent,
+		"This branch version is older than what's installed. Switching replaces the code but cannot roll back database changes. Have a recent database backup ready. Installs immediately. After switching, Updates will be set to Manual. Existing repository webhook configuration is unchanged."
+	);
+	assert.match(
+		dialog.content.textContent,
+		/I understand the database won't be rolled back\./
+	);
+	dialog.options.footer
+		.querySelector('[data-ran-booster-switch-dialog-cancel]')
+		.click();
+	assert.equal(dialog.isOpen, false);
+	assert.equal(env.confirmStep.hidden, false, 'Step 2 stays in the card.');
+
+	review.click();
+	dialog = dialogs[1];
+	const consent = dialog.content.querySelector(
+		'[data-ran-booster-switch-consent]'
+	);
+	consent.checked = true;
+	consent.dispatchChange();
+	const footerButtons = dialog.options.footer.children;
+	assert.equal(footerButtons.length, 2);
+	assert.equal(
+		footerButtons[0].getAttribute('data-ran-booster-switch-dialog-cancel'),
+		''
+	);
+	assert.equal(
+		footerButtons[1].getAttribute('data-ran-booster-return-confirm-submit'),
+		''
+	);
+	const confirm = footerButtons[1];
+	assert.equal(confirm.textContent, 'Switch and downgrade to 0.9.0');
+	confirm.click();
+	assert.equal(submits[0].confirm_older_branch, '1');
+	assert.equal(submits[0].confirmed_branch_older, '1');
+
+	// A failed switch tears down the Dialog synchronously and leaves no confirmation behind.
+	const xhr = { status: 500, getResponseHeader: () => null };
+	env.fireDocumentEvent('htmx:beforeSend', { elt: env.form, xhr });
+	env.fireDocumentEvent('htmx:afterRequest', {
+		elt: env.form,
+		xhr,
+		successful: false,
+	});
+	assert.equal(dialog.isOpen, false);
+	assert.equal(dialog.torndown, true);
+	assert.equal(
+		env.form.querySelector('input[type="hidden"][name="confirm_return"]'),
+		null
+	);
+
+	env.confirmStep
+		.querySelector('[data-ran-booster-return-change-branch]')
+		.click();
+	assert.equal(env.chooseStep.hidden, false);
+	assert.equal(env.confirmStep.hidden, true);
+	assert.equal(env.confirmStep.children.length, 0);
+	assert.equal(env.branchInput.focused, true);
+});
+
+test('a failed branch check reports inline and keeps Step 1', async () => {
+	const dialogs = [];
+	const env = bootPanelRuntime({
+		targetBranch: 'missing',
+		startsOpen: true,
+		async fetchImpl() {
+			return {
+				ok: true,
+				async json() {
+					return {
+						successful: false,
+						data: { message: 'Branch missing was not found.' },
+					};
+				},
+			};
+		},
+		openDialogImpl: fakeSwitchDialog(dialogs),
+	});
+	const event = await env.triggerSubmit();
+	assert.equal(event.defaultPrevented, true);
+	assert.equal(env.lookupStatus.hidden, false);
+	assert.equal(env.lookupStatus.textContent, 'Branch missing was not found.');
+	assert.equal(env.chooseStep.hidden, false);
+	assert.equal(env.confirmStep.hidden, true);
+	assert.equal(env.submitButton.getAttribute('aria-busy'), null);
+	assert.equal(dialogs.length, 0);
+
+	// A preflight payload missing return_nonce fails closed and stays on Step 1.
+	const noNonceEnv = bootPanelRuntime({
+		targetBranch: 'develop',
+		startsOpen: true,
+		async fetchImpl() {
+			return {
+				ok: true,
+				async json() {
+					return {
+						successful: true,
+						code: 'ready',
+						data: {
+							branch: 'develop',
+							commit: COMMIT_SHA,
+							short_commit: 'abcdef1',
+							branch_version: '1.2.0',
+							installed_version: '1.0.0',
+							relationship: 'newer',
+							confirmed_return_nonce: 'nonce-ok',
+						},
+					};
+				},
+			};
+		},
+		openDialogImpl: fakeSwitchDialog(dialogs),
+	});
+	await noNonceEnv.triggerSubmit();
+	assert.equal(noNonceEnv.lookupStatus.hidden, false);
+	assert.equal(noNonceEnv.chooseStep.hidden, false);
+	assert.equal(noNonceEnv.confirmStep.hidden, true);
+});
+
+test('Switch to branch Dialog does not trap the user when requestSubmit throws or no-ops', async () => {
+	const dialogs = [];
 	const env = bootPanelRuntime({
 		targetBranch: 'develop',
 		startsOpen: true,
 		async fetchImpl() {
-			fetchCalls += 1;
-			return { ok: true, async json() {} };
+			return returnPreview('newer');
 		},
-		openDialogImpl() {
-			dialogOpened += 1;
-			return null;
-		},
+		openDialogImpl: fakeSwitchDialog(dialogs),
 	});
+	env.form.requestSubmit = () => {
+		throw new Error('Detached form');
+	};
+	await env.triggerSubmit();
+	env.confirmStep.querySelector('[data-ran-booster-return-review]').click();
+	const dialog = dialogs[0];
+	const consent = dialog.content.querySelector(
+		'[data-ran-booster-switch-consent]'
+	);
+	consent.checked = true;
+	consent.dispatchChange();
+	const confirm = dialog.options.footer.querySelector(
+		'[data-ran-booster-return-confirm-submit]'
+	);
+	confirm.click();
+	assert.equal(confirm.getAttribute('aria-busy'), null);
+	assert.equal(dialog.options.canClose(), true);
+	dialog.dismiss();
+	assert.equal(dialog.isOpen, false);
 
-	const ev = await env.triggerSubmit();
-	assert.equal(ev.defaultPrevented, false);
-	assert.equal(ev.propagationStopped, false);
-	assert.equal(fetchCalls, 0);
-	assert.equal(dialogOpened, 0);
+	// Silent requestSubmit no-op also releases progress on the next tick.
+	env.form.requestSubmit = () => {};
+	env.confirmStep.querySelector('[data-ran-booster-return-review]').click();
+	const second = dialogs[1];
+	const secondConsent = second.content.querySelector(
+		'[data-ran-booster-switch-consent]'
+	);
+	secondConsent.checked = true;
+	secondConsent.dispatchChange();
+	const secondConfirm = second.options.footer.querySelector(
+		'[data-ran-booster-return-confirm-submit]'
+	);
+	secondConfirm.click();
+	assert.equal(secondConfirm.getAttribute('aria-busy'), 'true');
+	await new Promise((resolve) => setTimeout(resolve, 5));
+	assert.equal(secondConfirm.getAttribute('aria-busy'), null);
+	assert.equal(second.options.canClose(), true);
+	second.dismiss();
+	assert.equal(second.isOpen, false);
 });
 
 test('server-rendered Step 2 wires downgrade consent checkbox, Change branch, and Cancel cleanly', () => {
@@ -1357,7 +1785,7 @@ function bootUseBranchProgress() {
 	return env;
 }
 
-test('Use branch shows focusable progress through the HX-Location load of Step 2', async () => {
+test('without the shared Dialog, Use branch shows focusable progress through the HX-Location load of the server Step 2', async () => {
 	const env = bootUseBranchProgress();
 	const ev = await env.triggerSubmit();
 	assert.equal(ev.defaultPrevented, false);
@@ -1468,75 +1896,6 @@ test('Use branch shows focusable progress through the HX-Location load of Step 2
 	assert.equal(useBranch.textContent, 'Use branch');
 	assert.equal(env.lookupButton.getAttribute('aria-disabled'), null);
 	assert.equal(env.cancelLink.getAttribute('aria-disabled'), null);
-});
-
-test('Use branch pins height across swap and eases to Step 2 on settle, skipping pin under reduced motion', async () => {
-	for (const reduced of [false, true]) {
-		const env = bootUseBranchProgress();
-		env.win.matchMedia = () => ({ matches: reduced });
-		env.panel.getBoundingClientRect = () => ({
-			height: env.confirmStep.hidden ? 140 : 320,
-		});
-		await env.triggerSubmit();
-		const post = {
-			status: 200,
-			getResponseHeader: (name) =>
-				name === 'HX-Location'
-					? '{"path":"/wp-admin/admin.php?page=ran-booster-package-edit#ran-booster-advanced-source-settings"}'
-					: null,
-		};
-		const followUp = { status: 200, getResponseHeader: () => null };
-		env.fireDocumentEvent('htmx:beforeSend', { elt: env.form, xhr: post });
-		env.fireDocumentEvent('htmx:beforeOnLoad', {
-			elt: env.form,
-			xhr: post,
-		});
-		env.fireDocumentEvent('htmx:beforeSend', {
-			elt: env.doc.body,
-			xhr: followUp,
-			pathInfo: {
-				requestPath:
-					'/wp-admin/admin.php?page=ran-booster-package-edit',
-			},
-		});
-		env.fireDocumentEvent('htmx:beforeSwap', {
-			xhr: followUp,
-			swapOverride: 'outerHTML show:window:top',
-			pathInfo: { anchor: 'ran-booster-advanced-source-settings' },
-		});
-		env.chooseStep.hidden = true;
-		env.confirmStep.hidden = false;
-		const heading = env.doc.createElement('h4');
-		heading.id = 'ran-booster-return-confirmation-heading';
-		env.confirmStep.appendChild(heading);
-
-		env.fireDocumentEvent('htmx:afterSwap', { xhr: followUp });
-		if (reduced) {
-			assert.equal(env.panel.style.height, undefined);
-			assert.equal(env.panel.style.overflow, undefined);
-		} else {
-			assert.equal(env.panel.style.height, '140px');
-			assert.equal(env.panel.style.overflow, 'hidden');
-		}
-
-		env.fireDocumentEvent('htmx:afterRequest', {
-			xhr: followUp,
-			successful: true,
-		});
-		env.fireDocumentEvent('htmx:afterSettle', { xhr: followUp });
-		assert.equal(heading.focused, true);
-		assert.equal(heading.focusOptions.preventScroll, true);
-		if (!reduced) {
-			assert.equal(env.panel.style.height, '320px');
-			env.panel.dispatchEvent({
-				type: 'transitionend',
-				target: env.panel,
-				propertyName: 'height',
-			});
-			assert.equal(env.panel.style.height, '');
-			assert.equal(env.panel.style.overflow, '');
-		}
-	}
 });
 
 test('Use branch progress releases on htmx:onLoadError and Step 2 confirm holds focusable progress', async () => {

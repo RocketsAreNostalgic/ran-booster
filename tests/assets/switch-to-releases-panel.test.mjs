@@ -1005,14 +1005,61 @@ function createFakeDom({
 	};
 }
 
-function bootSwitchRuntime({
-	fetchImpl,
-	openDialogImpl,
-	noticeCreateImpl = null,
-	feedback = undefined,
-	ranBoosterBadge = undefined,
-	domOptions = {},
-} = {}) {
+// The shared Dialog keeps the content where it is in these fake documents:
+// the confirmation stays inside the hidden Step 2 host the switch parks it in.
+function fakeSwitchDialog(dialogs) {
+	return (trigger, content, options) => {
+		const handle = {
+			trigger,
+			content,
+			options,
+			isOpen: true,
+			torndown: false,
+			close() {
+				if (!handle.isOpen) {
+					return;
+				}
+				handle.isOpen = false;
+				options.onClose?.();
+			},
+			// Escape, the close icon or an outside press.
+			dismiss() {
+				if (options.canClose?.() !== false) {
+					handle.close();
+				}
+			},
+			teardown() {
+				handle.torndown = true;
+				handle.close();
+			},
+		};
+		dialogs.push(handle);
+		return handle;
+	};
+}
+
+function checkConsents(root) {
+	for (const box of root.querySelectorAll(
+		'[data-ran-booster-switch-consent]'
+	)) {
+		box.checked = true;
+		box.dispatchChange();
+	}
+}
+
+function bootSwitchRuntime(options = {}) {
+	const {
+		fetchImpl,
+		noticeCreateImpl = null,
+		feedback = undefined,
+		ranBoosterBadge = undefined,
+		domOptions = {},
+	} = options;
+	const dialogs = [];
+	const openDialogImpl =
+		'openDialogImpl' in options
+			? options.openDialogImpl
+			: fakeSwitchDialog(dialogs);
 	const dom = createFakeDom(domOptions);
 	const historyReplaced = [];
 	const windowListeners = new Map();
@@ -1159,6 +1206,7 @@ function bootSwitchRuntime({
 	return {
 		...dom,
 		win,
+		dialogs,
 		historyReplaced,
 		triggerSubmit,
 		triggerFormSubmit,
@@ -1253,10 +1301,9 @@ function sampleEightGates(ready = true) {
 // Migrated behavioral assertions from retired release-switch-dialog.test.mjs
 // ============================================================================
 
-test('newer release preflight renders inline Step 2 confirmation and submits signed fields without a modal dialog', async () => {
+test('newer release preflight opens the final confirmation in the shared Dialog and submits signed fields', async () => {
 	const fetchCalls = [];
 	const events = [];
-	let dialogOpened = 0;
 
 	const env = bootSwitchRuntime({
 		async fetchImpl(url, init) {
@@ -1281,10 +1328,6 @@ test('newer release preflight renders inline Step 2 confirmation and submits sig
 				},
 			};
 		},
-		openDialogImpl() {
-			dialogOpened += 1;
-			return { close() {}, teardown() {} };
-		},
 	});
 
 	env.form.requestSubmit = function (submitter) {
@@ -1307,11 +1350,13 @@ test('newer release preflight renders inline Step 2 confirmation and submits sig
 	const submitEvent = await env.triggerSubmit();
 	assert.equal(submitEvent.defaultPrevented, true);
 	assert.equal(submitEvent.propagationStopped, true);
-	assert.equal(
-		dialogOpened,
-		0,
-		'Switch confirmation never opens a modal dialog.'
-	);
+	assert.equal(env.dialogs.length, 1);
+	const [dialog] = env.dialogs;
+	assert.equal(dialog.trigger, env.submitButton);
+	assert.equal(dialog.options.title, 'Switch to releases?');
+	assert.equal(dialog.options.disablePointerDismissal, true);
+	assert.equal(dialog.content.parentNode, env.confirmStep);
+	assert.equal(dialog.options.footer.parentNode, env.confirmStep);
 	assert.equal(fetchCalls.length, 1);
 	assert.equal(fetchCalls[0].url, '/wp-admin/admin-ajax.php');
 	const params = new URLSearchParams(fetchCalls[0].init.body);
@@ -1319,9 +1364,8 @@ test('newer release preflight renders inline Step 2 confirmation and submits sig
 	assert.equal(params.get('release_channel'), 'stable');
 	assert.equal(params.get('_wpnonce'), 'pf-stable');
 
-	assert.equal(env.checkStep.hidden, true);
-	assert.equal(env.confirmStep.hidden, false);
-	assert.match(env.confirmStep.textContent, /Switch to releases\?/);
+	assert.equal(env.checkStep.hidden, false, 'Step 1 stays in the card.');
+	assert.equal(env.confirmStep.hidden, true, 'The card does not change.');
 	assert.match(
 		env.confirmStep.textContent,
 		/Installed: 1\.5\.0-dev\. Latest eligible release: 1\.6\.0\./
@@ -1334,16 +1378,39 @@ test('newer release preflight renders inline Step 2 confirmation and submits sig
 		env.confirmStep.textContent,
 		/roll back database changes|database backup/
 	);
-	assert.match(env.confirmStep.textContent, /Release 1\.7\.0 was skipped/);
+	const notices = env.confirmStep.querySelectorAll(
+		'[data-ran-booster-switch-notice]'
+	);
+	assert.equal(notices.length, 1, 'One warning notice.');
+	assert.equal(
+		notices[0].textContent,
+		'Release 1.7.0 was skipped. The published package is missing its WordPress version header. Installs immediately. After switching, Updates will be set to Manual.'
+	);
 
 	const confirmBtn = env.confirmStep.querySelector(
 		'[data-ran-booster-switch-confirm]'
 	);
 	assert.ok(confirmBtn);
-	assert.equal(confirmBtn.disabled, false);
 	assert.equal(confirmBtn.textContent, 'Upgrade to 1.6.0 (latest)');
+	assert.equal(confirmBtn.disabled, true, 'Gated by its consent box.');
+	const consent = env.confirmStep.querySelector(
+		'[data-ran-booster-switch-consent]'
+	);
+	assert.match(
+		consent.parentNode.textContent,
+		/I understand this replaces the installed files and sets Updates to Manual\./
+	);
+	confirmBtn.dispatchClick();
+	assert.deepEqual(events, [], 'An unchecked switch does nothing.');
+	consent.checked = true;
+	consent.dispatchEvent(consent.makeEvent('change'));
+	assert.equal(confirmBtn.disabled, false);
 	confirmBtn.dispatchClick();
 	assert.deepEqual(events, ['requestSubmit:true']);
+	assert.equal(confirmBtn.disabled, false, 'Progress keeps it focusable.');
+	assert.equal(confirmBtn.getAttribute('aria-busy'), 'true');
+	dialog.dismiss();
+	assert.equal(dialog.isOpen, true, 'A submitting switch stays open.');
 	assert.equal(
 		env.form.querySelector(
 			'input[type="hidden"][name="confirmed_release_identity"]'
@@ -1368,7 +1435,7 @@ test('newer release preflight renders inline Step 2 confirmation and submits sig
 	assert.equal(secondEvent.defaultPrevented, false);
 });
 
-test('same version shows notice copy without consent checkbox', async () => {
+test('same version combines its warning into one notice gated by one consent box', async () => {
 	const env = bootSwitchRuntime({
 		async fetchImpl() {
 			return {
@@ -1392,17 +1459,24 @@ test('same version shows notice copy without consent checkbox', async () => {
 	});
 
 	await env.triggerSubmit();
-	assert.match(
-		env.confirmStep.textContent,
-		/Same version: this replaces the installed files with the release\./
+	const notices = env.confirmStep.querySelectorAll(
+		'[data-ran-booster-switch-notice]'
 	);
-	assert.doesNotMatch(
-		env.confirmStep.textContent,
-		/roll back database changes|database backup/
+	assert.equal(notices.length, 1);
+	assert.equal(
+		notices[0].textContent,
+		'Same version: this replaces the installed files with the release. Installs immediately. After switching, Updates will be set to Manual.'
 	);
+	const consents = env.confirmStep.querySelectorAll(
+		'[data-ran-booster-switch-consent]'
+	);
+	assert.equal(consents.length, 1);
 	const confirmBtn = env.confirmStep.querySelector(
 		'[data-ran-booster-switch-confirm]'
 	);
+	assert.equal(confirmBtn.disabled, true);
+	consents[0].checked = true;
+	consents[0].dispatchChange();
 	assert.equal(confirmBtn.disabled, false);
 	assert.equal(confirmBtn.textContent, 'Install the 1.5.0 release');
 });
@@ -1468,9 +1542,14 @@ test('older release disables confirm until consent checkbox is checked and sends
 	assert.equal(submittedFields, null);
 
 	const checkbox = env.confirmStep.querySelector(
-		'[data-ran-booster-switch-older-consent]'
+		'[data-ran-booster-switch-consent]'
 	);
 	assert.ok(checkbox);
+	assert.equal(
+		env.confirmStep.querySelectorAll('[data-ran-booster-switch-notice]')
+			.length,
+		1
+	);
 	checkbox.checked = true;
 	checkbox.dispatchChange();
 	assert.equal(confirmBtn.disabled, false);
@@ -1552,7 +1631,7 @@ test('track control locks during pending preflight, restores afterwards, and dis
 	assert.equal(env.confirmStep.hidden, true);
 });
 
-test('cancel closes disclosure, resets Step 2 to Step 1 without mutating hidden inputs or submitting, and focuses trigger', async () => {
+test('Dialog Cancel closes it without submitting, keeps the card open, and clears stale confirmation fields', async () => {
 	let submitted = 0;
 	const env = bootSwitchRuntime({
 		domOptions: { startsOpen: true, hasKept: true },
@@ -1581,22 +1660,63 @@ test('cancel closes disclosure, resets Step 2 to Step 1 without mutating hidden 
 	};
 
 	await env.triggerSubmit();
-	assert.equal(env.confirmStep.hidden, false);
+	assert.equal(env.confirmStep.hidden, true);
+	const [dialog] = env.dialogs;
 	const cancelBtn = env.confirmStep.querySelector(
-		'[data-ran-booster-switch-releases-cancel]'
+		'[data-ran-booster-switch-dialog-cancel]'
 	);
 	assert.ok(cancelBtn);
 	cancelBtn.dispatchClick();
 
-	assert.equal(env.details.open, false);
+	assert.equal(dialog.isOpen, false);
+	assert.equal(env.details.open, true, 'The card stays as it was.');
 	assert.equal(env.confirmStep.hidden, true);
+	assert.equal(env.confirmStep.children.length, 0);
 	assert.equal(env.checkStep.hidden, false);
-	assert.equal(env.trigger.focused, true);
 	assert.equal(submitted, 0);
 	assert.equal(
 		env.form.querySelector('input[type="hidden"][name="confirm_switch"]'),
 		null
 	);
+	assert.equal(
+		env.form.querySelector(
+			'input[type="hidden"][name="switch_release_choice"]'
+		),
+		null
+	);
+});
+
+test('missing shared Dialog falls back to the unconfirmed native submit', async () => {
+	let fallbackRequests = 0;
+	const env = bootSwitchRuntime({
+		openDialogImpl: () => null,
+		async fetchImpl() {
+			return {
+				ok: true,
+				async json() {
+					return {
+						successful: true,
+						code: 'ready',
+						data: {
+							installed_version: '1.0.0',
+							release_version: '2.0.0',
+							release_identity: '101',
+							release_tag: 'v2.0.0',
+							confirmed_release_nonce: 'candidate-nonce',
+							version_relationship: 'newer',
+						},
+					};
+				},
+			};
+		},
+	});
+	env.form.requestSubmit = function () {
+		fallbackRequests += 1;
+		assert.equal(env.form.dataset.ranBoosterSwitchNativeFallback, '1');
+	};
+	await env.triggerSubmit();
+	assert.equal(fallbackRequests, 1);
+	assert.equal(env.confirmStep.children.length, 0);
 });
 
 test('missing inline confirm host falls back to unconfirmed native submit without confirm_switch=1', async () => {
@@ -1725,6 +1845,24 @@ test('both choices submit their exact preflight tuple in one click when matching
 		assert.ok(latestBtn);
 		assert.match(matchingBtn.textContent, /Install the 1\.0\.0 release/);
 		assert.match(latestBtn.textContent, /Upgrade to 1\.1\.0/);
+		// The same-version choice has its own block, warning and consent box.
+		const target = env.confirmStep.querySelector(
+			'[data-ran-booster-switch-older-target]'
+		);
+		assert.ok(target.contains(matchingBtn));
+		assert.match(
+			target.textContent,
+			/Install the 1\.0\.0 release: Same version: this replaces the installed files with the release\./
+		);
+		assert.equal(
+			env.confirmStep.querySelectorAll(
+				'[data-ran-booster-switch-consent]'
+			).length,
+			2
+		);
+		assert.equal(matchingBtn.disabled, true);
+		assert.equal(latestBtn.disabled, true);
+		checkConsents(env.confirmStep);
 		env.confirmStep.querySelector(selector).dispatchClick();
 		const field = (name) =>
 			env.form.querySelector('input[type="hidden"][name="' + name + '"]')
@@ -2488,18 +2626,13 @@ test('nested Advanced: release track disclosure does not confuse outer open stat
 	}
 });
 
-test('inline Step 2 confirmation renders What changes, primary-first actions, and Release setup guide button', async () => {
-	const dialogCalls = [];
+test('Dialog confirmation renders What changes and [Cancel] [Action] Dialog footer order', async () => {
 	const env = bootSwitchRuntime({
 		domOptions: {
 			hasKept: true,
 			startsOpen: true,
 			branch: 'main',
 			commit: 'a1b2c3d',
-		},
-		openDialogImpl(trigger, content, options) {
-			dialogCalls.push({ trigger, content, options });
-			return { close() {}, teardown() {} };
 		},
 		async fetchImpl() {
 			return {
@@ -2533,30 +2666,18 @@ test('inline Step 2 confirmation renders What changes, primary-first actions, an
 		/Pushes to main are ignored on this site\./
 	);
 
-	const footer = env.confirmStep.querySelector(
-		'.ran-booster-switch-panel__footer'
-	);
+	const footer = env.dialogs[0].options.footer;
 	assert.ok(footer);
 	const buttons = footer.querySelectorAll('button');
+	assert.equal(buttons.length, 2);
 	assert.equal(
-		buttons[0].getAttribute('data-ran-booster-switch-confirm'),
+		buttons[0].getAttribute('data-ran-booster-switch-dialog-cancel'),
 		''
 	);
 	assert.equal(
-		buttons[1].getAttribute('data-ran-booster-switch-releases-cancel'),
+		buttons[1].getAttribute('data-ran-booster-switch-confirm'),
 		''
 	);
-	const footerEnd = footer.querySelector(
-		'.ran-booster-switch-panel__footer-end'
-	);
-	assert.ok(footerEnd);
-	const confirmGuide = footerEnd.querySelector(
-		'[data-ran-booster-release-setup-guide-open]'
-	);
-	assert.ok(confirmGuide);
-	confirmGuide.dispatchClick();
-	assert.equal(dialogCalls.length, 1);
-	assert.equal(dialogCalls[0].content, env.guideContent);
 
 	// Without a deployed commit, omits "@ <commit>".
 	const noCommitEnv = bootSwitchRuntime({
@@ -2707,8 +2828,11 @@ test('two-choice Step 2 binds downgrade note, checkbox, and older fields strictl
 			'[data-ran-booster-switch-choice="older"]'
 		);
 		const consent = olderTarget?.querySelector(
-			'[data-ran-booster-switch-older-consent]'
+			'[data-ran-booster-switch-consent]'
 		);
+		const upgradeConsent = env.confirmStep
+			.querySelectorAll('[data-ran-booster-switch-consent]')
+			.find((box) => !olderTarget.contains(box));
 
 		assert.ok(upgradeButton);
 		assert.ok(olderTarget);
@@ -2736,13 +2860,17 @@ test('two-choice Step 2 binds downgrade note, checkbox, and older fields strictl
 				'.ran-booster-switch-confirmation__changes'
 			)
 		);
-		const databaseNotice = env.confirmStep.querySelector(
-			'.ran-booster-switch-confirmation__database'
-		);
-		assert.ok(databaseNotice);
+		const mainNotice = env.confirmStep
+			.querySelectorAll('[data-ran-booster-switch-notice]')
+			.find((notice) => !olderTarget.contains(notice));
+		assert.ok(mainNotice);
 		assert.equal(
-			databaseNotice.getAttribute('data-ran-booster-ui-notice-intent'),
+			mainNotice.getAttribute('data-ran-booster-ui-notice-intent'),
 			'warning'
+		);
+		assert.equal(
+			mainNotice.textContent,
+			'Installs immediately. After switching, Updates will be set to Manual.'
 		);
 		const olderNotice = olderTarget.querySelector(
 			'[data-ran-booster-ui-notice-intent="warning"]'
@@ -2758,12 +2886,16 @@ test('two-choice Step 2 binds downgrade note, checkbox, and older fields strictl
 			olderNotice.textContent,
 			/Install 1\.3\.0: This release is older than what's installed\./
 		);
-		assert.equal(upgradeButton.disabled, false);
+		assert.equal(upgradeButton.disabled, true);
 		assert.equal(olderButton.disabled, true);
 
 		// Clicking older button while unchecked does nothing.
 		olderButton.dispatchClick();
 		assert.equal(submitted, 0);
+		upgradeConsent.checked = true;
+		upgradeConsent.dispatchChange();
+		assert.equal(upgradeButton.disabled, false);
+		assert.equal(olderButton.disabled, true, 'Each consent is scoped.');
 
 		const field = (name) =>
 			env.form.querySelector(`input[name="${name}"]`)?.value ?? null;
@@ -3185,7 +3317,9 @@ async function bootStepTwo() {
 	env.form.requestSubmit = () => {
 		submits += 1;
 	};
+	env.win.scrollY = 640;
 	await env.triggerSubmit();
+	checkConsents(env.confirmStep);
 	const confirmBtn = env.confirmStep.querySelector(
 		'[data-ran-booster-switch-confirm]'
 	);
@@ -3193,10 +3327,11 @@ async function bootStepTwo() {
 		'[data-ran-booster-switch-choice]'
 	);
 	const cancelBtn = env.confirmStep.querySelector(
-		'[data-ran-booster-switch-releases-cancel]'
+		'[data-ran-booster-switch-dialog-cancel]'
 	);
 	return {
 		env,
+		dialog: env.dialogs[0],
 		status,
 		confirmBtn,
 		choiceBtn,
@@ -3206,15 +3341,9 @@ async function bootStepTwo() {
 }
 
 test('Step 2 install button shows focusable progress and ignores repeat presses until the request fails', async () => {
-	const { env, status, confirmBtn, choiceBtn, cancelBtn, submits } =
+	const { env, dialog, status, confirmBtn, choiceBtn, cancelBtn, submits } =
 		await bootStepTwo();
-	assert.equal(env.confirmStep.hidden, false);
-	const heading = env.confirmStep.querySelector(
-		'#ran-booster-switch-confirmation-heading'
-	);
-	assert.equal(heading.focused, true);
-	assert.equal(heading.focusOptions.preventScroll, true);
-	assert.equal(heading.scrollOptions.block, 'nearest');
+	assert.equal(dialog.isOpen, true);
 
 	choiceBtn.dispatchClick();
 	assert.equal(submits(), 1);
@@ -3253,7 +3382,9 @@ test('Step 2 install button shows focusable progress and ignores repeat presses 
 	assert.equal(submits(), 1, 'Repeat presses are ignored in flight.');
 	assert.equal(ignoredConfirm.defaultPrevented, true);
 	assert.equal(ignoredCancel.defaultPrevented, true);
-	assert.equal(env.confirmStep.hidden, false, 'Cancel is ignored in flight.');
+	assert.equal(dialog.isOpen, true, 'Cancel is ignored in flight.');
+	dialog.dismiss();
+	assert.equal(dialog.isOpen, true, 'Escape is ignored in flight.');
 
 	const xhr = { status: 500, getResponseHeader: () => null };
 	env.doc.dispatchDocumentEvent('htmx:beforeSend', { elt: env.form, xhr });
@@ -3277,10 +3408,66 @@ test('Step 2 install button shows focusable progress and ignores repeat presses 
 	assert.equal(confirmBtn.getAttribute('aria-disabled'), null);
 	assert.equal(cancelBtn.getAttribute('aria-disabled'), null);
 	assert.equal(status.textContent, '');
+	assert.equal(
+		dialog.isOpen,
+		false,
+		'A failed switch closes the Dialog so the page error shows.'
+	);
+	assert.equal(
+		dialog.torndown,
+		true,
+		'A failed switch tears down synchronously so page error focus is not blocked by inert.'
+	);
+});
 
-	confirmBtn.dispatchClick();
-	assert.equal(submits(), 2, 'A failed install can be tried again.');
-	assert.equal(confirmBtn.getAttribute('aria-busy'), 'true');
+test('Dialog does not trap the user when HX-Location follow-up fails to start or requestSubmit throws/no-ops', async () => {
+	// 1. HX-Location follow-up never starts (targetError / vetoed beforeSend).
+	const first = await bootStepTwo();
+	first.confirmBtn.dispatchClick();
+	const post = {
+		status: 200,
+		getResponseHeader: (name) =>
+			name === 'HX-Location' ? '{"path":"/wp-admin/"}' : null,
+	};
+	first.env.doc.dispatchDocumentEvent('htmx:beforeSend', {
+		elt: first.env.form,
+		xhr: post,
+	});
+	first.env.doc.dispatchDocumentEvent('htmx:beforeOnLoad', {
+		elt: first.env.form,
+		xhr: post,
+	});
+	// No follow-up htmx:beforeSend arrives before POST afterRequest.
+	first.env.doc.dispatchDocumentEvent('htmx:afterRequest', {
+		elt: first.env.form,
+		xhr: post,
+		successful: true,
+	});
+	assert.equal(first.confirmBtn.getAttribute('aria-busy'), null);
+	assert.equal(first.dialog.options.canClose(), true);
+	assert.equal(first.dialog.isOpen, false);
+
+	// 2. form.requestSubmit() throws synchronously.
+	const second = await bootStepTwo();
+	second.env.form.requestSubmit = () => {
+		throw new Error('Invalid submitter');
+	};
+	second.confirmBtn.dispatchClick();
+	assert.equal(second.confirmBtn.getAttribute('aria-busy'), null);
+	assert.equal(second.dialog.options.canClose(), true);
+	second.dialog.dismiss();
+	assert.equal(second.dialog.isOpen, false);
+
+	// 3. form.requestSubmit() silently no-ops without firing submit.
+	const third = await bootStepTwo();
+	third.env.form.requestSubmit = () => {};
+	third.confirmBtn.dispatchClick();
+	assert.equal(third.confirmBtn.getAttribute('aria-busy'), 'true');
+	await new Promise((resolve) => setTimeout(resolve, 5));
+	assert.equal(third.confirmBtn.getAttribute('aria-busy'), null);
+	assert.equal(third.dialog.options.canClose(), true);
+	third.dialog.dismiss();
+	assert.equal(third.dialog.isOpen, false);
 });
 
 test('Step 2 install progress holds through the HX-Location page load and clears on bfcache restore', async () => {
@@ -3342,6 +3529,66 @@ test('Step 2 install progress holds through the HX-Location page load and clears
 	);
 });
 
+test('the page load after a switch keeps the scroll position it started from', async () => {
+	const { env, confirmBtn } = await bootStepTwo();
+	const scrolled = [];
+	env.win.scrollTo = (x, y) => {
+		scrolled.push(y);
+		env.win.scrollY = y;
+	};
+	confirmBtn.dispatchClick();
+	env.win.scrollY = 0;
+	const post = {
+		status: 200,
+		getResponseHeader: (name) =>
+			name === 'HX-Location'
+				? '{"path":"/wp-admin/admin.php?page=x#ran-booster-advanced-source-settings"}'
+				: null,
+	};
+	const followUp = { status: 200, getResponseHeader: () => null };
+	const unrelated = { status: 200, getResponseHeader: () => null };
+	env.doc.dispatchDocumentEvent('htmx:beforeSend', {
+		elt: env.form,
+		xhr: post,
+	});
+	env.doc.dispatchDocumentEvent('htmx:beforeOnLoad', {
+		elt: env.form,
+		xhr: post,
+	});
+	env.doc.dispatchDocumentEvent('htmx:beforeSend', {
+		elt: env.doc.body,
+		xhr: followUp,
+		pathInfo: { requestPath: '/wp-admin/admin.php?page=x' },
+	});
+	env.doc.dispatchDocumentEvent('htmx:afterRequest', {
+		elt: env.form,
+		xhr: post,
+		successful: true,
+	});
+	const unrelatedSwap = { swapOverride: 'innerHTML', xhr: unrelated };
+	env.doc.dispatchDocumentEvent('htmx:beforeSwap', unrelatedSwap);
+	assert.equal(unrelatedSwap.swapOverride, 'innerHTML');
+	const swap = {
+		xhr: followUp,
+		swapOverride: 'outerHTML show:window:top',
+		pathInfo: { anchor: 'ran-booster-advanced-source-settings' },
+	};
+	env.doc.dispatchDocumentEvent('htmx:beforeSwap', swap);
+	assert.equal(swap.swapOverride, 'outerHTML show:none');
+	assert.equal(swap.pathInfo.anchor, null);
+	env.doc.dispatchDocumentEvent('htmx:afterRequest', {
+		elt: env.doc.body,
+		xhr: followUp,
+		successful: true,
+	});
+	env.doc.dispatchDocumentEvent('htmx:afterSettle', { xhr: followUp });
+	assert.deepEqual(
+		scrolled,
+		[640],
+		'The scroll position from before the Dialog opened returns.'
+	);
+});
+
 test('Step 2 install progress clears when the submit is cancelled before any request starts', async () => {
 	const { env, confirmBtn } = await bootStepTwo();
 	env.form.requestSubmit = () => {
@@ -3388,49 +3635,24 @@ test('Use releases shows checking progress during preflight without being disabl
 		env.submitButton.classList.contains('ran-booster-update-is-active'),
 		false
 	);
-	assert.equal(env.confirmStep.hidden, false);
+	assert.equal(env.dialogs.length, 1);
+	assert.equal(env.confirmStep.hidden, true);
 });
 
-test('moving between switch steps eases the panel height and skips it under reduced motion', async () => {
-	for (const reduced of [false, true]) {
-		const env = bootSwitchRuntime({
-			async fetchImpl() {
-				return newerReleasePayload();
-			},
-		});
-		env.win.matchMedia = () => ({ matches: reduced });
-		const heights = [120, 260];
-		env.panel.getBoundingClientRect = () => ({
-			height: env.confirmStep.hidden ? heights[0] : heights[1],
-		});
-		await env.triggerSubmit();
-		assert.equal(env.confirmStep.hidden, false);
-		if (reduced) {
-			assert.equal(env.panel.style.height, undefined);
-			assert.equal(
-				env.panel.classList.contains(
-					'ran-booster-switch-panel--resizing'
-				),
-				false
-			);
-			continue;
-		}
-		assert.equal(env.panel.style.height, '260px');
-		assert.equal(env.panel.style.overflow, 'hidden');
-		assert.equal(
-			env.panel.classList.contains('ran-booster-switch-panel--resizing'),
-			true
-		);
-		env.panel.dispatchEvent({
-			type: 'transitionend',
-			target: env.panel,
-			propertyName: 'height',
-		});
-		assert.equal(env.panel.style.height, '');
-		assert.equal(env.panel.style.overflow, '');
-		assert.equal(
-			env.panel.classList.contains('ran-booster-switch-panel--resizing'),
-			false
-		);
-	}
+test('opening the confirmation Dialog leaves the card height and steps unchanged', async () => {
+	const env = bootSwitchRuntime({
+		async fetchImpl() {
+			return newerReleasePayload();
+		},
+	});
+	env.panel.getBoundingClientRect = () => ({ height: 120 });
+	await env.triggerSubmit();
+	assert.equal(env.dialogs.length, 1);
+	assert.equal(env.checkStep.hidden, false);
+	assert.equal(env.confirmStep.hidden, true);
+	assert.equal(env.panel.style.height, undefined);
+	assert.equal(
+		env.panel.classList.contains('ran-booster-switch-panel--resizing'),
+		false
+	);
 });

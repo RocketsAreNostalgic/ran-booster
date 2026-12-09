@@ -556,3 +556,8 @@
 .ran-booster-release-setup-guide__content > p {
 	margin: 0;
 }
+
+.ran-booster-switch-confirmation-dialog
+	.ran-booster-switch-confirmation__summary {
+	grid-template-columns: minmax(0, 1fr);
+}

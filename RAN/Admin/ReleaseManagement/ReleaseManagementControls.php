@@ -259,7 +259,9 @@ final class ReleaseManagementControls {
 			$choices['release_asset'],
 			array(
 				'heading'           => __( 'Releases', 'ran-booster' ),
-				'description'       => __( 'Install published releases.', 'ran-booster' ),
+				'description'       => 'create' === $mode
+					? __( 'Deploy published releases.', 'ran-booster' )
+					: __( 'Install published releases.', 'ran-booster' ),
 				'url'               => 'edit' === $mode ? add_query_arg( 'source_view', 'release_asset', $page_url ) : '',
 				'disabled'          => 'create' === $mode,
 				'hydrated'          => true,
@@ -872,12 +874,15 @@ final class ReleaseManagementControls {
 
 	public function handle_prospective_install(): never {
 		// This controller selects and validates the exact purpose nonce before reading prospective domain values.
-		$request = $this->post_request();
-		$outcome = $this->process_prospective_request( 'install', $request );
-		$url     = 'installed' === $outcome['code'] && $outcome['successful']
+		$request         = $this->post_request();
+		$outcome         = $this->process_prospective_request( 'install', $request );
+		$create_url      = admin_url( 'admin.php?page=ran-booster-' . ( 'plugin' === $outcome['type'] ? 'plugins' : 'themes' ) . '-create' );
+		$install_another = ( is_scalar( $request['ran_booster_release_install_another'] ?? null ) && '1' === (string) $request['ran_booster_release_install_another'] )
+			|| ( is_array( $request['ran_booster'] ?? null ) && is_scalar( $request['ran_booster']['install_another'] ?? null ) && '1' === (string) $request['ran_booster']['install_another'] );
+		$url             = 'installed' === $outcome['code'] && $outcome['successful'] && ! $install_another
 			? $this->return_url( $outcome['type'], $outcome['identifier'], true )
-			: admin_url( 'admin.php?page=ran-booster-' . ( 'plugin' === $outcome['type'] ? 'plugins' : 'themes' ) . '-create' );
-		$url     = add_query_arg( $this->result_query_arguments( $outcome, $this->release_channel_from( $request ) ), $url );
+			: $create_url;
+		$url             = add_query_arg( $this->result_query_arguments( $outcome, $this->release_channel_from( $request ) ), $url );
 
 		$this->redirect_to( $url );
 	}
@@ -2047,12 +2052,29 @@ final class ReleaseManagementControls {
 		if ( ! current_user_can( 'manage_options' ) || ! current_user_can( 'plugin' === $type ? 'install_plugins' : 'install_themes' ) ) {
 			return $this->prospective_outcome( $type, 'forbidden' );
 		}
-		$nonce_action = $this->request_boundary( fn (): string => $this->prospective_operations->nonce_action( $operation, $type ), null );
+		$nonce_policy = \RAN\Deployment\DeploymentPolicy::MANUAL;
+		if ( 'install' === $operation ) {
+			$requested_policy = $this->requested_initial_policy( $request );
+			if ( null === $requested_policy ) {
+				return $fallback;
+			}
+			$nonce_policy = $requested_policy;
+		}
+		$nonce_action = $this->request_boundary( fn (): string => $this->prospective_operations->nonce_action( $operation, $type, $nonce_policy ), null );
 		if ( null === $nonce_action || '' === $nonce_action ) {
 			return $this->prospective_outcome( $type, 'service_unavailable' );
 		}
 		if ( '' === $nonce || false === wp_verify_nonce( $nonce, $nonce_action ) ) {
 			return $fallback;
+		}
+
+		$initial_policy = $nonce_policy;
+		if ( 'inspect' === $operation ) {
+			$requested_policy = $this->requested_initial_policy( $request );
+			if ( null === $requested_policy ) {
+				return $fallback;
+			}
+			$initial_policy = $requested_policy;
 		}
 
 		// Domain fields stay unread until authority is proven; repository fields stay raw so decode_request() unslashes them once.
@@ -2068,12 +2090,29 @@ final class ReleaseManagementControls {
 		}
 
 		$outcome         = $this->request_boundary(
-			fn (): array => 'list_candidates' === $operation ? $this->prospective_operations->list_candidates( $type, $repository, $channel ) : $this->prospective_operations->execute( $operation, $type, $repository, $release_id, $tag, $fingerprint, $channel, $nonce ),
+			fn (): array => 'list_candidates' === $operation ? $this->prospective_operations->list_candidates( $type, $repository, $channel ) : $this->prospective_operations->execute( $operation, $type, $repository, $release_id, $tag, $fingerprint, $channel, $nonce, $initial_policy ),
 			$this->prospective_outcome( $type, 'service_unavailable' )
 		);
 		$outcome['data'] = $this->lookup_data( $outcome['code'], $outcome['data'] );
 
 		return $outcome;
+	}
+
+	/**
+	 * Read the optional initial deployment policy for prospective release inspect/install without traversing secret fields.
+	 *
+	 * @param array<string, mixed> $request
+	 */
+	private function requested_initial_policy( array $request ): ?\RAN\Deployment\DeploymentPolicy {
+		$package = $request['ran_booster'] ?? null;
+		if ( ! is_array( $package ) || ! array_key_exists( 'deployment_policy', $package ) ) {
+			return \RAN\Deployment\DeploymentPolicy::MANUAL;
+		}
+		if ( ! is_string( $package['deployment_policy'] ) ) {
+			return null;
+		}
+
+		return \RAN\Deployment\DeploymentPolicy::tryFrom( sanitize_key( wp_unslash( $package['deployment_policy'] ) ) );
 	}
 
 	/**

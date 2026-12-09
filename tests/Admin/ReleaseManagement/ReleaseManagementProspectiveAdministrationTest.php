@@ -216,9 +216,15 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 			$html = (string) ob_get_clean();
 
 			self::assertStringContainsString( 'Preview also includes alpha, beta and release-candidate builds. Drafts remain excluded.', $html, $type );
-			self::assertStringContainsString( 'Choose a repository, then select Releases.', $html, $type );
-			self::assertStringContainsString( 'Checked. Nothing is installed yet.', $html, $type );
+			self::assertStringContainsString( 'Advanced: choose a release', $html, $type );
+			self::assertStringContainsString( 'data-ran-booster-ui-disclosure="package-release-advanced"', $html, $type );
+			self::assertStringContainsString( 'data-ran-booster-release-select', $html, $type );
+			self::assertStringContainsString( 'data-ran-booster-release-field-error', $html, $type );
+			self::assertStringContainsString( 'Use Branch instead', $html, $type );
 			self::assertStringContainsString( 'Published releases', $html, $type );
+			self::assertStringContainsString( 'name="ran_booster_release_install_another"', $html, $type );
+			self::assertStringContainsString( 'data-ran-booster-release-install hidden', $html, $type );
+			self::assertStringNotContainsString( 'Checked. Nothing is installed yet.', $html, $type );
 			self::assertStringNotContainsString( 'as well as stable releases', $html, $type );
 			self::assertStringNotContainsString( 'Choose one exact release, inspect it', $html, $type );
 			self::assertStringNotContainsString( 'Choose a repository above, then select Releases', $html, $type );
@@ -405,14 +411,216 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 				}
 			}
 		}
-		foreach ( array( 'digest_missing', 'digest_missing_suffix', '<script>digest_missing</script>', null ) as $detail ) {
+		$allowed_reasons = array(
+			'digest_missing',
+			'package_asset_missing',
+			'package_asset_ambiguous',
+			'package_header_missing',
+			'package_header_invalid',
+			'package_header_ambiguous',
+			'release_version_mismatch',
+			'package_identity_mismatch',
+			'release_identity_mismatch',
+		);
+		foreach ( array_merge( $allowed_reasons, array( 'digest_missing_suffix', '<script>digest_missing</script>', null ) ) as $detail ) {
 			$prospective->results['inspect'] = ProspectiveReleaseResult::failure( 'release_invalid', array( 'rejection_reason' => $detail ) );
 			$request                         = $this->request( 'inspect' );
 			$request['release_id']           = '42';
 			$request['release_tag']          = 'v1.2.3';
 			$result                          = $controls->process_prospective_request( 'inspect', $request );
 			self::assertFalse( $result['successful'] );
-			self::assertSame( 'digest_missing' === $detail ? array( 'rejection_reason' => 'digest_missing' ) : array(), $result['data'] );
+			self::assertSame(
+				in_array( $detail, $allowed_reasons, true ) ? array( 'rejection_reason' => $detail ) : array(),
+				$result['data']
+			);
+		}
+	}
+
+	public function test_prospective_operations_forwards_initial_policy_to_nonce_action_and_install(): void {
+		$facade = new class() implements \RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade {
+			/** @var array{nonce_policy: ?\RAN\Deployment\DeploymentPolicy, install_policy: ?\RAN\Deployment\DeploymentPolicy} */
+			public array $captured = array(
+				'nonce_policy'   => null,
+				'install_policy' => null,
+			);
+
+			public function nonce_action( string $operation, string $type, ?string $expected_identifier = null, \RAN\Deployment\DeploymentPolicy $initial_policy = \RAN\Deployment\DeploymentPolicy::MANUAL ): string {
+				unset( $expected_identifier );
+				$this->captured['nonce_policy'] = $initial_policy;
+
+				return 'prospective-' . $operation . '-' . $type . '-' . $initial_policy->value;
+			}
+
+			public function supported_provider_codes( string $type ): array {
+				unset( $type );
+
+				return array( 'gh' );
+			}
+
+			public function list_candidates( string $type, array $repository_request, string $channel, string $nonce ): ProspectiveReleaseResult {
+				unset( $type, $repository_request, $channel, $nonce );
+
+				return ProspectiveReleaseResult::failure( 'no_releases' );
+			}
+
+			public function inspect( string $type, array $repository_request, string $release_id, string $tag, string $channel, string $nonce ): ProspectiveReleaseResult {
+				unset( $type, $repository_request, $release_id, $tag, $channel, $nonce );
+
+				return ProspectiveReleaseResult::failure( 'release_invalid' );
+			}
+
+			public function install( string $type, array $repository_request, string $release_id, string $tag, string $expected_fingerprint, string $channel, string $nonce, ?string $expected_identifier = null, \RAN\Deployment\DeploymentPolicy $initial_policy = \RAN\Deployment\DeploymentPolicy::MANUAL ): ProspectiveReleaseResult {
+				unset( $type, $repository_request, $release_id, $tag, $expected_fingerprint, $channel, $nonce, $expected_identifier );
+				$this->captured['install_policy'] = $initial_policy;
+
+				return ProspectiveReleaseResult::success(
+					'installed',
+					array(
+						'identifier' => 'example/example.php',
+						'version'    => '1.2.3',
+					)
+				);
+			}
+		};
+
+		$operations = new ProspectiveReleaseOperations(
+			$facade,
+			static fn (): ProspectiveReleaseResult => ProspectiveReleaseResult::failure( 'no_releases' )
+		);
+
+		$action = $operations->nonce_action( 'install', 'plugin', \RAN\Deployment\DeploymentPolicy::AUTOMATIC );
+		self::assertSame( 'prospective-install-plugin-automatic', $action );
+		self::assertSame( \RAN\Deployment\DeploymentPolicy::AUTOMATIC, $facade->captured['nonce_policy'] );
+
+		$outcome = $operations->execute(
+			'install',
+			'plugin',
+			array(
+				'provider'   => 'gh',
+				'repository' => 'owner/example',
+			),
+			'42',
+			'v1.2.3',
+			'v2:' . str_repeat( 'a', 64 ),
+			'stable',
+			'nonce-value',
+			\RAN\Deployment\DeploymentPolicy::DISABLED
+		);
+
+		self::assertTrue( $outcome['successful'] );
+		self::assertSame( \RAN\Deployment\DeploymentPolicy::DISABLED, $facade->captured['install_policy'] );
+	}
+
+	public function test_prospective_controls_bind_initial_policy_on_inspect_and_install_and_support_install_another_redirect(): void {
+		$facade = new class() implements \RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade {
+			/** @var list<array{operation: string, policy: \RAN\Deployment\DeploymentPolicy}> */
+			public array $nonce_calls = array();
+
+			/** @var list<\RAN\Deployment\DeploymentPolicy> */
+			public array $install_policies = array();
+
+			public function nonce_action( string $operation, string $type, ?string $expected_identifier = null, \RAN\Deployment\DeploymentPolicy $initial_policy = \RAN\Deployment\DeploymentPolicy::MANUAL ): string {
+				unset( $expected_identifier );
+				$this->nonce_calls[] = array(
+					'operation' => $operation,
+					'policy'    => $initial_policy,
+				);
+
+				return 'prospective-release-' . $operation . '-' . $type . '-' . $initial_policy->value;
+			}
+
+			public function supported_provider_codes( string $type ): array {
+				unset( $type );
+
+				return array( 'gh' );
+			}
+
+			public function list_candidates( string $type, array $repository_request, string $channel, string $nonce ): ProspectiveReleaseResult {
+				unset( $type, $repository_request, $channel, $nonce );
+
+				return ProspectiveReleaseResult::failure( 'operation_failed' );
+			}
+
+			public function inspect( string $type, array $repository_request, string $release_id, string $tag, string $channel, string $nonce ): ProspectiveReleaseResult {
+				unset( $type, $repository_request, $release_id, $tag, $channel, $nonce );
+
+				return ProspectiveReleaseResult::success(
+					'release_ready',
+					array(
+						'release_id'   => '42',
+						'tag'          => 'v1.2.3',
+						'version'      => '1.2.3',
+						'commit'       => str_repeat( 'b', 40 ),
+						'details_url'  => 'https://github.com/workspace/example/releases/tag/v1.2.3',
+						'package_root' => 'example',
+						'main_file'    => 'example.php',
+						'fingerprint'  => 'v2:' . str_repeat( 'a', 64 ),
+					)
+				);
+			}
+
+			public function install( string $type, array $repository_request, string $release_id, string $tag, string $expected_fingerprint, string $channel, string $nonce, ?string $expected_identifier = null, \RAN\Deployment\DeploymentPolicy $initial_policy = \RAN\Deployment\DeploymentPolicy::MANUAL ): ProspectiveReleaseResult {
+				unset( $type, $repository_request, $release_id, $tag, $expected_fingerprint, $channel, $nonce, $expected_identifier );
+				$this->install_policies[] = $initial_policy;
+
+				return ProspectiveReleaseResult::success(
+					'installed',
+					array(
+						'identifier' => 'example/example.php',
+						'version'    => '1.2.3',
+					)
+				);
+			}
+		};
+
+		$tracking = new \RAN\Tests\Admin\ReleaseManagement\Support\ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
+		$controls = new \RAN\Admin\ReleaseManagement\ReleaseManagementControls(
+			$tracking,
+			$facade,
+			static fn (): ProspectiveReleaseResult => ProspectiveReleaseResult::failure( 'operation_failed' ),
+			$tracking
+		);
+
+		$inspect_request                                     = $this->request( 'inspect' );
+		$inspect_request['_wpnonce']                         = 'nonce-for-prospective-release-inspect-plugin-manual';
+		$inspect_request['release_id']                       = '42';
+		$inspect_request['release_tag']                      = 'v1.2.3';
+		$inspect_request['ran_booster']['credential_id']     = '';
+		$inspect_request['ran_booster']['deployment_policy'] = 'automatic';
+		$inspected = $controls->process_prospective_request( 'inspect', $inspect_request );
+		self::assertTrue( $inspected['successful'] );
+		self::assertSame(
+			'nonce-for-prospective-release-install-plugin-automatic',
+			$inspected['data']['install_nonce'] ?? null
+		);
+
+		$install_request                                      = $inspect_request;
+		$install_request['ran_booster_release_install_nonce'] = (string) ( $inspected['data']['install_nonce'] ?? '' );
+		$install_request['release_fingerprint']               = 'v2:' . str_repeat( 'a', 64 );
+		$installed = $controls->process_prospective_request( 'install', $install_request );
+		self::assertTrue( $installed['successful'] );
+		self::assertSame( array( \RAN\Deployment\DeploymentPolicy::AUTOMATIC ), $facade->install_policies );
+
+		// A mismatched deployment_policy fails nonce verification before reaching the install facade.
+		$tampered                                     = $install_request;
+		$tampered['ran_booster']['deployment_policy'] = 'disabled';
+		$rejected                                     = $controls->process_prospective_request( 'install', $tampered );
+		self::assertFalse( $rejected['successful'] );
+		self::assertSame( 'invalid_request', $rejected['code'] );
+		self::assertCount( 1, $facade->install_policies );
+
+		// Admin-post install with ran_booster_release_install_another=1 redirects back to the create screen.
+		$_POST = $install_request + array( 'ran_booster_release_install_another' => '1' );
+		try {
+			$controls->handle_prospective_install();
+		} catch ( RuntimeException $redirect ) {
+			self::assertSame( 'native-redirect', $redirect->getMessage() );
+			$location = (string) ( $GLOBALS['ran_booster_release_management_test_redirect'] ?? '' );
+			self::assertStringContainsString( 'page=ran-booster-plugins-create', $location );
+			self::assertStringContainsString( 'ran_booster_release_result=installed', $location );
+			self::assertStringContainsString( 'ran_booster_release_success=1', $location );
+		} finally {
+			$_POST = array();
 		}
 	}
 

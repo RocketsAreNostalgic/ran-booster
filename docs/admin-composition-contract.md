@@ -192,6 +192,18 @@ separately on `#1445`.
     tinted panel (`20-repository-picker.css`), one boxed row per result (name
     above details) with the count and filter on one line, with no picker dialog
     and no separate credential dropdown.
+- **Failed chosen-release check on Install (`#1445` addendum, 2026-12-08):**
+  when inspecting the chosen release in Install fails because the release
+  itself is not installable (missing published digest, missing or ambiguous
+  release ZIP asset, missing/invalid/ambiguous package header, version
+  mismatch, or folder/package identity mismatch), render the reason as a
+  `ValidityIndicator` field error directly under the **Release** `<select>`
+  above its help text (`aria-invalid="true"`, `aria-describedby` preserving
+  existing help IDs, error border, focus moved to the **Release** `<select>`,
+  cleared when the selection changes). A folder or package identity mismatch
+  offers **Branch** only (no automatic rewrite or alternate target suggestion).
+  Non-field check failures (provider unreachable, rate limits, or transient
+  errors) stay in the release status or form error notice.
 - **Form and placement of field errors (owner revision, 2026-12-05 — supersedes
   boxed-notice draft):**
   - Use `@wordpress/ui` 0.26.0's public `ValidityIndicator` form: a small

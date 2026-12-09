@@ -6,12 +6,26 @@ namespace RAN\Admin\ReleaseManagement;
 
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
+use RAN\Deployment\DeploymentPolicy;
 use RAN\RepositoryProvider\Admin\MetadataRules;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
 use Throwable;
 
 /** @internal Owns untrusted prospective values, result projection and exact facade calls. */
 final class ProspectiveReleaseOperations {
+	/** @var list<string> */
+	private const INSPECTION_REJECTION_REASONS = array(
+		'digest_missing',
+		'package_asset_missing',
+		'package_asset_ambiguous',
+		'package_header_missing',
+		'package_header_invalid',
+		'package_header_ambiguous',
+		'release_version_mismatch',
+		'package_identity_mismatch',
+		'release_identity_mismatch',
+	);
+
 	/** @var \Closure(string, array<string, mixed>, string): \RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult */
 	private readonly \Closure $read_candidates;
 
@@ -23,8 +37,8 @@ final class ProspectiveReleaseOperations {
 	}
 
 
-	public function nonce_action( string $operation, string $type ): string {
-		return $this->prospective->nonce_action( $operation, $type );
+	public function nonce_action( string $operation, string $type, DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL ): string {
+		return $this->prospective->nonce_action( $operation, $type, null, $initial_policy );
 	}
 
 	/** @return list<string> */
@@ -97,7 +111,8 @@ final class ProspectiveReleaseOperations {
 		string $tag,
 		string $fingerprint,
 		string $channel,
-		string $nonce
+		string $nonce,
+		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL
 	): array {
 		$outcome = static fn ( string $code, bool $successful, array $data = array() ): array => array(
 			'type'       => in_array( $type, array( 'plugin', 'theme' ), true ) ? $type : 'plugin',
@@ -126,7 +141,7 @@ final class ProspectiveReleaseOperations {
 
 			'inspect' => $this->prospective->inspect( $type, $repository, $release_id, $tag, $channel, $nonce ),
 
-			'install' => $this->prospective->install( $type, $repository, $release_id, $tag, $fingerprint, $channel, $nonce ),
+			'install' => $this->prospective->install( $type, $repository, $release_id, $tag, $fingerprint, $channel, $nonce, null, $initial_policy ),
 		};
 		$code       = $result->code();
 		$data       = $this->normalize_prospective_data( $result->data() );
@@ -140,12 +155,17 @@ final class ProspectiveReleaseOperations {
 					|| ! hash_equals( $tag, (string) ( $data['tag'] ?? '' ) ) ) ) ) {
 			return $outcome( 'operation_failed', false );
 		}
-		if ( 'inspect' === $operation && ! $successful && 'release_invalid' === $code && 'digest_missing' === ( $result->data()['rejection_reason'] ?? null ) ) {
-			$data['rejection_reason'] = 'digest_missing';
+		$rejection_reason = $result->data()['rejection_reason'] ?? null;
+		if ( 'inspect' === $operation
+			&& ! $successful
+			&& 'release_invalid' === $code
+			&& is_string( $rejection_reason )
+			&& in_array( $rejection_reason, self::INSPECTION_REJECTION_REASONS, true ) ) {
+			$data['rejection_reason'] = $rejection_reason;
 		}
 
 		if ( 'inspect' === $operation && $successful ) {
-			$data['install_nonce'] = wp_create_nonce( $this->nonce_action( 'install', $type ) );
+			$data['install_nonce'] = wp_create_nonce( $this->nonce_action( 'install', $type, $initial_policy ) );
 		}
 
 		return $outcome( $code, $successful, $data );

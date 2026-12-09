@@ -399,6 +399,74 @@
 	}
 }
 
+.ran-booster-admin .ran-booster-release-pane--create {
+	min-block-size: 0;
+	padding-block: var(--ran-booster-space-14) 0;
+}
+
+.ran-booster-admin .ran-booster-release-picker-field {
+	display: grid;
+	gap: var(--ran-booster-space-4);
+	min-inline-size: 0;
+}
+
+.ran-booster-admin .ran-booster-release-picker-field > label {
+	display: block;
+	margin-block-end: var(--ran-booster-field-label-gap);
+	color: var(--ran-booster-text);
+}
+
+.ran-booster-admin .ran-booster-release-picker-field__row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: var(--ran-booster-space-8);
+}
+
+.ran-booster-admin .ran-booster-release-picker-field select {
+	inline-size: 100%;
+	max-inline-size: none;
+}
+
+.ran-booster-admin
+	.ran-booster-release-picker-field
+	select[aria-invalid="true"] {
+	border-color: var(--wpds-color-stroke-interactive-error);
+}
+
+.ran-booster-admin
+	.ran-booster-release-picker-field
+	select[aria-invalid="true"]:hover,
+.ran-booster-admin
+	.ran-booster-release-picker-field
+	select[aria-invalid="true"]:focus {
+	border-color: var(--wpds-color-stroke-interactive-error-active);
+}
+
+.ran-booster-admin .ran-booster-release-picker-field .description {
+	margin-block: var(--ran-booster-space-4) 0;
+	color: var(--ran-booster-text-subtle);
+	font-size: var(--ran-booster-font-size-sm);
+}
+
+.ran-booster-admin .ran-booster-release-check-failure {
+	margin-block-start: var(--ran-booster-space-8);
+}
+
+.ran-booster-admin .ran-booster-release-check-failure__actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-8);
+	margin-block-start: var(--ran-booster-space-8);
+}
+
+.ran-booster-admin .ran-booster-release-advanced-disclosure,
+.ran-booster-admin [data-ran-booster-ui-disclosure="package-release-advanced"],
+.ran-booster-admin [data-ran-booster-ui-disclosure="package-branch-advanced"] {
+	margin-block-start: var(--ran-booster-space-16);
+}
+
 .ran-booster-release-setup-guide__content {
 	display: grid;
 	gap: var(--ran-booster-space-12);

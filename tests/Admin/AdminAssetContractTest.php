@@ -1448,17 +1448,17 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringNotContainsString( 'package-webhook-setup', $css );
 	}
 
-	public function test_package_source_repository_guidance_is_a_shared_static_notice(): void {
+	public function test_package_source_repository_guidance_is_muted_waiting_copy(): void {
 		$view     = $this->source( 'views/packages/source-choices.php' );
 		$settings = $this->asset( 'ran-booster/65-package-settings.css' );
 
-		self::assertStringContainsString( '<div class="notice notice-info inline ran-booster-package-source__guidance ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info" data-ran-booster-source-repository-guidance', $view );
-		self::assertStringContainsString( "\\RAN\\Admin\\Component\\NoticeIcon::print_intent( 'info' )", $view );
-		self::assertStringNotContainsString( '<p class="ran-booster-package-source__guidance"', $view );
+		self::assertStringContainsString( '<p class="ran-booster-package-source__guidance" data-ran-booster-source-repository-guidance', $view );
+		self::assertStringContainsString( "esc_html_e( 'Choose a source once the repository is found.', 'ran-booster' )", $view );
+		self::assertStringNotContainsString( 'ran-wp-ui-notice', $view );
 		$hook_start = (int) strpos( $view, 'data-ran-booster-source-repository-guidance' );
-		$notice     = substr( $view, $hook_start, (int) strpos( $view, "\n", $hook_start ) - $hook_start );
-		self::assertStringNotContainsString( 'role=', $notice );
-		self::assertStringNotContainsString( 'aria-live', $notice );
+		$guidance   = substr( $view, $hook_start, (int) strpos( $view, "\n", $hook_start ) - $hook_start );
+		self::assertStringNotContainsString( 'role=', $guidance );
+		self::assertStringNotContainsString( 'aria-live', $guidance );
 		$rule_start = (int) strpos( $settings, '.ran-booster-admin .ran-booster-package-source__guidance {' );
 		$rule       = substr( $settings, $rule_start, (int) strpos( $settings, '}', $rule_start ) - $rule_start );
 		self::assertStringNotContainsString( 'border-inline-start', $rule );

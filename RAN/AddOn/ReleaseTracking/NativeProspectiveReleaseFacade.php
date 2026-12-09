@@ -47,6 +47,19 @@ use Throwable;
  * @phpstan-import-type DecodedRepositoryRequest from PackageRepositoryRequestResolver
  */
 final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
+	/** @var list<string> */
+	private const INSPECTION_REJECTION_REASONS = array(
+		'digest_missing',
+		'package_asset_missing',
+		'package_asset_ambiguous',
+		'package_header_missing',
+		'package_header_invalid',
+		'package_header_ambiguous',
+		'release_version_mismatch',
+		'package_identity_mismatch',
+		'release_identity_mismatch',
+	);
+
 	private readonly ProspectiveReleaseCandidateReader $candidate_reader;
 	private RepositorySourceGuard $source_guard;
 
@@ -278,9 +291,11 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			);
 
 			if ( $release_id !== $inspection->provider_release_id
-				|| ! hash_equals( $tag, $inspection->tag )
-				|| ! $this->valid_package_identity( $type, $inspection->package_root, $inspection->main_file ) ) {
+				|| ! hash_equals( $tag, $inspection->tag ) ) {
 				throw RepositoryReleaseInspectionRejected::invalid_release();
+			}
+			if ( ! $this->valid_package_identity( $type, $inspection->package_root, $inspection->main_file ) ) {
+				throw RepositoryReleaseInspectionRejected::incompatible( 'package_identity_mismatch' );
 			}
 
 			$details_url = $capabilities['metadata']->release_details_url( $reference, $inspection->tag );
@@ -306,8 +321,11 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 					RepositoryReleaseInspectionRejected::INCOMPATIBLE => 'release_invalid',
 					default => 'unable_to_check',
 				},
-				RepositoryReleaseInspectionRejected::INCOMPATIBLE === $rejection->reason && 'digest_missing' === $rejection->detail
-					? array( 'rejection_reason' => 'digest_missing' ) : array()
+				RepositoryReleaseInspectionRejected::INCOMPATIBLE === $rejection->reason
+				&& is_string( $rejection->detail )
+				&& in_array( $rejection->detail, self::INSPECTION_REJECTION_REASONS, true )
+					? array( 'rejection_reason' => $rejection->detail )
+					: array()
 			);
 		} catch ( Throwable $failure ) {
 			BoosterLogger::log_provider_failure(

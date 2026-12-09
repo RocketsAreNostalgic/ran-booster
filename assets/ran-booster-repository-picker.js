@@ -315,17 +315,26 @@
 		return true;
 	}
 
-	function dispatchRepositoryContextChanged(form, reason) {
+	function dispatchRepositoryContextChanged(form, reason, extra) {
 		if (!form || typeof window.CustomEvent !== 'function') {
 			return;
 		}
 
+		const detail = Object.assign(
+			{
+				reason,
+				found:
+					form.getAttribute?.('data-ran-booster-repository-found') ===
+					'1',
+				repository: null,
+			},
+			extra && typeof extra === 'object' ? extra : null
+		);
+
 		form.dispatchEvent(
 			new window.CustomEvent('ran-booster:repository-context-changed', {
 				bubbles: true,
-				detail: {
-					reason,
-				},
+				detail,
 			})
 		);
 	}
@@ -1197,7 +1206,8 @@
 			window.ranBoosterAnnounce(text, 'polite');
 		}
 
-		function showLookupFound(els) {
+		function showLookupFound(form, els) {
+			form?.setAttribute?.('data-ran-booster-repository-found', '1');
 			if (!els.lookupStatus) {
 				return;
 			}
@@ -1593,6 +1603,7 @@
 			response,
 			fallbackMode
 		) {
+			form?.setAttribute?.('data-ran-booster-repository-found', '0');
 			const data =
 				response && typeof response.data === 'object'
 					? response.data
@@ -1646,6 +1657,10 @@
 
 			hideInlinePanel(form, els);
 			showLookupNoticeError(els, getErrorMessage(response, fallbackMode));
+			dispatchRepositoryContextChanged(form, 'lookup', {
+				found: false,
+				repository: null,
+			});
 		}
 
 		function renderRepositories(
@@ -1793,8 +1808,11 @@
 				state.hasRunForValue = repositoryInput.value.trim();
 				state.lastMode = 'lookup';
 				state.lastProvider = repository.provider || '';
-				showLookupFound(els);
-				dispatchRepositoryContextChanged(form, 'picker');
+				showLookupFound(form, els);
+				dispatchRepositoryContextChanged(form, 'picker', {
+					found: true,
+					repository,
+				});
 				repositoryInput.focus?.();
 			}
 		}
@@ -1817,6 +1835,7 @@
 			hideInlinePanel(form, els);
 
 			if (!isValidRepositoryFormat(rawValue)) {
+				form?.setAttribute?.('data-ran-booster-repository-found', '0');
 				state.hasRunForValue = rawValue;
 				state.lastMode = 'lookup';
 				state.lastProvider = provider.code;
@@ -1873,6 +1892,10 @@
 
 					const repo = response.data.repository;
 					if (repo.provider !== providerCode) {
+						form?.setAttribute?.(
+							'data-ran-booster-repository-found',
+							'0'
+						);
 						showLookupNoticeError(
 							els,
 							__(
@@ -1880,6 +1903,10 @@
 								'ran-booster'
 							)
 						);
+						dispatchRepositoryContextChanged(form, 'lookup', {
+							found: false,
+							repository: null,
+						});
 						return;
 					}
 
@@ -1916,8 +1943,11 @@
 						notifyBranchAutoChange(form, branchInput);
 					}
 
-					showLookupFound(els);
-					dispatchRepositoryContextChanged(form, 'lookup');
+					showLookupFound(form, els);
+					dispatchRepositoryContextChanged(form, 'lookup', {
+						found: true,
+						repository: repo,
+					});
 				},
 				function (response) {
 					const currentProvider = getFormProvider(form);
@@ -1978,6 +2008,7 @@
 			state.loadedRepositories = null;
 			state.partialResultMessage = '';
 
+			form?.setAttribute?.('data-ran-booster-repository-found', '0');
 			clearLookupStatus(els);
 			clearFieldValidityError(els.repositoryInput, els.repositoryError);
 			clearFieldValidityError(els.credentialInput, els.credentialError);
@@ -2119,6 +2150,7 @@
 				return;
 			}
 
+			form?.setAttribute?.('data-ran-booster-repository-found', '0');
 			const state = getLookupState(form);
 			state.hasRunForValue = value;
 			state.lastMode = 'lookup';
@@ -2275,6 +2307,7 @@
 			}
 
 			if (clearSelection) {
+				form?.setAttribute?.('data-ran-booster-repository-found', '0');
 				const providerRepositoryIdInput = findFormControl(
 					form,
 					'.ran-booster-provider-repository-id-input'
@@ -2317,7 +2350,10 @@
 					els.credentialError
 				);
 				hideInlinePanel(form, els);
-				dispatchRepositoryContextChanged(form, 'provider');
+				dispatchRepositoryContextChanged(form, 'provider', {
+					found: false,
+					repository: null,
+				});
 			}
 		}
 
@@ -2680,6 +2716,10 @@
 							return;
 						}
 						++singleLookupSequence;
+						form.setAttribute?.(
+							'data-ran-booster-repository-found',
+							'0'
+						);
 						const identityInput = form.querySelector(
 							'.ran-booster-provider-repository-id-input'
 						);
@@ -2716,7 +2756,10 @@
 							els.repositoryError
 						);
 						clearLookupStatus(els);
-						dispatchRepositoryContextChanged(form, 'repository');
+						dispatchRepositoryContextChanged(form, 'repository', {
+							found: false,
+							repository: null,
+						});
 					},
 					{ signal: listeners.signal }
 				);

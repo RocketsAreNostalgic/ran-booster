@@ -1374,6 +1374,14 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			array( 'release_invalid', RepositoryReleaseInspectionRejected::invalid_release(), array() ),
 			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible(), array() ),
 			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'digest_missing' ), array( 'rejection_reason' => 'digest_missing' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_asset_missing' ), array( 'rejection_reason' => 'package_asset_missing' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_asset_ambiguous' ), array( 'rejection_reason' => 'package_asset_ambiguous' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_header_missing' ), array( 'rejection_reason' => 'package_header_missing' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_header_invalid' ), array( 'rejection_reason' => 'package_header_invalid' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_header_ambiguous' ), array( 'rejection_reason' => 'package_header_ambiguous' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'release_version_mismatch' ), array( 'rejection_reason' => 'release_version_mismatch' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_identity_mismatch' ), array( 'rejection_reason' => 'package_identity_mismatch' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'release_identity_mismatch' ), array( 'rejection_reason' => 'release_identity_mismatch' ) ),
 			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'future_reason' ), array() ),
 			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'digest_missing_remote_suffix' ), array() ),
 			array( 'unable_to_check', new RuntimeException( 'provider-secret-message' ), array() ),
@@ -1454,6 +1462,9 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			$result     = $facade->inspect( $type, $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
 			self::assertSame( $accepted, $result->successful(), $type . ':' . strlen( $inspection->package_root . '/' . $main_file ) );
 			self::assertSame( $accepted ? 'release_ready' : 'release_invalid', $result->code() );
+			if ( ! $accepted ) {
+				self::assertSame( array( 'rejection_reason' => 'package_identity_mismatch' ), $result->data() );
+			}
 			self::assertSame( $accepted ? 1 : 0, ProspectiveRepositoryProvider::$metadata_calls );
 			ProspectiveRepositoryProvider::$metadata_calls = 0;
 		}

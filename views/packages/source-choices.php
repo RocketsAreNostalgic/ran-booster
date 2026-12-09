@@ -21,24 +21,29 @@ if ( ! is_array( $package_source_choices ) || array() === $package_source_choice
 			),
 			$package_view->get_admin_url()
 		);
-	$package_source_choices = $package_view->get_source_choice_defaults( $page_url, true );
+	$package_source_choices = $package_view->get_source_choice_defaults( $page_url, true, $source_choice_mode );
+}
+
+$source_repository_found = isset( $repository_found ) ? true === $repository_found : ! empty( $package_repository_ready );
+$ordered_source_choices  = $package_source_choices;
+if ( 'create' === $source_choice_mode && isset( $ordered_source_choices['release_asset'], $ordered_source_choices['branch'] ) ) {
+	$ordered_source_choices = array(
+		'release_asset' => $ordered_source_choices['release_asset'],
+		'branch'        => $ordered_source_choices['branch'],
+	) + $ordered_source_choices;
 }
 
 ?>
 <legend class="screen-reader-text"><?php esc_html_e( 'Update source', 'ran-booster' ); ?></legend>
 <div class="ran-booster-package-source<?php echo 'edit' === $source_choice_mode ? ' ran-booster-package-source--navigation' : ''; ?>">
 	<?php if ( 'edit' !== $source_choice_mode ) { ?>
-	<div class="ran-booster-package-source__header">
-		<h4 id="ran-booster-package-source-heading" class="ran-booster-section__title ran-booster-section__title--sub"><?php esc_html_e( 'Update source', 'ran-booster' ); ?></h4>
-		<p class="ran-booster-section__description"><?php esc_html_e( 'Selecting it does not install the package.', 'ran-booster' ); ?></p>
-		<div class="notice notice-info inline ran-booster-package-source__guidance ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info" data-ran-booster-source-repository-guidance <?php echo ! empty( $package_repository_ready ) ? 'hidden' : ''; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'Choose a repository first.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?></div>
-	</div>
+		<p class="ran-booster-package-source__guidance" data-ran-booster-source-repository-guidance<?php echo $source_repository_found ? ' hidden' : ''; ?>><?php esc_html_e( 'Choose a source once the repository is found.', 'ran-booster' ); ?></p>
 	<?php } ?>
 	<div class="ran-booster-source-choices<?php echo 'edit' === $source_choice_mode ? esc_attr( ' ran-booster-source-choices--navigation ' . \RAN\Admin\Component\SectionTabs::STRIP_CLASS ) : ''; ?>"<?php echo 'edit' === $source_choice_mode ? ' role="navigation" aria-label="' . esc_attr( __( 'Update source settings', 'ran-booster' ) ) . '"' : ''; ?>>
 		<?php if ( 'edit' === $source_choice_mode ) { ?>
 			<ul class="<?php echo esc_attr( \RAN\Admin\Component\SectionTabs::LIST_CLASS ); ?>">
 		<?php } ?>
-		<?php foreach ( $package_source_choices as $source_key => $source_choice ) { ?>
+		<?php foreach ( $ordered_source_choices as $source_key => $source_choice ) { ?>
 			<?php
 			$is_selected          = $source_key === $package_source_view;
 			$is_current           = 'edit' === $source_choice_mode && isset( $package_current_source ) && $source_key === $package_current_source;
@@ -65,9 +70,15 @@ if ( ! is_array( $package_source_choices ) || array() === $package_source_choice
 					<span class="ran-booster-source-choice__radio" aria-hidden="true"></span>
 				<?php } ?>
 				<span class="ran-booster-source-choice__content">
-					<strong id="<?php echo esc_attr( $tab_id . '-heading' ); ?>" data-ran-booster-source-heading><?php echo esc_html( $source_heading ); ?></strong>
 					<?php if ( 'create' === $source_choice_mode ) { ?>
+						<span class="ran-booster-source-choice__header">
+							<strong id="<?php echo esc_attr( $tab_id . '-heading' ); ?>" data-ran-booster-source-heading><?php echo esc_html( $source_heading ); ?></strong>
+							<span class="ran-booster-source-choice__badge" data-ran-booster-source-badge hidden></span>
+						</span>
 						<small data-ran-booster-source-description><?php echo esc_html( $source_choice['description'] ); ?></small>
+						<span class="ran-booster-source-choice__meta" data-ran-booster-source-meta hidden></span>
+					<?php } else { ?>
+						<strong id="<?php echo esc_attr( $tab_id . '-heading' ); ?>" data-ran-booster-source-heading><?php echo esc_html( $source_heading ); ?></strong>
 					<?php } ?>
 				</span>
 				<?php if ( $is_current ) { ?>

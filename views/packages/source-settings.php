@@ -14,6 +14,7 @@ defined( 'WPINC' ) || die;
 $package_source_mode      = isset( $package_source_mode ) && 'create' === $package_source_mode ? 'create' : 'edit';
 $is_package_edit          = 'edit' === $package_source_mode;
 $branch_settings_inactive = $is_package_edit && $release_managed;
+$source_repository_found  = isset( $repository_found ) ? true === $repository_found : ! empty( $package_repository_ready );
 
 ob_start();
 foreach ( $package_advanced_sections as $package_advanced_section ) {
@@ -25,7 +26,7 @@ $package_advanced_sections_markup = (string) ob_get_clean();
 
 ob_start();
 ?>
-<fieldset class="ran-booster-package-source-shell" data-ran-booster-source-controls <?php disabled( ! $is_package_edit && ! $package_mutation_available ); ?>>
+<fieldset class="ran-booster-package-source-shell" data-ran-booster-source-controls <?php disabled( ! $is_package_edit && ( ! $package_mutation_available || ! $source_repository_found ) ); ?>>
 	<?php
 	if ( ! $is_package_edit ) {
 		require __DIR__ . '/source-choices.php';
@@ -110,7 +111,21 @@ ob_start();
 			</div>
 			<?php
 		} else {
-			echo $branch_settings_fields_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core branch and subdirectory field templates escape every value.
+			$branch_advanced_open = ! empty( $has_subdirectory_error )
+				|| ( isset( $subdirectory_value ) && is_string( $subdirectory_value ) && '' !== trim( $subdirectory_value ) )
+				|| str_contains( $branch_settings_fields_html, 'aria-invalid="true"' );
+			?>
+			<div data-ran-booster-ui-disclosure="package-branch-advanced" data-ran-booster-ui-disclosure-density="compact">
+				<details id="ran-booster-branch-advanced-disclosure" class="ran-booster-settings-disclosure ran-booster-branch-settings-disclosure ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure<?php echo $branch_advanced_open ? ' open data-ran-booster-force-open' : ''; ?>>
+					<summary>
+						<h4 id="ran-booster-branch-advanced-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Advanced: branch and subfolder', 'ran-booster' ); ?></h4>
+					</summary>
+					<div data-ran-booster-ui-disclosure-content class="ran-booster-settings-disclosure__body ran-booster-disclosure__body">
+						<?php echo $branch_settings_fields_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core branch and subdirectory field templates escape every value. ?>
+					</div>
+				</details>
+			</div>
+			<?php
 		}
 		?>
 	</div>
@@ -123,7 +138,16 @@ ob_start();
 unset( $package_field_form );
 $package_advanced_body = (string) ob_get_clean();
 if ( ! $is_package_edit ) {
-	require __DIR__ . '/advanced-source-settings.php';
+	?>
+	<section id="ran-booster-advanced-source-settings" class="ran-booster-settings-section ran-booster-package-source-section" aria-labelledby="ran-booster-package-source-heading">
+		<header class="ran-booster-settings-section__header">
+			<h3 id="ran-booster-package-source-heading" class="ran-booster-section__title"><?php esc_html_e( 'Update source', 'ran-booster' ); ?></h3>
+		</header>
+		<div class="ran-booster-settings-section__body">
+			<?php echo $package_advanced_body; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core and bounded registered add-ons rendered this body. ?>
+		</div>
+	</section>
+	<?php
 	return;
 }
 

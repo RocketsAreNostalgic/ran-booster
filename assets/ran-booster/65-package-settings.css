@@ -34,11 +34,6 @@
 	gap: var(--ran-booster-space-22);
 }
 
-.ran-booster-admin .ran-booster-package-settings--create {
-	grid-template-columns: minmax(0, 1fr);
-	max-inline-size: 790px;
-}
-
 .ran-booster-admin .ran-booster-package-settings__main {
 	min-inline-size: 0;
 }
@@ -99,13 +94,25 @@
 }
 
 .ran-booster-admin .ran-booster-package-source__guidance {
-	margin-block: var(--ran-booster-space-10) 0;
+	margin-block: 0 var(--ran-booster-space-14);
+	color: var(--ran-booster-text-subtle);
+	font-size: var(--ran-booster-font-size-sm);
+}
+
+.ran-booster-admin .ran-booster-package-source__guidance[hidden] {
+	display: none;
 }
 
 .ran-booster-admin
 	.ran-booster-package-source-shell:disabled
 	.ran-booster-source-choices {
 	opacity: 0.62;
+}
+
+.ran-booster-admin
+	.ran-booster-package-source-shell:disabled
+	.ran-booster-source-choice {
+	cursor: not-allowed;
 }
 
 .ran-booster-admin .ran-booster-source-choices {
@@ -371,6 +378,18 @@
 	content: "";
 }
 
+.ran-booster-source-choice__header {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--ran-booster-space-8);
+}
+
+.ran-booster-source-choice__badge[hidden],
+.ran-booster-source-choice__meta[hidden] {
+	display: none;
+}
+
 .ran-booster-source-choice strong,
 .ran-booster-source-choice small,
 .ran-booster-source-choice__meta {
@@ -421,9 +440,15 @@
 
 .ran-booster-admin [data-ran-booster-branch-fields][hidden],
 .ran-booster-admin [data-ran-booster-branch-install-actions][hidden],
+.ran-booster-admin [data-ran-booster-branch-link-choice][hidden],
+.ran-booster-admin [data-ran-booster-release-install-error][hidden],
 .ran-booster-admin [data-ran-booster-source-pane][hidden],
 .ran-booster-admin [data-ran-booster-release-setup][hidden] {
 	display: none !important;
+}
+
+.ran-booster-admin [data-ran-booster-release-install-error] {
+	margin-block: var(--ran-booster-space-16) 0;
 }
 
 .ran-booster-admin .ran-booster-settings-field {
@@ -660,6 +685,11 @@
 	min-inline-size: 0;
 	flex: none;
 	padding: var(--ran-booster-space-16);
+}
+
+.ran-booster-admin .ran-booster-package-summary > [hidden],
+.ran-booster-admin .ran-booster-package-summary [hidden] {
+	display: none;
 }
 
 .ran-booster-admin .ran-booster-package-summary__value {

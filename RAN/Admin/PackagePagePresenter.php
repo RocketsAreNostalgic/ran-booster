@@ -728,7 +728,30 @@ final class PackagePagePresenter {
 	}
 
 	/** @return array<string, array<string, mixed>> */
-	public function get_source_choice_defaults( string $page_url, bool $fallback = false ): array {
+	public function get_source_choice_defaults( string $page_url, bool $fallback = false, string $mode = 'edit' ): array {
+		if ( 'create' === $mode ) {
+			return array(
+				'release_asset' => array(
+					'key'               => 'release_asset',
+					'heading'           => __( 'Releases', 'ran-booster' ),
+					'description'       => __( 'Deploy published releases.', 'ran-booster' ),
+					'url'               => '',
+					'disabled'          => true,
+					'hydrated'          => false,
+					'client_hydratable' => false,
+				),
+				'branch'        => array(
+					'key'               => 'branch',
+					'heading'           => __( 'Branch', 'ran-booster' ),
+					'description'       => __( "Follows the repository's default branch. Deploy manually or on Push-to-Deploy.", 'ran-booster' ),
+					'url'               => add_query_arg( 'source_view', 'branch', $page_url ),
+					'disabled'          => false,
+					'hydrated'          => true,
+					'client_hydratable' => false,
+				),
+			);
+		}
+
 		return array(
 			'branch'        => array(
 				'key'               => 'branch',
@@ -774,7 +797,7 @@ final class PackagePagePresenter {
 		$page_url   = null === $projection
 			? add_query_arg( 'page', $this->get_create_page_slug(), $this->get_admin_url() )
 			: $projection->settings_url();
-		$base       = $this->get_source_choice_defaults( $page_url );
+		$base       = $this->get_source_choice_defaults( $page_url, false, $mode );
 		if ( null !== $package && PackageSource::BRANCH !== $package->get_source() && PackageSourceGate::pauses( PackageSource::BRANCH ) ) {
 			// Returning a release package to its branch would be refused.
 			$base['branch']['disabled']    = true;

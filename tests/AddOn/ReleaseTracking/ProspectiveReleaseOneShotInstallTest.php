@@ -175,7 +175,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		self::assertSame( 'v1.2.3', Recorder::fired()[0]['release_tag'] ?? null );
 	}
 
-	public function test_one_shot_theme_and_internal_repository_install_both_succeed_with_fingerprint(): void {
+	public function test_one_shot_theme_install_succeeds_with_fingerprint(): void {
 		$plugins  = new OneShotPluginRepository();
 		$executor = new OneShotExecutor();
 		$lock     = new OneShotUpdaterLock();
@@ -207,15 +207,13 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		);
 
 		$facade = $this->facade( $plugins, $executor, $provider, $lock, themes: $themes );
-		$result = $facade->install_one_shot_for_repository(
+		$result = $facade->install_one_shot(
 			'theme',
-			'gh',
-			'owner/example',
+			$this->repository_request( expected_repository_id: '123456789' ),
 			'99',
 			'v2.0.0-beta.1',
 			'prerelease',
-			null,
-			'123456789',
+			'valid-nonce',
 			'example-theme',
 			DeploymentPolicy::DISABLED
 		);
@@ -295,7 +293,14 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 			'manage_options'   => true,
 			'activate_plugins' => false,
 		);
-		$credentialed                             = $facade->install_one_shot_for_repository( 'plugin', 'gh', 'owner/example', '42', 'v1.2.3', 'stable', 'saved-profile' );
+		$credentialed                             = $facade->install_one_shot(
+			'plugin',
+			$this->repository_request( credential_id: 'saved-profile' ),
+			'42',
+			'v1.2.3',
+			'stable',
+			'valid-nonce'
+		);
 		self::assertFalse( $credentialed->successful() );
 		self::assertSame( 'forbidden', $credentialed->code() );
 		unset( $GLOBALS['ran_booster_test_capabilities'] );
@@ -327,13 +332,10 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		$facade   = $this->facade( $plugins, $executor, $provider );
 
 		$one_shot = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
-		$internal = $facade->install_one_shot_for_repository( 'plugin', 'gh', 'owner/example', '42', 'v1.2.3', 'stable' );
 
 		self::assertFalse( $one_shot->successful() );
 		self::assertSame( 'unsupported_provider', $one_shot->code() );
 		self::assertSame( array(), $one_shot->data() );
-		self::assertFalse( $internal->successful() );
-		self::assertSame( 'unsupported_provider', $internal->code() );
 		self::assertSame( 0, $provider->resolve_calls );
 		self::assertSame( 0, $executor->install_calls );
 
@@ -357,7 +359,14 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		$provider = new OneShotReleaseProvider( repository_id: 'repo-current' );
 		$facade   = $this->facade( $plugins, $executor, $provider );
 
-		$reassigned = $facade->install_one_shot_for_repository( 'plugin', 'gh', 'owner/example', '42', 'v1.2.3', 'stable', null, 'repo-expected' );
+		$reassigned = $facade->install_one_shot(
+			'plugin',
+			$this->repository_request( expected_repository_id: 'repo-expected' ),
+			'42',
+			'v1.2.3',
+			'stable',
+			'valid-nonce'
+		);
 		self::assertFalse( $reassigned->successful() );
 		self::assertSame( 'install_failed', $reassigned->code() );
 		self::assertSame( 0, $provider->one_shot_acquire_calls );
@@ -551,7 +560,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		}
 	}
 
-	public function test_one_shot_missing_header_identifies_other_package_type_on_browser_path_only(): void {
+	public function test_one_shot_missing_header_identifies_other_package_type(): void {
 		$plugins                   = new OneShotPluginRepository();
 		$executor                  = new OneShotExecutor( $plugins );
 		$provider                  = new OneShotReleaseProvider();
@@ -563,12 +572,6 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		self::assertFalse( $browser->successful() );
 		self::assertSame( 'release_invalid', $browser->code() );
 		self::assertSame( array( 'rejection_reason' => 'package_type_mismatch' ), $browser->data() );
-		self::assertSame( 1, $provider->inspection_calls );
-
-		$internal = $facade->install_one_shot_for_repository( 'plugin', 'gh', 'owner/example', '42', 'v1.2.3', 'stable' );
-		self::assertFalse( $internal->successful() );
-		self::assertSame( 'release_invalid', $internal->code() );
-		self::assertSame( array( 'rejection_reason' => 'package_header_missing' ), $internal->data() );
 		self::assertSame( 1, $provider->inspection_calls );
 		self::assertSame( 0, $executor->install_calls );
 	}
@@ -757,13 +760,18 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 	}
 
 	/** @return array<string, string> */
-	private function repository_request(): array {
-		return array(
+	private function repository_request( string $credential_id = '', string $expected_repository_id = '' ): array {
+		$request = array(
 			'provider'      => 'gh',
 			'repository'    => 'owner/example',
-			'credential_id' => '',
+			'credential_id' => $credential_id,
 			'branch'        => 'main',
 		);
+		if ( '' !== $expected_repository_id ) {
+			$request['provider_repository_id'] = $expected_repository_id;
+		}
+
+		return $request;
 	}
 }
 

@@ -748,11 +748,11 @@ twice with no operator review step between the two requests.
   adopted the capability (including API 15 providers before #1472) fail closed
   with `unsupported_provider` before repository resolution or mutation.
 - **Additive prospective facade path:**
-  `NativeProspectiveReleaseFacade::install_one_shot()` (and internal
-  `install_one_shot_for_repository()`) sits alongside the unchanged `inspect()`
-  and `install()` methods, using a distinct `install_one_shot` nonce scope bound
-  to package type, optional expected identifier and initial deployment policy so
-  a reviewed-install nonce cannot bypass expected-fingerprint verification.
+  `NativeProspectiveReleaseFacade::install_one_shot()` sits alongside the
+  unchanged `inspect()` and `install()` methods, using a distinct
+  `install_one_shot` nonce scope bound to package type, optional expected
+  identifier and initial deployment policy so a reviewed-install nonce cannot
+  bypass expected-fingerprint verification.
 - **Preserved invariants (PU-007, PU-023, PU-024):**
   - Fresh single-request acquisition and full verification every time (live
     stable repository identity, exact release ID/tag/channel, single ZIP,

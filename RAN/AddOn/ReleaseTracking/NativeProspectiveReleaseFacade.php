@@ -75,10 +75,8 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	 * @var list<string>
 	 */
 	public const ONE_SHOT_REJECTION_REASONS = array(
-		'digest_missing',
+		...self::INSPECTION_REJECTION_REASONS,
 		'download_digest_mismatch',
-		'package_asset_missing',
-		'package_asset_ambiguous',
 		'package_archive_too_large',
 		'package_archive_size_invalid',
 		'package_archive_unreadable',
@@ -86,17 +84,10 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		'package_archive_path_unsafe',
 		'package_archive_path_duplicate',
 		'package_archive_root_invalid',
-		'package_header_missing',
-		'package_header_invalid',
-		'package_header_ambiguous',
 		'package_update_uri_missing',
 		'package_update_uri_invalid',
 		'package_compatibility_invalid',
 		'release_version_invalid',
-		'release_version_mismatch',
-		'package_identity_mismatch',
-		'release_identity_mismatch',
-		'package_type_mismatch',
 	);
 
 	private readonly ProspectiveReleaseCandidateReader $candidate_reader;
@@ -509,38 +500,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			return ProspectiveReleaseResult::failure( 'install_failed' );
 		}
 
-		return $this->run_install_one_shot( $acquirer, $type, $decoded, $release_id, $tag, $channel, $expected_identifier, $initial_policy, true );
-	}
-
-	/**
-	 * Internal typed one-shot release installation for Core callers without browser CSRF nonces or form arrays.
-	 *
-	 * @internal
-	 * @param 'stable'|'prerelease' $channel
-	 */
-	public function install_one_shot_for_repository(
-		string $type,
-		string $provider,
-		string $repository,
-		string $release_id,
-		string $tag,
-		string $channel,
-		?string $credential_id = null,
-		?string $expected_repository_id = null,
-		?string $expected_identifier = null,
-		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL,
-		bool $public_picker = false
-	): ProspectiveReleaseResult {
-		$refusal = $this->admit( 'install_one_shot', $type, $channel, self::uses_credential( $credential_id ), null, $release_id, $tag, null, $expected_identifier, $initial_policy );
-		if ( null !== $refusal ) {
-			return $refusal;
-		}
-		$acquirer = $this->admit_one_shot_install_provider( $provider );
-		if ( $acquirer instanceof ProspectiveReleaseResult ) {
-			return $acquirer;
-		}
-
-		return $this->run_install_one_shot( $acquirer, $type, self::target( $provider, $repository, $credential_id, $expected_repository_id, $public_picker ), $release_id, $tag, $channel, $expected_identifier, $initial_policy, false );
+		return $this->run_install_one_shot( $acquirer, $type, $decoded, $release_id, $tag, $channel, $expected_identifier, $initial_policy );
 	}
 
 	/**
@@ -608,8 +568,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		string $tag,
 		string $channel,
 		?string $expected_identifier,
-		DeploymentPolicy $initial_policy,
-		bool $name_other_type
+		DeploymentPolicy $initial_policy
 	): ProspectiveReleaseResult {
 		$descriptor = $this->resolve_install_descriptor( $type, $target );
 		if ( $descriptor instanceof ProspectiveReleaseResult ) {
@@ -626,7 +585,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				$channel
 			);
 		} catch ( RepositoryReleaseAcquisitionRejected $rejection ) {
-			return $this->one_shot_acquisition_rejected( $type, $target['provider'], $repository_reference, $release_id, $tag, $channel, $rejection, $name_other_type );
+			return $this->one_shot_acquisition_rejected( $type, $target['provider'], $repository_reference, $release_id, $tag, $channel, $rejection );
 		} catch ( Throwable $failure ) {
 			BoosterLogger::log_provider_failure(
 				'release acquisition failed',
@@ -676,8 +635,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		string $release_id,
 		string $tag,
 		string $channel,
-		RepositoryReleaseAcquisitionRejected $rejection,
-		bool $name_other_type
+		RepositoryReleaseAcquisitionRejected $rejection
 	): ProspectiveReleaseResult {
 		if ( RepositoryReleaseAcquisitionRejected::CLEANUP_FAILED === $rejection->reason ) {
 			return $this->refused( $type, 'installation_cleanup_failed' );
@@ -697,7 +655,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			$detail = $rejection->detail;
 		}
 
-		if ( $name_other_type && 'package_header_missing' === $detail ) {
+		if ( 'package_header_missing' === $detail ) {
 			$inspector = $this->release_inspector( $provider );
 			if ( null !== $inspector && $this->holds_other_type( $inspector, $type, $reference, $release_id, $tag, $channel ) ) {
 				$detail = 'package_type_mismatch';

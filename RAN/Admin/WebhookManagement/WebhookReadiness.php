@@ -617,23 +617,14 @@ final class WebhookReadiness {
 		int $branch_repository_count,
 		int $verified_branch_repository_count
 	): array {
-		$verified_label = sprintf(
-			/* translators: 1: number of verified Branch repositories, 2: total number of Branch repositories. */
-			__( '%1$d of %2$d Branch repositories verified', 'ran-booster' ),
-			$verified_branch_repository_count,
-			$branch_repository_count
-		);
-
-		if ( 0 >= $branch_repository_count ) {
-			return array(
-				'state'          => 'neutral',
-				'summary'        => __( 'No Branch repositories yet', 'ran-booster' ),
-				'badge'          => __( 'No Branch repositories', 'ran-booster' ),
-				'badge_intent'   => 'none',
-				'open'           => false,
-				'verified_label' => __( 'No Branch repositories', 'ran-booster' ),
+		$verified_label = 0 >= $branch_repository_count
+			? __( 'No Branch repositories', 'ran-booster' )
+			: sprintf(
+				/* translators: 1: number of verified Branch repositories, 2: total number of Branch repositories. */
+				__( '%1$d of %2$d Branch repositories verified', 'ran-booster' ),
+				$verified_branch_repository_count,
+				$branch_repository_count
 			);
-		}
 
 		if ( ! $provider_capable || ! $site_ready ) {
 			return array(
@@ -659,6 +650,17 @@ final class WebhookReadiness {
 				'badge'          => __( 'Not ready', 'ran-booster' ),
 				'badge_intent'   => 'medium',
 				'open'           => true,
+				'verified_label' => $verified_label,
+			);
+		}
+
+		if ( 0 >= $branch_repository_count ) {
+			return array(
+				'state'          => 'neutral',
+				'summary'        => __( 'No Branch repositories yet', 'ran-booster' ),
+				'badge'          => __( 'No Branch repositories', 'ran-booster' ),
+				'badge_intent'   => 'none',
+				'open'           => false,
 				'verified_label' => $verified_label,
 			);
 		}

@@ -3,15 +3,15 @@
 Open **Booster → Settings** after Extensions. It remains available with skipped
 onboarding or unavailable credential storage. It is not a horizontal shell tab.
 
-Settings groups Appearance and Core updates under General preferences, and
-keeps History and Download limits together. With JavaScript, each switch saves
-only its own preference automatically. History and Download limits retain
-explicit **Save changes**. One bottom action area keeps a
+Settings groups Appearance, Core updates and Branch sources under General
+preferences, and keeps History and Download limits together. With JavaScript,
+each switch saves only its own preference automatically. History and Download
+limits retain explicit **Save changes**. One bottom action area keeps a
 persistent pending indicator beside Save; toggle confirmations do not clear it.
 The indicator clears after confirmed numeric persistence or reversion to the
 confirmed baseline. It does not time out or dismiss edits.
 
-The two General switches use native checkbox controls, with a clickable label
+The General switches use native checkbox controls, with a clickable label
 above each switch and an adjacent badge showing the confirmed preference.
 Pending changes do not change that badge. The shared adapter uses `UIRoot` and
 `Badge` from `@wordpress/ui` for these badges, and `Notice` for Settings errors;
@@ -38,7 +38,7 @@ than automatically overwriting that administrator's value. Confirmed current
 state does not identify which uncertain request committed.
 
 The existing nonautoloaded General option contains one revision per fixed scope
-(five today). Every accepted save advances the affected revision, including an
+(four today). Every accepted save advances the affected revision, including an
 unchanged request, and creates the option on a site that has never saved. This is
 a deliberate simplicity trade-off, not an ABA defence: a no-op write cannot
 overwrite another change, and its fence is advanced only so that every committed
@@ -52,8 +52,8 @@ the first save. Settings never saves on load, blur or a timer, so these costs
 occur only when someone presses Save or flips a switch. Skipping no-op writes was
 considered and left out because it changes the "one accepted save, one revision
 step" contract without a user-visible gain.
-Legacy full-form submissions advance every known scope except the two source
-overrides, each of which is saved only on its own. Confirmed management
+Legacy full-form submissions advance every known scope except the Branch sources
+override, which is saved only on its own. Confirmed management
 clearing writes and advances only when a saved GitHub-hide request exists, and
 then advances that scope. Scope tokens preserve
 raw value presence/type. The existing management and option locks, strict input
@@ -97,15 +97,13 @@ expansion limit may be stricter. GitHub release inspection, installation and
 managed updates also receive the compressed limit. Extension and Blueprint archive limits remain
 independent.
 
-Two source overrides, one for branch sources and one for the pre-release
-(Preview) track, each in its own scope. On a site that is not a development site,
-each source is paused until its own override is on: manual and automatic updates,
-reinstalls, branch installs
-and switches into either source, including Blueprint imports and Portability
-adoptions, are refused, and a push is accepted and recorded
-as paused. Check now still works; Check releases on a paused Preview track reads
-as updates off. Stable releases are never paused, and Booster's own updates are
-outside this setting. Nothing is paused on a development site. When
+One source override governs **Branch sources** in its own scope. On a site that
+is not a development site, branch sources are paused until this override is on:
+manual and automatic updates, reinstalls, branch installs and switches into
+Branch, including Blueprint imports and Portability adoptions, are refused, and
+a push is accepted and recorded as paused. Check now still works. Published
+releases (both Stable and Preview tracks) and Booster's own updates are never
+paused by this setting. Nothing is paused on a development site. When
 `WP_ENVIRONMENT_TYPE` is set, as a constant or an environment variable (the two
 sources `wp_get_environment_type()` reads), it decides alone: `local` or
 `development` is a development site, and `production`, `staging` or any other
@@ -113,26 +111,32 @@ value is not, whatever the home address. When it is not set, a home host that is
 loopback, `localhost`, or ends in `.localhost`, `.test` or `.local` is a
 development site. This decides only the pause; whether a Git provider can reach
 the site is decided by its webhook URL alone.
-`RAN_BOOSTER_ALLOW_BRANCH_SOURCES`, set to `true` or `false`, wins over the
-saved value and locks that setting; any other value counts as off. A saved "on"
-records the home address it was turned on for, ignoring the scheme, an optional
-leading `www.` on a multi-label host (for example `www.example.com` and
-`example.com`, but not `www.com`), and a trailing slash, and lapses when that
-address changes so a database copied to another site arrives with Branch
-sources off. It has its own revision counter; a document saved before it
-existed reads that counter as 0. Turning it off clears cached plugin and theme
-update offers. General preferences shows it as Allow branch sources (Branch
-sources), saved on its own, and each save writes one log line with its outcome.
-An "on" switch names the address it is bound to, a lapsed one reads "Turned
-off: the site address changed.", one set by its constant is locked and reads
-"Set in configuration." On a development site it is shown on and locked, ahead
-of any constant, and a save cannot change it; the saved value is kept and
-applies again if the site stops being a development site.
+`RAN_BOOSTER_ALLOW_BRANCH_SOURCES` in `wp-config.php`, set to `true` (to keep
+an environment on) or `false` (to lock production off regardless of database
+copies), wins over the saved value and locks that setting; any other value
+counts as off. A saved "on" is bound to the site's address, ignoring the
+`http`/`https` scheme, a leading `www.` on a multi-label host (for example
+`www.example.com` and `example.com`, but not `www.com`) and a trailing slash.
+A database copied from staging to live therefore arrives with Branch sources
+off. Overview shows a Needs attention entry while Branch packages are paused,
+until you turn the setting on again for the live address. It has its own
+revision counter; a document
+saved before it existed reads that counter as 0. Turning it off clears cached
+plugin and theme update offers. General preferences shows it as Allow branch
+sources (Branch sources), saved on its own, and each save writes one log line
+with its outcome. An "on" switch names the address it is bound to, a lapsed one
+reads "Turned off: the site address changed.", one set by its constant is locked
+and reads "Set in configuration." On a development site it is shown on and
+locked, ahead of any constant, and a save cannot change it; the saved value is
+kept and applies again if the site stops being a development site.
 
 Published releases (both Stable and Preview tracks) are never paused by a site
-setting. Installing an older release from a package's release list requires
-Updates set to Manual (switching from Branch to an older release needs only its
-confirmation).
+setting, and Preview releases work on every site via **Include preview
+releases** on the package. Installing an older release from a package's release
+list requires **Updates** set to `Manual` plus confirming the `"I understand the
+database won't be rolled back."` checkbox at the moment of choice, because replacing code cannot roll back
+database schema or option changes (switching from Branch to an older release
+needs only its confirmation).
 
 Hide GitHub UI requires another locally admitted provider, no managed GitHub
 packages (including Disabled/release/branch records), no active custom replacement

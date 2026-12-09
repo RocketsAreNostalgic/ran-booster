@@ -400,6 +400,9 @@
 			if (isBusy && error) {
 				error.hidden = true;
 			}
+			if (isBusy && announcement) {
+				announcement.textContent = '';
+			}
 		}
 
 		function activityUrl(value, filter) {
@@ -595,16 +598,36 @@
 						} else {
 							loadOlder.parentElement?.remove();
 						}
-						if (announcement) {
-							announcement.textContent = exhausted
-								? __(
-										'No older activity is available.',
-										'ran-booster'
+						if (exhausted) {
+							if (announcement) {
+								announcement.setAttribute(
+									'class',
+									'description ran-booster-activity__exhausted'
+								);
+								announcement.textContent = __(
+									'No older activity is available.',
+									'ran-booster'
+								);
+								if (hadFocus) {
+									announcement.setAttribute('tabindex', '-1');
+									announcement.focus?.({
+										preventScroll: true,
+									});
+								}
+							}
+						} else {
+							if (announcement) {
+								announcement.textContent = __(
+									'Older activity loaded.',
+									'ran-booster'
+								);
+							}
+							if (!next && hadFocus) {
+								incomingRows[0]
+									?.querySelector?.(
+										'a[href], button, [role="button"], summary'
 									)
-								: __('Older activity loaded.', 'ran-booster');
-							announcement.hidden = false;
-							if (hadFocus) {
-								announcement.focus?.({ preventScroll: true });
+									?.focus?.({ preventScroll: true });
 							}
 						}
 					} catch {

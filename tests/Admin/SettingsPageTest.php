@@ -771,6 +771,11 @@ final class SettingsPageTest extends TestCase {
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@class="description" and starts-with(., "Paused:")])' ) );
 		self::assertSame( 'Paused: 1 plugin', (string) $xpath->evaluate( 'string(' . $form( 'branch_sources' ) . $paused . ')' ), 'A zero part is dropped.' );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( 'branch_sources' ) . $paused . '/a[contains(@href, "page=ran-booster-plugins&attention=paused") and .="1 plugin"])' ) );
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(' . $form( 'branch_sources' ) . '/fieldset/div[@id="ran-booster-branch-sources-help"]/following-sibling::*[1][self::p and @class="description" and starts-with(., "Paused:")]/following-sibling::*[1][self::div and @class="ran-booster-settings__configuration"])' ),
+			'The Paused line sits directly below the status line and above Configuration constants.'
+		);
 		$bindings['paused_counts']['branch_sources']['plugin'] = 0;
 		$xpath = $this->general_view( $bindings );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $form( 'branch_sources' ) . $paused . ')' ), 'Nothing paused by a switch shows no line.' );
@@ -783,6 +788,11 @@ final class SettingsPageTest extends TestCase {
 		self::assertSame( 'warning', $xpath->evaluate( 'string(//*[@id="ran-booster-branch-sources-help"]/@data-ran-booster-ui-notice-intent)' ), 'A lapsed Branch sources notice renders with warning intent.' );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-branch-sources-help" and contains(concat(" ", normalize-space(@class), " "), " notice-warning ") and contains(concat(" ", normalize-space(@class), " "), " is-warning ")])' ) );
 		self::assertSame( 'Off', trim( (string) $xpath->evaluate( 'string(' . $form( 'branch_sources' ) . '//span[@data-ran-booster-toggle-status])' ) ) );
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(' . $form( 'branch_sources' ) . '/fieldset/div[@id="ran-booster-branch-sources-help"]/following-sibling::*[1][self::p and @class="description" and starts-with(., "Paused:")]/following-sibling::*[1][self::div and @class="ran-booster-settings__configuration"])' ),
+			'A lapsed Branch sources switch keeps the Paused line directly below the warning notice and above Configuration constants.'
+		);
 
 		// The store reports it forced on and locked on a development site.
 		$bindings['development_site']                   = true;

@@ -60,7 +60,13 @@ function element(attributes = {}) {
 
 function activityRow(id, open = false) {
 	const row = element({ 'data-ran-booster-activity-row': String(id) });
+	const summary = element();
 	row.details = { open };
+	row.summary = summary;
+	row.querySelector = (selector) =>
+		selector === 'a[href], button, [role="button"], summary'
+			? summary
+			: null;
 	return row;
 }
 
@@ -90,7 +96,7 @@ function activityRoot({
 	}
 	const progress = element();
 	const error = element();
-	const announcement = element();
+	const announcement = element({ class: 'screen-reader-text' });
 	const exhaustedMessage = exhausted ? element() : null;
 	let runner = hasRunner
 		? element({
@@ -101,7 +107,6 @@ function activityRoot({
 	const table = element();
 	progress.hidden = true;
 	error.hidden = true;
-	announcement.hidden = true;
 	const provider = { value: selectedProvider };
 	const subject = { value: selectedPackage };
 	const root = element();
@@ -281,23 +286,38 @@ async function settle() {
 }
 
 test('Load older appends the next 25 Activity rows without replacing open details or existing nodes', async () => {
+	const firstPage = responseRoot();
+	const finalPage = responseRoot({
+		cursor: null,
+		rows: Array.from({ length: 5 }, (_, index) => String(index + 51)),
+	});
 	const fixture = environment(
 		[successfulResponse(), successfulResponse()],
-		[
-			responseRoot(),
-			responseRoot({
-				cursor: null,
-				rows: Array.from({ length: 5 }, (_, index) =>
-					String(index + 51)
-				),
-			}),
-		]
+		[firstPage, finalPage]
 	);
 	initialize(fixture);
 	const firstRow = fixture.initial.list.children[0];
+	fixture.initial.loadOlder.ownerDocument.activeElement =
+		fixture.initial.loadOlder;
 
 	assert.equal(fixture.initial.loadOlder.trigger('click'), true);
 	await settle();
+	// More pages remain: screen-reader-only announcement updates without stealing focus from Load older activity.
+	assert.equal(
+		fixture.initial.announcement.textContent,
+		'Older activity loaded.'
+	);
+	assert.equal(
+		fixture.initial.announcement.getAttribute('class'),
+		'screen-reader-text'
+	);
+	assert.equal(fixture.initial.announcement.getAttribute('tabindex'), null);
+	assert.equal(fixture.initial.announcement.focused, undefined);
+	assert.equal(
+		fixture.initial.loadOlder.ownerDocument.activeElement,
+		fixture.initial.loadOlder
+	);
+
 	assert.equal(fixture.initial.loadOlder.trigger('click'), true);
 	await settle();
 
@@ -319,6 +339,18 @@ test('Load older appends the next 25 Activity rows without replacing open detail
 		cursor(50)
 	);
 	assert.equal(fixture.initial.loadOlder.parentElement.removed, true);
+	// Final page removes Load older activity: announcement stays screen-reader-only and focus moves to the first appended row's control.
+	assert.equal(
+		fixture.initial.announcement.textContent,
+		'Older activity loaded.'
+	);
+	assert.equal(
+		fixture.initial.announcement.getAttribute('class'),
+		'screen-reader-text'
+	);
+	assert.equal(fixture.initial.announcement.getAttribute('tabindex'), null);
+	assert.equal(fixture.initial.announcement.focused, undefined);
+	assert.equal(finalPage.list.children[0].summary.focused, true);
 	assert.equal(fixture.requests[0].method, 'GET');
 	assert.equal(fixture.requests[0].context.source, fixture.initial.loadOlder);
 	assert.equal(fixture.requests[0].context.target, fixture.initial.root);
@@ -488,6 +520,14 @@ test('Load older removes its exhausted control and announces the final appended 
 
 	assert.equal(fixture.initial.list.children.length, 25);
 	assert.equal(fixture.initial.loadOlder.parentElement.removed, true);
-	assert.equal(fixture.initial.announcement.hidden, false);
+	assert.equal(
+		fixture.initial.announcement.textContent,
+		'No older activity is available.'
+	);
+	assert.equal(
+		fixture.initial.announcement.getAttribute('class'),
+		'description ran-booster-activity__exhausted'
+	);
+	assert.equal(fixture.initial.announcement.getAttribute('tabindex'), '-1');
 	assert.equal(fixture.initial.announcement.focused, true);
 });

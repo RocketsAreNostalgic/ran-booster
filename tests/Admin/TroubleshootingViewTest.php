@@ -1775,7 +1775,10 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-activity-row="9007199254740993"', $html );
 		self::assertStringContainsString( 'data-ran-booster-activity-load-older', $html );
 		self::assertStringContainsString( 'data-ran-booster-activity-progress', $html );
-		self::assertStringContainsString( 'data-ran-booster-activity-announcement', $html );
+		self::assertStringContainsString(
+			'<p class="screen-reader-text" data-ran-booster-activity-announcement role="status" aria-live="polite"></p>',
+			$html
+		);
 		self::assertStringContainsString( 'data-ran-booster-activity-error role="alert" tabindex="-1"', $html );
 		self::assertStringContainsString( '<th scope="col" class="ran-booster-attempt-table__subject">Subject</th>', $html );
 		self::assertStringContainsString( '<th scope="col" class="ran-booster-attempt-table__source">Source</th>', $html );

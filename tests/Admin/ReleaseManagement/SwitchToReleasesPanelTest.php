@@ -655,6 +655,61 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		return $request;
 	}
 
+	public function test_policy_disabled_and_forced_off_render_warning_notice_with_updates_link_and_plain_tooltip(): void {
+		$package = new PackageProjection( 'branch', 'plugin' );
+
+		$disabled_controls = ReleaseManagementFixture::controls(
+			new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'branch', 'plugin', deployment_policy: 'disabled' ) )
+		);
+		ob_start();
+		$disabled_controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
+		$disabled_html = (string) ob_get_clean();
+
+		self::assertMatchesRegularExpression(
+			'/<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>Updates are disabled for this package\. Set <a href="#ran-booster-deployment-policy">Updates<\/a> to Manual to switch\.<\/p>/s',
+			$disabled_html
+		);
+		self::assertStringContainsString(
+			'<span id="ran-booster-release-use-releases-reason" class="ran-booster-reason-tooltip__bubble" role="tooltip" data-ran-booster-use-releases-reason hidden>Updates are disabled for this package. Set Updates to Manual to switch.</span>',
+			$disabled_html
+		);
+		$notice_pos = strpos( $disabled_html, 'href="#ran-booster-deployment-policy">Updates</a>' );
+		$gates_pos  = strpos( $disabled_html, 'data-ran-booster-switch-readiness-list' );
+		self::assertIsInt( $notice_pos );
+		self::assertIsInt( $gates_pos );
+		self::assertTrue( $notice_pos < $gates_pos, 'Blocked warning notice must appear above the readiness list.' );
+
+		$forced_controls = ReleaseManagementFixture::controls(
+			new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'branch', 'plugin', deployment_policy: 'manual' ) ),
+			updates_forced_off: static fn (): bool => true
+		);
+		ob_start();
+		$forced_controls->render_advanced_source_section( 'edit', 'plugin', 'branch', $package, $package->settings_url() );
+		$forced_html = (string) ob_get_clean();
+
+		self::assertMatchesRegularExpression(
+			'/<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>Updates are turned off by this site&#039;s configuration, so this package can&#039;t switch to releases\.<\/p>/s',
+			$forced_html
+		);
+		self::assertStringNotContainsString( 'href="#ran-booster-deployment-policy"', $forced_html );
+
+		// When the repository changed identity, the disclosure is disabled and omits the policy-disabled notice.
+		ob_start();
+		( new ReleaseManagementDisplay() )->render_settings(
+			$package,
+			ReleaseManagementFixture::status( 'branch', 'plugin', deployment_policy: 'disabled' ),
+			$package->settings_url(),
+			'stable',
+			array(),
+			repository_state: array(
+				'blocked'   => true,
+				'notice_id' => 'ran-booster-branch-saved-repository-status',
+			)
+		);
+		$changed_html = (string) ob_get_clean();
+		self::assertStringNotContainsString( 'href="#ran-booster-deployment-policy"', $changed_html );
+	}
+
 	public function test_uninstall_local_data_remover_lists_switch_to_releases_check_option(): void {
 		$reflection = new \ReflectionClass( LocalDataRemover::class );
 		$options    = $reflection->getConstant( 'OPTION_NAMES' );

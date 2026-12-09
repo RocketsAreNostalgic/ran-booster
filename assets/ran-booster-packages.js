@@ -7,6 +7,7 @@
 	const submittedPackageFingerprints = new WeakMap();
 
 	document.addEventListener('click', handlePackageReinstallClick, true);
+	document.addEventListener('click', handleDeploymentPolicyFocusClick);
 	document.addEventListener(
 		'invalid',
 		(event) => {
@@ -1376,6 +1377,32 @@
 					true
 				);
 			});
+	}
+
+	function handleDeploymentPolicyFocusClick(event) {
+		if (
+			event.defaultPrevented ||
+			event.metaKey ||
+			event.ctrlKey ||
+			event.shiftKey ||
+			event.altKey ||
+			(typeof event.button === 'number' && event.button !== 0)
+		) {
+			return;
+		}
+		const link = event.target?.closest?.(
+			'a[href="#ran-booster-deployment-policy"]'
+		);
+		if (!link) {
+			return;
+		}
+		const target = document.getElementById('ran-booster-deployment-policy');
+		if (!target) {
+			return;
+		}
+		event.preventDefault();
+		target.scrollIntoView?.({ block: 'center' });
+		target.focus?.({ preventScroll: true });
 	}
 
 	function initPackageOperationControls() {

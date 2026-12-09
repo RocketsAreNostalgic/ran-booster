@@ -4005,28 +4005,40 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'aria-disabled="false">Use branch', $ready_html );
 		self::assertStringNotContainsString( 'ran-booster-release-switch-actions__summary', $ready_html );
 
-		// Policy disabled blocks Use branch with explicit Set Updates to Manual guidance.
+		// Policy disabled blocks Use branch with a warning notice linking to #ran-booster-deployment-policy and plain-text tooltip.
 		$disabled_controls = ReleaseManagementFixture::controls(
 			new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', deployment_policy: 'disabled' ) )
 		);
 		ob_start();
 		$disabled_controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
 		$disabled_html = (string) ob_get_clean();
-		self::assertStringContainsString( 'Set Updates to Manual to switch.', $disabled_html );
+		self::assertStringNotContainsString( 'ran-booster-release-switch-actions__summary', $disabled_html );
+		self::assertMatchesRegularExpression(
+			'/<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>Updates are disabled for this package\. Set <a href="#ran-booster-deployment-policy">Updates<\/a> to Manual to switch\.<\/p>/s',
+			$disabled_html
+		);
+		self::assertStringContainsString(
+			'<span id="ran-booster-release-return-reason" class="ran-booster-reason-tooltip__bubble" role="tooltip" hidden>Updates are disabled for this package. Set Updates to Manual to switch.</span>',
+			$disabled_html
+		);
 		self::assertStringContainsString( 'aria-disabled="true"', $disabled_html );
 		self::assertStringNotContainsString( 'data-ran-booster-return-preflight-action=', $disabled_html );
 
-		// Provider unavailable blocks Use branch.
+		// Provider unavailable blocks Use branch with a warning notice.
 		$unavail_tracking                            = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
 		$unavail_tracking->return_provider_available = false;
 		$unavail_controls                            = ReleaseManagementFixture::controls( $unavail_tracking );
 		ob_start();
 		$unavail_controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
 		$unavail_html = (string) ob_get_clean();
-		self::assertStringContainsString( 'branch archive support is unavailable', $unavail_html );
+		self::assertStringNotContainsString( 'ran-booster-release-switch-actions__summary', $unavail_html );
+		self::assertMatchesRegularExpression(
+			'/data-ran-booster-ui-notice-intent="warning">\s*<div[^>]*>\s*<p>The Git provider or its branch archive support is unavailable, so this package can&#039;t switch to Branch\.<\/p>/s',
+			$unavail_html
+		);
 		self::assertStringContainsString( 'aria-disabled="true"', $unavail_html );
 
-		// Updates forced off (DISALLOW_FILE_MODS) blocks Use branch.
+		// Updates forced off (DISALLOW_FILE_MODS) blocks Use branch with a warning notice.
 		$forced_controls = ReleaseManagementFixture::controls(
 			new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) ),
 			updates_forced_off: static fn (): bool => true
@@ -4034,8 +4046,54 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		ob_start();
 		$forced_controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
 		$forced_html = (string) ob_get_clean();
-		self::assertStringContainsString( 'Updates are turned off by this site&#039;s configuration', $forced_html );
+		self::assertStringNotContainsString( 'ran-booster-release-switch-actions__summary', $forced_html );
+		self::assertMatchesRegularExpression(
+			'/data-ran-booster-ui-notice-intent="warning">\s*<div[^>]*>\s*<p>Updates are turned off by this site&#039;s configuration, so this package can&#039;t switch to Branch\.<\/p>/s',
+			$forced_html
+		);
 		self::assertStringContainsString( 'aria-disabled="true"', $forced_html );
+
+		// Branch sources paused by a site setting renders a warning notice.
+		$previous_environment                         = $GLOBALS['ran_booster_test_environment_type'] ?? null;
+		$GLOBALS['ran_booster_test_environment_type'] = 'production';
+		try {
+			ob_start();
+			$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+			$paused_html = (string) ob_get_clean();
+		} finally {
+			if ( null === $previous_environment ) {
+				unset( $GLOBALS['ran_booster_test_environment_type'] );
+			} else {
+				$GLOBALS['ran_booster_test_environment_type'] = $previous_environment;
+			}
+		}
+		self::assertStringNotContainsString( 'ran-booster-release-switch-actions__summary', $paused_html );
+		self::assertMatchesRegularExpression(
+			'/data-ran-booster-ui-notice-intent="warning">\s*<div[^>]*>\s*<p>Updates are paused by a site setting, so this package can&#039;t switch to Branch\.<\/p>/s',
+			$paused_html
+		);
+
+		// Missing transition controls (! $enabled) renders only one warning notice, not two.
+		ob_start();
+		( new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay() )->render_settings(
+			$package,
+			ReleaseManagementFixture::status( 'release_asset' ),
+			$package->settings_url(),
+			'stable',
+			array()
+		);
+		$unavail_controls_html = (string) ob_get_clean();
+		$return_panel_start    = strpos( $unavail_controls_html, 'data-ran-booster-switch-to-branch-panel' );
+		$readiness_start       = strpos( $unavail_controls_html, 'data-ran-booster-ui-disclosure="package-release-readiness"' );
+		self::assertIsInt( $return_panel_start );
+		self::assertIsInt( $readiness_start );
+		$return_panel_html = substr( $unavail_controls_html, $return_panel_start, $readiness_start - $return_panel_start );
+		self::assertSame( 1, substr_count( $return_panel_html, 'data-ran-booster-ui-notice-intent="warning"' ) );
+		self::assertStringNotContainsString( 'ran-booster-release-switch-actions__summary', $return_panel_html );
+		self::assertStringContainsString(
+			'<span id="ran-booster-release-return-reason" class="ran-booster-reason-tooltip__bubble" role="tooltip" hidden>Branch cannot be selected because source transition controls are temporarily unavailable.</span>',
+			$return_panel_html
+		);
 	}
 
 	public function test_return_preflight_ajax_validates_inputs_and_signs_confirmation_payload(): void {

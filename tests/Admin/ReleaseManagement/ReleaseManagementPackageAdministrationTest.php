@@ -1366,12 +1366,97 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 
 		self::assertStringNotContainsString( 'data-ran-booster-managed-release-native-update>', $html );
 		self::assertStringNotContainsString( 'data-ran-booster-managed-release-native-update-url=', $html );
-		self::assertStringContainsString( 'data-ran-booster-managed-release-wordpress-url="https://example.test/wp-admin/plugins.php"', $html );
+		self::assertStringContainsString( 'data-ran-booster-managed-release-wordpress-url="https://example.test/wp-admin/plugins.php?s=Example%20Plugin"', $html );
+
+		$theme_controls = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'theme' ) ) );
+		$theme_package  = new PackageProjection( 'release_asset', 'theme' );
+		ob_start();
+		$theme_controls->render_advanced_source_section( 'edit', 'theme', 'release_asset', $theme_package, $theme_package->settings_url() );
+		$theme_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'data-ran-booster-managed-release-wordpress-url="https://example.test/wp-admin/themes.php?search=Example%20Theme"', $theme_html );
+
+		$make_named_package = static function ( string $type, string $display_name ): \RAN\Admin\PackageDisplayProjection {
+			return new class( $type, $display_name ) implements \RAN\Admin\PackageDisplayProjection {
+				public function __construct(
+					private readonly string $type_value,
+					private readonly string $display_name_value
+				) {
+				}
+
+				public function type(): string {
+					return $this->type_value;
+				}
+
+				public function identifier(): string {
+					return 'theme' === $this->type_value ? 'example-theme' : 'example/example.php';
+				}
+
+				public function display_name(): string {
+					return $this->display_name_value;
+				}
+
+				public function source(): string {
+					return 'release_asset';
+				}
+
+				public function settings_url(): string {
+					return 'https://example.test/wp-admin/admin.php?page='
+						. ( 'theme' === $this->type_value ? 'ran-booster-themes' : 'ran-booster-plugins' )
+						. '&package=' . rawurlencode( $this->identifier() );
+				}
+
+				public function source_revision(): int {
+					return 3;
+				}
+			};
+		};
+
+		$special_name    = 'Acme & Sons + More #1';
+		$special_encoded = rawurlencode( $special_name );
+		$special_plugin  = $make_named_package( 'plugin', $special_name );
+		ob_start();
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $special_plugin, $special_plugin->settings_url() );
+		$special_plugin_html = (string) ob_get_clean();
+		self::assertStringContainsString(
+			'data-ran-booster-managed-release-wordpress-url="https://example.test/wp-admin/plugins.php?s=' . $special_encoded . '"',
+			$special_plugin_html
+		);
+
+		$special_theme = $make_named_package( 'theme', $special_name );
+		ob_start();
+		$theme_controls->render_advanced_source_section( 'edit', 'theme', 'release_asset', $special_theme, $special_theme->settings_url() );
+		$special_theme_html = (string) ob_get_clean();
+		self::assertStringContainsString(
+			'data-ran-booster-managed-release-wordpress-url="https://example.test/wp-admin/themes.php?search=' . $special_encoded . '"',
+			$special_theme_html
+		);
+
+		$blank_plugin = $make_named_package( 'plugin', '   ' );
+		ob_start();
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $blank_plugin, $blank_plugin->settings_url() );
+		$blank_plugin_html = (string) ob_get_clean();
+		self::assertStringContainsString(
+			'data-ran-booster-managed-release-wordpress-url="https://example.test/wp-admin/plugins.php"',
+			$blank_plugin_html
+		);
+
+		$blank_theme = $make_named_package( 'theme', '' );
+		ob_start();
+		$theme_controls->render_advanced_source_section( 'edit', 'theme', 'release_asset', $blank_theme, $blank_theme->settings_url() );
+		$blank_theme_html = (string) ob_get_clean();
+		self::assertStringContainsString(
+			'data-ran-booster-managed-release-wordpress-url="https://example.test/wp-admin/themes.php"',
+			$blank_theme_html
+		);
+
 		$GLOBALS['ran_booster_release_management_test_multisite'] = true;
 		try {
 			ob_start();
 			$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
 			$network_html = (string) ob_get_clean();
+			ob_start();
+			$theme_controls->render_advanced_source_section( 'edit', 'theme', 'release_asset', $theme_package, $theme_package->settings_url() );
+			$network_theme_html = (string) ob_get_clean();
 			$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array( 'manage_network_plugins' );
 			ob_start();
 			$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
@@ -1379,7 +1464,8 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		} finally {
 			unset( $GLOBALS['ran_booster_release_management_test_multisite'], $GLOBALS['ran_booster_release_management_test_denied_capabilities'] );
 		}
-		self::assertStringContainsString( 'data-ran-booster-managed-release-wordpress-url="https://example.test/wp-admin/network/plugins.php"', $network_html );
+		self::assertStringContainsString( 'data-ran-booster-managed-release-wordpress-url="https://example.test/wp-admin/network/plugins.php?s=Example%20Plugin"', $network_html );
+		self::assertStringContainsString( 'data-ran-booster-managed-release-wordpress-url="https://example.test/wp-admin/network/themes.php?s=Example%20Theme"', $network_theme_html );
 		self::assertStringContainsString( 'data-ran-booster-managed-release-wordpress-url=""', $denied_html );
 	}
 

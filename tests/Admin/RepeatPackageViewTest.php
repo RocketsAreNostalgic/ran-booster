@@ -1888,16 +1888,16 @@ final class RepeatPackageViewTest extends TestCase {
 			'manage_network_themes'  => true,
 		);
 
-		// Inactive single-site plugin shows Activate in WordPress with encoded plugin + activate-plugin_ nonce.
+		// Inactive single-site plugin shows Activate in WordPress with encoded plugin, nonce, and display-name search filter.
 		$inactive_html = $render( $plugin_view, $plugin, $full_caps, false, array() );
-		$expected_act  = 'https://example.test/wp-admin/plugins.php?action=activate&amp;plugin=example%2Fexample.php&amp;_wpnonce=' . esc_attr( wp_create_nonce( 'activate-plugin_example/example.php' ) );
+		$expected_act  = 'https://example.test/wp-admin/plugins.php?action=activate&amp;plugin=example%2Fexample.php&amp;_wpnonce=' . esc_attr( wp_create_nonce( 'activate-plugin_example/example.php' ) ) . '&amp;s=Example%20package';
 		self::assertStringContainsString( 'href="' . $expected_act . '">Activate in WordPress</a>', $inactive_html );
 		self::assertStringNotContainsString( '>Activate plugin</a>', $inactive_html );
 		self::assertStringNotContainsString( '>Deactivate in WordPress</a>', $inactive_html );
 
-		// Active single-site plugin shows Deactivate in WordPress with encoded plugin + deactivate-plugin_ nonce.
+		// Active single-site plugin shows Deactivate in WordPress with encoded plugin, nonce, and display-name search filter.
 		$active_html    = $render( $plugin_view, $plugin, $full_caps, false, array( 'example/example.php' ) );
-		$expected_deact = 'https://example.test/wp-admin/plugins.php?action=deactivate&amp;plugin=example%2Fexample.php&amp;_wpnonce=' . esc_attr( wp_create_nonce( 'deactivate-plugin_example/example.php' ) );
+		$expected_deact = 'https://example.test/wp-admin/plugins.php?action=deactivate&amp;plugin=example%2Fexample.php&amp;_wpnonce=' . esc_attr( wp_create_nonce( 'deactivate-plugin_example/example.php' ) ) . '&amp;s=Example%20package';
 		self::assertStringContainsString( 'href="' . $expected_deact . '">Deactivate in WordPress</a>', $active_html );
 		self::assertStringNotContainsString( '>Activate in WordPress</a>', $active_html );
 
@@ -1954,7 +1954,7 @@ final class RepeatPackageViewTest extends TestCase {
 			);
 		}
 
-		// Reserved characters in display names are safely URL-encoded in the filtered WordPress screen links.
+		// Reserved characters in display names are safely URL-encoded in the filtered WordPress screen and activation links.
 		$special_name = 'Acme & Sons + More #1';
 		$plugin->name = $special_name;
 		$encoded      = rawurlencode( $special_name );
@@ -1962,6 +1962,15 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringContainsString(
 			'href="https://example.test/wp-admin/plugins.php?s=' . $encoded . '">Open WordPress Plugins</a>',
 			$special_plug
+		);
+		self::assertStringContainsString(
+			'href="https://example.test/wp-admin/plugins.php?action=activate&amp;plugin=example%2Fexample.php&amp;_wpnonce=' . esc_attr( wp_create_nonce( 'activate-plugin_example/example.php' ) ) . '&amp;s=' . $encoded . '">Activate in WordPress</a>',
+			$special_plug
+		);
+		$special_active_plug = $render( $plugin_view, $plugin, $full_caps, false, array( 'example/example.php' ) );
+		self::assertStringContainsString(
+			'href="https://example.test/wp-admin/plugins.php?action=deactivate&amp;plugin=example%2Fexample.php&amp;_wpnonce=' . esc_attr( wp_create_nonce( 'deactivate-plugin_example/example.php' ) ) . '&amp;s=' . $encoded . '">Deactivate in WordPress</a>',
+			$special_active_plug
 		);
 
 		$theme_view  = PackagePagePresenter::theme();
@@ -1984,6 +1993,29 @@ final class RepeatPackageViewTest extends TestCase {
 			$network_theme_html
 		);
 		self::assertStringNotContainsString( 'action=enable&amp;stylesheet=', $network_theme_html );
+
+		// Blank package name falls back via get_display_name() to the identifier on activate/deactivate links.
+		$fallback_plugin       = $this->package( $plugin_view );
+		$fallback_plugin->name = '   ';
+		$fallback_inactive     = $render( $plugin_view, $fallback_plugin, $full_caps, false, array() );
+		self::assertStringContainsString(
+			'href="https://example.test/wp-admin/plugins.php?action=activate&amp;plugin=example%2Fexample.php&amp;_wpnonce=' . esc_attr( wp_create_nonce( 'activate-plugin_example/example.php' ) ) . '&amp;s=example%2Fexample.php">Activate in WordPress</a>',
+			$fallback_inactive
+		);
+
+		// Truly empty get_display_name() with a valid identifier omits s= from activate/deactivate links.
+		$empty_display_plugin                        = $this->package( $plugin_view );
+		$empty_display_plugin->display_name_override = '   ';
+		$empty_display_inactive                      = $render( $plugin_view, $empty_display_plugin, $full_caps, false, array() );
+		self::assertStringContainsString(
+			'href="https://example.test/wp-admin/plugins.php?action=activate&amp;plugin=example%2Fexample.php&amp;_wpnonce=' . esc_attr( wp_create_nonce( 'activate-plugin_example/example.php' ) ) . '">Activate in WordPress</a>',
+			$empty_display_inactive
+		);
+		$empty_display_active = $render( $plugin_view, $empty_display_plugin, $full_caps, false, array( 'example/example.php' ) );
+		self::assertStringContainsString(
+			'href="https://example.test/wp-admin/plugins.php?action=deactivate&amp;plugin=example%2Fexample.php&amp;_wpnonce=' . esc_attr( wp_create_nonce( 'deactivate-plugin_example/example.php' ) ) . '">Deactivate in WordPress</a>',
+			$empty_display_active
+		);
 
 		// Empty display name and identifier fall back cleanly to the unfiltered WordPress screen URL.
 		$blank_plugin       = new RepeatPackageViewPackage( '' );
@@ -3301,10 +3333,15 @@ final class RepeatPackageViewTest extends TestCase {
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused package fake stays beside shared view coverage.
 final class RepeatPackageViewPackage extends AbstractPackage {
 	public string $name;
-	public string $version = '';
+	public string $version                = '';
+	public ?string $display_name_override = null;
 
 	public function __construct( private readonly string $identifier = '' ) {
 		$this->name = 'Example package';
+	}
+
+	public function get_display_name(): string {
+		return $this->display_name_override ?? parent::get_display_name();
 	}
 
 	public function get_identifier(): mixed {

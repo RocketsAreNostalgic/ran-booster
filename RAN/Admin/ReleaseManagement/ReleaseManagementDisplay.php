@@ -399,7 +399,7 @@ final class ReleaseManagementDisplay {
 					$browse_candidates
 				);
 				?>
-				<?php $this->render_managed_candidate_browser( $status, $nonce_actions, $browser_enabled, null ); ?>
+				<?php $this->render_managed_candidate_browser( $status, $nonce_actions, $browser_enabled, null, $package->display_name() ); ?>
 				<?php if ( '' !== $browse_message || array() !== $browse_candidates ) { ?>
 				<noscript>
 					<?php if ( array() !== $browse_candidates ) { ?>
@@ -1032,13 +1032,19 @@ final class ReleaseManagementDisplay {
 	}
 
 	/** @param array<string,string> $nonce_actions */
-	private function render_managed_candidate_browser( ?ReleaseTrackingStatus $status, array $nonce_actions, bool $enabled, ?string $branch_channel = null ): void {
+	private function render_managed_candidate_browser( ?ReleaseTrackingStatus $status, array $nonce_actions, bool $enabled, ?string $branch_channel = null, string $display_name = '' ): void {
 		$list_nonce      = $enabled ? ( $nonce_actions['list_candidates'] ?? '' ) : '';
 		$inspect_nonce   = $enabled ? ( $nonce_actions['inspect_candidate'] ?? '' ) : '';
 		$screen_is_theme = null !== $status && 'theme' === $status->type();
+		$is_multisite    = is_multisite();
 		$screen_file     = $screen_is_theme ? 'themes.php' : 'plugins.php';
-		$screen_cap      = $screen_is_theme ? ( is_multisite() ? 'manage_network_themes' : 'switch_themes' ) : ( is_multisite() ? 'manage_network_plugins' : 'activate_plugins' );
-		$screen_url      = null === $status || ! current_user_can( $screen_cap ) ? '' : ( is_multisite() ? network_admin_url( $screen_file ) : admin_url( $screen_file ) );
+		$screen_cap      = $screen_is_theme ? ( $is_multisite ? 'manage_network_themes' : 'switch_themes' ) : ( $is_multisite ? 'manage_network_plugins' : 'activate_plugins' );
+		$screen_url      = null === $status || ! current_user_can( $screen_cap ) ? '' : ( $is_multisite ? network_admin_url( $screen_file ) : admin_url( $screen_file ) );
+		$search_term     = trim( $display_name );
+		if ( '' !== $screen_url && '' !== $search_term ) {
+			$search_key = $screen_is_theme && ! $is_multisite ? 'search' : 's';
+			$screen_url = add_query_arg( $search_key, rawurlencode( $search_term ), $screen_url );
+		}
 		?>
 		<div
 			class="ran-booster-managed-release-browser<?php echo null !== $branch_channel ? ' hide-if-no-js' : ''; ?><?php echo $enabled ? '' : ' is-disabled'; ?>"

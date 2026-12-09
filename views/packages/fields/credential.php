@@ -73,6 +73,11 @@ if ( $has_credential_error && $credential_error_editable && '' !== $credential_e
 		if ( '' !== $current_repo && \RAN\Admin\PackageConnectionEligibility::is_supported_repository( $current_repo ) ) {
 			$replace_args['return_repository'] = rawurlencode( $current_repo );
 		}
+		if ( isset( $recovery_identifier ) && is_string( $recovery_identifier ) && '' !== $recovery_identifier ) {
+			$replace_args['return_relink'] = rawurlencode( $recovery_identifier );
+		} elseif ( isset( $connect_identifier ) && is_string( $connect_identifier ) && '' !== $connect_identifier ) {
+			$replace_args['return_connect'] = rawurlencode( $connect_identifier );
+		}
 		$credential_replace_url = add_query_arg( $replace_args, $credentials_base ) . '#ran-booster-credential-editor';
 	}
 }

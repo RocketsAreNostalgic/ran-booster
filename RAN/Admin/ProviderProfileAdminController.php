@@ -1019,6 +1019,17 @@ class ProviderProfileAdminController {
 		if ( '' !== $return_repository && PackageConnectionEligibility::is_supported_repository( $return_repository ) ) {
 			$args['return_repository'] = $return_repository;
 		}
+		$return_target_type = 'ran-booster-themes-create' === $return_page ? 'theme' : 'plugin';
+		$return_relink      = is_string( $request['return_relink'] ?? null ) ? wp_unslash( $request['return_relink'] ) : '';
+		$return_connect     = is_string( $request['return_connect'] ?? null ) ? wp_unslash( $request['return_connect'] ) : '';
+		if ( '' !== $return_relink && PackageConnectionEligibility::is_supported_identifier( $return_target_type, $return_relink ) ) {
+			$args['relink'] = $return_relink;
+		} elseif ( '' !== $return_connect && PackageConnectionEligibility::is_supported_identifier( $return_target_type, $return_connect ) ) {
+			$args['connect'] = $return_connect;
+			if ( isset( $args['return_repository'] ) ) {
+				$args['repository'] = $args['return_repository'];
+			}
+		}
 		$admin_base = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
 
 		return add_query_arg( array_map( 'rawurlencode', $args ), $admin_base );

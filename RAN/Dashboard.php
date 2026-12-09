@@ -1995,7 +1995,14 @@ class Dashboard {
 	private function requested_credential_form( array $provider ): array {
 		$replace_id        = $this->requested_provider_repository_id( 'replace_credential' );
 		$return_page       = $this->requested_install_return_page();
+		$return_type       = 'ran-booster-themes-create' === $return_page ? 'theme' : 'plugin';
 		$return_repository = $this->requested_return_repository();
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only form return context; adoption validates the target and nonce.
+		$raw_return_connect = isset( $_GET['return_connect'] ) && is_string( $_GET['return_connect'] ) ? wp_unslash( $_GET['return_connect'] ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only form return context; adoption validates the target and nonce.
+		$raw_return_relink = isset( $_GET['return_relink'] ) && is_string( $_GET['return_relink'] ) ? wp_unslash( $_GET['return_relink'] ) : '';
+		$return_connect    = '' !== $return_page && PackageConnectionEligibility::is_supported_identifier( $return_type, $raw_return_connect ) ? $raw_return_connect : '';
+		$return_relink     = '' !== $return_page && PackageConnectionEligibility::is_supported_identifier( $return_type, $raw_return_relink ) ? $raw_return_relink : '';
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only form selection; saving still requires the existing capability and nonce checks.
 		$require_secret = '' !== $replace_id && '1' === ( $_GET['require_secret'] ?? null );
 		$form           = array(
@@ -2005,6 +2012,8 @@ class Dashboard {
 			'require_secret'    => $require_secret,
 			'return_page'       => $return_page,
 			'return_repository' => $return_repository,
+			'return_connect'    => '' === $return_relink ? $return_connect : '',
+			'return_relink'     => $return_relink,
 		);
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Only project a failed native save already authorized by ProviderProfileAdminController; never carry its secret or nonce.
 		$request = $_POST['ran_booster'] ?? null;
@@ -2016,16 +2025,24 @@ class Dashboard {
 		if ( ! is_string( $request['id'] ?? null ) || ( '' !== $request['id'] && 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $request['id'] ) ) ) {
 			return $form;
 		}
-		$posted_return_page = is_string( $request['return_page'] ?? null ) ? sanitize_key( wp_unslash( $request['return_page'] ) ) : '';
-		$posted_return_repo = is_string( $request['return_repository'] ?? null ) ? trim( wp_unslash( $request['return_repository'] ) ) : '';
-		$form               = array(
+		$posted_return_page    = is_string( $request['return_page'] ?? null ) ? sanitize_key( wp_unslash( $request['return_page'] ) ) : '';
+		$valid_return_page     = in_array( $posted_return_page, array( 'ran-booster-plugins-create', 'ran-booster-themes-create' ), true ) ? $posted_return_page : '';
+		$posted_return_type    = 'ran-booster-themes-create' === $valid_return_page ? 'theme' : 'plugin';
+		$posted_return_repo    = is_string( $request['return_repository'] ?? null ) ? trim( wp_unslash( $request['return_repository'] ) ) : '';
+		$posted_return_connect = is_string( $request['return_connect'] ?? null ) ? wp_unslash( $request['return_connect'] ) : '';
+		$posted_return_relink  = is_string( $request['return_relink'] ?? null ) ? wp_unslash( $request['return_relink'] ) : '';
+		$valid_return_relink   = '' !== $valid_return_page && PackageConnectionEligibility::is_supported_identifier( $posted_return_type, $posted_return_relink ) ? $posted_return_relink : '';
+		$valid_return_connect  = '' !== $valid_return_page && '' === $valid_return_relink && PackageConnectionEligibility::is_supported_identifier( $posted_return_type, $posted_return_connect ) ? $posted_return_connect : '';
+		$form                  = array(
 			'open'              => true,
 			'draft'             => true,
 			'configuration'     => array(),
 			'self_destruct'     => '1' === ( $request['self_destruct'] ?? null ),
 			'require_secret'    => '1' === ( $request['require_secret'] ?? null ),
-			'return_page'       => in_array( $posted_return_page, array( 'ran-booster-plugins-create', 'ran-booster-themes-create' ), true ) ? $posted_return_page : '',
+			'return_page'       => $valid_return_page,
 			'return_repository' => '' !== $posted_return_repo && PackageConnectionEligibility::is_supported_repository( $posted_return_repo ) ? $posted_return_repo : '',
+			'return_connect'    => $valid_return_connect,
+			'return_relink'     => $valid_return_relink,
 		);
 		foreach ( array( 'id', 'label', 'kind', 'expires_on' ) as $key ) {
 			$form[ $key ] = is_string( $request[ $key ] ?? null ) ? sanitize_text_field( wp_unslash( $request[ $key ] ) ) : '';

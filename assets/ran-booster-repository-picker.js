@@ -528,16 +528,40 @@
 		} else {
 			url.searchParams.set('add_credential', '1');
 		}
-		if (
-			[
-				'ran-booster-plugins-create',
-				'ran-booster-themes-create',
-			].includes(returnPage)
-		) {
+		const hasControlChar = (value) =>
+			Array.from(value).some((ch) => {
+				const code = ch.charCodeAt(0);
+				return code < 32 || code === 127;
+			});
+		const hasReturnPage = [
+			'ran-booster-plugins-create',
+			'ran-booster-themes-create',
+		].includes(returnPage);
+		if (hasReturnPage) {
 			url.searchParams.set('return_page', returnPage);
 		}
 		if (returnRepository && /^[^/\s]+\/[^/\s]+$/.test(returnRepository)) {
 			url.searchParams.set('return_repository', returnRepository);
+		}
+		if (hasReturnPage) {
+			try {
+				const currentUrl = new URL(baseHref || window.location.href);
+				const returnConnect =
+					typeof opts.returnConnect === 'string'
+						? opts.returnConnect
+						: currentUrl.searchParams.get('connect') || '';
+				const returnRelink =
+					typeof opts.returnRelink === 'string'
+						? opts.returnRelink
+						: currentUrl.searchParams.get('relink') || '';
+				if (returnRelink && !hasControlChar(returnRelink)) {
+					url.searchParams.set('return_relink', returnRelink);
+				} else if (returnConnect && !hasControlChar(returnConnect)) {
+					url.searchParams.set('return_connect', returnConnect);
+				}
+			} catch {
+				// Ignore malformed current URLs.
+			}
 		}
 		url.hash = 'ran-booster-credential-editor';
 		return url.toString();
@@ -1543,8 +1567,12 @@
 				},
 				function (response) {
 					const currentProvider = getFormProvider(form);
+					const currentRepository = els.repositoryInput
+						? els.repositoryInput.value.trim()
+						: '';
 					if (
 						sequence !== requestSequence ||
+						currentRepository !== rawValue ||
 						!currentProvider ||
 						currentProvider.code !== providerCode
 					) {
@@ -1609,8 +1637,12 @@
 				},
 				function (response) {
 					const currentProvider = getFormProvider(form);
+					const currentRepository = els.repositoryInput
+						? els.repositoryInput.value.trim()
+						: '';
 					if (
 						sequence !== requestSequence ||
+						currentRepository !== rawValue ||
 						!currentProvider ||
 						currentProvider.code !== providerCode
 					) {
@@ -2331,6 +2363,7 @@
 						if (!form) {
 							return;
 						}
+						++requestSequence;
 						const identityInput = form.querySelector(
 							'.ran-booster-provider-repository-id-input'
 						);

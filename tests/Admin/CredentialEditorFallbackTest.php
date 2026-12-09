@@ -44,7 +44,7 @@ final class CredentialEditorFallbackTest extends TestCase {
 		);
 		try {
 			$request = $this->request( $dashboard );
-			self::assertSame( array( 'open', 'draft', 'configuration', 'self_destruct', 'require_secret', 'return_page', 'return_repository', 'id', 'label', 'kind', 'expires_on' ), array_keys( $request ) );
+			self::assertSame( array( 'open', 'draft', 'configuration', 'self_destruct', 'require_secret', 'return_page', 'return_repository', 'return_connect', 'return_relink', 'id', 'label', 'kind', 'expires_on' ), array_keys( $request ) );
 			self::assertSame( array( 'account' => 'Draft account' ), $request['configuration'] );
 			$form = $this->project( $request );
 			$html = $this->render( $form );
@@ -71,6 +71,8 @@ final class CredentialEditorFallbackTest extends TestCase {
 					'require_secret'    => false,
 					'return_page'       => '',
 					'return_repository' => '',
+					'return_connect'    => '',
+					'return_relink'     => '',
 				),
 				$this->request( $dashboard )
 			);
@@ -101,6 +103,8 @@ final class CredentialEditorFallbackTest extends TestCase {
 						'require_secret'    => false,
 						'return_page'       => '',
 						'return_repository' => '',
+						'return_connect'    => '',
+						'return_relink'     => '',
 					),
 					$this->request( $dashboard )
 				);
@@ -136,6 +140,8 @@ final class CredentialEditorFallbackTest extends TestCase {
 					'require_secret'    => false,
 					'return_page'       => '',
 					'return_repository' => '',
+					'return_connect'    => '',
+					'return_relink'     => '',
 				),
 				$this->request( $dashboard )
 			);

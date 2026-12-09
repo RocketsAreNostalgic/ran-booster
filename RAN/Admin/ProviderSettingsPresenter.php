@@ -2015,6 +2015,8 @@ final readonly class ProviderSettingsPresenter {
 			'require_secret'    => false,
 			'return_page'       => '',
 			'return_repository' => '',
+			'return_connect'    => '',
+			'return_relink'     => '',
 			'field_errors'      => array(),
 		);
 		if ( $file_mods_disabled ) {
@@ -2030,6 +2032,14 @@ final readonly class ProviderSettingsPresenter {
 		if ( is_string( $request['return_repository'] ?? null )
 			&& PackageConnectionEligibility::is_supported_repository( $request['return_repository'] ) ) {
 			$form['return_repository'] = $request['return_repository'];
+		}
+		$return_target_type = 'ran-booster-themes-create' === $form['return_page'] ? 'theme' : 'plugin';
+		if ( '' !== $form['return_page'] && is_string( $request['return_relink'] ?? null )
+			&& PackageConnectionEligibility::is_supported_identifier( $return_target_type, $request['return_relink'] ) ) {
+			$form['return_relink'] = $request['return_relink'];
+		} elseif ( '' !== $form['return_page'] && is_string( $request['return_connect'] ?? null )
+			&& PackageConnectionEligibility::is_supported_identifier( $return_target_type, $request['return_connect'] ) ) {
+			$form['return_connect'] = $request['return_connect'];
 		}
 		if ( $form['draft'] ) {
 			$provider_code        = is_string( $provider['code'] ?? null ) ? $provider['code'] : '';

@@ -1117,6 +1117,84 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		} finally {
 			$_GET = array();
 		}
+
+		// 4. Connect and relink targets survive the credential save redirect, while invalid identifiers are dropped.
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$captured->exchangeArray( array() );
+		try {
+			$controller->manage_credential_profiles(
+				array(
+					'action'            => 'save-access-profile',
+					'provider'          => 'fixture',
+					'label'             => 'Added for connect',
+					'kind'              => 'api-key',
+					'configuration'     => array( 'tenant' => 'deployment' ),
+					'secret'            => 'connect-secret-canary',
+					'return_page'       => 'ran-booster-plugins-create',
+					'return_repository' => 'acme/private-plugin',
+					'return_connect'    => 'acme-plugin/acme-plugin.php',
+				)
+			);
+			self::fail( 'Expected HTMX connect install return to terminate response.' );
+		} catch ( \RuntimeException $terminated ) {
+			self::assertSame( 'INSTALL_RETURN_TERMINATED', $terminated->getMessage() );
+		}
+		$connect_redirect = is_string( $captured['HX-Redirect'] ?? null ) ? $captured['HX-Redirect'] : '';
+		self::assertStringContainsString( 'connect=acme-plugin%2Facme-plugin.php', $connect_redirect );
+		self::assertStringContainsString( 'repository=acme%2Fprivate-plugin', $connect_redirect );
+
+		$captured->exchangeArray( array() );
+		try {
+			$controller->manage_credential_profiles(
+				array(
+					'action'            => 'save-access-profile',
+					'provider'          => 'fixture',
+					'id'                => 'credential_existing',
+					'label'             => 'Existing credential',
+					'kind'              => 'api-key',
+					'configuration'     => array( 'tenant' => 'existing' ),
+					'secret'            => 'relink-secret-canary',
+					'require_secret'    => '1',
+					'return_page'       => 'ran-booster-themes-create',
+					'return_repository' => 'acme/private-theme',
+					'return_relink'     => 'acme-theme',
+				)
+			);
+			self::fail( 'Expected HTMX relink install return to terminate response.' );
+		} catch ( \RuntimeException $terminated ) {
+			self::assertSame( 'INSTALL_RETURN_TERMINATED', $terminated->getMessage() );
+		}
+		$relink_redirect = is_string( $captured['HX-Redirect'] ?? null ) ? $captured['HX-Redirect'] : '';
+		self::assertStringContainsString( 'relink=acme-theme', $relink_redirect );
+		self::assertStringContainsString( 'return_mode=replace', $relink_redirect );
+		self::assertStringNotContainsString( 'credential_saved=', $relink_redirect );
+
+		$captured->exchangeArray( array() );
+		try {
+			$controller->manage_credential_profiles(
+				array(
+					'action'            => 'save-access-profile',
+					'provider'          => 'fixture',
+					'id'                => 'credential_existing',
+					'label'             => 'Existing credential',
+					'kind'              => 'api-key',
+					'configuration'     => array( 'tenant' => 'existing' ),
+					'secret'            => 'invalid-target-canary',
+					'require_secret'    => '1',
+					'return_page'       => 'ran-booster-plugins-create',
+					'return_repository' => 'acme/private-plugin',
+					'return_connect'    => '../evil.php',
+				)
+			);
+			self::fail( 'Expected HTMX invalid-connect return to terminate response.' );
+		} catch ( \RuntimeException $terminated ) {
+			self::assertSame( 'INSTALL_RETURN_TERMINATED', $terminated->getMessage() );
+		} finally {
+			unset( $_SERVER['HTTP_HX_REQUEST'] );
+		}
+		$invalid_target_redirect = is_string( $captured['HX-Redirect'] ?? null ) ? $captured['HX-Redirect'] : '';
+		self::assertStringNotContainsString( 'connect=', $invalid_target_redirect );
+		self::assertStringNotContainsString( 'relink=', $invalid_target_redirect );
 	}
 
 	/** @return array<string, array{array<string, string>, string}> */

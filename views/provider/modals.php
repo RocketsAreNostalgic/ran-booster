@@ -56,12 +56,22 @@ if ( $has_credential_settings && ! $credentials_read_only ) {
 	$access_require_secret        = ! empty( $credential_form['require_secret'] );
 	$access_return_page           = is_string( $credential_form['return_page'] ?? null ) ? $credential_form['return_page'] : '';
 	$access_return_repository     = is_string( $credential_form['return_repository'] ?? null ) ? $credential_form['return_repository'] : '';
+	$access_return_connect        = is_string( $credential_form['return_connect'] ?? null ) ? $credential_form['return_connect'] : '';
+	$access_return_relink         = is_string( $credential_form['return_relink'] ?? null ) ? $credential_form['return_relink'] : '';
 	$access_cancel_url            = $credentials_url;
 	if ( '' !== $access_return_page ) {
 		$access_return_args = array(
 			'page'     => $access_return_page,
 			'provider' => (string) ( $provider['code'] ?? '' ),
 		);
+		if ( '' !== $access_return_relink ) {
+			$access_return_args['relink'] = $access_return_relink;
+		} elseif ( '' !== $access_return_connect ) {
+			$access_return_args['connect'] = $access_return_connect;
+			if ( '' !== $access_return_repository ) {
+				$access_return_args['repository'] = $access_return_repository;
+			}
+		}
 		if ( '' !== $access_return_repository ) {
 			$access_return_args['return_repository'] = $access_return_repository;
 		}
@@ -104,6 +114,11 @@ if ( $has_credential_settings && ! $credentials_read_only ) {
 					<input type="hidden" name="ran_booster[return_page]" value="<?php echo esc_attr( $access_return_page ); ?>">
 					<?php if ( '' !== $access_return_repository ) { ?>
 						<input type="hidden" name="ran_booster[return_repository]" value="<?php echo esc_attr( $access_return_repository ); ?>">
+					<?php } ?>
+					<?php if ( '' !== $access_return_relink ) { ?>
+						<input type="hidden" name="ran_booster[return_relink]" value="<?php echo esc_attr( $access_return_relink ); ?>">
+					<?php } elseif ( '' !== $access_return_connect ) { ?>
+						<input type="hidden" name="ran_booster[return_connect]" value="<?php echo esc_attr( $access_return_connect ); ?>">
 					<?php } ?>
 				<?php } ?>
 				<?php if ( '' !== $provider_trust_notice ) { ?>

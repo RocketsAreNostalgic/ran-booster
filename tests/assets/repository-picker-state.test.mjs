@@ -357,6 +357,43 @@ test('credential action URLs preserve multisite network-admin base and set requi
 		addUrl,
 		'https://example.test/wp-admin/network/admin.php?page=ran-booster&tab=bb&view=credentials&add_credential=1&return_page=ran-booster-themes-create&return_repository=workspace%2Fprivate-theme#ran-booster-credential-editor'
 	);
+
+	const connectUrl = buildCredentialActionUrl(
+		'admin.php?page=ran-booster&tab=gh&view=credentials',
+		'replace',
+		{
+			credentialId: 'cred_42',
+			returnPage: 'ran-booster-plugins-create',
+			returnRepository: 'acme/private-plugin',
+			baseHref:
+				'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create&connect=acme-plugin%2Facme-plugin.php',
+		}
+	);
+	assert.match(connectUrl, /return_connect=acme-plugin%2Facme-plugin\.php/);
+
+	const relinkUrl = buildCredentialActionUrl(
+		'admin.php?page=ran-booster&tab=gh&view=credentials',
+		'add',
+		{
+			returnPage: 'ran-booster-themes-create',
+			returnRepository: 'acme/private-theme',
+			baseHref:
+				'https://example.test/wp-admin/admin.php?page=ran-booster-themes-create&relink=acme-theme&connect=ignored',
+		}
+	);
+	assert.match(relinkUrl, /return_relink=acme-theme/);
+	assert.doesNotMatch(relinkUrl, /return_connect=/);
+});
+
+test('editing repository input invalidates in-flight single-repository lookups', () => {
+	assert.match(
+		source,
+		/\.querySelectorAll\('\.ran-booster-repository-input'\)[\s\S]*addEventListener\(\s*'input',[\s\S]*\+\+requestSequence;/
+	);
+	assert.match(
+		source,
+		/const currentRepository = els\.repositoryInput[\s\S]*sequence !== requestSequence \|\|\s*currentRepository !== rawValue/
+	);
 });
 
 test('repository format validator accepts owner/repo and rejects malformed inputs', () => {

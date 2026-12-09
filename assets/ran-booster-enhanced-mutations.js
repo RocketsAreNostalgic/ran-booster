@@ -32,6 +32,7 @@
 		// A switch panel shows a held submitter's busy label itself.
 		if (
 			!busyLabel ||
+			form?.getAttribute?.('data-ran-booster-progress-held') === '1' ||
 			submitter.hasAttribute?.('data-ran-booster-progress-held')
 		) {
 			return null;
@@ -253,6 +254,7 @@
 			if (
 				!form ||
 				states.has(form) ||
+				form.getAttribute?.('data-ran-booster-progress-held') === '1' ||
 				!submitter?.getAttribute?.('data-ran-booster-busy-label')
 			) {
 				return false;
@@ -930,9 +932,26 @@
 			}
 			// A switch panel shows this submitter's progress itself and keeps it
 			// enabled, so it holds keyboard focus; repeat presses are ignored there.
-			const held = submitter.hasAttribute?.(
-				'data-ran-booster-progress-held'
-			);
+			const formHeld =
+				form.getAttribute?.('data-ran-booster-progress-held') === '1';
+			const held =
+				formHeld ||
+				Boolean(
+					submitter.hasAttribute?.('data-ran-booster-progress-held')
+				);
+			if (formHeld) {
+				busyStates.set(form, {
+					xhr,
+					controls: [],
+					submitter,
+					held: true,
+					formHeld: true,
+					submitterAriaBusy: null,
+					savedLabel: null,
+				});
+				form.setAttribute('aria-busy', 'true');
+				return;
+			}
 
 			const switchScope = [
 				'hide_github',
@@ -1219,6 +1238,8 @@
 			if (state?.xhr && state.xhr !== xhr) {
 				return;
 			}
+			const stillFormHeld =
+				form.getAttribute?.('data-ran-booster-progress-held') === '1';
 			if (state) {
 				state.controls.forEach(function (controlState) {
 					controlState.control.disabled = controlState.disabled;
@@ -1255,6 +1276,9 @@
 				busyStates.delete(form);
 			}
 
+			if (stillFormHeld) {
+				return;
+			}
 			form.removeAttribute('aria-busy');
 			form.classList.remove('ran-booster-enhanced-mutation-is-busy');
 			if (

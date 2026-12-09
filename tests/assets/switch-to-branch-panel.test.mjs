@@ -1387,30 +1387,68 @@ test('Use branch shows focusable progress through the HX-Location load of Step 2
 	assert.equal(repeat.defaultPrevented, true, 'A repeat submit is ignored.');
 	assert.equal(useBranch.click().defaultPrevented, true);
 
+	assert.equal(env.form.getAttribute('data-ran-booster-progress-held'), '1');
+	assert.equal(
+		env.form.getAttribute('aria-busy'),
+		null,
+		'Form aria-busy stays clear until htmx:beforeRequest runs.'
+	);
+
 	const post = {
 		status: 200,
 		getResponseHeader: (name) =>
-			name === 'HX-Location' ? '{"path":"/wp-admin/"}' : null,
+			name === 'HX-Location'
+				? '{"path":"/wp-admin/admin.php?page=ran-booster-package-edit#ran-booster-advanced-source-settings"}'
+				: null,
 	};
+	const unrelated = { status: 200, getResponseHeader: () => null };
 	const followUp = { status: 200, getResponseHeader: () => null };
 	env.fireDocumentEvent('htmx:beforeSend', { elt: env.form, xhr: post });
 	env.fireDocumentEvent('htmx:beforeOnLoad', { elt: env.form, xhr: post });
-	env.fireDocumentEvent('htmx:beforeSend', { elt: env.doc, xhr: followUp });
+	// An unrelated concurrent request must not be hijacked as the follow-up.
+	env.fireDocumentEvent('htmx:beforeSend', {
+		elt: env.doc.body,
+		xhr: unrelated,
+		pathInfo: { requestPath: '/wp-admin/admin-ajax.php?action=other' },
+	});
+	const unrelatedSwap = env.fireDocumentEvent('htmx:beforeSwap', {
+		xhr: unrelated,
+		swapOverride: 'innerHTML',
+		pathInfo: { anchor: 'keep-me' },
+	});
+	assert.equal(unrelatedSwap.detail.swapOverride, 'innerHTML');
+	assert.equal(unrelatedSwap.detail.pathInfo.anchor, 'keep-me');
+
+	env.fireDocumentEvent('htmx:beforeSend', {
+		elt: env.doc.body,
+		xhr: followUp,
+		pathInfo: {
+			requestPath:
+				'/wp-admin/admin.php?page=ran-booster-package-edit#ran-booster-advanced-source-settings',
+		},
+	});
 	env.fireDocumentEvent('htmx:afterRequest', {
 		elt: env.form,
 		xhr: post,
 		successful: true,
 	});
 	assert.equal(useBranch.getAttribute('aria-busy'), 'true');
+	assert.equal(env.form.hasAttribute('data-ran-booster-progress-held'), true);
 
 	const swap = env.fireDocumentEvent('htmx:beforeSwap', {
 		xhr: followUp,
 		swapOverride: 'outerHTML show:window:top',
+		pathInfo: { anchor: 'ran-booster-advanced-source-settings' },
 	});
 	assert.equal(
 		swap.detail.swapOverride,
 		'outerHTML show:none',
 		'Step 2 loads in place instead of jumping to the top.'
+	);
+	assert.equal(
+		swap.detail.pathInfo.anchor,
+		null,
+		'Step 2 clears the HX-Location anchor so htmx does not jump after settle.'
 	);
 
 	env.fireDocumentEvent('htmx:afterRequest', {
@@ -1422,9 +1460,137 @@ test('Use branch shows focusable progress through the HX-Location load of Step 2
 		useBranch.hasAttribute('data-ran-booster-progress-held'),
 		false
 	);
+	assert.equal(
+		env.form.hasAttribute('data-ran-booster-progress-held'),
+		false
+	);
+	assert.equal(env.form.getAttribute('aria-busy'), null);
 	assert.equal(useBranch.textContent, 'Use branch');
 	assert.equal(env.lookupButton.getAttribute('aria-disabled'), null);
 	assert.equal(env.cancelLink.getAttribute('aria-disabled'), null);
+});
+
+test('Use branch pins height across swap and eases to Step 2 on settle, skipping pin under reduced motion', async () => {
+	for (const reduced of [false, true]) {
+		const env = bootUseBranchProgress();
+		env.win.matchMedia = () => ({ matches: reduced });
+		env.panel.getBoundingClientRect = () => ({
+			height: env.confirmStep.hidden ? 140 : 320,
+		});
+		await env.triggerSubmit();
+		const post = {
+			status: 200,
+			getResponseHeader: (name) =>
+				name === 'HX-Location'
+					? '{"path":"/wp-admin/admin.php?page=ran-booster-package-edit#ran-booster-advanced-source-settings"}'
+					: null,
+		};
+		const followUp = { status: 200, getResponseHeader: () => null };
+		env.fireDocumentEvent('htmx:beforeSend', { elt: env.form, xhr: post });
+		env.fireDocumentEvent('htmx:beforeOnLoad', {
+			elt: env.form,
+			xhr: post,
+		});
+		env.fireDocumentEvent('htmx:beforeSend', {
+			elt: env.doc.body,
+			xhr: followUp,
+			pathInfo: {
+				requestPath:
+					'/wp-admin/admin.php?page=ran-booster-package-edit',
+			},
+		});
+		env.fireDocumentEvent('htmx:beforeSwap', {
+			xhr: followUp,
+			swapOverride: 'outerHTML show:window:top',
+			pathInfo: { anchor: 'ran-booster-advanced-source-settings' },
+		});
+		env.chooseStep.hidden = true;
+		env.confirmStep.hidden = false;
+		const heading = env.doc.createElement('h4');
+		heading.id = 'ran-booster-return-confirmation-heading';
+		env.confirmStep.appendChild(heading);
+
+		env.fireDocumentEvent('htmx:afterSwap', { xhr: followUp });
+		if (reduced) {
+			assert.equal(env.panel.style.height, undefined);
+			assert.equal(env.panel.style.overflow, undefined);
+		} else {
+			assert.equal(env.panel.style.height, '140px');
+			assert.equal(env.panel.style.overflow, 'hidden');
+		}
+
+		env.fireDocumentEvent('htmx:afterRequest', {
+			xhr: followUp,
+			successful: true,
+		});
+		env.fireDocumentEvent('htmx:afterSettle', { xhr: followUp });
+		assert.equal(heading.focused, true);
+		assert.equal(heading.focusOptions.preventScroll, true);
+		if (!reduced) {
+			assert.equal(env.panel.style.height, '320px');
+			env.panel.dispatchEvent({
+				type: 'transitionend',
+				target: env.panel,
+				propertyName: 'height',
+			});
+			assert.equal(env.panel.style.height, '');
+			assert.equal(env.panel.style.overflow, '');
+		}
+	}
+});
+
+test('Use branch progress releases on htmx:onLoadError and Step 2 confirm holds focusable progress', async () => {
+	const env = bootUseBranchProgress();
+	await env.triggerSubmit();
+	const post = { status: 200, getResponseHeader: () => null };
+	env.fireDocumentEvent('htmx:beforeSend', { elt: env.form, xhr: post });
+	env.fireDocumentEvent('htmx:onLoadError', { elt: env.form, xhr: post });
+	assert.equal(env.submitButton.getAttribute('aria-busy'), null);
+	assert.equal(
+		env.form.hasAttribute('data-ran-booster-progress-held'),
+		false
+	);
+
+	const confirmEnv = bootPanelRuntime({
+		serverConfirmStep: true,
+		startsOpen: true,
+	});
+	const confirmForm = confirmEnv.confirmStep.querySelector(
+		'.ran-booster-switch-confirmation__form'
+	);
+	confirmEnv.confirmSubmitButton.setAttribute(
+		'data-ran-booster-busy-label',
+		'Switching…'
+	);
+	const submitEv = {
+		type: 'submit',
+		target: confirmForm,
+		submitter: confirmEnv.confirmSubmitButton,
+		defaultPrevented: false,
+		preventDefault() {
+			this.defaultPrevented = true;
+		},
+		stopPropagation() {},
+	};
+	confirmForm.dispatchEvent(submitEv);
+	assert.equal(submitEv.defaultPrevented, false);
+	assert.equal(confirmEnv.confirmSubmitButton.disabled, false);
+	assert.equal(
+		confirmEnv.confirmSubmitButton.getAttribute('aria-busy'),
+		'true'
+	);
+	assert.equal(
+		confirmForm.getAttribute('data-ran-booster-progress-held'),
+		'1'
+	);
+	assert.equal(
+		confirmEnv.confirmChangeLink.getAttribute('aria-disabled'),
+		'true'
+	);
+	assert.equal(
+		confirmEnv.confirmCancelLink.getAttribute('aria-disabled'),
+		'true'
+	);
 });
 
 test('Use branch progress clears when the submit is cancelled before a request starts', async () => {

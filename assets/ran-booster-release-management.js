@@ -2360,8 +2360,10 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			event: options.event || null,
 			xhr: null,
 			followUp: false,
+			followUpPath: '',
 			followUpXhr: null,
 			fromHeight: 0,
+			formAriaBusy: form.getAttribute?.('aria-busy') ?? null,
 			ariaBusy: button.getAttribute?.('aria-busy') ?? null,
 			minInlineSize: button.style?.minInlineSize ?? '',
 			nodes: label && button.childNodes ? [...button.childNodes] : null,
@@ -2389,7 +2391,8 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			busyLabel.textContent = label;
 			button.replaceChildren(busyLabel);
 		}
-		button.setAttribute(SWITCH_PROGRESS_HELD, '');
+		form.setAttribute?.(SWITCH_PROGRESS_HELD, '1');
+		button.setAttribute(SWITCH_PROGRESS_HELD, '1');
 		button.setAttribute('aria-busy', 'true');
 		button.classList?.add(
 			'ran-booster-enhanced-mutation__submitter--busy',
@@ -2424,6 +2427,12 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 		if (button.style) {
 			button.style.minInlineSize = record.minInlineSize;
+		}
+		form.removeAttribute?.(SWITCH_PROGRESS_HELD);
+		if (record.formAriaBusy === null) {
+			form.removeAttribute?.('aria-busy');
+		} else {
+			form.setAttribute?.('aria-busy', record.formAriaBusy);
 		}
 		button.removeAttribute?.(SWITCH_PROGRESS_HELD);
 		if (record.ariaBusy === null) {
@@ -2499,6 +2508,38 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		return null;
 	}
 
+	function parseSwitchHxLocationPath(headerValue) {
+		if (typeof headerValue !== 'string' || !headerValue.trim()) {
+			return '';
+		}
+		const trimmed = headerValue.trim();
+		if (trimmed.startsWith('{')) {
+			try {
+				const parsed = JSON.parse(trimmed);
+				return typeof parsed?.path === 'string'
+					? parsed.path.trim()
+					: '';
+			} catch {
+				return '';
+			}
+		}
+		return trimmed;
+	}
+
+	function sameSwitchLocation(first, second) {
+		if (!first || !second) {
+			return false;
+		}
+		try {
+			const base = window.location?.href || 'http://localhost/';
+			const a = new URL(first, base);
+			const b = new URL(second, base);
+			return a.pathname === b.pathname && a.search === b.search;
+		} catch {
+			return first === second;
+		}
+	}
+
 	function trackSwitchProgressRequest(event) {
 		const xhr = event.detail?.xhr;
 		if (!xhr || switchProgressForXhr(xhr)) {
@@ -2513,10 +2554,24 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			own.xhr = xhr;
 			return;
 		}
-		// The page load an HX-Location response hands off to starts before the
-		// response's own afterRequest.
+		// htmx issues an HX-Location follow-up GET on document.body for the exact
+		// target path; match both so unrelated concurrent requests are never hijacked.
+		if (elt !== document.body) {
+			return;
+		}
+		const requestPath =
+			event.detail?.pathInfo?.requestPath ||
+			event.detail?.requestConfig?.path ||
+			'';
+		if (!requestPath) {
+			return;
+		}
 		for (const record of switchProgress.values()) {
-			if (record.followUp && !record.followUpXhr) {
+			if (
+				record.followUp &&
+				!record.followUpXhr &&
+				sameSwitchLocation(requestPath, record.followUpPath)
+			) {
 				record.followUpXhr = xhr;
 				return;
 			}
@@ -2527,23 +2582,37 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const xhr = event.detail?.xhr;
 		const record = switchProgressForXhr(xhr);
 		if (
-			record?.xhr === xhr &&
-			!event.defaultPrevented &&
-			xhr.status >= 200 &&
-			xhr.status < 300 &&
-			xhr.getResponseHeader?.('HX-Location')
+			record?.xhr !== xhr ||
+			event.defaultPrevented ||
+			xhr.status < 200 ||
+			xhr.status >= 300
 		) {
+			return;
+		}
+		const followUpPath = parseSwitchHxLocationPath(
+			xhr.getResponseHeader?.('HX-Location')
+		);
+		if (followUpPath) {
 			record.followUp = true;
+			record.followUpPath = followUpPath;
 		}
 	}
 
 	function finishSwitchProgressRequest(event) {
 		const xhr = event.detail?.xhr;
 		const record = switchProgressForXhr(xhr);
-		if (!record || (record.xhr === xhr && record.followUpXhr)) {
+		if (!record) {
 			return;
 		}
 		if (
+			event.type !== 'htmx:onLoadError' &&
+			record.xhr === xhr &&
+			record.followUp
+		) {
+			return;
+		}
+		if (
+			event.type !== 'htmx:onLoadError' &&
 			record.followUpXhr === xhr &&
 			record.kind === 'branch' &&
 			event.detail?.successful
@@ -2563,15 +2632,27 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		) {
 			return;
 		}
-		record.fromHeight = switchPanelHeight(
-			record.button.closest?.('[data-ran-booster-switch-to-branch-panel]')
-		);
+		record.fromHeight = prefersReducedMotion()
+			? 0
+			: switchPanelHeight(
+					record.button.closest?.(
+						'[data-ran-booster-switch-to-branch-panel]'
+					)
+				);
 		event.detail.swapOverride = 'outerHTML show:none';
+		if (event.detail?.pathInfo) {
+			event.detail.pathInfo.anchor = null;
+		}
 	}
 
 	function pinBranchStepHeight(event) {
 		const record = switchProgressForXhr(event.detail?.xhr);
-		if (record?.kind !== 'branch' || !record.fromHeight) {
+		if (
+			record?.kind !== 'branch' ||
+			record.followUpXhr !== event.detail.xhr ||
+			!record.fromHeight ||
+			prefersReducedMotion()
+		) {
 			return;
 		}
 		const panel = document.querySelector?.(
@@ -2712,6 +2793,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 	document.addEventListener('htmx:beforeSend', trackSwitchProgressRequest);
 	document.addEventListener('htmx:beforeOnLoad', noteSwitchProgressResponse);
 	document.addEventListener('htmx:afterRequest', finishSwitchProgressRequest);
+	document.addEventListener('htmx:onLoadError', finishSwitchProgressRequest);
 	document.addEventListener('htmx:beforeSwap', holdBranchStepHeight);
 	document.addEventListener('htmx:afterSwap', pinBranchStepHeight);
 	document.addEventListener('htmx:afterSettle', showBranchConfirmStep);
@@ -3809,6 +3891,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const progress = holdSwitchProgress(form, submitter, {
 			label: checking,
 			message: checking,
+			others: spec.progressOthers ? spec.progressOthers(form) : [],
 		});
 
 		let result;
@@ -3885,6 +3968,17 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				};
 			},
 			controlsToLock: (form) => getReleaseChannelRadios(form),
+			progressOthers: (form) => {
+				const panel = form.closest?.(
+					'[data-ran-booster-switch-to-releases-panel]'
+				);
+				return [
+					panel?.querySelector?.(
+						'[data-ran-booster-switch-releases-cancel]'
+					),
+					panel?.querySelector?.('[data-ran-booster-switch-recheck]'),
+				];
+			},
 			onFailure(form, data) {
 				removeHiddenInput(form, 'switch_release_choice');
 				showSwitchPreflightError(form, data);
@@ -4045,6 +4139,46 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const changeBranch = confirmContainer.querySelector?.(
 			'[data-ran-booster-return-change-branch]'
 		);
+		const cancelControl = confirmContainer.querySelector?.(
+			'[data-ran-booster-return-cancel]'
+		);
+		const confirmForm = confirmContainer.querySelector?.(
+			'.ran-booster-switch-confirmation__form'
+		);
+		if (
+			confirmForm &&
+			confirmSubmit &&
+			confirmForm.dataset?.ranBoosterConfirmProgressBound !== '1'
+		) {
+			if (confirmForm.dataset) {
+				confirmForm.dataset.ranBoosterConfirmProgressBound = '1';
+			}
+			confirmForm.addEventListener(
+				'submit',
+				(event) => {
+					if (event.defaultPrevented) {
+						return;
+					}
+					if (switchProgress.has(confirmForm)) {
+						event.preventDefault();
+						event.stopPropagation();
+						return;
+					}
+					if (
+						confirmSubmit.disabled ||
+						confirmSubmit.getAttribute?.('aria-disabled') === 'true'
+					) {
+						event.preventDefault();
+						return;
+					}
+					holdSwitchProgress(confirmForm, confirmSubmit, {
+						event,
+						others: [olderCheckbox, changeBranch, cancelControl],
+					});
+				},
+				true
+			);
+		}
 		if (changeBranch && changeBranch.dataset?.ranBoosterBound !== '1') {
 			if (changeBranch.dataset) {
 				changeBranch.dataset.ranBoosterBound = '1';

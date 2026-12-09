@@ -1015,7 +1015,18 @@ function bootSwitchRuntime({
 } = {}) {
 	const dom = createFakeDom(domOptions);
 	const historyReplaced = [];
+	const windowListeners = new Map();
 	const win = {
+		addEventListener(type, listener) {
+			const list = windowListeners.get(type) || [];
+			list.push(listener);
+			windowListeners.set(type, list);
+		},
+		dispatchWindowEvent(type, event = {}) {
+			(windowListeners.get(type) || []).forEach((listener) =>
+				listener({ type, ...event })
+			);
+		},
 		location: {
 			href: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
 			origin: 'https://example.test',
@@ -3292,6 +3303,7 @@ test('Step 2 install progress holds through the HX-Location page load and clears
 	env.doc.dispatchDocumentEvent('htmx:beforeSend', {
 		elt: env.doc.body,
 		xhr: followUp,
+		pathInfo: { requestPath: '/wp-admin/' },
 	});
 	env.doc.dispatchDocumentEvent('htmx:afterRequest', {
 		elt: env.form,
@@ -3303,6 +3315,7 @@ test('Step 2 install progress holds through the HX-Location page load and clears
 		'true',
 		'Progress continues while the page that follows loads.'
 	);
+	assert.equal(env.form.hasAttribute('data-ran-booster-progress-held'), true);
 
 	env.doc.dispatchDocumentEvent('htmx:afterRequest', {
 		elt: env.doc.body,
@@ -3310,6 +3323,23 @@ test('Step 2 install progress holds through the HX-Location page load and clears
 		successful: false,
 	});
 	assert.equal(confirmBtn.getAttribute('aria-busy'), null);
+
+	// Re-arm and verify bfcache restore (pageshow persisted: true) releases progress.
+	confirmBtn.dispatchClick();
+	assert.equal(confirmBtn.getAttribute('aria-busy'), 'true');
+	assert.equal(env.form.getAttribute('data-ran-booster-progress-held'), '1');
+	env.win.dispatchWindowEvent('pageshow', { persisted: false });
+	assert.equal(
+		confirmBtn.getAttribute('aria-busy'),
+		'true',
+		'Non-persisted pageshow leaves active progress intact.'
+	);
+	env.win.dispatchWindowEvent('pageshow', { persisted: true });
+	assert.equal(confirmBtn.getAttribute('aria-busy'), null);
+	assert.equal(
+		env.form.hasAttribute('data-ran-booster-progress-held'),
+		false
+	);
 });
 
 test('Step 2 install progress clears when the submit is cancelled before any request starts', async () => {

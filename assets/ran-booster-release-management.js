@@ -939,6 +939,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		form.id = 'ran-booster-managed-release-form-' + ++managedReleaseFormId;
 		form.method = 'post';
 		form.action = managedBrowser.dataset.ranBoosterManagedReleasePostUrl;
+		form.setAttribute('data-ran-booster-submit-busy', '');
 		const values = {
 			action: 'ran_booster_release_install_chosen',
 			expected_type: managedBrowser.dataset.ranBoosterManagedReleaseType,
@@ -963,6 +964,23 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		button.classList?.remove?.('is-outline');
 		button.classList?.add?.('is-solid');
 		button.setAttribute('form', form.id);
+		button.setAttribute(
+			'data-ran-booster-busy-label',
+			__('Installing…', 'ran-booster')
+		);
+		button.setAttribute(
+			'data-ran-booster-busy-message',
+			__(
+				'Installing the selected release. This can take a few seconds.',
+				'ran-booster'
+			)
+		);
+		const busyStatus = document.createElement('span');
+		busyStatus.className = 'screen-reader-text';
+		busyStatus.setAttribute('role', 'status');
+		busyStatus.setAttribute('aria-live', 'polite');
+		busyStatus.setAttribute('data-ran-booster-submit-busy-status', '');
+		form.append(busyStatus);
 		if (relationship === 'older') {
 			const warning = document.createElement('p');
 			warning.className = 'ran-booster-switch-dialog__database';
@@ -1055,11 +1073,18 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		cancel.textContent = __('Cancel', 'ran-booster');
 		footer.append(cancel);
 		chosenHost.append(body, footer);
+		const canClose = () =>
+			Array.from(body.children || []).every(
+				(node) =>
+					node.tagName?.toLowerCase?.() !== 'form' ||
+					node.getAttribute?.('aria-busy') !== 'true'
+			);
 		const handle = window.ranBoosterOpenDialog?.(review, body, {
 			/* translators: %s: selected release version. */
 			title: sprintf(__('Review %s', 'ran-booster'), candidate.version),
 			size: 'medium',
 			footer,
+			canClose,
 		});
 		if (!handle) {
 			clearChosen();
@@ -1073,6 +1098,9 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 		activeReview = handle;
 		cancel.addEventListener('click', () => {
+			if (!canClose()) {
+				return;
+			}
 			++sequence;
 			handle.close();
 		});
@@ -3336,16 +3364,13 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 	}
 
-	// The one warning a switch confirmation shows: what the target's version
-	// means, then what switching does.
+	// The sentence a same or older target adds to the switch notice; a newer
+	// target (and a same-version branch switch) adds none.
 	function switchRelationshipNote(relationship, branch) {
 		const { __ } = wp.i18n;
 		if (relationship === 'same') {
 			return branch
-				? __(
-						'Same version: this replaces the installed files with the branch code.',
-						'ran-booster'
-					)
+				? ''
 				: __(
 						'Same version: this replaces the installed files with the release.',
 						'ran-booster'
@@ -3365,12 +3390,16 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		return '';
 	}
 
-	function createSwitchNotice(parts, lead = '') {
+	function createSwitchNotice(parts, lead = '', intent = 'warning') {
 		const text = parts.filter(Boolean).join(' ');
+		if (!text && !lead) {
+			return null;
+		}
+		const safeIntent = intent === 'info' ? 'info' : 'warning';
 		let host;
 		let content;
 		if (typeof window.ranBoosterNotice?.create === 'function') {
-			const created = window.ranBoosterNotice.create('warning', {
+			const created = window.ranBoosterNotice.create(safeIntent, {
 				className: 'ran-booster-switch-confirmation__note',
 			});
 			host = created.host;
@@ -3393,8 +3422,8 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 	}
 
 	// Every switch button stays disabled until its own consent box is checked.
-	// A downgrade keeps the database wording the server-side consent names.
-	function createSwitchConsent(older, button) {
+	// A downgrade names the signed older-consent field the server enforces.
+	function createSwitchConsent(older, button, branch = false) {
 		const { __ } = wp.i18n;
 		const label = document.createElement('label');
 		label.className = 'ran-booster-switch-confirmation__consent';
@@ -3402,15 +3431,27 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		checkbox.type = 'checkbox';
 		checkbox.setAttribute('data-ran-booster-switch-consent', '');
 		const text = document.createElement('span');
-		text.textContent = older
-			? __(
-					"I understand the database won't be rolled back.",
-					'ran-booster'
-				)
-			: __(
-					'I understand this replaces the installed files and sets Updates to Manual.',
-					'ran-booster'
-				);
+		if (older) {
+			text.textContent = branch
+				? __(
+						"I understand this will immediately replace the installed files with older branch code, Updates will be set to Manual, and the database won't be rolled back.",
+						'ran-booster'
+					)
+				: __(
+						"I understand this will immediately replace the installed files with the older release, Updates will be set to Manual, and the database won't be rolled back.",
+						'ran-booster'
+					);
+		} else {
+			text.textContent = branch
+				? __(
+						'I understand this will immediately replace the installed files with incoming branch code. Updates will be set to Manual.',
+						'ran-booster'
+					)
+				: __(
+						'I understand this will immediately replace the installed files with the release build. Updates will be set to Manual.',
+						'ran-booster'
+					);
+		}
 		label.append(checkbox, text);
 		gateSwitchConsent(checkbox, button);
 		return { label, checkbox };
@@ -3690,19 +3731,18 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			'data-ran-booster-switch-confirm',
 			confirmLabel
 		);
-		const consent = createSwitchConsent(isOlder, confirmButton);
-		container.append(
-			createSwitchSummary(versionText, changeLines),
-			createSwitchNotice([
-				str('fallback_message'),
-				switchRelationshipNote(relationship, false),
-				__(
-					'Installs immediately. After switching, Updates will be set to Manual.',
-					'ran-booster'
-				),
-			]),
-			consent.label
+		const consent = createSwitchConsent(isOlder, confirmButton, false);
+		const fallbackMessage = str('fallback_message');
+		const switchNotice = createSwitchNotice(
+			[fallbackMessage, switchRelationshipNote(relationship, false)],
+			'',
+			isOlder || fallbackMessage ? 'warning' : 'info'
 		);
+		container.append(createSwitchSummary(versionText, changeLines));
+		if (switchNotice) {
+			container.append(switchNotice);
+		}
+		container.append(consent.label);
 
 		let extraButton = null;
 		let extraConsent = null;
@@ -3726,7 +3766,11 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				'data-ran-booster-switch-choice',
 				extraIsOlder ? 'older' : 'installed'
 			);
-			extraConsent = createSwitchConsent(extraIsOlder, extraButton);
+			extraConsent = createSwitchConsent(
+				extraIsOlder,
+				extraButton,
+				false
+			);
 			const target = document.createElement('div');
 			target.className = 'ran-booster-switch-confirmation__older-target';
 			target.setAttribute('data-ran-booster-switch-older-target', '');
@@ -3734,18 +3778,19 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			actions.className =
 				'ran-booster-switch-confirmation__older-actions';
 			actions.appendChild(extraButton);
-			target.append(
-				createSwitchNotice(
-					[switchRelationshipNote(matchingRelationship, false)],
-					sprintf(
-						/* translators: %s: button label for the older release target. */
-						__('%s:', 'ran-booster'),
-						extraButton.textContent
-					)
+			const extraNotice = createSwitchNotice(
+				[switchRelationshipNote(matchingRelationship, false)],
+				sprintf(
+					/* translators: %s: button label for the secondary release target. */
+					__('%s:', 'ran-booster'),
+					extraButton.textContent
 				),
-				extraConsent.label,
-				actions
+				extraIsOlder ? 'warning' : 'info'
 			);
+			if (extraNotice) {
+				target.append(extraNotice);
+			}
+			target.append(extraConsent.label, actions);
 			container.appendChild(target);
 		}
 
@@ -4349,7 +4394,18 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			'data-ran-booster-return-confirm-submit',
 			confirmLabel
 		);
-		const consent = createSwitchConsent(isOlder, confirm);
+		const consent = createSwitchConsent(isOlder, confirm, true);
+		const returnNotice = createSwitchNotice(
+			[
+				switchRelationshipNote(relationship, true),
+				__(
+					'Existing repository Push-to-Deploy webhook configuration will not be changed.',
+					'ran-booster'
+				),
+			],
+			'',
+			isOlder ? 'warning' : 'info'
+		);
 		body.append(
 			createSwitchSummary(
 				sprintf(
@@ -4373,16 +4429,12 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 						'ran-booster'
 					),
 				]
-			),
-			createSwitchNotice([
-				switchRelationshipNote(relationship, true),
-				__(
-					'Installs immediately. After switching, Updates will be set to Manual. Existing repository webhook configuration is unchanged.',
-					'ran-booster'
-				),
-			]),
-			consent.label
+			)
 		);
+		if (returnNotice) {
+			body.append(returnNotice);
+		}
+		body.append(consent.label);
 		const footer = document.createElement('div');
 		footer.className = 'ran-booster-switch-dialog__actions';
 		const cancel = createSwitchButton(
@@ -4628,22 +4680,16 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const useBranchButton = panel.querySelector?.(
 			'[data-ran-booster-use-branch]'
 		);
-		const controlsToLock = [
-			branchInput,
-			lookupButton,
-			useBranchButton,
-		].filter((control) => control && !control.disabled);
-		controlsToLock.forEach((control) => {
-			control.disabled = true;
-		});
-		form.dataset.ranBoosterReturnChecking = '1';
-		lookupButton?.setAttribute?.('aria-busy', 'true');
-		const originalLabel = lookupButton?.textContent || '';
-		const busyLabel =
-			lookupButton?.getAttribute?.('data-ran-booster-busy-label') || '';
-		if (lookupButton && busyLabel) {
-			lookupButton.textContent = busyLabel;
+		const inputLocked = Boolean(branchInput && !branchInput.disabled);
+		if (inputLocked) {
+			branchInput.disabled = true;
 		}
+		form.dataset.ranBoosterReturnChecking = '1';
+		const progress = lookupButton
+			? holdSwitchProgress(form, lookupButton, {
+					others: [useBranchButton],
+				})
+			: null;
 
 		let result;
 		try {
@@ -4661,13 +4707,12 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				_wpnonce: nonce,
 			});
 		} finally {
-			controlsToLock.forEach((control) => {
-				control.disabled = false;
-			});
+			if (inputLocked) {
+				branchInput.disabled = false;
+			}
 			delete form.dataset.ranBoosterReturnChecking;
-			lookupButton?.removeAttribute?.('aria-busy');
-			if (lookupButton && originalLabel) {
-				lookupButton.textContent = originalLabel;
+			if (progress) {
+				releaseSwitchProgress(form);
 			}
 		}
 
@@ -5625,6 +5670,12 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const recheckButton =
 			options.triggerButton ||
 			panel.querySelector?.('[data-ran-booster-switch-recheck]');
+		const checkForm =
+			panel.querySelector?.('[data-ran-booster-switch-check-form]') ||
+			panel;
+		const useReleasesButton = panel.querySelector?.(
+			'[data-ran-booster-use-releases]'
+		);
 		const statusRegion = panel.querySelector?.(
 			'[data-ran-booster-switch-check-status]'
 		);
@@ -5634,17 +5685,17 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const busyMessage =
 			recheckButton?.getAttribute?.('data-ran-booster-busy-message') ||
 			'';
-		const originalLabel = recheckButton?.textContent || '';
-		const wasDisabled = Boolean(recheckButton?.disabled);
 
 		panel.dataset.ranBoosterSwitchReadinessChecking = '1';
 		setSwitchCheckNotice(panel, null);
-		if (recheckButton) {
-			recheckButton.disabled = true;
-			recheckButton.setAttribute('aria-busy', 'true');
-			recheckButton.textContent = busyLabel;
-		}
-		if (statusRegion && busyMessage) {
+		const progress = recheckButton
+			? holdSwitchProgress(checkForm, recheckButton, {
+					label: busyLabel,
+					message: busyMessage,
+					others: [useReleasesButton],
+				})
+			: null;
+		if (!progress && statusRegion && busyMessage) {
 			statusRegion.textContent = busyMessage;
 		}
 
@@ -5669,17 +5720,10 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			});
 		} finally {
 			delete panel.dataset.ranBoosterSwitchReadinessChecking;
-			if (recheckButton) {
-				recheckButton.disabled = wasDisabled;
-				recheckButton.removeAttribute('aria-busy');
-				if (
-					panel.dataset.ranBoosterSwitchReleasesHasKept === '1' ||
-					recheckButton.textContent === busyLabel
-				) {
-					recheckButton.textContent =
-						originalLabel || __('Recheck', 'ran-booster');
-				}
+			if (progress) {
+				releaseSwitchProgress(checkForm);
 			}
+			syncUseReleasesState();
 		}
 		const stale =
 			(switchForm && getSelectedReleaseChannel(switchForm) !== channel) ||

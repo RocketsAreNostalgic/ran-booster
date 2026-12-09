@@ -1143,9 +1143,29 @@ function bootSwitchRuntime(options = {}) {
 		},
 		fetch: fetchImpl,
 		ranBoosterOpenDialog: openDialogImpl,
-		ranBoosterNotice: noticeCreateImpl
-			? { create: noticeCreateImpl }
-			: undefined,
+		ranBoosterNotice: {
+			create:
+				noticeCreateImpl ||
+				function (intent, { className = '' } = {}) {
+					const host = dom.doc.createElement('div');
+					host.className =
+						`notice notice-${intent} inline ran-wp-ui-notice ran-wp-ui-box-sizing is-${intent}` +
+						(className ? ` ${className}` : '');
+					host.setAttribute('data-ran-booster-ui-notice', '');
+					host.setAttribute(
+						'data-ran-booster-ui-notice-intent',
+						intent
+					);
+					const content = dom.doc.createElement('div');
+					content.className = 'ran-wp-ui-notice__description';
+					content.setAttribute(
+						'data-ran-booster-ui-notice-content',
+						''
+					);
+					host.appendChild(content);
+					return { host, content };
+				},
+		},
 		ranBoosterFeedback: feedback,
 		ranBoosterBadge,
 		MutationObserver: class {
@@ -1411,7 +1431,7 @@ test('newer release preflight opens the final confirmation in the shared Dialog 
 	);
 	assert.match(
 		env.confirmStep.textContent,
-		/After switching, Updates will be set to Manual/
+		/Updates will be set to Manual\./
 	);
 	assert.doesNotMatch(
 		env.confirmStep.textContent,
@@ -1420,10 +1440,18 @@ test('newer release preflight opens the final confirmation in the shared Dialog 
 	const notices = env.confirmStep.querySelectorAll(
 		'[data-ran-booster-switch-notice]'
 	);
-	assert.equal(notices.length, 1, 'One warning notice.');
+	assert.equal(
+		notices.length,
+		1,
+		'One warning notice for the skipped release.'
+	);
+	assert.equal(
+		notices[0].getAttribute('data-ran-booster-ui-notice-intent'),
+		'warning'
+	);
 	assert.equal(
 		notices[0].textContent,
-		'Release 1.7.0 was skipped. The published package is missing its WordPress version header. Installs immediately. After switching, Updates will be set to Manual.'
+		'Release 1.7.0 was skipped. The published package is missing its WordPress version header.'
 	);
 
 	const confirmBtn = env.confirmStep.querySelector(
@@ -1437,7 +1465,7 @@ test('newer release preflight opens the final confirmation in the shared Dialog 
 	);
 	assert.match(
 		consent.parentNode.textContent,
-		/I understand this replaces the installed files and sets Updates to Manual\./
+		/I understand this will immediately replace the installed files with the release build\. Updates will be set to Manual\./
 	);
 	confirmBtn.dispatchClick();
 	assert.deepEqual(events, [], 'An unchecked switch does nothing.');
@@ -1503,8 +1531,12 @@ test('same version combines its warning into one notice gated by one consent box
 	);
 	assert.equal(notices.length, 1);
 	assert.equal(
+		notices[0].getAttribute('data-ran-booster-ui-notice-intent'),
+		'info'
+	);
+	assert.equal(
 		notices[0].textContent,
-		'Same version: this replaces the installed files with the release. Installs immediately. After switching, Updates will be set to Manual.'
+		'Same version: this replaces the installed files with the release.'
 	);
 	const consents = env.confirmStep.querySelectorAll(
 		'[data-ran-booster-switch-consent]'
@@ -1571,7 +1603,7 @@ test('older release disables confirm until consent checkbox is checked and sends
 	assert.match(env.confirmStep.textContent, /recent database backup/);
 	assert.match(
 		env.confirmStep.textContent,
-		/I understand the database won't be rolled back\./
+		/I understand this will immediately replace the installed files with the older release, Updates will be set to Manual, and the database won't be rolled back\./
 	);
 	const confirmBtn = env.confirmStep.querySelector(
 		'[data-ran-booster-switch-confirm]'
@@ -2138,8 +2170,18 @@ test('opening Switch to releases without a kept result auto-checks once and upda
 	assert.equal(body.get('action'), 'ran_booster_release_switch_check');
 	assert.equal(body.get('release_channel'), 'stable');
 	assert.equal(body.get('_wpnonce'), 'chk-stable');
-	assert.equal(env.recheckButton.disabled, true);
+	assert.equal(env.recheckButton.disabled, false);
+	assert.equal(env.recheckButton.getAttribute('aria-busy'), 'true');
+	assert.equal(
+		env.recheckButton.classList.contains('ran-booster-update-is-active'),
+		true
+	);
 	assert.equal(env.recheckButton.textContent, 'Checking…');
+	assert.equal(
+		env.cancelLink.getAttribute('aria-disabled'),
+		null,
+		'Read-only Check leaves Cancel usable.'
+	);
 
 	resolveFetch({
 		ok: true,
@@ -2890,7 +2932,7 @@ test('two-choice Step 2 binds downgrade note, checkbox, and older fields strictl
 			/main @ a1b2c3d → v2\.0\.0 or v1\.3\.0 \(built ZIP\)/
 		);
 		assert.doesNotMatch(env.confirmStep.textContent, /Same version:/);
-		assert.deepEqual(noticeCalls, ['warning', 'warning']);
+		assert.deepEqual(noticeCalls, ['warning']);
 		const summaryRow = env.confirmStep.querySelector(
 			'.ran-booster-switch-confirmation__summary'
 		);
@@ -2908,14 +2950,10 @@ test('two-choice Step 2 binds downgrade note, checkbox, and older fields strictl
 		const mainNotice = env.confirmStep
 			.querySelectorAll('[data-ran-booster-switch-notice]')
 			.find((notice) => !olderTarget.contains(notice));
-		assert.ok(mainNotice);
 		assert.equal(
-			mainNotice.getAttribute('data-ran-booster-ui-notice-intent'),
-			'warning'
-		);
-		assert.equal(
-			mainNotice.textContent,
-			'Installs immediately. After switching, Updates will be set to Manual.'
+			mainNotice,
+			undefined,
+			'A newer release without fallback omits a redundant main warning.'
 		);
 		const olderNotice = olderTarget.querySelector(
 			'[data-ran-booster-ui-notice-intent="warning"]'
@@ -3118,8 +3156,12 @@ test('toggling Include preview releases resets stale gate output, summary meta, 
 	assert.equal(body.get('action'), 'ran_booster_release_switch_check');
 	assert.equal(body.get('release_channel'), 'prerelease');
 	assert.equal(body.get('_wpnonce'), 'chk-preview');
-	assert.equal(env.recheckButton.disabled, true);
+	assert.equal(env.recheckButton.disabled, false);
 	assert.equal(env.recheckButton.getAttribute('aria-busy'), 'true');
+	assert.equal(
+		env.recheckButton.classList.contains('ran-booster-update-is-active'),
+		true
+	);
 	assert.equal(env.recheckButton.textContent, 'Checking…');
 	assert.match(
 		env.gateList.children[2].textContent,
@@ -3204,7 +3246,12 @@ test('toggling Include preview releases discards an in-flight check response, ch
 	env.openDisclosure();
 	assert.equal(pending.length, 1);
 	assert.equal(pending[0].body.get('release_channel'), 'stable');
-	assert.equal(env.recheckButton.disabled, true);
+	assert.equal(env.recheckButton.disabled, false);
+	assert.equal(env.recheckButton.getAttribute('aria-busy'), 'true');
+	assert.equal(
+		env.recheckButton.classList.contains('ran-booster-update-is-active'),
+		true
+	);
 
 	// Flip Include preview releases while the stable check is still pending:
 	// the preview check waits for the stable one instead of racing it.
@@ -3239,7 +3286,12 @@ test('toggling Include preview releases discards an in-flight check response, ch
 	assert.equal(pending.length, 2);
 	assert.equal(pending[1].body.get('release_channel'), 'prerelease');
 	assert.equal(pending[1].body.get('_wpnonce'), 'chk-preview');
-	assert.equal(env.recheckButton.disabled, true);
+	assert.equal(env.recheckButton.disabled, false);
+	assert.equal(env.recheckButton.getAttribute('aria-busy'), 'true');
+	assert.equal(
+		env.recheckButton.classList.contains('ran-booster-update-is-active'),
+		true
+	);
 
 	respond(pending[1], {
 		gates: [

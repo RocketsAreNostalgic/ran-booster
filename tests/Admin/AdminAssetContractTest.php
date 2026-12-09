@@ -2579,15 +2579,23 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( '@keyframes ran-booster-update-stripes', $css );
 		self::assertStringNotContainsString( 'min-inline-size: 136px;', $css );
 		self::assertStringContainsString( 'ran-booster-update-is-active::before', $css );
+		self::assertStringContainsString( ':is(.ran-booster-admin, .ran-booster-ui-dialog-portal)', $css );
 		self::assertStringContainsString(
-			'var(--ran-booster-strong-divider) 8px',
+			'var(--ran-booster-progress-stripe) 8px',
 			$css
 		);
 		self::assertStringContainsString(
-			'var(--ran-booster-divider) 16px',
+			'transparent 16px',
 			$css
 		);
-		self::assertStringContainsString( 'opacity: 0.1;', $css );
+		self::assertStringContainsString(
+			'color-mix(',
+			$css
+		);
+		self::assertStringContainsString(
+			'.ran-wp-ui-button.ran-booster-update-is-active:is(',
+			$css
+		);
 		self::assertStringContainsString( '.ran-booster-portability__progress-button.ran-booster-update-is-active::before', $css );
 		self::assertStringContainsString( '[data-portability-preview-label]', $css );
 		self::assertStringContainsString( '[data-portability-apply-label]', $css );

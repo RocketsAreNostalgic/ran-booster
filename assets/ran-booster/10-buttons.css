@@ -69,6 +69,23 @@ a.ran-wp-ui-button[aria-disabled="true"] {
 }
 
 /*
+ * A button running Booster's striped progress state keeps its own tone and
+ * variant colours even when an enhanced mutation marks it disabled, so every
+ * loading button looks consistent instead of flipping to pale grey.
+ */
+
+.ran-wp-ui-button.ran-booster-update-is-active:is(
+		:disabled,
+		[aria-disabled="true"]
+	) {
+	background-color: var(--wp-ui-button-background-color);
+	border-color: var(--wp-ui-button-border-color);
+	color: var(--wp-ui-button-foreground-color);
+	cursor: progress;
+	opacity: 1;
+}
+
+/*
  * Booster's danger tone sets only the Button's colour properties. On brand
  * solid it is the destructive confirmation; on neutral outline, the step that
  * arms one. Disabled, both take the shared disabled rule above.
@@ -140,54 +157,69 @@ a.ran-wp-ui-button[aria-disabled="true"] {
 }
 
 .wp-core-ui
-	.ran-booster-admin
+	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.button-update-package.ran-booster-update-is-active,
 .wp-core-ui
-	.ran-booster-admin
+	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-enhanced-mutation__submitter--busy.ran-booster-update-is-active,
 .wp-core-ui
-	.ran-booster-admin
+	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-portability__progress-button.ran-booster-update-is-active {
+	--ran-booster-progress-stripe: color-mix(
+		in srgb,
+		currentcolor 12%,
+		transparent
+	);
+	cursor: progress;
 	overflow: hidden;
 	position: relative;
 }
 
 .wp-core-ui
-	.ran-booster-admin
+	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.is-solid.ran-booster-update-is-active {
+	--ran-booster-progress-stripe: color-mix(
+		in srgb,
+		currentcolor 22%,
+		transparent
+	);
+}
+
+.wp-core-ui
+	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.button-update-package.ran-booster-update-is-active::before,
 .wp-core-ui
-	.ran-booster-admin
+	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-enhanced-mutation__submitter--busy.ran-booster-update-is-active::before,
 .wp-core-ui
-	.ran-booster-admin
+	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-portability__progress-button.ran-booster-update-is-active::before {
 	animation: ran-booster-update-stripes 0.8s linear infinite;
 	background-image: repeating-linear-gradient(
 		-45deg,
-		var(--ran-booster-strong-divider) 0,
-		var(--ran-booster-strong-divider) 8px,
-		var(--ran-booster-divider) 8px,
-		var(--ran-booster-divider) 16px
+		var(--ran-booster-progress-stripe) 0,
+		var(--ran-booster-progress-stripe) 8px,
+		transparent 8px,
+		transparent 16px
 	);
 	background-size: 23px 23px;
 	content: "";
 	inset: 0;
-	opacity: 0.1;
 	pointer-events: none;
 	position: absolute;
 	z-index: 0;
 }
 
 .wp-core-ui
-	.ran-booster-admin
+	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.button-update-package.ran-booster-update-is-active
 	[data-ran-booster-update-label],
 .wp-core-ui
-	.ran-booster-admin
+	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-portability__progress-button.ran-booster-update-is-active
 	[data-portability-preview-label],
 .wp-core-ui
-	.ran-booster-admin
+	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-portability__progress-button.ran-booster-update-is-active
 	[data-portability-apply-label] {
 	position: relative;
@@ -195,7 +227,7 @@ a.ran-wp-ui-button[aria-disabled="true"] {
 }
 
 .wp-core-ui
-	.ran-booster-admin
+	:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-enhanced-mutation__submitter--busy.ran-booster-update-is-active
 	[data-ran-booster-submit-busy-label] {
 	position: relative;
@@ -210,13 +242,13 @@ a.ran-wp-ui-button[aria-disabled="true"] {
 
 @media (prefers-reduced-motion: reduce) {
 	.wp-core-ui
-		.ran-booster-admin
+		:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 		.button-update-package.ran-booster-update-is-active::before,
 	.wp-core-ui
-		.ran-booster-admin
+		:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 		.ran-booster-enhanced-mutation__submitter--busy.ran-booster-update-is-active::before,
 	.wp-core-ui
-		.ran-booster-admin
+		:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 		.ran-booster-portability__progress-button.ran-booster-update-is-active::before {
 		animation: none;
 	}

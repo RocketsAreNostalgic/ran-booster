@@ -57,8 +57,11 @@ $reserved_documentation_ids = array_fill_keys(
 		'ran-booster-requirements',
 		'ran-booster-portability-guidance',
 		'ran-booster-file-protection',
+		'ran-booster-working-copies',
 		'ran-booster-credential-storage',
 		'ran-booster-installing-and-managing-packages',
+		'ran-booster-connecting-packages',
+		'ran-booster-package-requirements',
 		'ran-booster-release-requirements',
 		'ran-booster-skipped-releases',
 		'ran-booster-deployment-recovery',
@@ -363,6 +366,11 @@ unset( $chapter );
 				<p><?php esc_html_e( 'These settings govern Booster-managed replacement paths; they do not lock files against other tools. Manual and Automatic can replace local edits. Choose Disabled for each package you are editing.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'Incoming branch-deployment webhooks are generally unavailable on local or private domains. A public tunnel can make a local site reachable when the actual configured callback meets the existing public HTTPS requirements. URL acceptance is not a reachability test or proof of authenticated delivery.', 'ran-booster' ); ?> <a href="<?php echo esc_url( admin_url( 'admin.php?page=ran-booster&tab=documentation#ran-booster-push-to-deploy' ) ); ?>"><?php esc_html_e( 'Read the Push-to-Deploy guide.', 'ran-booster' ); ?></a></p>
 
+				<h4 id="ran-booster-working-copies"><?php esc_html_e( 'Working copies', 'ran-booster' ); ?></h4>
+				<p><?php esc_html_e( 'Booster checks each installed plugin or theme folder for local version-control markers:', 'ran-booster' ); ?> <code>.git</code>, <code>.svn</code>, <code>.hg</code> <?php esc_html_e( 'or', 'ran-booster' ); ?> <code>.bzr</code> <?php esc_html_e( '— whether stored as a directory, a file (such as a Git worktree or submodule pointer) or a symlink.', 'ran-booster' ); ?></p>
+				<p><?php esc_html_e( 'Using the optional Connect an installed plugin or Connect an installed theme selector on Add a plugin or Add a theme, you can still connect a version-controlled working copy without changing any files so it appears in your inventory and can be included in a Transporter Blueprint. While any version-control marker is present, Booster locks Updates to Disabled and refuses branch reinstalls, Push-to-Deploy replacements and published release updates so uncommitted edits and local repository history are never overwritten.', 'ran-booster' ); ?></p>
+				<p><?php esc_html_e( 'Do not delete', 'ran-booster' ); ?> <code>.git</code> <?php esc_html_e( 'or another version-control folder in place — doing so destroys local history and unpushed commits. To let Booster manage updates on this site, push or back up your local work first, then either move the working copy out of the plugins or themes directory and install a clean copy through Booster, or deploy a clean copy through Booster. Once a clean, non-version-controlled copy is installed, set Updates to Manual or Automatic.', 'ran-booster' ); ?></p>
+
 				<h4><?php esc_html_e( 'What a Transporter Blueprint includes', 'ran-booster' ); ?></h4>
 				<p><?php esc_html_e( 'A Transporter Blueprint records only the Booster-managed plugins and themes selected on the source site. It can optionally include file-stored repository credentials used by those selected packages inside a password-protected ZIP. The ZIP password is only used for that one request and is never saved anywhere. When a package is installed or adopted from a Transporter Blueprint, it starts with deployment Disabled.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'A Transporter Blueprint does not include WordPress content, uploads, the database, the package files themselves, constants, webhook secrets, hooks registered with the Git provider, deployment attempts or delivery-replay history, locks or worker state, or source deployment policy. Push-to-Deploy is always configured separately on each site.', 'ran-booster' ); ?></p>
@@ -427,6 +435,17 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 				</ul>
 				<p><?php esc_html_e( 'A saved credential is required only when the selected repository is private or otherwise inaccessible anonymously. Keep the configured branch aligned with the branch you intend to deploy.', 'ran-booster' ); ?></p>
 
+				<h4 id="ran-booster-connecting-packages"><?php esc_html_e( 'Connecting an installed plugin or theme', 'ran-booster' ); ?></h4>
+				<p><?php esc_html_e( 'Use the optional Connect an installed plugin or Connect an installed theme selector on Add a plugin or Add a theme to connect a package that is already installed on this site. On a normal installation, connecting replaces the installed files from the verified branch or release package; for a version-controlled working copy, connecting leaves files untouched with Updates locked to Disabled.', 'ran-booster' ); ?> <a href="#ran-booster-working-copies"><?php esc_html_e( 'Read about working copies.', 'ran-booster' ); ?></a></p>
+				<p><?php esc_html_e( 'When connecting on Branch, Booster verifies that the chosen branch contains the installed plugin’s main .php file (matching its WordPress plugin basename) or the theme’s style.css at the repository root or in the configured Subfolder. If Booster reports that the main file is missing, check three things:', 'ran-booster' ); ?></p>
+				<ul>
+					<li><?php esc_html_e( 'Confirm that the Branch name matches the branch where the package lives.', 'ran-booster' ); ?></li>
+					<li><?php esc_html_e( 'Confirm the Subfolder path if the plugin or theme is stored inside a repository subdirectory.', 'ran-booster' ); ?></li>
+					<li><?php esc_html_e( 'If the main plugin .php file was renamed in the repository compared with the installed copy, restore the matching filename in the repository or install the package cleanly from the repository instead of connecting the older copy.', 'ran-booster' ); ?></li>
+				</ul>
+				<p><?php esc_html_e( 'Some installed plugins and themes appear disabled under Can’t be connected because Booster cannot safely manage or replace them: packages already managed by Booster, Booster itself, loose single-file plugins placed directly in wp-content/plugins/ without their own folder, must-use plugins or drop-ins, packages listed on WordPress.org, packages updated by another updater or an inactive Git provider, and packages that WordPress has not yet checked for updates.', 'ran-booster' ); ?></p>
+				<p><?php esc_html_e( 'Opening Add a plugin or Add a theme runs WordPress’s update check automatically when an installed package without an Update URI header has not been checked yet. When that check cannot run (for example, if the site cannot reach WordPress.org or on a multisite subsite), run Dashboard → Updates → Check again, or add', 'ran-booster' ); ?> <code>Update URI: false</code> <?php esc_html_e( 'to the package header, so the package becomes connectable.', 'ran-booster' ); ?></p>
+
 				<h4><?php esc_html_e( 'Large repository archives', 'ran-booster' ); ?></h4>
 					<p>
 					<?php
@@ -453,10 +472,19 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 				<pre tabindex="0" role="region" aria-label="<?php esc_attr_e( 'Code example: download limit constant', 'ran-booster' ); ?>"><code>define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', 150 * 1024 * 1024 );</code></pre>
 				<p><?php esc_html_e( 'The value may range from 1 MiB through 536,870,911 bytes (just under 512 MiB). Booster derives a separate expanded-content limit four times as large and still applies entry-count, path, identity and free-space checks. It does not set installed size or History retention. It affects branch-source manual installs and updates, webhook updates, and package installation from a Transporter Blueprint. GitHub release inspection, installation and managed updates also use the compressed limit; the release updater has separate expansion safeguards. Extension downloads and Blueprint file imports have independent bounds.', 'ran-booster' ); ?></p>
 
+				<h4 id="ran-booster-package-requirements"><?php esc_html_e( 'Plugin and theme requirements', 'ran-booster' ); ?></h4>
+				<ul>
+					<li><strong><?php esc_html_e( 'Owned directory required:', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Plugins must live in their own folder (wp-content/plugins/<folder>/<main-file>.php). A single-file plugin inside its own folder is supported; loose single-file plugins placed directly in wp-content/plugins/my-plugin.php with no folder are not supported because Booster deploys, verifies, locks and rolls back an owned directory. Themes must live in their own folder (wp-content/themes/<folder>/style.css).', 'ran-booster' ); ?></li>
+					<li><strong><?php esc_html_e( 'Folder name and repository alignment:', 'ran-booster' ); ?></strong> <?php esc_html_e( 'For new installs, Booster creates a valid package folder derived from the repository name (or the configured Branch subfolder name). When connecting an installed package on Branch, the installed folder name does not need to match the repository name; Booster targets the installed package’s own folder. For Published releases, the release ZIP’s single top-level folder must match the installed folder name, as WordPress requires.', 'ran-booster' ); ?></li>
+					<li><strong><?php esc_html_e( 'Minimum WordPress headers:', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Plugins need at least one valid top-level .php file inside the package folder with a Plugin Name header and unambiguous main-file discovery. Themes need a style.css file at the package root with a Theme Name header. See', 'ran-booster' ); ?> <a href="#ran-booster-release-requirements"><?php esc_html_e( 'Published release requirements', 'ran-booster' ); ?></a> <?php esc_html_e( 'for the additional headers (Version, Update URI, Requires PHP and Requires at least) and repository-root rule needed for Releases.', 'ran-booster' ); ?></li>
+					<li><strong><?php esc_html_e( 'Monorepo subdirectories:', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Repository subdirectories are supported on Branch only. Published releases require the plugin or theme at the repository root.', 'ran-booster' ); ?></li>
+					<li><strong><?php esc_html_e( 'Exclusions:', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Booster does not manage its own plugin directory as a package. For folders under local version control (.git, .svn, .hg or .bzr), see', 'ran-booster' ); ?> <a href="#ran-booster-working-copies"><?php esc_html_e( 'Working copies', 'ran-booster' ); ?></a>.</li>
+				</ul>
+
 				<h4 id="ran-booster-release-requirements"><?php esc_html_e( 'Published release requirements', 'ran-booster' ); ?></h4>
 				<p><?php esc_html_e( 'Booster accepts a GitHub release when:', 'ran-booster' ); ?></p>
 				<ol>
-					<li><?php esc_html_e( 'The plugin or theme is at the repository root, and its installed Update URI is exactly https://github.com/owner/repo.', 'ran-booster' ); ?></li>
+					<li><?php esc_html_e( 'The plugin or theme is at the repository root. Managed Published releases and connecting a version-controlled working copy without replacing files require an exact Update URI of https://github.com/owner/repo on the installed copy as well as inside the release ZIP. When connecting an installed plugin or theme by replacing its files from a release, Booster validates that exact Update URI inside the release ZIP rather than requiring it on the existing files beforehand.', 'ran-booster' ); ?></li>
 					<li><?php esc_html_e( 'The release is published, not a draft, and tagged like v1.2.3 or 1.2.3, optionally with a suffix such as -rc.1.', 'ran-booster' ); ?></li>
 					<li><?php esc_html_e( 'It has exactly one .zip asset, named with letters, digits, dots, underscores or hyphens (starting with a letter or digit, 220 characters at most) and within this site’s compressed size limit, 50 MiB by default. Other asset types are allowed.', 'ran-booster' ); ?></li>
 					<li><?php esc_html_e( 'The ZIP has one top-level folder named exactly like the installed folder, holding the main plugin file or style.css.', 'ran-booster' ); ?></li>
@@ -471,9 +499,15 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 				<p><?php esc_html_e( 'Listing checks release metadata. Selecting a release inspects its exact ZIP, including its published digest. Automatic preflight considers at most two candidates and continues only after incompatibility.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'Open a managed package’s Releases settings or choose Releases while adding a package to see its current search. Troubleshooting does not fetch or retain that list.', 'ran-booster' ); ?></p>
 				<p><a href="<?php echo esc_url( $manage_plugins_url ); ?>"><?php esc_html_e( 'Manage plugins', 'ran-booster' ); ?></a> · <a href="<?php echo esc_url( $manage_themes_url ); ?>"><?php esc_html_e( 'Manage themes', 'ran-booster' ); ?></a></p>
+				<h4><?php esc_html_e( 'Branch sources, preview releases and older releases', 'ran-booster' ); ?></h4>
+				<p><?php esc_html_e( 'On a local or development site, Branch sources are always enabled. On any other site, Branch sources are paused until an administrator turns on Allow branch sources in Booster Settings. That saved setting is bound to the site’s address — ignoring the http/https scheme, an optional leading www. on a multi-label host, and a trailing slash — so a staging-to-live database push arrives with Branch sources turned off and surfaces a Needs attention entry until you re-enable it for the live address.', 'ran-booster' ); ?></p>
+				<p><?php esc_html_e( 'To control Branch sources in code, define', 'ran-booster' ); ?> <code>RAN_BOOSTER_ALLOW_BRANCH_SOURCES</code> <?php esc_html_e( 'in wp-config.php: set it to false to lock production off regardless of database copies, or true to keep an environment enabled:', 'ran-booster' ); ?></p>
+				<pre tabindex="0" role="region" aria-label="<?php esc_attr_e( 'Code example: branch sources constant', 'ran-booster' ); ?>"><code>define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', false );</code></pre>
+				<p><?php esc_html_e( 'Published releases — including Preview releases — are never paused by a site setting. Preview releases work on every site by enabling Include preview releases on the package. To install an older release from a package’s release list, set Updates to Manual and confirm the database-backup checkbox at the moment of choice, because replacing code cannot roll back database schema or option changes.', 'ran-booster' ); ?></p>
 				<h4 id="ran-booster-deployment-recovery"><?php esc_html_e( 'When a deployment stops part-way', 'ran-booster' ); ?></h4>
 				<p><?php esc_html_e( 'WordPress creates a .maintenance file in the WordPress root directory while it updates and deletes it when it finishes. A stopped update can leave the file behind. WordPress ignores one older than ten minutes, but Booster will not deploy while it exists.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'Treat the file as in use if it is less than ten minutes old or Activity shows a running deployment. Otherwise delete it, then check the package. Deleting the file does not repair the package.', 'ran-booster' ); ?></p>
+				<p><?php esc_html_e( 'If this keeps happening, turn on Logging in Troubleshooting, try again, then review the captured events using the reference from Activity.', 'ran-booster' ); ?> <a href="<?php echo esc_url( $troubleshooting_url ); ?>"><?php esc_html_e( 'Open Troubleshooting', 'ran-booster' ); ?></a>.</p>
 			</div>
 		</details>
 		</div></div></div>

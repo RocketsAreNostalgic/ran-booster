@@ -553,8 +553,15 @@ function createFakeDom({
 		confirmCancelLink.href = '#ran-booster-advanced-source-settings';
 		confirmCancelLink.textContent = 'Cancel';
 		confirmCancelLink.setAttribute('data-ran-booster-return-cancel', '');
-		confirmForm.append(confirmSubmitButton, confirmCancelLink);
-		container.append(confirmChangeLink, confirmForm);
+		const confirmFooter = new FakeElement('div');
+		confirmFooter.className = 'ran-booster-switch-panel__footer';
+		confirmFooter.append(
+			confirmSubmitButton,
+			confirmChangeLink,
+			confirmCancelLink
+		);
+		confirmForm.appendChild(confirmFooter);
+		container.appendChild(confirmForm);
 		confirmStep.appendChild(container);
 	}
 

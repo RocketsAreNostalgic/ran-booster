@@ -374,11 +374,14 @@ function createFakeDom({
 			return event;
 		}
 
-		focus() {
+		focus(options) {
 			this.focused = true;
+			this.focusOptions = options;
 		}
 
-		scrollIntoView() {}
+		scrollIntoView(options) {
+			this.scrollOptions = options;
+		}
 
 		contains(node) {
 			return (
@@ -1012,7 +1015,18 @@ function bootSwitchRuntime({
 } = {}) {
 	const dom = createFakeDom(domOptions);
 	const historyReplaced = [];
+	const windowListeners = new Map();
 	const win = {
+		addEventListener(type, listener) {
+			const list = windowListeners.get(type) || [];
+			list.push(listener);
+			windowListeners.set(type, list);
+		},
+		dispatchWindowEvent(type, event = {}) {
+			(windowListeners.get(type) || []).forEach((listener) =>
+				listener({ type, ...event })
+			);
+		},
 		location: {
 			href: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
 			origin: 'https://example.test',
@@ -3122,4 +3136,301 @@ test('toggling Include preview releases in Switch to releases updates the On/Off
 		fallbackEnv.channelToggleBadge.className,
 		'ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent'
 	);
+});
+
+function newerReleasePayload() {
+	return {
+		ok: true,
+		async json() {
+			return {
+				successful: true,
+				code: 'ready',
+				data: {
+					installed_version: '1.5.0',
+					release_version: '1.6.0',
+					release_identity: '101',
+					release_tag: 'v1.6.0',
+					confirmed_release_nonce: 'candidate-nonce',
+					version_relationship: 'newer',
+					matching_release: {
+						installed_version: '1.5.0',
+						release_version: '1.5.0',
+						release_identity: '100',
+						release_tag: 'v1.5.0',
+						confirmed_release_nonce: 'matching-nonce',
+						confirmed_installed_version: '1.5.0',
+						version_relationship: 'same',
+					},
+				},
+			};
+		},
+	};
+}
+
+async function bootStepTwo() {
+	const env = bootSwitchRuntime({
+		async fetchImpl() {
+			return newerReleasePayload();
+		},
+	});
+	env.submitButton.setAttribute('data-ran-booster-busy-label', 'Switching…');
+	env.submitButton.setAttribute(
+		'data-ran-booster-busy-message',
+		'Switching to published releases.'
+	);
+	const status = env.doc.createElement('span');
+	status.setAttribute('data-ran-booster-submit-busy-status', '');
+	env.form.appendChild(status);
+	let submits = 0;
+	env.form.requestSubmit = () => {
+		submits += 1;
+	};
+	await env.triggerSubmit();
+	const confirmBtn = env.confirmStep.querySelector(
+		'[data-ran-booster-switch-confirm]'
+	);
+	const choiceBtn = env.confirmStep.querySelector(
+		'[data-ran-booster-switch-choice]'
+	);
+	const cancelBtn = env.confirmStep.querySelector(
+		'[data-ran-booster-switch-releases-cancel]'
+	);
+	return {
+		env,
+		status,
+		confirmBtn,
+		choiceBtn,
+		cancelBtn,
+		submits: () => submits,
+	};
+}
+
+test('Step 2 install button shows focusable progress and ignores repeat presses until the request fails', async () => {
+	const { env, status, confirmBtn, choiceBtn, cancelBtn, submits } =
+		await bootStepTwo();
+	assert.equal(env.confirmStep.hidden, false);
+	const heading = env.confirmStep.querySelector(
+		'#ran-booster-switch-confirmation-heading'
+	);
+	assert.equal(heading.focused, true);
+	assert.equal(heading.focusOptions.preventScroll, true);
+	assert.equal(heading.scrollOptions.block, 'nearest');
+
+	choiceBtn.dispatchClick();
+	assert.equal(submits(), 1);
+	assert.equal(choiceBtn.disabled, false, 'The pressed button keeps focus.');
+	assert.equal(choiceBtn.getAttribute('aria-disabled'), null);
+	assert.equal(choiceBtn.getAttribute('aria-busy'), 'true');
+	assert.equal(
+		choiceBtn.hasAttribute('data-ran-booster-progress-held'),
+		true
+	);
+	assert.equal(choiceBtn.textContent, 'Switching…');
+	assert.equal(
+		choiceBtn.classList.contains(
+			'ran-booster-enhanced-mutation__submitter--busy'
+		),
+		true
+	);
+	assert.equal(
+		choiceBtn.classList.contains('ran-booster-update-is-active'),
+		true
+	);
+	assert.equal(status.textContent, 'Switching to published releases.');
+	assert.equal(confirmBtn.disabled, false);
+	assert.equal(confirmBtn.getAttribute('aria-disabled'), 'true');
+	assert.equal(cancelBtn.getAttribute('aria-disabled'), 'true');
+	assert.equal(
+		env.form.querySelector(
+			'input[type="hidden"][name="switch_release_choice"]'
+		).value,
+		'installed'
+	);
+
+	choiceBtn.dispatchClick();
+	const ignoredConfirm = confirmBtn.dispatchClick();
+	const ignoredCancel = cancelBtn.dispatchClick();
+	assert.equal(submits(), 1, 'Repeat presses are ignored in flight.');
+	assert.equal(ignoredConfirm.defaultPrevented, true);
+	assert.equal(ignoredCancel.defaultPrevented, true);
+	assert.equal(env.confirmStep.hidden, false, 'Cancel is ignored in flight.');
+
+	const xhr = { status: 500, getResponseHeader: () => null };
+	env.doc.dispatchDocumentEvent('htmx:beforeSend', { elt: env.form, xhr });
+	env.doc.dispatchDocumentEvent('htmx:beforeOnLoad', { elt: env.form, xhr });
+	env.doc.dispatchDocumentEvent('htmx:afterRequest', {
+		elt: env.form,
+		xhr,
+		successful: false,
+	});
+
+	assert.equal(choiceBtn.getAttribute('aria-busy'), null);
+	assert.equal(
+		choiceBtn.hasAttribute('data-ran-booster-progress-held'),
+		false
+	);
+	assert.match(choiceBtn.textContent, /Install the 1\.5\.0 release/);
+	assert.equal(
+		choiceBtn.classList.contains('ran-booster-update-is-active'),
+		false
+	);
+	assert.equal(confirmBtn.getAttribute('aria-disabled'), null);
+	assert.equal(cancelBtn.getAttribute('aria-disabled'), null);
+	assert.equal(status.textContent, '');
+
+	confirmBtn.dispatchClick();
+	assert.equal(submits(), 2, 'A failed install can be tried again.');
+	assert.equal(confirmBtn.getAttribute('aria-busy'), 'true');
+});
+
+test('Step 2 install progress holds through the HX-Location page load and clears on bfcache restore', async () => {
+	const { env, confirmBtn } = await bootStepTwo();
+	confirmBtn.dispatchClick();
+	const post = {
+		status: 200,
+		getResponseHeader: (name) =>
+			name === 'HX-Location' ? '{"path":"/wp-admin/"}' : null,
+	};
+	const followUp = { status: 200, getResponseHeader: () => null };
+	env.doc.dispatchDocumentEvent('htmx:beforeSend', {
+		elt: env.form,
+		xhr: post,
+	});
+	env.doc.dispatchDocumentEvent('htmx:beforeOnLoad', {
+		elt: env.form,
+		xhr: post,
+	});
+	env.doc.dispatchDocumentEvent('htmx:beforeSend', {
+		elt: env.doc.body,
+		xhr: followUp,
+		pathInfo: { requestPath: '/wp-admin/' },
+	});
+	env.doc.dispatchDocumentEvent('htmx:afterRequest', {
+		elt: env.form,
+		xhr: post,
+		successful: true,
+	});
+	assert.equal(
+		confirmBtn.getAttribute('aria-busy'),
+		'true',
+		'Progress continues while the page that follows loads.'
+	);
+	assert.equal(env.form.hasAttribute('data-ran-booster-progress-held'), true);
+
+	env.doc.dispatchDocumentEvent('htmx:afterRequest', {
+		elt: env.doc.body,
+		xhr: followUp,
+		successful: false,
+	});
+	assert.equal(confirmBtn.getAttribute('aria-busy'), null);
+
+	// Re-arm and verify bfcache restore (pageshow persisted: true) releases progress.
+	confirmBtn.dispatchClick();
+	assert.equal(confirmBtn.getAttribute('aria-busy'), 'true');
+	assert.equal(env.form.getAttribute('data-ran-booster-progress-held'), '1');
+	env.win.dispatchWindowEvent('pageshow', { persisted: false });
+	assert.equal(
+		confirmBtn.getAttribute('aria-busy'),
+		'true',
+		'Non-persisted pageshow leaves active progress intact.'
+	);
+	env.win.dispatchWindowEvent('pageshow', { persisted: true });
+	assert.equal(confirmBtn.getAttribute('aria-busy'), null);
+	assert.equal(
+		env.form.hasAttribute('data-ran-booster-progress-held'),
+		false
+	);
+});
+
+test('Step 2 install progress clears when the submit is cancelled before any request starts', async () => {
+	const { env, confirmBtn } = await bootStepTwo();
+	env.form.requestSubmit = () => {
+		env.triggerSubmit(env.submitButton).then((event) => {
+			event.preventDefault();
+		});
+	};
+	confirmBtn.dispatchClick();
+	assert.equal(confirmBtn.getAttribute('aria-busy'), 'true');
+	await new Promise((resolve) => setTimeout(resolve, 5));
+	assert.equal(confirmBtn.getAttribute('aria-busy'), null);
+	assert.equal(
+		confirmBtn.hasAttribute('data-ran-booster-progress-held'),
+		false
+	);
+});
+
+test('Use releases shows checking progress during preflight without being disabled', async () => {
+	let resolveFetch;
+	const env = bootSwitchRuntime({
+		fetchImpl() {
+			return new Promise((resolve) => {
+				resolveFetch = resolve;
+			});
+		},
+	});
+	env.submitButton.textContent = 'Use releases';
+	const pending = env.triggerSubmit();
+	assert.equal(env.submitButton.disabled, false);
+	assert.equal(env.submitButton.getAttribute('aria-busy'), 'true');
+	assert.equal(env.submitButton.textContent, 'Checking…');
+	assert.equal(
+		env.submitButton.classList.contains('ran-booster-update-is-active'),
+		true
+	);
+	const repeat = env.submitButton.dispatchClick();
+	assert.equal(repeat.defaultPrevented, true);
+
+	resolveFetch(newerReleasePayload());
+	await pending;
+	assert.equal(env.submitButton.getAttribute('aria-busy'), null);
+	assert.equal(env.submitButton.textContent, 'Use releases');
+	assert.equal(
+		env.submitButton.classList.contains('ran-booster-update-is-active'),
+		false
+	);
+	assert.equal(env.confirmStep.hidden, false);
+});
+
+test('moving between switch steps eases the panel height and skips it under reduced motion', async () => {
+	for (const reduced of [false, true]) {
+		const env = bootSwitchRuntime({
+			async fetchImpl() {
+				return newerReleasePayload();
+			},
+		});
+		env.win.matchMedia = () => ({ matches: reduced });
+		const heights = [120, 260];
+		env.panel.getBoundingClientRect = () => ({
+			height: env.confirmStep.hidden ? heights[0] : heights[1],
+		});
+		await env.triggerSubmit();
+		assert.equal(env.confirmStep.hidden, false);
+		if (reduced) {
+			assert.equal(env.panel.style.height, undefined);
+			assert.equal(
+				env.panel.classList.contains(
+					'ran-booster-switch-panel--resizing'
+				),
+				false
+			);
+			continue;
+		}
+		assert.equal(env.panel.style.height, '260px');
+		assert.equal(env.panel.style.overflow, 'hidden');
+		assert.equal(
+			env.panel.classList.contains('ran-booster-switch-panel--resizing'),
+			true
+		);
+		env.panel.dispatchEvent({
+			type: 'transitionend',
+			target: env.panel,
+			propertyName: 'height',
+		});
+		assert.equal(env.panel.style.height, '');
+		assert.equal(env.panel.style.overflow, '');
+		assert.equal(
+			env.panel.classList.contains('ran-booster-switch-panel--resizing'),
+			false
+		);
+	}
 });

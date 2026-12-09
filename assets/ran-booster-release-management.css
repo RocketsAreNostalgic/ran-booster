@@ -310,6 +310,22 @@
 	display: none;
 }
 
+/* Moving between steps eases the panel's height (set by the script). */
+.ran-booster-admin .ran-booster-switch-panel--resizing {
+	transition: height 0.2s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.ran-booster-admin .ran-booster-switch-panel--resizing {
+		transition: none;
+	}
+}
+
+/* A switch button in progress stays enabled; presses on it are ignored. */
+.ran-booster-admin [data-ran-booster-progress-held] {
+	cursor: progress;
+}
+
 .ran-booster-admin .ran-booster-release-return-form {
 	margin-block-start: 0;
 }

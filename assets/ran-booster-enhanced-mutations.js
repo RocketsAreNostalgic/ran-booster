@@ -29,7 +29,12 @@
 		const busyLabel = submitter?.getAttribute?.(
 			'data-ran-booster-busy-label'
 		);
-		if (!busyLabel) {
+		// A switch panel shows a held submitter's busy label itself.
+		if (
+			!busyLabel ||
+			form?.getAttribute?.('data-ran-booster-progress-held') === '1' ||
+			submitter.hasAttribute?.('data-ran-booster-progress-held')
+		) {
 			return null;
 		}
 		const saved = {
@@ -249,6 +254,7 @@
 			if (
 				!form ||
 				states.has(form) ||
+				form.getAttribute?.('data-ran-booster-progress-held') === '1' ||
 				!submitter?.getAttribute?.('data-ran-booster-busy-label')
 			) {
 				return false;
@@ -924,6 +930,28 @@
 			if (!submitter) {
 				return;
 			}
+			// A switch panel shows this submitter's progress itself and keeps it
+			// enabled, so it holds keyboard focus; repeat presses are ignored there.
+			const formHeld =
+				form.getAttribute?.('data-ran-booster-progress-held') === '1';
+			const held =
+				formHeld ||
+				Boolean(
+					submitter.hasAttribute?.('data-ran-booster-progress-held')
+				);
+			if (formHeld) {
+				busyStates.set(form, {
+					xhr,
+					controls: [],
+					submitter,
+					held: true,
+					formHeld: true,
+					submitterAriaBusy: null,
+					savedLabel: null,
+				});
+				form.setAttribute('aria-busy', 'true');
+				return;
+			}
 
 			const switchScope = [
 				'hide_github',
@@ -945,6 +973,7 @@
 			)
 				.filter(
 					(control) =>
+						!(held && control === submitter) &&
 						!(
 							form.dataset?.ranBoosterSettingsScope &&
 							(control.matches?.(
@@ -967,6 +996,7 @@
 				xhr,
 				controls,
 				submitter,
+				held,
 				submitterAriaBusy: submitter.getAttribute('aria-busy'),
 				// Only submitters carrying data-ran-booster-busy-label opt in.
 				savedLabel: switchScope ? null : showBusyLabel(form, submitter),
@@ -985,6 +1015,9 @@
 					);
 				}
 			});
+			if (held) {
+				return;
+			}
 			submitter.setAttribute('aria-busy', 'true');
 			if (!switchScope) {
 				submitter.classList.add(
@@ -1205,6 +1238,8 @@
 			if (state?.xhr && state.xhr !== xhr) {
 				return;
 			}
+			const stillFormHeld =
+				form.getAttribute?.('data-ran-booster-progress-held') === '1';
 			if (state) {
 				state.controls.forEach(function (controlState) {
 					controlState.control.disabled = controlState.disabled;
@@ -1223,22 +1258,27 @@
 					}
 				});
 				const submitter = state.submitter;
-				if (state.submitterAriaBusy === null) {
-					submitter.removeAttribute('aria-busy');
-				} else {
-					submitter.setAttribute(
-						'aria-busy',
-						state.submitterAriaBusy
+				if (!state.held) {
+					if (state.submitterAriaBusy === null) {
+						submitter.removeAttribute('aria-busy');
+					} else {
+						submitter.setAttribute(
+							'aria-busy',
+							state.submitterAriaBusy
+						);
+					}
+					submitter.classList.remove(
+						'ran-booster-enhanced-mutation__submitter--busy'
 					);
+					submitter.classList.remove('ran-booster-update-is-active');
+					restoreBusyLabel(form, submitter, state.savedLabel);
 				}
-				submitter.classList.remove(
-					'ran-booster-enhanced-mutation__submitter--busy'
-				);
-				submitter.classList.remove('ran-booster-update-is-active');
-				restoreBusyLabel(form, submitter, state.savedLabel);
 				busyStates.delete(form);
 			}
 
+			if (stillFormHeld) {
+				return;
+			}
 			form.removeAttribute('aria-busy');
 			form.classList.remove('ran-booster-enhanced-mutation-is-busy');
 			if (

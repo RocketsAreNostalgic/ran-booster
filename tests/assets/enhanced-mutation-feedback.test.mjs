@@ -375,6 +375,78 @@ function fixture() {
 	};
 }
 
+test('a submitter whose progress a switch panel holds stays enabled and keeps its state', () => {
+	const state = fixture();
+	state.button.hasAttribute = (name) =>
+		name === 'data-ran-booster-progress-held';
+	state.button.setAttribute('aria-busy', 'true');
+	state.button.classList.add('ran-booster-update-is-active');
+	const init = loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	});
+
+	init();
+	state.listeners.get('htmx:beforeRequest')({ detail: { elt: state.form } });
+
+	assert.equal(state.formAttributes.get('aria-busy'), 'true');
+	assert.equal(state.button.disabled, false);
+	assert.equal(state.button.getAttribute('aria-disabled'), null);
+	assert.equal(state.secondary.disabled, true);
+
+	state.listeners.get('htmx:afterRequest')({ detail: { elt: state.form } });
+
+	assert.equal(state.formAttributes.has('aria-busy'), false);
+	assert.equal(state.button.disabled, false);
+	assert.equal(state.button.getAttribute('aria-busy'), 'true');
+	assert.equal(
+		state.button.classList.contains('ran-booster-update-is-active'),
+		true,
+		'The switch panel releases its own progress state.'
+	);
+});
+
+test('a form whose progress a switch panel holds is untouched by enhanced-mutations across failures and redirects', () => {
+	const state = fixture();
+	state.formAttributes.set('data-ran-booster-progress-held', '1');
+	state.secondary.disabled = false;
+	state.secondary.setAttribute('aria-disabled', 'true');
+	state.button.setAttribute('aria-busy', 'true');
+	state.button.classList.add('ran-booster-update-is-active');
+	const init = loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	});
+
+	init();
+	state.listeners.get('htmx:beforeRequest')({
+		detail: { elt: state.form },
+		preventDefault() {
+			throw new Error('Must not cancel a held switch form request.');
+		},
+	});
+
+	assert.equal(state.button.disabled, false);
+	assert.equal(state.secondary.disabled, false);
+	assert.equal(state.formAttributes.get('aria-busy'), 'true');
+
+	// While the form stays held (e.g. HX-Location follow-up still in flight),
+	// afterRequest on the POST does not clear aria-busy or controls.
+	state.listeners.get('htmx:afterRequest')({ detail: { elt: state.form } });
+	assert.equal(state.formAttributes.get('aria-busy'), 'true');
+	assert.equal(state.secondary.getAttribute('aria-disabled'), 'true');
+
+	// Simulate production listener order on a failed POST: release-management
+	// releases the form and restores Look up to aria-disabled="false" first,
+	// then enhanced-mutations resetBusy runs second and must not clobber it.
+	state.formAttributes.delete('data-ran-booster-progress-held');
+	state.formAttributes.delete('aria-busy');
+	state.secondary.setAttribute('aria-disabled', 'false');
+	state.listeners.get('htmx:afterRequest')({ detail: { elt: state.form } });
+	assert.equal(state.secondary.getAttribute('aria-disabled'), 'false');
+	assert.equal(state.secondary.disabled, false);
+});
+
 test('enhanced mutation feedback is opt-in and restores the submitter after a request', () => {
 	const state = fixture();
 	const init = loadFunction('initEnhancedMutationFeedback', {

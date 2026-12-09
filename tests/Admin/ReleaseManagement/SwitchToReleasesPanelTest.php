@@ -710,6 +710,38 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		self::assertStringNotContainsString( 'href="#ran-booster-deployment-policy"', $changed_html );
 	}
 
+	public function test_switch_panel_renders_on_off_status_pill_beside_preview_releases_toggle(): void {
+		$package = new PackageProjection( 'branch', 'plugin', 3, '', 'main' );
+		$status  = ReleaseManagementFixture::status( 'branch', 'plugin', deployment_policy: 'manual' );
+
+		foreach (
+			array(
+				'stable'     => array( 'Off', 'none' ),
+				'prerelease' => array( 'On', 'stable' ),
+			) as $channel => $expected
+		) {
+			ob_start();
+			( new ReleaseManagementDisplay() )->render_settings(
+				$package,
+				$status,
+				$package->settings_url(),
+				$channel,
+				array(
+					'enable'               => 'nonce-enable',
+					'preflight_stable'     => 'nonce-pf-stable',
+					'preflight_prerelease' => 'nonce-pf-preview',
+				)
+			);
+			$html = (string) ob_get_clean();
+
+			self::assertMatchesRegularExpression(
+				'/<div class="ran-booster-settings__switch-row"><span data-ran-booster-ui-switch="release-channel">.*?<\/span><\/span>\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-' . $expected[1] . '-intent" data-ran-booster-badge data-ran-booster-badge-intent="' . $expected[1] . '" data-ran-booster-toggle-status role="status">' . $expected[0] . '<\/span>\s*<\/div>/s',
+				$html,
+				$channel
+			);
+		}
+	}
+
 	public function test_uninstall_local_data_remover_lists_switch_to_releases_check_option(): void {
 		$reflection = new \ReflectionClass( LocalDataRemover::class );
 		$options    = $reflection->getConstant( 'OPTION_NAMES' );

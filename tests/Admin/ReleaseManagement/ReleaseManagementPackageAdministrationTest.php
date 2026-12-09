@@ -174,6 +174,12 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringNotContainsString( 'ran-booster-initial-release-track', $html );
 		self::assertStringNotContainsString( 'id="ran-booster-browse-track"', $html );
 		self::assertStringNotContainsString( 'Activate Releases to change the release track.', $html );
+		$expected_pill_label  = 'prerelease' === $channel ? 'On' : 'Off';
+		$expected_pill_intent = 'prerelease' === $channel ? 'stable' : 'none';
+		self::assertMatchesRegularExpression(
+			'/<div class="ran-booster-settings__switch-row"><span data-ran-booster-ui-switch="release-channel">.*?<\/span><\/span>\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-' . $expected_pill_intent . '-intent" data-ran-booster-badge data-ran-booster-badge-intent="' . $expected_pill_intent . '" data-ran-booster-toggle-status role="status">' . $expected_pill_label . '<\/span>\s*<\/div>/s',
+			$html
+		);
 	}
 
 	/** @return array<string,array{string,string,string,string}> */

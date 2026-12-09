@@ -720,6 +720,8 @@ function createFakeDom({
 		hidden.value = value;
 		form.appendChild(hidden);
 	}
+	const switchRow = new FakeElement('div');
+	switchRow.className = 'ran-booster-settings__switch-row';
 	const channelToggle = new FakeElement('input');
 	channelToggle.id = 'ran-booster-release-channel';
 	channelToggle.type = 'checkbox';
@@ -727,7 +729,17 @@ function createFakeDom({
 	channelToggle.value = 'prerelease';
 	channelToggle.checked = false;
 	channelToggle.setAttribute('data-ran-booster-release-channel', '');
-	form.appendChild(channelToggle);
+	switchRow.appendChild(channelToggle);
+	const channelToggleBadge = new FakeElement('span');
+	channelToggleBadge.className =
+		'ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent';
+	channelToggleBadge.textContent = 'Off';
+	channelToggleBadge.setAttribute('data-ran-booster-badge', '');
+	channelToggleBadge.setAttribute('data-ran-booster-badge-intent', 'none');
+	channelToggleBadge.setAttribute('data-ran-booster-toggle-status', '');
+	channelToggleBadge.setAttribute('role', 'status');
+	switchRow.appendChild(channelToggleBadge);
+	form.appendChild(switchRow);
 	checkStep.appendChild(form);
 
 	const gateList = new FakeElement('ul');
@@ -966,6 +978,7 @@ function createFakeDom({
 		checkStatus,
 		form,
 		channelToggle,
+		channelToggleBadge,
 		submitButton,
 		useReleasesWrap,
 		useReleasesReason,
@@ -994,6 +1007,7 @@ function bootSwitchRuntime({
 	openDialogImpl,
 	noticeCreateImpl = null,
 	feedback = undefined,
+	ranBoosterBadge = undefined,
 	domOptions = {},
 } = {}) {
 	const dom = createFakeDom(domOptions);
@@ -1033,6 +1047,7 @@ function bootSwitchRuntime({
 			? { create: noticeCreateImpl }
 			: undefined,
 		ranBoosterFeedback: feedback,
+		ranBoosterBadge,
 		MutationObserver: class {
 			constructor(cb) {
 				this.cb = cb;
@@ -3003,5 +3018,86 @@ test('toggling Include preview releases discards an in-flight check response and
 	assert.equal(
 		env.failNoticeMsg.textContent,
 		"Can't switch yet. Fix the failed item, then Recheck."
+	);
+});
+
+test('toggling Include preview releases in Switch to releases updates the On/Off status pill cleanly with or without ranBoosterBadge', () => {
+	const helperCalls = [];
+	const withHelper = bootSwitchRuntime({
+		domOptions: { hasKept: true, startsOpen: true },
+		ranBoosterBadge: {
+			update(badge, label, intent) {
+				helperCalls.push({ badge, label, intent });
+				badge.className = `ran-wp-ui-text is-body-sm ran-wp-ui-badge is-${intent}-intent`;
+				badge.setAttribute('data-ran-booster-badge-intent', intent);
+				badge.textContent = label;
+			},
+		},
+	});
+
+	assert.equal(withHelper.channelToggleBadge.textContent, 'Off');
+	assert.equal(
+		withHelper.channelToggleBadge.getAttribute(
+			'data-ran-booster-badge-intent'
+		),
+		'none'
+	);
+
+	withHelper.channelToggle.checked = true;
+	withHelper.channelToggle.dispatchChange();
+	assert.equal(withHelper.channelToggleBadge.textContent, 'On');
+	assert.equal(
+		withHelper.channelToggleBadge.getAttribute(
+			'data-ran-booster-badge-intent'
+		),
+		'stable'
+	);
+	assert.equal(
+		withHelper.channelToggleBadge.className,
+		'ran-wp-ui-text is-body-sm ran-wp-ui-badge is-stable-intent'
+	);
+	assert.equal(helperCalls.at(-1).label, 'On');
+	assert.equal(helperCalls.at(-1).intent, 'stable');
+
+	withHelper.channelToggle.checked = false;
+	withHelper.channelToggle.dispatchChange();
+	assert.equal(withHelper.channelToggleBadge.textContent, 'Off');
+	assert.equal(
+		withHelper.channelToggleBadge.getAttribute(
+			'data-ran-booster-badge-intent'
+		),
+		'none'
+	);
+
+	// Fallback path when window.ranBoosterBadge is absent.
+	const fallbackEnv = bootSwitchRuntime({
+		domOptions: { hasKept: true, startsOpen: true },
+	});
+	fallbackEnv.channelToggle.checked = true;
+	fallbackEnv.channelToggle.dispatchChange();
+	assert.equal(fallbackEnv.channelToggleBadge.textContent, 'On');
+	assert.equal(
+		fallbackEnv.channelToggleBadge.getAttribute(
+			'data-ran-booster-badge-intent'
+		),
+		'stable'
+	);
+	assert.equal(
+		fallbackEnv.channelToggleBadge.className,
+		'ran-wp-ui-text is-body-sm ran-wp-ui-badge is-stable-intent'
+	);
+
+	fallbackEnv.channelToggle.checked = false;
+	fallbackEnv.channelToggle.dispatchChange();
+	assert.equal(fallbackEnv.channelToggleBadge.textContent, 'Off');
+	assert.equal(
+		fallbackEnv.channelToggleBadge.getAttribute(
+			'data-ran-booster-badge-intent'
+		),
+		'none'
+	);
+	assert.equal(
+		fallbackEnv.channelToggleBadge.className,
+		'ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent'
 	);
 });

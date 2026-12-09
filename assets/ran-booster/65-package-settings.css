@@ -1414,8 +1414,10 @@
 	margin-block: var(--ran-booster-space-4);
 }
 
+/* Keep toggle status Badges proportional to the default public Switch. */
 .ran-booster-admin .ran-booster-settings__switch-row [data-ran-booster-badge] {
 	display: inline-flex;
+	align-items: center;
 	box-sizing: border-box;
 	inline-size: auto;
 	min-inline-size: min(4.5ch, 100%);
@@ -1423,6 +1425,22 @@
 	justify-content: center;
 	overflow-wrap: anywhere;
 	white-space: normal;
+	/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties -- Apply the owner-selected compact spacing to toggle status Badges. */
+	--wpds-dimension-padding-xs: 1px;
+	/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties -- Apply the owner-selected compact spacing to toggle status Badges. */
+	--wpds-dimension-padding-sm: 8px;
+}
+
+.ran-booster-admin
+	.ran-booster-settings__switch-row
+	[data-ran-booster-badge].is-stable-intent {
+	/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties -- Use the owner-selected WordPress admin accent for enabled toggle status. */
+	--wpds-color-background-surface-success: var(--wp-admin-theme-color);
+	/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties, plugin-wpds/no-token-fallback-values -- Match the public brand foreground fallback for enabled toggle status. */
+	--wpds-color-foreground-content-success: var(
+		--wpds-color-foreground-interactive-brand-strong,
+		var(--ran-booster-color-neutral-0)
+	);
 }
 
 .ran-booster-admin .ran-booster-settings__switch {
@@ -1698,32 +1716,6 @@ body.js:not(.ran-booster-settings-ready)
 		inset-block: calc(-14px - var(--ran-booster-switch-border-width));
 		inset-inline: calc(-6px - var(--ran-booster-switch-border-width));
 	}
-}
-
-/* Keep General status Badges proportional to the default public Switch. */
-#ran-booster-general-region
-	.ran-booster-settings__switch-row
-	[data-ran-booster-badge] {
-	display: inline-flex;
-	align-items: center;
-	inline-size: auto;
-	min-inline-size: min(4.5ch, 100%);
-	/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties -- Apply the owner-selected compact spacing to General status Badges. */
-	--wpds-dimension-padding-xs: 1px;
-	/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties -- Apply the owner-selected compact spacing to General status Badges. */
-	--wpds-dimension-padding-sm: 8px;
-}
-
-#ran-booster-general-region
-	.ran-booster-settings__switch-row
-	[data-ran-booster-badge].is-stable-intent {
-	/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties -- Use the owner-selected WordPress admin accent for enabled General status. */
-	--wpds-color-background-surface-success: var(--wp-admin-theme-color);
-	/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties, plugin-wpds/no-token-fallback-values -- Match the public brand foreground fallback for enabled General status. */
-	--wpds-color-foreground-content-success: var(
-		--wpds-color-foreground-interactive-brand-strong,
-		var(--ran-booster-color-neutral-0)
-	);
 }
 
 .ran-booster-admin

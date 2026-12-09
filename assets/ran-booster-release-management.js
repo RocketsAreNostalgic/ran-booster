@@ -33,6 +33,37 @@ const switchToReleasesLockReason = () => {
 	);
 };
 
+const syncPreviewToggleBadge = (input, checked, saving = false) => {
+	const badge = input
+		?.closest?.('.ran-booster-settings__switch-row')
+		?.querySelector?.('[data-ran-booster-toggle-status]');
+	if (!badge) {
+		return;
+	}
+	const __ = (typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
+	let label = __('Off', 'ran-booster');
+	let intent = 'none';
+	if (saving) {
+		label = __('Saving…', 'ran-booster');
+		intent = 'informational';
+	} else if (checked) {
+		label = __('On', 'ran-booster');
+		intent = 'stable';
+	}
+	if (
+		typeof window !== 'undefined' &&
+		typeof window.ranBoosterBadge?.update === 'function'
+	) {
+		window.ranBoosterBadge.update(badge, label, intent);
+		return;
+	}
+	badge.className = `ran-wp-ui-text is-body-sm ran-wp-ui-badge is-${intent}-intent`;
+	badge.setAttribute?.('data-ran-booster-badge-intent', intent);
+	if (badge.textContent !== label) {
+		badge.textContent = label;
+	}
+};
+
 const findDisclosureFallbackDetails = (host) => {
 	if (!host) {
 		return null;
@@ -1879,6 +1910,13 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		if (!event.target?.matches('[data-ran-booster-release-channel]')) {
 			return;
 		}
+		const preview =
+			event.target.type === 'checkbox'
+				? Boolean(event.target.checked)
+				: event.target.value === 'prerelease';
+		if (typeof syncPreviewToggleBadge === 'function') {
+			syncPreviewToggleBadge(event.target, preview);
+		}
 		if (typeof CustomEvent === 'function') {
 			event.target.dispatchEvent?.(
 				new CustomEvent('ran-booster:ui-switch-update', {
@@ -1893,10 +1931,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			'[data-ran-booster-release-track-summary]'
 		);
 		if (summary) {
-			const preview =
-				event.target.type === 'checkbox'
-					? Boolean(event.target.checked)
-					: event.target.value === 'prerelease';
 			const i18n = typeof wp !== 'undefined' ? wp?.i18n : null;
 			const translate = i18n?.__ || ((text) => text);
 			summary.textContent = preview
@@ -1993,6 +2027,12 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			confirmInput.value = confirmed ? '1' : '0';
 		}
 		form.dataset.ranBoosterChannelSubmitting = '1';
+		const input = form.querySelector?.(
+			'[data-ran-booster-managed-release-channel]'
+		);
+		if (input) {
+			syncPreviewToggleBadge(input, Boolean(input.checked), true);
+		}
 		const saveButton = form.querySelector?.(
 			'[data-ran-booster-toggle-save]'
 		);
@@ -2008,14 +2048,16 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 	};
 
 	const revertManagedChannelSwitch = (form, input) => {
-		input.checked =
+		const confirmedPreview =
 			form.dataset?.ranBoosterReleaseChannelCurrent === 'prerelease';
+		input.checked = confirmedPreview;
 		const confirmInput = form.querySelector?.(
 			'input[name="confirm_channel_change"]'
 		);
 		if (confirmInput) {
 			confirmInput.value = '0';
 		}
+		syncPreviewToggleBadge(input, confirmedPreview, false);
 		input.dispatchEvent?.(
 			new CustomEvent('ran-booster:ui-switch-update', { bubbles: true })
 		);
@@ -2114,6 +2156,11 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			if (
 				targetChannel === form.dataset?.ranBoosterReleaseChannelCurrent
 			) {
+				syncPreviewToggleBadge(
+					event.target,
+					targetChannel === 'prerelease',
+					false
+				);
 				return;
 			}
 			confirmAndSubmitManagedChannel(form, event.target, targetChannel);
@@ -2141,13 +2188,16 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					'input[name="confirm_channel_change"]'
 				);
 				if (confirmInput?.value === '1') {
+					syncPreviewToggleBadge(input, Boolean(input.checked), true);
 					return;
 				}
 				const targetChannel = input.checked ? 'prerelease' : 'stable';
 				if (channelAskFirstSpec(form, targetChannel)) {
 					event.preventDefault();
 					confirmAndSubmitManagedChannel(form, input, targetChannel);
+					return;
 				}
+				syncPreviewToggleBadge(input, Boolean(input.checked), true);
 			},
 			true
 		);
@@ -2167,6 +2217,17 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			if (saveButton) {
 				saveButton.hidden = false;
 			}
+			const input = form.querySelector?.(
+				'[data-ran-booster-managed-release-channel]'
+			);
+			if (input) {
+				syncPreviewToggleBadge(
+					input,
+					form.dataset?.ranBoosterReleaseChannelCurrent ===
+						'prerelease',
+					false
+				);
+			}
 		};
 		[
 			'htmx:responseError',
@@ -2183,6 +2244,17 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				: elt?.closest?.('form.ran-booster-release-channel-form');
 			if (form && form.isConnected) {
 				delete form.dataset.ranBoosterChannelSubmitting;
+				const input = form.querySelector?.(
+					'[data-ran-booster-managed-release-channel]'
+				);
+				if (input) {
+					syncPreviewToggleBadge(
+						input,
+						form.dataset?.ranBoosterReleaseChannelCurrent ===
+							'prerelease',
+						false
+					);
+				}
 			}
 		});
 	};
@@ -4480,9 +4552,26 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 						'[data-ran-booster-release-channel]'
 					)
 				) {
+					syncPreviewToggleBadge(
+						event.target,
+						event.target.type === 'checkbox'
+							? Boolean(event.target.checked)
+							: event.target.value === 'prerelease'
+					);
 					resetSwitchCheckStateForChannelChange(panel);
 				}
 			});
+			const panelChannelInput = panel.querySelector?.(
+				'[data-ran-booster-release-channel]'
+			);
+			if (panelChannelInput) {
+				syncPreviewToggleBadge(
+					panelChannelInput,
+					panelChannelInput.type === 'checkbox'
+						? Boolean(panelChannelInput.checked)
+						: panelChannelInput.value === 'prerelease'
+				);
+			}
 			syncSwitchCheckFormInputs(panel);
 
 			const host = panel.closest?.(
@@ -6273,8 +6362,17 @@ function initializeCreateReleaseWorkflow() {
 			installRelease(event);
 		}
 	});
+	const syncInstallChannelBadge = () => {
+		const channelInput = channelControl?.querySelector?.(
+			'[data-ran-booster-release-channel]'
+		);
+		if (channelInput) {
+			syncPreviewToggleBadge(channelInput, includesPrereleases());
+		}
+	};
 	channelControl?.addEventListener('change', () => {
 		scheduleDiscovery({ autoSelect: false });
+		syncInstallChannelBadge();
 	});
 	const lifecycle =
 		typeof window.AbortController === 'function'
@@ -6343,11 +6441,19 @@ function initializeCreateReleaseWorkflow() {
 	};
 	form.addEventListener('input', repositoryContextChanged);
 	form.addEventListener('change', repositoryContextChanged);
+	form.addEventListener('reset', () => {
+		if (typeof window?.setTimeout === 'function') {
+			window.setTimeout(syncInstallChannelBadge, 0);
+		} else {
+			syncInstallChannelBadge();
+		}
+	});
 
 	if (isRepositoryFound()) {
 		scheduleDiscovery({ autoSelect: true });
 	} else {
 		showWaitingForRepository();
 	}
+	syncInstallChannelBadge();
 	updateAdvancedSummary();
 }

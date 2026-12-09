@@ -218,6 +218,16 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 			self::assertStringContainsString( 'Preview also includes alpha, beta and release-candidate builds. Drafts remain excluded.', $html, $type );
 			self::assertStringContainsString( 'Advanced: release track', $html, $type );
 			self::assertStringContainsString( 'data-ran-booster-ui-disclosure="package-release-advanced"', $html, $type );
+			self::assertStringContainsString(
+				'<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none" data-ran-booster-toggle-status role="status">Off</span>',
+				$html,
+				$type
+			);
+			self::assertMatchesRegularExpression(
+				'/<div class="ran-booster-settings__switch-row"><span data-ran-booster-ui-switch="release-channel">.*?<\/span><\/span>\s*<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none" data-ran-booster-toggle-status role="status">Off<\/span>\s*<\/div>/s',
+				$html,
+				$type
+			);
 			self::assertStringContainsString( 'data-ran-booster-release-select', $html, $type );
 			self::assertStringContainsString( 'data-ran-booster-release-field-error', $html, $type );
 			self::assertStringContainsString( 'Use Branch instead', $html, $type );

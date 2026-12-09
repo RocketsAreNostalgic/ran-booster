@@ -2447,3 +2447,139 @@ test('in-place Release select refresh never leaves the select stuck disabled on 
 		assert.equal(env.selectAttrs.get('aria-busy') ?? null, null);
 	}
 });
+
+test('syncPreviewToggleBadge updates the sibling On/Off status pill for Install toggles via ranBoosterBadge and fallback', () => {
+	const helperStart = source.indexOf('const syncPreviewToggleBadge = ');
+	assert.notEqual(helperStart, -1);
+	let depth = 0;
+	let helperEnd = -1;
+	for (
+		let index = source.indexOf('{', helperStart);
+		index < source.length;
+		index++
+	) {
+		if (source[index] === '{') {
+			depth += 1;
+		} else if (source[index] === '}') {
+			depth -= 1;
+			if (depth === 0) {
+				helperEnd = source.indexOf(';', index) + 1;
+				break;
+			}
+		}
+	}
+	assert.notEqual(helperEnd, -1);
+	const helperSource = source.slice(helperStart, helperEnd);
+
+	const makeRow = () => {
+		const attrs = new Map([['data-ran-booster-badge-intent', 'none']]);
+		const badge = {
+			className:
+				'ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent',
+			textContent: 'Off',
+			setAttribute(name, value) {
+				attrs.set(name, String(value));
+			},
+			getAttribute(name) {
+				return attrs.get(name) ?? null;
+			},
+		};
+		const input = {
+			closest(selector) {
+				if (selector === '.ran-booster-settings__switch-row') {
+					return {
+						querySelector(childSelector) {
+							return childSelector ===
+								'[data-ran-booster-toggle-status]'
+								? badge
+								: null;
+						},
+					};
+				}
+				return null;
+			},
+		};
+		return { input, badge };
+	};
+
+	// With window.ranBoosterBadge.update present.
+	const helperCalls = [];
+	const withHelper = Function(
+		'window',
+		'wp',
+		`"use strict"; ${helperSource} return syncPreviewToggleBadge;`
+	)(
+		{
+			ranBoosterBadge: {
+				update(badge, label, intent) {
+					helperCalls.push({ badge, label, intent });
+					badge.className = `ran-wp-ui-text is-body-sm ran-wp-ui-badge is-${intent}-intent`;
+					badge.setAttribute('data-ran-booster-badge-intent', intent);
+					badge.textContent = label;
+				},
+			},
+		},
+		observationI18n
+	);
+	const rowA = makeRow();
+	withHelper(rowA.input, true);
+	assert.equal(rowA.badge.textContent, 'On');
+	assert.equal(
+		rowA.badge.getAttribute('data-ran-booster-badge-intent'),
+		'stable'
+	);
+	assert.equal(helperCalls.length, 1);
+
+	withHelper(rowA.input, true, true);
+	assert.equal(rowA.badge.textContent, 'Saving…');
+	assert.equal(
+		rowA.badge.getAttribute('data-ran-booster-badge-intent'),
+		'informational'
+	);
+
+	withHelper(rowA.input, false);
+	assert.equal(rowA.badge.textContent, 'Off');
+	assert.equal(
+		rowA.badge.getAttribute('data-ran-booster-badge-intent'),
+		'none'
+	);
+
+	// Fallback path without window.ranBoosterBadge.
+	const fallback = Function(
+		'window',
+		'wp',
+		`"use strict"; ${helperSource} return syncPreviewToggleBadge;`
+	)({}, observationI18n);
+	const rowB = makeRow();
+	fallback(rowB.input, true);
+	assert.equal(rowB.badge.textContent, 'On');
+	assert.equal(
+		rowB.badge.className,
+		'ran-wp-ui-text is-body-sm ran-wp-ui-badge is-stable-intent'
+	);
+	assert.equal(
+		rowB.badge.getAttribute('data-ran-booster-badge-intent'),
+		'stable'
+	);
+
+	fallback(rowB.input, false);
+	assert.equal(rowB.badge.textContent, 'Off');
+	assert.equal(
+		rowB.badge.className,
+		'ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent'
+	);
+	assert.equal(
+		rowB.badge.getAttribute('data-ran-booster-badge-intent'),
+		'none'
+	);
+
+	// Install workflow hooks syncInstallChannelBadge on change, reset, and init.
+	assert.match(
+		source,
+		/channelControl\?\.addEventListener\('change', \(\) => \{\s*scheduleDiscovery\(\{ autoSelect: false \}\);\s*syncInstallChannelBadge\(\);\s*\}\);/
+	);
+	assert.match(
+		source,
+		/form\.addEventListener\('reset',[\s\S]*syncInstallChannelBadge/
+	);
+});

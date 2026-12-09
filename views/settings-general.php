@@ -338,7 +338,6 @@ foreach ( $source_scopes as $source_scope => list( $source_label, $source_develo
 		<?php if ( null !== $source_help ) { ?>
 		<div id="<?php echo esc_attr( $source_id ); ?>-help" class="notice notice-<?php echo esc_attr( $source_help_intent ); ?> inline ran-booster-settings__reason ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $source_help_intent ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $source_help_intent ); ?>"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $source_help ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( $source_help_intent ); ?></div>
 		<?php } ?>
-		<?php $render_configuration( array( $source_scope => 'RAN_BOOSTER_ALLOW_' . strtoupper( $source_scope ) ) ); ?>
 		<?php
 		$paused_parts = array();
 		foreach ( array( 'plugin', 'theme' ) as $paused_type ) {
@@ -353,6 +352,7 @@ foreach ( $source_scopes as $source_scope => list( $source_label, $source_develo
 			?>
 		<p class="description"><?php echo wp_kses_post( sprintf( /* translators: %s: linked numbers of paused plugins and themes. */ __( 'Paused: %s', 'ran-booster' ), implode( ', ', $paused_parts ) ) ); ?></p>
 		<?php } ?>
+		<?php $render_configuration( array( $source_scope => 'RAN_BOOSTER_ALLOW_' . strtoupper( $source_scope ) ) ); ?>
 	</fieldset>
 	<div class="ran-booster-settings__toggle-actions">
 		<button id="ran-booster-save-<?php echo esc_attr( $source_scope ); ?>" type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-toggle-save<?php disabled( $source['locked'] ); ?>><?php esc_html_e( 'Save setting', 'ran-booster' ); ?></button>

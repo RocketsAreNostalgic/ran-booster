@@ -817,11 +817,40 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		self::assertSame( 'stable', $all_pass['badge_intent'] );
 		self::assertFalse( $all_pass['open'] );
 
-		// 5. No Branch repositories -> neutral, closed.
-		$no_branch = WebhookReadiness::push_readiness_summary( true, true, false, 0, false, 0, 0 );
+		// 5. Ready receiver, no secret, 0 Branch repositories -> still "Not ready" & open (secrets check precedes empty-branch state).
+		$no_secret_no_branch = WebhookReadiness::push_readiness_summary( true, true, false, 0, false, 0, 0 );
+		self::assertSame( 'not_ready', $no_secret_no_branch['state'] );
+		self::assertSame( 'No webhook secret yet', $no_secret_no_branch['summary'] );
+		self::assertSame( 'Not ready', $no_secret_no_branch['badge'] );
+		self::assertSame( 'medium', $no_secret_no_branch['badge_intent'] );
+		self::assertTrue( $no_secret_no_branch['open'] );
+		self::assertSame( 'No Branch repositories', $no_secret_no_branch['verified_label'] );
+
+		// 6. Unready receiver, 0 secrets, 0 Branch repositories -> "Not ready" & open, receiver blocker first.
+		$receiver_blocked_no_branch = WebhookReadiness::push_readiness_summary( true, false, false, 0, false, 0, 0 );
+		self::assertSame( 'not_ready', $receiver_blocked_no_branch['state'] );
+		self::assertSame( 'Webhook receiver is not ready', $receiver_blocked_no_branch['summary'] );
+		self::assertSame( 'Not ready', $receiver_blocked_no_branch['badge'] );
+		self::assertSame( 'medium', $receiver_blocked_no_branch['badge_intent'] );
+		self::assertTrue( $receiver_blocked_no_branch['open'] );
+		self::assertSame( 'No Branch repositories', $receiver_blocked_no_branch['verified_label'] );
+
+		// 7. Over-limit secrets, ready receiver, 0 Branch repositories -> "Not ready" & open.
+		$over_limit_no_branch = WebhookReadiness::push_readiness_summary( true, true, false, 51, true, 0, 0 );
+		self::assertSame( 'not_ready', $over_limit_no_branch['state'] );
+		self::assertSame( 'Webhook secrets exceed the limit', $over_limit_no_branch['summary'] );
+		self::assertSame( 'Not ready', $over_limit_no_branch['badge'] );
+		self::assertTrue( $over_limit_no_branch['open'] );
+		self::assertSame( 'No Branch repositories', $over_limit_no_branch['verified_label'] );
+
+		// 8. Ready receiver + ready secret, 0 Branch repositories -> neutral, closed.
+		$no_branch = WebhookReadiness::push_readiness_summary( true, true, false, 1, false, 0, 0 );
+		self::assertSame( 'neutral', $no_branch['state'] );
 		self::assertSame( 'No Branch repositories yet', $no_branch['summary'] );
+		self::assertSame( 'No Branch repositories', $no_branch['badge'] );
 		self::assertSame( 'none', $no_branch['badge_intent'] );
 		self::assertFalse( $no_branch['open'] );
+		self::assertSame( 'No Branch repositories', $no_branch['verified_label'] );
 
 		// Render the Status panel with passing receiver and 1 verified Manual Branch repo (no Automatic packages):
 		// Packages set to Automatic is informational only -> still "Set up" and closed!
@@ -1285,6 +1314,45 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		self::assertSame( 'None', trim( (string) $ready_xpath->evaluate( 'string(' . $row_base . '[4]/span[@class="ran-booster-push-readiness__value"])' ) ) );
 		self::assertSame( 1.0, $ready_xpath->evaluate( 'count(' . $row_base . '[4]/svg[contains(@class,"is-not-applicable")])' ) );
 		self::assertSame( 0.0, $ready_xpath->evaluate( 'count(' . $row_base . '[4]//div[@class="ran-booster-push-readiness__actions"])' ) );
+		// With 0 Branch repositories and no secret, the disclosure still opens as "Not ready" and keeps "No Branch repositories" on row 3.
+		self::assertStringContainsString( 'ran-booster-push-readiness-disclosure" open>', $ready_html );
+		self::assertSame( 'No webhook secret yet', trim( (string) $ready_xpath->evaluate( 'string(//span[@class="ran-booster-push-readiness-disclosure__summary"])' ) ) );
+		self::assertSame( 'No Branch repositories', trim( (string) $ready_xpath->evaluate( 'string(' . $row_base . '[3]/span[@class="ran-booster-push-readiness__value"])' ) ) );
+
+		// Ready receiver + ready secret + 0 Branch repositories -> neutral closed disclosure.
+		$neutral_html = $this->render_provider_view(
+			array(
+				'provider_view'                => 'overview',
+				'provider_task'                => 'push-to-deploy',
+				'webhook_profiles'             => array(
+					array(
+						'id'         => 'wh_0123456789abcdef01234567',
+						'label'      => 'Shared secret',
+						'scope'      => 'provider',
+						'target'     => '',
+						'configured' => true,
+						'source'     => 'file',
+						'editable'   => true,
+						'retired'    => false,
+						'usage'      => array(
+							'available'    => true,
+							'total'        => 0,
+							'repositories' => array(),
+						),
+					),
+				),
+				'webhook_assistance_readiness' => array(
+					'site'         => array(
+						'status'       => 'ready',
+						'callback_url' => 'https://example.com/wp-json/ran-booster/v1/webhooks/gh',
+						'reason_codes' => array(),
+					),
+					'repositories' => array(),
+				),
+			)
+		);
+		self::assertStringNotContainsString( 'ran-booster-push-readiness-disclosure" open>', $neutral_html );
+		self::assertStringContainsString( '>No Branch repositories</span>', $neutral_html );
 
 		// Hard failure receiver uses warning icon and places the warning notice inside the manual setup panel when no Automated tabs render.
 		$hard_html  = $this->render_provider_view(

@@ -122,6 +122,16 @@ $package_paused_text                 = $edit_projection['package_paused_text'];
 $automation_summary                  = $edit_projection['automation_summary'];
 $package_awaiting_first_push         = $edit_projection['package_awaiting_first_push'];
 $package_push_setup_url              = $edit_projection['package_push_setup_url'];
+$aside_release_version               = $release_managed
+	&& isset( $package_source )
+	&& is_array( $package_source['release_summary'] ?? null )
+	&& is_string( $package_source['release_summary']['installed_version'] ?? null )
+	? trim( $package_source['release_summary']['installed_version'] )
+	: '';
+$aside_installed_version             = ltrim(
+	'' !== $aside_release_version ? $aside_release_version : trim( $package->get_version() ),
+	'vV'
+);
 
 ?>
 <div class="ran-booster-package-settings__heading">
@@ -268,6 +278,9 @@ $package_push_setup_url              = $edit_projection['package_push_setup_url'
 			<div>
 				<p class="ran-booster-summary-grid__label"><?php esc_html_e( 'Current source', 'ran-booster' ); ?></p>
 				<p class="ran-booster-package-summary__value"><?php echo esc_html( $source_summary ); ?></p>
+				<?php if ( '' !== $aside_installed_version ) { ?>
+					<p class="ran-booster-package-summary__meta" data-ran-booster-package-summary-version><?php echo esc_html( sprintf( /* translators: %s: installed package version without leading v. */ __( 'v%s installed', 'ran-booster' ), $aside_installed_version ) ); ?></p>
+				<?php } ?>
 				<p class="ran-booster-package-summary__meta">
 					<?php if ( $provider_unavailable ) { ?>
 						<code><?php echo esc_html( (string) $package->repository ); ?></code>

@@ -450,7 +450,7 @@ test('branch latest marker follows the server choice while all rows remain inert
 	assert.equal(
 		labels.filter((node) =>
 			descendants(node).some((child) =>
-				child.textContent?.includes('Latest eligible')
+				child.textContent?.includes('Latest stable')
 			)
 		).length,
 		1
@@ -458,7 +458,7 @@ test('branch latest marker follows the server choice while all rows remain inert
 	assert.match(
 		labels.find((node) =>
 			descendants(node).some((child) =>
-				child.textContent?.includes('Latest eligible')
+				child.textContent?.includes('Latest stable')
 			)
 		).children[1].textContent,
 		/3\.0\.0/
@@ -568,14 +568,12 @@ test('branch track changes and refresh list metadata without selecting or inspec
 	assert.ok(
 		rows().some((node) => node.textContent?.includes('2.0.0-beta.1'))
 	);
-	assert.ok(
-		rows().some((node) => node.textContent?.includes('Installed/current'))
-	);
+	assert.ok(rows().some((node) => node.textContent?.includes('· Installed')));
 	assert.ok(
 		rows().some((node) => node.textContent?.includes('earlier release'))
 	);
 	assert.ok(
-		rows().some((node) => node.textContent?.includes('Latest eligible'))
+		rows().some((node) => node.textContent?.includes('Latest stable'))
 	);
 	host.dispatchEvent({
 		type: 'change',
@@ -1042,7 +1040,18 @@ for (const type of ['plugin', 'theme']) {
 		await harness.nodes.get('review').dispatch('click');
 		assert.equal(harness.requests.length, 2);
 		assert.equal(harness.requests[1].get('release_id'), 'same');
-		assert.match(listText(harness), /Installed\/current/);
+		assert.match(
+			listText(harness),
+			/2\.1\.0-dev\.1 · Latest pre-release · Installed/
+		);
+		assert.match(
+			listText(harness),
+			/2\.1\.0-alpha\.1 · Pre-release · Older than installed/
+		);
+		assert.doesNotMatch(
+			listText(harness),
+			/Installed\/current|Latest eligible|· Preview/
+		);
 		assert.match(dialogText(harness), /matches the installed version/);
 		assert.equal(
 			harness.nodes.get('native-update').getAttribute('href'),
@@ -1156,8 +1165,9 @@ test('managed browser preselects the newest eligible release over installed and 
 		'the newer release stays first in the list'
 	);
 	const text = listText(harness);
-	assert.match(text, /3\.0\.0.*Latest eligible.*Newer than installed/);
-	assert.match(text, /2\.0\.0.*Installed\/current/);
+	assert.match(text, /3\.0\.0 · Latest stable · Newer than installed/);
+	assert.match(text, /2\.0\.0 · Installed/);
+	assert.doesNotMatch(text, /Latest eligible|Installed\/current/);
 	assert.match(dialogText(harness), /Selected: 3\.0\.0/);
 
 	// Switching to the installed release demotes Review to secondary styling.
@@ -1567,7 +1577,7 @@ test('managed browser preserves provider order when previous page data names ano
 		descendants(harness.nodes.get('candidate-list'))
 			.map((node) => node.textContent || '')
 			.join(' '),
-		/3\.1\.0.*Latest eligible/
+		/3\.1\.0 · Latest stable · Newer than installed/
 	);
 });
 
@@ -1926,7 +1936,7 @@ test('managed inspection reports an unavailable comparison after selection', asy
 	assert.match(listText(harness), /Version comparison unavailable/);
 	assert.doesNotMatch(
 		listText(harness),
-		/Newer than installed|Latest eligible/
+		/Newer than installed|Latest stable|Latest pre-release|Latest eligible/
 	);
 	assert.equal(
 		harness.nodes.get('review').getAttribute('aria-disabled'),
@@ -2587,8 +2597,15 @@ test('listing omits redundant tags, stable markers and zero skip counts', async 
 	]);
 	harness.initialize(harness.browser);
 	await flush();
-	assert.doesNotMatch(listText(harness), /v2\.0\.0|Stable|0 skipped/);
-	assert.match(listText(harness), /release-three.*Preview/);
+	assert.doesNotMatch(
+		listText(harness),
+		/v2\.0\.0|Stable|Latest eligible|Installed\/current|· Preview|0 skipped/
+	);
+	assert.match(listText(harness), /2\.0\.0 · Latest stable · Installed/);
+	assert.match(
+		listText(harness),
+		/3\.0\.0 · release-three · Pre-release · Newer than installed/
+	);
 	assert.equal(harness.requests.length, 1);
 	const radio = radioFor(harness, 'distinct');
 	radio.checked = true;
@@ -2963,3 +2980,110 @@ test('Update source footer-end selector beats card-footer margin reset and keeps
 		/@media\s+screen\s+and\s+\(max-width:\s*782px\)\s*\{[\s\S]*?\.ran-booster-admin\s+\.ran-booster-card-footer\s*>\s*\.ran-booster-update-source__footer-end\s*\{\s*margin-inline-start:\s*0;\s*\}/
 	);
 });
+
+for (const type of ['plugin', 'theme']) {
+	test(`managed ${type} release rows use the decided choice names on Stable and Preview tracks`, async () => {
+		const stableHarness = createHarness([
+			{
+				successful: true,
+				code: 'release_candidates_available',
+				data: {
+					installed_version: '0.3.0',
+					candidates: [
+						candidate('latest', '0.3.0', 'same', ''),
+						candidate('older', '0.2.0', 'older', ''),
+					],
+				},
+			},
+		]);
+		stableHarness.browser.dataset.ranBoosterManagedReleaseType = type;
+		stableHarness.browser.dataset.ranBoosterManagedReleaseChannel =
+			'stable';
+		stableHarness.initialize(stableHarness.browser);
+		await flush();
+		const stableText = listText(stableHarness);
+		assert.match(stableText, /0\.3\.0 · Latest stable · Installed/);
+		assert.match(stableText, /0\.2\.0 · Older than installed/);
+		assert.doesNotMatch(
+			stableText,
+			/Latest eligible|Installed\/current|· Preview/
+		);
+
+		const previewHarness = createHarness([
+			{
+				successful: true,
+				code: 'release_candidates_available',
+				data: {
+					installed_version: '2.0.0-beta.1',
+					candidates: [
+						{
+							...candidate('beta2', '2.0.0-beta.2', 'newer', ''),
+							prerelease: true,
+						},
+						{
+							...candidate('beta1', '2.0.0-beta.1', 'same', ''),
+							prerelease: true,
+						},
+						candidate('stable15', '1.5.0', 'older', ''),
+						candidate('stable14', '1.4.0', 'older', ''),
+					],
+				},
+			},
+		]);
+		previewHarness.browser.dataset.ranBoosterManagedReleaseType = type;
+		previewHarness.browser.dataset.ranBoosterManagedReleaseChannel =
+			'prerelease';
+		previewHarness.initialize(previewHarness.browser);
+		await flush();
+		const previewText = listText(previewHarness);
+		assert.match(
+			previewText,
+			/2\.0\.0-beta\.2 · Latest pre-release · Newer than installed/
+		);
+		assert.match(previewText, /2\.0\.0-beta\.1 · Pre-release · Installed/);
+		assert.match(
+			previewText,
+			/1\.5\.0 · Latest stable · Older than installed/
+		);
+		assert.match(previewText, /1\.4\.0 · Older than installed/);
+		assert.doesNotMatch(
+			previewText,
+			/Latest eligible|Installed\/current|· Preview/
+		);
+
+		const stableAbovePreviewHarness = createHarness([
+			{
+				successful: true,
+				code: 'release_candidates_available',
+				data: {
+					installed_version: '2.0.0-beta.1',
+					candidates: [
+						candidate('stable20', '2.0.0', 'newer', ''),
+						{
+							...candidate('beta1', '2.0.0-beta.1', 'same', ''),
+							prerelease: true,
+						},
+						candidate('stable15', '1.5.0', 'older', ''),
+					],
+				},
+			},
+		]);
+		stableAbovePreviewHarness.browser.dataset.ranBoosterManagedReleaseType =
+			type;
+		stableAbovePreviewHarness.browser.dataset.ranBoosterManagedReleaseChannel =
+			'prerelease';
+		stableAbovePreviewHarness.initialize(stableAbovePreviewHarness.browser);
+		await flush();
+		const stableAbovePreviewText = listText(stableAbovePreviewHarness);
+		assert.match(
+			stableAbovePreviewText,
+			/2\.0\.0 · Latest stable · Newer than installed/
+		);
+		assert.match(
+			stableAbovePreviewText,
+			/2\.0\.0-beta\.1 · Pre-release · Installed/
+		);
+		assert.match(stableAbovePreviewText, /1\.5\.0 · Older than installed/);
+		assert.doesNotMatch(stableAbovePreviewText, /Latest pre-release/);
+	});
+}

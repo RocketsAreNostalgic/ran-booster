@@ -166,6 +166,10 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		);
 		$html = (string) ob_get_clean();
 
+		self::assertStringContainsString( 'ran-booster-switch-confirmation__summary', $html );
+		self::assertStringContainsString( 'ran-booster-switch-confirmation__overview', $html );
+		self::assertStringContainsString( 'ran-booster-switch-confirmation__note" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"', $html );
+		self::assertStringContainsString( 'ran-booster-switch-confirmation__database" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"', $html );
 		self::assertStringContainsString( '<h5>What changes</h5>', $html );
 		self::assertStringContainsString( 'main @ abc1234 → v1.0.0 (built ZIP)', $html );
 		self::assertStringContainsString( 'Pushes to main are ignored on this site.', $html );

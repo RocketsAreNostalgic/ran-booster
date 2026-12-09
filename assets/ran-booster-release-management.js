@@ -2985,26 +2985,48 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			'ran-booster-switch-confirmation-heading'
 		);
 
+		const summaryRow = document.createElement('div');
+		summaryRow.className = 'ran-booster-switch-confirmation__summary';
+		const overview = document.createElement('div');
+		overview.className = 'ran-booster-switch-confirmation__overview';
+
 		const heading = document.createElement('h4');
 		heading.id = 'ran-booster-switch-confirmation-heading';
 		heading.className = 'ran-booster-switch-confirmation__title';
 		heading.tabIndex = -1;
 		heading.textContent = __('Switch to releases?', 'ran-booster');
-		container.appendChild(heading);
+		overview.appendChild(heading);
 
-		const appendParagraph = (className, text) => {
+		if (versionText) {
+			const versionsEl = document.createElement('p');
+			versionsEl.className = 'ran-booster-switch-confirmation__versions';
+			versionsEl.textContent = versionText;
+			overview.appendChild(versionsEl);
+		}
+		summaryRow.appendChild(overview);
+
+		const appendWarningNotice = (className, text) => {
 			if (!text) {
 				return;
 			}
+			let noticeHost;
+			let noticeContent;
+			if (typeof window.ranBoosterNotice?.create === 'function') {
+				const created = window.ranBoosterNotice.create('warning', {
+					className,
+				});
+				noticeHost = created.host;
+				noticeContent = created.content;
+			} else {
+				noticeHost = document.createElement('div');
+				noticeHost.className = className;
+				noticeContent = noticeHost;
+			}
 			const p = document.createElement('p');
-			p.className = className;
 			p.textContent = text;
-			container.appendChild(p);
+			noticeContent.appendChild(p);
+			container.appendChild(noticeHost);
 		};
-		appendParagraph(
-			'ran-booster-switch-confirmation__versions',
-			versionText
-		);
 
 		const branch = (
 			str('branch') ||
@@ -3106,20 +3128,21 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			changesList.appendChild(li);
 		});
 		changesBox.append(changesHeading, changesList);
-		container.appendChild(changesBox);
+		summaryRow.appendChild(changesBox);
+		container.appendChild(summaryRow);
 
-		appendParagraph(
+		appendWarningNotice(
 			'ran-booster-switch-confirmation__note',
 			str('fallback_message')
 		);
-		appendParagraph(
+		appendWarningNotice('ran-booster-switch-confirmation__note', afterNote);
+		appendWarningNotice(
 			'ran-booster-switch-confirmation__database',
 			__(
 				'Installs immediately. After switching, Updates will be set to Manual.',
 				'ran-booster'
 			)
 		);
-		appendParagraph('ran-booster-switch-confirmation__note', afterNote);
 
 		let olderCheckbox = null;
 		const createOlderConsent = () => {

@@ -1047,11 +1047,25 @@
 	box-shadow: none;
 }
 
+.ran-booster-admin
+	.ran-booster-provider-receiver__tablist
+	> [role="tab"]:not(:focus-visible)::after {
+	opacity: 0;
+}
+
 @media (hover: hover) {
 	.ran-booster-admin
 		.ran-booster-provider-receiver__tablist
 		> [role="tab"]:not([aria-selected="true"], [data-disabled]):hover {
 		border-block-end-color: var(--wpds-color-stroke-surface-neutral-strong);
+	}
+}
+
+@media (forced-colors: active) and (hover: hover) {
+	.ran-booster-admin
+		.ran-booster-provider-receiver__tablist
+		> [role="tab"]:not([aria-selected="true"], [data-disabled]):hover {
+		border-block-end-color: Highlight;
 	}
 }
 

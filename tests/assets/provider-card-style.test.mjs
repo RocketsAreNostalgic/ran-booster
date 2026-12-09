@@ -91,7 +91,13 @@ test('receiver setup tabs take the thin section navigation tab metrics', () => {
 	const frame = declarations(
 		body(
 			css,
-			'.ran-booster-admin\n\t.ran-booster-provider-receiver__tablist\n\t> [role="tab"]::after'
+			'.ran-booster-admin\n\t.ran-booster-provider-receiver__tablist\n\t> [role="tab"]::before,\n.ran-booster-admin\n\t.ran-booster-provider-receiver__tablist\n\t> [role="tab"]::after'
+		)
+	);
+	const nonFocusAfter = declarations(
+		body(
+			css,
+			'.ran-booster-admin\n\t.ran-booster-provider-receiver__tablist\n\t> [role="tab"]:not(:focus-visible)::after'
 		)
 	);
 	const indicator = declarations(
@@ -102,6 +108,7 @@ test('receiver setup tabs take the thin section navigation tab metrics', () => {
 	);
 
 	assert.equal(resolve(tablist.gap), thin.gap);
+	assert.equal(tab['box-sizing'], 'border-box');
 	assert.equal(tab['block-size'], thin['--ran-section-link-height']);
 	assert.equal(tab['font-weight'], thin['--ran-section-link-weight']);
 	assert.equal(resolve(tab['padding-inline']), link.padding);
@@ -111,6 +118,7 @@ test('receiver setup tabs take the thin section navigation tab metrics', () => {
 		`${thin['--ran-section-indicator-size']} solid transparent`
 	);
 	assert.equal(indicator['block-size'], thin['--ran-section-indicator-size']);
+	assert.equal(indicator['background-color'], 'var(--wp-admin-theme-color)');
 	assert.equal(
 		resolve(frame['inset-block']),
 		thin['--ran-section-focus-inset']
@@ -120,9 +128,14 @@ test('receiver setup tabs take the thin section navigation tab metrics', () => {
 	assert.equal(frame['outline-offset'], '-2px');
 	assert.equal(frame['background-color'], 'transparent');
 	assert.equal(frame['box-shadow'], 'none');
-	// Hover draws the neutral underline, never the library's filled pill.
+	assert.equal(nonFocusAfter.opacity, '0');
+	// Hover draws the neutral underline, never the library's filled pill or WHCM box.
 	assert.match(
 		css,
 		/@media \(hover: hover\) \{\s*\.ran-booster-admin\s+\.ran-booster-provider-receiver__tablist\s+> \[role="tab"\]:not\(\[aria-selected="true"\], \[data-disabled\]\):hover \{\s*border-block-end-color: var\(--wpds-color-stroke-surface-neutral-strong\);/
+	);
+	assert.match(
+		css,
+		/@media \(forced-colors: active\) and \(hover: hover\) \{\s*\.ran-booster-admin\s+\.ran-booster-provider-receiver__tablist\s+> \[role="tab"\]:not\(\[aria-selected="true"\], \[data-disabled\]\):hover \{\s*border-block-end-color: Highlight;/
 	);
 });

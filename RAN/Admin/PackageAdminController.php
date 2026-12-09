@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use LogicException;
 use RAN\Dashboard;
 use RAN\Deployment\DeploymentCheckFailure;
+use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentStorageFailure;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\InvalidPackageSubdirectory;
@@ -1407,8 +1408,15 @@ final class PackageAdminController {
 
 	/** @param array<string, mixed> $result */
 	private function terminal_deployment_failure( Dashboard $dashboard, \Closure $add_context_message, array $result, string $action, PackageOperation $operation ): bool {
+		// The other package type is named before any #928 subfolder field error, which would point at the wrong problem.
 		$outcome_code       = is_string( $result['outcome_code'] ?? null ) ? $result['outcome_code'] : null;
-		$subdirectory_error = 'install' === $operation->operation && null !== $outcome_code
+		$type_mismatch      = DeploymentOutcome::CODE_PACKAGE_TYPE_MISMATCH === $outcome_code
+			? DeploymentOutcomeMessage::for_package_type_mismatch(
+				$operation->package_type,
+				'install' === $operation->operation ? self::other_type_install_url( $operation ) : null
+			)
+			: null;
+		$subdirectory_error = null === $type_mismatch && 'install' === $operation->operation && null !== $outcome_code
 			? DeploymentOutcomeMessage::for_install_subdirectory(
 				$outcome_code,
 				$operation->package_type,
@@ -1434,7 +1442,7 @@ final class PackageAdminController {
 
 			return false;
 		}
-		$notice = $this->deployments?->deployment_failure( $result['outcome_code'] ?? null, $result['correlation_id'], $action );
+		$notice = $this->deployments?->deployment_failure( $result['outcome_code'] ?? null, $result['correlation_id'], $action, $type_mismatch );
 		if ( null === $notice ) {
 			return $this->manual_failure( $dashboard, $add_context_message, null, $action );
 		}
@@ -1443,6 +1451,17 @@ final class PackageAdminController {
 		}
 		$add_context_message( self::coded_notice( $notice['message'], $action ), $notice['context'] );
 		return false;
+	}
+
+	/** The other type's Install form, with the provider and repository filled in. */
+	private static function other_type_install_url( PackageOperation $operation ): string {
+		$admin_url = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+		$url       = $admin_url . '?page=ran-booster-' . ( 'theme' === $operation->package_type ? 'plugins' : 'themes' ) . '-create';
+		if ( null !== $operation->provider_code ) {
+			$url .= '&provider=' . rawurlencode( $operation->provider_code );
+		}
+
+		return null === $operation->repository ? $url : $url . '&return_repository=' . rawurlencode( $operation->repository );
 	}
 
 	/** @param \Closure(WP_Error|array<string, mixed>, array<string, string>): void $add_context_message */

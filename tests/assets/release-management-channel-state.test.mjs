@@ -721,6 +721,129 @@ test('a failed check-at-Install names the version, says no files were changed, f
 	assert.equal(network.notices.length, 1);
 });
 
+test('a release that holds the other package type links that Install form, prefilled, except when connecting', () => {
+	const run = ({ type, linking = '', repository = 'owner/<b>repo&x' }) => {
+		const children = [];
+		const releaseFieldErrorText = {
+			textContent: '',
+			append: (...nodes) => children.push(...nodes),
+		};
+		const releaseFieldActions = { hidden: true };
+		const announcements = [];
+		const form = {
+			querySelector: (selector) => {
+				if (selector.includes('dry-run')) {
+					return linking ? { type: linking } : null;
+				}
+				if (selector === '[name="ran_booster[repository]"]') {
+					return { value: ` ${repository} ` };
+				}
+				return null;
+			},
+		};
+		const fn = Function(
+			'config',
+			'wp',
+			'window',
+			'document',
+			'setup',
+			'form',
+			'selectedProvider',
+			'selectedRelease',
+			'isBranchPaused',
+			'releaseSelect',
+			'releaseFieldError',
+			'releaseFieldErrorText',
+			'releaseFieldActions',
+			'candidates',
+			'revealReleaseAdvancedDisclosure',
+			'setHidden',
+			'showInstallErrorNotice',
+			'rateLimitMessage',
+			`"use strict";
+			${declaration('otherTypeInstallUrl')}
+			${declaration('appendOtherTypeInstallLink')}
+			${declaration('releaseFieldErrorMessage')}
+			${declaration('showCandidateUnavailable')}
+			return showCandidateUnavailable;`
+		)(
+			{ type },
+			{ i18n: { __: (text) => text, sprintf: (text) => text } },
+			{
+				location: { href: 'https://example.test/wp-admin/admin.php' },
+				ranBoosterAnnounce: (msg) => announcements.push(msg),
+			},
+			{ createElement: (tag) => ({ tag, href: '', textContent: '' }) },
+			{
+				dataset: {
+					ranBoosterReleaseOtherInstallUrl:
+						'https://example.test/wp-admin/admin.php?page=ran-booster-' +
+						(type === 'theme' ? 'plugins' : 'themes') +
+						'-create',
+				},
+			},
+			form,
+			() => 'gh',
+			{ id: 'r1', tag: 'v0.3.0', version: '0.3.0' },
+			() => false,
+			null,
+			{ id: 'error', hidden: true },
+			releaseFieldErrorText,
+			releaseFieldActions,
+			{ hidden: true },
+			() => {},
+			(el, hidden) => {
+				if (el) {
+					el.hidden = hidden;
+				}
+			},
+			() => {},
+			() => ''
+		);
+		fn('release_invalid', { rejection_reason: 'package_type_mismatch' });
+		return {
+			announcements,
+			children,
+			releaseFieldActions,
+			text: releaseFieldErrorText.textContent,
+		};
+	};
+
+	const plugin = run({ type: 'plugin' });
+	assert.equal(plugin.text, 'This repository holds a theme.');
+	assert.equal(plugin.children.length, 3);
+	assert.equal(plugin.children[0], ' Install it from ');
+	assert.equal(plugin.children[1].tag, 'a');
+	assert.equal(plugin.children[1].textContent, 'Install a theme');
+	const url = new URL(plugin.children[1].href);
+	assert.equal(url.searchParams.get('page'), 'ran-booster-themes-create');
+	assert.equal(url.searchParams.get('provider'), 'gh');
+	assert.equal(url.searchParams.get('return_repository'), 'owner/<b>repo&x');
+	assert.doesNotMatch(plugin.children[1].href, /[<>]/);
+	assert.equal(plugin.children[2], '.');
+	assert.equal(plugin.releaseFieldActions.hidden, true);
+	assert.deepEqual(plugin.announcements, [
+		'This repository holds a theme. Install it from Install a theme.',
+	]);
+
+	const theme = run({ type: 'theme' });
+	assert.equal(theme.text, 'This repository holds a plugin.');
+	assert.equal(theme.children[1].textContent, 'Install a plugin');
+	assert.equal(
+		new URL(theme.children[1].href).searchParams.get('page'),
+		'ran-booster-plugins-create'
+	);
+
+	for (const linking of ['hidden', 'checkbox']) {
+		const connect = run({ type: 'plugin', linking });
+		assert.equal(connect.text, 'This repository holds a theme.');
+		assert.deepEqual(connect.children, []);
+		assert.deepEqual(connect.announcements, [
+			'This repository holds a theme.',
+		]);
+	}
+});
+
 test('final install submits the shared Core create form', () => {
 	const installRelease = declaration('installRelease');
 

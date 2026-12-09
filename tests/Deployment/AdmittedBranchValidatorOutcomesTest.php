@@ -17,8 +17,7 @@ use RuntimeException;
 #[CoversClass( AdmittedBranchHostAdapter::class )]
 final class AdmittedBranchValidatorOutcomesTest extends TestCase {
 
-	// 1028 (ArchiveValidator::CODE_PACKAGE_TYPE_MISMATCH) stays unmapped until #1534 maps it.
-	private const UNMAPPED = array( 1010, 1028 );
+	private const UNMAPPED = array( 1010 );
 
 	/** @return array<int, string> */
 	private static function table(): array {
@@ -78,6 +77,7 @@ final class AdmittedBranchValidatorOutcomesTest extends TestCase {
 				1025 => 'archive_layout_invalid',
 				1026 => 'package_identity_mismatch',
 				1027 => 'archive_path_collision',
+				1028 => 'package_type_mismatch',
 			),
 			self::table()
 		);

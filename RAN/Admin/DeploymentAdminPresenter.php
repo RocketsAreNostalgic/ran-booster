@@ -76,16 +76,18 @@ final class DeploymentAdminPresenter {
 		<?php
 	}
 
-	/** @return array{message: array<string, string>, context: array<string, string>}|null */
-
-	public function deployment_failure( mixed $outcome_code, mixed $reference, string $operation ): ?array {
+	/**
+	 * @param string|null $explanation_html Escaped copy that replaces the outcome's own explanation.
+	 * @return array{message: array<string, string>, context: array<string, string>}|null
+	 */
+	public function deployment_failure( mixed $outcome_code, mixed $reference, string $operation, ?string $explanation_html = null ): ?array {
 
 		if ( ! is_string( $outcome_code ) || ! is_string( $reference ) || 1 !== preg_match( '/^[a-f0-9]{32}$/D', $reference ) ) {
 			return null;
 		}
 		status_header( 400 );
 		/* translators: 1: safe deployment result, 2: random reference, 3: activity page URL. */
-		$message = sprintf( __( '%1$s Reference: <code>%2$s</code>. <a href="%3$s">View deployment activity</a>.', 'ran-booster' ), DeploymentOutcomeMessage::for_code_html( $outcome_code, $this->retained_branch_facts( $reference, operation: $operation ) ), $reference, admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=activity' ) );
+		$message = sprintf( __( '%1$s Reference: <code>%2$s</code>. <a href="%3$s">View deployment activity</a>.', 'ran-booster' ), $explanation_html ?? DeploymentOutcomeMessage::for_code_html( $outcome_code, $this->retained_branch_facts( $reference, operation: $operation ) ), $reference, admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=activity' ) );
 
 		return $this->outcome( 'error', 'ran_booster_deployment_failed', $message, $reference, $operation, $outcome_code );
 	}

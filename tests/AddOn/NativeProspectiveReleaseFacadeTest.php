@@ -96,6 +96,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		ProspectiveRepositoryProvider::$acquisition_calls = 0;
 		ProspectiveRepositoryProvider::$metadata_calls    = 0;
 		ProspectiveRepositoryProvider::$on_inspect        = null;
+		ProspectiveRepositoryProvider::$inspect_by_type   = null;
 		ProspectiveRepositoryProvider::$inspection_input  = array();
 		ProspectiveRepositoryProvider::$acquisition_input = array();
 		ProspectiveRepositoryProvider::$acquisition       = null;
@@ -1410,6 +1411,47 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		self::assertSame( 0, ProspectiveRepositoryProvider::$metadata_calls );
 	}
 
+	public function test_install_check_names_a_release_that_holds_the_other_package_type(): void {
+		$header_missing = array( 'rejection_reason' => 'package_header_missing' );
+		$cases          = array(
+			'theme release on Install a plugin'          => array( 'plugin', ProspectiveRepositoryProvider::default_inspection(), array( 'rejection_reason' => 'package_type_mismatch' ) ),
+			'plugin release with a later header failure' => array( 'theme', RepositoryReleaseInspectionRejected::incompatible( 'package_update_uri_invalid' ), array( 'rejection_reason' => 'package_type_mismatch' ) ),
+			'neither type keeps the missing header'      => array( 'plugin', RepositoryReleaseInspectionRejected::incompatible( 'package_header_missing' ), $header_missing ),
+			'an unexplained other-type rejection'        => array( 'theme', RepositoryReleaseInspectionRejected::incompatible(), $header_missing ),
+			'a failed other-type read'                   => array( 'plugin', new RuntimeException( 'provider-secret-message' ), $header_missing ),
+			'a different release from the other read'    => array( 'plugin', ProspectiveRepositoryProvider::default_inspection( '43' ), $header_missing ),
+		);
+
+		foreach ( $cases as $label => [ $type, $other, $expected_data ] ) {
+			$types = array();
+			ProspectiveRepositoryProvider::$inspect_by_type = static function ( string $inspected ) use ( $type, $other, &$types ): RepositoryReleaseInspection|Throwable {
+				$types[] = $inspected;
+
+				return $inspected === $type ? RepositoryReleaseInspectionRejected::incompatible( 'package_header_missing' ) : $other;
+			};
+			$facade = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: new ProspectiveRepositoryProvider() );
+			$result = $facade->inspect( $type, $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+
+			self::assertFalse( $result->successful(), $label );
+			self::assertSame( 'release_invalid', $result->code(), $label );
+			self::assertSame( $expected_data, $result->data(), $label );
+			self::assertSame( array( $type, 'theme' === $type ? 'plugin' : 'theme' ), $types, $label );
+		}
+
+		// Only a header rejection looks for the other type, and Core's internal inspection never does.
+		$types = array();
+		ProspectiveRepositoryProvider::$inspect_by_type = static function ( string $inspected ) use ( &$types ): Throwable {
+			$types[] = $inspected;
+
+			return RepositoryReleaseInspectionRejected::incompatible( 'plugin' === $inspected ? 'digest_missing' : 'package_header_missing' );
+		};
+		$facade = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: new ProspectiveRepositoryProvider() );
+		self::assertSame( array( 'rejection_reason' => 'digest_missing' ), $facade->inspect( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' )->data() );
+		self::assertSame( array( 'rejection_reason' => 'package_header_missing' ), $facade->inspect_for_repository( 'theme', 'gh', 'owner/example', '42', 'v1.2.3', 'stable' )->data() );
+		self::assertSame( array( 'plugin', 'theme' ), $types );
+		self::assertSame( 0, ProspectiveRepositoryProvider::$metadata_calls );
+	}
+
 	public function test_inspect_rejects_provider_identity_drift_before_metadata_projection(): void {
 		$cases = array(
 			new RepositoryReleaseInspection(
@@ -2662,7 +2704,9 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 final class ProspectiveRepositoryProvider implements RepositoryProvider, RepositoryReleaseCandidateListing, RepositoryReleaseInspector, RepositoryReleaseAcquirer, RepositoryReleaseMetadata, RepositoryReleaseNativeTargets {
 	private const EXPECTED_FINGERPRINT = 'v2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
-	public static ?\Closure $on_inspect                                 = null;
+	public static ?\Closure $on_inspect = null;
+	/** @var (\Closure(string): (RepositoryReleaseInspection|Throwable))|null Per-type inspection result. */
+	public static ?\Closure $inspect_by_type                            = null;
 	public static int $resolve_calls                                    = 0;
 	public static int $listing_calls                                    = 0;
 	public static int $inspection_calls                                 = 0;
@@ -2793,11 +2837,12 @@ final class ProspectiveRepositoryProvider implements RepositoryProvider, Reposit
 			'tag'          => $tag,
 			'channel'      => $channel,
 		);
-		if ( $this->inspection instanceof Throwable ) {
-			throw $this->inspection;
+		$inspection             = null === self::$inspect_by_type ? $this->inspection : ( self::$inspect_by_type )( $package_type );
+		if ( $inspection instanceof Throwable ) {
+			throw $inspection;
 		}
 
-		return $this->inspection ?? self::default_inspection( $provider_release_id, $tag );
+		return $inspection ?? self::default_inspection( $provider_release_id, $tag );
 	}
 
 	public function acquire_release(

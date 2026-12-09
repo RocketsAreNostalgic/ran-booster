@@ -397,6 +397,36 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringNotContainsString( 'Why this happened and how to fix it', $html );
 	}
 
+	public function test_a_switch_to_branch_that_holds_the_other_type_names_it_without_an_install_link(): void {
+		$display = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
+		foreach ( array(
+			'plugin' => 'The selected branch holds a theme, not a plugin. Check the branch and subdirectory. No files were changed.',
+			'theme'  => 'The selected branch holds a plugin, not a theme. Check the branch and subdirectory. No files were changed.',
+		) as $type => $message ) {
+			ob_start();
+			$display->render_operation_notice( 'package_type_mismatch', false, $type );
+			$html = (string) ob_get_clean();
+
+			self::assertStringContainsString( $message, $html );
+			self::assertStringNotContainsString( 'Install a', $html );
+			self::assertStringNotContainsString( 'needs attention', $html );
+		}
+	}
+
+	public function test_the_install_release_check_knows_the_other_type_install_form(): void {
+		$display = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
+		foreach ( array(
+			'plugin' => 'page=ran-booster-themes-create',
+			'theme'  => 'page=ran-booster-plugins-create',
+		) as $type => $page ) {
+			ob_start();
+			$display->render_advanced_source_section( 'create', $type, 'branch', null, null, 'https://example.test/wp-admin/admin.php' );
+			$html = (string) ob_get_clean();
+
+			self::assertMatchesRegularExpression( '/data-ran-booster-release-other-install-url="[^"]*admin\.php\?' . preg_quote( $page, '/' ) . '"/', $html );
+		}
+	}
+
 	public function test_a_refusal_for_other_deployment_work_names_it_not_the_generic_status(): void {
 		$display = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
 		ob_start();

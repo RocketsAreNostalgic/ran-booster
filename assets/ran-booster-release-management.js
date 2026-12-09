@@ -5892,8 +5892,60 @@ function initializeCreateReleaseWorkflow() {
 		}
 	};
 
+	// #1534: Install links the other type's Install form with the provider and
+	// repository filled in. Connect (linking an installed package) names the
+	// other type without a link.
+	const otherTypeInstallUrl = () => {
+		const base = setup.dataset?.ranBoosterReleaseOtherInstallUrl || '';
+		if (
+			!base ||
+			form.querySelector(
+				'input[name="ran_booster[dry-run]"]:is([type="hidden"], :checked)'
+			)
+		) {
+			return '';
+		}
+		const url = new URL(base, window.location.href);
+		const provider = selectedProvider();
+		const repository =
+			form
+				.querySelector('[name="ran_booster[repository]"]')
+				?.value?.trim() || '';
+		if (provider) {
+			url.searchParams.set('provider', provider);
+		}
+		if (repository) {
+			url.searchParams.set('return_repository', repository);
+		}
+		return url.toString();
+	};
+
+	const appendOtherTypeInstallLink = (host) => {
+		const href = otherTypeInstallUrl();
+		if (!href) {
+			return '';
+		}
+		/* translators: %s: link to the Install a plugin or Install a theme form. */
+		const template = wp.i18n.__('Install it from %s.', 'ran-booster');
+		const label =
+			config.type === 'theme'
+				? wp.i18n.__('Install a plugin', 'ran-booster')
+				: wp.i18n.__('Install a theme', 'ran-booster');
+		const [before, after = ''] = template.split('%s');
+		const link = document.createElement('a');
+		link.href = href;
+		link.textContent = label;
+		host.append(' ' + before, link, after);
+		return ' ' + before + label + after;
+	};
+
 	const releaseFieldErrorMessage = (reason) => {
 		const isTheme = config.type === 'theme';
+		if (reason === 'package_type_mismatch') {
+			return isTheme
+				? wp.i18n.__('This repository holds a plugin.', 'ran-booster')
+				: wp.i18n.__('This repository holds a theme.', 'ran-booster');
+		}
 		const branchPaused = isBranchPaused();
 		const cleanVersion = String(selectedRelease?.version || '')
 			.trim()
@@ -6389,14 +6441,21 @@ function initializeCreateReleaseWorkflow() {
 				? data.rejection_reason
 				: '';
 		if (code === 'release_invalid') {
-			const errorText = releaseFieldErrorMessage(reason);
+			const typeMismatch = reason === 'package_type_mismatch';
+			let errorText = releaseFieldErrorMessage(reason);
 			revealReleaseAdvancedDisclosure();
 			setHidden(candidates, false);
 			if (releaseFieldErrorText) {
 				releaseFieldErrorText.textContent = errorText;
+				if (typeMismatch) {
+					errorText += appendOtherTypeInstallLink(
+						releaseFieldErrorText
+					);
+				}
 			}
 			setHidden(releaseFieldError, false);
-			setHidden(releaseFieldActions, isBranchPaused());
+			// The line names the remedy; Use Branch instead would contradict it.
+			setHidden(releaseFieldActions, isBranchPaused() || typeMismatch);
 			if (releaseSelect) {
 				releaseSelect.setAttribute?.('aria-invalid', 'true');
 				if (releaseFieldError?.id) {

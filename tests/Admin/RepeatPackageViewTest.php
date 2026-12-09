@@ -2865,6 +2865,31 @@ final class RepeatPackageViewTest extends TestCase {
 			self::assertStringContainsString( '<p class="ran-booster-package-summary__value">Releases</p>', $release_aside[1], $package_view->get_type() );
 			self::assertStringContainsString( '<p class="ran-booster-package-summary__meta" data-ran-booster-package-summary-version>v0.3.0 installed</p>', $release_aside[1], $package_view->get_type() );
 			self::assertStringNotContainsString( 'vv0.3.0', $release_aside[1], $package_view->get_type() );
+
+			// Empty installed version omits the summary version line cleanly.
+			$package          = $this->package( $package_view );
+			$package->version = '';
+			$package_source   = array(
+				'current_source'     => 'branch',
+				'view_source'        => 'branch',
+				'source_unavailable' => false,
+				'choices'            => array(
+					'branch' => array(
+						'heading'     => 'Branch',
+						'description' => 'Branch deployments.',
+					),
+				),
+				'advanced_sections'  => array(),
+			);
+
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+			$empty_version_html = (string) ob_get_clean();
+
+			if ( 1 !== preg_match( '/<aside class="ran-booster-package-summary[^>]*>(.*?)<\/aside>/s', $empty_version_html, $empty_aside ) ) {
+				self::fail( 'The empty-version summary aside did not render.' );
+			}
+			self::assertStringNotContainsString( 'data-ran-booster-package-summary-version', $empty_aside[1], $package_view->get_type() );
 		}
 	}
 

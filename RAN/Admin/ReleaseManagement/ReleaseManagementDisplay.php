@@ -2072,30 +2072,20 @@ final class ReleaseManagementDisplay {
 	 * @return list<string>
 	 */
 	private function release_choice_labels( array $candidates, ?ReleaseTrackingStatus $status ): array {
-		$installed     = null !== $status ? trim( $status->installed_version() ) : '';
 		$allow_older   = null !== $status && 'manual' === $status->deployment_policy();
 		$relationships = array();
 		$comparable    = array();
 		$preferred     = null;
 
 		foreach ( $candidates as $index => $candidate ) {
-			$relationship = $candidate['version_relationship'] ?? '';
-			if ( ! in_array( $relationship, array( 'newer', 'same', 'older', 'invalid' ), true ) ) {
-				if ( '' !== $installed ) {
-					if ( class_exists( ReleaseVersion::class, false ) ) {
-						$relationship = ReleaseVersion::relationship( $candidate['version'], $installed );
-					} else {
-						$cmp          = version_compare( ltrim( $candidate['version'], 'vV' ), ltrim( $installed, 'vV' ) );
-						$relationship = $cmp > 0 ? 'newer' : ( $cmp < 0 ? 'older' : 'same' );
-					}
-				} else {
-					$relationship = '';
-				}
-			}
+			$raw_relationship        = $candidate['version_relationship'] ?? 'invalid';
+			$relationship            = in_array( $raw_relationship, array( 'newer', 'same', 'older' ), true )
+				? $raw_relationship
+				: 'invalid';
 			$relationships[ $index ] = $relationship;
-			$is_comparable           = '' === $relationship || in_array( $relationship, array( 'newer', 'same', 'older' ), true );
+			$is_comparable           = 'invalid' !== $relationship;
 			$comparable[ $index ]    = $is_comparable;
-			if ( null === $preferred && ( '' === $relationship || 'newer' === $relationship || 'same' === $relationship || ( $allow_older && 'older' === $relationship ) ) ) {
+			if ( null === $preferred && ( 'newer' === $relationship || 'same' === $relationship || ( $allow_older && 'older' === $relationship ) ) ) {
 				$preferred = $index;
 			}
 		}
@@ -2136,7 +2126,6 @@ final class ReleaseManagementDisplay {
 				'same'    => __( 'Installed', 'ran-booster' ),
 				'newer'   => __( 'Newer than installed', 'ran-booster' ),
 				'invalid' => __( 'Version comparison unavailable', 'ran-booster' ),
-				default   => '',
 			};
 
 			$labels[] = implode(

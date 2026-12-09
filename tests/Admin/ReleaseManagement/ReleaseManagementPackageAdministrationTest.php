@@ -5294,6 +5294,43 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			self::assertStringContainsString( '<span>2.0.0-beta.1 · Pre-release · Installed</span>', $stable_above_preview_html, $type );
 			self::assertStringContainsString( '<span>1.5.0 · Older than installed</span>', $stable_above_preview_html, $type );
 			self::assertStringNotContainsString( 'Latest pre-release', $stable_above_preview_html, $type );
+
+			// Incomparable or missing-relationship candidates never claim "Latest stable" or "Latest pre-release".
+			ob_start();
+			$display->render_settings(
+				$package,
+				ReleaseManagementFixture::status( 'release_asset', $type, installed_version: '', channel: 'prerelease' ),
+				$package->settings_url(),
+				'prerelease',
+				array(),
+				false,
+				'',
+				array(),
+				false,
+				null,
+				'',
+				'',
+				'prerelease',
+				array(
+					array(
+						'version'              => '2.0.0-beta.1',
+						'tag'                  => 'v2.0.0-beta.1',
+						'prerelease'           => true,
+						'version_relationship' => 'invalid',
+					),
+					array(
+						'version'    => '1.5.0',
+						'tag'        => 'v1.5.0',
+						'prerelease' => false,
+					),
+				)
+			);
+			$incomparable_html = (string) ob_get_clean();
+
+			self::assertStringContainsString( '<span>2.0.0-beta.1 · Pre-release · Version comparison unavailable</span>', $incomparable_html, $type );
+			self::assertStringContainsString( '<span>1.5.0 · Version comparison unavailable</span>', $incomparable_html, $type );
+			self::assertStringNotContainsString( 'Latest stable', $incomparable_html, $type );
+			self::assertStringNotContainsString( 'Latest pre-release', $incomparable_html, $type );
 		}
 	}
 }

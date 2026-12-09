@@ -18,7 +18,9 @@ final readonly class RepositoryReleaseInspection {
 		public string $main_file,
 		public string $fingerprint,
 		public string $artifact_identity = '',
-		public string $artifact_sha256 = ''
+		public string $artifact_sha256 = '',
+		public ?bool $publication_immutable = null,
+		public ?bool $provenance_verified = null
 	) {
 		if ( ! $this->bounded_opaque_value( $provider_release_id, 191 )
 			|| ! $this->bounded_opaque_value( $tag, 100 )

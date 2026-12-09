@@ -15,6 +15,8 @@ final readonly class ProviderSetupMetadata {
 	public string $webhook_event;
 	public string $webhook_documentation_url;
 	public string $delivery_documentation_url;
+	public ?string $credential_example;
+	public ?string $credential_permission_hint;
 
 	/**
 	 * @var list<array{label: string, url: string}>
@@ -30,13 +32,17 @@ final readonly class ProviderSetupMetadata {
 		string $webhook_location,
 		string $webhook_event,
 		string $webhook_documentation_url,
-		string $delivery_documentation_url
+		string $delivery_documentation_url,
+		?string $credential_example = null,
+		?string $credential_permission_hint = null
 	) {
 		$this->credential_summary         = MetadataRules::required_text( $credential_summary, MetadataRules::SUMMARY_LENGTH );
 		$this->webhook_location           = MetadataRules::required_text( $webhook_location, MetadataRules::DETAIL_LENGTH );
 		$this->webhook_event              = MetadataRules::required_text( $webhook_event, MetadataRules::DETAIL_LENGTH );
 		$this->webhook_documentation_url  = MetadataRules::https_url( $webhook_documentation_url );
 		$this->delivery_documentation_url = MetadataRules::https_url( $delivery_documentation_url );
+		$this->credential_example         = null === $credential_example ? null : MetadataRules::required_text( $credential_example, MetadataRules::DETAIL_LENGTH );
+		$this->credential_permission_hint = null === $credential_permission_hint ? null : MetadataRules::required_text( $credential_permission_hint, MetadataRules::DETAIL_LENGTH );
 
 		$links = array();
 		foreach ( $credential_links as $link ) {

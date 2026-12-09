@@ -366,8 +366,78 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		self::assertSame( 0, $coordinator->calls );
 		self::assertSame( 0, $plugins->edit_calls );
 		self::assertSame( 'main', $plugin->get_branch() );
+		self::assertSame( 'warning', $dashboard->messages[0]['type'] );
 		self::assertSame( 'ran_booster_refused_source_paused', $dashboard->messages[0]['code'] );
 		self::assertStringContainsString( 'No files were changed.', $dashboard->messages[0]['message'] );
+	}
+
+	public function test_paused_reinstall_from_package_edit_and_list_renders_warning_notice_never_error(): void {
+		$GLOBALS['ran_booster_test_environment_type']  = 'production';
+		$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize( array() );
+		$this->reset_source_gate();
+
+		// Package Edit: Save and reinstall keeps the info save notice and emits the paused refusal as a warning.
+		$edit_plugin               = $this->plugin();
+		$edit_coordinator          = new BranchChangeSaveCoordinator();
+		$edit_coordinator->failure = new \RAN\Deployment\DeploymentCheckFailure( 'source_paused', 'Paused.' );
+		$edit_dashboard            = $this->dashboard( $edit_coordinator, $edit_plugin );
+
+		self::assertFalse(
+			$edit_dashboard->post_package_operation(
+				'edit-plugin',
+				$this->edit_input( 'plugin', array( 'reinstall_after_save' => '1' ) )
+			)
+		);
+		self::assertSame( 1, $edit_coordinator->calls );
+		self::assertCount( 2, $edit_dashboard->messages );
+		self::assertSame( 'info', $edit_dashboard->messages[0]['type'] );
+		self::assertSame( 'Package settings were saved before the reinstall.', $edit_dashboard->messages[0]['message'] );
+		self::assertSame( 'warning', $edit_dashboard->messages[1]['type'] );
+		self::assertSame( 'ran_booster_refused_source_paused', $edit_dashboard->messages[1]['code'] );
+		self::assertSame( 'package_update_failed', $edit_dashboard->messages[1]['feedback'] );
+
+		$messages = $edit_dashboard->messages;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/notices.php';
+		$edit_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'Package settings were saved before the reinstall.', $edit_html );
+		self::assertStringContainsString( 'notice-warning', $edit_html );
+		self::assertStringContainsString( 'is-warning', $edit_html );
+		self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="warning"', $edit_html );
+		self::assertStringContainsString( 'No files were changed.', $edit_html );
+		self::assertStringNotContainsString( 'notice-error', $edit_html );
+		self::assertStringNotContainsString( 'is-error', $edit_html );
+		self::assertStringNotContainsString( 'data-ran-booster-ui-notice-intent="error"', $edit_html );
+
+		// Package List: Row Reinstall emits the same warning refusal and never an error notice.
+		$list_plugin               = $this->plugin();
+		$list_coordinator          = new BranchChangeSaveCoordinator();
+		$list_coordinator->failure = new \RAN\Deployment\DeploymentCheckFailure( 'source_paused', 'Paused.' );
+		$list_dashboard            = $this->dashboard( $list_coordinator, $list_plugin );
+
+		self::assertFalse(
+			$list_dashboard->post_package_operation(
+				'update-plugin',
+				$this->edit_input( 'plugin' )
+			)
+		);
+		self::assertSame( 1, $list_coordinator->calls );
+		self::assertCount( 1, $list_dashboard->messages );
+		self::assertSame( 'warning', $list_dashboard->messages[0]['type'] );
+		self::assertSame( 'ran_booster_refused_source_paused', $list_dashboard->messages[0]['code'] );
+
+		$messages = $list_dashboard->messages;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/notices.php';
+		$list_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'notice-warning', $list_html );
+		self::assertStringContainsString( 'is-warning', $list_html );
+		self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="warning"', $list_html );
+		self::assertStringNotContainsString( 'notice-error', $list_html );
+		self::assertStringNotContainsString( 'is-error', $list_html );
+		self::assertStringNotContainsString( 'data-ran-booster-ui-notice-intent="error"', $list_html );
 	}
 
 	public function test_working_copy_refusal_reports_working_copy_copy_and_restores_stored_branch(): void {

@@ -1609,13 +1609,6 @@ label + .ran-booster-secret-field {
 	line-height: var(--ran-booster-line-height-base);
 }
 
-.ran-booster-admin .ran-booster-overview-attention__badge {
-	display: inline-flex;
-	flex: 0 0 auto;
-	align-items: center;
-	margin-inline-start: auto;
-}
-
 .ran-booster-admin .ran-booster-overview-attention__time {
 	flex: 0 0 auto;
 	margin-inline-start: auto;
@@ -2085,7 +2078,6 @@ label + .ran-booster-secret-field {
 	.ran-booster-overview-package-policy
 	[data-ran-booster-badge] {
 	display: inline-block;
-	margin-inline-end: var(--ran-booster-space-4);
 	vertical-align: middle;
 }
 

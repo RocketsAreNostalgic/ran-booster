@@ -2052,18 +2052,17 @@ final class OnboardingViewTest extends TestCase {
 		self::assertSame( '3 items', $xpath->evaluate( 'string(//div[@data-ran-booster-ui-disclosure="overview-attention"]//span[@data-ran-booster-ui-disclosure-meta]/span[@data-ran-booster-badge-intent="medium"])' ) );
 		self::assertSame( 3.0, $xpath->evaluate( 'count(//li[@class="ran-booster-overview-attention__row"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//span[@class="ran-booster-overview-attention__time"] | //time[@class="ran-booster-overview-attention__time"])' ), 'Paused, webhook and identity rows show no time.' );
-		// The lapsed Branch sources row renders a warning-toned Paused StatusBadge instead of a plain condition line (#1599); other rows keep plain condition text.
+		// The lapsed Branch sources row renders its title alone — no badge, no condition line, no time (#1599); other rows keep plain condition text.
 		$lapsed_row = '//li[@class="ran-booster-overview-attention__row"][1]';
+		self::assertSame( 'Branch sources were allowed for another site address', $xpath->evaluate( 'string(' . $lapsed_row . '//strong[@id="ran-booster-overview-attention-item-0-title"])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $lapsed_row . '//*[@data-ran-booster-badge])' ), 'Paused attention rows never render a status badge.' );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $lapsed_row . '//span[@class="ran-booster-overview-attention__condition"])' ), 'Paused attention rows render no condition line.' );
 		self::assertSame(
-			'Paused',
-			$xpath->evaluate( 'string(' . $lapsed_row . '/span[@id="ran-booster-overview-attention-item-0-condition" and @class="ran-booster-overview-attention__badge"]/span[@data-ran-booster-badge and @data-ran-booster-badge-intent="medium"])' )
+			'ran-booster-overview-attention-item-0-title',
+			$xpath->evaluate( 'string(' . $lapsed_row . '/a[@href="/settings#branch"]/@aria-describedby)' ),
+			'Review describes only the title when a row has no condition line.'
 		);
-		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $lapsed_row . '//span[@class="ran-booster-overview-attention__condition"])' ) );
-		self::assertSame(
-			'ran-booster-overview-attention-item-0-title ran-booster-overview-attention-item-0-condition',
-			$xpath->evaluate( 'string(' . $lapsed_row . '/a[@href="/settings#branch"]/@aria-describedby)' )
-		);
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//li[@class="ran-booster-overview-attention__row"][position() > 1]//*[@data-ran-booster-badge])' ), 'Non-paused attention rows keep plain condition text with no badges.' );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//li[@class="ran-booster-overview-attention__row"]//*[@data-ran-booster-badge])' ), 'Attention rows never render status badges.' );
 		self::assertSame( 2.0, $xpath->evaluate( 'count(//li[@class="ran-booster-overview-attention__row"][position() > 1]//span[@class="ran-booster-overview-attention__condition"])' ) );
 
 		// Managed packages proportion bars are aria-hidden, omit zero-count states (Inactive omitted from WordPress), and use neutral for Automatic, unavailable.

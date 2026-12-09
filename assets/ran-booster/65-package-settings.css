@@ -824,9 +824,15 @@
 	.ran-booster-package-source-pane.ran-booster-branch-pane--direct {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
-	gap: var(--ran-booster-card-gap);
+	gap: var(--ran-booster-space-12);
 	margin-block-start: 0;
 	padding-block-start: 0;
+}
+
+.ran-booster-admin
+	.ran-booster-package-source-pane.ran-booster-branch-pane--direct
+	> .ran-booster-package-source-readiness {
+	margin-block-start: 0;
 }
 
 .ran-booster-admin

@@ -38,23 +38,22 @@ ob_start();
 	</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
 	<?php if ( $branch_settings_inactive ) { ?>
 		<?php
-		ob_start();
-		require __DIR__ . '/branch-readiness.php';
-		$retained_branch_readiness_html = (string) ob_get_clean();
-		$retained_slot_marker           = '<!-- ran-booster:retained-branch-readiness -->';
-		$retained_slot_position         = strpos( $package_advanced_sections_markup, $retained_slot_marker );
-		if ( false !== $retained_slot_position ) {
+		$return_webhook_slot_marker   = '<!-- ran-booster:return-branch-webhook-readiness -->';
+		$return_webhook_slot_position = strpos( $package_advanced_sections_markup, $return_webhook_slot_marker );
+		if ( false !== $return_webhook_slot_position ) {
+			ob_start();
+			$branch_readiness_webhook_rows_only = true;
+			require __DIR__ . '/branch-readiness.php';
+			unset( $branch_readiness_webhook_rows_only );
+			$return_webhook_readiness_html    = (string) ob_get_clean();
 			$package_advanced_sections_markup = substr_replace(
 				$package_advanced_sections_markup,
-				$retained_branch_readiness_html,
-				$retained_slot_position,
-				strlen( $retained_slot_marker )
+				$return_webhook_readiness_html,
+				$return_webhook_slot_position,
+				strlen( $return_webhook_slot_marker )
 			);
-			echo $package_advanced_sections_markup; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Trusted bounded add-on renderer with escaped Core readiness markup.
-		} else {
-			echo $package_advanced_sections_markup; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Trusted bounded add-on renderer.
-			echo $retained_branch_readiness_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core readiness template escapes every value.
 		}
+		echo $package_advanced_sections_markup; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Trusted bounded add-on renderer with escaped Core readiness markup.
 		?>
 	<?php } else { ?>
 	<div

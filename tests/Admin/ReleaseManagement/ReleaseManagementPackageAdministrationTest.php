@@ -1967,7 +1967,9 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( '>Look up</button>', $html );
 		self::assertStringContainsString( '>Use branch</button>', $html );
 		self::assertStringContainsString( 'is-neutral is-outline" data-ran-booster-return-cancel>Cancel</a>', $html );
-		self::assertStringContainsString( '<!-- ran-booster:retained-branch-readiness -->', $html );
+		self::assertStringNotContainsString( '<!-- ran-booster:retained-branch-readiness -->', $html );
+		self::assertStringNotContainsString( '<!-- ran-booster:return-branch-webhook-readiness -->', $html );
+		self::assertStringNotContainsString( 'Branch readiness', $html );
 		self::assertStringNotContainsString( 'Releases currently active.', $html );
 		self::assertStringNotContainsString( 'Branch currently active.', $html );
 	}
@@ -4472,12 +4474,23 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$_GET = array();
 
 		self::assertStringContainsString( 'data-ran-booster-return-confirmation', $html );
+		self::assertStringContainsString( '<h4 class="ran-booster-return-readiness__heading">Branch readiness</h4>', $html );
+		self::assertStringContainsString( '<!-- ran-booster:return-branch-webhook-readiness -->', $html );
+		self::assertStringContainsString( 'ran-booster-switch-confirmation__summary', $html );
+		self::assertStringContainsString( 'ran-booster-switch-confirmation__overview', $html );
+		self::assertStringNotContainsString( 'ran-booster-switch-confirmation__header', $html );
 		self::assertStringContainsString( 'Switch to Branch?', $html );
 		self::assertStringContainsString( 'Installed: 1.0.0 → Branch legacy @ abcdef1 (0.8.0).', $html );
+		self::assertStringContainsString( 'ran-booster-switch-confirmation__note" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"', $html );
+		self::assertStringContainsString( 'ran-booster-switch-confirmation__database" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"', $html );
 		self::assertStringContainsString( 'Installs immediately. After switching, Updates will be set to Manual. Existing repository webhook configuration is unchanged.', $html );
 		self::assertStringContainsString( 'This branch version is older than what&#039;s installed.', $html );
 		self::assertStringContainsString( 'name="confirm_older_branch" value="1" required', $html );
 		self::assertStringContainsString( 'Switch and downgrade to 0.8.0', $html );
+		self::assertMatchesRegularExpression(
+			'/<div class="ran-booster-switch-panel__footer">[\s\S]*data-ran-booster-return-confirm-submit[\s\S]*data-ran-booster-return-change-branch>Change branch<\/a>[\s\S]*data-ran-booster-return-cancel>Cancel<\/a>[\s\S]*<\/div>/',
+			$html
+		);
 	}
 
 	public function test_return_to_branch_preflight_and_unconfirmed_post_fail_closed_when_updater_lock_is_occupied(): void {

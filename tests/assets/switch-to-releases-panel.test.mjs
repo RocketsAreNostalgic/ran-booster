@@ -2631,10 +2631,10 @@ test('two-choice Step 2 binds downgrade note, checkbox, and older fields strictl
 				branch: 'main',
 				commit: 'a1b2c3d',
 			},
-			noticeCreateImpl(intent) {
+			noticeCreateImpl(intent, options = {}) {
 				noticeCalls.push(intent);
 				const host = envRef.doc.createElement('div');
-				host.className = `notice notice-${intent} inline ran-wp-ui-notice ran-wp-ui-box-sizing is-${intent}`;
+				host.className = `notice notice-${intent} inline ran-wp-ui-notice ran-wp-ui-box-sizing is-${intent}${options.className ? ` ${options.className}` : ''}`;
 				host.setAttribute('data-ran-booster-ui-notice', '');
 				host.setAttribute('data-ran-booster-ui-notice-intent', intent);
 				const content = envRef.doc.createElement('div');
@@ -2707,7 +2707,29 @@ test('two-choice Step 2 binds downgrade note, checkbox, and older fields strictl
 			/main @ a1b2c3d → v2\.0\.0 or v1\.3\.0 \(built ZIP\)/
 		);
 		assert.doesNotMatch(env.confirmStep.textContent, /Same version:/);
-		assert.deepEqual(noticeCalls, ['warning']);
+		assert.deepEqual(noticeCalls, ['warning', 'warning']);
+		const summaryRow = env.confirmStep.querySelector(
+			'.ran-booster-switch-confirmation__summary'
+		);
+		assert.ok(summaryRow);
+		assert.ok(
+			summaryRow.querySelector(
+				'.ran-booster-switch-confirmation__overview'
+			)
+		);
+		assert.ok(
+			summaryRow.querySelector(
+				'.ran-booster-switch-confirmation__changes'
+			)
+		);
+		const databaseNotice = env.confirmStep.querySelector(
+			'.ran-booster-switch-confirmation__database'
+		);
+		assert.ok(databaseNotice);
+		assert.equal(
+			databaseNotice.getAttribute('data-ran-booster-ui-notice-intent'),
+			'warning'
+		);
 		const olderNotice = olderTarget.querySelector(
 			'[data-ran-booster-ui-notice-intent="warning"]'
 		);

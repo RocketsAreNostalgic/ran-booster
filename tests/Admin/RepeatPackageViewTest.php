@@ -2054,7 +2054,7 @@ final class RepeatPackageViewTest extends TestCase {
 				'current'           => $current_source->value,
 				'selected'          => PackageSource::BRANCH->value,
 				'unavailable'       => false,
-				'advanced_sections' => array( '<div class="ran-booster-release-return">Return action<!-- ran-booster:retained-branch-readiness --></div>' ),
+				'advanced_sections' => array( '<div class="ran-booster-release-return">Return action<ul class="ran-booster-readiness-list"><!-- ran-booster:return-branch-webhook-readiness --></ul></div>' ),
 			);
 
 			ob_start();
@@ -2069,13 +2069,16 @@ final class RepeatPackageViewTest extends TestCase {
 				self::assertStringNotContainsString( 'id="ran-booster-repository-branch"', $html, $package_view->get_type() );
 				self::assertStringNotContainsString( 'id="ran-booster-repository-subdirectory"', $html, $package_view->get_type() );
 				self::assertStringNotContainsString( 'ran-booster-branch-settings', $html, $package_view->get_type() );
+				self::assertStringNotContainsString( 'id="ran-booster-branch-readiness"', $html, $package_view->get_type() );
+				self::assertStringNotContainsString( '<!-- ran-booster:return-branch-webhook-readiness -->', $html, $package_view->get_type() );
 				self::assertStringContainsString( 'class="ran-booster-release-return"', $html, $package_view->get_type() );
-				self::assertStringContainsString( 'id="ran-booster-branch-readiness"', $html, $package_view->get_type() );
-				$return_position    = strpos( $html, 'class="ran-booster-release-return"' );
-				$readiness_position = strpos( $html, 'id="ran-booster-branch-readiness"' );
+				self::assertStringContainsString( '<strong>Webhook secret</strong>', $html, $package_view->get_type() );
+				self::assertStringContainsString( '<strong>Webhook receiver</strong>', $html, $package_view->get_type() );
+				$return_position  = strpos( $html, 'class="ran-booster-release-return"' );
+				$webhook_position = strpos( $html, '<strong>Webhook secret</strong>' );
 				self::assertIsInt( $return_position, $package_view->get_type() );
-				self::assertIsInt( $readiness_position, $package_view->get_type() );
-				self::assertTrue( $return_position < $readiness_position, $package_view->get_type() );
+				self::assertIsInt( $webhook_position, $package_view->get_type() );
+				self::assertTrue( $return_position < $webhook_position, $package_view->get_type() );
 				return;
 			}
 

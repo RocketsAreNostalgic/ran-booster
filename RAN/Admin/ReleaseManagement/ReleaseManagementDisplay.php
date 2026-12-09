@@ -956,25 +956,29 @@ final class ReleaseManagementDisplay {
 		}
 		?>
 		<div class="ran-booster-switch-confirmation" <?php echo 'return_to_branch' === $operation ? 'data-ran-booster-return-confirmation' : 'data-ran-booster-switch-confirmation'; ?> role="region" aria-labelledby="<?php echo esc_attr( $copy['heading_id'] ); ?>">
-			<h4 id="<?php echo esc_attr( $copy['heading_id'] ); ?>" class="ran-booster-switch-confirmation__title"><?php echo esc_html( $copy['heading'] ); ?></h4>
-			<p class="ran-booster-switch-confirmation__versions"><?php echo esc_html( $copy['version_line'] ); ?></p>
-			<?php if ( array() !== $copy['what_changes'] ) { ?>
-				<div class="ran-booster-switch-confirmation__changes">
-					<h5><?php esc_html_e( 'What changes', 'ran-booster' ); ?></h5>
-					<ul>
-						<?php foreach ( $copy['what_changes'] as $change_line ) { ?>
-							<li><?php echo esc_html( $change_line ); ?></li>
-						<?php } ?>
-					</ul>
+			<div class="ran-booster-switch-confirmation__summary">
+				<div class="ran-booster-switch-confirmation__overview">
+					<h4 id="<?php echo esc_attr( $copy['heading_id'] ); ?>" class="ran-booster-switch-confirmation__title"><?php echo esc_html( $copy['heading'] ); ?></h4>
+					<p class="ran-booster-switch-confirmation__versions"><?php echo esc_html( $copy['version_line'] ); ?></p>
 				</div>
-			<?php } ?>
+				<?php if ( array() !== $copy['what_changes'] ) { ?>
+					<div class="ran-booster-switch-confirmation__changes">
+						<h5><?php esc_html_e( 'What changes', 'ran-booster' ); ?></h5>
+						<ul>
+							<?php foreach ( $copy['what_changes'] as $change_line ) { ?>
+								<li><?php echo esc_html( $change_line ); ?></li>
+							<?php } ?>
+						</ul>
+					</div>
+				<?php } ?>
+			</div>
 			<?php if ( '' !== $copy['before_note'] ) { ?>
-				<p class="ran-booster-switch-confirmation__note"><?php echo esc_html( $copy['before_note'] ); ?></p>
+				<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning ran-booster-switch-confirmation__note" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $copy['before_note'] ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
 			<?php } ?>
-			<p class="ran-booster-switch-confirmation__database"><?php echo esc_html( $copy['database'] ); ?></p>
 			<?php if ( '' !== $copy['after_note'] ) { ?>
-				<p class="ran-booster-switch-confirmation__note"><?php echo esc_html( $copy['after_note'] ); ?></p>
+				<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning ran-booster-switch-confirmation__note" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $copy['after_note'] ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
 			<?php } ?>
+			<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning ran-booster-switch-confirmation__database" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $copy['database'] ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
 			<div class="ran-booster-switch-panel__footer">
 				<?php foreach ( $footer_forms as $form ) { ?>
 					<?php $this->render_switch_confirmation_form( $package, $operation, $form, $form['primary'] ? $primary_button_class : $outline_button_class, $copy['busy_message'], false ); ?>
@@ -1389,7 +1393,6 @@ final class ReleaseManagementDisplay {
 					</div>
 					<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 				</form>
-				<!-- ran-booster:retained-branch-readiness -->
 				<div class="ran-booster-switch-panel__footer">
 					<span class="ran-booster-reason-tooltip"<?php echo $blocked ? ' data-ran-booster-reason-tooltip' : ''; ?>>
 						<button type="submit" form="<?php echo esc_attr( $return_form_id ); ?>" data-ran-booster-use-branch data-ran-booster-use-branch-ready="<?php echo $ready ? 'true' : 'false'; ?>" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Switching…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Switching to Branch. This can take a few seconds.', 'ran-booster' ) ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"<?php echo $repository_changed_blocked ? ' disabled="disabled" data-ran-booster-repository-changed="1"' : ''; ?> aria-disabled="<?php echo $ready ? 'false' : 'true'; ?>"<?php echo $blocked ? ' aria-describedby="' . esc_attr( $return_describedby ) . '"' : ''; ?>><?php esc_html_e( 'Use branch', 'ran-booster' ); ?></button>
@@ -1460,62 +1463,67 @@ final class ReleaseManagementDisplay {
 		);
 		?>
 		<div class="ran-booster-switch-confirmation" data-ran-booster-return-confirmation role="region" aria-labelledby="ran-booster-return-confirmation-heading">
-			<div class="ran-booster-switch-confirmation__header">
-				<h4 id="ran-booster-return-confirmation-heading" class="ran-booster-switch-confirmation__title" tabindex="-1"><?php esc_html_e( 'Switch to Branch?', 'ran-booster' ); ?></h4>
-				<a href="<?php echo esc_url( $cancel_href ); ?>" class="<?php echo esc_attr( $outline_class ); ?>" data-ran-booster-return-change-branch><?php esc_html_e( 'Change branch', 'ran-booster' ); ?></a>
-			</div>
-			<ul class="ran-booster-readiness-list">
-				<li class="ran-booster-readiness-item is-ok">
-					<?php \RAN\Admin\Component\NoticeIcon::print_status( 'success' ); ?>
-					<strong><?php esc_html_e( 'Branch', 'ran-booster' ); ?></strong>
-					<span>
-						<?php
-						echo wp_kses_post(
-							sprintf(
-								/* translators: 1: target branch name, 2: short commit hash. */
-								__( 'Branch <code>%1$s</code> found @ <code>%2$s</code>.', 'ran-booster' ),
-								esc_html( $branch ),
-								esc_html( $short_commit )
-							)
-						);
-						?>
-					</span>
-				</li>
-				<li class="ran-booster-readiness-item is-ok">
-					<?php \RAN\Admin\Component\NoticeIcon::print_status( 'success' ); ?>
-					<strong><?php esc_html_e( 'Package build', 'ran-booster' ); ?></strong>
-					<span>
-						<?php
-						echo wp_kses_post(
-							'' !== $subdirectory
-								? sprintf(
-									/* translators: 1: branch package version, 2: configured subdirectory. */
-									__( 'Version <code>%1$s</code> found in subdirectory <code>%2$s</code>.', 'ran-booster' ),
-									esc_html( $branch_ver ),
-									esc_html( $subdirectory )
+			<div class="ran-booster-return-readiness">
+				<h4 class="ran-booster-return-readiness__heading"><?php esc_html_e( 'Branch readiness', 'ran-booster' ); ?></h4>
+				<ul class="ran-booster-readiness-list">
+					<li class="ran-booster-readiness-item is-ok">
+						<?php \RAN\Admin\Component\NoticeIcon::print_status( 'success' ); ?>
+						<strong><?php esc_html_e( 'Branch', 'ran-booster' ); ?></strong>
+						<span>
+							<?php
+							echo wp_kses_post(
+								sprintf(
+									/* translators: 1: target branch name, 2: short commit hash. */
+									__( 'Branch <code>%1$s</code> found @ <code>%2$s</code>.', 'ran-booster' ),
+									esc_html( $branch ),
+									esc_html( $short_commit )
 								)
-								: sprintf(
-									/* translators: %s: branch package version. */
-									__( 'Version <code>%s</code> found at repository root.', 'ran-booster' ),
-									esc_html( $branch_ver )
-								)
-						);
-						?>
-					</span>
-				</li>
-			</ul>
-			<p class="ran-booster-switch-confirmation__versions"><?php echo esc_html( $version_line ); ?></p>
-			<div class="ran-booster-switch-confirmation__changes">
-				<h5><?php esc_html_e( 'What changes', 'ran-booster' ); ?></h5>
-				<ul>
-					<li><?php esc_html_e( 'Installs the branch build immediately and replaces the current package files.', 'ran-booster' ); ?></li>
-					<li><?php esc_html_e( 'New releases are no longer offered as updates on this site.', 'ran-booster' ); ?></li>
+							);
+							?>
+						</span>
+					</li>
+					<li class="ran-booster-readiness-item is-ok">
+						<?php \RAN\Admin\Component\NoticeIcon::print_status( 'success' ); ?>
+						<strong><?php esc_html_e( 'Package build', 'ran-booster' ); ?></strong>
+						<span>
+							<?php
+							echo wp_kses_post(
+								'' !== $subdirectory
+									? sprintf(
+										/* translators: 1: branch package version, 2: configured subdirectory. */
+										__( 'Version <code>%1$s</code> found in subdirectory <code>%2$s</code>.', 'ran-booster' ),
+										esc_html( $branch_ver ),
+										esc_html( $subdirectory )
+									)
+									: sprintf(
+										/* translators: %s: branch package version. */
+										__( 'Version <code>%s</code> found at repository root.', 'ran-booster' ),
+										esc_html( $branch_ver )
+									)
+							);
+							?>
+						</span>
+					</li>
+					<!-- ran-booster:return-branch-webhook-readiness -->
 				</ul>
 			</div>
-			<p class="ran-booster-switch-confirmation__database"><?php esc_html_e( 'Installs immediately. After switching, Updates will be set to Manual. Existing repository webhook configuration is unchanged.', 'ran-booster' ); ?></p>
+			<div class="ran-booster-switch-confirmation__summary">
+				<div class="ran-booster-switch-confirmation__overview">
+					<h4 id="ran-booster-return-confirmation-heading" class="ran-booster-switch-confirmation__title" tabindex="-1"><?php esc_html_e( 'Switch to Branch?', 'ran-booster' ); ?></h4>
+					<p class="ran-booster-switch-confirmation__versions"><?php echo esc_html( $version_line ); ?></p>
+				</div>
+				<div class="ran-booster-switch-confirmation__changes">
+					<h5><?php esc_html_e( 'What changes', 'ran-booster' ); ?></h5>
+					<ul>
+						<li><?php esc_html_e( 'Installs the branch build immediately and replaces the current package files.', 'ran-booster' ); ?></li>
+						<li><?php esc_html_e( 'New releases are no longer offered as updates on this site.', 'ran-booster' ); ?></li>
+					</ul>
+				</div>
+			</div>
 			<?php if ( '' !== $after_note ) { ?>
-				<p class="ran-booster-switch-confirmation__note"><?php echo esc_html( $after_note ); ?></p>
+				<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning ran-booster-switch-confirmation__note" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $after_note ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
 			<?php } ?>
+			<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning ran-booster-switch-confirmation__database" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'Installs immediately. After switching, Updates will be set to Manual. Existing repository webhook configuration is unchanged.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
 			<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-switch-confirmation__form" data-ran-booster-source-transition data-ran-booster-package-mutation>
 				<?php $this->admin_post_fields( 'return_to_branch', $package, $confirmation['return_nonce'] ?? $nonce_action ); ?>
 				<?php foreach ( $hidden as $name => $value ) { ?>
@@ -1529,6 +1537,7 @@ final class ReleaseManagementDisplay {
 				<?php } ?>
 				<div class="ran-booster-switch-panel__footer">
 					<button type="submit" class="<?php echo esc_attr( $primary_class ); ?>" data-ran-booster-return-confirm-submit data-ran-booster-busy-label="<?php echo esc_attr( __( 'Switching…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Switching to Branch. This can take a few seconds.', 'ran-booster' ) ); ?>"><?php echo esc_html( $confirm_label ); ?></button>
+					<a href="<?php echo esc_url( $cancel_href ); ?>" class="<?php echo esc_attr( $outline_class ); ?>" data-ran-booster-return-change-branch><?php esc_html_e( 'Change branch', 'ran-booster' ); ?></a>
 					<a href="<?php echo esc_url( $cancel_href ); ?>" class="<?php echo esc_attr( $outline_class ); ?>" data-ran-booster-return-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></a>
 				</div>
 				<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>

@@ -811,28 +811,32 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 			'providers'        => array( $this->provider_option( 'temporarily-offline', true ) ),
 		);
 		$package_source            = array(
-			'current'     => PackageSource::RELEASE_ASSET->value,
-			'selected'    => PackageSource::BRANCH->value,
-			'unavailable' => false,
+			'current'           => PackageSource::RELEASE_ASSET->value,
+			'selected'          => PackageSource::BRANCH->value,
+			'unavailable'       => false,
+			'advanced_sections' => array( '<div class="ran-booster-release-return"><ul class="ran-booster-readiness-list"><!-- ran-booster:return-branch-webhook-readiness --></ul></div>' ),
 		);
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
 		$html = (string) ob_get_clean();
 
-		// Releases packages keep the retained Branch readiness view in the Branch switch panel while hiding inactive Branch deployment settings (#894).
-		self::assertStringContainsString( 'id="ran-booster-branch-readiness"', $html );
+		// Releases packages inject webhook readiness rows into Switch to branch Step 2 instead of a nested Step 1 disclosure (#894, #1639).
+		self::assertStringNotContainsString( 'id="ran-booster-branch-readiness"', $html );
+		self::assertStringContainsString( '<strong>Webhook secret</strong>', $html );
+		self::assertStringContainsString( '<strong>Webhook receiver</strong>', $html );
 		self::assertStringContainsString( 'panel=repositories&amp;repository=stable-provider-id"', $html );
 		self::assertStringNotContainsString( 'repository_view', $html );
-		self::assertStringContainsString( '>Manage webhooks</a>', $html );
 		self::assertStringNotContainsString( 'id="ran-booster-repository-branch"', $html );
 		self::assertStringNotContainsString( 'ran-booster-branch-settings', $html );
 
-		$package_source['selected'] = PackageSource::RELEASE_ASSET->value;
+		$package_source['selected']          = PackageSource::RELEASE_ASSET->value;
+		$package_source['advanced_sections'] = array( '<div class="ran-booster-release-return">Step 1 choose</div>' );
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
 		$release_view = (string) ob_get_clean();
 		self::assertStringNotContainsString( 'Webhook setup', $release_view );
-		self::assertStringContainsString( '>Manage webhooks</a>', $release_view );
+		self::assertStringNotContainsString( 'id="ran-booster-branch-readiness"', $release_view );
+		self::assertStringNotContainsString( '>Manage webhooks</a>', $release_view );
 	}
 
 	public function test_release_managed_list_uses_the_existing_deployment_position_and_read_only_summary(): void {

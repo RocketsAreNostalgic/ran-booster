@@ -188,11 +188,42 @@
 	gap: var(--ran-booster-space-12);
 }
 
-.ran-booster-switch-confirmation {
-	margin-block-start: var(--ran-booster-space-12);
-	padding: var(--ran-booster-space-16);
-	border: 1px solid var(--ran-booster-divider);
-	background: var(--ran-booster-surface-subtle);
+.ran-booster-return-readiness {
+	display: grid;
+	gap: var(--ran-booster-space-8);
+}
+
+.ran-booster-return-readiness__heading {
+	margin: 0;
+	font-size: var(--ran-booster-font-size-md);
+	font-weight: 600;
+	color: var(--ran-booster-text);
+}
+
+.ran-booster-admin .ran-booster-return-readiness > .ran-booster-readiness-list {
+	border-block-end: 1px solid var(--ran-booster-border);
+}
+
+.ran-booster-admin
+	.ran-booster-switch-confirmation
+	.ran-booster-readiness-item {
+	padding-inline: 0;
+}
+
+.ran-booster-switch-confirmation__summary {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	align-items: start;
+	gap: var(--ran-booster-space-12) var(--ran-booster-space-24);
+}
+
+.ran-booster-switch-confirmation__overview {
+	display: grid;
+	gap: var(--ran-booster-space-6);
+}
+
+.ran-booster-switch-confirmation .notice {
+	margin: 0;
 }
 
 .ran-booster-switch-dialog p,
@@ -242,14 +273,6 @@
 	gap: var(--ran-booster-space-8);
 }
 
-.ran-booster-switch-confirmation__header {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--ran-booster-space-8);
-}
-
 .ran-booster-switch-confirmation__changes h5 {
 	margin: 0 0 var(--ran-booster-space-5);
 	font-size: inherit;
@@ -259,6 +282,12 @@
 	margin: 0;
 	padding-inline-start: var(--ran-booster-space-18);
 	list-style: disc;
+}
+
+@media screen and (max-width: 782px) {
+	.ran-booster-switch-confirmation__summary {
+		grid-template-columns: minmax(0, 1fr);
+	}
 }
 
 .ran-booster-admin .ran-booster-release-return,

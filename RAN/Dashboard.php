@@ -1958,12 +1958,21 @@ class Dashboard {
 		if ( '' !== $relink && 1 !== preg_match( '//u', $relink ) ) {
 			$relink = '';
 		}
-		$connection = ! $relink_requested ? $this->requested_connection( $package_view->get_type() ) : array();
-		$provider   = $connection['connect_provider'] ?? $this->requested_provider();
+		$connection        = ! $relink_requested ? $this->requested_connection( $package_view->get_type() ) : array();
+		$provider          = $connection['connect_provider'] ?? $this->requested_provider();
+		$return_credential = $this->requested_credential_saved();
+		$return_repository = $this->requested_return_repository();
+		$create_extras     = array( 'recovery_identifier' => $relink ) + $connection;
+		if ( '' !== $return_credential ) {
+			$create_extras['return_credential_id'] = $return_credential;
+		}
+		if ( '' !== $return_repository && ! isset( $create_extras['connect_repository'] ) ) {
+			$create_extras['return_repository'] = $return_repository;
+		}
 		return $this->render(
 			'packages/create',
 			array_merge(
-				array( 'recovery_identifier' => $relink ) + $connection,
+				$create_extras,
 				$package_view->create(
 					CredentialAuthority::package_choices( $this->provider_settings->build_package_form( $provider ) ),
 					$this->has_requested_provider() || isset( $connection['connect_provider'] ),
@@ -1983,10 +1992,18 @@ class Dashboard {
 	 * @return array<string, mixed>
 	 */
 	private function requested_credential_form( array $provider ): array {
-		$form = array(
-			'id'   => $this->requested_provider_repository_id( 'replace_credential' ),
+		$replace_id        = $this->requested_provider_repository_id( 'replace_credential' );
+		$return_page       = $this->requested_install_return_page();
+		$return_repository = $this->requested_return_repository();
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only form selection; saving still requires the existing capability and nonce checks.
+		$require_secret = '' !== $replace_id && '1' === ( $_GET['require_secret'] ?? null );
+		$form           = array(
+			'id'                => $replace_id,
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only form selection; saving still requires the existing capability and nonce checks.
-			'open' => '1' === ( $_GET['add_credential'] ?? null ),
+			'open'              => '1' === ( $_GET['add_credential'] ?? null ),
+			'require_secret'    => $require_secret,
+			'return_page'       => $return_page,
+			'return_repository' => $return_repository,
 		);
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Only project a failed native save already authorized by ProviderProfileAdminController; never carry its secret or nonce.
 		$request = $_POST['ran_booster'] ?? null;
@@ -1998,11 +2015,16 @@ class Dashboard {
 		if ( ! is_string( $request['id'] ?? null ) || ( '' !== $request['id'] && 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $request['id'] ) ) ) {
 			return $form;
 		}
-		$form = array(
-			'open'          => true,
-			'draft'         => true,
-			'configuration' => array(),
-			'self_destruct' => '1' === ( $request['self_destruct'] ?? null ),
+		$posted_return_page = is_string( $request['return_page'] ?? null ) ? sanitize_key( wp_unslash( $request['return_page'] ) ) : '';
+		$posted_return_repo = is_string( $request['return_repository'] ?? null ) ? trim( wp_unslash( $request['return_repository'] ) ) : '';
+		$form               = array(
+			'open'              => true,
+			'draft'             => true,
+			'configuration'     => array(),
+			'self_destruct'     => '1' === ( $request['self_destruct'] ?? null ),
+			'require_secret'    => '1' === ( $request['require_secret'] ?? null ),
+			'return_page'       => in_array( $posted_return_page, array( 'ran-booster-plugins-create', 'ran-booster-themes-create' ), true ) ? $posted_return_page : '',
+			'return_repository' => '' !== $posted_return_repo && PackageConnectionEligibility::is_supported_repository( $posted_return_repo ) ? $posted_return_repo : '',
 		);
 		foreach ( array( 'id', 'label', 'kind', 'expires_on' ) as $key ) {
 			$form[ $key ] = is_string( $request[ $key ] ?? null ) ? sanitize_text_field( wp_unslash( $request[ $key ] ) ) : '';
@@ -2273,6 +2295,27 @@ class Dashboard {
 		}
 
 		return $connection;
+	}
+
+	private function requested_install_return_page(): string {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only allowlisted page slug for returning after credential save.
+		$page = isset( $_GET['return_page'] ) && is_string( $_GET['return_page'] ) ? sanitize_key( wp_unslash( $_GET['return_page'] ) ) : '';
+
+		return in_array( $page, array( 'ran-booster-plugins-create', 'ran-booster-themes-create' ), true ) ? $page : '';
+	}
+
+	private function requested_credential_saved(): string {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only credential preselect on return; installing still verifies authority and nonce.
+		$id = isset( $_GET['credential_saved'] ) && is_string( $_GET['credential_saved'] ) ? trim( wp_unslash( $_GET['credential_saved'] ) ) : '';
+
+		return 1 === preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/D', $id ) ? $id : '';
+	}
+
+	private function requested_return_repository(): string {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only repository prefill on return; installing still verifies authority and nonce.
+		$repository = isset( $_GET['return_repository'] ) && is_string( $_GET['return_repository'] ) ? trim( wp_unslash( $_GET['return_repository'] ) ) : '';
+
+		return '' !== $repository && PackageConnectionEligibility::is_supported_repository( $repository ) ? $repository : '';
 	}
 
 	private function requested_provider(): ?string {

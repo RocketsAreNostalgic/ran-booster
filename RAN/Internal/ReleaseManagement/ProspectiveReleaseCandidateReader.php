@@ -61,7 +61,6 @@ final class ProspectiveReleaseCandidateReader {
 		string $channel,
 		?string $credential_id = null,
 		?string $expected_repository_id = null,
-		?string $public_lookup_profile_id = null,
 		bool $public_picker = false
 	): ProspectiveReleaseResult {
 		$listing = $this->admit_reader( $type, $provider, $channel );
@@ -74,12 +73,11 @@ final class ProspectiveReleaseCandidateReader {
 			$type,
 			$channel,
 			array(
-				'provider'                 => $provider,
-				'repository'               => $repository,
-				'credential_id'            => $credential_id,
-				'expected_repository_id'   => $expected_repository_id,
-				'public_lookup_profile_id' => $public_lookup_profile_id,
-				'public_picker'            => $public_picker,
+				'provider'               => $provider,
+				'repository'             => $repository,
+				'credential_id'          => $credential_id,
+				'expected_repository_id' => $expected_repository_id,
+				'public_picker'          => $public_picker,
 			)
 		);
 	}
@@ -98,10 +96,9 @@ final class ProspectiveReleaseCandidateReader {
 
 	/** @param DecodedRepositoryRequest $target */
 	private function read_verified_repository( RepositoryReleaseCandidateListing $listing, string $type, string $channel, array $target ): ProspectiveReleaseResult {
-		// With no credential or lookup profile, even the repository resolution reaches the provider
+		// With no chosen credential, even the repository resolution reaches the provider
 		// anonymously, so an anonymous limit is waited out before the first provider call.
-		$anonymous = ( null === $target['credential_id'] || '' === trim( $target['credential_id'] ) )
-			&& ( null === $target['public_lookup_profile_id'] || '' === trim( $target['public_lookup_profile_id'] ) );
+		$anonymous = null === $target['credential_id'] || '' === trim( $target['credential_id'] );
 
 		try {
 			$cooling = $anonymous ? $this->cooldown_failure( $target['provider'] ) : null;
@@ -115,7 +112,6 @@ final class ProspectiveReleaseCandidateReader {
 				$target['credential_id'],
 				$target['expected_repository_id'],
 				DeploymentPolicy::MANUAL,
-				$target['public_lookup_profile_id'],
 				$target['public_picker']
 			);
 			$reference  = RepositoryReference::from_descriptor( $descriptor );

@@ -44,15 +44,37 @@ $delete_replacement_options = isset( $delete_replacement_credentials ) && is_arr
 	: array();
 
 if ( $has_credential_settings && ! $credentials_read_only ) {
-	$provider_trust_notice         = is_string( $provider['trust_notice'] ?? null ) ? $provider['trust_notice'] : '';
-	$credential_field_errors       = is_array( $credential_form['field_errors'] ?? null ) ? $credential_form['field_errors'] : array();
-	$has_top_credential_error      = isset( $credential_form_error ) && '' !== $credential_form_error
+	$provider_trust_notice        = is_string( $provider['trust_notice'] ?? null ) ? $provider['trust_notice'] : '';
+	$credential_field_errors      = is_array( $credential_form['field_errors'] ?? null ) ? $credential_form['field_errors'] : array();
+	$has_top_credential_error     = isset( $credential_form_error ) && '' !== $credential_form_error
 		&& ( 1 !== count( $credential_field_errors ) || reset( $credential_field_errors ) !== $credential_form_error );
-	$credential_first_error_field  = '' !== (string) array_key_first( $credential_field_errors ) ? (string) array_key_first( $credential_field_errors ) : '';
-	$access_label_error            = is_string( $credential_field_errors['label'] ?? null ) ? $credential_field_errors['label'] : '';
-	$access_kind_error             = is_string( $credential_field_errors['kind'] ?? null ) ? $credential_field_errors['kind'] : '';
-	$access_expires_error          = is_string( $credential_field_errors['expires_on'] ?? null ) ? $credential_field_errors['expires_on'] : '';
-	$access_secret_error           = is_string( $credential_field_errors['secret'] ?? null ) ? $credential_field_errors['secret'] : '';
+	$credential_first_error_field = '' !== (string) array_key_first( $credential_field_errors ) ? (string) array_key_first( $credential_field_errors ) : '';
+	$access_label_error           = is_string( $credential_field_errors['label'] ?? null ) ? $credential_field_errors['label'] : '';
+	$access_kind_error            = is_string( $credential_field_errors['kind'] ?? null ) ? $credential_field_errors['kind'] : '';
+	$access_expires_error         = is_string( $credential_field_errors['expires_on'] ?? null ) ? $credential_field_errors['expires_on'] : '';
+	$access_secret_error          = is_string( $credential_field_errors['secret'] ?? null ) ? $credential_field_errors['secret'] : '';
+	$access_require_secret        = ! empty( $credential_form['require_secret'] );
+	$access_return_page           = is_string( $credential_form['return_page'] ?? null ) ? $credential_form['return_page'] : '';
+	$access_return_repository     = is_string( $credential_form['return_repository'] ?? null ) ? $credential_form['return_repository'] : '';
+	$access_cancel_url            = $credentials_url;
+	if ( '' !== $access_return_page ) {
+		$access_return_args = array(
+			'page'     => $access_return_page,
+			'provider' => (string) ( $provider['code'] ?? '' ),
+		);
+		if ( '' !== $access_return_repository ) {
+			$access_return_args['return_repository'] = $access_return_repository;
+		}
+		$access_cancel_url = add_query_arg(
+			array_map( 'rawurlencode', $access_return_args ),
+			is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' )
+		);
+	}
+	$access_secret_help_text       = '' === $credential_form['id']
+		? __( 'Required when adding.', 'ran-booster' )
+		: ( $access_require_secret
+			? __( 'Enter a new credential secret to replace the saved one.', 'ran-booster' )
+			: __( 'A credential secret is already saved. Leave this field unchanged to keep it, or enter a replacement.', 'ran-booster' ) );
 	$access_expires_describedby    = '' !== $access_expires_error
 		? 'ran-booster-access-expires-on-error ran-booster-expiry-removal-help'
 		: 'ran-booster-expiry-removal-help';
@@ -77,6 +99,13 @@ if ( $has_credential_settings && ! $credentials_read_only ) {
 				<input type="hidden" name="ran_booster[action]" value="save-access-profile">
 				<input type="hidden" name="ran_booster[provider]" value="<?php echo esc_attr( $provider['code'] ); ?>">
 				<input type="hidden" name="ran_booster[id]" value="<?php echo esc_attr( $credential_form['id'] ); ?>">
+				<input type="hidden" name="ran_booster[require_secret]" value="<?php echo $access_require_secret ? '1' : ''; ?>">
+				<?php if ( '' !== $access_return_page ) { ?>
+					<input type="hidden" name="ran_booster[return_page]" value="<?php echo esc_attr( $access_return_page ); ?>">
+					<?php if ( '' !== $access_return_repository ) { ?>
+						<input type="hidden" name="ran_booster[return_repository]" value="<?php echo esc_attr( $access_return_repository ); ?>">
+					<?php } ?>
+				<?php } ?>
 				<?php if ( '' !== $provider_trust_notice ) { ?>
 					<p class="description" data-ran-booster-provider-trust-notice><?php echo esc_html( $provider_trust_notice ); ?></p>
 				<?php } ?>
@@ -132,17 +161,17 @@ if ( $has_credential_settings && ! $credentials_read_only ) {
 				<div class="ran-booster-credential-modal__field" data-access-secret-tools>
 					<label for="ran-booster-access-secret"><span class="ran-booster-secret-label"><?php esc_html_e( 'Credential secret', 'ran-booster' ); ?></span></label>
 					<span class="wp-pwd ran-booster-secret-field">
-						<input id="ran-booster-access-secret" type="password" name="ran_booster[secret]" class="ran-booster-secret-input" data-saved="<?php echo '' === $credential_form['id'] ? 'false' : 'true'; ?>" <?php echo '' === $credential_form['id'] ? 'required' : ''; ?> autocomplete="off" autocapitalize="none" spellcheck="false" data-error-target="ran-booster-access-secret-error" aria-describedby="<?php echo esc_attr( $access_secret_describedby ); ?>"<?php echo '' !== $access_secret_error ? ' aria-invalid="true"' : ''; ?><?php echo 'secret' === $credential_first_error_field ? ' autofocus' : ''; ?>>
+						<input id="ran-booster-access-secret" type="password" name="ran_booster[secret]" class="ran-booster-secret-input" data-saved="<?php echo '' === $credential_form['id'] ? 'false' : 'true'; ?>" <?php echo '' === $credential_form['id'] || $access_require_secret ? 'required' : ''; ?> autocomplete="off" autocapitalize="none" spellcheck="false" data-error-target="ran-booster-access-secret-error" aria-describedby="<?php echo esc_attr( $access_secret_describedby ); ?>"<?php echo '' !== $access_secret_error ? ' aria-invalid="true"' : ''; ?><?php echo 'secret' === $credential_first_error_field ? ' autofocus' : ''; ?>>
 						<button type="button" class="wp-hide-pw ran-booster-portability__password-visibility" data-access-secret-visibility data-show-label="<?php esc_attr_e( 'Show credential secret', 'ran-booster' ); ?>" data-hide-label="<?php esc_attr_e( 'Hide credential secret', 'ran-booster' ); ?>" aria-controls="ran-booster-access-secret" aria-label="<?php esc_attr_e( 'Show credential secret', 'ran-booster' ); ?>" aria-pressed="false" title="<?php esc_attr_e( 'Show credential secret', 'ran-booster' ); ?>" hidden disabled><span class="dashicons dashicons-visibility" data-access-secret-visibility-icon aria-hidden="true"></span></button>
 					</span>
 					<?php $render_validity_indicator( 'ran-booster-access-secret-error', 'secret', $access_secret_error ); ?>
-					<span id="ran-booster-access-secret-help" class="screen-reader-text ran-booster-secret-help" data-access-secret-help data-add-message="<?php esc_attr_e( 'Required when adding.', 'ran-booster' ); ?>" data-edit-message="<?php esc_attr_e( 'A credential secret is already saved. Leave this field unchanged to keep it, or enter a replacement.', 'ran-booster' ); ?>"><?php echo esc_html( '' === $credential_form['id'] ? __( 'Required when adding.', 'ran-booster' ) : __( 'A credential secret is already saved. Leave this field unchanged to keep it, or enter a replacement.', 'ran-booster' ) ); ?></span>
+					<span id="ran-booster-access-secret-help" class="screen-reader-text ran-booster-secret-help" data-access-secret-help data-add-message="<?php esc_attr_e( 'Required when adding.', 'ran-booster' ); ?>" data-edit-message="<?php esc_attr_e( 'A credential secret is already saved. Leave this field unchanged to keep it, or enter a replacement.', 'ran-booster' ); ?>" data-replace-message="<?php esc_attr_e( 'Enter a new credential secret to replace the saved one.', 'ran-booster' ); ?>"><?php echo esc_html( $access_secret_help_text ); ?></span>
 				</div>
 				<?php if ( $shows_storage_setup_note ) { ?>
 					<p class="description" data-ran-booster-storage-setup-note<?php echo '' === $credential_form['id'] ? '' : ' hidden'; ?>><?php esc_html_e( 'Booster will create encrypted storage for credentials and add one line to wp-config.php.', 'ran-booster' ); ?></p>
 				<?php } ?>
 				<div class="ran-booster-credential-modal__actions" data-dialog-footer>
-					<a href="<?php echo esc_url( $credentials_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', false, true ) ); ?>" data-credential-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></a>
+					<a href="<?php echo esc_url( $access_cancel_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', false, true ) ); ?>" data-credential-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></a>
 					<button type="submit" form="ran-booster-access-profile-form" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"><?php esc_html_e( 'Save credential', 'ran-booster' ); ?></button>
 				</div>
 			</form>

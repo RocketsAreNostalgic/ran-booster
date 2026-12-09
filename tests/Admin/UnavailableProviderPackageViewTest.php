@@ -988,7 +988,8 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Repository locator supplied by', $html );
 		self::assertStringNotContainsString( 'Repository account and name', $html );
 		self::assertStringContainsString( 'name="ran_booster[repository]"', $html );
-		self::assertMatchesRegularExpression( '/ran-booster-open-repository-picker"[^>]* hidden\s+disabled="disabled"/', $html );
+		self::assertStringContainsString( 'data-ran-booster-browse-available="0"', $html );
+		self::assertStringContainsString( '>Look up</button>', $html );
 	}
 
 	public function test_repository_picker_remains_visible_for_browsing_providers(): void {
@@ -1002,7 +1003,8 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertStringContainsString( 'name="ran_booster[repository]"', $html );
-		self::assertStringContainsString( '>Pick Plugin repository</button>', $html );
+		self::assertStringContainsString( 'data-ran-booster-browse-available="1"', $html );
+		self::assertStringContainsString( '>Look up</button>', $html );
 		self::assertStringNotContainsString( 'hidden disabled="disabled"', $html );
 	}
 

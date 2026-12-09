@@ -89,9 +89,10 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringNotContainsString( '.ran-booster-admin .ran-booster-activity__table', $css );
 
 		self::assertStringContainsString( '.ran-booster-dialog {', $css );
-		self::assertStringContainsString( "\n.ran-booster-repository-picker-modal {", $css );
-		self::assertStringContainsString( "\n.ran-booster-repository-picker-portal {", $css );
-		self::assertStringContainsString( "\nbody.ran-booster-repository-picker-open {", $css );
+		self::assertStringContainsString( '.ran-booster-repository-picker {', $css );
+		self::assertStringNotContainsString( '.ran-booster-repository-picker-modal', $css );
+		self::assertStringNotContainsString( '.ran-booster-repository-picker-portal', $css );
+		self::assertStringNotContainsString( 'body.ran-booster-repository-picker-open', $css );
 		self::assertStringContainsString( 'overflow: hidden;', $css );
 	}
 
@@ -1014,7 +1015,7 @@ final class AdminAssetContractTest extends TestCase {
 	}
 
 	private function assert_general_field_label_rule( string $css ): void {
-		if ( 1 !== preg_match( '/:is\(\s*\.ran-booster-admin,\s*\.ran-booster-repository-picker-portal,\s*\.ran-booster-ui-dialog-portal\s*\)\s+:is\(\s*label:not\(([^{]*?)\),\s*\.ran-booster-settings-field > label,\s*\.ran-booster-credential-modal__form label\s*\)\s*\{([^}]*)\}/', $css, $m ) ) {
+		if ( 1 !== preg_match( '/:is\(\s*\.ran-booster-admin,\s*\.ran-booster-ui-dialog-portal\s*\)\s+:is\(\s*label:not\(([^{]*?)\),\s*\.ran-booster-settings-field > label,\s*\.ran-booster-credential-modal__form label\s*\)\s*\{([^}]*)\}/', $css, $m ) ) {
 			self::fail( 'The shared form field label rule is missing.' );
 		}
 		self::assertStringContainsString( 'font-weight: var(--ran-booster-font-weight-semibold);', $m[2] );
@@ -1036,9 +1037,8 @@ final class AdminAssetContractTest extends TestCase {
 
 		// Per-label rules add layout only; none re-declares the label weight.
 		foreach ( array(
-			'ran-booster/65-package-settings.css'  => '/\.ran-booster-settings-field > label,[^{]*\{([^}]*)\}/',
-			'ran-booster/20-repository-picker.css' => '/\.ran-booster-repository-picker__public-search > label,[^{]*\{([^}]*)\}/',
-			'ran-booster/30-provider-cards.css'    => '/\.ran-booster-provider-receiver__field > label \{([^}]*)\}/',
+			'ran-booster/65-package-settings.css' => '/\.ran-booster-settings-field > label,[^{]*\{([^}]*)\}/',
+			'ran-booster/30-provider-cards.css'   => '/\.ran-booster-provider-receiver__field > label \{([^}]*)\}/',
 			'ran-booster/50-troubleshooting-and-activity.css' => '/\.ran-booster-troubleshooting__fields label \{([^}]*)\}/',
 			'ran-booster/30-provider-cards.css#credential-form' => '/\.ran-booster-credential-modal__form\s+label \{([^}]*)\}/',
 		) as $file => $pattern ) {
@@ -1700,13 +1700,12 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertFileDoesNotExist( dirname( __DIR__, 2 ) . '/assets/ran-booster/70-credential-dialog.css' );
 		self::assertStringNotContainsString( '.ran-booster-credential-modal {', $provider_styles );
 		self::assertStringNotContainsString( 'box-shadow: var(--ran-booster-shadow-modal);', $provider_styles );
-		self::assertStringContainsString( "'ran-booster-repository-picker-modal'", $picker_script );
-		self::assertStringContainsString( "'ran-booster-repository-picker-portal'", $picker_script );
-		self::assertStringContainsString( 'dialog.Popup', $picker_script );
-		self::assertStringContainsString( "'%s to add a search credential for more reliable repository lookup.'", $picker_script );
-		self::assertStringContainsString( 'credentialsLink.replaceWith(', $picker_script );
-		self::assertStringNotContainsString( "'to add a search credential for more reliable repository lookup.'", $picker_script );
-		self::assertStringNotContainsString( '.ran-booster-repository-picker {', $picker_styles );
+		self::assertStringNotContainsString( 'ran-booster-repository-picker-modal', $picker_script );
+		self::assertStringNotContainsString( 'ran-booster-repository-picker-portal', $picker_script );
+		self::assertStringNotContainsString( 'dialog.Popup', $picker_script );
+		self::assertStringContainsString( '.ran-booster-repository-picker {', $picker_styles );
+		self::assertStringContainsString( '.ran-booster-repository-picker__toolbar {', $picker_styles );
+		self::assertStringContainsString( '.ran-booster-repository-picker__repository {', $picker_styles );
 	}
 
 	public function test_admin_style_foundations_are_root_scoped_and_constrain_shared_literals(): void {
@@ -1892,17 +1891,11 @@ final class AdminAssetContractTest extends TestCase {
 		$credential_script = $this->asset( 'ran-booster-secure-inputs.js' );
 		$picker_script     = $this->asset( 'ran-booster-repository-picker.js' );
 
-		// The public Dialog portals the picker and owns Escape and focus containment.
-		self::assertStringContainsString( 'portal: createElement(dialog.Portal', $picker_script );
-		self::assertStringContainsString( 'container: portalContainer', $picker_script );
-		self::assertMatchesRegularExpression( '/onOpenChange\\(open\\) \\{\\s*if \\(!open\\) \\{\\s*closePicker\\(\\);/', $picker_script );
-		self::assertStringContainsString( 'initialFocus()', $picker_script );
-		self::assertStringContainsString( 'finalFocus()', $picker_script );
+		// Repository lookup renders inline without a dialog portal or body scroll lock.
+		self::assertStringNotContainsString( 'dialog.Portal', $picker_script );
+		self::assertStringNotContainsString( 'ran-booster-repository-picker-open', $picker_script );
 		self::assertStringNotContainsString( 'trapFocus(', $picker_script );
-		self::assertMatchesRegularExpression(
-			"/document\\.body\\.classList\\.add\\(\\s*'ran-booster-repository-picker-open'\\s*\\);/",
-			$picker_script
-		);
+		self::assertStringContainsString( 'data-ran-booster-repository-lookup', $picker_script );
 		self::assertStringNotContainsString( 'trapFocus(', $credential_script );
 		self::assertStringNotContainsString( "'ran-booster-repository-picker-open'", $credential_script );
 		self::assertSame( 3, substr_count( $credential_script, 'window.ranBoosterOpenDialog(button, form, {' ) );

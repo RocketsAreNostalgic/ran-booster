@@ -44,7 +44,7 @@ final class CredentialEditorFallbackTest extends TestCase {
 		);
 		try {
 			$request = $this->request( $dashboard );
-			self::assertSame( array( 'open', 'draft', 'configuration', 'self_destruct', 'id', 'label', 'kind', 'expires_on' ), array_keys( $request ) );
+			self::assertSame( array( 'open', 'draft', 'configuration', 'self_destruct', 'require_secret', 'return_page', 'return_repository', 'id', 'label', 'kind', 'expires_on' ), array_keys( $request ) );
 			self::assertSame( array( 'account' => 'Draft account' ), $request['configuration'] );
 			$form = $this->project( $request );
 			$html = $this->render( $form );
@@ -66,8 +66,11 @@ final class CredentialEditorFallbackTest extends TestCase {
 			);
 			self::assertSame(
 				array(
-					'id'   => '',
-					'open' => false,
+					'id'                => '',
+					'open'              => false,
+					'require_secret'    => false,
+					'return_page'       => '',
+					'return_repository' => '',
 				),
 				$this->request( $dashboard )
 			);
@@ -93,8 +96,11 @@ final class CredentialEditorFallbackTest extends TestCase {
 				$_POST['ran_booster'] = array_replace( $valid, $override );
 				self::assertSame(
 					array(
-						'id'   => '',
-						'open' => false,
+						'id'                => '',
+						'open'              => false,
+						'require_secret'    => false,
+						'return_page'       => '',
+						'return_repository' => '',
 					),
 					$this->request( $dashboard )
 				);
@@ -125,14 +131,50 @@ final class CredentialEditorFallbackTest extends TestCase {
 		try {
 			self::assertSame(
 				array(
-					'id'   => '',
-					'open' => false,
+					'id'                => '',
+					'open'              => false,
+					'require_secret'    => false,
+					'return_page'       => '',
+					'return_repository' => '',
 				),
 				$this->request( $dashboard )
 			);
 		} finally {
 			$_POST = array();
 			unset( $_SERVER['REQUEST_METHOD'], $_SERVER['HTTP_HX_REQUEST'] );
+		}
+	}
+
+	public function test_replace_credential_query_requires_non_blank_secret_and_allowlists_return_page(): void {
+		$dashboard = ( new ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+		$_GET      = array(
+			'replace_credential' => 'saved',
+			'require_secret'     => '1',
+			'return_page'        => 'ran-booster-plugins-create',
+			'return_repository'  => 'acme/private-plugin',
+		);
+		try {
+			$request = $this->request( $dashboard );
+			self::assertSame( 'saved', $request['id'] );
+			self::assertFalse( $request['open'] );
+			self::assertTrue( $request['require_secret'] );
+			self::assertSame( 'ran-booster-plugins-create', $request['return_page'] );
+			self::assertSame( 'acme/private-plugin', $request['return_repository'] );
+
+			$form = $this->project( $request );
+			self::assertTrue( $form['open'] );
+			self::assertTrue( $form['require_secret'] );
+			$xpath = $this->xpath( $this->render( $form ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@name="ran_booster[secret]"][@required])' ) );
+			self::assertSame( '1', $xpath->evaluate( 'string(//input[@name="ran_booster[require_secret]"]/@value)' ) );
+			self::assertSame( 'ran-booster-plugins-create', $xpath->evaluate( 'string(//input[@name="ran_booster[return_page]"]/@value)' ) );
+			self::assertSame( 'acme/private-plugin', $xpath->evaluate( 'string(//input[@name="ran_booster[return_repository]"]/@value)' ) );
+
+			$_GET['return_page'] = 'ran-booster-untrusted';
+			$rejected            = $this->request( $dashboard );
+			self::assertSame( '', $rejected['return_page'] );
+		} finally {
+			$_GET = array();
 		}
 	}
 

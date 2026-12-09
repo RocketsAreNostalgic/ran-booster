@@ -19,17 +19,18 @@ final class PackageFieldsLocalisationTest extends TestCase {
 			'ran-booster' => array(
 				"Managed package type singular label\004Plugin" => 'Extension',
 				"Managed package type singular label\004Theme" => 'Habillage',
-				'%1$s repository'             => 'Dépôt %1$s',
-				'Pick %1$s repository'        => 'Choisir le dépôt %1$s',
-				'owner/repo'                  => 'propriétaire/dépôt',
-				'Git provider'                => 'Fournisseur de dépôt',
-				'Repository branch'           => 'Branche du dépôt',
-				'main, development etc.'      => 'main, développement, etc.',
+				'%1$s repository'              => 'Dépôt %1$s',
+				'Look up'                      => 'Rechercher',
+				'owner/repo'                   => 'propriétaire/dépôt',
+				'Git provider'                 => 'Fournisseur de dépôt',
+				'Repository branch'            => 'Branche du dépôt',
+				'main, development etc.'       => 'main, développement, etc.',
 				'Leave empty to use the repository\'s default branch.' => 'Laissez vide pour utiliser la branche par défaut du fournisseur.',
-				'Repository access'           => 'Accès au dépôt',
-				'Default / public repository' => 'Dépôt public par défaut',
-				'Private repos require a PAT with appropriate access.' => 'Les dépôts privés nécessitent un PAT avec l\'accès approprié.',
-				' — Git provider unavailable' => ' — Fournisseur indisponible',
+				'Repository access'            => 'Accès au dépôt',
+				'Default / public repository'  => 'Dépôt public par défaut',
+				'Credential (for example, %s)' => 'Identifiant (par exemple, %s)',
+				'an access token'              => 'un jeton d\'accès',
+				' — Git provider unavailable'  => ' — Fournisseur indisponible',
 			),
 		);
 	}
@@ -102,7 +103,7 @@ final class PackageFieldsLocalisationTest extends TestCase {
 		);
 
 		self::assertStringContainsString( 'grid' === $layout ? 'Dépôt Extension' : 'Dépôt Habillage', $repository );
-		self::assertStringContainsString( 'grid' === $layout ? 'Choisir le dépôt Extension' : 'Choisir le dépôt Habillage', $repository );
+		self::assertStringContainsString( '>Rechercher</button>', $repository );
 		self::assertStringContainsString( 'placeholder="propriétaire/dépôt"', $repository );
 		self::assertStringContainsString( 'name="ran_booster[repository]"', $repository );
 		self::assertStringContainsString( 'data-package-type="' . ( 'grid' === $layout ? 'plugin' : 'theme' ) . '"', $repository );
@@ -114,8 +115,50 @@ final class PackageFieldsLocalisationTest extends TestCase {
 		self::assertStringContainsString( 'name="ran_booster[branch]"', $branch );
 		self::assertStringContainsString( 'Accès au dépôt', $credential );
 		self::assertStringContainsString( 'Dépôt public par défaut', $credential );
+		self::assertStringContainsString( 'Identifiant (par exemple, un jeton d&#039;accès)', $credential );
+		self::assertStringNotContainsString( 'Private repos require a PAT with appropriate access.', $credential );
 		self::assertStringContainsString( 'Profile &lt;owned&gt; — PAT &lt;owned&gt; · detail &lt;owned&gt;', $credential );
 		self::assertStringContainsString( 'value="credential-id"', $credential );
+	}
+
+	public function test_credential_field_uses_provider_example_and_permission_hint(): void {
+		$GLOBALS['ran_booster_package_view_translations'] = array();
+
+		$github = $this->render(
+			'credential.php',
+			array(
+				'package_field_layout' => 'grid',
+				'provider_code'        => 'gh',
+				'provider_options'     => array(
+					array(
+						'code'                       => 'gh',
+						'credential_example'         => 'a personal access token',
+						'credential_permission_hint' => 'Reads the repository. Needs Contents: read.',
+						'credential_profiles'        => array(),
+					),
+				),
+			)
+		);
+		self::assertStringContainsString( 'Credential (for example, a personal access token)', $github );
+		self::assertStringContainsString( 'Reads the repository. Needs Contents: read.', $github );
+
+		$bitbucket = $this->render(
+			'credential.php',
+			array(
+				'package_field_layout' => 'grid',
+				'provider_code'        => 'bb',
+				'provider_options'     => array(
+					array(
+						'code'                       => 'bb',
+						'credential_example'         => 'an access token',
+						'credential_permission_hint' => 'Reads the repository. Needs Repositories: Read.',
+						'credential_profiles'        => array(),
+					),
+				),
+			)
+		);
+		self::assertStringContainsString( 'Credential (for example, an access token)', $bitbucket );
+		self::assertStringContainsString( 'Reads the repository. Needs Repositories: Read.', $bitbucket );
 	}
 
 	/** @return iterable<string, array{string}> */

@@ -1,109 +1,81 @@
-body.ran-booster-repository-picker-open {
-	overflow: hidden;
+.ran-booster-repository-lookup__status {
+	margin-block-start: var(--ran-booster-space-8);
 }
 
-.ran-booster-repository-picker-modal {
-	inline-size: min(720px, calc(100vw - 32px));
-	block-size: min(720px, calc(100vh - 32px));
-	max-block-size: min(720px, calc(100vh - 32px));
-	border: 1px solid var(--ran-booster-border);
-	background: var(--ran-booster-surface);
-	box-shadow: var(--ran-booster-shadow-modal);
-}
-
-.ran-booster-repository-picker-portal {
-	position: relative;
-	z-index: var(--ran-booster-layer-modal);
-	isolation: isolate;
-	--wp-ui-dialog-z-index: var(--ran-booster-layer-modal);
-}
-
-.ran-booster-repository-picker__body {
-	display: flex;
-	min-block-size: 0;
-	flex: 1 1 auto;
-	flex-direction: column;
-}
-
-.ran-booster-repository-picker__modes {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	margin-block-end: var(--ran-booster-space-18);
-	gap: var(--ran-booster-space-12);
-}
-
-.ran-booster-repository-picker__public-search {
-	margin-block-end: var(--ran-booster-space-16);
-}
-
-.ran-booster-repository-picker__public-search > label,
-.ran-booster-repository-picker__profile-options label {
-	display: block;
-	margin-block-end: var(--ran-booster-space-6);
-}
-
-.ran-booster-repository-picker__profile-options {
-	margin-block-end: var(--ran-booster-space-16);
-}
-
-.ran-booster-repository-picker__public-limit-notice {
-	margin-block: 0 var(--ran-booster-space-16);
-	background: var(--ran-booster-surface-info);
-}
-
-.ran-booster-repository-picker .ran-booster-repository-picker__credential,
-.ran-booster-repository-picker .ran-booster-repository-picker__public-profile {
-	inline-size: 100%;
-	max-inline-size: none;
-	margin-inline: 0;
-}
-
-.ran-booster-repository-picker__public-search-fields {
-	display: flex;
-	align-items: center;
-	gap: var(--ran-booster-space-8);
-}
-
-.ran-booster-repository-picker__owner {
-	inline-size: 100%;
-	max-inline-size: none;
-}
-
-.ran-booster-repository-picker__filter[hidden],
-.ran-booster-repository-picker__public-search[hidden],
-.ran-booster-repository-picker__accessible-options[hidden] {
+.ran-booster-repository-lookup__status[hidden] {
 	display: none;
 }
 
-.ran-booster-repository-picker__search {
-	inline-size: 100%;
-	max-inline-size: none;
+.ran-booster-repository-lookup__busy,
+.ran-booster-repository-lookup__found {
+	margin: 0;
+	font-size: var(--ran-booster-font-size-md);
+}
+
+.ran-booster-repository-lookup__busy {
+	color: var(--ran-booster-text-muted);
+}
+
+.ran-booster-repository-lookup__found {
+	color: var(--ran-booster-status-ok);
+	font-weight: var(--ran-booster-font-weight-semibold);
+}
+
+.ran-booster-repository-picker {
+	margin-block-start: var(--ran-booster-space-10);
+	padding: var(--ran-booster-space-12);
+	border: 1px solid var(--ran-booster-border);
+	background: var(--ran-booster-surface-subtle);
+}
+
+.ran-booster-repository-picker[hidden] {
+	display: none;
+}
+
+.ran-booster-repository-picker__toolbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--ran-booster-space-12);
+	margin-block-end: var(--ran-booster-space-10);
 }
 
 .ran-booster-repository-picker__status {
-	min-block-size: 42px;
-	margin-block: var(--ran-booster-space-10);
-	margin-inline: 0;
+	margin: 0;
 	color: var(--ran-booster-text-muted);
+	font-size: var(--ran-booster-font-size-sm);
 }
 
 .ran-booster-repository-picker__status--error {
 	color: var(--ran-booster-status-error);
 }
 
+.ran-booster-repository-picker__controls {
+	display: flex;
+	flex: 1 1 auto;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--ran-booster-space-8);
+}
+
+.ran-booster-repository-picker__search {
+	inline-size: min(260px, 100%);
+	max-inline-size: 100%;
+}
+
 .ran-booster-repository-picker__list {
 	position: relative;
+	display: flex;
 	overflow-y: auto;
-	min-block-size: min(184px, 30vh);
 	max-block-size: min(368px, 42vh);
-	flex: 1 1 368px;
-	border: 1px solid var(--ran-booster-divider);
+	flex-direction: column;
+	gap: var(--ran-booster-space-6);
 }
 
 .ran-booster-repository-picker__list::before {
 	position: absolute;
 	z-index: 2;
-	inset-block-start: -1px;
+	inset-block-start: 0;
 	inset-inline: 0;
 	block-size: 3px;
 	background-color: var(--ran-booster-link-strong);
@@ -121,6 +93,10 @@ body.ran-booster-repository-picker-open {
 	transition: opacity 100ms ease-in-out;
 }
 
+.ran-booster-repository-picker__list.is-checking {
+	min-block-size: var(--ran-booster-space-24);
+}
+
 .ran-booster-repository-picker__list.is-checking::before {
 	animation: ran-booster-update-stripes 0.8s linear infinite;
 	opacity: 1;
@@ -130,21 +106,16 @@ body.ran-booster-repository-picker-open {
 	display: flex;
 	inline-size: 100%;
 	min-block-size: 46px;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--ran-booster-space-20);
-	padding-block: var(--ran-booster-space-12);
-	padding-inline: var(--ran-booster-space-14);
-	border: 0;
-	border-block-end: 1px solid var(--ran-booster-divider);
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--ran-booster-space-2);
+	padding-block: var(--ran-booster-space-10);
+	padding-inline: var(--ran-booster-space-12);
+	border: 1px solid var(--ran-booster-border);
 	background: var(--ran-booster-surface);
 	color: var(--ran-booster-text);
 	cursor: pointer;
 	text-align: start;
-}
-
-.ran-booster-repository-picker__repository:last-child {
-	border-block-end: 0;
 }
 
 .ran-booster-repository-picker__repository:focus,
@@ -159,11 +130,11 @@ body.ran-booster-repository-picker-open {
 
 .ran-booster-repository-picker__repository-name {
 	overflow-wrap: anywhere;
-	font-weight: 600;
+	font-weight: var(--ran-booster-font-weight-semibold);
 }
 
 .ran-booster-repository-picker__repository-details {
-	flex: 0 0 auto;
+	overflow-wrap: anywhere;
 	color: var(--ran-booster-text-subtle);
 	font-size: var(--ran-booster-font-size-sm);
 }
@@ -176,17 +147,17 @@ body.ran-booster-repository-picker-open {
 }
 
 @media (max-width: 600px) {
-	.ran-booster-repository-picker__modes {
-		grid-template-columns: minmax(0, 1fr);
-	}
-
-	.ran-booster-repository-picker__repository {
+	.ran-booster-repository-picker__toolbar {
 		flex-wrap: wrap;
-		gap: var(--ran-booster-space-6);
+		gap: var(--ran-booster-space-8);
 	}
 
-	.ran-booster-repository-picker__repository-details {
-		flex: 1 1 100%;
-		overflow-wrap: anywhere;
+	.ran-booster-repository-picker__controls {
+		flex-basis: 100%;
+		justify-content: space-between;
+	}
+
+	.ran-booster-repository-picker__search {
+		inline-size: 100%;
 	}
 }

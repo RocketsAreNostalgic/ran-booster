@@ -1544,28 +1544,10 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		return array(
 			'install with a credential'             => array( 'install-plugin', null, array( 'credential_id' => 'deployment-profile' ), true ),
 			'install a theme with a credential'     => array( 'install-theme', null, array( 'credential_id' => 'deployment-profile' ), true ),
-			'install with a saved lookup profile'   => array(
-				'install-plugin',
-				null,
-				array(
-					'public_lookup_profile_id'            => 'lookup-profile',
-					'provider_repository_identity_source' => 'picker',
-				),
-				true,
-			),
 			'install anonymously'                   => array( 'install-plugin', null, array(), false ),
 			'edit to another credential'            => array( 'edit-plugin', 'deployment-profile', array( 'credential_id' => 'other-profile' ), true ),
 			'edit a theme to another credential'    => array( 'edit-theme', 'deployment-profile', array( 'credential_id' => 'other-profile' ), true ),
 			'edit a package without one to add one' => array( 'edit-plugin', null, array( 'credential_id' => 'deployment-profile' ), true ),
-			'edit with a saved lookup profile'      => array(
-				'edit-plugin',
-				'deployment-profile',
-				array(
-					'public_lookup_profile_id'            => 'lookup-profile',
-					'provider_repository_identity_source' => 'picker',
-				),
-				true,
-			),
 			'edit keeping its own credential'       => array( 'edit-plugin', 'deployment-profile', $own, false ),
 			'save and reinstall keeping its own'    => array( 'edit-plugin', 'deployment-profile', $own + array( 'reinstall_after_save' => '1' ), false ),
 			'edit clearing its credential'          => array( 'edit-plugin', 'deployment-profile', array(), false ),

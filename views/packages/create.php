@@ -11,7 +11,8 @@
  *     code: string, label: string, owner_label: string, repository_url_base: string,
  *     credentials_url: string, available: bool, browse: bool, credentialed_public_browse: bool,
  *     provider_default_public_lookup_profile: bool, deploy: bool, webhooks: bool,
- *     default_credential_id: string, credential_kind_labels?: array<string, string>, trust_notice?: ?string,
+ *     default_credential_id: string, credential_kind_labels?: array<string, string>,
+ *     credential_example?: string, credential_permission_hint?: string, trust_notice?: ?string,
  *     public_lookup: array{supports_default: bool, configured_id: string, configured_label: string, stale: bool}|null,
  *     credential_profiles: list<array{id: string, label: string, kind: string, kind_label: string, detail: string, source: string, configured: bool}>
  *   }>
@@ -61,28 +62,24 @@ $submitted_package = isset( $_POST['ran_booster'] ) && is_array( $_POST['ran_boo
 	// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
 	? $_POST['ran_booster']
 	: array();
-$submitted_action         = isset( $submitted_package['action'] ) && is_scalar( $submitted_package['action'] )
+$submitted_action                    = isset( $submitted_package['action'] ) && is_scalar( $submitted_package['action'] )
 	? sanitize_key( wp_unslash( (string) $submitted_package['action'] ) )
 	: '';
-$selected_credential_id   = isset( $submitted_package['credential_id'] ) && is_scalar( $submitted_package['credential_id'] )
+$install_lookup_result               = $package_view->take_install_lookup_result();
+$selected_credential_id              = isset( $submitted_package['credential_id'] ) && is_scalar( $submitted_package['credential_id'] )
 	? sanitize_text_field( wp_unslash( (string) $submitted_package['credential_id'] ) )
-	: '';
-$repository_value         = isset( $submitted_package['repository'] ) && is_scalar( $submitted_package['repository'] )
+	: ( isset( $return_credential_id ) && is_string( $return_credential_id ) ? $return_credential_id : '' );
+$repository_value                    = isset( $submitted_package['repository'] ) && is_scalar( $submitted_package['repository'] )
 	? wp_unslash( (string) $submitted_package['repository'] )
-	: ( '' === $recovery_identifier && isset( $connect_repository ) && is_string( $connect_repository ) ? $connect_repository : '' );
-$branch_value             = isset( $submitted_package['branch'] ) && is_scalar( $submitted_package['branch'] )
+	: ( '' === $recovery_identifier && isset( $connect_repository ) && is_string( $connect_repository )
+		? $connect_repository
+		: ( isset( $return_repository ) && is_string( $return_repository ) ? $return_repository : '' ) );
+$branch_value                        = isset( $submitted_package['branch'] ) && is_scalar( $submitted_package['branch'] )
 	? wp_unslash( (string) $submitted_package['branch'] )
 	: '';
-$subdirectory_value       = isset( $submitted_package['subdirectory'] ) && is_scalar( $submitted_package['subdirectory'] )
+$subdirectory_value                  = isset( $submitted_package['subdirectory'] ) && is_scalar( $submitted_package['subdirectory'] )
 	? wp_unslash( (string) $submitted_package['subdirectory'] )
 	: ( '' === $recovery_identifier && isset( $connect_subdirectory ) && is_string( $connect_subdirectory ) ? $connect_subdirectory : '' );
-$public_lookup_profile_id = isset( $submitted_package['public_lookup_profile_id'] ) && is_scalar( $submitted_package['public_lookup_profile_id'] )
-	? sanitize_text_field( wp_unslash( (string) $submitted_package['public_lookup_profile_id'] ) )
-	: '';
-if ( '' !== $public_lookup_profile_id && 1 !== preg_match( '/^[A-Za-z0-9_-]{3,64}$/D', $public_lookup_profile_id ) ) {
-	$public_lookup_profile_id = '';
-}
-
 $deployment_policy                   = isset( $submitted_package['deployment_policy'] ) && is_scalar( $submitted_package['deployment_policy'] )
 	? sanitize_key( wp_unslash( (string) $submitted_package['deployment_policy'] ) )
 	: \RAN\Deployment\DeploymentPolicy::MANUAL->value;
@@ -95,6 +92,29 @@ $provider_repository_id              = isset( $submitted_package['provider_repos
 $provider_repository_identity_source = isset( $submitted_package['provider_repository_identity_source'] ) && is_scalar( $submitted_package['provider_repository_identity_source'] )
 	? sanitize_key( wp_unslash( (string) $submitted_package['provider_repository_identity_source'] ) )
 	: 'manual';
+
+if ( is_array( $install_lookup_result )
+	&& true === ( $install_lookup_result['success'] ?? false )
+	&& 'lookup' === ( $install_lookup_result['mode'] ?? '' )
+	&& is_array( $install_lookup_result['data']['repository'] ?? null ) ) {
+	$looked_up_repository = $install_lookup_result['data']['repository'];
+	if ( is_string( $looked_up_repository['locator'] ?? null ) && '' !== $looked_up_repository['locator'] ) {
+		$repository_value = $looked_up_repository['locator'];
+	}
+	if ( is_string( $looked_up_repository['provider_repository_id'] ?? null ) ) {
+		$provider_repository_id = $looked_up_repository['provider_repository_id'];
+	}
+	$provider_repository_identity_source = 'picker';
+	if ( '' === trim( $branch_value ) && is_string( $looked_up_repository['default_branch'] ?? null ) ) {
+		$branch_value = $looked_up_repository['default_branch'];
+	}
+}
+
+$repository_update_uri_locked = '' === $recovery_identifier
+	&& '' !== $connect_identifier
+	&& isset( $connect_repository )
+	&& is_string( $connect_repository )
+	&& '' !== $connect_repository;
 
 if ( ! in_array( $provider_repository_identity_source, array( 'picker', 'manual' ), true ) ) {
 	$provider_repository_identity_source = 'manual';
@@ -110,10 +130,6 @@ foreach ( $provider_options as $provider_option ) {
 if ( null === $selected_provider_option ) {
 	$selected_provider_option = $provider_options[0];
 	$provider_code            = $selected_provider_option['code'];
-}
-// A lookup profile the user cannot choose is not carried over from a refused save (#1350).
-if ( null === ( $selected_provider_option['public_lookup'] ?? null ) ) {
-	$public_lookup_profile_id = '';
 }
 $provider_browse_available  = $selected_provider_option['browse'];
 $provider_webhook_available = $selected_provider_option['webhooks'];
@@ -188,7 +204,6 @@ $managed_package_url        = '' === $managed_package_identifier
 			<input type="hidden" name="ran_booster[action]" value="<?php echo esc_attr( $package_view->get_action( 'install' ) ); ?>">
 			<input type="hidden" name="ran_booster[provider_repository_id]" class="ran-booster-provider-repository-id-input" value="<?php echo esc_attr( $provider_repository_id ); ?>">
 			<input type="hidden" name="ran_booster[provider_repository_identity_source]" class="ran-booster-provider-repository-identity-source-input" value="<?php echo esc_attr( $provider_repository_identity_source ); ?>">
-			<input type="hidden" name="ran_booster[public_lookup_profile_id]" class="ran-booster-public-lookup-profile-input" value="<?php echo esc_attr( $public_lookup_profile_id ); ?>">
 			<?php $package_field_layout = 'grid'; ?>
 
 			<?php require __DIR__ . '/repository-configuration.php'; ?>

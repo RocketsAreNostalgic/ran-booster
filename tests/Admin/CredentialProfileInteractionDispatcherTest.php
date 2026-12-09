@@ -949,6 +949,39 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame( '2027-11-13T08:30:00Z', $expiry->get( 'fixture', 'credential_existing' )['provider_expires_at'] ?? null );
 	}
 
+	public function test_replace_with_require_secret_rejects_blank_secret_and_never_reports_saved(): void {
+		$interaction = new CapturingProviderProfileInteraction();
+		$dashboard   = $this->getMockBuilder( Dashboard::class )->disableOriginalConstructor()->onlyMethods( array( 'add_message' ) )->getMock();
+		$dashboard->expects( self::never() )->method( 'add_message' );
+		$before_secret        = $this->secrets->credential_material( 'fixture', 'credential_existing' )['secret'] ?? null;
+		$_GET['view']         = 'credentials';
+		$_POST['ran_booster'] = array(
+			'action'         => 'save-access-profile',
+			'provider'       => 'fixture',
+			'id'             => 'credential_existing',
+			'label'          => 'Attempted label change',
+			'kind'           => 'api-key',
+			'configuration'  => array( 'tenant' => 'existing' ),
+			'secret'         => '   ',
+			'require_secret' => '1',
+		);
+
+		$message = $this->native_failure(
+			$dashboard,
+			$interaction,
+			$this->dispatcher(
+				$dashboard,
+				$this->secrets,
+				$interaction,
+				new InMemoryPublicRepositoryLookupProfileStore()
+			)
+		);
+
+		self::assertSame( 'Enter a new credential secret to replace the saved one.', $message );
+		self::assertSame( 'Existing credential', $this->secrets->credential_profiles( 'fixture' )['credential_existing']['label'] );
+		self::assertSame( $before_secret, $this->secrets->credential_material( 'fixture', 'credential_existing' )['secret'] ?? null );
+	}
+
 	/** @return array<string, array{array<string, string>, string}> */
 	public static function metadata_only_saves(): array {
 		return array(

@@ -176,15 +176,14 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		string $channel,
 		?string $credential_id = null,
 		?string $expected_repository_id = null,
-		?string $public_lookup_profile_id = null,
 		bool $public_picker = false
 	): ProspectiveReleaseResult {
-		$refusal = $this->admit( 'list_candidates', $type, $channel, self::uses_credential( $credential_id, $public_lookup_profile_id ) );
+		$refusal = $this->admit( 'list_candidates', $type, $channel, self::uses_credential( $credential_id ) );
 		if ( null !== $refusal ) {
 			return $refusal;
 		}
 		try {
-			return $this->candidate_reader->read_repository( $type, $provider, $repository, $channel, $credential_id, $expected_repository_id, $public_lookup_profile_id, $public_picker );
+			return $this->candidate_reader->read_repository( $type, $provider, $repository, $channel, $credential_id, $expected_repository_id, $public_picker );
 		} catch ( Throwable ) {
 			return ProspectiveReleaseResult::failure( 'unable_to_check' );
 		}
@@ -239,10 +238,9 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		string $channel,
 		?string $credential_id = null,
 		?string $expected_repository_id = null,
-		?string $public_lookup_profile_id = null,
 		bool $public_picker = false
 	): ProspectiveReleaseResult {
-		$refusal = $this->admit( 'inspect', $type, $channel, self::uses_credential( $credential_id, $public_lookup_profile_id ), null, $release_id, $tag );
+		$refusal = $this->admit( 'inspect', $type, $channel, self::uses_credential( $credential_id ), null, $release_id, $tag );
 		if ( null !== $refusal ) {
 			return $refusal;
 		}
@@ -251,7 +249,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			return ProspectiveReleaseResult::failure( 'unsupported_provider' );
 		}
 
-		return $this->run_inspect( $capabilities, $type, self::target( $provider, $repository, $credential_id, $expected_repository_id, $public_lookup_profile_id, $public_picker ), $release_id, $tag, $channel );
+		return $this->run_inspect( $capabilities, $type, self::target( $provider, $repository, $credential_id, $expected_repository_id, $public_picker ), $release_id, $tag, $channel );
 	}
 
 	/**
@@ -268,7 +266,6 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 					$target['credential_id'],
 					$target['expected_repository_id'],
 					DeploymentPolicy::MANUAL,
-					$target['public_lookup_profile_id'],
 					$target['public_picker']
 				)
 			);
@@ -376,10 +373,9 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		?string $expected_repository_id = null,
 		?string $expected_identifier = null,
 		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL,
-		?string $public_lookup_profile_id = null,
 		bool $public_picker = false
 	): ProspectiveReleaseResult {
-		$refusal = $this->admit( 'install', $type, $channel, self::uses_credential( $credential_id, $public_lookup_profile_id ), null, $release_id, $tag, $expected_fingerprint, $expected_identifier, $initial_policy );
+		$refusal = $this->admit( 'install', $type, $channel, self::uses_credential( $credential_id ), null, $release_id, $tag, $expected_fingerprint, $expected_identifier, $initial_policy );
 		if ( null !== $refusal ) {
 			return $refusal;
 		}
@@ -388,7 +384,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			return $acquirer;
 		}
 
-		return $this->run_install( $acquirer, $type, self::target( $provider, $repository, $credential_id, $expected_repository_id, $public_lookup_profile_id, $public_picker ), $release_id, $tag, $expected_fingerprint, $channel, $expected_identifier, $initial_policy );
+		return $this->run_install( $acquirer, $type, self::target( $provider, $repository, $credential_id, $expected_repository_id, $public_picker ), $release_id, $tag, $expected_fingerprint, $channel, $expected_identifier, $initial_policy );
 	}
 
 	/**
@@ -415,7 +411,6 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				$target['credential_id'],
 				$target['expected_repository_id'],
 				DeploymentPolicy::MANUAL,
-				$target['public_lookup_profile_id'],
 				$target['public_picker']
 			);
 			$availability = $this->prospective_release_source_available( $type, $descriptor );
@@ -885,22 +880,19 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		string $repository,
 		?string $credential_id,
 		?string $expected_repository_id,
-		?string $public_lookup_profile_id,
 		bool $public_picker
 	): array {
 		return array(
-			'provider'                 => $provider,
-			'repository'               => $repository,
-			'credential_id'            => $credential_id,
-			'expected_repository_id'   => $expected_repository_id,
-			'public_lookup_profile_id' => $public_lookup_profile_id,
-			'public_picker'            => $public_picker,
+			'provider'               => $provider,
+			'repository'             => $repository,
+			'credential_id'          => $credential_id,
+			'expected_repository_id' => $expected_repository_id,
+			'public_picker'          => $public_picker,
 		);
 	}
 
-	private static function uses_credential( ?string $credential_id, ?string $public_lookup_profile_id ): bool {
-		return ( null !== $credential_id && '' !== trim( $credential_id ) )
-			|| ( null !== $public_lookup_profile_id && '' !== trim( $public_lookup_profile_id ) );
+	private static function uses_credential( ?string $credential_id ): bool {
+		return null !== $credential_id && '' !== trim( $credential_id );
 	}
 
 	private function admit(

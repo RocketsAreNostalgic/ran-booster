@@ -163,8 +163,35 @@ separately on `#1445`.
   validation.
 - **When to validate:** validate on submit. The server is the authority, and
   the same errors appear without JavaScript. Do not validate as the user types,
-  except clearing a shown field error once the field value changes. `Look up`,
-  `Check`, and `Recheck` are actions with results, not form validation.
+  except clearing a shown field error once the field value changes. `Check` and
+  `Recheck` are actions with results, not form validation.
+- **Field-caused lookup results (owner extension, 2026-12-08):** a repository
+  `Look up` outcome caused by a field value renders as a field error on that
+  field using the same `ValidityIndicator` form (`aria-invalid="true"`,
+  `aria-describedby`, error border, focus moved to the target field, placed
+  directly under the field above its help text):
+  - **Not found or private (`404`, including with a chosen credential, with no
+    fallback to anonymous):** field error under **Repository** (`"Not found, or
+    private. Check the name, or choose a credential that can read it."` plus an
+    **Add a credential** link; omits `"Check the name"` and moves focus to
+    **Repository access** when locked to an installed package's `Update URI`).
+  - **Rejected (`401`) or expired credential:** field error under **Repository
+    access** (`"<Label> was rejected. Replace it, or choose another."` /
+    `"<Label> expired <date>. Replace it, or choose another."`) with a **Replace
+    it** link that requires a non-blank replacement secret before saving,
+    preserves form state and focus on return, and retries the lookup once.
+  - **Invalid repository format:** field error under **Repository**.
+  - **Live re-lookup:** changing **Repository access** re-runs the lookup in
+    place whenever a lookup has already run for the current repository value.
+  - **Non-field lookup outcomes** (`"Checking repository…"`, `"Repository
+    found."`, rate limits, unreachable/timed out, Bitbucket `403` permission
+    denials, and unreadable storage) stay in the lookup status region or page
+    notices.
+  - **Inline lookup list (`#894`, 2026-12-04):** owner and accessible
+    repository results render inline directly under **Repository** inside a
+    tinted panel (`20-repository-picker.css`), one boxed row per result (name
+    above details) with the count and filter on one line, with no picker dialog
+    and no separate credential dropdown.
 - **Form and placement of field errors (owner revision, 2026-12-05 — supersedes
   boxed-notice draft):**
   - Use `@wordpress/ui` 0.26.0's public `ValidityIndicator` form: a small

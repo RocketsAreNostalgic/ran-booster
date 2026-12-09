@@ -44,20 +44,24 @@ Use these terms consistently in PHP types, briefs, reviews and tests:
 | **Adoption** | One specific management relationship between an installed package and a remote repository, carrying an `adoption_token`. | Unlinking and re-connecting creates a new adoption; old attempts and snapshots must not cross adoptions. |
 | **Source revision** | Monotonic counter incremented on management/source changes to reject stale admin submissions. | Always check expected source revision and adoption identity before mutating state. |
 | **Attempt** | One durable Branch deployment execution record (`DeploymentAttempt`), owning queue admission, `mutation_started_at` and recovery state. | Do not reuse Branch attempts for native WordPress release updates (`PU-003`). |
-| **Install vs. adopt vs. switch** | **Install** writes a new target into an absent folder and adopts it. **Adopt** connects an already-installed target (see matrix below). **Switch** changes update source (`Branch` ↔ `Releases`) on an already-managed target. | Legacy Branch install input uses the field name `dry-run` to mean `link_only` (which writes a real management record). Preserve form compatibility only where needed; use explicit `link_only`/adoption intent in new callers. |
+| **Install vs. adopt vs. switch** | **Install** writes a new target into an absent folder and adopts it. **Adopt** connects an already-installed target (see matrix below). **Switch** changes update source (`Branch` ↔ `Releases`) on an already-managed target. | **Wording map:** use `"Connect"` in the UI (`"Connect an installed plugin"` / `"Connect an installed theme"`); `"adopt"` and `"link"` stay internal domain and code terms. Legacy Branch install input uses the field name `dry-run` to mean `link_only` (which writes a real management record). Preserve form compatibility only where needed; use explicit `link_only`/adoption intent in new callers. |
 
 ## Branch vs. Releases adoption boundary
 
-Connecting an already-installed plugin or theme behaves differently across the
-two update sources because their core promises are different (owner decision,
-2026-12-06; tracked under `#1424`, `#1230` and `#1557`):
+Connecting an already-installed plugin or theme starts from the optional
+`"Connect an installed plugin"` / `"Connect an installed theme"` select on
+**Add a plugin** / **Add a theme** (owner decisions, 2026-12-07 and 2026-12-08;
+tracked under `#894`, `#1424`, `#1230`, `#1557`, `#1587`, `#1589` and `#1591`).
+**Wording map:** the UI uses `"Connect"`; `"adopt"` and `"link"` remain
+internal terms.
 
-| Dimension | **Branch adoption** (link in place) | **Releases adoption** (warn → verify → replace & adopt) |
-| --- | --- | --- |
-| **Domain promise** | Continuous delivery against a moving branch HEAD; Booster records each deployment it runs. | Verified-artifact delivery; every Release-managed package runs a published, SHA-256-verified release ZIP from the Git provider. |
-| **Disk files on connect** | **Untouched.** Booster attaches the management record without deploying. | **Replaced after explicit warning.** Booster downloads, verifies and installs the chosen published release ZIP, then commits Releases management on verified completion. |
-| **Why the difference holds** | Preserves zero-downtime live-site onboarding, linking while Branch deployments are paused on production, local `.git` working copies (`Disabled`), safe re-linking after accidental unlink and unbumped branch version headers. | A matching version header on disk (for example `Version: 4.0`) does not prove the files match the published release ZIP, and GitHub supplies only a ZIP archive digest rather than an extracted-file manifest. |
-| **Operator clarity** | Show clearly that the package is connected with no deployment run yet; the operator runs **Reinstall** when ready to overwrite disk. | Warn before confirmation that connecting to Releases replaces the currently installed files with the provider's release package; never claim previous files survived intact if replacement is interrupted. |
+| Path | Behaviour | Disk files | Key constraints and operator clarity |
+| --- | --- | --- | --- |
+| **Branch Connect (normal installation)** | **Model 2 (warn → verify → replace & adopt).** Booster verifies the branch contains the installed plugin's main `.php` file (plugin basename) or theme's `style.css` at the root or configured Subfolder, downloads and verifies the archive, replaces the installed files and commits Branch management. | **Replaced after explicit warning.** | Installed folder name does **not** need to match the repository name on explicit Branch Connect (`#1424`); Booster targets the installed folder (`get_slug()`). Never claim previous files survived intact if replacement is interrupted. |
+| **Releases Connect (normal installation)** | **Model 2 (warn → verify → replace & adopt).** Booster downloads and verifies the chosen SHA-256-verified published release ZIP, replaces the installed files and commits Releases management on verified completion. | **Replaced after explicit warning.** | Validates the exact `Update URI` inside the release ZIP rather than requiring it on the pre-replace disk copy; the release ZIP's single top-level folder must still match the installed folder name. Never claim previous files survived intact if replacement is interrupted. |
+| **Version-control working copy Connect (Branch or Releases)** | **Link-only** when `TargetWorkingCopy::is_working_copy()` detects `.git`, `.svn`, `.hg` or `.bzr`. | **Untouched; Updates locked to `Disabled`.** | Preserves uncommitted edits and local history without advising deleting `.git` in place. Releases working-copy Connect still requires the exact `Update URI` on disk and in the release ZIP. |
+| **Switch to Releases (already-managed Branch package)** | Verifies and installs the same-version published release when available, or falls back to the newest eligible older release with per-button confirmation. | **Replaced after confirmation.** | When falling back to an older release, requires explicit per-button confirmation noting that code replacement cannot roll back database changes. |
+| **Transporter Blueprint adoption** | Keeps **link-only** adoption for already-installed packages. | **Untouched; starts with deployment `Disabled`.** | Preserves non-destructive site reconstruction; the operator chooses target deployment policy and runs updates explicitly afterwards. |
 
 ## Three-scenario capability-planning checklist
 

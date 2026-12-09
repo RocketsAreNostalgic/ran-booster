@@ -1056,7 +1056,7 @@ final class ReleaseManagementDisplay {
 				<input type="hidden" name="<?php echo esc_attr( $name ); ?>" value="<?php echo esc_attr( $value ); ?>">
 			<?php } ?>
 			<?php if ( '' !== $target_note ) { ?>
-				<div class="notice notice-<?php echo esc_attr( $target_intent ); ?> inline ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $target_intent ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $target_intent ); ?>"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><strong><?php echo esc_html( sprintf( /* translators: %s: button label for the older release target. */ __( '%s:', 'ran-booster' ), $form['label'] ) ); ?></strong> <?php echo esc_html( $target_note ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( $target_intent ); ?></div>
+				<div class="notice notice-<?php echo esc_attr( $target_intent ); ?> inline ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $target_intent ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $target_intent ); ?>"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><strong><?php echo esc_html( sprintf( /* translators: %s: button label for the secondary release target. */ __( '%s:', 'ran-booster' ), $form['label'] ) ); ?></strong> <?php echo esc_html( $target_note ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( $target_intent ); ?></div>
 				<?php $this->render_switch_consent( $form['older_checkbox'], false ); ?>
 				<div class="ran-booster-switch-confirmation__older-actions">
 			<?php } ?>

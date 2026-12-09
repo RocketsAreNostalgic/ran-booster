@@ -69,6 +69,18 @@ test('static notices hand their frame to the layer and are never a fallback', ()
 		'utf8'
 	);
 	// Inside .ran-booster-admin or a dialog portal, and for a global notice wherever it renders.
+	for (const suffix of [
+		':is\\(\\.ran-booster-ui-notice__description, \\.ran-wp-ui-notice__description\\) \\{',
+		':is\\(\\.ran-booster-ui-notice__description, \\.ran-wp-ui-notice__description\\)\\n\\tp \\{',
+		':is\\(\\.ran-booster-ui-notice__description, \\.ran-wp-ui-notice__description\\)\\n\\tp\\n\\t\\+ p \\{',
+	]) {
+		assert.match(
+			primitives,
+			new RegExp(
+				`:is\\(\\n\\t\\t\\.ran-booster-admin,\\n\\t\\t\\.ran-booster-ui-dialog-portal,[\\s\\S]*?\\)\\n\\t${suffix}`
+			)
+		);
+	}
 	const frame = primitives.match(
 		/:is\(\.ran-booster-admin, \.ran-booster-ui-dialog-portal\) \.notice\.ran-wp-ui-notice,\n\.notice\.ran-wp-ui-notice\[data-ran-booster-ui-notice-scope="global"\] \{([^}]*)\}/
 	);

@@ -186,6 +186,7 @@
 
 :is(
 		.ran-booster-admin,
+		.ran-booster-ui-dialog-portal,
 		:where(
 			[data-ran-booster-ui-notice]
 		)[data-ran-booster-ui-notice-scope="global"]
@@ -209,6 +210,7 @@
 	p,
 :is(
 		.ran-booster-admin,
+		.ran-booster-ui-dialog-portal,
 		:where(
 			[data-ran-booster-ui-notice]
 		)[data-ran-booster-ui-notice-scope="global"]
@@ -235,6 +237,7 @@
 	+ p,
 :is(
 		.ran-booster-admin,
+		.ran-booster-ui-dialog-portal,
 		:where(
 			[data-ran-booster-ui-notice]
 		)[data-ran-booster-ui-notice-scope="global"]

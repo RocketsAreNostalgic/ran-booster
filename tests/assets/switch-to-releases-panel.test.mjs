@@ -2138,6 +2138,11 @@ test('opening Switch to releases without a kept result auto-checks once and upda
 		true
 	);
 	assert.equal(env.recheckButton.textContent, 'Checking…');
+	assert.equal(
+		env.cancelLink.getAttribute('aria-disabled'),
+		null,
+		'Read-only Check leaves Cancel usable.'
+	);
 
 	resolveFetch({
 		ok: true,

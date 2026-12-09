@@ -1441,6 +1441,8 @@ test('Look up resolves explicit branch, prefills blank default branch, and repor
 						'ran-booster-update-is-active'
 					),
 					label: env.lookupButton.textContent,
+					cancelAriaDisabled:
+						env.cancelLink.getAttribute('aria-disabled'),
 				};
 			}
 			requests.push({ url, body: String(init.body) });
@@ -1460,6 +1462,7 @@ test('Look up resolves explicit branch, prefills blank default branch, and repor
 		ariaBusy: 'true',
 		active: true,
 		label: 'Looking up…',
+		cancelAriaDisabled: null,
 	});
 	assert.equal(
 		env.lookupButton.classList.contains('ran-booster-update-is-active'),

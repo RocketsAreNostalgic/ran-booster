@@ -1071,17 +1071,18 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		cancel.textContent = __('Cancel', 'ran-booster');
 		footer.append(cancel);
 		chosenHost.append(body, footer);
+		const canClose = () =>
+			Array.from(body.children || []).every(
+				(node) =>
+					node.tagName?.toLowerCase?.() !== 'form' ||
+					node.getAttribute?.('aria-busy') !== 'true'
+			);
 		const handle = window.ranBoosterOpenDialog?.(review, body, {
 			/* translators: %s: selected release version. */
 			title: sprintf(__('Review %s', 'ran-booster'), candidate.version),
 			size: 'medium',
 			footer,
-			canClose: () =>
-				Array.from(body.children || []).every(
-					(node) =>
-						node.tagName?.toLowerCase?.() !== 'form' ||
-						node.getAttribute?.('aria-busy') !== 'true'
-				),
+			canClose,
 		});
 		if (!handle) {
 			clearChosen();
@@ -1095,6 +1096,9 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 		activeReview = handle;
 		cancel.addEventListener('click', () => {
+			if (!canClose()) {
+				return;
+			}
 			++sequence;
 			handle.close();
 		});
@@ -3760,7 +3764,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			const extraNotice = createSwitchNotice(
 				[switchRelationshipNote(matchingRelationship, false)],
 				sprintf(
-					/* translators: %s: button label for the older release target. */
+					/* translators: %s: button label for the secondary release target. */
 					__('%s:', 'ran-booster'),
 					extraButton.textContent
 				),
@@ -4629,9 +4633,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const useBranchButton = panel.querySelector?.(
 			'[data-ran-booster-use-branch]'
 		);
-		const cancelControl = panel.querySelector?.(
-			'[data-ran-booster-return-cancel]'
-		);
 		const inputLocked = Boolean(branchInput && !branchInput.disabled);
 		if (inputLocked) {
 			branchInput.disabled = true;
@@ -4639,7 +4640,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		form.dataset.ranBoosterReturnChecking = '1';
 		const progress = lookupButton
 			? holdSwitchProgress(form, lookupButton, {
-					others: [useBranchButton, cancelControl],
+					others: [useBranchButton],
 				})
 			: null;
 
@@ -5423,9 +5424,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const useReleasesButton = panel.querySelector?.(
 			'[data-ran-booster-use-releases]'
 		);
-		const cancelControl = panel.querySelector?.(
-			'[data-ran-booster-switch-releases-cancel]'
-		);
 		const statusRegion = panel.querySelector?.(
 			'[data-ran-booster-switch-check-status]'
 		);
@@ -5442,10 +5440,10 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			? holdSwitchProgress(checkForm, recheckButton, {
 					label: busyLabel,
 					message: busyMessage,
-					others: [useReleasesButton, cancelControl],
+					others: [useReleasesButton],
 				})
 			: null;
-		if (statusRegion && busyMessage) {
+		if (!progress && statusRegion && busyMessage) {
 			statusRegion.textContent = busyMessage;
 		}
 

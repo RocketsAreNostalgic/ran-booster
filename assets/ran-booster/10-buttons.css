@@ -170,6 +170,7 @@ a.ran-wp-ui-button[aria-disabled="true"] {
 		currentcolor 12%,
 		transparent
 	);
+	cursor: progress;
 	overflow: hidden;
 	position: relative;
 }

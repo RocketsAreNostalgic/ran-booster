@@ -264,7 +264,7 @@ final class DocumentationViewTest extends TestCase {
 			$outline_xpath->evaluate( 'count(//section[contains(concat(" ", normalize-space(@class), " "), " ran-booster-documentation__chapter ")]/h3)' ),
 			$outline_xpath->evaluate( 'count(//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-documentation__index-chapter ")]/h4)' )
 		);
-		self::assertStringContainsString( '<p class="ran-booster-documentation__search-hint">Search this page with <kbd>⌘F</kbd> <span>or</span> <kbd>Ctrl+F</kbd></p>', $html );
+		self::assertMatchesRegularExpression( '#<p class="ran-booster-documentation__search-hint">\s*Search this page with <kbd>⌘F</kbd> or <kbd>Ctrl\+F</kbd>\s*</p>#', $html );
 		self::assertSame( 1, preg_match_all( '/href="#addon-guide"/', $html ) );
 		self::assertSame( 1, preg_match_all( '/id="addon-guide"/', $html ) );
 		self::assertStringContainsString( 'Add-on &lt;guide&gt;', $html );
@@ -1124,6 +1124,23 @@ final class DocumentationViewTest extends TestCase {
 		self::assertStringContainsString( "esc_html_e( 'About Booster', 'ran-booster' )", $source );
 		self::assertStringContainsString( 'ran_booster_documentation_sections_after_provider_', $source );
 		self::assertStringContainsString( 'ran_booster_documentation_sections_before_about', $source );
+		self::assertStringNotContainsString( "esc_html_e( 'or', 'ran-booster' )", $source );
+		self::assertStringNotContainsString( "esc_html_e( 'Do not delete', 'ran-booster' )", $source );
+		self::assertStringNotContainsString( "esc_html_e( 'Every deployment is recorded as one attempt with a clear status —', 'ran-booster' )", $source );
+	}
+
+	public function test_inline_code_and_link_sentences_are_translatable_as_whole_sentences_with_reorderable_placeholders(): void {
+		$GLOBALS['ran_booster_admin_test_translations']['ran-booster']['Search this page with %1$s or %2$s'] = 'Rechercher avec %2$s ou %1$s';
+		$GLOBALS['ran_booster_admin_test_translations']['ran-booster']['Every deployment is recorded as one attempt with a clear status — %1$s, %2$s, %3$s, %4$s or %5$s — so there is always an honest history and something concrete to point to if something goes wrong. Beyond that record, Booster protects a deployment in a few concrete ways:'] = 'Statuts possibles : %5$s, %4$s, %3$s, %2$s ou %1$s.';
+		$GLOBALS['ran_booster_admin_test_translations']['ran-booster']['Booster checks each installed plugin or theme folder for local version-control markers: %1$s, %2$s, %3$s or %4$s — whether stored as a directory, a file (such as a Git worktree or submodule pointer) or a symlink.'] = 'Marqueurs détectés : %4$s, %3$s, %2$s ou %1$s.';
+		$GLOBALS['ran_booster_admin_test_translations']['ran-booster']['Do not delete %s or another version-control folder in place — doing so destroys local history and unpushed commits. To let Booster manage updates on this site, push or back up your local work first, then either move the version-control folder out of the plugin or theme directory, or remove the Booster connection, move the working copy out of the plugins or themes directory and install a clean copy through Booster. Once a clean, non-version-controlled copy is in place, set Updates to Manual or Automatic.'] = 'Ne supprimez pas %s sur place.';
+
+		$html = $this->render_view( $this->provider_documentation() );
+
+		self::assertStringContainsString( 'Rechercher avec <kbd>Ctrl+F</kbd> ou <kbd>⌘F</kbd>', $html );
+		self::assertStringContainsString( 'Statuts possibles : <code>needs attention</code>, <code>failed</code>, <code>succeeded</code>, <code>running</code> ou <code>queued</code>.', $html );
+		self::assertStringContainsString( 'Marqueurs détectés : <code>.bzr</code>, <code>.hg</code>, <code>.svn</code> ou <code>.git</code>.', $html );
+		self::assertStringContainsString( 'Ne supprimez pas <code>.git</code> sur place.', $html );
 	}
 
 	/**

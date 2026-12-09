@@ -43,7 +43,6 @@
  * @var list<array<string, mixed>>|null $webhook_profiles
  * @var bool $webhook_assistance_provider_capable
  * @var bool $webhook_assistance_site_ready
- * @var bool $webhook_has_hard_failure
  * @var int $credential_row_count
  * @var int $ready_webhook_profile_count
  * @var int $webhook_row_count
@@ -393,22 +392,20 @@ $shows_file_mods_notice = $credentials_read_only && ! $is_repository_detail && (
 /*
  * One shared "delivery not ready" notice, printed at the top of every
  * repository integrations sub-panel while the site cannot receive webhook
- * deliveries. Severity: a local, private or non-HTTPS callback URL is an
- * environment condition, so it is info (blue); only a hard failure (database,
- * encrypted credential storage or the managed package inventory unavailable)
- * is a genuine error, so it is warning.
+ * deliveries. Severity is always warning (yellow) because Push-to-Deploy
+ * cannot receive deliveries regardless of whether the blocker is a site
+ * address requirement or a storage failure.
  */
-$render_webhook_delivery_notice = static function () use ( $webhook_assistance_provider_capable, $webhook_assistance_site_ready, $webhook_has_hard_failure, $webhook_site_reasons ): void {
+$render_webhook_delivery_notice = static function () use ( $webhook_assistance_provider_capable, $webhook_assistance_site_ready, $webhook_site_reasons ): void {
 	if ( ! $webhook_assistance_provider_capable || $webhook_assistance_site_ready ) {
 		return;
 	}
-	$intent = $webhook_has_hard_failure ? 'warning' : 'info';
 	?>
-	<div class="notice notice-<?php echo esc_attr( $intent ); ?> inline ran-booster-push-deploy__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $intent ); ?>" data-ran-booster-assistance-site-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $intent ); ?>">
+	<div class="notice notice-warning inline ran-booster-push-deploy__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-assistance-site-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">
 		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
 			<p><strong><?php esc_html_e( 'Push-to-Deploy is not ready.', 'ran-booster' ); ?></strong> <?php echo wp_kses_post( implode( ' ', $webhook_site_reasons ) ); ?></p>
 		</div>
-		<?php \RAN\Admin\Component\NoticeIcon::print_intent( $intent ); ?>
+		<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
 	</div>
 	<?php
 };

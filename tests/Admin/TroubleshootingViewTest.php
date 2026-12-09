@@ -2011,6 +2011,76 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringNotContainsString( 'GitHub · Repository: gh', $html );
 	}
 
+	public function test_activity_subjects_use_resolved_package_display_name_and_link_for_release_checks(): void {
+		$deployment_activity  = array(
+			'items'                 => array(
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '11',
+					'created_at'         => '2026-11-11 08:00:00',
+					'state'              => 'succeeded',
+					'operation'          => 'release.check',
+					'provider'           => 'gh',
+					'provider_label'     => 'GitHub',
+					'package_type'       => 'plugin',
+					'package_slug'       => 'ran-booster-github-example/ran-booster-github-example.php',
+					'subject_identity'   => 'ran-booster-github-example/ran-booster-github-example.php',
+				),
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '12',
+					'created_at'         => '2026-11-11 07:59:00',
+					'state'              => 'succeeded',
+					'operation'          => 'release.check',
+					'provider'           => 'gh',
+					'provider_label'     => 'GitHub',
+					'package_type'       => 'theme',
+					'package_slug'       => 'example-theme',
+					'subject_identity'   => 'example-theme',
+				),
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '13',
+					'created_at'         => '2026-11-11 07:58:00',
+					'state'              => 'succeeded',
+					'operation'          => 'release.check',
+					'provider'           => 'gh',
+					'provider_label'     => 'GitHub',
+					'package_type'       => 'plugin',
+					'package_slug'       => 'deleted-plugin/deleted-plugin.php',
+					'subject_identity'   => 'deleted-plugin/deleted-plugin.php',
+				),
+			),
+			'package_settings_urls' => array(
+				'plugin' => array(
+					'ran-booster-github-example/ran-booster-github-example.php' => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=ran-booster-github-example%2Fran-booster-github-example.php',
+				),
+				'theme'  => array(
+					'example-theme' => 'https://example.test/wp-admin/admin.php?page=ran-booster-themes&package=example-theme',
+				),
+			),
+			'package_display_names' => array(
+				'plugin' => array(
+					'ran-booster-github-example/ran-booster-github-example.php' => 'RAN Booster GitHub Example',
+				),
+				'theme'  => array(
+					'example-theme' => 'Example Theme',
+				),
+			),
+			'unavailable'           => false,
+		);
+		$troubleshooting_base = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=ran-booster-github-example%2Fran-booster-github-example.php">Plugin: RAN Booster GitHub Example</a>', $html );
+		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-themes&amp;package=example-theme">Theme: Example Theme</a>', $html );
+		self::assertMatchesRegularExpression( '#<td class="ran-booster-attempt-row__package" data-label="Subject">\s*Plugin: deleted-plugin/deleted-plugin\.php\s*</td>#', $html );
+		self::assertStringContainsString( 'aria-label="View details: Plugin: RAN Booster GitHub Example, Release check, 2026-11-11 08:00:00"', $html );
+	}
+
 	public function test_activity_pagination_encodes_selected_package_json_before_escaping_urls(): void {
 		$package              = '["gh","plugin","example/a&b=1?x#quote\\".php"]';
 		$troubleshooting_base = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
@@ -3059,8 +3129,8 @@ final class TroubleshootingViewTest extends TestCase {
 			array( array( 'database_unavailable' ), 'https://example.test/hook', 'warning', $database ),
 			array( array( 'secrets_storage_unavailable' ), 'https://example.test/hook', 'warning', 'Webhook setup is paused while <a href="[^"]*page=ran-booster-settings\#ran-booster-storage">secure credential storage</a> is unavailable; public repositories still update manually\.' ),
 			array( array( 'managed_packages_unavailable' ), 'https://example.test/hook', 'warning', 'Webhook setup is paused because Booster couldn&#039;t read its <a href="[^"]*page=ran-booster-plugins">managed packages</a>\.' ),
-			array( array( 'callback_requires_public_https' ), 'http://localhost/hook', 'info', $https ),
-			array( array( 'unknown-canary' ), 'https://example.test/hook', 'info', '' ),
+			array( array( 'callback_requires_public_https' ), 'http://localhost/hook', 'warning', $https ),
+			array( array( 'unknown-canary' ), 'https://example.test/hook', 'warning', '' ),
 			// A storage failure outranks the address, whose sentence would claim manual updates still work.
 			array( array( 'callback_requires_public_https', 'database_unavailable' ), 'http://example.test/hook', 'warning', $database ),
 		);
@@ -3418,7 +3488,8 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( '<p class="ran-booster-standalone-link-row"><a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">View Activity</a></p>', $html );
 		self::assertGreaterThan( (int) strpos( $html, 'id="ran-booster-provider-task-panel"' ), (int) strpos( $html, 'View Activity' ) );
 		self::assertStringNotContainsString( 'View Activity', $panels['repositories'] );
-		self::assertStringContainsString( 'notice-info', $html );
+		self::assertStringContainsString( 'notice-warning', $html );
+		self::assertStringNotContainsString( 'notice-info', $html );
 		self::assertStringNotContainsString( 'Review repositories', $html );
 		self::assertStringNotContainsString( 'ran-booster-provider-task-actions', $html );
 		self::assertStringNotContainsString( 'Release packages recorded', $html );

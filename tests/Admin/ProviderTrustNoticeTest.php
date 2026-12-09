@@ -326,7 +326,6 @@ final class ProviderTrustNoticeTest extends TestCase {
 		$file_mods_disabled                  = false;
 		$webhook_assistance_provider_capable = false;
 		$webhook_assistance_site_ready       = true;
-		$webhook_has_hard_failure            = false;
 		$credential_row_count                = 0;
 		$ready_webhook_profile_count         = 0;
 		$webhook_row_count                   = 0;

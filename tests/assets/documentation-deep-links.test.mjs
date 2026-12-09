@@ -98,12 +98,14 @@ function createFixture({
 	const first = createSection('first');
 	const second = createSection('second');
 	const child = {};
+	const secondChild = {};
 	const shell = { getBoundingClientRect: () => ({ bottom: shellBottom }) };
 	const links = [createLink('#first'), createLink('#second')];
 	const targets = new Map([
 		['first', first],
 		['second', second],
 		['child', child],
+		['second-child', secondChild],
 	]);
 	const observers = [];
 	const windowListeners = new Map();
@@ -168,6 +170,11 @@ function createFixture({
 			? first
 			: null;
 	};
+	secondChild.closest = function (selector) {
+		return selector === '.ran-booster-documentation__section'
+			? second
+			: null;
+	};
 
 	const document = {
 		getElementById(id) {
@@ -229,6 +236,10 @@ function createFixture({
 			selector.includes('data-ran-booster-ui-disclosure')
 				? first.wrapper
 				: first;
+		secondChild.closest = (selector) =>
+			selector.includes('data-ran-booster-ui-disclosure')
+				? second.wrapper
+				: second;
 	}
 
 	function IntersectionObserver(callback, options) {
@@ -460,6 +471,7 @@ test('child target margin and root padding determine the reading line', () => {
 	});
 	fixture.first.rect = { top: 30, bottom: 80 };
 	fixture.second.rect = { top: 110, bottom: 200 };
+	fixture.windowListeners.get('scroll')?.();
 	fixture.flush();
 	assert.equal(fixture.links[1].getAttribute('aria-current'), 'location');
 	assert.equal(fixture.window.location.hash, '#child');
@@ -482,6 +494,7 @@ test('an open article spanning the reading line stays current', () => {
 	const fixture = createFixture({ hash: '#second' });
 	fixture.first.rect = { top: 10, bottom: 250 };
 	fixture.second.rect = { top: 230, bottom: 260 };
+	fixture.windowListeners.get('scroll')?.();
 	fixture.flush();
 	assert.equal(fixture.links[0].getAttribute('aria-current'), 'location');
 });
@@ -509,7 +522,7 @@ test('percentage scroll padding resolves against the scrolling viewport', () => 
 test('detached documentation releases only its tracking listeners', () => {
 	const fixture = createFixture({ hash: '#second' });
 	fixture.flush();
-	assert.equal(fixture.listenerSets.get('hashchange').size, 2);
+	assert.equal(fixture.listenerSets.get('hashchange').size, 1);
 	fixture.windowListeners.get('root:htmx:beforeCleanupElement')?.();
 	fixture.root.isConnected = false;
 	fixture.first.rect = { top: 224, bottom: 300 };
@@ -526,7 +539,7 @@ test('reinitializing the same connected documentation does not duplicate trackin
 	fixture.initialize();
 	assert.equal(fixture.listenerSets.get('scroll').size, 1);
 	assert.equal(fixture.listenerSets.get('resize').size, 1);
-	assert.equal(fixture.listenerSets.get('hashchange').size, 2);
+	assert.equal(fixture.listenerSets.get('hashchange').size, 1);
 });
 
 test('a scroll after native removal cleans the tracking listeners', () => {
@@ -703,4 +716,45 @@ test('documentation-state tags native toggle echoes separately from explicit has
 
 	fixture.windowListeners.get('beforeprint')();
 	assert.equal(fixture.stateEventDetails.at(-1), undefined);
+});
+
+test('deep-link child anchors keep their opened section highlighted on load and hashchange until the reader scrolls', () => {
+	for (const optIn of [false, true]) {
+		const fixture = createFixture({ hash: '#second-child', optIn });
+		// Simulate scrollY = 0 where the first (collapsed) section sits on the reading line while the opened section is lower on the page.
+		fixture.first.rect = { top: 200, bottom: 250 };
+		fixture.second.rect = { top: 520, bottom: 1200 };
+		fixture.windowListeners.get('root:toggle')?.({
+			type: 'toggle',
+			target: fixture.first,
+		});
+		fixture.windowListeners.get('root:toggle')?.({
+			type: 'toggle',
+			target: fixture.second,
+		});
+		fixture.flush();
+
+		assert.equal(fixture.second.open, true);
+		assert.equal(fixture.first.open, false);
+		assert.equal(fixture.links[0].hasAttribute('aria-current'), false);
+		assert.equal(fixture.links[1].getAttribute('aria-current'), 'location');
+
+		// Scrolling still updates the TOC highlight via scroll-spy.
+		fixture.windowListeners.get('scroll')?.();
+		fixture.flush();
+		assert.equal(fixture.links[0].getAttribute('aria-current'), 'location');
+		assert.equal(fixture.links[1].hasAttribute('aria-current'), false);
+
+		// Navigating via hashchange to a child anchor highlights the opened section and keeps it after toggle and flush.
+		fixture.window.location.hash = '#second-child';
+		fixture.windowListeners.get('hashchange')?.({ type: 'hashchange' });
+		fixture.windowListeners.get('root:toggle')?.({
+			type: 'toggle',
+			target: fixture.second,
+		});
+		fixture.flush();
+		assert.equal(fixture.second.open, true);
+		assert.equal(fixture.links[0].hasAttribute('aria-current'), false);
+		assert.equal(fixture.links[1].getAttribute('aria-current'), 'location');
+	}
 });

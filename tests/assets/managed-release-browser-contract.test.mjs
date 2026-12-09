@@ -3106,14 +3106,11 @@ test('review dialog offers Update to %s for native_offer using server action URL
 	await harness.nodes.get('review').dispatch('click');
 
 	const dialog = harness.dialogs.at(-1);
-	assert.equal(dialog.title, 'Update to 3.0.0?');
-	assert.match(
-		dialogText(harness),
-		/This release passed inspection\. It's the update WordPress offers, so it installs as an update\./
-	);
+	assert.equal(dialog.title, 'Review 3.0.0');
+	assert.equal(dialogText(harness), 'Installed: 2.0.0 → Selected: 3.0.0');
 	assert.doesNotMatch(
 		dialogText(harness),
-		/Installation from this picker is unavailable/
+		/passed inspection|Installation from this picker is unavailable/
 	);
 	const updateLink = dialog.options.footer.children.find(
 		(node) => node.tagName === 'a'
@@ -3214,7 +3211,7 @@ for (const [policy, relationship, version, expectedLabel, expectedBody] of [
 		await harness.nodes.get('review').dispatch('click');
 
 		const dialog = harness.dialogs.at(-1);
-		assert.equal(dialog.title, expectedLabel + '?');
+		assert.equal(dialog.title, 'Review ' + version);
 		assert.ok(dialogText(harness).includes(expectedBody));
 		const form = descendants(dialog.body).find(
 			(node) => node.tagName === 'form'
@@ -3282,7 +3279,7 @@ for (const [code, expectedText] of [
 	['forced_off', "Updates are turned off by this site's configuration."],
 	[
 		'blocked',
-		'Resolve the repository notice above before installing a release.',
+		'Resolve the repository notice above before reviewing a release.',
 	],
 	[
 		'ineligible',

@@ -1175,12 +1175,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					body.append(link);
 				};
 				if (refusal === 'native_offer') {
-					const reason = document.createElement('p');
-					reason.textContent = __(
-						"This release passed inspection. It's the update WordPress offers, so it installs as an update.",
-						'ran-booster'
-					);
-					body.append(reason);
 					const nativeUrl = resolveNativeUpdateUrl(response.data);
 					if (nativeUrl) {
 						const updateLabel = sprintf(
@@ -1206,13 +1200,6 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 						);
 						updateLink.textContent = updateLabel;
 						footer.append(updateLink);
-						handle.setTitle(
-							sprintf(
-								/* translators: %s: versioned installation action, such as Upgrade to 2.0. */
-								__('%s?', 'ran-booster'),
-								updateLabel
-							)
-						);
 					} else {
 						appendScreenLink();
 					}
@@ -1276,15 +1263,13 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 											),
 											version
 										);
-							handle.setTitle(
-								showChosen(
-									manualFields,
-									relationship,
-									version,
-									body,
-									footer,
-									manualLabel
-								)
+							showChosen(
+								manualFields,
+								relationship,
+								version,
+								body,
+								footer,
+								manualLabel
 							);
 						}
 					}
@@ -1295,7 +1280,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 							'ran-booster'
 						),
 						blocked: __(
-							'Resolve the repository notice above before installing a release.',
+							'Resolve the repository notice above before reviewing a release.',
 							'ran-booster'
 						),
 						ineligible: __(

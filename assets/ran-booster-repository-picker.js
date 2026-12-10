@@ -979,6 +979,18 @@
 			Boolean(savedBranch) && nextBranch !== savedBranch;
 		const subdirectoryChanged =
 			Boolean(savedBranch) && nextSubdirectory !== savedSubdirectory;
+		const switchActions = container?.querySelector?.(
+			'[data-ran-booster-branch-switch-actions]'
+		);
+		const switchTrigger = container?.querySelector?.(
+			'[data-ran-booster-branch-switch-trigger]'
+		);
+		const switchConfirm = container?.querySelector?.(
+			'[data-ran-booster-branch-switch-confirm]'
+		);
+		const switchError = container?.querySelector?.(
+			'[data-ran-booster-branch-switch-error]'
+		);
 		if (!branchChanged && !subdirectoryChanged) {
 			preview.hidden = true;
 			if (summary) {
@@ -990,6 +1002,12 @@
 			subdirectoryWarnings.forEach(function (warning) {
 				warning.hidden = true;
 			});
+			if (switchActions) {
+				switchActions.hidden = true;
+			}
+			if (switchError) {
+				switchError.hidden = true;
+			}
 			syncBranchChangeSaveButton(saveButton, false);
 			return;
 		}
@@ -1028,9 +1046,21 @@
 			subdirectoryWarnings.forEach(function (warning) {
 				warning.hidden = true;
 			});
+			if (switchActions) {
+				switchActions.hidden = Boolean(switchConfirm);
+			}
+			if (switchTrigger) {
+				switchTrigger.disabled = blockedReason !== null;
+			}
 			syncBranchChangeSaveButton(saveButton, blockedReason === null);
 			preview.hidden = false;
 			return;
+		}
+		if (switchActions) {
+			switchActions.hidden = true;
+		}
+		if (switchError) {
+			switchError.hidden = true;
 		}
 		if (summary) {
 			summary.textContent =
@@ -2810,6 +2840,29 @@
 
 			updateRepositoryPickerAvailability(form, provider);
 
+			const branchListButton = findFormControl(
+				form,
+				'[data-ran-booster-branch-list]'
+			);
+			if (branchListButton) {
+				const listSupported = Boolean(
+					provider && provider.list_branches
+				);
+				branchListButton.hidden = !listSupported;
+				branchListButton.disabled = !listSupported;
+				if (!listSupported || clearSelection) {
+					const branchField = branchListButton.closest?.(
+						'[data-ran-booster-branch-field]'
+					);
+					const branchPanel = branchField?.querySelector?.(
+						'[data-ran-booster-branch-picker-panel]'
+					);
+					if (branchPanel) {
+						branchPanel.hidden = true;
+					}
+				}
+			}
+
 			updateDeploymentPolicyAvailability(form, provider);
 
 			updateProviderTrustNotice(form, provider);
@@ -3448,6 +3501,608 @@
 					lookup: triggerLookupAction,
 				});
 				restoreReturnFromCredentialScreen(form);
+			});
+
+		initBranchFieldTools(listeners);
+	}
+
+	function formatBranchErrorMessage(data, fallback) {
+		if (
+			data &&
+			data.rate_limit &&
+			typeof data.rate_limit === 'object' &&
+			window.ranBoosterRateLimit &&
+			typeof window.ranBoosterRateLimit.message === 'function'
+		) {
+			const base = window.ranBoosterRateLimit.message(data.rate_limit);
+			const suffix =
+				typeof data.message_suffix === 'string' && data.message_suffix
+					? ' ' + data.message_suffix
+					: '';
+			if (base) {
+				return (base + suffix).trim();
+			}
+		}
+		if (data && typeof data.message === 'string' && data.message.trim()) {
+			return data.message.trim();
+		}
+		return fallback;
+	}
+
+	function buildBranchRequestParams(form, field, branchInput, action, nonce) {
+		const params = new URLSearchParams();
+		params.set('action', action);
+		params.set('nonce', nonce);
+		params.set(
+			'context',
+			field.getAttribute?.('data-ran-booster-branch-context') || 'create'
+		);
+		params.set(
+			'package_type',
+			field.getAttribute?.('data-ran-booster-branch-package-type') ||
+				'plugin'
+		);
+
+		const copyField = function (name, selector) {
+			const el = findFormControl(form, selector);
+			if (el && typeof el.value === 'string') {
+				params.set(name, el.value);
+			}
+		};
+
+		copyField(
+			'provider',
+			'.ran-booster-provider-input, [name="ran_booster[provider]"]'
+		);
+		copyField(
+			'repository',
+			'.ran-booster-repository-input, [name="ran_booster[repository]"]'
+		);
+		copyField(
+			'credential_id',
+			'.ran-booster-credential-input, [name="ran_booster[credential_id]"]'
+		);
+		copyField(
+			'expected_credential_id',
+			'input[name="ran_booster[expected_credential_id]"]'
+		);
+		copyField(
+			'provider_repository_id',
+			'.ran-booster-provider-repository-id-input, input[name="ran_booster[provider_repository_id]"]'
+		);
+		copyField(
+			'provider_repository_identity_source',
+			'.ran-booster-provider-repository-identity-source-input, input[name="ran_booster[provider_repository_identity_source]"]'
+		);
+		copyField(
+			'expected_source_revision',
+			'input[name="ran_booster[expected_source_revision]"]'
+		);
+		copyField('file', 'input[name="ran_booster[file]"]');
+		copyField('stylesheet', 'input[name="ran_booster[stylesheet]"]');
+		copyField(
+			'subdirectory',
+			'.ran-booster-subdirectory-input, input[name="ran_booster[subdirectory]"]'
+		);
+		copyField(
+			'deployment_policy',
+			'.ran-booster-deployment-policy-input, select[name="ran_booster[deployment_policy]"]'
+		);
+		params.set(
+			'branch',
+			branchInput && typeof branchInput.value === 'string'
+				? branchInput.value.trim()
+				: ''
+		);
+
+		return params;
+	}
+
+	function renderBranchPickerRows(
+		listEl,
+		statusEl,
+		branches,
+		defaultBranch,
+		filterValue,
+		partialMessage,
+		formAttr
+	) {
+		if (!listEl) {
+			return;
+		}
+		listEl.replaceChildren();
+		const query = (filterValue || '').trim().toLowerCase();
+		const filtered = branches.filter(function (name) {
+			return !query || name.toLowerCase().includes(query);
+		});
+
+		if (filtered.length === 0) {
+			listEl.hidden = true;
+			if (statusEl) {
+				statusEl.classList?.remove?.('is-error');
+				statusEl.textContent =
+					branches.length === 0
+						? __(
+								'No branches were returned for this repository. Type a branch name directly if needed.',
+								'ran-booster'
+							)
+						: __(
+								'No listed branches match your filter. Type a branch name directly if needed.',
+								'ran-booster'
+							);
+				statusEl.hidden = false;
+			}
+			return;
+		}
+
+		filtered.forEach(function (branchName) {
+			const li = document.createElement('li');
+			li.className =
+				'ran-booster-repository-picker__item-row ran-booster-branch-picker__row';
+			const btn = document.createElement('button');
+			btn.type = 'button';
+			btn.className =
+				'ran-booster-repository-picker__item ran-booster-branch-picker__item';
+			btn.setAttribute('data-ran-booster-branch-option', branchName);
+			if (formAttr) {
+				btn.setAttribute('form', formAttr);
+			}
+			const nameWrap = document.createElement('span');
+			nameWrap.className =
+				'ran-booster-repository-picker__repo ran-booster-branch-picker__name';
+			const code = document.createElement('code');
+			code.className = 'ran-booster-branch-picker__branch';
+			code.textContent = branchName;
+			nameWrap.appendChild(code);
+			if (defaultBranch && branchName === defaultBranch) {
+				const badge = document.createElement('span');
+				badge.className =
+					'ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent ran-booster-branch-picker__default';
+				badge.setAttribute('data-ran-booster-badge', '');
+				badge.setAttribute('data-ran-booster-badge-intent', 'none');
+				badge.textContent = __('Default', 'ran-booster');
+				nameWrap.appendChild(badge);
+			}
+			btn.appendChild(nameWrap);
+			li.appendChild(btn);
+			listEl.appendChild(li);
+		});
+
+		listEl.hidden = false;
+		if (statusEl) {
+			statusEl.classList?.remove?.('is-error');
+			statusEl.textContent = partialMessage || '';
+			statusEl.hidden = !partialMessage;
+		}
+	}
+
+	function initBranchFieldTools(listeners) {
+		const config = window.ranBoosterRepoPicker;
+		if (
+			!config ||
+			!config.ajaxUrl ||
+			!config.branchNonce ||
+			typeof window.fetch !== 'function'
+		) {
+			return;
+		}
+
+		document
+			.querySelectorAll('[data-ran-booster-branch-field]')
+			.forEach(function (field) {
+				const branchInput = field.querySelector?.(
+					'.ran-booster-branch-input'
+				);
+				const form = branchInput?.form || field.closest?.('form');
+				if (!branchInput || !form) {
+					return;
+				}
+				const lookupButton = field.querySelector?.(
+					'[data-ran-booster-branch-lookup]'
+				);
+				const listButton = field.querySelector?.(
+					'[data-ran-booster-branch-list]'
+				);
+				const lookupStatus = field.querySelector?.(
+					'[data-ran-booster-branch-lookup-status]'
+				);
+				const panel = field.querySelector?.(
+					'[data-ran-booster-branch-picker-panel]'
+				);
+				const filterInput = panel?.querySelector?.(
+					'[data-ran-booster-branch-picker-filter]'
+				);
+				const closeButton = panel?.querySelector?.(
+					'[data-ran-booster-branch-picker-close]'
+				);
+				const listStatus = panel?.querySelector?.(
+					'[data-ran-booster-branch-picker-status]'
+				);
+				const listEl = panel?.querySelector?.(
+					'[data-ran-booster-branch-picker-list]'
+				);
+				const formAttr = branchInput.getAttribute?.('form') || '';
+
+				let loadedBranches = null;
+				let loadedDefault = '';
+				let loadedPartialMessage = '';
+				let listSeq = 0;
+				let lookupSeq = 0;
+
+				function setLookupStatus(kind, message) {
+					if (!lookupStatus) {
+						return;
+					}
+					lookupStatus.classList?.remove?.('is-ok', 'is-error');
+					if (kind === 'clear' || !message) {
+						lookupStatus.textContent = '';
+						lookupStatus.hidden = true;
+						return;
+					}
+					lookupStatus.classList?.add?.(
+						kind === 'error' ? 'is-error' : 'is-ok'
+					);
+					lookupStatus.textContent = message;
+					lookupStatus.hidden = false;
+				}
+
+				function selectBranch(branchName) {
+					const autoFilledInput = findFormControl(
+						form,
+						'.ran-booster-branch-auto-filled-input'
+					);
+					if (autoFilledInput) {
+						autoFilledInput.value = '';
+					}
+					branchInput.value = branchName;
+					branchInput.dispatchEvent?.(
+						new Event('input', { bubbles: true })
+					);
+					branchInput.dispatchEvent?.(
+						new Event('change', { bubbles: true })
+					);
+					syncBranchChangePreview(branchInput);
+					if (panel) {
+						panel.hidden = true;
+					}
+					branchInput.focus?.();
+				}
+
+				if (lookupButton && config.branchLookupAction) {
+					lookupButton.addEventListener(
+						'click',
+						async function (event) {
+							event.preventDefault();
+							const seq = ++lookupSeq;
+							const originalLabel = lookupButton.textContent;
+							const busyLabel =
+								lookupButton.getAttribute?.(
+									'data-ran-booster-busy-label'
+								) || __('Looking up…', 'ran-booster');
+							lookupButton.disabled = true;
+							lookupButton.textContent = busyLabel;
+							setLookupStatus('clear', '');
+
+							try {
+								const response = await window.fetch(
+									config.ajaxUrl,
+									{
+										method: 'POST',
+										credentials: 'same-origin',
+										headers: {
+											'Content-Type':
+												'application/x-www-form-urlencoded; charset=UTF-8',
+										},
+										body: buildBranchRequestParams(
+											form,
+											field,
+											branchInput,
+											config.branchLookupAction,
+											config.branchNonce
+										).toString(),
+									}
+								);
+								const payload = await response
+									.json()
+									.catch(function () {
+										return null;
+									});
+								if (seq !== lookupSeq) {
+									return;
+								}
+								if (
+									!response.ok ||
+									!payload ||
+									payload.success !== true
+								) {
+									setLookupStatus(
+										'error',
+										formatBranchErrorMessage(
+											payload?.data,
+											__(
+												'The branch could not be checked. Try again later.',
+												'ran-booster'
+											)
+										)
+									);
+									return;
+								}
+								const data = payload.data || {};
+								if (
+									typeof data.branch === 'string' &&
+									data.branch &&
+									!branchInput.value.trim()
+								) {
+									branchInput.value = data.branch;
+									branchInput.dispatchEvent?.(
+										new Event('input', { bubbles: true })
+									);
+									syncBranchChangePreview(branchInput);
+								}
+								setLookupStatus(
+									'ok',
+									typeof data.message === 'string' &&
+										data.message
+										? data.message
+										: __(
+												'Branch verified on the Git provider.',
+												'ran-booster'
+											)
+								);
+							} catch {
+								if (seq !== lookupSeq) {
+									return;
+								}
+								setLookupStatus(
+									'error',
+									__(
+										'The Git provider could not be reached. Try again later.',
+										'ran-booster'
+									)
+								);
+							} finally {
+								if (seq === lookupSeq) {
+									lookupButton.disabled = false;
+									lookupButton.textContent = originalLabel;
+								}
+							}
+						},
+						{ signal: listeners.signal }
+					);
+				}
+
+				if (listButton && panel && listEl && config.branchListAction) {
+					listButton.addEventListener(
+						'click',
+						async function (event) {
+							event.preventDefault();
+							const seq = ++listSeq;
+							const originalLabel = listButton.textContent;
+							const busyLabel =
+								listButton.getAttribute?.(
+									'data-ran-booster-busy-label'
+								) || __('Listing…', 'ran-booster');
+							listButton.disabled = true;
+							listButton.textContent = busyLabel;
+							panel.hidden = false;
+							listEl.replaceChildren();
+							listEl.hidden = false;
+							listEl.classList?.add?.('is-checking');
+							if (listStatus) {
+								listStatus.classList?.remove?.('is-error');
+								listStatus.textContent = __(
+									'Listing branches…',
+									'ran-booster'
+								);
+								listStatus.hidden = false;
+							}
+
+							try {
+								const response = await window.fetch(
+									config.ajaxUrl,
+									{
+										method: 'POST',
+										credentials: 'same-origin',
+										headers: {
+											'Content-Type':
+												'application/x-www-form-urlencoded; charset=UTF-8',
+										},
+										body: buildBranchRequestParams(
+											form,
+											field,
+											branchInput,
+											config.branchListAction,
+											config.branchNonce
+										).toString(),
+									}
+								);
+								const payload = await response
+									.json()
+									.catch(function () {
+										return null;
+									});
+								if (seq !== listSeq) {
+									return;
+								}
+								listEl.classList?.remove?.('is-checking');
+								if (
+									!response.ok ||
+									!payload ||
+									payload.success !== true
+								) {
+									loadedBranches = null;
+									listEl.hidden = true;
+									if (listStatus) {
+										listStatus.classList?.add?.('is-error');
+										listStatus.textContent =
+											formatBranchErrorMessage(
+												payload?.data,
+												__(
+													'Booster could not list branches. Type a branch name directly or try again later.',
+													'ran-booster'
+												)
+											);
+										listStatus.hidden = false;
+									}
+									return;
+								}
+								const data = payload.data || {};
+								loadedBranches = Array.isArray(data.branches)
+									? data.branches.filter(function (b) {
+											return typeof b === 'string' && b;
+										})
+									: [];
+								loadedDefault =
+									typeof data.default_branch === 'string'
+										? data.default_branch
+										: '';
+								loadedPartialMessage =
+									typeof data.message === 'string'
+										? data.message
+										: '';
+								if (filterInput) {
+									filterInput.value = '';
+								}
+								renderBranchPickerRows(
+									listEl,
+									listStatus,
+									loadedBranches,
+									loadedDefault,
+									'',
+									loadedPartialMessage,
+									formAttr
+								);
+								filterInput?.focus?.();
+							} catch {
+								if (seq !== listSeq) {
+									return;
+								}
+								listEl.classList?.remove?.('is-checking');
+								loadedBranches = null;
+								listEl.hidden = true;
+								if (listStatus) {
+									listStatus.classList?.add?.('is-error');
+									listStatus.textContent = __(
+										'The Git provider could not be reached. Type a branch name directly or try again later.',
+										'ran-booster'
+									);
+									listStatus.hidden = false;
+								}
+							} finally {
+								if (seq === listSeq) {
+									listButton.disabled = false;
+									listButton.textContent = originalLabel;
+								}
+							}
+						},
+						{ signal: listeners.signal }
+					);
+				}
+
+				if (filterInput && listEl) {
+					filterInput.addEventListener(
+						'input',
+						function () {
+							if (loadedBranches === null) {
+								// Server-rendered no-JS rows present on load: harvest them once for live filtering.
+								loadedBranches = Array.from(
+									listEl.querySelectorAll(
+										'[data-ran-booster-branch-option]'
+									)
+								).map(function (btn) {
+									const name =
+										btn.getAttribute(
+											'data-ran-booster-branch-option'
+										) || '';
+									if (
+										btn.querySelector?.(
+											'.ran-booster-branch-picker__default'
+										)
+									) {
+										loadedDefault = name;
+									}
+									return name;
+								});
+							}
+							renderBranchPickerRows(
+								listEl,
+								listStatus,
+								loadedBranches,
+								loadedDefault,
+								filterInput.value,
+								loadedPartialMessage,
+								formAttr
+							);
+						},
+						{ signal: listeners.signal }
+					);
+				}
+
+				if (panel) {
+					panel.addEventListener(
+						'click',
+						function (event) {
+							const option = event.target?.closest?.(
+								'[data-ran-booster-branch-option]'
+							);
+							if (!option) {
+								return;
+							}
+							event.preventDefault();
+							const branchName =
+								option.getAttribute?.(
+									'data-ran-booster-branch-option'
+								) || '';
+							if (branchName) {
+								selectBranch(branchName);
+							}
+						},
+						{ signal: listeners.signal }
+					);
+					panel.addEventListener(
+						'keydown',
+						function (event) {
+							if (event.key === 'Escape') {
+								event.preventDefault();
+								panel.hidden = true;
+								branchInput.focus?.();
+							}
+						},
+						{ signal: listeners.signal }
+					);
+				}
+
+				if (closeButton && panel) {
+					closeButton.addEventListener(
+						'click',
+						function () {
+							panel.hidden = true;
+							branchInput.focus?.();
+						},
+						{ signal: listeners.signal }
+					);
+				}
+
+				form.addEventListener(
+					'ran-booster:repository-context-changed',
+					function (event) {
+						const reason = event.detail?.reason || '';
+						if (
+							reason === 'provider' ||
+							reason === 'repository' ||
+							reason === 'credential'
+						) {
+							loadedBranches = null;
+							loadedDefault = '';
+							loadedPartialMessage = '';
+							if (panel) {
+								panel.hidden = true;
+							}
+							setLookupStatus('clear', '');
+						}
+					},
+					{ signal: listeners.signal }
+				);
 			});
 	}
 })();

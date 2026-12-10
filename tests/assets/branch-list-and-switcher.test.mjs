@@ -1,0 +1,989 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const pickerSource = fs.readFileSync(
+	new URL('../../assets/ran-booster-repository-picker.js', import.meta.url),
+	'utf8'
+);
+const releaseSource = fs.readFileSync(
+	new URL('../../assets/ran-booster-release-management.js', import.meta.url),
+	'utf8'
+);
+
+function createMiniDom() {
+	class ClassList {
+		constructor(el) {
+			this.el = el;
+		}
+		_tokens() {
+			return (this.el.className || '')
+				.split(/\s+/)
+				.map((t) => t.trim())
+				.filter(Boolean);
+		}
+		contains(t) {
+			return this._tokens().includes(t);
+		}
+		add(...tokens) {
+			const set = new Set(this._tokens());
+			tokens.forEach((t) => set.add(t));
+			this.el.className = Array.from(set).join(' ');
+		}
+		remove(...tokens) {
+			const set = new Set(this._tokens());
+			tokens.forEach((t) => set.delete(t));
+			this.el.className = Array.from(set).join(' ');
+		}
+	}
+
+	function matchSingle(el, sel) {
+		const trimmed = sel.trim();
+		if (!trimmed) {
+			return false;
+		}
+		// Handle descendant combinator (space) right-to-left.
+		if (/\s+/.test(trimmed)) {
+			const parts = trimmed.split(/\s+/);
+			const last = parts.pop();
+			if (!matchSingle(el, last)) {
+				return false;
+			}
+			let cur = el.parentNode;
+			const rest = parts.join(' ');
+			while (cur) {
+				if (matchSingle(cur, rest)) {
+					return true;
+				}
+				cur = cur.parentNode;
+			}
+			return false;
+		}
+		const tokens =
+			trimmed.match(
+				/([.#]?[A-Za-z0-9_-]+|\[(?:[^\]"']|"[^"]*"|'[^']*')+\])/g
+			) || [];
+		if (tokens.length === 0) {
+			return false;
+		}
+		for (const token of tokens) {
+			if (token.startsWith('#')) {
+				if (el.id !== token.slice(1)) {
+					return false;
+				}
+			} else if (token.startsWith('.')) {
+				if (!el.classList.contains(token.slice(1))) {
+					return false;
+				}
+			} else if (token.startsWith('[')) {
+				const inner = token.slice(1, -1);
+				const eq = inner.indexOf('=');
+				if (eq === -1) {
+					if (!el.hasAttribute(inner)) {
+						return false;
+					}
+				} else {
+					const attr = inner.slice(0, eq).trim();
+					const val = inner
+						.slice(eq + 1)
+						.trim()
+						.replace(/^["']|["']$/g, '');
+					if (el.getAttribute(attr) !== val) {
+						return false;
+					}
+				}
+			} else if (el.tagName.toLowerCase() !== token.toLowerCase()) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	class FakeElement {
+		constructor(tagName) {
+			this.tagName = tagName.toUpperCase();
+			this.children = [];
+			this.parentNode = null;
+			this.attributes = new Map();
+			this.listeners = new Map();
+			this.dataset = {};
+			this.style = {};
+			this.className = '';
+			this.classList = new ClassList(this);
+			this.hidden = false;
+			this.disabled = false;
+			this.checked = false;
+			this.value = '';
+			this.id = '';
+			this.name = '';
+			this.type = '';
+			this.focused = false;
+			this._textContent = '';
+			this.ownerDocument = null;
+			this.options = null;
+			this.selectedIndex = 0;
+		}
+		get isConnected() {
+			let cur = this;
+			while (cur) {
+				if (cur === doc.body) {
+					return true;
+				}
+				cur = cur.parentNode;
+			}
+			return false;
+		}
+		get form() {
+			const formAttr = this.getAttribute('form');
+			if (formAttr) {
+				return doc.getElementById(formAttr);
+			}
+			return this.closest('form');
+		}
+		get textContent() {
+			if (this.children.length === 0) {
+				return this._textContent;
+			}
+			return (
+				this._textContent +
+				this.children.map((c) => c.textContent).join('')
+			);
+		}
+		set textContent(val) {
+			this.children = [];
+			this._textContent = String(val ?? '');
+		}
+		setAttribute(name, value) {
+			const str = String(value);
+			this.attributes.set(name, str);
+			if (name === 'id') {
+				this.id = str;
+			} else if (name === 'name') {
+				this.name = str;
+			} else if (name === 'class') {
+				this.className = str;
+			} else if (name === 'hidden') {
+				this.hidden = true;
+			}
+		}
+		getAttribute(name) {
+			if (name === 'id' && this.id) {
+				return this.id;
+			}
+			if (name === 'name' && this.name) {
+				return this.name;
+			}
+			return this.attributes.has(name) ? this.attributes.get(name) : null;
+		}
+		hasAttribute(name) {
+			if (name === 'hidden') {
+				return this.hidden;
+			}
+			return this.attributes.has(name);
+		}
+		removeAttribute(name) {
+			this.attributes.delete(name);
+			if (name === 'hidden') {
+				this.hidden = false;
+			}
+		}
+		appendChild(child) {
+			if (child.parentNode) {
+				child.parentNode.children = child.parentNode.children.filter(
+					(c) => c !== child
+				);
+			}
+			child.parentNode = this;
+			child.ownerDocument = doc;
+			this.children.push(child);
+			return child;
+		}
+		append(...nodes) {
+			nodes.forEach((n) => this.appendChild(n));
+		}
+		replaceChildren(...nodes) {
+			this.children.forEach((c) => {
+				c.parentNode = null;
+			});
+			this.children = [];
+			this._textContent = '';
+			nodes.forEach((n) => this.appendChild(n));
+		}
+		matches(selector) {
+			return selector
+				.split(',')
+				.some((part) => matchSingle(this, part.trim()));
+		}
+		closest(selector) {
+			let cur = this;
+			while (cur) {
+				if (cur.matches && cur.matches(selector)) {
+					return cur;
+				}
+				cur = cur.parentNode;
+			}
+			return null;
+		}
+		findAll(predicate) {
+			const out = [];
+			for (const child of this.children) {
+				if (predicate(child)) {
+					out.push(child);
+				}
+				out.push(...child.findAll(predicate));
+			}
+			return out;
+		}
+		querySelector(selector) {
+			return this.querySelectorAll(selector)[0] || null;
+		}
+		querySelectorAll(selector) {
+			return this.findAll((el) => el.matches(selector));
+		}
+		addEventListener(type, fn) {
+			if (!this.listeners.has(type)) {
+				this.listeners.set(type, []);
+			}
+			this.listeners.get(type).push(fn);
+		}
+		dispatchEvent(event) {
+			event.target = event.target || this;
+			const path = [];
+			let cur = this;
+			while (cur) {
+				path.push(cur);
+				cur = cur.parentNode;
+			}
+			// Capture phase on document
+			for (const entry of docListeners) {
+				if (entry.type === event.type && entry.capture) {
+					entry.fn(event);
+				}
+			}
+			for (const node of path) {
+				const list = node.listeners.get(event.type) || [];
+				for (const fn of list) {
+					fn(event);
+				}
+				if (!event.bubbles || event.propagationStopped) {
+					break;
+				}
+			}
+			if (event.bubbles && !event.propagationStopped) {
+				for (const entry of docListeners) {
+					if (entry.type === event.type && !entry.capture) {
+						entry.fn(event);
+					}
+				}
+			}
+			return !event.defaultPrevented;
+		}
+		focus() {
+			this.focused = true;
+		}
+		click() {
+			const ev = makeEvent('click', { bubbles: true, cancelable: true });
+			this.dispatchEvent(ev);
+			return ev;
+		}
+		contains(node) {
+			let cur = node;
+			while (cur) {
+				if (cur === this) {
+					return true;
+				}
+				cur = cur.parentNode;
+			}
+			return false;
+		}
+	}
+
+	function makeEvent(type, extra = {}) {
+		return {
+			type,
+			bubbles: true,
+			cancelable: true,
+			defaultPrevented: false,
+			propagationStopped: false,
+			preventDefault() {
+				this.defaultPrevented = true;
+			},
+			stopPropagation() {
+				this.propagationStopped = true;
+			},
+			...extra,
+		};
+	}
+
+	const docListeners = [];
+	const doc = {
+		readyState: 'complete',
+		body: null,
+		createElement(tag) {
+			const el = new FakeElement(tag);
+			el.ownerDocument = doc;
+			return el;
+		},
+		createTextNode(text) {
+			const node = new FakeElement('#text');
+			node._textContent = String(text ?? '');
+			node.ownerDocument = doc;
+			return node;
+		},
+		getElementById(id) {
+			return doc.body.findAll((el) => el.id === id)[0] || null;
+		},
+		querySelector(sel) {
+			return doc.body.querySelector(sel);
+		},
+		querySelectorAll(sel) {
+			return doc.body.querySelectorAll(sel);
+		},
+		addEventListener(type, fn, opts) {
+			const capture =
+				typeof opts === 'boolean' ? opts : Boolean(opts?.capture);
+			docListeners.push({ type, fn, capture });
+		},
+		removeEventListener() {},
+	};
+	doc.body = new FakeElement('body');
+	doc.body.ownerDocument = doc;
+
+	return { doc, makeEvent, FakeElement, docListeners };
+}
+
+function makeWpI18n() {
+	return {
+		__(s) {
+			return s;
+		},
+		_n(s, p, n) {
+			return n === 1 ? s : p;
+		},
+		_x(s) {
+			return s;
+		},
+		sprintf(fmt, ...args) {
+			let out = fmt.replace(/%(\d+)\$[sd]/g, (_, idx) =>
+				String(args[Number(idx) - 1] ?? '')
+			);
+			let i = 0;
+			out = out.replace(/%[sd]/g, () => String(args[i++] ?? ''));
+			return out;
+		},
+	};
+}
+
+test('repository-picker branch tools list names only with Default badge, filter live, and fill branch input', async () => {
+	const { doc, makeEvent } = createMiniDom();
+	const form = doc.createElement('form');
+	form.id = 'ran-booster-package-create-form';
+	const providerInput = doc.createElement('input');
+	providerInput.className = 'ran-booster-provider-input';
+	providerInput.name = 'ran_booster[provider]';
+	providerInput.value = 'gh';
+	const repoInput = doc.createElement('input');
+	repoInput.className = 'ran-booster-repository-input';
+	repoInput.name = 'ran_booster[repository]';
+	repoInput.value = 'owner/repo';
+
+	const field = doc.createElement('div');
+	field.setAttribute('data-ran-booster-branch-field', '');
+	field.setAttribute('data-ran-booster-branch-context', 'create');
+	field.setAttribute('data-ran-booster-branch-package-type', 'plugin');
+
+	const branchInput = doc.createElement('input');
+	branchInput.id = 'ran-booster-repository-branch';
+	branchInput.className = 'ran-booster-branch-input';
+	branchInput.name = 'ran_booster[branch]';
+
+	const lookupBtn = doc.createElement('button');
+	lookupBtn.setAttribute('data-ran-booster-branch-lookup', '');
+	lookupBtn.textContent = 'Look up';
+
+	const listBtn = doc.createElement('button');
+	listBtn.setAttribute('data-ran-booster-branch-list', '');
+	listBtn.textContent = 'List branches';
+
+	const lookupStatus = doc.createElement('p');
+	lookupStatus.setAttribute('data-ran-booster-branch-lookup-status', '');
+	lookupStatus.hidden = true;
+
+	const panel = doc.createElement('div');
+	panel.setAttribute('data-ran-booster-branch-picker-panel', '');
+	panel.hidden = true;
+	const filterInput = doc.createElement('input');
+	filterInput.setAttribute('data-ran-booster-branch-picker-filter', '');
+	const closeBtn = doc.createElement('button');
+	closeBtn.setAttribute('data-ran-booster-branch-picker-close', '');
+	const listStatus = doc.createElement('div');
+	listStatus.setAttribute('data-ran-booster-branch-picker-status', '');
+	listStatus.hidden = true;
+	const listEl = doc.createElement('ul');
+	listEl.setAttribute('data-ran-booster-branch-picker-list', '');
+	listEl.hidden = true;
+	panel.append(filterInput, closeBtn, listStatus, listEl);
+
+	field.append(branchInput, lookupBtn, listBtn, lookupStatus, panel);
+	form.append(providerInput, repoInput, field);
+	doc.body.appendChild(form);
+
+	const fetchCalls = [];
+	const win = {
+		wp: { i18n: makeWpI18n() },
+		ranBoosterRepoPicker: {
+			ajaxUrl: '/wp-admin/admin-ajax.php',
+			action: 'ran_booster_repository_picker',
+			nonce: 'picker-nonce',
+			branchListAction: 'ran_booster_list_branches',
+			branchLookupAction: 'ran_booster_lookup_branch',
+			branchSwitchPreflightAction: 'ran_booster_branch_switch_preflight',
+			branchNonce: 'branch-nonce',
+			defaultProvider: 'gh',
+			providers: [{ code: 'gh', label: 'GitHub', list_branches: true }],
+		},
+		location: { href: 'https://example.test/wp-admin/admin.php' },
+		addEventListener() {},
+		removeEventListener() {},
+		async fetch(url, init) {
+			fetchCalls.push({ url, body: new URLSearchParams(init.body) });
+			const action = new URLSearchParams(init.body).get('action');
+			if (action === 'ran_booster_list_branches') {
+				return {
+					ok: true,
+					async json() {
+						return {
+							success: true,
+							data: {
+								branches: ['main', 'develop', 'release/1.0'],
+								default_branch: 'main',
+								partial: true,
+								message:
+									'Showing the first part of the branch list.',
+							},
+						};
+					},
+				};
+			}
+			return {
+				ok: true,
+				async json() {
+					return {
+						success: true,
+						data: {
+							branch: 'main',
+							short_commit: 'abcdef1',
+							message: 'Default branch main found @ abcdef1.',
+						},
+					};
+				},
+			};
+		},
+	};
+
+	vm.runInNewContext(pickerSource, {
+		window: win,
+		document: doc,
+		wp: win.wp,
+		URL,
+		URLSearchParams,
+		AbortController,
+		Event: class {
+			constructor(type, init = {}) {
+				this.type = type;
+				this.bubbles = Boolean(init.bubbles);
+			}
+		},
+		CustomEvent: class {
+			constructor(type, init = {}) {
+				this.type = type;
+				this.detail = init.detail;
+				this.bubbles = Boolean(init.bubbles);
+			}
+		},
+	});
+
+	// 1. List branches renders names only + Default badge + partial notice.
+	listBtn.click();
+	await new Promise((r) => setTimeout(r, 0));
+
+	assert.equal(fetchCalls.length, 1);
+	assert.equal(fetchCalls[0].body.get('action'), 'ran_booster_list_branches');
+	assert.equal(panel.hidden, false);
+	assert.equal(listEl.children.length, 3);
+	assert.equal(listStatus.hidden, false);
+	assert.match(listStatus.textContent, /first part/);
+	const firstItem = listEl.querySelector(
+		'[data-ran-booster-branch-option="main"]'
+	);
+	assert.ok(firstItem);
+	assert.ok(firstItem.querySelector('.ran-booster-branch-picker__default'));
+	const devItem = listEl.querySelector(
+		'[data-ran-booster-branch-option="develop"]'
+	);
+	assert.ok(devItem);
+	assert.equal(
+		devItem.querySelector('.ran-booster-branch-picker__default'),
+		null
+	);
+
+	// 2. Live filter narrows list and handles no-match cleanly.
+	filterInput.value = 'zzz';
+	filterInput.dispatchEvent(makeEvent('input'));
+	assert.equal(listEl.hidden, true);
+	assert.match(listStatus.textContent, /No listed branches match/);
+
+	filterInput.value = 'rel';
+	filterInput.dispatchEvent(makeEvent('input'));
+	assert.equal(listEl.hidden, false);
+	assert.equal(listEl.children.length, 1);
+
+	// 3. Picking a branch fills input and closes panel.
+	const relBtn = listEl.querySelector(
+		'[data-ran-booster-branch-option="release/1.0"]'
+	);
+	relBtn.click();
+	assert.equal(branchInput.value, 'release/1.0');
+	assert.equal(panel.hidden, true);
+
+	// 4. Look up verifies branch inline.
+	branchInput.value = '';
+	lookupBtn.click();
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(branchInput.value, 'main');
+	assert.equal(lookupStatus.hidden, false);
+	assert.equal(
+		lookupStatus.textContent,
+		'Default branch main found @ abcdef1.'
+	);
+});
+
+test('Option B direct branch switch opens mounted shared Dialog outside form, gates on consent, resets Automatic to Manual, and fails closed without Dialog', async () => {
+	function setupEditRuntime({
+		dialogImpl,
+		mountHost = true,
+		detachedHost = false,
+		initialPolicy = 'automatic',
+		nextBranch = 'develop',
+	}) {
+		const { doc, makeEvent } = createMiniDom();
+		const form = doc.createElement('form');
+		form.id = 'ran-booster-package-edit-form';
+		let submitted = 0;
+		form.requestSubmit = () => {
+			submitted += 1;
+			form.dispatchEvent(
+				makeEvent('submit', { bubbles: true, cancelable: true })
+			);
+		};
+		form.submit = () => {
+			submitted += 1;
+		};
+
+		const providerInput = doc.createElement('input');
+		providerInput.name = 'ran_booster[provider]';
+		providerInput.value = 'gh';
+		const repoInput = doc.createElement('input');
+		repoInput.name = 'ran_booster[repository]';
+		repoInput.value = 'owner/repo';
+		const fileInput = doc.createElement('input');
+		fileInput.name = 'ran_booster[file]';
+		fileInput.value = 'example/example.php';
+		const revInput = doc.createElement('input');
+		revInput.name = 'ran_booster[expected_source_revision]';
+		revInput.value = '4';
+		const policySelect = doc.createElement('select');
+		policySelect.className = 'ran-booster-deployment-policy-input';
+		policySelect.name = 'ran_booster[deployment_policy]';
+		policySelect.value = initialPolicy;
+		form.append(
+			providerInput,
+			repoInput,
+			fileInput,
+			revInput,
+			policySelect
+		);
+
+		const field = doc.createElement('div');
+		field.setAttribute('data-ran-booster-branch-field', '');
+		field.setAttribute('data-ran-booster-branch-context', 'edit');
+		field.setAttribute('data-ran-booster-branch-package-type', 'plugin');
+
+		const branchInput = doc.createElement('input');
+		branchInput.className = 'ran-booster-branch-input';
+		branchInput.name = 'ran_booster[branch]';
+		branchInput.setAttribute('form', form.id);
+		branchInput.value = nextBranch;
+
+		const preview = doc.createElement('div');
+		preview.setAttribute('data-ran-booster-branch-change-preview', '');
+		preview.setAttribute('data-ran-booster-saved-branch', 'main');
+		preview.setAttribute('data-ran-booster-branch-paused', '0');
+		preview.setAttribute('data-ran-booster-branch-working-copy', '0');
+		preview.setAttribute('data-ran-booster-branch-policy-disabled', '0');
+
+		const errorBox = doc.createElement('div');
+		errorBox.setAttribute('data-ran-booster-branch-switch-error', '');
+		errorBox.hidden = true;
+		const errorMsg = doc.createElement('p');
+		errorMsg.setAttribute(
+			'data-ran-booster-branch-switch-error-message',
+			''
+		);
+		errorBox.appendChild(errorMsg);
+
+		const switchBtn = doc.createElement('button');
+		switchBtn.setAttribute('data-ran-booster-branch-switch-trigger', '');
+		switchBtn.setAttribute('form', form.id);
+		switchBtn.textContent = 'Switch branch';
+
+		field.append(branchInput, preview, errorBox, switchBtn);
+		doc.body.append(form, field);
+
+		let dialogHost = null;
+		if (mountHost) {
+			dialogHost = doc.createElement('div');
+			dialogHost.hidden = true;
+			dialogHost.setAttribute(
+				'data-ran-booster-branch-switch-dialog-host',
+				''
+			);
+			if (!detachedHost) {
+				doc.body.appendChild(dialogHost);
+			}
+		}
+
+		const dialogs = [];
+		const win = {
+			scrollY: 120,
+			wp: { i18n: makeWpI18n() },
+			ranBoosterRepoPicker: {
+				ajaxUrl: '/wp-admin/admin-ajax.php',
+				branchSwitchPreflightAction:
+					'ran_booster_branch_switch_preflight',
+				branchNonce: 'branch-nonce',
+			},
+			ranBoosterOpenDialog: dialogImpl
+				? (trigger, body, options) =>
+						dialogImpl(trigger, body, options, dialogs)
+				: undefined,
+			ranBoosterNotice: {
+				create(intent) {
+					const host = doc.createElement('div');
+					host.setAttribute(
+						'data-ran-booster-ui-notice-intent',
+						intent
+					);
+					const content = doc.createElement('div');
+					host.appendChild(content);
+					return { host, content };
+				},
+			},
+			addEventListener() {},
+			removeEventListener() {},
+			async fetch() {
+				return {
+					ok: true,
+					async json() {
+						return {
+							success: true,
+							data: {
+								current_branch: 'main',
+								target_branch: nextBranch,
+								commit: 'abcdef1234567890abcdef1234567890abcdef12',
+								short_commit: 'abcdef1',
+								resets_to_manual: initialPolicy === 'automatic',
+								subdirectory_unverified: false,
+							},
+						};
+					},
+				};
+			},
+		};
+
+		vm.runInNewContext(releaseSource, {
+			window: win,
+			document: doc,
+			wp: win.wp,
+			URL,
+			URLSearchParams,
+			WeakSet,
+			WeakMap,
+			Set,
+			JSON,
+			setTimeout,
+			Event: class {
+				constructor(type, init = {}) {
+					this.type = type;
+					this.bubbles = Boolean(init.bubbles);
+				}
+			},
+			CustomEvent: class {
+				constructor(type, init = {}) {
+					this.type = type;
+					this.bubbles = Boolean(init.bubbles);
+				}
+			},
+		});
+
+		return {
+			doc,
+			form,
+			policySelect,
+			branchInput,
+			switchBtn,
+			errorBox,
+			errorMsg,
+			dialogHost,
+			dialogs,
+			makeEvent,
+			getSubmitted: () => submitted,
+		};
+	}
+
+	// 1. Happy path: connected host outside <form>, consent checkbox gate, Automatic -> Manual reset, canClose guarded while submitting.
+	let sawMountedInHost = false;
+	const okEnv = setupEditRuntime({
+		dialogImpl(trigger, body, options, dialogs) {
+			// Verify body & footer are already mounted in the connected hidden host outside <form>.
+			sawMountedInHost =
+				body.parentNode !== null &&
+				body.isConnected &&
+				!body.closest('form') &&
+				options.footer.parentNode === body.parentNode;
+			const handle = {
+				closed: false,
+				body,
+				options,
+				close() {
+					this.closed = true;
+					options.onClose?.();
+				},
+			};
+			dialogs.push(handle);
+			return handle;
+		},
+	});
+
+	const submitEv = okEnv.makeEvent('submit', {
+		submitter: okEnv.switchBtn,
+		bubbles: true,
+		cancelable: true,
+	});
+	okEnv.form.dispatchEvent(submitEv);
+	assert.equal(submitEv.defaultPrevented, true);
+	await new Promise((r) => setTimeout(r, 0));
+
+	assert.equal(okEnv.dialogs.length, 1);
+	assert.equal(
+		sawMountedInHost,
+		true,
+		'Dialog body and footer must be mounted in a connected hidden host outside <form> before ranBoosterOpenDialog is called.'
+	);
+	const dlg = okEnv.dialogs[0];
+	assert.equal(dlg.options.canClose(), true);
+
+	const confirmBtn = dlg.options.footer.querySelector(
+		'[data-ran-booster-branch-switch-dialog-confirm]'
+	);
+	const cancelBtn = dlg.options.footer.querySelector(
+		'[data-ran-booster-switch-dialog-cancel]'
+	);
+	const consentBox = dlg.body.querySelector(
+		'[data-ran-booster-switch-consent]'
+	);
+	assert.ok(confirmBtn);
+	assert.ok(cancelBtn);
+	assert.ok(consentBox);
+	assert.equal(confirmBtn.disabled, true);
+
+	consentBox.checked = true;
+	consentBox.dispatchEvent(okEnv.makeEvent('change'));
+	assert.equal(confirmBtn.disabled, false);
+
+	confirmBtn.click();
+	assert.equal(
+		dlg.options.canClose(),
+		false,
+		'Dialog must lock canClose while submitting.'
+	);
+	assert.equal(okEnv.policySelect.value, 'manual');
+	const confirmHidden = okEnv.form.querySelector(
+		'input[name="ran_booster[confirm_branch_switch]"]'
+	);
+	assert.ok(confirmHidden);
+	assert.equal(confirmHidden.value, '1');
+	assert.equal(okEnv.getSubmitted(), 1);
+
+	// 2. Fail closed when ranBoosterOpenDialog is missing (never submits unconfirmed!).
+	const missingDialogEnv = setupEditRuntime({ dialogImpl: null });
+	const evMissing = missingDialogEnv.makeEvent('submit', {
+		submitter: missingDialogEnv.switchBtn,
+	});
+	missingDialogEnv.form.dispatchEvent(evMissing);
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(evMissing.defaultPrevented, true);
+	assert.equal(missingDialogEnv.getSubmitted(), 0);
+	assert.equal(missingDialogEnv.errorBox.hidden, false);
+
+	// 3. Fail closed when ranBoosterOpenDialog returns null (never submits unconfirmed!).
+	const nullDialogEnv = setupEditRuntime({ dialogImpl: () => null });
+	const evNull = nullDialogEnv.makeEvent('submit', {
+		submitter: nullDialogEnv.switchBtn,
+	});
+	nullDialogEnv.form.dispatchEvent(evNull);
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(evNull.defaultPrevented, true);
+	assert.equal(nullDialogEnv.getSubmitted(), 0);
+	assert.equal(nullDialogEnv.errorBox.hidden, false);
+
+	// 4. Subdirectory-only edit (same branch main) does NOT open modal or intercept normal save!
+	const subEnv = setupEditRuntime({
+		dialogImpl: (_t, _b, _o, dialogs) => {
+			dialogs.push({});
+			return { close() {} };
+		},
+		nextBranch: 'main',
+	});
+	const saveBtn = subEnv.doc.createElement('button');
+	saveBtn.id = 'ran-booster-package-settings-save';
+	const evSub = subEnv.makeEvent('submit', { submitter: saveBtn });
+	subEnv.form.dispatchEvent(evSub);
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(evSub.defaultPrevented, false);
+	assert.equal(subEnv.dialogs.length, 0);
+});
+
+test('Switch to branch List branches renders tinted names-only list with Default badge, filters live, and populates target_branch', async () => {
+	const { doc, makeEvent } = createMiniDom();
+	const panel = doc.createElement('div');
+	panel.setAttribute('data-ran-booster-switch-to-branch-panel', '');
+	const form = doc.createElement('form');
+	form.className = 'ran-booster-release-return-form';
+	form.setAttribute(
+		'data-ran-booster-return-preflight-url',
+		'/wp-admin/admin-ajax.php'
+	);
+	form.setAttribute(
+		'data-ran-booster-return-list-action',
+		'ran_booster_branch_return_list'
+	);
+	form.setAttribute('data-ran-booster-return-preflight-nonce', 'ret-nonce');
+
+	const expectedType = doc.createElement('input');
+	expectedType.name = 'expected_type';
+	expectedType.value = 'plugin';
+	const expectedId = doc.createElement('input');
+	expectedId.name = 'expected_identifier';
+	expectedId.value = 'example/example.php';
+	const expectedRev = doc.createElement('input');
+	expectedRev.name = 'expected_source_revision';
+	expectedRev.value = '3';
+
+	const targetInput = doc.createElement('input');
+	targetInput.name = 'target_branch';
+	const listBtn = doc.createElement('button');
+	listBtn.setAttribute('data-ran-booster-return-branch-list', '');
+	listBtn.textContent = 'List branches';
+
+	const pickerPanel = doc.createElement('div');
+	pickerPanel.setAttribute('data-ran-booster-return-branch-picker-panel', '');
+	pickerPanel.hidden = true;
+	const filterInput = doc.createElement('input');
+	filterInput.setAttribute('data-ran-booster-branch-picker-filter', '');
+	const statusEl = doc.createElement('div');
+	statusEl.setAttribute('data-ran-booster-branch-picker-status', '');
+	statusEl.hidden = true;
+	const listEl = doc.createElement('ul');
+	listEl.setAttribute('data-ran-booster-branch-picker-list', '');
+	listEl.hidden = true;
+	pickerPanel.append(filterInput, statusEl, listEl);
+
+	form.append(
+		expectedType,
+		expectedId,
+		expectedRev,
+		targetInput,
+		listBtn,
+		pickerPanel
+	);
+	panel.appendChild(form);
+	doc.body.appendChild(panel);
+
+	const fetchCalls = [];
+	const win = {
+		wp: { i18n: makeWpI18n() },
+		addEventListener() {},
+		removeEventListener() {},
+		async fetch(url, init) {
+			fetchCalls.push(new URLSearchParams(init.body));
+			return {
+				ok: true,
+				async json() {
+					return {
+						successful: true,
+						code: 'ready',
+						data: {
+							branches: ['main', 'staging', 'feature/a'],
+							default_branch: 'main',
+							partial: false,
+							message: '',
+						},
+					};
+				},
+			};
+		},
+	};
+
+	vm.runInNewContext(releaseSource, {
+		window: win,
+		document: doc,
+		wp: win.wp,
+		URL,
+		URLSearchParams,
+		WeakSet,
+		WeakMap,
+		Set,
+		JSON,
+		setTimeout,
+		Event: class {
+			constructor(type, init = {}) {
+				this.type = type;
+				this.bubbles = Boolean(init.bubbles);
+			}
+		},
+		CustomEvent: class {
+			constructor(type, init = {}) {
+				this.type = type;
+				this.bubbles = Boolean(init.bubbles);
+			}
+		},
+	});
+
+	const submitEv = makeEvent('submit', { submitter: listBtn });
+	form.dispatchEvent(submitEv);
+	assert.equal(submitEv.defaultPrevented, true);
+	await new Promise((r) => setTimeout(r, 0));
+
+	assert.equal(fetchCalls.length, 1);
+	assert.equal(fetchCalls[0].get('action'), 'ran_booster_branch_return_list');
+	assert.equal(pickerPanel.hidden, false);
+	assert.equal(listEl.children.length, 3);
+	assert.ok(
+		listEl.querySelector(
+			'[data-ran-booster-branch-option="main"] .ran-booster-branch-picker__default'
+		)
+	);
+
+	filterInput.value = 'stag';
+	filterInput.dispatchEvent(makeEvent('input'));
+	assert.equal(listEl.children.length, 1);
+
+	const stagBtn = listEl.querySelector(
+		'[data-ran-booster-branch-option="staging"]'
+	);
+	stagBtn.click();
+	assert.equal(targetInput.value, 'staging');
+	assert.equal(pickerPanel.hidden, true);
+});

@@ -106,6 +106,13 @@
 			delete form.dataset.ranBoosterSourceUnsavedGuardBound;
 			delete form.dataset.ranBoosterSaveAndCheckBound;
 			document
+				.querySelectorAll?.('.ran-booster-deployment-policy-field')
+				.forEach(function (field) {
+					if (field.dataset) {
+						delete field.dataset.ranBoosterOperationControlsBound;
+					}
+				});
+			document
 				.querySelectorAll?.('[data-ran-booster-save-and-check]')
 				.forEach(function (button) {
 					if (button.dataset) {
@@ -122,6 +129,7 @@
 		}
 		initPackageLeaveGuard();
 		if (restored) {
+			initPackageOperationControls();
 			initPackageSourceUnsavedGuard();
 			initPackageSaveAndCheck();
 			initReadoptShortcuts();
@@ -1407,7 +1415,7 @@
 
 	function initPackageOperationControls() {
 		document
-			.querySelectorAll('.ran-booster-deployment-policy-field')
+			.querySelectorAll?.('.ran-booster-deployment-policy-field')
 			.forEach(function (field) {
 				if (
 					field.dataset?.ranBoosterOperationControlsBound === 'true'
@@ -1426,6 +1434,11 @@
 				);
 				const notice = (operation ?? field).querySelector(
 					'[data-ran-booster-local-development-warning]'
+				);
+				const releaseNotImmutableWarning = (
+					operation ?? field
+				).querySelector(
+					'[data-ran-booster-release-not-immutable-warning]'
 				);
 				const reinstall =
 					operation?.querySelector?.(
@@ -1451,6 +1464,33 @@
 				const sync = function () {
 					if (notice) {
 						notice.hidden = select.value === 'disabled';
+					}
+					if (releaseNotImmutableWarning) {
+						const hideReleaseWarning = select.value !== 'automatic';
+						releaseNotImmutableWarning.hidden = hideReleaseWarning;
+						if (releaseNotImmutableWarning.id) {
+							const describedBy = (
+								select.getAttribute?.('aria-describedby') || ''
+							)
+								.trim()
+								.split(/\s+/)
+								.filter(
+									(id) =>
+										id !== '' &&
+										id !== releaseNotImmutableWarning.id
+								);
+							if (!hideReleaseWarning) {
+								describedBy.push(releaseNotImmutableWarning.id);
+							}
+							if (describedBy.length > 0) {
+								select.setAttribute?.(
+									'aria-describedby',
+									describedBy.join(' ')
+								);
+							} else {
+								select.removeAttribute?.('aria-describedby');
+							}
+						}
 					}
 					if (save) {
 						save.disabled = select.value !== 'disabled';

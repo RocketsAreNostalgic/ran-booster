@@ -27,6 +27,7 @@ use RAN\RepositoryProvider\GitReferenceSyntax;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
@@ -588,11 +589,29 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 							'provider'  => (string) $package->get_provider_code(),
 						)
 					);
+					if ( 'repository_identity_changed' === $unavailable->failure?->reason ) {
+						return new ReleaseTrackingPreflight( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $configuration->package_root(), reason_code: 'repository_identity_changed' );
+					}
 					$this->record_lookup_failure( $unavailable, $repository, $provider );
 					continue;
 				} catch ( RepositoryReleaseInspectionRejected $rejection ) {
 					return RepositoryReleaseInspectionRejected::INCOMPATIBLE === $rejection->reason && in_array( $rejection->detail, array( 'digest_missing', 'package_asset_missing', 'package_asset_ambiguous', 'package_header_missing', 'package_header_invalid', 'package_header_ambiguous', 'release_version_mismatch' ), true )
 						? new ReleaseTrackingPreflight( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, $configuration->package_root(), reason_code: $rejection->detail ) : null;
+				} catch ( Throwable $failure ) {
+					if ( $failure instanceof ProviderRequestFailed ) {
+						BoosterLogger::log_provider_failure(
+							'release read failed',
+							$failure,
+							array(
+								'operation' => 'inspect_release',
+								'provider'  => (string) $package->get_provider_code(),
+							)
+						);
+						if ( 'repository_identity_changed' === $failure->failure->reason ) {
+							return new ReleaseTrackingPreflight( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $configuration->package_root(), reason_code: 'repository_identity_changed' );
+						}
+					}
+					return null;
 				}
 			}
 			if ( null === $inspection || null === $repository ) {
@@ -1157,9 +1176,10 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			$reason = 'check_not_observed';
 		}
 		// The v1 report keeps its original failure code; newer runtimes qualify its matching observation.
-		$limited = 'failed' === $status && in_array( $reason, array( 'release_list_failed', 'candidate_inspection_failed' ), true ) && 'rate_limited' === ( $observed['reason'] ?? null );
-		$version = is_string( $report['candidate_version'] ?? null ) ? ReleaseTrackingPreflight::detail( explode( '+', $report['candidate_version'], 2 )[0] ) : '';
-		$code    = match ( true ) {
+		$limited   = 'failed' === $status && ( 'rate_limited' === $reason || ( in_array( $reason, array( 'release_list_failed', 'candidate_inspection_failed' ), true ) && 'rate_limited' === ( $observed['reason'] ?? null ) ) );
+		$qualified = 'failed' === $status && in_array( $reason, array( 'release_list_failed', 'candidate_inspection_failed' ), true ) && 'repository_identity_changed' === ( $observed['reason'] ?? null ) ? 'repository_identity_changed' : $reason;
+		$version   = is_string( $report['candidate_version'] ?? null ) ? ReleaseTrackingPreflight::detail( explode( '+', $report['candidate_version'], 2 )[0] ) : '';
+		$code      = match ( true ) {
 			'cooldown_active' === $reason => 'refresh_recent',
 			'policy_forced_off' === $reason => 'refresh_skipped_forced_off',
 			'policy_disabled' === $reason => 'refresh_skipped_disabled',
@@ -1179,7 +1199,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			$code,
 			'Published release information was not offered.',
 			detail: 'refresh_newer_while_off' === $code ? $version : '',
-			check_reason: $limited ? 'rate_limited' : $reason
+			check_reason: $limited ? 'rate_limited' : $qualified
 		);
 	}
 

@@ -1997,14 +1997,12 @@ final class PackageStatusProjection {
 
 		$total_count = count( $gates );
 		$is_ready    = $passed_count === $total_count && array() === $warnings;
-		$badge_label = $is_ready
-			? __( 'Ready', 'ran-booster' )
-			: sprintf(
-				/* translators: 1: number of passing release readiness gates, 2: total number of shown gates (7 or 8). */
-				__( '%1$d of %2$d ready', 'ran-booster' ),
-				$passed_count,
-				$total_count
-			);
+		$badge_label = sprintf(
+			/* translators: 1: number of passing release readiness gates, 2: total number of shown gates (7 or 8). */
+			__( '%1$d of %2$d ready', 'ran-booster' ),
+			$passed_count,
+			$total_count
+		);
 		$badge_intent = $is_ready ? 'stable' : ( $has_error ? 'high' : 'medium' );
 
 		return array(
@@ -2226,19 +2224,24 @@ final class PackageStatusProjection {
 			'provider_failed',
 			'provider_repository_missing',
 			'provider_repository_changed',
+			'repository_identity_changed',
 			'provider_unreachable',
 		);
 		if ( 'refresh_check_failed' === $check_code
 			|| in_array( $failure_code, $access_failure_codes, true )
 			|| in_array( $failure_reason, $access_failure_codes, true )
 			|| in_array( $check_reason, $access_failure_codes, true ) ) {
-			$state   = in_array( $failure_code, array( 'provider_repository_missing', 'provider_repository_changed' ), true )
+			$identity_changed = 'provider_repository_changed' === $failure_code
+				|| 'repository_identity_changed' === $failure_code
+				|| 'repository_identity_changed' === $failure_reason
+				|| 'repository_identity_changed' === $check_reason;
+			$state            = $identity_changed || 'provider_repository_missing' === $failure_code
 				? 'is-error'
 				: 'is-warning';
-			$message = $provider_access_reason ?? match ( true ) {
+			$message          = $provider_access_reason ?? match ( true ) {
 				'operation_in_progress' === $failure_reason => __( 'Another deployment is still running or needs attention.', 'ran-booster' ),
 				'provider_repository_missing' === $failure_code => __( 'The configured repository could not be found on the Git provider.', 'ran-booster' ),
-				'provider_repository_changed' === $failure_code => __( 'The live repository no longer matches the saved repository identity.', 'ran-booster' ),
+				$identity_changed => __( 'The live repository no longer matches the saved repository identity.', 'ran-booster' ),
 				default => __( 'Booster could not finish the repository check. Try again.', 'ran-booster' ),
 			};
 			return $make( 'repository_access', $state, $message );

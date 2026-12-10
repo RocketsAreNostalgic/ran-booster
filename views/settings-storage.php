@@ -139,16 +139,27 @@ $storage_self_config_warning = __( 'When you configure credential storage yourse
 							<p><strong><?php esc_html_e( 'Permanent reset:', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Restore the matching ran-booster-store.json and database key from the same backup first if they are available. Resetting abandons every repository credential and webhook secret that cannot be recovered from that matching pair.', 'ran-booster' ); ?></p>
 							<p class="description"><?php esc_html_e( 'A Transporter Blueprint is not a complete credential backup. It may transfer selected repository credentials for applicable package rows, including explicit credential-only recovery for an already-managed package, but it never contains webhook secrets.', 'ran-booster' ); ?></p>
 							<?php if ( $storage_can_reset ) { ?>
-								<form class="ran-booster-onboarding__storage-actions" method="post" action="<?php echo esc_url( $secrets_storage['action_url'] ); ?>">
+								<?php
+								$storage_reset_phrase    = (string) $storage_recovery['reset_confirmation'];
+								$storage_reset_has_error = 'storage_reset_request_invalid' === $storage_reason_code;
+								/* translators: %s is the exact confirmation phrase the administrator must type. */
+								$storage_reset_error_message = sprintf( __( 'Type %s exactly to confirm resetting credential storage.', 'ran-booster' ), $storage_reset_phrase );
+								$storage_reset_describedby   = $storage_reset_has_error
+									? 'ran-booster-reset-confirmation-error ran-booster-reset-confirmation-help'
+									: 'ran-booster-reset-confirmation-help';
+								?>
+								<form class="ran-booster-onboarding__storage-actions ran-booster-settings-field" method="post" action="<?php echo esc_url( $secrets_storage['action_url'] ); ?>" novalidate data-ran-booster-storage-reset-form>
 									<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-reset-empty-storage' ); ?>
 									<input type="hidden" name="ran_booster[action]" value="reset-empty-storage">
 									<label for="ran-booster-reset-confirmation">
 										<?php
 										// translators: %s is the exact confirmation phrase the administrator must type.
-										echo esc_html( sprintf( __( 'Type %s to confirm:', 'ran-booster' ), $storage_recovery['reset_confirmation'] ) );
+										echo esc_html( sprintf( __( 'Type %s to confirm (required)', 'ran-booster' ), $storage_reset_phrase ) );
 										?>
 									</label>
-									<input id="ran-booster-reset-confirmation" type="text" name="ran_booster[reset_confirmation]" required autocomplete="off" pattern="<?php echo esc_attr( $storage_recovery['reset_confirmation'] ); ?>">
+									<input id="ran-booster-reset-confirmation" type="text" name="ran_booster[reset_confirmation]" required autocomplete="off" pattern="<?php echo esc_attr( $storage_reset_phrase ); ?>" data-ran-booster-reset-confirmation="<?php echo esc_attr( $storage_reset_phrase ); ?>" data-error-target="ran-booster-reset-confirmation-error" data-error-message="<?php echo esc_attr( $storage_reset_error_message ); ?>" aria-describedby="<?php echo esc_attr( $storage_reset_describedby ); ?>"<?php echo $storage_reset_has_error ? ' aria-invalid="true" autofocus' : ''; ?>>
+									<p id="ran-booster-reset-confirmation-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="reset_confirmation"<?php echo $storage_reset_has_error ? '' : ' hidden'; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php echo esc_html( $storage_reset_has_error ? $storage_reset_error_message : '' ); ?></span></p>
+									<p id="ran-booster-reset-confirmation-help" class="description"><?php esc_html_e( 'Match uppercase letters and spaces exactly.', 'ran-booster' ); ?></p>
 									<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"><?php esc_html_e( 'Reset credential storage', 'ran-booster' ); ?></button>
 								</form>
 							<?php } else { ?>

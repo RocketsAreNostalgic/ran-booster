@@ -118,7 +118,9 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( '<strong>Git provider unavailable.</strong>', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Git provider unavailable.</div>', $html );
+		self::assertStringNotContainsString( '<strong>Git provider unavailable.</strong>', $html );
+		self::assertMatchesRegularExpression( '~<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Git provider unavailable\.</div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>~', $html );
 		self::assertStringContainsString( '<code>temporarily-offline</code>', $html );
 		self::assertStringContainsString( '<code>owner/exact-repository</code>', $html );
 		self::assertStringContainsString( '<code>stable-provider-id</code>', $html );
@@ -226,7 +228,8 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
 		$html = (string) ob_get_clean();
 
-		self::assertSame( 1, substr_count( $html, '<strong>Git provider unavailable.</strong>' ) );
+		self::assertSame( 1, substr_count( $html, '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Git provider unavailable.</div>' ) );
+		self::assertStringNotContainsString( '<strong>Git provider unavailable.</strong>', $html );
 		self::assertStringContainsString( 'GitHub is unavailable because &lt;alpha&gt; could not load.', $html );
 		self::assertStringNotContainsString( '<alpha>', $html );
 		self::assertStringNotContainsString( 'until its Git provider is registered again', $html );

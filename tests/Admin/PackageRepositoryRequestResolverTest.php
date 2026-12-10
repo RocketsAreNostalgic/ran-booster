@@ -1036,4 +1036,84 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 			}
 		};
 	}
+
+	public function test_list_branches_requires_optional_capability_and_enforces_expected_repository_id(): void {
+		$without_lister = $this->resolving_provider(
+			new RepositoryDescriptor( ProviderCode::parse( 'bb' ), 'owner/repo', 'repo', 'repo-1', false, 'main', null )
+		);
+		$resolver_no    = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $without_lister ) ) );
+
+		try {
+			$resolver_no->list_branches(
+				array(
+					'provider'   => 'bb',
+					'repository' => 'owner/repo',
+				)
+			);
+			self::fail( 'Expected UnsupportedProviderCapability when provider does not implement RepositoryBranchLister.' );
+		} catch ( \RAN\RepositoryProvider\UnsupportedProviderCapability ) {
+			self::assertNull( $without_lister->request, 'Missing capability must fail before resolving the repository.' );
+		}
+
+		$descriptor = new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repo', 'repo', 'repo-42', false, 'main', null );
+		$lister     = new class( $descriptor ) implements RepositoryProvider, \RAN\RepositoryProvider\RepositoryBranchLister {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			public ?\RAN\RepositoryProvider\RepositoryBranchListRequest $list_request = null;
+
+			public function __construct( private RepositoryDescriptor $descriptor ) {
+			}
+
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
+			}
+
+			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
+				unset( $request );
+				return $this->descriptor;
+			}
+
+			public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
+				unset( $request );
+				return new \RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive( 'https://example.test/unused.zip', str_repeat( 'a', 40 ) );
+			}
+
+			public function list_branches( \RAN\RepositoryProvider\RepositoryBranchListRequest $request ): \RAN\RepositoryProvider\RepositoryBranchListResult {
+				$this->list_request = $request;
+				return new \RAN\RepositoryProvider\RepositoryBranchListResult(
+					array( 'main', 'develop', 'release/1.0' ),
+					null,
+					\RAN\RepositoryProvider\RepositoryBranchListResult::LIMIT
+				);
+			}
+		};
+		$resolver   = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $lister ) ) );
+
+		$listed = $resolver->list_branches(
+			array(
+				'provider'               => 'gh',
+				'repository'             => 'owner/repo',
+				'provider_repository_id' => 'repo-42',
+			)
+		);
+		self::assertSame( 'gh', $listed['provider'] );
+		self::assertSame( 'owner/repo', $listed['repository'] );
+		self::assertSame( 'repo-42', $listed['provider_repository_id'] );
+		self::assertSame( array( 'main', 'develop', 'release/1.0' ), $listed['branches'] );
+		self::assertSame( 'main', $listed['default_branch'], 'Default branch falls back to verified descriptor default when result omits it.' );
+		self::assertTrue( $listed['partial'] );
+		self::assertSame( \RAN\RepositoryProvider\RepositoryBranchListResult::LIMIT, $listed['partial_reason'] );
+		self::assertNotNull( $lister->list_request );
+		self::assertSame( 'repo-42', $lister->list_request->repository->provider_repository_id );
+
+		$this->expectException( RuntimeException::class );
+		$this->expectExceptionCode( PackageRepositoryRequestResolver::CODE_REPOSITORY_IDENTITY_MISMATCH );
+		$resolver->list_branches(
+			array(
+				'provider'               => 'gh',
+				'repository'             => 'owner/repo',
+				'provider_repository_id' => 'different-repo-id',
+			)
+		);
+	}
 }

@@ -111,10 +111,12 @@ final class LocalDevelopmentNoticeSlotTest extends TestCase {
 		$html = $this->render_create( $package_view, true, true );
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-development-safety' ) );
 		self::assertStringContainsString( 'data-ran-booster-notice-state="local-development-install-v1"', $html );
-		self::assertStringContainsString( 'Local development detected', $html );
-		self::assertStringContainsString( 'Booster can still download and replace managed plugins and themes on this site. Disable updates for packages you’re editing.', $html );
-		self::assertStringContainsString( 'page=ran-booster&amp;tab=documentation#ran-booster-file-protection">Learn about local development</a>', $html );
-		self::assertMatchesRegularExpression( '~</p>\s*</div>\s*<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text">[^<]+</span></button>\s*<svg class="ran-wp-ui-notice__icon"~', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Local development detected</div>', $html );
+		self::assertStringContainsString( '<p>Booster can still download and replace managed plugins and themes on this site. Disable updates for packages you’re editing.</p>', $html );
+		self::assertMatchesRegularExpression( '~<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>\s*<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="https://example\.test/wp-admin/admin\.php\?page=ran-booster&amp;tab=documentation#ran-booster-file-protection">Learn about local development</a>\s*</div>~', $html );
+		self::assertStringNotContainsString( '<p><strong>Local development detected</strong></p>', $html );
+		self::assertStringNotContainsString( 'ran-booster-standalone-link-row', $html );
+		self::assertMatchesRegularExpression( '~<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Local development detected</div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>[^<]+</p>\s*</div>\s*<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>\s*<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="[^"]+">Learn about local development</a>\s*</div>\s*<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text">[^<]+</span></button>\s*<svg class="ran-wp-ui-notice__icon"~', $html );
 		// Field-level warning remains intact.
 		self::assertStringContainsString( 'Making local edits? Choose Disabled.', $html );
 

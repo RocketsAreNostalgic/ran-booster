@@ -130,6 +130,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 				'wp_ajax_ran_booster_release_switch_preflight',
 				'wp_ajax_ran_booster_branch_return_preflight',
 				'wp_ajax_ran_booster_branch_return_lookup',
+				'wp_ajax_ran_booster_branch_return_list',
 				'wp_ajax_ran_booster_managed_release_list_candidates',
 				'wp_ajax_ran_booster_managed_release_inspect',
 			),

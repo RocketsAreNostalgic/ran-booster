@@ -70,6 +70,10 @@ ob_start();
 			<?php require __DIR__ . '/branch-readiness.php'; ?>
 		<?php } ?>
 		<?php
+		$source_settings_package_type  = isset( $package_view ) && is_object( $package_view ) && is_callable( array( $package_view, 'get_type' ) ) && 'theme' === $package_view->get_type()
+			? 'theme'
+			: 'plugin';
+		$branch_field_has_no_js_result = \RAN\Admin\PackageAdminController::has_branch_field_result( ( $is_package_edit ? 'edit:' : 'create:' ) . $source_settings_package_type );
 		ob_start();
 		?>
 		<fieldset class="ran-booster-branch-settings">
@@ -95,6 +99,7 @@ ob_start();
 			$branch_settings_subdirectory_changed = $branch_settings_current_subdirectory !== $branch_settings_saved_subdirectory;
 			$branch_settings_open                 = $branch_settings_branch_changed
 				|| $branch_settings_subdirectory_changed
+				|| $branch_field_has_no_js_result
 				|| true === ( $branch_settings_has_error ?? false )
 				|| str_contains( $branch_settings_fields_html, 'aria-invalid="true"' );
 			?>
@@ -111,6 +116,7 @@ ob_start();
 			<?php
 		} else {
 			$branch_advanced_open = ! empty( $has_subdirectory_error )
+				|| $branch_field_has_no_js_result
 				|| ( isset( $subdirectory_value ) && is_string( $subdirectory_value ) && '' !== trim( $subdirectory_value ) )
 				|| str_contains( $branch_settings_fields_html, 'aria-invalid="true"' );
 			?>
@@ -251,3 +257,6 @@ $update_source_footer_html = trim( (string) ob_get_clean() );
 		</div>
 	</details>
 </div>
+<?php if ( ! $release_managed ) { ?>
+<div hidden data-ran-booster-branch-switch-dialog-host></div>
+<?php } ?>

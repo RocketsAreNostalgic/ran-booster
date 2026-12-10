@@ -141,6 +141,7 @@ final class PackageFieldsLocalisationTest extends TestCase {
 		);
 		self::assertStringContainsString( 'Credential (for example, a personal access token)', $github );
 		self::assertStringContainsString( 'Reads the repository. Needs Contents: read.', $github );
+		self::assertMatchesRegularExpression( '/<option value=""\s+selected="selected">Default \/ public repository<\/option>/', $github );
 
 		$bitbucket = $this->render(
 			'credential.php',

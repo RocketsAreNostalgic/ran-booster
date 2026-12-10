@@ -179,7 +179,8 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		$provider  = new BranchChangeSaveProvider( default_branch: 'main' );
 		$providers = new ProviderRegistry( array( $provider ) );
 
-		// Stored on 'develop'; blank branch resolves to repository default 'main' -> installs 'main'.
+		// Stored on 'develop'; blank branch resolves to repository default 'main'.
+		// First submit without signed confirmation refuses and records switch_confirm for 'main'.
 		$plugin_diff      = $this->plugin( branch: 'develop' );
 		$coordinator_diff = new BranchChangeSaveCoordinator();
 		$dashboard_diff   = $this->dashboard( $coordinator_diff, $plugin_diff );
@@ -191,7 +192,7 @@ final class PackageBranchChangeSaveTest extends TestCase {
 			providers: $providers
 		);
 
-		$redirect_diff = $controller_diff->manage(
+		$unconfirmed_diff = $controller_diff->manage(
 			$dashboard_diff,
 			'edit-plugin',
 			$this->edit_input(
@@ -203,8 +204,35 @@ final class PackageBranchChangeSaveTest extends TestCase {
 			),
 			true
 		);
+		self::assertFalse( $unconfirmed_diff );
+		self::assertSame( 0, $coordinator_diff->calls );
+		self::assertSame( 'develop', $plugin_diff->get_branch() );
+		$confirm_state = PackageAdminController::take_branch_field_result( 'edit:plugin' );
+		self::assertIsArray( $confirm_state );
+		self::assertSame( 'switch_confirm', $confirm_state['mode'] );
+		self::assertSame( 'main', $confirm_state['data']['target_branch'] );
+
+		// Re-submitting with the signed commit-bound confirmation installs 'main' pinned to the reviewed commit.
+		$redirect_diff = $controller_diff->manage(
+			$dashboard_diff,
+			'edit-plugin',
+			$this->edit_input(
+				'plugin',
+				array(
+					'branch'                        => '',
+					'expected_branch'               => 'develop',
+					'confirm_branch_switch'         => '1',
+					'confirmed_branch'              => (string) $confirm_state['data']['target_branch'],
+					'confirmed_commit'              => (string) $confirm_state['data']['commit'],
+					'confirmed_subdirectory'        => (string) $confirm_state['data']['subdirectory'],
+					'confirmed_branch_switch_nonce' => (string) $confirm_state['data']['confirm_nonce'],
+				)
+			),
+			true
+		);
 		self::assertIsString( $redirect_diff );
 		self::assertSame( 1, $coordinator_diff->calls );
+		self::assertSame( 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', $coordinator_diff->last_command?->selected_commit );
 		self::assertSame( 'main', $plugin_diff->get_branch() );
 		self::assertSame( 'edit-installed', $this->redirect_query( $redirect_diff )['ran_booster_result'] );
 
@@ -1826,7 +1854,8 @@ final class BranchChangeSaveProvider implements RepositoryProvider {
 			ProviderCode::parse( 'gh' ),
 			'GitHub',
 			'https://github.com/',
-			'Owner'
+			'Owner',
+			archive_api_version: 2
 		);
 	}
 

@@ -390,6 +390,30 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		);
 	}
 
+	public function test_reset_confirmation_preserves_extra_spaces_so_relaxed_input_cannot_authorize_reset(): void {
+		foreach ( array( 'RESET  STORAGE', ' RESET STORAGE ' ) as $invalid_phrase ) {
+			$_POST       = array(
+				'ran_booster' => array(
+					'action'             => 'reset-empty-storage',
+					'reset_confirmation' => $invalid_phrase,
+				),
+			);
+			$provisioner = new SetupActionProvisioner(
+				SecretsStorageProvisioningResult::manual_required(
+					'storage_reset_request_invalid',
+					'The empty-storage reset request is invalid. Review the current storage state and try again.'
+				)
+			);
+
+			$this->dispatcher( $this->createStub( Dashboard::class ), $provisioner )->dispatch_post_requests();
+
+			self::assertSame( array( $invalid_phrase ), $provisioner->reset_confirmations );
+			$real_provisioner = new SecretsStorageProvisioner();
+			$refused          = $real_provisioner->reset_orphaned_storage( $invalid_phrase );
+			self::assertSame( 'storage_reset_request_invalid', $refused->code() );
+		}
+	}
+
 	public function test_get_cannot_reset_storage(): void {
 		$_SERVER['REQUEST_METHOD'] = 'GET';
 		$_POST                     = array(

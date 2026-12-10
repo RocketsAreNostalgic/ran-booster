@@ -87,6 +87,48 @@ class Booster {
 			$this->service_callback( 'RAN\Admin\RepositoryPickerController', 'handle' )
 		);
 		add_action(
+			'wp_ajax_' . \RAN\Admin\PackageAdminController::BRANCH_LIST_AJAX_ACTION,
+			function (): void {
+				$this->service( \RAN\Admin\PackageAdminController::class )->handle_list_branches();
+			}
+		);
+		add_action(
+			'wp_ajax_' . \RAN\Admin\PackageAdminController::BRANCH_LOOKUP_AJAX_ACTION,
+			function (): void {
+				$this->service( \RAN\Admin\PackageAdminController::class )->handle_lookup_branch();
+			}
+		);
+		add_action(
+			'wp_ajax_' . \RAN\Admin\PackageAdminController::BRANCH_SWITCH_PREFLIGHT_AJAX_ACTION,
+			function (): void {
+				$this->service( \RAN\Admin\PackageAdminController::class )->handle_branch_switch_preflight();
+			}
+		);
+		\RAN\Admin\ReleaseManagement\ReleaseManagementControls::configure_branch_lister(
+			function ( string $provider_code ): bool {
+				$registry = $this->service( \RAN\RepositoryProvider\ProviderRegistry::class );
+				if ( ! $registry instanceof \RAN\RepositoryProvider\ProviderRegistry ) {
+					return false;
+				}
+				$provider = $registry->all()[ $provider_code ] ?? null;
+				return $provider instanceof \RAN\RepositoryProvider\RepositoryBranchLister;
+			},
+			function ( string $type, string $identifier, int $revision ): array {
+				$controller = $this->service( \RAN\Admin\PackageAdminController::class );
+				if ( ! $controller instanceof \RAN\Admin\PackageAdminController ) {
+					return array(
+						'success' => false,
+						'status'  => 503,
+						'data'    => array(
+							'reason'  => 'service_unavailable',
+							'message' => __( 'Booster could not list branches right now. Try again later.', 'ran-booster' ),
+						),
+					);
+				}
+				return $controller->list_package_branches( $type, $identifier, $revision );
+			}
+		);
+		add_action(
 			'wp_ajax_' . \RAN\Admin\DevelopmentSafetyNoticeController::AJAX_ACTION,
 			$this->service_callback( \RAN\Admin\DevelopmentSafetyNoticeController::class, 'handle' )
 		);
@@ -1346,11 +1388,15 @@ class Booster {
 				'ran-booster-repository-picker',
 				'ranBoosterRepoPicker',
 				array(
-					'ajaxUrl'         => admin_url( 'admin-ajax.php' ),
-					'action'          => \RAN\Admin\RepositoryPickerController::AJAX_ACTION,
-					'nonce'           => wp_create_nonce( \RAN\Admin\RepositoryPickerController::NONCE_ACTION ),
-					'defaultProvider' => $package_settings['default_provider'],
-					'providers'       => $package_settings['providers'],
+					'ajaxUrl'                     => admin_url( 'admin-ajax.php' ),
+					'action'                      => \RAN\Admin\RepositoryPickerController::AJAX_ACTION,
+					'nonce'                       => wp_create_nonce( \RAN\Admin\RepositoryPickerController::NONCE_ACTION ),
+					'branchListAction'            => \RAN\Admin\PackageAdminController::BRANCH_LIST_AJAX_ACTION,
+					'branchLookupAction'          => \RAN\Admin\PackageAdminController::BRANCH_LOOKUP_AJAX_ACTION,
+					'branchSwitchPreflightAction' => \RAN\Admin\PackageAdminController::BRANCH_SWITCH_PREFLIGHT_AJAX_ACTION,
+					'branchNonce'                 => wp_create_nonce( \RAN\Admin\PackageAdminController::BRANCH_NONCE_ACTION ),
+					'defaultProvider'             => $package_settings['default_provider'],
+					'providers'                   => $package_settings['providers'],
 				)
 			);
 		}

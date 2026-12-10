@@ -115,7 +115,7 @@ if ( 'cleanup' === $panel_part ) {
 	<form id="<?php echo esc_attr( $form_id ); ?>" method="post" action="<?php echo esc_url( $model['form_action'] ); ?>" class="ran-booster-repository-webhook-management__cleanup-form" data-ran-booster-submit-busy<?php echo $form_attributes; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Exact Core Admin Interaction facade owns these form attributes. ?>>
 		<input type="hidden" name="action" value="<?php echo esc_attr( $model['admin_action'] ); ?>">
 		<input type="hidden" name="provider_code" value="<?php echo esc_attr( $model['provider_code'] ); ?>">
-		<input type="hidden" name="repository_id" value="<?php echo esc_attr( $model['repository_id'] ); ?>">
+		<input type="hidden" name="repository_id" value="<?php echo htmlspecialchars( (string) $model['repository_id'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like opaque repository IDs such as repo&amp;id or repo&#65;id survive browser attribute round-trip. ?>">
 		<input type="hidden" name="booster_credential_id" value="<?php echo esc_attr( $cleanup_credential_id ); ?>">
 		<input type="hidden" name="return_url" value="<?php echo esc_url( $model['return_url'] ); ?>">
 		<input type="hidden" name="ran_booster_confirmed" value="0" data-ran-booster-confirm-input>
@@ -171,7 +171,7 @@ $selected_credential_id   = $has_credential_error ? '' : ( $model['management_cr
 			<form id="<?php echo esc_attr( $form_id ); ?>" method="post" action="<?php echo esc_url( $model['form_action'] ); ?>" class="ran-booster-public-lookup-profile__form ran-booster-repository-webhook-management__form" novalidate data-ran-booster-submit-busy<?php echo $form_attributes; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Exact Core Admin Interaction facade owns these form attributes. ?>>
 				<input type="hidden" name="action" value="<?php echo esc_attr( $model['admin_action'] ); ?>">
 				<input type="hidden" name="provider_code" value="<?php echo esc_attr( $model['provider_code'] ); ?>">
-				<input type="hidden" name="repository_id" value="<?php echo esc_attr( $model['repository_id'] ); ?>">
+				<input type="hidden" name="repository_id" value="<?php echo htmlspecialchars( (string) $model['repository_id'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like opaque repository IDs such as repo&amp;id or repo&#65;id survive browser attribute round-trip. ?>">
 				<input type="hidden" name="return_url" value="<?php echo esc_url( $model['return_url'] ); ?>">
 				<input type="hidden" name="ran_booster_confirmed" value="0" data-ran-booster-confirm-input>
 				<div id="repository-webhook-management-error"></div>

@@ -46,7 +46,7 @@ $replacement_describedby = '' !== $replacement_error
 		}
 		foreach ( $confirm_action['hidden_fields'] as $field_name => $field_value ) {
 			?>
-			<input type="hidden" name="<?php echo esc_attr( $field_name ); ?>" value="<?php echo esc_attr( $field_value ); ?>">
+			<input type="hidden" name="<?php echo esc_attr( $field_name ); ?>" value="<?php echo htmlspecialchars( $field_value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like confirmation fields such as my-plugin/a&amp;b.php or repo&#65;id survive browser attribute round-trip. ?>">
 			<?php
 		}
 		foreach ( $confirm_action['descriptions'] as $description ) {

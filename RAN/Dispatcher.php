@@ -439,7 +439,7 @@ class Dispatcher {
 		}
 		$request      = wp_unslash( $request );
 		$confirmation = is_string( $request['reset_confirmation'] ?? null )
-			? sanitize_text_field( $request['reset_confirmation'] )
+			? $request['reset_confirmation']
 			: '';
 
 		try {

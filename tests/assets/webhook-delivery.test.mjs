@@ -952,9 +952,25 @@ test('submitting the webhook form without a management credential blocks submit,
 		stopImmediatePropagation() {},
 	});
 	assert.equal(secondPrevented, false);
+
+	select.value = '';
+	let noValidatePrevented = false;
+	page.dispatch('submit', {
+		target: form,
+		submitter: {
+			formNoValidate: true,
+			hasAttribute: (name) => name === 'formnovalidate',
+		},
+		preventDefault() {
+			noValidatePrevented = true;
+		},
+		stopImmediatePropagation() {},
+	});
+	assert.equal(noValidatePrevented, false);
+	assert.equal(indicator.hidden, true);
 });
 
-test('htmx swap with a server-rendered invalid management credential focuses the select', () => {
+test('htmx swap with a server-rendered invalid management credential focuses the select only inside the swapped region', () => {
 	const page = install();
 	let focusCount = 0;
 	const invalidSelect = {
@@ -974,8 +990,35 @@ test('htmx swap with a server-rendered invalid management credential focuses the
 	page.run();
 	assert.equal(focusCount, 1);
 
-	page.document.activeElement = { tagName: 'BUTTON' };
-	page.fire('htmx:afterSwap');
+	const otherButton = { tagName: 'BUTTON' };
+	page.document.activeElement = otherButton;
+	// An unrelated HTMX swap outside the webhook panel does not steal focus.
+	page.dispatch('htmx:afterSwap', {
+		detail: {
+			target: {
+				matches: () => false,
+				querySelector: () => null,
+				querySelectorAll: () => [],
+			},
+		},
+	});
+	assert.equal(focusCount, 1);
+	assert.equal(page.document.activeElement, otherButton);
+
+	// A swap that replaces the webhook panel itself focuses the invalid select.
+	page.dispatch('htmx:afterSwap', {
+		detail: {
+			target: {
+				matches: () => false,
+				querySelector: (selector) =>
+					selector ===
+					'#repository-webhook-management-saved-credential[aria-invalid="true"]'
+						? invalidSelect
+						: null,
+				querySelectorAll: () => [],
+			},
+		},
+	});
 	assert.equal(focusCount, 2);
 	assert.equal(page.document.activeElement, invalidSelect);
 });

@@ -461,6 +461,12 @@
 		if (form?.id !== FORM_ID) {
 			return;
 		}
+		if (
+			event.submitter?.formNoValidate ||
+			event.submitter?.hasAttribute?.('formnovalidate')
+		) {
+			return;
+		}
 		const select = form.querySelector?.('#' + CREDENTIAL_SELECT_ID);
 		if (!select || select.disabled || (select.value || '').trim() !== '') {
 			return;
@@ -531,7 +537,9 @@
 	// htmx paints a swap before it settles and fires htmx:load, so a result
 	// is claimed as soon as it is swapped in, before the server's warning
 	// style can be painted.
-	document.addEventListener('htmx:afterSwap', () => scan(document, true));
+	document.addEventListener('htmx:afterSwap', (event) =>
+		scan(event.detail?.target || document, true)
+	);
 	document.addEventListener('htmx:load', (event) =>
 		scan(event.detail?.elt, true)
 	);

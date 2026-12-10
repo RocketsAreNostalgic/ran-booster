@@ -53,7 +53,8 @@ $edit_projection          = isset( $package_edit_projection ) && is_array( $pack
 		true === ( $package_paused ?? false ),
 		isset( $package_return_args ) && is_array( $package_return_args ) ? $package_return_args : array(),
 		isset( $submitted_package ) && is_array( $submitted_package ) ? $submitted_package : null,
-		isset( $repository_branch_check_outcome ) && is_string( $repository_branch_check_outcome ) ? $repository_branch_check_outcome : null
+		isset( $repository_branch_check_outcome ) && is_string( $repository_branch_check_outcome ) ? $repository_branch_check_outcome : null,
+		true === ( $package_repository_identity_conflict ?? false )
 	);
 
 $provider_options                    = $edit_projection['provider_options'];
@@ -334,19 +335,13 @@ if ( count( $package_field_errors ) > 1 ) {
 					<?php } else { ?>
 						<a href="<?php echo esc_url( $repository_url ); ?>" class="ran-booster-repository-link" data-repository-base="<?php echo esc_attr( $stored_repository_url_base ); ?>" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'Open repository', 'ran-booster' ); ?><span class="screen-reader-text"> <?php echo esc_html( (string) $package->repository ); ?></span> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></a>
 					<?php } ?>
-					<?php if ( null !== $package_repository_detail_url ) { ?>
-						<?php if ( '' === trim( $stored_repository_url_base ) ) { ?>
-							<br>
-						<?php } ?>
-						<a href="<?php echo esc_url( $package_repository_detail_url ); ?>"><?php esc_html_e( 'Manage repository', 'ran-booster' ); ?></a>
-					<?php } ?>
-					<?php if ( null !== $package_provider_settings_url && '' !== $package_provider_label ) { ?>
-						<?php if ( null !== $package_repository_detail_url || '' === trim( $stored_repository_url_base ) ) { ?>
-							<br>
-						<?php } ?>
-						<a href="<?php echo esc_url( $package_provider_settings_url ); ?>"><?php echo esc_html( sprintf( /* translators: %s: Repository provider name. */ _x( 'Open %s settings', 'Repository provider settings link', 'ran-booster' ), $package_provider_label ) ); ?></a>
-					<?php } ?>
 				</p>
+				<?php if ( null !== $package_repository_detail_url ) { ?>
+					<div class="ran-booster-package-summary__meta ran-booster-standalone-link-row"><a href="<?php echo esc_url( $package_repository_detail_url ); ?>"><?php esc_html_e( 'Manage repository', 'ran-booster' ); ?></a></div>
+				<?php } ?>
+				<?php if ( null !== $package_provider_settings_url && '' !== $package_provider_label ) { ?>
+					<div class="ran-booster-package-summary__meta ran-booster-standalone-link-row"><a href="<?php echo esc_url( $package_provider_settings_url ); ?>"><?php echo esc_html( sprintf( /* translators: %s: Repository provider name. */ _x( 'Open %s settings', 'Repository provider settings link', 'ran-booster' ), $package_provider_label ) ); ?></a></div>
+				<?php } ?>
 		</div>
 		<div>
 			<p class="ran-booster-summary-grid__label">

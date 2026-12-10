@@ -1140,7 +1140,8 @@ final class PackageStatusProjection {
 		bool $package_paused,
 		array $package_return_args = array(),
 		?array $submitted_package = null,
-		?string $repository_branch_check_outcome = null
+		?string $repository_branch_check_outcome = null,
+		bool $repository_identity_conflict = false
 	): array {
 		$provider_options      = is_array( $package_provider_settings['providers'] ?? null ) ? $package_provider_settings['providers'] : array();
 		$default_provider_code = is_string( $package_provider_settings['default_provider'] ?? null ) ? $package_provider_settings['default_provider'] : '';
@@ -1446,10 +1447,16 @@ final class PackageStatusProjection {
 		$edit_readiness_reasons          = is_array( $edit_readiness_repository['reason_codes'] ?? null )
 			? $edit_readiness_repository['reason_codes']
 			: array();
-		$edit_readiness_repository_id    = AdminRoutes::repository_id( $edit_readiness_repository['repository_id'] ?? null );
+		$edit_identity_conflict          = $repository_identity_conflict
+			|| in_array( 'repository_identity_conflict', $edit_readiness_reasons, true )
+			|| ( is_array( $package_branch_readiness['identity_conflicts'] ?? null )
+				&& array() !== $package_branch_readiness['identity_conflicts'] );
+		$edit_readiness_repository_id    = $edit_identity_conflict
+			? ''
+			: AdminRoutes::repository_id( $edit_readiness_repository['repository_id'] ?? null );
 		$edit_push_repository_id         = '' !== $edit_readiness_repository_id
 			? $edit_readiness_repository_id
-			: ( ! in_array( 'repository_identity_conflict', $edit_readiness_reasons, true )
+			: ( ! $edit_identity_conflict
 				? (string) ( $package->get_provider_repository_id() ?? '' )
 				: '' );
 		$package_repository_detail_url   = PackagePagePresenter::repository_detail_url( $admin_url, $stored_provider_code, $edit_push_repository_id, ! $provider_unavailable );

@@ -11,11 +11,31 @@ use DOMDocument;
 use DOMXPath;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\AdminTabRegistry;
 use RAN\Admin\PackagePagePresenter;
+use RAN\Admin\ProviderDocumentationPresenter;
+use RAN\Admin\ProviderSettingsPresenter;
+use RAN\Booster;
+use RAN\Dashboard;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;
+use RAN\PackageSource;
 use RAN\Plugin;
+use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
+use RAN\Secrets\SecretsFile;
+use RAN\Storage\CredentialUsageReader;
+use RAN\Storage\Database;
+use RAN\Storage\PluginNotFound;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeRepository;
+use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
+use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
+use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use RAN\Theme;
+use RAN\Troubleshooting\LocalTroubleshootingService;
+use RAN\Troubleshooting\TroubleshootingService;
 
 final class PackageEditProviderLinksTest extends TestCase {
 
@@ -174,29 +194,30 @@ final class PackageEditProviderLinksTest extends TestCase {
 		$xpath = $this->xpath( $html );
 		$aside = '//aside[contains(@class, "ran-booster-package-summary")]';
 
-		// External repository link preserved with target="_blank", rel="noopener noreferrer", and accessible label.
+		// External repository link is the sole anchor in its own summary meta row with target="_blank" and rel="noopener noreferrer".
 		self::assertSame(
 			1.0,
 			$xpath->evaluate(
-				'count(' . $aside . '//a[@class="ran-booster-repository-link" and @href="' . $repository_url_base . 'owner/example" and @target="_blank" and @rel="noopener noreferrer"])'
+				'count(' . $aside . '//p[contains(@class, "ran-booster-package-summary__meta") and count(.//a)=1]/a[@class="ran-booster-repository-link" and @href="' . $repository_url_base . 'owner/example" and @target="_blank" and @rel="noopener noreferrer"])'
 			)
 		);
 
-		// Internal Booster repository detail page link (no target="_blank", no webhook anchor).
+		// Internal Booster repository detail page link is the sole anchor in its own standalone 24px target row.
 		self::assertSame(
 			1.0,
 			$xpath->evaluate(
-				'count(' . $aside . '//a[@href="' . $repo_detail . '" and not(@target) and normalize-space()="Manage repository"])'
+				'count(' . $aside . '//*[contains(@class, "ran-booster-package-summary__meta") and contains(@class, "ran-booster-standalone-link-row") and count(.//a)=1]/a[@href="' . $repo_detail . '" and not(@target) and normalize-space()="Manage repository"])'
 			)
 		);
 
-		// Internal Booster provider settings page link (no target="_blank").
+		// Internal Booster provider settings page link is the sole anchor in its own standalone 24px target row.
 		self::assertSame(
 			1.0,
 			$xpath->evaluate(
-				'count(' . $aside . '//a[@href="' . $provider_pg . '" and not(@target) and normalize-space()="Open ' . $provider_label . ' settings"])'
+				'count(' . $aside . '//*[contains(@class, "ran-booster-package-summary__meta") and contains(@class, "ran-booster-standalone-link-row") and count(.//a)=1]/a[@href="' . $provider_pg . '" and not(@target) and normalize-space()="Open ' . $provider_label . ' settings"])'
 			)
 		);
+		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $aside . '//*[contains(@class, "ran-booster-package-summary__meta")]/br)' ) );
 
 		// Existing push-setup and WordPress screen links remain intact.
 		self::assertSame(
@@ -232,7 +253,7 @@ final class PackageEditProviderLinksTest extends TestCase {
 				'count(' . $aside . '//a[@href="https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh" and normalize-space()="Open GitHub settings"])'
 			)
 		);
-		self::assertSame( 0.0, $conflict_xpath->evaluate( 'count(' . $aside . '//p[contains(@class, "ran-booster-package-summary__meta")][1]/br)' ) );
+		self::assertSame( 0.0, $conflict_xpath->evaluate( 'count(' . $aside . '//*[contains(@class, "ran-booster-package-summary__meta")]/br)' ) );
 
 		// 2. Missing repository ID omits Manage repository while keeping Open GitHub settings.
 		$missing_id_package = $this->make_package( 'theme', 'gh', 'owner/example', '' );
@@ -326,6 +347,40 @@ final class PackageEditProviderLinksTest extends TestCase {
 			1.0,
 			$xpath->evaluate(
 				'count(' . $aside . '//a[@href="https://example.test/wp-admin/admin.php?page=ran-booster&tab=custom-git" and normalize-space()="Open Custom Git settings"])'
+			)
+		);
+	}
+
+	public function test_dashboard_edit_omits_manage_repository_on_identity_conflict_for_non_webhook_provider(): void {
+		$first = $this->make_plugin( 'alpha/alpha.php', 'Alpha Plugin', 'fixture', 'owner/repo-a', 'repo-42' );
+		$other = $this->make_plugin( 'beta/beta.php', 'Beta Plugin', 'fixture', 'owner/repo-b', 'repo-42' );
+
+		$conflicting_html  = $this->render_dashboard_plugin_edit( array( $first, $other ), 'alpha/alpha.php' );
+		$conflicting_xpath = $this->xpath( $conflicting_html );
+		$aside             = '//aside[contains(@class, "ran-booster-package-summary")]';
+
+		// External repository link and provider settings link remain, while Manage repository is suppressed.
+		self::assertSame(
+			1.0,
+			$conflicting_xpath->evaluate(
+				'count(' . $aside . '//p[contains(@class, "ran-booster-package-summary__meta") and count(.//a)=1]/a[@class="ran-booster-repository-link" and @href="https://fixtures.example.test/owner/repo-a"])'
+			)
+		);
+		self::assertSame( 0.0, $conflicting_xpath->evaluate( 'count(' . $aside . '//a[normalize-space()="Manage repository"])' ) );
+		self::assertSame(
+			1.0,
+			$conflicting_xpath->evaluate(
+				'count(' . $aside . '//*[contains(@class, "ran-booster-package-summary__meta") and contains(@class, "ran-booster-standalone-link-row") and count(.//a)=1]/a[@href="https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture" and normalize-space()="Open Fixture provider settings"])'
+			)
+		);
+
+		// Control: without a conflicting package, the same non-webhook provider renders Manage repository.
+		$clean_html  = $this->render_dashboard_plugin_edit( array( $first ), 'alpha/alpha.php' );
+		$clean_xpath = $this->xpath( $clean_html );
+		self::assertSame(
+			1.0,
+			$clean_xpath->evaluate(
+				'count(' . $aside . '//*[contains(@class, "ran-booster-package-summary__meta") and contains(@class, "ran-booster-standalone-link-row") and count(.//a)=1]/a[@href="https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=repo-42" and normalize-space()="Manage repository"])'
 			)
 		);
 	}
@@ -489,6 +544,203 @@ final class PackageEditProviderLinksTest extends TestCase {
 			'verified_push_available' => true,
 			'verified_push_at'        => null,
 		);
+	}
+
+	/**
+	 * @param list<Plugin> $managed_plugins
+	 */
+	private function render_dashboard_plugin_edit( array $managed_plugins, string $package_file ): string {
+		$provider  = new ExternalFixtureProvider( 'fixture' );
+		$providers = new ProviderRegistry( array( $provider ) );
+		$policies  = new ProviderSecretPolicyCatalog();
+		$policies->register( ProviderCode::parse( 'fixture' ), $provider->get_credential_policy(), null );
+		$secrets = new class( $policies ) extends SecretsFile {
+			public function __construct( ProviderSecretPolicyCatalog $policies ) {
+				parent::__construct( '/nonexistent/secrets.php', array(), $policies );
+			}
+
+			public function assert_managed_storage_ready(): void {
+			}
+
+			/** @return array<string, array<string, mixed>> */
+			public function credential_profiles( ProviderCode|string $provider ): array {
+				unset( $provider );
+
+				return array();
+			}
+
+			/** @return array<string, array<string, mixed>> */
+			public function webhook_profiles( ProviderCode|string $provider ): array {
+				unset( $provider );
+
+				return array();
+			}
+		};
+
+		$database = new class() extends Database {
+			public function __construct() {
+			}
+
+			public function require_ready(): void {
+			}
+		};
+
+		$plugins = new class( $managed_plugins ) extends PluginRepository {
+			/** @param list<Plugin> $items */
+			public function __construct( private readonly array $items ) {
+			}
+
+			/** @return list<Plugin> */
+			public function all_booster_plugins(): array {
+				return $this->items;
+			}
+
+			/** @return array<string, Plugin> */
+			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Fixture keeps the repository contract.
+			public function all_deployment_plugins( ?PackageSource $source = null ): array {
+				$keyed = array();
+				foreach ( $this->items as $item ) {
+					$keyed[ (string) $item->get_identifier() ] = $item;
+				}
+
+				return $keyed;
+			}
+
+			public function booster_plugin_from_file( $file ): Plugin {
+				foreach ( $this->items as $item ) {
+					if ( $item->get_identifier() === $file ) {
+						return $item;
+					}
+				}
+				throw new PluginNotFound( 'Missing fixture plugin.' );
+			}
+
+			/** @return array{} */
+			public function unavailable_managed_records(): array {
+				return array();
+			}
+		};
+
+		$themes = new class() extends ThemeRepository {
+			public function __construct() {
+			}
+
+			/** @return array{} */
+			public function all_booster_themes(): array {
+				return array();
+			}
+
+			/** @return array{} */
+			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Fixture keeps the repository contract.
+			public function all_deployment_themes( ?PackageSource $source = null ): array {
+				return array();
+			}
+
+			/** @return array{} */
+			public function unavailable_managed_records(): array {
+				return array();
+			}
+		};
+
+		$usage_db = new class() {
+			public function prepare( string $query, mixed ...$args ): string {
+				unset( $args );
+
+				return $query;
+			}
+
+			/** @return array{} */
+			public function get_results( string $query ): array {
+				unset( $query );
+
+				return array();
+			}
+		};
+
+		$settings = new ProviderSettingsPresenter(
+			$providers,
+			$secrets,
+			new CredentialUsageReader( $usage_db, 'wp_ran_booster_packages' ),
+			new InMemoryPublicRepositoryLookupProfileStore(),
+			new InMemoryCredentialExpiryObservationStore(),
+			null,
+			$plugins,
+			$themes
+		);
+
+		self::assertNull(
+			$settings->build_package_branch_readiness( $managed_plugins[0] ),
+			'Non-webhook providers must not emit webhook branch readiness.'
+		);
+
+		$dashboard = new class(
+			$database,
+			$plugins,
+			new Booster(),
+			$themes,
+			$settings,
+			new TroubleshootingService( new LocalTroubleshootingService( $secrets ), $providers ),
+			new AdminTabRegistry( $providers ),
+			new ProviderDocumentationPresenter( $providers )
+		) extends Dashboard {
+			/** @var array<string, mixed>|null */
+			public ?array $captured_data = null;
+
+			/**
+			 * @param string               $view
+			 * @param array<string, mixed> $data
+			 */
+			protected function render( $view, $data = array() ) {
+				unset( $view );
+				$this->captured_data = is_array( $data ) ? $data : array();
+
+				return $this->captured_data;
+			}
+		};
+
+		$_GET['package'] = $package_file;
+		$dashboard->get_plugins();
+		$data = $dashboard->captured_data;
+		self::assertIsArray( $data );
+
+		$package                   = $data['package'];
+		$package_view              = $data['package_view'];
+		$package_provider_settings = $data['package_provider_settings'];
+		$package_branch_readiness  = $data['package_branch_readiness'];
+		$package_extension_panels  = $data['package_extension_panels'];
+		$package_source            = $data['package_source'];
+		$package_paused            = $data['package_paused'];
+		$package_working_copy      = $data['package_working_copy'];
+		$package_edit_projection   = $data['package_edit_projection'];
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+
+		return (string) ob_get_clean();
+	}
+
+	private function make_plugin(
+		string $file,
+		string $name,
+		string $provider_code,
+		string $repository,
+		string $repository_id
+	): Plugin {
+		$plugin = Plugin::from_wp_array(
+			$file,
+			array_fill_keys(
+				array( 'PluginURI', 'Version', 'Description', 'Author', 'AuthorURI', 'TextDomain', 'DomainPath', 'Title', 'AuthorName' ),
+				''
+			) + array(
+				'Name'    => $name,
+				'Network' => false,
+			)
+		);
+		$plugin->set_repository( new ManagedRepository( $provider_code, $repository, $repository_id, 'main' ) );
+		$plugin->set_adoption_token( $provider_code . ':' . $repository_id . ':11111111-1111-4111-8111-111111111111' );
+		$plugin->set_deployment_policy( DeploymentPolicy::MANUAL );
+
+		return $plugin;
 	}
 
 	private function xpath( string $html ): DOMXPath {

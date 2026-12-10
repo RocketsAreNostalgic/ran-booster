@@ -1365,6 +1365,10 @@ class Dashboard {
 					foreach ( $this->package_return_context( $type ) as $key => $value ) {
 						$edit_return_args[ 'return_' . $key ] = $value;
 					}
+					$edit_repository_identity_conflict                = $has_repository_identity_conflict
+						|| ( null === $package_branch_readiness
+							&& current_user_can( 'manage_options' )
+							&& $this->provider_settings->has_repository_identity_conflict( $package ) );
 					$edit_data                                        = $package_view->edit(
 						$package,
 						$package_provider_settings,
@@ -1374,7 +1378,8 @@ class Dashboard {
 						submitted_package: $this->requested_package_submission(),
 						repository_branch_check_outcome: $repository_branch_check_outcome,
 						package_return_args: $edit_return_args,
-						release_management: $this->release_management
+						release_management: $this->release_management,
+						repository_identity_conflict: $edit_repository_identity_conflict
 					);
 					$edit_data['repository_branch_check_outcome']     = $repository_branch_check_outcome;
 					$edit_data['repository_branch_check_replayed']    = $this->repository_branch_check_replayed;

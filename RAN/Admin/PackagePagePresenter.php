@@ -502,7 +502,8 @@ final class PackagePagePresenter {
 		?array $submitted_package = null,
 		?string $repository_branch_check_outcome = null,
 		array $package_return_args = array(),
-		?\RAN\Admin\ReleaseManagement\ReleaseManagementControls $release_management = null
+		?\RAN\Admin\ReleaseManagement\ReleaseManagementControls $release_management = null,
+		bool $repository_identity_conflict = false
 	): array {
 		$package_source                    = $this->source_composition( 'edit', $requested_source_view, $package, $open_advanced );
 		$deployed_evidence                 = $this->deployed_evidence( $package, $attempts );
@@ -530,7 +531,8 @@ final class PackagePagePresenter {
 				$package_paused,
 				$package_return_args,
 				$submitted_package,
-				$repository_branch_check_outcome
+				$repository_branch_check_outcome,
+				$repository_identity_conflict
 			),
 		);
 	}

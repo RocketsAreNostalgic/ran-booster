@@ -81,6 +81,7 @@ Release Deployments `main` at `986b8aa`, and updater `main` at `2d9300c`.
 | PU-038 | Current boundary / Deferred | A late Level B ownership hook, database named locks, arbitrary/shorter lock-age deletion, file-lock proof as P0 authority, per-package hold storage, or a third "refused before files changed" completion outcome (#987) | WordPress offers no hook between its backup move and file copy; database named locks give false proof across reconnects/pools; file locks do not generalize off single local disks; arbitrary lock deletion can remove a live update's lock; and per-package holds or a third outcome add stored/protocol complexity for rare cases. | Record `finished` vs `started` on the existing hold marker; offer in-place release on the package page for readable targets; keep removal verification on the GitHub page for missing, damaged, or unmanaged targets; carry the owner's `auto_updater.lock` token in `owner_tag` (omitted for WordPress automatic updates, which rely on WordPress's shared run lock) so confirmed release of an unfinished hold frees only its exact lock and inherits WordPress's one-hour stale-lock reclaim as fallback. | File-lock proof is justified by killed-request holds in practice (file lock), the "refused before files changed" case proves common (#987), or per-package holds are promoted (#1179). |
 | PU-039 | Current boundary | A second lock, a lock token carrying Booster data, an attempt-row lock field, or releasing a Booster lock by its age (#1180) | `auto_updater.lock` must keep the Branch updater's WordPress-compatible token, a second lock repeats PU-004's stale-owner machinery, and elapsed time never proves that a killed request stopped. | `WordPressUpdaterLock` writes one non-autoloaded `ran_booster_updater_lock_owner` option holding the token, operation and start time whenever Booster takes the lock and removes it on release. After a refused action, a record is shown with a confirmed Release action only while its token is both the refusing holder and the exact current lock row; any other lock keeps the hour-old reclaim. | A Booster lock path cannot write the record beside its acquisition, or WordPress gives `auto_updater.lock` its own owner metadata. |
 | PU-041 | Current boundary | A metadata-only return from Releases to Branch, a `DeploymentAttempt` row for source switching, a parallel branch downloader, or a persistent preview archive (#1273) | Mirroring PU-037, returning to Branch must install the chosen branch build rather than silently changing stored source authority while leaving release files on disk. Reusing `DeploymentAttempt` violates PU-003, duplicating archive validation weakens SSRF/custody checks, and keeping the preview ZIP across requests violates PU-024. | Preview downloads, validates and discards the branch ZIP through the shared `AdmittedBranchHostAdapter::prepare_validated_archive()` helper; the operator confirms the resolved branch, commit and version (with explicit consent when older). Confirmation fails closed if a native release target is registered (`should_register_targets()` skips registration on the return POST, and a request-local lock-token admission fences native download/mutation hooks without weakening PU-007), acquires `WordPressUpdaterLock::try_acquire_without_reclaim('return_to_branch')`, executes via `BranchUpdater::for_admitted_attempt()` with double defense-in-depth on `selected_commit` and no `DeploymentAttempt` row, and commits `ManagedReleaseStore::transition(..., branch:)` only on `'deployed'` while still holding the lock. Packages whose Updates setting is Disabled or forced off are refused; the operator sets Manual first. | Branch Updater exposes a native switch-preview primitive that removes the need for the shared archive helper, or WordPress gains a supported single-package branch-replacement seam. |
+| PU-043 | Current boundary | Replacing inspect-then-install globally, persisting an inspection ZIP across requests (PU-024), accepting an earlier local artifact path (PU-007), or skipping full archive/identity/custody checks for uninspected installs (#1434) | On surfaces with no operator review step between release listing and Install (such as the Install form), inspect-then-install downloads the same release ZIP twice back to back without adding a review boundary. Reusing a stored ZIP across requests violates PU-024 and PU-007, while weakening verification breaks release integrity and identity guarantees. | Add one-shot acquisition (`RepositoryReleaseOneShotAcquirer` / `RepositoryReleaseOneShotAcquisition`) and `NativeProspectiveReleaseFacade::install_one_shot()` (with its own `install_one_shot` nonce scope) alongside the unchanged inspect-then-install path. One-shot acquires one exact release bound to `release_id`, `tag` and `channel` in a single request, runs full repository-identity, ZIP, digest, custody, package-header, identifier and version verification, installs under the existing `WordPressUpdaterLock` and `WordPressCorePackageExecutor` (new target stays inactive, partial/uncertain outcomes never claim adoption, artifact discarded/cleaned in `finally`), returns the acquired `v2:` fingerprint on success or closed failed-check codes on failure, and adds zero persistent state. Inspect-then-install remains unchanged wherever an operator reviews a specific release before confirming. | A surface requires cross-request review continuity (use inspect-then-install), or Provider API 16 consolidates `RepositoryReleaseAcquirer` and `RepositoryReleaseOneShotAcquirer` at the coordinated provider cut (#1472). |
 
 PU-014 remains the historical reason Core must not simply omit its target
 registration. Its reconsideration trigger is satisfied by updater
@@ -710,3 +711,68 @@ following updates while preserving the earlier rationale above:
   writable. `TemporaryDebugCapture` drops `SecretsFile`-grade POSIX locking and
   atomic temp-file custody in favor of a bounded temporary log file that retains
   the PHP exit guard, redaction, size caps, and symlink/foreign-file refusal.
+
+## 2026-12-09 one-shot prospective release install (#1434)
+
+### PU-043: one-shot download, verify and install alongside inspect-then-install
+
+The Install form uses a metadata-first release check (#894): finding a repository
+reads only the release listing, and nothing is downloaded until the administrator
+presses Install. Without a one-shot path, pressing Install ran `inspect`
+(download, verify and discard the ZIP) immediately followed by `install`
+(download and verify the same ZIP again), transferring large release archives
+twice with no operator review step between the two requests.
+
+**Ruled out:**
+
+- Replacing inspect-then-install globally: surfaces where an administrator
+  reviews a specific release before confirming (for example the Review release
+  dialog and Switch to Releases) still require the `v2:` expected-fingerprint
+  continuity check between review and install.
+- Keeping the inspection ZIP on disk between requests to avoid the second
+  download (**PU-024 stands**): cross-request archive custody adds file lifetime,
+  quota, expiry, crash cleanup and stale-offer invalidation risk.
+- Accepting a previously downloaded local file path (**PU-007 stands**):
+  acquisition and verification remain fresh and provider/updater-owned.
+- Skipping or weakening verification when no prior fingerprint is supplied.
+
+**Accepted shape:**
+
+- **Additive provider capability (API 16 prep):**
+  `RepositoryReleaseOneShotAcquirer::acquire_release_one_shot()` accepts the
+  package type, resolved `RepositoryReference`, `provider_release_id`, `tag` and
+  `channel` (no prior fingerprint) and returns a path-free
+  `RepositoryReleaseOneShotAcquisition` pairing `RepositoryReleaseInspection`
+  (carrying the freshly computed `v2:` fingerprint and verified package facts)
+  with the single-use `RepositoryReleaseArtifact`. Providers that have not yet
+  adopted the capability (including API 15 providers before #1472) fail closed
+  with `unsupported_provider` before repository resolution or mutation.
+- **Additive prospective facade path:**
+  `NativeProspectiveReleaseFacade::install_one_shot()` sits alongside the
+  unchanged `inspect()` and `install()` methods, using a distinct
+  `install_one_shot` nonce scope bound to package type, optional expected
+  identifier and initial deployment policy so a reviewed-install nonce cannot
+  bypass expected-fingerprint verification.
+- **Preserved invariants (PU-007, PU-023, PU-024):**
+  - Fresh single-request acquisition and full verification every time (live
+    stable repository identity, exact release ID/tag/channel, single ZIP,
+    digest, custody, package header, identifier and version checks), mirroring
+    **PU-023**'s synchronous single-operation continuity without crossing a
+    request boundary.
+  - Core cross-checks the returned inspection evidence against the requested
+    `release_id` and `tag`, validates the `v2:` fingerprint grammar, and verifies
+    exact version, package-root and main-file agreement with the artifact inside
+    the same `try`/`finally` custody fence before taking `WordPressUpdaterLock`.
+  - Installation reuses the exact `install_exact()` path: `WordPressUpdaterLock`,
+    `ReleaseArtifactCustodian`, `WordPressCorePackageExecutor`, new target stays
+    inactive, partial or uncertain outcomes never claim adoption, and temporary
+    bytes are cleaned up or discarded in `finally` (**PU-024**).
+  - Verification failures install nothing, return closed failure/check codes
+    (`rejection_reason`), and log closed codes only (never raw text or secrets).
+  - Success returns `identifier`, `version` and the acquired `v2:` `fingerprint`.
+  - Zero new persistent state.
+
+**Reconsider if:** a surface requires cross-request operator confirmation before
+mutation (which must use inspect-then-install instead of one-shot), or Provider
+API 16 consolidates `RepositoryReleaseAcquirer` and
+`RepositoryReleaseOneShotAcquirer` at the coordinated provider cut (#1472).

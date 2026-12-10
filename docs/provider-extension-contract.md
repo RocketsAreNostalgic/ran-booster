@@ -757,12 +757,44 @@ The facet grants no WordPress installation or adoption authority. Core retains
 the updater claim through `PreparedArtifact`, owns installation and installed
 readback, and discards the exact claim after use.
 
+`RepositoryReleaseOneShotAcquirer` is an additive optional capability extending
+`ProviderCapability` for one-shot prospective release installation without a
+prior expected fingerprint (#1434). Its `acquire_release_one_shot()` method
+accepts the package type, resolved `RepositoryReference`, opaque
+`provider_release_id`, exact `tag` and `stable` or `prerelease` `channel`, and
+returns one `RepositoryReleaseOneShotAcquisition` pairing a path-free
+`RepositoryReleaseInspection` (carrying the freshly computed `v2:` fingerprint
+and verified package facts) with the single-use `RepositoryReleaseArtifact`.
+The provider must perform the same fresh, full verification as inspect plus
+acquire—repository identity, exact release ID, tag and channel, single package
+ZIP, digest, custody, and package header, identifier and version checks—within
+the single call, never accept an earlier local file, and never retain bytes
+across requests. On rejection it must discard any temporary bytes before
+throwing `RepositoryReleaseAcquisitionRejected` (`cleanup_failed`,
+`release_changed`, `incompatible( ?string $detail, ?ProviderFailure $failure )`
+with a closed check reason, or `invalid_release`). Core cross-checks the
+returned inspection against the requested release ID and tag, validates the
+`v2:` fingerprint format, and verifies exact version, package-root and main-file
+agreement with the artifact inside its custody `finally` fence before taking
+`WordPressUpdaterLock` or installing. Providers that do not implement
+`RepositoryReleaseOneShotAcquirer` remain compatible API 15 providers and fail
+closed with `unsupported_provider` on one-shot requests.
+
 `RepositoryReleaseCandidate` and `RepositoryReleaseInspection` also carry two
 additive trailing nullable booleans, `publication_immutable` and
-`provenance_verified` (both default to `null` for unknown). These fields and
-`RepositoryReleaseAcquisitionRejected::incompatible()` are additive preparation
-for Provider API 16; `RAN_BOOSTER_PROVIDER_API_VERSION` remains `15` until Core
-cuts Provider API 16, so existing API 15 providers remain compatible unchanged.
+`provenance_verified` (both default to `null` for unknown). Each fact is
+tri-state: `true`, `false`, or `null` (unknown) when a provider cannot determine
+it. This shape aligns directly with `ran/wp-release-updater`'s shared automatic
+eligibility evaluation (`eligible`, `not_immutable`, `not_attested`, `unknown`),
+preserving backward-compatible `null` defaults for API 15 providers while
+leaving both future extensions—attestations populating `provenance_verified` and
+a future setting relaxing the rule—open without data or API rework and with zero
+stored state. `RepositoryReleaseOneShotAcquirer`,
+`RepositoryReleaseOneShotAcquisition`, `publication_immutable`,
+`provenance_verified` and `RepositoryReleaseAcquisitionRejected::incompatible()`
+are additive preparation for Provider API 16; `RAN_BOOSTER_PROVIDER_API_VERSION`
+remains `15` until Core cuts Provider API 16 (#1472), so existing API 15
+providers remain compatible unchanged.
 
 The bundled GitHub provider uses the public beta.9 registrar's `releases()`
 source. It maps operation-specific result envelopes into these existing Core

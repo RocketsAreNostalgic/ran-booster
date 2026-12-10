@@ -172,8 +172,7 @@ function fixture({ clipboard, crypto, passwordValue = '' } = {}) {
 	validation.dataset = {
 		mismatchMessage: 'Passwords do not match.',
 		requiredMessage: 'Choose a password.',
-		weakMessage:
-			'Use 20 to 256 characters with at least 10 distinct characters, or generate a password.',
+		weakMessage: 'Password is too short or too simple.',
 	};
 	validation.hidden = true;
 	validation.querySelector = (selector) =>
@@ -605,10 +604,25 @@ test('protected export keeps missing, weak, and mismatched password errors in Va
 		assert.equal(state.validation.hidden, false);
 		assert.equal(
 			state.validationMessage.textContent,
-			'Use 20 to 256 characters with at least 10 distinct characters, or generate a password.'
+			'Password is too short or too simple.'
 		);
 		assert.equal(state.password.getAttribute('aria-invalid'), 'true');
 		assert.equal(state.password.focusCount, 2);
+
+		// Fallback weak-password message stays distinct from guidance when data-weak-message is absent.
+		delete state.validation.dataset.weakMessage;
+		const weakFallbackEvent = {
+			prevented: false,
+			preventDefault() {
+				this.prevented = true;
+			},
+		};
+		state.form.listeners.get('submit')(weakFallbackEvent);
+		assert.equal(weakFallbackEvent.prevented, true);
+		assert.equal(
+			state.validationMessage.textContent,
+			'Password is too short or too simple.'
+		);
 
 		state.password.value = 'correct-horse-battery-staple';
 		state.password.listeners.get('input')();

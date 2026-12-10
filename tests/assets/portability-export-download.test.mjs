@@ -597,8 +597,7 @@ test('server-returned export password errors route to the password ValidityIndic
 		ok: false,
 		json: async () => ({
 			data: {
-				message:
-					'Use 20 to 256 characters with at least 10 distinct characters, or generate a password.',
+				message: 'Password is too short or too simple.',
 			},
 		}),
 	}));
@@ -634,7 +633,7 @@ test('server-returned export password errors route to the password ValidityIndic
 		assert.equal(indicator.hidden, false);
 		assert.equal(
 			indicatorSpan.textContent,
-			'Use 20 to 256 characters with at least 10 distinct characters, or generate a password.'
+			'Password is too short or too simple.'
 		);
 		assert.equal(password.getAttribute('aria-invalid'), 'true');
 		assert.equal(

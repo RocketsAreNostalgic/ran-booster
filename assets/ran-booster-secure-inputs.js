@@ -679,7 +679,7 @@
 					showValidation(
 						validation.dataset.weakMessage ||
 							__(
-								'Use 20 to 256 characters with at least 10 distinct characters, or generate a password.',
+								'Password is too short or too simple.',
 								'ran-booster'
 							),
 						password

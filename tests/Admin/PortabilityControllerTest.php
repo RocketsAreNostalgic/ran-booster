@@ -2244,7 +2244,7 @@ PHP;
 		unset( $GLOBALS['ran_booster_repository_admin_capabilities'] );
 		$result = $this->export_controller()->handle_export();
 		self::assertSame( 400, $result['status'] );
-		self::assertSame( 'Use 20 to 256 characters with at least 10 distinct characters, or generate a password.', $result['data']['message'] );
+		self::assertSame( 'Password is too short or too simple.', $result['data']['message'] );
 
 		// Package-only export keeps working without that authority; it fails later, at the stubbed archive read.
 		unset( $_POST['credentials'], $_POST['password'], $_POST['password_confirmation'] );
@@ -4152,7 +4152,7 @@ PHP;
 		yield 'unprotected' => array( false, null, null, null );
 		yield 'missing' => array( true, null, null, 'Choose a Blueprint password before exporting credentials.' );
 		yield 'mismatch' => array( true, 'correct-horse-battery-staple', 'different-password-value', 'The passwords do not match. Nothing was exported.' );
-		yield 'nine distinct characters at a valid length' => array( true, '12345678912345678912', '12345678912345678912', 'Use 20 to 256 characters with at least 10 distinct characters, or generate a password.' );
+		yield 'nine distinct characters at a valid length' => array( true, '12345678912345678912', '12345678912345678912', 'Password is too short or too simple.' );
 		yield 'minimum length and variety' => array( true, '01234567890123456789', '01234567890123456789', null );
 		yield 'matching' => array( true, 'correct-horse-battery-staple', 'correct-horse-battery-staple', null );
 	}

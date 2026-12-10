@@ -979,7 +979,7 @@ final readonly class PortabilityController {
 			return __( 'The passwords do not match. Nothing was exported.', 'ran-booster' );
 		}
 		if ( ! BlueprintArchive::accepts_password( $password ) ) {
-			return __( 'Use 20 to 256 characters with at least 10 distinct characters, or generate a password.', 'ran-booster' );
+			return __( 'Password is too short or too simple.', 'ran-booster' );
 		}
 
 		return null;

@@ -196,12 +196,19 @@ $branch_switch_confirm_open  = $show_branch_change_preview && 'switch_confirm' =
 				<?php
 				$confirm_current_branch = is_string( $branch_field_data['current_branch'] ?? null ) ? $branch_field_data['current_branch'] : $saved_branch_value;
 				$confirm_target_branch  = is_string( $branch_field_data['target_branch'] ?? null ) ? $branch_field_data['target_branch'] : trim( $branch_value );
+				$confirm_commit         = is_string( $branch_field_data['commit'] ?? null ) ? $branch_field_data['commit'] : '';
 				$confirm_short_commit   = is_string( $branch_field_data['short_commit'] ?? null ) ? $branch_field_data['short_commit'] : '';
+				$confirm_subdirectory   = is_string( $branch_field_data['subdirectory'] ?? null ) ? $branch_field_data['subdirectory'] : $target_subdirectory_normalized;
+				$confirm_nonce          = is_string( $branch_field_data['confirm_nonce'] ?? null ) ? $branch_field_data['confirm_nonce'] : '';
 				$confirm_resets_manual  = true === ( $branch_field_data['resets_to_manual'] ?? false );
 				$confirm_subdir_unver   = true === ( $branch_field_data['subdirectory_unverified'] ?? false );
 				$confirm_checkbox_err   = is_string( $branch_field_data['confirmation_error'] ?? null ) ? trim( $branch_field_data['confirmation_error'] ) : '';
 				?>
 				<div class="ran-booster-switch-confirmation ran-booster-branch-switch-confirmation" role="region" aria-labelledby="ran-booster-branch-switch-confirm-heading" data-ran-booster-branch-switch-confirm>
+					<input type="hidden" name="ran_booster[confirmed_branch]" value="<?php echo esc_attr( $confirm_target_branch ); ?>"<?php echo $branch_form_attr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped attribute string built above. ?>>
+					<input type="hidden" name="ran_booster[confirmed_commit]" value="<?php echo esc_attr( $confirm_commit ); ?>"<?php echo $branch_form_attr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped attribute string built above. ?>>
+					<input type="hidden" name="ran_booster[confirmed_subdirectory]" value="<?php echo esc_attr( $confirm_subdirectory ); ?>"<?php echo $branch_form_attr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped attribute string built above. ?>>
+					<input type="hidden" name="ran_booster[confirmed_branch_switch_nonce]" value="<?php echo esc_attr( $confirm_nonce ); ?>"<?php echo $branch_form_attr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped attribute string built above. ?>>
 					<div class="ran-booster-switch-confirmation__summary">
 						<div class="ran-booster-switch-confirmation__overview">
 							<h4 id="ran-booster-branch-switch-confirm-heading" class="ran-booster-switch-confirmation__title"><?php esc_html_e( 'Switch branch', 'ran-booster' ); ?></h4>

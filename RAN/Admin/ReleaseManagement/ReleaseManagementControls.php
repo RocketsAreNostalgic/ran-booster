@@ -617,6 +617,7 @@ final class ReleaseManagementControls {
 		$switch_releases_open         = $package_is_branch && '1' === ( is_string( $_GET[ self::SWITCH_OPEN_QUERY_KEY ] ?? null ) ? wp_unslash( $_GET[ self::SWITCH_OPEN_QUERY_KEY ] ) : '' );
 		$return_branch_list_available = $return_pane && $this->can_list_return_branches( $provider_code );
 		$return_branch_list           = null;
+		$return_branch_input          = $result['return_branch'] ?? '';
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified immediately below with the per-package branch-list nonce.
 		$return_branches_requested = $return_pane && $return_branch_list_available && null !== $status && '1' === ( is_string( $_GET[ self::RETURN_BRANCH_LIST_KEY ] ?? null ) ? wp_unslash( $_GET[ self::RETURN_BRANCH_LIST_KEY ] ) : '' );
 		if ( $return_branches_requested ) {
@@ -624,9 +625,14 @@ final class ReleaseManagementControls {
 			$list_nonce = is_string( $_GET[ self::RETURN_BRANCH_LIST_NONCE ] ?? null ) ? sanitize_text_field( wp_unslash( $_GET[ self::RETURN_BRANCH_LIST_NONCE ] ) ) : '';
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified alongside the branch-list nonce below.
 			$list_filter = is_string( $_GET[ self::RETURN_BRANCH_FILTER_KEY ] ?? null ) ? trim( sanitize_text_field( wp_unslash( $_GET[ self::RETURN_BRANCH_FILTER_KEY ] ) ) ) : '';
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified inside the branch-list nonce below.
+			$list_branch = is_string( $_GET[ self::RETURN_BRANCH_QUERY_KEY ] ?? null ) ? trim( wp_unslash( $_GET[ self::RETURN_BRANCH_QUERY_KEY ] ) ) : '';
 			if ( $this->can_manage_package( $type )
 				&& '' !== $list_nonce
-				&& false !== wp_verify_nonce( $list_nonce, $this->return_branches_nonce_action( $type, $status->identifier(), $status->source_revision() ) ) ) {
+				&& false !== wp_verify_nonce( $list_nonce, $this->return_branches_nonce_action( $type, $status->identifier(), $status->source_revision(), $list_branch ) ) ) {
+				if ( '' !== $list_branch && $this->valid_target_branch( $list_branch ) ) {
+					$return_branch_input = $list_branch;
+				}
 				$listed             = $this->list_return_branches( $type, $status->identifier(), $status->source_revision() );
 				$return_branch_list = null !== $listed
 					? $listed + array( 'filter' => $list_filter )
@@ -641,7 +647,7 @@ final class ReleaseManagementControls {
 					);
 			}
 		}
-		$this->request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $package, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, null, $return_notice_html, $return_lookup, $result['return_branch'] ?? '', $repository_state, $kept_switch_check, $switch_releases_open, $return_branch_list_available, $return_branch_list ), null );
+		$this->request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $package, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, null, $return_notice_html, $return_lookup, $return_branch_input, $repository_state, $kept_switch_check, $switch_releases_open, $return_branch_list_available, $return_branch_list ), null );
 		if ( $release_pane ) {
 			?>
 			</div>
@@ -1204,15 +1210,19 @@ final class ReleaseManagementControls {
 									);
 								}
 							} elseif ( 'list_branches' === $branch_action ) {
-								$filter = $this->string_field( $request, 'return_branch_filter', true );
-								$args   = array(
+								$filter      = $this->string_field( $request, 'return_branch_filter', true );
+								$kept_branch = '' !== $target_branch && $this->valid_target_branch( $target_branch ) ? $target_branch : '';
+								$args        = array(
 									'source_view' => 'release_asset',
 									'ran_booster_open_advanced' => '1',
 									self::RETURN_BRANCH_LIST_KEY => '1',
-									self::RETURN_BRANCH_LIST_NONCE => wp_create_nonce( $this->return_branches_nonce_action( $type, $identifier, $revision ) ),
+									self::RETURN_BRANCH_LIST_NONCE => wp_create_nonce( $this->return_branches_nonce_action( $type, $identifier, $revision, $kept_branch ) ),
 								);
+								if ( '' !== $kept_branch ) {
+									$args[ self::RETURN_BRANCH_QUERY_KEY ] = rawurlencode( $kept_branch );
+								}
 								if ( '' !== $filter ) {
-									$args[ self::RETURN_BRANCH_FILTER_KEY ] = $filter;
+									$args[ self::RETURN_BRANCH_FILTER_KEY ] = rawurlencode( $filter );
 								}
 								return add_query_arg( $args, $this->return_url( $type, $identifier, true ) ) . '#ran-booster-advanced-source-settings';
 							} elseif ( '' !== $target_branch && ! $this->valid_target_branch( $target_branch ) ) {
@@ -1662,8 +1672,8 @@ final class ReleaseManagementControls {
 		);
 	}
 
-	private function return_branches_nonce_action( string $type, string $identifier, int $revision ): string {
-		return 'ran-booster-return-branches|' . hash( 'sha256', $type . "\0" . $identifier . "\0" . $revision );
+	private function return_branches_nonce_action( string $type, string $identifier, int $revision, string $target_branch = '' ): string {
+		return 'ran-booster-return-branches|' . hash( 'sha256', $type . "\0" . $identifier . "\0" . $revision . "\0" . $target_branch );
 	}
 
 	/**
@@ -2676,7 +2686,7 @@ final class ReleaseManagementControls {
 			$args[ self::DETAIL_QUERY_KEY ] = $detail;
 		}
 		if ( '' !== $return_branch ) {
-			$args[ self::RETURN_BRANCH_QUERY_KEY ] = $return_branch;
+			$args[ self::RETURN_BRANCH_QUERY_KEY ] = rawurlencode( $return_branch );
 		}
 		$args[ self::RESULT_NONCE_QUERY_KEY ] = wp_create_nonce(
 			$this->result_nonce_action( $code, $successful, $type, $identifier, $channel, $reason, $detail, $return_branch )

@@ -1108,7 +1108,29 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		$providers        = new ProviderRegistry( array( $provider ) );
 		$lookup           = new InMemoryPublicRepositoryLookupProfileStore();
 		$lookup->profiles = array( 'gh' => 'public-profile' );
-		$request          = array_merge( $this->unchanged_edit_request(), array( 'branch' => 'release/next' ) );
+		$confirmed_commit = str_repeat( 'a', 40 );
+		$confirm_nonce    = wp_create_nonce(
+			PackageAdminController::branch_switch_confirm_nonce_action(
+				'plugin',
+				'fixture/fixture.php',
+				$package->get_source_revision(),
+				'repository-id',
+				'release/next',
+				'',
+				$confirmed_commit
+			)
+		);
+		$request          = array_merge(
+			$this->unchanged_edit_request(),
+			array(
+				'branch'                        => 'release/next',
+				'confirm_branch_switch'         => '1',
+				'confirmed_branch'              => 'release/next',
+				'confirmed_commit'              => $confirmed_commit,
+				'confirmed_subdirectory'        => '',
+				'confirmed_branch_switch_nonce' => $confirm_nonce,
+			)
+		);
 		$dashboard        = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::once() )
 			->method( 'post_package_operation' )
@@ -1116,6 +1138,8 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 				'edit-plugin',
 				self::callback(
 					static fn ( array $resolved ): bool => 'release/next' === $resolved['branch']
+						&& is_string( $resolved['selected_commit'] ?? null )
+						&& hash_equals( $confirmed_commit, $resolved['selected_commit'] )
 						&& '' === $resolved['credential_id']
 						&& '0' === $resolved['private']
 						&& ! array_key_exists( 'public_lookup_profile_id', $resolved )

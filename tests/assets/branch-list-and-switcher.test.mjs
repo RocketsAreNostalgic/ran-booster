@@ -693,6 +693,8 @@ test('Option B direct branch switch opens mounted shared Dialog outside form, ga
 								target_branch: nextBranch,
 								commit: 'abcdef1234567890abcdef1234567890abcdef12',
 								short_commit: 'abcdef1',
+								subdirectory: 'packages/plugin',
+								confirm_nonce: 'confirm-nonce-1',
 								resets_to_manual: initialPolicy === 'automatic',
 								subdirectory_unverified: false,
 							},
@@ -814,7 +816,84 @@ test('Option B direct branch switch opens mounted shared Dialog outside form, ga
 	);
 	assert.ok(confirmHidden);
 	assert.equal(confirmHidden.value, '1');
+	assert.equal(
+		okEnv.form.querySelector('input[name="ran_booster[confirmed_branch]"]')
+			?.value,
+		'develop'
+	);
+	assert.equal(
+		okEnv.form.querySelector('input[name="ran_booster[confirmed_commit]"]')
+			?.value,
+		'abcdef1234567890abcdef1234567890abcdef12'
+	);
+	assert.equal(
+		okEnv.form.querySelector(
+			'input[name="ran_booster[confirmed_subdirectory]"]'
+		)?.value,
+		'packages/plugin'
+	);
+	assert.equal(
+		okEnv.form.querySelector(
+			'input[name="ran_booster[confirmed_branch_switch_nonce]"]'
+		)?.value,
+		'confirm-nonce-1'
+	);
 	assert.equal(okEnv.getSubmitted(), 1);
+
+	// 1b. Clicking normal Save button or firing htmx:beforeRequest with a changed branch intercepts into Dialog.
+	const saveInterceptEnv = setupEditRuntime({
+		dialogImpl(trigger, body, options, dialogs) {
+			const handle = {
+				closed: false,
+				body,
+				options,
+				close() {
+					this.closed = true;
+					options.onClose?.();
+				},
+			};
+			dialogs.push(handle);
+			return handle;
+		},
+		nextBranch: 'develop',
+	});
+	const editSaveBtn = saveInterceptEnv.doc.createElement('button');
+	editSaveBtn.id = 'ran-booster-package-settings-save';
+	editSaveBtn.setAttribute('data-ran-booster-package-settings-save', '');
+	editSaveBtn.setAttribute('form', saveInterceptEnv.form.id);
+	saveInterceptEnv.doc.body.appendChild(editSaveBtn);
+
+	const clickEv = editSaveBtn.click();
+	assert.equal(
+		clickEv.defaultPrevented,
+		true,
+		'Save button click with changed branch must be intercepted.'
+	);
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(saveInterceptEnv.dialogs.length, 1);
+	// Cancelling clears confirmation state and leaves submitted count at 0.
+	saveInterceptEnv.dialogs[0].close();
+	assert.equal(saveInterceptEnv.getSubmitted(), 0);
+	assert.equal(
+		saveInterceptEnv.form.querySelector(
+			'input[name="ran_booster[confirmed_commit]"]'
+		),
+		null
+	);
+
+	// Direct htmx:beforeRequest on Save button is also intercepted when branch changed.
+	const htmxEv = saveInterceptEnv.makeEvent('htmx:beforeRequest', {
+		bubbles: true,
+		cancelable: true,
+	});
+	editSaveBtn.dispatchEvent(htmxEv);
+	assert.equal(
+		htmxEv.defaultPrevented,
+		true,
+		'htmx:beforeRequest from Save button with changed branch must be intercepted.'
+	);
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(saveInterceptEnv.dialogs.length, 2);
 
 	// 2. Fail closed when ranBoosterOpenDialog is missing (never submits unconfirmed!).
 	const missingDialogEnv = setupEditRuntime({ dialogImpl: null });
@@ -838,7 +917,7 @@ test('Option B direct branch switch opens mounted shared Dialog outside form, ga
 	assert.equal(nullDialogEnv.getSubmitted(), 0);
 	assert.equal(nullDialogEnv.errorBox.hidden, false);
 
-	// 4. Subdirectory-only edit (same branch main) does NOT open modal or intercept normal save!
+	// 4. Subdirectory-only edit (same branch main) does NOT open modal or intercept normal save or htmx:beforeRequest!
 	const subEnv = setupEditRuntime({
 		dialogImpl: (_t, _b, _o, dialogs) => {
 			dialogs.push({});
@@ -848,11 +927,175 @@ test('Option B direct branch switch opens mounted shared Dialog outside form, ga
 	});
 	const saveBtn = subEnv.doc.createElement('button');
 	saveBtn.id = 'ran-booster-package-settings-save';
+	saveBtn.setAttribute('data-ran-booster-package-settings-save', '');
+	saveBtn.setAttribute('form', subEnv.form.id);
+	subEnv.doc.body.appendChild(saveBtn);
+	const saveClickEv = saveBtn.click();
+	assert.equal(saveClickEv.defaultPrevented, false);
+	const saveHtmxEv = subEnv.makeEvent('htmx:beforeRequest', {
+		bubbles: true,
+		cancelable: true,
+	});
+	saveBtn.dispatchEvent(saveHtmxEv);
+	assert.equal(saveHtmxEv.defaultPrevented, false);
 	const evSub = subEnv.makeEvent('submit', { submitter: saveBtn });
 	subEnv.form.dispatchEvent(evSub);
 	await new Promise((r) => setTimeout(r, 0));
 	assert.equal(evSub.defaultPrevented, false);
 	assert.equal(subEnv.dialogs.length, 0);
+});
+
+test('repository-picker branch tools discard slow lookup and list responses after repository context changes', async () => {
+	const { doc, makeEvent } = createMiniDom();
+	const form = doc.createElement('form');
+	form.id = 'ran-booster-package-create-form';
+	const providerInput = doc.createElement('input');
+	providerInput.className = 'ran-booster-provider-input';
+	providerInput.name = 'ran_booster[provider]';
+	providerInput.value = 'gh';
+	const repoInput = doc.createElement('input');
+	repoInput.className = 'ran-booster-repository-input';
+	repoInput.name = 'ran_booster[repository]';
+	repoInput.value = 'owner/old-repo';
+
+	const field = doc.createElement('div');
+	field.setAttribute('data-ran-booster-branch-field', '');
+	field.setAttribute('data-ran-booster-branch-context', 'create');
+	field.setAttribute('data-ran-booster-branch-package-type', 'plugin');
+
+	const branchInput = doc.createElement('input');
+	branchInput.className = 'ran-booster-branch-input';
+	branchInput.name = 'ran_booster[branch]';
+	branchInput.value = '';
+
+	const lookupBtn = doc.createElement('button');
+	lookupBtn.setAttribute('data-ran-booster-branch-lookup', '');
+	lookupBtn.textContent = 'Look up';
+
+	const listBtn = doc.createElement('button');
+	listBtn.setAttribute('data-ran-booster-branch-list', '');
+	listBtn.textContent = 'List branches';
+
+	const lookupStatus = doc.createElement('p');
+	lookupStatus.setAttribute('data-ran-booster-branch-lookup-status', '');
+	lookupStatus.hidden = true;
+
+	const panel = doc.createElement('div');
+	panel.setAttribute('data-ran-booster-branch-picker-panel', '');
+	panel.hidden = true;
+	const filterInput = doc.createElement('input');
+	filterInput.setAttribute('data-ran-booster-branch-picker-filter', '');
+	const listStatus = doc.createElement('div');
+	listStatus.setAttribute('data-ran-booster-branch-picker-status', '');
+	listStatus.hidden = true;
+	const listEl = doc.createElement('ul');
+	listEl.setAttribute('data-ran-booster-branch-picker-list', '');
+	listEl.hidden = true;
+	panel.append(filterInput, listStatus, listEl);
+
+	field.append(branchInput, lookupBtn, listBtn, lookupStatus, panel);
+	form.append(providerInput, repoInput, field);
+	doc.body.appendChild(form);
+
+	let resolveList;
+	let resolveLookup;
+	const win = {
+		wp: { i18n: makeWpI18n() },
+		ranBoosterRepoPicker: {
+			ajaxUrl: '/wp-admin/admin-ajax.php',
+			action: 'ran_booster_repository_picker',
+			nonce: 'picker-nonce',
+			branchListAction: 'ran_booster_list_branches',
+			branchLookupAction: 'ran_booster_lookup_branch',
+			branchNonce: 'branch-nonce',
+			defaultProvider: 'gh',
+			providers: [{ code: 'gh', label: 'GitHub', list_branches: true }],
+		},
+		location: { href: 'https://example.test/wp-admin/admin.php' },
+		addEventListener() {},
+		removeEventListener() {},
+		fetch(_url, init) {
+			const action = new URLSearchParams(init.body).get('action');
+			if (action === 'ran_booster_list_branches') {
+				return new Promise((resolve) => {
+					resolveList = resolve;
+				});
+			}
+			return new Promise((resolve) => {
+				resolveLookup = resolve;
+			});
+		},
+	};
+
+	vm.runInNewContext(pickerSource, {
+		window: win,
+		document: doc,
+		wp: win.wp,
+		URL,
+		URLSearchParams,
+		AbortController,
+		Event: class {
+			constructor(type, init = {}) {
+				this.type = type;
+				this.bubbles = Boolean(init.bubbles);
+			}
+		},
+		CustomEvent: class {
+			constructor(type, init = {}) {
+				this.type = type;
+				this.detail = init.detail;
+				this.bubbles = Boolean(init.bubbles);
+			}
+		},
+	});
+
+	listBtn.click();
+	lookupBtn.click();
+	assert.equal(listBtn.disabled, true);
+	assert.equal(lookupBtn.disabled, true);
+
+	// Repository changes while both requests are still in flight.
+	repoInput.value = 'owner/new-repo';
+	form.dispatchEvent(
+		makeEvent('ran-booster:repository-context-changed', {
+			detail: { reason: 'repository' },
+		})
+	);
+	assert.equal(listBtn.disabled, false);
+	assert.equal(listBtn.textContent, 'List branches');
+	assert.equal(lookupBtn.disabled, false);
+	assert.equal(lookupBtn.textContent, 'Look up');
+	assert.equal(panel.hidden, true);
+
+	// Now resolve the stale responses; neither may touch the form or UI.
+	resolveList({
+		ok: true,
+		async json() {
+			return {
+				success: true,
+				data: { branches: ['old-main'], default_branch: 'old-main' },
+			};
+		},
+	});
+	resolveLookup({
+		ok: true,
+		async json() {
+			return {
+				success: true,
+				data: {
+					branch: 'old-main',
+					short_commit: '1234567',
+					message: 'Default branch old-main found @ 1234567.',
+				},
+			};
+		},
+	});
+	await new Promise((r) => setTimeout(r, 0));
+
+	assert.equal(branchInput.value, '');
+	assert.equal(lookupStatus.hidden, true);
+	assert.equal(panel.hidden, true);
+	assert.equal(listEl.children.length, 0);
 });
 
 test('Switch to branch List branches renders tinted names-only list with Default badge, filters live, and populates target_branch', async () => {

@@ -3728,6 +3728,8 @@
 				let loadedPartialMessage = '';
 				let listSeq = 0;
 				let lookupSeq = 0;
+				const lookupDefaultLabel = lookupButton?.textContent || '';
+				const listDefaultLabel = listButton?.textContent || '';
 
 				function setLookupStatus(kind, message) {
 					if (!lookupStatus) {
@@ -4092,9 +4094,26 @@
 							reason === 'repository' ||
 							reason === 'credential'
 						) {
+							listSeq += 1;
+							lookupSeq += 1;
 							loadedBranches = null;
 							loadedDefault = '';
 							loadedPartialMessage = '';
+							if (listEl) {
+								listEl.classList?.remove?.('is-checking');
+							}
+							if (lookupButton && lookupDefaultLabel) {
+								lookupButton.disabled = false;
+								lookupButton.textContent = lookupDefaultLabel;
+							}
+							if (
+								listButton &&
+								listDefaultLabel &&
+								!listButton.hidden
+							) {
+								listButton.disabled = false;
+								listButton.textContent = listDefaultLabel;
+							}
 							if (panel) {
 								panel.hidden = true;
 							}

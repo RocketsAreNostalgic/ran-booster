@@ -142,7 +142,7 @@ final readonly class PackageOperation {
 
 		[$operation, $package_type] = $parts;
 		$selected_commit            = $input['selected_commit'] ?? null;
-		if ( null !== $selected_commit && ( ! is_string( $selected_commit ) || 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $selected_commit ) || ! in_array( $operation, array( 'install', 'update' ), true ) || isset( $input['dry-run'] ) || isset( $input['expected_head'] ) || ( isset( $input['ref'] ) && $input['ref'] !== $selected_commit ) ) ) {
+		if ( null !== $selected_commit && ( ! is_string( $selected_commit ) || 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $selected_commit ) || ! in_array( $operation, array( 'install', 'update', 'edit' ), true ) || isset( $input['dry-run'] ) || isset( $input['expected_head'] ) || ( isset( $input['ref'] ) && $input['ref'] !== $selected_commit ) ) ) {
 			throw new InvalidArgumentException( 'Choose one valid historical commit without a current-head constraint.' );
 		}
 		$expected_identifier = $input['expected_identifier'] ?? null;
@@ -320,7 +320,8 @@ final readonly class PackageOperation {
 				'source'                 => $package->get_source(),
 				'adoption_token'         => $token,
 				'source_revision'        => $package->get_source_revision() >= 0 ? $package->get_source_revision() : null,
-			)
+			),
+			$edit->selected_commit
 		);
 	}
 

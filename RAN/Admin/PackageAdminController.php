@@ -125,8 +125,8 @@ final class PackageAdminController {
 				return false;
 			}
 		}
-		// Only a skipped provider re-check set below may carry this marker; never the browser.
-		unset( $request['repository_check_skipped'], $request['repository_check_rate_limit'], $request['connect_verified'] );
+		// Only a skipped provider re-check or verified confirmation set below may carry these markers; never the browser.
+		unset( $request['repository_check_skipped'], $request['repository_check_rate_limit'], $request['connect_verified'], $request['selected_commit'] );
 		$reinstall = in_array( $action, array( 'edit-plugin', 'edit-theme' ), true )
 			&& $this->enabled( $request, 'reinstall_after_save' );
 		if ( $reinstall ) {
@@ -161,6 +161,9 @@ final class PackageAdminController {
 			}
 			$request = $connect['request'];
 		}
+		$submitted_policy = is_string( $request['deployment_policy'] ?? null )
+			? sanitize_key( wp_unslash( $request['deployment_policy'] ) )
+			: ( $stored_package instanceof Package ? $stored_package->get_deployment_policy()->value : '' );
 		if ( in_array( $action, array( 'install-plugin', 'install-theme', 'edit-plugin', 'edit-theme' ), true ) ) {
 			// Choosing a saved credential needs secret authority; a package keeps its own under its capabilities (#1318).
 			if ( PackageRepositoryRequestResolver::chooses_credential( $request, $stored_package )
@@ -172,6 +175,24 @@ final class PackageAdminController {
 			if ( null === $request ) {
 				return false;
 			}
+		}
+		if ( in_array( $action, array( 'edit-plugin', 'edit-theme' ), true )
+			&& $stored_package instanceof Package
+			&& PackageSource::BRANCH === $stored_package->get_source()
+			&& is_string( $request['branch'] ?? null )
+			&& trim( $request['branch'] ) !== trim( (string) $stored_package->get_branch() ) ) {
+			$confirmed_commit = $this->verify_branch_switch_confirmation(
+				$dashboard,
+				$action,
+				'edit-plugin' === $action ? 'plugin' : 'theme',
+				$stored_package,
+				$request,
+				$submitted_policy
+			);
+			if ( null === $confirmed_commit ) {
+				return false;
+			}
+			$request['selected_commit'] = $confirmed_commit;
 		}
 		if ( null !== $connect ) {
 			// A confirmed older build must match the exact blocked commit and the current branch head; if the branch moved, fail closed so the downgrade check runs again (#903).
@@ -1635,16 +1656,12 @@ final class PackageAdminController {
 			$repo_request['credential_id']          = $stored_cred;
 			$repo_request['expected_credential_id'] = $stored_cred;
 		}
-		$stored_provider = (string) $stored_package->get_provider_code();
-		$stored_repo     = (string) $stored_package->get_repository();
-		$stored_repo_id  = (string) ( $stored_package->get_provider_repository_id() ?? '' );
-		$eff_provider    = is_string( $repo_request['provider'] ?? null ) ? sanitize_key( wp_unslash( $repo_request['provider'] ) ) : '';
-		$eff_repo        = is_string( $repo_request['repository'] ?? null ) ? trim( wp_unslash( $repo_request['repository'] ) ) : '';
-		if ( '' !== $stored_repo_id
-			&& $eff_provider === $stored_provider
-			&& $eff_repo === $stored_repo
-			&& ( ! is_string( $repo_request['provider_repository_id'] ?? null ) || '' === trim( wp_unslash( $repo_request['provider_repository_id'] ) ) ) ) {
+		$stored_repo_id = (string) ( $stored_package->get_provider_repository_id() ?? '' );
+		if ( '' !== $stored_repo_id ) {
+			// Managed Edit branch operations always bind to the stored package's verified repository identity.
 			$repo_request['provider_repository_id'] = $stored_repo_id;
+		} else {
+			unset( $repo_request['provider_repository_id'] );
 		}
 		if ( ! array_key_exists( 'subdirectory', $repo_request ) ) {
 			$repo_request['subdirectory'] = (string) $stored_package->get_subdirectory();
@@ -1828,7 +1845,18 @@ final class PackageAdminController {
 				);
 			}
 
-			$subdirectory            = is_string( $resolved['subdirectory'] ?? null ) ? trim( $resolved['subdirectory'] ) : '';
+			if ( 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $resolved_ref ) ) {
+				return array(
+					'success' => false,
+					'status'  => 502,
+					'data'    => array(
+						'reason'  => 'unable_to_check',
+						'message' => __( 'The target branch commit could not be verified. Try again later.', 'ran-booster' ),
+					),
+				);
+			}
+
+			$subdirectory            = is_string( $resolved['subdirectory'] ?? null ) ? trim( wp_unslash( $resolved['subdirectory'] ) ) : '';
 			$subdirectory_unverified = false;
 			if ( '' !== $subdirectory && null !== $this->providers ) {
 				$provider_instance = $this->providers->all()[ $provider_code ] ?? null;
@@ -1864,6 +1892,17 @@ final class PackageAdminController {
 				? sanitize_key( wp_unslash( $repo_request['deployment_policy'] ) )
 				: $stored_package->get_deployment_policy()->value;
 			$resets_to_manual = DeploymentPolicy::AUTOMATIC->value === $current_policy;
+			$confirm_nonce    = wp_create_nonce(
+				self::branch_switch_confirm_nonce_action(
+					$package_type,
+					(string) $stored_package->get_identifier(),
+					$stored_package->get_source_revision(),
+					$repo_id,
+					$resolved_name,
+					$subdirectory,
+					$resolved_ref
+				)
+			);
 
 			return array(
 				'success' => true,
@@ -1880,11 +1919,248 @@ final class PackageAdminController {
 					'current_policy'          => $current_policy,
 					'resets_to_manual'        => $resets_to_manual,
 					'provider_repository_id'  => $repo_id,
+					'confirm_nonce'           => $confirm_nonce,
 				),
 			);
 		} catch ( Throwable $failure ) {
 			return $this->classify_branch_failure( $failure, $operation, $provider_code, $provider_label, $anonymous );
 		}
+	}
+
+	/**
+	 * Build the signed nonce action binding a branch switch confirmation to the exact reviewed target tuple (#1505).
+	 *
+	 * @internal
+	 */
+	public static function branch_switch_confirm_nonce_action(
+		string $package_type,
+		string $identifier,
+		int $source_revision,
+		string $provider_repository_id,
+		string $target_branch,
+		string $subdirectory,
+		string $commit
+	): string {
+		return 'ran-booster-branch-switch-confirm|' . hash(
+			'sha256',
+			http_build_query(
+				array(
+					$package_type,
+					$identifier,
+					(string) $source_revision,
+					$provider_repository_id,
+					$target_branch,
+					$subdirectory,
+					$commit,
+				),
+				'',
+				'&',
+				PHP_QUERY_RFC3986
+			)
+		);
+	}
+
+	/**
+	 * Enforce explicit consent and signed commit-bound preflight verification on every branch-changing Edit submit (#1505).
+	 *
+	 * @param array<string, mixed> $request Resolved edit request.
+	 */
+	private function verify_branch_switch_confirmation(
+		Dashboard $dashboard,
+		string $action,
+		string $package_type,
+		Package $stored_package,
+		array $request,
+		string $submitted_policy
+	): ?string {
+		$result_key    = 'edit:' . $package_type;
+		$identifier    = (string) $stored_package->get_identifier();
+		$revision      = $stored_package->get_source_revision();
+		$saved_branch  = trim( (string) $stored_package->get_branch() );
+		$target_branch = is_string( $request['branch'] ?? null ) ? trim( $request['branch'] ) : '';
+		$resolved_ref  = is_string( $request['resolved_ref'] ?? null ) ? trim( $request['resolved_ref'] ) : '';
+		$repo_id       = is_string( $request['provider_repository_id'] ?? null ) ? $request['provider_repository_id'] : '';
+		$subdirectory  = is_string( $request['subdirectory'] ?? null ) ? trim( wp_unslash( $request['subdirectory'] ) ) : '';
+		$provider_code = is_string( $request['provider'] ?? null ) ? sanitize_key( $request['provider'] ) : (string) $stored_package->get_provider_code();
+
+		if ( 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $resolved_ref ) || '' === $repo_id ) {
+			status_header( 400 );
+			$message = __( 'Booster could not verify the target branch commit. No package was installed and no package settings were changed.', 'ran-booster' );
+			self::record_branch_field_result(
+				$result_key,
+				array(
+					'mode'    => 'switch_error',
+					'success' => false,
+					'status'  => 400,
+					'data'    => array(
+						'reason'  => 'unable_to_check',
+						'message' => $message,
+					),
+				)
+			);
+			$dashboard->add_message( new WP_Error( 'ran_booster_branch_switch_unverified', $message, self::failure_feedback( $action ) ) );
+			return null;
+		}
+
+		$blocker_request                      = $request;
+		$blocker_request['deployment_policy'] = '' !== $submitted_policy ? $submitted_policy : $stored_package->get_deployment_policy()->value;
+		$blocker                              = $this->branch_switch_blocker( $package_type, $stored_package, $blocker_request );
+		if ( null !== $blocker ) {
+			status_header( $blocker['status'] );
+			self::record_branch_field_result(
+				$result_key,
+				array(
+					'mode'    => 'switch_error',
+					'success' => false,
+					'status'  => $blocker['status'],
+					'data'    => $blocker['data'],
+				)
+			);
+			$dashboard->add_message(
+				new WP_Error(
+					'ran_booster_branch_switch_' . ( is_string( $blocker['data']['reason'] ?? null ) ? $blocker['data']['reason'] : 'blocked' ),
+					is_string( $blocker['data']['message'] ?? null ) ? $blocker['data']['message'] : __( 'The branch switch cannot proceed right now.', 'ran-booster' ),
+					self::failure_feedback( $action )
+				)
+			);
+			return null;
+		}
+
+		$subdirectory_unverified = false;
+		if ( '' !== $subdirectory && null !== $this->providers ) {
+			$provider_instance = $this->providers->all()[ $provider_code ] ?? null;
+			if ( $provider_instance instanceof RepositoryPathInspector ) {
+				$inspect_cred     = is_string( $request['credential_id'] ?? null ) && '' !== $request['credential_id']
+					? $request['credential_id']
+					: null;
+				$resolved_private = $request['private'] ?? '0';
+				$ref_target       = new RepositoryReference(
+					is_string( $request['repository'] ?? null ) ? $request['repository'] : (string) $stored_package->get_repository(),
+					$repo_id,
+					'1' === $resolved_private,
+					$inspect_cred
+				);
+				try {
+					if ( ! $provider_instance->repository_path_exists( $ref_target, $resolved_ref, $subdirectory ) ) {
+						status_header( 400 );
+						$message = __( 'The selected branch is accessible, but Booster could not find the configured subdirectory. Check the path and try again.', 'ran-booster' );
+						self::record_branch_field_result(
+							$result_key,
+							array(
+								'mode'    => 'switch_error',
+								'success' => false,
+								'status'  => 400,
+								'data'    => array(
+									'reason'  => 'subdirectory_unavailable',
+									'message' => $message,
+								),
+							)
+						);
+						$dashboard->add_message( new WP_Error( 'ran_booster_branch_switch_subdirectory_unavailable', $message, self::failure_feedback( $action ) ) );
+						return null;
+					}
+				} catch ( Throwable ) {
+					$subdirectory_unverified = true;
+				}
+			}
+		}
+
+		$fresh_nonce      = wp_create_nonce(
+			self::branch_switch_confirm_nonce_action(
+				$package_type,
+				$identifier,
+				$revision,
+				$repo_id,
+				$target_branch,
+				$subdirectory,
+				$resolved_ref
+			)
+		);
+		$resets_to_manual = DeploymentPolicy::AUTOMATIC->value === $submitted_policy;
+		$fresh_confirm    = array(
+			'current_branch'          => $saved_branch,
+			'target_branch'           => $target_branch,
+			'commit'                  => $resolved_ref,
+			'short_commit'            => substr( $resolved_ref, 0, 7 ),
+			'subdirectory'            => $subdirectory,
+			'subdirectory_unverified' => $subdirectory_unverified,
+			'current_policy'          => $submitted_policy,
+			'resets_to_manual'        => $resets_to_manual,
+			'provider_repository_id'  => $repo_id,
+			'confirm_nonce'           => $fresh_nonce,
+		);
+
+		$confirmed_flag         = $this->enabled( $request, 'confirm_branch_switch' );
+		$confirmed_branch       = is_string( $request['confirmed_branch'] ?? null ) ? trim( wp_unslash( $request['confirmed_branch'] ) ) : '';
+		$confirmed_commit       = is_string( $request['confirmed_commit'] ?? null ) ? trim( wp_unslash( $request['confirmed_commit'] ) ) : '';
+		$confirmed_subdirectory = is_string( $request['confirmed_subdirectory'] ?? null ) ? trim( wp_unslash( $request['confirmed_subdirectory'] ) ) : '';
+		$confirmed_nonce        = is_string( $request['confirmed_branch_switch_nonce'] ?? null ) ? sanitize_text_field( wp_unslash( $request['confirmed_branch_switch_nonce'] ) ) : '';
+
+		if ( ! $confirmed_flag || '' === $confirmed_commit || '' === $confirmed_nonce ) {
+			status_header( 400 );
+			$message = __( 'Confirm the branch switch before Booster replaces the installed files. No package was installed and no settings were changed.', 'ran-booster' );
+			self::record_branch_field_result(
+				$result_key,
+				array(
+					'mode'    => 'switch_confirm',
+					'success' => true,
+					'status'  => 200,
+					'data'    => $fresh_confirm + array( 'confirmation_error' => $message ),
+				)
+			);
+			$dashboard->add_message( new WP_Error( 'ran_booster_branch_switch_not_confirmed', $message, self::failure_feedback( $action ) ) );
+			return null;
+		}
+
+		$valid_commit_syntax = 1 === preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $confirmed_commit );
+		$expected_action     = $valid_commit_syntax
+			? self::branch_switch_confirm_nonce_action(
+				$package_type,
+				$identifier,
+				$revision,
+				$repo_id,
+				$confirmed_branch,
+				$confirmed_subdirectory,
+				$confirmed_commit
+			)
+			: '';
+		if ( ! $valid_commit_syntax
+			|| $confirmed_branch !== $target_branch
+			|| $confirmed_subdirectory !== $subdirectory
+			|| '' === $expected_action
+			|| false === wp_verify_nonce( $confirmed_nonce, $expected_action ) ) {
+			status_header( 400 );
+			$message = __( 'The branch switch confirmation expired or no longer matches the current package settings. Review the branch details and confirm again.', 'ran-booster' );
+			self::record_branch_field_result(
+				$result_key,
+				array(
+					'mode'    => 'switch_confirm',
+					'success' => true,
+					'status'  => 200,
+					'data'    => $fresh_confirm + array( 'confirmation_error' => $message ),
+				)
+			);
+			$dashboard->add_message( new WP_Error( 'ran_booster_branch_switch_confirmation_invalid', $message, self::failure_feedback( $action ) ) );
+			return null;
+		}
+
+		if ( ! hash_equals( $confirmed_commit, $resolved_ref ) ) {
+			status_header( 400 );
+			$message = __( 'The target branch moved to a different commit since you reviewed it. Review the updated commit and confirm again.', 'ran-booster' );
+			self::record_branch_field_result(
+				$result_key,
+				array(
+					'mode'    => 'switch_confirm',
+					'success' => true,
+					'status'  => 200,
+					'data'    => $fresh_confirm + array( 'confirmation_error' => $message ),
+				)
+			);
+			$dashboard->add_message( new WP_Error( 'ran_booster_branch_switch_commit_moved', $message, self::failure_feedback( $action ) ) );
+			return null;
+		}
+
+		return $confirmed_commit;
 	}
 
 	/**

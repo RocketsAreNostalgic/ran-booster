@@ -132,10 +132,10 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		?\Closure $on_list = null,
 		?\Closure $on_archive = null,
 		?\Closure $on_path = null
-	): RepositoryProvider&RepositoryBranchLister&RepositoryPathInspector {
+	): RepositoryProvider&RepositoryBranchLister&RepositoryPathInspector&\RAN\RepositoryProvider\WebhookNormalizer {
 		$descriptor ??= new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repo', 'repo', 'repo-101', false, 'main', null );
 
-		return new class( $descriptor, $on_list, $on_archive, $on_path ) implements RepositoryProvider, RepositoryBranchLister, RepositoryPathInspector {
+		return new class( $descriptor, $on_list, $on_archive, $on_path ) implements RepositoryProvider, RepositoryBranchLister, RepositoryPathInspector, \RAN\RepositoryProvider\WebhookNormalizer {
 			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
 			/**
@@ -182,6 +182,19 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 					return ( $this->on_path )( $repository, $ref, $path );
 				}
 				return true;
+			}
+
+			public function get_webhook_policy(): \RAN\RepositoryProvider\ProviderWebhookPolicy {
+				return new \RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy( ProviderCode::parse( 'gh' ) );
+			}
+
+			public function diagnose_webhook_readiness(): \RAN\RepositoryProvider\ProviderDiagnosticResult {
+				throw new RuntimeException( 'Unused in test.' );
+			}
+
+			public function normalize_webhook( \RAN\RepositoryProvider\WebhookRequest $request ): \RAN\RepositoryProvider\WebhookEnvelope {
+				unset( $request );
+				throw new RuntimeException( 'Unused in test.' );
 			}
 		};
 	}
@@ -412,6 +425,21 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		self::assertSame( 'develop', $ready['data']['target_branch'] );
 		self::assertSame( 'abcdef1', $ready['data']['short_commit'] );
 		self::assertTrue( $ready['data']['resets_to_manual'] );
+		self::assertNotEmpty( $ready['data']['confirm_nonce'] );
+		self::assertNotFalse(
+			wp_verify_nonce(
+				(string) $ready['data']['confirm_nonce'],
+				PackageAdminController::branch_switch_confirm_nonce_action(
+					'plugin',
+					'example/example.php',
+					7,
+					'repo-101',
+					'develop',
+					'packages/plugin',
+					'abcdef1234567890abcdef1234567890abcdef12'
+				)
+			)
+		);
 
 		// Missing subdirectory on target branch via RepositoryPathInspector fails with 400.
 		$missing_subdir_controller = $this->controller_for(
@@ -706,5 +734,186 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 				)
 			)
 		);
+	}
+
+	public function test_manage_edit_enforces_signed_commit_bound_confirmation_for_normal_save_and_refuses_moved_head(): void {
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options' => true,
+			'update_plugins' => true,
+		);
+		$commit_a                                 = str_repeat( 'a', 40 );
+		$commit_b                                 = str_repeat( 'b', 40 );
+		$current_commit                           = $commit_a;
+		$stored                                   = $this->stored_plugin( branch: 'main', policy: DeploymentPolicy::AUTOMATIC, subdirectory: 'packages/plugin', revision: 7 );
+		$stored->set_adoption_token( \RAN\AdoptionIdentity::create( 'gh', 'repo-101' ) );
+		$provider   = $this->make_lister_provider(
+			on_archive: static function () use ( &$current_commit ): PreparedArchive {
+				return new \RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive(
+					'https://example.test/archive.zip',
+					$current_commit
+				);
+			}
+		);
+		$controller = $this->controller_for( $provider, $stored );
+		$dashboard  = new class() extends \RAN\Dashboard {
+			/** @var list<array{action: string, request: array<string, mixed>}> */
+			public array $posted = array();
+			/** @var list<mixed> */
+			public array $recorded_messages = array();
+
+			public function __construct() {
+			}
+
+			/** @param array<string, mixed> $request */
+			public function post_package_operation( string $action, array $request ): string {
+				$this->posted[] = array(
+					'action'  => $action,
+					'request' => $request,
+				);
+				return 'https://example.test/wp-admin/admin.php?ran_booster_result=edit-installed';
+			}
+
+			public function add_message( $message ): void {
+				$this->recorded_messages[] = $message;
+			}
+		};
+
+		// 1. Ordinary Save button POST with changed branch and no consent fails closed and deploys nothing.
+		$base_input = array(
+			'file'                     => 'example/example.php',
+			'provider'                 => 'gh',
+			'repository'               => 'owner/repo',
+			'branch'                   => 'develop',
+			'subdirectory'             => 'packages/plugin',
+			'deployment_policy'        => DeploymentPolicy::AUTOMATIC->value,
+			'expected_source_revision' => '7',
+			'expected_adoption_token'  => \RAN\AdoptionIdentity::of( $stored ),
+		);
+		self::assertFalse( $controller->manage( $dashboard, 'edit-plugin', $base_input, true ) );
+		self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'] );
+		self::assertCount( 0, $dashboard->posted );
+		$confirm = PackageAdminController::take_branch_field_result( 'edit:plugin' );
+		self::assertIsArray( $confirm );
+		self::assertSame( 'switch_confirm', $confirm['mode'] );
+		self::assertSame( $commit_a, $confirm['data']['commit'] );
+		$nonce_a = (string) $confirm['data']['confirm_nonce'];
+		self::assertNotEmpty( $nonce_a );
+
+		// 2. If branch HEAD moves between preflight and confirmed submit, switch refuses cleanly and deploys nothing.
+		$current_commit = $commit_b;
+		self::assertFalse(
+			$controller->manage(
+				$dashboard,
+				'edit-plugin',
+				$base_input + array(
+					'confirm_branch_switch'         => '1',
+					'confirmed_branch'              => 'develop',
+					'confirmed_commit'              => $commit_a,
+					'confirmed_subdirectory'        => 'packages/plugin',
+					'confirmed_branch_switch_nonce' => $nonce_a,
+				),
+				true
+			)
+		);
+		self::assertCount( 0, $dashboard->posted );
+		$last_error = end( $dashboard->recorded_messages );
+		self::assertInstanceOf( \WP_Error::class, $last_error );
+		self::assertSame( 'ran_booster_branch_switch_commit_moved', $last_error->get_error_code() );
+		$refreshed = PackageAdminController::take_branch_field_result( 'edit:plugin' );
+		self::assertIsArray( $refreshed );
+		self::assertSame( $commit_b, $refreshed['data']['commit'] );
+		$nonce_b = (string) $refreshed['data']['confirm_nonce'];
+
+		// 3. Confirming against the current HEAD succeeds, resets Automatic -> Manual, and pins selected_commit.
+		$redirect = $controller->manage(
+			$dashboard,
+			'edit-plugin',
+			$base_input + array(
+				'confirm_branch_switch'         => '1',
+				'confirmed_branch'              => 'develop',
+				'confirmed_commit'              => $commit_b,
+				'confirmed_subdirectory'        => 'packages/plugin',
+				'confirmed_branch_switch_nonce' => $nonce_b,
+			),
+			true
+		);
+		self::assertIsString( $redirect );
+		self::assertCount( 1, $dashboard->posted );
+		self::assertSame( 'develop', $dashboard->posted[0]['request']['branch'] );
+		self::assertSame( DeploymentPolicy::MANUAL->value, $dashboard->posted[0]['request']['deployment_policy'] );
+		self::assertSame( $commit_b, $dashboard->posted[0]['request']['selected_commit'] );
+
+		// 4. PackageOperation::update_from_saved_package forwards selected_commit from the edit operation.
+		$edit_op   = \RAN\PackageOperation::from_input( 'edit-plugin', $dashboard->posted[0]['request'] );
+		$update_op = \RAN\PackageOperation::update_from_saved_package( $edit_op, $stored );
+		self::assertSame( $commit_b, $edit_op->selected_commit );
+		self::assertSame( $commit_b, $update_op->selected_commit );
+	}
+
+	public function test_managed_edit_branch_operations_enforce_stored_provider_repository_id(): void {
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options' => true,
+			'update_plugins' => true,
+		);
+		$stored                                   = $this->stored_plugin( branch: 'main', policy: DeploymentPolicy::MANUAL, revision: 7 );
+		$seen_list_repo_id                        = null;
+		$seen_archive_repo_id                     = null;
+		$provider                                 = $this->make_lister_provider(
+			on_list: static function ( RepositoryBranchListRequest $request ) use ( &$seen_list_repo_id ): RepositoryBranchListResult {
+				$seen_list_repo_id = $request->repository->provider_repository_id;
+				return new RepositoryBranchListResult( array( 'main', 'develop' ), 'main' );
+			},
+			on_archive: static function ( ArchiveRequest $request ) use ( &$seen_archive_repo_id ): PreparedArchive {
+				$seen_archive_repo_id = $request->repository->provider_repository_id;
+				return new \RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive(
+					'https://example.test/archive.zip',
+					'abcdef1234567890abcdef1234567890abcdef12'
+				);
+			}
+		);
+		$controller                               = $this->controller_for( $provider, $stored );
+
+		// Browser-supplied tampered ID is ignored in favor of stored 'repo-101'.
+		$listed = $controller->dispatch_branch_operation(
+			'list',
+			array(
+				'context'                  => 'edit',
+				'package_type'             => 'plugin',
+				'file'                     => 'example/example.php',
+				'expected_source_revision' => '7',
+				'provider_repository_id'   => 'repo-tampered',
+			)
+		);
+		self::assertTrue( $listed['success'] );
+		self::assertSame( 'repo-101', $seen_list_repo_id );
+
+		$preflight = $controller->dispatch_branch_operation(
+			'switch_preflight',
+			array(
+				'context'                  => 'edit',
+				'package_type'             => 'plugin',
+				'file'                     => 'example/example.php',
+				'expected_source_revision' => '7',
+				'provider_repository_id'   => 'repo-tampered',
+				'branch'                   => 'develop',
+			)
+		);
+		self::assertTrue( $preflight['success'] );
+		self::assertSame( 'repo-101', $seen_archive_repo_id );
+
+		// If the provider returns a different repository identity ('repo-999'), a browser-supplied 'repo-999' cannot bypass the stored 'repo-101' identity check.
+		$moved_descriptor = new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repo', 'repo', 'repo-999', false, 'main', null );
+		$moved_controller = $this->controller_for( $this->make_lister_provider( descriptor: $moved_descriptor ), $stored );
+		$blocked          = $moved_controller->dispatch_branch_operation(
+			'list',
+			array(
+				'context'                  => 'edit',
+				'package_type'             => 'plugin',
+				'file'                     => 'example/example.php',
+				'expected_source_revision' => '7',
+				'provider_repository_id'   => 'repo-999',
+			)
+		);
+		self::assertFalse( $blocked['success'] );
 	}
 }

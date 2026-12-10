@@ -226,4 +226,71 @@ final class SwitchToBranchListBranchesTest extends TestCase {
 		self::assertSame( 'release/2.0', $select_query['ran_booster_return_branch'] ?? null );
 		self::assertSame( 'return_branch_selected', $select_query['ran_booster_release_result'] ?? null );
 	}
+
+	public function test_no_js_list_branches_preserves_typed_branch_and_special_characters_in_query(): void {
+		$status   = ReleaseManagementFixture::status( 'release_asset', 'plugin' );
+		$tracking = new ReleaseTrackingFacadeDouble( $status );
+		$controls = $this->make_controls(
+			$tracking,
+			static fn (): bool => true,
+			static fn (): array => array(
+				'success' => true,
+				'status'  => 200,
+				'data'    => array(
+					'branches'       => array( 'main', 'feat/a&b#1', 'staging' ),
+					'default_branch' => 'main',
+					'partial'        => false,
+					'partial_reason' => null,
+					'message'        => '',
+				),
+			)
+		);
+		$package  = new PackageProjection( 'release_asset', 'plugin' );
+
+		$return_nonce = 'nonce-for-' . $tracking->nonce_action( 'return_to_branch', 'plugin', $status->identifier(), $status->source_revision() );
+		$list_url     = $controls->process_admin_post_request(
+			'return_to_branch',
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => $status->identifier(),
+				'expected_source_revision' => (string) $status->source_revision(),
+				'_wpnonce'                 => $return_nonce,
+				'target_branch'            => 'feat/a&b#1',
+				'return_branch_action'     => 'list_branches',
+				'return_branch_filter'     => 'a&b#1',
+			)
+		);
+
+		self::assertStringNotContainsString( 'feat/a&b#1', $list_url, 'Special characters & and # must be rawurlencoded in redirect URLs.' );
+		$parts = wp_parse_url( $list_url );
+		self::assertIsArray( $parts );
+		parse_str( (string) ( $parts['query'] ?? '' ), $query );
+		self::assertSame( 'feat/a&b#1', $query['ran_booster_return_branch'] ?? null );
+		self::assertSame( 'a&b#1', $query['ran_booster_return_branch_filter'] ?? null );
+
+		$_GET = $query;
+		ob_start();
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'value="feat/a&amp;b#1"', $html );
+		self::assertStringContainsString( 'feat/a&amp;b#1', $html );
+		self::assertStringNotContainsString( 'staging', $html );
+
+		$select_url = $controls->process_admin_post_request(
+			'return_to_branch',
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => $status->identifier(),
+				'expected_source_revision' => (string) $status->source_revision(),
+				'_wpnonce'                 => $return_nonce,
+				'select_return_branch'     => 'feat/a&b#1',
+			)
+		);
+		self::assertStringNotContainsString( 'feat/a&b#1', $select_url );
+		$select_parts = wp_parse_url( $select_url );
+		self::assertIsArray( $select_parts );
+		parse_str( (string) ( $select_parts['query'] ?? '' ), $select_query );
+		self::assertSame( 'feat/a&b#1', $select_query['ran_booster_return_branch'] ?? null );
+	}
 }

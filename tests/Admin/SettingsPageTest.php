@@ -976,6 +976,284 @@ final class SettingsPageTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-ui-disclosure-heading="h3"', $card );
 	}
 
+	public function test_numeric_limits_form_uses_novalidate_per_field_validity_indicators_and_multi_field_summary(): void {
+		$numeric = static fn ( int $value, string $source = 'default', ?string $error = null ): array => array(
+			'value'  => $value,
+			'source' => $source,
+			'locked' => 'code' === $source,
+			'error'  => $error,
+		);
+		$base    = array(
+			'general_settings'       => array(
+				'hide_github'           => array(
+					'value'  => false,
+					'source' => 'default',
+					'locked' => false,
+					'error'  => null,
+				),
+				'self_update_discovery' => array(
+					'value'  => true,
+					'source' => 'default',
+					'locked' => false,
+					'error'  => null,
+				),
+				'branch_sources'        => array(
+					'value'  => false,
+					'source' => 'default',
+					'locked' => false,
+					'error'  => null,
+				),
+				'history_rows'          => $numeric( 2000 ),
+				'history_days'          => $numeric( 30 ),
+				'max_download_bytes'    => $numeric( 52428800 ),
+			),
+			'general_tokens'         => array(
+				'numeric' => 'numeric-token',
+			),
+			'general_scope'          => 'all',
+			'general_token'          => 'token',
+			'general_feedback'       => null,
+			'general_errors'         => array(),
+			'general_attempted'      => array(),
+			'general_failed_scope'   => null,
+			'general_save_succeeded' => null,
+			'github_visibility'      => array(
+				'eligible' => true,
+				'hidden'   => false,
+				'reason'   => '',
+			),
+			'core_update_status'     => array(),
+			'check_available'        => false,
+			'native_update_url'      => null,
+			'development_site'       => false,
+			'site_address'           => 'example.com/wp',
+		);
+
+		$valid_xpath = $this->general_view( $base );
+		self::assertSame( 1.0, $valid_xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="numeric" and @novalidate and not(contains(@action, "#"))])' ), 'Numeric form uses novalidate and omits a URL fragment so native POST responses honor autofocus.' );
+		self::assertSame( 0.0, $valid_xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope!="numeric" and @novalidate])' ) );
+		self::assertSame( 1.0, $valid_xpath->evaluate( 'count(//input[@id="ran-booster-history-rows" and @aria-describedby="ran-booster-history-help" and not(@aria-invalid) and not(@autofocus)])' ) );
+		self::assertSame( 1.0, $valid_xpath->evaluate( 'count(//input[@id="ran-booster-history-days" and @aria-describedby="ran-booster-history-help" and not(@aria-invalid) and not(@autofocus)])' ) );
+		self::assertSame( 1.0, $valid_xpath->evaluate( 'count(//input[@id="ran-booster-max-download-mib" and @aria-describedby="ran-booster-max-download-mib-help" and not(@aria-invalid) and not(@autofocus)])' ) );
+		self::assertSame( 3.0, $valid_xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="numeric"]//p[contains(concat(" ", normalize-space(@class), " "), " ran-wp-ui-validity-indicator ") and @hidden and .//*[local-name()="svg" and @class="ran-wp-ui-validity-indicator__icon"]])' ) );
+
+		// Full-page single invalid field: per-field ValidityIndicator directly under input above help text, autofocus, top notice hidden.
+		$single                         = $base;
+		$single['general_failed_scope'] = 'numeric';
+		$single['general_feedback']     = 'Settings were not saved. Check the fields or reload the page and try again.';
+		$single['general_attempted']    = array( 'history_rows' => '50' );
+		$single['general_errors']       = array( 'history_rows' => 'Enter a valid value within the displayed limits.' );
+		$single_xpath                   = $this->general_view( $single );
+		self::assertSame( 1.0, $single_xpath->evaluate( 'count(//input[@id="ran-booster-history-rows" and @value="50" and @aria-invalid="true" and @aria-describedby="ran-booster-history-rows-error ran-booster-history-help" and @autofocus])' ) );
+		self::assertSame( 1.0, $single_xpath->evaluate( 'count(//p[@id="ran-booster-history-rows-error" and contains(concat(" ", normalize-space(@class), " "), " ran-wp-ui-validity-indicator ") and not(@hidden) and span="Enter a whole number from 200 to 100,000."])' ) );
+		self::assertSame( 1.0, $single_xpath->evaluate( 'count(//div[@class="ran-booster-settings-field"][p/input[@id="ran-booster-history-rows"] and p/following-sibling::p[1][@id="ran-booster-history-rows-error"]]/following::p[@id="ran-booster-history-help"])' ) );
+		self::assertSame( 1.0, $single_xpath->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and @hidden and @data-ran-booster-general-failed and not(@role) and not(@data-ran-booster-save-level-error)])' ) );
+		self::assertSame( 0.0, $single_xpath->evaluate( 'count(//input[@id="ran-booster-history-days" and (@aria-invalid or @autofocus)])' ) );
+
+		// HTMX fragment responses omit autofocus so HTMX settling cannot steal focus after Booster's focus guard declines.
+		$htmx_single                           = $single;
+		$htmx_single['general_scope']          = 'numeric';
+		$htmx_single['general_save_succeeded'] = false;
+		$htmx_single_xpath                     = $this->general_view( $htmx_single );
+		self::assertSame( 1.0, $htmx_single_xpath->evaluate( 'count(//input[@id="ran-booster-history-rows" and @aria-invalid="true" and @aria-describedby="ran-booster-history-rows-error ran-booster-history-help" and not(@autofocus)])' ) );
+		self::assertSame( 0.0, $htmx_single_xpath->evaluate( 'count(//*[@autofocus])' ) );
+
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		try {
+			$htmx_header_xpath = $this->general_view( $single );
+			self::assertSame( 0.0, $htmx_header_xpath->evaluate( 'count(//*[@autofocus])' ) );
+		} finally {
+			unset( $_SERVER['HTTP_HX_REQUEST'] );
+		}
+
+		// Full-page multiple invalid fields: per-field indicators + top summary notice linking to each input + autofocus on first invalid only.
+		$multi                         = $base;
+		$multi['general_failed_scope'] = 'numeric';
+		$multi['general_feedback']     = 'Settings were not saved. Check the fields or reload the page and try again.';
+		$multi['general_attempted']    = array(
+			'history_days'       => 'abc',
+			'max_download_bytes' => '600',
+		);
+		$multi['general_errors']       = array(
+			'history_days'       => 'Enter a valid value within the displayed limits.',
+			'max_download_bytes' => 'Enter a valid value within the displayed limits.',
+		);
+		$multi_xpath                   = $this->general_view( $multi );
+		self::assertSame( 1.0, $multi_xpath->evaluate( 'count(//input[@id="ran-booster-history-days" and @aria-invalid="true" and @aria-describedby="ran-booster-history-days-error ran-booster-history-help" and @autofocus])' ) );
+		self::assertSame( 1.0, $multi_xpath->evaluate( 'count(//input[@id="ran-booster-max-download-mib" and @aria-invalid="true" and @aria-describedby="ran-booster-max-download-mib-error ran-booster-max-download-mib-help" and not(@autofocus)])' ) );
+		self::assertSame( 1.0, $multi_xpath->evaluate( 'count(//p[@id="ran-booster-history-days-error" and not(@hidden) and span="Enter a whole number from 1 to 365."])' ) );
+		self::assertSame( 1.0, $multi_xpath->evaluate( 'count(//p[@id="ran-booster-max-download-mib-error" and not(@hidden) and span="Enter a number from 1 to under 512 MiB."])' ) );
+		self::assertSame( 1.0, $multi_xpath->evaluate( 'count(//p[@id="ran-booster-max-download-mib-error"]/following-sibling::div[contains(@class, "ran-booster-popover-anchor")]/p[@id="ran-booster-max-download-mib-help"])' ) );
+		self::assertSame( 1.0, $multi_xpath->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert" and @tabindex="-1" and @data-ran-booster-field-summary-only and not(@data-ran-booster-save-level-error)]//ul[@data-ran-booster-field-error-summary and @data-ran-booster-ui-notice-request-field])' ) );
+		self::assertSame( 1.0, $multi_xpath->evaluate( 'count(//ul[@data-ran-booster-field-error-summary]/li[@data-field-id="ran-booster-history-days"]/a[@href="#ran-booster-history-days" and .="Retention days: Enter a whole number from 1 to 365."])' ) );
+		self::assertSame( 1.0, $multi_xpath->evaluate( 'count(//ul[@data-ran-booster-field-error-summary]/li[@data-field-id="ran-booster-max-download-mib"]/a[@href="#ran-booster-max-download-mib" and .="Maximum repository ZIP download (MiB): Enter a number from 1 to under 512 MiB."])' ) );
+		self::assertSame( 1.0, $multi_xpath->evaluate( 'count(//*[@id="ran-booster-history-days-error"])' ), 'Field indicator IDs must never duplicate in the top summary notice.' );
+		self::assertSame( 1.0, $multi_xpath->evaluate( 'count(//*[@id="ran-booster-max-download-mib-error"])' ), 'Field indicator IDs must never duplicate in the top summary notice.' );
+
+		// Locked configuration error must not receive autofocus; autofocus moves to the first unlocked invalid field.
+		$locked                                     = $multi;
+		$locked['general_settings']['history_rows'] = $numeric( 2000, 'code', 'invalid_code' );
+		$locked_xpath                               = $this->general_view( $locked );
+		self::assertSame( 1.0, $locked_xpath->evaluate( 'count(//input[@id="ran-booster-history-rows" and @disabled and @aria-invalid="true" and not(@autofocus)])' ) );
+		self::assertSame( 1.0, $locked_xpath->evaluate( 'count(//input[@id="ran-booster-history-days" and @autofocus])' ) );
+
+		// Save-level error (e.g. stale token) stays visible alongside 1 invalid field and alongside 2 invalid fields.
+		$stale_feedback                     = 'Settings changed or GitHub eligibility changed. Review the current values and save again.';
+		$stale_with_one                     = $single;
+		$stale_with_one['general_feedback'] = $stale_feedback;
+		$stale_with_one_xpath               = $this->general_view( $stale_with_one );
+		self::assertSame( 1.0, $stale_with_one_xpath->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert" and @tabindex="-1" and @data-ran-booster-save-level-error and not(@data-ran-booster-field-summary-only)]//p[@data-ran-booster-ui-notice-primary and .="' . $stale_feedback . '"])' ) );
+		self::assertSame( 1.0, $stale_with_one_xpath->evaluate( 'count(//p[@id="ran-booster-history-rows-error" and not(@hidden)])' ) );
+
+		$stale_with_two                     = $multi;
+		$stale_with_two['general_feedback'] = $stale_feedback;
+		$stale_with_two_xpath               = $this->general_view( $stale_with_two );
+		self::assertSame( 1.0, $stale_with_two_xpath->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert" and @tabindex="-1" and @data-ran-booster-save-level-error and not(@data-ran-booster-field-summary-only)]//p[@data-ran-booster-ui-notice-primary and .="' . $stale_feedback . '"])' ) );
+		self::assertSame( 2.0, $stale_with_two_xpath->evaluate( 'count(//ul[@data-ran-booster-field-error-summary]/li/a)' ) );
+
+		// Write failure with 0 request errors but 1 locked configuration error still shows the save-level notice.
+		$write_failure                                     = $base;
+		$write_failure['general_failed_scope']             = 'numeric';
+		$write_failure['general_feedback']                 = 'Settings were not saved. Check the fields or reload the page and try again.';
+		$write_failure['general_settings']['history_rows'] = $numeric( 2000, 'code', 'invalid_code' );
+		$write_failure_xpath                               = $this->general_view( $write_failure );
+		self::assertSame( 1.0, $write_failure_xpath->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert" and @data-ran-booster-save-level-error])' ) );
+		self::assertSame( 1.0, $write_failure_xpath->evaluate( 'count(//p[@id="ran-booster-history-rows-error" and not(@hidden)])' ) );
+
+		// Non-field failure (e.g. stale token) keeps the top notice visible with alert role and leaves inputs valid.
+		$stale                         = $base;
+		$stale['general_scope']        = 'numeric';
+		$stale['general_failed_scope'] = 'numeric';
+		$stale['general_feedback']     = $stale_feedback;
+		$stale_xpath                   = $this->general_view( $stale );
+		self::assertSame( 1.0, $stale_xpath->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert" and @tabindex="-1" and @data-ran-booster-save-level-error])' ) );
+		self::assertSame( 0.0, $stale_xpath->evaluate( 'count(//ul[@data-ran-booster-field-error-summary])' ) );
+		self::assertSame( 0.0, $stale_xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="numeric"]//input[@aria-invalid or @autofocus])' ) );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_no_js_numeric_post_rejection_renders_per_field_validity_indicators_and_autofocus(): void {
+		require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
+		$GLOBALS['ran_booster_general_preference_raw'] = 'a:0:{}';
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled option boundary for no-JS POST validation proof.
+		$GLOBALS['wpdb'] = new class() {
+			public string $options    = 'wp_options';
+			public string $last_error = '';
+			public function prepare( string $query, mixed ...$arguments ): string {
+				unset( $arguments );
+				return $query;
+			}
+			public function get_var(): string {
+				return 'a:0:{}';
+			}
+			/** @return list<object> */
+			public function get_results(): array {
+				return array();
+			}
+			public function query( string $query ): bool {
+				unset( $query );
+				return true;
+			}
+		};
+		$store           = new GeneralPreferenceStore();
+		$dashboard       = $this->settings_dashboard( new SettingsPageStorageProvisioner( null ) );
+		( new ReflectionProperty( Dashboard::class, 'github_visibility' ) )->setValue( $dashboard, new \RAN\Admin\GitHubVisibility( $store, null, $GLOBALS['wpdb'] ) );
+
+		$saved = $dashboard->post_save_general_settings(
+			array(
+				'scope'       => 'numeric',
+				'token'       => $store->view_snapshot()['tokens']['numeric'],
+				'preferences' => array(
+					'history_rows'     => '',
+					'history_days'     => '30',
+					'max_download_mib' => '999',
+				),
+			)
+		);
+		self::assertFalse( $saved );
+
+		$data = $dashboard->get_settings()['data'];
+		self::assertFalse( $data['general_save_level_error'] );
+		$xpath = $this->general_view( $data );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="numeric" and @novalidate and not(contains(@action, "#"))])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-history-rows" and @value="" and @aria-invalid="true" and @aria-describedby="ran-booster-history-rows-error ran-booster-history-help" and @autofocus])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-history-rows-error" and not(@hidden) and span="Enter a whole number from 200 to 100,000."])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-history-days" and @value="30" and not(@aria-invalid) and not(@autofocus)])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-max-download-mib" and @value="999" and @aria-invalid="true" and @aria-describedby="ran-booster-max-download-mib-error ran-booster-max-download-mib-help" and not(@autofocus)])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-max-download-mib-error" and not(@hidden) and span="Enter a number from 1 to under 512 MiB."])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert" and @data-ran-booster-field-summary-only and not(@data-ran-booster-save-level-error)]//ul[@data-ran-booster-field-error-summary])' ) );
+		self::assertSame( 2.0, $xpath->evaluate( 'count(//ul[@data-ran-booster-field-error-summary]/li/a)' ) );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_db_transaction_failure_keeps_save_level_notice_visible_alongside_one_or_two_invalid_numeric_fields(): void {
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled option boundary where START TRANSACTION fails.
+		$GLOBALS['wpdb'] = new class() {
+			public string $options    = 'wp_options';
+			public string $last_error = '';
+			public function prepare( string $query, mixed ...$arguments ): string {
+				unset( $arguments );
+				return $query;
+			}
+			public function get_var(): string {
+				return 'a:0:{}';
+			}
+			public function query( string $query ): bool {
+				return 'START TRANSACTION' !== $query;
+			}
+		};
+		$store           = new GeneralPreferenceStore();
+		$token           = $store->view_snapshot()['tokens']['numeric'];
+
+		// Case 1: DB transaction failure alongside 1 invalid numeric field.
+		$dashboard_one = $this->settings_dashboard( new SettingsPageStorageProvisioner( null ) );
+		( new ReflectionProperty( Dashboard::class, 'github_visibility' ) )->setValue( $dashboard_one, new \RAN\Admin\GitHubVisibility( $store, null, $GLOBALS['wpdb'] ) );
+		self::assertFalse(
+			$dashboard_one->post_save_general_settings(
+				array(
+					'scope'       => 'numeric',
+					'token'       => $token,
+					'preferences' => array(
+						'history_rows'     => '50',
+						'history_days'     => '30',
+						'max_download_mib' => '50',
+					),
+				)
+			)
+		);
+		$data_one = $dashboard_one->get_settings()['data'];
+		self::assertTrue( $data_one['general_save_level_error'] );
+		$xpath_one = $this->general_view( $data_one );
+		self::assertSame( 1.0, $xpath_one->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert" and @data-ran-booster-save-level-error and not(@data-ran-booster-field-summary-only)])' ) );
+		self::assertSame( 1.0, $xpath_one->evaluate( 'count(//p[@id="ran-booster-history-rows-error" and not(@hidden)])' ) );
+
+		// Case 2: DB transaction failure alongside 2 invalid numeric fields.
+		$dashboard_two = $this->settings_dashboard( new SettingsPageStorageProvisioner( null ) );
+		( new ReflectionProperty( Dashboard::class, 'github_visibility' ) )->setValue( $dashboard_two, new \RAN\Admin\GitHubVisibility( $store, null, $GLOBALS['wpdb'] ) );
+		self::assertFalse(
+			$dashboard_two->post_save_general_settings(
+				array(
+					'scope'       => 'numeric',
+					'token'       => $token,
+					'preferences' => array(
+						'history_rows'     => '',
+						'history_days'     => '30',
+						'max_download_mib' => '999',
+					),
+				)
+			)
+		);
+		$data_two = $dashboard_two->get_settings()['data'];
+		self::assertTrue( $data_two['general_save_level_error'] );
+		$xpath_two = $this->general_view( $data_two );
+		self::assertSame( 1.0, $xpath_two->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert" and @data-ran-booster-save-level-error and not(@data-ran-booster-field-summary-only)]//ul[@data-ran-booster-field-error-summary])' ) );
+		self::assertSame( 2.0, $xpath_two->evaluate( 'count(//ul[@data-ran-booster-field-error-summary]/li/a)' ) );
+		self::assertSame( 1.0, $xpath_two->evaluate( 'count(//p[@id="ran-booster-history-rows-error" and not(@hidden)])' ) );
+		self::assertSame( 1.0, $xpath_two->evaluate( 'count(//p[@id="ran-booster-max-download-mib-error" and not(@hidden)])' ) );
+	}
+
 	public function test_enhanced_general_save_reports_only_full_success(): void {
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
 		$_POST['ran_booster']       = array(

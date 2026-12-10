@@ -84,7 +84,8 @@ final class PackageBusyLabelContractTest extends TestCase {
 
 		self::assertSame( 2, substr_count( $source, 'data-ran-booster-package-removal-confirm' ) );
 		self::assertSame( 2, substr_count( $source, 'name="ran_booster[confirm_package_removal]" value="1" required' ) );
-		self::assertSame( 2, substr_count( $source, 'disabled data-ran-booster-package-removal-submit' ) );
+		self::assertSame( 2, substr_count( $source, 'data-ran-booster-package-removal-submit' ) );
+		self::assertSame( 0, substr_count( $source, 'disabled data-ran-booster-package-removal-submit' ) );
 		self::assertSame( 2, substr_count( $source, 'data-ran-booster-native-submit data-ran-booster-submit-busy>' ) );
 	}
 

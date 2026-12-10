@@ -119,9 +119,10 @@ class Dashboard {
 	private ?\RAN\Admin\GitHubVisibility $github_visibility            = null;
 	private ?\RAN\Troubleshooting\CoreSelfUpdateStatus $core_updates   = null;
 	/** @var array<string,string> */
-	private array $general_attempted      = array();
-	private ?string $general_failed_scope = null;
-	private bool $package_edit_saved      = false;
+	private array $general_attempted       = array();
+	private ?string $general_failed_scope  = null;
+	private bool $general_save_level_error = false;
+	private bool $package_edit_saved       = false;
 	/** @var array<string,string> */
 	private array $general_errors                                     = array();
 	private ?string $general_feedback                                 = null;
@@ -932,20 +933,21 @@ class Dashboard {
 			$url = wp_nonce_url( admin_url( 'update.php?action=upgrade-plugin&plugin=' . rawurlencode( plugin_basename( dirname( __DIR__ ) . '/ran-booster.php' ) ) ), 'upgrade-plugin_' . plugin_basename( dirname( __DIR__ ) . '/ran-booster.php' ) );
 		}
 		return array(
-			'general_settings'     => $projection,
-			'general_token'        => $token,
-			'general_tokens'       => $tokens,
-			'general_feedback'     => $this->general_feedback,
-			'general_errors'       => $this->general_errors,
-			'general_attempted'    => $this->general_attempted,
-			'general_failed_scope' => $this->general_failed_scope,
-			'github_visibility'    => $visibility,
-			'core_update_status'   => $status,
-			'check_available'      => null !== $this->core_updates && $this->core_updates->can_check() && current_user_can( 'update_plugins' ),
-			'native_update_url'    => $url,
-			'development_site'     => \RAN\Deployment\PackageSourceGate::is_development_site(),
-			'site_address'         => \RAN\Settings\GeneralPreferenceStore::site_address(),
-			'paused_counts'        => $this->paused_counts(),
+			'general_settings'         => $projection,
+			'general_token'            => $token,
+			'general_tokens'           => $tokens,
+			'general_feedback'         => $this->general_feedback,
+			'general_errors'           => $this->general_errors,
+			'general_attempted'        => $this->general_attempted,
+			'general_failed_scope'     => $this->general_failed_scope,
+			'general_save_level_error' => $this->general_save_level_error,
+			'github_visibility'        => $visibility,
+			'core_update_status'       => $status,
+			'check_available'          => null !== $this->core_updates && $this->core_updates->can_check() && current_user_can( 'update_plugins' ),
+			'native_update_url'        => $url,
+			'development_site'         => \RAN\Deployment\PackageSourceGate::is_development_site(),
+			'site_address'             => \RAN\Settings\GeneralPreferenceStore::site_address(),
+			'paused_counts'            => $this->paused_counts(),
 		);
 	}
 
@@ -984,13 +986,15 @@ class Dashboard {
 
 	/** @param array<string,mixed> $request */
 	public function post_save_general_settings( array $request ): bool {
-		$preferences                = $this->general_preferences ?? new \RAN\Settings\GeneralPreferenceStore();
-		$values                     = $request['preferences'] ?? null;
-		$token                      = $request['token'] ?? null;
-		$scope                      = $request['scope'] ?? 'all';
-		$this->general_failed_scope = is_string( $scope ) ? $scope : 'all';
+		$preferences                    = $this->general_preferences ?? new \RAN\Settings\GeneralPreferenceStore();
+		$values                         = $request['preferences'] ?? null;
+		$token                          = $request['token'] ?? null;
+		$scope                          = $request['scope'] ?? 'all';
+		$this->general_failed_scope     = is_string( $scope ) ? $scope : 'all';
+		$this->general_save_level_error = false;
 		if ( ! is_array( $values ) || ! is_string( $token ) || ! is_string( $scope ) || ! in_array( $scope, array( 'all', 'hide_github', 'self_update_discovery', 'numeric', 'branch_sources' ), true ) || null === $this->github_visibility ) {
-			$this->general_feedback = __( 'Settings could not be saved. Reload the page and try again.', 'ran-booster' );
+			$this->general_save_level_error = true;
+			$this->general_feedback         = __( 'Settings could not be saved. Reload the page and try again.', 'ran-booster' );
 			$this->log_general_save( 'save_settings', 'invalid_request' );
 			return false;
 		}
@@ -1018,7 +1022,8 @@ class Dashboard {
 				try {
 					delete_site_transient( 'update_plugins' );
 				} catch ( Throwable $exception ) {
-					$this->general_feedback = __( 'Settings saved; cached update offers could not be cleared. Discovery remains disabled.', 'ran-booster' );
+					$this->general_save_level_error = true;
+					$this->general_feedback         = __( 'Settings saved; cached update offers could not be cleared. Discovery remains disabled.', 'ran-booster' );
 					$this->log_general_save( 'save_' . $scope, $result, $state, $exception );
 					return false;
 				}
@@ -1029,16 +1034,19 @@ class Dashboard {
 					delete_site_transient( 'update_plugins' );
 					delete_site_transient( 'update_themes' );
 				} catch ( Throwable $exception ) {
-					$this->general_feedback = __( 'Settings saved; cached update offers could not be cleared. Updates remain paused.', 'ran-booster' );
+					$this->general_save_level_error = true;
+					$this->general_feedback         = __( 'Settings saved; cached update offers could not be cleared. Updates remain paused.', 'ran-booster' );
 					$this->log_general_save( 'save_' . $scope, $result, $state, $exception );
 					return false;
 				}
 			}
-			$this->general_attempted    = array();
-			$this->general_failed_scope = null;
+			$this->general_attempted        = array();
+			$this->general_failed_scope     = null;
+			$this->general_save_level_error = false;
 			$this->log_general_save( 'save_' . $scope, $result, $state );
 			return true;
 		}
+		$this->general_save_level_error = 'invalid' !== $result || array() === $this->general_errors;
 		$this->log_general_save( 'save_' . $scope, $result, $state );
 		$this->general_feedback = 'stale' === $result
 			? __( 'Settings changed or GitHub eligibility changed. Review the current values and save again.', 'ran-booster' )

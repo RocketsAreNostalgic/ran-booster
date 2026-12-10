@@ -91,6 +91,13 @@
 		)) {
 			field.textContent = '';
 		}
+		for (const summary of error.querySelectorAll(
+			'[data-ran-booster-field-error-summary]'
+		)) {
+			summary.remove?.();
+		}
+		error.removeAttribute?.('data-ran-booster-field-summary-only');
+		error.setAttribute('data-ran-booster-save-level-error', '');
 		error.hidden = false;
 		error.setAttribute('tabindex', '-1');
 		reveal(error);
@@ -248,12 +255,12 @@
 	// whether each one is shown.
 	document.body.classList.add('ran-booster-settings-ready');
 	bind();
-	const resetErrorIndicator = (input) => {
+	const fieldErrorIndicator = (input) => {
 		const id = input?.getAttribute?.('data-error-target');
 		return id ? document.getElementById?.(id) || null : null;
 	};
-	const setResetFieldError = (input, message) => {
-		const indicator = resetErrorIndicator(input);
+	const setFieldError = (input, message) => {
+		const indicator = fieldErrorIndicator(input);
 		if (!input || !indicator) {
 			return;
 		}
@@ -275,12 +282,12 @@
 			);
 		}
 	};
-	const clearResetFieldError = (input) => {
+	const clearFieldError = (input) => {
 		if (!input || input.getAttribute?.('aria-invalid') !== 'true') {
 			return;
 		}
 		input.removeAttribute?.('aria-invalid');
-		const indicator = resetErrorIndicator(input);
+		const indicator = fieldErrorIndicator(input);
 		if (!indicator) {
 			return;
 		}
@@ -298,10 +305,227 @@
 		}
 		indicator.hidden = true;
 	};
-	const focusInvalidResetInput = () => {
-		const input = document.querySelector?.(
-			'[data-ran-booster-storage-reset-form] [data-ran-booster-reset-confirmation][aria-invalid="true"]'
+	const hasSaveLevelNotice = (notice) =>
+		Boolean(
+			notice &&
+			(notice.hasAttribute?.('data-ran-booster-save-level-error') ||
+				(!notice.hidden &&
+					!notice.hasAttribute?.(
+						'data-ran-booster-field-summary-only'
+					)))
 		);
+	const clearNumericSummary = (form) => {
+		const notice = form?.querySelector?.(
+			'[data-ran-booster-admin-mutation-error]'
+		);
+		if (!notice) {
+			return;
+		}
+		for (const summary of notice.querySelectorAll?.(
+			'[data-ran-booster-field-error-summary]'
+		) || []) {
+			summary.remove?.();
+		}
+		if (notice.hasAttribute?.('data-ran-booster-field-summary-only')) {
+			notice.removeAttribute?.('data-ran-booster-field-summary-only');
+			const primary = notice.querySelector?.(
+				'[data-ran-booster-ui-notice-primary]'
+			);
+			if (primary) {
+				primary.textContent = '';
+			}
+			notice.hidden = true;
+		}
+	};
+	const pruneNumericSummary = (form, fieldId) => {
+		const notice = form?.querySelector?.(
+			'[data-ran-booster-admin-mutation-error]'
+		);
+		if (!notice) {
+			return;
+		}
+		const summaries = [
+			...(notice.querySelectorAll?.(
+				'[data-ran-booster-field-error-summary]'
+			) || []),
+		];
+		let remaining = 0;
+		for (const summary of summaries) {
+			const items = [...(summary.children || [])];
+			for (const item of items) {
+				const itemId =
+					item.getAttribute?.('data-field-id') ||
+					(
+						item.querySelector?.('a')?.getAttribute?.('href') || ''
+					).replace(/^#/, '');
+				if (fieldId && itemId === fieldId) {
+					item.remove?.();
+				}
+			}
+			remaining += (summary.children || []).length;
+		}
+		if (
+			remaining === 0 ||
+			!form.querySelector?.('input[type="number"][aria-invalid="true"]')
+		) {
+			clearNumericSummary(form);
+		}
+	};
+	const validateNumericInput = (input) => {
+		if (input.validity?.badInput) {
+			return false;
+		}
+		const raw = String(input.value ?? '');
+		if (input.name === 'ran_booster[preferences][max_download_mib]') {
+			if (!/^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,20})?$/.test(raw)) {
+				return false;
+			}
+			const mib = Number(raw);
+			const bytes = Math.round(mib * 1048576);
+			return (
+				Number.isFinite(mib) &&
+				mib >= 1 &&
+				mib <= 536870911 / 1048576 &&
+				bytes >= 1048576 &&
+				bytes <= 536870911
+			);
+		}
+		if (!/^(?:0|[1-9][0-9]*)$/.test(raw)) {
+			return false;
+		}
+		const value = Number(raw);
+		const minAttr = input.getAttribute?.('min');
+		const maxAttr = input.getAttribute?.('max');
+		const min =
+			minAttr !== null && minAttr !== undefined && minAttr !== ''
+				? Number(minAttr)
+				: NaN;
+		const max =
+			maxAttr !== null && maxAttr !== undefined && maxAttr !== ''
+				? Number(maxAttr)
+				: NaN;
+		return (
+			Number.isSafeInteger(value) &&
+			(!Number.isFinite(min) || value >= min) &&
+			(!Number.isFinite(max) || value <= max)
+		);
+	};
+	const validateNumericForm = (form) => {
+		const inputs = [
+			...(form.querySelectorAll?.('input[type="number"]') || []),
+		].filter(
+			(input) =>
+				!input.disabled &&
+				Boolean(input.getAttribute?.('data-error-target'))
+		);
+		if (!inputs.length) {
+			return true;
+		}
+		const invalid = [];
+		for (const input of inputs) {
+			clearFieldError(input);
+			if (!validateNumericInput(input)) {
+				const message =
+					input.getAttribute('data-error-message') ||
+					__(
+						'Enter a valid value within the displayed limits.',
+						'ran-booster'
+					);
+				setFieldError(input, message);
+				invalid.push({
+					input,
+					label: input.getAttribute('data-field-label') || '',
+					message,
+				});
+			}
+		}
+		clearNumericSummary(form);
+		if (!invalid.length) {
+			return true;
+		}
+		const notice = form.querySelector?.(
+			'[data-ran-booster-admin-mutation-error]'
+		);
+		if (notice) {
+			const saveLevel = hasSaveLevelNotice(notice);
+			const primary = notice.querySelector?.(
+				'[data-ran-booster-ui-notice-primary]'
+			);
+			if (invalid.length > 1) {
+				const summaryMessage = __(
+					'Review the highlighted fields before saving.',
+					'ran-booster'
+				);
+				if (!saveLevel) {
+					for (const detail of notice.querySelectorAll?.(
+						'[data-ran-booster-ui-notice-detail]'
+					) || []) {
+						detail.hidden = true;
+					}
+					if (primary) {
+						primary.textContent = summaryMessage;
+					}
+					notice.setAttribute(
+						'data-ran-booster-field-summary-only',
+						''
+					);
+				}
+				const content = notice.querySelector?.(
+					'[data-ran-booster-ui-notice-content]'
+				);
+				const doc = form.ownerDocument || document;
+				if (content && typeof doc.createElement === 'function') {
+					const list = doc.createElement('ul');
+					list.setAttribute(
+						'data-ran-booster-field-error-summary',
+						''
+					);
+					list.setAttribute(
+						'data-ran-booster-ui-notice-request-field',
+						''
+					);
+					for (const { input, label, message } of invalid) {
+						const item = doc.createElement('li');
+						const text = label ? `${label}: ${message}` : message;
+						if (input.id) {
+							item.setAttribute('data-field-id', input.id);
+							const link = doc.createElement('a');
+							link.setAttribute('href', `#${input.id}`);
+							link.textContent = text;
+							item.appendChild(link);
+						} else {
+							item.textContent = text;
+						}
+						list.appendChild(item);
+					}
+					content.appendChild(list);
+				}
+				notice.setAttribute('tabindex', '-1');
+				notice.hidden = false;
+				window.ranBoosterAnnounce?.(
+					summaryMessage,
+					'assertive',
+					notice
+				);
+			} else if (!saveLevel) {
+				if (primary) {
+					primary.textContent = '';
+				}
+				notice.hidden = true;
+			}
+		}
+		reveal(invalid[0].input);
+		invalid[0].input.focus?.();
+		return false;
+	};
+	const focusInvalidSettingsInput = () => {
+		const input =
+			document.querySelector?.(
+				'[data-ran-booster-storage-reset-form] [data-ran-booster-reset-confirmation][aria-invalid="true"]'
+			) ||
+			document.querySelector?.(
+				'[data-ran-booster-settings-scope="numeric"] input[type="number"][aria-invalid="true"][autofocus]:not(:disabled)'
+			);
 		if (!input) {
 			return;
 		}
@@ -311,20 +535,43 @@
 			input.focus?.();
 		}
 	};
-	const clearIfResetInput = (target) => {
-		if (target?.hasAttribute?.('data-ran-booster-reset-confirmation')) {
-			clearResetFieldError(target);
+	const clearIfValidatedField = (target) => {
+		if (!target?.getAttribute?.('data-error-target')) {
+			return;
+		}
+		clearFieldError(target);
+		const numericForm = target.closest?.(
+			'[data-ran-booster-settings-scope="numeric"]'
+		);
+		if (numericForm) {
+			pruneNumericSummary(numericForm, target.id || '');
 		}
 	};
+	document.addEventListener('click', (event) => {
+		const link = event.target?.closest?.(
+			'[data-ran-booster-field-error-summary] a[href^="#"]'
+		);
+		if (!link) {
+			return;
+		}
+		const target = document.getElementById?.(
+			link.getAttribute('href').slice(1)
+		);
+		if (target) {
+			event.preventDefault();
+			reveal(target);
+			target.focus?.();
+		}
+	});
 	document.addEventListener('input', (event) => {
-		clearIfResetInput(event.target);
+		clearIfValidatedField(event.target);
 		const state = stateFor(event.target);
 		if (state && !state.toggle) {
 			update(state);
 		}
 	});
 	document.addEventListener('change', (event) => {
-		clearIfResetInput(event.target);
+		clearIfValidatedField(event.target);
 		const state = stateFor(event.target);
 		if (!state || (state.toggle && event.target !== state.toggle)) {
 			return;
@@ -357,7 +604,7 @@
 						'';
 					if ((input.value || '') !== expected) {
 						event.preventDefault();
-						setResetFieldError(
+						setFieldError(
 							input,
 							input.getAttribute('data-error-message') || ''
 						);
@@ -365,7 +612,7 @@
 						input.focus?.();
 						return;
 					}
-					clearResetFieldError(input);
+					clearFieldError(input);
 				}
 				return;
 			}
@@ -375,6 +622,11 @@
 			}
 			if (state.flight) {
 				event.preventDefault();
+				return;
+			}
+			if (state.scope === 'numeric' && !validateNumericForm(state.form)) {
+				event.preventDefault();
+				event.stopImmediatePropagation();
 				return;
 			}
 			if (window.htmx && activeRequest) {
@@ -706,12 +958,17 @@
 		const active = next.form.ownerDocument.activeElement;
 		const restoreFocus =
 			record.focus &&
-			(active === record.active ||
+			(active === null ||
+				active === record.active ||
 				active === next.form.ownerDocument.body ||
 				(record.focus === next.toggle?.id &&
 					active === next.toggle &&
 					next.toggle.isConnected &&
-					region.contains(active)));
+					region.contains(active)) ||
+				(!next.toggle &&
+					active.isConnected &&
+					region.contains(active) &&
+					active.id === record.focus));
 		if (saved && restoreFocus) {
 			const host =
 				record.focus === next.toggle?.id &&
@@ -731,11 +988,14 @@
 			reveal(region);
 		}
 		if (!saved && restoreFocus) {
-			region
-				.querySelector(
+			(
+				region.querySelector(
+					'input[type="number"][aria-invalid="true"]:not(:disabled)'
+				) ||
+				region.querySelector(
 					'[data-ran-booster-admin-mutation-error]:not([hidden])'
 				)
-				?.focus();
+			)?.focus();
 		} else if (
 			saved &&
 			next.toggle &&
@@ -785,7 +1045,7 @@
 	};
 	window.addEventListener('hashchange', revealHash);
 	revealHash();
-	focusInvalidResetInput();
+	focusInvalidSettingsInput();
 	window.addEventListener('beforeunload', (event) => {
 		const submitting = nativeSubmitting;
 		nativeSubmitting = null;

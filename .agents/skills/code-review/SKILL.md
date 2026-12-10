@@ -176,10 +176,10 @@ Every review brief and every reviewer must prioritise findings against the produ
 
 ### Triaging non-blocking findings
 
-After a review completes, explicitly assess every **Minor** and **Theoretical** finding rather than either silently dropping all of them or mechanically filing everything:
+In the review output, explicitly recommend a disposition for every **Minor** and **Theoretical** finding rather than either silently dropping all of them or mechanically filing everything:
 
-- **Too minor to track:** cosmetic nits, theoretical-only scenarios, or negligible-impact items at `<100` users — record the disposition briefly and move on without opening an issue.
-- **Capture as a GitHub issue:** real but non-blocking UX, maintainability, or edge-case rough edges worth fixing in a future pass — file a focused GitHub issue (referencing the PR or commit) so it is scheduled deliberately instead of stalling the current PR.
+- **Drop as too minor:** cosmetic nits, theoretical-only scenarios, or negligible-impact items at `<100` users — record the disposition briefly and move on without opening an issue.
+- **Recommend capturing as a GitHub issue:** real but non-blocking UX, maintainability, or edge-case rough edges worth fixing in a future pass — recommend a focused GitHub issue (referencing the PR or commit) in the review output so it can be scheduled deliberately instead of stalling the current PR; do not file issues unilaterally from a read-only review (create the issue only when the maintainer or caller authorizes it).
 
 Lead with high-leverage findings and give concrete locations, impact, and remedies. Approve only when the exact reviewed revision satisfies its intent, follows project conventions, clearly improves or preserves code health, and has credible verification evidence.
 

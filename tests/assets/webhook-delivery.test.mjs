@@ -1022,3 +1022,64 @@ test('htmx swap with a server-rendered invalid management credential focuses the
 	assert.equal(focusCount, 2);
 	assert.equal(page.document.activeElement, invalidSelect);
 });
+
+test('htmx outerHTML afterSwap inspects detail.elt before htmx:load even when detail.target is detached', () => {
+	const page = install();
+	let focusCount = 0;
+	const invalidSelect = {
+		id: 'repository-webhook-management-saved-credential',
+		ownerDocument: page.document,
+		focus() {
+			focusCount += 1;
+			page.document.activeElement = invalidSelect;
+		},
+	};
+	page.run();
+
+	// With outerHTML swaps, detail.target is the detached old panel and detail.elt is the replacement node.
+	const detachedOldPanel = {
+		isConnected: false,
+		matches: () => false,
+		querySelector: () => null,
+		querySelectorAll: () => [],
+	};
+	const replacementPanel = {
+		isConnected: true,
+		matches: () => false,
+		querySelector: (selector) =>
+			selector ===
+			'#repository-webhook-management-saved-credential[aria-invalid="true"]'
+				? invalidSelect
+				: null,
+		querySelectorAll: () => [],
+	};
+	const otherButton = { tagName: 'BUTTON' };
+	page.document.activeElement = otherButton;
+
+	page.dispatch('htmx:afterSwap', {
+		detail: {
+			target: detachedOldPanel,
+			elt: replacementPanel,
+		},
+	});
+	assert.equal(focusCount, 1);
+	assert.equal(page.document.activeElement, invalidSelect);
+
+	// A listening notice inside detail.elt is also claimed immediately on outerHTML afterSwap before htmx:load.
+	const swappedNotice = page.add();
+	const listeningReplacementPanel = {
+		isConnected: true,
+		matches: () => false,
+		querySelector: () => null,
+		querySelectorAll: (selector) =>
+			selector === '[' + LISTEN + ']' ? [swappedNotice] : [],
+	};
+	page.dispatch('htmx:afterSwap', {
+		detail: {
+			target: detachedOldPanel,
+			elt: listeningReplacementPanel,
+		},
+	});
+	assert.equal(page.waiting(swappedNotice)?.target.textContent, LABEL);
+	assert.equal(page.timers.length, 1);
+});

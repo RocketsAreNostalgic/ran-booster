@@ -536,9 +536,10 @@
 	});
 	// htmx paints a swap before it settles and fires htmx:load, so a result
 	// is claimed as soon as it is swapped in, before the server's warning
-	// style can be painted.
+	// style can be painted. For outerHTML swaps, detail.target is the
+	// detached node and detail.elt is the inserted replacement.
 	document.addEventListener('htmx:afterSwap', (event) =>
-		scan(event.detail?.target || document, true)
+		scan(event.detail?.elt || event.detail?.target || document, true)
 	);
 	document.addEventListener('htmx:load', (event) =>
 		scan(event.detail?.elt, true)

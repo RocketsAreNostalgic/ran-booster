@@ -487,11 +487,26 @@ function createFakeDom({
 		form.appendChild(hidden);
 	}
 
+	const branchField = new FakeElement('div');
+	branchField.className = 'ran-booster-release-return__branch-field';
+
+	const branchRow = new FakeElement('div');
+	branchRow.className = 'ran-booster-release-return__branch-row';
+
 	const branchInput = new FakeElement('input');
+	branchInput.id = 'ran-booster-return-target-branch';
 	branchInput.type = 'text';
 	branchInput.name = 'target_branch';
 	branchInput.value = targetBranch;
-	form.appendChild(branchInput);
+	branchInput.setAttribute(
+		'aria-describedby',
+		'ran-booster-release-return-branch-hint'
+	);
+	branchInput.setAttribute(
+		'data-error-target',
+		'ran-booster-return-target-branch-error'
+	);
+	branchRow.appendChild(branchInput);
 
 	const lookupButton = new FakeElement('button');
 	lookupButton.type = 'submit';
@@ -500,12 +515,33 @@ function createFakeDom({
 	lookupButton.textContent = 'Look up';
 	lookupButton.setAttribute('data-ran-booster-return-lookup', '');
 	lookupButton.setAttribute('data-ran-booster-busy-label', 'Looking up…');
-	form.appendChild(lookupButton);
+	branchRow.appendChild(lookupButton);
+
+	const branchFieldError = new FakeElement('p');
+	branchFieldError.id = 'ran-booster-return-target-branch-error';
+	branchFieldError.className =
+		'ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid';
+	branchFieldError.setAttribute('data-ran-booster-return-branch-error', '');
+	branchFieldError.hidden = true;
+	const branchFieldErrorText = new FakeElement('span');
+	branchFieldErrorText.setAttribute(
+		'data-ran-booster-return-branch-error-text',
+		''
+	);
+	branchFieldError.appendChild(branchFieldErrorText);
+
+	const branchHint = new FakeElement('span');
+	branchHint.id = 'ran-booster-release-return-branch-hint';
+	branchHint.className = 'description';
+	branchHint.textContent =
+		'Leave empty to use the repository’s default branch.';
 
 	const lookupStatus = new FakeElement('p');
 	lookupStatus.setAttribute('data-ran-booster-return-lookup-status', '');
 	lookupStatus.hidden = true;
-	form.appendChild(lookupStatus);
+
+	branchField.append(branchRow, branchFieldError, branchHint, lookupStatus);
+	form.appendChild(branchField);
 
 	chooseStep.appendChild(form);
 
@@ -737,7 +773,11 @@ function createFakeDom({
 		confirmSubmitButton,
 		confirmCancelLink,
 		form,
+		branchField,
 		branchInput,
+		branchFieldError,
+		branchFieldErrorText,
+		branchHint,
 		lookupButton,
 		lookupStatus,
 		submitButton,
@@ -1235,7 +1275,7 @@ test('a downgrade needs the database consent, and Cancel or Change branch clear 
 	assert.equal(env.branchInput.focused, true);
 });
 
-test('a failed branch check reports inline and keeps Step 1', async () => {
+test('a failed branch check routes field-caused errors to ValidityIndicator and non-field errors to lookup status while keeping Step 1', async () => {
 	const dialogs = [];
 	const env = bootPanelRuntime({
 		targetBranch: 'missing',
@@ -1246,6 +1286,7 @@ test('a failed branch check reports inline and keeps Step 1', async () => {
 				async json() {
 					return {
 						successful: false,
+						code: 'provider_reference_unavailable',
 						data: { message: 'Branch missing was not found.' },
 					};
 				},
@@ -1255,14 +1296,35 @@ test('a failed branch check reports inline and keeps Step 1', async () => {
 	});
 	const event = await env.triggerSubmit();
 	assert.equal(event.defaultPrevented, true);
-	assert.equal(env.lookupStatus.hidden, false);
-	assert.equal(env.lookupStatus.textContent, 'Branch missing was not found.');
+	assert.equal(env.branchFieldError.hidden, false);
+	assert.equal(
+		env.branchFieldErrorText.textContent,
+		'Branch missing was not found.'
+	);
+	assert.equal(env.branchInput.getAttribute('aria-invalid'), 'true');
+	assert.equal(
+		env.branchInput.getAttribute('aria-describedby'),
+		'ran-booster-return-target-branch-error ran-booster-release-return-branch-hint'
+	);
+	assert.equal(env.branchInput.focused, true);
+	assert.equal(env.lookupStatus.hidden, true);
 	assert.equal(env.chooseStep.hidden, false);
 	assert.equal(env.confirmStep.hidden, true);
 	assert.equal(env.submitButton.getAttribute('aria-busy'), null);
 	assert.equal(dialogs.length, 0);
 
-	// A preflight payload missing return_nonce fails closed and stays on Step 1.
+	// Editing Target branch clears the field error and restores hint-only aria-describedby.
+	env.branchInput.value = 'main';
+	env.branchInput.dispatchEvent({ type: 'input' });
+	assert.equal(env.branchFieldError.hidden, true);
+	assert.equal(env.branchFieldErrorText.textContent, '');
+	assert.equal(env.branchInput.getAttribute('aria-invalid'), null);
+	assert.equal(
+		env.branchInput.getAttribute('aria-describedby'),
+		'ran-booster-release-return-branch-hint'
+	);
+
+	// A preflight payload missing return_nonce fails closed as a non-field status error and stays on Step 1.
 	const noNonceEnv = bootPanelRuntime({
 		targetBranch: 'develop',
 		startsOpen: true,
@@ -1290,6 +1352,9 @@ test('a failed branch check reports inline and keeps Step 1', async () => {
 	});
 	await noNonceEnv.triggerSubmit();
 	assert.equal(noNonceEnv.lookupStatus.hidden, false);
+	assert.equal(noNonceEnv.lookupStatus.classList.contains('is-error'), true);
+	assert.equal(noNonceEnv.branchFieldError.hidden, true);
+	assert.equal(noNonceEnv.branchInput.getAttribute('aria-invalid'), null);
 	assert.equal(noNonceEnv.chooseStep.hidden, false);
 	assert.equal(noNonceEnv.confirmStep.hidden, true);
 });
@@ -1416,9 +1481,26 @@ test('Look up resolves explicit branch, prefills blank default branch, and repor
 		},
 		{
 			successful: false,
+			code: 'provider_reference_unavailable',
 			data: {
 				message:
 					'Branch not found in the repository. Check the branch name and try again.',
+			},
+		},
+		{
+			successful: false,
+			code: 'invalid_branch',
+			data: {
+				message:
+					'Enter a valid Git branch name, or leave Target branch empty to use the repository’s default branch.',
+			},
+		},
+		{
+			successful: false,
+			code: 'provider_failed',
+			data: {
+				message:
+					'The Git provider could not supply the branch archive. Try again.',
 			},
 		},
 		{
@@ -1491,15 +1573,60 @@ test('Look up resolves explicit branch, prefills blank default branch, and repor
 		'Default branch main found @ abcdef1.'
 	);
 
-	// Not found shows inline error.
+	// Not found shows ValidityIndicator above the hint with aria-invalid, aria-describedby, and focus.
 	env.branchInput.value = 'missing-branch';
+	env.branchInput.focused = false;
 	await env.triggerSubmit(env.lookupButton);
+	assert.equal(env.branchFieldError.hidden, false);
+	assert.match(env.branchFieldErrorText.textContent, /Branch not found/);
+	assert.equal(env.lookupStatus.hidden, true);
+	assert.equal(env.branchInput.getAttribute('aria-invalid'), 'true');
+	assert.equal(
+		env.branchInput.getAttribute('aria-describedby'),
+		'ran-booster-return-target-branch-error ran-booster-release-return-branch-hint'
+	);
+	assert.equal(env.branchInput.focused, true);
+	assert.ok(
+		env.branchField.children.indexOf(env.branchFieldError) <
+			env.branchField.children.indexOf(env.branchHint),
+		'ValidityIndicator must sit above the hint text.'
+	);
+
+	// User input clears the field error immediately.
+	env.branchInput.value = 'bad..branch';
+	env.branchInput.dispatchEvent({ type: 'input' });
+	assert.equal(env.branchFieldError.hidden, true);
+	assert.equal(env.branchInput.getAttribute('aria-invalid'), null);
+	assert.equal(
+		env.branchInput.getAttribute('aria-describedby'),
+		'ran-booster-release-return-branch-hint'
+	);
+
+	// Invalid branch syntax also routes to ValidityIndicator with focus.
+	env.branchInput.focused = false;
+	await env.triggerSubmit(env.lookupButton);
+	assert.equal(env.branchFieldError.hidden, false);
+	assert.match(
+		env.branchFieldErrorText.textContent,
+		/Enter a valid Git branch name/
+	);
+	assert.equal(env.branchInput.getAttribute('aria-invalid'), 'true');
+	assert.equal(env.branchInput.focused, true);
+
+	// Non-field provider failure clears field error and reports in lookup status without aria-invalid.
+	env.branchInput.focused = false;
+	await env.triggerSubmit(env.lookupButton);
+	assert.equal(env.branchFieldError.hidden, true);
+	assert.equal(env.branchInput.getAttribute('aria-invalid'), null);
+	assert.equal(env.branchInput.focused, false);
 	assert.equal(env.lookupStatus.hidden, false);
 	assert.equal(env.lookupStatus.classList.contains('is-error'), true);
-	assert.match(env.lookupStatus.textContent, /Branch not found/);
+	assert.match(env.lookupStatus.textContent, /Git provider could not supply/);
 
-	// Malformed success payload falls back to generic inline lookup error.
+	// Malformed success payload falls back to generic inline lookup status error without aria-invalid.
 	await env.triggerSubmit(env.lookupButton);
+	assert.equal(env.branchFieldError.hidden, true);
+	assert.equal(env.branchInput.getAttribute('aria-invalid'), null);
 	assert.equal(env.lookupStatus.hidden, false);
 	assert.equal(env.lookupStatus.classList.contains('is-error'), true);
 	assert.match(
@@ -2017,4 +2144,73 @@ test('Use branch progress clears when the submit is cancelled before a request s
 	assert.equal(env.submitButton.textContent, 'Use branch');
 	const again = await env.triggerSubmit();
 	assert.equal(again.defaultPrevented, false);
+});
+
+test('server-rendered invalid Target branch focuses on init and clears on user input', () => {
+	const dom = createFakeDom({
+		targetBranch: 'bad..branch',
+		startsOpen: true,
+	});
+	dom.branchInput.setAttribute('aria-invalid', 'true');
+	dom.branchInput.setAttribute(
+		'aria-describedby',
+		'ran-booster-return-target-branch-error ran-booster-release-return-branch-hint'
+	);
+	dom.branchFieldError.hidden = false;
+	dom.branchFieldErrorText.textContent =
+		'Enter a valid Git branch name, or leave Target branch empty to use the repository’s default branch.';
+
+	const win = {
+		location: {
+			href: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins',
+			origin: 'https://example.test',
+		},
+		history: { state: null, replaceState() {} },
+		wp: {
+			i18n: {
+				__: (text) => text,
+				sprintf: (fmt, ...args) =>
+					fmt.replace(/%(?:\d+\$)?s/g, () =>
+						String(args.shift() ?? '')
+					),
+			},
+		},
+		document: dom.doc,
+		Event: class FakeEvent {
+			constructor(type, init = {}) {
+				this.type = type;
+				this.bubbles = Boolean(init.bubbles);
+				this.cancelable = Boolean(init.cancelable);
+			}
+		},
+		CustomEvent: class FakeCustomEvent {
+			constructor(type, init = {}) {
+				this.type = type;
+				this.detail = init.detail;
+			}
+		},
+	};
+	dom.branchInput.ownerDocument = dom.doc;
+	vm.runInNewContext(source, {
+		window: win,
+		document: dom.doc,
+		wp: win.wp,
+		Event: win.Event,
+		CustomEvent: win.CustomEvent,
+		URL,
+		URLSearchParams,
+		setTimeout,
+		clearTimeout,
+	});
+
+	assert.equal(dom.branchInput.focused, true);
+	dom.branchInput.value = 'main';
+	dom.branchInput.dispatchEvent({ type: 'input' });
+	assert.equal(dom.branchFieldError.hidden, true);
+	assert.equal(dom.branchFieldErrorText.textContent, '');
+	assert.equal(dom.branchInput.getAttribute('aria-invalid'), null);
+	assert.equal(
+		dom.branchInput.getAttribute('aria-describedby'),
+		'ran-booster-release-return-branch-hint'
+	);
 });

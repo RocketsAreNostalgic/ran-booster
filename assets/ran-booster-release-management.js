@@ -3988,7 +3988,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 
 		const { failed, payload } = result;
 		if (failed || !payload || payload.successful !== true) {
-			spec.onFailure(form, payload?.data || null);
+			spec.onFailure(form, payload?.data || null, payload?.code || '');
 			return;
 		}
 		spec.onSuccess(form, submitter, payload.data || {}, request);
@@ -4109,25 +4109,140 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		});
 	}
 
-	function setReturnLookupStatus(panel, state, data, fallbackMessage) {
+	const RETURN_BRANCH_FIELD_ERROR_CODES = new Set([
+		'invalid_branch',
+		'provider_reference_unavailable',
+		'package_type_mismatch',
+	]);
+
+	function getReturnBranchInput(panel) {
+		return (
+			panel?.querySelector?.('#ran-booster-return-target-branch') ||
+			panel?.querySelector?.('input[name="target_branch"]') ||
+			null
+		);
+	}
+
+	function clearReturnBranchFieldError(panel) {
+		const indicator = panel?.querySelector?.(
+			'[data-ran-booster-return-branch-error]'
+		);
+		const branchInput = getReturnBranchInput(panel);
+		if (indicator) {
+			const textEl =
+				indicator.querySelector?.(
+					'[data-ran-booster-return-branch-error-text]'
+				) || indicator.querySelector?.('span');
+			if (textEl) {
+				textEl.textContent = '';
+			}
+			indicator.hidden = true;
+		}
+		if (branchInput) {
+			branchInput.removeAttribute?.('aria-invalid');
+			if (indicator?.id) {
+				const ids = (
+					branchInput.getAttribute?.('aria-describedby') || ''
+				)
+					.split(/\s+/)
+					.filter((token) => token && token !== indicator.id);
+				if (ids.length) {
+					branchInput.setAttribute?.(
+						'aria-describedby',
+						ids.join(' ')
+					);
+				} else {
+					branchInput.removeAttribute?.('aria-describedby');
+				}
+			}
+		}
+	}
+
+	function resetReturnLookupStatusElement(panel) {
 		const statusEl = panel?.querySelector?.(
 			'[data-ran-booster-return-lookup-status]'
 		);
 		if (!statusEl) {
-			return;
+			return null;
 		}
 		statusEl.replaceChildren();
-		statusEl.classList?.toggle?.('is-ok', state === 'ok');
-		statusEl.classList?.toggle?.('is-error', state === 'error');
+		statusEl.classList?.toggle?.('is-ok', false);
+		statusEl.classList?.toggle?.('is-error', false);
+		statusEl.hidden = true;
+		return statusEl;
+	}
+
+	function setReturnBranchFieldError(panel, data, fallbackMessage) {
+		const indicator = panel?.querySelector?.(
+			'[data-ran-booster-return-branch-error]'
+		);
+		if (!indicator) {
+			setReturnLookupStatus(panel, 'error', data, fallbackMessage);
+			return;
+		}
+		resetReturnLookupStatusElement(panel);
+		const message = formatSwitchBranchError(data, fallbackMessage);
+		const textEl =
+			indicator.querySelector?.(
+				'[data-ran-booster-return-branch-error-text]'
+			) || indicator.querySelector?.('span');
+		if (textEl) {
+			textEl.textContent = message;
+		} else {
+			indicator.textContent = message;
+		}
+		indicator.hidden = false;
+		const branchInput = getReturnBranchInput(panel);
+		if (branchInput) {
+			branchInput.setAttribute?.('aria-invalid', 'true');
+			if (indicator.id) {
+				const ids = (
+					branchInput.getAttribute?.('aria-describedby') || ''
+				)
+					.split(/\s+/)
+					.filter(Boolean);
+				if (!ids.includes(indicator.id)) {
+					branchInput.setAttribute?.(
+						'aria-describedby',
+						[indicator.id, ...ids].join(' ')
+					);
+				}
+			}
+			branchInput.focus?.();
+		}
+	}
+
+	function showReturnBranchError(panel, code, data, fallbackMessage) {
+		if (
+			!data?.rate_limit &&
+			typeof code === 'string' &&
+			RETURN_BRANCH_FIELD_ERROR_CODES.has(code)
+		) {
+			setReturnBranchFieldError(panel, data, fallbackMessage);
+			return;
+		}
+		clearReturnBranchFieldError(panel);
+		setReturnLookupStatus(panel, 'error', data, fallbackMessage);
+	}
+
+	function setReturnLookupStatus(panel, state, data, fallbackMessage) {
+		if (state === 'clear' || state === 'ok') {
+			clearReturnBranchFieldError(panel);
+		}
+		const statusEl = resetReturnLookupStatusElement(panel);
+		if (!statusEl) {
+			return;
+		}
 		if (state === 'clear') {
-			statusEl.hidden = true;
 			return;
 		}
 		if (state === 'ok') {
+			statusEl.classList?.toggle?.('is-ok', true);
 			statusEl.textContent = typeof data === 'string' ? data : '';
 			statusEl.hidden = !statusEl.textContent;
 			return;
 		}
+		statusEl.classList?.toggle?.('is-error', true);
 		appendPreflightErrorContent(statusEl, data, fallbackMessage);
 		statusEl.hidden = false;
 	}
@@ -4729,9 +4844,9 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		);
 		const { failed, payload } = result;
 		if (failed || !payload || payload.successful !== true) {
-			setReturnLookupStatus(
+			showReturnBranchError(
 				panel,
-				'error',
+				payload?.code || '',
 				payload?.data || null,
 				fallbackMessage
 			);
@@ -4747,7 +4862,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				? data.short_commit
 				: fallbackShortCommit;
 		if (!resolvedBranch || !shortCommit) {
-			setReturnLookupStatus(panel, 'error', null, fallbackMessage);
+			showReturnBranchError(panel, '', null, fallbackMessage);
 			return true;
 		}
 		if (branchInput && !branchInput.value.trim()) {
@@ -4815,10 +4930,16 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				.closest?.('[data-ran-booster-switch-to-branch-panel]')
 				?.querySelector?.('[data-ran-booster-return-cancel]'),
 		],
-		onFailure(form, data) {
+		beforePreflight(form) {
 			setReturnLookupStatus(
 				form.closest?.('[data-ran-booster-switch-to-branch-panel]'),
-				'error',
+				'clear'
+			);
+		},
+		onFailure(form, data, code = '') {
+			showReturnBranchError(
+				form.closest?.('[data-ran-booster-switch-to-branch-panel]'),
+				code,
 				data,
 				wp.i18n.__(
 					'The target branch could not be checked. No package was installed and no package settings were changed.',
@@ -5012,6 +5133,20 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				'input[name="target_branch"]'
 			);
 			if (branchInput && form) {
+				const handleBranchInputChange = () => {
+					clearReturnBranchFieldError(panel);
+				};
+				branchInput.addEventListener('input', handleBranchInputChange);
+				branchInput.addEventListener('change', handleBranchInputChange);
+				const branchDoc = branchInput.ownerDocument || document;
+				if (
+					branchInput.getAttribute?.('aria-invalid') === 'true' &&
+					!branchInput.disabled &&
+					(!branchDoc.activeElement ||
+						branchDoc.activeElement === branchDoc.body)
+				) {
+					branchInput.focus?.();
+				}
 				branchInput.addEventListener('keydown', (event) => {
 					if (event.key !== 'Enter') {
 						return;

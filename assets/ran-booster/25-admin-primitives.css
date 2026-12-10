@@ -1896,8 +1896,14 @@ div:has(> .ran-booster-popover__popup) {
 }
 
 .ran-booster-admin .ran-booster-settings-field p.ran-wp-ui-validity-indicator,
+.ran-booster-admin
+	.ran-booster-portability__import-field
+	p.ran-wp-ui-validity-indicator,
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-credential-modal__form
+	p.ran-wp-ui-validity-indicator,
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__secret-form
 	p.ran-wp-ui-validity-indicator {
 	margin-block: var(--wpds-dimension-gap-sm) 0;
 }
@@ -1905,8 +1911,23 @@ div:has(> .ran-booster-popover__popup) {
 .ran-booster-admin
 	.ran-booster-settings-field
 	:is(input, select, textarea)[aria-invalid="true"],
+.ran-booster-admin
+	.ran-booster-release-return__branch-field
+	:is(input, select, textarea)[aria-invalid="true"],
+.ran-booster-admin
+	.ran-booster-portability__flow
+	.ran-booster-portability__export-form
+	:is(input, select, textarea)[aria-invalid="true"],
+.ran-booster-admin
+	.ran-booster-portability__flow
+	.ran-booster-portability__upload
+	.ran-booster-portability__import-field
+	:is(input, select, textarea)[aria-invalid="true"],
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-credential-modal__form
+	:is(input, select, textarea)[aria-invalid="true"],
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__secret-form
 	:is(input, select, textarea)[aria-invalid="true"] {
 	border-color: var(--wpds-color-stroke-interactive-error);
 }
@@ -1914,8 +1935,23 @@ div:has(> .ran-booster-popover__popup) {
 .ran-booster-admin
 	.ran-booster-settings-field
 	:is(input, select, textarea)[aria-invalid="true"]:hover,
+.ran-booster-admin
+	.ran-booster-release-return__branch-field
+	:is(input, select, textarea)[aria-invalid="true"]:hover,
+.ran-booster-admin
+	.ran-booster-portability__flow
+	.ran-booster-portability__export-form
+	:is(input, select, textarea)[aria-invalid="true"]:hover,
+.ran-booster-admin
+	.ran-booster-portability__flow
+	.ran-booster-portability__upload
+	.ran-booster-portability__import-field
+	:is(input, select, textarea)[aria-invalid="true"]:hover,
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-credential-modal__form
+	:is(input, select, textarea)[aria-invalid="true"]:hover,
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__secret-form
 	:is(input, select, textarea)[aria-invalid="true"]:hover {
 	border-color: var(--wpds-color-stroke-interactive-error-active);
 }
@@ -1923,8 +1959,23 @@ div:has(> .ran-booster-popover__popup) {
 .ran-booster-admin
 	.ran-booster-settings-field
 	:is(input, select, textarea)[aria-invalid="true"]:focus,
+.ran-booster-admin
+	.ran-booster-release-return__branch-field
+	:is(input, select, textarea)[aria-invalid="true"]:focus,
+.ran-booster-admin
+	.ran-booster-portability__flow
+	.ran-booster-portability__export-form
+	:is(input, select, textarea)[aria-invalid="true"]:focus,
+.ran-booster-admin
+	.ran-booster-portability__flow
+	.ran-booster-portability__upload
+	.ran-booster-portability__import-field
+	:is(input, select, textarea)[aria-invalid="true"]:focus,
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-credential-modal__form
+	:is(input, select, textarea)[aria-invalid="true"]:focus,
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__secret-form
 	:is(input, select, textarea)[aria-invalid="true"]:focus {
 	border-color: var(--wpds-color-stroke-interactive-error);
 	box-shadow: 0 0 0 1px var(--wpds-color-stroke-interactive-error);

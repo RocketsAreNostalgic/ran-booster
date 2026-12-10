@@ -346,49 +346,6 @@ $managed_package_url        = '' === $managed_package_identifier
 			<input type="hidden" name="ran_booster[branch_auto_filled_value]" class="ran-booster-branch-auto-filled-input" value="<?php echo esc_attr( $branch_auto_filled_value ); ?>">
 			<?php $package_field_layout = 'grid'; ?>
 
-			<?php if ( null !== $connect_data ) { ?>
-				<?php
-				$connect_reasons = array(
-					'managed'     => __( 'already managed', 'ran-booster' ),
-					'booster'     => __( 'Booster itself', 'ran-booster' ),
-					'single_file' => __( 'single file', 'ran-booster' ),
-				);
-				$connectable     = array_values( array_filter( $connect_data['choices'], static fn ( array $choice ): bool => $choice['eligible'] ) );
-				$not_connectable = array_values( array_filter( $connect_data['choices'], static fn ( array $choice ): bool => ! $choice['eligible'] ) );
-				?>
-				<div class="ran-booster-settings-fields ran-booster-package-connect" data-ran-booster-connect data-ran-booster-connect-type="<?php echo esc_attr( $connect_type_label ); ?>" data-ran-booster-connect-docs-url="<?php echo esc_attr( $connect_docs_url ); ?>" data-ran-booster-connect-managed="<?php echo esc_attr( (string) wp_json_encode( $connect_data['managed'] ) ); ?>">
-					<div class="ran-booster-settings-field ran-booster-settings-field--wide">
-						<label for="ran-booster-connect"><?php echo esc_html( 'theme' === $connect_type_label ? __( 'Connect an installed theme', 'ran-booster' ) : __( 'Connect an installed plugin', 'ran-booster' ) ); ?></label>
-						<select id="ran-booster-connect" name="ran_booster[connect]" aria-describedby="ran-booster-connect-help" data-ran-booster-connect-select <?php disabled( ! $package_mutation_available ); ?>>
-							<option value=""><?php esc_html_e( 'None', 'ran-booster' ); ?></option>
-							<?php if ( array() !== $connectable ) { ?>
-								<optgroup label="<?php esc_attr_e( 'Can be connected', 'ran-booster' ); ?>">
-									<?php foreach ( $connectable as $connect_choice ) { ?>
-										<?php $escaped_connect_identifier = htmlspecialchars( $connect_choice['identifier'], ENT_QUOTES, 'UTF-8', true ); ?>
-										<option value="<?php echo $escaped_connect_identifier; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like plugin filenames such as a&amp;b.php cannot alias to a&b.php. ?>" data-provider="<?php echo esc_attr( $connect_choice['provider'] ); ?>" data-repository="<?php echo esc_attr( $connect_choice['repository'] ); ?>" data-suggest-provider="<?php echo esc_attr( $connect_choice['suggest_provider'] ); ?>" data-suggest-repository="<?php echo esc_attr( $connect_choice['suggest_repository'] ); ?>" data-working-copy="<?php echo esc_attr( $connect_choice['working_copy'] ); ?>" <?php selected( $selected_connect, $connect_choice['identifier'] ); ?>><?php echo esc_html( $connect_choice['name'] ); ?></option>
-									<?php } ?>
-								</optgroup>
-							<?php } ?>
-							<?php if ( array() !== $not_connectable ) { ?>
-								<optgroup label="<?php esc_attr_e( 'Can\'t be connected', 'ran-booster' ); ?>">
-									<?php foreach ( $not_connectable as $connect_choice ) { ?>
-										<option value="" disabled><?php echo esc_html( isset( $connect_reasons[ $connect_choice['reason'] ] ) ? sprintf( /* translators: 1: plugin or theme name, 2: short reason it can't be connected. */ _x( '%1$s (%2$s)', 'package that cannot be connected', 'ran-booster' ), $connect_choice['name'], $connect_reasons[ $connect_choice['reason'] ] ) : $connect_choice['name'] ); ?></option>
-									<?php } ?>
-								</optgroup>
-							<?php } ?>
-						</select>
-						<p id="ran-booster-connect-help" class="description"><a href="<?php echo esc_url( $connect_docs_url ); ?>"><?php echo esc_html( 'theme' === $connect_type_label ? __( 'Which themes can be connected?', 'ran-booster' ) : __( 'Which plugins can be connected?', 'ran-booster' ) ); ?></a></p>
-						<div class="notice notice-info inline ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-connect-repository-hint data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"<?php echo is_array( $selected_connect_choice ) && '' === $selected_connect_choice['repository'] ? '' : ' hidden'; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-							<p><?php echo esc_html( 'theme' === $connect_type_label ? __( 'This theme doesn\'t name its repository. Enter the repository it comes from.', 'ran-booster' ) : __( 'This plugin doesn\'t name its repository. Enter the repository it comes from.', 'ran-booster' ) ); ?></p>
-							<p class="hide-if-no-js" data-ran-booster-connect-suggestion<?php echo is_array( $selected_connect_choice ) && '' === $selected_connect_choice['repository'] && '' !== $selected_connect_choice['suggest_repository'] ? '' : ' hidden'; ?>><button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' hide-if-no-js' ); ?>" data-ran-booster-connect-suggest data-provider="<?php echo esc_attr( is_array( $selected_connect_choice ) ? $selected_connect_choice['suggest_provider'] : '' ); ?>" data-repository="<?php echo esc_attr( is_array( $selected_connect_choice ) ? $selected_connect_choice['suggest_repository'] : '' ); ?>"><?php echo esc_html( sprintf( /* translators: %s: owner/repository suggested by the package's own URI header. */ __( 'Use %s', 'ran-booster' ), is_array( $selected_connect_choice ) ? $selected_connect_choice['suggest_repository'] : '' ) ); ?></button></p>
-						</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?></div>
-						<div class="notice notice-info inline ran-wp-ui-notice ran-wp-ui-box-sizing is-info" id="ran-booster-connect-working-copy" data-ran-booster-connect-working-copy-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"<?php echo '' !== $connect_working_copy ? '' : ' hidden'; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-							<p data-ran-booster-connect-working-copy-text><?php echo esc_html( sprintf( /* translators: 1: plugin or theme, 2: version-control folder such as .git. */ __( 'This %1$s is a working copy (%2$s). Booster will connect it without changing its files, with Updates set to Disabled.', 'ran-booster' ), $connect_type_label, '' !== $connect_working_copy ? $connect_working_copy : '.git' ) ); ?></p>
-						</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?></div>
-					</div>
-				</div>
-			<?php } ?>
-
 			<?php require __DIR__ . '/repository-configuration.php'; ?>
 
 			<?php require __DIR__ . '/source-settings.php'; ?>

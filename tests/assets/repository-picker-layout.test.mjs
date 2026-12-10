@@ -135,3 +135,30 @@ test('repository picker loading state toggles the stable host and busy state', (
 		/setRepositoryPickerLoading\(els\.list,\s*true\);[\s\S]*requestRepositoryList\(/
 	);
 });
+
+test('branch field row stretches inline on desktop and wraps cleanly on narrow viewports', () => {
+	const packageSettingsCss = fs.readFileSync(
+		new URL(
+			'../../assets/ran-booster/65-package-settings.css',
+			import.meta.url
+		),
+		'utf8'
+	);
+
+	assert.match(
+		css,
+		/\.ran-booster-branch-field__row\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;[^}]*align-items:\s*stretch;/s
+	);
+	assert.match(
+		css,
+		/\.ran-booster-branch-field__row\s+\.ran-booster-branch-input\s*\{[^}]*flex:\s*1 1 10rem;[^}]*min-inline-size:\s*0;[^}]*max-inline-size:\s*none;/s
+	);
+	assert.match(
+		css,
+		/\.ran-booster-branch-field__row\s+\.ran-wp-ui-button\s*\{[^}]*flex:\s*0 0 auto;/s
+	);
+	assert.match(
+		packageSettingsCss,
+		/@media screen and \(max-width:\s*782px\)\s*\{[\s\S]*\.ran-booster-admin\s+\.ran-booster-settings-field\s+\.ran-booster-branch-field__row\s+\.ran-booster-branch-input\s*\{\s*flex-basis:\s*100%;\s*\}/s
+	);
+});

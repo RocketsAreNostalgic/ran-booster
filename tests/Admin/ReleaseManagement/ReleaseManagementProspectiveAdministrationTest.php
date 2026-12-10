@@ -1165,10 +1165,10 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 			self::assertFalse( $inspected['data']['working_copy'] ?? null );
 			self::assertTrue( $inspected['data']['is_older'] ?? null );
 			self::assertSame( '2.0.0', $inspected['data']['installed_version'] ?? null );
-			$expected_connect_nonce = 'nonce-for-' . $facade->nonce_action( 'install', 'plugin', 'example/example.php', \RAN\Deployment\DeploymentPolicy::MANUAL );
+			$expected_connect_nonce = 'nonce-for-' . $facade->nonce_action( 'install', 'plugin', 'example/example.php', \RAN\Deployment\DeploymentPolicy::MANUAL, true );
 			self::assertSame( $expected_connect_nonce, $inspected['data']['install_nonce'] ?? null );
 
-			// Forged/unbound install nonce (missing connect target) is refused.
+			// Forged/unbound install nonce (missing connect target) and non-connect nonce for the same target are both refused.
 			$install_request                                      = $inspect_request;
 			$install_request['release_fingerprint']               = $fingerprint;
 			$install_request['ran_booster_release_install_nonce'] = 'nonce-for-' . $facade->nonce_action( 'install', 'plugin', null, \RAN\Deployment\DeploymentPolicy::MANUAL );
@@ -1177,12 +1177,18 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 			$wrong_nonce = $controls->process_prospective_request( 'install', $install_request );
 			self::assertFalse( $wrong_nonce['successful'] );
 			self::assertSame( 'invalid_request', $wrong_nonce['code'] );
+
+			$install_request['ran_booster_release_install_nonce'] = 'nonce-for-' . $facade->nonce_action( 'install', 'plugin', 'example/example.php', \RAN\Deployment\DeploymentPolicy::MANUAL, false );
+			$non_connect_nonce                                    = $controls->process_prospective_request( 'install', $install_request );
+			self::assertFalse( $non_connect_nonce['successful'] );
+			self::assertSame( 'invalid_request', $non_connect_nonce['code'] );
 			self::assertSame( 0, $update_calls );
 
-			// Missing confirm_older redirects back to create preserving connect query arg.
+			// Missing confirm_older redirects back to create preserving URL-encoded connect query arg.
 			$install_request['ran_booster_release_install_nonce'] = $expected_connect_nonce;
 			unset( $install_request['ran_booster']['confirm_older'] );
 			$older_redirect = $controls->process_prospective_install_redirect( $install_request );
+			self::assertStringContainsString( 'connect=example%2Fexample.php', $older_redirect );
 			parse_str( (string) parse_url( $older_redirect, PHP_URL_QUERY ), $older_query ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Local URL fixture.
 			self::assertSame( 'ran-booster-plugins-create', $older_query['page'] ?? null );
 			self::assertSame( 'example/example.php', $older_query['connect'] ?? null );

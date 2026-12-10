@@ -2718,15 +2718,17 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 	const makeNode = (tag) => {
 		const attrs = new Map();
 		const listeners = new Map();
-		return {
+		const node = {
 			tagName: tag.toUpperCase(),
 			className: '',
 			textContent: '',
 			href: '',
 			type: '',
+			hidden: false,
 			disabled: false,
 			required: false,
 			checked: false,
+			parentNode: null,
 			children: [],
 			setAttribute(name, value) {
 				attrs.set(name, String(value));
@@ -2734,15 +2736,45 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 			getAttribute(name) {
 				return attrs.has(name) ? attrs.get(name) : null;
 			},
+			hasAttribute(name) {
+				return attrs.has(name);
+			},
 			appendChild(child) {
+				child.parentNode = this;
 				this.children.push(child);
 				return child;
 			},
 			append(...nodes) {
-				this.children.push(...nodes);
+				for (const child of nodes) {
+					child.parentNode = this;
+					this.children.push(child);
+				}
 			},
 			replaceChildren(...nodes) {
-				this.children = [...nodes];
+				for (const existing of this.children) {
+					existing.parentNode = null;
+				}
+				this.children = [];
+				for (const child of nodes) {
+					child.parentNode = this;
+					this.children.push(child);
+				}
+			},
+			querySelector(selector) {
+				const attrMatch = /^\[([a-z0-9-]+)\]$/.exec(selector);
+				if (!attrMatch) {
+					return null;
+				}
+				const attrName = attrMatch[1];
+				for (const child of this.children) {
+					const found = child.find?.((candidate) =>
+						candidate.hasAttribute?.(attrName)
+					);
+					if (found) {
+						return found;
+					}
+				}
+				return null;
 			},
 			addEventListener(type, listener) {
 				if (!listeners.has(type)) {
@@ -2768,6 +2800,7 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 				return null;
 			},
 		};
+		return node;
 	};
 
 	const runModal = ({
@@ -2775,11 +2808,18 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 		workingCopy = false,
 		isOlder = false,
 		marker = '.git',
+		openDialogMode = 'normal',
 	}) => {
 		const opened = [];
 		const noticeIntents = [];
 		const installCalls = [];
-		const doc = { createElement: makeNode };
+		const errorNotices = [];
+		const doc = { createElement: makeNode, body: makeNode('body') };
+		const card = makeNode('div');
+		doc.body.appendChild(card);
+		const form = makeNode('form');
+		form.ownerDocument = doc;
+		card.appendChild(form);
 		const selectedOption = {
 			value: type === 'theme' ? 'example' : 'example/example.php',
 			textContent: 'Example Package',
@@ -2794,8 +2834,45 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 					: '';
 			},
 		};
-		const form = { ownerDocument: doc };
 		const submitter = { focus() {} };
+		const win = {
+			ranBoosterNotice: {
+				create(intent) {
+					noticeIntents.push(intent);
+					const host = makeNode('div');
+					const content = makeNode('div');
+					host.appendChild(content);
+					return { host, content };
+				},
+			},
+		};
+		if (openDialogMode === 'normal') {
+			win.ranBoosterOpenDialog = (trigger, body, options) => {
+				// Match ran-booster-dialog.js: every moved node must already have a parentNode.
+				const moved = [body, options?.footer].filter(Boolean);
+				if (!moved.every((node) => node.parentNode)) {
+					return null;
+				}
+				let closed = false;
+				const handle = {
+					close() {
+						closed = true;
+						options?.onClose?.();
+					},
+				};
+				opened.push({
+					trigger,
+					body,
+					options,
+					bodyParent: body.parentNode,
+					footerParent: options?.footer?.parentNode ?? null,
+					isClosed: () => closed,
+				});
+				return handle;
+			};
+		} else if (openDialogMode === 'returns-null') {
+			win.ranBoosterOpenDialog = () => null;
+		}
 		const fn = Function(
 			'config',
 			'wp',
@@ -2831,32 +2908,7 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 					},
 				},
 			},
-			{
-				ranBoosterNotice: {
-					create(intent) {
-						noticeIntents.push(intent);
-						const host = makeNode('div');
-						const content = makeNode('div');
-						host.appendChild(content);
-						return { host, content };
-					},
-				},
-				ranBoosterOpenDialog(trigger, body, options) {
-					let closed = false;
-					const handle = {
-						close() {
-							closed = true;
-						},
-					};
-					opened.push({
-						trigger,
-						body,
-						options,
-						isClosed: () => closed,
-					});
-					return handle;
-				},
-			},
+			win,
 			doc,
 			form,
 			() => selectedOption.textContent,
@@ -2865,7 +2917,7 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 			{ id: '42', tag: 'v1.2.3', version: '1.2.3' },
 			() => ({ updateLabel() {}, restore() {} }),
 			(...args) => installCalls.push(args),
-			() => {}
+			(message) => errorNotices.push(message)
 		);
 
 		fn(submitter, {
@@ -2873,8 +2925,24 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 			isOlder,
 		});
 
+		const dialogHost = card.querySelector(
+			'[data-ran-booster-connect-release-dialog-host]'
+		);
+		if (openDialogMode !== 'normal') {
+			return {
+				opened,
+				installCalls,
+				errorNotices,
+				dialogHost,
+			};
+		}
+
 		assert.equal(opened.length, 1);
 		const dialog = opened[0];
+		assert.ok(dialogHost);
+		assert.equal(dialogHost.hidden, true);
+		assert.equal(dialog.bodyParent, dialogHost);
+		assert.equal(dialog.footerParent, dialogHost);
 		const checkbox = dialog.body.find(
 			(node) => node.tagName === 'INPUT' && node.type === 'checkbox'
 		);
@@ -2893,6 +2961,7 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 		assert.equal(confirmButton.disabled, false);
 		confirmButton.dispatch('click');
 		assert.equal(dialog.isClosed(), true);
+		assert.equal(dialogHost.children.length, 0);
 		assert.equal(installCalls.length, 1);
 
 		return {
@@ -2961,6 +3030,24 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 		confirmReplace: false,
 		confirmOlder: false,
 	});
+
+	// Fail closed when ranBoosterOpenDialog is absent or returns null: never replace or link without consent.
+	for (const openDialogMode of ['missing', 'returns-null']) {
+		for (const scenario of [
+			{ workingCopy: false, isOlder: false },
+			{ workingCopy: false, isOlder: true },
+			{ workingCopy: true, isOlder: false },
+		]) {
+			const blocked = runModal({ ...scenario, openDialogMode });
+			assert.equal(blocked.opened.length, 0);
+			assert.equal(blocked.installCalls.length, 0);
+			assert.equal(blocked.errorNotices.length, 1);
+			assert.match(blocked.errorNotices[0], /No files were changed\./);
+			if (blocked.dialogHost) {
+				assert.equal(blocked.dialogHost.children.length, 0);
+			}
+		}
+	}
 });
 
 test('Releases Connect field error messages cover folder mismatch and working-copy Update URI failures', () => {

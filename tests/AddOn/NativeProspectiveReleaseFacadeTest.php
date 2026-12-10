@@ -2688,6 +2688,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 	}
 
 	public function test_releases_connect_inspect_reports_connect_state_older_flag_and_refusals(): void {
+		require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
 		$plugins            = new ProspectivePluginRepository();
 		$plugins->installed = true;
 		$executor           = new ProspectiveExecutor();
@@ -2766,6 +2767,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		bool $was_active,
 		DeploymentPolicy $policy
 	): void {
+		require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
 		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
 			define( 'WP_PLUGIN_DIR', sys_get_temp_dir() . '/ran-booster-prospective-plugins' );
 		}
@@ -2881,6 +2883,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 	}
 
 	public function test_releases_connect_enforces_replace_consent_and_older_backup_confirmation(): void {
+		require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
 		$plugins                    = new ProspectivePluginRepository();
 		$plugins->installed         = true;
 		$plugins->installed_version = '2.0.0';
@@ -2894,6 +2897,32 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 				'working_copy' => false,
 			),
 			update_record: static fn (): bool => false
+		);
+
+		// Default confirm_replace fails closed to false in Connect mode.
+		$this->set_ready_release( 'example.php', 'example', '1.2.3' );
+		$default_unconfirmed = $facade->install(
+			'plugin',
+			$this->repository_request(),
+			'42',
+			'v1.2.3',
+			self::FINGERPRINT,
+			'stable',
+			'valid-nonce',
+			'example/example.php',
+			DeploymentPolicy::MANUAL,
+			true,
+			true
+		);
+		self::assertFalse( $default_unconfirmed->successful() );
+		self::assertSame( 'connect_not_confirmed', $default_unconfirmed->code() );
+		self::assertSame( 0, $this->acquisition?->handoff_calls );
+		self::assertSame( 0, $executor->update_calls );
+
+		// Connect nonce action is distinct from fresh-install nonce action even with identical target & policy.
+		self::assertNotSame(
+			$facade->nonce_action( 'install', 'plugin', 'example/example.php', DeploymentPolicy::MANUAL, false ),
+			$facade->nonce_action( 'install', 'plugin', 'example/example.php', DeploymentPolicy::MANUAL, true )
 		);
 
 		// Missing replace consent refuses before artifact handoff or filesystem mutation.
@@ -2960,6 +2989,165 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		self::assertSame( 1, $plugins->adoption_calls );
 	}
 
+	/** @return array<string, array{string, ?string, bool}> */
+	public static function releases_connect_version_consent_cases(): array {
+		return array(
+			'missing installed version fails closed'      => array( '2.0.0', null, true ),
+			'empty installed version fails closed'        => array( '2.0.0', '', true ),
+			'uncomparable installed version fails closed' => array( '2.0.0', 'custom-dev', true ),
+			'prerelease of two-part installed is older'   => array( '2.0.0-beta.1', '2.0', true ),
+			'same two-part installed does not need older' => array( '2.0.0', '2.0', false ),
+			'newer release does not need older'           => array( '2.1.0', '2.0.0', false ),
+		);
+	}
+
+	#[DataProvider( 'releases_connect_version_consent_cases' )]
+	public function test_releases_connect_fails_closed_when_version_comparison_is_not_clearly_newer_or_same(
+		string $release_version,
+		?string $installed_version,
+		bool $expects_older_consent
+	): void {
+		require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+		$plugins                    = new ProspectivePluginRepository();
+		$plugins->installed         = true;
+		$plugins->installed_version = $installed_version ?? '';
+		$executor                   = new ProspectiveExecutor();
+		$channel                    = str_contains( $release_version, '-' ) ? 'prerelease' : 'stable';
+		$tag                        = 'v' . $release_version;
+		$provider                   = new ProspectiveRepositoryProvider(
+			inspection: new RepositoryReleaseInspection(
+				'42',
+				$tag,
+				$release_version,
+				str_repeat( 'a', 40 ),
+				'example',
+				'example.php',
+				self::FINGERPRINT
+			)
+		);
+		$facade                     = $this->facade(
+			$plugins,
+			$executor,
+			provider: $provider,
+			connect_facts: static fn (): array => array(
+				'update_uri'   => 'https://github.com/owner/example',
+				'version'      => $installed_version,
+				'working_copy' => false,
+			),
+			update_record: static fn (): bool => false
+		);
+
+		$inspected = $facade->inspect(
+			'plugin',
+			$this->repository_request(),
+			'42',
+			$tag,
+			$channel,
+			'valid-nonce',
+			'example/example.php',
+			DeploymentPolicy::MANUAL
+		);
+		self::assertTrue( $inspected->successful() );
+		self::assertSame( $expects_older_consent, $inspected->data()['is_older'] ?? null );
+
+		$this->set_ready_release( 'example.php', 'example', $release_version );
+		$without_older = $facade->install(
+			'plugin',
+			$this->repository_request(),
+			'42',
+			$tag,
+			self::FINGERPRINT,
+			$channel,
+			'valid-nonce',
+			'example/example.php',
+			DeploymentPolicy::MANUAL,
+			true,
+			false,
+			true
+		);
+		if ( $expects_older_consent ) {
+			self::assertFalse( $without_older->successful() );
+			self::assertSame( 'connect_release_older', $without_older->code() );
+			self::assertSame( 0, $executor->update_calls );
+
+			$this->set_ready_release( 'example.php', 'example', $release_version );
+			$with_older = $facade->install(
+				'plugin',
+				$this->repository_request(),
+				'42',
+				$tag,
+				self::FINGERPRINT,
+				$channel,
+				'valid-nonce',
+				'example/example.php',
+				DeploymentPolicy::MANUAL,
+				true,
+				true,
+				true
+			);
+			self::assertTrue( $with_older->successful() );
+			self::assertSame( 'connected', $with_older->code() );
+			self::assertSame( 1, $executor->update_calls );
+		} else {
+			self::assertTrue( $without_older->successful() );
+			self::assertSame( 'connected', $without_older->code() );
+			self::assertSame( 1, $executor->update_calls );
+		}
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_releases_connect_fails_closed_when_release_version_runtime_is_unloaded(): void {
+		self::assertFalse( class_exists( \RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion::class, false ) );
+		$plugins                    = new ProspectivePluginRepository();
+		$plugins->installed         = true;
+		$plugins->installed_version = '1.0.0';
+		$executor                   = new ProspectiveExecutor();
+		$facade                     = $this->facade(
+			$plugins,
+			$executor,
+			connect_facts: static fn (): array => array(
+				'update_uri'   => 'https://github.com/owner/example',
+				'version'      => '1.0.0',
+				'working_copy' => false,
+			),
+			update_record: static fn (): bool => false
+		);
+
+		$inspected = $facade->inspect(
+			'plugin',
+			$this->repository_request(),
+			'42',
+			'v1.2.3',
+			'stable',
+			'valid-nonce',
+			'example/example.php',
+			DeploymentPolicy::MANUAL
+		);
+		self::assertTrue( $inspected->successful() );
+		self::assertTrue( $inspected->data()['is_older'] ?? null );
+
+		$this->set_ready_release( 'example.php', 'example', '1.2.3' );
+		$blocked = $facade->install(
+			'plugin',
+			$this->repository_request(),
+			'42',
+			'v1.2.3',
+			self::FINGERPRINT,
+			'stable',
+			'valid-nonce',
+			'example/example.php',
+			DeploymentPolicy::MANUAL,
+			true,
+			false,
+			true
+		);
+		self::assertFalse( $blocked->successful() );
+		self::assertSame( 'connect_release_older', $blocked->code() );
+		self::assertSame( 0, $executor->update_calls );
+		self::assertFalse( class_exists( \RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion::class, false ) );
+	}
+
 	/** @return array<string, array{string, string}> */
 	public static function releases_connect_post_handoff_drift_cases(): array {
 		return array(
@@ -2979,6 +3167,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		string $drift,
 		string $expected_code
 	): void {
+		require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
 		$this->set_ready_release( 'example.php', 'example', '1.2.3' );
 		$plugins                    = new ProspectivePluginRepository();
 		$plugins->installed         = true;
@@ -3067,6 +3256,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 	}
 
 	public function test_releases_connect_reports_identity_partial_and_cleanup_failures_without_claiming_adoption(): void {
+		require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
 		$facts = static fn (): array => array(
 			'update_uri'   => 'https://github.com/owner/example',
 			'version'      => '1.0.0',
@@ -3079,14 +3269,14 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		$plugins->installed = true;
 		$executor           = new ProspectiveExecutor();
 		$facade             = $this->facade( $plugins, $executor, connect_facts: $facts, update_record: static fn (): bool => false );
-		$mismatch           = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', 'example/example.php', DeploymentPolicy::MANUAL, true );
+		$mismatch           = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', 'example/example.php', DeploymentPolicy::MANUAL, true, false, true );
 		self::assertSame( 'package_identity_mismatch', $mismatch->code() );
 		self::assertSame( 0, $executor->update_calls );
 
 		// 2. Executor failure leaves package unmanaged.
 		$this->set_ready_release( 'example.php', 'example', '1.2.3' );
 		$executor->result = CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_FAILED, 'copy_failed' );
-		$exec_fail        = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', 'example/example.php', DeploymentPolicy::MANUAL, true );
+		$exec_fail        = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', 'example/example.php', DeploymentPolicy::MANUAL, true, false, true );
 		self::assertSame( 'installed_but_unmanaged', $exec_fail->code() );
 		self::assertSame( 0, $plugins->adoption_calls );
 		self::assertCount( 0, Recorder::fired() );
@@ -3096,7 +3286,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		$executor->result           = CorePackageExecutionResult::succeeded();
 		$executor->update_version   = false;
 		$plugins->installed_version = '1.0.0';
-		$version_fail               = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', 'example/example.php', DeploymentPolicy::MANUAL, true );
+		$version_fail               = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', 'example/example.php', DeploymentPolicy::MANUAL, true, false, true );
 		self::assertSame( 'installed_but_unmanaged', $version_fail->code() );
 		self::assertSame( 0, $plugins->adoption_calls );
 
@@ -3107,7 +3297,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		$executor->on_update = static function (): void {
 			$GLOBALS['ran_booster_prospective_options']['active_plugins'] = array();
 		};
-		$active_fail         = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', 'example/example.php', DeploymentPolicy::MANUAL, true );
+		$active_fail         = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', 'example/example.php', DeploymentPolicy::MANUAL, true, false, true );
 		self::assertSame( 'installed_but_unmanaged', $active_fail->code() );
 		self::assertSame( 0, $plugins->adoption_calls );
 		$executor->on_update = null;
@@ -3117,7 +3307,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		$executor->on_update = static function () use ( $plugins ): void {
 			$plugins->installed = false;
 		};
-		$missing_fail        = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', 'example/example.php', DeploymentPolicy::MANUAL, true );
+		$missing_fail        = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', 'example/example.php', DeploymentPolicy::MANUAL, true, false, true );
 		self::assertSame( 'management_state_uncertain', $missing_fail->code() );
 		$plugins->installed  = true;
 		$executor->on_update = null;
@@ -3130,7 +3320,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			'The release management record could not be saved.',
 			true
 		);
-		$adopt_fail               = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', 'example/example.php', DeploymentPolicy::MANUAL, true );
+		$adopt_fail               = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', 'example/example.php', DeploymentPolicy::MANUAL, true, false, true );
 		self::assertSame( 'installed_but_unmanaged', $adopt_fail->code() );
 		self::assertCount( 0, Recorder::fired() );
 
@@ -3140,7 +3330,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		$failing_lock                 = new ProspectiveUpdaterLock();
 		$failing_lock->release_result = false;
 		$cleanup_facade               = $this->facade( $plugins, $executor, updater_lock: $failing_lock, connect_facts: $facts, update_record: static fn (): bool => false );
-		$cleanup_fail                 = $cleanup_facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', 'example/example.php', DeploymentPolicy::MANUAL, true );
+		$cleanup_fail                 = $cleanup_facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', 'example/example.php', DeploymentPolicy::MANUAL, true, false, true );
 		self::assertFalse( $cleanup_fail->successful() );
 		self::assertSame( 'installation_cleanup_failed', $cleanup_fail->code() );
 		self::assertCount( 0, Recorder::fired() );

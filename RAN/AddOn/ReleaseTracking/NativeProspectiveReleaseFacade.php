@@ -190,7 +190,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	}
 
 
-	public function nonce_action( string $operation, string $type, ?string $expected_identifier = null, DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL ): string {
+	public function nonce_action( string $operation, string $type, ?string $expected_identifier = null, DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL, bool $connect = false ): string {
 		if ( ! in_array( $operation, array( 'list_candidates', 'inspect', 'install', 'install_one_shot' ), true )
 			|| ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
 			throw new InvalidArgumentException( 'The prospective release nonce scope is invalid.' );
@@ -198,10 +198,16 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 
 		$this->assert_install_intent( $type, $expected_identifier );
 		$is_install = in_array( $operation, array( 'install', 'install_one_shot' ), true );
-		if ( ! $is_install && ( null !== $expected_identifier || DeploymentPolicy::MANUAL !== $initial_policy ) ) {
+		if ( ! $is_install && ( null !== $expected_identifier || DeploymentPolicy::MANUAL !== $initial_policy || $connect ) ) {
 			throw new InvalidArgumentException( 'The prospective review scope is invalid.' );
 		}
-		return 'ran-booster-prospective-release-' . $operation . '-' . $type . ( $is_install ? '-' . hash( 'sha256', (string) wp_json_encode( array( $expected_identifier, $initial_policy->value ) ) ) : '' );
+		if ( $connect && 'install' !== $operation ) {
+			throw new InvalidArgumentException( 'The prospective connect nonce scope is invalid.' );
+		}
+		$scope = $connect
+			? array( $expected_identifier, $initial_policy->value, 'connect' )
+			: array( $expected_identifier, $initial_policy->value );
+		return 'ran-booster-prospective-release-' . $operation . '-' . $type . ( $is_install ? '-' . hash( 'sha256', (string) wp_json_encode( $scope ) ) : '' );
 	}
 
 
@@ -406,7 +412,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				$installed_version = is_string( $connect_facts['version'] ) ? trim( $connect_facts['version'] ) : '';
 				$connect_data      = array(
 					'working_copy' => $connect_facts['working_copy'],
-					'is_older'     => ! $connect_facts['working_copy'] && $this->is_older_version( $inspection->version, $connect_facts['version'] ),
+					'is_older'     => ! $connect_facts['working_copy'] && $this->requires_older_consent( $inspection->version, $connect_facts['version'] ),
 				);
 				if ( '' !== $installed_version ) {
 					$connect_data['installed_version'] = $installed_version;
@@ -503,7 +509,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL,
 		bool $connect = false,
 		bool $confirm_older = false,
-		bool $confirm_replace = true
+		bool $confirm_replace = false
 	): ProspectiveReleaseResult {
 		if ( $connect && ( null === $expected_identifier || ! $this->valid_connect_target_identifier( $type, $expected_identifier ) ) ) {
 			return ProspectiveReleaseResult::failure( 'forbidden' );
@@ -608,7 +614,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		DeploymentPolicy $initial_policy,
 		bool $connect = false,
 		bool $confirm_older = false,
-		bool $confirm_replace = true
+		bool $confirm_replace = false
 	): ProspectiveReleaseResult {
 		$descriptor = $this->resolve_install_descriptor( $type, $target, $connect, $expected_identifier, $initial_policy, $confirm_replace );
 		if ( $descriptor instanceof ProspectiveReleaseResult ) {
@@ -700,7 +706,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		bool $connect = false,
 		?string $expected_identifier = null,
 		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL,
-		bool $confirm_replace = true
+		bool $confirm_replace = false
 	): RepositoryDescriptor|ProspectiveReleaseResult {
 		try {
 			$working_copy = false;
@@ -822,7 +828,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		?string $expected_release_id = null,
 		bool $connect = false,
 		bool $confirm_older = false,
-		bool $confirm_replace = true
+		bool $confirm_replace = false
 	): ProspectiveReleaseResult {
 		$result = $this->install_exact( $type, $descriptor, $release, $channel, $expected_identifier, $initial_policy, $one_shot_inspection, $expected_release_id, $tag, $connect, $confirm_older, $confirm_replace );
 		$data   = $result->data();
@@ -868,7 +874,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		?string $expected_tag = null,
 		bool $connect = false,
 		bool $confirm_older = false,
-		bool $confirm_replace = true
+		bool $confirm_replace = false
 	): ProspectiveReleaseResult {
 		$artifact            = null;
 		$lock_token          = null;
@@ -1346,7 +1352,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		}
 		try {
 			$this->assert_install_intent( $type, $expected_identifier );
-			if ( null !== $nonce && ( '' === $nonce || ! ( $this->verify_nonce )( $nonce, $this->nonce_action( $operation, $type, $expected_identifier, $initial_policy ) ) ) ) {
+			if ( null !== $nonce && ( '' === $nonce || ! ( $this->verify_nonce )( $nonce, $this->nonce_action( $operation, $type, $expected_identifier, $initial_policy, 'install' === $operation && $connect ) ) ) ) {
 				return ProspectiveReleaseResult::failure( 'forbidden' );
 			}
 		} catch ( InvalidArgumentException ) {
@@ -1473,7 +1479,6 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				: ProspectiveReleaseResult::failure( 'install_failed' );
 		}
 
-		$was_active = $this->is_active( $type, $identifier );
 		PackageMutationGuard::assert_filesystem_mutation_allowed();
 		$artifact = ReleaseArtifactCustodian::claim( $release->handoff_to_core() );
 		// Handoff is foreign code: repeat every admission check after custody with fresh disk/DB state.
@@ -1609,7 +1614,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			if ( ! $confirm_replace ) {
 				return $this->refused( $type, 'connect_not_confirmed' );
 			}
-			if ( $this->is_older_version( $version, $facts['version'] ) && ! $confirm_older ) {
+			if ( $this->requires_older_consent( $version, $facts['version'] ) && ! $confirm_older ) {
 				return $this->refused( $type, 'connect_release_older', 'downgrade_blocked' );
 			}
 		}
@@ -1687,22 +1692,17 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		return ! PackageMutationGuard::is_booster_folder( $type, $folder );
 	}
 
-	private function is_older_version( string $release_version, ?string $installed_version ): bool {
+	private function requires_older_consent( string $release_version, ?string $installed_version ): bool {
 		if ( null === $installed_version ) {
-			return false;
+			return true;
 		}
 		$installed = trim( $installed_version );
-		if ( '' === $installed ) {
-			return false;
+		if ( '' === $installed || ! class_exists( ReleaseVersion::class, false ) ) {
+			return true;
 		}
-		if ( class_exists( ReleaseVersion::class, false ) ) {
-			$relationship = ReleaseVersion::relationship( $release_version, $installed );
-			if ( ReleaseVersion::RELATIONSHIP_INVALID !== $relationship ) {
-				return ReleaseVersion::RELATIONSHIP_OLDER === $relationship;
-			}
-		}
+		$relationship = ReleaseVersion::relationship( $release_version, $installed );
 
-		return version_compare( $release_version, $installed, '<' );
+		return ! in_array( $relationship, array( ReleaseVersion::RELATIONSHIP_NEWER, ReleaseVersion::RELATIONSHIP_SAME ), true );
 	}
 
 	private function release_metadata( string $provider ): ?RepositoryReleaseMetadata {

@@ -26,7 +26,10 @@ final class ProspectiveReleaseOperations {
 	}
 
 
-	public function nonce_action( string $operation, string $type, DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL, ?string $expected_identifier = null ): string {
+	public function nonce_action( string $operation, string $type, DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL, ?string $expected_identifier = null, bool $connect = false ): string {
+		if ( $connect && $this->prospective instanceof NativeProspectiveReleaseFacade ) {
+			return $this->prospective->nonce_action( $operation, $type, $expected_identifier, $initial_policy, true );
+		}
 		return $this->prospective->nonce_action( $operation, $type, $expected_identifier, $initial_policy );
 	}
 
@@ -104,7 +107,7 @@ final class ProspectiveReleaseOperations {
 		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL,
 		?string $connect_identifier = null,
 		bool $confirm_older = false,
-		bool $confirm_replace = true
+		bool $confirm_replace = false
 	): array {
 		$outcome = static fn ( string $code, bool $successful, array $data = array() ): array => array(
 			'type'       => in_array( $type, array( 'plugin', 'theme' ), true ) ? $type : 'plugin',
@@ -170,7 +173,7 @@ final class ProspectiveReleaseOperations {
 				$data['working_copy'] = true === ( $result->data()['working_copy'] ?? false );
 				$data['is_older']     = true === ( $result->data()['is_older'] ?? false );
 			}
-			$data['install_nonce'] = wp_create_nonce( $this->nonce_action( 'install', $type, $initial_policy, $connect_identifier ) );
+			$data['install_nonce'] = wp_create_nonce( $this->nonce_action( 'install', $type, $initial_policy, $connect_identifier, null !== $connect_identifier ) );
 		}
 
 		return $outcome( $code, $successful, $data );

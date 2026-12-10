@@ -895,7 +895,7 @@ final class ReleaseManagementControls {
 			$url = $this->return_url( $outcome['type'], $outcome['identifier'], true );
 		} else {
 			$url = is_string( $connect ) && '' !== $connect
-				? add_query_arg( 'connect', $connect, $create_url )
+				? add_query_arg( 'connect', rawurlencode( $connect ), $create_url )
 				: $create_url;
 		}
 
@@ -912,7 +912,7 @@ final class ReleaseManagementControls {
 		}
 
 		$package_page = in_array( $page, array( 'ran-booster-plugins', 'ran-booster-themes' ), true );
-		$dependencies = $package_page ? array( 'ran-booster-packages', 'ran-booster-rate-limit', 'wp-i18n', 'ran-booster-dialog' ) : array( 'ran-booster-packages', 'ran-booster-rate-limit', 'wp-i18n' );
+		$dependencies = array( 'ran-booster-packages', 'ran-booster-rate-limit', 'wp-i18n', 'ran-booster-dialog' );
 		$type         = str_contains( $page, 'themes' ) ? 'theme' : 'plugin';
 		$plugin_root  = dirname( __DIR__, 3 );
 		$asset_root   = $plugin_root . '/assets';
@@ -2115,7 +2115,8 @@ final class ReleaseManagementControls {
 			$nonce_policy = $requested_policy;
 		}
 		$nonce_identifier = 'install' === $operation ? $connect : null;
-		$nonce_action     = $this->request_boundary( fn (): string => $this->prospective_operations->nonce_action( $operation, $type, $nonce_policy, $nonce_identifier ), null );
+		$nonce_connect    = 'install' === $operation && null !== $connect;
+		$nonce_action     = $this->request_boundary( fn (): string => $this->prospective_operations->nonce_action( $operation, $type, $nonce_policy, $nonce_identifier, $nonce_connect ), null );
 		if ( null === $nonce_action || '' === $nonce_action ) {
 			return $this->prospective_outcome( $type, 'service_unavailable' );
 		}

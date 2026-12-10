@@ -7837,6 +7837,19 @@ function initializeCreateReleaseWorkflow() {
 		};
 
 		if (typeof window.ranBoosterOpenDialog === 'function') {
+			const dialogContainer = form?.parentNode || doc.body || form;
+			let dialogHost = dialogContainer?.querySelector?.(
+				'[data-ran-booster-connect-release-dialog-host]'
+			);
+			if (!dialogHost && dialogContainer?.appendChild) {
+				dialogHost = doc.createElement('div');
+				dialogHost.hidden = true;
+				dialogHost.setAttribute(
+					'data-ran-booster-connect-release-dialog-host',
+					''
+				);
+				dialogContainer.appendChild(dialogHost);
+			}
 			const body = doc.createElement('div');
 			body.className = 'ran-booster-connect-release-dialog';
 			const summary = doc.createElement('p');
@@ -7923,19 +7936,22 @@ function initializeCreateReleaseWorkflow() {
 			});
 
 			let handle = null;
+			let confirmed = false;
 			cancelButton.addEventListener('click', () => {
 				handle?.close?.();
 				submitter?.focus?.();
 			});
 			confirmButton.addEventListener('click', () => {
-				if (!checkbox.checked) {
+				if (confirmed || !checkbox.checked) {
 					return;
 				}
+				confirmed = true;
 				handle?.close?.();
 				proceed();
 			});
 
 			footer.append(cancelButton, confirmButton);
+			dialogHost?.replaceChildren?.(body, footer);
 			handle = window.ranBoosterOpenDialog(submitter || form, body, {
 				title,
 				size: 'medium',
@@ -7943,35 +7959,16 @@ function initializeCreateReleaseWorkflow() {
 				className: 'ran-booster-connect-release-confirmation-dialog',
 				disablePointerDismissal: true,
 				onClose() {
-					submitter?.focus?.();
+					dialogHost?.replaceChildren?.();
+					if (!confirmed) {
+						submitter?.focus?.();
+					}
 				},
 			});
 			if (handle) {
 				return;
 			}
-		}
-
-		if (
-			!isOlder &&
-			!workingCopy &&
-			typeof window.ranBoosterOpenDialog?.confirm === 'function'
-		) {
-			const opened = window.ranBoosterOpenDialog.confirm(
-				submitter || form,
-				title,
-				summaryText,
-				proceed,
-				() => {
-					submitter?.focus?.();
-				},
-				{
-					confirmButtonText: confirmLabel,
-					intent: 'warning',
-				}
-			);
-			if (opened) {
-				return;
-			}
+			dialogHost?.replaceChildren?.();
 		}
 
 		if (isOlder) {
@@ -7983,7 +7980,12 @@ function initializeCreateReleaseWorkflow() {
 			);
 			return;
 		}
-		proceed();
+		showInstallErrorNotice(
+			wp.i18n.__(
+				'The confirmation dialog could not be opened. Reload the page and try again. No files were changed.',
+				'ran-booster'
+			)
+		);
 	};
 
 	const inspectAndInstallRelease = async (event) => {

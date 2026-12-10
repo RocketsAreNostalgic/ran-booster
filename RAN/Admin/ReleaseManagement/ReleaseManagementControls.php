@@ -1374,9 +1374,12 @@ final class ReleaseManagementControls {
 			);
 		}
 
-		$top_of_page = 'enable' === $operation && $this->is_top_level_switch_outcome( $outcome['code'] );
+		$top_of_page        = 'enable' === $operation && $this->is_top_level_switch_outcome( $outcome['code'] );
+		$omit_return_anchor = 'return_to_branch' === $operation
+			&& ! $outcome['successful']
+			&& ( 'return_choose' === $outcome['code'] || ReleaseManagementDisplay::is_return_branch_field_error_code( $outcome['code'] ) );
 
-		return $settings && ! $top_of_page ? $url . '#ran-booster-advanced-source-settings' : $url;
+		return $settings && ! $top_of_page && ! $omit_return_anchor ? $url . '#ran-booster-advanced-source-settings' : $url;
 	}
 
 	public function handle_switch_preflight(): void {

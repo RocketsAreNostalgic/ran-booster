@@ -1653,7 +1653,7 @@ label + .ran-booster-secret-field {
 
 .ran-booster-admin
 	.ran-booster-overview-grid.ran-booster-overview-grid--dashboard {
-	grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+	grid-template-columns: minmax(0, 1fr);
 }
 
 .ran-booster-admin .ran-booster-overview-stack {
@@ -1663,8 +1663,13 @@ label + .ran-booster-secret-field {
 	min-inline-size: 0;
 }
 
-/* Two-column band: 2*280px + 24px gap = 584px up to < 3*280px + 2*24px gap = 888px. */
-@container (584px <= inline-size < 888px) {
+/* Tablet / medium band: 2 columns with stack wrapped into a full-width side-by-side row. */
+@container (640px <= inline-size < 1100px) {
+	.ran-booster-admin
+		.ran-booster-overview-grid.ran-booster-overview-grid--dashboard {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+
 	.ran-booster-admin
 		.ran-booster-overview-grid--dashboard
 		> .ran-booster-overview-stack {
@@ -1678,6 +1683,14 @@ label + .ran-booster-secret-field {
 		> .ran-booster-onboarding__storage {
 		flex: 1 1 0;
 		min-inline-size: 0;
+	}
+}
+
+/* Wide desktop: 3 equal columns (>= ~350px each) with stack vertical in column 3. */
+@container (inline-size >= 1100px) {
+	.ran-booster-admin
+		.ran-booster-overview-grid.ran-booster-overview-grid--dashboard {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
 	}
 }
 

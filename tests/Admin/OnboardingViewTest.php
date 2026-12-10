@@ -2168,8 +2168,20 @@ final class OnboardingViewTest extends TestCase {
 		self::assertStringContainsString( '> details.ran-booster-disclosure[data-ran-booster-ui-disclosure-fallback]', $css );
 		// <=480px resets --ran-booster-header-inset-inline back to 16px.
 		self::assertMatchesRegularExpression( '/@media screen and \(max-width: 480px\)[\s\S]*?--ran-booster-header-inset-inline: var\(--ran-booster-space-16\);/', $css );
-		// Two-column Overview stack spans full row side by side between 584px and <888px.
-		self::assertStringContainsString( '@container (584px <= inline-size < 888px)', $css );
+		// Dashboard grid: 1 column < 640px, 2 columns with horizontal stack for 640px..<1100px, 3 columns >= 1100px.
+		self::assertMatchesRegularExpression(
+			'/\.ran-booster-admin\s+\.ran-booster-overview-grid\.ran-booster-overview-grid--dashboard\s*\{\s*grid-template-columns: minmax\(0, 1fr\);\s*\}/',
+			$css
+		);
+		self::assertMatchesRegularExpression(
+			'/@container \(640px <= inline-size < 1100px\)\s*\{[\s\S]*?\.ran-booster-overview-grid\.ran-booster-overview-grid--dashboard\s*\{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);[\s\S]*?\.ran-booster-overview-grid--dashboard\s+>\s+\.ran-booster-overview-stack\s*\{\s*grid-column: 1 \/ -1;\s*flex-direction: row;[\s\S]*?\.ran-booster-overview-stack\s+>\s+\.ran-booster-onboarding__storage\s*\{\s*flex: 1 1 0;\s*min-inline-size: 0;/',
+			$css
+		);
+		self::assertMatchesRegularExpression(
+			'/@container \(inline-size >= 1100px\)\s*\{\s*\.ran-booster-admin\s+\.ran-booster-overview-grid\.ran-booster-overview-grid--dashboard\s*\{\s*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);\s*\}\s*\}/',
+			$css
+		);
+		self::assertStringNotContainsString( 'minmax(min(100%, 280px), 1fr)', $css );
 		// Managed packages Plugins and Themes stay side by side with narrow container fallback.
 		self::assertStringContainsString( 'grid-template-columns: repeat(2, minmax(0, 1fr));', $css );
 		self::assertStringContainsString( '@container ran-booster-overview-packages (max-inline-size: 219px)', $css );

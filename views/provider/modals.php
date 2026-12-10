@@ -5,8 +5,10 @@
  *
  * @var array<string, mixed> $credential_form
  * @var string $credentials_url
+ * @var string|null $secrets_url
  * @var bool $has_credential_settings
  * @var bool $has_webhook_settings
+ * @var bool|null $webhook_at_capacity
  * @var bool|null $file_mods_disabled
  * @var bool|null $storage_setup_on_save
  * @var list<array{id: string, label: string}>|null $delete_replacement_credentials
@@ -251,37 +253,157 @@ if ( $has_webhook_settings && ! $credentials_read_only ) {
 			$configured_webhook_targets[ $scope . ':' . $target ] = $profile_id;
 		}
 	}
+	$webhook_provider_code  = is_string( $provider['code'] ?? null ) ? $provider['code'] : '';
+	$webhook_offered_scopes = array();
+	$webhook_scopes_by_code = array();
+	$webhook_any_target     = false;
+	foreach ( is_array( $provider['webhook_scopes'] ?? null ) ? $provider['webhook_scopes'] : array() as $scope_meta ) {
+		if ( is_array( $scope_meta ) && is_string( $scope_meta['code'] ?? null ) && '' !== $scope_meta['code'] ) {
+			$webhook_offered_scopes[]                      = $scope_meta['code'];
+			$webhook_scopes_by_code[ $scope_meta['code'] ] = $scope_meta;
+			if ( ! empty( $scope_meta['requires_target'] ) ) {
+				$webhook_any_target = true;
+			}
+		}
+	}
+	$pending_webhook_failure = '' !== $webhook_provider_code
+		? \RAN\Admin\ProviderProfileAdminController::take_webhook_failure( $webhook_provider_code )
+		: null;
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only form selection; saving still requires the existing capability and nonce checks.
+	$requested_webhook_add = '1' === ( $_GET['add_webhook_secret'] ?? null );
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only form selection; saving still requires the existing capability and nonce checks.
+	$raw_edit_webhook_id   = isset( $_GET['edit_webhook_secret'] ) && is_string( $_GET['edit_webhook_secret'] ) ? trim( wp_unslash( $_GET['edit_webhook_secret'] ) ) : '';
+	$requested_webhook_id  = 1 === preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/D', $raw_edit_webhook_id ) ? $raw_edit_webhook_id : '';
+	$webhook_form_open     = false;
+	$webhook_form_draft    = false;
+	$webhook_form_id       = '';
+	$webhook_form_label    = '';
+	$webhook_form_scope    = $webhook_offered_scopes[0] ?? '';
+	$webhook_form_target   = '';
+	$webhook_form_error    = '';
+	$webhook_field_errors  = array();
+	$webhook_at_limit      = isset( $webhook_at_capacity ) && true === $webhook_at_capacity;
+	$find_editable_webhook = static function ( string $candidate_id ) use ( $webhook_profiles, $webhook_offered_scopes ): ?array {
+		if ( '' === $candidate_id ) {
+			return null;
+		}
+		foreach ( $webhook_profiles as $profile ) {
+			if ( ( $profile['id'] ?? null ) !== $candidate_id ) {
+				continue;
+			}
+			$scope  = is_string( $profile['scope'] ?? null ) ? $profile['scope'] : '';
+			$origin = is_string( $profile['origin'] ?? null ) ? $profile['origin'] : 'manual';
+			if ( '' === $scope || ! in_array( $scope, $webhook_offered_scopes, true ) || 'manual' !== $origin ) {
+				return null;
+			}
+			$editable = array_key_exists( 'editable', $profile )
+				? ( ! empty( $profile['editable'] ) && empty( $profile['retired'] ) )
+				: ( empty( $profile['immutable'] ) && 'file' === ( $profile['source'] ?? null ) );
+
+			return $editable ? $profile : null;
+		}
+
+		return null;
+	};
+	if ( is_array( $pending_webhook_failure ) ) {
+		$webhook_form_draft   = true;
+		$webhook_form_error   = $pending_webhook_failure['error'];
+		$webhook_field_errors = $pending_webhook_failure['field_errors'];
+		if ( '' !== $pending_webhook_failure['id'] ) {
+			$matched_webhook = $find_editable_webhook( $pending_webhook_failure['id'] );
+			if ( null !== $matched_webhook ) {
+				$webhook_form_open   = true;
+				$webhook_form_id     = (string) $matched_webhook['id'];
+				$webhook_form_label  = $pending_webhook_failure['label'];
+				$webhook_form_scope  = $matched_webhook['scope'];
+				$webhook_form_target = is_string( $matched_webhook['target'] ?? null ) ? $matched_webhook['target'] : '';
+			}
+		} elseif ( array() !== $webhook_offered_scopes ) {
+			$webhook_form_open   = true;
+			$webhook_form_label  = $pending_webhook_failure['label'];
+			$webhook_form_scope  = in_array( $pending_webhook_failure['scope'], $webhook_offered_scopes, true )
+				? $pending_webhook_failure['scope']
+				: $webhook_form_scope;
+			$webhook_form_target = $pending_webhook_failure['target'];
+		}
+	} elseif ( '' !== $requested_webhook_id ) {
+		$matched_webhook = $find_editable_webhook( $requested_webhook_id );
+		if ( null !== $matched_webhook ) {
+			$webhook_form_open   = true;
+			$webhook_form_id     = (string) $matched_webhook['id'];
+			$webhook_form_label  = is_string( $matched_webhook['label'] ?? null ) ? $matched_webhook['label'] : '';
+			$webhook_form_scope  = $matched_webhook['scope'];
+			$webhook_form_target = is_string( $matched_webhook['target'] ?? null ) ? $matched_webhook['target'] : '';
+		}
+	} elseif ( $requested_webhook_add && ! $webhook_at_limit && array() !== $webhook_offered_scopes ) {
+		$webhook_form_open = true;
+	}
+	$has_top_webhook_error     = '' !== $webhook_form_error
+		&& ( 1 !== count( $webhook_field_errors ) || reset( $webhook_field_errors ) !== $webhook_form_error );
+	$webhook_first_error_field = '' !== (string) array_key_first( $webhook_field_errors )
+		? (string) array_key_first( $webhook_field_errors )
+		: '';
+	$webhook_label_error       = is_string( $webhook_field_errors['label'] ?? null ) ? $webhook_field_errors['label'] : '';
+	$webhook_scope_error       = is_string( $webhook_field_errors['scope'] ?? null ) ? $webhook_field_errors['scope'] : '';
+	$webhook_target_error      = is_string( $webhook_field_errors['target'] ?? null ) ? $webhook_field_errors['target'] : '';
+	$webhook_secret_error      = is_string( $webhook_field_errors['secret'] ?? null ) ? $webhook_field_errors['secret'] : '';
+	$webhook_active_scope      = $webhook_scopes_by_code[ $webhook_form_scope ] ?? null;
+	$webhook_show_target       = $webhook_form_open
+		&& ( '' !== $webhook_form_id ? ! empty( $webhook_active_scope['requires_target'] ) : $webhook_any_target );
+	$webhook_target_help       = $webhook_show_target && is_string( $webhook_active_scope['description'] ?? null )
+		? $webhook_active_scope['description']
+		: '';
+	$webhook_target_described  = '' !== $webhook_target_error
+		? 'ran-booster-webhook-target-error ran-booster-webhook-target-help'
+		: 'ran-booster-webhook-target-help';
+	$webhook_normalized_target = strtolower( trim( $webhook_form_target, " \t\n\r\0\x0B/" ) );
+	$webhook_owner_matched     = false;
+	$webhook_repo_matched      = false;
+	$webhook_cancel_url        = isset( $secrets_url ) && is_string( $secrets_url ) && '' !== $secrets_url
+		? $secrets_url
+		: $credentials_url;
 	?>
-	<div id="ran-booster-webhook-editor" class="ran-booster-credential-dialog-host" data-credential-modal="webhook" data-provider-label="<?php echo esc_attr( $provider['label'] ); ?>" hidden>
-		<h2 id="ran-booster-webhook-modal-title" class="ran-booster-dialog__title"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></h2>
-		<form id="ran-booster-webhook-profile-form" method="post" action="" class="ran-booster-credential-modal__form" autocomplete="off" novalidate data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-webhook-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-request='{"timeout":30000}' hx-vals="<?php echo esc_attr( $provider_profile_interaction_values( 'save-webhook-profile' ) ); ?>">
-			<div id="ran-booster-webhook-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error role="alert" tabindex="-1" hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+	<div id="ran-booster-webhook-editor" class="ran-booster-credential-editor ran-booster-credential-dialog-host" data-credential-modal="webhook" data-webhook-draft="<?php echo $webhook_form_draft ? 'true' : 'false'; ?>" data-provider-label="<?php echo esc_attr( $provider['label'] ); ?>"<?php echo '' !== $webhook_form_id ? ' data-webhook-profile-id="' . esc_attr( $webhook_form_id ) . '"' : ''; ?><?php echo $webhook_form_open ? '' : ' hidden'; ?>>
+		<h2 id="ran-booster-webhook-modal-title" class="ran-booster-dialog__title"><?php echo esc_html( '' === $webhook_form_id ? __( 'Add webhook secret', 'ran-booster' ) : __( 'Edit webhook secret', 'ran-booster' ) ); ?></h2>
+		<form id="ran-booster-webhook-profile-form" method="post" action="#ran-booster-webhook-editor" class="ran-booster-credential-modal__form" autocomplete="off" novalidate<?php echo $has_top_webhook_error ? ' aria-describedby="ran-booster-webhook-profile-error"' : ''; ?> data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-webhook-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-request='{"timeout":30000}' hx-vals="<?php echo esc_attr( $provider_profile_interaction_values( 'save-webhook-profile' ) ); ?>">
+			<div id="ran-booster-webhook-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error role="alert" tabindex="-1"<?php echo $has_top_webhook_error ? '' : ' hidden'; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><?php echo esc_html( $has_top_webhook_error ? $webhook_form_error : '' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
 			<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-save-secrets' ); ?>
 			<input type="hidden" name="ran_booster[action]" value="save-webhook-profile">
 			<input type="hidden" name="ran_booster[provider]" value="<?php echo esc_attr( $provider['code'] ); ?>">
-			<input type="hidden" name="ran_booster[id]" value="">
+			<input type="hidden" name="ran_booster[id]" value="<?php echo esc_attr( $webhook_form_id ); ?>">
 			<div class="ran-booster-credential-modal__field">
-				<label><?php esc_html_e( 'Label (required)', 'ran-booster' ); ?> <input id="ran-booster-webhook-label" type="text" name="ran_booster[label]" class="regular-text" required placeholder="<?php esc_attr_e( 'e.g. Organisation webhooks', 'ran-booster' ); ?>" data-error-target="ran-booster-webhook-label-error"></label>
-				<?php $render_validity_indicator( 'ran-booster-webhook-label-error', 'label' ); ?>
+				<label><?php esc_html_e( 'Label (required)', 'ran-booster' ); ?> <input id="ran-booster-webhook-label" type="text" name="ran_booster[label]" value="<?php echo esc_attr( $webhook_form_label ); ?>" class="regular-text" required placeholder="<?php esc_attr_e( 'e.g. Organisation webhooks', 'ran-booster' ); ?>" data-error-target="ran-booster-webhook-label-error"<?php echo '' !== $webhook_label_error ? ' aria-invalid="true" aria-describedby="ran-booster-webhook-label-error"' : ''; ?><?php echo 'label' === $webhook_first_error_field ? ' autofocus' : ''; ?>></label>
+				<?php $render_validity_indicator( 'ran-booster-webhook-label-error', 'label', $webhook_label_error ); ?>
 			</div>
 			<div class="ran-booster-credential-modal__field">
-				<label><?php esc_html_e( 'Scope', 'ran-booster' ); ?> <select id="ran-booster-webhook-scope" name="ran_booster[scope]" class="ran-booster-webhook-scope" data-error-target="ran-booster-webhook-scope-error">
+				<label><?php esc_html_e( 'Scope', 'ran-booster' ); ?> <select id="ran-booster-webhook-scope" name="ran_booster[scope]" class="ran-booster-webhook-scope" data-error-target="ran-booster-webhook-scope-error"<?php echo '' !== $webhook_scope_error ? ' aria-invalid="true" aria-describedby="ran-booster-webhook-scope-error"' : ''; ?><?php echo 'scope' === $webhook_first_error_field ? ' autofocus' : ''; ?>>
 					<?php foreach ( $provider['webhook_scopes'] as $scope ) { ?>
-						<option value="<?php echo esc_attr( $scope['code'] ); ?>" data-requires-target="<?php echo $scope['requires_target'] ? '1' : '0'; ?>" data-target-label="<?php echo esc_attr( $scope['target_label'] ); ?>" data-target-placeholder="<?php echo esc_attr( $scope['target_placeholder'] ); ?>" data-description="<?php echo esc_attr( $scope['description'] ); ?>"><?php echo esc_html( $scope['label'] ); ?></option>
+						<option value="<?php echo esc_attr( $scope['code'] ); ?>" <?php selected( $webhook_form_scope, $scope['code'] ); ?><?php echo '' !== $webhook_form_id && $webhook_form_scope !== $scope['code'] ? ' disabled' : ''; ?> data-requires-target="<?php echo $scope['requires_target'] ? '1' : '0'; ?>" data-target-label="<?php echo esc_attr( $scope['target_label'] ); ?>" data-target-placeholder="<?php echo esc_attr( $scope['target_placeholder'] ); ?>" data-description="<?php echo esc_attr( $scope['description'] ); ?>"><?php echo esc_html( $scope['label'] ); ?></option>
 					<?php } ?>
 				</select></label>
-				<?php $render_validity_indicator( 'ran-booster-webhook-scope-error', 'scope' ); ?>
+				<?php $render_validity_indicator( 'ran-booster-webhook-scope-error', 'scope', $webhook_scope_error ); ?>
 			</div>
-			<div class="ran-booster-credential-modal__field ran-booster-webhook-target-field" hidden>
+			<div class="ran-booster-credential-modal__field ran-booster-webhook-target-field"<?php echo $webhook_show_target ? '' : ' hidden'; ?>>
 				<label><span class="ran-booster-webhook-target-label"><?php esc_html_e( 'Target (required)', 'ran-booster' ); ?></span>
-					<select id="ran-booster-webhook-target" name="ran_booster[target]" class="regular-text" data-webhook-target data-error-target="ran-booster-webhook-target-error" aria-describedby="ran-booster-webhook-target-help">
+					<select id="ran-booster-webhook-target" name="ran_booster[target]" class="regular-text" data-webhook-target data-error-target="ran-booster-webhook-target-error" aria-describedby="<?php echo esc_attr( $webhook_target_described ); ?>"<?php echo '' !== $webhook_target_error ? ' aria-invalid="true"' : ''; ?><?php echo 'target' === $webhook_first_error_field ? ' autofocus' : ''; ?>>
 						<optgroup label="<?php esc_attr_e( 'Managed owners', 'ran-booster' ); ?>" data-webhook-target-options="owner">
-							<option value="" disabled><?php echo esc_html( empty( $managed_repositories['owners'] ) ? __( 'No managed owners available', 'ran-booster' ) : __( 'Choose a managed owner', 'ran-booster' ) ); ?></option>
+							<option value="" disabled<?php echo '' === $webhook_normalized_target ? ' selected' : ''; ?>><?php echo esc_html( empty( $managed_repositories['owners'] ) ? __( 'No managed owners available', 'ran-booster' ) : __( 'Choose a managed owner', 'ran-booster' ) ); ?></option>
 							<?php
 							foreach ( $managed_repositories['owners'] ?? array() as $owner ) {
-								$configured_id = $configured_webhook_targets[ 'owner:' . strtolower( trim( $owner, " \t\n\r\0\x0B/" ) ) ] ?? '';
+								$normalized_owner = strtolower( trim( $owner, " \t\n\r\0\x0B/" ) );
+								$configured_id    = $configured_webhook_targets[ 'owner:' . $normalized_owner ] ?? '';
+								$is_selected      = '' !== $webhook_normalized_target && $normalized_owner === $webhook_normalized_target && ( '' === $webhook_form_id || 'owner' === $webhook_form_scope );
+								if ( $is_selected ) {
+									$webhook_owner_matched = true;
+								}
+								$is_disabled = '' !== $webhook_form_id
+									? $configured_id !== $webhook_form_id
+									: '' !== $configured_id;
 								?>
-								<option value="<?php echo esc_attr( $owner ); ?>"<?php echo '' !== $configured_id ? ' data-webhook-profile-id="' . esc_attr( $configured_id ) . '" disabled' : ''; ?>><?php echo esc_html( '' !== $configured_id ? sprintf( /* translators: 1: configured webhook target. */ __( '%1$s — already configured', 'ran-booster' ), $owner ) : $owner ); ?></option>
+								<option value="<?php echo esc_attr( $owner ); ?>"<?php echo '' !== $configured_id ? ' data-webhook-profile-id="' . esc_attr( $configured_id ) . '"' : ''; ?><?php echo $is_selected ? ' selected' : ''; ?><?php echo $is_disabled ? ' disabled' : ''; ?>><?php echo esc_html( '' !== $configured_id ? sprintf( /* translators: 1: configured webhook target. */ __( '%1$s — already configured', 'ran-booster' ), $owner ) : $owner ); ?></option>
+							<?php } ?>
+							<?php if ( '' !== $webhook_form_id && 'owner' === $webhook_form_scope && '' !== $webhook_form_target && ! $webhook_owner_matched ) { ?>
+								<option value="<?php echo esc_attr( $webhook_form_target ); ?>" data-webhook-profile-id="<?php echo esc_attr( $webhook_form_id ); ?>" selected><?php echo esc_html( sprintf( /* translators: 1: configured webhook target. */ __( '%1$s — already configured', 'ran-booster' ), $webhook_form_target ) ); ?></option>
 							<?php } ?>
 						</optgroup>
 						<optgroup label="<?php esc_attr_e( 'Managed repositories', 'ran-booster' ); ?>" data-webhook-target-options="repository">
@@ -289,15 +411,26 @@ if ( $has_webhook_settings && ! $credentials_read_only ) {
 							<?php
 							foreach ( $managed_repositories['repositories'] ?? array() as $repository ) {
 								$repository_target = is_string( $repository['target'] ?? null ) ? $repository['target'] : '';
-								$configured_id     = $configured_webhook_targets[ 'repository:' . strtolower( trim( $repository_target, " \t\n\r\0\x0B/" ) ) ] ?? '';
+								$normalized_repo   = strtolower( trim( $repository_target, " \t\n\r\0\x0B/" ) );
+								$configured_id     = $configured_webhook_targets[ 'repository:' . $normalized_repo ] ?? '';
+								$is_selected       = '' !== $webhook_normalized_target && $normalized_repo === $webhook_normalized_target && ( '' === $webhook_form_id || 'repository' === $webhook_form_scope );
+								if ( $is_selected ) {
+									$webhook_repo_matched = true;
+								}
+								$is_disabled = '' !== $webhook_form_id
+									? $configured_id !== $webhook_form_id
+									: '' !== $configured_id;
 								?>
-								<option value="<?php echo esc_attr( $repository_target ); ?>"<?php echo '' !== $configured_id ? ' data-webhook-profile-id="' . esc_attr( $configured_id ) . '" disabled' : ''; ?>><?php echo esc_html( '' !== $configured_id ? sprintf( /* translators: 1: configured webhook target. */ __( '%1$s — already configured', 'ran-booster' ), $repository_target ) : $repository_target ); ?></option>
+								<option value="<?php echo esc_attr( $repository_target ); ?>"<?php echo '' !== $configured_id ? ' data-webhook-profile-id="' . esc_attr( $configured_id ) . '"' : ''; ?><?php echo $is_selected ? ' selected' : ''; ?><?php echo $is_disabled ? ' disabled' : ''; ?>><?php echo esc_html( '' !== $configured_id ? sprintf( /* translators: 1: configured webhook target. */ __( '%1$s — already configured', 'ran-booster' ), $repository_target ) : $repository_target ); ?></option>
+							<?php } ?>
+							<?php if ( '' !== $webhook_form_id && 'repository' === $webhook_form_scope && '' !== $webhook_form_target && ! $webhook_repo_matched ) { ?>
+								<option value="<?php echo esc_attr( $webhook_form_target ); ?>" data-webhook-profile-id="<?php echo esc_attr( $webhook_form_id ); ?>" selected><?php echo esc_html( sprintf( /* translators: 1: configured webhook target. */ __( '%1$s — already configured', 'ran-booster' ), $webhook_form_target ) ); ?></option>
 							<?php } ?>
 						</optgroup>
 					</select>
 				</label>
-				<?php $render_validity_indicator( 'ran-booster-webhook-target-error', 'target' ); ?>
-				<span id="ran-booster-webhook-target-help" class="description ran-booster-webhook-target-help"></span>
+				<?php $render_validity_indicator( 'ran-booster-webhook-target-error', 'target', $webhook_target_error ); ?>
+				<span id="ran-booster-webhook-target-help" class="description ran-booster-webhook-target-help"><?php echo esc_html( $webhook_target_help ); ?></span>
 			</div>
 			<div class="ran-booster-credential-modal__field ran-booster-portability__password-primary" data-webhook-secret-tools data-copy-value-tools>
 				<label for="ran-booster-webhook-secret"><?php esc_html_e( 'Webhook secret', 'ran-booster' ); ?></label>
@@ -305,22 +438,40 @@ if ( $has_webhook_settings && ! $credentials_read_only ) {
 				$secret_field_id              = 'ran-booster-webhook-secret';
 				$secret_field_name            = 'ran_booster[secret]';
 				$secret_field_error_target    = 'ran-booster-webhook-secret-error';
-				$secret_field_describedby     = 'ran-booster-webhook-secret-guidance';
+				$secret_field_describedby     = '' !== $webhook_secret_error
+					? 'ran-booster-webhook-secret-error ran-booster-webhook-secret-guidance'
+					: 'ran-booster-webhook-secret-guidance';
 				$secret_field_placeholder     = __( 'Long random secret', 'ran-booster' );
 				$secret_field_add_placeholder = $secret_field_placeholder;
 				$secret_field_show_generate   = true;
 				$secret_field_disabled        = false;
+				ob_start();
 				require __DIR__ . '/secret-field.php';
+				$webhook_secret_field_html = (string) ob_get_clean();
+				if ( '' !== $webhook_secret_error ) {
+					$webhook_secret_extra      = ' aria-invalid="true"' . ( 'secret' === $webhook_first_error_field ? ' autofocus' : '' );
+					$webhook_secret_field_html = (string) preg_replace(
+						'/<input\b([^>]*)>/',
+						'<input$1' . $webhook_secret_extra . '>',
+						$webhook_secret_field_html,
+						1
+					);
+				}
+				echo $webhook_secret_field_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Rendered and escaped by secret-field.php; only static ARIA/focus attributes are appended on server-side error.
 				?>
-				<?php $render_validity_indicator( 'ran-booster-webhook-secret-error', 'secret' ); ?>
+				<?php $render_validity_indicator( 'ran-booster-webhook-secret-error', 'secret', $webhook_secret_error ); ?>
 				<span id="ran-booster-webhook-secret-guidance" class="description ran-booster-secret-help ran-booster-portability__password-guidance"><strong><?php esc_html_e( 'Copy the secret before saving.', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Paste the same value into the Git provider webhook. Booster will not reveal a saved secret again, and saving it here does not create or verify the remote webhook. On edit, leave the field unchanged to retain the saved secret.', 'ran-booster' ); ?></span>
 				<span class="ran-booster-portability__password-status" data-copy-value-status data-generated-message="<?php esc_attr_e( 'A secure 64-character webhook secret was generated.', 'ran-booster' ); ?>" data-copied-message="<?php esc_attr_e( 'Webhook secret copied to the clipboard.', 'ran-booster' ); ?>" data-generation-failed-message="<?php esc_attr_e( 'Booster could not generate a webhook secret securely in this browser. Enter one manually.', 'ran-booster' ); ?>" data-copy-failed-message="<?php esc_attr_e( 'Clipboard access failed. The webhook secret is selected; use your browser’s copy command.', 'ran-booster' ); ?>" data-copy-masked-failed-message="<?php esc_attr_e( 'Clipboard access failed. Choose Show secret, then use your browser’s copy command.', 'ran-booster' ); ?>" role="status" aria-live="polite" aria-atomic="true"></span>
 			</div>
 			<?php if ( $shows_storage_setup_note ) { ?>
-				<p class="description" data-ran-booster-storage-setup-note><?php esc_html_e( 'Booster will create encrypted storage for credentials and add one line to wp-config.php.', 'ran-booster' ); ?></p>
+				<p class="description" data-ran-booster-storage-setup-note<?php echo '' === $webhook_form_id ? '' : ' hidden'; ?>><?php esc_html_e( 'Booster will create encrypted storage for credentials and add one line to wp-config.php.', 'ran-booster' ); ?></p>
 			<?php } ?>
 			<div class="ran-booster-credential-modal__actions" data-dialog-footer>
-				<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline' ) ); ?>" data-webhook-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
+				<?php if ( $webhook_form_open ) { ?>
+					<a href="<?php echo esc_url( $webhook_cancel_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', false, true ) ); ?>" data-webhook-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></a>
+				<?php } else { ?>
+					<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline' ) ); ?>" data-webhook-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
+				<?php } ?>
 				<button type="submit" form="ran-booster-webhook-profile-form" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"><?php esc_html_e( 'Save webhook secret', 'ran-booster' ); ?></button>
 			</div>
 		</form>

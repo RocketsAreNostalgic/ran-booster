@@ -1652,7 +1652,9 @@
 				event.preventDefault();
 				event.stopPropagation?.();
 			}
-			button.blur?.();
+			if (event.detail > 0) {
+				button.blur?.();
+			}
 			return;
 		}
 		if (
@@ -1661,7 +1663,9 @@
 		) {
 			event.preventDefault();
 			event.stopPropagation?.();
-			button.blur?.();
+			if (event.detail > 0) {
+				button.blur?.();
+			}
 			return;
 		}
 		const decision = confirmPackageReinstall(button, () => {
@@ -1679,7 +1683,7 @@
 			event.preventDefault();
 			event.stopPropagation?.();
 		}
-		if (decision !== 'dialog') {
+		if (decision !== 'dialog' && event.detail > 0) {
 			button.blur?.();
 		}
 	}

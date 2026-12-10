@@ -199,6 +199,15 @@ final class ProviderModalValidationTest extends TestCase {
 					'source'    => 'constant',
 					'immutable' => true,
 				),
+				array(
+					'id'        => 'wh_assisted_1',
+					'label'     => 'Booster managed hook',
+					'scope'     => 'repository',
+					'target'    => 'acme/plugin',
+					'origin'    => 'assisted',
+					'source'    => 'file',
+					'immutable' => false,
+				),
 			);
 			$managed_repositories    = array(
 				'owners'       => array( 'acme', 'other-org' ),
@@ -269,8 +278,8 @@ final class ProviderModalValidationTest extends TestCase {
 				$edit_xpath->evaluate( 'string(//a[@data-webhook-cancel]/@href)' )
 			);
 
-			// Immutable and unknown IDs stay closed.
-			foreach ( array( 'wh_constant', 'wh_missing' ) as $blocked_id ) {
+			// Immutable, assisted (Booster-created), and unknown IDs stay closed.
+			foreach ( array( 'wh_constant', 'wh_assisted_1', 'wh_missing' ) as $blocked_id ) {
 				$_GET        = array( 'edit_webhook_secret' => $blocked_id );
 				$blocked_doc = new \DOMDocument();
 				$blocked_doc->loadHTML( $render_modals(), LIBXML_NOERROR | LIBXML_NOWARNING );
@@ -523,6 +532,193 @@ final class ProviderModalValidationTest extends TestCase {
 			);
 		} finally {
 			\RAN\Admin\ProviderProfileAdminController::take_webhook_failure( 'gh' );
+		}
+	}
+
+	public function test_signing_secrets_table_hides_edit_for_assisted_secrets_while_keeping_delete_and_manual_edit(): void {
+		$provider                            = array(
+			'code'             => 'gh',
+			'label'            => 'GitHub',
+			'credential_kinds' => array(),
+			'webhook_scopes'   => array(
+				array(
+					'code'               => 'repository',
+					'label'              => 'Repository',
+					'requires_target'    => true,
+					'target_label'       => 'Repository',
+					'target_placeholder' => 'owner/repo',
+					'description'        => '',
+				),
+			),
+			'capabilities'     => array(
+				'credentials' => false,
+				'webhooks'    => true,
+			),
+		);
+		$provider_view                       = 'signing-secrets';
+		$provider_task                       = 'repositories';
+		$requested_repository_id             = '';
+		$selected_repository_row             = null;
+		$has_credential_settings             = false;
+		$has_webhook_settings                = true;
+		$provider_has_webhook_settings       = true;
+		$repository_inventory_available      = true;
+		$repository_integration_available    = true;
+		$storage_unavailable                 = false;
+		$storage_setup_on_save               = false;
+		$file_mods_disabled                  = false;
+		$manual_row                          = array(
+			'id'                        => 'wh_manual_1',
+			'label'                     => 'Manual repo hook',
+			'scope'                     => 'repository',
+			'scope_label'               => 'Repository',
+			'target'                    => 'acme/manual',
+			'origin'                    => 'manual',
+			'source'                    => 'file',
+			'immutable'                 => false,
+			'editable'                  => true,
+			'retired'                   => false,
+			'usage'                     => array(
+				'available' => true,
+				'total'     => 0,
+			),
+			'usage_label'               => 'Not used',
+			'health_label'              => 'Saved · Remote delivery not verified by Core',
+			'delete_confirmation'       => 'Remove this local secret?',
+			'delete_confirmation_title' => 'Delete webhook secret',
+		);
+		$assisted_row                        = array(
+			'id'                        => 'wh_assisted_1',
+			'label'                     => 'Booster managed hook',
+			'scope'                     => 'repository',
+			'scope_label'               => 'Repository',
+			'target'                    => 'acme/assisted',
+			'origin'                    => 'assisted',
+			'source'                    => 'file',
+			'immutable'                 => false,
+			'editable'                  => true,
+			'retired'                   => false,
+			'usage'                     => array(
+				'available' => true,
+				'total'     => 0,
+			),
+			'usage_label'               => 'Not used',
+			'health_label'              => 'Saved · Remote delivery not verified by Core',
+			'delete_confirmation'       => 'Remove this local secret?',
+			'delete_confirmation_title' => 'Delete webhook secret',
+		);
+		$webhook_profiles                    = array( $manual_row, $assisted_row );
+		$webhook_assistance_provider_capable = false;
+		$webhook_assistance_site_ready       = true;
+		$credential_row_count                = 0;
+		$ready_webhook_profile_count         = 2;
+		$webhook_row_count                   = 2;
+		$webhook_secret_limit                = 16;
+		$webhook_at_capacity                 = false;
+		$webhook_over_limit                  = false;
+		$webhook_owner_scope                 = false;
+		$credential_scopes                   = array();
+		$credential_sort_urls                = array();
+		$package_type_labels                 = array();
+		$provider_mutation_fields            = array();
+		$task_request_urls                   = array();
+		$task_urls                           = array();
+		$webhook_sort_urls                   = array(
+			'name'   => 'https://example.test/secrets?orderby=name',
+			'scope'  => 'https://example.test/secrets?orderby=scope',
+			'usage'  => 'https://example.test/secrets?orderby=usage',
+			'health' => 'https://example.test/secrets?orderby=health',
+		);
+		$credential_pagination               = array(
+			'item_count_label' => '2 of 16 secrets',
+			'page_label'       => 'Page 1 of 1',
+			'current'          => 1,
+			'pages'            => 1,
+			'per_page'         => 20,
+			'action_url'       => 'https://example.test/secrets',
+			'hidden_fields'    => array(),
+			'previous_url'     => '',
+			'next_url'         => '',
+		);
+		$provider_list_state                 = array(
+			'orderby'  => '',
+			'order'    => 'asc',
+			'per_page' => 20,
+			'kind'     => '',
+			'scope'    => '',
+			'status'   => '',
+			'search'   => '',
+		);
+		$webhook_pagination                  = $credential_pagination + array( 'page_size' => false );
+		$credential_list                     = array(
+			'rows'    => array(),
+			'total'   => 0,
+			'pages'   => 1,
+			'current' => 1,
+		);
+		$webhook_list                        = array(
+			'rows'    => $webhook_profiles,
+			'total'   => 2,
+			'pages'   => 1,
+			'current' => 1,
+		);
+		$credential_summary                  = array(
+			'tone'        => 'neutral',
+			'status'      => '',
+			'heading'     => '',
+			'description' => '',
+		);
+		$webhook_summary                     = $credential_summary;
+		$webhook_setup                       = null;
+		$public_lookup_profile               = null;
+		$repository_table_rows               = array();
+		$webhook_site_reasons                = array();
+		$webhook_management                  = null;
+		$activity_url                        = 'https://example.test/activity';
+		$credential_management_description   = '';
+		$add_credential_url                  = 'https://example.test/add-cred';
+		$credential_form                     = array();
+		$credentials_url                     = 'https://example.test/creds';
+		$credential_return_url               = null;
+		$provider_confirm_action             = null;
+		$delete_webhook_interaction_values   = '{}';
+		$empty_repository_description        = '';
+		$install_plugin_url                  = '';
+		$install_theme_url                   = '';
+		$manual_setup_description            = '';
+		$overview_url                        = 'https://example.test/overview';
+		$provider_instructions_label         = '';
+		$provider_list_action_url            = 'https://example.test/secrets';
+		$provider_return_url                 = 'https://example.test/return';
+		$repository_list_url                 = 'https://example.test/repos';
+		$repository_row_count_label          = '';
+		$repository_webhook_description      = '';
+		$secret_management_description       = 'Manage webhook secrets.';
+		$secrets_url                         = 'https://example.test/secrets';
+		$webhook_endpoint                    = 'https://example.test/wp-json/ran-booster/v1/webhooks/gh';
+		$webhook_operations_url              = '';
+		$status_summary_renderer             = new \RAN\Admin\Component\AdminStatusSummaryRenderer();
+		$repository_detail_renderer          = new \RAN\Admin\Component\RepositoryDetailRenderer();
+		$repository_table_renderer           = new \RAN\Admin\Component\RepositoryTableRenderer();
+		$provider_management_table_renderer  = new \RAN\Admin\Component\ProviderManagementTableRenderer();
+
+		try {
+			$_GET = array( 'edit_webhook_secret' => 'wh_assisted_1' );
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/provider.php';
+			$html = (string) ob_get_clean();
+
+			$doc = new \DOMDocument();
+			$doc->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+			$xpath = new \DOMXPath( $doc );
+
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//a[@data-modal="webhook" and @data-id="wh_manual_1" and normalize-space(.)="Edit"])' ) );
+			self::assertSame( 0.0, $xpath->evaluate( 'count(//a[@data-modal="webhook" and @data-id="wh_assisted_1"])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//form[.//input[@name="ran_booster[id]" and @value="wh_manual_1"]]//button[normalize-space(.)="Delete"])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//form[.//input[@name="ran_booster[id]" and @value="wh_assisted_1"]]//button[normalize-space(.)="Delete"])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-webhook-editor"][@hidden])' ) );
+		} finally {
+			$_GET = array();
 		}
 	}
 }

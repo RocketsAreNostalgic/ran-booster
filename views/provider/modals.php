@@ -291,8 +291,9 @@ if ( $has_webhook_settings && ! $credentials_read_only ) {
 			if ( ( $profile['id'] ?? null ) !== $candidate_id ) {
 				continue;
 			}
-			$scope = is_string( $profile['scope'] ?? null ) ? $profile['scope'] : '';
-			if ( '' === $scope || ! in_array( $scope, $webhook_offered_scopes, true ) ) {
+			$scope  = is_string( $profile['scope'] ?? null ) ? $profile['scope'] : '';
+			$origin = is_string( $profile['origin'] ?? null ) ? $profile['origin'] : 'manual';
+			if ( '' === $scope || ! in_array( $scope, $webhook_offered_scopes, true ) || 'manual' !== $origin ) {
 				return null;
 			}
 			$editable = array_key_exists( 'editable', $profile )

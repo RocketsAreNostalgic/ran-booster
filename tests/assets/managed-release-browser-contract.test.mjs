@@ -1154,12 +1154,12 @@ for (const type of ['plugin', 'theme']) {
 	}
 }
 
-test('managed browser preselects the newest eligible release over installed and uses primary styling only for newer', async () => {
+test('managed browser preselects the installed release over newer and promotes Review to primary styling only for newer', async () => {
 	const harness = createHarness(
 		[
 			...installedAndNewer,
-			readyResponse('3.0.0', 'newer'),
 			readyResponse('2.0.0', 'same'),
+			readyResponse('3.0.0', 'newer'),
 		],
 		'new'
 	);
@@ -1167,16 +1167,16 @@ test('managed browser preselects the newest eligible release over installed and 
 	await flush();
 
 	const review = harness.nodes.get('review');
-	assert.equal(checkedRadio(harness).dataset.releaseId, 'new');
+	assert.equal(checkedRadio(harness).dataset.releaseId, 'same');
 	assert.equal(Boolean(review.hidden), false);
 	assert.equal(review.getAttribute('aria-disabled'), 'false');
-	assert.equal(review.textContent, 'Review 3.0.0');
-	assert.equal(review.classList.contains('is-solid'), true);
-	assert.equal(review.classList.contains('is-outline'), false);
+	assert.equal(review.textContent, 'Review 2.0.0');
+	assert.equal(review.classList.contains('is-solid'), false);
+	assert.equal(review.classList.contains('is-outline'), true);
 
 	await review.dispatch('click');
 	assert.equal(harness.requests.length, 2);
-	assert.equal(harness.requests[1].get('release_id'), 'new');
+	assert.equal(harness.requests[1].get('release_id'), 'same');
 	assert.equal(
 		harness.nodes.get('candidate-list').children[0].children[0].dataset
 			.releaseId,
@@ -1187,19 +1187,45 @@ test('managed browser preselects the newest eligible release over installed and 
 	assert.match(text, /3\.0\.0 · Latest stable · Newer than installed/);
 	assert.match(text, /2\.0\.0 · Installed/);
 	assert.doesNotMatch(text, /Latest eligible|Installed\/current/);
-	assert.match(dialogText(harness), /Selected: 3\.0\.0/);
+	assert.match(dialogText(harness), /matches the installed version/);
 
-	// Switching to the installed release demotes Review to secondary styling.
-	const sameRadio = radioFor(harness, 'same');
-	sameRadio.checked = true;
-	await sameRadio.dispatch('change');
-	assert.equal(review.textContent, 'Review 2.0.0');
-	assert.equal(review.classList.contains('is-solid'), false);
-	assert.equal(review.classList.contains('is-outline'), true);
+	// Switching to the newer release promotes Review to primary styling.
+	const newerRadio = radioFor(harness, 'new');
+	newerRadio.checked = true;
+	await newerRadio.dispatch('change');
+	assert.equal(review.textContent, 'Review 3.0.0');
+	assert.equal(review.classList.contains('is-solid'), true);
+	assert.equal(review.classList.contains('is-outline'), false);
 	await review.dispatch('click');
 	assert.equal(harness.requests.length, 3);
-	assert.equal(harness.requests[2].get('release_id'), 'same');
-	assert.match(dialogText(harness), /matches the installed version/);
+	assert.equal(harness.requests[2].get('release_id'), 'new');
+	assert.match(dialogText(harness), /Selected: 3\.0\.0/);
+});
+
+test('managed browser falls back to newer when the installed version is not on the saved track', async () => {
+	const harness = createHarness([
+		{
+			successful: true,
+			code: 'release_candidates_available',
+			data: {
+				installed_version: '2.1.0-beta.1',
+				candidates: [
+					candidate('new', '3.0.0', 'newer', '2026-08-03T00:00:00Z'),
+					candidate('old', '2.0.0', 'older', '2026-08-02T00:00:00Z'),
+				],
+			},
+		},
+	]);
+	const review = harness.nodes.get('review');
+	review.className = 'ran-wp-ui-button is-brand is-outline';
+
+	harness.initialize(harness.browser);
+	await flush();
+
+	assert.equal(checkedRadio(harness).dataset.releaseId, 'new');
+	assert.equal(review.textContent, 'Review 3.0.0');
+	assert.equal(review.classList.contains('is-solid'), true);
+	assert.equal(review.classList.contains('is-outline'), false);
 });
 
 test('managed browser leaves Update now disabled, with no fallback link, while the installed release is selected', async () => {
@@ -2564,24 +2590,24 @@ test('review opens checking immediately and cancelling prevents a late install f
 	harness.initialize(harness.browser);
 	await flush();
 	assert.equal(harness.requests.length, 1);
-	assert.equal(harness.nodes.get('review').textContent, 'Review 3.0.0');
+	assert.equal(harness.nodes.get('review').textContent, 'Review 2.0.0');
 	const review = harness.nodes.get('review').dispatch('click');
 	const dialog = harness.dialogs[0];
-	assert.equal(dialog.options.title, 'Review 3.0.0');
+	assert.equal(dialog.options.title, 'Review 2.0.0');
 	assert.equal(
 		dialog.body.children[0].textContent,
-		'Checking release 3.0.0…'
+		'Checking release 2.0.0…'
 	);
 	assert.equal(harness.requests.length, 2);
 	await dialog.options.footer.children[0].dispatch('click');
 	pending.resolve({
 		ok: true,
 		json: async () =>
-			readyResponse('3.0.0', 'newer', {
+			readyResponse('2.0.0', 'same', {
 				chosen_install: {
-					release_id: 'new',
-					release_tag: 'v3.0.0',
-					release_version: '3.0.0',
+					release_id: 'same',
+					release_tag: 'v2.0.0',
+					release_version: '2.0.0',
 					installed_version: '2.0.0',
 					artifact_identity: 'asset',
 					artifact_sha256: 'a'.repeat(64),
@@ -2692,17 +2718,17 @@ test('external close blocks a late inspection before asynchronous teardown', asy
 	await flush();
 	const review = harness.nodes.get('review').dispatch('click');
 	const dialog = harness.dialogs[0];
-	assert.equal(dialog.title, 'Review 3.0.0');
+	assert.equal(dialog.title, 'Review 2.0.0');
 	dialog.closeWithoutTeardown();
 	assert.equal(dialog.body.parentNode, dialog.surface);
 	pending.resolve({
 		ok: true,
 		json: async () =>
-			readyResponse('3.0.0', 'newer', {
+			readyResponse('2.0.0', 'same', {
 				chosen_install: {
-					release_id: 'new',
-					release_tag: 'v3.0.0',
-					release_version: '3.0.0',
+					release_id: 'same',
+					release_tag: 'v2.0.0',
+					release_version: '2.0.0',
 					installed_version: '2.0.0',
 					artifact_identity: 'asset',
 					artifact_sha256: 'a'.repeat(64),
@@ -2719,7 +2745,7 @@ test('external close blocks a late inspection before asynchronous teardown', asy
 		dialog.options.footer.children.some((node) => node.type === 'submit'),
 		false
 	);
-	assert.equal(dialog.title, 'Review 3.0.0');
+	assert.equal(dialog.title, 'Review 2.0.0');
 	dialog.finishTeardown();
 });
 
@@ -2880,6 +2906,10 @@ test('review dialog footer reads minimal neutral Cancel then the primary action 
 
 	harness.initialize(harness.browser);
 	await flush();
+	assert.equal(review.classList.contains('is-outline'), true);
+	const newerRadio = radioFor(harness, 'new');
+	newerRadio.checked = true;
+	await newerRadio.dispatch('change');
 	assert.equal(review.classList.contains('is-solid'), true);
 
 	await review.dispatch('click');
@@ -2990,8 +3020,9 @@ test('collapsed Release track replaces the no-JS footer Review tooltip and enabl
 
 	assert.equal(harness.requests.length, 1);
 	assert.equal(review.getAttribute('aria-disabled'), 'false');
-	assert.equal(review.textContent, 'Review 3.0.0');
-	assert.equal(review.classList.contains('is-solid'), true);
+	assert.equal(review.textContent, 'Review 2.0.0');
+	assert.equal(review.classList.contains('is-outline'), true);
+	assert.equal(review.classList.contains('is-solid'), false);
 });
 
 test('Update source footer-end selector beats card-footer margin reset and keeps narrow-screen reset at equal specificity', () => {
@@ -3131,6 +3162,9 @@ test('review dialog offers Update to %s for native_offer using server action URL
 		'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-outline';
 	harness.initialize(harness.browser);
 	await flush();
+	const newerRadio = radioFor(harness, 'new');
+	newerRadio.checked = true;
+	await newerRadio.dispatch('change');
 	await harness.nodes.get('review').dispatch('click');
 
 	const dialog = harness.dialogs.at(-1);
@@ -3166,6 +3200,9 @@ test('review dialog offers Update to %s for native_offer using server action URL
 	footerNative.removeAttribute('aria-disabled');
 	fallbackHarness.initialize(fallbackHarness.browser);
 	await flush();
+	const fallbackNewer = radioFor(fallbackHarness, 'new');
+	fallbackNewer.checked = true;
+	await fallbackNewer.dispatch('change');
 	await fallbackHarness.nodes.get('review').dispatch('click');
 	const fallbackLink = fallbackHarness.dialogs
 		.at(-1)

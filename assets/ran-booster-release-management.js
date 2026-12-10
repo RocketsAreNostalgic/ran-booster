@@ -1538,8 +1538,11 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			const installedCandidate = releases.find(
 				(candidate) => candidate.version_relationship === 'same'
 			);
+			const installedInspectable = inspectable.find(
+				(candidate) => candidate.version_relationship === 'same'
+			);
 			const preselected =
-				newerCandidate || installedCandidate || inspectable[0];
+				installedInspectable || newerCandidate || inspectable[0];
 			const visible = [preferredCandidate];
 			if (installedCandidate && !visible.includes(installedCandidate)) {
 				visible.push(installedCandidate);
@@ -5626,6 +5629,9 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const preferred =
 			releases.find(
 				(candidate) => String(candidate.release_id) === previous
+			) ||
+			releases.find(
+				(candidate) => candidate.version_relationship === 'same'
 			) ||
 			releases.find((candidate) => candidate.latest_eligible === true) ||
 			releases[0];

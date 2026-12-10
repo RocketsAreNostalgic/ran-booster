@@ -1892,6 +1892,68 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		self::assertCount( 3, $provider->browse_requests );
 		self::assertSame( \RAN\RepositoryProvider\RepositoryBrowseMode::PUBLIC_OWNER, $provider->browse_requests[2]->get_mode() );
 		self::assertNull( $provider->browse_requests[2]->get_credential_id() );
+
+		// Trailing-slash owner input normalizes to owner browse in both accessible and public modes.
+		$trailing_accessible = $controller->manage(
+			$dashboard,
+			'install-plugin',
+			array(
+				'action'        => 'install-plugin',
+				'provider'      => 'gh',
+				'repository'    => 'acme/',
+				'credential_id' => 'team_cred',
+				'lookup'        => '1',
+			),
+			true
+		);
+		self::assertFalse( $trailing_accessible );
+		$trailing_accessible_recorded = \RAN\Admin\PackagePagePresenter::plugin()->take_install_lookup_result();
+		self::assertIsArray( $trailing_accessible_recorded );
+		self::assertTrue( $trailing_accessible_recorded['success'] );
+		self::assertSame( 'accessible', $trailing_accessible_recorded['mode'] );
+		self::assertSame( 'acme', $provider->browse_requests[4]->get_owner() );
+
+		$trailing_public = $controller->manage(
+			$dashboard,
+			'install-plugin',
+			array(
+				'action'     => 'install-plugin',
+				'provider'   => 'gh',
+				'repository' => 'acme/',
+				'lookup'     => '1',
+			),
+			true
+		);
+		self::assertFalse( $trailing_public );
+		$trailing_public_recorded = \RAN\Admin\PackagePagePresenter::plugin()->take_install_lookup_result();
+		self::assertIsArray( $trailing_public_recorded );
+		self::assertTrue( $trailing_public_recorded['success'] );
+		self::assertSame( 'public', $trailing_public_recorded['mode'] );
+		self::assertSame( 'acme', $provider->browse_requests[5]->get_owner() );
+
+		// Malformed slash inputs are still routed to lookup and rejected with invalid_repository_format.
+		foreach ( array( '/', '/repo', 'acme//', 'a/b/c', 'acme/repo/', './', '../', 'bad owner/' ) as $malformed ) {
+			$invalid_result = $controller->manage(
+				$dashboard,
+				'install-plugin',
+				array(
+					'action'     => 'install-plugin',
+					'provider'   => 'gh',
+					'repository' => $malformed,
+					'lookup'     => '1',
+				),
+				true
+			);
+			self::assertFalse( $invalid_result, $malformed );
+			$invalid_recorded = \RAN\Admin\PackagePagePresenter::plugin()->take_install_lookup_result();
+			self::assertIsArray( $invalid_recorded, $malformed );
+			self::assertFalse( $invalid_recorded['success'], $malformed );
+			self::assertSame( 'lookup', $invalid_recorded['mode'], $malformed );
+			self::assertSame( 400, $invalid_recorded['status'], $malformed );
+			self::assertSame( 'invalid_repository_format', $invalid_recorded['data']['reason'] ?? null, $malformed );
+			self::assertSame( 'Enter a repository in owner/repo format.', $invalid_recorded['data']['message'] ?? null, $malformed );
+		}
+		self::assertCount( 6, $provider->browse_requests, 'Malformed inputs must never trigger a browse call.' );
 	}
 
 	private function message_dashboard(): Dashboard {

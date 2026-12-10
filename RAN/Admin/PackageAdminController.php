@@ -1260,6 +1260,16 @@ final class PackageAdminController {
 			? $selected_repo
 			: ( is_string( $request['repository'] ?? null ) ? trim( wp_unslash( $request['repository'] ) ) : '' );
 
+		if ( '' === $selected_repo && '' !== $repository && str_ends_with( $repository, '/' ) ) {
+			$trailing_owner = substr( $repository, 0, -1 );
+			if ( '' !== $trailing_owner
+				&& '.' !== $trailing_owner
+				&& '..' !== $trailing_owner
+				&& 1 === preg_match( '/\A[A-Za-z0-9._-]+\z/D', $trailing_owner ) ) {
+				$repository = $trailing_owner;
+			}
+		}
+
 		if ( '' !== $repository && str_contains( $repository, '/' ) ) {
 			$result = $this->repository_picker->dispatch( $provider, 'lookup', '', $repository, $credential_id );
 			PackagePagePresenter::record_install_lookup_result(

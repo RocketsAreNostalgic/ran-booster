@@ -131,6 +131,7 @@ test('an installed package matches only through the repository its Update URI na
 
 test('the install form wires Connect, its confirmation and the lookup match', () => {
 	assert.match(source, /initConnectSelect\(form, listeners\.signal, \{/);
+	assert.match(source, /validate:\s*validatePackageForm/);
 	assert.match(source, /window\.ranBoosterOpenDialog\?\.confirm\?\.\(/);
 	assert.match(source, /window\.ranBoosterNotice\.create\('info'/);
 	assert.doesNotMatch(
@@ -202,8 +203,30 @@ class FakeNode {
 		this.attributes.set(name, String(value));
 	}
 
+	hasAttribute(name) {
+		if (name === 'class') {
+			return this.className !== '';
+		}
+		return this.attributes.has(name);
+	}
+
 	removeAttribute(name) {
 		this.attributes.delete(name);
+	}
+
+	focus() {
+		this.focusedCount = (this.focusedCount || 0) + 1;
+	}
+
+	closest(selector) {
+		let current = this;
+		while (current) {
+			if (current.matches(selector)) {
+				return current;
+			}
+			current = current.parentNode;
+		}
+		return null;
 	}
 
 	appendChild(child) {
@@ -277,19 +300,40 @@ class FakeNode {
 		this.listeners.get(type).push(listener);
 	}
 
+	removeEventListener(type, listener) {
+		const list = this.listeners.get(type);
+		if (!list) {
+			return;
+		}
+		const index = list.indexOf(listener);
+		if (index !== -1) {
+			list.splice(index, 1);
+		}
+	}
+
 	dispatchEvent(event) {
 		let current = this;
 		while (current) {
-			for (const listener of current.listeners.get(event.type) || []) {
+			const listeners = [...(current.listeners.get(event.type) || [])];
+			for (const listener of listeners) {
 				listener(event);
+				if (event.immediatePropagationStopped) {
+					break;
+				}
 			}
 			current = event.bubbles ? current.parentNode : null;
 		}
-		return true;
+		return !event.defaultPrevented;
 	}
 }
 
-function buildConnectDom({ preListeners = () => {} } = {}) {
+function buildConnectDom({
+	preListeners = () => {},
+	withDialog = false,
+	connectOlder = false,
+	initialConnect = '',
+	validate = null,
+} = {}) {
 	const doc = {
 		createElement: (tag) => new FakeNode(tag),
 	};
@@ -323,7 +367,7 @@ function buildConnectDom({ preListeners = () => {} } = {}) {
 			return current ? [current] : [];
 		},
 	});
-	select.value = '';
+	select.value = initialConnect;
 	wrapper.appendChild(select);
 	form.appendChild(wrapper);
 
@@ -365,10 +409,39 @@ function buildConnectDom({ preListeners = () => {} } = {}) {
 	const confirm = new FakeNode('fieldset', {
 		'data-ran-booster-connect-confirm': '',
 	});
+	const confirmFields = new FakeNode('div', {
+		class: 'ran-booster-settings-fields',
+	});
+	const confirmReplaceField = new FakeNode('div', {
+		class: 'ran-booster-settings-field ran-booster-settings-field--wide',
+	});
+	const confirmReplaceLabel = new FakeNode('label');
 	const confirmReplace = new FakeNode('input', {
+		type: 'checkbox',
+		name: 'ran_booster[confirm_replace]',
+		value: '1',
 		'data-ran-booster-connect-confirm-replace': '',
 	});
-	confirm.appendChild(confirmReplace);
+	confirmReplace.checked = connectOlder;
+	confirmReplaceLabel.appendChild(confirmReplace);
+	confirmReplaceField.appendChild(confirmReplaceLabel);
+	confirmFields.appendChild(confirmReplaceField);
+	let confirmOlderBlock = null;
+	if (connectOlder) {
+		confirmOlderBlock = new FakeNode('div', {
+			class: 'ran-booster-settings-field ran-booster-settings-field--wide',
+			'data-ran-booster-connect-older': '',
+		});
+		const confirmOlderInput = new FakeNode('input', {
+			type: 'checkbox',
+			name: 'ran_booster[confirm_older]',
+			value: '1',
+		});
+		confirmOlderInput.required = true;
+		confirmOlderBlock.appendChild(confirmOlderInput);
+		confirmFields.appendChild(confirmOlderBlock);
+	}
+	confirm.appendChild(confirmFields);
 	form.appendChild(confirm);
 
 	const primary = new FakeNode('button', {
@@ -379,10 +452,58 @@ function buildConnectDom({ preListeners = () => {} } = {}) {
 	});
 	form.appendChild(primary);
 
+	class FakeEvent {
+		constructor(type, init = {}) {
+			this.type = type;
+			this.bubbles = Boolean(init.bubbles);
+			this.cancelable = Boolean(init.cancelable);
+			this.detail = init.detail;
+			this.submitter = init.submitter ?? null;
+			this.defaultPrevented = false;
+			this.immediatePropagationStopped = false;
+		}
+
+		preventDefault() {
+			this.defaultPrevented = true;
+		}
+
+		stopImmediatePropagation() {
+			this.immediatePropagationStopped = true;
+		}
+	}
+
+	const submissions = [];
+	form.requestSubmit = function (submitter = null) {
+		const submitEvent = new FakeEvent('submit', {
+			bubbles: true,
+			cancelable: true,
+			submitter,
+		});
+		form.dispatchEvent(submitEvent);
+		if (!submitEvent.defaultPrevented) {
+			const payload = {};
+			if (
+				confirmReplace.checked &&
+				!confirm.disabled &&
+				!confirmReplace.disabled
+			) {
+				payload['ran_booster[confirm_replace]'] =
+					confirmReplace.value || '1';
+			}
+			submissions.push({
+				submitter,
+				confirmDisabled: confirm.disabled,
+				confirmReplaceChecked: confirmReplace.checked,
+				payload,
+			});
+		}
+	};
+
 	preListeners({ form, releaseBadge });
 
 	const announcements = [];
 	const lookups = [];
+	const dialogs = [];
 	const fakeWindow = {
 		ranBoosterNotice: {
 			create(_intent, opts = {}) {
@@ -398,12 +519,21 @@ function buildConnectDom({ preListeners = () => {} } = {}) {
 			announcements.push(text);
 		},
 	};
-	class FakeEvent {
-		constructor(type, init = {}) {
-			this.type = type;
-			this.bubbles = Boolean(init.bubbles);
-			this.detail = init.detail;
-		}
+	if (withDialog) {
+		fakeWindow.ranBoosterOpenDialog = {
+			confirm(trigger, title, description, onConfirm, onCancel, options) {
+				const call = {
+					trigger,
+					title,
+					description,
+					onConfirm,
+					onCancel,
+					options,
+				};
+				dialogs.push(call);
+				return call;
+			},
+		};
 	}
 
 	const initConnectSelect = loadInitConnectSelect({
@@ -416,9 +546,13 @@ function buildConnectDom({ preListeners = () => {} } = {}) {
 		window: fakeWindow,
 		Event: FakeEvent,
 	});
-	initConnectSelect(form, undefined, {
+	const deps = {
 		lookup: (targetForm) => lookups.push(targetForm),
-	});
+	};
+	if (typeof validate === 'function') {
+		deps.validate = validate;
+	}
+	initConnectSelect(form, undefined, deps);
 
 	return {
 		form,
@@ -429,10 +563,14 @@ function buildConnectDom({ preListeners = () => {} } = {}) {
 		releaseDesc,
 		releaseBadge,
 		confirm,
+		confirmReplaceField,
 		confirmReplace,
+		confirmOlderBlock,
 		primary,
 		lookups,
 		announcements,
+		dialogs,
+		submissions,
 		FakeEvent,
 	};
 }
@@ -547,5 +685,240 @@ test('initConnectSelect hides Branch replace-files confirmation when Releases is
 	);
 
 	assert.equal(dom.confirm.hidden, false);
+	assert.equal(dom.confirmReplaceField.hidden, false);
 	assert.equal(dom.confirmReplace.required, true);
+});
+
+test('initConnectSelect uses modal-only replace confirmation on Branch when ranBoosterOpenDialog.confirm is available', () => {
+	const dom = buildConnectDom({ withDialog: true, validate: () => true });
+
+	dom.select.value = 'widget/widget.php';
+	dom.select.dispatchEvent(new dom.FakeEvent('change', { bubbles: true }));
+	assert.equal(dom.confirm.hidden, true);
+	assert.equal(dom.confirm.disabled, false);
+	assert.equal(dom.confirmReplace.required, false);
+	assert.equal(dom.confirmReplace.checked, false);
+
+	// Clicking primary opens the modal and prevents immediate submission.
+	const clickEvent = new dom.FakeEvent('click', {
+		bubbles: true,
+		cancelable: true,
+	});
+	dom.primary.dispatchEvent(clickEvent);
+	assert.equal(clickEvent.defaultPrevented, true);
+	assert.equal(dom.dialogs.length, 1);
+	assert.equal(dom.dialogs[0].title, 'Replace the files of Widget?');
+	assert.equal(
+		dom.dialogs[0].options.confirmButtonText,
+		'Replace files and connect'
+	);
+
+	// Cancelling leaves the checkbox unticked and returns focus to primary.
+	dom.dialogs[0].onCancel();
+	assert.equal(dom.confirmReplace.checked, false);
+	assert.equal(dom.primary.focusedCount, 1);
+	assert.equal(dom.submissions.length, 0);
+
+	// Direct form submit (e.g. pressing Enter) also opens the modal.
+	const submitEvent = new dom.FakeEvent('submit', {
+		bubbles: true,
+		cancelable: true,
+	});
+	dom.form.dispatchEvent(submitEvent);
+	assert.equal(submitEvent.defaultPrevented, true);
+	assert.equal(dom.dialogs.length, 2);
+
+	// Confirming ticks the hidden (but enabled) checkbox and submits with ran_booster[confirm_replace]=1.
+	dom.dialogs[1].onConfirm();
+	assert.equal(dom.submissions.length, 1);
+	assert.equal(dom.submissions[0].submitter, dom.primary);
+	assert.equal(dom.submissions[0].confirmDisabled, false);
+	assert.equal(dom.submissions[0].confirmReplaceChecked, true);
+	assert.deepEqual(dom.submissions[0].payload, {
+		'ran_booster[confirm_replace]': '1',
+	});
+	assert.equal(dom.confirmReplace.checked, true);
+});
+
+test('initConnectSelect resets confirmReplace when a confirmed submit is synchronously cancelled', () => {
+	let blockSubmit = true;
+	const dom = buildConnectDom({
+		withDialog: true,
+		validate: () => true,
+		preListeners: ({ form }) => {
+			form.addEventListener('submit', (event) => {
+				if (blockSubmit) {
+					event.preventDefault();
+				}
+			});
+		},
+	});
+
+	dom.select.value = 'widget/widget.php';
+	dom.select.dispatchEvent(new dom.FakeEvent('change', { bubbles: true }));
+
+	const firstClick = new dom.FakeEvent('click', {
+		bubbles: true,
+		cancelable: true,
+	});
+	dom.primary.dispatchEvent(firstClick);
+	assert.equal(dom.dialogs.length, 1);
+
+	// Another listener cancels the submit event, so confirmReplace must reset cleanly.
+	dom.dialogs[0].onConfirm();
+	assert.equal(dom.submissions.length, 0);
+	assert.equal(dom.confirmReplace.checked, false);
+
+	// Next click still opens the modal cleanly and succeeds once unblocked.
+	blockSubmit = false;
+	const secondClick = new dom.FakeEvent('click', {
+		bubbles: true,
+		cancelable: true,
+	});
+	dom.primary.dispatchEvent(secondClick);
+	assert.equal(secondClick.defaultPrevented, true);
+	assert.equal(dom.dialogs.length, 2);
+
+	dom.dialogs[1].onConfirm();
+	assert.equal(dom.submissions.length, 1);
+	assert.equal(
+		dom.submissions[0].payload['ran_booster[confirm_replace]'],
+		'1'
+	);
+});
+
+test('initConnectSelect ignores formnovalidate and install_another submitters for Branch replace modal', () => {
+	const dom = buildConnectDom({
+		withDialog: true,
+		initialConnect: 'widget/widget.php',
+		validate: () => true,
+	});
+
+	const lookupButton = new FakeNode('button', {
+		type: 'submit',
+		name: 'ran_booster[branch_lookup]',
+		formnovalidate: '',
+		'data-ran-booster-branch-lookup': '',
+	});
+	const installAnotherButton = new FakeNode('button', {
+		type: 'submit',
+		name: 'ran_booster[install_another]',
+		value: '1',
+		'data-ran-booster-install-submit': 'another',
+	});
+
+	const lookupSubmit = new dom.FakeEvent('submit', {
+		bubbles: true,
+		cancelable: true,
+		submitter: lookupButton,
+	});
+	dom.form.dispatchEvent(lookupSubmit);
+	assert.equal(lookupSubmit.defaultPrevented, false);
+	assert.equal(dom.dialogs.length, 0);
+
+	const anotherSubmit = new dom.FakeEvent('submit', {
+		bubbles: true,
+		cancelable: true,
+		submitter: installAnotherButton,
+	});
+	dom.form.dispatchEvent(anotherSubmit);
+	assert.equal(anotherSubmit.defaultPrevented, false);
+	assert.equal(dom.dialogs.length, 0);
+});
+
+test('initConnectSelect preserves downgrade consent while hiding redundant replace row when dialog is available', () => {
+	const dom = buildConnectDom({
+		withDialog: true,
+		connectOlder: true,
+		initialConnect: 'widget/widget.php',
+		validate: () => true,
+	});
+
+	assert.equal(dom.confirm.hidden, false);
+	assert.equal(dom.confirmReplaceField.hidden, true);
+	assert.equal(dom.confirmOlderBlock.hidden, false);
+	assert.equal(dom.confirmReplace.checked, true);
+	assert.equal(dom.confirmReplace.required, false);
+
+	// Submitting downgrade consent does not reopen the replace modal.
+	const clickEvent = new dom.FakeEvent('click', {
+		bubbles: true,
+		cancelable: true,
+	});
+	dom.primary.dispatchEvent(clickEvent);
+	assert.equal(clickEvent.defaultPrevented, false);
+	assert.equal(dom.dialogs.length, 0);
+
+	const submitEvent = new dom.FakeEvent('submit', {
+		bubbles: true,
+		cancelable: true,
+		submitter: dom.primary,
+	});
+	dom.form.dispatchEvent(submitEvent);
+	assert.equal(submitEvent.defaultPrevented, false);
+	assert.equal(dom.dialogs.length, 0);
+
+	// Switching to Releases hides the fieldset; switching back restores downgrade consent.
+	dom.releaseTab.setAttribute('aria-pressed', 'true');
+	dom.branchTab.setAttribute('aria-pressed', 'false');
+	dom.form.dispatchEvent(
+		new dom.FakeEvent('ran-booster:package-source-changed', {
+			bubbles: true,
+		})
+	);
+	assert.equal(dom.confirm.hidden, true);
+	assert.equal(dom.confirmReplace.checked, false);
+
+	dom.branchTab.setAttribute('aria-pressed', 'true');
+	dom.releaseTab.setAttribute('aria-pressed', 'false');
+	dom.form.dispatchEvent(
+		new dom.FakeEvent('ran-booster:package-source-changed', {
+			bubbles: true,
+		})
+	);
+	assert.equal(dom.confirm.hidden, false);
+	assert.equal(dom.confirmReplaceField.hidden, true);
+	assert.equal(dom.confirmReplace.checked, true);
+});
+
+test('initConnectSelect validates the form before opening the Branch replace modal on click or submit', () => {
+	let valid = false;
+	let validateCalls = 0;
+	const dom = buildConnectDom({
+		withDialog: true,
+		initialConnect: 'widget/widget.php',
+		validate: () => {
+			validateCalls += 1;
+			return valid;
+		},
+	});
+
+	const invalidClick = new dom.FakeEvent('click', {
+		bubbles: true,
+		cancelable: true,
+	});
+	dom.primary.dispatchEvent(invalidClick);
+	assert.equal(invalidClick.defaultPrevented, true);
+	assert.equal(validateCalls, 1);
+	assert.equal(dom.dialogs.length, 0);
+
+	const invalidSubmit = new dom.FakeEvent('submit', {
+		bubbles: true,
+		cancelable: true,
+	});
+	dom.form.dispatchEvent(invalidSubmit);
+	assert.equal(invalidSubmit.defaultPrevented, true);
+	assert.equal(validateCalls, 2);
+	assert.equal(dom.dialogs.length, 0);
+
+	// Once fields are valid, clicking primary opens the modal.
+	valid = true;
+	const validClick = new dom.FakeEvent('click', {
+		bubbles: true,
+		cancelable: true,
+	});
+	dom.primary.dispatchEvent(validClick);
+	assert.equal(validClick.defaultPrevented, true);
+	assert.equal(validateCalls, 3);
+	assert.equal(dom.dialogs.length, 1);
 });

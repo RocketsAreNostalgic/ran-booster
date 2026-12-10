@@ -1690,6 +1690,7 @@
 		const providerInput = form.querySelector('.ran-booster-provider-input');
 		let previousPolicy = policy ? policy.value : '';
 		let linkMarker = null;
+		let confirmedReplaceSubmitInFlight = false;
 
 		const isReleasesSelected = function () {
 			return (
@@ -1698,6 +1699,22 @@
 						'[data-ran-booster-source-choice="release_asset"]'
 					)
 					?.getAttribute('aria-pressed') === 'true'
+			);
+		};
+
+		const hasReplaceDialog = function () {
+			return typeof window.ranBoosterOpenDialog?.confirm === 'function';
+		};
+
+		const olderBlock = function () {
+			return confirm
+				? confirm.querySelector('[data-ran-booster-connect-older]')
+				: null;
+		};
+
+		const confirmReplaceField = function () {
+			return (
+				confirmReplace?.closest?.('.ran-booster-settings-field') || null
 			);
 		};
 
@@ -1718,8 +1735,31 @@
 
 		const syncBranchReplaceConfirm = function (mode) {
 			const branchReplace = mode === 'replace' && !isReleasesSelected();
+			const older = olderBlock();
+			const replaceField = confirmReplaceField();
+			if (hasReplaceDialog()) {
+				const showOlderConsent = branchReplace && Boolean(older);
+				if (confirm) {
+					confirm.hidden = !showOlderConsent;
+				}
+				if (replaceField) {
+					replaceField.hidden = showOlderConsent;
+				}
+				if (confirmReplace) {
+					confirmReplace.required = false;
+					if (showOlderConsent) {
+						confirmReplace.checked = true;
+					} else if (!confirmedReplaceSubmitInFlight) {
+						confirmReplace.checked = false;
+					}
+				}
+				return;
+			}
 			if (confirm) {
 				confirm.hidden = !branchReplace;
+			}
+			if (replaceField) {
+				replaceField.hidden = false;
 			}
 			if (confirmReplace) {
 				confirmReplace.required = branchReplace;
@@ -1909,74 +1949,156 @@
 			{ signal }
 		);
 
-		// Replacing installed files needs explicit consent: the shared dialog
-		// asks first, and the inline checkbox is the no-dialog fallback.
+		const nonReplaceSubmitterSelector =
+			'[formnovalidate], [data-ran-booster-repository-lookup], [name="ran_booster[select_repository]"], [data-ran-booster-branch-lookup], [data-ran-booster-branch-list], [data-ran-booster-branch-option], [name="ran_booster[select_branch]"], [name="ran_booster[cancel_branch_switch]"], [name="ran_booster[install_another]"], [data-ran-booster-install-submit="another"]';
+
+		const isNonReplaceSubmitter = function (submitter) {
+			if (!submitter) {
+				return false;
+			}
+			return Boolean(
+				submitter.formNoValidate ||
+				submitter.hasAttribute?.('formnovalidate') ||
+				submitter.matches?.(nonReplaceSubmitterSelector)
+			);
+		};
+
+		const openReplaceDialog = function (event, trigger) {
+			if (
+				event.defaultPrevented ||
+				isReleasesSelected() ||
+				primary?.disabled ||
+				confirm?.disabled
+			) {
+				return false;
+			}
+			const option = select.selectedOptions
+				? select.selectedOptions[0]
+				: null;
+			const mode = connectMode(option);
+			if (
+				mode !== 'replace' ||
+				!confirmReplace ||
+				confirmReplace.checked ||
+				!hasReplaceDialog() ||
+				Boolean(olderBlock())
+			) {
+				return false;
+			}
+			if (typeof deps.validate === 'function' && !deps.validate(form)) {
+				event.preventDefault();
+				event.stopImmediatePropagation?.();
+				return true;
+			}
+			const name = option.textContent;
+			const focusTarget = primary || trigger;
+			const opened = Boolean(
+				window.ranBoosterOpenDialog?.confirm?.(
+					focusTarget || form,
+					sprintf(
+						/* translators: %s: plugin or theme name. */
+						__('Replace the files of %s?', 'ran-booster'),
+						name
+					),
+					sprintf(
+						/* translators: %s is plugin or theme. */
+						__(
+							"Booster replaces this %s's files with the branch, keeps it active or inactive as it is, and then manages it. Changes made only on this site are lost.",
+							'ran-booster'
+						),
+						type
+					),
+					function () {
+						if (
+							!form.isConnected ||
+							isReleasesSelected() ||
+							primary?.disabled ||
+							confirm?.disabled ||
+							connectMode(
+								select.selectedOptions
+									? select.selectedOptions[0]
+									: null
+							) !== 'replace'
+						) {
+							return;
+						}
+						if (
+							typeof deps.validate === 'function' &&
+							!deps.validate(form)
+						) {
+							confirmReplace.checked = false;
+							return;
+						}
+						confirmedReplaceSubmitInFlight = true;
+						confirmReplace.checked = true;
+						let capturedSubmitEvent = null;
+						const trackSubmit = function (submitEvent) {
+							capturedSubmitEvent = submitEvent;
+						};
+						form.addEventListener('submit', trackSubmit);
+						try {
+							if (typeof form.requestSubmit === 'function') {
+								if (primary && !primary.disabled) {
+									form.requestSubmit(primary);
+								} else {
+									form.requestSubmit();
+								}
+							} else {
+								capturedSubmitEvent = {
+									defaultPrevented: false,
+								};
+								form.submit?.();
+							}
+						} finally {
+							form.removeEventListener?.('submit', trackSubmit);
+							confirmedReplaceSubmitInFlight = false;
+							if (
+								!capturedSubmitEvent ||
+								capturedSubmitEvent.defaultPrevented
+							) {
+								confirmReplace.checked = false;
+							}
+						}
+					},
+					function () {
+						confirmReplace.checked = false;
+						focusTarget?.focus?.();
+					},
+					{
+						confirmButtonText: __(
+							'Replace files and connect',
+							'ran-booster'
+						),
+						intent: 'warning',
+					}
+				)
+			);
+			if (opened) {
+				event.preventDefault();
+				event.stopImmediatePropagation?.();
+			}
+			return opened;
+		};
+
+		// Replacing installed files needs explicit consent: with the shared
+		// dialog available it is the only route; the inline checkbox remains
+		// as the no-JS/no-dialog fallback.
 		primary?.addEventListener(
 			'click',
 			function (event) {
-				if (isReleasesSelected()) {
-					return;
-				}
-				const mode = connectMode(
-					select.selectedOptions ? select.selectedOptions[0] : null
-				);
-				if (
-					mode !== 'replace' ||
-					!confirmReplace ||
-					confirmReplace.checked
-				) {
-					return;
-				}
-				const name = select.selectedOptions[0].textContent;
-				const opened = Boolean(
-					window.ranBoosterOpenDialog?.confirm?.(
-						primary,
-						sprintf(
-							/* translators: %s: plugin or theme name. */
-							__('Replace the files of %s?', 'ran-booster'),
-							name
-						),
-						sprintf(
-							/* translators: %s is plugin or theme. */
-							__(
-								"Booster replaces this %s's files with the branch, keeps it active or inactive as it is, and then manages it. Changes made only on this site are lost.",
-								'ran-booster'
-							),
-							type
-						),
-						function () {
-							if (
-								!form.isConnected ||
-								connectMode(select.selectedOptions[0]) !==
-									'replace'
-							) {
-								return;
-							}
-							confirmReplace.checked = true;
-							if (typeof form.requestSubmit === 'function') {
-								form.requestSubmit(primary);
-							} else {
-								form.submit?.();
-							}
-						},
-						function () {
-							primary.focus?.();
-						},
-						{
-							confirmButtonText: __(
-								'Replace files and connect',
-								'ran-booster'
-							),
-							intent: 'warning',
-						}
-					)
-				);
-				if (opened) {
-					event.preventDefault();
-					event.stopImmediatePropagation?.();
-				}
+				openReplaceDialog(event, primary);
 			},
 			{ signal, capture: true }
+		);
+		form.addEventListener(
+			'submit',
+			function (event) {
+				if (isNonReplaceSubmitter(event.submitter)) {
+					return;
+				}
+				openReplaceDialog(event, event.submitter || primary);
+			},
+			{ signal }
 		);
 
 		const syncSourceConfirm = function () {
@@ -4026,6 +4148,7 @@
 
 				initConnectSelect(form, listeners.signal, {
 					lookup: triggerLookupAction,
+					validate: validatePackageForm,
 				});
 				restoreReturnFromCredentialScreen(form);
 			});

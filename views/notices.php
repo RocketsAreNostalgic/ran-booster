@@ -49,11 +49,10 @@ foreach ( $notice_messages as $message ) {
 		<?php if ( '' !== $notice_title ) { ?>
 			<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php echo wp_kses_post( $notice_title ); ?></div>
 		<?php } ?>
-		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p<?php echo $is_bulk_queue_notice ? ' aria-live="polite" data-ran-booster-update-summary-message' : ''; ?>><?php echo wp_kses_post( $message['message'] ); ?></p>
-		<?php
-		if ( $is_bulk_queue_notice ) :
-			?>
-			<p><a class="ran-booster-feedback__activity" href="<?php echo esc_url( admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=activity' ) ); ?>"><?php esc_html_e( 'View Activity', 'ran-booster' ); ?></a></p><?php endif; ?></div>
+		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p<?php echo $is_bulk_queue_notice ? ' aria-live="polite" data-ran-booster-update-summary-message' : ''; ?>><?php echo wp_kses_post( $message['message'] ); ?></p></div>
+		<?php if ( $is_bulk_queue_notice ) : ?>
+			<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions><a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link ran-booster-feedback__activity" href="<?php echo esc_url( admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=activity' ) ); ?>"><?php esc_html_e( 'View Activity', 'ran-booster' ); ?></a></div>
+		<?php endif; ?>
 		<?php \RAN\Admin\Component\NoticeIcon::print_intent( $notice_intent ); ?>
 		</div>
 		<?php

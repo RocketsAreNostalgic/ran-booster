@@ -137,5 +137,6 @@ final class UpdaterLockOwnerNoticeTest extends TestCase {
 		self::assertStringContainsString( 'A Booster package operation started at ', $rendered[1] );
 		self::assertStringContainsString( 'name="ran_booster[lock_token]" value="1700000000.123456789123456789123456789"', $rendered[1] );
 		self::assertStringContainsString( 'name="ran_booster[confirm_stopped]" value="1" required', $rendered[1] );
+		self::assertStringContainsString( 'class="' . \RAN\Admin\Component\ButtonClasses::secondary( true ) . ' ran-wp-ui-notice__action-button">Release</button>', $rendered[1] );
 	}
 }

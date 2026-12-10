@@ -21,6 +21,6 @@ $lock_started = (string) wp_date( 'Y-m-d H:i:s T', $updater_lock_owner['started_
 		<input type="hidden" name="ran_booster[action]" value="release-updater-lock">
 		<input type="hidden" name="ran_booster[lock_token]" value="<?php echo esc_attr( $updater_lock_owner['token'] ); ?>">
 		<p><label><input type="checkbox" name="ran_booster[confirm_stopped]" value="1" required> <?php esc_html_e( 'I have confirmed that this operation has stopped.', 'ran-booster' ); ?></label></p>
-		<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"><?php esc_html_e( 'Release', 'ran-booster' ); ?></button>
+		<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( true ) . ' ran-wp-ui-notice__action-button' ); ?>"><?php esc_html_e( 'Release', 'ran-booster' ); ?></button>
 	</form>
 </div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>

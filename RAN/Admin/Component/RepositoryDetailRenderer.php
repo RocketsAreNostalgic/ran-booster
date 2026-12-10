@@ -52,7 +52,11 @@ final class RepositoryDetailRenderer {
 			<div class="ran-booster-package-settings ran-booster-repository-detail__layout">
 				<div class="ran-booster-package-settings__main ran-booster-repository-detail__main">
 					<?php if ( 'mixed' === $source_key ) { ?>
-						<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><strong><?php esc_html_e( 'Conflicting sources.', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Review the package settings before using release workflow.', 'ran-booster' ); ?></p></div><?php NoticeIcon::print_intent( 'warning' ); ?></div>
+						<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">
+							<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'Conflicting sources.', 'ran-booster' ); ?></div>
+							<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'Review the package settings before using release workflow.', 'ran-booster' ); ?></p></div>
+							<?php NoticeIcon::print_intent( 'warning' ); ?>
+						</div>
 					<?php } ?>
 
 					<?php $this->render_packages_card( $row, $packages, $omitted, $receiver_ready ); ?>

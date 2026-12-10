@@ -13,12 +13,18 @@ const rateLimitSource = fs.readFileSync(
 );
 
 const declaration = (name) => {
-	const marker = `\tconst ${name} = `;
-	const start = source.indexOf(marker);
+	const constMarker = `\tconst ${name} = `;
+	const fnMarker = `\tfunction ${name}(`;
+	const start =
+		source.indexOf(constMarker) !== -1
+			? source.indexOf(constMarker)
+			: source.indexOf(fnMarker);
 	assert.notEqual(start, -1, `Expected declaration ${name}`);
-	const end = source.indexOf('\n\t};\n', start);
+	const endToken =
+		source.indexOf(constMarker) !== -1 ? '\n\t};\n' : '\n\t}\n';
+	const end = source.indexOf(endToken, start);
 	assert.notEqual(end, -1, `Expected closing brace for ${name}`);
-	return source.slice(start, end + 4);
+	return source.slice(start, end + endToken.length - 1);
 };
 
 class FakeNode {
@@ -132,6 +138,7 @@ function buildCreateSubmitHarness({
 		automatic: 'nonce-automatic',
 	},
 	inspectResponse = null,
+	inspectPromise = null,
 }) {
 	const fields = new Map([
 		['release_id', { name: 'release_id', value: '' }],
@@ -306,6 +313,8 @@ function buildCreateSubmitHarness({
 			onError,
 		} = env;
 		let releaseSelected = true;
+		let programmaticSourceSwitch = false;
+		let userSelectedSource = false;
 		let submittingProspectiveInstall = false;
 		let handoffSubmitPending = false;
 		let activeInstallRestore = null;
@@ -326,8 +335,18 @@ function buildCreateSubmitHarness({
 		const releaseChannel = () => 'stable';
 		const selectedProvider = () =>
 			form.querySelector('.ran-booster-provider-input')?.value || '';
+		const setReleaseSelectBusy = () => {};
 		const clearReleaseFieldError = () => {};
 		const clearInstallErrorNotice = () => {};
+		const updateAdvancedSummary = () => {};
+		const syncSelectionBadges = () => {};
+		const cleanupCreateWorkflow = () => {};
+		const emitInstallSummarySync = () => {
+			// Simulate external listener attempting to re-enable buttons on source change.
+			installActions.querySelectorAll('button[type="submit"]').forEach((btn) => {
+				btn.disabled = false;
+			});
+		};
 		const showInstallErrorNotice = (msg) => onError(msg);
 		const showCandidateUnavailable = (code, data) => onError({ code, data });
 		const request = (operation, extra) => inspectCall(operation, extra);
@@ -335,14 +354,19 @@ function buildCreateSubmitHarness({
 			onConnectDialog(submitter, opts);
 		${declaration('selectedDeploymentPolicy')}
 		${declaration('oneShotInstallNonce')}
+		${declaration('setReleaseInstallBlocked')}
+		${declaration('chooseBranch')}
 		${declaration('showReady')}
 		${declaration('setInstallSubmitBusy')}
 		${declaration('installRelease')}
 		${declaration('inspectAndInstallRelease')}
+		${declaration('handlePageShow')}
 		return {
 			inspectAndInstallRelease,
 			oneShotInstallNonce,
 			selectedDeploymentPolicy,
+			chooseBranch,
+			handlePageShow,
 		};
 	`
 	);
@@ -367,6 +391,9 @@ function buildCreateSubmitHarness({
 		connecting,
 		inspectCall: async (operation, extra) => {
 			inspectCalls.push({ operation, extra });
+			if (inspectPromise) {
+				return inspectPromise;
+			}
 			return (
 				inspectResponse || {
 					successful: true,
@@ -571,6 +598,20 @@ test('pending prospective install disables submit buttons and blocks any second 
 		assert.equal(secondPrevented, true);
 		assert.equal(secondStopped, true);
 	}
+
+	// Switching to Branch while a release install is pending keeps buttons disabled and cancels submit.
+	env.harness.chooseBranch();
+	assert.equal(env.submitButton.disabled, true);
+	assert.equal(env.siblingButton.disabled, true);
+	let branchSubmitPrevented = false;
+	await env.harness.inspectAndInstallRelease({
+		preventDefault() {
+			branchSubmitPrevented = true;
+		},
+		stopImmediatePropagation() {},
+		submitter: env.submitButton,
+	});
+	assert.equal(branchSubmitPrevented, true);
 	assert.equal(env.submissions.length, 1);
 });
 
@@ -598,6 +639,16 @@ test('pageshow (bfcache / Back) restores busy buttons, form state, and transient
 	);
 	assert.equal(typeof env.windowListeners.get('pageshow'), 'function');
 
+	// Non-persisted pageshow must NOT disarm a pending install.
+	env.windowListeners.get('pageshow')({ persisted: false });
+	env.harness.handlePageShow({ persisted: false });
+	assert.equal(env.submitButton.disabled, true);
+	assert.equal(env.appendedInputs.length, 1);
+	assert.equal(
+		env.fields.get('ran_booster_release_install_nonce').value,
+		'nonce-automatic'
+	);
+
 	// Simulate returning via browser Back / bfcache.
 	env.windowListeners.get('pageshow')({ persisted: true });
 
@@ -623,6 +674,40 @@ test('pageshow (bfcache / Back) restores busy buttons, form state, and transient
 		submitter: env.submitButton,
 	});
 	assert.equal(env.submissions.length, 2);
+
+	// Persisted pageshow invalidates an in-flight 2-step inspection so its late resolution does not POST.
+	let resolveInspect;
+	const pendingInspect = new Promise((resolve) => {
+		resolveInspect = resolve;
+	});
+	const twoStep = buildCreateSubmitHarness({
+		provider: 'gh',
+		policy: 'manual',
+		connecting: false,
+		oneShotProviders: ['acme'],
+		inspectPromise: pendingInspect,
+	});
+	const inFlight = twoStep.harness.inspectAndInstallRelease({
+		preventDefault() {},
+		stopImmediatePropagation() {},
+		submitter: twoStep.submitButton,
+	});
+	assert.equal(twoStep.submitButton.disabled, true);
+	twoStep.harness.handlePageShow({ persisted: true });
+	assert.equal(twoStep.submitButton.disabled, false);
+	resolveInspect({
+		successful: true,
+		code: 'release_ready',
+		data: {
+			release_id: '42',
+			tag: 'v1.2.3',
+			version: '1.2.3',
+			fingerprint: `v2:${'b'.repeat(64)}`,
+			install_nonce: 'stale-inspect-nonce',
+		},
+	});
+	await inFlight;
+	assert.equal(twoStep.submissions.length, 0);
 });
 
 function createManagedReviewHarness(inspectResponse) {

@@ -7666,11 +7666,23 @@ function initializeCreateReleaseWorkflow() {
 	};
 
 	const setReleaseInstallBlocked = (blocked) => {
+		const pending =
+			(typeof installInFlight !== 'undefined' && installInFlight) ||
+			(typeof submittingProspectiveInstall !== 'undefined' &&
+				submittingProspectiveInstall);
 		form.setAttribute?.(
 			'data-ran-booster-release-install-blocked',
-			blocked ? '1' : '0'
+			blocked || pending ? '1' : '0'
 		);
 		emitInstallSummarySync();
+		if (pending && typeof installActions !== 'undefined') {
+			Array.from(
+				installActions?.querySelectorAll?.('button[type="submit"]') ||
+					[]
+			).forEach((button) => {
+				button.disabled = true;
+			});
+		}
 	};
 
 	const isBranchPaused = () =>
@@ -9039,7 +9051,13 @@ function initializeCreateReleaseWorkflow() {
 				ownerWindow.removeEventListener('pageshow', restoreOnPageShow);
 			}
 		};
-		function restoreOnPageShow() {
+		function restoreOnPageShow(pageShowEvent) {
+			if (!pageShowEvent?.persisted) {
+				return;
+			}
+			if (typeof requestSequence !== 'undefined') {
+				requestSequence += 1;
+			}
 			restoreForm();
 			clearTransientFields();
 		}
@@ -9400,9 +9418,6 @@ function initializeCreateReleaseWorkflow() {
 	};
 
 	const inspectAndInstallRelease = async (event) => {
-		if (!releaseSelected) {
-			return;
-		}
 		if (
 			typeof handoffSubmitPending !== 'undefined' &&
 			handoffSubmitPending &&
@@ -9411,11 +9426,16 @@ function initializeCreateReleaseWorkflow() {
 		) {
 			return;
 		}
-		event.preventDefault();
-		event.stopImmediatePropagation?.();
 		if (installInFlight || submittingProspectiveInstall) {
+			event.preventDefault();
+			event.stopImmediatePropagation?.();
 			return;
 		}
+		if (!releaseSelected) {
+			return;
+		}
+		event.preventDefault();
+		event.stopImmediatePropagation?.();
 		if (!selectedRelease) {
 			showInstallErrorNotice(
 				wp.i18n.__('Choose a release before installing.', 'ran-booster')
@@ -9638,6 +9658,14 @@ function initializeCreateReleaseWorkflow() {
 		} else if (event.detail?.source === 'branch') {
 			chooseBranch();
 		}
+		if (installInFlight || submittingProspectiveInstall) {
+			Array.from(
+				installActions?.querySelectorAll?.('button[type="submit"]') ||
+					[]
+			).forEach((button) => {
+				button.disabled = true;
+			});
+		}
 	});
 	switchBranch?.addEventListener('click', () => {
 		selectSourceCard('branch', true);
@@ -9693,11 +9721,15 @@ function initializeCreateReleaseWorkflow() {
 			activeCreateReleaseCleanup = null;
 		}
 	};
-	function handlePageShow() {
+	function handlePageShow(event) {
+		if (!event?.persisted) {
+			return;
+		}
 		if (form.isConnected === false) {
 			cleanupCreateWorkflow();
 			return;
 		}
+		requestSequence += 1;
 		activeInstallRestore?.();
 		if (activeInspectBusy) {
 			activeInspectBusy.restore();

@@ -449,6 +449,7 @@ function createNumericHarness({
 	return {
 		announcements,
 		content,
+		detail,
 		doc,
 		fire,
 		form,
@@ -565,20 +566,91 @@ test('multiple invalid numeric inputs show per-field indicators, multi-field sum
 	assert.equal(click.defaultPrevented, true);
 	assert.equal(h.doc.activeElement, download);
 
-	// Clearing both invalid inputs hides the client summary notice as well.
+	// Editing the first invalid field prunes its summary item immediately; clearing both hides the summary-only notice.
 	days.validity.badInput = false;
 	days.value = '30';
 	h.fire('input', days);
 	assert.equal(h.notice.hidden, false);
+	assert.equal(summaryList.children.length, 1);
+	assert.equal(
+		summaryList.children[0].getAttribute('data-field-id'),
+		'ran-booster-max-download-mib'
+	);
 
 	download.value = '50.5';
 	h.fire('change', download);
 	assert.equal(h.notice.hidden, true);
+	assert.equal(
+		h.content.children.filter((child) =>
+			child.hasAttribute('data-ran-booster-field-error-summary')
+		).length,
+		0
+	);
 	assert.equal(download.getAttribute('aria-invalid'), null);
 	assert.equal(
 		download.getAttribute('aria-describedby'),
 		'ran-booster-max-download-mib-help'
 	);
+});
+
+test('save-level numeric error is never hidden or overwritten when retrying with 1 or 2 invalid fields', () => {
+	const h = createNumericHarness({
+		values: {
+			history_rows: '199',
+			history_days: '30',
+			max_download_mib: '50',
+		},
+	});
+	const staleMessage =
+		'Settings changed or GitHub eligibility changed. Review the current values and save again.';
+	h.notice.setAttribute('data-ran-booster-save-level-error', '');
+	h.notice.hidden = false;
+	h.primary.textContent = staleMessage;
+	h.detail.hidden = false;
+	h.detail.textContent =
+		'Current saved value: Maximum records: 2000; Retention days: 30; Download limit: 50 MiB.';
+
+	// Retry with 1 invalid numeric field: save-level error stays intact alongside the field indicator.
+	const singleSubmit = h.fire('submit', h.form);
+	assert.equal(singleSubmit.defaultPrevented, true);
+	assert.equal(h.notice.hidden, false);
+	assert.equal(h.primary.textContent, staleMessage);
+	assert.equal(h.detail.hidden, false);
+	assert.equal(
+		h.indicators.get('ran-booster-history-rows-error').hidden,
+		false
+	);
+
+	// Retry with 2 invalid numeric fields: save-level primary and detail stay intact while summary links append.
+	h.inputs.get('history_days').value = '0';
+	const multiSubmit = h.fire('submit', h.form);
+	assert.equal(multiSubmit.defaultPrevented, true);
+	assert.equal(h.notice.hidden, false);
+	assert.equal(h.primary.textContent, staleMessage);
+	assert.equal(h.detail.hidden, false);
+	const summaryList = h.content.children.find((child) =>
+		child.hasAttribute('data-ran-booster-field-error-summary')
+	);
+	assert.ok(summaryList);
+	assert.equal(summaryList.children.length, 2);
+
+	// Clearing both invalid fields removes the summary list without hiding the save-level error.
+	h.inputs.get('history_rows').value = '2000';
+	h.fire('input', h.inputs.get('history_rows'));
+	assert.equal(summaryList.children.length, 1);
+	assert.equal(h.notice.hidden, false);
+
+	h.inputs.get('history_days').value = '30';
+	h.fire('input', h.inputs.get('history_days'));
+	assert.equal(
+		h.content.children.filter((child) =>
+			child.hasAttribute('data-ran-booster-field-error-summary')
+		).length,
+		0
+	);
+	assert.equal(h.notice.hidden, false);
+	assert.equal(h.primary.textContent, staleMessage);
+	assert.equal(h.detail.hidden, false);
 });
 
 test('valid boundary and decimal numeric submits are allowed through while invalid formats are blocked', () => {
@@ -690,5 +762,67 @@ test('HTMX afterSwap numeric validation failure focuses the first invalid numeri
 	});
 
 	assert.equal(h.doc.activeElement, days);
+	assert.equal(h.notice.focusCount, 0);
+});
+
+test('HTMX afterSwap numeric validation failure does not steal focus when the user moved elsewhere during flight', () => {
+	const h = createNumericHarness({
+		values: {
+			history_rows: '2000',
+			history_days: '30',
+			max_download_mib: '50',
+		},
+	});
+	const rows = h.inputs.get('history_rows');
+	h.doc.activeElement = rows;
+	const xhr = {
+		responseText: '',
+		getResponseHeader: () => null,
+	};
+	h.fire('htmx:beforeRequest', h.form, {
+		detail: { elt: h.form, xhr },
+	});
+
+	const outside = { id: 'unrelated-control' };
+	h.doc.activeElement = outside;
+
+	const days = h.inputs.get('history_days');
+	days.setAttribute('aria-invalid', 'true');
+	h.notice.setAttribute('data-ran-booster-general-failed', '');
+	const swappedRegion = {
+		...h.region,
+		id: 'ran-booster-general-numeric',
+	};
+	const swappedForm = {
+		...h.form,
+		parentElement: swappedRegion,
+	};
+	swappedRegion.querySelector = (selector) => {
+		if (selector === '[data-ran-booster-settings-scope]') {
+			return swappedForm;
+		}
+		if (
+			selector ===
+			'input[type="number"][aria-invalid="true"]:not(:disabled)'
+		) {
+			return days;
+		}
+		return null;
+	};
+	const origGetById = h.doc.getElementById;
+	h.doc.getElementById = (id) =>
+		id === 'ran-booster-general-numeric' ? swappedRegion : origGetById(id);
+	const origQueryAll = h.doc.querySelectorAll;
+	h.doc.querySelectorAll = (selector) =>
+		selector === '[data-ran-booster-settings-scope]'
+			? [swappedForm]
+			: origQueryAll(selector);
+
+	h.fire('htmx:afterSwap', swappedRegion, {
+		detail: { xhr },
+	});
+
+	assert.equal(h.doc.activeElement, outside);
+	assert.equal(days.focusCount, 0);
 	assert.equal(h.notice.focusCount, 0);
 });

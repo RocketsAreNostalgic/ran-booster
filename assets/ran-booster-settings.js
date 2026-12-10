@@ -96,7 +96,8 @@
 		)) {
 			summary.remove?.();
 		}
-		error.removeAttribute?.('data-ran-booster-client-summary');
+		error.removeAttribute?.('data-ran-booster-field-summary-only');
+		error.setAttribute('data-ran-booster-save-level-error', '');
 		error.hidden = false;
 		error.setAttribute('tabindex', '-1');
 		reveal(error);
@@ -304,6 +305,15 @@
 		}
 		indicator.hidden = true;
 	};
+	const hasSaveLevelNotice = (notice) =>
+		Boolean(
+			notice &&
+			(notice.hasAttribute?.('data-ran-booster-save-level-error') ||
+				(!notice.hidden &&
+					!notice.hasAttribute?.(
+						'data-ran-booster-field-summary-only'
+					)))
+		);
 	const clearNumericSummary = (form) => {
 		const notice = form?.querySelector?.(
 			'[data-ran-booster-admin-mutation-error]'
@@ -316,8 +326,8 @@
 		) || []) {
 			summary.remove?.();
 		}
-		if (notice.hasAttribute?.('data-ran-booster-client-summary')) {
-			notice.removeAttribute?.('data-ran-booster-client-summary');
+		if (notice.hasAttribute?.('data-ran-booster-field-summary-only')) {
+			notice.removeAttribute?.('data-ran-booster-field-summary-only');
 			const primary = notice.querySelector?.(
 				'[data-ran-booster-ui-notice-primary]'
 			);
@@ -325,6 +335,40 @@
 				primary.textContent = '';
 			}
 			notice.hidden = true;
+		}
+	};
+	const pruneNumericSummary = (form, fieldId) => {
+		const notice = form?.querySelector?.(
+			'[data-ran-booster-admin-mutation-error]'
+		);
+		if (!notice) {
+			return;
+		}
+		const summaries = [
+			...(notice.querySelectorAll?.(
+				'[data-ran-booster-field-error-summary]'
+			) || []),
+		];
+		let remaining = 0;
+		for (const summary of summaries) {
+			const items = [...(summary.children || [])];
+			for (const item of items) {
+				const itemId =
+					item.getAttribute?.('data-field-id') ||
+					(
+						item.querySelector?.('a')?.getAttribute?.('href') || ''
+					).replace(/^#/, '');
+				if (fieldId && itemId === fieldId) {
+					item.remove?.();
+				}
+			}
+			remaining += (summary.children || []).length;
+		}
+		if (
+			remaining === 0 ||
+			!form.querySelector?.('input[type="number"][aria-invalid="true"]')
+		) {
+			clearNumericSummary(form);
 		}
 	};
 	const validateNumericInput = (input) => {
@@ -403,11 +447,7 @@
 			'[data-ran-booster-admin-mutation-error]'
 		);
 		if (notice) {
-			for (const detail of notice.querySelectorAll?.(
-				'[data-ran-booster-ui-notice-detail]'
-			) || []) {
-				detail.hidden = true;
-			}
+			const saveLevel = hasSaveLevelNotice(notice);
 			const primary = notice.querySelector?.(
 				'[data-ran-booster-ui-notice-primary]'
 			);
@@ -416,8 +456,19 @@
 					'Review the highlighted fields before saving.',
 					'ran-booster'
 				);
-				if (primary) {
-					primary.textContent = summaryMessage;
+				if (!saveLevel) {
+					for (const detail of notice.querySelectorAll?.(
+						'[data-ran-booster-ui-notice-detail]'
+					) || []) {
+						detail.hidden = true;
+					}
+					if (primary) {
+						primary.textContent = summaryMessage;
+					}
+					notice.setAttribute(
+						'data-ran-booster-field-summary-only',
+						''
+					);
 				}
 				const content = notice.querySelector?.(
 					'[data-ran-booster-ui-notice-content]'
@@ -437,6 +488,7 @@
 						const item = doc.createElement('li');
 						const text = label ? `${label}: ${message}` : message;
 						if (input.id) {
+							item.setAttribute('data-field-id', input.id);
 							const link = doc.createElement('a');
 							link.setAttribute('href', `#${input.id}`);
 							link.textContent = text;
@@ -448,7 +500,6 @@
 					}
 					content.appendChild(list);
 				}
-				notice.setAttribute('data-ran-booster-client-summary', '');
 				notice.setAttribute('tabindex', '-1');
 				notice.hidden = false;
 				window.ranBoosterAnnounce?.(
@@ -456,7 +507,7 @@
 					'assertive',
 					notice
 				);
-			} else {
+			} else if (!saveLevel) {
 				if (primary) {
 					primary.textContent = '';
 				}
@@ -492,13 +543,8 @@
 		const numericForm = target.closest?.(
 			'[data-ran-booster-settings-scope="numeric"]'
 		);
-		if (
-			numericForm &&
-			!numericForm.querySelector?.(
-				'input[type="number"][aria-invalid="true"]'
-			)
-		) {
-			clearNumericSummary(numericForm);
+		if (numericForm) {
+			pruneNumericSummary(numericForm, target.id || '');
 		}
 	};
 	document.addEventListener('click', (event) => {

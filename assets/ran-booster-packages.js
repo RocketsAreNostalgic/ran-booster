@@ -683,7 +683,7 @@
 					) ||
 					null;
 				form.dataset.ranBoosterSourceControlsBound = 'true';
-				// While branch installs are paused only linking an installed package may submit; the server still refuses the rest.
+				// While branch sources are paused the server refuses all branch installs and connections, including working copies.
 				const branchPaused = Boolean(
 					form.querySelector('#ran-booster-branch-paused-warning')
 				);
@@ -1052,9 +1052,7 @@
 						) !== '0';
 					const activeSource = getActiveSource();
 					const pausedRefusal =
-						activeSource === 'branch' &&
-						branchPaused &&
-						!isLinking();
+						activeSource === 'branch' && branchPaused;
 					const releaseBlocked =
 						activeSource === 'release_asset' &&
 						form.getAttribute(

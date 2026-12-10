@@ -509,7 +509,7 @@ test('source and install controls wait for a found repository and re-mute on rep
 	}
 });
 
-test('while branch installs are paused Install waits for the link choice on Branch but stays enabled on Releases', () => {
+test('while branch sources are paused Install stays disabled on Branch even when linking a working copy, but stays enabled on Releases', () => {
 	const state = fixture('', true, false);
 	const allDisabled = (expected) =>
 		assert.equal(
@@ -530,10 +530,11 @@ test('while branch installs are paused Install waits for the link choice on Bran
 		allDisabled(true);
 		assert.equal(state.summary.pausedBadge.hidden, false);
 
-		// Ticking the link choice enables it; unticking disables it again.
+		// Selecting a working-copy Connect target updates the summary but keeps submit disabled while Branch is paused.
 		state.linkChoice.checked = true;
 		state.formListeners.get('change')();
-		allDisabled(false);
+		allDisabled(true);
+		assert.equal(state.summary.pausedBadge.hidden, false);
 		assert.equal(state.summary.wordpressValue.textContent, 'Unchanged');
 		assert.equal(state.summary.wordpressMeta.hidden, true);
 		assert.equal(
@@ -541,35 +542,33 @@ test('while branch installs are paused Install waits for the link choice on Bran
 			'Updates from the latest commit on main'
 		);
 
-		state.linkChoice.checked = false;
-		state.formListeners.get('change')();
-		allDisabled(true);
-
 		// Switching to Releases clears the branch pause refusal and hides the Paused badge.
 		state.release.tab.click();
 		allDisabled(false);
 		assert.equal(state.summary.pausedBadge.hidden, true);
 
-		// Switching back to Branch restores pause gating; clearing repository disables even while linking.
+		// Switching back to Branch restores pause gating even with the working-copy Connect target selected.
 		state.branch.tab.click();
-		state.linkChoice.checked = true;
-		state.form.setAttribute('data-ran-booster-repository-found', '0');
-		state.repository.value = '';
-		state.repositoryListeners.get('input')();
 		allDisabled(true);
+		assert.equal(state.summary.pausedBadge.hidden, false);
 	} finally {
 		delete globalThis.document;
 		delete globalThis.window;
 	}
 });
 
-test('a paused form that is already linking on load starts with Install enabled', () => {
-	// Recovery mode posts a hidden link field, and a failed link attempt comes back ticked.
+test('a paused form with a working-copy link target on load starts with Install disabled on Branch and enables on Releases', () => {
 	const state = fixture('owner/package', true, true);
 	state.linkChoice.checked = true;
 
 	try {
 		loadInitializer()();
+		assert.equal(
+			state.installButtons.every((button) => button.disabled === true),
+			true
+		);
+
+		state.release.tab.click();
 		allEnabled(state);
 	} finally {
 		delete globalThis.document;

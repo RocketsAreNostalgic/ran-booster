@@ -1449,6 +1449,9 @@ final class ReleaseManagementDisplay {
 		$branch_describedby = '' !== $branch_field_error
 			? $branch_error_id . ' ran-booster-release-return-branch-hint'
 			: 'ran-booster-release-return-branch-hint';
+		$hx_request         = $_SERVER['HTTP_HX_REQUEST'] ?? null;
+		$is_htmx_request    = is_string( $hx_request ) && 'true' === strtolower( $hx_request );
+		$branch_autofocus   = '' !== $branch_field_error && ! $is_htmx_request;
 		?>
 		<div class="ran-booster-release-return" data-ran-booster-switch-to-branch-panel<?php echo '' !== $retained_subdirectory ? ' data-ran-booster-return-subdirectory="' . esc_attr( $retained_subdirectory ) . '"' : ''; ?>>
 			<?php if ( $has_preflight && ! $showing_confirm ) { ?>
@@ -1503,7 +1506,7 @@ final class ReleaseManagementDisplay {
 					<div class="ran-booster-release-return__branch-field">
 						<label for="ran-booster-return-target-branch" class="ran-booster-release-return__branch-label"><?php esc_html_e( 'Target branch', 'ran-booster' ); ?></label>
 						<div class="ran-booster-release-return__branch-row">
-							<input id="ran-booster-return-target-branch" type="text" name="target_branch" value="<?php echo esc_attr( $branch_value ); ?>" placeholder="<?php echo esc_attr( __( 'Repository default branch', 'ran-booster' ) ); ?>" maxlength="255" autocomplete="off" aria-describedby="<?php echo esc_attr( $branch_describedby ); ?>" data-error-target="<?php echo esc_attr( $branch_error_id ); ?>"<?php echo '' !== $branch_field_error ? ' aria-invalid="true" autofocus' : ''; ?><?php echo $ready ? '' : ' disabled="disabled"'; ?>>
+							<input id="ran-booster-return-target-branch" type="text" name="target_branch" value="<?php echo esc_attr( $branch_value ); ?>" placeholder="<?php echo esc_attr( __( 'Repository default branch', 'ran-booster' ) ); ?>" maxlength="255" autocomplete="off" aria-describedby="<?php echo esc_attr( $branch_describedby ); ?>" data-error-target="<?php echo esc_attr( $branch_error_id ); ?>"<?php echo '' !== $branch_field_error ? ( $branch_autofocus ? ' aria-invalid="true" autofocus' : ' aria-invalid="true"' ) : ''; ?><?php echo $ready ? '' : ' disabled="disabled"'; ?>>
 							<button type="submit" name="return_branch_action" value="lookup" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-return-lookup data-ran-booster-busy-label="<?php echo esc_attr( __( 'Looking up…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Looking up the branch on the Git provider.', 'ran-booster' ) ); ?>"<?php echo $ready ? '' : ' disabled="disabled"'; ?> aria-disabled="<?php echo $ready ? 'false' : 'true'; ?>"><?php esc_html_e( 'Look up', 'ran-booster' ); ?></button>
 							<?php if ( $return_branch_list_available ) { ?>
 								<button type="submit" name="return_branch_action" value="list_branches" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-return-branch-list data-ran-booster-busy-label="<?php echo esc_attr( __( 'Listing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Listing branches on the Git provider.', 'ran-booster' ) ); ?>"<?php echo $ready ? '' : ' disabled="disabled"'; ?> aria-disabled="<?php echo $ready ? 'false' : 'true'; ?>"><?php esc_html_e( 'List branches', 'ran-booster' ); ?></button>
@@ -2392,7 +2395,7 @@ final class ReleaseManagementDisplay {
 			: ( null !== $check ? 'notice-' . $check[0] : ( in_array( $code, array( 'installed_but_unmanaged', 'management_state_uncertain', 'installation_cleanup_failed', 'release_repository_conflict', 'repository_release_owner_exists', 'refresh_unchecked', 'refresh_rejected', 'switch_not_confirmed', 'switch_superseded' ), true )
 				? 'notice-warning'
 				: 'notice-error' ) );
-		$branch_error = ! $successful && $this->is_return_branch_field_error_code( $code );
+		$branch_error = ! $successful && self::is_return_branch_field_error_code( $code );
 		?>
 		<div<?php echo null === $check ? '' : ' data-feedback-key="' . esc_attr( $code ) . '" role="' . ( 'notice-error' === $tone ? 'alert' : 'status' ) . '"'; ?><?php echo $branch_error ? ' data-ran-booster-return-branch-error-code="' . esc_attr( $code ) . '"' : ''; ?> class="notice <?php echo esc_attr( $tone ); ?><?php echo \RAN\Admin\BoosterNoticeScope::is_booster_screen() ? ' inline' : ''; ?> ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( substr( $tone, 7 ) ); ?>"<?php echo $successful ? ' data-ran-booster-package-success' : ''; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( substr( $tone, 7 ) ); ?>" data-ran-booster-ui-notice-scope="global">
 		<?php if ( '' !== $title ) { ?>
@@ -2458,7 +2461,7 @@ final class ReleaseManagementDisplay {
 		);
 	}
 
-	private function is_return_branch_field_error_code( string $code ): bool {
+	public static function is_return_branch_field_error_code( string $code ): bool {
 		return in_array(
 			$code,
 			array(

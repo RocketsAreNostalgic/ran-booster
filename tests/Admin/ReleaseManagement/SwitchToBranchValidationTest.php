@@ -32,6 +32,7 @@ final class SwitchToBranchValidationTest extends TestCase {
 
 	#[After]
 	public function clean_word_press(): void {
+		unset( $_SERVER['HTTP_HX_REQUEST'] );
 		ReleaseManagementControls::configure_branch_lister( null, null );
 		ReleaseManagementFixture::reset_word_press();
 	}
@@ -71,7 +72,7 @@ final class SwitchToBranchValidationTest extends TestCase {
 		$nonce    = 'nonce-for-' . $tracking->nonce_action( 'return_to_branch', 'plugin', 'example/example.php', 3 );
 
 		// 1. Invalid branch syntax on no-JS Look up POST.
-		$invalid_url  = $controls->process_admin_post_request(
+		$invalid_url = $controls->process_admin_post_request(
 			'return_to_branch',
 			array(
 				'expected_type'            => 'plugin',
@@ -82,7 +83,8 @@ final class SwitchToBranchValidationTest extends TestCase {
 				'_wpnonce'                 => $nonce,
 			)
 		);
-		$_GET         = $this->query_of( $invalid_url );
+		$_GET        = $this->query_of( $invalid_url );
+		self::assertStringNotContainsString( '#ran-booster-advanced-source-settings', $invalid_url );
 		$invalid_html = $this->render_release_section( $controls, $package );
 		$_GET         = array();
 
@@ -107,9 +109,10 @@ final class SwitchToBranchValidationTest extends TestCase {
 				'_wpnonce'                 => $nonce,
 			)
 		);
-		$_GET                           = $this->query_of( $missing_url );
-		$missing_html                   = $this->render_release_section( $controls, $package );
-		$_GET                           = array();
+		self::assertStringNotContainsString( '#ran-booster-advanced-source-settings', $missing_url );
+		$_GET         = $this->query_of( $missing_url );
+		$missing_html = $this->render_release_section( $controls, $package );
+		$_GET         = array();
 
 		$this->assert_target_branch_field_error(
 			$missing_html,
@@ -117,7 +120,7 @@ final class SwitchToBranchValidationTest extends TestCase {
 		);
 		self::assertStringContainsString( 'name="target_branch" value="missing-branch"', $missing_html );
 
-		// 3. Wrong package type on no-JS Use branch preflight (package_type_mismatch).
+		// 3. Wrong package type on no-JS Use branch preflight (return_choose -> package_type_mismatch).
 		$tracking->return_lookup_result  = null;
 		$tracking->return_preview_result = array(
 			'successful' => false,
@@ -133,13 +136,78 @@ final class SwitchToBranchValidationTest extends TestCase {
 				'_wpnonce'                 => $nonce,
 			)
 		);
-		$_GET                            = $this->query_of( $choose_url );
-		$build_html                      = $this->render_release_section( $controls, $package );
-		$_GET                            = array();
+		self::assertStringNotContainsString( '#ran-booster-advanced-source-settings', $choose_url );
+		$_GET       = $this->query_of( $choose_url );
+		$build_html = $this->render_release_section( $controls, $package );
+		$_GET       = array();
 
 		$this->assert_target_branch_field_error(
 			$build_html,
 			'The selected branch holds a theme, not a plugin. Check the branch and subdirectory. No files were changed.'
+		);
+
+		// 4. Direct package_type_mismatch lookup failure also omits the fragment so autofocus works.
+		$tracking->return_lookup_result = array(
+			'successful' => false,
+			'code'       => 'package_type_mismatch',
+		);
+		$mismatch_url                   = $controls->process_admin_post_request(
+			'return_to_branch',
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'target_branch'            => 'theme-branch',
+				'return_branch_action'     => 'lookup',
+				'_wpnonce'                 => $nonce,
+			)
+		);
+		self::assertStringNotContainsString( '#ran-booster-advanced-source-settings', $mismatch_url );
+	}
+
+	public function test_htmx_fragment_render_omits_autofocus_while_full_page_render_keeps_it(): void {
+		$tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) );
+		$controls = ReleaseManagementFixture::controls( $tracking );
+		$package  = new PackageProjection( 'release_asset', 'plugin', 3, '', 'main' );
+		$nonce    = 'nonce-for-' . $tracking->nonce_action( 'return_to_branch', 'plugin', 'example/example.php', 3 );
+
+		$invalid_url = $controls->process_admin_post_request(
+			'return_to_branch',
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'target_branch'            => 'bad..branch',
+				'return_branch_action'     => 'lookup',
+				'_wpnonce'                 => $nonce,
+			)
+		);
+		$query       = $this->query_of( $invalid_url );
+
+		// Full-page render includes autofocus.
+		unset( $_SERVER['HTTP_HX_REQUEST'] );
+		$_GET           = $query;
+		$full_page_html = $this->render_release_section( $controls, $package );
+		$_GET           = array();
+		$this->assert_target_branch_field_error(
+			$full_page_html,
+			'Enter a valid Git branch name, or leave Target branch empty to use the repository’s default branch.',
+			true
+		);
+
+		// HTMX fragment render keeps ValidityIndicator and ARIA wiring but omits autofocus.
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		try {
+			$_GET      = $query;
+			$htmx_html = $this->render_release_section( $controls, $package );
+			$_GET      = array();
+		} finally {
+			unset( $_SERVER['HTTP_HX_REQUEST'] );
+		}
+		$this->assert_target_branch_field_error(
+			$htmx_html,
+			'Enter a valid Git branch name, or leave Target branch empty to use the repository’s default branch.',
+			false
 		);
 	}
 
@@ -153,7 +221,7 @@ final class SwitchToBranchValidationTest extends TestCase {
 			'code'       => 'provider_failed',
 		);
 
-		$failed_url  = $controls->process_admin_post_request(
+		$failed_url = $controls->process_admin_post_request(
 			'return_to_branch',
 			array(
 				'expected_type'            => 'plugin',
@@ -164,6 +232,7 @@ final class SwitchToBranchValidationTest extends TestCase {
 				'_wpnonce'                 => $nonce,
 			)
 		);
+		self::assertStringEndsWith( '#ran-booster-advanced-source-settings', $failed_url );
 		$_GET        = $this->query_of( $failed_url );
 		$failed_html = $this->render_release_section( $controls, $package );
 		$_GET        = array();
@@ -195,10 +264,11 @@ final class SwitchToBranchValidationTest extends TestCase {
 				'_wpnonce'                 => $nonce,
 			)
 		);
-		$_GET                           = $this->query_of( $ok_url );
-		$ok_html                        = $this->render_release_section( $controls, $package );
-		$_GET                           = array();
-		$ok_xpath                       = $this->xpath( $ok_html );
+		self::assertStringEndsWith( '#ran-booster-advanced-source-settings', $ok_url );
+		$_GET     = $this->query_of( $ok_url );
+		$ok_html  = $this->render_release_section( $controls, $package );
+		$_GET     = array();
+		$ok_xpath = $this->xpath( $ok_html );
 
 		self::assertFalse( $this->first_element( $ok_xpath, '//input[@id="ran-booster-return-target-branch"]' )->hasAttribute( 'aria-invalid' ) );
 		self::assertTrue( $this->first_element( $ok_xpath, '//p[@id="ran-booster-return-target-branch-error"]' )->hasAttribute( 'hidden' ) );
@@ -208,14 +278,14 @@ final class SwitchToBranchValidationTest extends TestCase {
 		self::assertSame( 'Branch develop found @ abcdef1.', trim( (string) $ok_xpath->evaluate( 'string(//p[@data-ran-booster-return-lookup-status])' ) ) );
 	}
 
-	private function assert_target_branch_field_error( string $html, string $expected_message ): void {
+	private function assert_target_branch_field_error( string $html, string $expected_message, bool $expect_autofocus = true ): void {
 		$xpath = $this->xpath( $html );
 
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//details[@id="ran-booster-switch-to-branch" and @open])' ) );
 
 		$input = $this->first_element( $xpath, '//input[@id="ran-booster-return-target-branch"]' );
 		self::assertSame( 'true', $input->getAttribute( 'aria-invalid' ) );
-		self::assertTrue( $input->hasAttribute( 'autofocus' ) );
+		self::assertSame( $expect_autofocus, $input->hasAttribute( 'autofocus' ) );
 		self::assertSame(
 			'ran-booster-return-target-branch-error ran-booster-release-return-branch-hint',
 			$input->getAttribute( 'aria-describedby' )

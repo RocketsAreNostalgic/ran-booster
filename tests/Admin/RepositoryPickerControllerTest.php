@@ -690,6 +690,67 @@ final class RepositoryPickerControllerTest extends TestCase {
 		self::assertArrayNotHasKey( 'repository', $result['data'] );
 	}
 
+	public function test_ajax_handle_resolves_public_and_credentialed_private_owner_repo_lookups(): void {
+		$provider   = $this->lookup_provider(
+			ProviderCode::parse( 'gh' ),
+			static function ( RepositoryLookupRequest $request ): RepositoryDescriptor {
+				$is_private = 'acme/private-plugin' === $request->locator;
+				if ( $is_private && null === $request->credential_id ) {
+					throw new ProviderRequestFailed( new ProviderFailure( 'repository_not_found_or_no_access', 404 ) );
+				}
+
+				return new RepositoryDescriptor(
+					ProviderCode::parse( 'gh' ),
+					$request->locator,
+					explode( '/', $request->locator, 2 )[1],
+					$is_private ? 'priv-1' : 'pub-1',
+					$is_private,
+					'main',
+					$request->credential_id
+				);
+			},
+			true
+		);
+		$controller = $this->controller( $provider, array( 'team_cred' ) );
+
+		// 1. Public org/repo resolves cleanly with Default / public repository.
+		$_POST  = array(
+			'provider'      => 'gh',
+			'mode'          => 'lookup',
+			'repository'    => 'acme/public-plugin',
+			'credential_id' => '',
+		);
+		$public = $controller->handle();
+		self::assertTrue( $public['success'] );
+		self::assertSame( 'acme/public-plugin', $public['data']['repository']['locator'] );
+		self::assertFalse( $public['data']['repository']['private'] );
+
+		// 2. Private org/repo with an explicit credential resolves cleanly.
+		$_POST   = array(
+			'provider'      => 'gh',
+			'mode'          => 'lookup',
+			'repository'    => 'acme/private-plugin',
+			'credential_id' => 'team_cred',
+		);
+		$private = $controller->handle();
+		self::assertTrue( $private['success'] );
+		self::assertSame( 'acme/private-plugin', $private['data']['repository']['locator'] );
+		self::assertTrue( $private['data']['repository']['private'] );
+		self::assertSame( 'team_cred', $private['data']['repository']['credential_id'] );
+
+		// 3. Private org/repo under Default / public repository fails closed with 404.
+		$_POST     = array(
+			'provider'      => 'gh',
+			'mode'          => 'lookup',
+			'repository'    => 'acme/private-plugin',
+			'credential_id' => '',
+		);
+		$anonymous = $controller->handle();
+		self::assertFalse( $anonymous['success'] );
+		self::assertSame( 404, $anonymous['status'] );
+		self::assertSame( 'repository_not_found_or_no_access', $anonymous['data']['reason'] );
+	}
+
 	public function test_lookup_401_and_expired_credentials_bind_to_credential_field_with_label_and_expiry(): void {
 		// 1. Local known-expired credential stops before any provider call.
 		$provider         = $this->lookup_provider(

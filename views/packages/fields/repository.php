@@ -89,11 +89,10 @@ if ( ! $repository_read_only && isset( $selected_provider_option ) && is_array( 
 	}
 }
 
-$repository_described_by            = $repository_read_only
+$repository_described_by = $repository_read_only
 	? 'ran-booster-repository-fixed-description'
 	: trim( ( $has_repository_error ? 'ran-booster-repository-name-error ' : '' ) . 'ran-booster-repository-name-help' );
-$repository_autofocus               = $has_repository_error && ! ( 'repository_not_found_or_no_access' === $repository_error_reason && $repository_update_uri_locked );
-$repository_picker_hidden_attribute = $repository_read_only && ! $provider_browse_available ? ' hidden' : '';
+$repository_autofocus    = $has_repository_error && ! ( 'repository_not_found_or_no_access' === $repository_error_reason && $repository_update_uri_locked );
 
 ?>
 <?php if ( $package_field_grid ) { ?>
@@ -104,12 +103,10 @@ $repository_picker_hidden_attribute = $repository_read_only && ! $provider_brows
 		<th scope="row"><label for="ran-booster-repository-name"><?php echo esc_html( $repository_label ); ?></label></th>
 		<td>
 <?php } ?>
-		<?php // An installed package keeps its repository: the input is read-only (still focusable and copyable) and lookup is disabled. ?>
-		<div class="ran-booster-repository-field">
+		<?php // An installed package keeps its repository: the input is read-only (still focusable and copyable) and lookup is omitted. ?>
+		<div class="ran-booster-repository-field<?php echo $repository_read_only ? ' ran-booster-repository-field--readonly' : ''; ?>">
 			<input id="ran-booster-repository-name" name="ran_booster[repository]" type="text" class="regular-text ran-booster-repository-input" placeholder="<?php esc_attr_e( 'owner/repo', 'ran-booster' ); ?>" value="<?php echo esc_attr( $repository_value ); ?>" maxlength="512" aria-describedby="<?php echo esc_attr( $repository_described_by ); ?>"<?php echo $repository_read_only ? ' readonly' : ' required'; ?><?php echo $repository_update_uri_locked ? ' data-ran-booster-update-uri-locked="1"' : ''; ?><?php echo $has_repository_error ? ' aria-invalid="true"' : ''; ?><?php echo $repository_autofocus ? ' autofocus' : ''; ?>>
-			<?php if ( $repository_read_only ) { ?>
-				<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' ran-booster-open-repository-picker' ); ?>" data-package-type="<?php echo esc_attr( $package_view->get_type() ); ?>" data-ran-booster-repository-locked<?php echo esc_attr( $repository_picker_hidden_attribute ); ?> disabled="disabled"><?php esc_html_e( 'Look up', 'ran-booster' ); ?></button>
-			<?php } else { ?>
+			<?php if ( ! $repository_read_only ) { ?>
 				<button type="submit" name="ran_booster[lookup]" value="1" formnovalidate class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' ran-booster-open-repository-picker' ); ?>" data-package-type="<?php echo esc_attr( $package_view->get_type() ); ?>" data-ran-booster-repository-lookup data-ran-booster-browse-available="<?php echo $provider_browse_available ? '1' : '0'; ?>"><?php esc_html_e( 'Look up', 'ran-booster' ); ?></button>
 			<?php } ?>
 		</div>

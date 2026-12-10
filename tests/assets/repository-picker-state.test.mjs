@@ -63,6 +63,7 @@ const updateRepositoryPickerAvailability = loadFunction(
 	{ __: (text) => text }
 );
 const normalizeInstallReturnState = loadFunction('normalizeInstallReturnState');
+const normalizeTrailingSlashOwner = loadFunction('normalizeTrailingSlashOwner');
 const buildCredentialActionUrl = loadFunction('buildCredentialActionUrl', {
 	window: {
 		location: {
@@ -279,7 +280,14 @@ test('a fixed Edit provider is a hidden input without options and never throws',
 	assert.equal(edit.input.value, 'gh');
 });
 
-test('a locked Edit lookup button stays disabled whatever the provider supports', () => {
+test('an Edit form without a Look up button is a clean no-op and any locked button stays disabled', () => {
+	assert.doesNotThrow(() =>
+		updateRepositoryPickerAvailability(
+			{ querySelector: () => null },
+			{ available: true, browse: true }
+		)
+	);
+
 	const attributes = new Set(['data-ran-booster-repository-locked']);
 	const button = {
 		disabled: true,
@@ -621,6 +629,7 @@ test('owner query with a credential chosen routes to accessible mode with owner,
 			repositoryInput: { value: currentRepo },
 			credentialInput: { value: currentCredential },
 		}),
+		normalizeTrailingSlashOwner,
 		runRepositoryLookup: (form) => lookupCalls.push(form),
 		loadRepositories: (form, mode, owner, credentialId, initialFilter) =>
 			loadCalls.push({ mode, owner, credentialId, initialFilter }),
@@ -829,5 +838,279 @@ test('a rate-limited lookup error uses the shared sentence on the browser clock'
 			'lookup'
 		),
 		'The credential lacks permission for this request.'
+	);
+});
+
+test('trailing-slash owner input routes to owner browse while malformed slash inputs stay in single-repository validation', () => {
+	assert.equal(
+		normalizeTrailingSlashOwner('RocketsAreNostalgic/'),
+		'RocketsAreNostalgic'
+	);
+	assert.equal(normalizeTrailingSlashOwner(' acme.org_1/ '), 'acme.org_1');
+	for (const nonTrailingOwner of [
+		'',
+		'acme',
+		'acme/plugin',
+		'/',
+		'/repo',
+		'owner//',
+		'a/b/c',
+		'owner/repo/',
+		'./',
+		'../',
+		'bad owner/',
+		'owner?x=1/',
+	]) {
+		assert.equal(
+			normalizeTrailingSlashOwner(nonTrailingOwner),
+			'',
+			nonTrailingOwner
+		);
+	}
+
+	const loadCalls = [];
+	const lookupCalls = [];
+	let currentRepo = '';
+	let currentCredential = '';
+	const state = { hasRunForValue: null, lastMode: null, lastProvider: '' };
+
+	const triggerLookupAction = loadNestedFunction('triggerLookupAction', {
+		getFormProvider: () => ({ code: 'gh', browse: true }),
+		formLookupElements: () => ({
+			repositoryInput: { value: currentRepo },
+			credentialInput: { value: currentCredential },
+		}),
+		normalizeTrailingSlashOwner,
+		runRepositoryLookup: () => lookupCalls.push(currentRepo),
+		loadRepositories: (form, mode, owner, credentialId, initialFilter) =>
+			loadCalls.push({ mode, owner, credentialId, initialFilter }),
+		getLookupState: () => state,
+		clearLookupStatus: () => {},
+		hideInlinePanel: () => {},
+		showInvalidFormatError: () => {},
+	});
+
+	const form = { setAttribute() {} };
+
+	currentRepo = 'RocketsAreNostalgic/';
+	currentCredential = '';
+	triggerLookupAction(form);
+
+	currentRepo = 'RocketsAreNostalgic/';
+	currentCredential = 'team_cred';
+	triggerLookupAction(form);
+
+	for (const malformed of [
+		'/',
+		'/repo',
+		'owner//',
+		'a/b/c',
+		'owner/repo/',
+		'./',
+		'../',
+		'bad owner/',
+	]) {
+		currentRepo = malformed;
+		currentCredential = '';
+		triggerLookupAction(form);
+		assert.equal(isValidRepositoryFormat(malformed), false, malformed);
+	}
+
+	assert.deepEqual(loadCalls, [
+		{
+			mode: 'public',
+			owner: 'RocketsAreNostalgic',
+			credentialId: '',
+			initialFilter: '',
+		},
+		{
+			mode: 'accessible',
+			owner: 'RocketsAreNostalgic',
+			credentialId: 'team_cred',
+			initialFilter: '',
+		},
+	]);
+	assert.deepEqual(lookupCalls, [
+		'/',
+		'/repo',
+		'owner//',
+		'a/b/c',
+		'owner/repo/',
+		'./',
+		'../',
+		'bad owner/',
+	]);
+});
+
+test('runRepositoryLookup forwards credential_id for public and private org/repo lookups and handles 404 failures', () => {
+	const requests = [];
+	const foundCalls = [];
+	const contextCalls = [];
+	const failureCalls = [];
+	const state = { hasRunForValue: null, lastMode: null, lastProvider: '' };
+	const identityInput = { value: '' };
+	const identitySourceInput = { value: 'manual' };
+	const branchInput = { value: '', dataset: {} };
+	const autoFilledInput = { value: '' };
+	const repositoryInput = { value: 'RocketsAreNostalgic/example-public' };
+	const credentialInput = { value: '' };
+	let nextResponse = null;
+	let nextOk = true;
+
+	const runRepositoryLookup = loadNestedFunction('runRepositoryLookup', {
+		__: (text) => text,
+		settings: { action: 'ran_booster_list_repositories', nonce: 'n1' },
+		requestSequence: 0,
+		singleLookupSequence: 0,
+		getFormProvider: () => ({ code: 'gh', browse: true }),
+		formLookupElements: () => ({
+			repositoryInput,
+			credentialInput,
+			repositoryError: null,
+			credentialError: null,
+		}),
+		getLookupState: () => state,
+		clearFieldValidityError: () => {},
+		hideInlinePanel: () => {},
+		isValidRepositoryFormat,
+		clearLookupStatus: () => {},
+		showInvalidFormatError: () => {},
+		showLookupBusy: () => {},
+		requestRepositoryList: (payload, onSuccess, onFailure) => {
+			requests.push(payload);
+			if (nextOk) {
+				onSuccess(nextResponse);
+			} else {
+				onFailure(nextResponse);
+			}
+		},
+		handleLookupFailure: (_form, _els, _provider, response) =>
+			failureCalls.push(response),
+		showLookupNoticeError: () => {},
+		dispatchRepositoryContextChanged: (_form, reason, extra) =>
+			contextCalls.push({ reason, extra }),
+		findFormControl: (_form, selector) => {
+			if (selector === '.ran-booster-provider-repository-id-input') {
+				return identityInput;
+			}
+			if (
+				selector ===
+				'.ran-booster-provider-repository-identity-source-input'
+			) {
+				return identitySourceInput;
+			}
+			if (selector === '.ran-booster-branch-input') {
+				return branchInput;
+			}
+			if (selector === '.ran-booster-branch-auto-filled-input') {
+				return autoFilledInput;
+			}
+			return null;
+		},
+		applyAutoFilledBranch: (input, branch, autoInput) => {
+			input.value = branch;
+			autoInput.value = branch;
+			return true;
+		},
+		notifyBranchAutoChange: () => {},
+		showLookupFound: () => foundCalls.push(repositoryInput.value),
+	});
+
+	const form = { setAttribute() {} };
+
+	// 1. Public lookup with Default / public repository (empty credential_id).
+	nextOk = true;
+	nextResponse = {
+		success: true,
+		data: {
+			mode: 'lookup',
+			repository: {
+				provider: 'gh',
+				locator: 'RocketsAreNostalgic/example-public',
+				provider_repository_id: '100',
+				default_branch: 'main',
+				private: false,
+			},
+		},
+	};
+	runRepositoryLookup(form);
+
+	// 2. Private lookup with an explicit selected credential.
+	repositoryInput.value = 'RocketsAreNostalgic/example-private';
+	credentialInput.value = 'team_cred';
+	nextOk = true;
+	nextResponse = {
+		success: true,
+		data: {
+			mode: 'lookup',
+			repository: {
+				provider: 'gh',
+				locator: 'RocketsAreNostalgic/example-private',
+				provider_repository_id: '200',
+				default_branch: 'develop',
+				private: true,
+			},
+		},
+	};
+	runRepositoryLookup(form);
+
+	// 3. Private lookup under Default / public repository fails with 404.
+	credentialInput.value = '';
+	nextOk = false;
+	nextResponse = {
+		success: false,
+		data: {
+			reason: 'repository_not_found_or_no_access',
+			field: 'repository',
+			message: 'Not found, or private.',
+		},
+	};
+	runRepositoryLookup(form);
+
+	assert.deepEqual(requests, [
+		{
+			action: 'ran_booster_list_repositories',
+			nonce: 'n1',
+			mode: 'lookup',
+			repository: 'RocketsAreNostalgic/example-public',
+			credential_id: '',
+			provider: 'gh',
+		},
+		{
+			action: 'ran_booster_list_repositories',
+			nonce: 'n1',
+			mode: 'lookup',
+			repository: 'RocketsAreNostalgic/example-private',
+			credential_id: 'team_cred',
+			provider: 'gh',
+		},
+		{
+			action: 'ran_booster_list_repositories',
+			nonce: 'n1',
+			mode: 'lookup',
+			repository: 'RocketsAreNostalgic/example-private',
+			credential_id: '',
+			provider: 'gh',
+		},
+	]);
+	assert.deepEqual(foundCalls, [
+		'RocketsAreNostalgic/example-public',
+		'RocketsAreNostalgic/example-private',
+	]);
+	assert.equal(identityInput.value, '200');
+	assert.equal(identitySourceInput.value, 'picker');
+	assert.equal(branchInput.value, 'develop');
+	assert.equal(contextCalls.length, 2);
+	assert.equal(failureCalls.length, 1);
+	assert.equal(
+		failureCalls[0].data.reason,
+		'repository_not_found_or_no_access'
+	);
+});
+
+test('server-rendered lookup errors seed lookup state so changing Repository access re-runs lookup', () => {
+	assert.match(
+		source,
+		/if\s*\(\s*hasServerRepoError\s*\|\|\s*hasServerCredError\s*\|\|\s*hasServerFound\s*\)\s*\{[\s\S]*initialState\.hasRunForValue =[\s\S]*initialState\.lastMode = 'lookup';[\s\S]*initialState\.lastProvider = initialProvider\.code;/
 	);
 });

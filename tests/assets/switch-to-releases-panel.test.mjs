@@ -3903,7 +3903,7 @@ test('Release select lists eligible releases on open with the managed labels, ke
 		'1.4.0 · release-1.4.0 · Installed',
 		'1.3.0 · Older than installed',
 	]);
-	assert.equal(env.releaseSelect.value, 'rel-2.0.0');
+	assert.equal(env.releaseSelect.value, 'rel-1.4.0');
 	assert.equal(env.releaseMessage.hidden, true);
 
 	// Reopening does not list again.

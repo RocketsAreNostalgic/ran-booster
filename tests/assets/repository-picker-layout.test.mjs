@@ -67,6 +67,10 @@ test('inline repository lookup panel uses tinted surface, one-line toolbar, and 
 		css,
 		/\.ran-booster-repository-picker__list:empty\s*\{[^}]*display:\s*none;/s
 	);
+	assert.match(
+		css,
+		/\.ran-booster-admin\s+\.ran-booster-settings-field\s+\.ran-booster-repository-field\.ran-booster-repository-field--readonly\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s
+	);
 });
 
 test('repository filter stays in flow and disables while results are unavailable', () => {

@@ -599,6 +599,23 @@
 		});
 	}
 
+	function normalizeTrailingSlashOwner(value) {
+		const trimmed = typeof value === 'string' ? value.trim() : '';
+		if (!trimmed.endsWith('/') || trimmed.length > 512) {
+			return '';
+		}
+		const owner = trimmed.slice(0, -1);
+		if (
+			owner === '' ||
+			owner === '.' ||
+			owner === '..' ||
+			!/^[A-Za-z0-9._-]+$/.test(owner)
+		) {
+			return '';
+		}
+		return owner;
+	}
+
 	function isBranchAutoFilled(branchInput, autoFilledInput) {
 		if (!branchInput) {
 			return false;
@@ -2712,17 +2729,19 @@
 			const credentialId = els.credentialInput
 				? els.credentialInput.value
 				: '';
+			const trailingOwner = normalizeTrailingSlashOwner(value);
 
-			if (value && value.includes('/')) {
+			if (value && value.includes('/') && !trailingOwner) {
 				runRepositoryLookup(form);
 				return;
 			}
 
-			if (value && provider.browse) {
+			const owner = trailingOwner || value;
+			if (owner && provider.browse) {
 				loadRepositories(
 					form,
 					credentialId ? 'accessible' : 'public',
-					value,
+					owner,
 					credentialId,
 					''
 				);
@@ -3370,11 +3389,33 @@
 				}
 				const els = formLookupElements(form);
 
-				// Sync customValidity when a server-rendered no-JS field error is already present on load.
-				if (
+				// Sync customValidity and lookup state when a server-rendered no-JS lookup result is already present on load.
+				const hasServerRepoError =
 					els.repositoryInput &&
-					els.repositoryInput.getAttribute('aria-invalid') ===
-						'true' &&
+					els.repositoryInput.getAttribute('aria-invalid') === 'true';
+				const hasServerCredError =
+					els.credentialInput &&
+					els.credentialInput.getAttribute('aria-invalid') === 'true';
+				const hasServerFound =
+					form.getAttribute('data-ran-booster-repository-found') ===
+					'1';
+				if (
+					hasServerRepoError ||
+					hasServerCredError ||
+					hasServerFound
+				) {
+					const initialState = getLookupState(form);
+					const initialProvider = getFormProvider(form);
+					if (initialProvider) {
+						initialState.hasRunForValue = els.repositoryInput
+							? els.repositoryInput.value.trim()
+							: '';
+						initialState.lastMode = 'lookup';
+						initialState.lastProvider = initialProvider.code;
+					}
+				}
+				if (
+					hasServerRepoError &&
 					typeof els.repositoryInput.setCustomValidity === 'function'
 				) {
 					const serverError =
@@ -3384,9 +3425,7 @@
 					dispatchRepositoryContextChanged(form, 'lookup');
 				}
 				if (
-					els.credentialInput &&
-					els.credentialInput.getAttribute('aria-invalid') ===
-						'true' &&
+					hasServerCredError &&
 					typeof els.credentialInput.setCustomValidity === 'function'
 				) {
 					const serverCredError =

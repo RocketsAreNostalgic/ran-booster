@@ -1,3 +1,9 @@
+.ran-booster-admin
+	.ran-booster-settings-field
+	.ran-booster-repository-field.ran-booster-repository-field--readonly {
+	grid-template-columns: minmax(0, 1fr);
+}
+
 .ran-booster-repository-lookup__status {
 	margin-block-start: var(--ran-booster-space-8);
 }

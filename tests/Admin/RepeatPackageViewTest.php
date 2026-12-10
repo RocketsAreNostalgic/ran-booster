@@ -1393,11 +1393,10 @@ final class RepeatPackageViewTest extends TestCase {
 			self::assertStringNotContainsString( ' required', $repository[1] );
 			self::assertStringContainsString( 'aria-describedby="ran-booster-repository-fixed-description"', $repository[1] );
 			self::assertSame( 1, substr_count( $edit_form, 'id="ran-booster-repository-name"' ) );
-			if ( 1 !== preg_match( '/<button type="button" class="[^"]*ran-booster-open-repository-picker"([^>]*)>Look up<\/button>/', $edit_form, $picker ) ) {
-				self::fail( 'The Edit form must render the lookup button.' );
-			}
-			self::assertStringContainsString( 'disabled="disabled"', $picker[1] );
-			self::assertStringContainsString( 'data-ran-booster-repository-locked', $picker[1] );
+			self::assertStringContainsString( 'class="ran-booster-repository-field ran-booster-repository-field--readonly"', $edit_form );
+			self::assertStringNotContainsString( 'ran-booster-open-repository-picker', $edit_form );
+			self::assertStringNotContainsString( 'data-ran-booster-repository-locked', $edit_form );
+			self::assertStringNotContainsString( '>Look up</button>', $edit_form );
 			self::assertStringNotContainsString( 'repository-link', $edit_form );
 			self::assertStringNotContainsString( 'target="_blank"', $this->fieldset_html( $edit_form ), 'The card no longer links the repository.' );
 
@@ -1434,6 +1433,7 @@ final class RepeatPackageViewTest extends TestCase {
 			self::assertMatchesRegularExpression( '/<select id="ran-booster-provider"(?![^>]*disabled)[^>]*>/', $create_form );
 			self::assertMatchesRegularExpression( '/ran-booster-open-repository-picker"(?![^>]*disabled)[^>]*>/', $create_form );
 			self::assertStringNotContainsString( ' readonly', $create_form );
+			self::assertStringNotContainsString( 'ran-booster-repository-field--readonly', $create_form );
 			self::assertStringNotContainsString( 'data-ran-booster-repository-locked', $create_form );
 			self::assertMatchesRegularExpression( '/<input id="ran-booster-repository-name" name="ran_booster\[repository\]"[^>]*required>/', $create_form );
 			self::assertMatchesRegularExpression( '/class="[^"]*ran-booster-open-repository-picker"[^>]*>[^<]+<\/button>/', $create_form );

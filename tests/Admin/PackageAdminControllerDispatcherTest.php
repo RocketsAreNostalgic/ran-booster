@@ -1272,14 +1272,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			'deployment_policy' => 'manual',
 		);
 		$dashboard = $this->createMock( Dashboard::class );
-		$dashboard->expects( self::once() )
-			->method( 'add_failure_message' )
-			->with(
-				self::callback(
-					static fn ( mixed $message ): bool => $message instanceof WP_Error
-						&& 'Enter a repository-relative subdirectory. Do not use a leading slash, empty path segments, or current-directory and parent-directory segments.' === $message->get_error_message()
-				)
-			);
+		$dashboard->expects( self::never() )->method( 'add_failure_message' );
 		$dashboard->expects( self::never() )->method( 'post_package_operation' );
 
 		$result = ( new PackageAdminController(
@@ -1290,6 +1283,13 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		) )->manage( $dashboard, 'edit-plugin', $request, true );
 
 		self::assertFalse( $result );
+		self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'] ?? null );
+		self::assertSame(
+			array(
+				'subdirectory' => 'Enter a repository-relative subdirectory. Do not use a leading slash, empty path segments, or current-directory and parent-directory segments.',
+			),
+			PackageAdminController::take_form_field_errors( 'edit:plugin' )
+		);
 		self::assertCount( 0, $provider->requests );
 	}
 

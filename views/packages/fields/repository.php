@@ -9,6 +9,8 @@
  * @var array<string, mixed>|null $selected_provider_option
  * @var array<string, mixed>|null $install_lookup_result
  * @var bool|null $repository_update_uri_locked
+ * @var array<string, string>|null $package_field_errors
+ * @var bool|null $package_field_errors_taken
  */
 
 defined( 'WPINC' ) || die;
@@ -16,15 +18,27 @@ defined( 'WPINC' ) || die;
 $package_field_grid           = isset( $package_field_layout ) && 'grid' === $package_field_layout;
 $repository_read_only         = isset( $repository_read_only ) && true === $repository_read_only;
 $repository_update_uri_locked = ! $repository_read_only && isset( $repository_update_uri_locked ) && true === $repository_update_uri_locked;
-$repository_label             = sprintf( /* translators: %1$s: Package type label, such as Plugin or Theme. */ __( '%1$s repository', 'ran-booster' ), $package_view->get_singular_label() );
+$repository_label             = $repository_read_only
+	? sprintf( /* translators: %1$s: Package type label, such as Plugin or Theme. */ __( '%1$s repository', 'ran-booster' ), $package_view->get_singular_label() )
+	: sprintf( /* translators: %1$s: Package type label, such as Plugin or Theme. */ __( '%1$s repository (required)', 'ran-booster' ), $package_view->get_singular_label() );
 
 $lookup_result           = ! $repository_read_only && isset( $install_lookup_result ) && is_array( $install_lookup_result ) ? $install_lookup_result : null;
 $lookup_data             = is_array( $lookup_result['data'] ?? null ) ? $lookup_result['data'] : array();
 $lookup_success          = is_array( $lookup_result ) && true === ( $lookup_result['success'] ?? false );
 $lookup_mode             = is_array( $lookup_result ) && is_string( $lookup_result['mode'] ?? null ) ? $lookup_result['mode'] : '';
-$has_repository_error    = is_array( $lookup_result ) && ! $lookup_success && 'repository' === ( $lookup_data['field'] ?? '' );
-$repository_error_reason = $has_repository_error && is_string( $lookup_data['reason'] ?? null ) ? $lookup_data['reason'] : '';
-$repository_error_text   = $has_repository_error && is_string( $lookup_data['message'] ?? null ) ? $lookup_data['message'] : '';
+$repository_submit_error = ! $repository_read_only
+	? ( ! empty( $package_field_errors_taken )
+		? ( isset( $package_field_errors ) && is_array( $package_field_errors ) && is_string( $package_field_errors['repository'] ?? null ) ? $package_field_errors['repository'] : '' )
+		: ( \RAN\Admin\PackageAdminController::take_form_field_error( 'create:' . $package_view->get_type(), 'repository' ) ?? '' ) )
+	: '';
+$has_repository_error    = ( is_array( $lookup_result ) && ! $lookup_success && 'repository' === ( $lookup_data['field'] ?? '' ) )
+	|| '' !== $repository_submit_error;
+$repository_error_reason = is_array( $lookup_result ) && ! $lookup_success && 'repository' === ( $lookup_data['field'] ?? '' ) && is_string( $lookup_data['reason'] ?? null )
+	? $lookup_data['reason']
+	: '';
+$repository_error_text   = is_array( $lookup_result ) && ! $lookup_success && 'repository' === ( $lookup_data['field'] ?? '' ) && is_string( $lookup_data['message'] ?? null )
+	? $lookup_data['message']
+	: $repository_submit_error;
 $has_status_message      = is_array( $lookup_result )
 	&& ( ( $lookup_success && 'lookup' === $lookup_mode )
 		|| ( ! $lookup_success && ! in_array( $lookup_data['field'] ?? '', array( 'repository', 'credential' ), true ) && is_string( $lookup_data['message'] ?? null ) && '' !== $lookup_data['message'] ) );

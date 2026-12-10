@@ -20,6 +20,7 @@ final class PackageFieldsLocalisationTest extends TestCase {
 				"Managed package type singular label\004Plugin" => 'Extension',
 				"Managed package type singular label\004Theme" => 'Habillage',
 				'%1$s repository'              => 'Dépôt %1$s',
+				'%1$s repository (required)'   => 'Dépôt %1$s (obligatoire)',
 				'Look up'                      => 'Rechercher',
 				'owner/repo'                   => 'propriétaire/dépôt',
 				'Git provider'                 => 'Fournisseur de dépôt',
@@ -102,7 +103,7 @@ final class PackageFieldsLocalisationTest extends TestCase {
 			)
 		);
 
-		self::assertStringContainsString( 'grid' === $layout ? 'Dépôt Extension' : 'Dépôt Habillage', $repository );
+		self::assertStringContainsString( 'grid' === $layout ? 'Dépôt Extension (obligatoire)' : 'Dépôt Habillage (obligatoire)', $repository );
 		self::assertStringContainsString( '>Rechercher</button>', $repository );
 		self::assertStringContainsString( 'placeholder="propriétaire/dépôt"', $repository );
 		self::assertStringContainsString( 'name="ran_booster[repository]"', $repository );

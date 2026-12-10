@@ -123,8 +123,9 @@ bytes; zero new mounted component families).
   `.ran-booster-release-track-control`), with an owner-approved inline
   `StatusBadge` pill (`data-ran-booster-toggle-status`, `role="status"`) beside
   the switch inside `.ran-booster-settings__switch-row` reading `"Off"` (`none`
-  intent), `"On"` (`stable` intent tinted with `--wp-admin-theme-color`), or
-  `"Saving…"` (`informational` intent while submitting; `#1638` / `#1637`). Its
+  intent) or `"On"` (`stable` intent tinted with `--wp-admin-theme-color`) as
+  the selection changes on all three surfaces, plus `"Saving…"` (`informational`
+  intent) while submitting on managed Releases edit (`#1638` / `#1637`). Its
   disclosure summary reads `"Stable track"` or `"Preview track"` (or `"Unknown"`
   when status is unavailable). On managed Releases edit, its hint reads `"Adds
   alpha, beta and release-candidate builds to the releases below and to update
@@ -1630,7 +1631,8 @@ they apply to, and keeps Save and Apply in one predictable place.
     `repository_identity_conflict` applies after a successful check, and a live
     `different` confirmation disables `Review release`, `Update to %s`, and
     `Switch to branch` with `aria-describedby` pointing at that rendered
-    notice. Single-package Releases identity mismatch
+    notice. When emitted by the release updater or returned as a typed failure
+    by the provider, single-package Releases identity mismatch
     (`repository_identity_changed`) is persisted by
     `ManagedReleaseTargetRegistrar`, surfaced by `NativeReleaseTrackingFacade`
     on inspection/preflight and refresh (qualifying matching
@@ -1638,9 +1640,13 @@ they apply to, and keeps Save and Apply in one predictable place.
     preserved in `SupportReport` (`last_check_code`), and projected by
     `PackageStatusProjection::release_readiness()` as a Gate 1
     (`repository_access`) error (`0 of 8 ready`, `"The live repository no
-    longer matches the saved repository identity."`, `#1705`); mutating-action
-    disabling on Releases continues to follow a live `different` confirmation.
-    `Check now`, `Save`, and `Stop managing` stay enabled throughout.
+    longer matches the saved repository identity."`, `#1705`). Live GitHub
+    emission pairs with the `ran/wp-release-updater` `1.0.0-beta.27` /
+    `ran/booster-github-provider` `1.0.0-beta.33` uptake (`#1472` / `#1662`);
+    the currently pinned `1.0.0-beta.26` / `1.0.0-beta.32` stack does not yet
+    emit `repository_identity_changed` live. Mutating-action disabling on
+    Releases continues to follow a live `different` confirmation. `Check now`,
+    `Save`, and `Stop managing` stay enabled throughout.
 12. Push-to-Deploy card footer band
     (`.ran-booster-card-footer.ran-booster-repository-webhook-management__actions`):
     sits at the bottom of the Repository page's **Push-to-Deploy** card with
@@ -1761,11 +1767,13 @@ confirmation opens in the shared `@wordpress/ui` `Dialog` (`#1656` / `#1652`):
   `confirm_older_release` server-side on downgrades), any optional matching
   release target with its own consent checkbox and button when switching to
   latest, and a standard end-aligned dialog footer (`[Cancel] [Confirm]`).
-  Without JavaScript (or if the shared dialog runtime is unavailable),
-  submitting `Use releases` falls back to the server-rendered inline Step 2
-  confirmation inside `[data-ran-booster-switch-releases-step="confirm"]` with
-  the same summary, native `required` consent checkbox, primary confirm submit,
-  and `Cancel`.
+  Without JavaScript (or if the shared dialog runtime fails to open after
+  selecting a release), submitting `Use releases` falls back to the
+  server-rendered inline Step 2 confirmation inside
+  `[data-ran-booster-switch-releases-step="confirm"]`, which recomputes the
+  latest eligible release (plus any matching-release target) and still requires
+  checking the native `required` consent checkbox before submitting, alongside
+  `Cancel`.
 - **Open-panel locking & changed-repository disabling:** While **Switch to
   releases** is open, Branch's Update source footer `Reinstall` button and
   **Branch readiness** `Check now` stay visible and disabled

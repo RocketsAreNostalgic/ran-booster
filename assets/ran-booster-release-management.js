@@ -482,6 +482,10 @@ const mountDisclosure = (host) =>
 		})
 	);
 
+// Dialog footers read [Cancel] [Action]; Cancel is the minimal neutral Button.
+const DIALOG_CANCEL_BUTTON_CLASS =
+	'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-neutral is-minimal';
+
 // The shared anonymous rate-limit hint from the server: its sentence and a link to the lookup card.
 const appendLookupHint = (target, hint) => {
 	if (!target || !hint || !hint.text || !hint.link || !hint.url) {
@@ -1065,9 +1069,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		footer.className = 'ran-booster-switch-dialog__actions';
 		const cancel = document.createElement('button');
 		cancel.type = 'button';
-		cancel.className = review.className;
-		cancel.classList?.remove?.('is-solid');
-		cancel.classList?.add?.('is-outline');
+		cancel.className = DIALOG_CANCEL_BUTTON_CLASS;
 		cancel.textContent = __('Cancel', 'ran-booster');
 		footer.append(cancel);
 		chosenHost.append(body, footer);
@@ -3536,7 +3538,8 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		submitter,
 		payload,
 		expectedChannel,
-		expectedChoice
+		expectedChoice,
+		isLatest = true
 	) {
 		const { __, sprintf } = wp.i18n;
 		const _x = wp.i18n._x || ((text) => text);
@@ -3572,7 +3575,14 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 
 		let versionText = '';
-		if (installedVersion && releaseVersion) {
+		if (installedVersion && releaseVersion && !isLatest) {
+			versionText = sprintf(
+				/* translators: 1: currently installed version, 2: release version chosen in the Release select. */
+				__('Installed: %1$s. Selected release: %2$s.', 'ran-booster'),
+				installedVersion,
+				releaseVersion
+			);
+		} else if (installedVersion && releaseVersion) {
 			versionText = sprintf(
 				/* translators: 1: currently installed version, 2: published release version to install. */
 				__(
@@ -3589,7 +3599,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				releaseVersion
 			);
 		}
-		const matching = payload?.matching_release;
+		const matching = isLatest ? payload?.matching_release : null;
 		const matchingRelationship =
 			matching?.version_relationship || matching?.relationship || '';
 		const hasMatching = Boolean(
@@ -3603,16 +3613,23 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			installedVersion
 		);
 		const extraIsOlder = hasMatching && matchingRelationship === 'older';
+		/* translators: %s: release version to install. */
+		const sameLabel = __('Install the %s release', 'ran-booster');
+		let olderLabel;
+		let newerLabel;
+		if (isLatest) {
+			/* translators: %s: release version to install. */
+			olderLabel = __('Install %s (latest)', 'ran-booster');
+			/* translators: %s: release version to install. */
+			newerLabel = __('Upgrade to %s (latest)', 'ran-booster');
+		} else {
+			/* translators: %s: release version to install. */
+			olderLabel = _x('Install %s', 'release version', 'ran-booster');
+			/* translators: %s: selected release version. */
+			newerLabel = __('Upgrade to %s', 'ran-booster');
+		}
 		const confirmLabel = sprintf(
-			relationshipValue(
-				relationship,
-				/* translators: %s: release version to install. */
-				__('Install the %s release', 'ran-booster'),
-				/* translators: %s: release version to install. */
-				__('Install %s (latest)', 'ran-booster'),
-				/* translators: %s: release version to install. */
-				__('Upgrade to %s (latest)', 'ran-booster')
-			),
+			relationshipValue(relationship, sameLabel, olderLabel, newerLabel),
 			releaseVersion
 		);
 
@@ -3780,7 +3797,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const footer = document.createElement('div');
 		footer.className = 'ran-booster-switch-dialog__actions';
 		const cancelButton = createSwitchButton(
-			OUTLINE_BUTTON_CLASS,
+			DIALOG_CANCEL_BUTTON_CLASS,
 			'data-ran-booster-switch-dialog-cancel',
 			__('Cancel', 'ran-booster')
 		);
@@ -4006,9 +4023,15 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				if (!url || !nonce) {
 					return null;
 				}
+				const release = selectedSwitchRelease(
+					form.closest?.(
+						'[data-ran-booster-switch-to-releases-panel]'
+					)
+				);
 				return {
 					url,
 					channel,
+					release,
 					fields: {
 						action:
 							form.getAttribute(
@@ -4016,6 +4039,12 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 							) || 'ran_booster_release_switch_preflight',
 						release_channel: channel,
 						switch_release_choice: 'latest',
+						...(release
+							? {
+									release_id: String(release.release_id),
+									release_tag: release.tag,
+								}
+							: {}),
 						_wpnonce: nonce,
 					},
 				};
@@ -4045,12 +4074,30 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				) {
 					return;
 				}
+				const { release } = request;
+				if (
+					release &&
+					(data.release_identity !== String(release.release_id) ||
+						data.release_tag !== release.tag)
+				) {
+					showSwitchPreflightError(form, null);
+					return;
+				}
+				const isLatest = !release || release.latest_eligible === true;
 				openSwitchConfirmationDialog(
 					form,
 					submitter,
 					data,
 					request.channel,
-					'latest'
+					isLatest
+						? 'latest'
+						: relationshipValue(
+								data.version_relationship,
+								'installed',
+								'older',
+								'latest'
+							),
+					isLatest
 				);
 			},
 		});
@@ -4391,7 +4438,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const footer = document.createElement('div');
 		footer.className = 'ran-booster-switch-dialog__actions';
 		const cancel = createSwitchButton(
-			OUTLINE_BUTTON_CLASS,
+			DIALOG_CANCEL_BUTTON_CLASS,
 			'data-ran-booster-switch-dialog-cancel',
 			__('Cancel', 'ran-booster')
 		);
@@ -5346,10 +5393,17 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				const __ =
 					(typeof wp !== 'undefined' && wp?.i18n?.__) ||
 					((text) => text);
-				const pendingMessage = __(
-					'Not checked yet for the selected release track. Select Recheck to check.',
-					'ran-booster'
-				);
+				const pendingMessage =
+					panel.getAttribute?.('data-ran-booster-switch-check-url') &&
+					typeof window.fetch === 'function'
+						? __(
+								'Checking the selected release track…',
+								'ran-booster'
+							)
+						: __(
+								'Not checked yet for the selected release track. Select Recheck to check.',
+								'ran-booster'
+							);
 				const pendingStates = new Set(['is-pending']);
 				const nextRows = rows.map((row) => {
 					const key =
@@ -5386,11 +5440,209 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 	}
 
-	async function runSwitchReadinessCheck(panel, options = {}) {
+	// The Release select lists what Use releases can install on the chosen
+	// track, filtered as the server's switch preflight filters it.
+	const switchReleaseCandidates = new WeakMap();
+
+	function switchReleaseParts(panel) {
+		const field = panel?.querySelector?.(
+			'[data-ran-booster-switch-release-field]'
+		);
+		const select = field?.querySelector?.(
+			'[data-ran-booster-switch-release-select]'
+		);
+		const message = field?.querySelector?.(
+			'[data-ran-booster-switch-release-message]'
+		);
+		return field && select ? { field, select, message } : null;
+	}
+
+	function isSwitchReleaseCandidate(candidate, channel) {
+		return Boolean(
+			candidate &&
+			typeof candidate === 'object' &&
+			!(channel === 'stable' && candidate.prerelease === true) &&
+			candidate.release_id &&
+			typeof candidate.tag === 'string' &&
+			candidate.tag &&
+			typeof candidate.version === 'string' &&
+			candidate.version &&
+			['newer', 'same', 'older'].includes(
+				candidate.version_relationship
+			) &&
+			candidate.zip_count === 1 &&
+			typeof candidate.artifact_identity === 'string' &&
+			candidate.artifact_identity &&
+			/^[a-f0-9]{64}$/.test(candidate.artifact_sha256 || '')
+		);
+	}
+
+	function switchReleaseOptionLabel(candidate) {
+		const { __ } = wp.i18n;
+		let choiceName = '';
+		if (candidate.latest_eligible === true) {
+			choiceName = candidate.prerelease
+				? __('Latest pre-release', 'ran-booster')
+				: __('Latest stable', 'ran-booster');
+		} else if (candidate.prerelease) {
+			choiceName = __('Pre-release', 'ran-booster');
+		}
+		const marker = relationshipValue(
+			candidate.version_relationship,
+			__('Installed', 'ran-booster'),
+			__('Older than installed', 'ran-booster'),
+			__('Newer than installed', 'ran-booster')
+		);
+		const tag =
+			candidate.tag.replace(/^v/i, '') === candidate.version
+				? ''
+				: candidate.tag;
+		return [candidate.version, tag, choiceName, marker]
+			.filter(Boolean)
+			.join(' · ');
+	}
+
+	function setSwitchReleaseMessage(parts, text) {
+		if (parts.message) {
+			parts.message.textContent = text;
+			parts.message.hidden = !text;
+		}
+	}
+
+	// The release the select names, or null for the server's latest eligible.
+	function selectedSwitchRelease(panel) {
+		const parts = switchReleaseParts(panel);
+		if (!parts || parts.field.hidden || parts.select.disabled) {
+			return null;
+		}
+		return (
+			(switchReleaseCandidates.get(parts.select) || []).find(
+				(candidate) =>
+					String(candidate.release_id) === parts.select.value
+			) || null
+		);
+	}
+
+	async function loadSwitchReleases(panel) {
+		const parts = switchReleaseParts(panel);
+		const url =
+			parts?.field.getAttribute('data-ran-booster-switch-list-url') || '';
+		if (!parts || !url || typeof window.fetch !== 'function') {
+			return false;
+		}
+		const { __ } = wp.i18n;
+		const { field, select } = parts;
+		const switchForm = panel.querySelector?.(
+			'.ran-booster-release-switch-form'
+		);
+		const channel = switchForm
+			? getSelectedReleaseChannel(switchForm)
+			: 'stable';
+		let nonces = {};
+		try {
+			nonces =
+				JSON.parse(
+					field.getAttribute('data-ran-booster-switch-list-nonces') ||
+						'{}'
+				) || {};
+		} catch {
+			nonces = {};
+		}
+		const nonce =
+			typeof nonces[channel] === 'string' ? nonces[channel] : '';
+		if (!nonce) {
+			return false;
+		}
+		// A later toggle or Recheck supersedes this request.
+		const sequence = String(
+			Number(field.dataset.ranBoosterSwitchListSequence || '0') + 1
+		);
+		field.dataset.ranBoosterSwitchListSequence = sequence;
+		const previous =
+			select.dataset.ranBoosterSwitchListChannel === channel
+				? select.value
+				: '';
+		switchReleaseCandidates.delete(select);
+		const loading = document.createElement('option');
+		loading.value = '';
+		loading.textContent = __('Loading releases…', 'ran-booster');
+		select.replaceChildren(loading);
+		select.disabled = true;
+		select.setAttribute('aria-busy', 'true');
+		setSwitchReleaseMessage(parts, '');
+		field.hidden = false;
+
+		const { failed, payload } = await postPreflightRequest(url, {
+			action: 'ran_booster_managed_release_list_candidates',
+			view_source: 'branch',
+			expected_type:
+				panel.getAttribute?.('data-ran-booster-switch-type') || '',
+			expected_identifier:
+				panel.getAttribute?.('data-ran-booster-switch-identifier') ||
+				'',
+			expected_source_revision:
+				panel.getAttribute?.('data-ran-booster-switch-revision') || '',
+			release_channel: channel,
+			_wpnonce: nonce,
+		});
 		if (
-			!panel ||
-			panel.dataset?.ranBoosterSwitchReadinessChecking === '1'
+			field.dataset.ranBoosterSwitchListSequence !== sequence ||
+			(switchForm && getSelectedReleaseChannel(switchForm) !== channel)
 		) {
+			return true;
+		}
+		select.removeAttribute('aria-busy');
+		select.dataset.ranBoosterSwitchListChannel = channel;
+		if (failed || !payload || payload.successful !== true) {
+			select.replaceChildren();
+			const rateLimit = payload?.data?.rate_limit;
+			setSwitchReleaseMessage(
+				parts,
+				rateLimit && typeof rateLimit === 'object'
+					? rateLimitMessage(rateLimit)
+					: __("Releases couldn't be loaded.", 'ran-booster')
+			);
+			return true;
+		}
+		const releases = (
+			Array.isArray(payload.data?.candidates)
+				? payload.data.candidates
+				: []
+		).filter((candidate) => isSwitchReleaseCandidate(candidate, channel));
+		if (releases.length === 0) {
+			select.replaceChildren();
+			field.hidden = true;
+			return true;
+		}
+		switchReleaseCandidates.set(select, releases);
+		select.replaceChildren(
+			...releases.map((candidate) => {
+				const option = document.createElement('option');
+				option.value = String(candidate.release_id);
+				option.textContent = switchReleaseOptionLabel(candidate);
+				return option;
+			})
+		);
+		const preferred =
+			releases.find(
+				(candidate) => String(candidate.release_id) === previous
+			) ||
+			releases.find((candidate) => candidate.latest_eligible === true) ||
+			releases[0];
+		select.value = String(preferred.release_id);
+		select.disabled = false;
+		return true;
+	}
+
+	async function runSwitchReadinessCheck(panel, options = {}) {
+		if (!panel) {
+			return false;
+		}
+		if (panel.dataset?.ranBoosterSwitchReadinessChecking === '1') {
+			// A track toggle checks again once the superseded check returns.
+			if (options.queueIfBusy) {
+				panel.dataset.ranBoosterSwitchCheckQueued = '1';
+			}
 			return false;
 		}
 		const url =
@@ -5473,12 +5725,15 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			}
 			syncUseReleasesState();
 		}
-
-		if (
+		const stale =
 			(switchForm && getSelectedReleaseChannel(switchForm) !== channel) ||
 			String(Number(panel.dataset.ranBoosterSwitchCheckToken || '0')) !==
-				checkToken
-		) {
+				checkToken;
+		if (panel.dataset.ranBoosterSwitchCheckQueued === '1') {
+			delete panel.dataset.ranBoosterSwitchCheckQueued;
+			return runSwitchReadinessCheck(panel);
+		}
+		if (stale) {
 			return true;
 		}
 
@@ -5635,6 +5890,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 							runSwitchReadinessCheck(panel, {
 								triggerButton: event.submitter || null,
 							});
+							loadSwitchReleases(panel);
 							return;
 						}
 					}
@@ -5680,6 +5936,8 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 							: event.target.value === 'prerelease'
 					);
 					resetSwitchCheckStateForChannelChange(panel);
+					runSwitchReadinessCheck(panel, { queueIfBusy: true });
+					loadSwitchReleases(panel);
 				}
 			});
 			const panelChannelInput = panel.querySelector?.(
@@ -5767,6 +6025,13 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					) === 'true'
 				) {
 					return;
+				}
+				if (
+					switchReleaseParts(panel) &&
+					!switchReleaseParts(panel).field.dataset
+						.ranBoosterSwitchListSequence
+				) {
+					loadSwitchReleases(panel);
 				}
 				if (
 					panel.dataset.ranBoosterSwitchReleasesHasKept === '1' ||

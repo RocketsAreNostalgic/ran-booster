@@ -1676,7 +1676,13 @@ final class ReleaseManagementControls {
 	public function process_switch_preflight_request( array $request ): array {
 		$channel = $this->release_channel_from( $request );
 		$choice  = $request['switch_release_choice'] ?? 'latest';
-		if ( ! in_array( $choice, array( 'latest', 'installed', 'older' ), true ) || '' === $channel ) {
+		// The Release select names one listed release; omitted, the latest eligible one is offered.
+		$raw_id     = is_string( $request['release_id'] ?? null ) ? wp_unslash( $request['release_id'] ) : '';
+		$raw_tag    = is_string( $request['release_tag'] ?? null ) ? wp_unslash( $request['release_tag'] ) : '';
+		$chosen_id  = $this->bounded_release_token( $raw_id, 191 );
+		$chosen_tag = $this->bounded_release_token( $raw_tag, 128 );
+		if ( ! in_array( $choice, array( 'latest', 'installed', 'older' ), true ) || '' === $channel
+			|| ( ( '' !== $raw_id || '' !== $raw_tag ) && ( '' === $chosen_id || '' === $chosen_tag ) ) ) {
 			return $this->preflight_error_payload( 'invalid_request' );
 		}
 		$validated = $this->validate_preflight_request( $request, 'preflight', 'enable', $channel );
@@ -1692,11 +1698,11 @@ final class ReleaseManagementControls {
 			return $this->preflight_error_payload( $blocker );
 		}
 
-		return $this->switch_choices( $type, $identifier, $revision, $channel, $status, wp_create_nonce( $validated['mutation_action'] ) );
+		return $this->switch_choices( $type, $identifier, $revision, $channel, $status, wp_create_nonce( $validated['mutation_action'] ), $chosen_id, $chosen_tag );
 	}
 
 	/** @return array{successful:true,code:string,data:SwitchOption&array{matching_release?:(SwitchOption&array{relationship:'same'|'older'})}}|SwitchError */
-	private function switch_choices( string $type, string $identifier, int $revision, string $channel, ReleaseTrackingStatus $status, string $enable_nonce ): array {
+	private function switch_choices( string $type, string $identifier, int $revision, string $channel, ReleaseTrackingStatus $status, string $enable_nonce, string $chosen_id = '', string $chosen_tag = '' ): array {
 		if ( ! in_array( $channel, array( 'stable', 'prerelease' ), true ) ) {
 			return $this->preflight_error_payload( 'invalid_request' );
 		}
@@ -1722,6 +1728,7 @@ final class ReleaseManagementControls {
 			return $this->preflight_error_payload( 'release_selection_changed' );
 		}
 		$latest          = null;
+		$chosen          = null;
 		$match           = null;
 		$newest_older    = null;
 		$skipped_version = '';
@@ -1767,6 +1774,9 @@ final class ReleaseManagementControls {
 			if ( true === ( $candidate['latest_eligible'] ?? null ) ) {
 				$latest = $option;
 			}
+			if ( '' !== $chosen_id && $id === $chosen_id && $tag === $chosen_tag ) {
+				$chosen = $option;
+			}
 			if ( null === $match && 'same' === $relation ) {
 				$match                 = $option;
 				$match['relationship'] = 'same';
@@ -1779,6 +1789,17 @@ final class ReleaseManagementControls {
 		}
 		if ( null === $latest ) {
 			return $this->preflight_error_payload( 'release_unavailable', '' === $skipped_reason ? 'no_releases' : $skipped_reason, $skipped_version );
+		}
+		if ( '' !== $chosen_id && null === $chosen ) {
+			return $this->preflight_error_payload( 'release_selection_changed' );
+		}
+		if ( null !== $chosen && $chosen['release_identity'] !== $latest['release_identity'] ) {
+			// An explicitly chosen earlier release is confirmed on its own.
+			return array(
+				'successful' => true,
+				'code'       => 'ready',
+				'data'       => $chosen,
+			);
 		}
 		if ( '' !== $skipped_version && 1 === ReleaseVersion::compare( $skipped_version, $latest['release_version'] ) ) {
 			$latest['fallback_message'] = $this->display->switch_fallback_message( $skipped_reason, $skipped_version );

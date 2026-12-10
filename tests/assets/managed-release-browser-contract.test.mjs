@@ -939,6 +939,9 @@ for (const [relationship, version, label] of [
 				(node) => node.type === 'submit'
 			);
 			assert.equal(submit.disabled, true);
+			// Waiting for consent, the action stays a (disabled) primary Button.
+			assert.equal(submit.classList.contains('is-solid'), true);
+			assert.equal(submit.classList.contains('is-outline'), false);
 			consent.checked = true;
 			await consent.dispatch('change');
 			assert.equal(submit.disabled, false);
@@ -2855,7 +2858,7 @@ test('footer review button outside managed browser stays visible and disabled wi
 	assert.equal(harness.requests.length, 1);
 });
 
-test('review dialog keeps Cancel secondary when footer Review is primary for a newer release', async () => {
+test('review dialog footer reads minimal neutral Cancel then the primary action for a newer release', async () => {
 	const harness = createHarness([
 		...installedAndNewer,
 		readyResponse('3.0.0', 'newer', {
@@ -2889,8 +2892,17 @@ test('review dialog keeps Cancel secondary when footer Review is primary for a n
 	);
 	assert.ok(cancel);
 	assert.ok(submit);
-	assert.equal(cancel.classList.contains('is-outline'), true);
-	assert.equal(cancel.classList.contains('is-solid'), false);
+	assert.deepEqual(
+		dialog.options.footer.children.map((node) => node.textContent),
+		['Cancel', submit.textContent]
+	);
+	const cancelClasses = cancel.className.split(/\s+/);
+	assert.ok(cancelClasses.includes('ran-wp-ui-button'));
+	assert.ok(cancelClasses.includes('is-neutral'));
+	assert.ok(cancelClasses.includes('is-minimal'));
+	for (const token of ['is-brand', 'is-outline', 'is-solid']) {
+		assert.equal(cancelClasses.includes(token), false, token);
+	}
 	assert.equal(submit.classList.contains('is-solid'), true);
 	assert.equal(submit.classList.contains('is-outline'), false);
 });

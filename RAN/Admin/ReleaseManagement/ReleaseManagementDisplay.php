@@ -485,6 +485,11 @@ final class ReleaseManagementDisplay {
 		$preflight_action           = ! $switch_blocked && $has_check_nonces
 			? 'ran_booster_release_switch_preflight'
 			: null;
+		$list_nonces                = array(
+			'stable'     => (string) ( $nonce_actions['branch_list_stable'] ?? '' ),
+			'prerelease' => (string) ( $nonce_actions['branch_list_prerelease'] ?? '' ),
+		);
+		$has_release_select         = null !== $preflight_action && '' !== $list_nonces['stable'] && '' !== $list_nonces['prerelease'];
 		$track_form_id              = 'ran-booster-release-track-form';
 		$branch_view_url            = add_query_arg( array( 'source_view' => 'branch' ), $settings_url );
 		$cancel_href                = $branch_view_url . '#ran-booster-advanced-source-settings';
@@ -670,6 +675,15 @@ final class ReleaseManagementDisplay {
 								</div>
 							<?php } ?>
 							<?php $this->render_release_track_settings( 'branch', $toggle_disabled, $effective_channel, $package, $track_nonce_action, $track_form_id, $preflight_action, $preflight_nonces, $status, array() ); ?>
+							<?php if ( $has_release_select ) { ?>
+								<div class="ran-booster-release-picker-field ran-booster-switch-release-field hide-if-no-js" data-ran-booster-switch-release-field data-ran-booster-switch-list-url="<?php echo esc_url( admin_url( 'admin-ajax.php' ) ); ?>" data-ran-booster-switch-list-nonces="<?php echo esc_attr( (string) wp_json_encode( $list_nonces ) ); ?>" hidden>
+									<label for="ran-booster-switch-release-select"><?php esc_html_e( 'Release', 'ran-booster' ); ?></label>
+									<div class="ran-booster-release-picker-field__row">
+										<select id="ran-booster-switch-release-select" aria-describedby="ran-booster-switch-release-message" data-ran-booster-switch-release-select disabled></select>
+									</div>
+									<p id="ran-booster-switch-release-message" class="description" aria-live="polite" data-ran-booster-switch-release-message hidden></p>
+								</div>
+							<?php } ?>
 							<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" role="alert" data-ran-booster-switch-fail-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"<?php echo '' === $fail_line ? ' hidden' : ''; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-switch-fail-notice-message><?php echo esc_html( $fail_line ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
 							<div class="ran-booster-readiness-actions ran-booster-switch-releases__check-row">
 								<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-switch-check-form" data-ran-booster-switch-check-form>

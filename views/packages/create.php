@@ -131,7 +131,7 @@ $provider_code                       = isset( $submitted_package['provider'] ) &
 	? sanitize_key( wp_unslash( (string) $submitted_package['provider'] ) )
 	: ( isset( $connect_provider ) && is_string( $connect_provider ) ? $connect_provider : $default_provider_code );
 $provider_repository_id              = isset( $submitted_package['provider_repository_id'] ) && is_scalar( $submitted_package['provider_repository_id'] )
-	? wp_strip_all_tags( wp_unslash( (string) $submitted_package['provider_repository_id'] ), true )
+	? (string) preg_replace( '/[\x00-\x1F\x7F]/u', '', wp_unslash( (string) $submitted_package['provider_repository_id'] ) )
 	: '';
 $provider_repository_identity_source = isset( $submitted_package['provider_repository_identity_source'] ) && is_scalar( $submitted_package['provider_repository_identity_source'] )
 	? sanitize_key( wp_unslash( (string) $submitted_package['provider_repository_identity_source'] ) )

@@ -1178,7 +1178,7 @@ final class PackageStatusProjection {
 		// The Git provider and repository are fixed once installed, so a failed save never repopulates them.
 		$provider_code          = $stored_provider_code;
 		$provider_repository_id = isset( $submitted['provider_repository_id'] ) && is_scalar( $submitted['provider_repository_id'] )
-			? wp_strip_all_tags( wp_unslash( (string) $submitted['provider_repository_id'] ), true )
+			? (string) preg_replace( '/[\x00-\x1F\x7F]/u', '', wp_unslash( (string) $submitted['provider_repository_id'] ) )
 			: (string) ( $package->get_provider_repository_id() ?? '' );
 		$identity_source        = isset( $submitted['provider_repository_identity_source'] ) && is_scalar( $submitted['provider_repository_identity_source'] )
 			? sanitize_key( wp_unslash( (string) $submitted['provider_repository_identity_source'] ) )

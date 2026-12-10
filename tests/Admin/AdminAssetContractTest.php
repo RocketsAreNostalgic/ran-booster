@@ -344,11 +344,10 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( 'min-block-size: var(--ran-booster-space-24);', $block_rule[1] );
 		self::assertStringNotContainsString( 'display:', $block_rule[1] );
 
-		// Rows that hold only a link carry the row class; links inside sentences do not.
+		// Rows that hold only a link carry the row class; links inside sentences and notice action rows do not.
 		foreach (
 			array(
 				'views/onboarding.php',
-				'views/packages/create.php',
 				'views/provider.php',
 				'views/troubleshooting-installation.php',
 			) as $file
@@ -1138,25 +1137,26 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringNotContainsString( 'managed-release-browser__footer', $this->asset( 'ran-booster-release-management.css' ) );
 	}
 
-	public function test_first_settings_group_drops_only_its_divider_inside_the_settings_card_body(): void {
+	public function test_first_settings_group_keeps_its_ruled_heading_and_padding_inside_the_settings_card_body(): void {
 		$css = $this->asset( 'ran-booster/65-package-settings.css' );
 		if ( 1 !== preg_match( '/\n\t\.ran-booster-settings__group:first-of-type \{([^}]*)\}/', $css, $m ) ) {
 			self::fail( 'The first settings group rule is missing.' );
 		}
-		// The Card header already draws a divider, so the first group sits flush with the body without its own rule.
+		// Every Settings group keeps the same ruled legend and 16px heading padding; the first group drops only its top margin.
 		self::assertStringContainsString( 'margin-block-start: 0;', $m[1] );
-		self::assertStringContainsString( 'padding-block-start: 0;', $m[1] );
-		self::assertStringContainsString( 'border-block-start: 0;', $m[1] );
+		self::assertStringNotContainsString( 'padding-block-start', $m[1] );
+		self::assertStringNotContainsString( 'border-block-start', $m[1] );
 		self::assertStringNotContainsString( 'display', $m[1] );
 		self::assertStringNotContainsString( 'font', $m[1] );
 		// It is scoped to the Settings Card body, never to every Card (the old content-wide first-of-type rule removed other pages' dividers).
 		self::assertMatchesRegularExpression( '/\.ran-booster-admin\s*\.ran-booster-settings__card-body\s*> \[data-ran-booster-general-scope\]:nth-child\(\s*1 of \[data-ran-booster-general-scope\]\s*\)\s*\.ran-booster-settings__group:first-of-type \{/', $css );
 		self::assertStringNotContainsString( '.ran-booster-card__content > [data-ran-booster-general-scope]', str_replace( array( "\n", "\t" ), ' ', $css ) );
-		// Later groups keep the shared divider rule.
+		// Every group uses the shared ruled-legend divider and heading padding.
 		if ( 1 !== preg_match( '/\n\.ran-booster-admin \.ran-booster-settings__group \{([^}]*)\}/', $css, $group ) ) {
 			self::fail( 'The shared settings group rule is missing.' );
 		}
 		self::assertStringContainsString( 'border-block-start: 1px solid var(--ran-booster-divider);', $group[1] );
+		self::assertStringContainsString( 'padding-block-start: var(--ran-booster-space-16);', $group[1] );
 	}
 
 	public function test_settings_cards_share_one_inline_inset_for_header_body_and_footer(): void {

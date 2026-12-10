@@ -270,13 +270,16 @@ $managed_package_url        = '' === $managed_package_identifier
 <div class="ran-booster-package-settings ran-booster-package-settings--create">
 	<div class="ran-booster-package-settings__main">
 		<?php if ( ! empty( $install_local_development_notice ) ) { ?>
-			<div class="notice notice-info inline is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-development-safety data-ran-booster-notice-state="<?php echo esc_attr( \RAN\Admin\DevelopmentSafetyNoticeController::INSTALL_NOTICE_STATE ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-				<p><strong><?php esc_html_e( 'Local development detected', 'ran-booster' ); ?></strong></p>
-				<p><?php esc_html_e( 'Booster can still download and replace managed plugins and themes on this site. Disable updates for packages you’re editing.', 'ran-booster' ); ?></p>
-				<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $admin_url . '?page=ran-booster&tab=documentation#ran-booster-file-protection' ); ?>"><?php esc_html_e( 'Learn about local development', 'ran-booster' ); ?></a></p>
-			</div>
-			<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text"><?php esc_html_e( 'Dismiss this notice.', 'ran-booster' ); ?></span></button>
-			<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?>
+			<div class="notice notice-info inline is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-development-safety data-ran-booster-notice-state="<?php echo esc_attr( \RAN\Admin\DevelopmentSafetyNoticeController::INSTALL_NOTICE_STATE ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info">
+				<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'Local development detected', 'ran-booster' ); ?></div>
+				<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+					<p><?php esc_html_e( 'Booster can still download and replace managed plugins and themes on this site. Disable updates for packages you’re editing.', 'ran-booster' ); ?></p>
+				</div>
+				<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>
+					<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="<?php echo esc_url( $admin_url . '?page=ran-booster&tab=documentation#ran-booster-file-protection' ); ?>"><?php esc_html_e( 'Learn about local development', 'ran-booster' ); ?></a>
+				</div>
+				<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text"><?php esc_html_e( 'Dismiss this notice.', 'ran-booster' ); ?></span></button>
+				<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?>
 			</div>
 		<?php } ?>
 		<form

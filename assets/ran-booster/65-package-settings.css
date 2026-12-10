@@ -1231,10 +1231,9 @@
 }
 
 /*
- * The first group's divider would sit directly under the Card header's own
- * divider, so only the rule and its padding go; the heading stays and the
- * later groups keep theirs. Scoped to the Settings Card body, never to other
- * Cards.
+ * Every Settings group shares the same ruled legend and 16px heading gap across
+ * both Cards; the first group drops only its top margin so it sits on the Card
+ * body inset rather than stacking above the header divider.
  */
 
 .ran-booster-admin
@@ -1244,8 +1243,6 @@
 	)
 	.ran-booster-settings__group:first-of-type {
 	margin-block-start: 0;
-	padding-block-start: 0;
-	border-block-start: 0;
 }
 
 /*
@@ -1291,6 +1288,11 @@
 	.ran-booster-settings__card-body
 	> .notice-info {
 	background: var(--ran-booster-surface-info);
+}
+
+.ran-booster-admin .ran-booster-settings__history-fields p,
+.ran-booster-admin .ran-booster-settings__group > legend + p {
+	margin-block-start: 0;
 }
 
 .ran-booster-admin .ran-booster-settings__history-fields {
@@ -1370,36 +1372,21 @@
 }
 
 /*
- * Switch groups reserve a leading gutter for the Switch. The gutter is spacing
- * only; the badge, description, disclosure and update summary share the
- * content edge that follows it.
+ * Switch groups share the same inline-start edge as History and download
+ * limits: labels, switches, notices, update summaries and Configuration
+ * constants align flush with the group legend.
  */
-
-.ran-booster-admin
-	.ran-booster-settings__group:has(.ran-booster-settings__switch-row) {
-	--ran-booster-switch-gutter: 32px;
-	--ran-booster-switch-content-edge: calc(
-		var(--ran-booster-switch-gutter) + var(--ran-booster-space-8)
-	);
-}
 
 .ran-booster-admin
 	.ran-booster-settings__switch-row
 	> [data-ran-booster-ui-switch] {
-	flex: 0 0 var(--ran-booster-switch-gutter);
-	inline-size: var(--ran-booster-switch-gutter);
+	flex: 0 0 auto;
 }
 
 .ran-booster-admin
-	.ran-booster-settings__group:has(.ran-booster-settings__switch-row)
-	> :is(
-		.description,
-		.ran-booster-settings__reason,
-		.ran-booster-settings__configuration,
-		.ran-booster-settings__update-summary,
-		.ran-booster-settings__update-facts--detail
-	) {
-	margin-inline-start: var(--ran-booster-switch-content-edge);
+	.ran-booster-settings__group
+	> .ran-booster-settings__reason {
+	margin-inline: 0;
 }
 
 .ran-booster-admin .ran-booster-settings__switch-label {

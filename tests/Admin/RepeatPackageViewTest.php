@@ -852,7 +852,7 @@ final class RepeatPackageViewTest extends TestCase {
 		libxml_clear_errors();
 		libxml_use_internal_errors( $previous );
 		$xpath   = new \DOMXPath( $document );
-		$notices = $xpath->query( '//div[contains(concat(" ", normalize-space(@class), " "), " notice-error ")][.//strong[normalize-space(.) = "Git provider unavailable."]]' );
+		$notices = $xpath->query( '//div[contains(concat(" ", normalize-space(@class), " "), " notice-error ")][./div[contains(concat(" ", normalize-space(@class), " "), " ran-wp-ui-notice__title ") and normalize-space(.) = "Git provider unavailable."]]' );
 		self::assertNotFalse( $notices );
 		self::assertCount( $provider_available ? 0 : 1, $notices );
 		if ( $provider_available ) {
@@ -869,9 +869,11 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertCount( 1, $content );
 		$notice_children = $xpath->query( './*', $provider_notice );
 		self::assertNotFalse( $notice_children );
-		// The static Notice description is followed only by its decorative error icon.
-		self::assertCount( 2, $notice_children );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(./*[2][local-name()="svg" and @class="ran-wp-ui-notice__icon" and @aria-hidden="true"])', $provider_notice ) );
+		// The static Notice title is followed by its description and its decorative error icon.
+		self::assertCount( 3, $notice_children );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(./*[1][self::div and @class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title" and normalize-space(.)="Git provider unavailable."])', $provider_notice ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(./*[2][self::div and @data-ran-booster-ui-notice-content])', $provider_notice ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(./*[3][local-name()="svg" and @class="ran-wp-ui-notice__icon" and @aria-hidden="true"])', $provider_notice ) );
 		$notice_content = $content->item( 0 );
 		self::assertInstanceOf( \DOMElement::class, $notice_content );
 		self::assertSame( 'ran-wp-ui-text is-body-md ran-wp-ui-notice__description', $notice_content->getAttribute( 'class' ) );
@@ -880,7 +882,7 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertCount( 2, $paragraphs );
 		$notice_text = $xpath->evaluate( 'string(.)', $notice_content );
 		self::assertIsString( $notice_text );
-		self::assertStringContainsString( 'Git provider unavailable.', $notice_text );
+		self::assertStringNotContainsString( 'Git provider unavailable.', $notice_text );
 		self::assertStringContainsString( 'This package remains linked, but it cannot be deployed or changed except to turn updates off until its Git provider is registered again.', $notice_text );
 		self::assertStringContainsString( 'owner/example', $notice_text );
 		self::assertStringContainsString( 'provider-id', $notice_text );
@@ -989,7 +991,8 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertIsInt( $install_another_position );
 		self::assertLessThan( $install_another_position, $save_position );
 		if ( ! $provider_available ) {
-			self::assertStringContainsString( '<strong>Git provider unavailable.</strong>', $html );
+			self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Git provider unavailable.</div>', $html );
+			self::assertStringNotContainsString( '<strong>Git provider unavailable.</strong>', $html );
 			self::assertMatchesRegularExpression(
 				'/<p class="ran-booster-package-summary__meta">\s*<code>owner\/example<\/code>/',
 				$html,

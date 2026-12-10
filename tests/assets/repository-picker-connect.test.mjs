@@ -1199,6 +1199,14 @@ test('initConnectSelect falls back to inline consent when ranBoosterOpenDialog.c
 	assert.deepEqual(dom.submissions[0].payload, {
 		'ran_booster[confirm_replace]': '1',
 	});
+
+	// Returning via bfcache (persisted pageshow) also clears the inline fallback checkbox.
+	dom.window.dispatchEvent(
+		new dom.FakeEvent('pageshow', { persisted: true })
+	);
+	assert.equal(dom.confirm.hidden, false);
+	assert.equal(dom.confirmReplace.required, true);
+	assert.equal(dom.confirmReplace.checked, false);
 });
 
 test('initConnectSelect clears confirmReplace on persisted pageshow so bfcache return re-opens the modal', () => {

@@ -2295,7 +2295,7 @@
 						return;
 					}
 					confirmedReplaceSubmitInFlight = false;
-					if (hasReplaceDialog() && !hasActiveOlderConsent()) {
+					if (!hasActiveOlderConsent()) {
 						if (confirmReplace) {
 							confirmReplace.checked = false;
 						}

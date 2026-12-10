@@ -14,12 +14,12 @@ $recovery_url         = add_query_arg(
 	array(
 		'page'            => $package_view->get_page_slug(),
 		'recovery'        => '1',
-		'recovery_target' => $recovery_identifier,
+		'recovery_target' => rawurlencode( $recovery_identifier ),
 	),
 	$package_view->get_admin_url()
 );
 $package_list_url     = add_query_arg( 'page', $package_view->get_page_slug(), $package_view->get_admin_url() );
-$package_settings_url = add_query_arg( 'package', $recovery_identifier, $package_list_url );
+$package_settings_url = add_query_arg( 'package', rawurlencode( $recovery_identifier ), $package_list_url );
 $troubleshooting_url  = add_query_arg(
 	array(
 		'page' => 'ran-booster',

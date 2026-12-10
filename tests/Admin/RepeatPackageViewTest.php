@@ -2457,7 +2457,7 @@ final class RepeatPackageViewTest extends TestCase {
 			self::assertStringNotContainsString( 'name="ran_booster[action]"', $html, $recovery_state );
 			self::assertSame( 'healthy' === $recovery_state, str_contains( $html, 'Open package settings' ), $recovery_state );
 			if ( 'healthy' === $recovery_state ) {
-				self::assertStringContainsString( 'package=' . $managed_package_identifier, $html );
+				self::assertStringContainsString( 'package=' . rawurlencode( $managed_package_identifier ), $html );
 			} else {
 				self::assertStringContainsString( 'A safely bounded &lt;explanation&gt;.', $html, $recovery_state );
 			}
@@ -2563,7 +2563,7 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringContainsString( 'GitHub · org/broken-release · Releases', $html );
 		self::assertStringContainsString( 'Bitbucket · team/deleted-branch · Branch', $html );
 		self::assertStringContainsString( 'Review &amp; stop managing', $html );
-		self::assertStringContainsString( 'package=' . $managed_package_identifier, $html );
+		self::assertStringContainsString( 'package=' . rawurlencode( $managed_package_identifier ), $html );
 		self::assertStringNotContainsString( '<tbody id="the-list">', $html );
 	}
 

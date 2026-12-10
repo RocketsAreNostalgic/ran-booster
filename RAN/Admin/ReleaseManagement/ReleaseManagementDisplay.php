@@ -60,6 +60,7 @@ final class ReleaseManagementDisplay {
 	 * @param ReturnLookup|null $return_lookup
 	 * @param RepositoryState|null $repository_state
 	 * @param StoredSwitchCheckRecord|null $kept_switch_check
+	 * @param array<string, mixed>|null $return_branch_list
 	 */
 	public function render_settings(
 		object $package,
@@ -87,7 +88,9 @@ final class ReleaseManagementDisplay {
 		string $return_branch_input = '',
 		?array $repository_state = null,
 		?array $kept_switch_check = null,
-		bool $switch_releases_open = false
+		bool $switch_releases_open = false,
+		bool $return_branch_list_available = false,
+		?array $return_branch_list = null
 	): void {
 		unset( $eligibility_recheck, $readiness_message, $browse_channel, $recheck_outcome ); // Retain the public named-parameter contract.
 		if ( ! $this->is_projection( $package ) ) {
@@ -219,6 +222,8 @@ final class ReleaseManagementDisplay {
 				$switch_to_branch_open = ! $repository_changed_blocked
 					&& ( null !== $return_confirmation
 						|| null !== $return_lookup
+						|| null !== $return_branch_list
+						|| '' !== trim( $return_branch_input )
 						|| '' !== $return_notice_html );
 				?>
 				<div data-ran-booster-ui-disclosure="package-switch-to-branch" data-ran-booster-ui-disclosure-density="compact"<?php echo $repository_changed_blocked ? ' data-ran-booster-disclosure-disabled="true"' . ( '' !== $resolved_changed_notice_id ? ' data-ran-booster-disclosure-describedby="' . esc_attr( $resolved_changed_notice_id ) . '"' : '' ) : ''; ?>>
@@ -243,7 +248,9 @@ final class ReleaseManagementDisplay {
 								$return_lookup,
 								$return_branch_input,
 								$repository_changed_blocked,
-								$resolved_changed_notice_id
+								$resolved_changed_notice_id,
+								$return_branch_list_available,
+								$return_branch_list
 							);
 							?>
 						</div>
@@ -1309,6 +1316,7 @@ final class ReleaseManagementDisplay {
 	 * @param ReturnLookup|null $return_lookup
 	 * @param RepositoryState|null $repository_state
 	 * @param StoredSwitchCheckRecord|null $kept_switch_check
+	 * @param array<string, mixed>|null $return_branch_list
 	 */
 	public function render_advanced_source_section(
 		string $mode,
@@ -1340,7 +1348,9 @@ final class ReleaseManagementDisplay {
 		string $return_branch_input = '',
 		?array $repository_state = null,
 		?array $kept_switch_check = null,
-		bool $switch_releases_open = false
+		bool $switch_releases_open = false,
+		bool $return_branch_list_available = false,
+		?array $return_branch_list = null
 	): void {
 		if ( ! in_array( $mode, array( 'create', 'edit' ), true )
 			|| ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
@@ -1362,13 +1372,14 @@ final class ReleaseManagementDisplay {
 			return;
 		}
 		if ( 'branch' === $source || 'release_asset' === $source ) {
-			$this->render_settings( $package, $status, $page_url, $selected_channel, $nonce_actions, $eligibility_recheck, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, $release_immutable, $return_notice_html, $return_lookup, $return_branch_input, $repository_state, $kept_switch_check, $switch_releases_open );
+			$this->render_settings( $package, $status, $page_url, $selected_channel, $nonce_actions, $eligibility_recheck, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, $release_immutable, $return_notice_html, $return_lookup, $return_branch_input, $repository_state, $kept_switch_check, $switch_releases_open, $return_branch_list_available, $return_branch_list );
 		}
 	}
 
 	/**
-	 * @param ReturnConfirmation|null $return_confirmation
-	 * @param ReturnLookup|null       $return_lookup
+	 * @param ReturnConfirmation|null   $return_confirmation
+	 * @param ReturnLookup|null         $return_lookup
+	 * @param array<string, mixed>|null $return_branch_list
 	 */
 	private function render_return_to_branch(
 		PackageDisplayProjection $package,
@@ -1385,7 +1396,9 @@ final class ReleaseManagementDisplay {
 		?array $return_lookup = null,
 		string $return_branch_input = '',
 		bool $repository_changed_blocked = false,
-		string $repository_changed_notice_id = ''
+		string $repository_changed_notice_id = '',
+		bool $return_branch_list_available = false,
+		?array $return_branch_list = null
 	): void {
 		$enabled               = null !== $nonce_action && 'release_asset' === $package->source();
 		$blocked               = ! $enabled || $updates_forced_off || $policy_disabled || $provider_unavailable || $source_paused || $repository_changed_blocked;
@@ -1449,7 +1462,33 @@ final class ReleaseManagementDisplay {
 					</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
 				<?php } ?>
 				<?php $this->render_warning_notice_html( $blocked_notice_html ); ?>
-				<form id="<?php echo esc_attr( $return_form_id ); ?>" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-release-return-form ran-booster-source-transition" data-ran-booster-source-transition data-ran-booster-return-form<?php echo $has_preflight ? ' data-ran-booster-return-preflight-url="' . esc_url( admin_url( 'admin-ajax.php' ) ) . '" data-ran-booster-return-preflight-action="ran_booster_branch_return_preflight" data-ran-booster-return-lookup-action="ran_booster_branch_return_lookup" data-ran-booster-return-preflight-nonce="' . esc_attr( $return_preflight_nonce ) . '"' : ''; ?><?php echo $ready ? ' data-ran-booster-package-mutation' : ''; ?>>
+				<?php
+				$branch_list_open    = null !== $return_branch_list;
+				$branch_list_data    = is_array( $return_branch_list['data'] ?? null ) ? $return_branch_list['data'] : array();
+				$branch_list_ok      = true === ( $return_branch_list['success'] ?? false );
+				$branch_list_filter  = is_string( $return_branch_list['filter'] ?? null ) ? trim( $return_branch_list['filter'] ) : '';
+				$branch_list_default = is_string( $branch_list_data['default_branch'] ?? null ) ? trim( $branch_list_data['default_branch'] ) : '';
+				$branch_list_message = is_string( $branch_list_data['message'] ?? null ) ? trim( $branch_list_data['message'] ) : '';
+				$raw_listed_branches = is_array( $branch_list_data['branches'] ?? null ) ? $branch_list_data['branches'] : array();
+				$listed_branches     = array();
+				foreach ( $raw_listed_branches as $candidate_branch ) {
+					if ( ! is_string( $candidate_branch ) || '' === $candidate_branch ) {
+						continue;
+					}
+					if ( '' !== $branch_list_filter && false === stripos( $candidate_branch, $branch_list_filter ) ) {
+						continue;
+					}
+					$listed_branches[] = $candidate_branch;
+				}
+				if ( $branch_list_open && $branch_list_ok && '' === $branch_list_message ) {
+					if ( array() === $raw_listed_branches ) {
+						$branch_list_message = __( 'No branches were returned for this repository. Type a branch name directly if needed.', 'ran-booster' );
+					} elseif ( array() === $listed_branches && '' !== $branch_list_filter ) {
+						$branch_list_message = __( 'No listed branches match your filter. Type a branch name directly if needed.', 'ran-booster' );
+					}
+				}
+				?>
+				<form id="<?php echo esc_attr( $return_form_id ); ?>" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-release-return-form ran-booster-source-transition" data-ran-booster-source-transition data-ran-booster-return-form<?php echo $has_preflight ? ' data-ran-booster-return-preflight-url="' . esc_url( admin_url( 'admin-ajax.php' ) ) . '" data-ran-booster-return-preflight-action="ran_booster_branch_return_preflight" data-ran-booster-return-lookup-action="ran_booster_branch_return_lookup" data-ran-booster-return-preflight-nonce="' . esc_attr( $return_preflight_nonce ) . '"' . ( $return_branch_list_available ? ' data-ran-booster-return-list-action="ran_booster_branch_return_list"' : '' ) : ''; ?><?php echo $ready ? ' data-ran-booster-package-mutation' : ''; ?>>
 					<?php if ( $ready ) { ?>
 						<?php $this->admin_post_fields( 'return_to_branch', $package, $nonce_action ); ?>
 					<?php } ?>
@@ -1458,9 +1497,38 @@ final class ReleaseManagementDisplay {
 						<div class="ran-booster-release-return__branch-row">
 							<input id="ran-booster-return-target-branch" type="text" name="target_branch" value="<?php echo esc_attr( $branch_value ); ?>" placeholder="<?php echo esc_attr( __( 'Repository default branch', 'ran-booster' ) ); ?>" maxlength="255" autocomplete="off" aria-describedby="ran-booster-release-return-branch-hint"<?php echo $ready ? '' : ' disabled="disabled"'; ?>>
 							<button type="submit" name="return_branch_action" value="lookup" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-return-lookup data-ran-booster-busy-label="<?php echo esc_attr( __( 'Looking up…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Looking up the branch on the Git provider.', 'ran-booster' ) ); ?>"<?php echo $ready ? '' : ' disabled="disabled"'; ?> aria-disabled="<?php echo $ready ? 'false' : 'true'; ?>"><?php esc_html_e( 'Look up', 'ran-booster' ); ?></button>
+							<?php if ( $return_branch_list_available ) { ?>
+								<button type="submit" name="return_branch_action" value="list_branches" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-return-branch-list data-ran-booster-busy-label="<?php echo esc_attr( __( 'Listing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Listing branches on the Git provider.', 'ran-booster' ) ); ?>"<?php echo $ready ? '' : ' disabled="disabled"'; ?> aria-disabled="<?php echo $ready ? 'false' : 'true'; ?>"><?php esc_html_e( 'List branches', 'ran-booster' ); ?></button>
+							<?php } ?>
 						</div>
 						<span id="ran-booster-release-return-branch-hint" class="description"><?php esc_html_e( 'Leave empty to use the repository’s default branch.', 'ran-booster' ); ?></span>
 						<p class="ran-booster-release-return__lookup-status<?php echo '' !== $lookup_message ? ' is-ok' : ''; ?>" role="status" aria-live="polite" data-ran-booster-return-lookup-status<?php echo '' === $lookup_message ? ' hidden' : ''; ?>><?php echo esc_html( $lookup_message ); ?></p>
+						<?php if ( $return_branch_list_available ) { ?>
+							<div class="ran-booster-repository-picker ran-booster-branch-picker" data-ran-booster-return-branch-picker-panel<?php echo $branch_list_open ? '' : ' hidden'; ?>>
+								<div class="ran-booster-repository-picker__toolbar ran-booster-branch-picker__toolbar">
+									<label class="screen-reader-text" for="ran-booster-return-branch-filter"><?php esc_html_e( 'Filter branches', 'ran-booster' ); ?></label>
+									<input id="ran-booster-return-branch-filter" type="search" name="return_branch_filter" value="<?php echo esc_attr( $branch_list_filter ); ?>" class="ran-booster-branch-picker__filter" placeholder="<?php echo esc_attr( __( 'Filter branches…', 'ran-booster' ) ); ?>" autocomplete="off" data-ran-booster-branch-picker-filter>
+									<button type="submit" name="return_branch_action" value="list_branches" class="hide-if-js <?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"><?php esc_html_e( 'Filter', 'ran-booster' ); ?></button>
+									<button type="button" class="hide-if-no-js <?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'minimal', false, false ) ); ?> ran-booster-branch-picker__close" data-ran-booster-branch-picker-close><?php esc_html_e( 'Close', 'ran-booster' ); ?></button>
+								</div>
+								<div class="ran-booster-repository-picker__status ran-booster-branch-picker__status<?php echo $branch_list_open && ! $branch_list_ok ? ' is-error' : ''; ?>" role="status" aria-live="polite" data-ran-booster-branch-picker-status<?php echo '' === $branch_list_message ? ' hidden' : ''; ?>><?php echo esc_html( $branch_list_message ); ?></div>
+								<ul class="ran-booster-repository-picker__list ran-booster-branch-picker__list" data-ran-booster-branch-picker-list<?php echo array() === $listed_branches ? ' hidden' : ''; ?>>
+									<?php foreach ( $listed_branches as $listed_branch ) { ?>
+										<?php $is_default_branch = '' !== $branch_list_default && hash_equals( $branch_list_default, $listed_branch ); ?>
+										<li class="ran-booster-repository-picker__item-row ran-booster-branch-picker__row">
+											<button type="submit" name="select_return_branch" value="<?php echo esc_attr( $listed_branch ); ?>" class="ran-booster-repository-picker__item ran-booster-branch-picker__item" data-ran-booster-branch-option="<?php echo esc_attr( $listed_branch ); ?>">
+												<span class="ran-booster-repository-picker__repo ran-booster-branch-picker__name">
+													<code class="ran-booster-branch-picker__branch"><?php echo esc_html( $listed_branch ); ?></code>
+													<?php if ( $is_default_branch ) { ?>
+														<?php echo \RAN\Admin\Component\StatusBadge::for_intent( __( 'Default', 'ran-booster' ), 'none', array( 'class' => 'ran-booster-branch-picker__default' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
+													<?php } ?>
+												</span>
+											</button>
+										</li>
+									<?php } ?>
+								</ul>
+							</div>
+						<?php } ?>
 					</div>
 					<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 				</form>

@@ -48,6 +48,15 @@ final class ReleaseManagementControls {
 	private const DETAIL_QUERY_KEY         = 'ran_booster_release_detail';
 	private const RETURN_BRANCH_QUERY_KEY  = 'ran_booster_return_branch';
 	private const SWITCH_OPEN_QUERY_KEY    = 'ran_booster_switch_releases_open';
+	private const RETURN_BRANCH_LIST_KEY   = 'ran_booster_return_branches';
+	private const RETURN_BRANCH_FILTER_KEY = 'ran_booster_return_branch_filter';
+	private const RETURN_BRANCH_LIST_NONCE = '_ran_booster_return_branches_nonce';
+
+	/** @var (\Closure(string): bool)|null */
+	private static ?\Closure $default_branch_lister_available = null;
+
+	/** @var (\Closure(string, string, int): array{success: bool, status: int, data: array<string, mixed>})|null */
+	private static ?\Closure $default_branch_lister = null;
 
 	private readonly ProspectiveReleaseOperations $prospective_operations;
 	private readonly ReleaseTrackingOperations $tracking;
@@ -57,6 +66,12 @@ final class ReleaseManagementControls {
 
 	/** @var \Closure(): bool */
 	private \Closure $updates_forced_off;
+
+	/** @var (\Closure(string): bool)|null */
+	private ?\Closure $return_branch_lister_available = null;
+
+	/** @var (\Closure(string, string, int): array{success: bool, status: int, data: array<string, mixed>})|null */
+	private ?\Closure $return_branch_list = null;
 
 	/** @var list<string> Refresh outcomes where the provider responded without auth, rate-limit, unreachable, or 404 errors. */
 	private const IDENTITY_CHECKABLE_REFRESH_CODES = array(
@@ -82,6 +97,8 @@ final class ReleaseManagementControls {
 	 * @param (callable(string,string,array<string,mixed>,?int,?array{target:string,profile:string}):void)|null $switch_check_writer
 	 * @param (callable(string,string,int,string,string):array<string,mixed>)|null $switch_readiness_checker
 	 * @param (callable(string,string,int,string):string)|null $set_manual_policy
+	 * @param (callable(string):bool)|null $return_branch_lister_available
+	 * @param (callable(string,string,int):array{success:bool,status:int,data:array<string,mixed>})|null $return_branch_list
 	 */
 	public function __construct(
 		ReleaseTrackingFacade $releases,
@@ -101,7 +118,9 @@ final class ReleaseManagementControls {
 		?callable $switch_check_reader = null,
 		?callable $switch_check_writer = null,
 		?callable $switch_readiness_checker = null,
-		?callable $set_manual_policy = null
+		?callable $set_manual_policy = null,
+		?callable $return_branch_lister_available = null,
+		?callable $return_branch_list = null
 	) {
 		$this->display  = new ReleaseManagementDisplay();
 		$this->tracking = new ReleaseTrackingOperations(
@@ -126,8 +145,22 @@ final class ReleaseManagementControls {
 
 		$this->prospective_operations = new ProspectiveReleaseOperations( $prospective, $read_candidates );
 
-		$this->source_guard       = $source_guard ?? new RepositorySourceGuard();
-		$this->updates_forced_off = null === $updates_forced_off ? static fn (): bool => PackageMutationGuard::file_mods_disabled() : \Closure::fromCallable( $updates_forced_off );
+		$this->source_guard                   = $source_guard ?? new RepositorySourceGuard();
+		$this->updates_forced_off             = null === $updates_forced_off ? static fn (): bool => PackageMutationGuard::file_mods_disabled() : \Closure::fromCallable( $updates_forced_off );
+		$this->return_branch_lister_available = null === $return_branch_lister_available ? null : \Closure::fromCallable( $return_branch_lister_available );
+		$this->return_branch_list             = null === $return_branch_list ? null : \Closure::fromCallable( $return_branch_list );
+	}
+
+	/**
+	 * Wire Core's optional RepositoryBranchLister capability check and branch lister (#1505).
+	 *
+	 * @internal
+	 * @param (\Closure(string): bool)|null $available
+	 * @param (\Closure(string, string, int): array{success: bool, status: int, data: array<string, mixed>})|null $lister
+	 */
+	public static function configure_branch_lister( ?\Closure $available, ?\Closure $lister ): void {
+		self::$default_branch_lister_available = $available;
+		self::$default_branch_lister           = $lister;
 	}
 
 	/** Whether a Releases check outcome permits a conditional identity check when a local conflict exists. */
@@ -196,6 +229,7 @@ final class ReleaseManagementControls {
 		add_action( 'wp_ajax_ran_booster_release_switch_preflight', array( $this, 'handle_switch_preflight' ) );
 		add_action( 'wp_ajax_ran_booster_branch_return_preflight', array( $this, 'handle_return_preflight' ) );
 		add_action( 'wp_ajax_ran_booster_branch_return_lookup', array( $this, 'handle_return_branch_lookup' ) );
+		add_action( 'wp_ajax_ran_booster_branch_return_list', array( $this, 'handle_return_branch_list' ) );
 		add_action( 'wp_ajax_ran_booster_managed_release_list_candidates', array( $this, 'handle_managed_list_candidates' ) );
 		add_action( 'wp_ajax_ran_booster_managed_release_inspect', array( $this, 'handle_managed_inspect' ) );
 	}
@@ -580,8 +614,40 @@ final class ReleaseManagementControls {
 			? $this->tracking->read_switch_check( $type, $package_identifier )
 			: null;
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only disclosure open hint after a no-JS switch check or validation redirect.
-		$switch_releases_open = $package_is_branch && '1' === ( is_string( $_GET[ self::SWITCH_OPEN_QUERY_KEY ] ?? null ) ? wp_unslash( $_GET[ self::SWITCH_OPEN_QUERY_KEY ] ) : '' );
-		$this->request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $package, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, null, $return_notice_html, $return_lookup, $result['return_branch'] ?? '', $repository_state, $kept_switch_check, $switch_releases_open ), null );
+		$switch_releases_open         = $package_is_branch && '1' === ( is_string( $_GET[ self::SWITCH_OPEN_QUERY_KEY ] ?? null ) ? wp_unslash( $_GET[ self::SWITCH_OPEN_QUERY_KEY ] ) : '' );
+		$return_branch_list_available = $return_pane && $this->can_list_return_branches( $provider_code );
+		$return_branch_list           = null;
+		$return_branch_input          = $result['return_branch'] ?? '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified immediately below with the per-package branch-list nonce.
+		$return_branches_requested = $return_pane && $return_branch_list_available && null !== $status && '1' === ( is_string( $_GET[ self::RETURN_BRANCH_LIST_KEY ] ?? null ) ? wp_unslash( $_GET[ self::RETURN_BRANCH_LIST_KEY ] ) : '' );
+		if ( $return_branches_requested ) {
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified immediately below.
+			$list_nonce = is_string( $_GET[ self::RETURN_BRANCH_LIST_NONCE ] ?? null ) ? sanitize_text_field( wp_unslash( $_GET[ self::RETURN_BRANCH_LIST_NONCE ] ) ) : '';
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified alongside the branch-list nonce below.
+			$list_filter = is_string( $_GET[ self::RETURN_BRANCH_FILTER_KEY ] ?? null ) ? trim( sanitize_text_field( wp_unslash( $_GET[ self::RETURN_BRANCH_FILTER_KEY ] ) ) ) : '';
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified inside the branch-list nonce below.
+			$list_branch = is_string( $_GET[ self::RETURN_BRANCH_QUERY_KEY ] ?? null ) ? trim( wp_unslash( $_GET[ self::RETURN_BRANCH_QUERY_KEY ] ) ) : '';
+			if ( $this->can_manage_package( $type )
+				&& '' !== $list_nonce
+				&& false !== wp_verify_nonce( $list_nonce, $this->return_branches_nonce_action( $type, $status->identifier(), $status->source_revision(), $list_branch ) ) ) {
+				if ( '' !== $list_branch && $this->valid_target_branch( $list_branch ) ) {
+					$return_branch_input = $list_branch;
+				}
+				$listed             = $this->list_return_branches( $type, $status->identifier(), $status->source_revision() );
+				$return_branch_list = null !== $listed
+					? $listed + array( 'filter' => $list_filter )
+					: array(
+						'success' => false,
+						'status'  => 502,
+						'filter'  => $list_filter,
+						'data'    => array(
+							'reason'  => 'provider_unreachable',
+							'message' => __( 'Booster could not list branches right now. Try again later.', 'ran-booster' ),
+						),
+					);
+			}
+		}
+		$this->request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $package, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, null, $return_notice_html, $return_lookup, $return_branch_input, $repository_state, $kept_switch_check, $switch_releases_open, $return_branch_list_available, $return_branch_list ), null );
 		if ( $release_pane ) {
 			?>
 			</div>
@@ -1132,9 +1198,34 @@ final class ReleaseManagementControls {
 						}
 					} elseif ( 'return_to_branch' === $operation ) {
 						if ( '1' !== $this->string_field( $request, 'confirm_return' ) ) {
-							$target_branch = $this->string_field( $request, 'target_branch', true );
-							$branch_action = sanitize_key( $this->string_field( $request, 'return_branch_action' ) );
-							if ( '' !== $target_branch && ! $this->valid_target_branch( $target_branch ) ) {
+							$selected_branch = $this->string_field( $request, 'select_return_branch', true );
+							$target_branch   = $this->string_field( $request, 'target_branch', true );
+							$branch_action   = sanitize_key( $this->string_field( $request, 'return_branch_action' ) );
+							if ( '' !== $selected_branch ) {
+								if ( ! $this->valid_target_branch( $selected_branch ) ) {
+									$outcome = $this->package_outcome( $type, $identifier, 'invalid_branch', false );
+								} else {
+									$outcome = $this->package_outcome( $type, $identifier, 'return_branch_selected', true ) + array(
+										'return_branch' => $selected_branch,
+									);
+								}
+							} elseif ( 'list_branches' === $branch_action ) {
+								$filter      = $this->string_field( $request, 'return_branch_filter', true );
+								$kept_branch = '' !== $target_branch && $this->valid_target_branch( $target_branch ) ? $target_branch : '';
+								$args        = array(
+									'source_view' => 'release_asset',
+									'ran_booster_open_advanced' => '1',
+									self::RETURN_BRANCH_LIST_KEY => '1',
+									self::RETURN_BRANCH_LIST_NONCE => wp_create_nonce( $this->return_branches_nonce_action( $type, $identifier, $revision, $kept_branch ) ),
+								);
+								if ( '' !== $kept_branch ) {
+									$args[ self::RETURN_BRANCH_QUERY_KEY ] = rawurlencode( $kept_branch );
+								}
+								if ( '' !== $filter ) {
+									$args[ self::RETURN_BRANCH_FILTER_KEY ] = rawurlencode( $filter );
+								}
+								return add_query_arg( $args, $this->return_url( $type, $identifier, true ) ) . '#ran-booster-advanced-source-settings';
+							} elseif ( '' !== $target_branch && ! $this->valid_target_branch( $target_branch ) ) {
 								$outcome = $this->package_outcome( $type, $identifier, 'invalid_branch', false );
 							} elseif ( 'lookup' === $branch_action ) {
 								[ 'status' => $status, 'blocker' => $blocker ] = $this->check_return_availability( $type, $identifier, $revision, check_lock: false );
@@ -1510,6 +1601,79 @@ final class ReleaseManagementControls {
 
 	public function handle_return_branch_lookup(): void {
 		wp_send_json( $this->process_return_branch_lookup_request( $this->post_request() ) );
+	}
+
+	public function handle_return_branch_list(): void {
+		wp_send_json( $this->process_return_branch_list_request( $this->post_request() ) );
+	}
+
+	/**
+	 * Run read-only bounded branch listing for the Switch to branch panel's List branches action (#1505).
+	 *
+	 * @param array<string, mixed> $request
+	 * @return array{successful:bool,code:string,data:array<string, mixed>}
+	 */
+	public function process_return_branch_list_request( array $request ): array {
+		$validated = $this->validate_return_ajax_request( $request, check_lock: false );
+		if ( ! isset( $validated['type'] ) ) {
+			return $validated;
+		}
+		$listed = $this->list_return_branches( $validated['type'], $validated['identifier'], $validated['revision'] );
+		if ( null === $listed ) {
+			return array(
+				'successful' => false,
+				'code'       => 'unsupported_capability',
+				'data'       => array(
+					'reason'  => 'unsupported_capability',
+					'message' => __( 'The selected Git provider does not support listing branches.', 'ran-booster' ),
+				),
+			);
+		}
+		if ( $listed['success'] ) {
+			return array(
+				'successful' => true,
+				'code'       => 'ready',
+				'data'       => $listed['data'],
+			);
+		}
+		$reason = is_string( $listed['data']['reason'] ?? null ) ? $listed['data']['reason'] : 'unable_to_check';
+		if ( isset( $listed['data']['rate_limit'] ) && is_array( $listed['data']['rate_limit'] ) ) {
+			return $this->rate_limited_payload( $listed['data']['rate_limit'], 'lookup_rate_limited' === $reason );
+		}
+
+		return array(
+			'successful' => false,
+			'code'       => $reason,
+			'data'       => $listed['data'],
+		);
+	}
+
+	private function can_list_return_branches( string $provider_code ): bool {
+		$checker = $this->return_branch_lister_available ?? self::$default_branch_lister_available;
+		if ( '' === $provider_code || null === $checker ) {
+			return false;
+		}
+
+		return (bool) $this->request_boundary( static fn (): bool => $checker( $provider_code ), false );
+	}
+
+	/**
+	 * @return array{success: bool, status: int, data: array<string, mixed>}|null
+	 */
+	private function list_return_branches( string $type, string $identifier, int $revision ): ?array {
+		$lister = $this->return_branch_list ?? self::$default_branch_lister;
+		if ( null === $lister ) {
+			return null;
+		}
+
+		return $this->request_boundary(
+			static fn (): array => $lister( $type, $identifier, $revision ),
+			null
+		);
+	}
+
+	private function return_branches_nonce_action( string $type, string $identifier, int $revision, string $target_branch = '' ): string {
+		return 'ran-booster-return-branches|' . hash( 'sha256', $type . "\0" . $identifier . "\0" . $revision . "\0" . $target_branch );
 	}
 
 	/**
@@ -1903,7 +2067,7 @@ final class ReleaseManagementControls {
 	}
 
 	private function is_switch_confirmation_code( string $code ): bool {
-		return in_array( $code, array( 'switch_choose', 'return_choose', 'return_lookup_found', 'return_lookup_default_found' ), true );
+		return in_array( $code, array( 'switch_choose', 'return_choose', 'return_lookup_found', 'return_lookup_default_found', 'return_branch_selected' ), true );
 	}
 
 	private function is_return_panel_code( string $code, string $return_branch ): bool {
@@ -2522,7 +2686,7 @@ final class ReleaseManagementControls {
 			$args[ self::DETAIL_QUERY_KEY ] = $detail;
 		}
 		if ( '' !== $return_branch ) {
-			$args[ self::RETURN_BRANCH_QUERY_KEY ] = $return_branch;
+			$args[ self::RETURN_BRANCH_QUERY_KEY ] = rawurlencode( $return_branch );
 		}
 		$args[ self::RESULT_NONCE_QUERY_KEY ] = wp_create_nonce(
 			$this->result_nonce_action( $code, $successful, $type, $identifier, $channel, $reason, $detail, $return_branch )

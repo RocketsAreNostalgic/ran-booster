@@ -9,6 +9,9 @@ use RAN\Deployment\DeploymentPolicy;
 use RAN\Package;
 use RAN\InvalidPackageSubdirectory;
 use RAN\RepositoryProvider\ArchiveRequest;
+use RAN\RepositoryProvider\GitReferenceSyntax;
+use RAN\RepositoryProvider\RepositoryBranchLister;
+use RAN\RepositoryProvider\RepositoryBranchListRequest;
 use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryReference;
@@ -147,6 +150,50 @@ final readonly class PackageRepositoryRequestResolver {
 	 * @return array<string,mixed> */
 	public function resolve_branch( array $request, ?array $trusted_public_lookup = null ): array {
 		return $this->resolve_request( $request, $trusted_public_lookup['profile_id'] ?? null, null !== $trusted_public_lookup, true );
+	}
+
+	/**
+	 * List bounded branch names for a verified repository identity through an optional provider capability (#1505).
+	 *
+	 * @param array<string, mixed>           $request Package form request.
+	 * @param array{profile_id:?string}|null $trusted_public_lookup
+	 * @return array{
+	 *     provider: string,
+	 *     repository: string,
+	 *     provider_repository_id: string,
+	 *     branches: list<string>,
+	 *     default_branch: ?string,
+	 *     partial: bool,
+	 *     partial_reason: ?string
+	 * }
+	 */
+	public function list_branches( array $request, ?array $trusted_public_lookup = null ): array {
+		$decoded  = self::decode_request( $request );
+		$provider = ProviderCode::parse( $decoded['provider'] );
+		$lister   = $this->providers->require_capability( $provider, RepositoryBranchLister::class );
+		$resolved = $this->resolve_descriptor(
+			$decoded,
+			DeploymentPolicy::MANUAL,
+			$trusted_public_lookup['profile_id'] ?? null,
+			null !== $trusted_public_lookup
+		);
+		$result   = $lister->list_branches(
+			new RepositoryBranchListRequest( RepositoryReference::from_descriptor( $resolved['raw'] ) )
+		);
+		$default  = $result->default_branch;
+		if ( null === $default && GitReferenceSyntax::is_valid_named_reference( $resolved['effective']->default_branch ) ) {
+			$default = $resolved['effective']->default_branch;
+		}
+
+		return array(
+			'provider'               => $resolved['effective']->provider->value,
+			'repository'             => $resolved['effective']->locator,
+			'provider_repository_id' => $resolved['effective']->provider_repository_id,
+			'branches'               => $result->branches,
+			'default_branch'         => $default,
+			'partial'                => $result->is_partial(),
+			'partial_reason'         => $result->partial_reason,
+		);
 	}
 
 	/**

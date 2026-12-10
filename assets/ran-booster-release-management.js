@@ -6270,6 +6270,21 @@ function initializeCreateReleaseWorkflow() {
 	const channelControl = setup.querySelector(
 		'[data-ran-booster-release-channel-control]'
 	);
+	const connectWrapper = form.querySelector('[data-ran-booster-connect]');
+	const connectSelect = form.querySelector(
+		'[data-ran-booster-connect-select]'
+	);
+	const connectDocsUrl =
+		connectWrapper?.getAttribute?.('data-ran-booster-connect-docs-url') ||
+		'';
+	const selectedConnectOption = () =>
+		connectSelect?.selectedOptions?.[0] || null;
+	const connectIdentifier = () => selectedConnectOption()?.value || '';
+	const isConnecting = () => connectIdentifier() !== '';
+	const connectPackageName = () =>
+		selectedConnectOption()?.textContent?.trim() || connectIdentifier();
+	const connectWorkingCopyMarker = () =>
+		selectedConnectOption()?.getAttribute?.('data-working-copy') || '';
 
 	const advancedSummary = document.querySelector(
 		'[data-ran-booster-advanced-source-summary]'
@@ -6663,6 +6678,7 @@ function initializeCreateReleaseWorkflow() {
 		const base = setup.dataset?.ranBoosterReleaseOtherInstallUrl || '';
 		if (
 			!base ||
+			isConnecting() ||
 			form.querySelector(
 				'input[name="ran_booster[dry-run]"]:is([type="hidden"], :checked)'
 			)
@@ -6711,6 +6727,38 @@ function initializeCreateReleaseWorkflow() {
 				: wp.i18n.__('This repository holds a theme.', 'ran-booster');
 		}
 		const branchPaused = isBranchPaused();
+		if (reason === 'connect_folder_mismatch') {
+			const mismatchBase = isTheme
+				? wp.i18n.__(
+						'This release installs into a different folder than the installed theme. No files were changed.',
+						'ran-booster'
+					)
+				: wp.i18n.__(
+						'This release installs into a different folder or main file than the installed plugin. No files were changed.',
+						'ran-booster'
+					);
+			return branchPaused
+				? mismatchBase
+				: `${mismatchBase} ${wp.i18n.__('Use Branch to connect it.', 'ran-booster')}`;
+		}
+		if (reason === 'installed_update_uri_missing') {
+			const missingBase = wp.i18n.__(
+				"This working copy's installed header has no Update URI for this repository, so Releases can't connect without changing files. No files were changed.",
+				'ran-booster'
+			);
+			return branchPaused
+				? missingBase
+				: `${missingBase} ${wp.i18n.__('Use Branch to connect it.', 'ran-booster')}`;
+		}
+		if (reason === 'installed_update_uri_mismatch') {
+			const uriMismatchBase = wp.i18n.__(
+				"This working copy's installed Update URI doesn't match this repository, so Releases can't connect without changing files. No files were changed.",
+				'ran-booster'
+			);
+			return branchPaused
+				? uriMismatchBase
+				: `${uriMismatchBase} ${wp.i18n.__('Use Branch to connect it.', 'ran-booster')}`;
+		}
 		const cleanVersion = String(selectedRelease?.version || '')
 			.trim()
 			.replace(/^[vV]+/, '');
@@ -7155,16 +7203,27 @@ function initializeCreateReleaseWorkflow() {
 		}
 		setHidden(candidates, true);
 		if (noRelease) {
-			const noReleaseDescription = wp.i18n.sprintf(
-				/* translators: %s: plugin or theme. */
-				wp.i18n.__(
-					"No releases published yet. Install on Branch; this %s's settings will show how to set up releases.",
-					'ran-booster'
-				),
+			const typeWord =
 				config.type === 'theme'
 					? wp.i18n.__('theme', 'ran-booster')
-					: wp.i18n.__('plugin', 'ran-booster')
-			);
+					: wp.i18n.__('plugin', 'ran-booster');
+			const noReleaseDescription = isConnecting()
+				? wp.i18n.sprintf(
+						/* translators: %s: plugin or theme. */
+						wp.i18n.__(
+							"No releases published yet. Connect on Branch; this %s's settings will show how to set up releases.",
+							'ran-booster'
+						),
+						typeWord
+					)
+				: wp.i18n.sprintf(
+						/* translators: %s: plugin or theme. */
+						wp.i18n.__(
+							"No releases published yet. Install on Branch; this %s's settings will show how to set up releases.",
+							'ran-booster'
+						),
+						typeWord
+					);
 			setChoiceState('no_releases');
 			setReleaseCardVisual({
 				description: noReleaseDescription,
@@ -7251,6 +7310,27 @@ function initializeCreateReleaseWorkflow() {
 		} else if (code === 'source_paused') {
 			noticeText = wp.i18n.__(
 				'Release installs are paused by a site setting.',
+				'ran-booster'
+			);
+		} else if (code === 'connect_ineligible') {
+			noticeText =
+				config.type === 'theme'
+					? wp.i18n.__(
+							"This theme can't be connected to this release. No files were changed. Refresh the page and try again.",
+							'ran-booster'
+						)
+					: wp.i18n.__(
+							"This plugin can't be connected to this release. No files were changed. Refresh the page and try again.",
+							'ran-booster'
+						);
+		} else if (code === 'package_already_exists') {
+			noticeText = wp.i18n.__(
+				'This package is already managed by Booster. No files were changed.',
+				'ran-booster'
+			);
+		} else if (code === 'working_copy_policy_required') {
+			noticeText = wp.i18n.__(
+				'A working copy connects with Updates set to Disabled. No files were changed.',
 				'ran-booster'
 			);
 		}
@@ -7427,6 +7507,12 @@ function initializeCreateReleaseWorkflow() {
 		}
 		selectedRelease.fingerprint = data.fingerprint;
 		selectedRelease.installNonce = data.install_nonce;
+		selectedRelease.workingCopy = data.working_copy === true;
+		selectedRelease.isOlder = data.is_older === true;
+		selectedRelease.installedVersion =
+			typeof data.installed_version === 'string'
+				? data.installed_version
+				: '';
 		return true;
 	};
 
@@ -7473,7 +7559,11 @@ function initializeCreateReleaseWorkflow() {
 		syncSelectionBadges();
 	};
 
-	const installRelease = (event, installAnother = false) => {
+	const installRelease = (
+		event,
+		installAnother = false,
+		connectOptions = null
+	) => {
 		event?.preventDefault?.();
 		if (
 			!selectedRelease ||
@@ -7493,7 +7583,8 @@ function initializeCreateReleaseWorkflow() {
 			release_fingerprint: selectedRelease.fingerprint,
 			ran_booster_release_install_nonce: selectedRelease.installNonce,
 			release_channel: selectedRelease.channel,
-			ran_booster_release_install_another: installAnother ? '1' : '',
+			ran_booster_release_install_another:
+				!connectOptions?.connect && installAnother ? '1' : '',
 		};
 		for (const [name, value] of Object.entries(values)) {
 			const field = form.elements.namedItem(name);
@@ -7506,12 +7597,43 @@ function initializeCreateReleaseWorkflow() {
 				field.value = String(value);
 			}
 		}
-		const branchAction = form.elements.namedItem('ran_booster[action]');
-		const branchActionWasDisabled = branchAction?.disabled === true;
-		const createPostUrl = form.getAttribute('hx-post');
 		const ownerDocument =
 			form.ownerDocument ||
 			(typeof document !== 'undefined' ? document : null);
+		const confirmReplaceCheckbox = form.querySelector?.(
+			'input[name="ran_booster[confirm_replace]"]'
+		);
+		const confirmReplaceWasChecked =
+			confirmReplaceCheckbox?.checked === true;
+		let injectedConfirmReplace = null;
+		let injectedConfirmOlder = null;
+		if (connectOptions?.connect) {
+			if (connectOptions.confirmReplace) {
+				if (confirmReplaceCheckbox) {
+					confirmReplaceCheckbox.checked = true;
+				} else if (ownerDocument) {
+					injectedConfirmReplace =
+						ownerDocument.createElement('input');
+					injectedConfirmReplace.type = 'hidden';
+					injectedConfirmReplace.name =
+						'ran_booster[confirm_replace]';
+					injectedConfirmReplace.value = '1';
+					form.appendChild(injectedConfirmReplace);
+				}
+			} else if (confirmReplaceCheckbox) {
+				confirmReplaceCheckbox.checked = false;
+			}
+			if (connectOptions.confirmOlder && ownerDocument) {
+				injectedConfirmOlder = ownerDocument.createElement('input');
+				injectedConfirmOlder.type = 'hidden';
+				injectedConfirmOlder.name = 'ran_booster[confirm_older]';
+				injectedConfirmOlder.value = '1';
+				form.appendChild(injectedConfirmOlder);
+			}
+		}
+		const branchAction = form.elements.namedItem('ran_booster[action]');
+		const branchActionWasDisabled = branchAction?.disabled === true;
+		const createPostUrl = form.getAttribute('hx-post');
 		let restored = false;
 		const restoreForm = () => {
 			if (restored) {
@@ -7527,6 +7649,11 @@ function initializeCreateReleaseWorkflow() {
 			if (branchAction && 'disabled' in branchAction) {
 				branchAction.disabled = branchActionWasDisabled;
 			}
+			if (confirmReplaceCheckbox) {
+				confirmReplaceCheckbox.checked = confirmReplaceWasChecked;
+			}
+			injectedConfirmReplace?.remove?.();
+			injectedConfirmOlder?.remove?.();
 			form.removeEventListener('htmx:afterRequest', restoreForm);
 			form.removeEventListener('htmx:sendAbort', restoreForm);
 			form.removeEventListener('htmx:beforeRequest', restoreOnCancel);
@@ -7620,6 +7747,245 @@ function initializeCreateReleaseWorkflow() {
 		};
 	};
 
+	const openConnectReleaseDialog = (submitter, options) => {
+		const doc = form.ownerDocument || document;
+		const isTheme = config.type === 'theme';
+		const typeWord = isTheme
+			? wp.i18n.__('theme', 'ran-booster')
+			: wp.i18n.__('plugin', 'ran-booster');
+		const packageName = connectPackageName();
+		const cleanVersion = String(selectedRelease?.version || '')
+			.trim()
+			.replace(/^[vV]+/, '');
+		const versionLabel = cleanVersion
+			? `v${cleanVersion}`
+			: String(selectedRelease?.tag || '').trim();
+		const workingCopy = options.workingCopy === true;
+		const isOlder = !workingCopy && options.isOlder === true;
+		const marker = connectWorkingCopyMarker() || '.git';
+		const title = workingCopy
+			? wp.i18n.sprintf(
+					/* translators: %s: plugin or theme name. */
+					wp.i18n.__(
+						'Connect %s without changing files?',
+						'ran-booster'
+					),
+					packageName
+				)
+			: wp.i18n.sprintf(
+					/* translators: %s: plugin or theme name. */
+					wp.i18n.__('Replace the files of %s?', 'ran-booster'),
+					packageName
+				);
+		const summaryText = workingCopy
+			? wp.i18n.sprintf(
+					/* translators: 1: plugin or theme, 2: version-control marker such as .git, 3: release version such as v1.2.3. */
+					wp.i18n.__(
+						'This %1$s is a working copy (%2$s). Booster will connect it to release %3$s with Updates set to Disabled. No files will be changed.',
+						'ran-booster'
+					),
+					typeWord,
+					marker,
+					versionLabel
+				)
+			: wp.i18n.sprintf(
+					/* translators: 1: plugin or theme, 2: release version such as v1.2.3. */
+					wp.i18n.__(
+						"Booster replaces this %1$s's files with release %2$s, keeps it active or inactive as it is, and then manages it. Changes made only on this site are lost.",
+						'ran-booster'
+					),
+					typeWord,
+					versionLabel
+				);
+		let checkboxLabel = wp.i18n.__(
+			'I understand this will replace the installed files with the published release.',
+			'ran-booster'
+		);
+		if (workingCopy) {
+			checkboxLabel = wp.i18n.__(
+				"I understand Booster will connect this working copy with Updates set to Disabled and won't change its files.",
+				'ran-booster'
+			);
+		} else if (isOlder) {
+			checkboxLabel = wp.i18n.__(
+				'I have a database backup. Replace the installed files with the older release.',
+				'ran-booster'
+			);
+		}
+
+		let confirmLabel = wp.i18n.__(
+			'Replace files and connect',
+			'ran-booster'
+		);
+		if (workingCopy) {
+			confirmLabel = isTheme
+				? wp.i18n.__('Connect theme', 'ran-booster')
+				: wp.i18n.__('Connect plugin', 'ran-booster');
+		}
+
+		const proceed = () => {
+			setInstallSubmitBusy(
+				submitter,
+				wp.i18n.__('Connecting…', 'ran-booster')
+			);
+			installRelease(null, false, {
+				connect: true,
+				workingCopy,
+				confirmReplace: !workingCopy,
+				confirmOlder: isOlder,
+			});
+		};
+
+		if (typeof window.ranBoosterOpenDialog === 'function') {
+			const body = doc.createElement('div');
+			body.className = 'ran-booster-connect-release-dialog';
+			const summary = doc.createElement('p');
+			summary.textContent = summaryText;
+			body.appendChild(summary);
+
+			if (workingCopy && connectDocsUrl) {
+				const docsParagraph = doc.createElement('p');
+				const docsLink = doc.createElement('a');
+				docsLink.href = connectDocsUrl;
+				docsLink.textContent = wp.i18n.__(
+					'Learn about connecting working copies',
+					'ran-booster'
+				);
+				docsParagraph.appendChild(docsLink);
+				body.appendChild(docsParagraph);
+			}
+
+			if (isOlder) {
+				const olderText = wp.i18n.__(
+					"This release is older than what's installed. Connecting replaces the code but cannot roll back database changes. Have a recent database backup ready.",
+					'ran-booster'
+				);
+				if (typeof window.ranBoosterNotice?.create === 'function') {
+					const notice = window.ranBoosterNotice.create('warning');
+					const p = doc.createElement('p');
+					p.textContent = olderText;
+					notice.content.replaceChildren(p);
+					body.appendChild(notice.host);
+				} else {
+					const p = doc.createElement('p');
+					p.textContent = olderText;
+					body.appendChild(p);
+				}
+			}
+
+			const consentLabel = doc.createElement('label');
+			consentLabel.className = 'ran-booster-switch-confirmation__consent';
+			const checkbox = doc.createElement('input');
+			checkbox.type = 'checkbox';
+			checkbox.required = true;
+			let consentKind = 'replace';
+			if (isOlder) {
+				consentKind = 'older';
+			} else if (workingCopy) {
+				consentKind = 'working';
+			}
+			checkbox.setAttribute(
+				'data-ran-booster-connect-release-consent',
+				consentKind
+			);
+			const consentText = doc.createElement('span');
+			consentText.textContent = checkboxLabel;
+			consentLabel.append(checkbox, consentText);
+			body.appendChild(consentLabel);
+
+			const footer = doc.createElement('div');
+			footer.className = 'ran-booster-dialog__footer-actions';
+			const cancelButton = doc.createElement('button');
+			cancelButton.type = 'button';
+			cancelButton.className =
+				'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-neutral is-minimal';
+			cancelButton.textContent = wp.i18n.__('Cancel', 'ran-booster');
+
+			const confirmButton = doc.createElement('button');
+			confirmButton.type = 'button';
+			confirmButton.className =
+				'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-solid';
+			confirmButton.disabled = true;
+			confirmButton.setAttribute('aria-disabled', 'true');
+			confirmButton.setAttribute(
+				'data-ran-booster-connect-release-confirm',
+				''
+			);
+			confirmButton.textContent = confirmLabel;
+
+			checkbox.addEventListener('change', () => {
+				const ready = checkbox.checked === true;
+				confirmButton.disabled = !ready;
+				confirmButton.setAttribute(
+					'aria-disabled',
+					ready ? 'false' : 'true'
+				);
+			});
+
+			let handle = null;
+			cancelButton.addEventListener('click', () => {
+				handle?.close?.();
+				submitter?.focus?.();
+			});
+			confirmButton.addEventListener('click', () => {
+				if (!checkbox.checked) {
+					return;
+				}
+				handle?.close?.();
+				proceed();
+			});
+
+			footer.append(cancelButton, confirmButton);
+			handle = window.ranBoosterOpenDialog(submitter || form, body, {
+				title,
+				size: 'medium',
+				footer,
+				className: 'ran-booster-connect-release-confirmation-dialog',
+				disablePointerDismissal: true,
+				onClose() {
+					submitter?.focus?.();
+				},
+			});
+			if (handle) {
+				return;
+			}
+		}
+
+		if (
+			!isOlder &&
+			!workingCopy &&
+			typeof window.ranBoosterOpenDialog?.confirm === 'function'
+		) {
+			const opened = window.ranBoosterOpenDialog.confirm(
+				submitter || form,
+				title,
+				summaryText,
+				proceed,
+				() => {
+					submitter?.focus?.();
+				},
+				{
+					confirmButtonText: confirmLabel,
+					intent: 'warning',
+				}
+			);
+			if (opened) {
+				return;
+			}
+		}
+
+		if (isOlder) {
+			showInstallErrorNotice(
+				wp.i18n.__(
+					"This release is older than what's installed. Connecting replaces the code but cannot roll back database changes. Have a recent database backup ready. No files were changed.",
+					'ran-booster'
+				)
+			);
+			return;
+		}
+		proceed();
+	};
+
 	const inspectAndInstallRelease = async (event) => {
 		if (!releaseSelected || submittingProspectiveInstall) {
 			return;
@@ -7640,9 +8006,12 @@ function initializeCreateReleaseWorkflow() {
 			lastClickedInstallButton ||
 			installActions?.querySelector?.('button[type="submit"]') ||
 			null;
+		const connecting = isConnecting();
 		const installAnother =
+			!connecting &&
 			submitter?.getAttribute?.('name') ===
-				'ran_booster[install_another]' && submitter?.value === '1';
+				'ran_booster[install_another]' &&
+			submitter?.value === '1';
 		installInFlight = true;
 		clearReleaseFieldError();
 		clearInstallErrorNotice();
@@ -7670,6 +8039,16 @@ function initializeCreateReleaseWorkflow() {
 				response.code === 'release_ready' &&
 				showReady(response.data)
 			) {
+				if (connecting) {
+					busy.restore();
+					activeInspectBusy = null;
+					installInFlight = false;
+					openConnectReleaseDialog(submitter, {
+						workingCopy: selectedRelease.workingCopy === true,
+						isOlder: selectedRelease.isOlder === true,
+					});
+					return;
+				}
 				busy.updateLabel(wp.i18n.__('Installing…', 'ran-booster'));
 				activeInspectBusy = null;
 				installInFlight = false;
@@ -7899,6 +8278,18 @@ function initializeCreateReleaseWorkflow() {
 		} else {
 			syncInstallChannelBadge();
 		}
+	});
+
+	connectSelect?.addEventListener('change', () => {
+		if (selectedRelease) {
+			delete selectedRelease.fingerprint;
+			delete selectedRelease.installNonce;
+			delete selectedRelease.workingCopy;
+			delete selectedRelease.isOlder;
+		}
+		clearReleaseFieldError();
+		clearInstallErrorNotice();
+		emitInstallSummarySync();
 	});
 
 	if (isRepositoryFound()) {

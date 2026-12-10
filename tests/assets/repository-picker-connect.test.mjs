@@ -428,44 +428,28 @@ function buildConnectDom({ preListeners = () => {} } = {}) {
 		releaseTab,
 		releaseDesc,
 		releaseBadge,
+		confirm,
+		confirmReplace,
+		primary,
 		lookups,
 		announcements,
 		FakeEvent,
 	};
 }
 
-test('initConnectSelect preserves the After connecting badge across repository-context-changed and change', () => {
-	let clearedCount = 0;
-	const dom = buildConnectDom({
-		preListeners({ form, releaseBadge }) {
-			const wipeBadge = () => {
-				clearedCount += 1;
-				releaseBadge.replaceChildren();
-				releaseBadge.hidden = true;
-			};
-			// Mirror assets/ran-booster-packages.js registering before repository-picker.js.
-			form.addEventListener(
-				'ran-booster:repository-context-changed',
-				wipeBadge
-			);
-			form.addEventListener('change', wipeBadge);
-		},
-	});
+test('initConnectSelect keeps Releases selectable in Connect mode instead of blocking it', () => {
+	const dom = buildConnectDom();
 
 	dom.select.value = 'widget/widget.php';
 	dom.select.dispatchEvent(new dom.FakeEvent('change', { bubbles: true }));
-	assert.equal(dom.releaseBadge.hidden, false);
-	assert.equal(dom.releaseBadge.children[0]?.textContent, 'After connecting');
-
-	dom.form.dispatchEvent(
-		new dom.FakeEvent('ran-booster:repository-context-changed', {
-			bubbles: true,
-			detail: { reason: 'repository', found: false, repository: null },
-		})
+	assert.equal(dom.releaseTab.getAttribute('aria-disabled'), null);
+	assert.equal(
+		dom.releaseTab.getAttribute('data-ran-booster-connect-blocked'),
+		null
 	);
-	assert.ok(clearedCount >= 2);
-	assert.equal(dom.releaseBadge.hidden, false);
-	assert.equal(dom.releaseBadge.children[0]?.textContent, 'After connecting');
+	assert.equal(dom.releaseDesc.textContent, 'Install published releases.');
+	assert.equal(dom.confirm.hidden, false);
+	assert.equal(dom.confirmReplace.required, true);
 });
 
 test('initConnectSelect removes stale lookup match notices when the user manually selects a Connect target', () => {
@@ -531,54 +515,37 @@ test('initConnectSelect replaces any existing lookup match notice instead of app
 	);
 });
 
-test('initConnectSelect keeps Releases blocked and restores Branch when async release discovery finishes', () => {
+test('initConnectSelect hides Branch replace-files confirmation when Releases is selected in Connect mode', () => {
 	const dom = buildConnectDom();
-	let branchClicks = 0;
-	dom.branchTab.click = () => {
-		branchClicks += 1;
-		dom.branchTab.setAttribute('aria-pressed', 'true');
-		dom.releaseTab.setAttribute('aria-pressed', 'false');
-		// Mirror release-management re-emitting install-summary-sync when Branch is selected.
-		dom.form.dispatchEvent(
-			new dom.FakeEvent('ran-booster:install-summary-sync', {
-				bubbles: true,
-			})
-		);
-	};
 
 	dom.select.value = 'widget/widget.php';
 	dom.select.dispatchEvent(new dom.FakeEvent('change', { bubbles: true }));
-	assert.equal(dom.releaseTab.getAttribute('aria-disabled'), 'true');
-	assert.equal(
-		dom.releaseDesc.textContent,
-		"Connect first, then switch to Releases on the plugin's page."
-	);
-	assert.equal(dom.releaseBadge.children[0]?.textContent, 'After connecting');
+	assert.equal(dom.confirm.hidden, false);
+	assert.equal(dom.confirmReplace.required, true);
 
-	// Simulate async release discovery unblocking and auto-selecting Releases.
-	dom.releaseTab.removeAttribute('aria-disabled');
+	// Selecting Releases lets the release workflow own its confirmation modal.
 	dom.releaseTab.setAttribute('aria-pressed', 'true');
 	dom.branchTab.setAttribute('aria-pressed', 'false');
-	dom.releaseDesc.textContent = 'Latest eligible release: v1.2.0';
-	dom.releaseBadge.children[0].textContent = 'Selected';
 	dom.form.dispatchEvent(
 		new dom.FakeEvent('ran-booster:install-summary-sync', {
 			bubbles: true,
 		})
 	);
 
-	assert.equal(branchClicks, 1);
-	assert.equal(dom.branchTab.getAttribute('aria-pressed'), 'true');
-	assert.equal(dom.releaseTab.getAttribute('aria-pressed'), 'false');
-	assert.equal(dom.releaseTab.getAttribute('aria-disabled'), 'true');
-	assert.equal(
-		dom.releaseTab.getAttribute('data-ran-booster-connect-blocked'),
-		'1'
+	assert.equal(dom.releaseTab.getAttribute('aria-pressed'), 'true');
+	assert.equal(dom.releaseTab.getAttribute('aria-disabled'), null);
+	assert.equal(dom.confirm.hidden, true);
+	assert.equal(dom.confirmReplace.required, false);
+
+	// Switching back to Branch restores the Branch replace-files confirmation.
+	dom.branchTab.setAttribute('aria-pressed', 'true');
+	dom.releaseTab.setAttribute('aria-pressed', 'false');
+	dom.form.dispatchEvent(
+		new dom.FakeEvent('ran-booster:install-summary-sync', {
+			bubbles: true,
+		})
 	);
-	assert.equal(
-		dom.releaseDesc.textContent,
-		"Connect first, then switch to Releases on the plugin's page."
-	);
-	assert.equal(dom.releaseBadge.hidden, false);
-	assert.equal(dom.releaseBadge.children[0]?.textContent, 'After connecting');
+
+	assert.equal(dom.confirm.hidden, false);
+	assert.equal(dom.confirmReplace.required, true);
 });

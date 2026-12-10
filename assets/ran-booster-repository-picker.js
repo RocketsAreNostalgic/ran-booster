@@ -1150,7 +1150,16 @@
 		const providerInput = form.querySelector('.ran-booster-provider-input');
 		let previousPolicy = policy ? policy.value : '';
 		let linkMarker = null;
-		let releasesDescription = null;
+
+		const isReleasesSelected = function () {
+			return (
+				form
+					.querySelector(
+						'[data-ran-booster-source-choice="release_asset"]'
+					)
+					?.getAttribute('aria-pressed') === 'true'
+			);
+		};
 
 		const choices = function () {
 			return Array.from(select.querySelectorAll('option'))
@@ -1167,80 +1176,15 @@
 				});
 		};
 
-		let syncingReleasesBlock = false;
-		const setReleasesBlocked = function (blocked) {
-			const tab = form.querySelector(
-				'[data-ran-booster-source-choice="release_asset"]'
-			);
-			if (!tab) {
-				return;
+		const syncBranchReplaceConfirm = function (mode) {
+			const branchReplace = mode === 'replace' && !isReleasesSelected();
+			if (confirm) {
+				confirm.hidden = !branchReplace;
 			}
-			if (blocked) {
-				syncingReleasesBlock = true;
-				try {
-					if (tab.getAttribute('aria-pressed') === 'true') {
-						form.querySelector(
-							'[data-ran-booster-source-choice="branch"]'
-						)?.click?.();
-					}
-					const description = tab.querySelector(
-						'[data-ran-booster-source-description]'
-					);
-					if (description) {
-						if (
-							tab.getAttribute(
-								'data-ran-booster-connect-blocked'
-							) !== '1'
-						) {
-							releasesDescription = description.textContent;
-						}
-						description.textContent =
-							type === 'theme'
-								? __(
-										"Connect first, then switch to Releases on the theme's page.",
-										'ran-booster'
-									)
-								: __(
-										"Connect first, then switch to Releases on the plugin's page.",
-										'ran-booster'
-									);
-					}
-					tab.setAttribute('aria-disabled', 'true');
-					tab.setAttribute('data-ran-booster-connect-blocked', '1');
-					const badge = tab.querySelector(
-						'[data-ran-booster-source-badge]'
-					);
-					if (badge) {
-						const notice = doc.createElement('span');
-						notice.className =
-							'ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent';
-						notice.textContent = __(
-							'After connecting',
-							'ran-booster'
-						);
-						badge.replaceChildren(notice);
-						badge.hidden = false;
-					}
-				} finally {
-					syncingReleasesBlock = false;
-				}
-			} else if (
-				tab.getAttribute('data-ran-booster-connect-blocked') === '1'
-			) {
-				tab.removeAttribute('data-ran-booster-connect-blocked');
-				tab.removeAttribute('aria-disabled');
-				const description = tab.querySelector(
-					'[data-ran-booster-source-description]'
-				);
-				if (description && releasesDescription !== null) {
-					description.textContent = releasesDescription;
-				}
-				const badge = tab.querySelector(
-					'[data-ran-booster-source-badge]'
-				);
-				if (badge && tab.getAttribute('aria-pressed') !== 'true') {
-					badge.replaceChildren();
-					badge.hidden = true;
+			if (confirmReplace) {
+				confirmReplace.required = branchReplace;
+				if (!branchReplace) {
+					confirmReplace.checked = false;
 				}
 			}
 		};
@@ -1312,15 +1256,7 @@
 					);
 				}
 			}
-			if (confirm) {
-				confirm.hidden = mode !== 'replace';
-			}
-			if (confirmReplace) {
-				confirmReplace.required = mode === 'replace';
-				if (mode !== 'replace') {
-					confirmReplace.checked = false;
-				}
-			}
+			syncBranchReplaceConfirm(mode);
 			if (policy) {
 				if (mode === 'working') {
 					if (policy.getAttribute('aria-disabled') !== 'true') {
@@ -1383,7 +1319,6 @@
 			if (another) {
 				another.hidden = mode !== '';
 			}
-			setReleasesBlocked(mode !== '');
 			if (fromUser && repository !== '' && repositoryInput) {
 				repositoryInput.setAttribute(
 					'data-ran-booster-update-uri-locked',
@@ -1439,6 +1374,9 @@
 		primary?.addEventListener(
 			'click',
 			function (event) {
+				if (isReleasesSelected()) {
+					return;
+				}
 				const mode = connectMode(
 					select.selectedOptions ? select.selectedOptions[0] : null
 				);
@@ -1501,32 +1439,20 @@
 			{ signal, capture: true }
 		);
 
+		const syncSourceConfirm = function () {
+			const mode = connectMode(
+				select.selectedOptions ? select.selectedOptions[0] : null
+			);
+			syncBranchReplaceConfirm(mode);
+		};
 		form.addEventListener(
-			'change',
-			function () {
-				const mode = connectMode(
-					select.selectedOptions ? select.selectedOptions[0] : null
-				);
-				if (mode !== '') {
-					setReleasesBlocked(true);
-				}
-			},
+			'ran-booster:package-source-changed',
+			syncSourceConfirm,
 			{ signal }
 		);
-
 		form.addEventListener(
 			'ran-booster:install-summary-sync',
-			function () {
-				if (syncingReleasesBlock) {
-					return;
-				}
-				const mode = connectMode(
-					select.selectedOptions ? select.selectedOptions[0] : null
-				);
-				if (mode !== '') {
-					setReleasesBlocked(true);
-				}
-			},
+			syncSourceConfirm,
 			{ signal }
 		);
 
@@ -1534,10 +1460,6 @@
 			'ran-booster:repository-context-changed',
 			function (event) {
 				const detail = event.detail || {};
-				const mode = connectMode(
-					select.selectedOptions ? select.selectedOptions[0] : null
-				);
-				setReleasesBlocked(mode !== '');
 				if (!detail.found || select.value !== '') {
 					clearLookupMatches();
 					return;

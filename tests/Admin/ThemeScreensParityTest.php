@@ -776,7 +776,8 @@ final class ThemeScreensParityTest extends TestCase {
 		ob_start();
 		$controls->render_documentation_content();
 		$docs = (string) ob_get_clean();
-		self::assertStringContainsString( 'Link an already installed plugin or Link an already installed theme', $docs );
+		self::assertStringContainsString( 'Connect an installed plugin or Connect an installed theme', $docs );
+		self::assertStringNotContainsString( 'Link an already installed', $docs );
 		self::assertStringNotContainsString( 'plugin (or theme)', $docs );
 	}
 

@@ -399,7 +399,7 @@ final class ReleaseManagementDisplay {
 					$browse_candidates
 				);
 				?>
-				<?php $this->render_managed_candidate_browser( $status, $nonce_actions, $browser_enabled, null, $package->display_name() ); ?>
+				<?php $this->render_managed_candidate_browser( $status, $nonce_actions, $browser_enabled, null, $package->display_name(), '' !== $browse_message || array() !== $browse_candidates ); ?>
 				<?php if ( '' !== $browse_message || array() !== $browse_candidates ) { ?>
 				<noscript>
 					<?php if ( array() !== $browse_candidates ) { ?>
@@ -663,8 +663,8 @@ final class ReleaseManagementDisplay {
 							</ul>
 							<?php if ( $status_available && ! $eligibility->eligible() && $this->requires_update_uri_remediation( $eligibility ) ) { ?>
 								<div class="notice notice-info inline ran-wp-ui-notice ran-wp-ui-box-sizing is-info ran-booster-release-remediation" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info">
+									<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'Add this exact header, deploy the corrected package, then check again:', 'ran-booster' ); ?></div>
 									<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-										<p><strong><?php esc_html_e( 'Add this exact header, deploy the corrected package, then check again:', 'ran-booster' ); ?></strong></p>
 										<?php
 										$copy_value = 'Update URI: ' . $expected_update_uri;
 										$copy_label = __( 'Copy Update URI header', 'ran-booster' );
@@ -777,10 +777,15 @@ final class ReleaseManagementDisplay {
 		if ( '' === $gate_notice ) {
 			return;
 		}
+		$has_conflicts = $repository_conflict_code && array() !== $repository_conflict;
 		?>
-		<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-release-gate-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $gate_notice ); ?></p>
-		<?php if ( $repository_conflict_code && array() !== $repository_conflict ) { ?>
-			<p><strong><?php esc_html_e( 'Conflicting packages', 'ran-booster' ); ?></strong></p><ul class="ul-disc">
+		<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-release-gate-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">
+		<?php if ( $has_conflicts ) { ?>
+			<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'Conflicting packages', 'ran-booster' ); ?></div>
+		<?php } ?>
+		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $gate_notice ); ?></p>
+		<?php if ( $has_conflicts ) { ?>
+			<ul class="ul-disc">
 			<?php foreach ( $repository_conflict as $other ) { ?>
 				<li><a href="<?php echo esc_url( (string) ( $other['url'] ?? '' ) ); ?>"><?php echo esc_html( (string) ( $other['name'] ?? '' ) ); ?></a>
 				<?php
@@ -1070,7 +1075,7 @@ final class ReleaseManagementDisplay {
 				<input type="hidden" name="<?php echo esc_attr( $name ); ?>" value="<?php echo esc_attr( $value ); ?>">
 			<?php } ?>
 			<?php if ( '' !== $target_note ) { ?>
-				<div class="notice notice-<?php echo esc_attr( $target_intent ); ?> inline ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $target_intent ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $target_intent ); ?>"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><strong><?php echo esc_html( sprintf( /* translators: %s: button label for the secondary release target. */ __( '%s:', 'ran-booster' ), $form['label'] ) ); ?></strong> <?php echo esc_html( $target_note ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( $target_intent ); ?></div>
+				<div class="notice notice-<?php echo esc_attr( $target_intent ); ?> inline ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $target_intent ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $target_intent ); ?>"><div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php echo esc_html( $form['label'] ); ?></div><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $target_note ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( $target_intent ); ?></div>
 				<?php $this->render_switch_consent( $form['older_checkbox'], false ); ?>
 				<div class="ran-booster-switch-confirmation__older-actions">
 			<?php } ?>
@@ -1084,7 +1089,7 @@ final class ReleaseManagementDisplay {
 	}
 
 	/** @param array<string,string> $nonce_actions */
-	private function render_managed_candidate_browser( ?ReleaseTrackingStatus $status, array $nonce_actions, bool $enabled, ?string $branch_channel = null, string $display_name = '' ): void {
+	private function render_managed_candidate_browser( ?ReleaseTrackingStatus $status, array $nonce_actions, bool $enabled, ?string $branch_channel = null, string $display_name = '', bool $has_noscript_browse = false ): void {
 		$list_nonce      = $enabled ? ( $nonce_actions['list_candidates'] ?? '' ) : '';
 		$inspect_nonce   = $enabled ? ( $nonce_actions['inspect_candidate'] ?? '' ) : '';
 		$screen_is_theme = null !== $status && 'theme' === $status->type();
@@ -1126,7 +1131,7 @@ final class ReleaseManagementDisplay {
 			<div class="notice notice-warning inline ran-booster-managed-release-browser__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-managed-release-error hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
 				<p data-ran-booster-managed-release-error-message></p>
 			</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
-			<div class="ran-booster-release-candidates ran-booster-release-candidates--pending" aria-hidden="true" data-ran-booster-managed-release-placeholder>
+			<div class="ran-booster-release-candidates ran-booster-release-candidates--pending hide-if-no-js" aria-hidden="true" data-ran-booster-managed-release-placeholder>
 				<p class="ran-booster-release-candidates__heading"><?php esc_html_e( 'Available published releases', 'ran-booster' ); ?></p>
 				<label class="ran-booster-release-candidate ran-booster-release-candidate--placeholder">
 					<input type="radio" disabled tabindex="-1">
@@ -1136,8 +1141,13 @@ final class ReleaseManagementDisplay {
 					<input type="radio" disabled tabindex="-1">
 					<span class="ran-booster-release-candidate__skeleton"></span>
 				</label>
-				<p class="ran-booster-release-candidates__note"><?php echo null !== $branch_channel ? esc_html__( 'Checking published releases…', 'ran-booster' ) : esc_html__( 'Published releases appear here once releases are in use.', 'ran-booster' ); ?></p>
+				<p class="ran-booster-release-candidates__note"><?php echo null !== $branch_channel || $enabled ? esc_html__( 'Checking published releases…', 'ran-booster' ) : esc_html__( 'Published release browsing is currently unavailable.', 'ran-booster' ); ?></p>
 			</div>
+			<?php if ( null === $branch_channel && ! $has_noscript_browse ) { ?>
+				<noscript>
+					<p class="ran-booster-release-candidates__note" data-ran-booster-managed-release-no-js-note><?php esc_html_e( 'Enable JavaScript to browse and review individual published releases here, or use Check now above.', 'ran-booster' ); ?></p>
+				</noscript>
+			<?php } ?>
 			<fieldset class="ran-booster-release-candidates" data-ran-booster-managed-release-candidates hidden>
 				<legend class="screen-reader-text"><?php esc_html_e( 'Available published releases', 'ran-booster' ); ?></legend>
 				<div data-ran-booster-managed-release-candidate-list></div>
@@ -2324,7 +2334,16 @@ final class ReleaseManagementDisplay {
 				<?php } ?>
 			<?php } ?>
 			<?php if ( $review ) { ?>
-				<p><?php echo esc_html( 'installed_but_unmanaged' === $code || null === $status ? __( 'Inspect the installed version, activation state and Booster management before using Link an already installed plugin (or theme) or retrying.', 'ran-booster' ) : __( 'Inspect the installed version, activation state and Booster management before retrying.', 'ran-booster' ) ); ?></p>
+				<?php
+				$review_guidance = 'installed_but_unmanaged' === $code || null === $status
+					? ( 'theme' === $type
+						? __( 'Inspect the installed version, activation state and Booster management before using Connect an installed theme or retrying.', 'ran-booster' )
+						: ( 'plugin' === $type
+							? __( 'Inspect the installed version, activation state and Booster management before using Connect an installed plugin or retrying.', 'ran-booster' )
+							: __( 'Inspect the installed version, activation state and Booster management before using Connect an installed plugin or Connect an installed theme, or retrying.', 'ran-booster' ) ) )
+					: __( 'Inspect the installed version, activation state and Booster management before retrying.', 'ran-booster' );
+				?>
+				<p><?php echo esc_html( $review_guidance ); ?></p>
 			<?php } ?>
 		</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( substr( $tone, 7 ) ); ?>
 			<?php if ( ! $successful && $this->is_diagnostic_code( $code ) ) { ?>
@@ -2418,6 +2437,18 @@ final class ReleaseManagementDisplay {
 			'chosen_older_manual_required' => __( 'Older releases need Updates set to Manual. No settings were changed.', 'ran-booster' ),
 			'chosen_lock_unavailable' => __( 'The WordPress package updater lock is busy. Wait for any running update or deployment to finish, then try again. No settings were changed.', 'ran-booster' ),
 			'installed' => __( 'The published release was installed and is now managed by Booster. WordPress activation was not changed.', 'ran-booster' ),
+			'connected' => 'theme' === $type
+				? __( 'Theme connected. Booster replaced its files with the published release. WordPress activation was not changed.', 'ran-booster' )
+				: __( 'Plugin connected. Booster replaced its files with the published release. WordPress activation was not changed.', 'ran-booster' ),
+			'connected_unchanged' => 'theme' === $type
+				? __( 'Theme connected with updates disabled. Its files were not changed.', 'ran-booster' )
+				: __( 'Plugin connected with updates disabled. Its files were not changed.', 'ran-booster' ),
+			'connect_ineligible' => 'theme' === $type
+				? __( 'This theme can\'t be connected to this release. No files were changed. Refresh the page and try again.', 'ran-booster' )
+				: __( 'This plugin can\'t be connected to this release. No files were changed. Refresh the page and try again.', 'ran-booster' ),
+			'connect_not_confirmed' => __( 'Confirm that Booster should replace the installed files. No files were changed.', 'ran-booster' ),
+			'connect_release_older' => __( 'This release is older than what\'s installed. Connecting replaces the code but cannot roll back database changes. Have a recent database backup ready. No files were changed.', 'ran-booster' ),
+			'working_copy_policy_required' => __( 'A working copy connects with Updates set to Disabled. No files were changed.', 'ran-booster' ),
 			'release_enabled' => $this->switch_enabled_message( $status ),
 			'switch_failed_unchanged' => $this->switch_failed_unchanged_message( $type, $status ),
 			'switch_superseded' => __( 'This switch result no longer matches the current package settings. Review the current source and installed version.', 'ran-booster' ),

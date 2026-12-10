@@ -293,7 +293,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-release-gate-notice' ) );
-		self::assertStringContainsString( 'data-ran-booster-release-gate-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>', $html );
+		self::assertMatchesRegularExpression( '/data-ran-booster-release-gate-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Conflicting packages<\/div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>/', $html );
 		self::assertStringContainsString( '<ul class="ul-disc">', $html );
 		self::assertStringContainsString( 'page=ran-booster-plugins&amp;package=nested%2Fnested.php', $html );
 		self::assertStringContainsString( 'page=ran-booster-themes&amp;package=companion-theme', $html );
@@ -372,7 +372,8 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
 		$html = (string) ob_get_clean();
 		self::assertStringContainsString( 'Package settings changed after this browser page was opened.', $html );
-		self::assertStringContainsString( 'Conflicting packages', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Conflicting packages</div>', $html );
+		self::assertStringNotContainsString( '<p><strong>Conflicting packages</strong></p>', $html );
 	}
 
 	/** @return array<string,array{string,string}> */
@@ -473,7 +474,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		ob_start();
 		$display->render_operation_notice( $code, false );
 		$html   = (string) ob_get_clean();
-		$action = 'Inspect the installed version, activation state and Booster management before using Link an already installed plugin (or theme) or retrying.';
+		$action = 'Inspect the installed version, activation state and Booster management before using Connect an installed plugin or Connect an installed theme, or retrying.';
 
 		self::assertStringContainsString( 'notice-warning', $html );
 		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">' . $heading . '</div>', $html );
@@ -848,7 +849,8 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'Adds alpha, beta and release-candidate builds to the release offered here and to update offers.', $html );
 		self::assertStringNotContainsString( 'Not ready for releases', $html );
 		self::assertStringContainsString( 'Missing from the installed package header.', $html );
-		self::assertStringContainsString( 'Add this exact header, deploy the corrected package, then check again:', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Add this exact header, deploy the corrected package, then check again:</div>', $html );
+		self::assertStringNotContainsString( '<p><strong>Add this exact header, deploy the corrected package, then check again:</strong></p>', $html );
 		self::assertStringContainsString( 'Update URI: https://github.com/example/example', $html );
 		self::assertStringNotContainsString( 'data-ran-booster-managed-release-browser', $html );
 	}
@@ -994,12 +996,14 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-managed-release-browser', $html );
 		self::assertStringNotContainsString( 'Review the latest eligible release and the installed version.', $html );
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-managed-release-placeholder' ) );
-		self::assertStringContainsString( 'class="ran-booster-release-candidates ran-booster-release-candidates--pending" aria-hidden="true" data-ran-booster-managed-release-placeholder>', $html );
+		self::assertStringContainsString( 'class="ran-booster-release-candidates ran-booster-release-candidates--pending hide-if-no-js" aria-hidden="true" data-ran-booster-managed-release-placeholder>', $html );
 		self::assertStringContainsString( '<p class="ran-booster-release-candidates__heading">Available published releases</p>', $html );
 		self::assertSame( 2, substr_count( $html, 'class="ran-booster-release-candidate ran-booster-release-candidate--placeholder"' ) );
 		self::assertSame( 2, substr_count( $html, '<input type="radio" disabled tabindex="-1">' ) );
 		self::assertSame( 2, substr_count( $html, 'class="ran-booster-release-candidate__skeleton"></span>' ) );
-		self::assertStringContainsString( '<p class="ran-booster-release-candidates__note">Published releases appear here once releases are in use.</p>', $html );
+		self::assertStringContainsString( '<p class="ran-booster-release-candidates__note">Checking published releases…</p>', $html );
+		self::assertStringNotContainsString( 'Published releases appear here once releases are in use.', $html );
+		self::assertStringContainsString( '<p class="ran-booster-release-candidates__note" data-ran-booster-managed-release-no-js-note>Enable JavaScript to browse and review individual published releases here, or use Check now above.</p>', $html );
 		self::assertStringContainsString( '<fieldset class="ran-booster-release-candidates" data-ran-booster-managed-release-candidates hidden>', $html );
 		// Release track has no buttons and no footer band; Review lives in the Update source footer (#894).
 		self::assertStringNotContainsString( 'data-ran-booster-managed-release-review', $html );
@@ -3806,12 +3810,18 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$display->render_operation_notice( 'management_state_uncertain', false, 'plugin', 'example/example.php', 'stable', $status );
 		$managed_html = (string) ob_get_clean();
 		self::assertStringContainsString( 'Inspect the installed version, activation state and Booster management before retrying.', $managed_html );
+		self::assertStringNotContainsString( 'Connect an installed plugin', $managed_html );
 		self::assertStringNotContainsString( 'Link an already installed plugin', $managed_html );
 
 		ob_start();
 		$display->render_operation_notice( 'installed_but_unmanaged', false, 'plugin', 'example/example.php', 'stable', $status );
 		$unmanaged_html = (string) ob_get_clean();
-		self::assertStringContainsString( 'before using Link an already installed plugin (or theme) or retrying.', $unmanaged_html );
+		self::assertStringContainsString( 'before using Connect an installed plugin or retrying.', $unmanaged_html );
+
+		ob_start();
+		$display->render_operation_notice( 'installed_but_unmanaged', false, 'theme', 'example-theme', 'stable', $status );
+		$unmanaged_theme_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'before using Connect an installed theme or retrying.', $unmanaged_theme_html );
 	}
 
 	/** @param-out string $url */

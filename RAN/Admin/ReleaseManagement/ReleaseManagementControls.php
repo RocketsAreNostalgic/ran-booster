@@ -12,6 +12,7 @@ use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
 use RAN\Admin\CredentialAuthority;
 use RAN\Admin\Feedback\FeedbackFlash;
+use RAN\Admin\PackageConnectionEligibility;
 use RAN\Admin\PackageRepositoryRequestResolver;
 use RAN\Admin\ProviderTabLinks;
 use RAN\Deployment\CredentialShapedRef;
@@ -825,7 +826,7 @@ final class ReleaseManagementControls {
 				<p><?php esc_html_e( 'Switching to releases installs the newest release on the selected track, and switching back to Branch installs the chosen branch build. A package with Updates set to Disabled can\'t switch in either direction. Switching turns Automatic into Manual; Manual stays as it is. Webhook settings don\'t change.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'Use Check releases on the managed Plugins or Themes screen to refresh release metadata. Booster validates the candidate, but WordPress remains the installer. Open WordPress updates to use the administrator’s normal WordPress update workflow.', 'ran-booster' ); ?></p>
 				<h3><?php esc_html_e( 'Recovery and support', 'ran-booster' ); ?></h3>
-				<p><?php esc_html_e( 'Installed but unmanaged means a package now exists but Booster did not adopt it. Verify its installed version and activation state before using Link an already installed plugin or Link an already installed theme, or retrying. An uncertain state or cleanup failure does not claim installation success: inspect installed packages and Booster management before retrying.', 'ran-booster' ); ?></p>
+				<p><?php esc_html_e( 'Installed but unmanaged means a package now exists but Booster did not adopt it. Verify its installed version and activation state before using Connect an installed plugin or Connect an installed theme, or retrying. An uncertain state or cleanup failure does not claim installation success: inspect installed packages and Booster management before retrying.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'If a release is blocked, publish a corrected release rather than editing installed metadata. You can return the package to branch management from its settings. If the selected Git provider capability becomes unavailable, Booster preserves package source state while suppressing release offers, downloads and mutations.', 'ran-booster' ); ?></p>
 				<p><a href="<?php echo esc_url( 'https://github.com/RocketsAreNostalgic/ran-booster/blob/main/docs/package-update-orchestration.md' ); ?>" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'Package update orchestration guide', 'ran-booster' ); ?> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></a></p>
 		<?php
@@ -874,17 +875,31 @@ final class ReleaseManagementControls {
 
 	public function handle_prospective_install(): never {
 		// This controller selects and validates the exact purpose nonce before reading prospective domain values.
-		$request         = $this->post_request();
+		$this->redirect_to( $this->process_prospective_install_redirect( $this->post_request() ) );
+	}
+
+	/**
+	 * Process a prospective release install or Releases Connect POST and return its signed PRG redirect URL.
+	 *
+	 * @param array<string, mixed> $request
+	 */
+	public function process_prospective_install_redirect( array $request ): string {
 		$outcome         = $this->process_prospective_request( 'install', $request );
 		$create_url      = admin_url( 'admin.php?page=ran-booster-' . ( 'plugin' === $outcome['type'] ? 'plugins' : 'themes' ) . '-create' );
+		$connect         = $this->requested_connect_identifier( $request, $outcome['type'] );
 		$install_another = ( is_scalar( $request['ran_booster_release_install_another'] ?? null ) && '1' === (string) $request['ran_booster_release_install_another'] )
 			|| ( is_array( $request['ran_booster'] ?? null ) && is_scalar( $request['ran_booster']['install_another'] ?? null ) && '1' === (string) $request['ran_booster']['install_another'] );
-		$url             = 'installed' === $outcome['code'] && $outcome['successful'] && ! $install_another
-			? $this->return_url( $outcome['type'], $outcome['identifier'], true )
-			: $create_url;
-		$url             = add_query_arg( $this->result_query_arguments( $outcome, $this->release_channel_from( $request ) ), $url );
+		$connected       = $outcome['successful'] && in_array( $outcome['code'], array( 'connected', 'connected_unchanged' ), true );
+		$installed       = $outcome['successful'] && 'installed' === $outcome['code'] && ! $install_another;
+		if ( $connected || $installed ) {
+			$url = $this->return_url( $outcome['type'], $outcome['identifier'], true );
+		} else {
+			$url = is_string( $connect ) && '' !== $connect
+				? add_query_arg( 'connect', $connect, $create_url )
+				: $create_url;
+		}
 
-		$this->redirect_to( $url );
+		return add_query_arg( $this->result_query_arguments( $outcome, $this->release_channel_from( $request ) ), $url );
 	}
 
 
@@ -1872,6 +1887,8 @@ final class ReleaseManagementControls {
 		return in_array(
 			$code,
 			array(
+				'connected',
+				'connected_unchanged',
 				'release_enabled',
 				'switch_failed',
 				'switch_refused',
@@ -2080,7 +2097,13 @@ final class ReleaseManagementControls {
 		if ( ! in_array( $operation, array( 'list_candidates', 'inspect', 'install' ), true ) || '' === $type ) {
 			return $fallback;
 		}
-		if ( ! current_user_can( 'manage_options' ) || ! current_user_can( 'plugin' === $type ? 'install_plugins' : 'install_themes' ) ) {
+		$connect = 'list_candidates' === $operation ? null : $this->requested_connect_identifier( $request, $type );
+		if ( false === $connect ) {
+			return $fallback;
+		}
+		if ( ! current_user_can( 'manage_options' )
+			|| ! current_user_can( 'plugin' === $type ? 'install_plugins' : 'install_themes' )
+			|| ( null !== $connect && ! current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' ) ) ) {
 			return $this->prospective_outcome( $type, 'forbidden' );
 		}
 		$nonce_policy = \RAN\Deployment\DeploymentPolicy::MANUAL;
@@ -2091,7 +2114,8 @@ final class ReleaseManagementControls {
 			}
 			$nonce_policy = $requested_policy;
 		}
-		$nonce_action = $this->request_boundary( fn (): string => $this->prospective_operations->nonce_action( $operation, $type, $nonce_policy ), null );
+		$nonce_identifier = 'install' === $operation ? $connect : null;
+		$nonce_action     = $this->request_boundary( fn (): string => $this->prospective_operations->nonce_action( $operation, $type, $nonce_policy, $nonce_identifier ), null );
 		if ( null === $nonce_action || '' === $nonce_action ) {
 			return $this->prospective_outcome( $type, 'service_unavailable' );
 		}
@@ -2109,24 +2133,48 @@ final class ReleaseManagementControls {
 		}
 
 		// Domain fields stay unread until authority is proven; repository fields stay raw so decode_request() unslashes them once.
-		$repository  = is_array( $request['ran_booster'] ?? null ) ? $request['ran_booster'] : array();
-		$release_id  = is_string( $request['release_id'] ?? null )
+		$repository      = is_array( $request['ran_booster'] ?? null ) ? $request['ran_booster'] : array();
+		$release_id      = is_string( $request['release_id'] ?? null )
 			? wp_unslash( $request['release_id'] ) : '';
-		$tag         = is_string( $request['release_tag'] ?? null ) ? wp_unslash( $request['release_tag'] ) : '';
-		$fingerprint = is_string( $request['release_fingerprint'] ?? null ) ? wp_unslash( $request['release_fingerprint'] ) : '';
-		$channel     = array_key_exists( 'release_channel', $request ) ? $this->release_channel_from( $request ) : 'stable';
+		$tag             = is_string( $request['release_tag'] ?? null ) ? wp_unslash( $request['release_tag'] ) : '';
+		$fingerprint     = is_string( $request['release_fingerprint'] ?? null ) ? wp_unslash( $request['release_fingerprint'] ) : '';
+		$channel         = array_key_exists( 'release_channel', $request ) ? $this->release_channel_from( $request ) : 'stable';
+		$confirm_older   = null !== $connect && is_scalar( $repository['confirm_older'] ?? null ) && '1' === (string) $repository['confirm_older'];
+		$confirm_replace = null === $connect || ( is_scalar( $repository['confirm_replace'] ?? null ) && '1' === (string) $repository['confirm_replace'] );
 		// Any saved credential or lookup profile needs secret authority before a provider call (#1329).
 		if ( PackageRepositoryRequestResolver::chooses_credential( $repository, null ) && ! CredentialAuthority::held() ) {
 			return $this->prospective_outcome( $type, 'forbidden' );
 		}
 
 		$outcome         = $this->request_boundary(
-			fn (): array => 'list_candidates' === $operation ? $this->prospective_operations->list_candidates( $type, $repository, $channel ) : $this->prospective_operations->execute( $operation, $type, $repository, $release_id, $tag, $fingerprint, $channel, $nonce, $initial_policy ),
+			fn (): array => 'list_candidates' === $operation ? $this->prospective_operations->list_candidates( $type, $repository, $channel ) : $this->prospective_operations->execute( $operation, $type, $repository, $release_id, $tag, $fingerprint, $channel, $nonce, $initial_policy, $connect, $confirm_older, $confirm_replace ),
 			$this->prospective_outcome( $type, 'service_unavailable' )
 		);
 		$outcome['data'] = $this->lookup_data( $outcome['code'], $outcome['data'] );
 
 		return $outcome;
+	}
+
+	/**
+	 * Read the optional Connect package identifier for prospective release inspect/install without traversing secret fields.
+	 *
+	 * @param array<string, mixed> $request
+	 * @return string|null|false Null when not connecting, string when valid, false when malformed.
+	 */
+	private function requested_connect_identifier( array $request, string $type ): string|null|false {
+		$package = $request['ran_booster'] ?? null;
+		if ( ! is_array( $package ) || ! array_key_exists( 'connect', $package ) ) {
+			return null;
+		}
+		if ( ! is_string( $package['connect'] ) ) {
+			return false;
+		}
+		$identifier = wp_unslash( $package['connect'] );
+		if ( '' === $identifier ) {
+			return null;
+		}
+
+		return PackageConnectionEligibility::is_supported_identifier( $type, $identifier ) ? $identifier : false;
 	}
 
 	/**

@@ -131,6 +131,24 @@ $aside_installed_version             = ltrim(
 	'' !== $aside_release_version ? $aside_release_version : trim( $package->get_version() ),
 	'vV'
 );
+$package_field_errors                = \RAN\Admin\PackageAdminController::take_form_field_errors( 'edit:' . $package_view->get_type() );
+$package_field_errors_taken          = true;
+$package_first_error_field           = match ( true ) {
+	isset( $package_field_errors['branch'] ) && '' !== $package_field_errors['branch'] => 'branch',
+	isset( $package_field_errors['subdirectory'] ) && '' !== $package_field_errors['subdirectory'] => 'subdirectory',
+	default => '',
+};
+$package_summary_errors = array();
+if ( count( $package_field_errors ) > 1 ) {
+	foreach ( array(
+		'branch'       => 'ran-booster-repository-branch',
+		'subdirectory' => 'ran-booster-repository-subdirectory',
+	) as $error_field => $error_target_id ) {
+		if ( isset( $package_field_errors[ $error_field ] ) ) {
+			$package_summary_errors[ $error_target_id ] = $package_field_errors[ $error_field ];
+		}
+	}
+}
 
 ?>
 <div class="ran-booster-package-settings__heading">
@@ -207,7 +225,20 @@ $aside_installed_version             = ltrim(
 				</div>
 			</section>
 		<?php } else { ?>
-			<form id="ran-booster-package-edit-form" action="" method="POST" data-ran-booster-package-mutation <?php echo $submitted_action === $package_view->get_action( 'edit' ) ? 'data-ran-booster-attempted' : ''; ?>>
+			<form id="ran-booster-package-edit-form" action="" method="POST" data-ran-booster-package-mutation <?php echo $submitted_action === $package_view->get_action( 'edit' ) ? 'data-ran-booster-attempted' : ''; ?><?php echo array() !== $package_summary_errors ? ' aria-describedby="ran-booster-package-error-summary"' : ''; ?>>
+						<?php if ( array() !== $package_summary_errors ) { ?>
+							<div id="ran-booster-package-error-summary" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" role="alert" tabindex="-1" data-ran-booster-package-error-summary data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error">
+								<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+									<p data-ran-booster-ui-notice-primary><?php esc_html_e( 'Review the highlighted fields before saving.', 'ran-booster' ); ?></p>
+									<ul data-ran-booster-field-error-summary>
+										<?php foreach ( $package_summary_errors as $error_target_id => $summary_message ) { ?>
+											<li><a href="#<?php echo esc_attr( $error_target_id ); ?>"><?php echo esc_html( $summary_message ); ?></a></li>
+										<?php } ?>
+									</ul>
+								</div>
+								<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?>
+							</div>
+						<?php } ?>
 						<?php \RAN\Admin\Component\NonceField::print( $package_view->get_action( 'edit' ) ); ?>
 						<?php if ( $show_branch_operations ) { ?>
 							<input type="hidden" name="_ran_booster_reinstall_nonce" value="<?php echo esc_attr( wp_create_nonce( $package_view->get_action( 'update' ) ) ); ?>">

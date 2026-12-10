@@ -67,8 +67,30 @@ $submitted_action                 = isset( $submitted_package['action'] ) && is_
 $install_lookup_result            = $package_view->take_install_lookup_result();
 $install_subdirectory_error       = $package_view->take_install_subdirectory_error();
 $install_subdirectory_error_taken = true;
-$has_subdirectory_error           = is_string( $install_subdirectory_error ) && '' !== $install_subdirectory_error;
-$selected_credential_id           = isset( $submitted_package['credential_id'] ) && is_scalar( $submitted_package['credential_id'] )
+$package_field_errors             = \RAN\Admin\PackageAdminController::take_form_field_errors( 'create:' . $package_view->get_type() );
+$package_field_errors_taken       = true;
+$has_repository_submit_error      = isset( $package_field_errors['repository'] ) && '' !== $package_field_errors['repository'];
+$has_subdirectory_error           = ( is_string( $install_subdirectory_error ) && '' !== $install_subdirectory_error )
+	|| ( isset( $package_field_errors['subdirectory'] ) && '' !== $package_field_errors['subdirectory'] );
+$package_first_error_field        = match ( true ) {
+	$has_repository_submit_error => 'repository',
+	isset( $package_field_errors['branch'] ) && '' !== $package_field_errors['branch'] => 'branch',
+	$has_subdirectory_error => 'subdirectory',
+	default => '',
+};
+$package_summary_errors = array();
+if ( count( $package_field_errors ) > 1 ) {
+	foreach ( array(
+		'repository'   => 'ran-booster-repository-name',
+		'branch'       => 'ran-booster-repository-branch',
+		'subdirectory' => 'ran-booster-repository-subdirectory',
+	) as $error_field => $error_target_id ) {
+		if ( isset( $package_field_errors[ $error_field ] ) ) {
+			$package_summary_errors[ $error_target_id ] = $package_field_errors[ $error_field ];
+		}
+	}
+}
+$selected_credential_id = isset( $submitted_package['credential_id'] ) && is_scalar( $submitted_package['credential_id'] )
 	? sanitize_text_field( wp_unslash( (string) $submitted_package['credential_id'] ) )
 	: ( isset( $return_credential_id ) && is_string( $return_credential_id ) ? $return_credential_id : '' );
 // A failed Connect submission keeps its chosen package; otherwise an entry link may preselect one (#959, #1515).
@@ -188,12 +210,14 @@ $package_source_mode = 'create';
 // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only form repopulation; output is escaped in the field and the action handler owns nonce verification.
 $package_advanced_open         = ( isset( $_POST['ran_booster'] ) && is_array( $_POST['ran_booster'] ) )
 	|| '' !== trim( $subdirectory_value );
-$has_blocking_repository_error = is_array( $install_lookup_result )
-	&& false === ( $install_lookup_result['success'] ?? null )
-	&& 'repository' === ( $install_lookup_result['data']['field'] ?? '' );
-$has_blocking_lookup_error     = is_array( $install_lookup_result )
-	&& false === ( $install_lookup_result['success'] ?? null )
-	&& in_array( $install_lookup_result['data']['field'] ?? '', array( 'repository', 'credential' ), true );
+$has_blocking_repository_error = $has_repository_submit_error
+	|| ( is_array( $install_lookup_result )
+		&& false === ( $install_lookup_result['success'] ?? null )
+		&& 'repository' === ( $install_lookup_result['data']['field'] ?? '' ) );
+$has_blocking_lookup_error     = $has_repository_submit_error
+	|| ( is_array( $install_lookup_result )
+		&& false === ( $install_lookup_result['success'] ?? null )
+		&& in_array( $install_lookup_result['data']['field'] ?? '', array( 'repository', 'credential' ), true ) );
 $repository_found              = $lookup_found
 	|| $has_subdirectory_error
 	|| ( $submitted_action === $package_view->get_action( 'install' )
@@ -286,17 +310,32 @@ $managed_package_url        = '' === $managed_package_identifier
 			id="ran-booster-package-create-form"
 			action=""
 			method="POST"
+			novalidate
 			data-ran-booster-package-mutation
 			data-ran-booster-native-submit
 			data-ran-booster-submit-busy
 			<?php // phpcs:ignore WordPress.Security.NonceVerification.Missing -- The dispatcher verifies the action nonce before failed form repopulation. ?>
 			<?php echo $submitted_action === $package_view->get_action( 'install' ) ? 'data-ran-booster-attempted' : ''; ?>
+			<?php echo array() !== $package_summary_errors ? 'aria-describedby="ran-booster-package-error-summary"' : ''; ?>
 			data-ran-booster-package-create="1"
 			data-ran-booster-repository-found="<?php echo esc_attr( $repository_found ? '1' : '0' ); ?>"
 			data-ran-booster-explicit-provider="<?php echo esc_attr( $explicit_provider ? '1' : '0' ); ?>"
 			data-ran-booster-open-picker="<?php echo esc_attr( $open_repository_picker ? '1' : '0' ); ?>"
 			data-ran-booster-package-mutation-available="<?php echo esc_attr( $package_mutation_available ? '1' : '0' ); ?>"
 		>
+			<?php if ( array() !== $package_summary_errors ) { ?>
+				<div id="ran-booster-package-error-summary" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" role="alert" tabindex="-1" data-ran-booster-package-error-summary data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error">
+					<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+						<p data-ran-booster-ui-notice-primary><?php esc_html_e( 'Review the highlighted fields before saving.', 'ran-booster' ); ?></p>
+						<ul data-ran-booster-field-error-summary>
+							<?php foreach ( $package_summary_errors as $error_target_id => $summary_message ) { ?>
+								<li><a href="#<?php echo esc_attr( $error_target_id ); ?>"><?php echo esc_html( $summary_message ); ?></a></li>
+							<?php } ?>
+						</ul>
+					</div>
+					<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?>
+				</div>
+			<?php } ?>
 			<?php \RAN\Admin\Component\NonceField::print( $package_view->get_action( 'install' ) ); ?>
 			<?php if ( $package_mutation_available && '' === $managed_package_identifier ) { ?>
 				<button type="submit" class="screen-reader-text hide-if-js" tabindex="-1" aria-hidden="true" data-ran-booster-default-submit></button>

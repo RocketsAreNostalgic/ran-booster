@@ -15,6 +15,7 @@
 	}
 
 	let cleanupPicker = function () {};
+	const branchSaveButtonDefaults = new WeakMap();
 
 	onDomReady(initRepositoryPicker);
 
@@ -599,6 +600,124 @@
 		});
 	}
 
+	function hasUnsafeControlChar(value) {
+		for (let index = 0; index < value.length; index += 1) {
+			const code = value.charCodeAt(index);
+			if (code < 32 || code === 127) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	function isValidRepositorySubmitFormat(value) {
+		const raw = typeof value === 'string' ? value : '';
+		const trimmed = raw.trim();
+		if (!trimmed || raw.length > 512 || hasUnsafeControlChar(raw)) {
+			return false;
+		}
+		const parts = trimmed.split('/');
+		if (parts.length < 2) {
+			return false;
+		}
+		return parts.every(function (segment) {
+			return (
+				segment !== '' &&
+				segment !== '.' &&
+				segment !== '..' &&
+				!/\s/.test(segment)
+			);
+		});
+	}
+
+	function isValidBranchName(value) {
+		const raw = typeof value === 'string' ? value.trim() : '';
+		if (!raw) {
+			return true;
+		}
+		if (
+			raw.length > 255 ||
+			raw === '@' ||
+			raw.startsWith('-') ||
+			raw.startsWith('/') ||
+			raw.endsWith('/') ||
+			raw.endsWith('.') ||
+			raw.includes('..') ||
+			raw.includes('@{') ||
+			raw.includes('//') ||
+			hasUnsafeControlChar(raw) ||
+			/[ ~^:?*[\\\%]/.test(raw)
+		) {
+			return false;
+		}
+		return raw.split('/').every(function (segment) {
+			return (
+				segment !== '' &&
+				!segment.startsWith('.') &&
+				!segment.toLowerCase().endsWith('.lock')
+			);
+		});
+	}
+
+	function isValidSubdirectory(value) {
+		const raw = typeof value === 'string' ? value : '';
+		if (raw.length > 4096 || hasUnsafeControlChar(raw)) {
+			return false;
+		}
+		let trimmed = raw.trim();
+		if (!trimmed) {
+			return true;
+		}
+		if (
+			trimmed.startsWith('/') ||
+			trimmed.includes('\\') ||
+			/^[A-Za-z]:/.test(trimmed)
+		) {
+			return false;
+		}
+		if (trimmed.endsWith('/')) {
+			trimmed = trimmed.slice(0, -1);
+		}
+		return trimmed.split('/').every(function (segment, index) {
+			if (
+				segment === '' ||
+				segment === '.' ||
+				segment === '..' ||
+				segment.length > 255
+			) {
+				return false;
+			}
+			let decoded = segment;
+			for (let pass = 0; pass < 8; pass += 1) {
+				let next = decoded;
+				try {
+					next = decodeURIComponent(decoded);
+				} catch {
+					break;
+				}
+				if (next === decoded) {
+					return true;
+				}
+				decoded = next;
+				if (
+					decoded === '.' ||
+					decoded === '..' ||
+					decoded.includes('/') ||
+					decoded.includes('\\') ||
+					hasUnsafeControlChar(decoded) ||
+					(index === 0 && /^[A-Za-z]:/.test(decoded))
+				) {
+					return false;
+				}
+			}
+			try {
+				return decodeURIComponent(decoded) === decoded;
+			} catch {
+				return true;
+			}
+		});
+	}
+
 	function normalizeTrailingSlashOwner(value) {
 		const trimmed = typeof value === 'string' ? value.trim() : '';
 		if (!trimmed.endsWith('/') || trimmed.length > 512) {
@@ -755,7 +874,345 @@
 		}
 	}
 
-	const branchSaveButtonDefaults = new WeakMap();
+	function createValidityErrorIcon(doc) {
+		const template = doc?.getElementById?.('ran-booster-notice-icons');
+		const templateIcon = template?.content?.querySelector?.(
+			'[data-ran-booster-notice-icon="error"]'
+		);
+		if (templateIcon && typeof templateIcon.cloneNode === 'function') {
+			const icon = templateIcon.cloneNode(true);
+			icon.removeAttribute?.('data-ran-booster-notice-icon');
+			icon.setAttribute?.('class', 'ran-wp-ui-validity-indicator__icon');
+			icon.setAttribute?.('width', '16');
+			icon.setAttribute?.('height', '16');
+			return icon;
+		}
+		if (typeof doc?.createElementNS !== 'function') {
+			return null;
+		}
+		const ns = 'http://www.w3.org/2000/svg';
+		const svg = doc.createElementNS(ns, 'svg');
+		svg.setAttribute('class', 'ran-wp-ui-validity-indicator__icon');
+		svg.setAttribute('viewBox', '0 0 24 24');
+		svg.setAttribute('width', '16');
+		svg.setAttribute('height', '16');
+		svg.setAttribute('fill', 'none');
+		svg.setAttribute('stroke', 'currentColor');
+		svg.setAttribute('stroke-width', '1.5');
+		svg.setAttribute('aria-hidden', 'true');
+		svg.setAttribute('focusable', 'false');
+		const path = doc.createElementNS(ns, 'path');
+		path.setAttribute(
+			'd',
+			'M12 9L12 14M12 15.5V17M11.1284 5.04947L3.83827 18.0097C3.46331 18.6763 3.94502 19.5 4.70985 19.5H19.2902C20.055 19.5 20.5367 18.6763 20.1617 18.0097L12.8716 5.04947C12.4893 4.36982 11.5107 4.36982 11.1284 5.04947Z'
+		);
+		svg.appendChild(path);
+		return svg;
+	}
+
+	function ensureFieldErrorElement(control, errorId, fieldKey) {
+		const doc = control?.ownerDocument || document;
+		const existing =
+			doc.getElementById?.(errorId) ||
+			control
+				?.closest?.('.ran-booster-settings-field, td')
+				?.querySelector?.(
+					'[data-ran-booster-field-error="' + fieldKey + '"]'
+				);
+		if (existing) {
+			return existing;
+		}
+		if (typeof doc.createElement !== 'function') {
+			return null;
+		}
+		const p = doc.createElement('p');
+		p.id = errorId;
+		p.className =
+			'ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid';
+		p.setAttribute('data-ran-booster-field-error', fieldKey);
+		p.hidden = true;
+		const icon = createValidityErrorIcon(doc);
+		if (icon) {
+			p.appendChild(icon);
+		}
+		p.appendChild(doc.createElement('span'));
+		const container =
+			control?.closest?.('.ran-booster-settings-field, td') ||
+			control?.parentElement;
+		const helpEl =
+			(control?.id && doc.getElementById?.(control.id + '-help')) ||
+			container?.querySelector?.('p.description') ||
+			null;
+		if (helpEl && helpEl.parentElement) {
+			helpEl.parentElement.insertBefore(p, helpEl);
+		} else if (container) {
+			container.appendChild(p);
+		}
+		return p;
+	}
+
+	function revealPackageFieldDisclosure(control) {
+		const host = control?.closest?.(
+			'[data-ran-booster-ui-disclosure="package-branch-settings"], [data-ran-booster-ui-disclosure="package-branch-advanced"]'
+		);
+		if (!host) {
+			return;
+		}
+		const trigger = host.querySelector?.('[role="button"]');
+		if (trigger?.getAttribute?.('aria-expanded') === 'false') {
+			trigger.click?.();
+			return;
+		}
+		const details =
+			host.querySelector?.(':scope > details:not([open])') ||
+			host.querySelector?.('details');
+		if (!trigger && details && !details.open) {
+			details.open = true;
+		}
+	}
+
+	function syncPackageErrorSummary(form, errors) {
+		if (!form) {
+			return;
+		}
+		const summaryId = 'ran-booster-package-error-summary';
+		const doc = form.ownerDocument || document;
+		let summary =
+			form.querySelector?.('[data-ran-booster-package-error-summary]') ||
+			doc.getElementById?.(summaryId) ||
+			null;
+		if (!errors || errors.length <= 1) {
+			if (summary) {
+				summary.hidden = true;
+				summary
+					.querySelectorAll?.(
+						'[data-ran-booster-field-error-summary]'
+					)
+					.forEach(function (node) {
+						node.remove();
+					});
+			}
+			if (form.getAttribute?.('aria-describedby') === summaryId) {
+				form.removeAttribute?.('aria-describedby');
+			}
+			return;
+		}
+		if (!summary && typeof window.ranBoosterNotice?.create === 'function') {
+			const created = window.ranBoosterNotice.create('error');
+			summary = created.host;
+			summary.id = summaryId;
+			summary.setAttribute('tabindex', '-1');
+			summary.setAttribute('data-ran-booster-package-error-summary', '');
+			form.insertBefore?.(summary, form.firstChild);
+		}
+		if (!summary) {
+			return;
+		}
+		const content =
+			summary.querySelector?.('[data-ran-booster-ui-notice-content]') ||
+			summary;
+		content.replaceChildren?.();
+		if (typeof doc.createElement === 'function') {
+			const lead = doc.createElement('p');
+			lead.setAttribute('data-ran-booster-ui-notice-primary', '');
+			lead.textContent = __(
+				'Review the highlighted fields before saving.',
+				'ran-booster'
+			);
+			content.appendChild(lead);
+			const list = doc.createElement('ul');
+			list.setAttribute('data-ran-booster-field-error-summary', '');
+			errors.forEach(function (entry) {
+				const item = doc.createElement('li');
+				if (entry.control?.id) {
+					const link = doc.createElement('a');
+					link.href = '#' + entry.control.id;
+					link.textContent = entry.message;
+					link.addEventListener('click', function (event) {
+						event.preventDefault();
+						revealPackageFieldDisclosure(entry.control);
+						entry.control.focus?.();
+					});
+					item.appendChild(link);
+				} else {
+					item.textContent = entry.message;
+				}
+				list.appendChild(item);
+			});
+			content.appendChild(list);
+		}
+		summary.hidden = false;
+		form.setAttribute?.('aria-describedby', summaryId);
+	}
+
+	function clearFieldErrorAndSummary(
+		control,
+		errorId,
+		fieldKey,
+		knownErrorEl
+	) {
+		const doc = control?.ownerDocument || document;
+		const form =
+			control?.form ||
+			(control?.getAttribute?.('form')
+				? doc.getElementById?.(control.getAttribute('form'))
+				: null);
+		const errorEl =
+			knownErrorEl ||
+			doc.getElementById?.(errorId) ||
+			control
+				?.closest?.('.ran-booster-settings-field, td')
+				?.querySelector?.(
+					'[data-ran-booster-field-error="' + fieldKey + '"]'
+				) ||
+			form?.querySelector?.(
+				'[data-ran-booster-field-error="' + fieldKey + '"]'
+			) ||
+			null;
+		clearFieldValidityError(control, errorEl);
+		if (form) {
+			const remaining = Array.from(
+				doc.querySelectorAll?.('[data-ran-booster-field-error]') || []
+			).filter(function (node) {
+				return !node.hidden;
+			});
+			if (remaining.length <= 1) {
+				syncPackageErrorSummary(form, []);
+			}
+		}
+	}
+
+	function validatePackageForm(form) {
+		if (!form) {
+			return true;
+		}
+		const doc = form.ownerDocument || document;
+		const isCreate =
+			form.id === 'ran-booster-package-create-form' ||
+			form.getAttribute?.('data-ran-booster-package-create') === '1';
+		const repositoryInput = isCreate
+			? findFormControl(form, '.ran-booster-repository-input')
+			: null;
+		const branchInput =
+			findFormControl(form, '.ran-booster-branch-input') ||
+			doc.getElementById?.('ran-booster-repository-branch') ||
+			null;
+		const subdirectoryInput =
+			findFormControl(
+				form,
+				'.ran-booster-subdirectory-input, input[name="ran_booster[subdirectory]"]'
+			) ||
+			doc.getElementById?.('ran-booster-repository-subdirectory') ||
+			null;
+
+		const errors = [];
+		if (
+			repositoryInput &&
+			!repositoryInput.readOnly &&
+			!repositoryInput.disabled
+		) {
+			clearFieldValidityError(
+				repositoryInput,
+				doc.getElementById?.('ran-booster-repository-name-error')
+			);
+			if (!isValidRepositorySubmitFormat(repositoryInput.value)) {
+				errors.push({
+					control: repositoryInput,
+					errorId: 'ran-booster-repository-name-error',
+					fieldKey: 'repository',
+					message: __(
+						'Enter a repository in owner/repo format.',
+						'ran-booster'
+					),
+				});
+			}
+		}
+
+		if (branchInput && !branchInput.disabled) {
+			clearFieldValidityError(
+				branchInput,
+				doc.getElementById?.('ran-booster-repository-branch-error')
+			);
+			const trimmedBranch = (branchInput.value || '').trim();
+			const preview = doc.querySelector?.(
+				'[data-ran-booster-branch-change-preview]'
+			);
+			const savedBranch = (
+				preview?.getAttribute?.('data-ran-booster-saved-branch') || ''
+			).trim();
+			if (
+				trimmedBranch !== '' &&
+				(isCreate || trimmedBranch !== savedBranch) &&
+				!isValidBranchName(trimmedBranch)
+			) {
+				errors.push({
+					control: branchInput,
+					errorId: 'ran-booster-repository-branch-error',
+					fieldKey: 'branch',
+					message: __('Enter a valid branch name.', 'ran-booster'),
+				});
+			}
+		}
+
+		if (subdirectoryInput && !subdirectoryInput.disabled) {
+			clearFieldValidityError(
+				subdirectoryInput,
+				doc.getElementById?.(
+					'ran-booster-repository-subdirectory-error'
+				)
+			);
+			if (!isValidSubdirectory(subdirectoryInput.value)) {
+				errors.push({
+					control: subdirectoryInput,
+					errorId: 'ran-booster-repository-subdirectory-error',
+					fieldKey: 'subdirectory',
+					message: __(
+						'Enter a repository-relative subdirectory. Do not use a leading slash, empty path segments, or current-directory and parent-directory segments.',
+						'ran-booster'
+					),
+				});
+			}
+		}
+
+		if (errors.length === 0) {
+			syncPackageErrorSummary(form, []);
+			return true;
+		}
+
+		errors.forEach(function (entry, index) {
+			if (
+				entry.fieldKey === 'branch' ||
+				entry.fieldKey === 'subdirectory'
+			) {
+				revealPackageFieldDisclosure(entry.control);
+			}
+			const errorEl = ensureFieldErrorElement(
+				entry.control,
+				entry.errorId,
+				entry.fieldKey
+			);
+			setFieldValidityError(
+				entry.control,
+				errorEl,
+				function (container) {
+					container.textContent = entry.message;
+				},
+				index === 0,
+				entry.message
+			);
+		});
+		syncPackageErrorSummary(form, errors);
+		window.ranBoosterAnnounce?.(
+			errors.length > 1
+				? __(
+						'Review the highlighted fields before saving.',
+						'ran-booster'
+					)
+				: errors[0].message,
+			'assertive'
+		);
+		return false;
+	}
 
 	function branchChangeBlockedReason(preview, form, doc) {
 		const policySelector =
@@ -3173,6 +3630,11 @@
 					input.addEventListener(
 						'input',
 						function () {
+							clearFieldErrorAndSummary(
+								input,
+								'ran-booster-repository-branch-error',
+								'branch'
+							);
 							syncBranchChangePreview(input);
 						},
 						{ signal: listeners.signal }
@@ -3182,6 +3644,11 @@
 					'change',
 					function () {
 						if (isBranch) {
+							clearFieldErrorAndSummary(
+								input,
+								'ran-booster-repository-branch-error',
+								'branch'
+							);
 							syncBranchChangePreview(input);
 						}
 						if (isCredential && input.form) {
@@ -3221,6 +3688,11 @@
 			)
 			.forEach(function (subdirectoryInput) {
 				function syncFromSubdirectory() {
+					clearFieldErrorAndSummary(
+						subdirectoryInput,
+						'ran-booster-repository-subdirectory-error',
+						'subdirectory'
+					);
 					const branchInput =
 						findFormControl(
 							subdirectoryInput.form,
@@ -3331,8 +3803,10 @@
 						) {
 							notifyBranchAutoChange(form, branchInput);
 						}
-						clearFieldValidityError(
+						clearFieldErrorAndSummary(
 							els.repositoryInput,
+							'ran-booster-repository-name-error',
+							'repository',
 							els.repositoryError
 						);
 						clearLookupStatus(els);
@@ -3504,6 +3978,95 @@
 			});
 
 		initBranchFieldTools(listeners);
+		initPackageFormValidation(listeners);
+	}
+
+	function initPackageFormValidation(listeners) {
+		const nonValidationSubmitterSelector =
+			'[data-ran-booster-repository-lookup], [name="ran_booster[select_repository]"], [data-ran-booster-branch-lookup], [data-ran-booster-branch-list], [data-ran-booster-branch-option], [name="ran_booster[select_branch]"], [data-ran-booster-branch-switch-trigger], [name="ran_booster[switch_branch]"], [name="ran_booster[cancel_branch_switch]"]';
+
+		document
+			.querySelectorAll(
+				'#ran-booster-package-create-form, #ran-booster-package-edit-form'
+			)
+			.forEach(function (form) {
+				form.addEventListener(
+					'submit',
+					function (event) {
+						if (
+							event.submitter?.matches?.(
+								nonValidationSubmitterSelector
+							)
+						) {
+							return;
+						}
+						if (!validatePackageForm(form)) {
+							event.preventDefault();
+							event.stopImmediatePropagation?.();
+						}
+					},
+					{ signal: listeners.signal, capture: true }
+				);
+			});
+
+		document.addEventListener(
+			'click',
+			function (event) {
+				const saveBtn = event.target?.closest?.(
+					'#ran-booster-package-settings-save, [data-ran-booster-package-settings-save]'
+				);
+				if (!saveBtn || saveBtn.disabled) {
+					return;
+				}
+				const form =
+					saveBtn.form ||
+					document.getElementById?.(
+						saveBtn.getAttribute?.('form') ||
+							'ran-booster-package-edit-form'
+					);
+				if (!form || form.id !== 'ran-booster-package-edit-form') {
+					return;
+				}
+				if (!validatePackageForm(form)) {
+					event.preventDefault();
+					event.stopPropagation();
+					event.stopImmediatePropagation?.();
+				}
+			},
+			{ signal: listeners.signal, capture: true }
+		);
+
+		document.addEventListener(
+			'htmx:beforeRequest',
+			function (event) {
+				const elt = event.detail?.elt || event.target;
+				const isEditSave = Boolean(
+					elt?.matches?.(
+						'#ran-booster-package-settings-save, [data-ran-booster-package-settings-save], #ran-booster-package-edit-form'
+					)
+				);
+				if (!isEditSave) {
+					return;
+				}
+				const form =
+					elt.id === 'ran-booster-package-edit-form'
+						? elt
+						: elt.form ||
+							document.getElementById?.(
+								elt.getAttribute?.('form') ||
+									'ran-booster-package-edit-form'
+							);
+				if (!form || form.id !== 'ran-booster-package-edit-form') {
+					return;
+				}
+				if (!validatePackageForm(form)) {
+					event.preventDefault();
+					event.stopPropagation();
+					event.stopImmediatePropagation?.();
+				}
+			},
+			{ signal: listeners.signal, capture: true }
+		);
 	}
 
 	function formatBranchErrorMessage(data, fallback) {

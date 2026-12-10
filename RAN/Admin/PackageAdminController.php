@@ -22,7 +22,7 @@ use RAN\PackageOperation;
 use RAN\PackageOperationService;
 use RAN\PackageRepositoryChangeRejected;
 use RAN\PackageSource;
-use RAN\RepositoryProvider\{GitReferenceSyntax, InvalidProviderCode, ProviderFailure, ProviderRegistry, RepositoryBranchListResult, RepositoryPathInspector, RepositoryReference, UnknownProvider, UnsupportedProviderCapability};
+use RAN\RepositoryProvider\{GitReferenceSyntax, InvalidProviderCode, ProviderFailure, ProviderRegistry, RepositoryBranchListResult, RepositoryLocator, RepositoryPathInspector, RepositoryReference, UnknownProvider, UnsupportedProviderCapability};
 use RAN\Storage\{PackageStorageFailure, PluginRepository, ThemeRepository};
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\UpdaterSupport\V1\TargetWorkingCopy;
@@ -41,6 +41,9 @@ final class PackageAdminController {
 
 	/** @var array<string, array<string, mixed>> Request-scoped no-JS branch lookup/list/switch state keyed by context ("create:plugin", etc.). */
 	private static array $branch_field_results = array();
+
+	/** @var array<string, array<string, string>> Request-scoped package form field validation errors keyed by context ("create:plugin", "edit:theme", etc.) and field. */
+	private static array $form_field_errors = array();
 
 	/** Provider answers that mean "try later", not "this repository is wrong". */
 	private const TRANSIENT_LOOKUP_CODES = array( 429, 502, 503, 504 );
@@ -109,6 +112,7 @@ final class PackageAdminController {
 			PackagePagePresenter::record_install_subdirectory_error( $package_type, null );
 			PackagePagePresenter::record_install_lookup_result( $package_type, null );
 			self::record_branch_field_result( 'create:' . $package_type, null );
+			self::record_form_field_errors( 'create:' . $package_type, array() );
 			if ( $this->enabled( $request, 'lookup' )
 				|| ( is_string( $request['select_repository'] ?? null ) && '' !== trim( wp_unslash( $request['select_repository'] ) ) ) ) {
 				$this->handle_no_js_lookup( $package_type, $request );
@@ -121,6 +125,7 @@ final class PackageAdminController {
 		if ( in_array( $action, array( 'edit-plugin', 'edit-theme' ), true ) ) {
 			$package_type = 'edit-plugin' === $action ? 'plugin' : 'theme';
 			self::record_branch_field_result( 'edit:' . $package_type, null );
+			self::record_form_field_errors( 'edit:' . $package_type, array() );
 			if ( $this->handle_no_js_branch_action( 'edit', $package_type, $request ) ) {
 				return false;
 			}
@@ -943,6 +948,22 @@ final class PackageAdminController {
 	 * @return array<string, mixed>|null
 	 */
 	private function resolve( Dashboard $dashboard, string $action, array $request, ?Package $stored_package = null ): ?array {
+		$field_context = ( in_array( $action, array( 'install-plugin', 'install-theme' ), true ) ? 'create:' : 'edit:' )
+			. ( str_ends_with( $action, '-theme' ) ? 'theme' : 'plugin' );
+		$field_errors  = $this->validate_package_field_formats( $action, $request, $stored_package );
+		if ( array() !== $field_errors ) {
+			status_header( 400 );
+			self::record_form_field_errors( $field_context, $field_errors );
+			\RAN\Logging\BoosterLogger::log(
+				'package form validation failed',
+				array(
+					'operation' => $action,
+					'reason'    => 'invalid_field_format',
+					'step'      => 'package_form_validation',
+				)
+			);
+			return null;
+		}
 		// Disabled is the safer setting, so a deleted branch or rejected credential must not block it: an
 		// unchanged provider, repository, credential, subfolder and branch save without asking the provider.
 		if ( $stored_package instanceof Package
@@ -993,7 +1014,14 @@ final class PackageAdminController {
 		} catch ( UnsupportedProviderCapability $failure ) {
 			$message = __( 'The selected Git provider does not yet support this package operation.', 'ran-booster' );
 		} catch ( InvalidPackageSubdirectory $failure ) {
-			$message = __( 'Enter a repository-relative subdirectory. Do not use a leading slash, empty path segments, or current-directory and parent-directory segments.', 'ran-booster' );
+			status_header( 400 );
+			self::record_form_field_errors(
+				$field_context,
+				array(
+					'subdirectory' => __( 'Enter a repository-relative subdirectory. Do not use a leading slash, empty path segments, or current-directory and parent-directory segments.', 'ran-booster' ),
+				)
+			);
+			return null;
 		} catch ( InvalidArgumentException $failure ) {
 			$message = __( 'Check the Git provider, account, repository, and credential fields.', 'ran-booster' );
 		} catch ( RuntimeException $failure ) {
@@ -1411,6 +1439,125 @@ final class PackageAdminController {
 		unset( self::$branch_field_results[ $context ] );
 
 		return is_array( $result ) ? $result : null;
+	}
+
+	/**
+	 * Store or clear request-scoped package form field validation errors for a context (#1445).
+	 *
+	 * @internal
+	 * @param array<string, string> $errors
+	 */
+	public static function record_form_field_errors( string $context, array $errors ): void {
+		$filtered = array();
+		foreach ( $errors as $field => $message ) {
+			$trimmed = trim( $message );
+			if ( '' !== $trimmed ) {
+				$filtered[ $field ] = $trimmed;
+			}
+		}
+		if ( array() === $filtered ) {
+			unset( self::$form_field_errors[ $context ] );
+			return;
+		}
+
+		self::$form_field_errors[ $context ] = $filtered;
+	}
+
+	/**
+	 * Consume all request-scoped package form field validation errors for a context (#1445).
+	 *
+	 * @internal
+	 * @return array<string, string>
+	 */
+	public static function take_form_field_errors( string $context ): array {
+		$errors = self::$form_field_errors[ $context ] ?? array();
+		unset( self::$form_field_errors[ $context ] );
+
+		return $errors;
+	}
+
+	/**
+	 * Consume one request-scoped package form field validation error when rendering a field template standalone (#1445).
+	 *
+	 * @internal
+	 */
+	public static function take_form_field_error( string $context, string $field ): ?string {
+		$message = self::$form_field_errors[ $context ][ $field ] ?? null;
+		unset( self::$form_field_errors[ $context ][ $field ] );
+		if ( isset( self::$form_field_errors[ $context ] ) && array() === self::$form_field_errors[ $context ] ) {
+			unset( self::$form_field_errors[ $context ] );
+		}
+
+		return is_string( $message ) && '' !== $message ? $message : null;
+	}
+
+	/**
+	 * Validate Install/Connect and Branch-managed Edit form field formats before provider resolution (#1445).
+	 *
+	 * @param array<string, mixed> $request
+	 * @return array<string, string>
+	 */
+	private function validate_package_field_formats( string $action, array $request, ?Package $stored_package ): array {
+		$is_install = in_array( $action, array( 'install-plugin', 'install-theme' ), true );
+		$errors     = array();
+
+		if ( $is_install ) {
+			$repository_input = $request['repository'] ?? null;
+			$raw_repository   = is_string( $repository_input ) ? wp_unslash( $repository_input ) : '';
+			if ( ! self::is_valid_repository_submit_format( $raw_repository ) ) {
+				$errors['repository'] = __( 'Enter a repository in owner/repo format.', 'ran-booster' );
+			}
+		}
+
+		if ( ! $is_install && ( ! $stored_package instanceof Package || PackageSource::BRANCH !== $stored_package->get_source() ) ) {
+			return $errors;
+		}
+
+		$branch_input  = $request['branch'] ?? '';
+		$raw_branch    = is_string( $branch_input ) ? trim( wp_unslash( $branch_input ) ) : '';
+		$stored_branch = $stored_package instanceof Package ? trim( (string) $stored_package->get_branch() ) : '';
+		if ( '' !== $raw_branch && ( $is_install || $raw_branch !== $stored_branch ) ) {
+			if ( ! GitReferenceSyntax::is_valid_named_reference( $raw_branch ) ) {
+				$errors['branch'] = __( 'Enter a valid branch name.', 'ran-booster' );
+			} else {
+				try {
+					CredentialShapedRef::assert_safe( $raw_branch );
+				} catch ( CredentialShapedRef ) {
+					$errors['branch'] = __( 'This branch name resembles a credential and cannot be used. Rename the branch in the repository.', 'ran-booster' );
+				}
+			}
+		}
+
+		$subdirectory_input = $request['subdirectory'] ?? null;
+		if ( null !== $subdirectory_input ) {
+			try {
+				PackageDirectory::normalize( is_string( $subdirectory_input ) ? wp_unslash( $subdirectory_input ) : $subdirectory_input );
+			} catch ( InvalidArgumentException ) {
+				$errors['subdirectory'] = __( 'Enter a repository-relative subdirectory. Do not use a leading slash, empty path segments, or current-directory and parent-directory segments.', 'ran-booster' );
+			}
+		}
+
+		return $errors;
+	}
+
+	private static function is_valid_repository_submit_format( string $repository ): bool {
+		try {
+			RepositoryLocator::require_valid( $repository );
+		} catch ( InvalidArgumentException ) {
+			return false;
+		}
+		$trimmed  = trim( $repository );
+		$segments = explode( '/', $trimmed );
+		if ( count( $segments ) < 2 ) {
+			return false;
+		}
+		foreach ( $segments as $segment ) {
+			if ( '' === $segment || '.' === $segment || '..' === $segment || 1 === preg_match( '/\s/', $segment ) ) {
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	public function handle_list_branches(): void {

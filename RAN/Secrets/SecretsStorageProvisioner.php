@@ -235,6 +235,13 @@ class SecretsStorageProvisioner {
 
 		$missing_ciphertext = $this->current_ciphertext_is_absent( $current );
 		$missing_key        = 'storage_key_missing' === $status->code();
+		if ( ! $missing_key && ! $missing_ciphertext && 'storage_reset_request_invalid' === $status->code() ) {
+			try {
+				$missing_key = $this->orphaned_ciphertext_reset_available( $current );
+			} catch ( Throwable ) {
+				$missing_key = false;
+			}
+		}
 		if ( ! $missing_ciphertext && ! $missing_key ) {
 			return null;
 		}

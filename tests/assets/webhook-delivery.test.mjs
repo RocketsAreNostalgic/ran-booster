@@ -311,6 +311,10 @@ function install({
 		(listeners[name] || []).forEach((callback) => callback({ detail }));
 	}
 
+	function dispatch(name, event) {
+		(listeners[name] || []).forEach((callback) => callback(event));
+	}
+
 	return {
 		// A result notice as the panel view prints it while a delivery is awaited.
 		add(attributes = {}, { text = PENDING, paragraphs = null } = {}) {
@@ -361,6 +365,7 @@ function install({
 		tick,
 		flush,
 		fire,
+		dispatch,
 		timers,
 		listeners,
 		windowListeners,
@@ -856,4 +861,164 @@ test('background delivery confirmation preserves focus on an unrelated control e
 	assert.deepEqual(page.focused, []);
 	assert.equal(page.pointers.length, 1);
 	assert.deepEqual(page.spoken, []);
+});
+
+test('submitting the webhook form without a management credential blocks submit, shows ValidityIndicator, focuses select, and clears on change', () => {
+	const page = install();
+	const indicatorSpan = { textContent: '' };
+	const indicator = {
+		id: 'repository-webhook-management-saved-credential-error',
+		hidden: true,
+		querySelector: (selector) =>
+			selector === 'span' ? indicatorSpan : null,
+	};
+	const selectAttrs = new Map([
+		[
+			'aria-describedby',
+			'repository-webhook-management-saved-credential-hint',
+		],
+		['data-error-target', indicator.id],
+		['data-error-message', 'Select one saved credential, then try again.'],
+	]);
+	let focusCount = 0;
+	const select = {
+		id: 'repository-webhook-management-saved-credential',
+		disabled: false,
+		value: '',
+		ownerDocument: page.document,
+		getAttribute: (name) => selectAttrs.get(name) ?? null,
+		setAttribute: (name, value) => selectAttrs.set(name, String(value)),
+		removeAttribute: (name) => selectAttrs.delete(name),
+		focus() {
+			focusCount += 1;
+			page.document.activeElement = select;
+		},
+	};
+	const form = {
+		id: 'repository-webhook-management-form',
+		querySelector: (selector) =>
+			selector === '#repository-webhook-management-saved-credential'
+				? select
+				: null,
+	};
+	page.document.getElementById = (id) =>
+		id === indicator.id ? indicator : null;
+	page.run();
+
+	let prevented = false;
+	let stopped = false;
+	page.dispatch('submit', {
+		target: form,
+		preventDefault() {
+			prevented = true;
+		},
+		stopImmediatePropagation() {
+			stopped = true;
+		},
+	});
+
+	assert.equal(prevented, true);
+	assert.equal(stopped, true);
+	assert.equal(indicator.hidden, false);
+	assert.equal(
+		indicatorSpan.textContent,
+		'Select one saved credential, then try again.'
+	);
+	assert.equal(select.getAttribute('aria-invalid'), 'true');
+	assert.equal(
+		select.getAttribute('aria-describedby'),
+		'repository-webhook-management-saved-credential-error repository-webhook-management-saved-credential-hint'
+	);
+	assert.equal(focusCount, 1);
+	assert.equal(page.document.activeElement, select);
+
+	select.value = 'cred_1';
+	page.dispatch('change', { target: select });
+
+	assert.equal(indicator.hidden, true);
+	assert.equal(indicatorSpan.textContent, '');
+	assert.equal(select.getAttribute('aria-invalid'), null);
+	assert.equal(
+		select.getAttribute('aria-describedby'),
+		'repository-webhook-management-saved-credential-hint'
+	);
+
+	let secondPrevented = false;
+	page.dispatch('submit', {
+		target: form,
+		preventDefault() {
+			secondPrevented = true;
+		},
+		stopImmediatePropagation() {},
+	});
+	assert.equal(secondPrevented, false);
+
+	select.value = '';
+	let noValidatePrevented = false;
+	page.dispatch('submit', {
+		target: form,
+		submitter: {
+			formNoValidate: true,
+			hasAttribute: (name) => name === 'formnovalidate',
+		},
+		preventDefault() {
+			noValidatePrevented = true;
+		},
+		stopImmediatePropagation() {},
+	});
+	assert.equal(noValidatePrevented, false);
+	assert.equal(indicator.hidden, true);
+});
+
+test('htmx swap with a server-rendered invalid management credential focuses the select only inside the swapped region', () => {
+	const page = install();
+	let focusCount = 0;
+	const invalidSelect = {
+		id: 'repository-webhook-management-saved-credential',
+		ownerDocument: page.document,
+		focus() {
+			focusCount += 1;
+			page.document.activeElement = invalidSelect;
+		},
+	};
+	const originalQuerySelector = page.document.querySelector;
+	page.document.querySelector = (selector) =>
+		selector ===
+		'#repository-webhook-management-saved-credential[aria-invalid="true"]'
+			? invalidSelect
+			: originalQuerySelector(selector);
+	page.run();
+	assert.equal(focusCount, 1);
+
+	const otherButton = { tagName: 'BUTTON' };
+	page.document.activeElement = otherButton;
+	// An unrelated HTMX swap outside the webhook panel does not steal focus.
+	page.dispatch('htmx:afterSwap', {
+		detail: {
+			target: {
+				matches: () => false,
+				querySelector: () => null,
+				querySelectorAll: () => [],
+			},
+		},
+	});
+	assert.equal(focusCount, 1);
+	assert.equal(page.document.activeElement, otherButton);
+
+	// A swap that replaces the webhook panel itself focuses the invalid select.
+	page.dispatch('htmx:afterSwap', {
+		detail: {
+			target: {
+				matches: () => false,
+				querySelector: (selector) =>
+					selector ===
+					'#repository-webhook-management-saved-credential[aria-invalid="true"]'
+						? invalidSelect
+						: null,
+				querySelectorAll: () => [],
+			},
+		},
+	});
+	assert.equal(focusCount, 2);
+	assert.equal(page.document.activeElement, invalidSelect);
 });

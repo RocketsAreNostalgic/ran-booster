@@ -395,10 +395,117 @@
 		}
 	}
 
+	const FORM_ID = 'repository-webhook-management-form';
+	const CREDENTIAL_SELECT_ID =
+		'repository-webhook-management-saved-credential';
+
+	function credentialErrorIndicator(select) {
+		const id = select?.getAttribute?.('data-error-target');
+		if (!id) {
+			return null;
+		}
+		const doc = select.ownerDocument || document;
+		return doc.getElementById?.(id) || null;
+	}
+
+	function setCredentialFieldError(select, message) {
+		const indicator = credentialErrorIndicator(select);
+		if (!select || !indicator) {
+			return;
+		}
+		const text = indicator.querySelector?.('span');
+		if (text) {
+			text.textContent = message;
+		} else {
+			indicator.textContent = message;
+		}
+		indicator.hidden = false;
+		select.setAttribute('aria-invalid', 'true');
+		const existing = (select.getAttribute('aria-describedby') || '')
+			.split(/\s+/)
+			.filter(Boolean);
+		if (indicator.id && !existing.includes(indicator.id)) {
+			select.setAttribute(
+				'aria-describedby',
+				[indicator.id, ...existing].join(' ')
+			);
+		}
+	}
+
+	function clearCredentialFieldError(select) {
+		if (!select || select.getAttribute?.('aria-invalid') !== 'true') {
+			return;
+		}
+		select.removeAttribute?.('aria-invalid');
+		const indicator = credentialErrorIndicator(select);
+		if (!indicator) {
+			return;
+		}
+		const remaining = (select.getAttribute('aria-describedby') || '')
+			.split(/\s+/)
+			.filter((token) => token && token !== indicator.id);
+		if (remaining.length) {
+			select.setAttribute('aria-describedby', remaining.join(' '));
+		} else {
+			select.removeAttribute?.('aria-describedby');
+		}
+		const text = indicator.querySelector?.('span');
+		if (text) {
+			text.textContent = '';
+		}
+		indicator.hidden = true;
+	}
+
+	function validateWebhookForm(event) {
+		const form = event.target;
+		if (form?.id !== FORM_ID) {
+			return;
+		}
+		if (
+			event.submitter?.formNoValidate ||
+			event.submitter?.hasAttribute?.('formnovalidate')
+		) {
+			return;
+		}
+		const select = form.querySelector?.('#' + CREDENTIAL_SELECT_ID);
+		if (!select || select.disabled || (select.value || '').trim() !== '') {
+			return;
+		}
+		event.preventDefault();
+		event.stopImmediatePropagation?.();
+		setCredentialFieldError(
+			select,
+			select.getAttribute('data-error-message') || ''
+		);
+		select.focus?.();
+	}
+
+	function focusInvalidCredential(root, fromSwap) {
+		const select = root?.matches?.(
+			'#' + CREDENTIAL_SELECT_ID + '[aria-invalid="true"]'
+		)
+			? root
+			: root?.querySelector?.(
+					'#' + CREDENTIAL_SELECT_ID + '[aria-invalid="true"]'
+				);
+		if (!select) {
+			return;
+		}
+		const doc = select.ownerDocument || document;
+		if (
+			fromSwap ||
+			!doc.activeElement ||
+			(doc.body && doc.activeElement === doc.body)
+		) {
+			select.focus?.();
+		}
+	}
+
 	function scan(root, fromSwap = false) {
 		if (confirmingSwap) {
 			return;
 		}
+		focusInvalidCredential(root, fromSwap);
 		const found = root?.matches?.('[' + LISTEN + ']')
 			? [root]
 			: Array.from(root?.querySelectorAll?.('[' + LISTEN + ']') || []);
@@ -421,10 +528,18 @@
 		}
 	}
 
+	document.addEventListener('submit', validateWebhookForm, true);
+	document.addEventListener('change', (event) => {
+		if (event.target?.id === CREDENTIAL_SELECT_ID) {
+			clearCredentialFieldError(event.target);
+		}
+	});
 	// htmx paints a swap before it settles and fires htmx:load, so a result
 	// is claimed as soon as it is swapped in, before the server's warning
 	// style can be painted.
-	document.addEventListener('htmx:afterSwap', () => scan(document, true));
+	document.addEventListener('htmx:afterSwap', (event) =>
+		scan(event.detail?.target || document, true)
+	);
 	document.addEventListener('htmx:load', (event) =>
 		scan(event.detail?.elt, true)
 	);

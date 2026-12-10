@@ -248,13 +248,83 @@
 	// whether each one is shown.
 	document.body.classList.add('ran-booster-settings-ready');
 	bind();
+	const resetErrorIndicator = (input) => {
+		const id = input?.getAttribute?.('data-error-target');
+		return id ? document.getElementById?.(id) || null : null;
+	};
+	const setResetFieldError = (input, message) => {
+		const indicator = resetErrorIndicator(input);
+		if (!input || !indicator) {
+			return;
+		}
+		const text = indicator.querySelector?.('span');
+		if (text) {
+			text.textContent = message;
+		} else {
+			indicator.textContent = message;
+		}
+		indicator.hidden = false;
+		input.setAttribute('aria-invalid', 'true');
+		const existing = (input.getAttribute('aria-describedby') || '')
+			.split(/\s+/)
+			.filter(Boolean);
+		if (indicator.id && !existing.includes(indicator.id)) {
+			input.setAttribute(
+				'aria-describedby',
+				[indicator.id, ...existing].join(' ')
+			);
+		}
+	};
+	const clearResetFieldError = (input) => {
+		if (!input || input.getAttribute?.('aria-invalid') !== 'true') {
+			return;
+		}
+		input.removeAttribute?.('aria-invalid');
+		const indicator = resetErrorIndicator(input);
+		if (!indicator) {
+			return;
+		}
+		const remaining = (input.getAttribute('aria-describedby') || '')
+			.split(/\s+/)
+			.filter((token) => token && token !== indicator.id);
+		if (remaining.length) {
+			input.setAttribute('aria-describedby', remaining.join(' '));
+		} else {
+			input.removeAttribute?.('aria-describedby');
+		}
+		const text = indicator.querySelector?.('span');
+		if (text) {
+			text.textContent = '';
+		}
+		indicator.hidden = true;
+	};
+	const focusInvalidResetInput = () => {
+		const input = document.querySelector?.(
+			'[data-ran-booster-storage-reset-form] [data-ran-booster-reset-confirmation][aria-invalid="true"]'
+		);
+		if (!input) {
+			return;
+		}
+		reveal(input);
+		const doc = input.ownerDocument || document;
+		if (!doc.activeElement || doc.activeElement === doc.body) {
+			input.focus?.();
+		}
+	};
+	const clearIfResetInput = (target) => {
+		if (target?.hasAttribute?.('data-ran-booster-reset-confirmation')) {
+			clearResetFieldError(target);
+		}
+	};
 	document.addEventListener('input', (event) => {
+		clearIfResetInput(event.target);
 		const state = stateFor(event.target);
 		if (state && !state.toggle) {
 			update(state);
 		}
 	});
 	document.addEventListener('change', (event) => {
+		clearIfResetInput(event.target);
 		const state = stateFor(event.target);
 		if (!state || (state.toggle && event.target !== state.toggle)) {
 			return;
@@ -270,6 +340,35 @@
 	document.addEventListener(
 		'submit',
 		(event) => {
+			if (
+				event.target?.hasAttribute?.(
+					'data-ran-booster-storage-reset-form'
+				)
+			) {
+				const input = event.target.querySelector?.(
+					'[data-ran-booster-reset-confirmation]'
+				);
+				if (input) {
+					const expected =
+						input.getAttribute(
+							'data-ran-booster-reset-confirmation'
+						) ||
+						input.getAttribute('pattern') ||
+						'';
+					if ((input.value || '') !== expected) {
+						event.preventDefault();
+						setResetFieldError(
+							input,
+							input.getAttribute('data-error-message') || ''
+						);
+						reveal(input);
+						input.focus?.();
+						return;
+					}
+					clearResetFieldError(input);
+				}
+				return;
+			}
 			const state = stateFor(event.target);
 			if (!state) {
 				return;
@@ -686,6 +785,7 @@
 	};
 	window.addEventListener('hashchange', revealHash);
 	revealHash();
+	focusInvalidResetInput();
 	window.addEventListener('beforeunload', (event) => {
 		const submitting = nativeSubmitting;
 		nativeSubmitting = null;

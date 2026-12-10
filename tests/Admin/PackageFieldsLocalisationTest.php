@@ -212,7 +212,7 @@ final class PackageFieldsLocalisationTest extends TestCase {
 			}
 		}
 
-		// Manual, Disabled, and Branch packages never show the non-immutable warning even if a warning payload is present.
+		// Manual and Disabled Releases keep the warning hidden for live Updates toggle; Branch never renders it.
 		$warning_payload = \RAN\Admin\PackageStatusProjection::release_not_immutable_warning(
 			'release_asset',
 			'automatic',
@@ -221,11 +221,11 @@ final class PackageFieldsLocalisationTest extends TestCase {
 			'v2.3.4'
 		);
 		foreach ( array(
-			array( 'release_asset', 'manual' ),
-			array( 'release_asset', 'disabled' ),
-			array( 'branch', 'automatic' ),
-			array( 'branch', 'manual' ),
-		) as list( $source, $policy ) ) {
+			array( 'release_asset', 'manual', true ),
+			array( 'release_asset', 'disabled', true ),
+			array( 'branch', 'automatic', false ),
+			array( 'branch', 'manual', false ),
+		) as list( $source, $policy, $expects_hidden_warning ) ) {
 			$html = $this->render(
 				'deployment-policy.php',
 				array(
@@ -240,8 +240,12 @@ final class PackageFieldsLocalisationTest extends TestCase {
 				)
 			);
 
-			self::assertStringNotContainsString( 'data-ran-booster-release-not-immutable-warning', $html, $source . '/' . $policy );
-			self::assertStringNotContainsString( 'isn&#039;t immutable', $html, $source . '/' . $policy );
+			if ( $expects_hidden_warning ) {
+				self::assertStringContainsString( 'data-ran-booster-release-not-immutable-warning hidden', $html, $source . '/' . $policy );
+			} else {
+				self::assertStringNotContainsString( 'data-ran-booster-release-not-immutable-warning', $html, $source . '/' . $policy );
+				self::assertStringNotContainsString( 'isn&#039;t immutable', $html, $source . '/' . $policy );
+			}
 		}
 	}
 

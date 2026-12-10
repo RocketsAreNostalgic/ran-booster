@@ -8607,3 +8607,737 @@ test('generic mutation failure resets warning intent back to error on the shared
 		},
 	]);
 });
+
+function createListRowFixture({
+	doc,
+	identifier = 'demo/demo.php',
+	actionName = 'ran_booster_release_refresh',
+	actionField = 'action',
+	identifierField = 'expected_identifier',
+	buttonDisabled = false,
+	formAction = '/wp-admin/admin-post.php',
+} = {}) {
+	const attrs = new Map([
+		['action', formAction],
+		['data-ran-booster-enhanced-mutation', ''],
+		['data-ran-booster-package-mutation', ''],
+		[
+			'data-ran-booster-error-target',
+			'#ran-booster-package-mutation-error',
+		],
+	]);
+	const buttonAttrs = new Map();
+	const button = {
+		disabled: buttonDisabled,
+		focusOptions: null,
+		focusCalls: 0,
+		classList: { add() {}, remove() {}, contains: () => false },
+		style: { minInlineSize: '' },
+		childNodes: [{ nodeValue: 'Check releases' }],
+		getAttribute: (name) => buttonAttrs.get(name) ?? null,
+		setAttribute: (name, value) => buttonAttrs.set(name, String(value)),
+		removeAttribute: (name) => buttonAttrs.delete(name),
+		focus(options) {
+			this.focusCalls += 1;
+			this.focusOptions = options;
+			doc.activeElement = this;
+		},
+	};
+	const editLink = {
+		disabled: false,
+		focusOptions: null,
+		focusCalls: 0,
+		getAttribute: () => null,
+		focus(options) {
+			this.focusCalls += 1;
+			this.focusOptions = options;
+			doc.activeElement = this;
+		},
+	};
+	const elements = [button];
+	elements.namedItem = (name) => {
+		if (name === actionField) {
+			return { value: actionName };
+		}
+		if (name === identifierField) {
+			return { value: identifier };
+		}
+		return null;
+	};
+	let row = null;
+	const form = {
+		isConnected: true,
+		dataset: {
+			ranBoosterErrorTarget: '#ran-booster-package-mutation-error',
+		},
+		ownerDocument: doc,
+		elements,
+		classList: { add() {}, remove() {}, contains: () => false },
+		contains: (node) => node === form || node === button,
+		querySelector: (selector) =>
+			selector.includes('submit') ? button : null,
+		matches: (selector) =>
+			selector === '[data-ran-booster-enhanced-mutation]',
+		closest: (selector) => {
+			if (selector === '[data-ran-booster-enhanced-mutation]') {
+				return form;
+			}
+			if (selector === '.ran-booster-package-row--primary') {
+				return row;
+			}
+			return null;
+		},
+		hasAttribute: (name) => attrs.has(name),
+		getAttribute: (name) => attrs.get(name) ?? null,
+		setAttribute: (name, value) => attrs.set(name, String(value)),
+		removeAttribute: (name) => attrs.delete(name),
+		addEventListener() {},
+		removeEventListener() {},
+	};
+	form.form = form;
+	const actionGroup = {
+		querySelectorAll: (selector) => {
+			if (selector === 'form') {
+				return [form];
+			}
+			return [];
+		},
+	};
+	row = {
+		querySelector: (selector) => {
+			if (selector === 'input[name="ran_booster[identifiers][]"]') {
+				return { value: identifier };
+			}
+			if (selector === '.ran-booster-package-row__action-group') {
+				return actionGroup;
+			}
+			return null;
+		},
+		querySelectorAll: (selector) => {
+			if (selector.includes('form')) {
+				return [form];
+			}
+			if (selector.includes('a[href]')) {
+				return [button, editLink];
+			}
+			return [];
+		},
+	};
+	return { row, form, button, editLink };
+}
+
+test('list-row Check releases HX-Location follow-up GET preserves scrollY, holds overflowAnchor, and restores keyboard focus with preventScroll', async () => {
+	const state = fixture();
+	state.document.body = { tagName: 'BODY' };
+	let rows = [];
+	const originalQuerySelectorAll = state.document.querySelectorAll;
+	state.document.querySelectorAll = (selector) => {
+		if (selector === '.ran-booster-package-row--primary') {
+			return rows;
+		}
+		return originalQuerySelectorAll(selector);
+	};
+
+	const initial = createListRowFixture({ doc: state.document });
+	rows = [initial.row];
+	state.document.activeElement = initial.button;
+	state.window.scrollY = 640;
+
+	loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	})();
+
+	const target = {
+		id: 'wpbody-content',
+		isConnected: true,
+		addEventListener() {},
+		removeEventListener() {},
+	};
+	const redirectPath = '/wp-admin/admin.php?page=ran-booster-plugins';
+	const postLoadend = [];
+	const postXhr = {
+		status: 200,
+		addEventListener(name, fn) {
+			if (name === 'loadend') {
+				postLoadend.push(fn);
+			}
+		},
+		removeEventListener() {},
+		getResponseHeader: (header) =>
+			header === 'HX-Location'
+				? JSON.stringify({
+						path: redirectPath,
+						target: '#wpbody-content',
+						select: '#wpbody-content',
+						swap: 'outerHTML show:none',
+					})
+				: null,
+	};
+	const followUpXhr = {
+		status: 200,
+		addEventListener() {},
+		removeEventListener() {},
+		getResponseHeader: () => null,
+	};
+
+	// 1. User activates Check releases at scrollY = 640 via keyboard.
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: { elt: initial.form, target, xhr: postXhr },
+		preventDefault() {},
+	});
+	state.listeners.get('htmx:beforeSend')({
+		detail: { elt: initial.form, target, xhr: postXhr },
+	});
+	// Disabling the busy button drops focus to body while the request is in flight.
+	state.document.activeElement = state.document.body;
+
+	// 2. POST returns HX-Location (outerHTML show:none), HTMX immediately starts the follow-up GET, then POST finishes.
+	state.listeners.get('htmx:beforeOnLoad')({
+		defaultPrevented: false,
+		detail: { elt: initial.form, xhr: postXhr },
+		preventDefault() {},
+	});
+	state.listeners.get('htmx:confirm')({
+		defaultPrevented: false,
+		detail: { verb: 'get', path: redirectPath },
+	});
+	state.listeners.get('htmx:configRequest')({
+		detail: { path: redirectPath },
+	});
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: {
+			elt: state.document.body,
+			pathInfo: { requestPath: redirectPath },
+			xhr: followUpXhr,
+		},
+		preventDefault() {},
+	});
+	state.listeners.get('htmx:beforeSend')({
+		detail: {
+			elt: state.document.body,
+			pathInfo: { requestPath: redirectPath },
+			xhr: followUpXhr,
+		},
+	});
+	state.listeners.get('htmx:afterRequest')({
+		detail: { elt: initial.form, xhr: postXhr },
+	});
+	postLoadend.forEach((fn) => fn());
+	await Promise.resolve();
+
+	// 3. Follow-up GET swaps #wpbody-content; overflowAnchor is held and scrollY + keyboard focus are restored.
+	state.listeners.get('htmx:beforeSwap')({
+		detail: { elt: target, xhr: followUpXhr, shouldSwap: true },
+	});
+	assert.equal(
+		state.document.documentElement.style.overflowAnchor,
+		'none',
+		'overflowAnchor must be held across the HX-Location follow-up swap.'
+	);
+
+	const replacement = createListRowFixture({ doc: state.document });
+	rows = [replacement.row];
+	state.window.scrollY = 0;
+	state.document.activeElement = state.document.body;
+
+	state.listeners.get('htmx:afterSwap')({
+		target,
+		detail: { elt: target, xhr: followUpXhr },
+	});
+	assert.equal(
+		state.window.scrollY,
+		640,
+		'scrollY must be restored immediately on afterSwap.'
+	);
+
+	state.listeners.get('htmx:afterSettle')({
+		target,
+		detail: { elt: target, xhr: followUpXhr },
+	});
+	assert.equal(replacement.button.focusCalls, 1);
+	assert.deepEqual(replacement.button.focusOptions, { preventScroll: true });
+	assert.equal(state.document.activeElement, replacement.button);
+	assert.equal(state.window.scrollY, 640);
+
+	state.animationFrames.shift()();
+	assert.equal(state.window.scrollY, 640);
+	assert.equal(state.document.documentElement.style.overflowAnchor, '');
+});
+
+test('sibling list-row HX-Location actions (branch Reinstall) preserve scrollY and fall back keyboard focus to the row enabled action', async () => {
+	const state = fixture();
+	state.document.body = { tagName: 'BODY' };
+	let rows = [];
+	const originalQuerySelectorAll = state.document.querySelectorAll;
+	state.document.querySelectorAll = (selector) => {
+		if (selector === '.ran-booster-package-row--primary') {
+			return rows;
+		}
+		return originalQuerySelectorAll(selector);
+	};
+
+	const initial = createListRowFixture({
+		doc: state.document,
+		identifier: 'branch-plugin/branch.php',
+		actionName: 'update-plugin',
+		actionField: 'ran_booster[action]',
+		identifierField: 'ran_booster[file]',
+		formAction: '',
+	});
+	rows = [initial.row];
+	state.document.activeElement = initial.button;
+	state.window.scrollY = 815;
+
+	loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	})();
+
+	const target = {
+		id: 'wpbody-content',
+		isConnected: true,
+		addEventListener() {},
+		removeEventListener() {},
+	};
+	const redirectPath =
+		'/wp-admin/admin.php?page=ran-booster-plugins&ran_booster_result=update';
+	const postXhr = {
+		status: 200,
+		addEventListener() {},
+		removeEventListener() {},
+		getResponseHeader: (header) =>
+			header === 'HX-Location'
+				? JSON.stringify({
+						path: redirectPath,
+						target: '#wpbody-content',
+						select: '#wpbody-content',
+						swap: 'outerHTML show:none',
+					})
+				: null,
+	};
+	const followUpXhr = {
+		status: 200,
+		addEventListener() {},
+		removeEventListener() {},
+		getResponseHeader: () => null,
+	};
+
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: { elt: initial.form, target, xhr: postXhr },
+		preventDefault() {},
+	});
+	state.listeners.get('htmx:beforeSend')({
+		detail: { elt: initial.form, target, xhr: postXhr },
+	});
+	state.document.activeElement = state.document.body;
+	state.listeners.get('htmx:beforeOnLoad')({
+		defaultPrevented: false,
+		detail: { elt: initial.form, xhr: postXhr },
+		preventDefault() {},
+	});
+	state.listeners.get('htmx:beforeSend')({
+		detail: {
+			elt: state.document.body,
+			pathInfo: { requestPath: redirectPath },
+			xhr: followUpXhr,
+		},
+	});
+	state.listeners.get('htmx:afterRequest')({
+		detail: { elt: initial.form, xhr: postXhr },
+	});
+	await Promise.resolve();
+
+	// After queueing Reinstall, the row's Reinstall button is disabled/in-progress; Edit settings stays enabled.
+	const replacement = createListRowFixture({
+		doc: state.document,
+		identifier: 'branch-plugin/branch.php',
+		actionName: 'update-plugin',
+		actionField: 'ran_booster[action]',
+		identifierField: 'ran_booster[file]',
+		buttonDisabled: true,
+		formAction: '',
+	});
+	rows = [replacement.row];
+
+	state.listeners.get('htmx:beforeSwap')({
+		detail: { elt: target, xhr: followUpXhr, shouldSwap: true },
+	});
+	assert.equal(state.document.documentElement.style.overflowAnchor, 'none');
+	state.window.scrollY = 120;
+	state.listeners.get('htmx:afterSwap')({
+		target,
+		detail: { elt: target, xhr: followUpXhr },
+	});
+	assert.equal(state.window.scrollY, 815);
+	state.listeners.get('htmx:afterSettle')({
+		target,
+		detail: { elt: target, xhr: followUpXhr },
+	});
+
+	assert.equal(replacement.button.focusCalls, 0);
+	assert.equal(replacement.editLink.focusCalls, 1);
+	assert.deepEqual(replacement.editLink.focusOptions, {
+		preventScroll: true,
+	});
+	assert.equal(state.document.activeElement, replacement.editLink);
+	state.animationFrames.shift()();
+	assert.equal(state.window.scrollY, 815);
+	assert.equal(state.document.documentElement.style.overflowAnchor, '');
+});
+
+test('HX-Location with show:window:top or cross-screen navigation does not carry prior scrollY, and failed follow-ups clear state', async () => {
+	// 1. Intentional show:window:top redirect (e.g. confirmed switch on package edit).
+	{
+		const state = fixture();
+		state.form.addEventListener = () => {};
+		state.form.removeEventListener = () => {};
+		state.window.location.href =
+			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=demo%2Fdemo.php';
+		state.document.body = { tagName: 'BODY' };
+		state.window.scrollY = 720;
+		loadFunction('initEnhancedMutationFeedback', {
+			document: state.document,
+			window: state.window,
+		})();
+		const target = { id: 'wpbody-content', isConnected: true };
+		const redirectPath =
+			'/wp-admin/admin.php?page=ran-booster-plugins&package=demo%2Fdemo.php&ran_booster_release_result=release_enabled';
+		const postXhr = {
+			status: 200,
+			addEventListener() {},
+			removeEventListener() {},
+			getResponseHeader: (header) =>
+				header === 'HX-Location'
+					? JSON.stringify({
+							path: redirectPath,
+							target: '#wpbody-content',
+							select: '#wpbody-content',
+							swap: 'outerHTML show:window:top',
+						})
+					: null,
+		};
+		const followUpXhr = {
+			status: 200,
+			addEventListener() {},
+			removeEventListener() {},
+			getResponseHeader: () => null,
+		};
+
+		state.listeners.get('htmx:beforeRequest')({
+			defaultPrevented: false,
+			detail: { elt: state.form, target, xhr: postXhr },
+			preventDefault() {},
+		});
+		state.listeners.get('htmx:beforeSend')({
+			detail: { elt: state.form, target, xhr: postXhr },
+		});
+		state.listeners.get('htmx:beforeOnLoad')({
+			defaultPrevented: false,
+			detail: { elt: state.form, xhr: postXhr },
+			preventDefault() {},
+		});
+		state.listeners.get('htmx:beforeSend')({
+			detail: {
+				elt: state.document.body,
+				pathInfo: { requestPath: redirectPath },
+				xhr: followUpXhr,
+			},
+		});
+		state.listeners.get('htmx:afterRequest')({
+			detail: { elt: state.form, xhr: postXhr },
+		});
+		await Promise.resolve();
+
+		state.window.scrollY = 0;
+		state.listeners.get('htmx:beforeSwap')({
+			detail: { elt: target, xhr: followUpXhr, shouldSwap: true },
+		});
+		assert.equal(state.document.documentElement.style.overflowAnchor, '');
+		state.listeners.get('htmx:afterSwap')({
+			target,
+			detail: { elt: target, xhr: followUpXhr },
+		});
+		state.listeners.get('htmx:afterSettle')({
+			target,
+			detail: { elt: target, xhr: followUpXhr },
+		});
+		assert.equal(state.window.scrollY, 0);
+		assert.deepEqual(state.scrollCalls, []);
+	}
+
+	// 2. Cross-screen navigation (package edit -> package list after unlink) does not carry edit scrollY.
+	{
+		const state = fixture();
+		state.form.addEventListener = () => {};
+		state.form.removeEventListener = () => {};
+		state.window.location.href =
+			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=demo%2Fdemo.php';
+		state.document.body = { tagName: 'BODY' };
+		state.window.scrollY = 780;
+		loadFunction('initEnhancedMutationFeedback', {
+			document: state.document,
+			window: state.window,
+		})();
+		const target = { id: 'wpbody-content', isConnected: true };
+		const redirectPath =
+			'/wp-admin/admin.php?page=ran-booster-plugins&ran_booster_result=unlink';
+		const postXhr = {
+			status: 200,
+			addEventListener() {},
+			removeEventListener() {},
+			getResponseHeader: (header) =>
+				header === 'HX-Location'
+					? JSON.stringify({
+							path: redirectPath,
+							target: '#wpbody-content',
+							select: '#wpbody-content',
+							swap: 'outerHTML show:none',
+						})
+					: null,
+		};
+		const followUpXhr = {
+			status: 200,
+			addEventListener() {},
+			removeEventListener() {},
+			getResponseHeader: () => null,
+		};
+
+		state.listeners.get('htmx:beforeRequest')({
+			defaultPrevented: false,
+			detail: { elt: state.form, target, xhr: postXhr },
+			preventDefault() {},
+		});
+		state.listeners.get('htmx:beforeSend')({
+			detail: { elt: state.form, target, xhr: postXhr },
+		});
+		state.listeners.get('htmx:beforeOnLoad')({
+			defaultPrevented: false,
+			detail: { elt: state.form, xhr: postXhr },
+			preventDefault() {},
+		});
+		state.listeners.get('htmx:beforeSend')({
+			detail: {
+				elt: state.document.body,
+				pathInfo: { requestPath: redirectPath },
+				xhr: followUpXhr,
+			},
+		});
+		state.listeners.get('htmx:afterRequest')({
+			detail: { elt: state.form, xhr: postXhr },
+		});
+		await Promise.resolve();
+
+		state.window.scrollY = 0;
+		state.listeners.get('htmx:beforeSwap')({
+			detail: { elt: target, xhr: followUpXhr, shouldSwap: true },
+		});
+		state.listeners.get('htmx:afterSwap')({
+			target,
+			detail: { elt: target, xhr: followUpXhr },
+		});
+		state.listeners.get('htmx:afterSettle')({
+			target,
+			detail: { elt: target, xhr: followUpXhr },
+		});
+		assert.equal(state.window.scrollY, 0);
+		assert.deepEqual(state.scrollCalls, []);
+	}
+
+	// 3. Failed follow-up GET releases pending interaction state cleanly.
+	{
+		const state = fixture();
+		state.form.addEventListener = () => {};
+		state.form.removeEventListener = () => {};
+		state.document.body = { tagName: 'BODY' };
+		state.window.scrollY = 550;
+		loadFunction('initEnhancedMutationFeedback', {
+			document: state.document,
+			window: state.window,
+		})();
+		const target = { id: 'wpbody-content', isConnected: true };
+		const redirectPath = '/wp-admin/admin.php?page=ran-booster-plugins';
+		const postXhr = {
+			status: 200,
+			addEventListener() {},
+			removeEventListener() {},
+			getResponseHeader: (header) =>
+				header === 'HX-Location'
+					? JSON.stringify({
+							path: redirectPath,
+							target: '#wpbody-content',
+							select: '#wpbody-content',
+							swap: 'outerHTML show:none',
+						})
+					: null,
+		};
+		const followUpXhr = {
+			status: 0,
+			addEventListener() {},
+			removeEventListener() {},
+			getResponseHeader: () => null,
+		};
+
+		state.listeners.get('htmx:beforeRequest')({
+			defaultPrevented: false,
+			detail: { elt: state.form, target, xhr: postXhr },
+			preventDefault() {},
+		});
+		state.listeners.get('htmx:beforeSend')({
+			detail: { elt: state.form, target, xhr: postXhr },
+		});
+		state.listeners.get('htmx:beforeOnLoad')({
+			defaultPrevented: false,
+			detail: { elt: state.form, xhr: postXhr },
+			preventDefault() {},
+		});
+		state.listeners.get('htmx:beforeSend')({
+			detail: {
+				elt: state.document.body,
+				pathInfo: { requestPath: redirectPath },
+				xhr: followUpXhr,
+			},
+		});
+		state.listeners.get('htmx:afterRequest')({
+			detail: { elt: state.form, xhr: postXhr },
+		});
+		await Promise.resolve();
+
+		state.listeners.get('htmx:sendError')({
+			detail: { elt: state.document.body, xhr: followUpXhr },
+		});
+		state.window.scrollY = 0;
+		state.listeners.get('htmx:afterSwap')({
+			target,
+			detail: { elt: target, xhr: { status: 200 } },
+		});
+		assert.equal(state.window.scrollY, 0);
+		assert.equal(state.document.documentElement.style.overflowAnchor, '');
+	}
+});
+
+test('list-row Check releases HX-Location failure notice focuses the error without snapping scroll back', async () => {
+	const state = fixture();
+	state.document.body = { tagName: 'BODY' };
+	const initial = createListRowFixture({ doc: state.document });
+	state.document.activeElement = initial.button;
+	state.window.scrollY = 640;
+
+	const renderedFailure = {
+		hidden: false,
+		isConnected: true,
+		textContent: 'GitHub could not be reached. Try again later.',
+		focusOptions: null,
+		scrollOptions: null,
+		attributes: new Map(),
+		hasAttribute(name) {
+			return this.attributes.has(name);
+		},
+		getAttribute(name) {
+			return this.attributes.get(name) ?? null;
+		},
+		setAttribute(name, value) {
+			this.attributes.set(name, String(value));
+		},
+		closest: (selector) => (selector === '.ran-booster-admin' ? {} : null),
+		querySelector: () => null,
+		focus(options) {
+			this.focusOptions = options;
+			state.document.activeElement = this;
+		},
+		scrollIntoView(options) {
+			this.scrollOptions = options;
+			state.window.scrollY = 48;
+		},
+	};
+	const originalGetElementById = state.document.getElementById;
+	state.document.getElementById = (id) =>
+		id === 'ran-booster-package-mutation-error'
+			? state.error
+			: originalGetElementById(id);
+
+	loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	})();
+
+	const target = {
+		id: 'wpbody-content',
+		isConnected: true,
+		matches: () => false,
+		querySelectorAll: (selector) =>
+			selector.includes('.notice-error') ? [renderedFailure] : [],
+		addEventListener() {},
+		removeEventListener() {},
+	};
+	const redirectPath =
+		'/wp-admin/admin.php?page=ran-booster-plugins&ran_booster_release_result=provider_unavailable';
+	const postXhr = {
+		status: 200,
+		addEventListener() {},
+		removeEventListener() {},
+		getResponseHeader: (header) =>
+			header === 'HX-Location'
+				? JSON.stringify({
+						path: redirectPath,
+						target: '#wpbody-content',
+						select: '#wpbody-content',
+						swap: 'outerHTML show:none',
+					})
+				: null,
+	};
+	const followUpXhr = {
+		status: 200,
+		addEventListener() {},
+		removeEventListener() {},
+		getResponseHeader: () => null,
+	};
+
+	state.listeners.get('htmx:beforeRequest')({
+		defaultPrevented: false,
+		detail: { elt: initial.form, target, xhr: postXhr },
+		preventDefault() {},
+	});
+	state.listeners.get('htmx:beforeSend')({
+		detail: { elt: initial.form, target, xhr: postXhr },
+	});
+	state.document.activeElement = state.document.body;
+	state.listeners.get('htmx:beforeOnLoad')({
+		defaultPrevented: false,
+		detail: { elt: initial.form, xhr: postXhr },
+		preventDefault() {},
+	});
+	state.listeners.get('htmx:beforeSend')({
+		detail: {
+			elt: state.document.body,
+			pathInfo: { requestPath: redirectPath },
+			xhr: followUpXhr,
+		},
+	});
+	state.listeners.get('htmx:afterRequest')({
+		detail: { elt: initial.form, xhr: postXhr },
+	});
+	await Promise.resolve();
+
+	state.listeners.get('htmx:beforeSwap')({
+		detail: { elt: target, xhr: followUpXhr, shouldSwap: true },
+	});
+	state.listeners.get('htmx:afterSwap')({
+		target,
+		detail: { elt: target, xhr: followUpXhr },
+	});
+	assert.deepEqual(renderedFailure.focusOptions, { preventScroll: true });
+	assert.deepEqual(renderedFailure.scrollOptions, { block: 'nearest' });
+	assert.equal(state.document.activeElement, renderedFailure);
+
+	state.listeners.get('htmx:afterSettle')({
+		target,
+		detail: { elt: target, xhr: followUpXhr },
+	});
+	assert.equal(state.window.scrollY, 48);
+	assert.equal(state.document.activeElement, renderedFailure);
+	assert.equal(state.document.documentElement.style.overflowAnchor, '');
+});

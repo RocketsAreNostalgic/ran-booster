@@ -3742,6 +3742,62 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertSame( 'outerHTML show:none', $channel_location['swap'] ?? null );
 	}
 
+	public function test_list_refresh_hx_location_preserves_scroll_for_success_and_failure_without_breaking_edit_refresh(): void {
+		$facade                     = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) );
+		$controls                   = ReleaseManagementFixture::controls( $facade );
+		$_POST                      = $this->request( 'refresh' );
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		try {
+			$controls->handle_refresh();
+			self::fail( 'Expected the HX response to stop execution.' );
+		} catch ( \RuntimeException $exception ) {
+			self::assertSame( 'hx-redirect', $exception->getMessage() );
+		} finally {
+			unset( $_SERVER['HTTP_HX_REQUEST'] );
+		}
+		$list_success_location = json_decode( substr( (string) $GLOBALS['ran_booster_release_management_test_header'], strlen( 'HX-Location: ' ) ), true );
+		self::assertIsArray( $list_success_location );
+		self::assertSame( 'outerHTML show:none', $list_success_location['swap'] ?? null );
+		self::assertSame( '#wpbody-content', $list_success_location['target'] ?? null );
+		self::assertSame( '#wpbody-content', $list_success_location['select'] ?? null );
+		self::assertStringContainsString( 'page=ran-booster-plugins', (string) ( $list_success_location['path'] ?? '' ) );
+		self::assertStringNotContainsString( 'package=', (string) ( $list_success_location['path'] ?? '' ) );
+		self::assertStringNotContainsString( '#ran-booster-advanced-source-settings', (string) ( $list_success_location['path'] ?? '' ) );
+
+		$facade->refresh_result     = \RAN\AddOn\ReleaseTracking\ReleaseTrackingResult::failed( 'refresh_failed', 'Published release information could not be refreshed.' );
+		$_POST                      = $this->request( 'refresh' );
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		try {
+			$controls->handle_refresh();
+			self::fail( 'Expected the HX response to stop execution.' );
+		} catch ( \RuntimeException $exception ) {
+			self::assertSame( 'hx-redirect', $exception->getMessage() );
+		} finally {
+			unset( $_SERVER['HTTP_HX_REQUEST'] );
+		}
+		$list_failure_location = json_decode( substr( (string) $GLOBALS['ran_booster_release_management_test_header'], strlen( 'HX-Location: ' ) ), true );
+		self::assertIsArray( $list_failure_location );
+		self::assertSame( 'outerHTML show:none', $list_failure_location['swap'] ?? null );
+		self::assertStringContainsString( 'ran_booster_release_result=refresh_failed', (string) ( $list_failure_location['path'] ?? '' ) );
+		self::assertStringNotContainsString( '#ran-booster-advanced-source-settings', (string) ( $list_failure_location['path'] ?? '' ) );
+
+		$_POST                      = $this->request( 'refresh' ) + array( 'return_to_settings' => '1' );
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		try {
+			$controls->handle_refresh();
+			self::fail( 'Expected the HX response to stop execution.' );
+		} catch ( \RuntimeException $exception ) {
+			self::assertSame( 'hx-redirect', $exception->getMessage() );
+		} finally {
+			unset( $_SERVER['HTTP_HX_REQUEST'] );
+		}
+		$edit_refresh_location = json_decode( substr( (string) $GLOBALS['ran_booster_release_management_test_header'], strlen( 'HX-Location: ' ) ), true );
+		self::assertIsArray( $edit_refresh_location );
+		self::assertSame( 'outerHTML show:none', $edit_refresh_location['swap'] ?? null );
+		self::assertStringContainsString( 'package=example/example.php', (string) ( $edit_refresh_location['path'] ?? '' ) );
+		self::assertStringContainsString( '#ran-booster-advanced-source-settings', (string) ( $edit_refresh_location['path'] ?? '' ) );
+	}
+
 	public function test_managed_uncertain_outcome_does_not_suggest_relinking(): void {
 		$display = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
 		$status  = ReleaseManagementFixture::status( 'branch', 'plugin' );

@@ -962,7 +962,18 @@ final class ReleaseManagementControls {
 	private function handle_admin_post( string $operation ): never {
 		// This controller validates local authority and the operation-specific nonce before optional values.
 		// Its request boundary catches everything, so a ran_booster_activity_recorded listener runs only after the result.
-		$this->redirect_to( \RAN\Activity\ActivityStore::announce_after( fn (): string => $this->process_admin_post_request( $operation, $this->post_request() ) ) );
+		$request         = $this->post_request();
+		$preserve_scroll = ! $this->is_settings_return_request( $operation, $request );
+		$this->redirect_to(
+			\RAN\Activity\ActivityStore::announce_after( fn (): string => $this->process_admin_post_request( $operation, $request ) ),
+			$preserve_scroll
+		);
+	}
+
+	/** @param array<string, mixed> $request */
+	private function is_settings_return_request( string $operation, array $request ): bool {
+		return 'refresh' !== $operation
+			|| ( is_string( $request['return_to_settings'] ?? null ) && '1' === wp_unslash( $request['return_to_settings'] ) );
 	}
 
 	/** @return array<string, mixed> */
@@ -998,7 +1009,7 @@ final class ReleaseManagementControls {
 		return (string) ob_get_clean();
 	}
 
-	private function redirect_to( string $url ): never {
+	private function redirect_to( string $url, bool $preserve_scroll = false ): never {
 		$hx_request = $_SERVER['HTTP_HX_REQUEST'] ?? null;
 		if ( is_string( $hx_request ) && 'true' === strtolower( $hx_request ) ) {
 			$location = wp_json_encode(
@@ -1006,7 +1017,7 @@ final class ReleaseManagementControls {
 					'path'   => wp_make_link_relative( $url ),
 					'target' => '#wpbody-content',
 					'select' => '#wpbody-content',
-					'swap'   => str_contains( $url, '#ran-booster-advanced-source-settings' ) ? 'outerHTML show:none' : 'outerHTML show:window:top',
+					'swap'   => ( $preserve_scroll || str_contains( $url, '#ran-booster-advanced-source-settings' ) ) ? 'outerHTML show:none' : 'outerHTML show:window:top',
 				)
 			);
 			if ( is_string( $location ) ) {
@@ -1209,8 +1220,7 @@ final class ReleaseManagementControls {
 		}
 
 		// These bounded fields affect only the signed result's local redirect projection; they are not forwarded to an operation owner.
-		$settings = 'refresh' !== $operation
-			|| ( is_string( $request['return_to_settings'] ?? null ) && '1' === wp_unslash( $request['return_to_settings'] ) );
+		$settings = $this->is_settings_return_request( $operation, $request );
 		$url      = $this->return_url( $outcome['type'], $outcome['identifier'], $settings );
 		if ( $settings ) {
 			$stay_on_branch = ( 'return_to_branch' === $operation && $outcome['successful'] && 'branch_restored' === $outcome['code'] )

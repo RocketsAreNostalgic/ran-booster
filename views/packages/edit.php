@@ -75,7 +75,7 @@ $stored_deployment_policy            = $edit_projection['stored_deployment_polic
 $identifier_value                    = $edit_projection['identifier_value'];
 $stored_provider_code                = $edit_projection['stored_provider_code'];
 $provider_code                       = $edit_projection['provider_code'];
-$provider_repository_id              = $edit_projection['provider_repository_id'];
+$provider_repository_id              = is_string( $edit_projection['provider_repository_id'] ?? null ) ? $edit_projection['provider_repository_id'] : '';
 $provider_repository_identity_source = $edit_projection['provider_repository_identity_source'];
 $selected_provider_option            = $edit_projection['selected_provider_option'];
 $provider_unavailable                = $edit_projection['provider_unavailable'];
@@ -264,7 +264,8 @@ if ( count( $package_field_errors ) > 1 ) {
 						<input type="hidden" name="ran_booster[action]" value="<?php echo esc_attr( $package_view->get_action( 'edit' ) ); ?>">
 						<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo esc_attr( $identifier_value ); ?>">
 						<?php require __DIR__ . '/expected-package.php'; ?>
-						<input type="hidden" name="ran_booster[provider_repository_id]" class="ran-booster-provider-repository-id-input" value="<?php echo esc_attr( $provider_repository_id ); ?>">
+						<?php $escaped_provider_repository_id = htmlspecialchars( $provider_repository_id, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); ?>
+						<input type="hidden" name="ran_booster[provider_repository_id]" class="ran-booster-provider-repository-id-input" value="<?php echo $escaped_provider_repository_id; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like opaque repository IDs such as repo&amp;id or repo&#65;id survive browser attribute round-trip. ?>">
 						<input type="hidden" name="ran_booster[provider_repository_identity_source]" class="ran-booster-provider-repository-identity-source-input" value="<?php echo esc_attr( $provider_repository_identity_source ); ?>">
 						<input type="hidden" name="ran_booster[provider]" class="ran-booster-provider-input" value="<?php echo esc_attr( $provider_code ); ?>">
 						<input type="hidden" name="ran_booster[repository]" value="<?php echo esc_attr( $repository_value ); ?>">

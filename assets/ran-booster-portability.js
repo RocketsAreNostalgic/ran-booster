@@ -455,7 +455,6 @@
 		}
 
 		const file = form.querySelector('input[type="file"]');
-		const password = form.querySelector('input[name="password"]');
 		const emptyReview = review.innerHTML;
 		const selections = new Map();
 		const decisions = new Map();
@@ -483,11 +482,6 @@
 			}
 			if (control === file) {
 				return form.querySelector?.('[data-portability-file-error]');
-			}
-			if (control === password) {
-				return form.querySelector?.(
-					'[data-portability-import-password-error]'
-				);
 			}
 			return null;
 		}
@@ -1098,7 +1092,6 @@
 			focus = null
 		) {
 			clearFieldError(file);
-			clearFieldError(password);
 			if (!file?.files?.length) {
 				if (announceCompletion) {
 					const missingFileMessage = __(
@@ -1195,17 +1188,8 @@
 					showMessage('', 'info');
 					return;
 				}
-				if (
-					errorText ===
-						__(
-							'Booster could not read this Blueprint. If it includes credentials, enter its ZIP password and try again.',
-							'ran-booster'
-						) &&
-					setFieldError(password, errorText)
-				) {
-					showMessage('', 'info');
-					return;
-				}
+				// Archive-read refusals intentionally do not distinguish a bad
+				// ZIP from a wrong password, so keep them in the page notice.
 				showMessage(errorText, 'error');
 			} finally {
 				if (showButtonBusy && generation === previewGeneration) {
@@ -1271,7 +1255,6 @@
 		form.addEventListener('change', function (event) {
 			if (event.target === file) {
 				clearFieldError(file);
-				clearFieldError(password);
 				selections.clear();
 				decisions.clear();
 				lookups.clear();
@@ -1281,7 +1264,6 @@
 		});
 		form.addEventListener('input', function (event) {
 			if (event.target.matches('input[name="password"]')) {
-				clearFieldError(password);
 				selections.clear();
 				decisions.clear();
 				lookups.clear();

@@ -3004,7 +3004,7 @@ test('review resets and preview updates use htmx.swap when available so nested c
 	}
 });
 
-test('import preview renders missing-file and bad-password errors in field ValidityIndicators while keeping server errors in the Notice', async () => {
+test('import preview renders Blueprint ZIP errors in a field ValidityIndicator while keeping ambiguous archive/password and server errors in the Notice', async () => {
 	let fetchCount = 0;
 	let nextMessage = '';
 	const state = importFixture(async () => {
@@ -3045,35 +3045,41 @@ test('import preview renders missing-file and bad-password errors in field Valid
 		assert.equal(state.file.getAttribute('aria-invalid'), null);
 		assert.equal(state.file.getAttribute('aria-describedby'), null);
 
-		// Bad password refusal from server routes to the password ValidityIndicator (not the Notice).
-		nextMessage =
-			'Booster could not read this Blueprint. If it includes credentials, enter its ZIP password and try again.';
+		// Server-side invalid Blueprint ZIP refusal routes to the Blueprint ZIP ValidityIndicator (not the Notice).
+		nextMessage = 'Choose a valid Blueprint ZIP.';
 		state.listeners.get('form:submit')({ preventDefault() {} });
 		await tick();
 		assert.equal(fetchCount, 1);
 		assert.equal(state.message.hidden, true);
-		assert.equal(state.passwordError.hidden, false);
-		assert.equal(state.passwordErrorSpan.textContent, nextMessage);
-		assert.equal(state.password.getAttribute('aria-invalid'), 'true');
+		assert.equal(state.fileError.hidden, false);
+		assert.equal(state.fileErrorSpan.textContent, nextMessage);
+		assert.equal(state.file.getAttribute('aria-invalid'), 'true');
 		assert.equal(
-			state.password.getAttribute('aria-describedby'),
-			'ran-booster-portability-import-password-error'
+			state.file.getAttribute('aria-describedby'),
+			'ran-booster-portability-file-error'
 		);
-		assert.equal(state.password.focusCount, 1);
+		assert.equal(state.file.focusCount, 2);
 
-		// Typing in password clears the password ValidityIndicator.
-		state.listeners.get('form:input')({ target: state.password });
-		assert.equal(state.passwordError.hidden, true);
-		assert.equal(state.password.getAttribute('aria-invalid'), null);
-		assert.equal(state.password.getAttribute('aria-describedby'), null);
-
-		// Genuine server/action failure stays in the page notice region.
-		nextMessage = 'Your session expired. Reload the page and try again.';
+		// Ambiguous archive-read refusal (malformed ZIP or wrong password) stays in the page notice and does not mark password invalid.
+		nextMessage =
+			'Booster could not read this Blueprint. If it includes credentials, enter its ZIP password and try again.';
 		state.listeners.get('form:submit')({ preventDefault() {} });
 		await tick();
 		assert.equal(fetchCount, 2);
-		assert.equal(state.passwordError.hidden, true);
 		assert.equal(state.fileError.hidden, true);
+		assert.equal(state.password.getAttribute('aria-invalid'), null);
+		assert.equal(state.password.getAttribute('aria-describedby'), null);
+		assert.equal(state.password.focusCount, 0);
+		assert.equal(state.message.hidden, false);
+		assert.equal(state.message.textContent, nextMessage);
+
+		// Genuine server/action failure also stays in the page notice region.
+		nextMessage = 'Your session expired. Reload the page and try again.';
+		state.listeners.get('form:submit')({ preventDefault() {} });
+		await tick();
+		assert.equal(fetchCount, 3);
+		assert.equal(state.fileError.hidden, true);
+		assert.equal(state.password.getAttribute('aria-invalid'), null);
 		assert.equal(state.message.hidden, false);
 		assert.equal(state.message.textContent, nextMessage);
 	} finally {

@@ -142,8 +142,7 @@ final class PortabilityViewTest extends TestCase {
 		self::assertStringContainsString( 'data-error-target="ran-booster-portability-file-error"', $html );
 		self::assertStringContainsString( 'id="ran-booster-portability-file-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid"', $html );
 		self::assertStringContainsString( 'for="ran-booster-portability-import-password"', $html );
-		self::assertStringContainsString( 'data-error-target="ran-booster-portability-import-password-error"', $html );
-		self::assertStringContainsString( 'id="ran-booster-portability-import-password-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid"', $html );
+		self::assertStringNotContainsString( 'ran-booster-portability-import-password-error', $html );
 		self::assertStringContainsString( 'accept="application/zip,application/x-zip-compressed,.zip"', $html );
 		self::assertStringContainsString( 'name="action" value="ran_booster_export_blueprint"', $html );
 		self::assertStringContainsString( 'name="action" value="ran_booster_preview_blueprint"', $html );

@@ -497,8 +497,7 @@ $portability_migration             = ( static function (): array {
 				</div>
 				<div class="ran-booster-portability__import-field">
 					<label for="ran-booster-portability-import-password"><?php esc_html_e( 'ZIP password (optional)', 'ran-booster' ); ?></label>
-					<input id="ran-booster-portability-import-password" name="password" type="password" autocomplete="off" data-error-target="ran-booster-portability-import-password-error">
-					<p id="ran-booster-portability-import-password-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-portability-import-password-error data-ran-booster-field-error="password" hidden><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span></span></p>
+					<input id="ran-booster-portability-import-password" name="password" type="password" autocomplete="off">
 				</div>
 				<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() . ' ran-booster-portability__progress-button' ); ?>" data-portability-preview-submit data-idle-label="<?php esc_attr_e( 'Review Blueprint', 'ran-booster' ); ?>" data-busy-label="<?php esc_attr_e( 'Reviewing…', 'ran-booster' ); ?>"><span data-portability-preview-label><?php esc_html_e( 'Review Blueprint', 'ran-booster' ); ?></span></button>
 			</div>

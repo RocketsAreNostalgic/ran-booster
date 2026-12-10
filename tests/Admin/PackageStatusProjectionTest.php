@@ -1152,7 +1152,7 @@ final class PackageStatusProjectionTest extends TestCase {
 				self::assertSame( 8, $result['total_count'] );
 				self::assertSame( 8, $result['passed_count'] );
 				self::assertTrue( $result['is_ready'] );
-				self::assertSame( 'Ready', $result['badge_label'] );
+				self::assertSame( '8 of 8 ready', $result['badge_label'] );
 				self::assertSame( 'stable', $result['badge_intent'] );
 				self::assertSame( array(), $result['warnings'] );
 				self::assertSame( 1795000000, $result['checked_at'] );
@@ -1182,7 +1182,7 @@ final class PackageStatusProjectionTest extends TestCase {
 			self::assertSame( 7, $install['total_count'] );
 			self::assertSame( 7, $install['passed_count'] );
 			self::assertTrue( $install['is_ready'] );
-			self::assertSame( 'Ready', $install['badge_label'] );
+			self::assertSame( '7 of 7 ready', $install['badge_label'] );
 			self::assertSame( 'stable', $install['badge_intent'] );
 		}
 	}
@@ -1432,7 +1432,7 @@ final class PackageStatusProjectionTest extends TestCase {
 			);
 			self::assertSame( array(), $result['warnings'] );
 			self::assertTrue( $result['is_ready'] );
-			self::assertSame( 'Ready', $result['badge_label'] );
+			self::assertSame( '8 of 8 ready', $result['badge_label'] );
 			self::assertSame( 'stable', $result['badge_intent'] );
 		}
 	}
@@ -1478,7 +1478,7 @@ final class PackageStatusProjectionTest extends TestCase {
 			);
 
 			self::assertFalse( $result['is_ready'], $code );
-			self::assertNotSame( 'Ready', $result['badge_label'], $code );
+			self::assertNotSame( '8 of 8 ready', $result['badge_label'], $code );
 			self::assertSame( '1 of 8 ready', $result['badge_label'], $code );
 			self::assertSame( 'high', $result['badge_intent'], $code );
 			self::assertSame( 'is-ok', $result['gates'][0]['state'], $code );
@@ -1528,7 +1528,7 @@ final class PackageStatusProjectionTest extends TestCase {
 			);
 
 			self::assertFalse( $result['is_ready'], $code );
-			self::assertNotSame( 'Ready', $result['badge_label'], $code );
+			self::assertNotSame( '8 of 8 ready', $result['badge_label'], $code );
 			self::assertSame( '0 of 8 ready', $result['badge_label'], $code );
 			self::assertSame( $expected_intent, $result['badge_intent'], $code );
 			self::assertSame( 'repository_access', $result['gates'][0]['key'], $code );

@@ -149,6 +149,7 @@ final readonly class ReleaseTrackingPreflight {
 		return array(
 			'provider_unavailable',
 			'rate_limited',
+			'repository_identity_changed',
 			'operation_in_progress',
 			'no_releases',
 			'invalid_release',

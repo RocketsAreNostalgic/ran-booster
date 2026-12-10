@@ -878,6 +878,18 @@ test('Option B direct branch switch opens mounted shared Dialog outside form, ga
 		'confirm-nonce-1'
 	);
 	assert.equal(okEnv.getSubmitted(), 1);
+	// Flushing the recovery timer after a valid submit MUST keep the dialog locked and busy while navigating.
+	await new Promise((r) => setTimeout(r, 10));
+	assert.equal(
+		dlg.options.canClose(),
+		false,
+		'Dialog must remain locked after recovery timer ticks during a valid confirmed submission.'
+	);
+	assert.equal(
+		confirmBtn.getAttribute('aria-busy'),
+		'true',
+		'Confirm button must stay busy while the confirmed switch submission is in flight.'
+	);
 
 	// 1b. Clicking normal Save button or firing htmx:beforeRequest with a changed branch intercepts into Dialog.
 	const saveInterceptEnv = setupEditRuntime({
@@ -1170,6 +1182,47 @@ test('Option B direct branch switch opens mounted shared Dialog outside form, ga
 		stalledDlg.options.canClose(),
 		true,
 		'Dialog must release busy lock when requestSubmit does not dispatch a submit event.'
+	);
+
+	// 1f. If a confirmed submit event is prevented by another listener, busy progress releases.
+	const preventedEnv = setupEditRuntime({
+		dialogImpl(trigger, body, options, dialogs) {
+			const handle = {
+				closed: false,
+				body,
+				options,
+				close() {
+					this.closed = true;
+					options.onClose?.();
+				},
+			};
+			dialogs.push(handle);
+			return handle;
+		},
+		nextBranch: 'develop',
+	});
+	preventedEnv.form.addEventListener('submit', (ev) => {
+		ev.preventDefault();
+	});
+	preventedEnv.form.dispatchEvent(
+		preventedEnv.makeEvent('submit', { submitter: preventedEnv.switchBtn })
+	);
+	await new Promise((r) => setTimeout(r, 0));
+	const preventedDlg = preventedEnv.dialogs[0];
+	const preventedConsent = preventedDlg.body.querySelector(
+		'[data-ran-booster-switch-consent]'
+	);
+	const preventedConfirm = preventedDlg.options.footer.querySelector(
+		'[data-ran-booster-branch-switch-dialog-confirm]'
+	);
+	preventedConsent.checked = true;
+	preventedConsent.dispatchEvent(preventedEnv.makeEvent('change'));
+	preventedConfirm.click();
+	await new Promise((r) => setTimeout(r, 10));
+	assert.equal(
+		preventedDlg.options.canClose(),
+		true,
+		'Dialog must release busy lock when a downstream submit listener prevents submission.'
 	);
 
 	// 2. Fail closed when ranBoosterOpenDialog is missing (never submits unconfirmed!).

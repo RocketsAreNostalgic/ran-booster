@@ -6180,6 +6180,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 		if (form.dataset?.ranBoosterBranchSwitchConfirmed === '1') {
 			delete form.dataset.ranBoosterBranchSwitchConfirmed;
+			noteSwitchProgressSubmit(event);
 			return;
 		}
 		const submitter = event.submitter || null;

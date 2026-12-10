@@ -406,7 +406,7 @@ final class ReleaseManagementDisplay {
 					$browse_candidates
 				);
 				?>
-				<?php $this->render_managed_candidate_browser( $status, $nonce_actions, $browser_enabled, null, $package->display_name(), '' !== $browse_message || array() !== $browse_candidates ); ?>
+				<?php $this->render_managed_candidate_browser( $status, $nonce_actions, $browser_enabled, null, $package->display_name(), '' !== $browse_message || array() !== $browse_candidates, $release_view_url ); ?>
 				<?php if ( '' !== $browse_message || array() !== $browse_candidates ) { ?>
 				<noscript>
 					<?php if ( array() !== $browse_candidates ) { ?>
@@ -1079,7 +1079,8 @@ final class ReleaseManagementDisplay {
 		<form<?php echo '' !== $form_id ? ' id="' . esc_attr( $form_id ) . '"' : ''; ?> action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-switch-confirmation__form" data-ran-booster-source-transition data-ran-booster-package-mutation>
 			<?php $this->admin_post_fields( $operation, $package, $form['nonce'] ); ?>
 			<?php foreach ( $form['hidden'] as $name => $value ) { ?>
-				<input type="hidden" name="<?php echo esc_attr( $name ); ?>" value="<?php echo esc_attr( $value ); ?>">
+				<?php $escaped_hidden_value = htmlspecialchars( $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); ?>
+				<input type="hidden" name="<?php echo esc_attr( $name ); ?>" value="<?php echo $escaped_hidden_value; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like release, tag, or artifact identities survive browser attribute round-trip. ?>">
 			<?php } ?>
 			<?php if ( '' !== $target_note ) { ?>
 				<div class="notice notice-<?php echo esc_attr( $target_intent ); ?> inline ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $target_intent ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $target_intent ); ?>"><div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php echo esc_html( $form['label'] ); ?></div><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $target_note ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( $target_intent ); ?></div>
@@ -1096,7 +1097,7 @@ final class ReleaseManagementDisplay {
 	}
 
 	/** @param array<string,string> $nonce_actions */
-	private function render_managed_candidate_browser( ?ReleaseTrackingStatus $status, array $nonce_actions, bool $enabled, ?string $branch_channel = null, string $display_name = '', bool $has_noscript_browse = false ): void {
+	private function render_managed_candidate_browser( ?ReleaseTrackingStatus $status, array $nonce_actions, bool $enabled, ?string $branch_channel = null, string $display_name = '', bool $has_noscript_browse = false, string $release_view_url = '' ): void {
 		$list_nonce      = $enabled ? ( $nonce_actions['list_candidates'] ?? '' ) : '';
 		$inspect_nonce   = $enabled ? ( $nonce_actions['inspect_candidate'] ?? '' ) : '';
 		$screen_is_theme = null !== $status && 'theme' === $status->type();
@@ -1152,6 +1153,23 @@ final class ReleaseManagementDisplay {
 			</div>
 			<?php if ( null === $branch_channel && ! $has_noscript_browse ) { ?>
 				<noscript>
+					<?php if ( $enabled && null !== $status && '' !== $list_nonce && '' !== $release_view_url && in_array( $status->channel(), array( 'stable', 'prerelease' ), true ) ) { ?>
+						<?php
+						$list_base_url = strtok( $release_view_url, '#' );
+						$list_url      = add_query_arg(
+							array(
+								'ran_booster_release_list' => rawurlencode( $status->channel() ),
+								'_ran_booster_release_list_nonce' => array(
+									$status->channel() => rawurlencode( $list_nonce ),
+								),
+							),
+							is_string( $list_base_url ) ? $list_base_url : $release_view_url
+						) . '#ran-booster-release-track-settings';
+						?>
+						<p class="ran-booster-release-candidates__actions">
+							<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $list_url ); ?>" data-ran-booster-managed-release-no-js-list><?php esc_html_e( 'List published releases', 'ran-booster' ); ?></a>
+						</p>
+					<?php } ?>
 					<p class="ran-booster-release-candidates__note" data-ran-booster-managed-release-no-js-note><?php esc_html_e( 'Enable JavaScript to browse and review individual published releases here, or use Check now above.', 'ran-booster' ); ?></p>
 				</noscript>
 			<?php } ?>
@@ -1672,7 +1690,8 @@ final class ReleaseManagementDisplay {
 			<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post" class="ran-booster-switch-confirmation__form" data-ran-booster-source-transition data-ran-booster-package-mutation>
 				<?php $this->admin_post_fields( 'return_to_branch', $package, $confirmation['return_nonce'] ?? $nonce_action ); ?>
 				<?php foreach ( $hidden as $name => $value ) { ?>
-					<input type="hidden" name="<?php echo esc_attr( $name ); ?>" value="<?php echo esc_attr( $value ); ?>">
+					<?php $escaped_hidden_value = htmlspecialchars( $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); ?>
+					<input type="hidden" name="<?php echo esc_attr( $name ); ?>" value="<?php echo $escaped_hidden_value; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like branch or version confirmation values survive browser attribute round-trip. ?>">
 				<?php } ?>
 				<?php $this->render_switch_consent( $is_older ? 'confirm_older_branch' : '', true ); ?>
 				<div class="ran-booster-switch-panel__footer">
@@ -1975,7 +1994,7 @@ final class ReleaseManagementDisplay {
 		$managed     = 'managed' === $mode;
 		$preview     = 'prerelease' === $selected_channel;
 		$label_id    = $input_id . '-label';
-		$description = $custom_description ?? __( 'Adds alpha, beta and release-candidate builds to the releases below and to update offers.', 'ran-booster' );
+		$description = $custom_description ?? __( 'Adds alpha, beta and release-candidate builds to the releases below and to update offers. Saves when changed. Nothing installs until you choose a release.', 'ran-booster' );
 		?>
 		<fieldset class="ran-booster-release-track-control<?php echo $disabled ? ' is-disabled' : ''; ?>"<?php disabled( $disabled ); ?><?php echo 'branch' === $mode ? ' data-ran-booster-release-channel-control' : ''; ?>>
 			<legend class="screen-reader-text"><?php esc_html_e( 'Release track', 'ran-booster' ); ?></legend>
@@ -2347,11 +2366,12 @@ final class ReleaseManagementDisplay {
 	}
 
 	private function admin_post_fields( string $operation, PackageDisplayProjection $package, string $nonce ): void {
+		$escaped_expected_identifier = htmlspecialchars( $package->identifier(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true );
 		?>
 		<input type="hidden" name="action" value="<?php echo esc_attr( self::ADMIN_POST_ACTIONS[ $operation ] ); ?>">
 		<input type="hidden" name="_wpnonce" value="<?php echo esc_attr( $nonce ); ?>">
 		<input type="hidden" name="expected_type" value="<?php echo esc_attr( $package->type() ); ?>">
-		<input type="hidden" name="expected_identifier" value="<?php echo esc_attr( $package->identifier() ); ?>">
+		<input type="hidden" name="expected_identifier" value="<?php echo $escaped_expected_identifier; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like package identifiers such as my-plugin/a&amp;b.php survive browser attribute round-trip. ?>">
 		<input type="hidden" name="expected_source_revision" value="<?php echo esc_attr( (string) $package->source_revision() ); ?>">
 		<?php
 	}

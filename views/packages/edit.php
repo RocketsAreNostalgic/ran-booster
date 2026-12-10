@@ -133,6 +133,7 @@ $aside_installed_version             = ltrim(
 );
 $package_field_errors                = \RAN\Admin\PackageAdminController::take_form_field_errors( 'edit:' . $package_view->get_type() );
 $package_field_errors_taken          = true;
+$package_field_autofocus_enabled     = 'true' !== ( $_SERVER['HTTP_HX_REQUEST'] ?? '' );
 $package_first_error_field           = match ( true ) {
 	isset( $package_field_errors['branch'] ) && '' !== $package_field_errors['branch'] => 'branch',
 	isset( $package_field_errors['subdirectory'] ) && '' !== $package_field_errors['subdirectory'] => 'subdirectory',
@@ -225,7 +226,7 @@ if ( count( $package_field_errors ) > 1 ) {
 				</div>
 			</section>
 		<?php } else { ?>
-			<form id="ran-booster-package-edit-form" action="" method="POST" data-ran-booster-package-mutation <?php echo $submitted_action === $package_view->get_action( 'edit' ) ? 'data-ran-booster-attempted' : ''; ?><?php echo array() !== $package_summary_errors ? ' aria-describedby="ran-booster-package-error-summary"' : ''; ?>>
+			<form id="ran-booster-package-edit-form" action="" method="POST" data-ran-booster-package-mutation <?php echo $submitted_action === $package_view->get_action( 'edit' ) ? 'data-ran-booster-attempted' : ''; ?><?php echo array() !== $package_summary_errors ? ' aria-describedby="ran-booster-package-error-summary"' : ''; ?><?php echo array() !== $package_field_errors ? ' data-ran-booster-package-form-validation-failed="1"' : ''; ?>>
 						<?php if ( array() !== $package_summary_errors ) { ?>
 							<div id="ran-booster-package-error-summary" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" role="alert" tabindex="-1" data-ran-booster-package-error-summary data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error">
 								<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>

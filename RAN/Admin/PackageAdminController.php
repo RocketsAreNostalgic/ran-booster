@@ -1507,6 +1507,12 @@ final class PackageAdminController {
 			if ( ! self::is_valid_repository_submit_format( $raw_repository ) ) {
 				$errors['repository'] = __( 'Enter a repository in owner/repo format.', 'ran-booster' );
 			}
+			$requested_source = is_string( $request['source'] ?? null )
+				? sanitize_key( wp_unslash( $request['source'] ) )
+				: '';
+			if ( PackageSource::RELEASE_ASSET->value === $requested_source ) {
+				return $errors;
+			}
 		}
 
 		if ( ! $is_install && ( ! $stored_package instanceof Package || PackageSource::BRANCH !== $stored_package->get_source() ) ) {
@@ -1545,16 +1551,6 @@ final class PackageAdminController {
 			RepositoryLocator::require_valid( $repository );
 		} catch ( InvalidArgumentException ) {
 			return false;
-		}
-		$trimmed  = trim( $repository );
-		$segments = explode( '/', $trimmed );
-		if ( count( $segments ) < 2 ) {
-			return false;
-		}
-		foreach ( $segments as $segment ) {
-			if ( '' === $segment || '.' === $segment || '..' === $segment || 1 === preg_match( '/\s/', $segment ) ) {
-				return false;
-			}
 		}
 
 		return true;

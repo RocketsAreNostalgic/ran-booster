@@ -6,6 +6,7 @@
  * @var string $branch_value
  * @var array<string, string>|null $package_field_errors
  * @var bool|null $package_field_errors_taken
+ * @var bool|null $package_field_autofocus_enabled
  * @var string|null $package_first_error_field
  */
 
@@ -141,6 +142,7 @@ $branch_described_by         = $has_branch_error
 	? 'ran-booster-repository-branch-error ran-booster-repository-branch-help'
 	: 'ran-booster-repository-branch-help';
 $branch_autofocus            = $has_branch_error
+	&& ( ! isset( $package_field_autofocus_enabled ) || true === $package_field_autofocus_enabled )
 	&& ( ! isset( $package_first_error_field ) || '' === $package_first_error_field || 'branch' === $package_first_error_field );
 
 ?>

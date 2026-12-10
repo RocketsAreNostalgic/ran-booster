@@ -11,6 +11,7 @@ require_once dirname( __DIR__ ) . '/Support/ProviderFailureWordPressFunctions.ph
 require_once dirname( __DIR__ ) . '/Support/ProviderProfileAdminControllerWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
 require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once __DIR__ . '/DashboardRoutingWordPressFunctions.php';
 
@@ -66,7 +67,8 @@ final class PackageFormValidationTest extends TestCase {
 		unset(
 			$GLOBALS['ran_booster_test_status_header'],
 			$GLOBALS['ran_booster_test_capabilities'],
-			$GLOBALS['ran_booster_test_nonce_valid']
+			$GLOBALS['ran_booster_test_nonce_valid'],
+			$_SERVER['HTTP_HX_REQUEST']
 		);
 		$_POST = array();
 	}
@@ -104,12 +106,10 @@ final class PackageFormValidationTest extends TestCase {
 	/** @return array<string, array{'plugin'|'theme', string}> */
 	public static function invalid_install_repository_cases(): array {
 		return array(
-			'empty plugin repository'         => array( 'plugin', '' ),
-			'whitespace plugin repository'    => array( 'plugin', '   ' ),
-			'owner-only plugin repository'    => array( 'plugin', 'acme' ),
-			'trailing-slash theme repository' => array( 'theme', 'acme/' ),
-			'leading-slash theme repository'  => array( 'theme', '/repo' ),
-			'spaced theme repository'         => array( 'theme', 'bad owner/repo' ),
+			'empty plugin repository'            => array( 'plugin', '' ),
+			'whitespace plugin repository'       => array( 'plugin', '   ' ),
+			'control-character theme repository' => array( 'theme', "owner/repo\n" ),
+			'overlength theme repository'        => array( 'theme', str_repeat( 'a', 513 ) ),
 		);
 	}
 
@@ -229,6 +229,7 @@ final class PackageFormValidationTest extends TestCase {
 		$html = $this->render_edit_form( $type, $request );
 
 		self::assertStringContainsString( 'open data-ran-booster-force-open', $html );
+		self::assertStringContainsString( 'data-ran-booster-package-form-validation-failed="1"', $html );
 		self::assertMatchesRegularExpression(
 			'/<input\b[^>]*id="ran-booster-repository-branch"[^>]*aria-describedby="ran-booster-repository-branch-error ran-booster-repository-branch-help"[^>]*aria-invalid="true"[^>]*autofocus/',
 			$html
@@ -265,6 +266,7 @@ final class PackageFormValidationTest extends TestCase {
 		$html = $this->render_edit_form( $type, $request );
 
 		self::assertStringContainsString( 'open data-ran-booster-force-open', $html );
+		self::assertStringContainsString( 'data-ran-booster-package-form-validation-failed="1"', $html );
 		self::assertMatchesRegularExpression(
 			'/<input\b[^>]*id="ran-booster-repository-subdirectory"[^>]*aria-describedby="ran-booster-repository-subdirectory-error ran-booster-repository-subdirectory-help"[^>]*aria-invalid="true"[^>]*autofocus/',
 			$html
@@ -312,6 +314,98 @@ final class PackageFormValidationTest extends TestCase {
 		self::assertStringContainsString( 'This branch name resembles a credential and cannot be used. Rename the branch in the repository.', $html );
 		self::assertMatchesRegularExpression( '/<input\b[^>]*id="ran-booster-repository-branch"[^>]*aria-invalid="true"[^>]*autofocus/', $html );
 		self::assertMatchesRegularExpression( '/<input\b[^>]*id="ran-booster-repository-subdirectory"[^>]*aria-invalid="true"(?![^>]*autofocus)/', $html );
+	}
+
+	#[DataProvider( 'package_types' )]
+	public function test_install_allows_provider_neutral_opaque_repository_locator( string $type ): void {
+		$calls      = 0;
+		$controller = $this->controller( $type, $calls );
+		$dashboard  = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'add_failure_message' );
+		$dashboard->expects( self::once() )
+			->method( 'post_package_operation' )
+			->with(
+				'install-' . $type,
+				self::callback(
+					static fn ( array $resolved ): bool => 'repository-42' === ( $resolved['repository'] ?? null )
+				)
+			)
+			->willReturn( true );
+
+		$request = array(
+			'action'            => 'install-' . $type,
+			'provider'          => 'gh',
+			'repository'        => 'repository-42',
+			'branch'            => 'main',
+			'subdirectory'      => '',
+			'deployment_policy' => 'manual',
+		);
+
+		$result = $controller->manage( $dashboard, 'install-' . $type, $request, true );
+
+		self::assertTrue( $result );
+		self::assertGreaterThan( 0, $calls );
+		self::assertSame( array(), PackageAdminController::take_form_field_errors( 'create:' . $type ) );
+	}
+
+	#[DataProvider( 'package_types' )]
+	public function test_install_with_release_asset_source_ignores_hidden_invalid_branch( string $type ): void {
+		$calls      = 0;
+		$controller = $this->controller( $type, $calls );
+		$dashboard  = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'add_failure_message' );
+		$dashboard->expects( self::once() )
+			->method( 'post_package_operation' )
+			->willReturn( true );
+
+		$request = array(
+			'action'            => 'install-' . $type,
+			'source'            => PackageSource::RELEASE_ASSET->value,
+			'provider'          => 'gh',
+			'repository'        => 'owner/example',
+			'branch'            => 'bad..branch',
+			'subdirectory'      => '',
+			'deployment_policy' => 'manual',
+		);
+
+		$result = $controller->manage( $dashboard, 'install-' . $type, $request, true );
+
+		self::assertTrue( $result );
+		self::assertGreaterThan( 0, $calls );
+		self::assertSame( array(), PackageAdminController::take_form_field_errors( 'create:' . $type ) );
+	}
+
+	#[DataProvider( 'package_types' )]
+	public function test_edit_htmx_validation_error_marks_form_and_omits_autofocus( string $type ): void {
+		$calls      = 0;
+		$controller = $this->controller( $type, $calls );
+		$dashboard  = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'add_failure_message' );
+		$dashboard->expects( self::never() )->method( 'post_package_operation' );
+
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$request                    = $this->edit_request(
+			$type,
+			array( 'branch' => 'ghp_' . str_repeat( 'a', 36 ) )
+		);
+		$result                     = $controller->manage( $dashboard, 'edit-' . $type, $request, true );
+
+		self::assertFalse( $result );
+		self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'] ?? null );
+		self::assertSame( 0, $calls );
+
+		$html = $this->render_edit_form( $type, $request );
+
+		self::assertStringContainsString( 'data-ran-booster-package-form-validation-failed="1"', $html );
+		self::assertStringContainsString( 'open data-ran-booster-force-open', $html );
+		self::assertMatchesRegularExpression(
+			'/<input\b[^>]*id="ran-booster-repository-branch"[^>]*aria-invalid="true"(?![^>]*autofocus)/',
+			$html
+		);
+		self::assertStringContainsString(
+			'This branch name resembles a credential and cannot be used. Rename the branch in the repository.',
+			$html
+		);
 	}
 
 	private function controller( string $type, int &$provider_calls ): PackageAdminController {

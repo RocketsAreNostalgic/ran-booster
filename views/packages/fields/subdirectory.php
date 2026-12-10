@@ -7,6 +7,7 @@
  * @var string $subdirectory_value
  * @var array<string, string>|null $package_field_errors
  * @var bool|null $package_field_errors_taken
+ * @var bool|null $package_field_autofocus_enabled
  * @var string|null $package_first_error_field
  */
 
@@ -35,6 +36,7 @@ $described_by            = $has_error
 	? 'ran-booster-repository-subdirectory-error ran-booster-repository-subdirectory-help'
 	: 'ran-booster-repository-subdirectory-help';
 $subdirectory_autofocus  = $has_error
+	&& ( ! isset( $package_field_autofocus_enabled ) || true === $package_field_autofocus_enabled )
 	&& ( ! isset( $package_first_error_field ) || '' === $package_first_error_field || 'subdirectory' === $package_first_error_field );
 
 ?>

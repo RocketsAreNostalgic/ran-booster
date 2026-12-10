@@ -2239,15 +2239,33 @@
 				const attempted = edit?.hasAttribute(
 					'data-ran-booster-attempted'
 				);
+				const validationFailed =
+					event.detail.xhr.status === 400 &&
+					Boolean(
+						edit?.hasAttribute?.(
+							'data-ran-booster-package-form-validation-failed'
+						)
+					);
 				if (
 					samePackage &&
 					attempted &&
-					event.detail.xhr.status === 409 &&
+					(event.detail.xhr.status === 409 || validationFailed) &&
 					save.ready &&
 					requests.get(save.target) === save
 				) {
-					// The conflict form carries the refreshed expected values for a retry.
+					// A 409 conflict carries refreshed expected values for a retry;
+					// a 400 field-validation failure carries inline ValidityIndicator errors.
 					event.detail.shouldSwap = true;
+					if (validationFailed) {
+						save.validationFailed = true;
+						if (!isStaleErrorOwner(save.form, event.detail.xhr)) {
+							const noticeRegion = errorRegion(save.form);
+							if (noticeRegion) {
+								noticeRegion.hidden = true;
+							}
+							clearLockOwner();
+						}
+					}
 					promoteForcedDisclosures(response);
 					holdOverflowAnchor(event.detail.xhr);
 					return;
@@ -2479,6 +2497,68 @@
 					cleanPackageResultUrl();
 					return;
 				}
+			}
+
+			if (
+				save?.validationFailed &&
+				save.ready &&
+				!save.consumed &&
+				requests.get(save.target) === save
+			) {
+				save.consumed = true;
+				const updated =
+					document.getElementById(save.target.id) || event.target;
+				const firstInvalid = updated?.querySelector?.(
+					'[aria-invalid="true"]'
+				);
+				if (firstInvalid) {
+					const disclosureHost = firstInvalid.closest?.(
+						'[data-ran-booster-ui-disclosure]'
+					);
+					const disclosureTrigger =
+						disclosureHost?.querySelector?.('[role="button"]');
+					if (
+						disclosureTrigger?.getAttribute?.('aria-expanded') ===
+						'false'
+					) {
+						disclosureTrigger.click?.();
+					}
+					const disclosure = firstInvalid.closest?.('details');
+					if (disclosure && !disclosure.open) {
+						disclosure.open = true;
+					}
+					const doc = updated.ownerDocument || document;
+					const active = doc?.activeElement || null;
+					const canClaimFocus =
+						!active ||
+						active === doc.body ||
+						updated.contains?.(active) ||
+						active.isConnected === false;
+					if (canClaimFocus && isFocusableControl(firstInvalid)) {
+						if (pendingInteractionState) {
+							pendingInteractionState.scrollY = null;
+						}
+						firstInvalid.focus({ preventScroll: true });
+						firstInvalid.scrollIntoView?.({ block: 'nearest' });
+					}
+					const summary = updated.querySelector?.(
+						'[data-ran-booster-package-error-summary]'
+					);
+					const firstError = updated.querySelector?.(
+						'[data-ran-booster-field-error]:not([hidden])'
+					);
+					const announcement = summary
+						? summary
+								.querySelector?.(
+									'[data-ran-booster-ui-notice-primary]'
+								)
+								?.textContent?.trim() || ''
+						: firstError?.textContent?.trim() || '';
+					if (announcement) {
+						window.ranBoosterAnnounce?.(announcement, 'assertive');
+					}
+				}
+				return;
 			}
 
 			const success = cleanPackageResultUrl();

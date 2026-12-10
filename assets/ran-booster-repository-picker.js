@@ -613,21 +613,9 @@
 	function isValidRepositorySubmitFormat(value) {
 		const raw = typeof value === 'string' ? value : '';
 		const trimmed = raw.trim();
-		if (!trimmed || raw.length > 512 || hasUnsafeControlChar(raw)) {
-			return false;
-		}
-		const parts = trimmed.split('/');
-		if (parts.length < 2) {
-			return false;
-		}
-		return parts.every(function (segment) {
-			return (
-				segment !== '' &&
-				segment !== '.' &&
-				segment !== '..' &&
-				!/\s/.test(segment)
-			);
-		});
+		return Boolean(
+			trimmed && raw.length <= 512 && !hasUnsafeControlChar(raw)
+		);
 	}
 
 	function isValidBranchName(value) {
@@ -1026,7 +1014,7 @@
 				const item = doc.createElement('li');
 				if (entry.control?.id) {
 					const link = doc.createElement('a');
-					link.href = '#' + entry.control.id;
+					link.setAttribute('href', '#' + entry.control.id);
 					link.textContent = entry.message;
 					link.addEventListener('click', function (event) {
 						event.preventDefault();
@@ -1043,6 +1031,28 @@
 		}
 		summary.hidden = false;
 		form.setAttribute?.('aria-describedby', summaryId);
+	}
+
+	function isCreateReleaseSourceSelected(form) {
+		if (!form) {
+			return false;
+		}
+		const releaseChoice = form.querySelector?.(
+			'[data-ran-booster-source-choice="release_asset"]'
+		);
+		if (releaseChoice?.getAttribute?.('aria-pressed') === 'true') {
+			return true;
+		}
+		const sourceInput = form.querySelector?.(
+			'input[name="ran_booster[source]"]:checked, input[type="hidden"][name="ran_booster[source]"], select[name="ran_booster[source]"]'
+		);
+		if (sourceInput?.value === 'release_asset') {
+			return true;
+		}
+		const branchPane = form.querySelector?.(
+			'[data-ran-booster-source-pane="branch"]'
+		);
+		return Boolean(branchPane?.hidden);
 	}
 
 	function clearFieldErrorAndSummary(
@@ -1071,12 +1081,38 @@
 			null;
 		clearFieldValidityError(control, errorEl);
 		if (form) {
+			const summaryId = 'ran-booster-package-error-summary';
+			const summary =
+				form.querySelector?.(
+					'[data-ran-booster-package-error-summary]'
+				) ||
+				doc.getElementById?.(summaryId) ||
+				null;
+			const summaryList = summary?.querySelector?.(
+				'[data-ran-booster-field-error-summary]'
+			);
+			if (summaryList && control?.id) {
+				const targetHref = '#' + control.id;
+				Array.from(summaryList.querySelectorAll?.('li') || []).forEach(
+					function (item) {
+						const link = item.querySelector?.('a');
+						const href =
+							link?.getAttribute?.('href') || link?.href || '';
+						if (href === targetHref) {
+							item.remove();
+						}
+					}
+				);
+			}
 			const remaining = Array.from(
 				doc.querySelectorAll?.('[data-ran-booster-field-error]') || []
 			).filter(function (node) {
 				return !node.hidden;
 			});
-			if (remaining.length <= 1) {
+			const remainingSummaryItems = summaryList
+				? summaryList.querySelectorAll?.('li')?.length || 0
+				: 0;
+			if (remaining.length <= 1 || remainingSummaryItems <= 1) {
 				syncPackageErrorSummary(form, []);
 			}
 		}
@@ -1090,6 +1126,8 @@
 		const isCreate =
 			form.id === 'ran-booster-package-create-form' ||
 			form.getAttribute?.('data-ran-booster-package-create') === '1';
+		const validateBranchSourceFields =
+			!isCreate || !isCreateReleaseSourceSelected(form);
 		const repositoryInput = isCreate
 			? findFormControl(form, '.ran-booster-repository-input')
 			: null;
@@ -1133,6 +1171,10 @@
 				branchInput,
 				doc.getElementById?.('ran-booster-repository-branch-error')
 			);
+			const branchPaneHidden = Boolean(
+				branchInput.closest?.('[data-ran-booster-source-pane="branch"]')
+					?.hidden
+			);
 			const trimmedBranch = (branchInput.value || '').trim();
 			const preview = doc.querySelector?.(
 				'[data-ran-booster-branch-change-preview]'
@@ -1141,6 +1183,8 @@
 				preview?.getAttribute?.('data-ran-booster-saved-branch') || ''
 			).trim();
 			if (
+				validateBranchSourceFields &&
+				!branchPaneHidden &&
 				trimmedBranch !== '' &&
 				(isCreate || trimmedBranch !== savedBranch) &&
 				!isValidBranchName(trimmedBranch)
@@ -1161,7 +1205,16 @@
 					'ran-booster-repository-subdirectory-error'
 				)
 			);
-			if (!isValidSubdirectory(subdirectoryInput.value)) {
+			const branchPaneHidden = Boolean(
+				subdirectoryInput.closest?.(
+					'[data-ran-booster-source-pane="branch"]'
+				)?.hidden
+			);
+			if (
+				validateBranchSourceFields &&
+				!branchPaneHidden &&
+				!isValidSubdirectory(subdirectoryInput.value)
+			) {
 				errors.push({
 					control: subdirectoryInput,
 					errorId: 'ran-booster-repository-subdirectory-error',
@@ -3983,45 +4036,51 @@
 
 	function initPackageFormValidation(listeners) {
 		const nonValidationSubmitterSelector =
-			'[data-ran-booster-repository-lookup], [name="ran_booster[select_repository]"], [data-ran-booster-branch-lookup], [data-ran-booster-branch-list], [data-ran-booster-branch-option], [name="ran_booster[select_branch]"], [data-ran-booster-branch-switch-trigger], [name="ran_booster[switch_branch]"], [name="ran_booster[cancel_branch_switch]"]';
+			'[data-ran-booster-repository-lookup], [name="ran_booster[select_repository]"], [data-ran-booster-branch-lookup], [data-ran-booster-branch-list], [data-ran-booster-branch-option], [name="ran_booster[select_branch]"], [name="ran_booster[cancel_branch_switch]"]';
+		const editTriggerSelector =
+			'#ran-booster-package-settings-save, [data-ran-booster-package-settings-save], [data-ran-booster-branch-switch-trigger], [name="ran_booster[switch_branch]"]';
+		const captureRoot =
+			typeof window !== 'undefined' &&
+			typeof window.addEventListener === 'function'
+				? window
+				: document;
 
-		document
-			.querySelectorAll(
-				'#ran-booster-package-create-form, #ran-booster-package-edit-form'
-			)
-			.forEach(function (form) {
-				form.addEventListener(
-					'submit',
-					function (event) {
-						if (
-							event.submitter?.matches?.(
-								nonValidationSubmitterSelector
-							)
-						) {
-							return;
-						}
-						if (!validatePackageForm(form)) {
-							event.preventDefault();
-							event.stopImmediatePropagation?.();
-						}
-					},
-					{ signal: listeners.signal, capture: true }
-				);
-			});
+		captureRoot.addEventListener(
+			'submit',
+			function (event) {
+				const form = event.target;
+				if (
+					!form ||
+					(form.id !== 'ran-booster-package-create-form' &&
+						form.id !== 'ran-booster-package-edit-form')
+				) {
+					return;
+				}
+				if (
+					event.submitter?.matches?.(nonValidationSubmitterSelector)
+				) {
+					return;
+				}
+				if (!validatePackageForm(form)) {
+					event.preventDefault();
+					event.stopPropagation?.();
+					event.stopImmediatePropagation?.();
+				}
+			},
+			{ signal: listeners.signal, capture: true }
+		);
 
-		document.addEventListener(
+		captureRoot.addEventListener(
 			'click',
 			function (event) {
-				const saveBtn = event.target?.closest?.(
-					'#ran-booster-package-settings-save, [data-ran-booster-package-settings-save]'
-				);
-				if (!saveBtn || saveBtn.disabled) {
+				const triggerBtn = event.target?.closest?.(editTriggerSelector);
+				if (!triggerBtn || triggerBtn.disabled) {
 					return;
 				}
 				const form =
-					saveBtn.form ||
+					triggerBtn.form ||
 					document.getElementById?.(
-						saveBtn.getAttribute?.('form') ||
+						triggerBtn.getAttribute?.('form') ||
 							'ran-booster-package-edit-form'
 					);
 				if (!form || form.id !== 'ran-booster-package-edit-form') {
@@ -4029,20 +4088,20 @@
 				}
 				if (!validatePackageForm(form)) {
 					event.preventDefault();
-					event.stopPropagation();
+					event.stopPropagation?.();
 					event.stopImmediatePropagation?.();
 				}
 			},
 			{ signal: listeners.signal, capture: true }
 		);
 
-		document.addEventListener(
+		captureRoot.addEventListener(
 			'htmx:beforeRequest',
 			function (event) {
 				const elt = event.detail?.elt || event.target;
 				const isEditSave = Boolean(
 					elt?.matches?.(
-						'#ran-booster-package-settings-save, [data-ran-booster-package-settings-save], #ran-booster-package-edit-form'
+						editTriggerSelector + ', #ran-booster-package-edit-form'
 					)
 				);
 				if (!isEditSave) {
@@ -4061,11 +4120,53 @@
 				}
 				if (!validatePackageForm(form)) {
 					event.preventDefault();
-					event.stopPropagation();
+					event.stopPropagation?.();
 					event.stopImmediatePropagation?.();
 				}
 			},
 			{ signal: listeners.signal, capture: true }
+		);
+
+		document.addEventListener(
+			'ran-booster:package-source-changed',
+			function (event) {
+				if (event.detail?.source !== 'release_asset') {
+					return;
+				}
+				const form =
+					event.target?.closest?.(
+						'#ran-booster-package-create-form'
+					) ||
+					document.getElementById?.(
+						'ran-booster-package-create-form'
+					);
+				if (!form) {
+					return;
+				}
+				const branchInput = findFormControl(
+					form,
+					'.ran-booster-branch-input'
+				);
+				const subdirectoryInput = findFormControl(
+					form,
+					'.ran-booster-subdirectory-input, input[name="ran_booster[subdirectory]"]'
+				);
+				if (branchInput) {
+					clearFieldErrorAndSummary(
+						branchInput,
+						'ran-booster-repository-branch-error',
+						'branch'
+					);
+				}
+				if (subdirectoryInput) {
+					clearFieldErrorAndSummary(
+						subdirectoryInput,
+						'ran-booster-repository-subdirectory-error',
+						'subdirectory'
+					);
+				}
+			},
+			{ signal: listeners.signal }
 		);
 	}
 

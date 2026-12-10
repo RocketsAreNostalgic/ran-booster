@@ -283,9 +283,33 @@ final class PackagePagePresenter {
 	}
 
 	/**
-	 * Internal admin URL to a repository's Push-to-Deploy card when valid and authorised.
+	 * Internal admin URL to a provider's Booster settings tab when valid and authorised.
 	 */
-	public static function push_to_deploy_url(
+	public static function provider_settings_url(
+		string $admin_url,
+		string $provider_code,
+		bool $provider_available = true
+	): ?string {
+		$provider_code = trim( $provider_code );
+		if ( '' === $provider_code
+			|| ! $provider_available
+			|| ! current_user_can( 'manage_options' ) ) {
+			return null;
+		}
+
+		return add_query_arg(
+			array(
+				'page' => 'ran-booster',
+				'tab'  => rawurlencode( $provider_code ),
+			),
+			$admin_url
+		);
+	}
+
+	/**
+	 * Internal admin URL to a repository's Booster detail screen when valid and authorised.
+	 */
+	public static function repository_detail_url(
 		string $admin_url,
 		string $provider_code,
 		string $repository_id,
@@ -308,7 +332,21 @@ final class PackagePagePresenter {
 				'repository' => rawurlencode( $repository_id ),
 			),
 			$admin_url
-		) . '#ran-booster-repository-webhook-heading';
+		);
+	}
+
+	/**
+	 * Internal admin URL to a repository's Push-to-Deploy card when valid and authorised.
+	 */
+	public static function push_to_deploy_url(
+		string $admin_url,
+		string $provider_code,
+		string $repository_id,
+		bool $provider_available = true
+	): ?string {
+		$repository_url = self::repository_detail_url( $admin_url, $provider_code, $repository_id, $provider_available );
+
+		return null === $repository_url ? null : $repository_url . '#ran-booster-repository-webhook-heading';
 	}
 
 	/**

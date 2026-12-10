@@ -78,6 +78,7 @@ $provider_repository_id              = $edit_projection['provider_repository_id'
 $provider_repository_identity_source = $edit_projection['provider_repository_identity_source'];
 $selected_provider_option            = $edit_projection['selected_provider_option'];
 $provider_unavailable                = $edit_projection['provider_unavailable'];
+$package_provider_label              = is_string( $edit_projection['provider_label'] ?? null ) ? $edit_projection['provider_label'] : '';
 $release_managed                     = $edit_projection['release_managed'];
 $package_mutation_available          = $edit_projection['package_mutation_available'];
 $repository_branch_check_outcome     = $edit_projection['repository_branch_check_outcome'];
@@ -121,6 +122,12 @@ $package_paused_text                 = $edit_projection['package_paused_text'];
 $automation_summary                  = $edit_projection['automation_summary'];
 $package_awaiting_first_push         = $edit_projection['package_awaiting_first_push'];
 $package_push_setup_url              = $edit_projection['package_push_setup_url'];
+$package_repository_detail_url       = is_string( $edit_projection['package_repository_detail_url'] ?? null ) && '' !== $edit_projection['package_repository_detail_url']
+	? $edit_projection['package_repository_detail_url']
+	: null;
+$package_provider_settings_url       = is_string( $edit_projection['package_provider_settings_url'] ?? null ) && '' !== $edit_projection['package_provider_settings_url']
+	? $edit_projection['package_provider_settings_url']
+	: null;
 $aside_release_version               = $release_managed
 	&& isset( $package_source )
 	&& is_array( $package_source['release_summary'] ?? null )
@@ -154,6 +161,15 @@ if ( count( $package_field_errors ) > 1 ) {
 ?>
 <div class="ran-booster-package-settings__heading">
 	<h2 class="ran-booster-page-heading__title"><?php echo esc_html( sprintf( /* translators: %s is the item being edited. */ __( 'Edit %s', 'ran-booster' ), $package->name ) ); ?></h2>
+	<?php
+	if ( '' !== $package_provider_label ) {
+		if ( $provider_unavailable ) {
+			\RAN\Admin\Component\StatusBadge::print_tone( $package_provider_label, 'warning' );
+		} else {
+			\RAN\Admin\Component\StatusBadge::print_intent( $package_provider_label, 'none' );
+		}
+	}
+	?>
 	<?php if ( true === ( $package_working_copy ?? false ) ) { ?>
 		<?php \RAN\Admin\Component\StatusBadge::print_tone( __( 'Working copy', 'ran-booster' ), 'warning' ); ?>
 	<?php } ?>
@@ -313,10 +329,22 @@ if ( count( $package_field_errors ) > 1 ) {
 					<p class="ran-booster-package-summary__meta" data-ran-booster-package-summary-version><?php echo esc_html( sprintf( /* translators: %s: installed package version without leading v. */ __( 'v%s installed', 'ran-booster' ), $aside_installed_version ) ); ?></p>
 				<?php } ?>
 				<p class="ran-booster-package-summary__meta">
-					<?php if ( $provider_unavailable ) { ?>
+					<?php if ( $provider_unavailable || '' === trim( $stored_repository_url_base ) ) { ?>
 						<code><?php echo esc_html( (string) $package->repository ); ?></code>
 					<?php } else { ?>
 						<a href="<?php echo esc_url( $repository_url ); ?>" class="ran-booster-repository-link" data-repository-base="<?php echo esc_attr( $stored_repository_url_base ); ?>" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'Open repository', 'ran-booster' ); ?><span class="screen-reader-text"> <?php echo esc_html( (string) $package->repository ); ?></span> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></a>
+					<?php } ?>
+					<?php if ( null !== $package_repository_detail_url ) { ?>
+						<?php if ( '' === trim( $stored_repository_url_base ) ) { ?>
+							<br>
+						<?php } ?>
+						<a href="<?php echo esc_url( $package_repository_detail_url ); ?>"><?php esc_html_e( 'Manage repository', 'ran-booster' ); ?></a>
+					<?php } ?>
+					<?php if ( null !== $package_provider_settings_url && '' !== $package_provider_label ) { ?>
+						<?php if ( null !== $package_repository_detail_url || '' === trim( $stored_repository_url_base ) ) { ?>
+							<br>
+						<?php } ?>
+						<a href="<?php echo esc_url( $package_provider_settings_url ); ?>"><?php echo esc_html( sprintf( /* translators: %s: Repository provider name. */ _x( 'Open %s settings', 'Repository provider settings link', 'ran-booster' ), $package_provider_label ) ); ?></a>
 					<?php } ?>
 				</p>
 		</div>

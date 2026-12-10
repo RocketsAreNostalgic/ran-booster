@@ -1,0 +1,708 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const source = fs.readFileSync(
+	new URL('../../assets/ran-booster-release-management.js', import.meta.url),
+	'utf8'
+);
+const rateLimitSource = fs.readFileSync(
+	new URL('../../assets/ran-booster-rate-limit.js', import.meta.url),
+	'utf8'
+);
+
+const declaration = (name) => {
+	const marker = `\tconst ${name} = `;
+	const start = source.indexOf(marker);
+	assert.notEqual(start, -1, `Expected declaration ${name}`);
+	const end = source.indexOf('\n\t};\n', start);
+	assert.notEqual(end, -1, `Expected closing brace for ${name}`);
+	return source.slice(start, end + 4);
+};
+
+class FakeNode {
+	constructor(tagName) {
+		this.tagName = tagName;
+		this.children = [];
+		this.dataset = {};
+		this.listeners = {};
+		this.attributes = new Map();
+		this.classes = new Set();
+		this.classList = {
+			add: (...names) => names.forEach((n) => this.classes.add(n)),
+			contains: (n) => this.classes.has(n),
+			remove: (...names) => names.forEach((n) => this.classes.delete(n)),
+			toggle: (n, force) => {
+				if (force === true) {
+					this.classes.add(n);
+					return true;
+				}
+				if (force === false) {
+					this.classes.delete(n);
+					return false;
+				}
+				return this.classes.has(n)
+					? !this.classes.delete(n)
+					: Boolean(this.classes.add(n));
+			},
+		};
+		this.hidden = false;
+		this.disabled = false;
+		this.textContent = '';
+	}
+	get isConnected() {
+		return this.parentNode?.tagName === 'dialog';
+	}
+	append(...children) {
+		for (const child of children) {
+			if (child && typeof child === 'object') {
+				child.remove?.();
+				child.parentNode = this;
+			}
+			this.children.push(child);
+		}
+	}
+	appendChild(child) {
+		this.append(child);
+		return child;
+	}
+	remove() {
+		if (this.parentNode) {
+			this.parentNode.children = this.parentNode.children.filter(
+				(child) => child !== this
+			);
+			this.parentNode = null;
+		}
+	}
+	replaceChildren(...children) {
+		for (const child of this.children) {
+			if (child && typeof child === 'object') {
+				child.parentNode = null;
+			}
+		}
+		this.children = [];
+		this.append(...children);
+	}
+	addEventListener(type, listener) {
+		this.listeners[type] ||= [];
+		this.listeners[type].push(listener);
+	}
+	removeEventListener(type, listener) {
+		if (!this.listeners[type]) {
+			return;
+		}
+		this.listeners[type] = this.listeners[type].filter(
+			(item) => item !== listener
+		);
+	}
+	getAttribute(name) {
+		return this.attributes.get(name) ?? null;
+	}
+	setAttribute(name, value) {
+		this.attributes.set(name, String(value));
+	}
+	removeAttribute(name) {
+		this.attributes.delete(name);
+	}
+	async dispatch(type) {
+		return Promise.all(
+			this.listeners[type]?.map((listener) => listener()) || []
+		);
+	}
+	querySelector() {
+		return null;
+	}
+}
+
+const descendants = (node) =>
+	(node.children || []).flatMap((child) =>
+		child && typeof child === 'object' ? [child, ...descendants(child)] : []
+	);
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+function buildCreateSubmitHarness({
+	provider = 'acme',
+	policy = 'manual',
+	connecting = false,
+	oneShotProviders = ['acme'],
+	installOneShotNonces = {
+		disabled: 'nonce-disabled',
+		manual: 'nonce-manual',
+		automatic: 'nonce-automatic',
+	},
+	inspectResponse = null,
+}) {
+	const fields = new Map([
+		['release_id', { name: 'release_id', value: '' }],
+		['release_tag', { name: 'release_tag', value: '' }],
+		['release_fingerprint', { name: 'release_fingerprint', value: '' }],
+		[
+			'ran_booster_release_install_nonce',
+			{ name: 'ran_booster_release_install_nonce', value: '' },
+		],
+		['release_channel', { name: 'release_channel', value: '' }],
+		[
+			'ran_booster_release_install_another',
+			{ name: 'ran_booster_release_install_another', value: '' },
+		],
+		[
+			'ran_booster[action]',
+			{ name: 'ran_booster[action]', value: 'install', disabled: false },
+		],
+	]);
+	const appendedInputs = [];
+	const formListeners = new Map();
+	const docListeners = new Map();
+	const attrs = new Map([['hx-post', '/wp-admin/admin.php?page=create']]);
+	const submitButton = new FakeNode('button');
+	submitButton.textContent = 'Install plugin';
+	const busyStatus = new FakeNode('span');
+	const providerInput = { value: provider };
+	const policySelect = { value: policy };
+	const installSubmitter = { type: 'submit', name: 'action' };
+	const submissions = [];
+	const inspectCalls = [];
+	const connectDialogs = [];
+	const errors = [];
+
+	const ownerDocument = {
+		createElement(tag) {
+			const el = new FakeNode(tag);
+			el.name = '';
+			el.value = '';
+			el.type = '';
+			return el;
+		},
+		addEventListener(type, fn) {
+			docListeners.set(type, fn);
+		},
+		removeEventListener(type, fn) {
+			if (docListeners.get(type) === fn) {
+				docListeners.delete(type);
+			}
+		},
+	};
+
+	const form = {
+		ownerDocument,
+		elements: {
+			namedItem(name) {
+				return fields.get(name) || null;
+			},
+		},
+		appendChild(child) {
+			child.parentNode = form;
+			child.remove = () => {
+				const idx = appendedInputs.indexOf(child);
+				if (idx !== -1) {
+					appendedInputs.splice(idx, 1);
+				}
+			};
+			appendedInputs.push(child);
+			return child;
+		},
+		querySelector(selector) {
+			if (selector === '.ran-booster-provider-input') {
+				return providerInput;
+			}
+			if (selector.includes('deployment_policy')) {
+				return policySelect;
+			}
+			if (selector === '[data-ran-booster-submit-busy-status]') {
+				return busyStatus;
+			}
+			if (selector === 'input[name="ran_booster_release_install_mode"]') {
+				return (
+					appendedInputs.find(
+						(el) => el.name === 'ran_booster_release_install_mode'
+					) || null
+				);
+			}
+			return null;
+		},
+		getAttribute(name) {
+			return attrs.get(name) ?? null;
+		},
+		setAttribute(name, value) {
+			attrs.set(name, String(value));
+		},
+		removeAttribute(name) {
+			attrs.delete(name);
+		},
+		addEventListener(type, fn) {
+			formListeners.set(type, fn);
+		},
+		removeEventListener(type, fn) {
+			if (formListeners.get(type) === fn) {
+				formListeners.delete(type);
+			}
+		},
+		requestSubmit(submitter) {
+			const snapshot = {
+				submitter,
+				hxPost: attrs.get('hx-post'),
+				branchActionDisabled: fields.get('ran_booster[action]')
+					.disabled,
+				fields: Object.fromEntries(
+					Array.from(fields.entries()).map(([k, v]) => [k, v.value])
+				),
+				injected: appendedInputs.map((el) => ({
+					name: el.name,
+					value: el.value,
+				})),
+				buttonText: submitButton.textContent,
+				buttonAriaBusy: submitButton.getAttribute('aria-busy'),
+			};
+			submissions.push(snapshot);
+		},
+	};
+
+	const factory = new Function(
+		'env',
+		`
+		const {
+			form,
+			config,
+			wp,
+			window,
+			install,
+			installActions,
+			connecting,
+			inspectCall,
+			onConnectDialog,
+			onError,
+		} = env;
+		let releaseSelected = true;
+		let submittingProspectiveInstall = false;
+		let installInFlight = false;
+		let activeInspectBusy = null;
+		let lastClickedInstallButton = null;
+		let requestSequence = 0;
+		let selectedRelease = {
+			id: '42',
+			tag: 'v1.2.3',
+			version: '1.2.3',
+			channel: 'stable',
+		};
+		const oneShotProviders = new Set(config.oneShotProviders || []);
+		const validFingerprint = (value) =>
+			typeof value === 'string' && /^v2:[a-f0-9]{64}$/.test(value);
+		const isConnecting = () => connecting;
+		const releaseChannel = () => 'stable';
+		const selectedProvider = () =>
+			form.querySelector('.ran-booster-provider-input')?.value || '';
+		const clearReleaseFieldError = () => {};
+		const clearInstallErrorNotice = () => {};
+		const showInstallErrorNotice = (msg) => onError(msg);
+		const showCandidateUnavailable = (code, data) => onError({ code, data });
+		const request = (operation, extra) => inspectCall(operation, extra);
+		const openConnectReleaseDialog = (submitter, opts) =>
+			onConnectDialog(submitter, opts);
+		${declaration('selectedDeploymentPolicy')}
+		${declaration('oneShotInstallNonce')}
+		${declaration('showReady')}
+		${declaration('setInstallSubmitBusy')}
+		${declaration('installRelease')}
+		${declaration('inspectAndInstallRelease')}
+		return {
+			inspectAndInstallRelease,
+			oneShotInstallNonce,
+			selectedDeploymentPolicy,
+		};
+	`
+	);
+
+	const harness = factory({
+		form,
+		config: {
+			type: 'plugin',
+			adminPostUrl: '/wp-admin/admin-post.php',
+			oneShotProviders,
+			nonces: {
+				installOneShot: installOneShotNonces,
+			},
+		},
+		wp: { i18n: { __: (text) => text, sprintf: (text) => text } },
+		window: { ranBoosterAnnounce() {} },
+		install: installSubmitter,
+		installActions: {
+			querySelector: () => submitButton,
+			querySelectorAll: () => [submitButton],
+		},
+		connecting,
+		inspectCall: async (operation, extra) => {
+			inspectCalls.push({ operation, extra });
+			return (
+				inspectResponse || {
+					successful: true,
+					code: 'release_ready',
+					data: {
+						release_id: '42',
+						tag: 'v1.2.3',
+						version: '1.2.3',
+						fingerprint: `v2:${'b'.repeat(64)}`,
+						install_nonce: 'two-step-inspected-nonce',
+						working_copy: false,
+						is_older: false,
+					},
+				}
+			);
+		},
+		onConnectDialog: (submitter, opts) => {
+			connectDialogs.push({ submitter, opts });
+		},
+		onError: (err) => {
+			errors.push(err);
+		},
+	});
+
+	return {
+		harness,
+		form,
+		formListeners,
+		appendedInputs,
+		submitButton,
+		submissions,
+		inspectCalls,
+		connectDialogs,
+		errors,
+	};
+}
+
+test('one-shot install skips AJAX inspect and submits policy-scoped nonce for manual, automatic, and disabled', async () => {
+	for (const [policy, expectedNonce] of [
+		['manual', 'nonce-manual'],
+		['automatic', 'nonce-automatic'],
+		['disabled', 'nonce-disabled'],
+	]) {
+		const env = buildCreateSubmitHarness({
+			provider: 'acme',
+			policy,
+			connecting: false,
+		});
+		let prevented = false;
+		await env.harness.inspectAndInstallRelease({
+			preventDefault() {
+				prevented = true;
+			},
+			submitter: env.submitButton,
+		});
+
+		assert.equal(prevented, true, policy);
+		assert.equal(
+			env.inspectCalls.length,
+			0,
+			`one-shot must skip AJAX inspect for ${policy}`
+		);
+		assert.equal(env.submissions.length, 1, policy);
+		const sub = env.submissions[0];
+		assert.equal(sub.hxPost, '/wp-admin/admin-post.php', policy);
+		assert.equal(sub.branchActionDisabled, true, policy);
+		assert.equal(sub.buttonText, 'Installing…', policy);
+		assert.equal(sub.buttonAriaBusy, 'true', policy);
+		assert.equal(sub.fields.release_id, '42', policy);
+		assert.equal(sub.fields.release_tag, 'v1.2.3', policy);
+		assert.equal(sub.fields.release_fingerprint, '', policy);
+		assert.equal(
+			sub.fields.ran_booster_release_install_nonce,
+			expectedNonce,
+			policy
+		);
+		assert.deepEqual(
+			sub.injected,
+			[{ name: 'ran_booster_release_install_mode', value: 'one_shot' }],
+			policy
+		);
+
+		// Completing HTMX request cleans up injected hidden mode input and restores button state.
+		env.formListeners.get('htmx:afterRequest')?.();
+		assert.equal(env.appendedInputs.length, 0, policy);
+		assert.equal(env.submitButton.textContent, 'Install plugin', policy);
+		assert.equal(env.submitButton.getAttribute('aria-busy'), null, policy);
+	}
+});
+
+test('Connect mode always runs 2-step inspect and consent modal even when provider supports one-shot', async () => {
+	const env = buildCreateSubmitHarness({
+		provider: 'acme',
+		policy: 'manual',
+		connecting: true,
+	});
+	await env.harness.inspectAndInstallRelease({
+		preventDefault() {},
+		submitter: env.submitButton,
+	});
+
+	assert.equal(env.inspectCalls.length, 1);
+	assert.equal(env.inspectCalls[0].operation, 'inspect');
+	assert.equal(env.connectDialogs.length, 1);
+	assert.equal(env.submissions.length, 0);
+	assert.equal(env.appendedInputs.length, 0);
+});
+
+test('non-one-shot provider (e.g. github-provider beta.32) keeps 2-step inspect -> install with fingerprint', async () => {
+	const env = buildCreateSubmitHarness({
+		provider: 'gh',
+		policy: 'manual',
+		connecting: false,
+		oneShotProviders: ['acme'],
+	});
+	await env.harness.inspectAndInstallRelease({
+		preventDefault() {},
+		submitter: env.submitButton,
+	});
+
+	assert.equal(env.inspectCalls.length, 1);
+	assert.equal(env.inspectCalls[0].operation, 'inspect');
+	assert.equal(env.submissions.length, 1);
+	const sub = env.submissions[0];
+	assert.equal(sub.fields.release_fingerprint, `v2:${'b'.repeat(64)}`);
+	assert.equal(
+		sub.fields.ran_booster_release_install_nonce,
+		'two-step-inspected-nonce'
+	);
+	assert.deepEqual(sub.injected, []);
+});
+
+test('missing policy nonce for one-shot provider falls back safely to 2-step inspect -> install', async () => {
+	const env = buildCreateSubmitHarness({
+		provider: 'acme',
+		policy: 'automatic',
+		connecting: false,
+		oneShotProviders: ['acme'],
+		installOneShotNonces: { manual: 'nonce-manual' },
+	});
+	await env.harness.inspectAndInstallRelease({
+		preventDefault() {},
+		submitter: env.submitButton,
+	});
+
+	assert.equal(env.inspectCalls.length, 1);
+	assert.equal(env.submissions.length, 1);
+	assert.equal(
+		env.submissions[0].fields.ran_booster_release_install_nonce,
+		'two-step-inspected-nonce'
+	);
+	assert.deepEqual(env.submissions[0].injected, []);
+});
+
+function createManagedReviewHarness(inspectResponse) {
+	const nodes = new Map();
+	const browser = new FakeNode('section');
+	browser.closest = () => null;
+	browser.dataset = {
+		ranBoosterManagedReleaseType: 'plugin',
+		ranBoosterManagedReleaseIdentifier: 'example/plugin.php',
+		ranBoosterManagedReleaseRevision: '3',
+		ranBoosterManagedReleaseChannel: 'stable',
+		ranBoosterManagedReleaseListNonce: 'list-nonce',
+		ranBoosterManagedReleaseInspectNonce: 'inspect-nonce',
+		ranBoosterManagedReleaseAjaxUrl: '/ajax',
+		ranBoosterManagedReleaseNativeUpdateVersion: '',
+		ranBoosterManagedReleaseNativeUpdateReleaseId: '',
+	};
+	for (const name of [
+		'candidates',
+		'placeholder',
+		'chosen',
+		'candidate-list',
+		'review',
+		'heading',
+		'message',
+		'error',
+		'error-message',
+		'details',
+		'native-update',
+		'version',
+		'relationship',
+	]) {
+		nodes.set(name, new FakeNode(name));
+	}
+	nodes.get('candidates').hidden = true;
+	nodes.get('error').hidden = true;
+	browser.querySelector = (selector) =>
+		'[data-ran-booster-managed-release-native-update]' === selector
+			? null
+			: nodes.get(selector.match(/managed-release-([a-z-]+)/)?.[1]) ||
+				null;
+
+	const dialogs = [];
+	class FormData {
+		constructor() {
+			this.values = new Map();
+		}
+		append(key, value) {
+			this.values.set(key, value);
+		}
+	}
+
+	const responses = [
+		{
+			successful: true,
+			code: 'release_candidates_available',
+			data: {
+				installed_version: '1.0.0',
+				candidates: [
+					{
+						release_id: 'rel-1',
+						tag: 'v1.1.0',
+						version: '1.1.0',
+						version_relationship: 'newer',
+						published_at: '2026-07-28T09:00:00Z',
+						prerelease: false,
+					},
+				],
+			},
+		},
+		inspectResponse,
+	];
+
+	const context = {
+		CustomEvent: class {
+			constructor(type, options) {
+				this.type = type;
+				this.bubbles = options?.bubbles;
+			}
+		},
+		Date,
+		FormData,
+		URL,
+		wp: {
+			i18n: {
+				__(text) {
+					return text;
+				},
+				_x(text) {
+					return text;
+				},
+				_n(singular, plural, count) {
+					return count === 1 ? singular : plural;
+				},
+				sprintf(template, ...values) {
+					let index = 0;
+					return template.replace(/%(?:\d+\$)?[ds]/g, () =>
+						String(values[index++])
+					);
+				},
+			},
+		},
+		document: {
+			querySelector(selector) {
+				if (selector === '[data-ran-booster-managed-release-browser]') {
+					return browser;
+				}
+				return null;
+			},
+			addEventListener() {},
+			createElement: (tag) => new FakeNode(tag),
+			createTextNode: (textContent) => ({
+				tagName: '#text',
+				textContent,
+				children: [],
+			}),
+		},
+		window: {
+			ranBoosterOpenDialog(trigger, body, options) {
+				const surface = new FakeNode('dialog');
+				surface.append(body, options.footer);
+				const handle = {
+					isOpen: true,
+					title: options.title,
+					body,
+					surface,
+					setTitle(next) {
+						this.title = next;
+					},
+					close() {
+						this.isOpen = false;
+					},
+				};
+				dialogs.push(handle);
+				return handle;
+			},
+			ranBoosterNotice: {
+				create(intent) {
+					const host = new FakeNode('div');
+					const content = new FakeNode('div');
+					host.dataset.intent = intent;
+					host.append(content);
+					return { host, content };
+				},
+			},
+			async fetch() {
+				const next = responses.shift();
+				return {
+					ok: true,
+					async json() {
+						return next;
+					},
+				};
+			},
+		},
+	};
+	context.window.document = context.document;
+	context.window.FormData = FormData;
+	context.globalThis = context;
+
+	vm.runInNewContext(rateLimitSource + '\n' + source, context);
+	return { nodes, dialogs };
+}
+
+test('Review release surfaces clear repository identity mismatch message for rejection_reason and provider_repository_changed', async () => {
+	const expected =
+		'The live repository no longer matches the saved repository identity. No files were changed.';
+
+	for (const response of [
+		{
+			successful: false,
+			code: 'unable_to_check',
+			data: { rejection_reason: 'repository_identity_changed' },
+		},
+		{
+			successful: false,
+			code: 'provider_repository_changed',
+			data: {},
+		},
+	]) {
+		const { nodes, dialogs } = createManagedReviewHarness(response);
+		await flush();
+		await nodes.get('review').dispatch('click');
+		await flush();
+
+		assert.equal(dialogs.length, 1);
+		const paragraphs = descendants(dialogs[0].body)
+			.filter((n) => n.tagName === 'p')
+			.map((n) => n.textContent);
+		assert.ok(
+			paragraphs.includes(expected),
+			`Expected "${expected}" in ${JSON.stringify(paragraphs)}`
+		);
+		assert.ok(
+			!paragraphs.some((text) =>
+				text.includes('Booster could not check the selected release.')
+			)
+		);
+	}
+});
+
+test('Review release keeps failing closed with the generic failure message on unrecognized errors', async () => {
+	const { nodes, dialogs } = createManagedReviewHarness({
+		successful: false,
+		code: 'unable_to_check',
+		data: { rejection_reason: 'unknown_unexpected_reason' },
+	});
+	await flush();
+	await nodes.get('review').dispatch('click');
+	await flush();
+
+	assert.equal(dialogs.length, 1);
+	const paragraphs = descendants(dialogs[0].body)
+		.filter((n) => n.tagName === 'p')
+		.map((n) => n.textContent);
+	assert.ok(
+		paragraphs.includes(
+			'Booster could not check the selected release. Use Check now and try again.'
+		)
+	);
+});

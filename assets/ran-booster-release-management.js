@@ -1136,7 +1136,15 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					return;
 				}
 				let rejection;
-				if (reason === 'digest_missing') {
+				if (
+					reason === 'repository_identity_changed' ||
+					response.code === 'provider_repository_changed'
+				) {
+					rejection = __(
+						'The live repository no longer matches the saved repository identity. No files were changed.',
+						'ran-booster'
+					);
+				} else if (reason === 'digest_missing') {
 					rejection = __(
 						'The release ZIP has no published digest.',
 						'ran-booster'
@@ -7420,6 +7428,7 @@ function initializeCreateReleaseWorkflow() {
 					)
 						.split(',')
 						.filter(Boolean),
+					oneShotProviders: [],
 					actions: {
 						listCandidates: 'ran_booster_release_list_candidates',
 						inspect: 'ran_booster_release_inspect',
@@ -7430,6 +7439,7 @@ function initializeCreateReleaseWorkflow() {
 							setup.dataset.ranBoosterReleaseCandidatesNonce,
 						inspect: setup.dataset.ranBoosterReleaseInspectNonce,
 						install: setup.dataset.ranBoosterReleaseInstallNonce,
+						installOneShot: {},
 					},
 				}
 			: null);
@@ -7550,6 +7560,15 @@ function initializeCreateReleaseWorkflow() {
 				)
 			: []
 	);
+	const oneShotProviders = new Set(
+		Array.isArray(config.oneShotProviders)
+			? config.oneShotProviders.filter(
+					(provider) =>
+						typeof provider === 'string' &&
+						/^[a-z][a-z0-9_-]{0,31}$/.test(provider)
+				)
+			: []
+	);
 	const validFingerprint = (value) =>
 		typeof value === 'string' && /^v2:[a-f0-9]{64}$/.test(value);
 
@@ -7566,6 +7585,40 @@ function initializeCreateReleaseWorkflow() {
 		form.querySelector('.ran-booster-provider-input')?.value || '';
 
 	const providerSupported = () => supportedProviders.has(selectedProvider());
+
+	const selectedDeploymentPolicy = () => {
+		const field =
+			form.querySelector?.(
+				'.ran-booster-deployment-policy-input, select[name="ran_booster[deployment_policy]"], input[name="ran_booster[deployment_policy]"]'
+			) || form.elements?.namedItem?.('ran_booster[deployment_policy]');
+		if (!field) {
+			return 'manual';
+		}
+		const raw = typeof field.value === 'string' ? field.value.trim() : '';
+		return raw === 'disabled' || raw === 'manual' || raw === 'automatic'
+			? raw
+			: '';
+	};
+
+	const oneShotInstallNonce = () => {
+		if (isConnecting() || !oneShotProviders.has(selectedProvider())) {
+			return '';
+		}
+		const policy = selectedDeploymentPolicy();
+		if (!policy) {
+			return '';
+		}
+		const nonces = config.nonces?.installOneShot;
+		if (
+			!nonces ||
+			typeof nonces !== 'object' ||
+			!Object.hasOwn(nonces, policy)
+		) {
+			return '';
+		}
+		const nonce = nonces[policy];
+		return typeof nonce === 'string' && nonce !== '' ? nonce : '';
+	};
 
 	const isRepositoryFound = () =>
 		form.getAttribute('data-ran-booster-repository-found') === '1';
@@ -8800,10 +8853,27 @@ function initializeCreateReleaseWorkflow() {
 	const installRelease = (
 		event,
 		installAnother = false,
-		connectOptions = null
+		connectOptions = null,
+		oneShotOptions = null
 	) => {
 		event?.preventDefault?.();
-		if (
+		const oneShotNonce =
+			!connectOptions?.connect &&
+			typeof oneShotOptions?.oneShotNonce === 'string' &&
+			oneShotOptions.oneShotNonce !== ''
+				? oneShotOptions.oneShotNonce
+				: '';
+		if (oneShotNonce) {
+			if (!selectedRelease?.id || !selectedRelease?.tag) {
+				showInstallErrorNotice(
+					wp.i18n.__(
+						'The selected release could not be verified. Try again.',
+						'ran-booster'
+					)
+				);
+				return;
+			}
+		} else if (
 			!selectedRelease ||
 			!validFingerprint(selectedRelease.fingerprint)
 		) {
@@ -8818,8 +8888,12 @@ function initializeCreateReleaseWorkflow() {
 		const values = {
 			release_id: selectedRelease.id,
 			release_tag: selectedRelease.tag,
-			release_fingerprint: selectedRelease.fingerprint,
-			ran_booster_release_install_nonce: selectedRelease.installNonce,
+			release_fingerprint: oneShotNonce
+				? ''
+				: selectedRelease.fingerprint,
+			ran_booster_release_install_nonce: oneShotNonce
+				? oneShotNonce
+				: selectedRelease.installNonce,
 			release_channel: selectedRelease.channel,
 			ran_booster_release_install_another:
 				!connectOptions?.connect && installAnother ? '1' : '',
@@ -8838,6 +8912,32 @@ function initializeCreateReleaseWorkflow() {
 		const ownerDocument =
 			form.ownerDocument ||
 			(typeof document !== 'undefined' ? document : null);
+		const modeField = oneShotNonce
+			? form.querySelector?.(
+					'input[name="ran_booster_release_install_mode"]'
+				) ||
+				form.elements?.namedItem?.('ran_booster_release_install_mode')
+			: form.querySelector?.(
+					'input[name="ran_booster_release_install_mode"]'
+				) || null;
+		const modeFieldPreviousValue = modeField ? modeField.value : null;
+		let injectedInstallMode = null;
+		if (oneShotNonce) {
+			if (modeField) {
+				modeField.value = 'one_shot';
+			} else if (
+				ownerDocument &&
+				typeof form.appendChild === 'function'
+			) {
+				injectedInstallMode = ownerDocument.createElement('input');
+				injectedInstallMode.type = 'hidden';
+				injectedInstallMode.name = 'ran_booster_release_install_mode';
+				injectedInstallMode.value = 'one_shot';
+				form.appendChild(injectedInstallMode);
+			}
+		} else if (modeField) {
+			modeField.value = '';
+		}
 		const confirmReplaceCheckbox = form.querySelector?.(
 			'input[name="ran_booster[confirm_replace]"]'
 		);
@@ -8887,11 +8987,16 @@ function initializeCreateReleaseWorkflow() {
 			if (branchAction && 'disabled' in branchAction) {
 				branchAction.disabled = branchActionWasDisabled;
 			}
+			if (modeField && modeFieldPreviousValue !== null) {
+				modeField.value = modeFieldPreviousValue;
+			}
+			injectedInstallMode?.remove?.();
 			if (confirmReplaceCheckbox) {
 				confirmReplaceCheckbox.checked = confirmReplaceWasChecked;
 			}
 			injectedConfirmReplace?.remove?.();
 			injectedConfirmOlder?.remove?.();
+			oneShotOptions?.onRestore?.();
 			form.removeEventListener('htmx:afterRequest', restoreForm);
 			form.removeEventListener('htmx:sendAbort', restoreForm);
 			form.removeEventListener('htmx:beforeRequest', restoreOnCancel);
@@ -9255,6 +9360,34 @@ function initializeCreateReleaseWorkflow() {
 		installInFlight = true;
 		clearReleaseFieldError();
 		clearInstallErrorNotice();
+		const oneShotNonce =
+			!connecting && typeof oneShotInstallNonce === 'function'
+				? oneShotInstallNonce()
+				: '';
+		if (oneShotNonce) {
+			const busy = setInstallSubmitBusy(
+				submitter,
+				wp.i18n.__('Installing…', 'ran-booster')
+			);
+			activeInspectBusy = busy;
+			const restoreBusy = () => {
+				if (activeInspectBusy === busy) {
+					busy.restore();
+					activeInspectBusy = null;
+				}
+			};
+			installInFlight = false;
+			try {
+				installRelease(null, installAnother, null, {
+					oneShotNonce,
+					onRestore: restoreBusy,
+				});
+			} catch (error) {
+				restoreBusy();
+				throw error;
+			}
+			return;
+		}
 		const busy = setInstallSubmitBusy(
 			submitter,
 			wp.i18n.__('Checking release…', 'ran-booster')

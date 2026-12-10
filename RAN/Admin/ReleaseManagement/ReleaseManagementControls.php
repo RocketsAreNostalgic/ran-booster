@@ -47,6 +47,8 @@ final class ReleaseManagementControls {
 	private const REASON_QUERY_KEY         = 'ran_booster_release_reason';
 	private const DETAIL_QUERY_KEY         = 'ran_booster_release_detail';
 	private const RETURN_BRANCH_QUERY_KEY  = 'ran_booster_return_branch';
+	private const OTHER_PROVIDER_QUERY_KEY = 'ran_booster_release_other_provider';
+	private const OTHER_REPO_QUERY_KEY     = 'ran_booster_release_other_repository';
 	private const SWITCH_OPEN_QUERY_KEY    = 'ran_booster_switch_releases_open';
 	private const RETURN_BRANCH_LIST_KEY   = 'ran_booster_return_branches';
 	private const RETURN_BRANCH_FILTER_KEY = 'ran_booster_return_branch_filter';
@@ -853,7 +855,11 @@ final class ReleaseManagementControls {
 
 		$status                = $this->request_boundary( fn (): ?ReleaseTrackingStatus => $this->tracking->fresh_status( $result['type'], $result['identifier'] ), null );
 		[ $code, $successful ] = ReleaseTrackingOperations::settled( $code, $result['successful'], $status, $result['detail'] );
-		$reload_url            = '' !== $result['identifier'] ? $this->return_url( $result['type'], $result['identifier'], true ) : '';
+		if ( ! $successful && 'package_type_mismatch' === $code && $this->is_package_create_request() ) {
+			\RAN\Admin\BoosterNoticeScope::render( fn () => $this->render_create_package_type_mismatch_notice( $result['type'], $result['other_provider'], $result['other_repository'] ) );
+			return;
+		}
+		$reload_url = '' !== $result['identifier'] ? $this->return_url( $result['type'], $result['identifier'], true ) : '';
 		\RAN\Admin\BoosterNoticeScope::render( fn () => $this->request_boundary( fn () => $this->display->render_operation_notice( $code, $successful, $result['type'], $result['identifier'], $result['channel'], $status, $result['reason'], $result['detail'], $reload_url ), null ) );
 	}
 
@@ -950,7 +956,10 @@ final class ReleaseManagementControls {
 	 * @param array<string, mixed> $request
 	 */
 	public function process_prospective_install_redirect( array $request ): string {
-		$outcome         = $this->process_prospective_request( 'install', $request );
+		$outcome         = $this->map_prospective_install_redirect_outcome(
+			$this->process_prospective_request( 'install', $request ),
+			$request
+		);
 		$create_url      = admin_url( 'admin.php?page=ran-booster-' . ( 'plugin' === $outcome['type'] ? 'plugins' : 'themes' ) . '-create' );
 		$connect         = $this->requested_connect_identifier( $request, $outcome['type'] );
 		$install_another = ( is_scalar( $request['ran_booster_release_install_another'] ?? null ) && '1' === (string) $request['ran_booster_release_install_another'] )
@@ -996,22 +1005,41 @@ final class ReleaseManagementControls {
 			return;
 		}
 		$projection = $this->request_boundary(
-			fn (): array => array(
-				'providers' => $this->prospective_operations->supported_provider_codes( $type ),
-				'nonces'    => array(
-					'listCandidates' => $this->prospective_operations->nonce_action( 'list_candidates', $type ),
-					'inspect'        => $this->prospective_operations->nonce_action( 'inspect', $type ),
-					'install'        => '',
-				),
-			),
+			function () use ( $type ): array {
+				$one_shot_providers = $this->prospective_operations->one_shot_provider_codes( $type );
+				$one_shot_nonces    = array();
+				if ( array() !== $one_shot_providers ) {
+					foreach ( \RAN\Deployment\DeploymentPolicy::cases() as $policy ) {
+						$one_shot_nonces[ $policy->value ] = $this->prospective_operations->nonce_action( 'install_one_shot', $type, $policy );
+					}
+				}
+
+				return array(
+					'providers'          => $this->prospective_operations->supported_provider_codes( $type ),
+					'one_shot_providers' => $one_shot_providers,
+					'nonces'             => array(
+						'listCandidates' => $this->prospective_operations->nonce_action( 'list_candidates', $type ),
+						'inspect'        => $this->prospective_operations->nonce_action( 'inspect', $type ),
+						'install'        => '',
+					),
+					'one_shot_nonces'    => $one_shot_nonces,
+				);
+			},
 			null
 		);
 		if ( null === $projection ) {
 			return;
 		}
-		$supported_providers = $projection['providers'];
-		$style_path          = $asset_root . '/ran-booster-release-management.css';
-		$nonce_actions       = $projection['nonces'];
+		$supported_providers     = $projection['providers'];
+		$one_shot_providers      = $projection['one_shot_providers'];
+		$style_path              = $asset_root . '/ran-booster-release-management.css';
+		$nonce_actions           = $projection['nonces'];
+		$install_one_shot_nonces = array();
+		foreach ( $projection['one_shot_nonces'] as $policy_value => $nonce_action ) {
+			if ( '' !== $nonce_action ) {
+				$install_one_shot_nonces[ $policy_value ] = wp_create_nonce( $nonce_action );
+			}
+		}
 		wp_enqueue_style(
 			'ran-booster-release-management',
 			plugins_url( 'assets/ran-booster-release-management.css', $plugin_root . '/ran-booster.php' ),
@@ -1026,6 +1054,7 @@ final class ReleaseManagementControls {
 				'adminPostUrl'       => admin_url( 'admin-post.php' ),
 				'type'               => $type,
 				'supportedProviders' => $supported_providers,
+				'oneShotProviders'   => $one_shot_providers,
 				'actions'            => array(
 					'listCandidates' => 'ran_booster_release_list_candidates',
 					'inspect'        => 'ran_booster_release_inspect',
@@ -1035,6 +1064,7 @@ final class ReleaseManagementControls {
 					'listCandidates' => wp_create_nonce( $nonce_actions['listCandidates'] ),
 					'inspect'        => wp_create_nonce( $nonce_actions['inspect'] ),
 					'install'        => '',
+					'installOneShot' => $install_one_shot_nonces,
 				),
 			)
 		);
@@ -2257,15 +2287,27 @@ final class ReleaseManagementControls {
 	 */
 
 	public function process_prospective_request( string $operation, array $request ): array {
-		$type        = $this->strict_requested_type( $request );
-		$nonce_field = 'install' === $operation ? 'ran_booster_release_install_nonce' : '_wpnonce';
-		$nonce       = is_string( $request[ $nonce_field ] ?? null ) ? sanitize_text_field( wp_unslash( $request[ $nonce_field ] ) ) : '';
-		$fallback    = $this->prospective_outcome( $type, 'invalid_request' );
-		if ( ! in_array( $operation, array( 'list_candidates', 'inspect', 'install' ), true ) || '' === $type ) {
+		$type     = $this->strict_requested_type( $request );
+		$fallback = $this->prospective_outcome( $type, 'invalid_request' );
+		if ( 'install' === $operation && array_key_exists( 'ran_booster_release_install_mode', $request ) ) {
+			if ( ! is_string( $request['ran_booster_release_install_mode'] ) ) {
+				return $fallback;
+			}
+			$install_mode = sanitize_key( wp_unslash( $request['ran_booster_release_install_mode'] ) );
+			if ( 'one_shot' === $install_mode ) {
+				$operation = 'install_one_shot';
+			} elseif ( '' !== $install_mode ) {
+				return $fallback;
+			}
+		}
+		if ( ! in_array( $operation, array( 'list_candidates', 'inspect', 'install', 'install_one_shot' ), true ) || '' === $type ) {
 			return $fallback;
 		}
-		$connect = 'list_candidates' === $operation ? null : $this->requested_connect_identifier( $request, $type );
-		if ( false === $connect ) {
+		$is_install  = in_array( $operation, array( 'install', 'install_one_shot' ), true );
+		$nonce_field = $is_install ? 'ran_booster_release_install_nonce' : '_wpnonce';
+		$nonce       = is_string( $request[ $nonce_field ] ?? null ) ? sanitize_text_field( wp_unslash( $request[ $nonce_field ] ) ) : '';
+		$connect     = 'list_candidates' === $operation ? null : $this->requested_connect_identifier( $request, $type );
+		if ( false === $connect || ( 'install_one_shot' === $operation && null !== $connect ) ) {
 			return $fallback;
 		}
 		if ( ! current_user_can( 'manage_options' )
@@ -2274,7 +2316,7 @@ final class ReleaseManagementControls {
 			return $this->prospective_outcome( $type, 'forbidden' );
 		}
 		$nonce_policy = \RAN\Deployment\DeploymentPolicy::MANUAL;
-		if ( 'install' === $operation ) {
+		if ( $is_install ) {
 			$requested_policy = $this->requested_initial_policy( $request );
 			if ( null === $requested_policy ) {
 				return $fallback;
@@ -2305,7 +2347,7 @@ final class ReleaseManagementControls {
 		$release_id      = is_string( $request['release_id'] ?? null )
 			? wp_unslash( $request['release_id'] ) : '';
 		$tag             = is_string( $request['release_tag'] ?? null ) ? wp_unslash( $request['release_tag'] ) : '';
-		$fingerprint     = is_string( $request['release_fingerprint'] ?? null ) ? wp_unslash( $request['release_fingerprint'] ) : '';
+		$fingerprint     = 'install_one_shot' === $operation ? '' : ( is_string( $request['release_fingerprint'] ?? null ) ? wp_unslash( $request['release_fingerprint'] ) : '' );
 		$channel         = array_key_exists( 'release_channel', $request ) ? $this->release_channel_from( $request ) : 'stable';
 		$confirm_older   = null !== $connect && is_scalar( $repository['confirm_older'] ?? null ) && '1' === (string) $repository['confirm_older'];
 		$confirm_replace = null === $connect || ( is_scalar( $repository['confirm_replace'] ?? null ) && '1' === (string) $repository['confirm_replace'] );
@@ -2319,6 +2361,74 @@ final class ReleaseManagementControls {
 			$this->prospective_outcome( $type, 'service_unavailable' )
 		);
 		$outcome['data'] = $this->lookup_data( $outcome['code'], $outcome['data'] );
+
+		return $outcome;
+	}
+
+	/**
+	 * Map a one-shot release_invalid rejection_reason into signed PRG notice fields.
+	 *
+	 * @param array{type:string,identifier:string,code:string,successful:bool,data:array<mixed>,reason?:string,detail?:string,other_provider?:string,other_repository?:string} $outcome
+	 * @param array<string, mixed>                                                                                                                                             $request
+	 * @return array{type:string,identifier:string,code:string,successful:bool,data:array<mixed>,reason?:string,detail?:string,other_provider?:string,other_repository?:string}
+	 */
+	private function map_prospective_install_redirect_outcome( array $outcome, array $request ): array {
+		if ( $outcome['successful'] || 'release_invalid' !== $outcome['code'] ) {
+			return $outcome;
+		}
+		$reason = is_string( $outcome['data']['rejection_reason'] ?? null ) ? $outcome['data']['rejection_reason'] : '';
+		if ( '' === $reason ) {
+			return $outcome;
+		}
+		if ( 'package_type_mismatch' === $reason ) {
+			$outcome['code'] = 'package_type_mismatch';
+			$package         = is_array( $request['ran_booster'] ?? null ) ? $request['ran_booster'] : array();
+			$provider        = is_string( $package['provider'] ?? null ) ? sanitize_key( wp_unslash( $package['provider'] ) ) : '';
+			$repository      = is_string( $package['repository'] ?? null ) ? trim( wp_unslash( $package['repository'] ) ) : '';
+			if ( 1 === preg_match( '/\A[a-z][a-z0-9_-]{0,31}\z/D', $provider ) ) {
+				$outcome['other_provider'] = $provider;
+			}
+			if ( '' !== $repository && PackageConnectionEligibility::is_supported_repository( $repository ) ) {
+				$outcome['other_repository'] = $repository;
+			}
+
+			return $outcome;
+		}
+		if ( in_array( $reason, array( 'digest_missing', 'package_asset_missing', 'package_asset_ambiguous' ), true ) ) {
+			$outcome['code']   = 'release_unavailable';
+			$outcome['reason'] = $reason;
+			$tag               = is_string( $request['release_tag'] ?? null ) ? ReleaseTrackingPreflight::detail( wp_unslash( $request['release_tag'] ) ) : '';
+			if ( '' !== $tag && 'digest_missing' !== $reason ) {
+				$outcome['detail'] = $tag;
+			}
+
+			return $outcome;
+		}
+		if ( 'release_identity_mismatch' === $reason ) {
+			$outcome['code']   = 'invalid_release_assets';
+			$outcome['reason'] = 'release_identity_mismatch';
+
+			return $outcome;
+		}
+		$outcome['code'] = match ( $reason ) {
+			'package_header_missing'     => 'release_header_missing',
+			'package_header_invalid'     => 'release_header_invalid',
+			'package_archive_unreadable' => 'release_archive_unreadable',
+			'download_digest_mismatch',
+			'package_archive_too_large',
+			'package_archive_size_invalid',
+			'package_archive_entry_limit',
+			'package_archive_path_unsafe',
+			'package_archive_path_duplicate',
+			'package_archive_root_invalid',
+			'package_update_uri_missing',
+			'package_update_uri_invalid',
+			'package_compatibility_invalid',
+			'package_header_ambiguous',
+			'release_version_invalid',
+			'release_version_mismatch'   => $reason,
+			default                      => 'release_invalid',
+		};
 
 		return $outcome;
 	}
@@ -2661,7 +2771,7 @@ final class ReleaseManagementControls {
 	}
 
 	/**
-	 * @param array{type:string,identifier:string,code:string,successful:bool,reason?:string,check_reason?:string,detail?:string,return_branch?:string} $outcome
+	 * @param array{type:string,identifier:string,code:string,successful:bool,reason?:string,check_reason?:string,detail?:string,return_branch?:string,other_provider?:string,other_repository?:string} $outcome
 	 * @return array<string, string>
 	 */
 	private function result_query_arguments( array $outcome, string $channel = '' ): array {
@@ -2675,6 +2785,8 @@ final class ReleaseManagementControls {
 		$reason                          = in_array( $reason, ReleaseTrackingPreflight::reason_codes(), true ) ? $reason : '';
 		$detail                          = ReleaseTrackingPreflight::detail( $outcome['detail'] ?? '' );
 		$return_branch                   = is_string( $outcome['return_branch'] ?? null ) && '' !== $outcome['return_branch'] && $this->valid_target_branch( $outcome['return_branch'] ) ? $outcome['return_branch'] : '';
+		$other_provider                  = is_string( $outcome['other_provider'] ?? null ) && 1 === preg_match( '/\A[a-z][a-z0-9_-]{0,31}\z/D', $outcome['other_provider'] ) ? $outcome['other_provider'] : '';
+		$other_repository                = is_string( $outcome['other_repository'] ?? null ) && '' !== $outcome['other_repository'] && PackageConnectionEligibility::is_supported_repository( $outcome['other_repository'] ) ? $outcome['other_repository'] : '';
 		$args                            = array(
 			self::RESULT_QUERY_KEY         => $code,
 			self::RESULT_SUCCESS_QUERY_KEY => $successful ? '1' : '0',
@@ -2691,39 +2803,49 @@ final class ReleaseManagementControls {
 		if ( '' !== $return_branch ) {
 			$args[ self::RETURN_BRANCH_QUERY_KEY ] = rawurlencode( $return_branch );
 		}
+		if ( '' !== $other_provider ) {
+			$args[ self::OTHER_PROVIDER_QUERY_KEY ] = $other_provider;
+		}
+		if ( '' !== $other_repository ) {
+			$args[ self::OTHER_REPO_QUERY_KEY ] = rawurlencode( $other_repository );
+		}
 		$args[ self::RESULT_NONCE_QUERY_KEY ] = wp_create_nonce(
-			$this->result_nonce_action( $code, $successful, $type, $identifier, $channel, $reason, $detail, $return_branch )
+			$this->result_nonce_action( $code, $successful, $type, $identifier, $channel, $reason, $detail, $return_branch, $other_provider, $other_repository )
 		);
 
 		return $args;
 	}
 
-	/** @return array{code:string,successful:bool,type:string,identifier:string,channel:string,reason:string,detail:string,return_branch:string}|null */
+	/** @return array{code:string,successful:bool,type:string,identifier:string,channel:string,reason:string,detail:string,return_branch:string,other_provider:string,other_repository:string}|null */
 	private function requested_result(): ?array {
-		$raw_code          = $_GET[ self::RESULT_QUERY_KEY ] ?? null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified display-only PRG result.
-		$raw_success       = $_GET[ self::RESULT_SUCCESS_QUERY_KEY ] ?? null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified display-only PRG result.
-		$raw_type          = $_GET[ self::RESULT_TYPE_QUERY_KEY ] ?? null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified display-only PRG result.
-		$raw_identifier    = $_GET[ self::RESULT_PACKAGE_QUERY_KEY ] ?? null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified display-only PRG result.
-		$raw_channel       = $_GET[ self::CHANNEL_QUERY_KEY ] ?? null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified display-only PRG result.
-		$raw_reason        = $_GET[ self::REASON_QUERY_KEY ] ?? ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified display-only PRG result.
-		$raw_detail        = $_GET[ self::DETAIL_QUERY_KEY ] ?? ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified display-only PRG result.
-		$raw_return_branch = $_GET[ self::RETURN_BRANCH_QUERY_KEY ] ?? ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified display-only PRG result.
-		$raw_nonce         = $_GET[ self::RESULT_NONCE_QUERY_KEY ] ?? null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verification value for this PRG result.
+		$raw_code             = $_GET[ self::RESULT_QUERY_KEY ] ?? null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified display-only PRG result.
+		$raw_success          = $_GET[ self::RESULT_SUCCESS_QUERY_KEY ] ?? null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified display-only PRG result.
+		$raw_type             = $_GET[ self::RESULT_TYPE_QUERY_KEY ] ?? null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified display-only PRG result.
+		$raw_identifier       = $_GET[ self::RESULT_PACKAGE_QUERY_KEY ] ?? null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified display-only PRG result.
+		$raw_channel          = $_GET[ self::CHANNEL_QUERY_KEY ] ?? null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified display-only PRG result.
+		$raw_reason           = $_GET[ self::REASON_QUERY_KEY ] ?? ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified display-only PRG result.
+		$raw_detail           = $_GET[ self::DETAIL_QUERY_KEY ] ?? ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified display-only PRG result.
+		$raw_return_branch    = $_GET[ self::RETURN_BRANCH_QUERY_KEY ] ?? ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified display-only PRG result.
+		$raw_other_provider   = $_GET[ self::OTHER_PROVIDER_QUERY_KEY ] ?? ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified display-only PRG result.
+		$raw_other_repository = $_GET[ self::OTHER_REPO_QUERY_KEY ] ?? ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified display-only PRG result.
+		$raw_nonce            = $_GET[ self::RESULT_NONCE_QUERY_KEY ] ?? null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verification value for this PRG result.
 		if ( ! is_string( $raw_code ) || ! is_string( $raw_success ) || ! is_string( $raw_type )
 			|| ! is_string( $raw_identifier ) || ! is_string( $raw_channel ) || ! is_string( $raw_reason ) || ! is_string( $raw_detail )
-			|| ! is_string( $raw_return_branch ) || ! is_string( $raw_nonce ) ) {
+			|| ! is_string( $raw_return_branch ) || ! is_string( $raw_other_provider ) || ! is_string( $raw_other_repository ) || ! is_string( $raw_nonce ) ) {
 			return null;
 		}
 
-		$code          = wp_unslash( $raw_code );
-		$success       = wp_unslash( $raw_success );
-		$type          = wp_unslash( $raw_type );
-		$identifier    = wp_unslash( $raw_identifier );
-		$channel       = wp_unslash( $raw_channel );
-		$reason        = wp_unslash( $raw_reason );
-		$detail        = wp_unslash( $raw_detail );
-		$return_branch = wp_unslash( $raw_return_branch );
-		$nonce         = wp_unslash( $raw_nonce );
+		$code             = wp_unslash( $raw_code );
+		$success          = wp_unslash( $raw_success );
+		$type             = wp_unslash( $raw_type );
+		$identifier       = wp_unslash( $raw_identifier );
+		$channel          = wp_unslash( $raw_channel );
+		$reason           = wp_unslash( $raw_reason );
+		$detail           = wp_unslash( $raw_detail );
+		$return_branch    = wp_unslash( $raw_return_branch );
+		$other_provider   = wp_unslash( $raw_other_provider );
+		$other_repository = wp_unslash( $raw_other_repository );
+		$nonce            = wp_unslash( $raw_nonce );
 		if ( sanitize_key( $code ) !== $code || '' === $code || strlen( $code ) > 64
 			|| ! in_array( $success, array( '0', '1' ), true )
 			|| ! in_array( $type, array( 'plugin', 'theme' ), true )
@@ -2731,24 +2853,28 @@ final class ReleaseManagementControls {
 			|| ! in_array( $channel, array( '', 'stable', 'prerelease' ), true )
 			|| ( '' !== $reason && ! in_array( $reason, ReleaseTrackingPreflight::reason_codes(), true ) )
 			|| ReleaseTrackingPreflight::detail( $detail ) !== $detail
-			|| ( '' !== $return_branch && ! $this->valid_target_branch( $return_branch ) ) ) {
+			|| ( '' !== $return_branch && ! $this->valid_target_branch( $return_branch ) )
+			|| ( '' !== $other_provider && 1 !== preg_match( '/\A[a-z][a-z0-9_-]{0,31}\z/D', $other_provider ) )
+			|| ( '' !== $other_repository && ! PackageConnectionEligibility::is_supported_repository( $other_repository ) ) ) {
 			return null;
 		}
 
 		$successful = '1' === $success;
-		if ( false === wp_verify_nonce( $nonce, $this->result_nonce_action( $code, $successful, $type, $identifier, $channel, $reason, $detail, $return_branch ) ) ) {
+		if ( false === wp_verify_nonce( $nonce, $this->result_nonce_action( $code, $successful, $type, $identifier, $channel, $reason, $detail, $return_branch, $other_provider, $other_repository ) ) ) {
 			return null;
 		}
 
 		return array(
-			'code'          => $code,
-			'successful'    => $successful,
-			'type'          => $type,
-			'identifier'    => $identifier,
-			'channel'       => $channel,
-			'reason'        => $reason,
-			'detail'        => $detail,
-			'return_branch' => $return_branch,
+			'code'             => $code,
+			'successful'       => $successful,
+			'type'             => $type,
+			'identifier'       => $identifier,
+			'channel'          => $channel,
+			'reason'           => $reason,
+			'detail'           => $detail,
+			'return_branch'    => $return_branch,
+			'other_provider'   => $other_provider,
+			'other_repository' => $other_repository,
 		);
 	}
 
@@ -2797,12 +2923,15 @@ final class ReleaseManagementControls {
 		string $channel,
 		string $reason = '',
 		string $detail = '',
-		string $return_branch = ''
+		string $return_branch = '',
+		string $other_provider = '',
+		string $other_repository = ''
 	): string {
 		// Absent optional values keep the original signed payload, so adding, removing or swapping one invalidates the nonce.
 		// A detail without a reason is signed with an empty reason slot, so it cannot match a reason-only payload.
 		$payload = wp_json_encode(
 			match ( true ) {
+				'' !== $other_provider || '' !== $other_repository => array( $code, $successful, $type, $identifier, $channel, $reason, $detail, $return_branch, $other_provider, $other_repository ),
 				'' !== $return_branch => array( $code, $successful, $type, $identifier, $channel, $reason, $detail, $return_branch ),
 				'' !== $detail => array( $code, $successful, $type, $identifier, $channel, $reason, $detail ),
 				'' !== $reason => array( $code, $successful, $type, $identifier, $channel, $reason ),
@@ -2840,6 +2969,32 @@ final class ReleaseManagementControls {
 		$channel = is_string( $request['release_channel'] ?? null ) ? sanitize_key( wp_unslash( $request['release_channel'] ) ) : '';
 
 		return in_array( $channel, array( 'stable', 'prerelease' ), true ) ? $channel : '';
+	}
+
+	private function is_package_create_request(): bool {
+		$page = $_GET['page'] ?? null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only screen routing.
+
+		return is_string( $page )
+			&& in_array( sanitize_key( wp_unslash( $page ) ), array( 'ran-booster-plugins-create', 'ran-booster-themes-create' ), true );
+	}
+
+	private function render_create_package_type_mismatch_notice( string $type, string $provider, string $repository ): void {
+		$admin_url = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+		$other_url = $admin_url . '?page=ran-booster-' . ( 'theme' === $type ? 'plugins' : 'themes' ) . '-create';
+		if ( '' !== $provider ) {
+			$other_url .= '&provider=' . rawurlencode( $provider );
+		}
+		if ( '' !== $repository ) {
+			$other_url .= '&return_repository=' . rawurlencode( $repository );
+		}
+		$message_html = \RAN\Admin\DeploymentOutcomeMessage::for_package_type_mismatch( $type, $other_url );
+		?>
+		<div class="notice notice-error<?php echo \RAN\Admin\BoosterNoticeScope::is_booster_screen() ? ' inline' : ''; ?> ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global">
+			<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+				<p><?php echo wp_kses( $message_html, array( 'a' => array( 'href' => true ) ) ); ?></p>
+			</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?>
+		</div>
+		<?php
 	}
 
 	private function is_package_settings_request(): bool {

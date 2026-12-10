@@ -10,7 +10,9 @@ use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
 use RAN\Admin\PackageConnectionEligibility;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\RepositoryProvider\Admin\MetadataRules;
+use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
+use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquirer;
 use Throwable;
 
 /** @internal Owns untrusted prospective values, result projection and exact facade calls. */
@@ -20,7 +22,11 @@ final class ProspectiveReleaseOperations {
 
 	/** @param callable(string, array<string, mixed>, string): \RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult $read_candidates */
 
-	public function __construct( private readonly ProspectiveReleaseFacade $prospective, callable $read_candidates ) {
+	public function __construct(
+		private readonly ProspectiveReleaseFacade $prospective,
+		callable $read_candidates,
+		private readonly ?ProviderRegistry $providers = null
+	) {
 
 		$this->read_candidates = \Closure::fromCallable( $read_candidates );
 	}
@@ -37,6 +43,53 @@ final class ProspectiveReleaseOperations {
 
 	public function supported_provider_codes( string $type ): array {
 		return $this->prospective->supported_provider_codes( $type );
+	}
+
+	/**
+	 * Return the supported prospective provider codes that also expose one-shot acquisition.
+	 *
+	 * @return list<string>
+	 */
+	public function one_shot_provider_codes( string $type ): array {
+		if ( ! in_array( $type, array( 'plugin', 'theme' ), true )
+			|| ! $this->prospective instanceof NativeProspectiveReleaseFacade ) {
+			return array();
+		}
+
+		$registry = $this->provider_registry();
+		if ( null === $registry ) {
+			return array();
+		}
+
+		$supported = array();
+		foreach ( $this->prospective->supported_provider_codes( $type ) as $provider ) {
+			try {
+				$capability = $registry->require_capability( $provider, RepositoryReleaseOneShotAcquirer::class );
+				if ( $capability instanceof RepositoryReleaseOneShotAcquirer ) {
+					$supported[] = $provider;
+				}
+			} catch ( Throwable ) {
+				continue;
+			}
+		}
+
+		return $supported;
+	}
+
+	private function provider_registry(): ?ProviderRegistry {
+		if ( null !== $this->providers ) {
+			return $this->providers;
+		}
+		if ( ! $this->prospective instanceof NativeProspectiveReleaseFacade ) {
+			return null;
+		}
+		try {
+			$property = new \ReflectionProperty( NativeProspectiveReleaseFacade::class, 'providers' );
+			$registry = $property->getValue( $this->prospective );
+			return $registry instanceof ProviderRegistry ? $registry : null;
+		} catch ( Throwable ) {
+			return null;
+		}
 	}
 
 	/**
@@ -117,7 +170,7 @@ final class ProspectiveReleaseOperations {
 			'data'       => $data,
 		);
 
-		if ( ! in_array( $operation, array( 'inspect', 'install' ), true ) ) {
+		if ( ! in_array( $operation, array( 'inspect', 'install', 'install_one_shot' ), true ) ) {
 			return $outcome( 'invalid_request', false );
 		}
 
@@ -129,11 +182,17 @@ final class ProspectiveReleaseOperations {
 			|| ! $this->valid_release_id( $release_id )
 			|| ! $this->valid_release_tag( $tag )
 			|| ( 'install' === $operation && ! $this->valid_fingerprint( $fingerprint ) )
+			|| ( 'install_one_shot' === $operation && null !== $connect_identifier )
 			|| ( null !== $connect_identifier && ! PackageConnectionEligibility::is_supported_identifier( $type, $connect_identifier ) ) ) {
 			return $outcome( 'invalid_request', false );
 		}
 
-		if ( null !== $connect_identifier ) {
+		if ( 'install_one_shot' === $operation ) {
+			if ( ! $this->prospective instanceof NativeProspectiveReleaseFacade ) {
+				return $outcome( 'unsupported_provider', false );
+			}
+			$result = $this->prospective->install_one_shot( $type, $repository, $release_id, $tag, $channel, $nonce, null, $initial_policy );
+		} elseif ( null !== $connect_identifier ) {
 			if ( ! $this->prospective instanceof NativeProspectiveReleaseFacade ) {
 				return $outcome( 'unsupported_provider', false );
 			}
@@ -160,12 +219,15 @@ final class ProspectiveReleaseOperations {
 			return $outcome( 'operation_failed', false );
 		}
 		$rejection_reason = $result->data()['rejection_reason'] ?? null;
-		if ( 'inspect' === $operation
-			&& ! $successful
-			&& 'release_invalid' === $code
-			&& is_string( $rejection_reason )
-			&& in_array( $rejection_reason, NativeProspectiveReleaseFacade::INSPECTION_REJECTION_REASONS, true ) ) {
-			$data['rejection_reason'] = $rejection_reason;
+		if ( ! $successful && 'release_invalid' === $code && is_string( $rejection_reason ) ) {
+			$allowed_reasons = match ( $operation ) {
+				'inspect'          => NativeProspectiveReleaseFacade::INSPECTION_REJECTION_REASONS,
+				'install_one_shot' => NativeProspectiveReleaseFacade::ONE_SHOT_REJECTION_REASONS,
+				default            => array(),
+			};
+			if ( in_array( $rejection_reason, $allowed_reasons, true ) ) {
+				$data['rejection_reason'] = $rejection_reason;
+			}
 		}
 
 		if ( 'inspect' === $operation && $successful ) {
@@ -383,10 +445,13 @@ final class ProspectiveReleaseOperations {
 				&& $this->valid_fingerprint( $data['fingerprint'] );
 		}
 
-		if ( 'install' !== $operation ) {
+		if ( ! in_array( $operation, array( 'install', 'install_one_shot' ), true ) ) {
 			return false;
 		}
 		if ( $connect ) {
+			if ( 'install_one_shot' === $operation ) {
+				return false;
+			}
 			if ( 'connected_unchanged' === $code ) {
 				return isset( $data['identifier'] )
 					&& $this->valid_identifier( $data['identifier'] )

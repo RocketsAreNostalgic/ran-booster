@@ -553,8 +553,16 @@ final class PackageAdminController {
 			}
 		}
 		$operation  = sanitize_key( wp_unslash( (string) $_GET['ran_booster_result'] ) );
-		$identifier = sanitize_text_field( wp_unslash( (string) $_GET['ran_booster_package'] ) );
+		$identifier = wp_unslash( (string) $_GET['ran_booster_package'] );
 		$nonce      = wp_unslash( (string) $_GET['_ran_booster_notice_nonce'] );
+		// Keep literal %XX sequences intact for nonce matching while rejecting invalid UTF-8 and ASCII control characters.
+		if ( '' === $identifier
+			|| trim( $identifier ) !== $identifier
+			|| strlen( $identifier ) > 255
+			|| 1 !== preg_match( '//u', $identifier )
+			|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $identifier ) ) {
+			return null;
+		}
 		// The provider code and retry time are signed with the result, so a changed or added value fails verification.
 		$retry = self::requested_retry();
 		if ( ! in_array( $operation, array( 'install', 'update', 'edit', 'edit-installed', 'edit-unverified', 'edit-rate-limited', 'unlink', 'unlink-absent', 'unlink-on-disk', 'unlink-and-delete', 'already-managed', 'connect', 'connect-unchanged' ), true )

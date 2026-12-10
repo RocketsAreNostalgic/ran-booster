@@ -171,7 +171,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 					$unavailable_review_url = add_query_arg(
 						array(
 							'page'    => $package_view->get_page_slug(),
-							'package' => $unavailable_identifier,
+							'package' => rawurlencode( $unavailable_identifier ),
 						) + array_map( 'rawurlencode', $package_return_args ?? array() ),
 						$package_admin_url
 					);

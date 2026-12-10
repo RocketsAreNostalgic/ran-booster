@@ -1255,7 +1255,7 @@ final class PackagePagePresenter {
 			add_query_arg(
 				array(
 					'page'    => $this->page_slug,
-					'package' => (string) $package->get_identifier(),
+					'package' => rawurlencode( (string) $package->get_identifier() ),
 				),
 				$this->get_admin_url()
 			),

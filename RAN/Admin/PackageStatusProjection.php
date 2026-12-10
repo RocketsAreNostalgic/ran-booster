@@ -880,7 +880,7 @@ final class PackageStatusProjection {
 		$edit_url = add_query_arg(
 			array(
 				'page'    => $package_view->get_page_slug(),
-				'package' => $package_identifier,
+				'package' => rawurlencode( $package_identifier ),
 			) + array_map( 'rawurlencode', $package_return_args ),
 			$package_admin_url
 		);
@@ -1282,7 +1282,7 @@ final class PackageStatusProjection {
 		$settings_url               = add_query_arg(
 			array(
 				'page'    => $package_view->get_page_slug(),
-				'package' => $identifier_value,
+				'package' => rawurlencode( $identifier_value ),
 			) + $encoded_return_args,
 			$admin_url
 		);

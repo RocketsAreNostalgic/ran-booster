@@ -788,6 +788,8 @@
 	> summary
 	.ran-booster-section__title {
 	font-size: inherit;
+	font-weight: inherit;
+	line-height: inherit;
 }
 
 .ran-booster-admin

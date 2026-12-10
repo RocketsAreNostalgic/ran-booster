@@ -758,3 +758,41 @@ test('deep-link child anchors keep their opened section highlighted on load and 
 		assert.equal(fixture.links[1].getAttribute('aria-current'), 'location');
 	}
 });
+
+test('top-level deep-link section hashes keep their opened section highlighted on initial load and popstate', () => {
+	for (const optIn of [false, true]) {
+		const fixture = createFixture({ hash: '#second', optIn });
+		fixture.first.rect = { top: 200, bottom: 250 };
+		fixture.second.rect = { top: 520, bottom: 1200 };
+		fixture.windowListeners.get('root:toggle')?.({
+			type: 'toggle',
+			target: fixture.first,
+		});
+		fixture.windowListeners.get('root:toggle')?.({
+			type: 'toggle',
+			target: fixture.second,
+		});
+		fixture.flush();
+
+		assert.equal(fixture.second.open, true);
+		assert.equal(fixture.first.open, false);
+		assert.equal(fixture.links[0].hasAttribute('aria-current'), false);
+		assert.equal(fixture.links[1].getAttribute('aria-current'), 'location');
+
+		fixture.window.location.hash = '#first';
+		fixture.windowListeners.get('popstate')?.();
+		fixture.flush();
+		assert.equal(fixture.first.open, true);
+		assert.equal(fixture.second.open, false);
+		assert.equal(fixture.links[0].getAttribute('aria-current'), 'location');
+		assert.equal(fixture.links[1].hasAttribute('aria-current'), false);
+
+		fixture.window.location.hash = '#second';
+		fixture.windowListeners.get('popstate')?.();
+		fixture.flush();
+		assert.equal(fixture.second.open, true);
+		assert.equal(fixture.first.open, false);
+		assert.equal(fixture.links[0].hasAttribute('aria-current'), false);
+		assert.equal(fixture.links[1].getAttribute('aria-current'), 'location');
+	}
+});

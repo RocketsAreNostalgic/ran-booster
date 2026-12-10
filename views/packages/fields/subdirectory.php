@@ -41,7 +41,7 @@ $subdirectory_autofocus  = $has_error
 
 ?>
 <?php if ( $package_field_grid ) { ?>
-	<div class="ran-booster-settings-field">
+	<div class="ran-booster-settings-field ran-booster-settings-field--wide">
 		<label for="ran-booster-repository-subdirectory"><?php esc_html_e( 'Repository subdirectory', 'ran-booster' ); ?></label>
 <?php } else { ?>
 	<tr>

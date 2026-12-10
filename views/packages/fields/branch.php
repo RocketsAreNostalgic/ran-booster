@@ -147,7 +147,7 @@ $branch_autofocus            = $has_branch_error
 
 ?>
 <?php if ( $package_field_grid ) { ?>
-	<div class="ran-booster-settings-field" data-ran-booster-branch-field data-ran-booster-branch-context="<?php echo esc_attr( $branch_context ); ?>" data-ran-booster-branch-package-type="<?php echo esc_attr( $branch_package_type ); ?>">
+	<div class="ran-booster-settings-field ran-booster-settings-field--wide" data-ran-booster-branch-field data-ran-booster-branch-context="<?php echo esc_attr( $branch_context ); ?>" data-ran-booster-branch-package-type="<?php echo esc_attr( $branch_package_type ); ?>">
 		<label for="ran-booster-repository-branch"><?php esc_html_e( 'Repository branch', 'ran-booster' ); ?></label>
 <?php } else { ?>
 	<tr data-ran-booster-branch-field data-ran-booster-branch-context="<?php echo esc_attr( $branch_context ); ?>" data-ran-booster-branch-package-type="<?php echo esc_attr( $branch_package_type ); ?>">

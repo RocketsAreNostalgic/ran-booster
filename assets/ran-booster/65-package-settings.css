@@ -1141,6 +1141,13 @@
 		grid-template-columns: minmax(0, 1fr);
 	}
 
+	.ran-booster-admin
+		.ran-booster-settings-field
+		.ran-booster-branch-field__row
+		.ran-booster-branch-input {
+		flex-basis: 100%;
+	}
+
 	.ran-booster-admin .ran-booster-readiness-item {
 		grid-template-columns: var(--ran-booster-space-20) minmax(0, 1fr);
 	}

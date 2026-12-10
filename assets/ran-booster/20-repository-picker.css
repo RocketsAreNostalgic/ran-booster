@@ -171,14 +171,18 @@
 .ran-booster-branch-field__row {
 	display: flex;
 	flex-wrap: wrap;
-	align-items: center;
+	align-items: stretch;
 	gap: var(--ran-booster-space-8);
 }
 
 .ran-booster-branch-field__row .ran-booster-branch-input {
-	flex: 1 1 16rem;
+	flex: 1 1 10rem;
 	min-inline-size: 0;
-	max-inline-size: 24rem;
+	max-inline-size: none;
+}
+
+.ran-booster-branch-field__row .ran-wp-ui-button {
+	flex: 0 0 auto;
 }
 
 .ran-booster-branch-lookup__status {

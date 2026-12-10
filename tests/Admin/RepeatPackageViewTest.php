@@ -3364,6 +3364,131 @@ final class RepeatPackageViewTest extends TestCase {
 		}
 	}
 
+	public function test_connect_select_renders_inside_repository_section_before_provider_on_create_and_never_on_edit(): void {
+		foreach ( array( PackagePagePresenter::plugin(), PackagePagePresenter::theme() ) as $package_view ) {
+			$package_provider_settings = $this->provider_settings( true );
+			$explicit_provider         = false;
+			$open_repository_picker    = false;
+			$connect_choices           = array(
+				'choices' => array(
+					array(
+						'identifier'         => 'plugin' === $package_view->get_type() ? 'my-plugin/my-plugin.php' : 'my-theme',
+						'name'               => 'Installed Example',
+						'eligible'           => true,
+						'reason'             => '',
+						'provider'           => 'gh',
+						'repository'         => 'owner/example',
+						'suggest_provider'   => '',
+						'suggest_repository' => '',
+						'working_copy'       => '',
+					),
+				),
+				'managed' => array(),
+			);
+
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+			$create_html = (string) ob_get_clean();
+
+			self::assertSame(
+				1,
+				preg_match(
+					'/<section\b[^>]*aria-labelledby="ran-booster-package-configuration-heading"[^>]*>.*?<\/section>/s',
+					$create_html,
+					$section_matches
+				),
+				'Create view must render the Repository section.'
+			);
+			self::assertTrue( array_key_exists( 0, $section_matches ) );
+			$repository_section = $section_matches[0];
+
+			self::assertStringContainsString(
+				'class="ran-booster-settings-field ran-booster-settings-field--wide ran-booster-package-connect"',
+				$repository_section
+			);
+			self::assertSame(
+				1,
+				substr_count( $repository_section, 'ran-booster-settings-fields' ),
+				'Connect must sit directly in the Repository grid without a nested .ran-booster-settings-fields wrapper.'
+			);
+			self::assertStringContainsString( 'data-ran-booster-connect ', $repository_section );
+			self::assertStringContainsString( 'data-ran-booster-connect-type="' . $package_view->get_type() . '"', $repository_section );
+			self::assertStringContainsString( 'data-ran-booster-connect-docs-url=', $repository_section );
+			self::assertStringContainsString( 'data-ran-booster-connect-managed=', $repository_section );
+			self::assertStringContainsString( 'id="ran-booster-connect"', $repository_section );
+			self::assertStringContainsString( 'id="ran-booster-connect-help"', $repository_section );
+			self::assertStringContainsString( 'id="ran-booster-connect-working-copy"', $repository_section );
+
+			$connect_pos  = strpos( $repository_section, 'id="ran-booster-connect"' );
+			$provider_pos = strpos( $repository_section, 'id="ran-booster-provider"' );
+			self::assertIsInt( $connect_pos );
+			self::assertIsInt( $provider_pos );
+			self::assertLessThan( $provider_pos, $connect_pos, 'Connect must render before Git provider inside the Repository card.' );
+
+			// Edit mode must never render the Connect control, even if connect data is present in caller scope.
+			$package        = $this->package( $package_view );
+			$package_source = array(
+				'current_source'     => 'branch',
+				'view_source'        => 'branch',
+				'source_unavailable' => false,
+				'choices'            => array(),
+			);
+			$connect_data   = $connect_choices;
+
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+			$edit_html = (string) ob_get_clean();
+			unset( $connect_data );
+
+			self::assertStringNotContainsString( 'data-ran-booster-connect', $edit_html );
+			self::assertStringNotContainsString( 'id="ran-booster-connect"', $edit_html );
+			self::assertStringNotContainsString( 'ran-booster-package-connect', $edit_html );
+		}
+	}
+
+	public function test_branch_and_subdirectory_fields_render_full_width_on_create_and_edit(): void {
+		$branch_pattern       = '/<div class="ran-booster-settings-field ran-booster-settings-field--wide" data-ran-booster-branch-field\b[^>]*>\s*<label for="ran-booster-repository-branch">/';
+		$subdirectory_pattern = '/<div class="ran-booster-settings-field ran-booster-settings-field--wide">\s*<label for="ran-booster-repository-subdirectory">/';
+
+		foreach ( array( PackagePagePresenter::plugin(), PackagePagePresenter::theme() ) as $package_view ) {
+			$package_provider_settings = $this->provider_settings( true );
+			$explicit_provider         = false;
+			$open_repository_picker    = false;
+
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+			$create_html = (string) ob_get_clean();
+
+			self::assertMatchesRegularExpression( $branch_pattern, $create_html, 'Install view branch field must be full-width.' );
+			self::assertMatchesRegularExpression( $subdirectory_pattern, $create_html, 'Install view subdirectory field must be full-width.' );
+			$create_branch_pos = strpos( $create_html, 'id="ran-booster-repository-branch"' );
+			$create_subdir_pos = strpos( $create_html, 'id="ran-booster-repository-subdirectory"' );
+			self::assertIsInt( $create_branch_pos );
+			self::assertIsInt( $create_subdir_pos );
+			self::assertLessThan( $create_subdir_pos, $create_branch_pos );
+
+			$package        = $this->package( $package_view );
+			$package_source = array(
+				'current_source'     => 'branch',
+				'view_source'        => 'branch',
+				'source_unavailable' => false,
+				'choices'            => array(),
+			);
+
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
+			$edit_html = (string) ob_get_clean();
+
+			self::assertMatchesRegularExpression( $branch_pattern, $edit_html, 'Edit view branch field must be full-width.' );
+			self::assertMatchesRegularExpression( $subdirectory_pattern, $edit_html, 'Edit view subdirectory field must be full-width.' );
+			$edit_branch_pos = strpos( $edit_html, 'id="ran-booster-repository-branch"' );
+			$edit_subdir_pos = strpos( $edit_html, 'id="ran-booster-repository-subdirectory"' );
+			self::assertIsInt( $edit_branch_pos );
+			self::assertIsInt( $edit_subdir_pos );
+			self::assertLessThan( $edit_subdir_pos, $edit_branch_pos );
+		}
+	}
+
 	private function action_group_by_class( string $html, string $css_class ): string {
 		self::assertMatchesRegularExpression( '/<div[^>]*class="[^"]*' . preg_quote( $css_class, '/' ) . '[^"]*"[^>]*>.*?<\/div>/s', $html );
 		preg_match( '/<div[^>]*class="[^"]*' . preg_quote( $css_class, '/' ) . '[^"]*"[^>]*>.*?<\/div>/s', $html, $matches );

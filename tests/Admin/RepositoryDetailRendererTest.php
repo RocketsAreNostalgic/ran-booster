@@ -120,8 +120,10 @@ final class RepositoryDetailRendererTest extends TestCase {
 		self::assertStringContainsString( '<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1">owner/shared</h2>', $html );
 		self::assertStringContainsString( 'data-ran-booster-badge-intent="none">GitHub</span>', $html );
 
-		// Conflicting sources warning notice preserved.
-		self::assertStringContainsString( 'Conflicting sources.', $html );
+		// Conflicting sources warning notice uses static Notice title and description parts.
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Conflicting sources.</div>', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>Review the package settings before using release workflow.</p></div>', $html );
+		self::assertStringNotContainsString( '<p><strong>Conflicting sources.</strong>', $html );
 
 		// Card 1: Packages (n) read-only description sits in the header above the table, Package cell drops code identifier, Updates StatusBadge linked to #ran-booster-deployment-policy, Parent of active preserved, no Save updates or selects.
 		self::assertStringContainsString( '<h3 id="ran-booster-repository-packages-heading">Packages (2)</h3>', $html );

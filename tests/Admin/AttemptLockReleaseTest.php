@@ -168,6 +168,26 @@ final class AttemptLockReleaseTest extends TestCase {
 		self::assertStringNotContainsString( $later, implode( "\n", $logged ) );
 	}
 
+	public function test_restoration_uncertain_notice_renders_heading_in_title_part_preserving_aria_labelledby(): void {
+		$this->database->rows = array(
+			array_replace(
+				self::attempt_row(),
+				array(
+					'state'        => 'needs_attention',
+					'outcome_code' => 'restoration_uncertain',
+				)
+			),
+		);
+
+		$html = $this->render();
+
+		self::assertMatchesRegularExpression(
+			'~<section aria-labelledby="ran-booster-historical-uncertainty-heading">\s*<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">\s*<h4 id="ran-booster-historical-uncertainty-heading" class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Before you retry</h4>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>Check that the package is present,~',
+			$html
+		);
+		self::assertStringNotContainsString( '<h4 id="ran-booster-historical-uncertainty-heading">Before you retry</h4>', $html );
+	}
+
 	private function render(): string {
 		$_GET                   = array(
 			'attempt'   => (string) self::ATTEMPT,

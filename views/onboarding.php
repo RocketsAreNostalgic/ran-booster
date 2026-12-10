@@ -148,16 +148,21 @@ $has_overview_attention        = $overview_inventory_incomplete
 
 		<?php if ( ! empty( $onboarding_local_development_notice ) ) { ?>
 			<?php $local_development_docs_url = ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster&tab=documentation#ran-booster-file-protection'; ?>
-			<div class="notice notice-info inline is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-development-safety data-ran-booster-notice-state="<?php echo esc_attr( \RAN\Admin\DevelopmentSafetyNoticeController::ONBOARDING_NOTICE_STATE ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-				<p><strong><?php esc_html_e( 'Nice, looks like you’re building the next big thing.', 'ran-booster' ); ?></strong> <?php esc_html_e( 'This is a local site, so Push-to-Deploy from your Git provider can’t reach it. Manual installs and release updates still work. Be sure to turn updates off for anything you’re editing, so Booster doesn’t overwrite your changes.', 'ran-booster' ); ?> <a href="<?php echo esc_url( $local_development_docs_url ); ?>"><?php esc_html_e( 'Learn about local development', 'ran-booster' ); ?></a></p>
-				<?php
-				if ( isset( $core_self_update_development_notice ) && $core_self_update_development_notice instanceof \RAN\Admin\CoreSelfUpdateDevelopmentNotice ) {
-					$core_self_update_development_notice->render_local_fact();
-				}
-				?>
-			</div>
-			<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text"><?php esc_html_e( 'Dismiss this notice.', 'ran-booster' ); ?></span></button>
-			<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?>
+			<div class="notice notice-info inline is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-development-safety data-ran-booster-notice-state="<?php echo esc_attr( \RAN\Admin\DevelopmentSafetyNoticeController::ONBOARDING_NOTICE_STATE ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info">
+				<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'Nice, looks like you’re building the next big thing.', 'ran-booster' ); ?></div>
+				<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+					<p><?php esc_html_e( 'This is a local site, so Push-to-Deploy from your Git provider can’t reach it. Manual installs and release updates still work. Be sure to turn updates off for anything you’re editing, so Booster doesn’t overwrite your changes.', 'ran-booster' ); ?></p>
+					<?php
+					if ( isset( $core_self_update_development_notice ) && $core_self_update_development_notice instanceof \RAN\Admin\CoreSelfUpdateDevelopmentNotice ) {
+						$core_self_update_development_notice->render_local_fact();
+					}
+					?>
+				</div>
+				<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>
+					<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="<?php echo esc_url( $local_development_docs_url ); ?>"><?php esc_html_e( 'Learn about local development', 'ran-booster' ); ?></a>
+				</div>
+				<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text"><?php esc_html_e( 'Dismiss this notice.', 'ran-booster' ); ?></span></button>
+				<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?>
 			</div>
 		<?php } ?>
 

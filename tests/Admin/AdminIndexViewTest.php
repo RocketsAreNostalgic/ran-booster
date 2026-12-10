@@ -208,10 +208,12 @@ final class AdminIndexViewTest extends TestCase {
 		self::assertSame( 1, substr_count( $overview, 'data-ran-booster-development-safety' ) );
 		self::assertSame( 1, substr_count( $overview, '<template id="ran-booster-notice-icons">' ) );
 		self::assertStringContainsString( 'class="notice notice-info inline is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-development-safety', $overview );
-		self::assertStringContainsString( 'data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>', $overview );
+		self::assertMatchesRegularExpression( '~data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info">\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Nice, looks like you’re building the next big thing\.</div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>~', $overview );
 		self::assertStringContainsString( 'data-ran-booster-notice-state="local-development-onboarding-v1"', $overview );
 		self::assertStringNotContainsString( 'Local development detected', $overview );
-		self::assertStringContainsString( '<p><strong>Nice, looks like you’re building the next big thing.</strong> This is a local site, so Push-to-Deploy from your Git provider can’t reach it. Manual installs and release updates still work. Be sure to turn updates off for anything you’re editing, so Booster doesn’t overwrite your changes. <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=documentation#ran-booster-file-protection">Learn about local development</a></p>', $overview );
+		self::assertStringContainsString( '<p>This is a local site, so Push-to-Deploy from your Git provider can’t reach it. Manual installs and release updates still work. Be sure to turn updates off for anything you’re editing, so Booster doesn’t overwrite your changes.</p>', $overview );
+		self::assertMatchesRegularExpression( '~<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>\s*<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="https://example\.test/wp-admin/admin\.php\?page=ran-booster&amp;tab=documentation#ran-booster-file-protection">Learn about local development</a>\s*</div>~', $overview );
+		self::assertStringNotContainsString( '<p><strong>Nice, looks like you’re building the next big thing.</strong>', $overview );
 		// The onboarding slot sits below the Welcome band and above Get started.
 		$welcome_position = strpos( $overview, 'class="ran-booster-onboarding__welcome"' );
 		$heading_position = strpos( $overview, 'id="ran-booster-onboarding-heading"' );
@@ -224,8 +226,8 @@ final class AdminIndexViewTest extends TestCase {
 		self::assertLessThan( $heading_position, $welcome_position );
 		self::assertLessThan( $slot_position, $heading_position );
 		self::assertLessThan( $step_position, $slot_position );
-		// The dismiss button is the notice's own grid item, after the description and before the icon.
-		self::assertMatchesRegularExpression( '~</p>\s*</div>\s*<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text">[^<]+</span></button>\s*<svg class="ran-wp-ui-notice__icon"~', $overview );
+		// The dismiss button is the notice's own grid item, after the actions and before the icon.
+		self::assertMatchesRegularExpression( '~</div>\s*<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>.*?</div>\s*<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text">[^<]+</span></button>\s*<svg class="ran-wp-ui-notice__icon"~s', $overview );
 		self::assertStringContainsString( 'Core updates are disabled to protect this source checkout.', $overview );
 		self::assertStringNotContainsString( 'data-ran-booster-core-development-notice', $overview );
 		self::assertStringContainsString( 'tab=documentation#ran-booster-file-protection', $overview );

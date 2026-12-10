@@ -241,7 +241,8 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 			// One element: the progress notice carries the key; no container item repeats it and no second live region is added.
 			self::assertStringContainsString( 'data-feedback-key="bulk_update_queue" class="notice notice-' . $type . ' inline is-dismissible', $html, $type );
 			self::assertStringContainsString( 'data-ran-booster-update-summary', $html, $type );
-			self::assertStringContainsString( '<p><a class="ran-booster-feedback__activity" href="' . esc_url( $activity ) . '">View Activity</a></p>', $html, $type );
+			self::assertStringContainsString( '<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions><a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link ran-booster-feedback__activity" href="' . esc_url( $activity ) . '">View Activity</a></div>', $html, $type );
+			self::assertStringNotContainsString( '<p><a class="ran-booster-feedback__activity"', $html, $type );
 			self::assertSame( 1, substr_count( $html, 'Queued 2 plugins' ), $type );
 			self::assertStringNotContainsString( 'data-ran-booster-feedback>', $html, $type );
 			self::assertStringNotContainsString( 'role=', $html, $type );

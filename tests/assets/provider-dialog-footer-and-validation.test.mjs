@@ -1476,6 +1476,11 @@ test('credential editor validates with ValidityIndicator, preserves aria-describ
 test('webhook secret dialog validates with ValidityIndicator, preserves guidance aria-describedby, and clears on Generate or input', () => {
 	const h = createHarness({ withDialogRuntime: true });
 	h.webhookTrigger.dispatchEvent(new Event('click', { cancelable: true }));
+	assert.equal(
+		h.webhookForm.querySelector('.ran-booster-webhook-target-label')
+			?.textContent,
+		'Owner (required)'
+	);
 
 	// Label filled, target filled, secret too short -> single ValidityIndicator under Secret.
 	h.webhookLabelInput.value = 'Org secret';

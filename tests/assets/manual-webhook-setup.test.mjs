@@ -100,6 +100,7 @@ function setupManualSetupFixture({
 	initialValue = 'saved:wh_1',
 	inline = false,
 	readOnly = false,
+	serverSecretError = '',
 	options = [
 		{ value: 'saved:wh_1', dataset: {} },
 		{
@@ -162,6 +163,13 @@ function setupManualSetupFixture({
 	const secretInput = createElement('input', {
 		attributes: {
 			'data-error-target': 'ran-booster-manual-webhook-secret-error',
+			...(serverSecretError
+				? {
+						'aria-invalid': 'true',
+						'aria-describedby':
+							'ran-booster-manual-webhook-secret-error ran-booster-manual-webhook-secret-guidance',
+					}
+				: {}),
 		},
 		dataset: { copyValue: 'trim' },
 	});
@@ -215,8 +223,9 @@ function setupManualSetupFixture({
 
 	const errorIndicator = createElement('p');
 	errorIndicator.id = 'ran-booster-manual-webhook-secret-error';
-	errorIndicator.hidden = true;
+	errorIndicator.hidden = !serverSecretError;
 	const errorText = createElement('span');
+	errorText.textContent = serverSecretError;
 	errorIndicator.querySelector = (sel) => (sel === 'span' ? errorText : null);
 
 	const errorRegion = createElement('div');
@@ -640,5 +649,41 @@ test('Manual setup rejects short secrets on submit and keeps eye/copy disabled w
 	});
 	assert.equal(prevented, true);
 	assert.equal(fixture.errorIndicator.hidden, false);
+	assert.equal(fixture.secretInput.getAttribute('aria-invalid'), 'true');
 	assert.match(fixture.errorText.textContent, /32 and 512/);
+
+	// Typing into the secret input clears the shown field error.
+	fixture.secretInput.value = 'a'.repeat(32);
+	fixture.secretInput.dispatchEvent({ type: 'input' });
+	assert.equal(fixture.errorIndicator.hidden, true);
+	assert.equal(fixture.secretInput.getAttribute('aria-invalid'), null);
+	assert.equal(fixture.errorText.textContent, '');
+});
+
+test('Inline manual setup preserves a server-rendered ValidityIndicator error on load until the secret changes', () => {
+	const fixture = setupManualSetupFixture({
+		inline: true,
+		initialValue: '__new__',
+		serverSecretError: 'Enter the webhook secret.',
+		options: [
+			{
+				value: '__new__',
+				dataset: { profileId: '', profileLabel: 'owner/repo' },
+			},
+		],
+	});
+
+	assert.equal(fixture.errorIndicator.hidden, false);
+	assert.equal(fixture.errorText.textContent, 'Enter the webhook secret.');
+	assert.equal(fixture.secretInput.getAttribute('aria-invalid'), 'true');
+	assert.equal(fixture.secretInput.value, '');
+
+	fixture.secretInput.value = 'x'.repeat(32);
+	fixture.secretInput.dispatchEvent({ type: 'input' });
+	assert.equal(fixture.errorIndicator.hidden, true);
+	assert.equal(fixture.secretInput.getAttribute('aria-invalid'), null);
+	assert.equal(
+		fixture.secretInput.getAttribute('aria-describedby'),
+		'ran-booster-manual-webhook-secret-guidance'
+	);
 });

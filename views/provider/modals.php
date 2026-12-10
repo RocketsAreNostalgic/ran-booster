@@ -125,7 +125,7 @@ if ( $has_credential_settings && ! $credentials_read_only ) {
 					<p class="description" data-ran-booster-provider-trust-notice><?php echo esc_html( $provider_trust_notice ); ?></p>
 				<?php } ?>
 				<div class="ran-booster-credential-modal__field">
-					<label><?php esc_html_e( 'Label', 'ran-booster' ); ?> <input id="ran-booster-access-label" type="text" name="ran_booster[label]" value="<?php echo esc_attr( $credential_form['label'] ); ?>" class="regular-text" required placeholder="<?php esc_attr_e( 'e.g. Deployment access', 'ran-booster' ); ?>" data-error-target="ran-booster-access-label-error"<?php echo '' !== $access_label_error ? ' aria-invalid="true" aria-describedby="ran-booster-access-label-error"' : ''; ?><?php echo 'label' === $credential_first_error_field ? ' autofocus' : ''; ?>></label>
+					<label><?php esc_html_e( 'Label (required)', 'ran-booster' ); ?> <input id="ran-booster-access-label" type="text" name="ran_booster[label]" value="<?php echo esc_attr( $credential_form['label'] ); ?>" class="regular-text" required placeholder="<?php esc_attr_e( 'e.g. Deployment access', 'ran-booster' ); ?>" data-error-target="ran-booster-access-label-error"<?php echo '' !== $access_label_error ? ' aria-invalid="true" aria-describedby="ran-booster-access-label-error"' : ''; ?><?php echo 'label' === $credential_first_error_field ? ' autofocus' : ''; ?>></label>
 					<?php $render_validity_indicator( 'ran-booster-access-label-error', 'label', $access_label_error ); ?>
 				</div>
 				<p class="description" data-credential-native-help><?php esc_html_e( 'Complete the fields for your chosen credential type. Other credential fields are ignored.', 'ran-booster' ); ?></p>
@@ -160,9 +160,16 @@ if ( $has_credential_settings && ! $credentials_read_only ) {
 					$config_error_id  = $config_id . '-error';
 					$config_help_id   = '' !== $field['description'] ? $config_id . '-help' : '';
 					$config_described = trim( ( '' !== $config_error ? $config_error_id . ' ' : '' ) . $config_help_id );
+					$config_label     = $field['required']
+						? sprintf(
+							/* translators: %s: required field label. */
+							__( '%s (required)', 'ran-booster' ),
+							$field['label']
+						)
+						: $field['label'];
 					?>
 					<div class="ran-booster-credential-modal__field ran-booster-credential-config-field" data-kinds="<?php echo esc_attr( $kinds ); ?>" data-required="<?php echo $field['required'] ? '1' : '0'; ?>">
-						<label><?php echo esc_html( $field['label'] ); ?> <input id="<?php echo esc_attr( $config_id ); ?>" type="<?php echo esc_attr( $field['type'] ); ?>" name="ran_booster[configuration][<?php echo esc_attr( $field['key'] ); ?>]" class="regular-text" autocapitalize="none" spellcheck="false" placeholder="<?php echo esc_attr( $field['placeholder'] ); ?>" value="<?php echo esc_attr( $credential_form['configuration'][ $field['key'] ] ?? '' ); ?>" data-error-target="<?php echo esc_attr( $config_error_id ); ?>"<?php echo '' !== $config_described ? ' aria-describedby="' . esc_attr( $config_described ) . '"' : ''; ?><?php echo '' !== $config_error ? ' aria-invalid="true"' : ''; ?><?php echo $config_error_key === $credential_first_error_field ? ' autofocus' : ''; ?>></label>
+						<label><?php echo esc_html( $config_label ); ?> <input id="<?php echo esc_attr( $config_id ); ?>" type="<?php echo esc_attr( $field['type'] ); ?>" name="ran_booster[configuration][<?php echo esc_attr( $field['key'] ); ?>]" class="regular-text" autocapitalize="none" spellcheck="false" placeholder="<?php echo esc_attr( $field['placeholder'] ); ?>" value="<?php echo esc_attr( $credential_form['configuration'][ $field['key'] ] ?? '' ); ?>" data-error-target="<?php echo esc_attr( $config_error_id ); ?>"<?php echo '' !== $config_described ? ' aria-describedby="' . esc_attr( $config_described ) . '"' : ''; ?><?php echo '' !== $config_error ? ' aria-invalid="true"' : ''; ?><?php echo $config_error_key === $credential_first_error_field ? ' autofocus' : ''; ?>></label>
 						<?php $render_validity_indicator( $config_error_id, $config_error_key, $config_error ); ?>
 						<?php if ( '' !== $field['description'] ) { ?>
 							<span id="<?php echo esc_attr( $config_help_id ); ?>" class="description"><?php echo esc_html( $field['description'] ); ?></span>
@@ -180,7 +187,7 @@ if ( $has_credential_settings && ! $credentials_read_only ) {
 						<button type="button" class="wp-hide-pw ran-booster-portability__password-visibility" data-access-secret-visibility data-show-label="<?php esc_attr_e( 'Show credential secret', 'ran-booster' ); ?>" data-hide-label="<?php esc_attr_e( 'Hide credential secret', 'ran-booster' ); ?>" aria-controls="ran-booster-access-secret" aria-label="<?php esc_attr_e( 'Show credential secret', 'ran-booster' ); ?>" aria-pressed="false" title="<?php esc_attr_e( 'Show credential secret', 'ran-booster' ); ?>" hidden disabled><span class="dashicons dashicons-visibility" data-access-secret-visibility-icon aria-hidden="true"></span></button>
 					</span>
 					<?php $render_validity_indicator( 'ran-booster-access-secret-error', 'secret', $access_secret_error ); ?>
-					<span id="ran-booster-access-secret-help" class="screen-reader-text ran-booster-secret-help" data-access-secret-help data-add-message="<?php esc_attr_e( 'Required when adding.', 'ran-booster' ); ?>" data-edit-message="<?php esc_attr_e( 'A credential secret is already saved. Leave this field unchanged to keep it, or enter a replacement.', 'ran-booster' ); ?>" data-replace-message="<?php esc_attr_e( 'Enter a new credential secret to replace the saved one.', 'ran-booster' ); ?>"><?php echo esc_html( $access_secret_help_text ); ?></span>
+					<span id="ran-booster-access-secret-help" class="description ran-booster-secret-help" data-access-secret-help data-add-message="<?php esc_attr_e( 'Required when adding.', 'ran-booster' ); ?>" data-edit-message="<?php esc_attr_e( 'A credential secret is already saved. Leave this field unchanged to keep it, or enter a replacement.', 'ran-booster' ); ?>" data-replace-message="<?php esc_attr_e( 'Enter a new credential secret to replace the saved one.', 'ran-booster' ); ?>"><?php echo esc_html( $access_secret_help_text ); ?></span>
 				</div>
 				<?php if ( $shows_storage_setup_note ) { ?>
 					<p class="description" data-ran-booster-storage-setup-note<?php echo '' === $credential_form['id'] ? '' : ' hidden'; ?>><?php esc_html_e( 'Booster will create encrypted storage for credentials and add one line to wp-config.php.', 'ran-booster' ); ?></p>
@@ -254,7 +261,7 @@ if ( $has_webhook_settings && ! $credentials_read_only ) {
 			<input type="hidden" name="ran_booster[provider]" value="<?php echo esc_attr( $provider['code'] ); ?>">
 			<input type="hidden" name="ran_booster[id]" value="">
 			<div class="ran-booster-credential-modal__field">
-				<label><?php esc_html_e( 'Label', 'ran-booster' ); ?> <input id="ran-booster-webhook-label" type="text" name="ran_booster[label]" class="regular-text" required placeholder="<?php esc_attr_e( 'e.g. Organisation webhooks', 'ran-booster' ); ?>" data-error-target="ran-booster-webhook-label-error"></label>
+				<label><?php esc_html_e( 'Label (required)', 'ran-booster' ); ?> <input id="ran-booster-webhook-label" type="text" name="ran_booster[label]" class="regular-text" required placeholder="<?php esc_attr_e( 'e.g. Organisation webhooks', 'ran-booster' ); ?>" data-error-target="ran-booster-webhook-label-error"></label>
 				<?php $render_validity_indicator( 'ran-booster-webhook-label-error', 'label' ); ?>
 			</div>
 			<div class="ran-booster-credential-modal__field">
@@ -266,7 +273,7 @@ if ( $has_webhook_settings && ! $credentials_read_only ) {
 				<?php $render_validity_indicator( 'ran-booster-webhook-scope-error', 'scope' ); ?>
 			</div>
 			<div class="ran-booster-credential-modal__field ran-booster-webhook-target-field" hidden>
-				<label><span class="ran-booster-webhook-target-label"><?php esc_html_e( 'Target', 'ran-booster' ); ?></span>
+				<label><span class="ran-booster-webhook-target-label"><?php esc_html_e( 'Target (required)', 'ran-booster' ); ?></span>
 					<select id="ran-booster-webhook-target" name="ran_booster[target]" class="regular-text" data-webhook-target data-error-target="ran-booster-webhook-target-error" aria-describedby="ran-booster-webhook-target-help">
 						<optgroup label="<?php esc_attr_e( 'Managed owners', 'ran-booster' ); ?>" data-webhook-target-options="owner">
 							<option value="" disabled><?php echo esc_html( empty( $managed_repositories['owners'] ) ? __( 'No managed owners available', 'ran-booster' ) : __( 'Choose a managed owner', 'ran-booster' ) ); ?></option>

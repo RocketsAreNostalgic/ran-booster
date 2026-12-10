@@ -96,7 +96,7 @@ final class PortabilityViewTest extends TestCase {
 		self::assertStringContainsString( 'id="ran-booster-portability-export-credential-details" class="ran-booster-portability__credential-details"', $html );
 		self::assertStringContainsString( 'name="password" type="password" minlength="20" maxlength="256"', $html );
 		self::assertStringContainsString( 'name="password_confirmation" type="password" minlength="20" maxlength="256"', $html );
-		self::assertStringContainsString( 'data-portability-export-form', $html );
+		self::assertStringContainsString( 'novalidate data-portability-export-form', $html );
 		self::assertStringContainsString( 'data-portability-export-message hidden', $html );
 		self::assertStringContainsString( '<p data-portability-preview-message hidden></p>', $html );
 		self::assertStringContainsString( '<div data-portability-apply-results></div>', $html );
@@ -124,21 +124,30 @@ final class PortabilityViewTest extends TestCase {
 		self::assertStringContainsString( 'data-generation-failed-message=', $html );
 		self::assertStringContainsString( 'data-copy-failed-message=', $html );
 		self::assertStringContainsString( 'id="ran-booster-portability-password-validation"', $html );
-		self::assertStringContainsString( 'class="notice notice-warning inline ran-booster-portability__password-validation ran-wp-ui-notice ran-wp-ui-box-sizing is-warning"', $html );
+		self::assertStringContainsString( 'class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid ran-booster-portability__password-validation"', $html );
 		self::assertStringContainsString( 'data-required-message="Choose a Blueprint password before exporting credentials."', $html );
+		self::assertStringContainsString( 'data-weak-message="Use 20 to 256 characters with at least 10 distinct characters, or generate a password."', $html );
 		self::assertStringContainsString( 'data-mismatch-message="The passwords do not match. Nothing was exported."', $html );
-		self::assertStringContainsString( 'role="alert" hidden', $html );
 		self::assertStringContainsString( 'data-portability-password-validation-message', $html );
-		self::assertStringContainsString( 'aria-describedby="ran-booster-portability-password-guidance ran-booster-portability-password-validation"', $html );
-		self::assertStringContainsString( 'aria-describedby="ran-booster-portability-password-validation"', $html );
+		self::assertStringContainsString( 'id="ran-booster-portability-password-confirmation-error"', $html );
+		self::assertStringContainsString( 'aria-describedby="ran-booster-portability-password-guidance" data-error-target="ran-booster-portability-password-validation"', $html );
+		self::assertStringContainsString( 'data-error-target="ran-booster-portability-password-confirmation-error"', $html );
+		self::assertLessThan(
+			strpos( $html, 'id="ran-booster-portability-password-guidance"' ),
+			strpos( $html, 'id="ran-booster-portability-password-validation"' )
+		);
 		self::assertStringContainsString( 'Only transfer this Blueprint between sites you control.', $html );
 		self::assertStringContainsString( 'Booster doesn’t store this password; without it the Blueprint cannot be opened.', $html );
-		self::assertStringContainsString( 'for="ran-booster-portability-file"', $html );
+		self::assertStringContainsString( 'for="ran-booster-portability-file">Blueprint ZIP (required)</label>', $html );
+		self::assertStringContainsString( 'data-error-target="ran-booster-portability-file-error"', $html );
+		self::assertStringContainsString( 'id="ran-booster-portability-file-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid"', $html );
 		self::assertStringContainsString( 'for="ran-booster-portability-import-password"', $html );
+		self::assertStringContainsString( 'data-error-target="ran-booster-portability-import-password-error"', $html );
+		self::assertStringContainsString( 'id="ran-booster-portability-import-password-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid"', $html );
 		self::assertStringContainsString( 'accept="application/zip,application/x-zip-compressed,.zip"', $html );
 		self::assertStringContainsString( 'name="action" value="ran_booster_export_blueprint"', $html );
 		self::assertStringContainsString( 'name="action" value="ran_booster_preview_blueprint"', $html );
-		self::assertStringContainsString( 'data-portability-preview', $html );
+		self::assertStringContainsString( 'novalidate data-portability-preview', $html );
 		self::assertStringContainsString( 'data-portability-apply-nonce=', $html );
 		self::assertStringContainsString( 'type="submit" class="ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-solid ran-booster-portability__progress-button" data-portability-preview-submit', $html );
 		self::assertStringContainsString( 'data-idle-label="Review Blueprint"', $html );

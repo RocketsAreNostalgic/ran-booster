@@ -59,7 +59,19 @@ final class PackageIndexWorkingCopyBadgeTest extends TestCase {
 		self::assertSame( 1.0, $xpath->evaluate( 'count((' . $rows . ')[2]//p[contains(@class, "ran-booster-package-row__update-state")]/*[contains(@class, "ran-wp-ui-badge")][2][normalize-space()="Working copy" and contains(@class, "is-medium-intent")])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count((' . $rows . ')[2]//p[contains(@class, "ran-booster-package-row__update-state")]/*[contains(@class, "ran-wp-ui-badge")][normalize-space()="Paused"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count((' . $rows . ')[3]//p[contains(@class, "ran-booster-package-row__update-state")]/*[contains(@class, "ran-wp-ui-badge")])' ) );
-		self::assertSame( 2, substr_count( $html, 'Working copy' ) );
+		self::assertSame( 2.0, $xpath->evaluate( 'count(' . $rows . '//p[contains(@class, "ran-booster-package-row__update-state")]/*[contains(@class, "ran-wp-ui-badge") and normalize-space()="Working copy"])' ) );
+		self::assertSame(
+			'Working copy: Booster never overwrites these files. Updates are off.',
+			trim( (string) $xpath->evaluate( 'string((' . $rows . ')[1]//p[contains(@class, "ran-booster-package-row__status-line")][1])' ) )
+		);
+		self::assertSame(
+			'Working copy: Booster never overwrites these files. Updates are off.',
+			trim( (string) $xpath->evaluate( 'string((' . $rows . ')[2]//p[contains(@class, "ran-booster-package-row__status-line")][1])' ) )
+		);
+		self::assertSame(
+			'Manual: use Reinstall when you\'re ready.',
+			trim( (string) $xpath->evaluate( 'string((' . $rows . ')[3]//p[contains(@class, "ran-booster-package-row__status-line")][1])' ) )
+		);
 	}
 
 	public function test_working_copy_badge_renders_on_package_edit_heading_only_for_a_working_copy(): void {

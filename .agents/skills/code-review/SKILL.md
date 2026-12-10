@@ -159,15 +159,27 @@ RAN repositories use Conventional Commits as the organization-wide history basel
 - PR titles intended for squash merge should also be Conventional Commit compatible.
 - Repository-specific release/versioning rules may further constrain type, scope, or breaking-change notation.
 
-Treat a non-conforming subject as required when repository history or merge automation depends on it; otherwise flag it before merge so final history remains consistent.
+Treat a non-conforming subject as Significant (blocking) when repository history or merge automation depends on it; otherwise flag it as Minor before merge so final history remains consistent.
 
 ## Finding severity and approval
 
-- **Critical:** blocks merge for a security vulnerability, data-loss risk, broken behavior, or similarly severe issue.
-- **Required:** must be addressed before merge.
-- **Optional / Consider:** worthwhile but non-blocking.
-- **Nit:** minor polish; optional, especially where automated tooling is authoritative.
-- **FYI:** context only.
+Every review brief and every reviewer must prioritise findings against the product's actual operating scale:
+
+> Categorise findings into **Critical**, **Significant**, **Minor**, and **Theoretical**. Estimate the likelihood of occurrence in a production system with fewer than 100 users. The product is targeting **SMB, Small Agencies, and Solo Devs**, not Enterprise level.
+
+- **Critical (blocks merge):** security vulnerability, trust-boundary violation, data-loss risk, broken core flow, or silent failure.
+- **Significant (blocks merge):** material correctness, accessibility, contract, or UX defect realistically reachable for SMB, Small Agency, or Solo Dev sites (<100 users).
+- **Minor (non-blocking):** small polish, narrow edge case, or low-impact rough edge. Never blocks merge and must not drive speculative abstractions.
+- **Theoretical (non-blocking):** unlikely edge case, enterprise-scale concurrency concern, or future-proofing worry with negligible likelihood at <100 users. Never blocks merge.
+
+**Non-weakening guardrail:** the `<100`-user SMB, Small Agency, and Solo Dev lens calibrates operational scale, enterprise-only scenarios, and speculative complexity — it never weakens security, trust-boundary, or verification rigor. Security vulnerabilities, trust-boundary violations (missing nonce or capability checks, unescaped output, injection, archive or identity integrity bypasses), data-loss risks, and broken repository contracts always remain **Critical** or **Significant** regardless of user count.
+
+### Triaging non-blocking findings
+
+In the review output, explicitly recommend a disposition for every **Minor** and **Theoretical** finding rather than either silently dropping all of them or mechanically filing everything:
+
+- **Drop as too minor:** cosmetic nits, theoretical-only scenarios, or negligible-impact items at `<100` users — record the disposition briefly and move on without opening an issue.
+- **Recommend capturing as a GitHub issue:** real but non-blocking UX, maintainability, or edge-case rough edges worth fixing in a future pass — recommend a focused GitHub issue (referencing the PR or commit) in the review output so it can be scheduled deliberately instead of stalling the current PR; do not file issues unilaterally from a read-only review (create the issue only when the maintainer or caller authorizes it).
 
 Lead with high-leverage findings and give concrete locations, impact, and remedies. Approve only when the exact reviewed revision satisfies its intent, follows project conventions, clearly improves or preserves code health, and has credible verification evidence.
 
@@ -180,11 +192,11 @@ For free-form Markdown reviews, a useful fallback is:
 ```markdown
 ## Review summary
 
-### Required findings
-- [Critical/Required finding with location, impact, and remedy]
+### Blocking findings (Critical / Significant)
+- [Critical|Significant] [Finding with location, impact, <100-user likelihood, and minimal remedy]
 
-### Optional improvements
-- [Optional/Nit finding]
+### Non-blocking findings (Minor / Theoretical)
+- [Minor|Theoretical] [Finding with location, <100-user likelihood, and triage recommendation: drop as too minor OR capture as GitHub issue]
 
 ### Verification
 - Base SHA: [...]
@@ -196,4 +208,4 @@ For free-form Markdown reviews, a useful fallback is:
 - Approve / Request changes
 ```
 
-When there are no required findings, say so explicitly and still record the exact reviewed base/head pair, tested tree/worktree identity, and verification evidence.
+When there are no blocking findings, say so explicitly and still record the exact reviewed base/head pair, tested tree/worktree identity, and verification evidence.

@@ -110,6 +110,9 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	protected function tearDown(): void {
 		$this->stop_log_capture();
 		WordPressUpdaterLock::take_refusal();
+		ProviderProfileAdminController::take_field_errors( 'fixture' );
+		ProviderProfileAdminController::take_pending_confirm( 'fixture' );
+		ProviderProfileAdminController::take_webhook_failure( 'fixture' );
 		if ( $this->replaced_database ) {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the database boundary replaced by hold_updater_lock().
 			$GLOBALS['wpdb'] = $this->previous_database;
@@ -508,7 +511,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$_GET['view']         = str_contains( $request['action'], 'access' ) ? 'credentials' : 'signing-secrets';
 		$_POST['ran_booster'] = $request;
 
-		if ( 'save-access-profile' === $request['action'] ) {
+		if ( in_array( $request['action'], array( 'save-access-profile', 'save-webhook-profile' ), true ) ) {
 			$message = $this->native_failure( $dashboard, $interaction, $this->dispatcher( $dashboard, $this->secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore() ) );
 			self::assertSame( $expected_message, $message );
 			self::assertStringNotContainsString( 'secret-canary', $message );
@@ -2036,8 +2039,8 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 	public function test_closed_webhook_input_failure_remains_actionable_and_never_reflects_the_secret(): void {
 		$interaction = new CapturingProviderProfileInteraction();
-		$dashboard   = $this->createMock( Dashboard::class );
-		$dashboard->expects( self::once() )->method( 'add_failure_message' );
+		$dashboard   = $this->getMockBuilder( Dashboard::class )->disableOriginalConstructor()->onlyMethods( array( 'add_message' ) )->getMock();
+		$dashboard->expects( self::never() )->method( 'add_message' );
 		$before = $this->secrets->webhook_profiles( 'fixture' );
 
 		$_POST['ran_booster'] = array(
@@ -2050,7 +2053,9 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 		$_GET['view']         = 'signing-secrets';
 
-		$response = $interaction->dispatch(
+		$message = $this->native_failure(
+			$dashboard,
+			$interaction,
 			$this->dispatcher(
 				$dashboard,
 				$this->secrets,
@@ -2059,13 +2064,18 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			)
 		);
 
-		self::assertThat( $response, self::logicalNot( self::isNull() ) );
-		self::assertSame( 'validation_failure', $response->kind );
 		self::assertSame(
 			'A webhook secret already exists for this owner or repository. Edit the existing secret instead.',
-			$response->feedback_message
+			$message
 		);
-		self::assertStringNotContainsString( 'secret-canary', $response->feedback_message );
+		self::assertStringNotContainsString( 'secret-canary', $message );
+		$pending = ProviderProfileAdminController::take_webhook_failure( 'fixture' );
+		self::assertIsArray( $pending );
+		self::assertSame(
+			array( 'target' => 'A webhook secret already exists for this owner or repository. Edit the existing secret instead.' ),
+			$pending['field_errors']
+		);
+		self::assertStringNotContainsString( 'secret-canary', (string) wp_json_encode( $pending ) );
 		self::assertSame( $before, $this->secrets->webhook_profiles( 'fixture' ) );
 	}
 
@@ -2135,7 +2145,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		// The provider no longer offers owner scope and the limit falls back to 16.
 		$secrets = SecretsFileTestFactory::create( $this->path, array(), $policies );
 		self::assertCount( 17, $secrets->webhook_profiles( 'fixture' ) );
-		$dashboard    = $this->createMock( Dashboard::class );
+		$dashboard    = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
 		$_GET['view'] = 'signing-secrets';
 		$save         = array(
 			'action'   => 'save-webhook-profile',
@@ -2154,16 +2164,27 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'site/site.php' => $package ) );
 		$themes = $this->createStub( ThemeRepository::class );
 		$themes->method( 'all_deployment_themes' )->willReturn( array() );
-		$dispatch = function ( array $request ) use ( $dashboard, $secrets, $plugins, $themes ) {
+		$dispatch         = function ( array $request ) use ( $dashboard, $secrets, $plugins, $themes ) {
 			$_POST['ran_booster'] = $request;
 			$interaction          = new CapturingProviderProfileInteraction();
 
 			return $interaction->dispatch( $this->dispatcher( $dashboard, $secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore(), plugins: $plugins, themes: $themes ) );
 		};
+		$dispatch_refusal = function ( array $request ) use ( $scopes, $secrets, $plugins, $themes, $dispatch ): string {
+			if ( array() === $scopes ) {
+				$_POST['ran_booster'] = $request;
+				$native_dashboard     = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+				$native_interaction   = new CapturingProviderProfileInteraction();
 
-		$refused = $dispatch( $save );
-		self::assertSame( 'validation_failure', $refused->kind );
-		self::assertSame( $refused_copy, $refused->feedback_message, 'No owner advice, and no save without a listed scope.' );
+				return $this->native_failure( $native_dashboard, $native_interaction, $this->dispatcher( $native_dashboard, $secrets, $native_interaction, new InMemoryPublicRepositoryLookupProfileStore(), plugins: $plugins, themes: $themes ) );
+			}
+			$refused = $dispatch( $request );
+			self::assertSame( 'validation_failure', $refused->kind );
+
+			return $refused->feedback_message;
+		};
+
+		self::assertSame( $refused_copy, $dispatch_refusal( $save ), 'No owner advice, and no save without a listed scope.' );
 
 		$deleted = $dispatch(
 			array(
@@ -2177,8 +2198,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertCount( 16, $secrets->webhook_profiles( 'fixture' ) );
 		self::assertCount( 16, $secrets->webhook_materials( 'fixture', intake: true ), 'Deliveries verify again once the count is back within the limit.' );
 
-		$still_full = $dispatch( $save );
-		self::assertSame( $refused_copy, $still_full->feedback_message, 'Adding stays refused at the limit.' );
+		self::assertSame( $refused_copy, $dispatch_refusal( $save ), 'Adding stays refused at the limit.' );
 	}
 
 	public function test_unexpected_webhook_storage_failure_keeps_only_generic_response_copy(): void {
@@ -2308,6 +2328,104 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertStringNotContainsString( 'DROP-ME', $html );
 		self::assertStringContainsString( 'name="_wpnonce"', $html );
 		self::assertCount( 1, $this->secrets->credential_profiles( 'fixture' ) );
+	}
+
+	public function test_native_webhook_field_failures_capture_safe_draft_and_secret_errors_inline(): void {
+		$policies        = new ProviderSecretPolicyCatalog();
+		$this->providers = new ProviderRegistry(
+			array(
+				$this->provider(
+					array(
+						new WebhookScopeMetadata( 'owner', 'Owner', true, 'Owner' ),
+						new WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository' ),
+					)
+				),
+			),
+			$policies
+		);
+		$secrets         = SecretsFileTestFactory::create( $this->path, array(), $policies );
+		$package         = $this->fixture_package( 'acme/site', 'R_site' );
+		$plugins         = $this->createStub( PluginRepository::class );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'site/site.php' => $package ) );
+		$themes = $this->createStub( ThemeRepository::class );
+		$themes->method( 'all_deployment_themes' )->willReturn( array() );
+
+		$cases = array(
+			'missing new secret'   => array(
+				array(
+					'action'   => 'save-webhook-profile',
+					'provider' => 'fixture',
+					'id'       => '',
+					'label'    => 'acme/site',
+					'scope'    => 'repository',
+					'target'   => 'acme/site',
+					'secret'   => '',
+				),
+				'secret',
+				'Enter the webhook secret.',
+			),
+			'short invalid secret' => array(
+				array(
+					'action'   => 'save-webhook-profile',
+					'provider' => 'fixture',
+					'id'       => '',
+					'label'    => 'acme/site',
+					'scope'    => 'repository',
+					'target'   => 'acme/site',
+					'secret'   => 'too-short-canary',
+				),
+				'secret',
+				'Enter a webhook secret containing 32 to 512 bytes without control characters.',
+			),
+			'unmanaged target'     => array(
+				array(
+					'action'   => 'save-webhook-profile',
+					'provider' => 'fixture',
+					'id'       => '',
+					'label'    => 'Other hook',
+					'scope'    => 'repository',
+					'target'   => 'other/unmanaged',
+					'secret'   => 'secret-canary-webhook-value-long-enough-1234',
+				),
+				'target',
+				'Choose a managed repository with exactly one stable Git provider identity before creating a repository-scoped webhook secret.',
+			),
+		);
+
+		foreach ( $cases as $name => $case ) {
+			$payload              = $case[0];
+			$expected_field       = $case[1];
+			$expected_error       = $case[2];
+			$dashboard            = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+			$interaction          = new CapturingProviderProfileInteraction();
+			$_GET                 = array(
+				'page' => 'ran-booster',
+				'tab'  => 'fixture',
+				'view' => 'signing-secrets',
+			);
+			$_POST['ran_booster'] = $payload;
+			$dispatcher           = $this->dispatcher(
+				$dashboard,
+				$secrets,
+				$interaction,
+				new InMemoryPublicRepositoryLookupProfileStore(),
+				plugins: $plugins,
+				themes: $themes
+			);
+
+			$message = $this->native_failure( $dashboard, $interaction, $dispatcher );
+			self::assertSame( $expected_error, $message, $name );
+
+			$pending = ProviderProfileAdminController::take_webhook_failure( 'fixture' );
+			self::assertIsArray( $pending, $name );
+			self::assertSame( $payload['id'], $pending['id'], $name );
+			self::assertSame( $payload['label'], $pending['label'], $name );
+			self::assertSame( $payload['scope'], $pending['scope'], $name );
+			self::assertSame( $payload['target'], $pending['target'], $name );
+			self::assertSame( array( $expected_field => $expected_error ), $pending['field_errors'], $name );
+			self::assertStringNotContainsString( 'canary', (string) wp_json_encode( $pending ), $name );
+			self::assertNull( ProviderProfileAdminController::take_webhook_failure( 'fixture' ), $name );
+		}
 	}
 
 	/** @return iterable<string, array{string, bool}> */

@@ -2881,7 +2881,7 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringNotContainsString( 'ran-booster-provider-management-table--access', $html );
 		self::assertStringContainsString( 'id="ran-booster-webhook-secrets-heading" class="ran-booster-section__title">Webhook secrets</h4>', $push_html );
 		self::assertStringContainsString( 'Webhook secrets verify repository webhook deliveries.', $push_html );
-		self::assertStringContainsString( 'data-modal="webhook">Add webhook secret</button>', $push_html );
+		self::assertStringContainsString( 'data-modal="webhook">Add webhook secret</a>', $push_html );
 		self::assertGreaterThan( strpos( $push_html, 'id="ran-booster-repository-integrations-heading"' ), strpos( $push_html, 'id="ran-booster-webhook-secrets-heading"' ) );
 		self::assertSame( 0, substr_count( $push_html, 'Manage webhook secrets' ) );
 		self::assertStringContainsString( 'id="ran-booster-repository-integrations-heading" class="ran-booster-section__title">Repository integrations</h3>', $html );
@@ -4880,7 +4880,7 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'id="ran-booster-provider-profile-region"', $html );
 		self::assertStringContainsString( '<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1">Webhook secrets</h2>', $html );
 		self::assertStringContainsString( 'Manage the webhook secrets that verify Bitbucket webhook deliveries.', $html );
-		self::assertStringContainsString( '>Add webhook secret</button>', $html );
+		self::assertStringContainsString( '>Add webhook secret</a>', $html );
 		self::assertStringContainsString( 'ran-booster-provider-management-table--webhook', $html );
 		self::assertStringContainsString( '<strong>Workspace hook</strong>', $html );
 		self::assertStringContainsString( '<span>Owner · <span class="ran-booster-usage-list__locator-part">workspace</span></span>', $html );
@@ -4928,7 +4928,7 @@ final class TroubleshootingViewTest extends TestCase {
 
 			$this->assert_flat_profile_layout( $html );
 			self::assertStringContainsString( 'credentials' === $provider_view ? 'No credentials match the current filters.' : 'No webhook secrets match the current filters.', $html );
-			self::assertStringContainsString( 'credentials' === $provider_view ? '>Add credential</a>' : '>Add webhook secret</button>', $html );
+			self::assertStringContainsString( 'credentials' === $provider_view ? '>Add credential</a>' : '>Add webhook secret</a>', $html );
 		}
 	}
 
@@ -4948,7 +4948,7 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $section . '[contains(@class,"ran-booster-panel")])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $section . '/preceding-sibling::header[contains(@class,"ran-booster-action-row")]/div/h2[@id="ran-booster-provider-heading"][@tabindex="-1"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $section . '//h2[@id="ran-booster-provider-heading"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $section . '/preceding-sibling::header/*[(self::a and @data-modal="access" and contains(@href,"add_credential=1")) or (self::button and @data-modal="webhook")])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $section . '/preceding-sibling::header/*[(self::a and @data-modal="access" and contains(@href,"add_credential=1")) or (self::a and @data-modal="webhook" and contains(@href,"add_webhook_secret=1"))])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $section . '/div[@class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"]/div[@class="ran-booster-card__content"]/div[@class="ran-booster-collection"]/div[@class="ran-booster-collection__toolbar"]/form[@class="ran-booster-provider-list-controls"]/ancestor::div[@class="ran-booster-collection"]/div[@class="ran-booster-data-table-wrap"]/table[contains(concat(" ", @class, " ")," ran-booster-provider-management-table ")][not(contains(@class,"--rows"))])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $section . '//form[@class="ran-booster-provider-list-controls"]//button[@type="submit" and contains(@class,"is-neutral is-outline") and text()="Search"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $section . '//table[contains(@class,"widefat") or contains(@class,"striped")])' ) );

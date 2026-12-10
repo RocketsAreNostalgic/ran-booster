@@ -33,6 +33,20 @@ class ProviderProfileAdminController {
 	private static array $pending_field_errors = array();
 	/** @var array<string, array{kind: string, id: string}> */
 	private static array $pending_confirm = array();
+	/**
+	 * Pending native (non-HTMX) webhook-secret failure state for the current POST render.
+	 * Never stores secret material or nonces.
+	 *
+	 * @var array<string, array{
+	 *     id: string,
+	 *     label: string,
+	 *     scope: string,
+	 *     target: string,
+	 *     error: string,
+	 *     field_errors: array<string, string>
+	 * }>
+	 */
+	private static array $pending_webhook_failure = array();
 
 	/** @return array<string, string> */
 	public static function take_field_errors( string $provider ): array {
@@ -46,6 +60,25 @@ class ProviderProfileAdminController {
 	public static function take_pending_confirm( string $provider ): ?array {
 		$pending = self::$pending_confirm[ $provider ] ?? null;
 		unset( self::$pending_confirm[ $provider ] );
+
+		return $pending;
+	}
+
+	/**
+	 * Consume the pending native webhook-secret failure state for one provider, if any.
+	 *
+	 * @return array{
+	 *     id: string,
+	 *     label: string,
+	 *     scope: string,
+	 *     target: string,
+	 *     error: string,
+	 *     field_errors: array<string, string>
+	 * }|null
+	 */
+	public static function take_webhook_failure( string $provider ): ?array {
+		$pending = self::$pending_webhook_failure[ $provider ] ?? null;
+		unset( self::$pending_webhook_failure[ $provider ] );
 
 		return $pending;
 	}
@@ -138,7 +171,7 @@ class ProviderProfileAdminController {
 				$this->complete_mutation( $message, $interaction_request );
 			}
 		} catch ( \Throwable $exception ) {
-			$this->profile_failure( $action, $interaction_request, $exception, $provider, $id );
+			$this->profile_failure( $action, $interaction_request, $exception, $provider, $id, $request );
 			return;
 		}
 		if ( null !== $return_url ) {
@@ -596,14 +629,20 @@ class ProviderProfileAdminController {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 			throw new CredentialRequestException( __( 'Enter the webhook secret.', 'ran-booster' ), field: 'secret' );
 		}
+		if ( '' !== $secret && ( strlen( $secret ) < 32 || strlen( $secret ) > 512 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $secret ) ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+			throw new CredentialRequestException( __( 'Enter a webhook secret containing 32 to 512 bytes without control characters.', 'ran-booster' ), field: 'secret' );
+		}
 		$authority_id = '';
-		if ( 'repository' === $scope ) {
-
-			$authority_id = $this->webhook_authorities->resolve( $provider, $normalizer->get_webhook_policy(), $target );
-
-		} elseif ( 'owner' === $scope && $scope_metadata->requires_managed_target ) {
-
-			$target = $this->webhook_authorities->resolve_owner( $provider, $target );
+		try {
+			if ( 'repository' === $scope ) {
+				$authority_id = $this->webhook_authorities->resolve( $provider, $normalizer->get_webhook_policy(), $target );
+			} elseif ( 'owner' === $scope && $scope_metadata->requires_managed_target ) {
+				$target = $this->webhook_authorities->resolve_owner( $provider, $target );
+			}
+		} catch ( CredentialRequestException $failure ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+			throw new CredentialRequestException( $failure->getMessage(), $failure->getCode(), $failure, $failure->field ?? 'target' );
 		}
 		$value_changed   = false;
 		$storage_created = false;
@@ -1053,12 +1092,14 @@ class ProviderProfileAdminController {
 		}
 		$this->interaction->respond_to_provider_profile_success( $request, $message );
 	}
+	/** @param array<string, mixed> $submitted_request Untrusted request fields, sanitized before capture. */
 	private function profile_failure(
 		string $action,
 		?SignedAdminInteractionRequest $request,
 		\Throwable $exception,
 		?ProviderCode $provider = null,
-		?string $id = null
+		?string $id = null,
+		array $submitted_request = array()
 	): void {
 		$storage_unavailable = $exception instanceof SecretsStorageUnavailable;
 		$actionable_error    = $storage_unavailable
@@ -1076,6 +1117,20 @@ class ProviderProfileAdminController {
 				self::$pending_field_errors[ $provider->value ] = array( $exception->field => $error );
 			}
 			return;
+		}
+		if ( 'save-webhook-profile' === $action && ! $htmx_request && $provider instanceof ProviderCode ) {
+			$field = $this->failure_field( $exception );
+			if ( null !== $field ) {
+				self::$pending_webhook_failure[ $provider->value ] = array(
+					'id'           => $id ?? '',
+					'label'        => is_string( $submitted_request['label'] ?? null ) ? sanitize_text_field( wp_unslash( $submitted_request['label'] ) ) : '',
+					'scope'        => is_string( $submitted_request['scope'] ?? null ) ? sanitize_key( wp_unslash( $submitted_request['scope'] ) ) : '',
+					'target'       => is_string( $submitted_request['target'] ?? null ) ? sanitize_text_field( wp_unslash( $submitted_request['target'] ) ) : '',
+					'error'        => $error,
+					'field_errors' => array( $field => $error ),
+				);
+				return;
+			}
 		}
 		if ( 'delete-access-profile' === $action
 			&& ! $htmx_request
@@ -1158,6 +1213,21 @@ class ProviderProfileAdminController {
 			)
 		);
 		return $error;
+	}
+	private function failure_field( \Throwable $exception ): ?string {
+		if ( $exception instanceof CredentialRequestException ) {
+			return $exception->field;
+		}
+		if ( $exception instanceof InvalidWebhookInput ) {
+			return match ( $exception->reason ) {
+				InvalidWebhookInput::INVALID_SECRET   => 'secret',
+				InvalidWebhookInput::INVALID_TARGET,
+				InvalidWebhookInput::DUPLICATE_TARGET => 'target',
+				default                               => null,
+			};
+		}
+
+		return null;
 	}
 	private function input_error( \Throwable $exception ): ?string {
 		return $exception instanceof CredentialRequestException

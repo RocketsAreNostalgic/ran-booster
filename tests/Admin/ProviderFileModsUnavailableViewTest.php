@@ -934,7 +934,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 
 		self::assertStringContainsString( '<span>1 of 16 secrets</span>', $html, 'The read-only constant secret sits outside the stored limit.' );
 		self::assertStringNotContainsString( 'ran-booster-secret-page-size', $html );
-		self::assertStringContainsString( 'data-modal="webhook">Add webhook secret</button>', $html );
+		self::assertStringContainsString( 'data-modal="webhook">Add webhook secret</a>', $html );
 		self::assertStringNotContainsString( 'ran-booster-webhook-capacity-note', $html );
 	}
 
@@ -948,8 +948,8 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertStringNotContainsString( 'ran-booster-secret-page-size', $html );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-webhook-capacity-note" and contains(., "Limit of 16 webhook secrets reached.") and contains(., "shared owner secret")])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-webhook-capacity-note" and normalize-space(.)="Add webhook secret"])' ) );
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[not(@disabled) and normalize-space(.)="Add webhook secret"])' ) );
-		self::assertSame( 16.0, $xpath->evaluate( 'count(//button[not(@disabled) and normalize-space(.)="Edit"])' ), 'Saved secrets stay editable at the limit.' );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[not(@disabled) and normalize-space(.)="Add webhook secret"] | //a[normalize-space(.)="Add webhook secret"])' ) );
+		self::assertSame( 16.0, $xpath->evaluate( 'count(//a[@data-modal="webhook" and normalize-space(.)="Edit"])' ), 'Saved secrets stay editable at the limit.' );
 	}
 
 	public function test_capacity_counts_saved_secrets_whose_scope_the_provider_no_longer_lists(): void {
@@ -1112,7 +1112,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertStringContainsString( '<span>21 of 25 secrets</span>', $html );
 		self::assertStringContainsString( '<label for="ran-booster-secret-page-size">Rows</label>', $html );
 		self::assertStringContainsString( 'Page 1 of 2', $html );
-		self::assertStringContainsString( 'data-modal="webhook">Add webhook secret</button>', $html );
+		self::assertStringContainsString( 'data-modal="webhook">Add webhook secret</a>', $html );
 	}
 
 	public function test_dashboard_storage_summary_reports_file_mods_policy_without_overview_provisioning_keys(): void {

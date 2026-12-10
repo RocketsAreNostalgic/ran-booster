@@ -116,7 +116,7 @@ final class PortabilityViewTest extends TestCase {
 		self::assertStringContainsString( 'ran-booster-copy-value__icon', $html );
 		self::assertStringContainsString( 'ran-booster-copy-value__check', $html );
 		self::assertStringContainsString( 'stroke-linecap="round"', $html );
-		self::assertStringContainsString( 'Use 20 to 256 characters with at least 10 distinct characters, or generate a password.', $html );
+		self::assertStringContainsString( '<span id="ran-booster-portability-password-guidance" class="description ran-booster-portability__password-guidance">Use 20 to 256 characters with at least 10 distinct characters, or generate a password.</span>', $html );
 		self::assertStringContainsString( 'data-copy-value-status', $html );
 		self::assertStringContainsString( 'role="status" aria-live="polite" aria-atomic="true"', $html );
 		self::assertStringContainsString( 'data-generated-message=', $html );
@@ -126,7 +126,7 @@ final class PortabilityViewTest extends TestCase {
 		self::assertStringContainsString( 'id="ran-booster-portability-password-validation"', $html );
 		self::assertStringContainsString( 'class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid ran-booster-portability__password-validation"', $html );
 		self::assertStringContainsString( 'data-required-message="Choose a Blueprint password before exporting credentials."', $html );
-		self::assertStringContainsString( 'data-weak-message="Use 20 to 256 characters with at least 10 distinct characters, or generate a password."', $html );
+		self::assertStringContainsString( 'data-weak-message="Password is too short or too simple."', $html );
 		self::assertStringContainsString( 'data-mismatch-message="The passwords do not match. Nothing was exported."', $html );
 		self::assertStringContainsString( 'data-portability-password-validation-message', $html );
 		self::assertStringContainsString( 'id="ran-booster-portability-password-confirmation-error"', $html );

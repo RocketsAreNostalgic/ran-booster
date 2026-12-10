@@ -64,10 +64,12 @@ Administration surfaces use a dialog only for:
    place** (for example, adding or editing a credential or webhook secret).
 2. **One decision about one thing that has no natural place on the page** (for
    example, deleting a credential, removing a webhook, deleting a webhook
-   secret, discarding unsaved changes, Review release, Branch Reinstall, or the
+   secret, discarding unsaved changes, Review release, Branch Reinstall, the
    final confirmation of Switch to releases and Switch to branch — owner ruling
    2026-12-09 on `#1652`; Step 1 and Branch readiness stay inline in the card,
-   and server-rendered inline confirmation remains the no-JS fallback).
+   and server-rendered inline confirmation remains the no-JS fallback — or
+   direct branch-to-branch switching on Branch packages — `#1680` / `#1651`,
+   with server-rendered inline confirmation as its no-JS fallback).
 3. **Read-only details that would crowd the page** (for example, Extension
    details, Release setup guide, or Manual setup).
 
@@ -114,12 +116,22 @@ uses the existing mounted `@wordpress/ui` 0.26.0 `Switch` export through
 combined foundation + adapter ceiling (`139,980` raw / `29,900` summed gzip
 bytes; zero new mounted component families).
 
-- **Control and copy (`#1413`):** one switch labelled `"Include preview
-  releases"` (off by default on Stable, on for Preview), with no status badge
-  beside it. Its disclosure summary reads `"Stable track"` or `"Preview track"`
-  (or `"Unknown"` when status is unavailable). Its hint reads `"Adds alpha,
-  beta and release-candidate builds to the releases below and to update
-  offers."`
+- **Control and copy (`#1413`, `#1638` / `#1637`, `#1699`):** one switch
+  labelled `"Include preview releases"` (off by default on Stable, on for
+  Preview) stacked below its label heading across Install Releases, Edit managed
+  Releases and Switch to releases (`#1699`; no horizontal flex override on
+  `.ran-booster-release-track-control`), with an owner-approved inline
+  `StatusBadge` pill (`data-ran-booster-toggle-status`, `role="status"`) beside
+  the switch inside `.ran-booster-settings__switch-row` reading `"Off"` (`none`
+  intent) or `"On"` (`stable` intent tinted with `--wp-admin-theme-color`) as
+  the selection changes on all three surfaces, plus `"Saving…"` (`informational`
+  intent) while submitting on managed Releases edit (`#1638` / `#1637`). Its
+  disclosure summary reads `"Stable track"` or `"Preview track"` (or `"Unknown"`
+  when status is unavailable). On managed Releases edit, its hint reads `"Adds
+  alpha, beta and release-candidate builds to the releases below and to update
+  offers. Saves when changed. Nothing installs until you choose a release."`
+  (in Switch to releases: `"Adds alpha, beta and release-candidate builds to the
+  release offered here and to update offers."`).
 - **Save on change and waiting line:** with JavaScript, toggling the managed
   switch dispatches `ran-booster:ui-switch-update` immediately so the
   controlled `@wordpress/ui` `Switch` stays aligned, submits
@@ -1084,13 +1096,15 @@ by `RAN/Admin/PackageStatusProjection.php`,
   (4) Latest release has one ZIP, (5) ZIP folder matches this plugin/theme,
   (6) Update URI header, (7) Version header matches tag, and (8) Compatible
   with this site.
-- **Count, warnings, fail-closed errors and unreached gates:** The badge counts
-  only the gates shown (`n of 8 ready`, or `n of 7 ready` on the install form)
-  and reads `Ready` only when every shown gate passes with zero warnings.
+- **Count, warnings, fail-closed errors and unreached gates:** The badge always
+  counts only the gates shown (`n of 8 ready`, or `n of 7 ready` on the install
+  form, `#1705`) and uses green (`stable`) intent only when every shown gate
+  passes with zero warnings (`8 of 8 ready` / `7 of 7 ready`).
   Warnings sit in a separate list underneath (`.ran-booster-readiness-warnings`),
-  are never counted, and keep the badge amber (`medium`) so `Ready` never sits
-  above a warning or blocker. Any unrecognised non-empty failure code fails
-  closed on Gate 1 rather than claiming `Ready`. Only `Release not immutable`
+  are never counted, and keep the badge amber (`medium`) so green `stable`
+  intent never sits above a warning or blocker; any gate error uses `high`
+  intent. Any unrecognised non-empty failure code fails closed on Gate 1 rather
+  than reporting ready. Only `Release not immutable`
   is rendered, only when Updates is `Automatic`, only when explicit `false`
   immutability facts are supplied, and never in the switch panel. After the
   first failing gate (or before any check runs), unreached gates use
@@ -1104,8 +1118,9 @@ by `RAN/Admin/PackageStatusProjection.php`,
   webhook requirements or repository identity need attention (no `Ready`
   badge).
 - **Open-by-default with session hold:** Release readiness opens by default
-  when any gate fails, is unreached, or carries a warning, and starts closed
-  when `Ready`. Branch readiness opens by default when `Needs attention` shows
+  when any gate fails, is unreached, or carries a warning (or when a repository
+  identity-confirm notice or changed-repository block applies), and starts
+  closed when all shown gates pass with zero warnings (`8 of 8 ready`). Branch readiness opens by default when `Needs attention` shows
   or **Saved repository** or **Repository subdirectory** fails, and starts
   closed otherwise. Manual toggles are held for the browser session in
   `sessionStorage`, scoped per package and readiness surface
@@ -1616,9 +1631,27 @@ they apply to, and keeps Save and Apply in one predictable place.
     `repository_identity_conflict` applies after a successful check, and a live
     `different` confirmation disables `Review release`, `Update to %s`, and
     `Switch to branch` with `aria-describedby` pointing at that rendered
-    notice; single-package persisted Releases identity mismatch awaits a
-    distinct failure code from `ran/wp-release-updater`. `Check now`, `Save`,
-    and `Stop managing` stay enabled throughout.
+    notice. Single-package Releases identity mismatch
+    (`repository_identity_changed`, `#1705`) is handled across two separate
+    paths: (1) on check completion, when the release updater emits
+    `repository_identity_changed`, `ManagedReleaseTargetRegistrar` records it in
+    Activity and `last_check`, `NativeReleaseTrackingFacade` surfaces it on
+    refresh (including qualifying a matching `release_list_failed` /
+    `candidate_inspection_failed` report from that observation), `SupportReport`
+    preserves it in `last_check_code`, and
+    `PackageStatusProjection::release_readiness()` projects it as a Gate 1
+    (`repository_access`) error (`0 of 8 ready`, `"The live repository no
+    longer matches the saved repository identity."`); and (2) during release
+    inspection, when the provider returns a typed `repository_identity_changed`
+    failure, `NativeReleaseTrackingFacade` returns it in the inspection
+    response so **Review release** displays the exact identity-mismatch
+    explanation without persisting a new last-check record. Live GitHub
+    emission pairs with the `ran/wp-release-updater` `1.0.0-beta.27` /
+    `ran/booster-github-provider` `1.0.0-beta.33` uptake (`#1472` / `#1662`);
+    the currently pinned `1.0.0-beta.26` / `1.0.0-beta.32` stack does not yet
+    emit `repository_identity_changed` live. Mutating-action disabling on
+    Releases continues to follow a live `different` confirmation. `Check now`,
+    `Save`, and `Stop managing` stay enabled throughout.
 12. Push-to-Deploy card footer band
     (`.ran-booster-card-footer.ran-booster-repository-webhook-management__actions`):
     sits at the bottom of the Repository page's **Push-to-Deploy** card with
@@ -1676,13 +1709,15 @@ track. A new screen that needs another exception changes this section first.
 #### Inline Switch to releases and Switch to branch disclosures
 
 On **Branch-managed** package edit screens, the `Branch | Releases` tab bar,
-the old `.ran-booster-source-switch-bar` row, and the separate
-Switch-to-Releases modal dialog are retired (#894 slice 3, #1476). Switching to
-releases lives in an inline compact `CollapsibleCard` disclosure
+the old `.ran-booster-source-switch-bar` row, and the old standalone
+Switch-to-Releases modal dialog are retired (#894 slice 3, #1476). Step 1
+readiness checking and release selection live in an inline compact
+`CollapsibleCard` disclosure
 (`data-ran-booster-ui-disclosure="package-switch-to-releases"`) placed first in
 the Branch Update source stack, directly above **Branch readiness** (fixed
 order: **Switch to releases** → **Branch readiness** → **Branch deployment
-settings** → Update source footer with `Reinstall`):
+settings** → Update source footer with `Reinstall`), while the final switch
+confirmation opens in the shared `@wordpress/ui` `Dialog` (`#1656` / `#1652`):
 
 - **Kept check store (#1476):** `SwitchToReleasesCheckStore` stores the last
   8-gate switch-to-releases readiness check per Branch package in a bounded,
@@ -1700,20 +1735,50 @@ settings** → Update source footer with `Reinstall`):
   the closed heading shows `Switch to releases` alone with no count. After a
   valid check, it shows the kept count and site-formatted date via `wp_date()`,
   for example `7 of 8 ready · checked Dec 2, 2026`.
-- **Opening the panel & Step 1 (check):** Opening with no valid kept result
-  runs the switch-to-releases readiness check automatically via AJAX (or via
-  plain `Check` form submit without JavaScript). Opening with a valid kept
-  result renders it immediately with zero provider requests alongside a
-  `Recheck` button respecting the per-package cooldown. The panel footer band
-  places `Use releases` (primary) and `Cancel` (`outline` neutral) at the start
-  and the secondary `Release setup guide` dialog button at the end
-  (`.ran-booster-switch-panel__footer-end`, with a native `<details>` fallback
-  when JavaScript is off).
-- **Step 2 (confirm inline):** Submitting `Use releases` replaces Step 1 inline
-  inside the same disclosure (with and without JavaScript), showing
-  `Switch to releases?`, installed-to-release versions, any skipped-release
-  fallback note, downgrade warning + required consent checkbox when older,
-  optional same-version reinstall choice, primary confirm submit, and `Cancel`.
+- **Opening the panel & Step 1 (check and release selection):** Opening with no
+  valid kept result runs the switch-to-releases readiness check automatically
+  via AJAX (`ran_booster_release_switch_check`, or via plain `Check` form submit
+  without JavaScript). Opening with a valid kept result renders it immediately
+  with zero readiness-check requests alongside a `Recheck` button respecting the
+  per-package cooldown. Step 1 includes the `"Include preview releases"` toggle
+  with its inline `On`/`Off` `StatusBadge` pill aligned below the heading
+  (`#1638` / `#1637`, `#1699`). With JavaScript (`hide-if-no-js`), Step 1 also
+  renders a native **Release** `<select>` (`#ran-booster-switch-release-select`,
+  `#1663` / `#1658`) populated live via
+  `ran_booster_managed_release_list_candidates` (`view_source=branch`) when the
+  panel first opens, whenever `"Include preview releases"` toggles (which also
+  resets and reruns the readiness check live), and on `Recheck`. The select
+  filters to single-ZIP candidates with a valid SHA-256 on the selected track
+  and preselects the release matching the installed version
+  (`version_relationship === 'same'`) when present (`#1670` / `#1661`), falling
+  back to the latest eligible release (`latest_eligible === true`) or first
+  listed release while keeping an existing same-channel choice across refreshes;
+  without JavaScript, the `<select>` is hidden and `Use releases` evaluates the
+  latest eligible release. The panel footer band places `Use releases` (primary)
+  and `Cancel` (`outline` neutral) at the start and the secondary `Release setup
+  guide` dialog button at the end (`.ran-booster-switch-panel__footer-end`,
+  with a native `<details>` fallback when JavaScript is off).
+- **Step 2 (modal confirmation with checkbox gate; inline no-JS fallback) (`#1656` / `#1652`):**
+  With JavaScript, submitting `Use releases` runs switch preflight
+  (`ran_booster_release_switch_preflight`, passing the chosen `release_id` and
+  `release_tag` when selected) and opens the `"Switch to releases?"` modal in
+  the shared `@wordpress/ui` `Dialog` (`window.ranBoosterOpenDialog`,
+  `size: 'medium'`, `.ran-booster-switch-confirmation-dialog`,
+  `disablePointerDismissal: true`, non-closable while submitting). The dialog
+  shows installed-to-release versions (selected release or latest eligible
+  release), `What changes`, any skipped-release fallback or same-version /
+  downgrade notice, a required consent checkbox (`data-ran-booster-switch-consent`)
+  that keeps the primary confirm button disabled until checked (enforcing
+  `confirm_older_release` server-side on downgrades), any optional matching
+  release target with its own consent checkbox and button when switching to
+  latest, and a standard end-aligned dialog footer (`[Cancel] [Confirm]`).
+  Without JavaScript (or if the shared dialog runtime fails to open after
+  selecting a release), submitting `Use releases` falls back to the
+  server-rendered inline Step 2 confirmation inside
+  `[data-ran-booster-switch-releases-step="confirm"]`, which recomputes the
+  latest eligible release (plus any matching-release target) and still requires
+  checking the native `required` consent checkbox before submitting, alongside
+  `Cancel`.
 - **Open-panel locking & changed-repository disabling:** While **Switch to
   releases** is open, Branch's Update source footer `Reinstall` button and
   **Branch readiness** `Check now` stay visible and disabled
@@ -1723,29 +1788,58 @@ settings** → Update source footer with `Reinstall`):
   Branch package is in the changed-repository state, the `Switch to releases`
   disclosure trigger carries `aria-disabled="true"`, cannot open, and points
   `aria-describedby` at the repository-changed notice ID.
+- **Direct branch-to-branch switching (`#1680` / `#1651`):** On Branch-managed
+  package edit screens (`views/packages/fields/branch.php`), changing the
+  tracked branch (directly or through the inline **List branches** picker when
+  `RepositoryBranchLister` is available) reveals inline `Switch branch` and
+  `Cancel` actions. With JavaScript, submitting `Switch branch` verifies the
+  target branch and opens a `"Switch branch?"` confirmation in the shared
+  `@wordpress/ui` `Dialog` (`window.ranBoosterOpenDialog`,
+  `.ran-booster-switch-confirmation-dialog`, failing closed if the dialog cannot
+  open) gated by the required consent checkbox (`data-ran-booster-switch-consent`).
+  Without JavaScript, submitting `Switch branch` renders an inline confirmation
+  region inside `views/packages/fields/branch.php` with the same summary, native
+  `required` consent checkbox, `Switch branch` submit, and `Cancel`.
 
 On **Releases-managed** package edit screens, the `Branch | Releases` tab bar
-and separate Return-to-Branch modal dialog are removed (#894). Switching back
-to Branch lives in an inline compact `CollapsibleCard` disclosure
+and old standalone Return-to-Branch modal dialog are removed (#894). Step 1
+branch selection and Step 2 inline **Branch readiness** live in an inline
+compact `CollapsibleCard` disclosure
 (`data-ran-booster-ui-disclosure="package-switch-to-branch"`) placed first in
 the Update source stack, directly above **Release readiness** (fixed order:
 **Switch to branch** → **Release readiness** → **Release track** → Update
-source footer):
+source footer), while the final confirmation opens in the shared
+`@wordpress/ui` `Dialog` (`#1656` / `#1652`):
 
 - **Step 1 (choose):** `Target branch` input (blank resolves the repository's
   default branch), **Look up** button using the existing branch-verification
-  endpoint with inline status/error feedback, the retained **Branch
-  readiness** disclosure (`Webhook secret`, `Webhook receiver`, `"Pushes are
-  ignored while Releases is active."`, `Manage webhooks`), and a start-aligned
-  panel footer band with **Use branch** (primary) and **Cancel** (`outline`
-  neutral).
-- **Step 2 (confirm inline):** replaces Step 1 inside the same panel (with
-  and without JavaScript), showing branch and package-build readiness rows,
-  `Switch to Branch?` with **Change branch**, the installed-to-branch version
-  line, `What changes` (including `"New releases are no longer offered as
-  updates on this site."`), same-version or older downgrade note + required
-  downgrade consent checkbox, and a footer band with the primary switch submit
-  button and **Cancel** (`outline` neutral).
+  endpoint with inline status/error feedback, an optional **List branches**
+  button opening the inline filterable branch picker (`.ran-booster-branch-picker`,
+  AJAX with native POST fallback) when the provider implements
+  `RepositoryBranchLister` (`#1680` / `#1651`), and a start-aligned panel footer
+  band with **Use branch** (primary) and **Cancel** (`outline` neutral).
+- **Step 2 (inline Branch readiness + modal confirmation with checkbox gate; inline no-JS fallback) (`#1656` / `#1652`):**
+  With JavaScript, submitting **Use branch** runs preflight
+  (`ran_booster_branch_return_preflight`) and replaces Step 1 inline with the
+  **Branch readiness** list (`Branch`, `Package build`, and the retained webhook
+  readiness rows injected from `<template data-ran-booster-return-webhook-readiness>` —
+  `Webhook secret`, `Webhook receiver`, `"Pushes are ignored while Releases is
+  active."`, `Manage webhooks`) plus a footer band with **Review switch**
+  (primary), **Change branch**, and **Cancel** (`outline` neutral). Clicking
+  **Review switch** opens the final `"Switch to Branch?"` modal in the shared
+  `@wordpress/ui` `Dialog` (`window.ranBoosterOpenDialog`, `size: 'medium'`,
+  `.ran-booster-switch-confirmation-dialog`, `disablePointerDismissal: true`,
+  non-closable while submitting), showing the installed-to-branch version and
+  commit line, `What changes` (including `"New releases are no longer offered as
+  updates on this site."`), the webhook/downgrade notice, the required consent
+  checkbox (`data-ran-booster-switch-consent`, keeping the primary confirm
+  button disabled until checked and enforcing `confirm_older_branch` server-side
+  on downgrades), and an end-aligned dialog footer (`[Cancel] [Switch and
+  update/reinstall/downgrade to %s]`). Without JavaScript (or if the shared
+  dialog runtime is unavailable), Step 2 renders the full confirmation inline
+  inside `[data-ran-booster-return-step="confirm"]` beneath the **Branch
+  readiness** rows with the same summary, notice, native `required` consent
+  checkbox, primary switch submit button, **Change branch**, and **Cancel**.
 - **Open-panel disabling:** while **Switch to branch** is open, the Update
   source footer actions (`Review <version>`, `Update to %s`) and **Release
   readiness** `Check now` stay visible and disabled with a reason tooltip

@@ -793,8 +793,9 @@ stored state. `RepositoryReleaseOneShotAcquirer`,
 `RepositoryReleaseOneShotAcquisition`, `publication_immutable`,
 `provenance_verified` and `RepositoryReleaseAcquisitionRejected::incompatible()`
 are additive preparation for Provider API 16; `RAN_BOOSTER_PROVIDER_API_VERSION`
-remains `15` until Core cuts Provider API 16 (#1472), so existing API 15
-providers remain compatible unchanged.
+remains `15` through `beta.53` and `beta.54` (Strategy X on `#1472`), reserving
+the breaking Provider API 16 / 1.0 freeze for `beta.55` Wave 2 (`#1557` /
+`#1211`), so existing API 15 providers remain compatible unchanged.
 
 The bundled GitHub provider uses the public beta.9 registrar's `releases()`
 source. It maps operation-specific result envelopes into these existing Core
@@ -949,8 +950,9 @@ optional valid `default_branch`, and an optional closed `partial_reason`
 (`limit`, `rate_limit`, `authorization` or `provider`), alongside `is_partial()`
 and `is_default()` helpers. Providers without this capability keep free-text
 branch lookup only. This capability is additive preparation ahead of Provider
-API 16; `RAN_BOOSTER_PROVIDER_API_VERSION` remains `15` until Core cuts Provider
-API 16.
+API 16; `RAN_BOOSTER_PROVIDER_API_VERSION` remains `15` through `beta.53` and
+`beta.54` (Strategy X on `#1472`), reserving the breaking Provider API 16 / 1.0
+freeze for `beta.55` Wave 2 (`#1557` / `#1211`).
 
 Credential-bearing providers implement `ProviderCredentialPolicySupplier` and
 return a provider-owned `ProviderCredentialPolicy`. The policy normalizes the

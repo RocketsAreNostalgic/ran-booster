@@ -1631,16 +1631,21 @@ they apply to, and keeps Save and Apply in one predictable place.
     `repository_identity_conflict` applies after a successful check, and a live
     `different` confirmation disables `Review release`, `Update to %s`, and
     `Switch to branch` with `aria-describedby` pointing at that rendered
-    notice. When emitted by the release updater or returned as a typed failure
-    by the provider, single-package Releases identity mismatch
-    (`repository_identity_changed`) is persisted by
-    `ManagedReleaseTargetRegistrar`, surfaced by `NativeReleaseTrackingFacade`
-    on inspection/preflight and refresh (qualifying matching
-    `release_list_failed` / `candidate_inspection_failed` observations),
-    preserved in `SupportReport` (`last_check_code`), and projected by
-    `PackageStatusProjection::release_readiness()` as a Gate 1
+    notice. Single-package Releases identity mismatch
+    (`repository_identity_changed`, `#1705`) is handled across two separate
+    paths: (1) on check completion, when the release updater emits
+    `repository_identity_changed`, `ManagedReleaseTargetRegistrar` records it in
+    Activity and `last_check`, `NativeReleaseTrackingFacade` surfaces it on
+    refresh (including qualifying a matching `release_list_failed` /
+    `candidate_inspection_failed` report from that observation), `SupportReport`
+    preserves it in `last_check_code`, and
+    `PackageStatusProjection::release_readiness()` projects it as a Gate 1
     (`repository_access`) error (`0 of 8 ready`, `"The live repository no
-    longer matches the saved repository identity."`, `#1705`). Live GitHub
+    longer matches the saved repository identity."`); and (2) during release
+    inspection, when the provider returns a typed `repository_identity_changed`
+    failure, `NativeReleaseTrackingFacade` returns it in the inspection
+    response so **Review release** displays the exact identity-mismatch
+    explanation without persisting a new last-check record. Live GitHub
     emission pairs with the `ran/wp-release-updater` `1.0.0-beta.27` /
     `ran/booster-github-provider` `1.0.0-beta.33` uptake (`#1472` / `#1662`);
     the currently pinned `1.0.0-beta.26` / `1.0.0-beta.32` stack does not yet

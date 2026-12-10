@@ -751,6 +751,7 @@ test('a release that holds the other package type links that Install form, prefi
 			'selectedProvider',
 			'selectedRelease',
 			'isBranchPaused',
+			'isConnecting',
 			'releaseSelect',
 			'releaseFieldError',
 			'releaseFieldErrorText',
@@ -786,6 +787,7 @@ test('a release that holds the other package type links that Install form, prefi
 			() => 'gh',
 			{ id: 'r1', tag: 'v0.3.0', version: '0.3.0' },
 			() => false,
+			() => Boolean(linking === 'connect'),
 			null,
 			{ id: 'error', hidden: true },
 			releaseFieldErrorText,
@@ -834,7 +836,7 @@ test('a release that holds the other package type links that Install form, prefi
 		'ran-booster-plugins-create'
 	);
 
-	for (const linking of ['hidden', 'checkbox']) {
+	for (const linking of ['hidden', 'checkbox', 'connect']) {
 		const connect = run({ type: 'plugin', linking });
 		assert.equal(connect.text, 'This repository holds a theme.');
 		assert.deepEqual(connect.children, []);
@@ -1311,6 +1313,7 @@ test('the Add Releases failure adds the lookup-credential hint only for a retrya
 			const config = { type: 'plugin' };
 			const branchChoice = { getAttribute: () => 'false' };
 			const includesPrereleases = () => false;
+			const isConnecting = () => false;
 			const staticDescription = 'Install from published releases.';
 			const candidates = {}, releaseSelect = { replaceChildren: noop };
 			let selectedRelease = null, userSelectedReleaseId = '', loadedCandidates = [], loadedCandidatesKey = '', loadedRepositoryKey = '', releaseSelected = true;
@@ -1387,6 +1390,8 @@ test('changing the Release select during an in-flight inspect discards the stale
 		let requestSequence = 0;
 		let lastClickedInstallButton = null;
 		const installActions = null;
+		const isConnecting = () => false;
+		const openConnectReleaseDialog = () => {};
 		let selectedRelease = { id: 'r1', tag: 'v1.0.0', version: '1.0.0', channel: 'stable' };
 		${declaration('inspectAndInstallRelease')}
 		return {
@@ -1550,6 +1555,8 @@ test('a stale in-flight check-at-Install inspection cannot restore install autho
 		const clearReleaseFieldError = () => {}, clearInstallErrorNotice = () => {};
 		const showInstallErrorNotice = () => {}, syncBranchCardMeta = () => {};
 		const setInstallSubmitBusy = () => ({ updateLabel() {}, restore: onRestore });
+		const isConnecting = () => false;
+		const openConnectReleaseDialog = () => {};
 		const updateAdvancedSummary = () => {}, isRepositoryFound = () => false, hasSubdirectory = () => false, providerSupported = () => true;
 		const forceBranchForSubdirectory = () => {}, forceBranchForUnsupportedProvider = () => {}, showWaitingForRepository = () => {};
 		${declaration('inspectAndInstallRelease')}
@@ -2704,5 +2711,387 @@ test('syncPreviewToggleBadge updates the sibling On/Off status pill for Install 
 	assert.match(
 		source,
 		/form\.addEventListener\('reset',[\s\S]*syncInstallChannelBadge/
+	);
+});
+
+test('openConnectReleaseDialog renders replace, older-version backup warning, and working-copy link-only modals and forwards exact flags', () => {
+	const makeNode = (tag) => {
+		const attrs = new Map();
+		const listeners = new Map();
+		const node = {
+			tagName: tag.toUpperCase(),
+			className: '',
+			textContent: '',
+			href: '',
+			type: '',
+			hidden: false,
+			disabled: false,
+			required: false,
+			checked: false,
+			parentNode: null,
+			children: [],
+			setAttribute(name, value) {
+				attrs.set(name, String(value));
+			},
+			getAttribute(name) {
+				return attrs.has(name) ? attrs.get(name) : null;
+			},
+			hasAttribute(name) {
+				return attrs.has(name);
+			},
+			appendChild(child) {
+				child.parentNode = this;
+				this.children.push(child);
+				return child;
+			},
+			append(...nodes) {
+				for (const child of nodes) {
+					child.parentNode = this;
+					this.children.push(child);
+				}
+			},
+			replaceChildren(...nodes) {
+				for (const existing of this.children) {
+					existing.parentNode = null;
+				}
+				this.children = [];
+				for (const child of nodes) {
+					child.parentNode = this;
+					this.children.push(child);
+				}
+			},
+			querySelector(selector) {
+				const attrMatch = /^\[([a-z0-9-]+)\]$/.exec(selector);
+				if (!attrMatch) {
+					return null;
+				}
+				const attrName = attrMatch[1];
+				for (const child of this.children) {
+					const found = child.find?.((candidate) =>
+						candidate.hasAttribute?.(attrName)
+					);
+					if (found) {
+						return found;
+					}
+				}
+				return null;
+			},
+			addEventListener(type, listener) {
+				if (!listeners.has(type)) {
+					listeners.set(type, []);
+				}
+				listeners.get(type).push(listener);
+			},
+			dispatch(type) {
+				for (const listener of listeners.get(type) || []) {
+					listener();
+				}
+			},
+			find(predicate) {
+				if (predicate(this)) {
+					return this;
+				}
+				for (const child of this.children) {
+					const match = child?.find?.(predicate);
+					if (match) {
+						return match;
+					}
+				}
+				return null;
+			},
+		};
+		return node;
+	};
+
+	const runModal = ({
+		type = 'plugin',
+		workingCopy = false,
+		isOlder = false,
+		marker = '.git',
+		openDialogMode = 'normal',
+	}) => {
+		const opened = [];
+		const noticeIntents = [];
+		const installCalls = [];
+		const errorNotices = [];
+		const doc = { createElement: makeNode, body: makeNode('body') };
+		const card = makeNode('div');
+		doc.body.appendChild(card);
+		const form = makeNode('form');
+		form.ownerDocument = doc;
+		card.appendChild(form);
+		const selectedOption = {
+			value: type === 'theme' ? 'example' : 'example/example.php',
+			textContent: 'Example Package',
+			getAttribute(name) {
+				return name === 'data-working-copy' ? marker : '';
+			},
+		};
+		const connectWrapper = {
+			getAttribute(name) {
+				return name === 'data-ran-booster-connect-docs-url'
+					? 'https://example.test/docs#local-development'
+					: '';
+			},
+		};
+		const submitter = { focus() {} };
+		const win = {
+			ranBoosterNotice: {
+				create(intent) {
+					noticeIntents.push(intent);
+					const host = makeNode('div');
+					const content = makeNode('div');
+					host.appendChild(content);
+					return { host, content };
+				},
+			},
+		};
+		if (openDialogMode === 'normal') {
+			win.ranBoosterOpenDialog = (trigger, body, options) => {
+				// Match ran-booster-dialog.js: every moved node must already have a parentNode.
+				const moved = [body, options?.footer].filter(Boolean);
+				if (!moved.every((node) => node.parentNode)) {
+					return null;
+				}
+				let closed = false;
+				const handle = {
+					close() {
+						closed = true;
+						options?.onClose?.();
+					},
+				};
+				opened.push({
+					trigger,
+					body,
+					options,
+					bodyParent: body.parentNode,
+					footerParent: options?.footer?.parentNode ?? null,
+					isClosed: () => closed,
+				});
+				return handle;
+			};
+		} else if (openDialogMode === 'returns-null') {
+			win.ranBoosterOpenDialog = () => null;
+		}
+		const fn = Function(
+			'config',
+			'wp',
+			'window',
+			'document',
+			'form',
+			'connectPackageName',
+			'connectWorkingCopyMarker',
+			'connectDocsUrl',
+			'selectedRelease',
+			'setInstallSubmitBusy',
+			'installRelease',
+			'showInstallErrorNotice',
+			`"use strict";
+			${declaration('openConnectReleaseDialog')}
+			return openConnectReleaseDialog;`
+		)(
+			{ type },
+			{
+				i18n: {
+					__: (text) => text,
+					sprintf: (tpl, ...args) => {
+						let i = 0;
+						return tpl.replace(/%(?:\d+\$)?s/g, (match) => {
+							const numbered = /^%(\d+)\$s$/.exec(match);
+							if (numbered) {
+								return String(
+									args[Number(numbered[1]) - 1] ?? ''
+								);
+							}
+							return String(args[i++] ?? '');
+						});
+					},
+				},
+			},
+			win,
+			doc,
+			form,
+			() => selectedOption.textContent,
+			() => selectedOption.getAttribute('data-working-copy'),
+			connectWrapper.getAttribute('data-ran-booster-connect-docs-url'),
+			{ id: '42', tag: 'v1.2.3', version: '1.2.3' },
+			() => ({ updateLabel() {}, restore() {} }),
+			(...args) => installCalls.push(args),
+			(message) => errorNotices.push(message)
+		);
+
+		fn(submitter, {
+			workingCopy,
+			isOlder,
+		});
+
+		const dialogHost = card.querySelector(
+			'[data-ran-booster-connect-release-dialog-host]'
+		);
+		if (openDialogMode !== 'normal') {
+			return {
+				opened,
+				installCalls,
+				errorNotices,
+				dialogHost,
+			};
+		}
+
+		assert.equal(opened.length, 1);
+		const dialog = opened[0];
+		assert.ok(dialogHost);
+		assert.equal(dialogHost.hidden, true);
+		assert.equal(dialog.bodyParent, dialogHost);
+		assert.equal(dialog.footerParent, dialogHost);
+		const checkbox = dialog.body.find(
+			(node) => node.tagName === 'INPUT' && node.type === 'checkbox'
+		);
+		const buttons = dialog.options.footer.children.filter(
+			(node) => node.tagName === 'BUTTON'
+		);
+		const confirmButton = buttons[1];
+		assert.ok(checkbox);
+		assert.ok(confirmButton);
+		assert.equal(confirmButton.disabled, true);
+		confirmButton.dispatch('click');
+		assert.equal(installCalls.length, 0);
+
+		checkbox.checked = true;
+		checkbox.dispatch('change');
+		assert.equal(confirmButton.disabled, false);
+		confirmButton.dispatch('click');
+		assert.equal(dialog.isClosed(), true);
+		assert.equal(dialogHost.children.length, 0);
+		assert.equal(installCalls.length, 1);
+
+		return {
+			dialog,
+			checkbox,
+			confirmButton,
+			noticeIntents,
+			installOptions: installCalls[0][2],
+		};
+	};
+
+	const normal = runModal({});
+	assert.equal(
+		normal.dialog.options.title,
+		'Replace the files of Example Package?'
+	);
+	assert.equal(
+		normal.checkbox.getAttribute(
+			'data-ran-booster-connect-release-consent'
+		),
+		'replace'
+	);
+	assert.equal(normal.confirmButton.textContent, 'Replace files and connect');
+	assert.deepEqual(normal.noticeIntents, []);
+	assert.deepEqual(normal.installOptions, {
+		connect: true,
+		workingCopy: false,
+		confirmReplace: true,
+		confirmOlder: false,
+	});
+
+	const older = runModal({ isOlder: true });
+	assert.equal(
+		older.checkbox.getAttribute('data-ran-booster-connect-release-consent'),
+		'older'
+	);
+	assert.deepEqual(older.noticeIntents, ['warning']);
+	assert.deepEqual(older.installOptions, {
+		connect: true,
+		workingCopy: false,
+		confirmReplace: true,
+		confirmOlder: true,
+	});
+
+	const working = runModal({
+		type: 'theme',
+		workingCopy: true,
+		marker: '.git',
+	});
+	assert.equal(
+		working.dialog.options.title,
+		'Connect Example Package without changing files?'
+	);
+	assert.equal(
+		working.checkbox.getAttribute(
+			'data-ran-booster-connect-release-consent'
+		),
+		'working'
+	);
+	assert.equal(working.confirmButton.textContent, 'Connect theme');
+	const docsLink = working.dialog.body.find((node) => node.tagName === 'A');
+	assert.equal(docsLink?.href, 'https://example.test/docs#local-development');
+	assert.deepEqual(working.installOptions, {
+		connect: true,
+		workingCopy: true,
+		confirmReplace: false,
+		confirmOlder: false,
+	});
+
+	// Fail closed when ranBoosterOpenDialog is absent or returns null: never replace or link without consent.
+	for (const openDialogMode of ['missing', 'returns-null']) {
+		for (const scenario of [
+			{ workingCopy: false, isOlder: false },
+			{ workingCopy: false, isOlder: true },
+			{ workingCopy: true, isOlder: false },
+		]) {
+			const blocked = runModal({ ...scenario, openDialogMode });
+			assert.equal(blocked.opened.length, 0);
+			assert.equal(blocked.installCalls.length, 0);
+			assert.equal(blocked.errorNotices.length, 1);
+			assert.match(blocked.errorNotices[0], /No files were changed\./);
+			if (blocked.dialogHost) {
+				assert.equal(blocked.dialogHost.children.length, 0);
+			}
+		}
+	}
+});
+
+test('Releases Connect field error messages cover folder mismatch and working-copy Update URI failures', () => {
+	const fn = Function(
+		'config',
+		'wp',
+		'selectedRelease',
+		'isBranchPaused',
+		'rateLimitMessage',
+		`"use strict";
+		${declaration('releaseFieldErrorMessage')}
+		return releaseFieldErrorMessage;`
+	)(
+		{ type: 'plugin' },
+		{
+			i18n: {
+				__: (text) => text,
+				sprintf: (tpl, ...args) => {
+					let i = 0;
+					return tpl.replace(/%(?:\d+\$)?s/g, (match) => {
+						const numbered = /^%(\d+)\$s$/.exec(match);
+						if (numbered) {
+							return String(args[Number(numbered[1]) - 1] ?? '');
+						}
+						return String(args[i++] ?? '');
+					});
+				},
+			},
+		},
+		{ id: '42', tag: 'v1.2.3', version: '1.2.3' },
+		() => false,
+		() => ''
+	);
+
+	assert.match(
+		fn('connect_folder_mismatch'),
+		/different folder or main file than the installed plugin/
+	);
+	assert.match(
+		fn('installed_update_uri_missing'),
+		/has no Update URI for this repository/
+	);
+	assert.match(
+		fn('installed_update_uri_mismatch'),
+		/doesn't match this repository/
 	);
 });

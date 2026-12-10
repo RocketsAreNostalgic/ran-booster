@@ -592,7 +592,8 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		self::assertStringContainsString( '>Install 1.3.0</button>', $html );
 		self::assertStringNotContainsString( '>Install 1.3.0 (latest)</button>', $html );
 		self::assertStringNotContainsString( 'Same version: this replaces the installed files with the release.', $html );
-		self::assertStringContainsString( '<strong>Install 1.3.0:</strong> This release is older than what&#039;s installed.', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Install 1.3.0</div><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>This release is older than what&#039;s installed.', $html );
+		self::assertStringNotContainsString( '<strong>Install 1.3.0:</strong>', $html );
 
 		$dom = new \DOMDocument();
 		$dom->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );

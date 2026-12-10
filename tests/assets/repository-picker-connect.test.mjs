@@ -312,6 +312,9 @@ class FakeNode {
 	}
 
 	dispatchEvent(event) {
+		if (!event.target) {
+			event.target = this;
+		}
 		let current = this;
 		while (current) {
 			const listeners = [...(current.listeners.get(event.type) || [])];
@@ -330,8 +333,12 @@ class FakeNode {
 function buildConnectDom({
 	preListeners = () => {},
 	withDialog = false,
+	dialogReturnsFalse = false,
 	connectOlder = false,
 	initialConnect = '',
+	initialRepository = 'owner/widget',
+	initialBranch = 'main',
+	initialSubdirectory = '',
 	validate = null,
 } = {}) {
 	const doc = {
@@ -357,8 +364,16 @@ function buildConnectDom({
 		'data-working-copy': '',
 	});
 	widgetOption.textContent = 'Widget';
+	const otherOption = new FakeNode('option', {
+		value: 'second/second.php',
+		'data-provider': 'github',
+		'data-repository': 'owner/second-widget',
+		'data-working-copy': '',
+	});
+	otherOption.textContent = 'Second Widget';
 	select.appendChild(noneOption);
 	select.appendChild(widgetOption);
+	select.appendChild(otherOption);
 	Object.defineProperty(select, 'selectedOptions', {
 		get() {
 			const current = select.children.find(
@@ -372,17 +387,42 @@ function buildConnectDom({
 	form.appendChild(wrapper);
 
 	const repoInput = new FakeNode('input', {
+		type: 'text',
+		name: 'ran_booster[repository]',
 		class: 'ran-booster-repository-input',
+		value: initialRepository,
 	});
 	const providerInput = new FakeNode('select', {
 		class: 'ran-booster-provider-input',
 	});
 	providerInput.value = 'github';
+	const branchInput = new FakeNode('input', {
+		type: 'text',
+		name: 'ran_booster[branch]',
+		class: 'ran-booster-branch-input',
+		value: initialBranch,
+	});
+	const branchLookupButton = new FakeNode('button', {
+		type: 'submit',
+		name: 'ran_booster[branch_lookup]',
+		value: '1',
+		formnovalidate: '',
+		'data-ran-booster-branch-lookup': '',
+	});
+	const subdirectoryInput = new FakeNode('input', {
+		type: 'text',
+		name: 'ran_booster[subdirectory]',
+		class: 'ran-booster-subdirectory-input',
+		value: initialSubdirectory,
+	});
 	const status = new FakeNode('div', {
 		'data-ran-booster-repository-lookup-status': '',
 	});
 	form.appendChild(repoInput);
 	form.appendChild(providerInput);
+	form.appendChild(branchInput);
+	form.appendChild(branchLookupButton);
+	form.appendChild(subdirectoryInput);
 	form.appendChild(status);
 
 	const branchTab = new FakeNode('button', {
@@ -427,17 +467,25 @@ function buildConnectDom({
 	confirmReplaceField.appendChild(confirmReplaceLabel);
 	confirmFields.appendChild(confirmReplaceField);
 	let confirmOlderBlock = null;
+	let confirmOlderInput = null;
+	let confirmOlderCommitInput = null;
 	if (connectOlder) {
 		confirmOlderBlock = new FakeNode('div', {
 			class: 'ran-booster-settings-field ran-booster-settings-field--wide',
 			'data-ran-booster-connect-older': '',
 		});
-		const confirmOlderInput = new FakeNode('input', {
+		confirmOlderCommitInput = new FakeNode('input', {
+			type: 'hidden',
+			name: 'ran_booster[connect_older_commit]',
+			value: '0123456789abcdef0123456789abcdef01234567',
+		});
+		confirmOlderInput = new FakeNode('input', {
 			type: 'checkbox',
 			name: 'ran_booster[confirm_older]',
 			value: '1',
 		});
 		confirmOlderInput.required = true;
+		confirmOlderBlock.appendChild(confirmOlderCommitInput);
 		confirmOlderBlock.appendChild(confirmOlderInput);
 		confirmFields.appendChild(confirmOlderBlock);
 	}
@@ -459,6 +507,9 @@ function buildConnectDom({
 			this.cancelable = Boolean(init.cancelable);
 			this.detail = init.detail;
 			this.submitter = init.submitter ?? null;
+			this.key = init.key ?? '';
+			this.persisted = Boolean(init.persisted);
+			this.target = init.target ?? null;
 			this.defaultPrevented = false;
 			this.immediatePropagationStopped = false;
 		}
@@ -490,6 +541,23 @@ function buildConnectDom({
 				payload['ran_booster[confirm_replace]'] =
 					confirmReplace.value || '1';
 			}
+			if (
+				confirmOlderInput &&
+				confirmOlderInput.checked &&
+				!confirm.disabled &&
+				!confirmOlderInput.disabled
+			) {
+				payload['ran_booster[confirm_older]'] =
+					confirmOlderInput.value || '1';
+			}
+			if (
+				confirmOlderCommitInput &&
+				!confirm.disabled &&
+				!confirmOlderCommitInput.disabled
+			) {
+				payload['ran_booster[connect_older_commit]'] =
+					confirmOlderCommitInput.value;
+			}
 			submissions.push({
 				submitter,
 				confirmDisabled: confirm.disabled,
@@ -504,7 +572,22 @@ function buildConnectDom({
 	const announcements = [];
 	const lookups = [];
 	const dialogs = [];
+	const windowListeners = new Map();
 	const fakeWindow = {
+		addEventListener(type, listener) {
+			if (!windowListeners.has(type)) {
+				windowListeners.set(type, []);
+			}
+			windowListeners.get(type).push(listener);
+		},
+		dispatchEvent(event) {
+			for (const listener of [
+				...(windowListeners.get(event.type) || []),
+			]) {
+				listener(event);
+			}
+			return !event.defaultPrevented;
+		},
 		ranBoosterNotice: {
 			create(_intent, opts = {}) {
 				const host = new FakeNode('div', {
@@ -531,7 +614,7 @@ function buildConnectDom({
 					options,
 				};
 				dialogs.push(call);
-				return call;
+				return dialogReturnsFalse ? false : call;
 			},
 		};
 	}
@@ -556,7 +639,13 @@ function buildConnectDom({
 
 	return {
 		form,
+		window: fakeWindow,
 		select,
+		repoInput,
+		providerInput,
+		branchInput,
+		branchLookupButton,
+		subdirectoryInput,
 		status,
 		branchTab,
 		releaseTab,
@@ -566,6 +655,8 @@ function buildConnectDom({
 		confirmReplaceField,
 		confirmReplace,
 		confirmOlderBlock,
+		confirmOlderInput,
+		confirmOlderCommitInput,
 		primary,
 		lookups,
 		announcements,
@@ -921,4 +1012,231 @@ test('initConnectSelect validates the form before opening the Branch replace mod
 	assert.equal(validClick.defaultPrevented, true);
 	assert.equal(validateCalls, 3);
 	assert.equal(dom.dialogs.length, 1);
+});
+
+test('initConnectSelect invalidates retained downgrade consent when branch or Connect target changes', () => {
+	// Case 1: changing the branch invalidates downgrade consent and re-requires modal confirmation.
+	const branchDom = buildConnectDom({
+		withDialog: true,
+		connectOlder: true,
+		initialConnect: 'widget/widget.php',
+		initialBranch: 'legacy-1.0',
+		validate: () => true,
+	});
+
+	assert.equal(branchDom.confirm.hidden, false);
+	assert.equal(branchDom.confirmReplaceField.hidden, true);
+	assert.equal(branchDom.confirmOlderBlock.hidden, false);
+	assert.equal(branchDom.confirmReplace.checked, true);
+	assert.equal(branchDom.confirmOlderInput.disabled, false);
+	assert.equal(branchDom.confirmOlderCommitInput.disabled, false);
+
+	// Ticking confirm_older without changing target inputs preserves downgrade consent.
+	branchDom.confirmOlderInput.checked = true;
+	branchDom.confirmOlderInput.dispatchEvent(
+		new branchDom.FakeEvent('change', { bubbles: true })
+	);
+	assert.equal(branchDom.confirmOlderBlock.hidden, false);
+	assert.equal(branchDom.confirmReplace.checked, true);
+
+	// Editing the branch invalidates the downgrade warning and resets confirmReplace.
+	branchDom.branchInput.value = 'main';
+	branchDom.branchInput.dispatchEvent(
+		new branchDom.FakeEvent('input', { bubbles: true })
+	);
+	assert.equal(branchDom.confirm.hidden, true);
+	assert.equal(branchDom.confirmOlderBlock.hidden, true);
+	assert.equal(branchDom.confirmOlderInput.disabled, true);
+	assert.equal(branchDom.confirmOlderInput.required, false);
+	assert.equal(branchDom.confirmOlderInput.checked, false);
+	assert.equal(branchDom.confirmOlderCommitInput.disabled, true);
+	assert.equal(branchDom.confirmReplace.checked, false);
+
+	// Clicking primary now requires fresh modal confirmation and omits stale downgrade fields.
+	const branchClick = new branchDom.FakeEvent('click', {
+		bubbles: true,
+		cancelable: true,
+	});
+	branchDom.primary.dispatchEvent(branchClick);
+	assert.equal(branchClick.defaultPrevented, true);
+	assert.equal(branchDom.dialogs.length, 1);
+
+	branchDom.dialogs[0].onConfirm();
+	assert.equal(branchDom.submissions.length, 1);
+	assert.deepEqual(branchDom.submissions[0].payload, {
+		'ran_booster[confirm_replace]': '1',
+	});
+
+	// Case 2: changing the Connect target to another package invalidates downgrade consent.
+	const targetDom = buildConnectDom({
+		withDialog: true,
+		connectOlder: true,
+		initialConnect: 'widget/widget.php',
+		initialBranch: 'legacy-1.0',
+		validate: () => true,
+	});
+
+	targetDom.select.value = 'second/second.php';
+	targetDom.select.dispatchEvent(
+		new targetDom.FakeEvent('change', { bubbles: true })
+	);
+	assert.equal(targetDom.confirm.hidden, true);
+	assert.equal(targetDom.confirmOlderBlock.hidden, true);
+	assert.equal(targetDom.confirmOlderInput.disabled, true);
+	assert.equal(targetDom.confirmOlderCommitInput.disabled, true);
+	assert.equal(targetDom.confirmReplace.checked, false);
+
+	const targetClick = new targetDom.FakeEvent('click', {
+		bubbles: true,
+		cancelable: true,
+	});
+	targetDom.primary.dispatchEvent(targetClick);
+	assert.equal(targetClick.defaultPrevented, true);
+	assert.equal(targetDom.dialogs.length, 1);
+	assert.equal(
+		targetDom.dialogs[0].title,
+		'Replace the files of Second Widget?'
+	);
+});
+
+test('initConnectSelect routes Enter in text inputs to primary Replace modal without blocking Branch lookup clicks', () => {
+	const dom = buildConnectDom({
+		withDialog: true,
+		initialConnect: 'widget/widget.php',
+		validate: () => true,
+	});
+
+	let branchLookupClicks = 0;
+	dom.branchLookupButton.addEventListener('click', (event) => {
+		event.preventDefault();
+		branchLookupClicks += 1;
+	});
+
+	// Pressing Enter in the branch text input prevents native lookup activation and opens the Replace modal.
+	const enterInBranch = new dom.FakeEvent('keydown', {
+		bubbles: true,
+		cancelable: true,
+		key: 'Enter',
+	});
+	dom.branchInput.dispatchEvent(enterInBranch);
+	assert.equal(enterInBranch.defaultPrevented, true);
+	assert.equal(branchLookupClicks, 0);
+	assert.equal(dom.dialogs.length, 1);
+	assert.equal(dom.dialogs[0].title, 'Replace the files of Widget?');
+
+	// Cancelling returns focus to primary and keeps confirmReplace unticked.
+	dom.dialogs[0].onCancel();
+	assert.equal(dom.confirmReplace.checked, false);
+	assert.equal(dom.primary.focusedCount, 1);
+
+	// Pressing Enter in subdirectory input also routes to primary and opens the Replace modal.
+	const enterInSubdirectory = new dom.FakeEvent('keydown', {
+		bubbles: true,
+		cancelable: true,
+		key: 'Enter',
+	});
+	dom.subdirectoryInput.dispatchEvent(enterInSubdirectory);
+	assert.equal(enterInSubdirectory.defaultPrevented, true);
+	assert.equal(dom.dialogs.length, 2);
+
+	// Confirming submits via primary with ran_booster[confirm_replace]=1.
+	dom.dialogs[1].onConfirm();
+	assert.equal(dom.submissions.length, 1);
+	assert.equal(dom.submissions[0].submitter, dom.primary);
+	assert.deepEqual(dom.submissions[0].payload, {
+		'ran_booster[confirm_replace]': '1',
+	});
+
+	// Explicit clicks on the Branch lookup button still work untouched.
+	const lookupClick = new dom.FakeEvent('click', {
+		bubbles: true,
+		cancelable: true,
+	});
+	dom.branchLookupButton.dispatchEvent(lookupClick);
+	assert.equal(branchLookupClicks, 1);
+});
+
+test('initConnectSelect falls back to inline consent when ranBoosterOpenDialog.confirm returns false', () => {
+	const dom = buildConnectDom({
+		withDialog: true,
+		dialogReturnsFalse: true,
+		initialConnect: 'widget/widget.php',
+		validate: () => true,
+	});
+
+	assert.equal(dom.confirm.hidden, true);
+	assert.equal(dom.confirmReplace.required, false);
+	assert.equal(dom.confirmReplace.checked, false);
+
+	const clickEvent = new dom.FakeEvent('click', {
+		bubbles: true,
+		cancelable: true,
+	});
+	dom.primary.dispatchEvent(clickEvent);
+	assert.equal(clickEvent.defaultPrevented, true);
+	assert.equal(dom.dialogs.length, 1);
+	assert.equal(dom.submissions.length, 0);
+	assert.equal(dom.confirm.hidden, false);
+	assert.equal(dom.confirmReplaceField.hidden, false);
+	assert.equal(dom.confirmReplace.required, true);
+	assert.equal(dom.confirmReplace.checked, false);
+	assert.equal(dom.confirmReplace.focusedCount, 1);
+
+	// Subsequent syncs keep the inline fallback visible instead of re-hiding it.
+	dom.form.dispatchEvent(
+		new dom.FakeEvent('ran-booster:install-summary-sync', {
+			bubbles: true,
+		})
+	);
+	assert.equal(dom.confirm.hidden, false);
+	assert.equal(dom.confirmReplace.required, true);
+
+	// Ticking the revealed checkbox lets the user submit cleanly without retrying the broken dialog.
+	dom.confirmReplace.checked = true;
+	dom.form.requestSubmit(dom.primary);
+	assert.equal(dom.dialogs.length, 1);
+	assert.equal(dom.submissions.length, 1);
+	assert.deepEqual(dom.submissions[0].payload, {
+		'ran_booster[confirm_replace]': '1',
+	});
+});
+
+test('initConnectSelect clears confirmReplace on persisted pageshow so bfcache return re-opens the modal', () => {
+	const dom = buildConnectDom({
+		withDialog: true,
+		initialConnect: 'widget/widget.php',
+		validate: () => true,
+	});
+
+	// First submit via modal confirmation.
+	const firstClick = new dom.FakeEvent('click', {
+		bubbles: true,
+		cancelable: true,
+	});
+	dom.primary.dispatchEvent(firstClick);
+	assert.equal(dom.dialogs.length, 1);
+	dom.dialogs[0].onConfirm();
+	assert.equal(dom.submissions.length, 1);
+	assert.equal(dom.confirmReplace.checked, true);
+
+	// Non-persisted pageshow does not clear state unexpectedly.
+	dom.window.dispatchEvent(
+		new dom.FakeEvent('pageshow', { persisted: false })
+	);
+	assert.equal(dom.confirmReplace.checked, true);
+
+	// Persisted pageshow (bfcache return) clears confirmReplace so the next click opens the modal again.
+	dom.window.dispatchEvent(
+		new dom.FakeEvent('pageshow', { persisted: true })
+	);
+	assert.equal(dom.confirmReplace.checked, false);
+	assert.equal(dom.confirm.hidden, true);
+
+	const secondClick = new dom.FakeEvent('click', {
+		bubbles: true,
+		cancelable: true,
+	});
+	dom.primary.dispatchEvent(secondClick);
+	assert.equal(secondClick.defaultPrevented, true);
+	assert.equal(dom.dialogs.length, 2);
 });

@@ -1688,9 +1688,19 @@
 			'.ran-booster-repository-input'
 		);
 		const providerInput = form.querySelector('.ran-booster-provider-input');
+		const branchInput = form.querySelector(
+			'.ran-booster-branch-input, [name="ran_booster[branch]"]'
+		);
+		const subdirectoryInput = form.querySelector(
+			'.ran-booster-subdirectory-input, [name="ran_booster[subdirectory]"]'
+		);
+		const credentialInput = form.querySelector(
+			'.ran-booster-credential-input, [name="ran_booster[credential_id]"]'
+		);
 		let previousPolicy = policy ? policy.value : '';
 		let linkMarker = null;
 		let confirmedReplaceSubmitInFlight = false;
+		let dialogRuntimeFailed = false;
 
 		const isReleasesSelected = function () {
 			return (
@@ -1703,7 +1713,10 @@
 		};
 
 		const hasReplaceDialog = function () {
-			return typeof window.ranBoosterOpenDialog?.confirm === 'function';
+			return (
+				!dialogRuntimeFailed &&
+				typeof window.ranBoosterOpenDialog?.confirm === 'function'
+			);
 		};
 
 		const olderBlock = function () {
@@ -1716,6 +1729,74 @@
 			return (
 				confirmReplace?.closest?.('.ran-booster-settings-field') || null
 			);
+		};
+
+		const readDowngradeTargetSnapshot = function () {
+			return {
+				connect: select.value || '',
+				provider: providerInput?.value || '',
+				repository: (repositoryInput?.value || '').trim(),
+				branch: (branchInput?.value || '').trim(),
+				subdirectory: (subdirectoryInput?.value || '').trim(),
+				credential: credentialInput?.value || '',
+			};
+		};
+
+		let downgradeSnapshot = olderBlock()
+			? readDowngradeTargetSnapshot()
+			: null;
+		let downgradeActive = Boolean(downgradeSnapshot);
+
+		const downgradeSnapshotMatches = function () {
+			if (!downgradeActive || !downgradeSnapshot) {
+				return false;
+			}
+			const current = readDowngradeTargetSnapshot();
+			return (
+				current.connect === downgradeSnapshot.connect &&
+				current.provider === downgradeSnapshot.provider &&
+				current.repository === downgradeSnapshot.repository &&
+				current.branch === downgradeSnapshot.branch &&
+				current.subdirectory === downgradeSnapshot.subdirectory &&
+				current.credential === downgradeSnapshot.credential
+			);
+		};
+
+		const invalidateDowngradeConsent = function () {
+			if (!downgradeActive) {
+				return;
+			}
+			downgradeActive = false;
+			downgradeSnapshot = null;
+			const older = olderBlock();
+			if (older) {
+				older.hidden = true;
+				older
+					.querySelectorAll('input, select, textarea, button')
+					.forEach(function (control) {
+						control.disabled = true;
+						if ('required' in control) {
+							control.required = false;
+						}
+						if ('checked' in control) {
+							control.checked = false;
+						}
+					});
+			}
+			if (confirmReplace && !confirmedReplaceSubmitInFlight) {
+				confirmReplace.checked = false;
+			}
+		};
+
+		const hasActiveOlderConsent = function () {
+			if (!downgradeActive) {
+				return false;
+			}
+			if (!downgradeSnapshotMatches()) {
+				invalidateDowngradeConsent();
+				return false;
+			}
+			return Boolean(olderBlock());
 		};
 
 		const choices = function () {
@@ -1735,10 +1816,10 @@
 
 		const syncBranchReplaceConfirm = function (mode) {
 			const branchReplace = mode === 'replace' && !isReleasesSelected();
-			const older = olderBlock();
+			const olderActive = hasActiveOlderConsent();
 			const replaceField = confirmReplaceField();
 			if (hasReplaceDialog()) {
-				const showOlderConsent = branchReplace && Boolean(older);
+				const showOlderConsent = branchReplace && olderActive;
 				if (confirm) {
 					confirm.hidden = !showOlderConsent;
 				}
@@ -1976,12 +2057,17 @@
 				? select.selectedOptions[0]
 				: null;
 			const mode = connectMode(option);
+			const wasDowngradeActive = downgradeActive;
+			const olderConsentActive = hasActiveOlderConsent();
+			if (wasDowngradeActive && !olderConsentActive) {
+				syncBranchReplaceConfirm(mode);
+			}
 			if (
 				mode !== 'replace' ||
 				!confirmReplace ||
 				confirmReplace.checked ||
 				!hasReplaceDialog() ||
-				Boolean(olderBlock())
+				olderConsentActive
 			) {
 				return false;
 			}
@@ -2076,8 +2162,14 @@
 			if (opened) {
 				event.preventDefault();
 				event.stopImmediatePropagation?.();
+				return true;
 			}
-			return opened;
+			dialogRuntimeFailed = true;
+			event.preventDefault();
+			event.stopImmediatePropagation?.();
+			syncBranchReplaceConfirm(mode);
+			confirmReplace.focus?.();
+			return true;
 		};
 
 		// Replacing installed files needs explicit consent: with the shared
@@ -2089,6 +2181,71 @@
 				openReplaceDialog(event, primary);
 			},
 			{ signal, capture: true }
+		);
+		// Branch lookup/list stay type="submit" for no-JS; route Enter in
+		// create text fields to primary when enabled so Branch Replace opens
+		// its confirmation modal instead of triggering Branch lookup.
+		form.addEventListener(
+			'keydown',
+			function (event) {
+				if (
+					event.key !== 'Enter' ||
+					event.defaultPrevented ||
+					event.isComposing ||
+					event.altKey ||
+					event.ctrlKey ||
+					event.metaKey ||
+					event.shiftKey
+				) {
+					return;
+				}
+				const target = event.target;
+				if (!target || target.tagName !== 'INPUT') {
+					return;
+				}
+				const inputType = String(
+					target.type || target.getAttribute?.('type') || 'text'
+				).toLowerCase();
+				if (
+					![
+						'text',
+						'search',
+						'url',
+						'email',
+						'tel',
+						'number',
+						'password',
+					].includes(inputType) ||
+					target.matches?.(
+						'.ran-booster-repository-picker__search, [data-ran-booster-branch-picker-filter]'
+					) ||
+					target.closest?.(
+						'[data-ran-booster-repository-picker], [data-ran-booster-branch-picker-panel]'
+					)
+				) {
+					return;
+				}
+				if (
+					!primary ||
+					primary.disabled ||
+					primary.hidden ||
+					primary.getAttribute?.('aria-disabled') === 'true'
+				) {
+					return;
+				}
+				event.preventDefault();
+				if (typeof form.requestSubmit === 'function') {
+					form.requestSubmit(primary);
+				} else {
+					form.dispatchEvent?.(
+						new Event('submit', {
+							bubbles: true,
+							cancelable: true,
+						})
+					);
+				}
+			},
+			{ signal }
 		);
 		form.addEventListener(
 			'submit',
@@ -2107,6 +2264,19 @@
 			);
 			syncBranchReplaceConfirm(mode);
 		};
+		const checkDowngradeTargetChange = function () {
+			if (downgradeActive && !downgradeSnapshotMatches()) {
+				invalidateDowngradeConsent();
+				syncSourceConfirm();
+			}
+		};
+		form.addEventListener('input', checkDowngradeTargetChange, { signal });
+		form.addEventListener('change', checkDowngradeTargetChange, { signal });
+		form.addEventListener(
+			'ran-booster:repository-context-changed',
+			checkDowngradeTargetChange,
+			{ signal }
+		);
 		form.addEventListener(
 			'ran-booster:package-source-changed',
 			syncSourceConfirm,
@@ -2117,6 +2287,24 @@
 			syncSourceConfirm,
 			{ signal }
 		);
+		if (typeof window.addEventListener === 'function') {
+			window.addEventListener(
+				'pageshow',
+				function (event) {
+					if (!event.persisted) {
+						return;
+					}
+					confirmedReplaceSubmitInFlight = false;
+					if (hasReplaceDialog() && !hasActiveOlderConsent()) {
+						if (confirmReplace) {
+							confirmReplace.checked = false;
+						}
+						syncSourceConfirm();
+					}
+				},
+				{ signal }
+			);
+		}
 
 		form.addEventListener(
 			'ran-booster:repository-context-changed',

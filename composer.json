@@ -50,9 +50,9 @@
         "ext-sodium": "*",
         "ext-zip": "*",
         "ran/booster-github-provider": "1.0.0-beta.32",
-        "ran/updater-support": "1.0.0-beta.11",
+        "ran/updater-support": "1.0.0-beta.12",
         "ran/wp-branch-updater": "1.0.0-beta.21",
-        "ran/wp-release-updater": "1.0.0-beta.26"
+        "ran/wp-release-updater": "1.0.0-beta.27"
     },
     "extra": {
         "ran-updater-runtime-protocol": 11

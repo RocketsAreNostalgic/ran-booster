@@ -19,11 +19,12 @@ final class ModalLocalisationTest extends TestCase {
 				'Add repository credential'     => 'Ajouter un identifiant de depot',
 				'Add webhook secret'            => 'Ajouter un secret webhook',
 				'Close'                         => 'Fermer',
-				'Label'                         => 'Etiquette',
+				'Label (required)'              => 'Etiquette (requis)',
+				'%s (required)'                 => '%s (requis)',
 				'Credential type'               => 'Type d’identifiant',
 				'Credential secret'             => 'Secret d’identifiant',
 				'Scope'                         => 'Portee',
-				'Target'                        => 'Cible',
+				'Target (required)'             => 'Cible (requis)',
 				'e.g. Deployment access'        => 'p. ex. acces de deploiement',
 				'e.g. Organisation webhooks'    => 'p. ex. webhooks d’organisation',
 				'Save credential'               => 'Enregistrer l’identifiant',
@@ -53,11 +54,11 @@ final class ModalLocalisationTest extends TestCase {
 		self::assertStringContainsString( 'id="ran-booster-webhook-modal-title" class="ran-booster-dialog__title">Ajouter un secret webhook</h2>', $html );
 		self::assertSame( 0, substr_count( $html, 'role="dialog"' ) );
 		self::assertSame( 3, substr_count( $html, 'data-dialog-footer' ) );
-		self::assertStringContainsString( '>Etiquette <input id="ran-booster-access-label" type="text" name="ran_booster[label]"', $html );
+		self::assertStringContainsString( '>Etiquette (requis) <input id="ran-booster-access-label" type="text" name="ran_booster[label]"', $html );
 		self::assertStringContainsString( 'placeholder="p. ex. acces de deploiement"', $html );
 		self::assertStringContainsString( 'placeholder="p. ex. webhooks d’organisation"', $html );
 		self::assertStringContainsString( '>Portee <select id="ran-booster-webhook-scope" name="ran_booster[scope]"', $html );
-		self::assertStringContainsString( 'class="ran-booster-webhook-target-label">Cible</span>', $html );
+		self::assertStringContainsString( 'class="ran-booster-webhook-target-label">Cible (requis)</span>', $html );
 		self::assertStringContainsString( '>Enregistrer l’identifiant</button>', $html );
 		self::assertStringContainsString( '>Enregistrer le secret webhook</button>', $html );
 		self::assertStringContainsString( '>Supprimer</button>', $html );
@@ -69,7 +70,7 @@ final class ModalLocalisationTest extends TestCase {
 
 		self::assertStringContainsString( 'data-provider-label="Provider &lt;data&gt;"', $html );
 		self::assertStringContainsString( '>Provider credential kind</option>', $html );
-		self::assertStringContainsString( '>Provider field <input id="ran-booster-access-config-provider-field" type="text"', $html );
+		self::assertStringContainsString( '>Provider field (requis) <input id="ran-booster-access-config-provider-field" type="text"', $html );
 		self::assertStringContainsString( 'placeholder="provider-field-placeholder" value=""', $html );
 		self::assertStringContainsString( '>Provider scope</option>', $html );
 		self::assertStringContainsString( 'data-target-label="Provider target"', $html );

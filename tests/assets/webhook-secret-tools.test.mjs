@@ -531,14 +531,14 @@ test('scope switches between the closed managed owner and repository choices', (
 	assert.equal(target.selectedIndex, 1);
 	assert.equal(ownerGroup.disabled, false);
 	assert.equal(repositoryGroup.disabled, true);
-	assert.equal(label.textContent, 'Owner');
+	assert.equal(label.textContent, 'Owner (required)');
 
 	scope.selectedIndex = 1;
 	updateWebhookFields(modal);
 	assert.equal(target.selectedIndex, 2);
 	assert.equal(ownerGroup.disabled, true);
 	assert.equal(repositoryGroup.disabled, false);
-	assert.equal(label.textContent, 'Repository');
+	assert.equal(label.textContent, 'Repository (required)');
 	assert.equal(help.textContent, 'Choose a managed repository.');
 
 	target.selectedIndex = 3;
@@ -857,7 +857,7 @@ test('adding a secret on a repository-only provider selects its supported scope'
 		assert.equal(scope.selectedIndex, 0);
 		assert.equal(scope.value, 'repository');
 		assert.equal(target.required, true);
-		assert.equal(label.textContent, 'Repository');
+		assert.equal(label.textContent, 'Repository (required)');
 
 		scope.selectedIndex = -1;
 		assert.doesNotThrow(() => updateWebhookFields(modal));

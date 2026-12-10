@@ -1934,7 +1934,7 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( "data-hide-label=\"<?php esc_attr_e( 'Hide credential secret'", $modals );
 		self::assertStringContainsString( 'data-access-secret-visibility', $modals );
 		self::assertStringContainsString( 'aria-describedby="<?php echo esc_attr( $access_secret_describedby ); ?>"', $modals );
-		self::assertStringContainsString( 'class="screen-reader-text ran-booster-secret-help"', $modals );
+		self::assertStringContainsString( 'class="description ran-booster-secret-help"', $modals );
 		self::assertStringContainsString( 'hidden disabled><span class="dashicons dashicons-visibility" data-access-secret-visibility-icon', $modals );
 		self::assertStringNotContainsString( 'value="••••', $modals );
 		self::assertStringNotContainsString( 'autocomplete="new-password"', substr( $modals, 0, (int) strpos( $modals, 'data-credential-modal="webhook"' ) ) );

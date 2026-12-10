@@ -191,6 +191,56 @@
 			}
 		}
 
+		function showPasswordFieldError(text) {
+			const mismatchMessage = __(
+				'The passwords do not match. Nothing was exported.',
+				'ran-booster'
+			);
+			const requiredMessage = __(
+				'Choose a Blueprint password before exporting credentials.',
+				'ran-booster'
+			);
+			const weakMessage = __(
+				'Use 20 to 256 characters with at least 10 distinct characters, or generate a password.',
+				'ran-booster'
+			);
+			let control = null;
+			if (text === mismatchMessage) {
+				control = form.querySelector?.(
+					'[data-portability-password-confirmation]'
+				);
+			} else if (text === requiredMessage || text === weakMessage) {
+				control = form.querySelector?.('[data-portability-password]');
+			}
+			const id = control?.getAttribute?.('data-error-target');
+			const indicator =
+				(id && document.getElementById?.(id)) ||
+				(id && form.querySelector?.('#' + id)) ||
+				null;
+			if (!control || !indicator) {
+				return false;
+			}
+			const span = indicator.querySelector?.('span');
+			if (span) {
+				span.textContent = text;
+			} else {
+				indicator.textContent = text;
+			}
+			indicator.hidden = false;
+			control.setAttribute?.('aria-invalid', 'true');
+			const existing = (control.getAttribute?.('aria-describedby') || '')
+				.split(/\s+/)
+				.filter(Boolean);
+			if (id && !existing.includes(id)) {
+				control.setAttribute?.(
+					'aria-describedby',
+					[id, ...existing].join(' ')
+				);
+			}
+			control.focus?.();
+			return true;
+		}
+
 		form.addEventListener('submit', async function (event) {
 			if (event.defaultPrevented) {
 				return;
@@ -253,14 +303,16 @@
 				showMessage(completion, warning ? 'warning' : 'success');
 				announceSuccess(completion);
 			} catch (error) {
-				showMessage(
+				const errorText =
 					error instanceof Error
 						? error.message
 						: __(
 								'Booster could not export this Blueprint. Please try again.',
 								'ran-booster'
-							)
-				);
+							);
+				if (!showPasswordFieldError(errorText)) {
+					showMessage(errorText);
+				}
 			} finally {
 				submit.disabled = false;
 				submit.removeAttribute('aria-busy');
@@ -412,6 +464,89 @@
 		let reviewConfirmed = false;
 		const previewIdleLabel = previewLabel?.textContent || '';
 		const applyIdleLabel = applyLabel?.textContent || '';
+		form.noValidate = true;
+
+		function findFieldErrorIndicator(control) {
+			if (!control) {
+				return null;
+			}
+			const id = control.getAttribute?.('data-error-target');
+			if (id) {
+				const byId =
+					document.getElementById?.(id) ||
+					form.querySelector?.('#' + id) ||
+					null;
+				if (byId) {
+					return byId;
+				}
+			}
+			if (control === file) {
+				return form.querySelector?.('[data-portability-file-error]');
+			}
+			return null;
+		}
+
+		function setFieldError(control, text) {
+			const indicator = findFieldErrorIndicator(control);
+			if (!control || !indicator) {
+				return false;
+			}
+			const span = indicator.querySelector?.('span');
+			if (span) {
+				span.textContent = text;
+			} else {
+				indicator.textContent = text;
+			}
+			indicator.hidden = false;
+			control.setAttribute?.('aria-invalid', 'true');
+			const id =
+				indicator.id ||
+				indicator.getAttribute?.('id') ||
+				control.getAttribute?.('data-error-target') ||
+				'';
+			const existing = (control.getAttribute?.('aria-describedby') || '')
+				.split(/\s+/)
+				.filter(Boolean);
+			if (id && !existing.includes(id)) {
+				control.setAttribute?.(
+					'aria-describedby',
+					[id, ...existing].join(' ')
+				);
+			}
+			control.focus?.();
+			return true;
+		}
+
+		function clearFieldError(control) {
+			if (!control) {
+				return;
+			}
+			control.removeAttribute?.('aria-invalid');
+			const indicator = findFieldErrorIndicator(control);
+			if (!indicator) {
+				return;
+			}
+			const id =
+				indicator.id ||
+				indicator.getAttribute?.('id') ||
+				control.getAttribute?.('data-error-target') ||
+				'';
+			const remaining = (control.getAttribute?.('aria-describedby') || '')
+				.split(/\s+/)
+				.filter((token) => token && token !== id);
+			if (remaining.length) {
+				control.setAttribute?.('aria-describedby', remaining.join(' '));
+			} else {
+				control.removeAttribute?.('aria-describedby');
+			}
+			const span = indicator.querySelector?.('span');
+			if (span) {
+				span.textContent = '';
+			} else {
+				indicator.textContent = '';
+			}
+			indicator.hidden = true;
+		}
 
 		function prepareCredentialRefresh(scope = review) {
 			if (!window.htmx?.process) {
@@ -956,7 +1091,18 @@
 			announceCompletion = false,
 			focus = null
 		) {
+			clearFieldError(file);
 			if (!file?.files?.length) {
+				if (announceCompletion) {
+					const missingFileMessage = __(
+						'Choose a valid Blueprint ZIP.',
+						'ran-booster'
+					);
+					showMessage('', 'info');
+					if (!setFieldError(file, missingFileMessage)) {
+						showMessage(missingFileMessage, 'error');
+					}
+				}
 				return;
 			}
 
@@ -1030,12 +1176,21 @@
 					return;
 				}
 				reviewConfirmed = false;
-				showMessage(
+				const errorText =
 					error instanceof Error
 						? error.message
-						: __('Unable to review this blueprint.', 'ran-booster'),
-					'error'
-				);
+						: __('Unable to review this blueprint.', 'ran-booster');
+				if (
+					errorText ===
+						__('Choose a valid Blueprint ZIP.', 'ran-booster') &&
+					setFieldError(file, errorText)
+				) {
+					showMessage('', 'info');
+					return;
+				}
+				// Archive-read refusals intentionally do not distinguish a bad
+				// ZIP from a wrong password, so keep them in the page notice.
+				showMessage(errorText, 'error');
 			} finally {
 				if (showButtonBusy && generation === previewGeneration) {
 					setPreviewBusy(false);
@@ -1099,6 +1254,7 @@
 		});
 		form.addEventListener('change', function (event) {
 			if (event.target === file) {
+				clearFieldError(file);
 				selections.clear();
 				decisions.clear();
 				lookups.clear();

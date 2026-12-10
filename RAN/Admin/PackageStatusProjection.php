@@ -1338,11 +1338,7 @@ final class PackageStatusProjection {
 		$release_summary                = is_array( $package_source['release_summary'] ?? null )
 			? $package_source['release_summary']
 			: null;
-		$immutability_facts             = self::extract_release_immutability_facts(
-			is_array( $release_summary ) && ( array_key_exists( 'publication_immutable', $release_summary ) || array_key_exists( 'provenance_verified', $release_summary ) )
-				? $release_summary
-				: $package_source
-		);
+		$immutability_facts             = self::extract_release_immutability_facts( $release_summary );
 		$release_not_immutable_warning  = self::release_not_immutable_warning(
 			$package_current_source,
 			$deployment_policy,

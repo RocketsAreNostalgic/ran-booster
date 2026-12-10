@@ -34,37 +34,11 @@ $branch_policy_description             = __( 'Manual waits for an administrator.
 $show_development_safety_notice        = ! empty( $development_environment_detected );
 $hide_development_safety_notice        = \RAN\Deployment\DeploymentPolicy::DISABLED->value === $deployment_policy;
 $resolved_release_immutability_warning = null;
-if ( $release_automation && \RAN\Deployment\DeploymentPolicy::AUTOMATIC->value === $deployment_policy ) {
-	$candidate_warning = null;
-	if ( isset( $release_not_immutable_warning ) && is_array( $release_not_immutable_warning ) ) {
-		$candidate_warning = $release_not_immutable_warning;
-	} elseif ( isset( $edit_projection ) && is_array( $edit_projection ) && is_array( $edit_projection['release_not_immutable_warning'] ?? null ) ) {
-		$candidate_warning = $edit_projection['release_not_immutable_warning'];
-	} elseif ( isset( $release_publication_immutable ) || isset( $release_provenance_verified ) ) {
-		$candidate_warning = \RAN\Admin\PackageStatusProjection::release_not_immutable_warning(
-			\RAN\PackageSource::RELEASE_ASSET,
-			$deployment_policy,
-			isset( $release_publication_immutable ) && is_bool( $release_publication_immutable ) ? $release_publication_immutable : null,
-			isset( $release_provenance_verified ) && is_bool( $release_provenance_verified ) ? $release_provenance_verified : null,
-			isset( $release_version ) && is_string( $release_version ) ? $release_version : null
-		);
-	} elseif ( isset( $package_source ) && is_array( $package_source ) ) {
-		$summary_facts     = is_array( $package_source['release_summary'] ?? null )
-			? $package_source['release_summary']
-			: $package_source;
-		$summary_version   = is_string( $summary_facts['release_version'] ?? null )
-			? $summary_facts['release_version']
-			: ( is_string( $summary_facts['latest_version'] ?? null )
-				? $summary_facts['latest_version']
-				: ( is_string( $summary_facts['tag'] ?? null ) ? $summary_facts['tag'] : null ) );
-		$candidate_warning = \RAN\Admin\PackageStatusProjection::release_not_immutable_warning(
-			\RAN\PackageSource::RELEASE_ASSET,
-			$deployment_policy,
-			is_bool( $summary_facts['publication_immutable'] ?? null ) ? $summary_facts['publication_immutable'] : null,
-			is_bool( $summary_facts['provenance_verified'] ?? null ) ? $summary_facts['provenance_verified'] : null,
-			$summary_version
-		);
-	}
+if ( $release_automation
+	&& \RAN\Deployment\DeploymentPolicy::AUTOMATIC->value === $deployment_policy
+	&& isset( $edit_projection )
+	&& is_array( $edit_projection ) ) {
+	$candidate_warning = $edit_projection['release_not_immutable_warning'] ?? null;
 	if ( is_array( $candidate_warning )
 		&& 'not_immutable' === ( $candidate_warning['reason'] ?? null )
 		&& is_string( $candidate_warning['message'] ?? null )

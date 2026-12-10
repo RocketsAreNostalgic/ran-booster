@@ -180,14 +180,20 @@ final class PackageFieldsLocalisationTest extends TestCase {
 			$html = $this->render(
 				'deployment-policy.php',
 				array(
-					'deployment_policy'             => 'automatic',
-					'provider_code'                 => 'gh',
-					'provider_webhook_available'    => true,
-					'package_automation_source'     => 'release_asset',
-					'package_operation_layout'      => true,
-					'release_publication_immutable' => $publication_immutable,
-					'release_provenance_verified'   => $provenance_verified,
-					'release_version'               => 'v2.3.4',
+					'deployment_policy'          => 'automatic',
+					'provider_code'              => 'gh',
+					'provider_webhook_available' => true,
+					'package_automation_source'  => 'release_asset',
+					'package_operation_layout'   => true,
+					'edit_projection'            => array(
+						'release_not_immutable_warning' => \RAN\Admin\PackageStatusProjection::release_not_immutable_warning(
+							'release_asset',
+							'automatic',
+							$publication_immutable,
+							$provenance_verified,
+							'v2.3.4'
+						),
+					),
 				)
 			);
 
@@ -204,7 +210,14 @@ final class PackageFieldsLocalisationTest extends TestCase {
 			}
 		}
 
-		// Manual, Disabled, and Branch packages never show the non-immutable warning even when facts are false.
+		// Manual, Disabled, and Branch packages never show the non-immutable warning even if a warning payload is present.
+		$warning_payload = \RAN\Admin\PackageStatusProjection::release_not_immutable_warning(
+			'release_asset',
+			'automatic',
+			false,
+			false,
+			'v2.3.4'
+		);
 		foreach ( array(
 			array( 'release_asset', 'manual' ),
 			array( 'release_asset', 'disabled' ),
@@ -214,43 +227,20 @@ final class PackageFieldsLocalisationTest extends TestCase {
 			$html = $this->render(
 				'deployment-policy.php',
 				array(
-					'deployment_policy'             => $policy,
-					'provider_code'                 => 'gh',
-					'provider_webhook_available'    => true,
-					'package_automation_source'     => $source,
-					'package_operation_layout'      => true,
-					'release_publication_immutable' => false,
-					'release_provenance_verified'   => false,
-					'release_version'               => 'v2.3.4',
+					'deployment_policy'          => $policy,
+					'provider_code'              => 'gh',
+					'provider_webhook_available' => true,
+					'package_automation_source'  => $source,
+					'package_operation_layout'   => true,
+					'edit_projection'            => array(
+						'release_not_immutable_warning' => $warning_payload,
+					),
 				)
 			);
 
 			self::assertStringNotContainsString( 'data-ran-booster-release-not-immutable-warning', $html, $source . '/' . $policy );
 			self::assertStringNotContainsString( 'isn&#039;t immutable', $html, $source . '/' . $policy );
 		}
-
-		// Projected warning from PackageStatusProjection::edit() (as passed by edit.php) renders under the Updates select.
-		$projected_html = $this->render(
-			'deployment-policy.php',
-			array(
-				'deployment_policy'          => 'automatic',
-				'provider_code'              => 'gh',
-				'provider_webhook_available' => true,
-				'package_automation_source'  => 'release_asset',
-				'package_operation_layout'   => true,
-				'edit_projection'            => array(
-					'release_not_immutable_warning' => \RAN\Admin\PackageStatusProjection::release_not_immutable_warning(
-						'release_asset',
-						'automatic',
-						false,
-						false,
-						'3.0.0'
-					),
-				),
-			)
-		);
-		self::assertStringContainsString( 'data-ran-booster-release-not-immutable-warning', $projected_html );
-		self::assertStringContainsString( 'Automatic won&#039;t install 3.0.0: the release isn&#039;t immutable.', $projected_html );
 	}
 
 	public function test_deployment_policy_development_notice_moves_links_into_notice_actions_slot(): void {

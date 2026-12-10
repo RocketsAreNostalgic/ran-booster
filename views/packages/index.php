@@ -447,6 +447,9 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 					?>
 				</p>
 				<p class="ran-booster-package-row__status-line"><?php echo true === $row['status_line_html'] ? wp_kses_post( (string) $row['status_line'] ) : esc_html( (string) $row['status_line'] ); ?></p>
+				<?php if ( $release_managed && is_array( $row['release_not_immutable_warning'] ?? null ) ) { ?>
+					<p class="ran-booster-package-row__status-line" data-ran-booster-release-not-immutable-warning><?php echo esc_html( (string) $row['release_not_immutable_warning']['message'] ); ?> <a href="<?php echo esc_url( (string) $row['release_not_immutable_warning']['docs_url'] ); ?>" target="_blank" rel="noopener noreferrer"><?php echo esc_html( (string) $row['release_not_immutable_warning']['docs_label'] ); ?> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></a></p>
+				<?php } ?>
 				<?php if ( ! $release_managed && '' !== (string) $row['paused_status_line'] ) { ?>
 					<p class="ran-booster-package-row__status-line" data-ran-booster-paused-status hidden><?php echo wp_kses_post( (string) $row['paused_status_line'] ); ?></p>
 				<?php } ?>

@@ -10,29 +10,62 @@
 
 defined( 'WPINC' ) || die;
 
-$push_to_deploy_documentation_path = 'admin.php?page=ran-booster&tab=documentation#ran-booster-push-to-deploy';
-$push_to_deploy_provider_path      = 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) . '&panel=push-to-deploy#ran-booster-webhook-secrets-heading';
-$push_to_deploy_documentation_url  = is_multisite() ? network_admin_url( $push_to_deploy_documentation_path ) : admin_url( $push_to_deploy_documentation_path );
-$push_to_deploy_provider_url       = is_multisite() ? network_admin_url( $push_to_deploy_provider_path ) : admin_url( $push_to_deploy_provider_path );
-$provider_unavailable              = isset( $provider_unavailable ) && true === $provider_unavailable;
-$release_automation                = isset( $package_automation_source ) && 'release_asset' === $package_automation_source;
-$automatic_available               = $release_automation || $provider_webhook_available;
-$package_field_grid                = isset( $package_field_layout ) && 'grid' === $package_field_layout;
-$package_field_form                = isset( $package_field_form ) && is_string( $package_field_form )
+$push_to_deploy_documentation_path     = 'admin.php?page=ran-booster&tab=documentation#ran-booster-push-to-deploy';
+$push_to_deploy_provider_path          = 'admin.php?page=ran-booster&tab=' . rawurlencode( $provider_code ) . '&panel=push-to-deploy#ran-booster-webhook-secrets-heading';
+$push_to_deploy_documentation_url      = is_multisite() ? network_admin_url( $push_to_deploy_documentation_path ) : admin_url( $push_to_deploy_documentation_path );
+$push_to_deploy_provider_url           = is_multisite() ? network_admin_url( $push_to_deploy_provider_path ) : admin_url( $push_to_deploy_provider_path );
+$provider_unavailable                  = isset( $provider_unavailable ) && true === $provider_unavailable;
+$release_automation                    = isset( $package_automation_source ) && 'release_asset' === $package_automation_source;
+$automatic_available                   = $release_automation || $provider_webhook_available;
+$package_field_grid                    = isset( $package_field_layout ) && 'grid' === $package_field_layout;
+$package_field_form                    = isset( $package_field_form ) && is_string( $package_field_form )
 	? $package_field_form
 	: '';
-$operation_layout                  = ! empty( $package_operation_layout );
-$policy_source_toggle              = ! empty( $package_policy_source_toggle );
-$policy_labelled_by                = isset( $package_policy_labelled_by ) && is_string( $package_policy_labelled_by ) && '' !== trim( $package_policy_labelled_by )
+$operation_layout                      = ! empty( $package_operation_layout );
+$policy_source_toggle                  = ! empty( $package_policy_source_toggle );
+$policy_labelled_by                    = isset( $package_policy_labelled_by ) && is_string( $package_policy_labelled_by ) && '' !== trim( $package_policy_labelled_by )
 	? trim( $package_policy_labelled_by )
 	: '';
-$policy_description_id             = '' !== $policy_labelled_by ? 'ran-booster-deployment-policy-description' : '';
-$operation_notice_html             = isset( $package_operation_notice_html ) && is_string( $package_operation_notice_html )
+$policy_description_id                 = '' !== $policy_labelled_by ? 'ran-booster-deployment-policy-description' : '';
+$operation_notice_html                 = isset( $package_operation_notice_html ) && is_string( $package_operation_notice_html )
 	? $package_operation_notice_html
 	: '';
-$branch_policy_description         = __( 'Manual waits for an administrator. Automatic deploys on push.', 'ran-booster' );
-$show_development_safety_notice    = ! empty( $development_environment_detected );
-$hide_development_safety_notice    = \RAN\Deployment\DeploymentPolicy::DISABLED->value === $deployment_policy;
+$branch_policy_description             = __( 'Manual waits for an administrator. Automatic deploys on push.', 'ran-booster' );
+$show_development_safety_notice        = ! empty( $development_environment_detected );
+$hide_development_safety_notice        = \RAN\Deployment\DeploymentPolicy::DISABLED->value === $deployment_policy;
+$resolved_release_immutability_warning = null;
+if ( $release_automation
+	&& \RAN\Deployment\DeploymentPolicy::AUTOMATIC->value === $deployment_policy
+	&& isset( $edit_projection )
+	&& is_array( $edit_projection ) ) {
+	$candidate_warning = $edit_projection['release_not_immutable_warning'] ?? null;
+	if ( is_array( $candidate_warning )
+		&& 'not_immutable' === ( $candidate_warning['reason'] ?? null )
+		&& is_string( $candidate_warning['message'] ?? null )
+		&& '' !== $candidate_warning['message']
+		&& is_string( $candidate_warning['docs_url'] ?? null )
+		&& '' !== $candidate_warning['docs_url']
+		&& is_string( $candidate_warning['docs_label'] ?? null )
+		&& '' !== $candidate_warning['docs_label'] ) {
+		$resolved_release_immutability_warning = $candidate_warning;
+	}
+}
+
+$render_release_immutability_warning = static function () use ( $resolved_release_immutability_warning ): void {
+	if ( null !== $resolved_release_immutability_warning ) {
+		?>
+	<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning" data-ran-booster-release-not-immutable-warning>
+		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+			<p><?php echo esc_html( $resolved_release_immutability_warning['message'] ); ?></p>
+		</div>
+		<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>
+			<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="<?php echo esc_url( $resolved_release_immutability_warning['docs_url'] ); ?>" target="_blank" rel="noopener noreferrer"><?php echo esc_html( $resolved_release_immutability_warning['docs_label'] ); ?> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></a>
+		</div>
+		<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
+	</div>
+		<?php
+	}
+};
 
 $render_development_safety_notice = static function () use ( $show_development_safety_notice, $hide_development_safety_notice, $release_automation, $provider_webhook_available, $push_to_deploy_provider_url, $push_to_deploy_documentation_url ): void {
 	if ( $show_development_safety_notice ) {
@@ -42,11 +75,14 @@ $render_development_safety_notice = static function () use ( $show_development_s
 		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
 		<p>
 			<?php esc_html_e( 'Manual and Automatic can overwrite local changes when an update or reinstall runs.', 'ran-booster' ); ?>
-			<?php if ( ! $release_automation && $provider_webhook_available ) { ?>
-				<br/><a href="<?php echo esc_url( $push_to_deploy_provider_url ); ?>"><?php esc_html_e( 'Push-to-Deploy setting', 'ran-booster' ); ?></a> | <a href="<?php echo esc_url( $push_to_deploy_documentation_url ); ?>"><?php esc_html_e( 'Docs', 'ran-booster' ); ?></a>
-			<?php } ?>
 		</p>
 		</div>
+		<?php if ( ! $release_automation && $provider_webhook_available ) { ?>
+			<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>
+				<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="<?php echo esc_url( $push_to_deploy_provider_url ); ?>"><?php esc_html_e( 'Push-to-Deploy setting', 'ran-booster' ); ?></a>
+				<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="<?php echo esc_url( $push_to_deploy_documentation_url ); ?>"><?php esc_html_e( 'Docs', 'ran-booster' ); ?></a>
+			</div>
+		<?php } ?>
 		<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
 	</div>
 		<?php
@@ -105,6 +141,7 @@ $render_policy_description = static function () use ( $operation_layout, $policy
 			</div>
 			<?php $render_policy_description(); ?>
 		</div>
+		<?php $render_release_immutability_warning(); ?>
 		<?php echo $operation_notice_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Captured from escaped package templates in the including view. ?>
 		<?php $render_development_safety_notice(); ?>
 	</div>
@@ -118,6 +155,7 @@ $render_policy_description = static function () use ( $operation_layout, $policy
 		<td>
 <?php } ?>
 		<?php $render_policy_select(); ?>
+		<?php $render_release_immutability_warning(); ?>
 		<?php $render_development_safety_notice(); ?>
 		<?php $render_policy_description(); ?>
 	<?php if ( $package_field_grid ) { ?>

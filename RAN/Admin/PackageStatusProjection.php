@@ -37,6 +37,89 @@ final class PackageStatusProjection {
 		'needs_attention' => 'error',
 	);
 
+	/** GitHub documentation for immutable releases (#890, #1434). */
+	public const IMMUTABLE_RELEASES_DOCS_URL = 'https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases';
+
+	/**
+	 * Evaluate tri-state release immutability facts for Automatic release updates (#890, #1434).
+	 *
+	 * Keeps `publication_immutable` and `provenance_verified` separate so attestations or a
+	 * future relax setting can plug into one rule without changing the data shape. Unknown
+	 * (`null`) facts never claim a release isn't immutable.
+	 *
+	 * @return array{eligible: ?bool, reason: 'eligible'|'not_immutable'|'unknown'}
+	 */
+	public static function release_automatic_eligibility(
+		?bool $publication_immutable,
+		?bool $provenance_verified
+	): array {
+		if ( false === $publication_immutable || false === $provenance_verified ) {
+			return array(
+				'eligible' => false,
+				'reason'   => 'not_immutable',
+			);
+		}
+		if ( true === $publication_immutable && true === $provenance_verified ) {
+			return array(
+				'eligible' => true,
+				'reason'   => 'eligible',
+			);
+		}
+
+		return array(
+			'eligible' => null,
+			'reason'   => 'unknown',
+		);
+	}
+
+	/**
+	 * Project the non-immutable release warning shown under the Updates select (#890, #1434).
+	 *
+	 * Returns null unless the package uses Releases, Automatic is selected, and the
+	 * tri-state immutability facts yield `not_immutable`.
+	 *
+	 * @return array{
+	 *   reason: 'not_immutable',
+	 *   version: string,
+	 *   message: string,
+	 *   docs_url: string,
+	 *   docs_label: string
+	 * }|null
+	 */
+	public static function release_not_immutable_warning(
+		PackageSource|string $source,
+		DeploymentPolicy|string $policy,
+		?bool $publication_immutable,
+		?bool $provenance_verified,
+		?string $release_version = null
+	): ?array {
+		$source_value = $source instanceof PackageSource ? $source->value : $source;
+		$policy_value = $policy instanceof DeploymentPolicy ? $policy->value : $policy;
+		if ( PackageSource::RELEASE_ASSET->value !== $source_value || DeploymentPolicy::AUTOMATIC->value !== $policy_value ) {
+			return null;
+		}
+		$verdict = self::release_automatic_eligibility( $publication_immutable, $provenance_verified );
+		if ( 'not_immutable' !== $verdict['reason'] ) {
+			return null;
+		}
+		$version = is_string( $release_version ) ? trim( $release_version ) : '';
+		$message = '' !== $version
+			? sprintf(
+				/* translators: %s: release version or tag, for example 1.2.3 or v1.2.3. */
+				__( 'Automatic won\'t install %s: the release isn\'t immutable.', 'ran-booster' ),
+				$version
+			)
+			: __( 'Automatic won\'t install this release: the release isn\'t immutable.', 'ran-booster' );
+
+		return array(
+			'reason'     => 'not_immutable',
+			'version'    => $version,
+			'message'    => $message,
+			'docs_url'   => self::IMMUTABLE_RELEASES_DOCS_URL,
+			'docs_label' => __( 'Immutable releases documentation', 'ran-booster' ),
+		);
+	}
+
 	/** Display label for a deployment policy. */
 	public static function policy_label( DeploymentPolicy|string $policy, bool $unavailable = false ): string {
 		$value = $policy instanceof DeploymentPolicy ? $policy->value : $policy;
@@ -856,6 +939,12 @@ final class PackageStatusProjection {
 				$link_close
 			);
 			$status_line_html = true;
+		} elseif ( $package_is_working_copy
+			&& ! ( $prominent_status_activity && ( $update_needs_attention || 'failed' === $latest_activity_state ) )
+			&& ! $extension_has_error
+		) {
+			// Decision 5 (#890): working copies state explicitly that Booster never overwrites their files.
+			$status_line = __( 'Working copy: Booster never overwrites these files. Updates are off.', 'ran-booster' );
 		} elseif ( $package_is_paused
 			&& ! ( $prominent_status_activity && ( $update_needs_attention || 'failed' === $latest_activity_state ) )
 			&& ! $extension_has_error
@@ -871,7 +960,9 @@ final class PackageStatusProjection {
 				$status_line_html = true;
 			}
 		} elseif ( $policy_disabled ) {
-			$status_line = __( 'Booster will not overwrite this package or respond to repository pushes.', 'ran-booster' );
+			$status_line = 'theme' === $package_view->get_type()
+				? __( 'Updates are off for this theme.', 'ran-booster' )
+				: __( 'Updates are off for this plugin.', 'ran-booster' );
 		} elseif ( $release_managed ) {
 			// When release management could not populate status, never claim the package is current (#1203).
 			$status_line = __( 'Published release status is temporarily unavailable. Try again.', 'ran-booster' );
@@ -900,8 +991,25 @@ final class PackageStatusProjection {
 		} elseif ( DeploymentPolicy::AUTOMATIC === $deployment_policy ) {
 			$status_line = __( 'Signed repository pushes deploy automatically. Review setup if pushes are not arriving.', 'ran-booster' );
 		} else {
-			$status_line = __( 'Ready.', 'ran-booster' );
+			$status_line = __( 'Manual: use Reinstall when you\'re ready.', 'ran-booster' );
 		}
+
+		$row_immutability_facts        = $release_managed && ! $extension_has_error && ! $package_is_working_copy && ! $package_is_paused
+			? self::extract_release_immutability_facts( $package_extension_row )
+			: array(
+				'publication_immutable' => null,
+				'provenance_verified'   => null,
+				'version'               => null,
+			);
+		$release_not_immutable_warning = $release_managed
+			? self::release_not_immutable_warning(
+				PackageSource::RELEASE_ASSET,
+				$deployment_policy,
+				$row_immutability_facts['publication_immutable'],
+				$row_immutability_facts['provenance_verified'],
+				$row_immutability_facts['version']
+			)
+			: null;
 
 		$check_summary = is_array( $package_activity_summary['check'] ?? null ) ? $package_activity_summary['check'] : null;
 		$installed_ver = $package->get_version();
@@ -940,21 +1048,21 @@ final class PackageStatusProjection {
 		$reinstall_reason    = $release_managed ? '' : $reinstall['disabled_reason'];
 
 		return array(
-			'identifier'                 => $package_identifier,
-			'provider_code'              => $provider_code,
-			'provider_unavailable'       => $provider_unavailable,
-			'provider_label'             => $provider_label,
-			'release_managed'            => $release_managed,
-			'policy_disabled'            => $policy_disabled,
-			'installed_version'          => $installed_ver,
-			'access_label'               => $access_label,
-			'wordpress_active'           => $word_press_state['active'],
-			'wordpress_label'            => $word_press_state['label'],
-			'wordpress_intent'           => $word_press_state['intent'],
-			'automation_label'           => self::policy_label( $deployment_policy ),
-			'automation_intent'          => self::policy_intent( $deployment_policy ),
-			'awaiting_first_push'        => $package_is_awaiting_first_push,
-			'push_setup_url'             => $package_is_awaiting_first_push
+			'identifier'                    => $package_identifier,
+			'provider_code'                 => $provider_code,
+			'provider_unavailable'          => $provider_unavailable,
+			'provider_label'                => $provider_label,
+			'release_managed'               => $release_managed,
+			'policy_disabled'               => $policy_disabled,
+			'installed_version'             => $installed_ver,
+			'access_label'                  => $access_label,
+			'wordpress_active'              => $word_press_state['active'],
+			'wordpress_label'               => $word_press_state['label'],
+			'wordpress_intent'              => $word_press_state['intent'],
+			'automation_label'              => self::policy_label( $deployment_policy ),
+			'automation_intent'             => self::policy_intent( $deployment_policy ),
+			'awaiting_first_push'           => $package_is_awaiting_first_push,
+			'push_setup_url'                => $package_is_awaiting_first_push
 				? PackagePagePresenter::push_to_deploy_url(
 					$package_admin_url,
 					$provider_code,
@@ -962,52 +1070,53 @@ final class PackageStatusProjection {
 					! $provider_unavailable
 				)
 				: null,
-			'paused'                     => $package_is_paused,
-			'working_copy'               => $package_is_working_copy,
-			'prominent_status'           => $prominent_status,
-			'prominent_status_activity'  => $prominent_status_activity,
-			'management_line'            => $management_line,
-			'subdirectory_pill'          => $subdirectory,
-			'status_line'                => $status_line,
-			'status_line_html'           => $status_line_html,
-			'paused_status_line'         => $paused_status_line,
-			'details_label'              => $release_managed
+			'paused'                        => $package_is_paused,
+			'working_copy'                  => $package_is_working_copy,
+			'prominent_status'              => $prominent_status,
+			'prominent_status_activity'     => $prominent_status_activity,
+			'management_line'               => $management_line,
+			'subdirectory_pill'             => $subdirectory,
+			'status_line'                   => $status_line,
+			'status_line_html'              => $status_line_html,
+			'release_not_immutable_warning' => $release_not_immutable_warning,
+			'paused_status_line'            => $paused_status_line,
+			'details_label'                 => $release_managed
 				? __( 'Release details', 'ran-booster' )
 				: ( $policy_disabled ? __( 'Package details', 'ran-booster' ) : __( 'Deployment activity', 'ran-booster' ) ),
-			'edit_url'                   => $edit_url,
-			'activity_url'               => $package_activity_url,
-			'extension_actions'          => $package_actions,
-			'reinstall_can_run'          => $reinstall['can_run'],
-			'reinstall_in_progress'      => $reinstall['in_progress'],
-			'reinstall_needs_attention'  => $update_needs_attention,
-			'reinstall_reason'           => $reinstall_reason,
-			'reinstall_disabled'         => '' !== $reinstall_reason,
-			'reinstall_settled_reason'   => $reinstall['settled_reason'],
-			'reinstall_confirm_title'    => sprintf(
+			'edit_url'                      => $edit_url,
+			'activity_url'                  => $package_activity_url,
+			'extension_actions'             => $package_actions,
+			'reinstall_can_run'             => $reinstall['can_run'],
+			'reinstall_in_progress'         => $reinstall['in_progress'],
+			'reinstall_needs_attention'     => $update_needs_attention,
+			'reinstall_reason'              => $reinstall_reason,
+			'reinstall_disabled'            => '' !== $reinstall_reason,
+			'reinstall_settled_reason'      => $reinstall['settled_reason'],
+			'reinstall_confirm_title'       => sprintf(
 				/* translators: %s: package name. */
 				__( 'Reinstall %s?', 'ran-booster' ),
 				$package->get_display_name()
 			),
-			'reinstall_confirm_context'  => PackagePagePresenter::reinstall_confirm_context(
+			'reinstall_confirm_context'     => PackagePagePresenter::reinstall_confirm_context(
 				(string) $package->get_branch(),
 				$row_deployed_commit
 			),
-			'latest_activity'            => $latest_activity,
-			'latest_activity_id'         => $latest_activity_id,
-			'latest_activity_reference'  => $latest_activity_ref,
-			'latest_activity_state'      => $latest_activity_state,
-			'latest_activity_label'      => '' !== $latest_activity_state ? self::activity_state_label( $latest_activity_state ) : '',
-			'latest_activity_intent'     => '' !== $latest_activity_state
+			'latest_activity'               => $latest_activity,
+			'latest_activity_id'            => $latest_activity_id,
+			'latest_activity_reference'     => $latest_activity_ref,
+			'latest_activity_state'         => $latest_activity_state,
+			'latest_activity_label'         => '' !== $latest_activity_state ? self::activity_state_label( $latest_activity_state ) : '',
+			'latest_activity_intent'        => '' !== $latest_activity_state
 				? StatusBadge::intent_for( self::ACTIVITY_BADGE_TONES[ $latest_activity_state ] ?? 'neutral' )
 				: 'none',
-			'latest_activity_at'         => $latest_activity_at,
-			'latest_activity_detail_url' => is_array( $latest_activity )
+			'latest_activity_at'            => $latest_activity_at,
+			'latest_activity_detail_url'    => is_array( $latest_activity )
 				? $activity_detail_base . '&attempt=' . rawurlencode( (string) $latest_activity['id'] ) . '&reference=' . rawurlencode( (string) $latest_activity['correlation_id'] )
 				: '',
-			'last_successful_at'         => $last_successful_at,
-			'branch_check'               => $branch_check,
-			'check_summary'              => $check_summary,
-			'past_release'               => $past_release,
+			'last_successful_at'            => $last_successful_at,
+			'branch_check'                  => $branch_check,
+			'check_summary'                 => $check_summary,
+			'past_release'                  => $past_release,
 		);
 	}
 
@@ -1229,6 +1338,14 @@ final class PackageStatusProjection {
 		$release_summary                = is_array( $package_source['release_summary'] ?? null )
 			? $package_source['release_summary']
 			: null;
+		$immutability_facts             = self::extract_release_immutability_facts( $release_summary );
+		$release_not_immutable_warning  = self::release_not_immutable_warning(
+			$package_current_source,
+			$deployment_policy,
+			$immutability_facts['publication_immutable'],
+			$immutability_facts['provenance_verified'],
+			$immutability_facts['version']
+		);
 		$update_source_update_available = $release_managed
 			&& is_array( $release_summary )
 			&& true === ( $release_summary['update_available'] ?? false );
@@ -1355,6 +1472,7 @@ final class PackageStatusProjection {
 			'update_source_summary_detail'        => $update_source_summary_detail,
 			'update_source_track_label'           => $update_source_track_label,
 			'update_source_update_available'      => $update_source_update_available,
+			'release_not_immutable_warning'       => $release_not_immutable_warning,
 			'deployment_policy'                   => $deployment_policy,
 			'stored_deployment_policy'            => $stored_deployment_policy,
 			'identifier_value'                    => $identifier_value,
@@ -1410,6 +1528,37 @@ final class PackageStatusProjection {
 			'package_awaiting_first_push'         => $package_awaiting_first_push,
 			'package_push_setup_url'              => $package_push_setup_url,
 			'readiness'                           => $readiness,
+		);
+	}
+
+	/**
+	 * Extract nullable immutability facts and version label from a display array without storing state (#890, #1434).
+	 *
+	 * @param array<string, mixed>|null $facts
+	 * @return array{publication_immutable: ?bool, provenance_verified: ?bool, version: ?string}
+	 */
+	private static function extract_release_immutability_facts( ?array $facts ): array {
+		if ( null === $facts ) {
+			return array(
+				'publication_immutable' => null,
+				'provenance_verified'   => null,
+				'version'               => null,
+			);
+		}
+		$publication_immutable = is_bool( $facts['publication_immutable'] ?? null ) ? $facts['publication_immutable'] : null;
+		$provenance_verified   = is_bool( $facts['provenance_verified'] ?? null ) ? $facts['provenance_verified'] : null;
+		$version               = null;
+		foreach ( array( 'release_version', 'latest_version', 'tag' ) as $version_key ) {
+			if ( is_string( $facts[ $version_key ] ?? null ) && '' !== trim( $facts[ $version_key ] ) ) {
+				$version = trim( $facts[ $version_key ] );
+				break;
+			}
+		}
+
+		return array(
+			'publication_immutable' => $publication_immutable,
+			'provenance_verified'   => $provenance_verified,
+			'version'               => $version,
 		);
 	}
 
@@ -1565,7 +1714,10 @@ final class PackageStatusProjection {
 	 *   failure_reason?: string,
 	 *   failure_detail?: string,
 	 *   checked?: ?bool,
-	 *   checked_through?: ?string
+	 *   checked_through?: ?string,
+	 *   publication_immutable?: ?bool,
+	 *   provenance_verified?: ?bool,
+	 *   release_version?: ?string
 	 * } $context
 	 * @return array{
 	 *   surface: 'package_page'|'switch_panel'|'install_form',
@@ -1790,20 +1942,37 @@ final class PackageStatusProjection {
 		}
 
 		// Warnings sit in a separate list underneath and are never counted (#965).
-		// Only Release not immutable is supported, only for Automatic policy when #1434 supplies explicit false,
-		// and never in the switch panel (switching resets Automatic to Manual).
-		$warnings = array();
-		if ( 'switch_panel' !== $surface
-			&& DeploymentPolicy::AUTOMATIC->value === $policy
-			&& false === $release_immutable ) {
-			$warning_text = __( 'This release is not immutable, so Automatic updates will not install it.', 'ran-booster' );
-			$warnings[]   = array(
+		// Only Release not immutable is supported, only for Automatic policy when #1434 supplies
+		// explicit false facts, and never in the switch panel (switching resets Automatic to Manual).
+		$warnings              = array();
+		$publication_immutable = array_key_exists( 'publication_immutable', $context )
+			? ( is_bool( $context['publication_immutable'] ) ? $context['publication_immutable'] : null )
+			: $release_immutable;
+		$provenance_verified   = array_key_exists( 'provenance_verified', $context )
+			? ( is_bool( $context['provenance_verified'] ) ? $context['provenance_verified'] : null )
+			: $release_immutable;
+		$warning_version       = is_string( $context['release_version'] ?? null ) && '' !== trim( $context['release_version'] )
+			? trim( $context['release_version'] )
+			: ( is_string( $status?->latest_version() ) && '' !== trim( $status->latest_version() )
+				? trim( $status->latest_version() )
+				: null );
+		$immutability_warning  = 'switch_panel' !== $surface
+			? self::release_not_immutable_warning(
+				PackageSource::RELEASE_ASSET,
+				$policy,
+				$publication_immutable,
+				$provenance_verified,
+				$warning_version
+			)
+			: null;
+		if ( null !== $immutability_warning ) {
+			$warnings[] = array(
 				'key'       => 'release_not_immutable',
 				'label'     => __( 'Release not immutable', 'ran-booster' ),
 				'state'     => 'is-warning',
-				'message'   => $warning_text,
-				'fix_url'   => null,
-				'fix_label' => null,
+				'message'   => $immutability_warning['message'],
+				'fix_url'   => $immutability_warning['docs_url'],
+				'fix_label' => $immutability_warning['docs_label'],
 			);
 		}
 

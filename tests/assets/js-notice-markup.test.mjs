@@ -36,11 +36,11 @@ test('the release candidate warning is created as a static Notice', () => {
 	assert.doesNotMatch(source, /ui-notice-update/);
 });
 
-test('the picker public-limit notice is created as a static Notice', () => {
+test('the lookup error notice is created as a static Notice', () => {
 	const source = read('ran-booster-repository-picker.js');
 	assert.match(
 		source,
-		/window\.ranBoosterNotice\.create\('info', \{\s*className: 'ran-booster-repository-picker__public-limit-notice',\s*scope: 'global',\s*\}\)/
+		/window\.ranBoosterNotice\.create\('error', \{\s*className: 'ran-booster-repository-lookup__error-notice',\s*\}\)/
 	);
 	assert.doesNotMatch(source, handBuilt);
 	assert.doesNotMatch(source, /ui-notice-update/);

@@ -397,8 +397,12 @@ The built-in page IDs `overview`, `documentation`, `troubleshooting` and
 
 Provider admin metadata is rendered directly after construction, so its typed
 constructors enforce the display-safety boundary. Labels are limited to 160
-bytes, summaries to 2,000 bytes, and placeholders, descriptions and webhook
-guidance to 500 bytes. Credential-kind, credential-field and webhook-scope
+bytes, summaries to 2,000 bytes, and placeholders, descriptions, webhook
+guidance and optional `ProviderSetupMetadata` credential hints
+(`credential_example` and `credential_permission_hint`, both nullable and
+defaulting to `null` as additive Provider API 16 prep while
+`RAN_BOOSTER_PROVIDER_API_VERSION` remains `15`) to 500 bytes. Credential-kind,
+credential-field and webhook-scope
 identifiers retain their lowercase letters, numbers, underscores and hyphens
 syntax and are limited to 64 bytes. Required text must be non-empty; optional
 text may be empty. All raw display text and URLs must be single-line and free
@@ -739,14 +743,59 @@ plus the opaque fingerprint returned by inspection. The provider must
 re-describe, re-download and revalidate the release before returning one
 `RepositoryReleaseArtifact`. That artifact exposes no URL, path, credential or
 archive bytes. It permits one typed handoff to Core and otherwise owns bounded
-discard. `RepositoryReleaseAcquisitionRejected::invalid_release()` is the only
-release-domain rejection. If cleanup of provider-owned bytes fails before Core
-can take custody, the provider must instead throw the bounded
-`cleanup_failed` rejection; Core reports that failure without attempting an
-install. Other exceptions mean acquisition was unavailable.
+discard. `RepositoryReleaseAcquisitionRejected` distinguishes `invalid_release`,
+`cleanup_failed`, `release_changed` (`changed()`), and package `incompatible`
+(`incompatible( ?string $detail = null, ?ProviderFailure $failure = null )`).
+`incompatible()` accepts the same optional lower-case `detail` grammar
+(`[a-z][a-z0-9_]{0,63}`; anything else becomes `null`) as
+`RepositoryReleaseInspectionRejected::incompatible()`. If cleanup of
+provider-owned bytes fails before Core can take custody, the provider must
+instead throw the bounded `cleanup_failed` rejection; Core reports that failure
+without attempting an install. Other exceptions mean acquisition was
+unavailable.
 The facet grants no WordPress installation or adoption authority. Core retains
 the updater claim through `PreparedArtifact`, owns installation and installed
 readback, and discards the exact claim after use.
+
+`RepositoryReleaseOneShotAcquirer` is an additive optional capability extending
+`ProviderCapability` for one-shot prospective release installation without a
+prior expected fingerprint (#1434). Its `acquire_release_one_shot()` method
+accepts the package type, resolved `RepositoryReference`, opaque
+`provider_release_id`, exact `tag` and `stable` or `prerelease` `channel`, and
+returns one `RepositoryReleaseOneShotAcquisition` pairing a path-free
+`RepositoryReleaseInspection` (carrying the freshly computed `v2:` fingerprint
+and verified package facts) with the single-use `RepositoryReleaseArtifact`.
+The provider must perform the same fresh, full verification as inspect plus
+acquire—repository identity, exact release ID, tag and channel, single package
+ZIP, digest, custody, and package header, identifier and version checks—within
+the single call, never accept an earlier local file, and never retain bytes
+across requests. On rejection it must discard any temporary bytes before
+throwing `RepositoryReleaseAcquisitionRejected` (`cleanup_failed`,
+`release_changed`, `incompatible( ?string $detail, ?ProviderFailure $failure )`
+with a closed check reason, or `invalid_release`). Core cross-checks the
+returned inspection against the requested release ID and tag, validates the
+`v2:` fingerprint format, and verifies exact version, package-root and main-file
+agreement with the artifact inside its custody `finally` fence before taking
+`WordPressUpdaterLock` or installing. Providers that do not implement
+`RepositoryReleaseOneShotAcquirer` remain compatible API 15 providers and fail
+closed with `unsupported_provider` on one-shot requests.
+
+`RepositoryReleaseCandidate` and `RepositoryReleaseInspection` also carry two
+additive trailing nullable booleans, `publication_immutable` and
+`provenance_verified` (both default to `null` for unknown). Each fact is
+tri-state: `true`, `false`, or `null` (unknown) when a provider cannot determine
+it. This shape aligns directly with `ran/wp-release-updater`'s shared automatic
+eligibility evaluation (`eligible`, `not_immutable`, `not_attested`, `unknown`),
+preserving backward-compatible `null` defaults for API 15 providers while
+leaving both future extensions—attestations populating `provenance_verified` and
+a future setting relaxing the rule—open without data or API rework and with zero
+stored state. `RepositoryReleaseOneShotAcquirer`,
+`RepositoryReleaseOneShotAcquisition`, `publication_immutable`,
+`provenance_verified` and `RepositoryReleaseAcquisitionRejected::incompatible()`
+are additive preparation for Provider API 16; `RAN_BOOSTER_PROVIDER_API_VERSION`
+remains `15` through `beta.53` and `beta.54` (Strategy X on `#1472`), reserving
+the breaking Provider API 16 / 1.0 freeze for `beta.55` Wave 2 (`#1557` /
+`#1211`), so existing API 15 providers remain compatible unchanged.
 
 The bundled GitHub provider uses the public beta.9 registrar's `releases()`
 source. It maps operation-specific result envelopes into these existing Core
@@ -887,6 +936,23 @@ that exact verification, `RepositoryLookupRequest::$public_only` is `true`.
 Providers may use that context to relax a restriction that applies only to
 durable private access, but must then reject any private exact result. All
 ordinary, Accessible-mode and deployment lookups receive `false`.
+
+`RepositoryBranchLister` is an additive optional capability extending
+`ProviderCapability` for listing one resolved repository's branch names through
+`list_branches( RepositoryBranchListRequest $request ): RepositoryBranchListResult`.
+`RepositoryBranchListRequest` binds one `RepositoryReference` with a required
+non-empty stable `provider_repository_id` and enforces the same bounded request
+budget as `RepositoryBrowseRequest` (at most five remote calls, an eight-second
+deadline, 256 KiB per response, 1 MiB aggregate and 200 results).
+`RepositoryBranchListResult` enforces a bounded list of at most 200 unique valid
+named Git references (`GitReferenceSyntax::is_valid_named_reference()`), an
+optional valid `default_branch`, and an optional closed `partial_reason`
+(`limit`, `rate_limit`, `authorization` or `provider`), alongside `is_partial()`
+and `is_default()` helpers. Providers without this capability keep free-text
+branch lookup only. This capability is additive preparation ahead of Provider
+API 16; `RAN_BOOSTER_PROVIDER_API_VERSION` remains `15` through `beta.53` and
+`beta.54` (Strategy X on `#1472`), reserving the breaking Provider API 16 / 1.0
+freeze for `beta.55` Wave 2 (`#1557` / `#1211`).
 
 Credential-bearing providers implement `ProviderCredentialPolicySupplier` and
 return a provider-owned `ProviderCredentialPolicy`. The policy normalizes the
@@ -1172,7 +1238,7 @@ check accepts the credential, rate, transport and http groups.
 | `resolve_repository()`, repository browsing, `prepare_archive()`, `verify_current_head()` | `ProviderRequestFailed`, a final `RuntimeException` | `new ProviderRequestFailed( $failure )`; `getCode()` returns the failure's `http_status`, else the reason's default code                                                                                |
 | Release listing, inspection                                                               | `RepositoryReleaseReadUnavailable`                  | `new RepositoryReleaseReadUnavailable( failure: $failure )`; the constructor keeps the `RuntimeException` message, code and previous arguments and adds `failure` last, so existing calls are unchanged |
 | Release inspection rejection                                                              | `RepositoryReleaseInspectionRejected`               | Optional last argument of `no_releases()`, `invalid_release()` and `incompatible()`                                                                                                                     |
-| Release acquisition rejection                                                             | `RepositoryReleaseAcquisitionRejected`              | Optional argument of `invalid_release()`, `cleanup_failed()` and `changed()` (reason `release_changed`)                                                                                                 |
+| Release acquisition rejection                                                             | `RepositoryReleaseAcquisitionRejected`              | Optional last argument of `invalid_release()`, `cleanup_failed()`, `changed()` (reason `release_changed`) and `incompatible()`                                                                          |
 | Saved credential check                                                                    | `CredentialValidationResult`                        | Optional argument of `invalid()`, `unavailable()`, `rate_limited()` and `invalid_response()`. `valid()` accepts none                                                                                    |
 | Submitted credential shape                                                                | `InvalidCredentialInput`                            | Unchanged: closed `reason` and a fixed message                                                                                                                                                          |
 | Diagnostics                                                                               | `ProviderDiagnosticResult`                          | Unchanged: stable `code`, safe `message` and `remediation`, optional `Throwable`                                                                                                                        |

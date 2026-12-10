@@ -135,12 +135,12 @@ final class SettingsPageTest extends TestCase {
 		self::assertStringNotContainsString( 'ran-booster-general-prerelease_sources', $branch );
 		self::assertStringNotContainsString( 'hx-swap-oob', $branch );
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
-		$GLOBALS['ran_booster_test_home_url']         = 'https://Example.COM:8443/wp/';
+		$GLOBALS['ran_booster_test_home_url']         = 'https://www.Example.COM:8443/wp/';
 		$GLOBALS['wpdb']->document                    = array(
-			'prerelease_sources'         => true,
-			'prerelease_sources_address' => 'example.com:8443/wp',
+			'branch_sources'         => true,
+			'branch_sources_address' => 'example.com:8443/wp',
 		);
-		self::assertStringContainsString( '<p>On for example.com:8443/wp</p>', $dashboard->render_general_settings_region( true, 'prerelease_sources' ), 'The line shows the address the setting is bound to, without its scheme.' );
+		self::assertStringContainsString( '<p>On for example.com:8443/wp</p>', $dashboard->render_general_settings_region( true, 'branch_sources' ), 'The line shows the address the setting is bound to, without its scheme or leading www.' );
 	}
 
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
@@ -192,18 +192,9 @@ final class SettingsPageTest extends TestCase {
 		self::assertFalse(
 			$dashboard->post_save_general_settings(
 				array(
-					'scope'       => 'prerelease_sources',
+					'scope'       => 'branch_sources',
 					'token'       => 'token',
-					'preferences' => array( 'prerelease_sources' => '1' ),
-				)
-			)
-		);
-		self::assertFalse(
-			$dashboard->post_save_general_settings(
-				array(
-					'scope'       => 'downgrades',
-					'token'       => 'token',
-					'preferences' => array( 'downgrades' => '1' ),
+					'preferences' => array( 'branch_sources' => '1' ),
 				)
 			)
 		);
@@ -216,6 +207,8 @@ final class SettingsPageTest extends TestCase {
 				)
 			)
 		);
+		self::assertFalse( $dashboard->post_save_general_settings( array( 'scope' => 'prerelease_sources' ) ) );
+		self::assertFalse( $dashboard->post_save_general_settings( array( 'scope' => 'downgrades' ) ) );
 		self::assertFalse( $dashboard->post_save_general_settings( array( 'scope' => 'marker-unknown-scope' ) ) );
 		$entries = array_column( $capture->snapshot()['entries'], 'line' );
 		\RAN\Logging\BoosterLogger::configure_capture( null );
@@ -227,9 +220,10 @@ final class SettingsPageTest extends TestCase {
 		rmdir( $directory );
 		self::assertSame(
 			array(
-				'[ran-booster] General Settings save finished. {"operation":"save_prerelease_sources","outcome_code":"failed","state":"paused"}',
-				'[ran-booster] General Settings save finished. {"operation":"save_downgrades","outcome_code":"failed"}',
+				'[ran-booster] General Settings save finished. {"operation":"save_branch_sources","outcome_code":"failed","state":"paused"}',
 				'[ran-booster] General Settings save finished. {"operation":"save_hide_github","outcome_code":"failed"}',
+				'[ran-booster] General Settings save finished. {"operation":"save_settings","outcome_code":"invalid_request"}',
+				'[ran-booster] General Settings save finished. {"operation":"save_settings","outcome_code":"invalid_request"}',
 				'[ran-booster] General Settings save finished. {"operation":"save_settings","outcome_code":"invalid_request"}',
 			),
 			$entries
@@ -238,7 +232,7 @@ final class SettingsPageTest extends TestCase {
 
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
-	public function test_turning_downgrades_off_clears_no_update_offers_and_logs_no_pause(): void {
+	public function test_turning_branch_sources_off_clears_cached_update_offers_and_logs_pause(): void {
 		require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
 		$directory = sys_get_temp_dir() . '/ran-booster-settings-log-' . bin2hex( random_bytes( 8 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
@@ -251,10 +245,8 @@ final class SettingsPageTest extends TestCase {
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Controlled option fixture.
 		$GLOBALS['ran_booster_general_preference_raw'] = serialize(
 			array(
-				'downgrades'                 => true,
-				'downgrades_address'         => 'example.com',
-				'prerelease_sources'         => true,
-				'prerelease_sources_address' => 'example.com',
+				'branch_sources'         => true,
+				'branch_sources_address' => 'example.com',
 			)
 		);
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled compare-and-set option boundary.
@@ -290,11 +282,9 @@ final class SettingsPageTest extends TestCase {
 			)
 		);
 
-		self::assertTrue( $save( 'downgrades' ), 'Turning downgrades off saves without clearing cached update offers.' );
-		self::assertFalse( \RAN\Deployment\PackageSourceGate::allows( 'downgrades' ) );
-		self::assertTrue( \RAN\Deployment\PackageSourceGate::allows( 'prerelease_sources' ), 'Preview tracks stay allowed.' );
-		// This test defines no delete_site_transient(), so an attempt to clear offers fails the save, as the Preview control shows.
-		self::assertFalse( $save( 'prerelease_sources' ) );
+		// This test defines no delete_site_transient(), so an attempt to clear offers fails the save.
+		self::assertFalse( $save( 'branch_sources' ) );
+		self::assertFalse( \RAN\Deployment\PackageSourceGate::allows( 'branch_sources' ) );
 		$entries = array_column( $capture->snapshot()['entries'], 'line' );
 		\RAN\Logging\BoosterLogger::configure_capture( null );
 		foreach ( (array) glob( $directory . '/*' ) as $path ) {
@@ -303,9 +293,8 @@ final class SettingsPageTest extends TestCase {
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
 		rmdir( $directory );
-		self::assertSame( '[ran-booster] General Settings save finished. {"operation":"save_downgrades","outcome_code":"saved"}', $entries[0], 'No paused state and no clear step.' );
-		self::assertStringContainsString( '"operation":"save_prerelease_sources","outcome_code":"saved","state":"paused"', $entries[1] );
-		self::assertStringContainsString( '"step":"clear_update_offers"', $entries[1] );
+		self::assertStringContainsString( '"operation":"save_branch_sources","outcome_code":"saved","state":"paused"', $entries[0] );
+		self::assertStringContainsString( '"step":"clear_update_offers"', $entries[0] );
 	}
 
 	public function test_check_now_uses_its_own_nonce_and_never_calls_general_save(): void {
@@ -429,12 +418,8 @@ final class SettingsPageTest extends TestCase {
 			$counts = $this->settings_dashboard( $storage, $plugins )->get_settings()['data']['paused_counts'];
 			self::assertSame(
 				array(
-					'branch_sources'     => array(
+					'branch_sources' => array(
 						'plugin' => 1,
-						'theme'  => 0,
-					),
-					'prerelease_sources' => array(
-						'plugin' => 0,
 						'theme'  => 0,
 					),
 				),
@@ -477,12 +462,6 @@ final class SettingsPageTest extends TestCase {
 				'source' => 'saved',
 				'locked' => false,
 				'error'  => null,
-			),
-			'prerelease_sources'    => array(
-				'value'  => false,
-				'source' => 'saved',
-				'locked' => false,
-				'error'  => 'address_changed',
 			),
 			'max_download_bytes'    => array(
 				'value'  => PHP_INT_MAX,
@@ -582,11 +561,11 @@ final class SettingsPageTest extends TestCase {
 		self::assertSame( 2.0, $xpath->evaluate( 'count(//*[@id="ran-booster-general-region"]/div[@data-ran-booster-ui-disclosure="settings-card" and @data-ran-booster-ui-disclosure-density="prominent"]/details[@data-ran-booster-ui-disclosure-fallback and @open]/div[contains(@class, "ran-booster-settings__card-body") and @data-ran-booster-ui-disclosure-content])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-general-region"]//*[@data-ran-booster-card or contains(@class, "ran-booster-panel")])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-general-region" and @data-ran-booster-card])' ) );
-		self::assertSame( 6.0, $xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope]/div[@data-ran-booster-ui-notice and @data-ran-booster-admin-mutation-error]/div[@data-ran-booster-ui-notice-content][p[@data-ran-booster-ui-notice-primary] and p[@data-ran-booster-ui-notice-detail]])' ) );
+		self::assertSame( 4.0, $xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope]/div[@data-ran-booster-ui-notice and @data-ran-booster-admin-mutation-error]/div[@data-ran-booster-ui-notice-content][p[@data-ran-booster-ui-notice-primary] and p[@data-ran-booster-ui-notice-detail]])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@data-ran-booster-ui-notice-mount])' ) );
 		// Each scope error host is a static public Notice: core's notice classes stay, the content host is the
 		// Notice description, and the decorative error icon follows it. Nothing announces through Notice.List.
-		self::assertSame( 6.0, $xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope]/div[@data-ran-booster-admin-mutation-error and @class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error"][count(*)=2]/*[1][self::div and @class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" and @data-ran-booster-ui-notice-content]/following-sibling::*[1][local-name()="svg" and @class="ran-wp-ui-notice__icon" and @aria-hidden="true" and @focusable="false"])' ) );
+		self::assertSame( 4.0, $xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope]/div[@data-ran-booster-admin-mutation-error and @class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error"][count(*)=2]/*[1][self::div and @class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" and @data-ran-booster-ui-notice-content]/following-sibling::*[1][local-name()="svg" and @class="ran-wp-ui-notice__icon" and @aria-hidden="true" and @focusable="false"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@data-wp-ui-notice-politeness or @data-wp-ui-notice-list])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="hide_github"]/div[not(@role) and not(@data-ran-booster-general-failed)]//p[@id="ran-booster-hide-github-error" and @data-ran-booster-ui-notice-field and @data-ran-booster-ui-notice-request-field and text()="Hide GitHub UI: Invalid selection."])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="hide_github"]//*[@role="alert"])' ) );
@@ -611,7 +590,7 @@ final class SettingsPageTest extends TestCase {
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//fieldset/div[@id="' . $help_id . '" and @class="notice notice-' . $expected[0] . ' inline ran-booster-settings__reason ran-wp-ui-notice ran-wp-ui-box-sizing is-' . $expected[0] . '" and @data-ran-booster-ui-notice and @data-ran-booster-ui-notice-intent="' . $expected[0] . '" and not(@role) and not(@aria-live)][count(*)=2]/*[1][self::div and @class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" and @data-ran-booster-ui-notice-content and p="' . $expected[1] . '"]/following-sibling::*[1][local-name()="svg" and @aria-hidden="true"])' ), $help_id );
 		}
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//input[@role="switch" and @aria-checked])' ) );
-		self::assertSame( 5.0, $xpath->evaluate( 'count(//span[@data-ran-booster-toggle-status and @data-ran-booster-badge and @data-ran-booster-badge-intent and @role="status" and contains(@class, "ran-wp-ui-badge") and not(*)])' ) );
+		self::assertSame( 3.0, $xpath->evaluate( 'count(//span[@data-ran-booster-toggle-status and @data-ran-booster-badge and @data-ran-booster-badge-intent and @role="status" and contains(@class, "ran-wp-ui-badge") and not(*)])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//span[@data-ran-booster-toggle-status]/span)' ) );
 		foreach ( array( 'ran-booster-hide-github', 'ran-booster-self-update-discovery' ) as $switch_id ) {
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//label[@id="' . $switch_id . '-label" and @for="' . $switch_id . '"]/following-sibling::div[contains(@class, "ran-booster-settings__switch-row")][1]/span[@data-ran-booster-ui-switch="general-preference"]/label[@data-ran-booster-ui-switch-fallback and not(@hidden)]/input[@id="' . $switch_id . '" and @aria-labelledby="' . $switch_id . '-label"])' ) );
@@ -657,16 +636,16 @@ final class SettingsPageTest extends TestCase {
 		foreach ( array(
 			'Appearance'      => array( 'RAN_BOOSTER_HIDE_GITHUB_UI' ),
 			'Core updates'    => array( 'RAN_BOOSTER_SELF_UPDATE_MODE' ),
+			'Branch sources'  => array( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES' ),
 			'History'         => array( 'RAN_BOOSTER_HISTORY_ROWS', 'RAN_BOOSTER_HISTORY_DAYS' ),
 			'Download limits' => array( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES' ),
-			'Downgrades'      => array( 'RAN_BOOSTER_ALLOW_DOWNGRADES' ),
 		) as $legend => $constants ) {
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//fieldset[legend="' . $legend . '"]/div[@class="ran-booster-settings__configuration" and @data-ran-booster-ui-disclosure="settings-configuration" and @data-ran-booster-ui-disclosure-density="compact"]/details[@data-ran-booster-ui-disclosure-fallback and not(@open) and summary="Configuration constants" and div[@data-ran-booster-ui-disclosure-content]])' ) );
 			foreach ( $constants as $constant ) {
 				self::assertSame( 1.0, $xpath->evaluate( 'count(//fieldset[legend="' . $legend . '"]/div[@class="ran-booster-settings__configuration" and @data-ran-booster-ui-disclosure="settings-configuration" and @data-ran-booster-ui-disclosure-density="compact"]/details//code[text()="' . $constant . '"])' ) );
 			}
 		}
-		self::assertSame( 7.0, $xpath->evaluate( 'count(//div[@class="ran-booster-settings__configuration" and @data-ran-booster-ui-disclosure="settings-configuration" and @data-ran-booster-ui-disclosure-density="compact"]/details[@data-ran-booster-ui-disclosure-fallback and not(@open) and summary="Configuration constants" and div[@data-ran-booster-ui-disclosure-content]])' ) );
+		self::assertSame( 5.0, $xpath->evaluate( 'count(//div[@class="ran-booster-settings__configuration" and @data-ran-booster-ui-disclosure="settings-configuration" and @data-ran-booster-ui-disclosure-density="compact"]/details[@data-ran-booster-ui-disclosure-fallback and not(@open) and summary="Configuration constants" and div[@data-ran-booster-ui-disclosure-content]])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//fieldset[legend="Core updates"]//button[@form="ran-booster-check-core-updates" and @disabled and @aria-describedby="ran-booster-self-update-discovery-help"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@id="ran-booster-check-core-updates"]//input[@name="ran_booster[action]" and @value="check-core-updates"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-check-updates-unavailable"])' ) );
@@ -736,7 +715,7 @@ final class SettingsPageTest extends TestCase {
 		self::assertStringNotContainsString( 'data-ran-booster-admin-mutation-error role="alert" tabindex="-1"', $fallback );
 	}
 
-	public function test_package_source_switches_save_on_their_own_scopes_and_explain_their_state(): void {
+	public function test_branch_sources_switch_saves_on_its_own_scope_and_explains_its_state(): void {
 		$switch   = static fn ( bool $value, string $source = 'saved', ?string $error = null ): array => array(
 			'value'  => $value,
 			'source' => $source,
@@ -748,24 +727,16 @@ final class SettingsPageTest extends TestCase {
 				'hide_github'           => $switch( false, 'default' ),
 				'self_update_discovery' => $switch( false, 'default' ),
 				'branch_sources'        => $switch( true ),
-				'prerelease_sources'    => $switch( false, 'saved', 'address_changed' ),
-				'downgrades'            => $switch( true ),
 			),
 			'general_tokens'     => array(
-				'branch_sources'     => 'branch-token',
-				'prerelease_sources' => 'preview-token',
-				'downgrades'         => 'downgrades-token',
+				'branch_sources' => 'branch-token',
 			),
 			'development_site'   => false,
 			'site_address'       => 'example.com:8443/wp',
 			'paused_counts'      => array(
-				'branch_sources'     => array(
+				'branch_sources' => array(
 					'plugin' => 1,
 					'theme'  => 0,
-				),
-				'prerelease_sources' => array(
-					'plugin' => 0,
-					'theme'  => 2,
 				),
 			),
 			'general_scope'      => 'all',
@@ -786,86 +757,73 @@ final class SettingsPageTest extends TestCase {
 		$help     = static fn ( \DOMXPath $xpath, string $id ): string => trim( (string) $xpath->evaluate( 'string(//div[@id="' . $id . '-help"]//p)' ) );
 
 		$xpath = $this->general_view( $bindings );
-		foreach ( array(
-			'branch_sources'     => array( 'ran-booster-branch-sources', 'Allow branch sources', 'branch-token', 'Branch sources' ),
-			'prerelease_sources' => array( 'ran-booster-prerelease-sources', 'Allow Preview tracks', 'preview-token', 'Preview tracks' ),
-			'downgrades'         => array( 'ran-booster-downgrades', 'Allow downgrades', 'downgrades-token', 'Downgrades' ),
-		) as $scope => [ $id, $label, $token, $legend ] ) {
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-general-heading"]' . $form( $scope ) . '/fieldset[@class="ran-booster-settings__group" and legend="' . $legend . '"])' ), $scope . ': its own group inside its own form, as Appearance.' );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( $scope ) . '[input[@name="ran_booster[action]" and @value="save-general-settings"] and input[@name="ran_booster[scope]" and @value="' . $scope . '"] and input[@name="ran_booster[token]" and @value="' . $token . '"] and fieldset/input[@type="hidden" and @name="ran_booster[preferences][' . $scope . ']" and @value="0"]])' ), $scope );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( $scope ) . '/fieldset/label[@id="' . $id . '-label" and @for="' . $id . '" and .="' . $label . '"]/following-sibling::div[1]/span[@data-ran-booster-ui-switch="general-preference"]/label[@data-ran-booster-ui-switch-fallback]/input[@id="' . $id . '" and @type="checkbox" and @role="switch" and @name="ran_booster[preferences][' . $scope . ']" and @value="1" and not(@disabled) and not(@aria-invalid) and @aria-describedby="' . $id . '-help"])' ), $scope );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( $scope ) . '//button[@id="ran-booster-save-' . $scope . '" and @type="submit" and @data-ran-booster-toggle-save and not(@disabled)])' ), $scope );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( $scope ) . '/div[@data-ran-booster-admin-mutation-error and @hidden])' ), $scope . ' shows no error.' );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( $scope ) . '//details//code[text()="RAN_BOOSTER_ALLOW_' . strtoupper( $scope ) . '"])' ), $scope );
-		}
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-general-heading"]' . $form( 'branch_sources' ) . '/fieldset[@class="ran-booster-settings__group" and legend="Branch sources"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( 'branch_sources' ) . '[input[@name="ran_booster[action]" and @value="save-general-settings"] and input[@name="ran_booster[scope]" and @value="branch_sources"] and input[@name="ran_booster[token]" and @value="branch-token"] and fieldset/input[@type="hidden" and @name="ran_booster[preferences][branch_sources]" and @value="0"]])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( 'branch_sources' ) . '/fieldset/label[@id="ran-booster-branch-sources-label" and @for="ran-booster-branch-sources" and .="Allow branch sources"]/following-sibling::div[1]/span[@data-ran-booster-ui-switch="general-preference"]/label[@data-ran-booster-ui-switch-fallback]/input[@id="ran-booster-branch-sources" and @type="checkbox" and @role="switch" and @name="ran_booster[preferences][branch_sources]" and @value="1" and not(@disabled) and not(@aria-invalid) and @aria-describedby="ran-booster-branch-sources-help"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( 'branch_sources' ) . '//button[@id="ran-booster-save-branch_sources" and @type="submit" and @data-ran-booster-toggle-save and not(@disabled)])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( 'branch_sources' ) . '/div[@data-ran-booster-admin-mutation-error and @hidden])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( 'branch_sources' ) . '//details//code[text()="RAN_BOOSTER_ALLOW_BRANCH_SOURCES"])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-general-prerelease_sources"] | //*[@id="ran-booster-general-downgrades"])' ), 'Retired switches are absent.' );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-branch-sources" and @checked])' ) );
 		self::assertSame( 'On for example.com:8443/wp', $help( $xpath, 'ran-booster-branch-sources' ) );
 		self::assertSame( 'On', trim( (string) $xpath->evaluate( 'string(' . $form( 'branch_sources' ) . '//span[@data-ran-booster-toggle-status])' ) ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-prerelease-sources" and not(@checked)])' ) );
-		self::assertSame( 'Turned off: the site address changed.', $help( $xpath, 'ran-booster-prerelease-sources' ), 'A copied database explains itself instead of raising an error.' );
-		self::assertSame( 'Off', trim( (string) $xpath->evaluate( 'string(' . $form( 'prerelease_sources' ) . '//span[@data-ran-booster-toggle-status])' ) ) );
-		self::assertSame( 'Allow preview release tracks.', trim( (string) $xpath->evaluate( 'string(' . $form( 'prerelease_sources' ) . '/fieldset/p[@class="description"])' ) ) );
-		self::assertSame( 'Allow installation of older releases.', trim( (string) $xpath->evaluate( 'string(' . $form( 'downgrades' ) . '/fieldset/p[@class="description"])' ) ), 'Downgrades pause nothing, so the row has no paused count.' );
-		self::assertSame( 'On for example.com:8443/wp', $help( $xpath, 'ran-booster-downgrades' ) );
 		$paused = '/fieldset/p[@class="description" and starts-with(., "Paused:")]';
-		self::assertSame( 2.0, $xpath->evaluate( 'count(//p[@class="description" and starts-with(., "Paused:")])' ), 'One count per switch.' );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@class="description" and starts-with(., "Paused:")])' ) );
 		self::assertSame( 'Paused: 1 plugin', (string) $xpath->evaluate( 'string(' . $form( 'branch_sources' ) . $paused . ')' ), 'A zero part is dropped.' );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( 'branch_sources' ) . $paused . '/a[contains(@href, "page=ran-booster-plugins&attention=paused") and .="1 plugin"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( 'prerelease_sources' ) . $paused . '/a[contains(@href, "page=ran-booster-themes&attention=paused") and .="2 themes"])' ) );
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(' . $form( 'branch_sources' ) . '/fieldset/div[@id="ran-booster-branch-sources-help"]/following-sibling::*[1][self::p and @class="description" and starts-with(., "Paused:")]/following-sibling::*[1][self::div and @class="ran-booster-settings__configuration"])' ),
+			'The Paused line sits directly below the status line and above Configuration constants.'
+		);
 		$bindings['paused_counts']['branch_sources']['plugin'] = 0;
 		$xpath = $this->general_view( $bindings );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $form( 'branch_sources' ) . $paused . ')' ), 'Nothing paused by a switch shows no line.' );
-		self::assertSame( 'Paused: 2 themes', (string) $xpath->evaluate( 'string(' . $form( 'prerelease_sources' ) . $paused . ')' ) );
 		$bindings['paused_counts']['branch_sources']['plugin'] = 1;
 
-		// The store reports both forced on and locked on a development site.
-		$bindings['development_site']                       = true;
-		$bindings['general_settings']['branch_sources']     = array(
+		$bindings['general_settings']['branch_sources'] = $switch( false, 'saved', 'address_changed' );
+		$xpath = $this->general_view( $bindings );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-branch-sources" and not(@checked)])' ) );
+		self::assertSame( 'Turned off: the site address changed.', $help( $xpath, 'ran-booster-branch-sources' ), 'A copied database explains itself instead of raising an error.' );
+		self::assertSame( 'warning', $xpath->evaluate( 'string(//*[@id="ran-booster-branch-sources-help"]/@data-ran-booster-ui-notice-intent)' ), 'A lapsed Branch sources notice renders with warning intent.' );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-branch-sources-help" and contains(concat(" ", normalize-space(@class), " "), " notice-warning ") and contains(concat(" ", normalize-space(@class), " "), " is-warning ")])' ) );
+		self::assertSame( 'Off', trim( (string) $xpath->evaluate( 'string(' . $form( 'branch_sources' ) . '//span[@data-ran-booster-toggle-status])' ) ) );
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(' . $form( 'branch_sources' ) . '/fieldset/div[@id="ran-booster-branch-sources-help"]/following-sibling::*[1][self::p and @class="description" and starts-with(., "Paused:")]/following-sibling::*[1][self::div and @class="ran-booster-settings__configuration"])' ),
+			'A lapsed Branch sources switch keeps the Paused line directly below the warning notice and above Configuration constants.'
+		);
+
+		// The store reports it forced on and locked on a development site.
+		$bindings['development_site']                   = true;
+		$bindings['general_settings']['branch_sources'] = array(
 			'value'  => true,
 			'source' => 'default',
 			'locked' => true,
 			'error'  => null,
 		);
-		$bindings['general_settings']['prerelease_sources'] = $bindings['general_settings']['branch_sources'];
-		$bindings['general_settings']['downgrades']         = $bindings['general_settings']['branch_sources'];
 		$xpath = $this->general_view( $bindings );
-		foreach ( array(
-			'branch_sources'     => array( 'ran-booster-branch-sources', 'Branch sources are always enabled in development.' ),
-			'prerelease_sources' => array( 'ran-booster-prerelease-sources', 'Preview tracks are always enabled in development.' ),
-			'downgrades'         => array( 'ran-booster-downgrades', 'Downgrades are always enabled in development.' ),
-		) as $scope => [ $id, $line ] ) {
-			self::assertSame( $line, $help( $xpath, $id ) );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="' . $id . '" and @checked and @disabled])' ), $scope . ' is forced on and cannot be changed.' );
-			self::assertSame( 'On', trim( (string) $xpath->evaluate( 'string(' . $form( $scope ) . '//span[@data-ran-booster-toggle-status])' ) ) );
-			self::assertSame( 0.0, $xpath->evaluate( 'count(//input[@type="hidden" and @name="ran_booster[preferences][' . $scope . ']"])' ) );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@id="ran-booster-save-' . $scope . '" and @disabled])' ) );
-		}
+		self::assertSame( 'Branch sources are always enabled in development.', $help( $xpath, 'ran-booster-branch-sources' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-branch-sources" and @checked and @disabled])' ), 'branch_sources is forced on and cannot be changed.' );
+		self::assertSame( 'On', trim( (string) $xpath->evaluate( 'string(' . $form( 'branch_sources' ) . '//span[@data-ran-booster-toggle-status])' ) ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//input[@type="hidden" and @name="ran_booster[preferences][branch_sources]"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@id="ran-booster-save-branch_sources" and @disabled])' ) );
 
-		$bindings['development_site']                       = false;
-		$bindings['general_settings']['branch_sources']     = $switch( true, 'code' );
-		$bindings['general_settings']['prerelease_sources'] = $switch( false, 'code', 'invalid_code' );
+		$bindings['development_site']                   = false;
+		$bindings['general_settings']['branch_sources'] = $switch( false, 'code', 'invalid_code' );
 		$xpath = $this->general_view( $bindings );
-		foreach ( array(
-			'branch_sources'     => 'ran-booster-branch-sources',
-			'prerelease_sources' => 'ran-booster-prerelease-sources',
-		) as $scope => $id ) {
-			self::assertSame( 'Set in configuration.', $help( $xpath, $id ) );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="' . $id . '" and @disabled])' ) );
-			self::assertSame( 0.0, $xpath->evaluate( 'count(//input[@type="hidden" and @name="ran_booster[preferences][' . $scope . ']"])' ) );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@id="ran-booster-save-' . $scope . '" and @disabled])' ) );
-		}
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( 'prerelease_sources' ) . '/div[@data-ran-booster-admin-mutation-error and not(@hidden)]//p[@id="ran-booster-prerelease-sources-error" and .="Allow Preview tracks: The configured value is invalid. Correct the named constant; runtime safety restrictions still apply."])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-prerelease-sources" and @aria-invalid="true" and @aria-describedby="ran-booster-prerelease-sources-help ran-booster-prerelease-sources-error"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( 'branch_sources' ) . '/div[@data-ran-booster-admin-mutation-error and @hidden])' ) );
+		self::assertSame( 'Set in configuration.', $help( $xpath, 'ran-booster-branch-sources' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-branch-sources" and @disabled])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//input[@type="hidden" and @name="ran_booster[preferences][branch_sources]"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@id="ran-booster-save-branch_sources" and @disabled])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( 'branch_sources' ) . '/div[@data-ran-booster-admin-mutation-error and not(@hidden)]//p[@id="ran-booster-branch-sources-error" and .="Allow branch sources: The configured value is invalid. Correct the named constant; runtime safety restrictions still apply."])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-branch-sources" and @aria-invalid="true" and @aria-describedby="ran-booster-branch-sources-help ran-booster-branch-sources-error"])' ) );
 
 		$bindings['general_settings']['branch_sources'] = $switch( false );
-		$bindings['general_scope']                      = 'prerelease_sources';
+		$bindings['general_scope']                      = 'branch_sources';
 		$xpath = $this->general_view( $bindings );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( 'prerelease_sources' ) . ')' ) );
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//fieldset[legend="Branch sources"] | //*[@id="ran-booster-general-branch_sources"] | //*[@id="ran-booster-general-region"] | //*[@id="ran-booster-general-hide_github"])' ), 'A scoped response renders only its own switch.' );
-
-		$bindings['general_scope'] = 'branch_sources';
-		$xpath                     = $this->general_view( $bindings );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( 'branch_sources' ) . ')' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-general-region"] | //*[@id="ran-booster-general-hide_github"])' ), 'A scoped response renders only its own switch.' );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//div[@id="ran-booster-branch-sources-help"])' ), 'A switch that is simply off needs no line.' );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-branch-sources" and not(@checked) and not(@aria-describedby)])' ) );
 	}
@@ -901,18 +859,6 @@ final class SettingsPageTest extends TestCase {
 				'error'  => null,
 			),
 			'branch_sources'        => array(
-				'value'  => false,
-				'source' => 'default',
-				'locked' => false,
-				'error'  => null,
-			),
-			'prerelease_sources'    => array(
-				'value'  => false,
-				'source' => 'default',
-				'locked' => false,
-				'error'  => null,
-			),
-			'downgrades'            => array(
 				'value'  => false,
 				'source' => 'default',
 				'locked' => false,
@@ -972,16 +918,16 @@ final class SettingsPageTest extends TestCase {
 		// General preferences: open by default, summary from the group legends, no badge in the header.
 		$general = '//div[@id="ran-booster-general-heading"]';
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $general . '/details[@open]/summary[@aria-label="General preferences"]/span[@data-ran-booster-ui-disclosure-heading="h3"]/span[@class="ran-booster-troubleshooting__entry-title" and .="General preferences"])' ) );
-		self::assertSame( 'Appearance · Core updates · Branch sources · Preview tracks · Downgrades', trim( (string) $xpath->evaluate( 'string(' . $general . '/details/summary//span[@class="ran-booster-troubleshooting__entry-description"])' ) ) );
+		self::assertSame( 'Appearance · Core updates · Branch sources', trim( (string) $xpath->evaluate( 'string(' . $general . '/details/summary//span[@class="ran-booster-troubleshooting__entry-description"])' ) ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $general . '/details/summary//*[@data-ran-booster-ui-disclosure-meta or @data-ran-booster-badge])' ) );
 		$legends = array();
 		$count   = (int) $xpath->evaluate( 'count(' . $general . '//fieldset/legend)' );
 		for ( $index = 1; $index <= $count; ++$index ) {
 			$legends[] = trim( (string) $xpath->evaluate( 'string((' . $general . '//fieldset/legend)[' . $index . '])' ) );
 		}
-		self::assertSame( 'Appearance · Core updates · Branch sources · Preview tracks · Downgrades', implode( ' · ', $legends ), 'The summary is built from the group legends.' );
+		self::assertSame( 'Appearance · Core updates · Branch sources', implode( ' · ', $legends ), 'The summary is built from the group legends.' );
 		// Switch badges stay in the body next to their switches.
-		self::assertSame( 5.0, $xpath->evaluate( 'count(' . $general . '/details/div[@data-ran-booster-ui-disclosure-content]//span[@data-ran-booster-toggle-status])' ) );
+		self::assertSame( 3.0, $xpath->evaluate( 'count(' . $general . '/details/div[@data-ran-booster-ui-disclosure-content]//span[@data-ran-booster-toggle-status])' ) );
 
 		// History and download limits: open by default, summary from group legends, no badge.
 		$limits = '//div[@id="ran-booster-limits-heading"]';
@@ -1030,6 +976,284 @@ final class SettingsPageTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-ui-disclosure-heading="h3"', $card );
 	}
 
+	public function test_numeric_limits_form_uses_novalidate_per_field_validity_indicators_and_multi_field_summary(): void {
+		$numeric = static fn ( int $value, string $source = 'default', ?string $error = null ): array => array(
+			'value'  => $value,
+			'source' => $source,
+			'locked' => 'code' === $source,
+			'error'  => $error,
+		);
+		$base    = array(
+			'general_settings'       => array(
+				'hide_github'           => array(
+					'value'  => false,
+					'source' => 'default',
+					'locked' => false,
+					'error'  => null,
+				),
+				'self_update_discovery' => array(
+					'value'  => true,
+					'source' => 'default',
+					'locked' => false,
+					'error'  => null,
+				),
+				'branch_sources'        => array(
+					'value'  => false,
+					'source' => 'default',
+					'locked' => false,
+					'error'  => null,
+				),
+				'history_rows'          => $numeric( 2000 ),
+				'history_days'          => $numeric( 30 ),
+				'max_download_bytes'    => $numeric( 52428800 ),
+			),
+			'general_tokens'         => array(
+				'numeric' => 'numeric-token',
+			),
+			'general_scope'          => 'all',
+			'general_token'          => 'token',
+			'general_feedback'       => null,
+			'general_errors'         => array(),
+			'general_attempted'      => array(),
+			'general_failed_scope'   => null,
+			'general_save_succeeded' => null,
+			'github_visibility'      => array(
+				'eligible' => true,
+				'hidden'   => false,
+				'reason'   => '',
+			),
+			'core_update_status'     => array(),
+			'check_available'        => false,
+			'native_update_url'      => null,
+			'development_site'       => false,
+			'site_address'           => 'example.com/wp',
+		);
+
+		$valid_xpath = $this->general_view( $base );
+		self::assertSame( 1.0, $valid_xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="numeric" and @novalidate and not(contains(@action, "#"))])' ), 'Numeric form uses novalidate and omits a URL fragment so native POST responses honor autofocus.' );
+		self::assertSame( 0.0, $valid_xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope!="numeric" and @novalidate])' ) );
+		self::assertSame( 1.0, $valid_xpath->evaluate( 'count(//input[@id="ran-booster-history-rows" and @aria-describedby="ran-booster-history-help" and not(@aria-invalid) and not(@autofocus)])' ) );
+		self::assertSame( 1.0, $valid_xpath->evaluate( 'count(//input[@id="ran-booster-history-days" and @aria-describedby="ran-booster-history-help" and not(@aria-invalid) and not(@autofocus)])' ) );
+		self::assertSame( 1.0, $valid_xpath->evaluate( 'count(//input[@id="ran-booster-max-download-mib" and @aria-describedby="ran-booster-max-download-mib-help" and not(@aria-invalid) and not(@autofocus)])' ) );
+		self::assertSame( 3.0, $valid_xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="numeric"]//p[contains(concat(" ", normalize-space(@class), " "), " ran-wp-ui-validity-indicator ") and @hidden and .//*[local-name()="svg" and @class="ran-wp-ui-validity-indicator__icon"]])' ) );
+
+		// Full-page single invalid field: per-field ValidityIndicator directly under input above help text, autofocus, top notice hidden.
+		$single                         = $base;
+		$single['general_failed_scope'] = 'numeric';
+		$single['general_feedback']     = 'Settings were not saved. Check the fields or reload the page and try again.';
+		$single['general_attempted']    = array( 'history_rows' => '50' );
+		$single['general_errors']       = array( 'history_rows' => 'Enter a valid value within the displayed limits.' );
+		$single_xpath                   = $this->general_view( $single );
+		self::assertSame( 1.0, $single_xpath->evaluate( 'count(//input[@id="ran-booster-history-rows" and @value="50" and @aria-invalid="true" and @aria-describedby="ran-booster-history-rows-error ran-booster-history-help" and @autofocus])' ) );
+		self::assertSame( 1.0, $single_xpath->evaluate( 'count(//p[@id="ran-booster-history-rows-error" and contains(concat(" ", normalize-space(@class), " "), " ran-wp-ui-validity-indicator ") and not(@hidden) and span="Enter a whole number from 200 to 100,000."])' ) );
+		self::assertSame( 1.0, $single_xpath->evaluate( 'count(//div[@class="ran-booster-settings-field"][p/input[@id="ran-booster-history-rows"] and p/following-sibling::p[1][@id="ran-booster-history-rows-error"]]/following::p[@id="ran-booster-history-help"])' ) );
+		self::assertSame( 1.0, $single_xpath->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and @hidden and @data-ran-booster-general-failed and not(@role) and not(@data-ran-booster-save-level-error)])' ) );
+		self::assertSame( 0.0, $single_xpath->evaluate( 'count(//input[@id="ran-booster-history-days" and (@aria-invalid or @autofocus)])' ) );
+
+		// HTMX fragment responses omit autofocus so HTMX settling cannot steal focus after Booster's focus guard declines.
+		$htmx_single                           = $single;
+		$htmx_single['general_scope']          = 'numeric';
+		$htmx_single['general_save_succeeded'] = false;
+		$htmx_single_xpath                     = $this->general_view( $htmx_single );
+		self::assertSame( 1.0, $htmx_single_xpath->evaluate( 'count(//input[@id="ran-booster-history-rows" and @aria-invalid="true" and @aria-describedby="ran-booster-history-rows-error ran-booster-history-help" and not(@autofocus)])' ) );
+		self::assertSame( 0.0, $htmx_single_xpath->evaluate( 'count(//*[@autofocus])' ) );
+
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		try {
+			$htmx_header_xpath = $this->general_view( $single );
+			self::assertSame( 0.0, $htmx_header_xpath->evaluate( 'count(//*[@autofocus])' ) );
+		} finally {
+			unset( $_SERVER['HTTP_HX_REQUEST'] );
+		}
+
+		// Full-page multiple invalid fields: per-field indicators + top summary notice linking to each input + autofocus on first invalid only.
+		$multi                         = $base;
+		$multi['general_failed_scope'] = 'numeric';
+		$multi['general_feedback']     = 'Settings were not saved. Check the fields or reload the page and try again.';
+		$multi['general_attempted']    = array(
+			'history_days'       => 'abc',
+			'max_download_bytes' => '600',
+		);
+		$multi['general_errors']       = array(
+			'history_days'       => 'Enter a valid value within the displayed limits.',
+			'max_download_bytes' => 'Enter a valid value within the displayed limits.',
+		);
+		$multi_xpath                   = $this->general_view( $multi );
+		self::assertSame( 1.0, $multi_xpath->evaluate( 'count(//input[@id="ran-booster-history-days" and @aria-invalid="true" and @aria-describedby="ran-booster-history-days-error ran-booster-history-help" and @autofocus])' ) );
+		self::assertSame( 1.0, $multi_xpath->evaluate( 'count(//input[@id="ran-booster-max-download-mib" and @aria-invalid="true" and @aria-describedby="ran-booster-max-download-mib-error ran-booster-max-download-mib-help" and not(@autofocus)])' ) );
+		self::assertSame( 1.0, $multi_xpath->evaluate( 'count(//p[@id="ran-booster-history-days-error" and not(@hidden) and span="Enter a whole number from 1 to 365."])' ) );
+		self::assertSame( 1.0, $multi_xpath->evaluate( 'count(//p[@id="ran-booster-max-download-mib-error" and not(@hidden) and span="Enter a number from 1 to under 512 MiB."])' ) );
+		self::assertSame( 1.0, $multi_xpath->evaluate( 'count(//p[@id="ran-booster-max-download-mib-error"]/following-sibling::div[contains(@class, "ran-booster-popover-anchor")]/p[@id="ran-booster-max-download-mib-help"])' ) );
+		self::assertSame( 1.0, $multi_xpath->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert" and @tabindex="-1" and @data-ran-booster-field-summary-only and not(@data-ran-booster-save-level-error)]//ul[@data-ran-booster-field-error-summary and @data-ran-booster-ui-notice-request-field])' ) );
+		self::assertSame( 1.0, $multi_xpath->evaluate( 'count(//ul[@data-ran-booster-field-error-summary]/li[@data-field-id="ran-booster-history-days"]/a[@href="#ran-booster-history-days" and .="Retention days: Enter a whole number from 1 to 365."])' ) );
+		self::assertSame( 1.0, $multi_xpath->evaluate( 'count(//ul[@data-ran-booster-field-error-summary]/li[@data-field-id="ran-booster-max-download-mib"]/a[@href="#ran-booster-max-download-mib" and .="Maximum repository ZIP download (MiB): Enter a number from 1 to under 512 MiB."])' ) );
+		self::assertSame( 1.0, $multi_xpath->evaluate( 'count(//*[@id="ran-booster-history-days-error"])' ), 'Field indicator IDs must never duplicate in the top summary notice.' );
+		self::assertSame( 1.0, $multi_xpath->evaluate( 'count(//*[@id="ran-booster-max-download-mib-error"])' ), 'Field indicator IDs must never duplicate in the top summary notice.' );
+
+		// Locked configuration error must not receive autofocus; autofocus moves to the first unlocked invalid field.
+		$locked                                     = $multi;
+		$locked['general_settings']['history_rows'] = $numeric( 2000, 'code', 'invalid_code' );
+		$locked_xpath                               = $this->general_view( $locked );
+		self::assertSame( 1.0, $locked_xpath->evaluate( 'count(//input[@id="ran-booster-history-rows" and @disabled and @aria-invalid="true" and not(@autofocus)])' ) );
+		self::assertSame( 1.0, $locked_xpath->evaluate( 'count(//input[@id="ran-booster-history-days" and @autofocus])' ) );
+
+		// Save-level error (e.g. stale token) stays visible alongside 1 invalid field and alongside 2 invalid fields.
+		$stale_feedback                     = 'Settings changed or GitHub eligibility changed. Review the current values and save again.';
+		$stale_with_one                     = $single;
+		$stale_with_one['general_feedback'] = $stale_feedback;
+		$stale_with_one_xpath               = $this->general_view( $stale_with_one );
+		self::assertSame( 1.0, $stale_with_one_xpath->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert" and @tabindex="-1" and @data-ran-booster-save-level-error and not(@data-ran-booster-field-summary-only)]//p[@data-ran-booster-ui-notice-primary and .="' . $stale_feedback . '"])' ) );
+		self::assertSame( 1.0, $stale_with_one_xpath->evaluate( 'count(//p[@id="ran-booster-history-rows-error" and not(@hidden)])' ) );
+
+		$stale_with_two                     = $multi;
+		$stale_with_two['general_feedback'] = $stale_feedback;
+		$stale_with_two_xpath               = $this->general_view( $stale_with_two );
+		self::assertSame( 1.0, $stale_with_two_xpath->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert" and @tabindex="-1" and @data-ran-booster-save-level-error and not(@data-ran-booster-field-summary-only)]//p[@data-ran-booster-ui-notice-primary and .="' . $stale_feedback . '"])' ) );
+		self::assertSame( 2.0, $stale_with_two_xpath->evaluate( 'count(//ul[@data-ran-booster-field-error-summary]/li/a)' ) );
+
+		// Write failure with 0 request errors but 1 locked configuration error still shows the save-level notice.
+		$write_failure                                     = $base;
+		$write_failure['general_failed_scope']             = 'numeric';
+		$write_failure['general_feedback']                 = 'Settings were not saved. Check the fields or reload the page and try again.';
+		$write_failure['general_settings']['history_rows'] = $numeric( 2000, 'code', 'invalid_code' );
+		$write_failure_xpath                               = $this->general_view( $write_failure );
+		self::assertSame( 1.0, $write_failure_xpath->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert" and @data-ran-booster-save-level-error])' ) );
+		self::assertSame( 1.0, $write_failure_xpath->evaluate( 'count(//p[@id="ran-booster-history-rows-error" and not(@hidden)])' ) );
+
+		// Non-field failure (e.g. stale token) keeps the top notice visible with alert role and leaves inputs valid.
+		$stale                         = $base;
+		$stale['general_scope']        = 'numeric';
+		$stale['general_failed_scope'] = 'numeric';
+		$stale['general_feedback']     = $stale_feedback;
+		$stale_xpath                   = $this->general_view( $stale );
+		self::assertSame( 1.0, $stale_xpath->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert" and @tabindex="-1" and @data-ran-booster-save-level-error])' ) );
+		self::assertSame( 0.0, $stale_xpath->evaluate( 'count(//ul[@data-ran-booster-field-error-summary])' ) );
+		self::assertSame( 0.0, $stale_xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="numeric"]//input[@aria-invalid or @autofocus])' ) );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_no_js_numeric_post_rejection_renders_per_field_validity_indicators_and_autofocus(): void {
+		require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
+		$GLOBALS['ran_booster_general_preference_raw'] = 'a:0:{}';
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled option boundary for no-JS POST validation proof.
+		$GLOBALS['wpdb'] = new class() {
+			public string $options    = 'wp_options';
+			public string $last_error = '';
+			public function prepare( string $query, mixed ...$arguments ): string {
+				unset( $arguments );
+				return $query;
+			}
+			public function get_var(): string {
+				return 'a:0:{}';
+			}
+			/** @return list<object> */
+			public function get_results(): array {
+				return array();
+			}
+			public function query( string $query ): bool {
+				unset( $query );
+				return true;
+			}
+		};
+		$store           = new GeneralPreferenceStore();
+		$dashboard       = $this->settings_dashboard( new SettingsPageStorageProvisioner( null ) );
+		( new ReflectionProperty( Dashboard::class, 'github_visibility' ) )->setValue( $dashboard, new \RAN\Admin\GitHubVisibility( $store, null, $GLOBALS['wpdb'] ) );
+
+		$saved = $dashboard->post_save_general_settings(
+			array(
+				'scope'       => 'numeric',
+				'token'       => $store->view_snapshot()['tokens']['numeric'],
+				'preferences' => array(
+					'history_rows'     => '',
+					'history_days'     => '30',
+					'max_download_mib' => '999',
+				),
+			)
+		);
+		self::assertFalse( $saved );
+
+		$data = $dashboard->get_settings()['data'];
+		self::assertFalse( $data['general_save_level_error'] );
+		$xpath = $this->general_view( $data );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="numeric" and @novalidate and not(contains(@action, "#"))])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-history-rows" and @value="" and @aria-invalid="true" and @aria-describedby="ran-booster-history-rows-error ran-booster-history-help" and @autofocus])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-history-rows-error" and not(@hidden) and span="Enter a whole number from 200 to 100,000."])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-history-days" and @value="30" and not(@aria-invalid) and not(@autofocus)])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-max-download-mib" and @value="999" and @aria-invalid="true" and @aria-describedby="ran-booster-max-download-mib-error ran-booster-max-download-mib-help" and not(@autofocus)])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-max-download-mib-error" and not(@hidden) and span="Enter a number from 1 to under 512 MiB."])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert" and @data-ran-booster-field-summary-only and not(@data-ran-booster-save-level-error)]//ul[@data-ran-booster-field-error-summary])' ) );
+		self::assertSame( 2.0, $xpath->evaluate( 'count(//ul[@data-ran-booster-field-error-summary]/li/a)' ) );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_db_transaction_failure_keeps_save_level_notice_visible_alongside_one_or_two_invalid_numeric_fields(): void {
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled option boundary where START TRANSACTION fails.
+		$GLOBALS['wpdb'] = new class() {
+			public string $options    = 'wp_options';
+			public string $last_error = '';
+			public function prepare( string $query, mixed ...$arguments ): string {
+				unset( $arguments );
+				return $query;
+			}
+			public function get_var(): string {
+				return 'a:0:{}';
+			}
+			public function query( string $query ): bool {
+				return 'START TRANSACTION' !== $query;
+			}
+		};
+		$store           = new GeneralPreferenceStore();
+		$token           = $store->view_snapshot()['tokens']['numeric'];
+
+		// Case 1: DB transaction failure alongside 1 invalid numeric field.
+		$dashboard_one = $this->settings_dashboard( new SettingsPageStorageProvisioner( null ) );
+		( new ReflectionProperty( Dashboard::class, 'github_visibility' ) )->setValue( $dashboard_one, new \RAN\Admin\GitHubVisibility( $store, null, $GLOBALS['wpdb'] ) );
+		self::assertFalse(
+			$dashboard_one->post_save_general_settings(
+				array(
+					'scope'       => 'numeric',
+					'token'       => $token,
+					'preferences' => array(
+						'history_rows'     => '50',
+						'history_days'     => '30',
+						'max_download_mib' => '50',
+					),
+				)
+			)
+		);
+		$data_one = $dashboard_one->get_settings()['data'];
+		self::assertTrue( $data_one['general_save_level_error'] );
+		$xpath_one = $this->general_view( $data_one );
+		self::assertSame( 1.0, $xpath_one->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert" and @data-ran-booster-save-level-error and not(@data-ran-booster-field-summary-only)])' ) );
+		self::assertSame( 1.0, $xpath_one->evaluate( 'count(//p[@id="ran-booster-history-rows-error" and not(@hidden)])' ) );
+
+		// Case 2: DB transaction failure alongside 2 invalid numeric fields.
+		$dashboard_two = $this->settings_dashboard( new SettingsPageStorageProvisioner( null ) );
+		( new ReflectionProperty( Dashboard::class, 'github_visibility' ) )->setValue( $dashboard_two, new \RAN\Admin\GitHubVisibility( $store, null, $GLOBALS['wpdb'] ) );
+		self::assertFalse(
+			$dashboard_two->post_save_general_settings(
+				array(
+					'scope'       => 'numeric',
+					'token'       => $token,
+					'preferences' => array(
+						'history_rows'     => '',
+						'history_days'     => '30',
+						'max_download_mib' => '999',
+					),
+				)
+			)
+		);
+		$data_two = $dashboard_two->get_settings()['data'];
+		self::assertTrue( $data_two['general_save_level_error'] );
+		$xpath_two = $this->general_view( $data_two );
+		self::assertSame( 1.0, $xpath_two->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert" and @data-ran-booster-save-level-error and not(@data-ran-booster-field-summary-only)]//ul[@data-ran-booster-field-error-summary])' ) );
+		self::assertSame( 2.0, $xpath_two->evaluate( 'count(//ul[@data-ran-booster-field-error-summary]/li/a)' ) );
+		self::assertSame( 1.0, $xpath_two->evaluate( 'count(//p[@id="ran-booster-history-rows-error" and not(@hidden)])' ) );
+		self::assertSame( 1.0, $xpath_two->evaluate( 'count(//p[@id="ran-booster-max-download-mib-error" and not(@hidden)])' ) );
+	}
+
 	public function test_enhanced_general_save_reports_only_full_success(): void {
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
 		$_POST['ran_booster']       = array(
@@ -1075,6 +1299,26 @@ final class SettingsPageTest extends TestCase {
 		}
 
 		return $dashboard;
+	}
+
+	public function test_general_preferences_and_limits_share_one_heading_style_and_inline_alignment(): void {
+		$css = (string) file_get_contents( dirname( __DIR__, 2 ) . '/assets/ran-booster/65-package-settings.css' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Contract read of repository stylesheet.
+
+		// Both Settings cards keep the ruled legend and 16px heading padding on their first group, dropping only its top margin.
+		if ( 1 !== preg_match( '/\n\t\.ran-booster-settings__group:first-of-type \{([^}]*)\}/', $css, $first_group ) ) {
+			self::fail( 'The first settings group rule is missing.' );
+		}
+		self::assertStringContainsString( 'margin-block-start: 0;', $first_group[1] );
+		self::assertStringNotContainsString( 'border-block-start', $first_group[1] );
+		self::assertStringNotContainsString( 'padding-block-start', $first_group[1] );
+
+		// History and Download limits drop their leading paragraph top margin so every group uses the same 16px legend gap.
+		self::assertMatchesRegularExpression( '/\.ran-booster-admin \.ran-booster-settings__history-fields p,\s*\.ran-booster-admin \.ran-booster-settings__group > legend \+ p \{\s*margin-block-start: 0;\s*\}/', $css );
+
+		// Notices, update summaries and Configuration constants share the same flush inline-start edge as labels across both cards.
+		self::assertStringNotContainsString( '--ran-booster-switch-gutter', $css );
+		self::assertStringNotContainsString( '--ran-booster-switch-content-edge', $css );
+		self::assertMatchesRegularExpression( '/\.ran-booster-admin\s*\.ran-booster-settings__group\s*> \.ran-booster-settings__reason \{\s*margin-inline: 0;\s*\}/', $css );
 	}
 
 	private function dispatcher( Dashboard $dashboard, bool $enhanced = false ): Dispatcher {

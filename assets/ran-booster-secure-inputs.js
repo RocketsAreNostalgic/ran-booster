@@ -559,9 +559,6 @@
 		const validation = document.querySelector(
 			'[data-portability-password-validation]'
 		);
-		const validationMessage = document.querySelector(
-			'[data-portability-password-validation-message]'
-		);
 
 		if (
 			!form ||
@@ -573,8 +570,7 @@
 			!generate ||
 			!copy ||
 			!status ||
-			!validation ||
-			!validationMessage
+			!validation
 		) {
 			return;
 		}
@@ -582,18 +578,38 @@
 			document.querySelectorAll('[data-portability-export-credential]')
 		);
 
+		function isAcceptableBlueprintPassword(value) {
+			if (typeof value !== 'string') {
+				return false;
+			}
+			if (
+				typeof window.TextEncoder === 'function' &&
+				new window.TextEncoder().encode(value).length > 1024
+			) {
+				return false;
+			}
+			const chars = Array.from(value);
+			if (
+				chars.length < 20 ||
+				chars.length > 256 ||
+				new Set(chars).size < 10
+			) {
+				return false;
+			}
+			return !chars.some(function (ch) {
+				const code = ch.codePointAt(0);
+				return code <= 0x1f || code === 0x7f;
+			});
+		}
+
 		function clearValidation() {
-			validation.hidden = true;
-			validationMessage.textContent = '';
-			password.removeAttribute('aria-invalid');
-			confirmation.removeAttribute('aria-invalid');
+			clearFieldError(password);
+			clearFieldError(confirmation);
 		}
 
 		function showValidation(message, field) {
 			clearValidation();
-			validationMessage.textContent = message;
-			validation.hidden = false;
-			field.setAttribute('aria-invalid', 'true');
+			setFieldError(field, message);
 			field.focus();
 		}
 
@@ -633,6 +649,7 @@
 			}
 		}
 
+		form.noValidate = true;
 		confirmation.addEventListener('input', clearValidation);
 		credentialChoices.forEach(function (choice) {
 			choice.addEventListener('change', syncCredentialSelection);
@@ -641,25 +658,45 @@
 			'ran-booster:portability-credentials-changed',
 			syncCredentialSelection
 		);
-		form.addEventListener('submit', function (event) {
-			if (!hasSelectedCredential()) {
-				return;
-			}
+		form.addEventListener(
+			'submit',
+			function (event) {
+				if (!hasSelectedCredential()) {
+					return;
+				}
 
-			if (password.value === '') {
-				event.preventDefault();
-				showValidation(validation.dataset.requiredMessage, password);
-				return;
-			}
+				if (password.value === '') {
+					event.preventDefault();
+					showValidation(
+						validation.dataset.requiredMessage,
+						password
+					);
+					return;
+				}
 
-			if (password.value !== confirmation.value) {
-				event.preventDefault();
-				showValidation(
-					validation.dataset.mismatchMessage,
-					confirmation
-				);
-			}
-		});
+				if (!isAcceptableBlueprintPassword(password.value)) {
+					event.preventDefault();
+					showValidation(
+						validation.dataset.weakMessage ||
+							__(
+								'Password is too short or too simple.',
+								'ran-booster'
+							),
+						password
+					);
+					return;
+				}
+
+				if (password.value !== confirmation.value) {
+					event.preventDefault();
+					showValidation(
+						validation.dataset.mismatchMessage,
+						confirmation
+					);
+				}
+			},
+			true
+		);
 
 		clearValidation();
 		syncCredentialSelection();
@@ -1047,10 +1084,21 @@
 			}
 		});
 		const secret = form.elements['ran_booster[secret]'];
-		if (secret && secret.required && secret.value.trim() === '') {
+		const requireSecret =
+			form.elements['ran_booster[require_secret]']?.value === '1';
+		if (
+			secret &&
+			(secret.required || requireSecret) &&
+			secret.value.trim() === ''
+		) {
 			errors.push({
 				control: secret,
-				message: __('Enter the credential secret.', 'ran-booster'),
+				message: requireSecret
+					? __(
+							'Enter a new credential secret to replace the saved one.',
+							'ran-booster'
+						)
+					: __('Enter the credential secret.', 'ran-booster'),
 			});
 		}
 		return errors;
@@ -1204,6 +1252,12 @@
 		});
 		cancel.addEventListener('click', (event) => {
 			if (dialog && !editor.contains(form)) {
+				const hasReturnPage = Boolean(
+					form.elements['ran_booster[return_page]']?.value
+				);
+				if (hasReturnPage && cancel.href) {
+					return;
+				}
 				event.preventDefault();
 				dialog.close();
 			}
@@ -1437,6 +1491,9 @@
 				try {
 					const cleaned = new URL(window.location.href);
 					cleaned.searchParams.delete('replace_credential');
+					cleaned.searchParams.delete('require_secret');
+					cleaned.searchParams.delete('return_page');
+					cleaned.searchParams.delete('return_repository');
 					if (cleaned.hash === '#ran-booster-credential-editor') {
 						cleaned.hash = '';
 					}
@@ -2019,6 +2076,14 @@
 					credentialType
 				);
 		modal.querySelector('.ran-booster-secret-input').required = !isEdit;
+		const requireSecretInput = form.elements['ran_booster[require_secret]'];
+		if (requireSecretInput) {
+			requireSecretInput.value = '';
+		}
+		const returnPageInput = form.elements['ran_booster[return_page]'];
+		if (returnPageInput) {
+			returnPageInput.value = '';
+		}
 
 		if (modalKind === 'access') {
 			const secretHelp = modal.querySelector('[data-access-secret-help]');
@@ -2246,9 +2311,17 @@
 				? Array.from(target.options).indexOf(placeholder)
 				: -1;
 		}
-		field.querySelector('.ran-booster-webhook-target-label').textContent =
+		const targetLabel =
 			option.getAttribute('data-target-label') ||
 			__('Target', 'ran-booster');
+		field.querySelector('.ran-booster-webhook-target-label').textContent =
+			required
+				? sprintf(
+						/* translators: %s: required field label. */
+						__('%s (required)', 'ran-booster'),
+						targetLabel
+					)
+				: targetLabel;
 		field.querySelector('.ran-booster-webhook-target-help').textContent =
 			option.getAttribute('data-description') || '';
 	}
@@ -2508,6 +2581,10 @@
 			syncState(true);
 		});
 
+		secretInput.addEventListener('input', function () {
+			clearFieldError(secretInput);
+		});
+
 		if (cancelButton) {
 			cancelButton.addEventListener('click', function () {
 				const initial = select.dataset?.initialValue ?? '';
@@ -2573,7 +2650,12 @@
 		const isHiddenDialogSource = Boolean(
 			content.closest?.('[data-ran-booster-manual-setup-source]')
 		);
-		reset(!isHiddenDialogSource);
+		const hasServerSecretError =
+			!isHiddenDialogSource &&
+			secretInput.getAttribute?.('aria-invalid') === 'true';
+		if (!hasServerSecretError) {
+			reset(!isHiddenDialogSource);
+		}
 		return state;
 	}
 

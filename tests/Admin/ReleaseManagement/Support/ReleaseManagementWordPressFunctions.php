@@ -69,6 +69,12 @@ function esc_textarea( mixed $value ): string {
 	return esc_html( $value );
 }
 
+/** @param array<string, array<string, bool>> $allowed_html */
+function wp_kses( string $content, array $allowed_html ): string {
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- Focused WordPress test shim.
+	return strip_tags( $content, array_keys( $allowed_html ) );
+}
+
 function esc_html__( string $text, string $domain = 'default' ): string {
 	unset( $domain );
 

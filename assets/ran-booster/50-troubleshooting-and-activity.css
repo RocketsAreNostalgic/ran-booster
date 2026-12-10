@@ -398,6 +398,19 @@
 	font-size: var(--ran-booster-font-size-md);
 }
 
+.ran-booster-admin .ran-booster-activity__exhausted {
+	inline-size: fit-content;
+}
+
+.ran-booster-admin .ran-booster-activity__exhausted:focus:not(:focus-visible) {
+	outline: none;
+}
+
+.ran-booster-admin .ran-booster-activity__exhausted:focus-visible {
+	outline: 2px solid var(--ran-booster-color-blue-300);
+	outline-offset: 2px;
+}
+
 /* Keep the provider, subject and Filter controls on one row at desktop widths;
    a long subject label truncates instead of pushing Filter onto its own row. */
 

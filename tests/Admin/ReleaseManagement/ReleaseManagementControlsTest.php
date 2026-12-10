@@ -77,8 +77,12 @@ final class ReleaseManagementControlsTest extends TestCase {
 				$document = new \DOMDocument();
 				$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
 				$xpath = new \DOMXPath( $document );
-				self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-ran-booster-release-observations and @hidden and @role="status"])' ) );
-				self::assertSame( 0.0, $xpath->evaluate( 'count(//fieldset//*[@data-ran-booster-release-observations])' ) );
+				if ( 'edit' === $mode ) {
+					self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-ran-booster-release-observations and @hidden and @role="status"])' ) );
+					self::assertSame( 0.0, $xpath->evaluate( 'count(//fieldset//*[@data-ran-booster-release-observations])' ) );
+				} else {
+					self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@data-ran-booster-release-observations])' ) );
+				}
 			}
 		}
 	}
@@ -126,6 +130,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 				'wp_ajax_ran_booster_release_switch_preflight',
 				'wp_ajax_ran_booster_branch_return_preflight',
 				'wp_ajax_ran_booster_branch_return_lookup',
+				'wp_ajax_ran_booster_branch_return_list',
 				'wp_ajax_ran_booster_managed_release_list_candidates',
 				'wp_ajax_ran_booster_managed_release_inspect',
 			),
@@ -175,7 +180,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 		self::assertSame( array( 'ran-booster-release-management' ), array_keys( $GLOBALS['ran_booster_release_management_test_scripts'] ?? array() ) );
 		self::assertSame( array( 'ran-booster-release-management' ), array_keys( $GLOBALS['ran_booster_release_management_test_styles'] ?? array() ) );
 		self::assertSame(
-			array( 'ran-booster-packages', 'ran-booster-rate-limit', 'wp-i18n' ),
+			array( 'ran-booster-packages', 'ran-booster-rate-limit', 'wp-i18n', 'ran-booster-dialog' ),
 			$GLOBALS['ran_booster_release_management_test_scripts']['ran-booster-release-management']['dependencies']
 		);
 		self::assertSame(
@@ -206,9 +211,9 @@ final class ReleaseManagementControlsTest extends TestCase {
 		);
 	}
 
-	public function test_package_pages_enqueue_dialog_dependency_only_outside_creation_pages(): void {
+	public function test_release_management_pages_enqueue_dialog_dependency(): void {
 		$controls = ReleaseManagementFixture::controls();
-		foreach ( array( 'ran-booster-plugins', 'ran-booster-themes' ) as $page ) {
+		foreach ( array( 'ran-booster-plugins-create', 'ran-booster-themes-create', 'ran-booster-plugins', 'ran-booster-themes' ) as $page ) {
 			ReleaseManagementFixture::reset_word_press();
 			$_GET['page'] = $page; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only screen fixture.
 

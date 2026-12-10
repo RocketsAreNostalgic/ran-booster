@@ -74,6 +74,14 @@ function createChannelDom({
 					'data-ran-booster-managed-release-channel'
 				);
 			}
+			if (selector === '.ran-booster-settings__switch-row') {
+				return this.className
+					.split(/\s+/)
+					.includes('ran-booster-settings__switch-row');
+			}
+			if (selector === '[data-ran-booster-toggle-status]') {
+				return this.hasAttribute('data-ran-booster-toggle-status');
+			}
 			return false;
 		}
 
@@ -117,6 +125,11 @@ function createChannelDom({
 			if (selector === '[data-ran-booster-managed-release-channel]') {
 				return this.findAll((el) =>
 					el.hasAttribute('data-ran-booster-managed-release-channel')
+				);
+			}
+			if (selector === '[data-ran-booster-toggle-status]') {
+				return this.findAll((el) =>
+					el.hasAttribute('data-ran-booster-toggle-status')
 				);
 			}
 			if (selector === 'input[name="confirm_channel_change"]') {
@@ -170,13 +183,26 @@ function createChannelDom({
 	confirmInput.value = '0';
 	form.appendChild(confirmInput);
 
+	const switchRow = new FakeElement('div');
+	switchRow.className = 'ran-booster-settings__switch-row';
 	const input = new FakeElement('input');
 	input.type = 'checkbox';
 	input.name = 'release_channel';
 	input.value = 'prerelease';
 	input.checked = current === 'prerelease';
 	input.setAttribute('data-ran-booster-managed-release-channel', '');
-	form.appendChild(input);
+	switchRow.appendChild(input);
+
+	const initialIntent = current === 'prerelease' ? 'stable' : 'none';
+	const toggleStatus = new FakeElement('span');
+	toggleStatus.className = `ran-wp-ui-text is-body-sm ran-wp-ui-badge is-${initialIntent}-intent`;
+	toggleStatus.textContent = current === 'prerelease' ? 'On' : 'Off';
+	toggleStatus.setAttribute('data-ran-booster-badge', '');
+	toggleStatus.setAttribute('data-ran-booster-badge-intent', initialIntent);
+	toggleStatus.setAttribute('data-ran-booster-toggle-status', '');
+	toggleStatus.setAttribute('role', 'status');
+	switchRow.appendChild(toggleStatus);
+	form.appendChild(switchRow);
 
 	const saveButton = new FakeElement('button');
 	saveButton.type = 'submit';
@@ -203,7 +229,7 @@ function createChannelDom({
 		},
 	};
 
-	return { doc, form, input, confirmInput, saveButton };
+	return { doc, form, input, toggleStatus, confirmInput, saveButton };
 }
 
 function bootChannelRuntime(domOptions = {}, runtimeOptions = {}) {
@@ -224,6 +250,7 @@ function bootChannelRuntime(domOptions = {}, runtimeOptions = {}) {
 				},
 			},
 		},
+		ranBoosterBadge: runtimeOptions.ranBoosterBadge,
 		ranBoosterOpenDialog: runtimeOptions.openDialog,
 		confirm: runtimeOptions.nativeConfirm,
 	};
@@ -548,4 +575,281 @@ test('falls back to window.confirm when AlertDialog runtime is unavailable and r
 	env.doc.dispatch('htmx:responseError', { detail: { elt: env.form } });
 	assert.equal(env.saveButton.hidden, false);
 	assert.equal(env.form.dataset.ranBoosterChannelFailed, '1');
+});
+
+test('managed release channel switch updates the On/Off status pill through Saving, failure restore, retry, and dialog cancel', () => {
+	// With window.ranBoosterBadge available.
+	const badgeCalls = [];
+	const withHelper = bootChannelRuntime(
+		{ current: 'stable', policy: 'manual' },
+		{
+			ranBoosterBadge: {
+				update(badge, label, intent) {
+					badgeCalls.push({ badge, label, intent });
+					badge.className = `ran-wp-ui-text is-body-sm ran-wp-ui-badge is-${intent}-intent`;
+					badge.setAttribute('data-ran-booster-badge-intent', intent);
+					badge.textContent = label;
+				},
+			},
+		}
+	);
+
+	withHelper.input.checked = true;
+	withHelper.doc.dispatch('change', { target: withHelper.input });
+	assert.equal(withHelper.toggleStatus.textContent, 'Saving…');
+	assert.equal(
+		withHelper.toggleStatus.getAttribute('data-ran-booster-badge-intent'),
+		'informational'
+	);
+	assert.equal(badgeCalls.length, 1);
+
+	// Failure restores confirmed Off state so the pill is never stuck on Saving….
+	withHelper.doc.dispatch('htmx:responseError', {
+		detail: { elt: withHelper.form },
+	});
+	assert.equal(withHelper.toggleStatus.textContent, 'Off');
+	assert.equal(
+		withHelper.toggleStatus.getAttribute('data-ran-booster-badge-intent'),
+		'none'
+	);
+
+	// Manual retry via Save setting shows Saving… again.
+	withHelper.doc.dispatch('submit', {
+		target: withHelper.form,
+		defaultPrevented: false,
+		preventDefault() {
+			this.defaultPrevented = true;
+		},
+	});
+	assert.equal(withHelper.toggleStatus.textContent, 'Saving…');
+	assert.equal(
+		withHelper.toggleStatus.getAttribute('data-ran-booster-badge-intent'),
+		'informational'
+	);
+
+	// Non-swapping htmx:afterRequest on a connected form also restores confirmed Off.
+	withHelper.doc.dispatch('htmx:afterRequest', {
+		detail: { elt: withHelper.form },
+	});
+	assert.equal(withHelper.toggleStatus.textContent, 'Off');
+	assert.equal(
+		withHelper.toggleStatus.getAttribute('data-ran-booster-badge-intent'),
+		'none'
+	);
+
+	// Fallback path (no window.ranBoosterBadge) and cancelling the Go-back confirmation dialog keeps On (stable).
+	const dialogCalls = [];
+	const leavingPreview = bootChannelRuntime(
+		{
+			current: 'prerelease',
+			policy: 'manual',
+			installedPreview: '1.3.0-beta.1',
+			goBackVersion: '1.2.0',
+		},
+		{
+			openDialog: {
+				confirm(
+					trigger,
+					title,
+					description,
+					onConfirm,
+					onCancel,
+					options
+				) {
+					dialogCalls.push({
+						trigger,
+						title,
+						description,
+						onConfirm,
+						onCancel,
+						options,
+					});
+					return true;
+				},
+			},
+		}
+	);
+
+	leavingPreview.input.checked = false;
+	leavingPreview.doc.dispatch('change', { target: leavingPreview.input });
+	assert.equal(dialogCalls.length, 1);
+	assert.equal(leavingPreview.toggleStatus.textContent, 'On');
+	assert.equal(
+		leavingPreview.toggleStatus.getAttribute(
+			'data-ran-booster-badge-intent'
+		),
+		'stable'
+	);
+
+	// Cancelling the dialog reverts both the switch and the pill cleanly to On (stable).
+	dialogCalls[0].onCancel();
+	assert.equal(leavingPreview.input.checked, true);
+	assert.equal(leavingPreview.toggleStatus.textContent, 'On');
+	assert.equal(
+		leavingPreview.toggleStatus.getAttribute(
+			'data-ran-booster-badge-intent'
+		),
+		'stable'
+	);
+	assert.equal(
+		leavingPreview.toggleStatus.className,
+		'ran-wp-ui-text is-body-sm ran-wp-ui-badge is-stable-intent'
+	);
+
+	// Confirming the dialog transitions the pill to Saving… (informational).
+	leavingPreview.input.checked = false;
+	leavingPreview.doc.dispatch('change', { target: leavingPreview.input });
+	dialogCalls[1].onConfirm();
+	assert.equal(leavingPreview.toggleStatus.textContent, 'Saving…');
+	assert.equal(
+		leavingPreview.toggleStatus.getAttribute(
+			'data-ran-booster-badge-intent'
+		),
+		'informational'
+	);
+	assert.equal(
+		leavingPreview.toggleStatus.className,
+		'ran-wp-ui-text is-body-sm ran-wp-ui-badge is-informational-intent'
+	);
+});
+
+test('managed release channel switch holds Saving… across 2xx HX-Location redirect until follow-up GET finishes or fails', () => {
+	const hxLocationXhr = {
+		status: 200,
+		getResponseHeader(name) {
+			return name === 'HX-Location'
+				? JSON.stringify({
+						path: '/wp-admin/admin.php?page=ran-booster-plugins&package=acme/plugin.php',
+						target: '#wpbody-content',
+					})
+				: null;
+		},
+	};
+
+	// Happy path: 2xx HX-Location holds Saving… until swap disconnects the old form.
+	const happy = bootChannelRuntime({ current: 'stable', policy: 'manual' });
+	happy.input.checked = true;
+	happy.doc.dispatch('change', { target: happy.input });
+	assert.equal(happy.toggleStatus.textContent, 'Saving…');
+	assert.equal(happy.form.dataset.ranBoosterChannelSubmitting, '1');
+
+	happy.doc.dispatch('htmx:afterRequest', {
+		detail: { elt: happy.form, xhr: hxLocationXhr },
+	});
+	assert.equal(
+		happy.toggleStatus.textContent,
+		'Saving…',
+		'2xx HX-Location must keep Saving… instead of flashing back to Off.'
+	);
+	assert.equal(
+		happy.toggleStatus.getAttribute('data-ran-booster-badge-intent'),
+		'informational'
+	);
+	assert.equal(happy.form.dataset.ranBoosterChannelSubmitting, '1');
+
+	// Swap disconnects the old form, then body htmx:afterRequest clears pending tracking cleanly.
+	happy.form.isConnected = false;
+	happy.doc.dispatch('htmx:afterRequest', {
+		detail: { elt: happy.doc.body },
+	});
+	assert.equal(happy.toggleStatus.textContent, 'Saving…');
+
+	// Failure path: follow-up GET on document.body fails while form is still connected.
+	const failedFollowUp = bootChannelRuntime({
+		current: 'stable',
+		policy: 'manual',
+	});
+	failedFollowUp.input.checked = true;
+	failedFollowUp.doc.dispatch('change', { target: failedFollowUp.input });
+	failedFollowUp.doc.dispatch('htmx:afterRequest', {
+		detail: { elt: failedFollowUp.form, xhr: hxLocationXhr },
+	});
+	assert.equal(failedFollowUp.toggleStatus.textContent, 'Saving…');
+
+	failedFollowUp.doc.dispatch('htmx:responseError', {
+		detail: { elt: failedFollowUp.doc.body },
+	});
+	assert.equal(failedFollowUp.toggleStatus.textContent, 'Off');
+	assert.equal(
+		failedFollowUp.toggleStatus.getAttribute(
+			'data-ran-booster-badge-intent'
+		),
+		'none'
+	);
+	assert.equal(failedFollowUp.saveButton.hidden, false);
+	assert.equal(
+		failedFollowUp.form.dataset.ranBoosterChannelSubmitting,
+		undefined
+	);
+
+	// Non-swapping follow-up GET on document.body also restores confirmed state without getting stuck.
+	const noSwapFollowUp = bootChannelRuntime({
+		current: 'prerelease',
+		policy: 'manual',
+	});
+	noSwapFollowUp.input.checked = false;
+	noSwapFollowUp.doc.dispatch('change', { target: noSwapFollowUp.input });
+	noSwapFollowUp.doc.dispatch('htmx:afterRequest', {
+		detail: { elt: noSwapFollowUp.form, xhr: hxLocationXhr },
+	});
+	assert.equal(noSwapFollowUp.toggleStatus.textContent, 'Saving…');
+
+	noSwapFollowUp.doc.dispatch('htmx:afterRequest', {
+		detail: {
+			elt: noSwapFollowUp.doc.body,
+			successful: true,
+			xhr: { status: 204 },
+		},
+	});
+	assert.equal(noSwapFollowUp.toggleStatus.textContent, 'On');
+	assert.equal(
+		noSwapFollowUp.toggleStatus.getAttribute(
+			'data-ran-booster-badge-intent'
+		),
+		'stable'
+	);
+	assert.equal(noSwapFollowUp.saveButton.hidden, true);
+	assert.equal(
+		noSwapFollowUp.form.dataset.ranBoosterChannelSubmitting,
+		undefined
+	);
+
+	// Network/timeout/abort failure on follow-up GET fires htmx:afterRequest (status 0) BEFORE htmx:sendError.
+	const sendErrorFollowUp = bootChannelRuntime({
+		current: 'stable',
+		policy: 'manual',
+	});
+	sendErrorFollowUp.input.checked = true;
+	sendErrorFollowUp.doc.dispatch('change', {
+		target: sendErrorFollowUp.input,
+	});
+	sendErrorFollowUp.doc.dispatch('htmx:afterRequest', {
+		detail: { elt: sendErrorFollowUp.form, xhr: hxLocationXhr },
+	});
+	assert.equal(sendErrorFollowUp.toggleStatus.textContent, 'Saving…');
+
+	sendErrorFollowUp.doc.dispatch('htmx:afterRequest', {
+		detail: {
+			elt: sendErrorFollowUp.doc.body,
+			successful: false,
+			failed: true,
+			xhr: { status: 0 },
+		},
+	});
+	sendErrorFollowUp.doc.dispatch('htmx:sendError', {
+		detail: { elt: sendErrorFollowUp.doc.body, xhr: { status: 0 } },
+	});
+	assert.equal(sendErrorFollowUp.toggleStatus.textContent, 'Off');
+	assert.equal(
+		sendErrorFollowUp.toggleStatus.getAttribute(
+			'data-ran-booster-badge-intent'
+		),
+		'none'
+	);
+	assert.equal(sendErrorFollowUp.saveButton.hidden, false);
+	assert.equal(sendErrorFollowUp.form.dataset.ranBoosterChannelFailed, '1');
+	assert.equal(
+		sendErrorFollowUp.form.dataset.ranBoosterChannelSubmitting,
+		undefined
+	);
 });

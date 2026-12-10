@@ -95,8 +95,6 @@ final class ProviderRepositoryRowsNormalizer {
 			'repository_inventory_available'      => $repositories['available'],
 			'repository_integration_available'    => ! $repositories['available'] || array() !== $model['rows'] || ( ! empty( $provider['capabilities']['webhooks'] ) && ( ! empty( $provider['webhook_scopes'] ) || array() !== ( is_array( $data['webhook_profiles'] ?? null ) ? $data['webhook_profiles'] : array() ) ) ),
 			'webhook_site_reasons'                => $this->site_reasons( $reason_codes ),
-			'webhook_site_reason_codes'           => array_values( array_filter( $reason_codes, 'is_string' ) ),
-			'webhook_has_hard_failure'            => array() !== array_intersect( $reason_codes, array( 'database_unavailable', 'secrets_storage_unavailable', 'managed_packages_unavailable' ) ),
 			'branch_repository_count'             => $branch_summary['total'],
 			'verified_branch_repository_count'    => $branch_summary['verified'],
 			'automatic_branch_packages'           => $branch_summary['automatic_packages'],

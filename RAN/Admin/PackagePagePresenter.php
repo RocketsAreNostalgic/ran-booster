@@ -29,6 +29,12 @@ final class PackagePagePresenter {
 	/** @var array<string, string> Request-scoped install subfolder field error keyed by package type. */
 	private static array $install_subdirectory_errors = array();
 
+	/** @var array<string, array<string, mixed>> Request-scoped no-JS install lookup result keyed by package type. */
+	private static array $install_lookup_results = array();
+
+	/** @var array<string, string> Request-scoped older-build Connect stop commit keyed by package type. */
+	private static array $connect_older = array();
+
 	private function __construct(
 		private readonly string $type,
 		private readonly string $identifier_field,
@@ -59,6 +65,53 @@ final class PackagePagePresenter {
 		unset( self::$install_subdirectory_errors[ $this->type ] );
 
 		return $message;
+	}
+
+	/**
+	 * Record or clear the request-scoped no-JS repository lookup result for a package type (#891).
+	 *
+	 * @param array<string, mixed>|null $result
+	 */
+	public static function record_install_lookup_result( string $package_type, ?array $result ): void {
+		if ( ! in_array( $package_type, array( 'plugin', 'theme' ), true ) ) {
+			return;
+		}
+		if ( null === $result ) {
+			unset( self::$install_lookup_results[ $package_type ] );
+			return;
+		}
+
+		self::$install_lookup_results[ $package_type ] = $result;
+	}
+
+	/**
+	 * Read and clear any request-scoped no-JS repository lookup result for this package type.
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	public function take_install_lookup_result(): ?array {
+		$result = self::$install_lookup_results[ $this->type ] ?? null;
+		unset( self::$install_lookup_results[ $this->type ] );
+
+		return $result;
+	}
+
+	/** Record that this request's Connect stopped at an older branch build, before any file changed (#903). */
+	public static function record_connect_older( string $package_type, string $commit = '' ): void {
+		if ( in_array( $package_type, array( 'plugin', 'theme' ), true ) ) {
+			self::$connect_older[ $package_type ] = 1 === preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $commit ) ? $commit : '';
+		}
+	}
+
+	/** Read and clear this request's older-build Connect stop commit for this package type, or null when none occurred. */
+	public function take_connect_older(): ?string {
+		if ( ! array_key_exists( $this->type, self::$connect_older ) ) {
+			return null;
+		}
+		$commit = self::$connect_older[ $this->type ];
+		unset( self::$connect_older[ $this->type ] );
+
+		return $commit;
 	}
 
 	public static function plugin(): self {
@@ -230,9 +283,33 @@ final class PackagePagePresenter {
 	}
 
 	/**
-	 * Internal admin URL to a repository's Push-to-Deploy card when valid and authorised.
+	 * Internal admin URL to a provider's Booster settings tab when valid and authorised.
 	 */
-	public static function push_to_deploy_url(
+	public static function provider_settings_url(
+		string $admin_url,
+		string $provider_code,
+		bool $provider_available = true
+	): ?string {
+		$provider_code = trim( $provider_code );
+		if ( '' === $provider_code
+			|| ! $provider_available
+			|| ! current_user_can( 'manage_options' ) ) {
+			return null;
+		}
+
+		return add_query_arg(
+			array(
+				'page' => 'ran-booster',
+				'tab'  => rawurlencode( $provider_code ),
+			),
+			$admin_url
+		);
+	}
+
+	/**
+	 * Internal admin URL to a repository's Booster detail screen when valid and authorised.
+	 */
+	public static function repository_detail_url(
 		string $admin_url,
 		string $provider_code,
 		string $repository_id,
@@ -255,7 +332,21 @@ final class PackagePagePresenter {
 				'repository' => rawurlencode( $repository_id ),
 			),
 			$admin_url
-		) . '#ran-booster-repository-webhook-heading';
+		);
+	}
+
+	/**
+	 * Internal admin URL to a repository's Push-to-Deploy card when valid and authorised.
+	 */
+	public static function push_to_deploy_url(
+		string $admin_url,
+		string $provider_code,
+		string $repository_id,
+		bool $provider_available = true
+	): ?string {
+		$repository_url = self::repository_detail_url( $admin_url, $provider_code, $repository_id, $provider_available );
+
+		return null === $repository_url ? null : $repository_url . '#ran-booster-repository-webhook-heading';
 	}
 
 	/**
@@ -290,7 +381,7 @@ final class PackagePagePresenter {
 			// Unreadable Activity is never "none failed": its option is disabled and the filter dropped.
 			$package_list_state['attention'] = '';
 		}
-		$paused              = array_values( array_map( static fn ( Package $package ): mixed => $package->get_identifier(), array_filter( $managed, fn ( Package $package ): bool => PackageSourceGate::pauses_package( $package, $this->type ) ) ) );
+		$paused              = array_values( array_map( static fn ( Package $package ): mixed => $package->get_identifier(), array_filter( $managed, static fn ( Package $package ): bool => PackageSourceGate::pauses_package( $package ) ) ) );
 		$filtered_packages   = $this->filter_packages( $packages, $package_list_state, $package_provider_options, $failed ?? array(), $paused );
 		$awaiting_first_push = array();
 		foreach ( $filtered_packages as $package ) {
@@ -411,14 +502,15 @@ final class PackagePagePresenter {
 		?array $submitted_package = null,
 		?string $repository_branch_check_outcome = null,
 		array $package_return_args = array(),
-		?\RAN\Admin\ReleaseManagement\ReleaseManagementControls $release_management = null
+		?\RAN\Admin\ReleaseManagement\ReleaseManagementControls $release_management = null,
+		bool $repository_identity_conflict = false
 	): array {
 		$package_source                    = $this->source_composition( 'edit', $requested_source_view, $package, $open_advanced );
 		$deployed_evidence                 = $this->deployed_evidence( $package, $attempts );
 		$package_source['deployed_commit'] = $deployed_evidence['commit'];
 		$package_source['deployed_at']     = $deployed_evidence['deployed_at'];
 		$package_source['release_summary'] = $this->release_update_source_summary( $package, $release_management );
-		$package_paused                    = PackageSourceGate::pauses_package( $package, $this->type );
+		$package_paused                    = PackageSourceGate::pauses_package( $package );
 
 		return array(
 			'package_provider_settings' => $package_provider_settings,
@@ -439,7 +531,8 @@ final class PackagePagePresenter {
 				$package_paused,
 				$package_return_args,
 				$submitted_package,
-				$repository_branch_check_outcome
+				$repository_branch_check_outcome,
+				$repository_identity_conflict
 			),
 		);
 	}
@@ -696,7 +789,30 @@ final class PackagePagePresenter {
 	}
 
 	/** @return array<string, array<string, mixed>> */
-	public function get_source_choice_defaults( string $page_url, bool $fallback = false ): array {
+	public function get_source_choice_defaults( string $page_url, bool $fallback = false, string $mode = 'edit' ): array {
+		if ( 'create' === $mode ) {
+			return array(
+				'branch'        => array(
+					'key'               => 'branch',
+					'heading'           => __( 'Branch', 'ran-booster' ),
+					'description'       => __( "Follows the repository's default branch.", 'ran-booster' ),
+					'url'               => add_query_arg( 'source_view', 'branch', $page_url ),
+					'disabled'          => false,
+					'hydrated'          => true,
+					'client_hydratable' => false,
+				),
+				'release_asset' => array(
+					'key'               => 'release_asset',
+					'heading'           => __( 'Releases', 'ran-booster' ),
+					'description'       => __( 'Install from published releases.', 'ran-booster' ),
+					'url'               => '',
+					'disabled'          => true,
+					'hydrated'          => false,
+					'client_hydratable' => false,
+				),
+			);
+		}
+
 		return array(
 			'branch'        => array(
 				'key'               => 'branch',
@@ -742,7 +858,7 @@ final class PackagePagePresenter {
 		$page_url   = null === $projection
 			? add_query_arg( 'page', $this->get_create_page_slug(), $this->get_admin_url() )
 			: $projection->settings_url();
-		$base       = $this->get_source_choice_defaults( $page_url );
+		$base       = $this->get_source_choice_defaults( $page_url, false, $mode );
 		if ( null !== $package && PackageSource::BRANCH !== $package->get_source() && PackageSourceGate::pauses( PackageSource::BRANCH ) ) {
 			// Returning a release package to its branch would be refused.
 			$base['branch']['disabled']    = true;
@@ -1139,7 +1255,7 @@ final class PackagePagePresenter {
 			add_query_arg(
 				array(
 					'page'    => $this->page_slug,
-					'package' => (string) $package->get_identifier(),
+					'package' => rawurlencode( (string) $package->get_identifier() ),
 				),
 				$this->get_admin_url()
 			),

@@ -47,8 +47,10 @@ final class CoreSelfUpdateDevelopmentNoticeTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-core-development-notice' ) );
-		self::assertStringContainsString( 'Booster development detected:', $html );
-		self::assertStringContainsString( 'Core updates are disabled to protect this source checkout.', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Booster development detected</div>', $html );
+		self::assertStringContainsString( '<p>Core updates are disabled to protect this source checkout.</p>', $html );
+		self::assertStringNotContainsString( '<strong>Booster development detected:</strong>', $html );
+		self::assertMatchesRegularExpression( '~<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Booster development detected</div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>Core updates are disabled to protect this source checkout\.</p>\s*</div>\s*<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text">[^<]+</span></button>\s*<svg class="ran-wp-ui-notice__icon"~', $html );
 		self::assertStringContainsString( 'notice notice-info', $html );
 		self::assertStringNotContainsString( 'github_updater_', $html );
 		self::assertStringContainsString( 'is-dismissible', $html );

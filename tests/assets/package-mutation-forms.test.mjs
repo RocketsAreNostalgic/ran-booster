@@ -246,3 +246,25 @@ test('a package operation can explicitly retain native submission', () => {
 	);
 	assert.equal(processCalls, 0);
 });
+
+test('row update buttons only blur on pointer clicks so keyboard focus survives until HTMX captures it', () => {
+	let blurs = 0;
+	const button = {
+		getAttribute: () => null,
+		closest: (selector) =>
+			selector === '.button-update-package' ? button : null,
+		blur() {
+			blurs += 1;
+		},
+	};
+	const handleClick = loadFunction('handlePackageReinstallClick', {
+		confirmPackageReinstall: () => 'proceed',
+		markPackageUpdateSubmitting: () => true,
+	});
+
+	handleClick({ target: button, detail: 0 });
+	assert.equal(blurs, 0);
+
+	handleClick({ target: button, detail: 1 });
+	assert.equal(blurs, 1);
+});

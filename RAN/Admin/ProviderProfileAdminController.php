@@ -33,6 +33,20 @@ class ProviderProfileAdminController {
 	private static array $pending_field_errors = array();
 	/** @var array<string, array{kind: string, id: string}> */
 	private static array $pending_confirm = array();
+	/**
+	 * Pending native (non-HTMX) webhook-secret failure state for the current POST render.
+	 * Never stores secret material or nonces.
+	 *
+	 * @var array<string, array{
+	 *     id: string,
+	 *     label: string,
+	 *     scope: string,
+	 *     target: string,
+	 *     error: string,
+	 *     field_errors: array<string, string>
+	 * }>
+	 */
+	private static array $pending_webhook_failure = array();
 
 	/** @return array<string, string> */
 	public static function take_field_errors( string $provider ): array {
@@ -46,6 +60,25 @@ class ProviderProfileAdminController {
 	public static function take_pending_confirm( string $provider ): ?array {
 		$pending = self::$pending_confirm[ $provider ] ?? null;
 		unset( self::$pending_confirm[ $provider ] );
+
+		return $pending;
+	}
+
+	/**
+	 * Consume the pending native webhook-secret failure state for one provider, if any.
+	 *
+	 * @return array{
+	 *     id: string,
+	 *     label: string,
+	 *     scope: string,
+	 *     target: string,
+	 *     error: string,
+	 *     field_errors: array<string, string>
+	 * }|null
+	 */
+	public static function take_webhook_failure( string $provider ): ?array {
+		$pending = self::$pending_webhook_failure[ $provider ] ?? null;
+		unset( self::$pending_webhook_failure[ $provider ] );
 
 		return $pending;
 	}
@@ -73,6 +106,9 @@ class ProviderProfileAdminController {
 		$action              = is_string( $request['action'] ?? null ) ? $request['action'] : '';
 		$interaction_request = null;
 		$rotated_webhook     = null;
+		$saved_credential_id = null;
+		$return_url          = null;
+		$message             = '';
 		$provider            = null;
 		$id                  = null;
 		try {
@@ -121,16 +157,25 @@ class ProviderProfileAdminController {
 					throw new CredentialRequestException( __( 'Enter a label for this credential.', 'ran-booster' ), field: 'label' );
 				}
 				$message = 'save-access-profile' === $action
-					? $this->save_access_profile( $request, $provider, $id, $label )
+					? $this->save_access_profile( $request, $provider, $id, $label, $saved_credential_id )
 					: $this->save_webhook_profile( $request, $provider, $id, $label, $rotated_webhook );
 			}
-			if ( null !== $rotated_webhook && null !== $this->interaction ) {
-				// The success page names the repositories this secret's new value affects.
-				$interaction_request = $this->interaction->provider_profile_request( $action, $provider->value, self::rotation_args( $provider->value, $rotated_webhook ) );
+			if ( 'save-access-profile' === $action && null !== $saved_credential_id ) {
+				$return_url = $this->install_return_url( $request, $provider, $saved_credential_id );
 			}
-			$this->complete_mutation( $message, $interaction_request );
+			if ( null === $return_url ) {
+				if ( null !== $rotated_webhook && null !== $this->interaction ) {
+					// The success page names the repositories this secret's new value affects.
+					$interaction_request = $this->interaction->provider_profile_request( $action, $provider->value, self::rotation_args( $provider->value, $rotated_webhook ) );
+				}
+				$this->complete_mutation( $message, $interaction_request );
+			}
 		} catch ( \Throwable $exception ) {
-			$this->profile_failure( $action, $interaction_request, $exception, $provider, $id );
+			$this->profile_failure( $action, $interaction_request, $exception, $provider, $id, $request );
+			return;
+		}
+		if ( null !== $return_url ) {
+			$this->complete_install_return( $return_url, $message );
 		}
 	}
 
@@ -397,12 +442,16 @@ class ProviderProfileAdminController {
 			);
 		}
 	}
-	/** @param array<string, mixed> $request Untrusted request fields, validated before use. */
+	/**
+	 * @param array<string, mixed> $request Untrusted request fields, validated before use.
+	 * @param-out string $saved_credential_id
+	 */
 	private function save_access_profile(
 		array $request,
 		ProviderCode $provider,
 		?string $id,
-		string $label
+		string $label,
+		?string &$saved_credential_id = null
 	): string {
 		$kind          = is_string( $request['kind'] ?? null ) ? sanitize_key( wp_unslash( $request['kind'] ) ) : '';
 		$kind_metadata = $this->provider_admin( $provider )->get_credential_kind( $kind );
@@ -426,10 +475,14 @@ class ProviderProfileAdminController {
 				throw new CredentialRequestException( __( 'Enter a valid account email address.', 'ran-booster' ), field: 'configuration.' . $field->key );
 			}
 		}
-		$secret = is_string( $request['secret'] ?? null ) ? trim( wp_unslash( $request['secret'] ) ) : '';
-		if ( null === $id && '' === $secret ) {
+		$secret         = is_string( $request['secret'] ?? null ) ? trim( wp_unslash( $request['secret'] ) ) : '';
+		$require_secret = '1' === ( $request['require_secret'] ?? null );
+		if ( ( null === $id || $require_secret ) && '' === $secret ) {
+			$secret_error = $require_secret
+				? __( 'Enter a new credential secret to replace the saved one.', 'ran-booster' )
+				: __( 'Enter the credential secret.', 'ran-booster' );
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Enter the credential secret.', 'ran-booster' ), field: 'secret' );
+			throw new CredentialRequestException( $secret_error, field: 'secret' );
 		}
 		$manual_expiry_submitted = array_key_exists( 'expires_on', $request );
 		$manual_expiry           = null;
@@ -475,8 +528,8 @@ class ProviderProfileAdminController {
 			&& null !== $provider_expiry
 			&& $manual_expiry === $provider_expiry;
 
-		$saved_id = '';
-		$message  = $this->updater_lock->run(
+		$saved_id            = '';
+		$message             = $this->updater_lock->run(
 			function () use ( $provider, $id, $secret, $label, $kind, $configuration, $self_destruct, $manual_expiry_submitted, $manual_expiry, $manual_expiry_is_provider_fallback, &$saved_id ): string {
 				$existing_profile = null === $id ? null : ( $this->secrets->credential_profiles( $provider )[ $id ] ?? null );
 				$is_replacement   = is_array( $existing_profile ) && '' !== $secret;
@@ -542,6 +595,7 @@ class ProviderProfileAdminController {
 					: $base_message;
 			}
 		);
+		$saved_credential_id = $saved_id;
 		// The check runs after the save has written and released its locks, so a slow provider cannot hold or undo it.
 		return '' === $secret ? $message : $this->with_check_result( $message, $provider, $saved_id );
 	}
@@ -575,14 +629,20 @@ class ProviderProfileAdminController {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 			throw new CredentialRequestException( __( 'Enter the webhook secret.', 'ran-booster' ), field: 'secret' );
 		}
+		if ( '' !== $secret && ( strlen( $secret ) < 32 || strlen( $secret ) > 512 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $secret ) ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+			throw new CredentialRequestException( __( 'Enter a webhook secret containing 32 to 512 bytes without control characters.', 'ran-booster' ), field: 'secret' );
+		}
 		$authority_id = '';
-		if ( 'repository' === $scope ) {
-
-			$authority_id = $this->webhook_authorities->resolve( $provider, $normalizer->get_webhook_policy(), $target );
-
-		} elseif ( 'owner' === $scope && $scope_metadata->requires_managed_target ) {
-
-			$target = $this->webhook_authorities->resolve_owner( $provider, $target );
+		try {
+			if ( 'repository' === $scope ) {
+				$authority_id = $this->webhook_authorities->resolve( $provider, $normalizer->get_webhook_policy(), $target );
+			} elseif ( 'owner' === $scope && $scope_metadata->requires_managed_target ) {
+				$target = $this->webhook_authorities->resolve_owner( $provider, $target );
+			}
+		} catch ( CredentialRequestException $failure ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+			throw new CredentialRequestException( $failure->getMessage(), $failure->getCode(), $failure, $failure->field ?? 'target' );
 		}
 		$value_changed   = false;
 		$storage_created = false;
@@ -969,6 +1029,62 @@ class ProviderProfileAdminController {
 		return __( 'Nothing was saved. Booster could not set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.', 'ran-booster' );
 	}
 
+	/**
+	 * Build an allowlisted return URL back to Install Plugin or Install Theme after saving a credential (#891).
+	 *
+	 * @param array<string, mixed> $request
+	 */
+	private function install_return_url( array $request, ProviderCode $provider, string $saved_credential_id ): ?string {
+		$return_page = is_string( $request['return_page'] ?? null ) ? sanitize_key( wp_unslash( $request['return_page'] ) ) : '';
+		if ( ! in_array( $return_page, array( 'ran-booster-plugins-create', 'ran-booster-themes-create' ), true ) ) {
+			return null;
+		}
+		if ( 1 !== preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/D', $saved_credential_id ) ) {
+			return null;
+		}
+		$is_replace = is_string( $request['id'] ?? null ) && '' !== trim( wp_unslash( $request['id'] ) );
+		$args       = array(
+			'page'         => $return_page,
+			'provider'     => $provider->value,
+			'retry_lookup' => '1',
+		);
+		if ( $is_replace ) {
+			// Replacing a credential (including the site Lookup credential) keeps the form's original Repository access choice.
+			$args['return_mode'] = 'replace';
+		} else {
+			$args['credential_saved'] = $saved_credential_id;
+		}
+		$return_repository = is_string( $request['return_repository'] ?? null ) ? trim( wp_unslash( $request['return_repository'] ) ) : '';
+		if ( '' !== $return_repository && PackageConnectionEligibility::is_supported_repository( $return_repository ) ) {
+			$args['return_repository'] = $return_repository;
+		}
+		$return_target_type = 'ran-booster-themes-create' === $return_page ? 'theme' : 'plugin';
+		$return_relink      = is_string( $request['return_relink'] ?? null ) ? wp_unslash( $request['return_relink'] ) : '';
+		$return_connect     = is_string( $request['return_connect'] ?? null ) ? wp_unslash( $request['return_connect'] ) : '';
+		if ( '' !== $return_relink && PackageConnectionEligibility::is_supported_identifier( $return_target_type, $return_relink ) ) {
+			$args['relink'] = $return_relink;
+		} elseif ( '' !== $return_connect && PackageConnectionEligibility::is_supported_identifier( $return_target_type, $return_connect ) ) {
+			$args['connect'] = $return_connect;
+			if ( isset( $args['return_repository'] ) ) {
+				$args['repository'] = $args['return_repository'];
+			}
+		}
+		$admin_base = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+
+		return add_query_arg( array_map( 'rawurlencode', $args ), $admin_base );
+	}
+
+	protected function complete_install_return( string $return_url, string $message ): never {
+		if ( $this->is_htmx_request() ) {
+			$this->emit_htmx_status( 200 );
+			$this->emit_success_header( $message );
+			$this->emit_htmx_header( 'HX-Redirect', $return_url );
+			$this->terminate_htmx_response();
+		}
+		wp_safe_redirect( $return_url );
+		$this->terminate_htmx_response();
+	}
+
 	private function complete_mutation( string $message, ?SignedAdminInteractionRequest $request ): void {
 		if ( null === $request || null === $this->interaction ) {
 			$this->dashboard->add_message( $message );
@@ -976,12 +1092,14 @@ class ProviderProfileAdminController {
 		}
 		$this->interaction->respond_to_provider_profile_success( $request, $message );
 	}
+	/** @param array<string, mixed> $submitted_request Untrusted request fields, sanitized before capture. */
 	private function profile_failure(
 		string $action,
 		?SignedAdminInteractionRequest $request,
 		\Throwable $exception,
 		?ProviderCode $provider = null,
-		?string $id = null
+		?string $id = null,
+		array $submitted_request = array()
 	): void {
 		$storage_unavailable = $exception instanceof SecretsStorageUnavailable;
 		$actionable_error    = $storage_unavailable
@@ -999,6 +1117,20 @@ class ProviderProfileAdminController {
 				self::$pending_field_errors[ $provider->value ] = array( $exception->field => $error );
 			}
 			return;
+		}
+		if ( 'save-webhook-profile' === $action && ! $htmx_request && $provider instanceof ProviderCode ) {
+			$field = $this->failure_field( $exception );
+			if ( null !== $field ) {
+				self::$pending_webhook_failure[ $provider->value ] = array(
+					'id'           => $id ?? '',
+					'label'        => is_string( $submitted_request['label'] ?? null ) ? sanitize_text_field( wp_unslash( $submitted_request['label'] ) ) : '',
+					'scope'        => is_string( $submitted_request['scope'] ?? null ) ? sanitize_key( wp_unslash( $submitted_request['scope'] ) ) : '',
+					'target'       => is_string( $submitted_request['target'] ?? null ) ? sanitize_text_field( wp_unslash( $submitted_request['target'] ) ) : '',
+					'error'        => $error,
+					'field_errors' => array( $field => $error ),
+				);
+				return;
+			}
 		}
 		if ( 'delete-access-profile' === $action
 			&& ! $htmx_request
@@ -1081,6 +1213,21 @@ class ProviderProfileAdminController {
 			)
 		);
 		return $error;
+	}
+	private function failure_field( \Throwable $exception ): ?string {
+		if ( $exception instanceof CredentialRequestException ) {
+			return $exception->field;
+		}
+		if ( $exception instanceof InvalidWebhookInput ) {
+			return match ( $exception->reason ) {
+				InvalidWebhookInput::INVALID_SECRET   => 'secret',
+				InvalidWebhookInput::INVALID_TARGET,
+				InvalidWebhookInput::DUPLICATE_TARGET => 'target',
+				default                               => null,
+			};
+		}
+
+		return null;
 	}
 	private function input_error( \Throwable $exception ): ?string {
 		return $exception instanceof CredentialRequestException

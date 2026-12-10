@@ -8,6 +8,7 @@
  * @var string|null $stored_deployment_policy
  * @var string $identifier_value
  * @var array<string, mixed>|null $package_branch_readiness
+ * @var bool|null $branch_readiness_webhook_rows_only
  * @var \RAN\Admin\PackagePagePresenter $package_view
  * @var string $provider_code
  * @var bool $provider_webhook_available
@@ -89,6 +90,28 @@ $receiver_label  = match ( true ) {
 	null !== $receiver_reason => (string) \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::site_reason_message( $receiver_reason, true ),
 	default                   => esc_html__( 'Webhook setup is unavailable until Booster can confirm this managed repository.', 'ran-booster' ),
 };
+if ( true === ( $branch_readiness_webhook_rows_only ?? false ) ) {
+	if ( ! ( true === ( $provider_webhook_available ?? false ) ) && null === $repository_readiness && null === $site_readiness ) {
+		return;
+	}
+	?>
+	<li class="ran-booster-readiness-item <?php echo $secret_ready ? 'is-ok' : 'is-warning'; ?>">
+		<?php \RAN\Admin\Component\NoticeIcon::print_status( $secret_ready ? 'success' : 'warning' ); ?>
+		<strong><?php esc_html_e( 'Webhook secret', 'ran-booster' ); ?></strong>
+		<span>
+			<?php echo wp_kses_post( $secret_label ); ?>
+		</span>
+	</li>
+	<li class="ran-booster-readiness-item <?php echo $receiver_ready ? 'is-ok' : 'is-warning'; ?>">
+		<?php \RAN\Admin\Component\NoticeIcon::print_status( $receiver_ready ? 'success' : 'warning' ); ?>
+		<strong><?php esc_html_e( 'Webhook receiver', 'ran-booster' ); ?></strong>
+		<span>
+			<?php echo wp_kses_post( $receiver_label ); ?>
+		</span>
+	</li>
+	<?php
+	return;
+}
 $needs_attention                  = ! $published_release_source
 	&& \RAN\Deployment\DeploymentPolicy::AUTOMATIC->value === $deployment_policy
 	&& ( ! $receiver_ready || ! $identity_ready || ! $secret_ready );
@@ -383,7 +406,7 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 							'source_view' => 'branch',
 						) + $repository_branch_check_args + ( $package_return_args ?? array() ) as $check_field => $check_value ) {
 							?>
-							<input type="hidden" name="<?php echo esc_attr( (string) $check_field ); ?>" value="<?php echo esc_attr( (string) $check_value ); ?>">
+							<input type="hidden" name="<?php echo esc_attr( (string) $check_field ); ?>" value="<?php echo htmlspecialchars( (string) $check_value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like query parameters such as my-plugin/a&amp;b.php or repo&#65;id survive browser attribute round-trip. ?>">
 						<?php } ?>
 						<button
 						type="submit"

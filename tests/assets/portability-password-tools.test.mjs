@@ -59,6 +59,11 @@ const initGeneratedSecretTools = loadFunction('initGeneratedSecretTools', {
 	initSecretVisibility,
 	resetClipboard,
 });
+const fieldErrorIndicator = loadFunction('fieldErrorIndicator');
+const setFieldError = loadFunction('setFieldError', { fieldErrorIndicator });
+const clearFieldError = loadFunction('clearFieldError', {
+	fieldErrorIndicator,
+});
 
 function control(value = '') {
 	const listeners = new Map();
@@ -125,8 +130,20 @@ function fixture({ clipboard, crypto, passwordValue = '' } = {}) {
 	credentialChoice.checked = true;
 	const password = control(passwordValue);
 	password.type = 'password';
+	password.setAttribute(
+		'data-error-target',
+		'ran-booster-portability-password-validation'
+	);
+	password.setAttribute(
+		'aria-describedby',
+		'ran-booster-portability-password-guidance'
+	);
 	const confirmation = control();
 	confirmation.type = 'password';
+	confirmation.setAttribute(
+		'data-error-target',
+		'ran-booster-portability-password-confirmation-error'
+	);
 	const visibility = control();
 	visibility.dataset = {
 		hideLabel: 'Hide password',
@@ -149,18 +166,37 @@ function fixture({ clipboard, crypto, passwordValue = '' } = {}) {
 		},
 		textContent: '',
 	};
+	const validationMessage = control();
 	const validation = control();
+	validation.id = 'ran-booster-portability-password-validation';
 	validation.dataset = {
 		mismatchMessage: 'Passwords do not match.',
 		requiredMessage: 'Choose a password.',
+		weakMessage: 'Password is too short or too simple.',
 	};
 	validation.hidden = true;
-	const validationMessage = control();
+	validation.querySelector = (selector) =>
+		selector === 'span' ? validationMessage : null;
+	const confirmationValidationMessage = control();
+	const confirmationValidation = control();
+	confirmationValidation.id =
+		'ran-booster-portability-password-confirmation-error';
+	confirmationValidation.hidden = true;
+	confirmationValidation.querySelector = (selector) =>
+		selector === 'span' ? confirmationValidationMessage : null;
 	const details = control();
 
 	globalThis.document = {
-		getElementById() {
-			return details;
+		getElementById(id) {
+			return (
+				{
+					'ran-booster-portability-export-credential-details':
+						details,
+					'ran-booster-portability-password-validation': validation,
+					'ran-booster-portability-password-confirmation-error':
+						confirmationValidation,
+				}[id] || null
+			);
 		},
 		querySelectorAll(selector) {
 			return selector === '[data-portability-export-credential]'
@@ -188,10 +224,13 @@ function fixture({ clipboard, crypto, passwordValue = '' } = {}) {
 			);
 		},
 	};
+	password.ownerDocument = globalThis.document;
+	confirmation.ownerDocument = globalThis.document;
 	password.closest = copy.closest = () => document;
 	globalThis.window = {
 		setTimeout: () => 1,
 		clearTimeout: () => {},
+		TextEncoder,
 		btoa(binary) {
 			return Buffer.from(binary, 'binary').toString('base64');
 		},
@@ -201,6 +240,8 @@ function fixture({ clipboard, crypto, passwordValue = '' } = {}) {
 
 	return {
 		confirmation,
+		confirmationValidation,
+		confirmationValidationMessage,
 		copy,
 
 		credentialChoice,
@@ -218,7 +259,10 @@ function fixture({ clipboard, crypto, passwordValue = '' } = {}) {
 function initialize(options) {
 	const state = fixture(options);
 	loadFunction('initPortabilityPasswordTools', {
+		__: (text) => text,
+		clearFieldError,
 		initGeneratedSecretTools,
+		setFieldError,
 	})();
 
 	return state;
@@ -514,12 +558,14 @@ test('the ready callback initializes password tools without a weak fallback', ()
 	assert.doesNotMatch(source, /Math\.random/);
 });
 
-test('protected export keeps missing and mismatched password warnings inline', () => {
+test('protected export keeps missing, weak, and mismatched password errors in ValidityIndicators with aria-describedby', () => {
 	const state = initialize({
 		crypto: { getRandomValues() {} },
 	});
 
 	try {
+		assert.equal(state.form.noValidate, true);
+
 		const missingEvent = {
 			prevented: false,
 			preventDefault() {
@@ -531,12 +577,61 @@ test('protected export keeps missing and mismatched password warnings inline', (
 		assert.equal(state.validation.hidden, false);
 		assert.equal(state.validationMessage.textContent, 'Choose a password.');
 		assert.equal(state.password.getAttribute('aria-invalid'), 'true');
+		assert.equal(
+			state.password.getAttribute('aria-describedby'),
+			'ran-booster-portability-password-validation ran-booster-portability-password-guidance'
+		);
 		assert.equal(state.password.focusCount, 1);
+
+		// Short or low-entropy password renders in the password ValidityIndicator instead of native browser tooltip.
+		state.password.value = 'too-short';
+		state.password.listeners.get('input')();
+		assert.equal(state.validation.hidden, true);
+		assert.equal(state.password.getAttribute('aria-invalid'), null);
+		assert.equal(
+			state.password.getAttribute('aria-describedby'),
+			'ran-booster-portability-password-guidance'
+		);
+
+		const weakEvent = {
+			prevented: false,
+			preventDefault() {
+				this.prevented = true;
+			},
+		};
+		state.form.listeners.get('submit')(weakEvent);
+		assert.equal(weakEvent.prevented, true);
+		assert.equal(state.validation.hidden, false);
+		assert.equal(
+			state.validationMessage.textContent,
+			'Password is too short or too simple.'
+		);
+		assert.equal(state.password.getAttribute('aria-invalid'), 'true');
+		assert.equal(state.password.focusCount, 2);
+
+		// Fallback weak-password message stays distinct from guidance when data-weak-message is absent.
+		delete state.validation.dataset.weakMessage;
+		const weakFallbackEvent = {
+			prevented: false,
+			preventDefault() {
+				this.prevented = true;
+			},
+		};
+		state.form.listeners.get('submit')(weakFallbackEvent);
+		assert.equal(weakFallbackEvent.prevented, true);
+		assert.equal(
+			state.validationMessage.textContent,
+			'Password is too short or too simple.'
+		);
 
 		state.password.value = 'correct-horse-battery-staple';
 		state.password.listeners.get('input')();
 		assert.equal(state.validation.hidden, true);
 		assert.equal(state.password.getAttribute('aria-invalid'), null);
+		assert.equal(
+			state.password.getAttribute('aria-describedby'),
+			'ran-booster-portability-password-guidance'
+		);
 
 		state.confirmation.value = 'different-password-value';
 		const mismatchEvent = {
@@ -547,16 +642,24 @@ test('protected export keeps missing and mismatched password warnings inline', (
 		};
 		state.form.listeners.get('submit')(mismatchEvent);
 		assert.equal(mismatchEvent.prevented, true);
-		assert.equal(state.validation.hidden, false);
+		assert.equal(state.validation.hidden, true);
+		assert.equal(state.confirmationValidation.hidden, false);
 		assert.equal(
-			state.validationMessage.textContent,
+			state.confirmationValidationMessage.textContent,
 			'Passwords do not match.'
 		);
 		assert.equal(state.confirmation.getAttribute('aria-invalid'), 'true');
+		assert.equal(
+			state.confirmation.getAttribute('aria-describedby'),
+			'ran-booster-portability-password-confirmation-error'
+		);
 		assert.equal(state.confirmation.focusCount, 1);
 
 		state.confirmation.value = state.password.value;
 		state.confirmation.listeners.get('input')();
+		assert.equal(state.confirmationValidation.hidden, true);
+		assert.equal(state.confirmation.getAttribute('aria-invalid'), null);
+		assert.equal(state.confirmation.getAttribute('aria-describedby'), null);
 		const validEvent = {
 			prevented: false,
 			preventDefault() {
@@ -566,6 +669,7 @@ test('protected export keeps missing and mismatched password warnings inline', (
 		state.form.listeners.get('submit')(validEvent);
 		assert.equal(validEvent.prevented, false);
 		assert.equal(state.validation.hidden, true);
+		assert.equal(state.confirmationValidation.hidden, true);
 	} finally {
 		cleanup();
 	}

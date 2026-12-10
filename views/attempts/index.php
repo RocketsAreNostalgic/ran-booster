@@ -32,6 +32,9 @@ if ( '' !== $selected_package ) {
 $settings_urls = is_array( $deployment_activity['package_settings_urls'] ?? null )
 	? $deployment_activity['package_settings_urls']
 	: array();
+$display_names = is_array( $deployment_activity['package_display_names'] ?? null )
+	? $deployment_activity['package_display_names']
+	: array();
 $next          = is_string( $deployment_activity['next_cursor'] ?? null ) ? $deployment_activity['next_cursor'] : null;
 $has_queued    = count( array_filter( $items, static fn ( array $item ): bool => 'queued' === ( $item['state'] ?? null ) ) ) > 0;
 $state_tones   = array(
@@ -136,16 +139,23 @@ $origin_labels = array(
 				$package_type     = (string) ( $item['package_type'] ?? '' );
 				$provider_label   = (string) ( $item['provider_label'] ?? $item['provider'] ?? '' );
 				$subject_identity = (string) ( $item['subject_identity'] ?? $project_label );
+				$subject_display  = is_string( $display_names[ $package_type ][ $subject_identity ] ?? null ) && '' !== $display_names[ $package_type ][ $subject_identity ]
+					? $display_names[ $package_type ][ $subject_identity ]
+					: ( is_string( $display_names[ $package_type ][ $project_label ] ?? null ) && '' !== $display_names[ $package_type ][ $project_label ]
+						? $display_names[ $package_type ][ $project_label ]
+						: $subject_identity );
 				$subject_label    = match ( $package_type ) {
-					'plugin' => __( 'Plugin', 'ran-booster' ) . ': ' . $subject_identity,
-					'theme' => __( 'Theme', 'ran-booster' ) . ': ' . $subject_identity,
+					'plugin' => __( 'Plugin', 'ran-booster' ) . ': ' . $subject_display,
+					'theme' => __( 'Theme', 'ran-booster' ) . ': ' . $subject_display,
 					'provider' => $provider_label,
 					'site' => __( 'This site', 'ran-booster' ),
 					default => $provider_label . ' · ' . __( 'Repository', 'ran-booster' ) . ': ' . $subject_identity,
 				};
-				$package_settings_url   = is_string( $settings_urls[ $package_type ][ $project_label ] ?? null )
-					? $settings_urls[ $package_type ][ $project_label ]
-					: '';
+				$package_settings_url   = is_string( $settings_urls[ $package_type ][ $subject_identity ] ?? null )
+					? $settings_urls[ $package_type ][ $subject_identity ]
+					: ( is_string( $settings_urls[ $package_type ][ $project_label ] ?? null )
+						? $settings_urls[ $package_type ][ $project_label ]
+						: '' );
 				$package_settings_label = 'theme' === $package_type
 					? __( 'Open theme settings', 'ran-booster' )
 					: __( 'Open plugin settings', 'ran-booster' );
@@ -257,6 +267,6 @@ $origin_labels = array(
 		<p data-ran-booster-activity-load-older-wrap><a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" data-ran-booster-activity-load-older href="<?php echo esc_url( $base_url . '&before=' . rawurlencode( $next ) ); ?>"><?php esc_html_e( 'View older activity', 'ran-booster' ); ?></a></p>
 		<p data-ran-booster-activity-progress role="status" aria-live="polite" hidden><?php esc_html_e( 'Loading older activity…', 'ran-booster' ); ?></p>
 		<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-activity-error role="alert" tabindex="-1" hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'Older activity could not be loaded. Try again.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
-		<p data-ran-booster-activity-announcement role="status" aria-live="polite" tabindex="-1" hidden></p>
+		<p class="screen-reader-text" data-ran-booster-activity-announcement role="status" aria-live="polite"></p>
 	<?php } ?>
 </section>

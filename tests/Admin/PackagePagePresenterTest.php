@@ -130,8 +130,6 @@ final class PackagePagePresenterTest extends TestCase {
 			self::assertFalse( PackagePagePresenter::plugin()->create( array(), false, false, 'branch' )['package_branch_paused'], 'A development site never warns.' );
 		} finally {
 			unset( $GLOBALS['ran_booster_test_environment_type'], $GLOBALS['ran_booster_general_preference_raw'], $GLOBALS['ran_booster_general_preference_cached_option'] );
-			// The release read above fills the gate's request statics; later in-process tests start clean.
-			( new \ReflectionProperty( \RAN\Deployment\PackageSourceGate::class, 'releases' ) )->setValue( null, null );
 			( new \ReflectionProperty( \RAN\Deployment\PackageSourceGate::class, 'logged_unreadable' ) )->setValue( null, array() );
 		}
 	}

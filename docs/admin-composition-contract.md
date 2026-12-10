@@ -64,14 +64,18 @@ Administration surfaces use a dialog only for:
    place** (for example, adding or editing a credential or webhook secret).
 2. **One decision about one thing that has no natural place on the page** (for
    example, deleting a credential, removing a webhook, deleting a webhook
-   secret, discarding unsaved changes, Review release, or Branch Reinstall).
+   secret, discarding unsaved changes, Review release, Branch Reinstall, the
+   final confirmation of Switch to releases and Switch to branch — owner ruling
+   2026-12-09 on `#1652`; Step 1 and Branch readiness stay inline in the card,
+   and server-rendered inline confirmation remains the no-JS fallback — or
+   direct branch-to-branch switching on Branch packages — `#1680` / `#1651`,
+   with server-rendered inline confirmation as its no-JS fallback).
 3. **Read-only details that would crowd the page** (for example, Extension
    details, Release setup guide, or Manual setup).
 
 Do not use a dialog for a step in a flow that already lives on the page
-(switching update sources, repository lookup, or package install) or for a
-second confirmation where the page already confirms inline (the danger-zone
-removal checkbox).
+(repository lookup or package install) or for a second confirmation where the
+page already confirms inline (the danger-zone removal checkbox).
 
 - **Component choice (`@wordpress/ui` 0.26.0):** use `AlertDialog` through
   `ranBoosterOpenDialog.confirm` for destructive or irreversible confirmations
@@ -112,17 +116,22 @@ uses the existing mounted `@wordpress/ui` 0.26.0 `Switch` export through
 combined foundation + adapter ceiling (`139,980` raw / `29,900` summed gzip
 bytes; zero new mounted component families).
 
-- **Control and copy (`#1413`):** one switch labelled `"Include preview
-  releases"` (off by default on Stable, on for Preview), with no status badge
-  beside it. Its disclosure summary reads `"Stable track"` or `"Preview track"`
-  (or `"Unknown"` when status is unavailable). Its hint reads `"Adds alpha,
-  beta and release-candidate builds to the releases below and to update
-  offers."` When a site setting disables previews, the hint reads `"Preview
-  releases are off by a site setting."` with a link to `Allow Preview tracks`
-  (when the user has `manage_options`); the switch is disabled on Stable and on
-  non-managed setup forms, while a managed package already on Preview keeps the
-  switch enabled so the administrator can turn previews off back to Stable
-  without toggling the site-wide setting.
+- **Control and copy (`#1413`, `#1638` / `#1637`, `#1699`):** one switch
+  labelled `"Include preview releases"` (off by default on Stable, on for
+  Preview) stacked below its label heading across Install Releases, Edit managed
+  Releases and Switch to releases (`#1699`; no horizontal flex override on
+  `.ran-booster-release-track-control`), with an owner-approved inline
+  `StatusBadge` pill (`data-ran-booster-toggle-status`, `role="status"`) beside
+  the switch inside `.ran-booster-settings__switch-row` reading `"Off"` (`none`
+  intent) or `"On"` (`stable` intent tinted with `--wp-admin-theme-color`) as
+  the selection changes on all three surfaces, plus `"Saving…"` (`informational`
+  intent) while submitting on managed Releases edit (`#1638` / `#1637`). Its
+  disclosure summary reads `"Stable track"` or `"Preview track"` (or `"Unknown"`
+  when status is unavailable). On managed Releases edit, its hint reads `"Adds
+  alpha, beta and release-candidate builds to the releases below and to update
+  offers. Saves when changed. Nothing installs until you choose a release."`
+  (in Switch to releases: `"Adds alpha, beta and release-candidate builds to the
+  release offered here and to update offers."`).
 - **Save on change and waiting line:** with JavaScript, toggling the managed
   switch dispatches `ran-booster:ui-switch-update` immediately so the
   controlled `@wordpress/ui` `Switch` stays aligned, submits
@@ -133,8 +142,8 @@ bytes; zero new mounted component families).
   installs nothing; when a preview version is installed on Stable, the waiting
   line reads `"v%s is a preview. It stays installed until a Stable release newer
   than it is published."` followed by `"To go back sooner, choose v%s below."`
-  when an older or matching stable release is selectable below (omitted when
-  Updates is Disabled or downgrades are off).
+  when an older or matching stable release is selectable below (shown when
+  Updates is Manual; omitted when Updates is Automatic or Disabled).
 - **Ask-first confirmation (two cases only):** changing the track asks first
   only when (1) Updates is Automatic (`"Updates will change from Automatic to
   Manual."`, placed first whenever both apply) or (2) turning previews off
@@ -157,8 +166,9 @@ bytes; zero new mounted component families).
 ### Form validation and field errors
 
 Administration forms follow one validation and field-error standard (`#1445`
-Part 1). `#1445` Part 2 (the full-surface form inventory audit) remains tracked
-separately on `#1445`.
+Part 1, extended by the 2026-12-08 owner decisions below). The full-surface
+form audit (`#1445` Part 2) is recorded in
+[Form validation inventory (`#1445` Part 2)](#form-validation-inventory-1445-part-2).
 
 - **Marking required fields (owner decision, 2026-12-03):** a field required in
   every case states so in its label, following WordPress convention with
@@ -168,8 +178,58 @@ separately on `#1445`.
   validation.
 - **When to validate:** validate on submit. The server is the authority, and
   the same errors appear without JavaScript. Do not validate as the user types,
-  except clearing a shown field error once the field value changes. `Look up`,
-  `Check`, and `Recheck` are actions with results, not form validation.
+  except clearing a shown field error once the field value changes. `Check` and
+  `Recheck` are actions with results, not form validation.
+- **Field-caused lookup results (owner extension, 2026-12-08):** a `Look up`
+  outcome caused by a field value renders as a field error on that field using
+  the same light `ValidityIndicator` form (`aria-invalid="true"`,
+  `aria-describedby`, error border, focus moved to the target field, placed
+  directly under the field above its help text):
+  - **Not found or private (`404`, including with a chosen credential, with no
+    fallback to anonymous):** field error under **Repository** (`"Not found, or
+    private. Check the name, or choose or add a credential in Repository
+    access."`; omits `"Check the name"` and moves focus to **Repository
+    access** when locked to an installed package's `Update URI`).
+  - **Rejected (`401`) or expired credential:** field error under **Repository
+    access** (`"<Label> was rejected. Replace it, or choose another."` /
+    `"<Label> expired <date>. Replace it, or choose another."`) with a **Replace
+    it** link that requires a non-blank replacement secret before saving,
+    preserves form state and focus on return, and retries the lookup once.
+  - **Invalid repository format:** field error under **Repository**.
+  - **Connect (Branch stage 2) missing main file:** field error under
+    **Subfolder** (`package_header_missing` / `package_subdirectory_missing`,
+    using the same pattern as Install — nothing changes, Advanced opens, and
+    the `ValidityIndicator` renders directly under **Subfolder** above its help
+    text with `aria-invalid="true"`, `aria-describedby`, and focus moved to
+    **Subfolder**).
+  - **Live re-lookup:** changing **Repository access** re-runs the lookup in
+    place whenever a lookup has already run for the current repository value.
+  - **Non-field lookup outcomes and failed actions:** found, already managed,
+    already installed, storage unreadable, rate-limited, unreachable/timed out,
+    and Bitbucket `403` permission denials stay in the lookup status region or
+    page notices. Failed actions (such as an uncertain Connect result) stay
+    error notices in the page notices region.
+  - **Inline lookup list (`#894`, `#1464`):** owner and accessible
+    repository results render inline directly under **Repository** inside a
+    tinted panel (`assets/ran-booster/20-repository-picker.css`), one boxed row
+    per result (name above details) with count and filter on one line, with no
+    picker dialog and no separate credential dropdown. See
+    [Package install named static additions](#package-install-named-static-additions-894-1464-1626).
+- **Failed chosen-release check on Install/Connect (`#894`, `#1424`; `#1445`
+  addendum, 2026-12-08):** when inspecting the chosen release on Install or
+  Connect fails because the release itself is not installable (missing published
+  digest, missing or ambiguous release ZIP asset, missing/invalid/ambiguous
+  package header, version mismatch, or folder/package identity mismatch), render
+  the reason as a `ValidityIndicator` field error directly under the **Release**
+  `<select>` above its help text (`aria-invalid="true"`, `aria-describedby`
+  preserving existing help IDs, error border, focus moved to the **Release**
+  `<select>`, cleared when the selection changes). The message names the chosen
+  version, states that no files were changed, and offers switching to **Branch**
+  unless Branch installs are paused or the release holds the other package type
+  (which links to that type's install screen); a folder or package identity
+  mismatch offers **Branch** only, with no automatic rewrite. Non-field check
+  failures (provider unreachable, rate limits, or transient errors) stay in the
+  release status or form error notice.
 - **Form and placement of field errors (owner revision, 2026-12-05 — supersedes
   boxed-notice draft):**
   - Use `@wordpress/ui` 0.26.0's public `ValidityIndicator` form: a small
@@ -186,10 +246,11 @@ separately on `#1445`.
     move focus to the first invalid field.
   - When more than one field is in error, show a summary error notice at the
     top of the form listing each error with a link to its field.
-  - For the install form's Subfolder error (`package_header_missing`,
-    `package_subdirectory_missing`): nothing installs, Advanced opens, and the
-    reason appears as a field error on Subfolder with `aria-invalid="true"`,
-    `aria-describedby`, and focus moved to Subfolder.
+  - For the install and Branch Connect form's Subfolder error
+    (`package_header_missing`, `package_subdirectory_missing`): nothing installs
+    or changes, Advanced opens, and the reason appears as a field error on
+    Subfolder with `aria-invalid="true"`, `aria-describedby`, and focus moved to
+    Subfolder.
 - **Errors without a field:** failed actions and provider, network, or
   permission failures use an ordinary error notice in the form's region under
   the existing notice/result policy (see [Static notices](#static-notices)).
@@ -208,6 +269,113 @@ separately on `#1445`.
   **WordPress admin conventions**, and **`@wordpress/ui` 0.26.0**
   (`ValidityIndicator` export; static markup via `ran-booster-wp-ui-static.css`,
   no new runtime bundle).
+
+#### Form validation inventory (`#1445` Part 2)
+
+Every Booster administration `<form>` audited against `e69d32ba` and completed
+at `269beb0b` against the standard above:
+
+| Surface & form | Required marking | Validation timing & error form | ARIA, focus & no-JS | Status |
+| --- | --- | --- | --- | --- |
+| Install / Connect package (`views/packages/create.php`, `views/packages/fields/*`, `RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php`) | `Plugin repository (required)` / `Theme repository (required)` on Repository; `<form novalidate>`; `confirm_older` checkbox uses native `required` (allowed); optional fields unmarked | Submit + field-caused `Look up` + chosen-release check: `ValidityIndicator` directly under Repository, Repository access, Branch, Subdirectory (Install & Branch Connect), and Release `<select>` above help text; multi-field summary notice when >1 field fails; clears on input/change; Releases source skips hidden Branch package-form validation (omitting the hidden `branch` field from prospective Releases `FormData` is tracked in `#1690`) | `aria-invalid="true"`, `aria-describedby`, focus/`autofocus` moved to first invalid field; Branch Install/Connect and lookup work without JS (`formnovalidate` on lookup); prospective Release select is JS-enhanced | **Compliant** (aligned in `#1688`) |
+| Edit managed package (`views/packages/edit.php`, `views/packages/fields/*`, `views/packages/reinstall.php`, `views/packages/branch-readiness.php`, `views/packages/confirm-action.php`) | No always-required user inputs (Provider and Repository are read-only; Branch/Subdirectory optional) | Submit (JS `window`-capture pre-check before `#1680` branch-switch preflight + server-authoritative); `Check now` is an action. Edit Branch and Subdirectory errors render as `ValidityIndicator` above help text (isolated from Install `#928` errors), with multi-field summary when both fail, clearing on input/change | `aria-invalid="true"`, `aria-describedby`, focus moved to first invalid field (full-page `autofocus` and guarded HTMX HTTP 400 swap + focus); works without JS (including `views/packages/confirm-action.php`) | **Compliant** (aligned in `#1688`) |
+| Package Danger zone (`views/packages/danger-zone.php`: Stop managing, Stop managing and delete) | Confirmation checkboxes carry native `required` (allowed); server-rendered submit buttons omit hardcoded `disabled` | Submit (server verifies checkbox and nonce); `assets/ran-booster-packages.js` progressively disables/enables submit buttons with JS and focuses an unchecked box | Native checkbox validation + page notice fallback; confirmation submits work without JS | **Compliant** (aligned in `#1683`) |
+| Managed Plugins & Themes list (`views/packages/index.php`: Filters, Search, Bulk actions, Row Reinstall) | No required fields on Filters/Search/Row Reinstall; Bulk action `<select>` uses native `required` inside `hide-if-no-js` form with Apply disabled until valid | Submit (server-authoritative); page notices (`views/notices.php`) | Filters, Search, and Row Reinstall work without JS; Bulk form is intentionally JS-only (`hide-if-no-js`) | **Compliant** |
+| Package recovery (`views/packages/recovery.php`) | Confirmation checkbox carries native `required` (allowed) | Submit (server verifies checkbox, adoption token, digest, nonce); page notices | Native checkbox validation; works without JS | **Compliant** |
+| Release management on Edit package (`RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php`: Release track, Check now, Switch to releases Step 1/2, Switch to branch Step 1/2) | No required text fields; Step 2 switch consent checkboxes carry native `required` (allowed); Target branch is optional | Submit (`Check now` / `Recheck` / `Look up` are actions). Field-caused Switch to branch Target branch errors (`invalid_branch`, `provider_reference_unavailable`, `package_type_mismatch`) render with `ValidityIndicator` above hint and clear on input/change; non-field failures stay in notices | `aria-invalid="true"`, `aria-describedby`, and focus on `#ran-booster-return-target-branch` (JS + fragment-free full-page `autofocus` redirects, non-HTMX guarded); all six forms work without JS | **Compliant** (aligned in `#1687`) |
+| Settings — General preferences (`views/settings-general.php`: switches & `#ran-booster-check-core-updates`) | No required text inputs (toggle switches and action button) | Submit / switch auto-save (server-authoritative); errors in group static Notice | `aria-invalid="true"` and `aria-describedby` linked to scope error paragraph; works without JS (`Save setting` fallback) | **Compliant** |
+| Settings — History & download limits (`views/settings-general.php`: `scope="numeric"`) | Numeric fields have defaults and native `min`/`max`/`step`; `<form novalidate>` | Submit (JS pre-check + server-authoritative); per-field `ValidityIndicator` directly under each invalid numeric input above help text; multi-field summary pruned on edit; explicit save-level error flag preserves non-field failures | `aria-invalid="true"`, `aria-describedby`, and focus moved to first invalid field (fragment-free full-page `autofocus` and guarded HTMX same-ID replacement focus); works without JS | **Compliant** (aligned in `#1683`) |
+| Settings — Secure credential storage (`views/settings-storage.php`: Set up, Adopt, Reset credential storage) | Set up and Adopt have no inputs; Reset confirmation text input (`#ran-booster-reset-confirmation`) carries `"(required)"` in its label and `<form novalidate>` | Submit (JS pre-check + server-authoritative); mismatch renders as `ValidityIndicator` directly under `#ran-booster-reset-confirmation` above help text and clears on input | `aria-invalid="true"`, `aria-describedby`, and focus/`autofocus` on error; works without JS | **Compliant** (aligned in `#1679`) |
+| Provider — Add/Edit repository credential (`views/provider/modals.php`: `#ran-booster-access-profile-form`) | `<form novalidate>`; always-required `Label (required)` and required provider config fields carry `"(required)"`; conditional secret guidance (`"Required when adding."`) renders as visible hint text | Submit (JS pre-check + server-authoritative); `ValidityIndicator` directly under each field above help text, multi-field summary list, clears on input/change | `aria-invalid="true"`, `aria-describedby`, focus to first invalid field; inline no-JS fallback (`#ran-booster-credential-editor`) renders server-side `ValidityIndicator`, `aria-invalid`, `aria-describedby`, and `autofocus` (removing the `#ran-booster-credential-editor` fragment from the native POST `action` so fragment navigation cannot suppress document `autofocus` is tracked in `#1689`) | **Compliant** (aligned in `#1677`) |
+| Provider — Delete repository credential (`views/provider/modals.php`: `#ran-booster-delete-access-profile-form`, `views/provider/confirm-action.php`) | `Replacement credential (required)` includes `"(required)"`; `<form novalidate>` | Submit (server-authoritative); `ValidityIndicator` under replacement `<select>` above help text, clears on change | `aria-invalid="true"`, `aria-describedby`, focus moved to `<select>`; `views/provider/confirm-action.php` matches without JS | **Compliant** |
+| Provider — Add/Edit webhook secret (`views/provider/modals.php`: `#ran-booster-webhook-profile-form`) | `<form novalidate>`; always-required `Label (required)` and `Target (required)` carry `"(required)"`; conditional Secret explained in visible guidance | Submit (JS pre-check + server-authoritative); `ValidityIndicator` under each field above help text, multi-field summary list, clears on input/change | `aria-invalid="true"`, `aria-describedby`, focus to first invalid field; inline no-JS open path (`?add_webhook_secret=1` / `?edit_webhook_secret=<id>` links and `#ran-booster-webhook-editor`) renders server-side `ValidityIndicator`, `aria-invalid`, `aria-describedby`, and `autofocus` (removing the `#ran-booster-webhook-editor` fragment from the native POST `action` so fragment navigation cannot suppress document `autofocus` is tracked in `#1689`) | **Compliant** (aligned in `#1677`, `#1684`) |
+| Provider — Manual webhook setup secret (`views/provider/manual-setup.php`, `views/provider.php`, `RAN/Admin/ProviderProfileAdminController.php`) | `<form novalidate>`; visible `Webhook secret (required)` label | Submit (JS validation + server-authoritative); JS and inline no-JS POST failures render `ValidityIndicator` under `#ran-booster-manual-webhook-secret` above guidance, clearing on input | `aria-invalid="true"`, `aria-describedby`, and focus/`autofocus` on `#ran-booster-manual-webhook-secret` in both JS and no-JS POST flows | **Compliant** (aligned in `#1677`, `#1684`) |
+| Provider — Public lookup, Credential validate, Delete webhook secret, Receiver chooser, Table filters & pagination (`views/provider-public-lookup-profile.php`, `views/provider.php`, `RAN/Admin/Component/ProviderManagementTableRenderer.php`) | Receiver chooser GET `<select>` carries `Repository (required)` + native `required` (JS disables submit until selected); all other forms have no required fields | Submit (server-authoritative); results/errors in static Notices (`AlertDialog` / `views/provider/confirm-action.php` for webhook secret delete) | Single-announcement static Notices; all forms work without JS | **Compliant** |
+| Repository Push-to-Deploy webhook management (`RAN/Admin/WebhookManagement/views/panel.php`) | `<form novalidate>` (`formnovalidate` on operations that skip it); `Management credential` label and hint explain when a credential is required | Submit (JS pre-check + server-authoritative); missing/invalid credential errors render as `ValidityIndicator` directly under the select above hint, clearing on change | `aria-invalid="true"`, `aria-describedby`, and focus/`autofocus` on missing/invalid credential; works without JS (`views/provider/confirm-action.php` for Remove) | **Compliant** (aligned in `#1679`) |
+| Troubleshooting — Diagnostics, Logging, Diagnostic report (`views/troubleshooting.php`, `views/debug-capture.php`, `views/troubleshooting-support-report.php`) | Diagnostics `Git provider` has native `required` with a preselected option (no blank choice); optional fields marked `"(optional)"` with conditional hint `"Required for private repositories."`; Logging and Report have no editable inputs | Submit (server-authoritative); errors in static Notices or diagnostic result rows | Accessible notices and live status; all forms work without JS | **Compliant** |
+| Troubleshooting — Activity & Updater lock release (`views/attempts/index.php`, `views/attempts/detail.php`, `views/updater-lock-owner.php`) | Filter and runner forms have no required fields; remediation and lock-release confirmation checkboxes carry native `required` (allowed) | Submit (server-authoritative); native checkbox tooltip + server page notices | Works without JS | **Compliant** |
+| Transporter — Create & Open a Blueprint (`views/portability.php`, `views/portability-review.php`) | Export form uses `<form novalidate>` with conditional password guidance; Import form uses `<form novalidate>` with `Blueprint ZIP (required)` and `ZIP password (optional)` | Export checks on submit (JS + server) and renders errors as `ValidityIndicator` directly under password/confirmation fields above help text; Import checks on submit via JS AJAX and renders file errors as `ValidityIndicator` under `#ran-booster-portability-file` | `aria-invalid="true"`, `aria-describedby`, and focus moved to the invalid input on Export and Import field errors; both Create and Open Blueprint flows are intentionally JS-enhanced (mode buttons reveal the forms and Import preview requires AJAX; Export validation remains server-authoritative) | **Compliant** (aligned in `#1677`; error-code routing cleanup tracked in `#1681`) |
+| Overview / Onboarding, Extensions, Core-rendered add-on actions (`views/onboarding.php`, `views/extensions.php`, `RAN/Admin/Component/AdminActionRenderer.php`, `RAN/Admin/Component/RepositoryDetailRenderer.php`) | Action-only POST forms (hidden fields only, no user-entered inputs) | Submit (server-authoritative); errors in page/static Notices | Works without JS | **Compliant** |
+
+Completion record for all 10 `#1445` Part 2 follow-up code gaps (all closed by
+`269beb0b`):
+
+1. **Resolved (`#1688`) — Install / Connect (`views/packages/create.php`,
+   `views/packages/fields/repository.php`, `views/packages/fields/branch.php`,
+   `views/packages/fields/subdirectory.php`,
+   `RAN/Admin/PackageAdminController.php`,
+   `assets/ran-booster-repository-picker.js`):** added `"(required)"` to the
+   Repository label and `novalidate` on the install form, and routed Repository,
+   Branch, and Subdirectory submit validation errors to `ValidityIndicator`
+   above help text with multi-field summary, `aria-invalid`, `aria-describedby`,
+   focus, clearing on input/change, Releases-source hidden-Branch skip, and
+   no-JS parity (`formnovalidate` on lookup).
+2. **Resolved (`#1688`) — Edit package (`views/packages/edit.php`,
+   `views/packages/fields/branch.php`, `views/packages/fields/subdirectory.php`,
+   `RAN/Admin/PackageAdminController.php`,
+   `assets/ran-booster-repository-picker.js`,
+   `assets/ran-booster-enhanced-mutations.js`):** rendered Edit Branch and
+   Subdirectory validation errors as `ValidityIndicator` above help text
+   (isolated from Install `#928` errors) with multi-field summary,
+   `aria-invalid`, `aria-describedby`, `window`-capture validation before
+   `#1680` branch-switch preflight, full-page `autofocus`, guarded HTMX HTTP 400
+   swap + focus, and no-JS parity.
+3. **Resolved (`#1683`) — Package Danger zone (`views/packages/danger-zone.php`,
+   `assets/ran-booster-packages.js`):** removed hardcoded server-side `disabled`
+   from confirmation submit buttons so confirmation submits work without JS
+   while JS progressively disables/enables them.
+4. **Resolved (`#1687`) — Switch to branch
+   (`RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php`,
+   `RAN/Admin/ReleaseManagement/ReleaseManagementControls.php`,
+   `assets/ran-booster-release-management.js`,
+   `assets/ran-booster/25-admin-primitives.css`):** rendered field-caused
+   `#ran-booster-return-target-branch` errors (`invalid_branch`,
+   `provider_reference_unavailable`, `package_type_mismatch`) with
+   `ValidityIndicator` above the hint, `aria-invalid`, `aria-describedby`,
+   focus (JS + fragment-free full-page `autofocus` redirects, non-HTMX guarded),
+   clearing on input/change, no-JS parity, and shared `[aria-invalid="true"]`
+   error borders across validated admin forms.
+5. **Resolved (`#1683`) — Settings numeric limits (`views/settings-general.php`,
+   `RAN/Dashboard.php`, `assets/ran-booster-settings.js`):** added `novalidate`
+   on `scope="numeric"`, rendered per-field `ValidityIndicator` directly under
+   each invalid numeric input above help text with `aria-invalid`,
+   `aria-describedby`, focus moved to the first invalid field (fragment-free
+   full-page `autofocus`, guarded HTMX same-ID replacement focus), multi-field
+   summary pruned on edit, and an explicit save-level error flag preserving
+   non-field failures.
+6. **Resolved (`#1679`) — Settings storage reset (`views/settings-storage.php`):**
+   replaced the native `required` + `pattern` browser tooltip on
+   `#ran-booster-reset-confirmation` with `"(required)"` in its label,
+   `novalidate`, and a server-authoritative `ValidityIndicator` field error.
+7. **Resolved (`#1677`) — Provider credential modal (`views/provider/modals.php`):**
+   added `"(required)"` to always-required `Label` and required provider
+   configuration field labels, and made `"Required when adding."` visible hint
+   text rather than `.screen-reader-text`.
+8. **Resolved (`#1677`, `#1684`) — Provider webhook secret modal & manual setup
+   (`views/provider/modals.php`, `views/provider/manual-setup.php`,
+   `views/provider.php`, `RAN/Admin/ProviderProfileAdminController.php`):**
+   added `"(required)"` to webhook secret `Label` and manual setup secret label,
+   added a server-rendered inline no-JS open state for
+   `#ran-booster-webhook-editor`, and wired server-rendered `ValidityIndicator`
+   errors on inline no-JS POST failures.
+9. **Resolved (`#1679`) — Repository Push-to-Deploy webhook management
+   (`RAN/Admin/WebhookManagement/views/panel.php`):** added `novalidate` and
+   consistent `Management credential` requirement guidance, and rendered
+   missing/invalid credential errors with `ValidityIndicator`.
+10. **Resolved (`#1677`) — Transporter (`views/portability.php`,
+    `assets/ran-booster-secure-inputs.js`,
+    `assets/ran-booster-portability.js`):** added `novalidate`, moved Export
+    password errors to `ValidityIndicator` directly under the invalid field
+    above help text, marked `Blueprint ZIP (required)`, and rendered Import
+    preview field errors with `ValidityIndicator`, `aria-invalid`,
+    `aria-describedby`, and focus.
+
+Three post-`1.0.0-beta.53` polish follow-ups are tracked separately outside
+`#1445`: `#1681` (route Transporter import/export field errors by code),
+`#1689` (polish inline webhook editor cancel/no-JS button and remove native
+POST `#ran-booster-credential-editor` / `#ran-booster-webhook-editor` action
+fragments), and `#1690` (omit hidden branch field from prospective release
+requests).
 
 ### Credential editor Dialog
 
@@ -386,8 +554,8 @@ The owner approved one exception to the `@wordpress/ui` rule (#755):
 
 ## Admin Shell continuity and page navigation
 
-Booster adopts build-time `ran/admin-shell` **2.1.1**, source
-`c5f57782b24301474133b7b25e11bd50477da683`. Change its exact Composer pin and
+Booster adopts build-time `ran/admin-shell` **2.2.0**, source
+`e8e7d252a95bc26e83e9129cb0ffeb6dfbe5cf51`. Change its exact Composer pin and
 lock together, run `composer admin-shell:sync`, then
 `composer admin-shell:check`. The PHP/CSS copies and provenance are generated;
 product styling belongs in `assets/ran-booster/00-foundations.css` after the
@@ -745,6 +913,13 @@ markup and is not on that list.
 - **Title, description and actions parts (`#1429`):**
   - When a notice has a heading or summary separate from its detail, render the summary in a direct child `.ran-wp-ui-text.is-heading-md.ran-wp-ui-notice__title` above `.ran-wp-ui-notice__description` rather than using `<p><strong>`, `<strong>…<br>`, or two sibling `<p>` elements inside the description. Notices with a single message omit the title part.
   - Buttons belong in a direct child `.ran-wp-ui-notice__actions` (`data-ran-booster-ui-notice-actions`, hidden when empty, with `is-compact` and `.ran-wp-ui-notice__action-button` on each button to match `Notice.ActionButton`'s compact 32px size) rather than inside `[data-ran-booster-ui-notice-primary]` or a text paragraph. Links in that row take `.ran-wp-ui-text.is-body-md.ran-wp-ui-notice__action-link`. Scripts writing into `[data-ran-booster-ui-notice-primary]` write text only and clear/hide any sibling `[data-ran-booster-ui-notice-actions]` when replacing the notice.
+  - **Recorded intentional exceptions (`#1429`):**
+    - Webhook validation result notices (`RAN/Admin/WebhookManagement/views/panel.php`) render structured key-value status lines (`<strong>Settings:</strong> …`, `<strong>Ping:</strong> …`) inside `.ran-wp-ui-notice__description`; these labels identify per-step outcomes rather than a notice heading.
+    - General Settings scope mutation error hosts (`views/settings-general.php`) retain `[data-ran-booster-ui-notice-primary]`, `[data-ran-booster-ui-notice-detail]` (current saved value), and `[data-ran-booster-ui-notice-field]` paragraphs inside `.ran-wp-ui-notice__description` so `assets/ran-booster-settings.js` and `assets/ran-booster-enhanced-mutations.js` can update and toggle them in place.
+    - Multi-field form validation summaries (`assets/ran-booster-secure-inputs.js` inside `views/provider/modals.php`) keep their linked `<ul data-ran-booster-field-error-summary>` inside `.ran-wp-ui-notice__description` beneath `[data-ran-booster-ui-notice-primary]` per `#1445`.
+    - Inline prose links that belong to a sentence (for example, `"This site needs a public HTTPS URL to receive webhooks"` in `WebhookDisplayModel`) remain inside their sentence `<p>` rather than moving to `.ran-wp-ui-notice__actions`.
+    - Updater-lock release notice (`views/updater-lock-owner.php`) keeps its confirmed-release `<form>` (nonce, hidden fields, required confirmation checkbox, and compact `.ran-wp-ui-notice__action-button` submit button) inside `.ran-wp-ui-notice__description` so native form submission and required-checkbox validation work without JavaScript.
+    - WordPress-screen native failure notices (`RAN/Admin/ManagedPluginFailureRows.php`): the Plugins screen failure row stays a mounted core row (see table below), and the Themes screen fallback notice (`data-ran-booster-background-theme-failure-notice`) renders only when `DeploymentAdminPresenter` is suppressed or unauthorized—where `load_global_notice_assets()` does not guarantee static Notice styles are enqueued—so it stays a plain WordPress core `.notice.notice-error` with one `<p>` per failing theme.
   - **Credential expiry snooze link exception and Overview deduplication (`#1561`):** Inside `.ran-wp-ui-notice__description`, `CredentialExpiryNotice` ends each expiring-credential entry with its `Replace <label>` link on writable sites, a deployment-configuration note (`"This credential is managed by deployment configuration; update it there."`) when the credential is not editable in Booster, or a `"Review %s credentials"` link when file modifications are disabled. As a deliberate exception to the general `.ran-wp-ui-notice__action-button` rule, when one credential is shown and snooze is available, `"Remind me in 5 days"` renders inline right after that action or note as a link-styled `<button type="button" class="ran-booster-notice-snooze-link hide-if-no-js" data-ran-booster-notice-preference-mode="snooze">` behind a `.ran-booster-notice-action-sep` (`|`) separator, leaving `.ran-wp-ui-notice__actions` hidden; when multiple credentials are shown, the link-styled snooze button renders at the inline start of `.ran-wp-ui-notice__actions`. On Overview's dashboard view (`ran_booster_overview_presentation` neither `'onboarding'` nor `'automatic'`), the duplicate banner is suppressed after `snapshot()` so `Needs attention` surfaces expiring credentials once (while onboarding views keep the banner). Both `CredentialExpiryNotice` and `DeploymentAdminPresenter` use standard `.notice-dismiss` wiring (pre-hidden in PHP and revealed by `assets/notice-preference.js` only when that notice's localized dismissal config is present) instead of separate footer dismiss/acknowledge buttons, and `25-admin-primitives.css` carries the `a.ran-wp-ui-button` colour, radius and box-sizing rules for global notices on core screens where `10-buttons.css` is not loaded.
   - Because `@layer wp-ui` sets `display: flex` on `.ran-wp-ui-notice__actions`, `25-admin-primitives.css` also restores `display: none` on `.ran-wp-ui-notice__actions[hidden]` (both inside `.ran-booster-admin` and on global notices), and lets a trailing `[data-ran-booster-ui-disclosure]` auto-place below title, description and actions (`grid-column: 1 / -1`) rather than pinning it to `grid-row: 2`.
 - Core's `notice notice-{intent}` classes (and `inline`, `is-dismissible`) stay,
@@ -865,19 +1040,23 @@ Validators, presenters and renderers derive from it; none keeps its own list.
 
 ### Status icons
 
-Readiness rows, webhook lifecycle steps and Extensions compatibility rows share
-one SVG icon set rendered by `RAN\Admin\Component\NoticeIcon`, replacing the
-retired CSS ringed glyphs (`.ran-booster-readiness-icon` in
-`assets/ran-booster/65-package-settings.css`, the duplicate step-marker copy in
+Readiness rows, webhook lifecycle steps, Overview attention rows, Onboarding
+checklist rows and Extensions compatibility rows share one static SVG icon set
+rendered by `RAN\Admin\Component\NoticeIcon` (`RAN/Admin/Component/NoticeIcon.php`),
+with no new `@wordpress/ui` runtime, replacing the retired CSS ringed glyphs
+(`.ran-booster-readiness-icon` in `assets/ran-booster/65-package-settings.css`,
+the duplicate step-marker copy in
 `assets/ran-booster-repository-webhook-management.css`, and the
-`--ran-booster-status-marker-*` tokens in `00-foundations.css`) and typed `✓` /
-`×` marks in `views/extensions.php` (#1464).
+`--ran-booster-status-marker-*` tokens in
+`assets/ran-booster/00-foundations.css`) and typed `✓` / `×` marks in
+`views/extensions.php` (#1464, PR #1539).
 
 - `NoticeIcon::PATHS` holds the four Notice intent glyphs from `@wordpress/icons`
-  (`info`, `warning`, `success`, `error`) plus two Booster-drawn icons in the
-  same `24x24` `viewBox` and `1.5px` stroke weight: `not_applicable` ("doesn't
-  apply", circle with centered horizontal bar) and `not_checked` ("not checked
-  yet", segmented dashed circle).
+  (`info`, `warning`, `success`, `error`) plus two owner-approved Booster-drawn
+  icons (2026-12-06, PR #1539) in the same `24x24` `viewBox` and `1.5px` stroke
+  weight: `not_applicable` ("doesn't apply", muted circle with centered
+  horizontal bar) and `not_checked` ("not checked yet", amber ring of eight
+  dashes).
 - `NoticeIcon::markup()`, `NoticeIcon::print_intent()` and
   `NoticeIcon::print_template()` remain scoped to the four Notice intents
   (`NoticeIcon::NOTICE_INTENTS`), so `ran-booster-notice.js` keeps its exact
@@ -887,7 +1066,8 @@ retired CSS ringed glyphs (`.ran-booster-readiness-icon` in
   `NoticeIcon::print_state()`, emitting a decorative 20px SVG
   (`aria-hidden="true" focusable="false"`) with `ran-booster-status-icon` and
   its `is-<status>` modifier. Adjacent text carries the meaning; icon colour
-  comes solely from existing Booster status tokens in `25-admin-primitives.css`.
+  comes solely from existing Booster status tokens in
+  `assets/ran-booster/25-admin-primitives.css`.
 - Readiness row state classes follow meaning, never visual similarity (#965):
   `is-ok` for passed, `is-pending` for not run yet or unreached, `is-neutral`
   for rows that cannot apply to the current source or setup, and `is-warning`
@@ -895,9 +1075,17 @@ retired CSS ringed glyphs (`.ran-booster-readiness-icon` in
 
 ### Readiness panels and rows
 
-Release readiness and Branch readiness on Edit plugin and theme share the
-nested compact disclosure pattern (`data-ran-booster-ui-disclosure-density="compact"`)
-inside **Advanced settings** (#965):
+Release readiness and Branch readiness on Edit plugin and theme are static
+lists (`.ran-booster-readiness-list`, `.ran-booster-readiness-item`,
+`.ran-booster-readiness-warnings`, `.ran-booster-readiness-actions` in
+`assets/ran-booster/65-package-settings.css`, plus `.ran-booster-return-readiness`
+in `assets/ran-booster-release-management.css`) built from existing compact
+disclosures (`data-ran-booster-ui-disclosure-density="compact"` with native
+`<details>` fallback), `NoticeIcon`, `StatusBadge` and `ButtonClasses`, rendered
+by `RAN/Admin/PackageStatusProjection.php`,
+`RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php` and
+`views/packages/branch-readiness.php` with no new `@wordpress/ui` runtime
+(#965, #894, #1464):
 
 - **Shared 8-gate Release readiness builder:** `PackageStatusProjection::release_readiness()`
   produces the ordered gates, separate uncounted warnings list, count, badge
@@ -908,13 +1096,15 @@ inside **Advanced settings** (#965):
   (4) Latest release has one ZIP, (5) ZIP folder matches this plugin/theme,
   (6) Update URI header, (7) Version header matches tag, and (8) Compatible
   with this site.
-- **Count, warnings, fail-closed errors and unreached gates:** The badge counts
-  only the gates shown (`n of 8 ready`, or `n of 7 ready` on the install form)
-  and reads `Ready` only when every shown gate passes with zero warnings.
+- **Count, warnings, fail-closed errors and unreached gates:** The badge always
+  counts only the gates shown (`n of 8 ready`, or `n of 7 ready` on the install
+  form, `#1705`) and uses green (`stable`) intent only when every shown gate
+  passes with zero warnings (`8 of 8 ready` / `7 of 7 ready`).
   Warnings sit in a separate list underneath (`.ran-booster-readiness-warnings`),
-  are never counted, and keep the badge amber (`medium`) so `Ready` never sits
-  above a warning or blocker. Any unrecognised non-empty failure code fails
-  closed on Gate 1 rather than claiming `Ready`. Only `Release not immutable`
+  are never counted, and keep the badge amber (`medium`) so green `stable`
+  intent never sits above a warning or blocker; any gate error uses `high`
+  intent. Any unrecognised non-empty failure code fails closed on Gate 1 rather
+  than reporting ready. Only `Release not immutable`
   is rendered, only when Updates is `Automatic`, only when explicit `false`
   immutability facts are supplied, and never in the switch panel. After the
   first failing gate (or before any check runs), unreached gates use
@@ -928,8 +1118,9 @@ inside **Advanced settings** (#965):
   webhook requirements or repository identity need attention (no `Ready`
   badge).
 - **Open-by-default with session hold:** Release readiness opens by default
-  when any gate fails, is unreached, or carries a warning, and starts closed
-  when `Ready`. Branch readiness opens by default when `Needs attention` shows
+  when any gate fails, is unreached, or carries a warning (or when a repository
+  identity-confirm notice or changed-repository block applies), and starts
+  closed when all shown gates pass with zero warnings (`8 of 8 ready`). Branch readiness opens by default when `Needs attention` shows
   or **Saved repository** or **Repository subdirectory** fails, and starts
   closed otherwise. Manual toggles are held for the browser session in
   `sessionStorage`, scoped per package and readiness surface
@@ -939,13 +1130,16 @@ inside **Advanced settings** (#965):
 ### Fact lists
 
 Package details in `views/packages/index.php` (covering both Plugins and Themes
-lists together) use the repository detail page's fact-list form
-(`.ran-booster-repository-detail__facts` in `30-provider-cards.css` and
-`80-responsive.css`): bold label on the left, value on the right, stacking to a
-single column at `782px`. The superseded multi-column
-`.ran-booster-package-row__details-grid` and
+lists together) use the repository detail page's static fact-list form
+(`.ran-booster-repository-detail__facts` in
+`assets/ran-booster/30-provider-cards.css`,
+`assets/ran-booster/60-packages.css` and
+`assets/ran-booster/80-responsive.css`, shared with
+`RAN/Admin/Component/RepositoryDetailRenderer.php`): bold label on the left,
+value on the right, stacking to a single column at `782px`. The superseded
+multi-column `.ran-booster-package-row__details-grid` and
 `.ran-booster-package-row__details-grid--branch` classes and CSS rules are
-retired (#1464).
+retired (#1464, PR #1539).
 
 ### Overview named static additions (#966)
 
@@ -975,8 +1169,8 @@ runtime component or tone and no new persistent state (#966, #1464):
   `"Credential expiring · Expires in 22 days"`), a site-formatted `<time>` only
   where an event exists (failed/needs-review updates and credential expiry;
   paused, webhook and repository-identity rows show no time), and one secondary
-  `Review` button whose `aria-describedby` references both the row's title and
-  condition.
+  `Review` button (`ButtonClasses::secondary( false, true )`) whose
+  `aria-describedby` references both the row's title and condition.
 - **Recent Activity mini-cards with left-edge status stripe:** Each Recent
   Activity entry (`.ran-booster-overview-activity__row`) renders as a bordered
   rounded card (`--ran-booster-radius-inset`) accented with a `4px`
@@ -998,24 +1192,28 @@ runtime component or tone and no new persistent state (#966, #1464):
   unavailable state when inventory is incomplete.
 - **Proportion bar:** Managed packages renders three ordered indicators
   (`Update source`, `Updates`, `WordPress`) with a decorative
-  `aria-hidden="true"` bar (`.ran-booster-overview-proportion-bar`) and an
-  accessible text legend carrying every non-zero count. Zero-count states are
-  omitted from both bar and legend. State colours come solely from existing
-  tokens (`Automatic, unavailable` uses the neutral tone matching `#890` and
-  applies only to Branch + Automatic packages when the provider is unadmitted
-  or site readiness is not ready; `Working copy` uses the amber warning token
-  and reads the shared `#889` `TargetWorkingCopy` probe).
+  `aria-hidden="true"` segmented bar (`.ran-booster-overview-proportion-bar`,
+  `.ran-booster-overview-proportion-bar__segment`) and an accessible text legend
+  (`.ran-booster-overview-indicator__legend`) carrying every non-zero count.
+  `@wordpress/ui` `Meter` was considered and rejected (owner decision,
+  2026-12-05) because it represents a single scalar value rather than
+  proportional segments. Zero-count states are omitted from both bar and legend.
+  State colours come solely from existing tokens (`Automatic, unavailable` uses
+  the neutral tone matching `#890` and applies only to Branch + Automatic
+  packages when the provider is unadmitted or site readiness is not ready;
+  `Working copy` uses the amber warning token and reads the shared `#889`
+  `TargetWorkingCopy` probe).
 - **Underlined card headers and stacked group:** Overview and onboarding cards
   reuse `.ran-booster-settings-section__header` and
-  `.ran-booster-settings-section__body` from `65-package-settings.css`
-  (including the heading-and-badge row on Secure credential storage, with a
-  non-wrapping badge and zero extra gap above the body) so every card header
-  carries the same full-width underline without a second header style. On the
-  Overview dashboard, Git providers stacks over Secure credential storage inside
-  `.ran-booster-overview-stack` in the three-column band (`>= 888px`), spans the
-  full row side by side in the two-column band (`584px <= inline-size < 888px`
-  via container query), and returns to stacked in the single-column band
-  (`< 584px`).
+  `.ran-booster-settings-section__body` from
+  `assets/ran-booster/65-package-settings.css` (including the heading-and-badge
+  row on Secure credential storage, with a non-wrapping badge and zero extra
+  gap above the body) so every card header carries the same full-width underline
+  without a second header style. On the Overview dashboard, Git providers stacks
+  over Secure credential storage inside `.ran-booster-overview-stack` in the
+  three-column band (`>= 888px`), spans the full row side by side in the
+  two-column band (`584px <= inline-size < 888px` via container query), and
+  returns to stacked in the single-column band (`< 584px`).
 
 ### Onboarding named static additions (#770)
 
@@ -1024,37 +1222,128 @@ two static patterns built solely from existing Admin Shell assets, tokens and
 primitives, with no new `@wordpress/ui` runtime component, no new colour
 literals and no new persistent state (#770, #1464):
 
-- **Branded welcome band:** A dark, button-free welcome band
-  (`.ran-booster-onboarding__welcome`) sits below the onboarding page heading
-  and above the local-development card and Get started checklist. It reuses the
-  Admin Shell's 135-degree gradient tokens (`--ran-booster-shell-gradient-start`
-  to `--ran-booster-shell-gradient-end`), existing neutral foreground tokens and
-  the decorative `aria-hidden="true"` cream nozzle SVG asset
+- **Branded welcome band:** A dark welcome band
+  (`.ran-booster-onboarding__welcome`) sits at the top of onboarding above the
+  local-development notice and Get started checklist, holding the page heading,
+  introductory copy and the existing `Skip onboarding` toggle
+  (`.ran-booster-onboarding__welcome-skip`). It reuses the Admin Shell's
+  135-degree gradient tokens (`--ran-booster-shell-gradient-start` to
+  `--ran-booster-shell-gradient-end`), existing cream/body foreground tokens
+  (`--ran-booster-welcome-cream`, `--ran-booster-welcome-body`) and the
+  decorative `aria-hidden="true"` cream nozzle SVG asset
   (`assets/booster-nozzle-10364e-cream-transparent.svg`), with a `forced-colors`
   fallback that switches to `Canvas` / `CanvasText` and hides the decorative
   asset.
 - **Three-segment onboarding progress bar and calm first-run checklist:** The
   single unnumbered `Get started` static Card carries a text progress summary
   (`"%d of 2 set up · secure storage is optional"` while storage is not set up,
-  and `"%d of 2 set up"` once storage is configured or healthy) and a
-  decorative `aria-hidden="true"` three-segment bar
-  (`.ran-booster-onboarding__progress-bar`): segment 1 (`Git provider`) fills
-  when configured providers are admitted and stays unfilled with a warning icon
-  and inline provider-attention messages when any provider is not admitted;
+  `"%d of 2 set up"` once storage is configured or healthy, and `"All set up"`
+  once all three are complete) and a decorative `aria-hidden="true"`
+  three-segment bar (`.ran-booster-onboarding__progress-bar` with
+  `.ran-booster-onboarding__progress-segment` items): segment 1 (`Git provider`)
+  fills when configured providers are admitted and stays unfilled with a warning
+  icon and inline provider-attention messages when any provider is not admitted;
   segment 2 (`Your first plugin or theme`) fills from the existing
   managed-package inventory once any managed plugin or theme exists while
   keeping the `Install a plugin` and `Install a theme` buttons; segment 3
-  (`Secure storage`, optional) renders neutral with a dashed border until
-  storage is configured or healthy (`path_configured` or `storage_healthy`),
-  when it fills. `@wordpress/ui` `Meter` was considered and rejected because it
-  represents one scalar value rather than three distinct step segments.
-  `Moving to or from another site` (`Transporter`) is not counted in the bar.
-  During onboarding, Needs attention does not render (it remains an Overview
-  dashboard surface), no notice renders when secure storage has never been set
-  up, and the unreadable-storage notice in `CredentialExpiryNotice` renders on
-  Booster pages except Settings. A slim `Do more with extensions` static Card
-  naming no provider sits below `Get started`, keeping both `Browse extensions`
-  buttons.
+  (`Secure storage`, optional, `.ran-booster-onboarding__progress-segment--optional`)
+  renders neutral (`--ran-booster-surface-subtle`) with a dashed border
+  (`--ran-booster-border`) until storage is configured or healthy
+  (`path_configured` or `storage_healthy`), when it fills with
+  `--ran-booster-status-ok`. `@wordpress/ui` `Meter` was considered and rejected
+  because it represents one scalar value rather than three distinct step
+  segments. `Moving to or from another site` (`Transporter`) is not counted in
+  the bar. During onboarding, Needs attention does not render (it remains an
+  Overview dashboard surface), no notice renders when secure storage has never
+  been set up, and the unreadable-storage notice in `CredentialExpiryNotice`
+  renders on Booster pages except Settings. A slim `Do more with extensions`
+  static Card naming no provider sits below `Get started`, keeping both `Browse
+  extensions` buttons.
+
+### Package install named static additions (#894, #1464, #1626)
+
+Install / Connect (`views/packages/create.php`,
+`views/packages/fields/repository.php`, `views/packages/source-choices.php`,
+`views/packages/source-settings.php`) adds two static patterns built from
+existing native controls, tokens, `StatusBadge`, and `ButtonClasses`, with new
+Booster CSS only and no new `@wordpress/ui` runtime:
+
+- **Repository and branch lookup list (`#894`, `#1464`, `#1505`):** Replaces the
+  retired repository picker dialog with an inline tinted panel
+  (`.ran-booster-repository-picker` in
+  `assets/ran-booster/20-repository-picker.css`, using
+  `--ran-booster-surface-subtle`, `--ran-booster-border`, and the shared inset
+  radius in `assets/ran-booster/25-admin-primitives.css`) placed directly under
+  the field. Its single-line toolbar (`.ran-booster-repository-picker__toolbar`)
+  pairs the result count (`.ran-booster-repository-picker__status`) with the
+  inline filter input (`.ran-booster-repository-picker__search`) and a minimal
+  neutral `Close` button (`ButtonClasses::for( 'neutral', 'minimal' )`,
+  `.ran-booster-repository-picker__close`). Inside
+  `.ran-booster-repository-picker__list` (which uses the shared diagonal
+  progress stripe on `.is-checking::before`), each result renders as one boxed
+  button row (`.ran-booster-repository-picker__repository` on
+  `--ran-booster-surface` with `--ran-booster-border` and
+  `--ran-booster-surface-info` hover/focus) showing
+  `.ran-booster-repository-picker__repository-name` above
+  `.ran-booster-repository-picker__repository-details`. For repositories, it is
+  rendered in `views/packages/fields/repository.php` with
+  `RAN/Admin/RepositoryPickerController.php` and enhanced by
+  `renderRepositories()` in `assets/ran-booster-repository-picker.js`, with
+  native `formnovalidate` submit fallback without JavaScript. **Built (`#1505`,
+  PR `#1680`):** branch fields reuse this same static lookup-list component
+  (displaying branch names with the default branch marked) wherever a provider
+  implements `RAN\RepositoryProvider\RepositoryBranchLister` (provider contract
+  in `#1622`; built across `views/packages/fields/branch.php`,
+  `RAN/Admin/PackageAdminController.php`,
+  `RAN/RepositoryProvider/RepositoryBranchLister.php`,
+  `RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php`,
+  `assets/ran-booster-repository-picker.js`, and
+  `assets/ran-booster-release-management.js`; providers without that capability
+  show `Look up` only).
+- **Install source choice cards (`#894`, `#1626`):** `views/packages/source-choices.php`
+  (in `create` mode inside `views/packages/source-settings.php`) renders the
+  **Releases** and **Branch** source choices as static selectable cards
+  (`.ran-booster-source-choices` / `.ran-booster-source-choice` in
+  `assets/ran-booster/65-package-settings.css`, plus `.is-checking` and
+  `.is-available` states in `assets/ran-booster-release-management.css`, driven
+  by `assets/ran-booster-packages.js` and
+  `assets/ran-booster-release-management.js`). Each card is a native
+  `<button type="button" aria-pressed="..." aria-labelledby="..." aria-describedby="...">`
+  (not an ARIA tab widget) built from a decorative radio mark
+  (`.ran-booster-source-choice__radio`, `--ran-booster-radius-circle`), a header
+  row (`.ran-booster-source-choice__header`) pairing the heading with the static
+  `StatusBadge::for_intent( 'Selected', 'informational' )`
+  (`.ran-booster-source-choice__badge`), description `<small>`, and Branch's
+  committed-files note (`.ran-booster-source-choice__meta`), styled solely with
+  existing `--ran-booster-surface`, `--ran-booster-surface-info`,
+  `--ran-booster-surface-subtle`, `--ran-booster-strong-divider` and
+  `--ran-booster-radius-control` tokens.
+
+### Named static additions summary (1.0.0-beta.53, #1464)
+
+Every named addition built in `1.0.0-beta.53` is **static** markup and Booster
+CSS built from existing Booster primitives and tokens, adding zero new
+`@wordpress/ui` runtime components:
+
+| Named static addition | Issue / PR | Existing parts composed | PHP / view & CSS files |
+| --- | --- | --- | --- |
+| One status icon set (`not_applicable`, `not_checked` + 4 Notice icons) | `#1464` (PR `#1539`) | `NoticeIcon` 24px viewBox / 1.5px stroke SVGs, existing status colour tokens | `RAN/Admin/Component/NoticeIcon.php`, `assets/ran-booster/25-admin-primitives.css` |
+| Package details fact list | `#1464` (PR `#1539`) | Shared `<dl>` `.ran-booster-repository-detail__facts` from repository detail | `views/packages/index.php`, `RAN/Admin/Component/RepositoryDetailRenderer.php`, `assets/ran-booster/30-provider-cards.css`, `assets/ran-booster/60-packages.css`, `assets/ran-booster/80-responsive.css` |
+| Static field validity indicator (`ValidityIndicator`) | `#1445`, `#928` (PRs `#1519`, `#1687`) | Extracted `@wordpress/ui` 0.26.0 `ValidityIndicator` CSS, `NoticeIcon::validity_error_markup()`, and scoped `[aria-invalid="true"]` error border coverage across validated admin forms in `assets/ran-booster/25-admin-primitives.css` | `RAN/Admin/Component/NoticeIcon.php`, `assets/lib/ran-booster-wp-ui-static.css`, `assets/ran-booster/25-admin-primitives.css`, `assets/ran-booster-release-management.css` |
+| Overview Needs attention row & scrollable list | `#966`, `#1582` | `CollapsibleCard` (`<details open>` fallback), `NoticeIcon`, `StatusBadge`, `ButtonClasses::secondary( false, true )`, `<time>` only where an event exists (none on paused/live-state rows) | `views/onboarding.php`, `assets/ran-booster-onboarding.css` |
+| Overview Needs attention card amber border | `#966` | Existing `--ran-booster-status-warning-border` token on `.ran-booster-overview-attention--warning` (danger border uses built `danger` tone) | `views/onboarding.php`, `assets/ran-booster-onboarding.css` |
+| Overview Recent Activity mini-cards | `#966` | Bordered inset surface (`--ran-booster-radius-inset`), 4px semantic left stripe, `<time>`, `StatusBadge` | `views/overview-dashboard.php`, `assets/ran-booster-onboarding.css` |
+| Overview Managed packages large total & proportion bar | `#966`, `#1464` | Tabular `28px` numeral (`.ran-booster-overview-package-count`), decorative `aria-hidden="true"` `.ran-booster-overview-proportion-bar` + accessible text legend (`@wordpress/ui` `Meter` rejected) | `views/overview-dashboard.php`, `assets/ran-booster-onboarding.css` |
+| Overview & Onboarding underlined card headers & stacked group | `#966` | Static Card frame, shared `.ran-booster-settings-section__header` / `__body`, container-queried `.ran-booster-overview-stack` | `views/onboarding.php`, `views/overview-dashboard.php`, `assets/ran-booster-onboarding.css`, `assets/ran-booster/65-package-settings.css` |
+| Onboarding branded welcome band | `#770` | Admin Shell 135° gradient tokens, cream nozzle SVG asset, `forced-colors` fallback | `views/onboarding.php`, `assets/ran-booster-onboarding.css`, `assets/booster-nozzle-10364e-cream-transparent.svg` |
+| Onboarding three-segment progress bar & checklist | `#770`, `#1464` | Static Card, decorative `aria-hidden="true"` `.ran-booster-onboarding__progress-bar` (optional storage segment tinted with dashed border), text progress summary, `NoticeIcon`, `StatusBadge`, `ButtonClasses` (`@wordpress/ui` `Meter` rejected) | `views/onboarding.php`, `assets/ran-booster-onboarding.css` |
+| Repository and branch lookup list *(branch-field reuse built in `#1505` / PR `#1680`)* | `#894`, `#1464`, `#1505` (PR `#1680`) | Tinted panel (`.ran-booster-repository-picker`), single-line count/filter toolbar on the repository picker (the branch picker places its status line below the filter toolbar), `ButtonClasses::for( 'neutral', 'minimal' )`, boxed result buttons, native fallback (`formnovalidate` on package repository and branch pickers; ordinary native submit on Switch to branch) | `views/packages/fields/repository.php`, `views/packages/fields/branch.php`, `RAN/Admin/RepositoryPickerController.php`, `RAN/Admin/PackageAdminController.php`, `RAN/RepositoryProvider/RepositoryBranchLister.php`, `RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php`, `assets/ran-booster/20-repository-picker.css`, `assets/ran-booster-repository-picker.js`, `assets/ran-booster-release-management.js` |
+| Install source choice cards | `#894`, `#1626` | Native `aria-pressed` `<button>` cards (`.ran-booster-source-choice`), decorative radio circle, `StatusBadge::for_intent( 'Selected', 'informational' )`, existing surface/control tokens | `views/packages/source-choices.php`, `views/packages/source-settings.php`, `views/packages/create.php`, `assets/ran-booster/65-package-settings.css`, `assets/ran-booster-release-management.css` |
+| Eight-gate Release readiness & Branch readiness lists | `#965`, `#894` | Compact `CollapsibleCard` (`<details>` fallback), `.ran-booster-readiness-list`, `NoticeIcon`, `StatusBadge`, `ButtonClasses`, footer band `.ran-booster-readiness-actions` | `RAN/Admin/PackageStatusProjection.php`, `RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php`, `views/packages/branch-readiness.php`, `assets/ran-booster/65-package-settings.css`, `assets/ran-booster-release-management.css` |
+| Provider `Used by` inline disclosure | `#1562` | Native borderless `<details class="ran-booster-usage-disclosure">` + plain `<ul>` | `views/provider.php`, `assets/ran-booster/30-provider-cards.css` |
+| Manual webhook setup step list & shared secret field | `#1418` | Static `<dl class="ran-booster-manual-setup__rows">`, `views/copy-displayed-value.php`, `views/provider/secret-field.php`, `ValidityIndicator`, `ButtonClasses` (inside existing `Dialog` or inline fallback) | `views/provider/manual-setup.php`, `views/provider/secret-field.php`, `assets/ran-booster-repository-webhook-management.css` |
+| Unavailable managed packages warning list | `#1464`, `#894` | Static warning Notice (`.ran-booster-unavailable-packages`), `NoticeIcon`, `ButtonClasses::secondary( false, true )` | `views/packages/index.php`, `assets/ran-booster/60-packages.css` |
+| Server-rendered no-JS confirmation cards | `#1551`, `#1558`, `#1559` | Static Card frame (`.ran-wp-ui-card`), `ButtonClasses`, `ValidityIndicator` (where replacement required) | `views/provider/confirm-action.php`, `views/packages/confirm-action.php`, `assets/ran-booster/30-provider-cards.css`, `assets/ran-booster/65-package-settings.css` |
 
 ### Type scale
 
@@ -1342,9 +1631,27 @@ they apply to, and keeps Save and Apply in one predictable place.
     `repository_identity_conflict` applies after a successful check, and a live
     `different` confirmation disables `Review release`, `Update to %s`, and
     `Switch to branch` with `aria-describedby` pointing at that rendered
-    notice; single-package persisted Releases identity mismatch awaits a
-    distinct failure code from `ran/wp-release-updater`. `Check now`, `Save`,
-    and `Stop managing` stay enabled throughout.
+    notice. Single-package Releases identity mismatch
+    (`repository_identity_changed`, `#1705`) is handled across two separate
+    paths: (1) on check completion, when the release updater emits
+    `repository_identity_changed`, `ManagedReleaseTargetRegistrar` records it in
+    Activity and `last_check`, `NativeReleaseTrackingFacade` surfaces it on
+    refresh (including qualifying a matching `release_list_failed` /
+    `candidate_inspection_failed` report from that observation), `SupportReport`
+    preserves it in `last_check_code`, and
+    `PackageStatusProjection::release_readiness()` projects it as a Gate 1
+    (`repository_access`) error (`0 of 8 ready`, `"The live repository no
+    longer matches the saved repository identity."`); and (2) during release
+    inspection, when the provider returns a typed `repository_identity_changed`
+    failure, `NativeReleaseTrackingFacade` returns it in the inspection
+    response so **Review release** displays the exact identity-mismatch
+    explanation without persisting a new last-check record. Live GitHub
+    emission pairs with the `ran/wp-release-updater` `1.0.0-beta.27` /
+    `ran/booster-github-provider` `1.0.0-beta.33` uptake (`#1472` / `#1662`);
+    the currently pinned `1.0.0-beta.26` / `1.0.0-beta.32` stack does not yet
+    emit `repository_identity_changed` live. Mutating-action disabling on
+    Releases continues to follow a live `different` confirmation. `Check now`,
+    `Save`, and `Stop managing` stay enabled throughout.
 12. Push-to-Deploy card footer band
     (`.ran-booster-card-footer.ran-booster-repository-webhook-management__actions`):
     sits at the bottom of the Repository page's **Push-to-Deploy** card with
@@ -1402,13 +1709,15 @@ track. A new screen that needs another exception changes this section first.
 #### Inline Switch to releases and Switch to branch disclosures
 
 On **Branch-managed** package edit screens, the `Branch | Releases` tab bar,
-the old `.ran-booster-source-switch-bar` row, and the separate
-Switch-to-Releases modal dialog are retired (#894 slice 3, #1476). Switching to
-releases lives in an inline compact `CollapsibleCard` disclosure
+the old `.ran-booster-source-switch-bar` row, and the old standalone
+Switch-to-Releases modal dialog are retired (#894 slice 3, #1476). Step 1
+readiness checking and release selection live in an inline compact
+`CollapsibleCard` disclosure
 (`data-ran-booster-ui-disclosure="package-switch-to-releases"`) placed first in
 the Branch Update source stack, directly above **Branch readiness** (fixed
 order: **Switch to releases** → **Branch readiness** → **Branch deployment
-settings** → Update source footer with `Reinstall`):
+settings** → Update source footer with `Reinstall`), while the final switch
+confirmation opens in the shared `@wordpress/ui` `Dialog` (`#1656` / `#1652`):
 
 - **Kept check store (#1476):** `SwitchToReleasesCheckStore` stores the last
   8-gate switch-to-releases readiness check per Branch package in a bounded,
@@ -1426,20 +1735,50 @@ settings** → Update source footer with `Reinstall`):
   the closed heading shows `Switch to releases` alone with no count. After a
   valid check, it shows the kept count and site-formatted date via `wp_date()`,
   for example `7 of 8 ready · checked Dec 2, 2026`.
-- **Opening the panel & Step 1 (check):** Opening with no valid kept result
-  runs the switch-to-releases readiness check automatically via AJAX (or via
-  plain `Check` form submit without JavaScript). Opening with a valid kept
-  result renders it immediately with zero provider requests alongside a
-  `Recheck` button respecting the per-package cooldown. The panel footer band
-  places `Use releases` (primary) and `Cancel` (`outline` neutral) at the start
-  and the secondary `Release setup guide` dialog button at the end
-  (`.ran-booster-switch-panel__footer-end`, with a native `<details>` fallback
-  when JavaScript is off).
-- **Step 2 (confirm inline):** Submitting `Use releases` replaces Step 1 inline
-  inside the same disclosure (with and without JavaScript), showing
-  `Switch to releases?`, installed-to-release versions, any skipped-release
-  fallback note, downgrade warning + required consent checkbox when older,
-  optional same-version reinstall choice, primary confirm submit, and `Cancel`.
+- **Opening the panel & Step 1 (check and release selection):** Opening with no
+  valid kept result runs the switch-to-releases readiness check automatically
+  via AJAX (`ran_booster_release_switch_check`, or via plain `Check` form submit
+  without JavaScript). Opening with a valid kept result renders it immediately
+  with zero readiness-check requests alongside a `Recheck` button respecting the
+  per-package cooldown. Step 1 includes the `"Include preview releases"` toggle
+  with its inline `On`/`Off` `StatusBadge` pill aligned below the heading
+  (`#1638` / `#1637`, `#1699`). With JavaScript (`hide-if-no-js`), Step 1 also
+  renders a native **Release** `<select>` (`#ran-booster-switch-release-select`,
+  `#1663` / `#1658`) populated live via
+  `ran_booster_managed_release_list_candidates` (`view_source=branch`) when the
+  panel first opens, whenever `"Include preview releases"` toggles (which also
+  resets and reruns the readiness check live), and on `Recheck`. The select
+  filters to single-ZIP candidates with a valid SHA-256 on the selected track
+  and preselects the release matching the installed version
+  (`version_relationship === 'same'`) when present (`#1670` / `#1661`), falling
+  back to the latest eligible release (`latest_eligible === true`) or first
+  listed release while keeping an existing same-channel choice across refreshes;
+  without JavaScript, the `<select>` is hidden and `Use releases` evaluates the
+  latest eligible release. The panel footer band places `Use releases` (primary)
+  and `Cancel` (`outline` neutral) at the start and the secondary `Release setup
+  guide` dialog button at the end (`.ran-booster-switch-panel__footer-end`,
+  with a native `<details>` fallback when JavaScript is off).
+- **Step 2 (modal confirmation with checkbox gate; inline no-JS fallback) (`#1656` / `#1652`):**
+  With JavaScript, submitting `Use releases` runs switch preflight
+  (`ran_booster_release_switch_preflight`, passing the chosen `release_id` and
+  `release_tag` when selected) and opens the `"Switch to releases?"` modal in
+  the shared `@wordpress/ui` `Dialog` (`window.ranBoosterOpenDialog`,
+  `size: 'medium'`, `.ran-booster-switch-confirmation-dialog`,
+  `disablePointerDismissal: true`, non-closable while submitting). The dialog
+  shows installed-to-release versions (selected release or latest eligible
+  release), `What changes`, any skipped-release fallback or same-version /
+  downgrade notice, a required consent checkbox (`data-ran-booster-switch-consent`)
+  that keeps the primary confirm button disabled until checked (enforcing
+  `confirm_older_release` server-side on downgrades), any optional matching
+  release target with its own consent checkbox and button when switching to
+  latest, and a standard end-aligned dialog footer (`[Cancel] [Confirm]`).
+  Without JavaScript (or if the shared dialog runtime fails to open after
+  selecting a release), submitting `Use releases` falls back to the
+  server-rendered inline Step 2 confirmation inside
+  `[data-ran-booster-switch-releases-step="confirm"]`, which recomputes the
+  latest eligible release (plus any matching-release target) and still requires
+  checking the native `required` consent checkbox before submitting, alongside
+  `Cancel`.
 - **Open-panel locking & changed-repository disabling:** While **Switch to
   releases** is open, Branch's Update source footer `Reinstall` button and
   **Branch readiness** `Check now` stay visible and disabled
@@ -1449,29 +1788,58 @@ settings** → Update source footer with `Reinstall`):
   Branch package is in the changed-repository state, the `Switch to releases`
   disclosure trigger carries `aria-disabled="true"`, cannot open, and points
   `aria-describedby` at the repository-changed notice ID.
+- **Direct branch-to-branch switching (`#1680` / `#1651`):** On Branch-managed
+  package edit screens (`views/packages/fields/branch.php`), changing the
+  tracked branch (directly or through the inline **List branches** picker when
+  `RepositoryBranchLister` is available) reveals inline `Switch branch` and
+  `Cancel` actions. With JavaScript, submitting `Switch branch` verifies the
+  target branch and opens a `"Switch branch?"` confirmation in the shared
+  `@wordpress/ui` `Dialog` (`window.ranBoosterOpenDialog`,
+  `.ran-booster-switch-confirmation-dialog`, failing closed if the dialog cannot
+  open) gated by the required consent checkbox (`data-ran-booster-switch-consent`).
+  Without JavaScript, submitting `Switch branch` renders an inline confirmation
+  region inside `views/packages/fields/branch.php` with the same summary, native
+  `required` consent checkbox, `Switch branch` submit, and `Cancel`.
 
 On **Releases-managed** package edit screens, the `Branch | Releases` tab bar
-and separate Return-to-Branch modal dialog are removed (#894). Switching back
-to Branch lives in an inline compact `CollapsibleCard` disclosure
+and old standalone Return-to-Branch modal dialog are removed (#894). Step 1
+branch selection and Step 2 inline **Branch readiness** live in an inline
+compact `CollapsibleCard` disclosure
 (`data-ran-booster-ui-disclosure="package-switch-to-branch"`) placed first in
 the Update source stack, directly above **Release readiness** (fixed order:
 **Switch to branch** → **Release readiness** → **Release track** → Update
-source footer):
+source footer), while the final confirmation opens in the shared
+`@wordpress/ui` `Dialog` (`#1656` / `#1652`):
 
 - **Step 1 (choose):** `Target branch` input (blank resolves the repository's
   default branch), **Look up** button using the existing branch-verification
-  endpoint with inline status/error feedback, the retained **Branch
-  readiness** disclosure (`Webhook secret`, `Webhook receiver`, `"Pushes are
-  ignored while Releases is active."`, `Manage webhooks`), and a start-aligned
-  panel footer band with **Use branch** (primary) and **Cancel** (`outline`
-  neutral).
-- **Step 2 (confirm inline):** replaces Step 1 inside the same panel (with
-  and without JavaScript), showing branch and package-build readiness rows,
-  `Switch to Branch?` with **Change branch**, the installed-to-branch version
-  line, `What changes` (including `"New releases are no longer offered as
-  updates on this site."`), same-version or older downgrade note + required
-  downgrade consent checkbox, and a footer band with the primary switch submit
-  button and **Cancel** (`outline` neutral).
+  endpoint with inline status/error feedback, an optional **List branches**
+  button opening the inline filterable branch picker (`.ran-booster-branch-picker`,
+  AJAX with native POST fallback) when the provider implements
+  `RepositoryBranchLister` (`#1680` / `#1651`), and a start-aligned panel footer
+  band with **Use branch** (primary) and **Cancel** (`outline` neutral).
+- **Step 2 (inline Branch readiness + modal confirmation with checkbox gate; inline no-JS fallback) (`#1656` / `#1652`):**
+  With JavaScript, submitting **Use branch** runs preflight
+  (`ran_booster_branch_return_preflight`) and replaces Step 1 inline with the
+  **Branch readiness** list (`Branch`, `Package build`, and the retained webhook
+  readiness rows injected from `<template data-ran-booster-return-webhook-readiness>` —
+  `Webhook secret`, `Webhook receiver`, `"Pushes are ignored while Releases is
+  active."`, `Manage webhooks`) plus a footer band with **Review switch**
+  (primary), **Change branch**, and **Cancel** (`outline` neutral). Clicking
+  **Review switch** opens the final `"Switch to Branch?"` modal in the shared
+  `@wordpress/ui` `Dialog` (`window.ranBoosterOpenDialog`, `size: 'medium'`,
+  `.ran-booster-switch-confirmation-dialog`, `disablePointerDismissal: true`,
+  non-closable while submitting), showing the installed-to-branch version and
+  commit line, `What changes` (including `"New releases are no longer offered as
+  updates on this site."`), the webhook/downgrade notice, the required consent
+  checkbox (`data-ran-booster-switch-consent`, keeping the primary confirm
+  button disabled until checked and enforcing `confirm_older_branch` server-side
+  on downgrades), and an end-aligned dialog footer (`[Cancel] [Switch and
+  update/reinstall/downgrade to %s]`). Without JavaScript (or if the shared
+  dialog runtime is unavailable), Step 2 renders the full confirmation inline
+  inside `[data-ran-booster-return-step="confirm"]` beneath the **Branch
+  readiness** rows with the same summary, notice, native `required` consent
+  checkbox, primary switch submit button, **Change branch**, and **Cancel**.
 - **Open-panel disabling:** while **Switch to branch** is open, the Update
   source footer actions (`Review <version>`, `Update to %s`) and **Release
   readiness** `Check now` stay visible and disabled with a reason tooltip

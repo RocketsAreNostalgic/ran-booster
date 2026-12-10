@@ -264,7 +264,7 @@ final class DocumentationViewTest extends TestCase {
 			$outline_xpath->evaluate( 'count(//section[contains(concat(" ", normalize-space(@class), " "), " ran-booster-documentation__chapter ")]/h3)' ),
 			$outline_xpath->evaluate( 'count(//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-documentation__index-chapter ")]/h4)' )
 		);
-		self::assertStringContainsString( '<p class="ran-booster-documentation__search-hint">Search this page with <kbd>⌘F</kbd> <span>or</span> <kbd>Ctrl+F</kbd></p>', $html );
+		self::assertMatchesRegularExpression( '#<p class="ran-booster-documentation__search-hint">\s*Search this page with <kbd>⌘F</kbd> or <kbd>Ctrl\+F</kbd>\s*</p>#', $html );
 		self::assertSame( 1, preg_match_all( '/href="#addon-guide"/', $html ) );
 		self::assertSame( 1, preg_match_all( '/id="addon-guide"/', $html ) );
 		self::assertStringContainsString( 'Add-on &lt;guide&gt;', $html );
@@ -995,6 +995,124 @@ final class DocumentationViewTest extends TestCase {
 		self::assertStringNotContainsString( 'cannot be repaired or removed from Booster', $html );
 	}
 
+	public function test_documents_working_copy_protection_and_reserves_its_anchor(): void {
+		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_documentation_sections_before_about'][] = static function ( array $sections ): array {
+			$sections[] = array(
+				'id'      => 'ran-booster-working-copies',
+				'summary' => 'Working copy conflict',
+				'content' => '<p>Ignored.</p>',
+			);
+			return $sections;
+		};
+		$html     = $this->render_view( $this->provider_documentation() );
+		$document = new \DOMDocument();
+		$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $document );
+
+		self::assertSame( 1, substr_count( $html, 'id="ran-booster-working-copies"' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//details[@id="ran-booster-file-protection"]//h4[@id="ran-booster-working-copies"])' ) );
+		self::assertStringNotContainsString( 'Working copy conflict', $html );
+		self::assertStringContainsString( '<code>.git</code>, <code>.svn</code>, <code>.hg</code> or <code>.bzr</code>', $html );
+		self::assertStringContainsString( 'Git worktree or submodule pointer', $html );
+		self::assertStringContainsString( 'Connect an installed plugin or Connect an installed theme selector on Add a plugin or Add a theme', $html );
+		self::assertStringContainsString( 'connect a version-controlled working copy without changing any files', $html );
+		self::assertStringContainsString( 'locks Updates to Disabled and refuses branch reinstalls, Push-to-Deploy replacements and published release updates', $html );
+		self::assertStringContainsString( 'Do not delete <code>.git</code> or another version-control folder in place', $html );
+		self::assertStringContainsString( 'push or back up your local work first', $html );
+		self::assertStringContainsString( 'either move the version-control folder out of the plugin or theme directory, or remove the Booster connection, move the working copy out of the plugins or themes directory and install a clean copy through Booster', $html );
+		self::assertStringContainsString( 'set Updates to Manual or Automatic', $html );
+	}
+
+	public function test_documents_minimum_package_structure_above_release_requirements_and_reserves_its_anchor(): void {
+		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_documentation_sections_before_about'][] = static function ( array $sections ): array {
+			$sections[] = array(
+				'id'      => 'ran-booster-package-requirements',
+				'summary' => 'Package requirements conflict',
+				'content' => '<p>Ignored.</p>',
+			);
+			return $sections;
+		};
+		$html     = $this->render_view( $this->provider_documentation() );
+		$document = new \DOMDocument();
+		$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $document );
+
+		self::assertSame( 1, substr_count( $html, 'id="ran-booster-package-requirements"' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//details[@id="ran-booster-installing-and-managing-packages"]//h4[@id="ran-booster-package-requirements"])' ) );
+		self::assertSame(
+			'ran-booster-release-requirements',
+			$xpath->evaluate( 'string(//h4[@id="ran-booster-package-requirements"]/following-sibling::h4[1]/@id)' )
+		);
+		self::assertStringNotContainsString( 'Package requirements conflict', $html );
+		self::assertStringContainsString( 'A single-file plugin inside its own folder is supported; loose single-file plugins placed directly in wp-content/plugins/my-plugin.php with no folder are not supported', $html );
+		self::assertStringContainsString( 'wp-content/themes/&lt;folder&gt;/style.css', $html );
+		self::assertStringContainsString( 'When connecting an installed package on Branch, the installed folder name does not need to match the repository name; Booster targets the installed package’s own folder.', $html );
+		self::assertStringContainsString( 'For Published releases, the release ZIP’s single top-level folder must match the installed folder name, as WordPress requires.', $html );
+		self::assertStringContainsString( 'Plugin Name header', $html );
+		self::assertStringContainsString( 'Theme Name header', $html );
+		self::assertStringContainsString( 'Repository subdirectories are supported on Branch only. Published releases require the plugin or theme at the repository root.', $html );
+		self::assertStringContainsString( 'Booster does not manage its own plugin directory as a package.', $html );
+		self::assertStringContainsString( 'href="#ran-booster-working-copies">Working copies</a>', $html );
+		self::assertStringContainsString( 'href="#ran-booster-release-requirements">Published release requirements</a>', $html );
+	}
+
+	public function test_documents_connect_checks_recovery_logging_update_uri_and_source_controls(): void {
+		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_documentation_sections_before_about'][] = static function ( array $sections ): array {
+			$sections[] = array(
+				'id'      => 'ran-booster-connecting-packages',
+				'summary' => 'Connecting packages conflict',
+				'content' => '<p>Ignored.</p>',
+			);
+			return $sections;
+		};
+		$html     = $this->render_view( $this->provider_documentation() );
+		$document = new \DOMDocument();
+		$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $document );
+
+		self::assertSame( 1, substr_count( $html, 'id="ran-booster-connecting-packages"' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//details[@id="ran-booster-installing-and-managing-packages"]//h4[@id="ran-booster-connecting-packages"])' ) );
+		self::assertStringNotContainsString( 'Connecting packages conflict', $html );
+		self::assertStringContainsString( 'matching its WordPress plugin basename', $html );
+		self::assertStringContainsString( 'If the main plugin .php file was renamed in the repository compared with the installed copy', $html );
+		self::assertStringContainsString( 'appear disabled under Can’t be connected', $html );
+		self::assertStringContainsString( 'Opening Add a plugin or Add a theme runs WordPress’s update check automatically', $html );
+		self::assertStringContainsString( 'Dashboard → Updates → Check again', $html );
+		self::assertStringContainsString( '<code>Update URI: false</code>', $html );
+		self::assertStringContainsString( 'If this keeps happening, turn on Logging in Troubleshooting, try again, then review the captured events using the reference from Activity.', $html );
+		self::assertStringContainsString( 'Managed Published releases and connecting a version-controlled working copy without replacing files require an exact Update URI of https://github.com/owner/repo on the installed copy as well as inside the release ZIP.', $html );
+		self::assertStringContainsString( 'When connecting an installed plugin or theme by replacing its files from a release, Booster validates that exact Update URI inside the release ZIP rather than requiring it on the existing files beforehand.', $html );
+		self::assertStringContainsString( 'ignoring the http/https scheme, a leading www. on a multi-label host and a trailing slash', $html );
+		self::assertStringContainsString( 'A database copied from staging to live therefore arrives with Branch sources off. Overview shows a Needs attention entry while Branch packages are paused, until you turn the setting on again for the live address.', $html );
+		self::assertStringContainsString( "define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', false );", $html );
+		self::assertStringContainsString( 'Preview releases work on every site by enabling Include preview releases on the package.', $html );
+		self::assertStringContainsString( 'To install an older release from a package’s release list, set Updates to Manual and confirm the “I understand the database won’t be rolled back.” checkbox at the moment of choice', $html );
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local documentation source is inspected without a WordPress runtime.
+		$settings_doc = (string) file_get_contents( dirname( __DIR__, 2 ) . '/docs/settings.md' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local documentation source is inspected without a WordPress runtime.
+		$domain_doc = (string) file_get_contents( dirname( __DIR__, 2 ) . '/docs/domain-boundaries-and-glossary.md' );
+
+		foreach ( array( $html, $settings_doc, $domain_doc ) as $surface ) {
+			self::assertStringNotContainsString( 'Allow Preview tracks', $surface );
+			self::assertStringNotContainsString( 'Allow downgrades', $surface );
+			self::assertStringNotContainsString( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', $surface );
+			self::assertStringNotContainsString( 'RAN_BOOSTER_ALLOW_DOWNGRADES', $surface );
+		}
+
+		self::assertStringContainsString( '(four today)', $settings_doc );
+		self::assertStringContainsString( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', $settings_doc );
+		self::assertStringContainsString( 'copied from staging to live', $settings_doc );
+		self::assertStringContainsString( 'Include preview', $settings_doc );
+		self::assertStringContainsString( "database won't be rolled back.", $settings_doc );
+		self::assertStringContainsString( 'Model 2 (warn → verify → replace & adopt)', $domain_doc );
+		self::assertStringContainsString( 'Connect an installed plugin', $domain_doc );
+		self::assertStringContainsString( 'Updates locked to `Disabled`', $domain_doc );
+		self::assertStringContainsString( 'newest eligible older release with per-button confirmation', $domain_doc );
+		self::assertStringContainsString( 'Keeps **link-only** adoption', $domain_doc );
+		self::assertStringContainsString( 'the UI uses `"Connect"`; `"adopt"` and `"link"` remain', $domain_doc );
+	}
+
 	public function test_static_copy_uses_the_plugin_text_domain(): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local fixture source is inspected without a WordPress runtime.
 		$source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/views/documentation.php' );
@@ -1006,6 +1124,23 @@ final class DocumentationViewTest extends TestCase {
 		self::assertStringContainsString( "esc_html_e( 'About Booster', 'ran-booster' )", $source );
 		self::assertStringContainsString( 'ran_booster_documentation_sections_after_provider_', $source );
 		self::assertStringContainsString( 'ran_booster_documentation_sections_before_about', $source );
+		self::assertStringNotContainsString( "esc_html_e( 'or', 'ran-booster' )", $source );
+		self::assertStringNotContainsString( "esc_html_e( 'Do not delete', 'ran-booster' )", $source );
+		self::assertStringNotContainsString( "esc_html_e( 'Every deployment is recorded as one attempt with a clear status —', 'ran-booster' )", $source );
+	}
+
+	public function test_inline_code_and_link_sentences_are_translatable_as_whole_sentences_with_reorderable_placeholders(): void {
+		$GLOBALS['ran_booster_admin_test_translations']['ran-booster']['Search this page with %1$s or %2$s'] = 'Rechercher avec %2$s ou %1$s';
+		$GLOBALS['ran_booster_admin_test_translations']['ran-booster']['Every deployment is recorded as one attempt with a clear status — %1$s, %2$s, %3$s, %4$s or %5$s — so there is always an honest history and something concrete to point to if something goes wrong. Beyond that record, Booster protects a deployment in a few concrete ways:'] = 'Statuts possibles : %5$s, %4$s, %3$s, %2$s ou %1$s.';
+		$GLOBALS['ran_booster_admin_test_translations']['ran-booster']['Booster checks each installed plugin or theme folder for local version-control markers: %1$s, %2$s, %3$s or %4$s — whether stored as a directory, a file (such as a Git worktree or submodule pointer) or a symlink.'] = 'Marqueurs détectés : %4$s, %3$s, %2$s ou %1$s.';
+		$GLOBALS['ran_booster_admin_test_translations']['ran-booster']['Do not delete %s or another version-control folder in place — doing so destroys local history and unpushed commits. To let Booster manage updates on this site, push or back up your local work first, then either move the version-control folder out of the plugin or theme directory, or remove the Booster connection, move the working copy out of the plugins or themes directory and install a clean copy through Booster. Once a clean, non-version-controlled copy is in place, set Updates to Manual or Automatic.'] = 'Ne supprimez pas %s sur place.';
+
+		$html = $this->render_view( $this->provider_documentation() );
+
+		self::assertStringContainsString( 'Rechercher avec <kbd>Ctrl+F</kbd> ou <kbd>⌘F</kbd>', $html );
+		self::assertStringContainsString( 'Statuts possibles : <code>needs attention</code>, <code>failed</code>, <code>succeeded</code>, <code>running</code> ou <code>queued</code>.', $html );
+		self::assertStringContainsString( 'Marqueurs détectés : <code>.bzr</code>, <code>.hg</code>, <code>.svn</code> ou <code>.git</code>.', $html );
+		self::assertStringContainsString( 'Ne supprimez pas <code>.git</code> sur place.', $html );
 	}
 
 	/**

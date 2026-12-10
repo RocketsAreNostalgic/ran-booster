@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace RAN\Admin\ReleaseManagement;
 
 use RAN\UpdaterSupport\V1\PackageDirectory;
+use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
+use RAN\Admin\PackageConnectionEligibility;
+use RAN\Deployment\DeploymentPolicy;
 use RAN\RepositoryProvider\Admin\MetadataRules;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
 use Throwable;
@@ -23,14 +26,28 @@ final class ProspectiveReleaseOperations {
 	}
 
 
-	public function nonce_action( string $operation, string $type ): string {
-		return $this->prospective->nonce_action( $operation, $type );
+	public function nonce_action( string $operation, string $type, DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL, ?string $expected_identifier = null, bool $connect = false ): string {
+		if ( $connect && $this->prospective instanceof NativeProspectiveReleaseFacade ) {
+			return $this->prospective->nonce_action( $operation, $type, $expected_identifier, $initial_policy, true );
+		}
+		return $this->prospective->nonce_action( $operation, $type, $expected_identifier, $initial_policy );
 	}
 
 	/** @return list<string> */
 
 	public function supported_provider_codes( string $type ): array {
 		return $this->prospective->supported_provider_codes( $type );
+	}
+
+	/**
+	 * Return the supported prospective provider codes that also expose one-shot acquisition.
+	 *
+	 * @return list<string>
+	 */
+	public function one_shot_provider_codes( string $type ): array {
+		return $this->prospective instanceof NativeProspectiveReleaseFacade
+			? $this->prospective->one_shot_provider_codes( $type )
+			: array();
 	}
 
 	/**
@@ -97,7 +114,11 @@ final class ProspectiveReleaseOperations {
 		string $tag,
 		string $fingerprint,
 		string $channel,
-		string $nonce
+		string $nonce,
+		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL,
+		?string $connect_identifier = null,
+		bool $confirm_older = false,
+		bool $confirm_replace = false
 	): array {
 		$outcome = static fn ( string $code, bool $successful, array $data = array() ): array => array(
 			'type'       => in_array( $type, array( 'plugin', 'theme' ), true ) ? $type : 'plugin',
@@ -107,7 +128,7 @@ final class ProspectiveReleaseOperations {
 			'data'       => $data,
 		);
 
-		if ( ! in_array( $operation, array( 'inspect', 'install' ), true ) ) {
+		if ( ! in_array( $operation, array( 'inspect', 'install', 'install_one_shot' ), true ) ) {
 			return $outcome( 'invalid_request', false );
 		}
 
@@ -118,20 +139,35 @@ final class ProspectiveReleaseOperations {
 
 			|| ! $this->valid_release_id( $release_id )
 			|| ! $this->valid_release_tag( $tag )
-			|| ( 'install' === $operation && ! $this->valid_fingerprint( $fingerprint ) ) ) {
+			|| ( 'install' === $operation && ! $this->valid_fingerprint( $fingerprint ) )
+			|| ( 'install_one_shot' === $operation && null !== $connect_identifier )
+			|| ( null !== $connect_identifier && ! PackageConnectionEligibility::is_supported_identifier( $type, $connect_identifier ) ) ) {
 			return $outcome( 'invalid_request', false );
 		}
 
-		$result = match ( $operation ) {
-
-			'inspect' => $this->prospective->inspect( $type, $repository, $release_id, $tag, $channel, $nonce ),
-
-			'install' => $this->prospective->install( $type, $repository, $release_id, $tag, $fingerprint, $channel, $nonce ),
-		};
+		if ( 'install_one_shot' === $operation ) {
+			if ( ! $this->prospective instanceof NativeProspectiveReleaseFacade ) {
+				return $outcome( 'unsupported_provider', false );
+			}
+			$result = $this->prospective->install_one_shot( $type, $repository, $release_id, $tag, $channel, $nonce, null, $initial_policy );
+		} elseif ( null !== $connect_identifier ) {
+			if ( ! $this->prospective instanceof NativeProspectiveReleaseFacade ) {
+				return $outcome( 'unsupported_provider', false );
+			}
+			$result = match ( $operation ) {
+				'inspect' => $this->prospective->inspect( $type, $repository, $release_id, $tag, $channel, $nonce, $connect_identifier, $initial_policy ),
+				'install' => $this->prospective->install( $type, $repository, $release_id, $tag, $fingerprint, $channel, $nonce, $connect_identifier, $initial_policy, true, $confirm_older, $confirm_replace ),
+			};
+		} else {
+			$result = match ( $operation ) {
+				'inspect' => $this->prospective->inspect( $type, $repository, $release_id, $tag, $channel, $nonce ),
+				'install' => $this->prospective->install( $type, $repository, $release_id, $tag, $fingerprint, $channel, $nonce, null, $initial_policy ),
+			};
+		}
 		$code       = $result->code();
 		$data       = $this->normalize_prospective_data( $result->data() );
 		$successful = $result->successful();
-		if ( ! $this->valid_prospective_result( $operation, $code, $successful, $data )
+		if ( ! $this->valid_prospective_result( $operation, $code, $successful, $data, null !== $connect_identifier )
 			|| ( isset( $data['channel'] ) && ! hash_equals( $channel, (string) $data['channel'] ) )
 			|| ( 'inspect' === $operation
 				&& $successful
@@ -140,12 +176,24 @@ final class ProspectiveReleaseOperations {
 					|| ! hash_equals( $tag, (string) ( $data['tag'] ?? '' ) ) ) ) ) {
 			return $outcome( 'operation_failed', false );
 		}
-		if ( 'inspect' === $operation && ! $successful && 'release_invalid' === $code && 'digest_missing' === ( $result->data()['rejection_reason'] ?? null ) ) {
-			$data['rejection_reason'] = 'digest_missing';
+		$rejection_reason = $result->data()['rejection_reason'] ?? null;
+		if ( ! $successful && 'release_invalid' === $code && is_string( $rejection_reason ) ) {
+			$allowed_reasons = match ( $operation ) {
+				'inspect'          => NativeProspectiveReleaseFacade::INSPECTION_REJECTION_REASONS,
+				'install_one_shot' => NativeProspectiveReleaseFacade::ONE_SHOT_REJECTION_REASONS,
+				default            => array(),
+			};
+			if ( in_array( $rejection_reason, $allowed_reasons, true ) ) {
+				$data['rejection_reason'] = $rejection_reason;
+			}
 		}
 
 		if ( 'inspect' === $operation && $successful ) {
-			$data['install_nonce'] = wp_create_nonce( $this->nonce_action( 'install', $type ) );
+			if ( null !== $connect_identifier ) {
+				$data['working_copy'] = true === ( $result->data()['working_copy'] ?? false );
+				$data['is_older']     = true === ( $result->data()['is_older'] ?? false );
+			}
+			$data['install_nonce'] = wp_create_nonce( $this->nonce_action( 'install', $type, $initial_policy, $connect_identifier, null !== $connect_identifier ) );
 		}
 
 		return $outcome( $code, $successful, $data );
@@ -223,7 +271,6 @@ final class ProspectiveReleaseOperations {
 			'repository'                          => 201,
 			'credential_id'                       => 64,
 			'branch'                              => 191,
-			'public_lookup_profile_id'            => 64,
 			'provider_repository_id'              => 191,
 			'provider_repository_identity_source' => 16,
 		);
@@ -246,9 +293,6 @@ final class ProspectiveReleaseOperations {
 			|| ( isset( $safe['credential_id'] )
 				&& '' !== $safe['credential_id']
 				&& 1 !== preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/D', $safe['credential_id'] ) )
-			|| ( isset( $safe['public_lookup_profile_id'] )
-				&& '' !== $safe['public_lookup_profile_id']
-				&& 1 !== preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/D', $safe['public_lookup_profile_id'] ) )
 			|| ( isset( $safe['provider_repository_identity_source'] )
 				&& ! in_array( $safe['provider_repository_identity_source'], array( 'manual', 'picker' ), true ) ) ) {
 			return null;
@@ -259,10 +303,10 @@ final class ProspectiveReleaseOperations {
 
 	/**
 	 * @param array<mixed> $data
-	 * @return array<string, string>
+	 * @return array<string, mixed>
 	 */
 	private function normalize_prospective_data( array $data ): array {
-		$allowed = array( 'release_id', 'tag', 'version', 'commit', 'details_url', 'package_root', 'main_file', 'fingerprint', 'identifier', 'channel' );
+		$allowed = array( 'release_id', 'tag', 'version', 'installed_version', 'commit', 'details_url', 'package_root', 'main_file', 'fingerprint', 'identifier', 'channel' );
 		$safe    = array();
 		foreach ( $allowed as $key ) {
 			$value = $data[ $key ] ?? null;
@@ -272,7 +316,7 @@ final class ProspectiveReleaseOperations {
 				$valid = match ( $key ) {
 					'release_id' => $this->valid_release_id( $value ),
 					'tag' => $this->valid_release_tag( $value ),
-					'version' => $this->valid_version( $value ),
+					'version', 'installed_version' => $this->valid_version( $value ),
 					'commit' => 1 === preg_match( '/\A[a-f0-9]{40}\z/D', $value ),
 					'details_url' => $this->valid_details_url( $value ),
 					'package_root' => $this->valid_package_root( $value ),
@@ -291,13 +335,16 @@ final class ProspectiveReleaseOperations {
 	}
 
 	/** @param array<mixed> $data */
-	private function valid_prospective_result( string $operation, string $code, bool $successful, array $data ): bool {
+	private function valid_prospective_result( string $operation, string $code, bool $successful, array $data, bool $connect = false ): bool {
 		$failure_codes = array(
 			'forbidden',
 			'unsupported_provider',
 			'no_releases',
 			'release_invalid',
 			'release_changed',
+			'release_repository_conflict',
+			'release_unavailable',
+			'package_identity_mismatch',
 			'unable_to_check',
 			'install_failed',
 			'package_already_exists',
@@ -312,6 +359,10 @@ final class ProspectiveReleaseOperations {
 			'operation_mismatch',
 			'source_paused',
 			'operation_in_progress',
+			'connect_ineligible',
+			'connect_not_confirmed',
+			'connect_release_older',
+			'working_copy_policy_required',
 		);
 		if ( ! $successful ) {
 			if ( ! in_array( $code, $failure_codes, true )
@@ -352,8 +403,26 @@ final class ProspectiveReleaseOperations {
 				&& $this->valid_fingerprint( $data['fingerprint'] );
 		}
 
-		return 'install' === $operation
-			&& 'installed' === $code
+		if ( ! in_array( $operation, array( 'install', 'install_one_shot' ), true ) ) {
+			return false;
+		}
+		if ( $connect ) {
+			if ( 'install_one_shot' === $operation ) {
+				return false;
+			}
+			if ( 'connected_unchanged' === $code ) {
+				return isset( $data['identifier'] )
+					&& $this->valid_identifier( $data['identifier'] )
+					&& ( ! isset( $data['version'] ) || $this->valid_version( $data['version'] ) );
+			}
+
+			return 'connected' === $code
+				&& isset( $data['identifier'], $data['version'] )
+				&& $this->valid_identifier( $data['identifier'] )
+				&& $this->valid_version( $data['version'] );
+		}
+
+		return 'installed' === $code
 			&& isset( $data['identifier'], $data['version'] )
 			&& $this->valid_identifier( $data['identifier'] )
 			&& $this->valid_version( $data['version'] );
@@ -364,7 +433,7 @@ final class ProspectiveReleaseOperations {
 			'details_url' => 500,
 			'identifier' => 255,
 			'tag' => 100,
-			'version' => 64,
+			'version', 'installed_version' => 64,
 			'commit' => 40,
 			'fingerprint' => 67,
 			'channel' => 10,

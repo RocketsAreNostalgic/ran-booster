@@ -34,11 +34,6 @@
 	gap: var(--ran-booster-space-22);
 }
 
-.ran-booster-admin .ran-booster-package-settings--create {
-	grid-template-columns: minmax(0, 1fr);
-	max-inline-size: 790px;
-}
-
 .ran-booster-admin .ran-booster-package-settings__main {
 	min-inline-size: 0;
 }
@@ -99,13 +94,37 @@
 }
 
 .ran-booster-admin .ran-booster-package-source__guidance {
-	margin-block: var(--ran-booster-space-10) 0;
+	margin-block: 0 var(--ran-booster-space-14);
+	color: var(--ran-booster-text-subtle);
+	font-size: var(--ran-booster-font-size-sm);
+}
+
+.ran-booster-admin .ran-booster-package-source__guidance[hidden] {
+	display: none;
 }
 
 .ran-booster-admin
 	.ran-booster-package-source-shell:disabled
 	.ran-booster-source-choices {
 	opacity: 0.62;
+}
+
+.ran-booster-admin
+	.ran-booster-package-source-shell:disabled
+	.ran-booster-source-choice {
+	background: var(--ran-booster-surface-subtle);
+	color: var(--ran-booster-text-subtle);
+	cursor: not-allowed;
+}
+
+.ran-booster-admin
+	.ran-booster-package-source-shell:disabled
+	.ran-booster-source-choice:hover,
+.ran-booster-admin
+	.ran-booster-package-source-shell:disabled
+	.ran-booster-source-choice:focus {
+	background: var(--ran-booster-surface-subtle);
+	color: var(--ran-booster-text-subtle);
 }
 
 .ran-booster-admin .ran-booster-source-choices {
@@ -371,6 +390,18 @@
 	content: "";
 }
 
+.ran-booster-source-choice__header {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--ran-booster-space-8);
+}
+
+.ran-booster-source-choice__badge[hidden],
+.ran-booster-source-choice__meta[hidden] {
+	display: none;
+}
+
 .ran-booster-source-choice strong,
 .ran-booster-source-choice small,
 .ran-booster-source-choice__meta {
@@ -391,15 +422,32 @@
 
 .ran-booster-source-choice small {
 	margin-block-start: var(--ran-booster-space-5);
-	color: var(--ran-booster-text-subtle);
+	color: var(--ran-booster-text);
+	font-size: var(--ran-booster-font-size-md);
 	line-height: var(--ran-booster-line-height-heading);
 }
 
+.ran-booster-admin
+	.ran-booster-package-source-shell:disabled
+	.ran-booster-source-choice
+	small,
+.ran-booster-source-choice.is-disabled small {
+	color: var(--ran-booster-text-subtle);
+}
+
 .ran-booster-source-choice__meta {
-	margin-block-start: var(--ran-booster-space-8);
-	color: var(--ran-booster-link-strong);
+	margin-block-start: var(--ran-booster-space-6);
+	color: var(--ran-booster-text-subtle);
 	font-size: var(--ran-booster-font-size-sm);
-	font-weight: 700;
+	font-weight: 400;
+	line-height: var(--ran-booster-line-height-heading);
+}
+
+.ran-booster-source-choice code {
+	padding: 0;
+	background: none;
+	font-family: var(--wpds-typography-font-family-mono);
+	font-size: inherit;
 }
 
 .ran-booster-admin .ran-booster-settings-section fieldset {
@@ -421,9 +469,15 @@
 
 .ran-booster-admin [data-ran-booster-branch-fields][hidden],
 .ran-booster-admin [data-ran-booster-branch-install-actions][hidden],
+.ran-booster-admin [data-ran-booster-branch-link-choice][hidden],
+.ran-booster-admin [data-ran-booster-release-install-error][hidden],
 .ran-booster-admin [data-ran-booster-source-pane][hidden],
 .ran-booster-admin [data-ran-booster-release-setup][hidden] {
 	display: none !important;
+}
+
+.ran-booster-admin [data-ran-booster-release-install-error] {
+	margin-block: var(--ran-booster-space-16) 0;
 }
 
 .ran-booster-admin .ran-booster-settings-field {
@@ -662,11 +716,23 @@
 	padding: var(--ran-booster-space-16);
 }
 
+.ran-booster-admin .ran-booster-package-summary > [hidden],
+.ran-booster-admin .ran-booster-package-summary [hidden] {
+	display: none;
+}
+
 .ran-booster-admin .ran-booster-package-summary__value {
 	margin: 0;
 	color: var(--ran-booster-text);
 	font-weight: 600;
 	overflow-wrap: anywhere;
+}
+
+.ran-booster-admin .ran-booster-package-summary__value--inline {
+	display: flex;
+	flex-flow: row wrap;
+	align-items: center;
+	gap: var(--ran-booster-space-6);
 }
 
 .ran-booster-admin .ran-booster-package-summary__meta {
@@ -715,8 +781,15 @@
 .ran-booster-admin
 	.ran-booster-readiness-disclosure
 	> summary
+	.ran-booster-section__title,
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure-density="compact"]
+	> details[data-ran-booster-ui-disclosure-fallback]
+	> summary
 	.ran-booster-section__title {
 	font-size: inherit;
+	font-weight: inherit;
+	line-height: inherit;
 }
 
 .ran-booster-admin
@@ -824,9 +897,15 @@
 	.ran-booster-package-source-pane.ran-booster-branch-pane--direct {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
-	gap: var(--ran-booster-card-gap);
+	gap: var(--ran-booster-space-12);
 	margin-block-start: 0;
 	padding-block-start: 0;
+}
+
+.ran-booster-admin
+	.ran-booster-package-source-pane.ran-booster-branch-pane--direct
+	> .ran-booster-package-source-readiness {
+	margin-block-start: 0;
 }
 
 .ran-booster-admin
@@ -1062,6 +1141,13 @@
 		grid-template-columns: minmax(0, 1fr);
 	}
 
+	.ran-booster-admin
+		.ran-booster-settings-field
+		.ran-booster-branch-field__row
+		.ran-booster-branch-input {
+		flex-basis: 100%;
+	}
+
 	.ran-booster-admin .ran-booster-readiness-item {
 		grid-template-columns: var(--ran-booster-space-20) minmax(0, 1fr);
 	}
@@ -1152,10 +1238,9 @@
 }
 
 /*
- * The first group's divider would sit directly under the Card header's own
- * divider, so only the rule and its padding go; the heading stays and the
- * later groups keep theirs. Scoped to the Settings Card body, never to other
- * Cards.
+ * Every Settings group shares the same ruled legend and 16px heading gap across
+ * both Cards; the first group drops only its top margin so it sits on the Card
+ * body inset rather than stacking above the header divider.
  */
 
 .ran-booster-admin
@@ -1165,8 +1250,6 @@
 	)
 	.ran-booster-settings__group:first-of-type {
 	margin-block-start: 0;
-	padding-block-start: 0;
-	border-block-start: 0;
 }
 
 /*
@@ -1212,6 +1295,11 @@
 	.ran-booster-settings__card-body
 	> .notice-info {
 	background: var(--ran-booster-surface-info);
+}
+
+.ran-booster-admin .ran-booster-settings__history-fields p,
+.ran-booster-admin .ran-booster-settings__group > legend + p {
+	margin-block-start: 0;
 }
 
 .ran-booster-admin .ran-booster-settings__history-fields {
@@ -1291,36 +1379,21 @@
 }
 
 /*
- * Switch groups reserve a leading gutter for the Switch. The gutter is spacing
- * only; the badge, description, disclosure and update summary share the
- * content edge that follows it.
+ * Switch groups share the same inline-start edge as History and download
+ * limits: labels, switches, notices, update summaries and Configuration
+ * constants align flush with the group legend.
  */
-
-.ran-booster-admin
-	.ran-booster-settings__group:has(.ran-booster-settings__switch-row) {
-	--ran-booster-switch-gutter: 32px;
-	--ran-booster-switch-content-edge: calc(
-		var(--ran-booster-switch-gutter) + var(--ran-booster-space-8)
-	);
-}
 
 .ran-booster-admin
 	.ran-booster-settings__switch-row
 	> [data-ran-booster-ui-switch] {
-	flex: 0 0 var(--ran-booster-switch-gutter);
-	inline-size: var(--ran-booster-switch-gutter);
+	flex: 0 0 auto;
 }
 
 .ran-booster-admin
-	.ran-booster-settings__group:has(.ran-booster-settings__switch-row)
-	> :is(
-		.description,
-		.ran-booster-settings__reason,
-		.ran-booster-settings__configuration,
-		.ran-booster-settings__update-summary,
-		.ran-booster-settings__update-facts--detail
-	) {
-	margin-inline-start: var(--ran-booster-switch-content-edge);
+	.ran-booster-settings__group
+	> .ran-booster-settings__reason {
+	margin-inline: 0;
 }
 
 .ran-booster-admin .ran-booster-settings__switch-label {
@@ -1337,8 +1410,10 @@
 	margin-block: var(--ran-booster-space-4);
 }
 
+/* Keep toggle status Badges proportional to the default public Switch. */
 .ran-booster-admin .ran-booster-settings__switch-row [data-ran-booster-badge] {
 	display: inline-flex;
+	align-items: center;
 	box-sizing: border-box;
 	inline-size: auto;
 	min-inline-size: min(4.5ch, 100%);
@@ -1346,6 +1421,22 @@
 	justify-content: center;
 	overflow-wrap: anywhere;
 	white-space: normal;
+	/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties -- Apply the owner-selected compact spacing to toggle status Badges. */
+	--wpds-dimension-padding-xs: 1px;
+	/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties -- Apply the owner-selected compact spacing to toggle status Badges. */
+	--wpds-dimension-padding-sm: 8px;
+}
+
+.ran-booster-admin
+	.ran-booster-settings__switch-row
+	[data-ran-booster-badge].is-stable-intent {
+	/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties -- Use the owner-selected WordPress admin accent for enabled toggle status. */
+	--wpds-color-background-surface-success: var(--wp-admin-theme-color);
+	/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties, plugin-wpds/no-token-fallback-values -- Match the public brand foreground fallback for enabled toggle status. */
+	--wpds-color-foreground-content-success: var(
+		--wpds-color-foreground-interactive-brand-strong,
+		var(--ran-booster-color-neutral-0)
+	);
 }
 
 .ran-booster-admin .ran-booster-settings__switch {
@@ -1621,32 +1712,6 @@ body.js:not(.ran-booster-settings-ready)
 		inset-block: calc(-14px - var(--ran-booster-switch-border-width));
 		inset-inline: calc(-6px - var(--ran-booster-switch-border-width));
 	}
-}
-
-/* Keep General status Badges proportional to the default public Switch. */
-#ran-booster-general-region
-	.ran-booster-settings__switch-row
-	[data-ran-booster-badge] {
-	display: inline-flex;
-	align-items: center;
-	inline-size: auto;
-	min-inline-size: min(4.5ch, 100%);
-	/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties -- Apply the owner-selected compact spacing to General status Badges. */
-	--wpds-dimension-padding-xs: 1px;
-	/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties -- Apply the owner-selected compact spacing to General status Badges. */
-	--wpds-dimension-padding-sm: 8px;
-}
-
-#ran-booster-general-region
-	.ran-booster-settings__switch-row
-	[data-ran-booster-badge].is-stable-intent {
-	/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties -- Use the owner-selected WordPress admin accent for enabled General status. */
-	--wpds-color-background-surface-success: var(--wp-admin-theme-color);
-	/* stylelint-disable-next-line plugin-wpds/no-setting-wpds-custom-properties, plugin-wpds/no-token-fallback-values -- Match the public brand foreground fallback for enabled General status. */
-	--wpds-color-foreground-content-success: var(
-		--wpds-color-foreground-interactive-brand-strong,
-		var(--ran-booster-color-neutral-0)
-	);
 }
 
 .ran-booster-admin

@@ -34,6 +34,9 @@ final class DatabaseCompatibilityNoticeTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-database-compatibility-notice' ) );
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Booster database operations are paused</div>', $html );
+		self::assertStringNotContainsString( '<strong>Booster database operations are paused:</strong>', $html );
+		self::assertMatchesRegularExpression( '~<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Booster database operations are paused</div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>~', $html );
 		self::assertStringContainsString( DatabaseCompatibilityFailure::REQUIREMENT, $html );
 		self::assertStringContainsString( 'Existing Booster data was left unchanged. Review <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting">Troubleshooting</a> before re-enabling deployments.', $html );
 		self::assertSame( 1, substr_count( wp_strip_all_tags( $html ), 'Troubleshooting' ) );

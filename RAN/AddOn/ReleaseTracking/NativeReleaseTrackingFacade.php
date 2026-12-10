@@ -27,6 +27,7 @@ use RAN\RepositoryProvider\GitReferenceSyntax;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
@@ -308,6 +309,12 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 
 			$failure_code = $target_status->failure_code;
 		}
+		// A request that ran no check falls back to the offer WordPress persisted from an earlier one (#1643).
+		if ( '' === $failure_code && null === $preflight && true === $target_status?->active && '' === $native_relationship && '' === $latest_version
+			&& $eligibility->eligible() && DeploymentPolicy::DISABLED !== $package->get_deployment_policy() ) {
+			$latest_version       = ManagedReleaseTargetRegistrar::cached_offer_version( $type, $identifier, $package->get_version() );
+			$version_relationship = '' !== $latest_version ? 'newer' : $version_relationship;
+		}
 
 		return new ReleaseTrackingStatus(
 			$type,
@@ -582,11 +589,29 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 							'provider'  => (string) $package->get_provider_code(),
 						)
 					);
+					if ( 'repository_identity_changed' === $unavailable->failure?->reason ) {
+						return new ReleaseTrackingPreflight( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $configuration->package_root(), reason_code: 'repository_identity_changed' );
+					}
 					$this->record_lookup_failure( $unavailable, $repository, $provider );
 					continue;
 				} catch ( RepositoryReleaseInspectionRejected $rejection ) {
 					return RepositoryReleaseInspectionRejected::INCOMPATIBLE === $rejection->reason && in_array( $rejection->detail, array( 'digest_missing', 'package_asset_missing', 'package_asset_ambiguous', 'package_header_missing', 'package_header_invalid', 'package_header_ambiguous', 'release_version_mismatch' ), true )
 						? new ReleaseTrackingPreflight( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, $configuration->package_root(), reason_code: $rejection->detail ) : null;
+				} catch ( Throwable $failure ) {
+					if ( $failure instanceof ProviderRequestFailed ) {
+						BoosterLogger::log_provider_failure(
+							'release read failed',
+							$failure,
+							array(
+								'operation' => 'inspect_release',
+								'provider'  => (string) $package->get_provider_code(),
+							)
+						);
+						if ( 'repository_identity_changed' === $failure->failure->reason ) {
+							return new ReleaseTrackingPreflight( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $configuration->package_root(), reason_code: 'repository_identity_changed' );
+						}
+					}
+					return null;
 				}
 			}
 			if ( null === $inspection || null === $repository ) {
@@ -683,7 +708,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			|| null === $package ) {
 			return ReleaseTrackingResult::failed( 'forbidden', 'Release tracking could not be enabled.' );
 		}
-		if ( PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, $channel, fresh: true ) ) {
+		if ( PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, fresh: true ) ) {
 			return self::source_paused();
 		}
 		if ( PackageMutationGuard::file_mods_disabled() ) {
@@ -848,7 +873,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			|| null === $package ) {
 			return ReleaseTrackingResult::failed( 'forbidden', 'The release track could not be changed.' );
 		}
-		if ( PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, $channel, fresh: true ) ) {
+		if ( PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, fresh: true ) ) {
 			return self::source_paused();
 		}
 		try {
@@ -917,6 +942,100 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		} catch ( Throwable ) {
 			return ReleaseTrackingResult::failed( 'release_unavailable', 'The release track could not be changed.' );
 		}
+	}
+
+	/**
+	 * Save only the package deployment policy as Manual under the updater lock,
+	 * then register its native target for the chosen-release install in this request.
+	 *
+	 * @internal Used only by the confirmed Set-to-Manual-and-install path (#1427).
+	 */
+	public function set_deployment_policy_manual( string $type, string $identifier, int $expected_source_revision, string $expected_channel ): string {
+		if ( ! RuntimeSupport::current()->allows_managed_operations()
+			|| ! in_array( $type, array( 'plugin', 'theme' ), true )
+			|| '' === $identifier
+			|| $expected_source_revision < 1
+			|| ! $this->valid_channel( $expected_channel ) ) {
+			return 'failed';
+		}
+
+		$outcome = 'failed';
+		$locked  = $this->mutate_with_updater_lock(
+			function () use ( $type, $identifier, $expected_source_revision, $expected_channel, &$outcome ): bool {
+				$package       = $this->package( $type, $identifier );
+				$token         = \RAN\AdoptionIdentity::of( $package );
+				$configuration = $this->store->configuration( $type, $identifier );
+				if ( null === $token
+					|| PackageSource::RELEASE_ASSET !== $package->get_source()
+					|| $expected_source_revision !== $package->get_source_revision()
+					|| null === $configuration
+					|| $expected_channel !== $configuration->channel() ) {
+					$outcome = 'source_changed';
+					return false;
+				}
+				if ( ! $this->release_source_supported( $package ) || ! $this->eligibility( $type, $identifier, $package )->eligible() ) {
+					$outcome = 'ineligible';
+					return false;
+				}
+				if ( true !== $this->release_source_available( $type, $package ) ) {
+					$outcome = 'blocked';
+					return false;
+				}
+				$previous_policy = $package->get_deployment_policy();
+				if ( DeploymentPolicy::MANUAL === $previous_policy ) {
+					$outcome = 'unchanged';
+					return true;
+				}
+				$snapshot = array(
+					'package'                => (string) $package->get_identifier(),
+					'repository'             => (string) $package->get_repository(),
+					'branch'                 => (string) $package->get_branch(),
+					'deployment_policy'      => $previous_policy->value,
+					'provider'               => (string) $package->get_provider_code(),
+					'provider_repository_id' => (string) $package->get_provider_repository_id(),
+					'private'                => $package->get_private() ? 1 : 0,
+					'credential_id'          => '' === $package->get_credential_id() ? null : $package->get_credential_id(),
+					'subdirectory'           => $package->get_subdirectory(),
+					'source'                 => $package->get_source()->value,
+					'source_revision'        => $package->get_source_revision(),
+					'adoption_token'         => $token,
+				);
+				$saved    = 'plugin' === $type
+					? $this->plugins->set_plugin_deployment_policies( array( $snapshot ), DeploymentPolicy::MANUAL )
+					: $this->themes->set_theme_deployment_policies( array( $snapshot ), DeploymentPolicy::MANUAL );
+				if ( $saved['changed'] > 0 && ReleaseRecheck::would_reset( $package->get_source(), $previous_policy, DeploymentPolicy::MANUAL ) ) {
+					try {
+						( $this->invalidate_native )( $type, $identifier );
+					// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed policy change is authoritative; cache cleanup is best effort.
+					} catch ( Throwable ) {
+					}
+				}
+				$outcome = $saved['changed'] > 0 ? 'changed' : 'unchanged';
+				return true;
+			}
+		);
+
+		$result = DeploymentOutcome::CODE_LOCK_UNAVAILABLE === $locked
+			? 'lock_unavailable'
+			: ( true === $locked
+				? $outcome
+				: ( in_array( $outcome, array( 'source_changed', 'ineligible', 'blocked' ), true ) ? $outcome : 'failed' ) );
+
+		if ( in_array( $result, array( 'changed', 'unchanged' ), true ) ) {
+			if ( ! $this->registrar->register_manual_target( $type, $identifier ) ) {
+				$result = 'changed' === $result ? 'registration_failed' : 'failed';
+			}
+		}
+
+		BoosterLogger::log(
+			'chosen release policy update',
+			array(
+				'event'        => 'chosen_release_policy_manual',
+				'outcome_code' => $result,
+			)
+		);
+
+		return $result;
 	}
 
 	/** @internal Refresh releases right after a non-skipped settings save, bypassing the standalone read-only cooldown. */
@@ -1057,9 +1176,10 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			$reason = 'check_not_observed';
 		}
 		// The v1 report keeps its original failure code; newer runtimes qualify its matching observation.
-		$limited = 'failed' === $status && in_array( $reason, array( 'release_list_failed', 'candidate_inspection_failed' ), true ) && 'rate_limited' === ( $observed['reason'] ?? null );
-		$version = is_string( $report['candidate_version'] ?? null ) ? ReleaseTrackingPreflight::detail( explode( '+', $report['candidate_version'], 2 )[0] ) : '';
-		$code    = match ( true ) {
+		$limited   = 'failed' === $status && ( 'rate_limited' === $reason || ( in_array( $reason, array( 'release_list_failed', 'candidate_inspection_failed' ), true ) && 'rate_limited' === ( $observed['reason'] ?? null ) ) );
+		$qualified = 'failed' === $status && in_array( $reason, array( 'release_list_failed', 'candidate_inspection_failed' ), true ) && 'repository_identity_changed' === ( $observed['reason'] ?? null ) ? 'repository_identity_changed' : $reason;
+		$version   = is_string( $report['candidate_version'] ?? null ) ? ReleaseTrackingPreflight::detail( explode( '+', $report['candidate_version'], 2 )[0] ) : '';
+		$code      = match ( true ) {
 			'cooldown_active' === $reason => 'refresh_recent',
 			'policy_forced_off' === $reason => 'refresh_skipped_forced_off',
 			'policy_disabled' === $reason => 'refresh_skipped_disabled',
@@ -1079,7 +1199,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			$code,
 			'Published release information was not offered.',
 			detail: 'refresh_newer_while_off' === $code ? $version : '',
-			check_reason: $limited ? 'rate_limited' : $reason
+			check_reason: $limited ? 'rate_limited' : $qualified
 		);
 	}
 

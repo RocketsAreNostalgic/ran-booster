@@ -219,6 +219,7 @@ final class DeploymentOutcomeMessage {
 			'package_plugin_missing'         => __( 'No plugin package was found in the archive. Include the intended main plugin file, rebuild the archive, and retry.', 'ran-booster' ),
 			'package_theme_missing'          => __( 'No theme package was found in the archive. Include the intended theme style.css, rebuild the archive, and retry.', 'ran-booster' ),
 			'package_multiple_plugins'       => __( 'The selected package directory contains more than one main plugin header. Leave exactly one main plugin header in that directory, rebuild the archive, and retry.', 'ran-booster' ),
+			'package_type_mismatch'          => __( 'The archive holds the other package type: a theme instead of a plugin, or a plugin instead of a theme. Check the repository, branch and subdirectory settings, then retry.', 'ran-booster' ),
 			'package_identity_mismatch'      => __( 'The archive package does not match the managed package identity. Check the selected repository and package settings, then retry.', 'ran-booster' ),
 			'package_single_file_unsupported' => __( 'The installed plugin is a root-level single file, which Booster cannot update safely. Install or manage a directory-based plugin package instead.', 'ran-booster' ),
 			'deployment_zip_extension_missing' => __( 'Booster cannot inspect deployment archives because the PHP ZIP extension is unavailable. Enable the ZIP extension on this site, then retry.', 'ran-booster' ),
@@ -315,6 +316,31 @@ final class DeploymentOutcomeMessage {
 		return 'plugin' === $package_type
 			? __( 'The repository root has no plugin. Enter the folder that contains it.', 'ran-booster' )
 			: __( 'The repository root has no theme. Enter the folder that contains it.', 'ran-booster' );
+	}
+
+	/**
+	 * Escaped HTML for an archive that holds the other package type (#1534).
+	 *
+	 * Install links the other type's Install form. A managed package (no URL) points at its own branch settings instead.
+	 */
+	public static function for_package_type_mismatch( string $package_type, ?string $install_url ): string {
+		$theme_held = 'theme' !== $package_type;
+		if ( null === $install_url ) {
+			return esc_html(
+				$theme_held
+					? __( 'This branch holds a theme, not a plugin. Check the branch and subdirectory settings.', 'ran-booster' )
+					: __( 'This branch holds a plugin, not a theme. Check the branch and subdirectory settings.', 'ran-booster' )
+			);
+		}
+		$link = '<a href="' . esc_url( $install_url ) . '">'
+			. esc_html( $theme_held ? __( 'Install a theme', 'ran-booster' ) : __( 'Install a plugin', 'ran-booster' ) )
+			. '</a>';
+
+		return $theme_held
+			/* translators: %s: link to the Install a theme form. */
+			? sprintf( esc_html__( 'This repository holds a theme. Install it from %s.', 'ran-booster' ), $link )
+			/* translators: %s: link to the Install a plugin form. */
+			: sprintf( esc_html__( 'This repository holds a plugin. Install it from %s.', 'ran-booster' ), $link );
 	}
 
 	/**

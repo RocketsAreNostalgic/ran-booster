@@ -120,12 +120,14 @@ final class WebhookManagementController {
 				)
 			);
 			$result['code'] = 'forbidden';
-		} elseif ( 'upsert' === $operation && '' === $profile_id ) {
-			$result['code'] = 'invalid_request';
 		} elseif ( '' !== $repository_id && $metadata instanceof ProviderMetadata
 			&& in_array( $operation, array( 'upsert', 'validate', 'remove' ), true )
 			&& ( $this->verify_nonce )( $nonce, $this->nonce_action( $operation, $provider_code, $repository_id ) ) ) {
-			if ( 'remove' === $operation && '1' !== $this->string_value( $request, 'ran_booster_confirmed' ) ) {
+			if ( '' === $credential_id ) {
+				$result['code'] = 'invalid_token';
+			} elseif ( 'upsert' === $operation && '' === $profile_id ) {
+				$result['code'] = 'invalid_request';
+			} elseif ( 'remove' === $operation && '1' !== $this->string_value( $request, 'ran_booster_confirmed' ) ) {
 				$return_url          = $this->safe_return_url( $this->string_value( $request, 'return_url' ), $provider_code, $repository_id );
 				$interaction_request = $this->interaction_request( $return_url );
 				if ( null !== $this->admin_interaction
@@ -153,14 +155,15 @@ final class WebhookManagementController {
 				);
 
 				return add_query_arg( array_map( 'rawurlencode', $confirm_args ), $confirm_base );
+			} else {
+				$result = $this->operations->execute(
+					$operation,
+					$provider_code,
+					$repository_id,
+					$credential_id,
+					'upsert' === $operation ? $profile_id : null
+				);
 			}
-			$result = $this->operations->execute(
-				$operation,
-				$provider_code,
-				$repository_id,
-				'' === $credential_id ? null : $credential_id,
-				'upsert' === $operation ? $profile_id : null
-			);
 		}
 
 		$result_code         = $result['code'];
@@ -176,6 +179,7 @@ final class WebhookManagementController {
 			&& null !== $interaction_request
 			&& $metadata instanceof ProviderMetadata
 			&& true === $result['inline_safe']
+			&& 'invalid_token' !== $result_code
 			&& ! ( 'validate' === $result_op && null !== $ping ) ) {
 			$notice  = $this->display->notice( $result_code, $metadata->label, $result['remediation'], $result_op, $result_state );
 			$outcome = true === $result['successful']

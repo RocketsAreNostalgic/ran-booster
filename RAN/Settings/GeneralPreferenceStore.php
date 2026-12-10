@@ -18,8 +18,6 @@ final class GeneralPreferenceStore {
 		'self_update_discovery' => array( 'self_update_discovery' ),
 		'numeric'               => array( 'history_rows', 'history_days', 'max_download_bytes' ),
 		'branch_sources'        => array( 'branch_sources' ),
-		'prerelease_sources'    => array( 'prerelease_sources' ),
-		'downgrades'            => array( 'downgrades' ),
 	);
 
 	/**
@@ -27,7 +25,7 @@ final class GeneralPreferenceStore {
 	 * saved only on its own, never by an all-fields save. A document without its counter is still
 	 * valid: the counter starts at zero.
 	 */
-	private const LATER_SCOPES = array( 'branch_sources', 'prerelease_sources', 'downgrades' );
+	private const LATER_SCOPES = array( 'branch_sources' );
 
 	private const DEFAULTS = array(
 		'hide_github'           => false,
@@ -36,8 +34,6 @@ final class GeneralPreferenceStore {
 		'history_days'          => 30,
 		'max_download_bytes'    => PackageArtifactLimit::DEFAULT_MAXIMUM_ARTIFACT_BYTES,
 		'branch_sources'        => false,
-		'prerelease_sources'    => false,
-		'downgrades'            => false,
 	);
 
 	/** @return array{exists:bool,token:string,malformed:bool} */
@@ -310,7 +306,7 @@ final class GeneralPreferenceStore {
 		$parsed = array();
 		foreach ( $editable as $key ) {
 			$value = $submitted[ $key ];
-			if ( in_array( $key, array( 'hide_github', 'self_update_discovery', 'branch_sources', 'prerelease_sources', 'downgrades' ), true ) ) {
+			if ( in_array( $key, array( 'hide_github', 'self_update_discovery', 'branch_sources' ), true ) ) {
 				if ( ! is_string( $value ) || ! in_array( $value, array( '0', '1' ), true ) ) {
 					return null;
 				}
@@ -388,20 +384,18 @@ final class GeneralPreferenceStore {
 			'history_days'          => $this->integer_projection( $document, 'history_days', 'RAN_BOOSTER_HISTORY_DAYS', 1, 365 ),
 			'max_download_bytes'    => $this->integer_projection( $document, 'max_download_bytes', 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', PackageArtifactLimit::MINIMUM_ARTIFACT_BYTES, PackageArtifactLimit::MAXIMUM_ARTIFACT_BYTES ),
 			'branch_sources'        => $this->source_override_projection( $document, 'branch_sources' ),
-			'prerelease_sources'    => $this->source_override_projection( $document, 'prerelease_sources' ),
-			'downgrades'            => $this->source_override_projection( $document, 'downgrades' ),
 		);
 	}
 
 	/**
-	 * A development site forces it on and locked, as PackageSourceGate allows every override
+	 * A development site forces it on and locked, as PackageSourceGate allows the override
 	 * there first; the saved value is kept, unread, for when the site stops being one. Then
 	 * its own constant (RAN_BOOSTER_ALLOW_ and the key in upper case) wins. A saved "on" holds only
 	 * for the site address it was turned on for, so a database copied to another site arrives
 	 * with it off ('address_changed').
 	 *
 	 * @param array<string,mixed> $document
-	 * @param 'branch_sources'|'prerelease_sources'|'downgrades' $key
+	 * @param 'branch_sources' $key
 	 * @return array{value:bool,source:'default'|'saved'|'code',locked:bool,error:?string}
 	 */
 	private function source_override_projection( array $document, string $key ): array {
@@ -425,7 +419,8 @@ final class GeneralPreferenceStore {
 		}
 		$field   = $this->boolean_projection( $document, $key );
 		$address = $document[ $key . '_address' ] ?? null;
-		if ( true === $field['value'] && ( ! is_string( $address ) || '' === $address || ! hash_equals( $address, self::site_address() ) ) ) {
+		$saved   = is_string( $address ) ? self::strip_www_prefix( $address ) : '';
+		if ( true === $field['value'] && ( '' === $saved || ! hash_equals( $saved, self::site_address() ) ) ) {
 			return array(
 				'value'  => false,
 				'source' => 'saved',
@@ -436,13 +431,23 @@ final class GeneralPreferenceStore {
 		return $field;
 	}
 
-	/** The home address without its scheme or trailing slash, so a move to HTTPS keeps the setting. */
+	/** The home address without its scheme, leading www. or trailing slash, so HTTPS and www moves keep the setting. */
 	public static function site_address(): string {
 		$parts = wp_parse_url( home_url() );
 		if ( ! is_array( $parts ) || ! is_string( $parts['host'] ?? null ) || '' === $parts['host'] ) {
 			return '';
 		}
-		return strtolower( $parts['host'] ) . ( isset( $parts['port'] ) ? ':' . $parts['port'] : '' ) . rtrim( (string) ( $parts['path'] ?? '' ), '/' );
+		$host = self::strip_www_prefix( strtolower( $parts['host'] ) );
+		return $host . ( isset( $parts['port'] ) ? ':' . $parts['port'] : '' ) . rtrim( (string) ( $parts['path'] ?? '' ), '/' );
+	}
+
+	private static function strip_www_prefix( string $address ): string {
+		if ( ! str_starts_with( $address, 'www.' ) ) {
+			return $address;
+		}
+		$rest = substr( $address, 4 );
+		$host = substr( $rest, 0, strcspn( $rest, ':/' ) );
+		return '' !== $host && str_contains( $host, '.' ) ? $rest : $address;
 	}
 
 	/**
@@ -556,7 +561,7 @@ final class GeneralPreferenceStore {
 		return match ( $key ) {
 			'hide_github' => false,
 			'self_update_discovery' => true,
-			'branch_sources', 'prerelease_sources', 'downgrades' => false,
+			'branch_sources' => false,
 			default => throw new \LogicException( 'Unknown boolean preference.' ),
 		};
 	}

@@ -368,7 +368,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_registrar_carries_a_paused_preview_track_as_disabled_and_leaves_stable_alone(): void {
+	public function test_registrar_keeps_preview_track_policy_active_on_production(): void {
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
 		$GLOBALS['ran_booster_storage_test_options']  = array();
@@ -402,7 +402,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		$registrar->register();
 
 		self::assertSame( '', $registrar->failure_code( 'theme', 'preview-theme' ) );
-		self::assertSame( array( 'manual', 'disabled' ), array_column( $targets, 'autoUpdatePolicy' ) );
+		self::assertSame( array( 'manual', 'automatic' ), array_column( $targets, 'autoUpdatePolicy' ) );
 		self::assertSame( array( 'stable', 'prerelease' ), array_column( $targets, 'channel' ) );
 		self::assertSame( DeploymentPolicy::AUTOMATIC, $theme->get_deployment_policy(), 'The saved policy is untouched.' );
 	}
@@ -4137,7 +4137,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_a_paused_site_refuses_switching_into_preview_or_a_branch(): void {
+	public function test_a_paused_site_refuses_switching_to_branch_while_allowing_preview(): void {
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
 		$GLOBALS['ran_booster_storage_test_options']  = array();
@@ -4182,11 +4182,11 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		\RAN\Logging\BoosterLogger::configure_capture( $capture );
 		try {
 			self::assertSame(
-				array( 'source_paused', 'source_paused', 'source_paused', 'release_channel_current' ),
+				array( 'source_paused', 'release_channel_changed', 'source_changed', 'release_channel_current' ),
 				array(
+					$facade->return_to_branch( 'plugin', 'example/example.php', 1, 'nonce' )->code(),
 					$facade->change_channel( 'plugin', 'example/example.php', 1, 'prerelease', 'nonce' )->code(),
 					$facade->enable( 'plugin', 'example/example.php', 1, 'prerelease', 'nonce' )->code(),
-					$facade->return_to_branch( 'plugin', 'example/example.php', 1, 'nonce' )->code(),
 					$facade->change_channel( 'plugin', 'example/example.php', 1, 'stable', 'nonce' )->code(),
 				)
 			);
@@ -4200,10 +4200,8 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
 			rmdir( $directory );
 		}
-		self::assertSame( array(), $store->channel_changes );
-		self::assertSame( array(), $store->transitions );
-		// Each refusal writes one line holding only its code.
-		self::assertSame( array_fill( 0, 3, '[ran-booster] release operation refused {"event":"release_operation_refused","outcome_code":"source_paused"}' ), $entries );
+		// Only the branch switch refusal writes a source_paused line.
+		self::assertSame( array( '[ran-booster] release operation refused {"event":"release_operation_refused","outcome_code":"source_paused"}' ), $entries );
 	}
 
 	public function test_facade_projects_native_diagnostics_and_refreshes_only_exact_release_revision(): void {
@@ -7337,6 +7335,248 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		self::assertArrayNotHasKey( self::NATIVE_PLUGIN, $filtered->response );
 		self::assertArrayHasKey( 'unrelated/unrelated.php', $filtered->response );
 		self::assertSame( '2.1.0', $filtered->checked[ self::NATIVE_PLUGIN ] );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_registrar_skips_target_registration_on_switch_to_manual_chosen_install_post_requests(): void {
+		$original_method = $_SERVER['REQUEST_METHOD'] ?? null;
+		$original_script = $_SERVER['SCRIPT_NAME'] ?? null;
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Isolated test saves and restores request superglobals around bootstrap routing verification.
+		$original_post = $_POST;
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Isolated test saves and restores request superglobals around bootstrap routing verification.
+		$original_request = $_REQUEST;
+
+		try {
+			$package = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::DISABLED );
+			$plugins = $this->createStub( PluginRepository::class );
+			$plugins->method( 'all_deployment_plugins' )->willReturnCallback(
+				static function () use ( &$package ): array {
+					return array( self::NATIVE_PLUGIN => $package );
+				}
+			);
+			$plugins->method( 'booster_plugin_from_file' )->willReturnCallback(
+				static function () use ( &$package ): Package {
+					return $package;
+				}
+			);
+			$themes = $this->createStub( ThemeRepository::class );
+			$themes->method( 'all_deployment_themes' )->willReturn( array() );
+			$store = new RuntimeReleaseStore(
+				array( 'plugin' . "\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) )
+			);
+
+			// POST admin-post.php?action=ran_booster_release_install_chosen with switch_to_manual=1 skips eager
+			// target registration while keeping all mutation-boundary fences registered.
+			$_SERVER['REQUEST_METHOD']              = 'POST';
+			$_SERVER['SCRIPT_NAME']                 = '/wp-admin/admin-post.php';
+			$_POST                                  = array(
+				'action'           => 'ran_booster_release_install_chosen',
+				'switch_to_manual' => '1',
+			);
+			$_REQUEST                               = array();
+			$GLOBALS['ran_booster_runtime_actions'] = array();
+
+			$post_registrar = $this->registrar( $plugins, $themes, $store, new RuntimeUpdaterLock(), $this->release_metadata_registry() );
+			$post_registrar->register();
+			self::assertNull( $post_registrar->target( 'plugin', self::NATIVE_PLUGIN ) );
+			$hooks = array_column( $GLOBALS['ran_booster_runtime_actions'], 'hook' );
+			self::assertContains( 'upgrader_pre_download', $hooks );
+			self::assertContains( 'upgrader_pre_install', $hooks );
+			self::assertContains( 'upgrader_process_complete', $hooks );
+			self::assertContains( 'site_transient_update_plugins', $hooks );
+			self::assertContains( 'site_transient_update_themes', $hooks );
+
+			// Transient offer filters also avoid eager target registration during the switch_to_manual POST.
+			foreach ( $GLOBALS['ran_booster_runtime_actions'] as $entry ) {
+				if ( 'site_transient_update_plugins' === $entry['hook'] && PHP_INT_MIN === $entry['priority'] ) {
+					( $entry['callback'] )( new \stdClass() );
+				}
+			}
+			self::assertNull( $post_registrar->target( 'plugin', self::NATIVE_PLUGIN ) );
+
+			// Once policy is saved as Manual, register_manual_target() succeeds on the deferred registrar.
+			$package = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
+			self::assertTrue( $post_registrar->register_manual_target( 'plugin', self::NATIVE_PLUGIN ) );
+			self::assertNotNull( $post_registrar->target( 'plugin', self::NATIVE_PLUGIN ) );
+
+			// Without switch_to_manual=1 (or with switch_to_manual=0), install_chosen still registers targets eagerly.
+			$package = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::DISABLED );
+			foreach ( array(
+				array( 'action' => 'ran_booster_release_install_chosen' ),
+				array(
+					'action'           => 'ran_booster_release_install_chosen',
+					'switch_to_manual' => '0',
+				),
+			) as $post_body ) {
+				$_POST                = $post_body;
+				$non_switch_registrar = $this->registrar( $plugins, $themes, $store, new RuntimeUpdaterLock(), $this->release_metadata_registry() );
+				$non_switch_registrar->register();
+				self::assertNotNull( $non_switch_registrar->target( 'plugin', self::NATIVE_PLUGIN ) );
+			}
+
+			// When a non-Manual target was already registered on the registrar, register_manual_target() refuses (returns false).
+			$_POST              = array( 'action' => 'ran_booster_release_install_chosen' );
+			$already_registered = $this->registrar( $plugins, $themes, $store, new RuntimeUpdaterLock(), $this->release_metadata_registry() );
+			$already_registered->register();
+			self::assertNotNull( $already_registered->target( 'plugin', self::NATIVE_PLUGIN ) );
+			$package = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
+			self::assertFalse( $already_registered->register_manual_target( 'plugin', self::NATIVE_PLUGIN ) );
+		} finally {
+			if ( null === $original_method ) {
+				unset( $_SERVER['REQUEST_METHOD'] );
+			} else {
+				$_SERVER['REQUEST_METHOD'] = $original_method;
+			}
+			if ( null === $original_script ) {
+				unset( $_SERVER['SCRIPT_NAME'] );
+			} else {
+				$_SERVER['SCRIPT_NAME'] = $original_script;
+			}
+			$_POST    = $original_post;
+			$_REQUEST = $original_request;
+		}
+	}
+
+	public function test_set_deployment_policy_manual_enforces_lock_saves_policy_and_registers_manual_target(): void {
+		$package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::DISABLED, source_revision: 3 );
+		$spy     = new class() {
+			/** @var list<array{0: array<mixed>, 1: DeploymentPolicy}> */
+			private array $saved_policies = array();
+
+			/** @var list<array<int|string, mixed>> */
+			private array $registered = array();
+
+			/** @param array<mixed> $snapshots */
+			public function record_policy( array $snapshots, DeploymentPolicy $policy ): void {
+				$this->saved_policies[] = array( $snapshots, $policy );
+			}
+
+			/** @param array<int|string, mixed> $options */
+			public function record_target( array $options ): void {
+				$this->registered[] = $options;
+			}
+
+			/** @return list<array{0: array<mixed>, 1: DeploymentPolicy}> */
+			public function saved_policies(): array {
+				return $this->saved_policies;
+			}
+
+			/** @return list<array<int|string, mixed>> */
+			public function registered(): array {
+				return $this->registered;
+			}
+		};
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willReturnCallback(
+			static function () use ( &$package ): Package {
+				return $package;
+			}
+		);
+		$plugins->method( 'set_plugin_deployment_policies' )->willReturnCallback(
+			function ( array $snapshots, DeploymentPolicy $policy ) use ( &$package, $spy ): array {
+				$spy->record_policy( $snapshots, $policy );
+				$package = $this->package( 'plugin', 'example/example.php', 'example', $policy, source_revision: 3 );
+
+				return array(
+					'selected'  => 1,
+					'changed'   => 1,
+					'unchanged' => 0,
+				);
+			}
+		);
+		$themes      = $this->createStub( ThemeRepository::class );
+		$store       = new RuntimeReleaseStore(
+			array( "plugin\0example/example.php" => new ManagedReleaseConfiguration( 'example', 'example.php' ) )
+		);
+		$lock        = new RuntimeUpdaterLock();
+		$providers   = $this->release_metadata_registry(
+			target_factory: static function ( mixed ...$options ) use ( $spy ): object {
+				$spy->record_target( $options );
+
+				return new RuntimeUpdaterFacade();
+			}
+		);
+		$registrar   = $this->registrar( $plugins, $themes, $store, $lock, $providers );
+		$invalidated = array();
+		$facade      = $this->facade(
+			$plugins,
+			$themes,
+			$store,
+			$registrar,
+			$lock,
+			$providers,
+			static fn (): bool => true,
+			static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
+			metadata_eligible: static fn (): bool => true,
+			invalidate_native: static function ( string $type, string $identifier ) use ( &$invalidated ): void {
+				$invalidated[] = array( $type, $identifier );
+			}
+		);
+
+		// Busy updater lock refuses without saving policy or registering a target.
+		$lock->try_acquire_busy = true;
+		self::assertSame( 'lock_unavailable', $facade->set_deployment_policy_manual( 'plugin', 'example/example.php', 3, 'stable' ) );
+		self::assertSame( array(), $spy->saved_policies() );
+		self::assertSame( array(), $spy->registered() );
+		self::assertSame( DeploymentPolicy::DISABLED, $package->get_deployment_policy() );
+
+		// Revision mismatch, channel drift, and invalid channel refuse without saving policy.
+		$lock->try_acquire_busy = false;
+		self::assertSame( 'source_changed', $facade->set_deployment_policy_manual( 'plugin', 'example/example.php', 2, 'stable' ) );
+		self::assertSame( 'source_changed', $facade->set_deployment_policy_manual( 'plugin', 'example/example.php', 3, 'prerelease' ) );
+		self::assertSame( 'failed', $facade->set_deployment_policy_manual( 'plugin', 'example/example.php', 3, 'invalid' ) );
+		self::assertSame( array(), $spy->saved_policies() );
+		self::assertSame( DeploymentPolicy::DISABLED, $package->get_deployment_policy() );
+
+		// Valid call saves only deployment_policy=manual under the lock, invalidates cache, and registers the manual target.
+		self::assertSame( 'changed', $facade->set_deployment_policy_manual( 'plugin', 'example/example.php', 3, 'stable' ) );
+		self::assertSame( array( DeploymentPolicy::MANUAL ), array_column( $spy->saved_policies(), 1 ) );
+		self::assertSame( DeploymentPolicy::MANUAL, $package->get_deployment_policy() );
+		self::assertSame( array( array( 'plugin', 'example/example.php' ) ), $invalidated );
+		self::assertSame( array( 'plugin' ), array_column( $spy->registered(), 'targetType' ) );
+		self::assertSame( array( 'manual' ), array_column( $spy->registered(), 'autoUpdatePolicy' ) );
+		self::assertSame( 'unchanged', $facade->set_deployment_policy_manual( 'plugin', 'example/example.php', 3, 'stable' ) );
+		self::assertCount( 1, $spy->registered(), 'Already-registered manual target is not registered twice.' );
+
+		// If register_manual_target() fails after saving Manual, report registration_failed so callers refuse honestly.
+		$failing_package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::DISABLED, source_revision: 3 );
+		$failing_plugins = $this->createStub( PluginRepository::class );
+		$failing_plugins->method( 'booster_plugin_from_file' )->willReturnCallback(
+			static function () use ( &$failing_package ): Package {
+				return $failing_package;
+			}
+		);
+		$failing_plugins->method( 'set_plugin_deployment_policies' )->willReturnCallback(
+			function ( array $snapshots, DeploymentPolicy $policy ) use ( &$failing_package ): array {
+				$failing_package = $this->package( 'plugin', 'example/example.php', 'example', $policy, source_revision: 3 );
+
+				return array(
+					'selected'  => count( $snapshots ),
+					'changed'   => 1,
+					'unchanged' => 0,
+				);
+			}
+		);
+		$failing_providers = $this->release_metadata_registry(
+			target_factory: static function (): object {
+				throw new \RuntimeException( 'target registration failed' );
+			}
+		);
+		$failing_registrar = $this->registrar( $failing_plugins, $themes, $store, $lock, $failing_providers );
+		$failing_facade    = $this->facade(
+			$failing_plugins,
+			$themes,
+			$store,
+			$failing_registrar,
+			$lock,
+			$failing_providers,
+			static fn (): bool => true,
+			static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
+			metadata_eligible: static fn (): bool => true
+		);
+		self::assertSame( 'registration_failed', $failing_facade->set_deployment_policy_manual( 'plugin', 'example/example.php', 3, 'stable' ) );
+		self::assertSame( DeploymentPolicy::MANUAL, $failing_package->get_deployment_policy() );
 	}
 }
 

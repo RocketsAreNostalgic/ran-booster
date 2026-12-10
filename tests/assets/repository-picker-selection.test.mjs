@@ -75,10 +75,6 @@ function formFixture({ branch = 'inside' } = {}) {
 			'ran-booster-provider-repository-identity-source-input',
 			'stored'
 		),
-		publicLookupProfile: control(
-			'ran-booster-public-lookup-profile-input',
-			''
-		),
 	};
 	const descendants = Object.entries(controls)
 		.filter(([key]) => key !== 'branch' || branch === 'inside')
@@ -121,7 +117,6 @@ function snapshot(controls) {
 
 function selection(calls) {
 	return {
-		publicLookupProfileId: 'public-api',
 		credentialId: 'classic-pat',
 		updateProviderForm(form) {
 			calls.push(['updateProviderForm', form]);
@@ -141,7 +136,7 @@ const repository = {
 };
 
 for (const branch of ['inside', 'outside']) {
-	test(`selection updates every control when the branch input is ${branch} the form`, () => {
+	test(`selection updates every control without public_lookup_profile_id when the branch input is ${branch} the form`, () => {
 		const fixture = formFixture({ branch });
 		const calls = [];
 
@@ -159,7 +154,6 @@ for (const branch of ['inside', 'outside']) {
 			provider: 'gh',
 			providerRepositoryId: '1315521150',
 			identitySource: 'picker',
-			publicLookupProfile: 'public-api',
 		});
 		assert.deepEqual(calls, [
 			['updateProviderForm', fixture.form],
@@ -223,9 +217,9 @@ test('a locked Edit form with a readonly repository input still takes a selectio
 	assert.equal(controls?.repository, readonly);
 });
 
-test('the picker closes and announces the change only after a full selection', () => {
+test('selecting a repository collapses the inline list, shows Repository found., and dispatches context change', () => {
 	const start = source.indexOf('\t\tfunction selectRepository(');
-	const end = source.indexOf('\t\tfunction closePicker(', start);
+	const end = source.indexOf('\t\tfunction runRepositoryLookup(', start);
 
 	assert.notEqual(start, -1);
 	assert.notEqual(end, -1);
@@ -233,11 +227,13 @@ test('the picker closes and announces the change only after a full selection', (
 	const body = source.slice(start, end);
 
 	assert.match(body, /applyRepositorySelection\(/);
+	assert.match(body, /hideInlinePanel\(form, els\);/);
+	assert.match(body, /showLookupFound\(form, els\);/);
 	assert.match(
 		body,
-		/if \(repositoryInput\) \{\s*dispatchRepositoryContextChanged\(activeForm, 'picker'\);\s*\}\s*closePicker\(repositoryInput\);/
+		/dispatchRepositoryContextChanged\(form, 'picker', \{\s*found: true,\s*repository,\s*\}\);/
 	);
-	assert.doesNotMatch(body, /activeForm\.querySelector\(/);
+	assert.match(body, /repositoryInput\.focus\?\.\(\);/);
 });
 
 test('hidden credential input created when no select exists does not throw in updateProviderForm or selectCredential', () => {
@@ -279,6 +275,17 @@ test('hidden credential input created when no select exists does not throw in up
 		updateRepositoryPickerAvailability() {},
 		updateDeploymentPolicyAvailability() {},
 		updateProviderTrustNotice() {},
+		updateCredentialHint() {},
+		formLookupElements: () => ({}),
+		getLookupState: () => ({}),
+		clearLookupStatus() {},
+		clearAutoFilledBranch() {
+			return false;
+		},
+		notifyBranchAutoChange() {},
+		clearFieldValidityError() {},
+		hideInlinePanel() {},
+		dispatchRepositoryContextChanged() {},
 	});
 
 	const fixture = formFixture({ branch: 'inside' });
@@ -296,7 +303,6 @@ test('hidden credential input created when no select exists does not throw in up
 	};
 
 	const result = applyRepositorySelection(fixture.form, repository, {
-		publicLookupProfileId: 'public-api',
 		credentialId: 'classic-pat',
 		updateProviderForm,
 		selectCredential,
@@ -309,4 +315,44 @@ test('hidden credential input created when no select exists does not throw in up
 
 	updateProviderForm(fixture.form, true);
 	assert.equal(fixture.appended[0].value, '');
+});
+
+test('dispatchRepositoryContextChanged includes reason, found state, and optional repository payload', () => {
+	const dispatched = [];
+	const attributes = new Map([['data-ran-booster-repository-found', '1']]);
+	const form = {
+		getAttribute: (name) => attributes.get(name) ?? null,
+		dispatchEvent: (event) => dispatched.push(event),
+	};
+	const dispatch = loadFunction('dispatchRepositoryContextChanged', {
+		window: {
+			CustomEvent: class {
+				constructor(type, options) {
+					this.type = type;
+					this.bubbles = options.bubbles;
+					this.detail = options.detail;
+				}
+			},
+		},
+	});
+
+	dispatch(form, 'lookup', {
+		found: true,
+		repository: { locator: 'acme/widget', default_branch: 'main' },
+	});
+	assert.equal(dispatched.length, 1);
+	assert.equal(dispatched[0].type, 'ran-booster:repository-context-changed');
+	assert.deepEqual(dispatched[0].detail, {
+		reason: 'lookup',
+		found: true,
+		repository: { locator: 'acme/widget', default_branch: 'main' },
+	});
+
+	attributes.set('data-ran-booster-repository-found', '0');
+	dispatch(form, 'repository');
+	assert.deepEqual(dispatched[1].detail, {
+		reason: 'repository',
+		found: false,
+		repository: null,
+	});
 });

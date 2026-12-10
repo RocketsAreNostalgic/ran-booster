@@ -957,18 +957,9 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			lock: $lock,
 			unresolved_attempt: static fn (): bool => 'operation_in_progress' === $code
 		);
-		$channel = 'source_paused' === $code ? 'prerelease' : 'stable';
-		$package = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', '', null, new ManagedReleaseConfiguration( 'example', 'example.php', $channel ) );
-		$review  = array_replace( $this->release_review(), array( 'channel' => $channel ) );
-		if ( 'source_paused' === $code ) {
-			$GLOBALS['ran_booster_test_environment_type'] = 'production';
-			$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
-		}
-		try {
-			$result = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider, prospective: $facade )->apply( new PackageBlueprint( array( $package ) ), 0, 'install', array(), null, false, true, null, $review );
-		} finally {
-			unset( $GLOBALS['ran_booster_test_environment_type'], $GLOBALS['ran_booster_test_home_url'] );
-		}
+		$package = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', '', null, new ManagedReleaseConfiguration( 'example', 'example.php', 'stable' ) );
+		$review  = $this->release_review();
+		$result  = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider, prospective: $facade )->apply( new PackageBlueprint( array( $package ) ), 0, 'install', array(), null, false, true, null, $review );
 
 		self::assertSame( $expected_status, $result['status'] );
 		self::assertStringContainsString( $message, $result['message'] );
@@ -982,7 +973,6 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		yield 'management state uncertain' => array( 'management_state_uncertain', 'management state', 'failed' );
 		yield 'cleanup uncertain' => array( 'installation_cleanup_failed', 'cleanup', 'failed' );
 		yield 'other deployment work unresolved' => array( 'operation_in_progress', 'Another deployment is still running or needs attention. No package was installed.', 'failed' );
-		yield 'release source paused' => array( 'source_paused', 'Updates are paused by a site setting.', 'skipped' );
 	}
 
 	#[DataProvider( 'release_apply_modes' )]

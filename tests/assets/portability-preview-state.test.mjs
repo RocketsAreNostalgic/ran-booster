@@ -364,10 +364,60 @@ function importFixture(fetchResponse, rowSets = {}, options = {}) {
 	const events = [];
 	const forms = [];
 	const htmxProcesses = [];
-	const file = { files: [{ name: 'blueprint.zip' }] };
+	const fileAttrs = new Map([
+		['data-error-target', 'ran-booster-portability-file-error'],
+	]);
+	const file = {
+		files: [{ name: 'blueprint.zip' }],
+		focusCount: 0,
+		focus() {
+			this.focusCount += 1;
+		},
+		getAttribute(name) {
+			return fileAttrs.get(name) ?? null;
+		},
+		setAttribute(name, value) {
+			fileAttrs.set(name, String(value));
+		},
+		removeAttribute(name) {
+			fileAttrs.delete(name);
+		},
+	};
+	const passwordAttrs = new Map([
+		['data-error-target', 'ran-booster-portability-import-password-error'],
+	]);
 	const password = {
+		focusCount: 0,
+		focus() {
+			this.focusCount += 1;
+		},
+		getAttribute(name) {
+			return passwordAttrs.get(name) ?? null;
+		},
+		setAttribute(name, value) {
+			passwordAttrs.set(name, String(value));
+		},
+		removeAttribute(name) {
+			passwordAttrs.delete(name);
+		},
 		matches(selector) {
 			return selector === 'input[name="password"]';
+		},
+	};
+	const fileErrorSpan = { textContent: '' };
+	const fileError = {
+		id: 'ran-booster-portability-file-error',
+		hidden: true,
+		querySelector(selector) {
+			return selector === 'span' ? fileErrorSpan : null;
+		},
+	};
+	const passwordErrorSpan = { textContent: '' };
+	const passwordError = {
+		id: 'ran-booster-portability-import-password-error',
+		hidden: true,
+		querySelector(selector) {
+			return selector === 'span' ? passwordErrorSpan : null;
 		},
 	};
 	const targetCredential = {
@@ -725,6 +775,9 @@ function importFixture(fetchResponse, rowSets = {}, options = {}) {
 			return (
 				{
 					'input[type="file"]': file,
+					'input[name="password"]': password,
+					'[data-portability-file-error]': fileError,
+					'[data-portability-import-password-error]': passwordError,
 					'[data-portability-preview-submit]': previewSubmit,
 				}[selector] || null
 			);
@@ -757,6 +810,15 @@ function importFixture(fetchResponse, rowSets = {}, options = {}) {
 	};
 
 	globalThis.document = {
+		getElementById(id) {
+			return (
+				{
+					'ran-booster-portability-file-error': fileError,
+					'ran-booster-portability-import-password-error':
+						passwordError,
+				}[id] || null
+			);
+		},
 		dispatchEvent(event) {
 			events.push(event);
 		},
@@ -853,6 +915,9 @@ function importFixture(fetchResponse, rowSets = {}, options = {}) {
 		applySummary,
 		events,
 		file,
+		fileError,
+		fileErrorSpan,
+		form,
 		forms,
 		credentialActions,
 		credentialRefreshControls,
@@ -870,6 +935,8 @@ function importFixture(fetchResponse, rowSets = {}, options = {}) {
 		announcements,
 		spoken,
 		password,
+		passwordError,
+		passwordErrorSpan,
 		applyLabel: applyProgress.label,
 		previewLabel,
 		previewSubmit,
@@ -2932,6 +2999,89 @@ test('review resets and preview updates use htmx.swap when available so nested c
 				ignoreTitle: true,
 			});
 		}
+	} finally {
+		cleanup();
+	}
+});
+
+test('import preview renders Blueprint ZIP errors in a field ValidityIndicator while keeping ambiguous archive/password and server errors in the Notice', async () => {
+	let fetchCount = 0;
+	let nextMessage = '';
+	const state = importFixture(async () => {
+		fetchCount += 1;
+		return {
+			json: async () => ({
+				success: false,
+				data: { message: nextMessage },
+			}),
+		};
+	});
+
+	try {
+		loadFunction('initPortabilityPreview')();
+		assert.equal(state.form.noValidate, true);
+
+		// Missing file on submit: no fetch, ValidityIndicator under Blueprint ZIP, aria-invalid + aria-describedby + focus.
+		state.file.files = [];
+		state.listeners.get('form:submit')({ preventDefault() {} });
+		assert.equal(fetchCount, 0);
+		assert.equal(state.message.hidden, true);
+		assert.equal(state.fileError.hidden, false);
+		assert.equal(
+			state.fileErrorSpan.textContent,
+			'Choose a valid Blueprint ZIP.'
+		);
+		assert.equal(state.file.getAttribute('aria-invalid'), 'true');
+		assert.equal(
+			state.file.getAttribute('aria-describedby'),
+			'ran-booster-portability-file-error'
+		);
+		assert.equal(state.file.focusCount, 1);
+
+		// Choosing a file clears the missing-file ValidityIndicator.
+		state.file.files = [{ name: 'blueprint.zip' }];
+		state.listeners.get('form:change')({ target: state.file });
+		assert.equal(state.fileError.hidden, true);
+		assert.equal(state.file.getAttribute('aria-invalid'), null);
+		assert.equal(state.file.getAttribute('aria-describedby'), null);
+
+		// Server-side invalid Blueprint ZIP refusal routes to the Blueprint ZIP ValidityIndicator (not the Notice).
+		nextMessage = 'Choose a valid Blueprint ZIP.';
+		state.listeners.get('form:submit')({ preventDefault() {} });
+		await tick();
+		assert.equal(fetchCount, 1);
+		assert.equal(state.message.hidden, true);
+		assert.equal(state.fileError.hidden, false);
+		assert.equal(state.fileErrorSpan.textContent, nextMessage);
+		assert.equal(state.file.getAttribute('aria-invalid'), 'true');
+		assert.equal(
+			state.file.getAttribute('aria-describedby'),
+			'ran-booster-portability-file-error'
+		);
+		assert.equal(state.file.focusCount, 2);
+
+		// Ambiguous archive-read refusal (malformed ZIP or wrong password) stays in the page notice and does not mark password invalid.
+		nextMessage =
+			'Booster could not read this Blueprint. If it includes credentials, enter its ZIP password and try again.';
+		state.listeners.get('form:submit')({ preventDefault() {} });
+		await tick();
+		assert.equal(fetchCount, 2);
+		assert.equal(state.fileError.hidden, true);
+		assert.equal(state.password.getAttribute('aria-invalid'), null);
+		assert.equal(state.password.getAttribute('aria-describedby'), null);
+		assert.equal(state.password.focusCount, 0);
+		assert.equal(state.message.hidden, false);
+		assert.equal(state.message.textContent, nextMessage);
+
+		// Genuine server/action failure also stays in the page notice region.
+		nextMessage = 'Your session expired. Reload the page and try again.';
+		state.listeners.get('form:submit')({ preventDefault() {} });
+		await tick();
+		assert.equal(fetchCount, 3);
+		assert.equal(state.fileError.hidden, true);
+		assert.equal(state.password.getAttribute('aria-invalid'), null);
+		assert.equal(state.message.hidden, false);
+		assert.equal(state.message.textContent, nextMessage);
 	} finally {
 		cleanup();
 	}

@@ -103,7 +103,7 @@ final class ManagedReleaseTargetRegistrar {
 				add_filter( 'upgrader_pre_install', array( $this, 'fence_native_mutation' ), 1, 2 );
 				add_action( 'upgrader_process_complete', array( $this, 'complete_native_mutation' ), PHP_INT_MAX, 2 );
 				$register_before_offer_filter = function ( mixed $transient ): mixed {
-					if ( ! self::is_return_to_branch_post_request() ) {
+					if ( ! self::is_return_to_branch_post_request() && ! self::is_switch_to_manual_chosen_install_post_request() ) {
 						$this->register_targets( false );
 					}
 
@@ -209,7 +209,7 @@ final class ManagedReleaseTargetRegistrar {
 	}
 
 	private static function should_register_targets(): bool {
-		if ( self::is_return_to_branch_post_request() ) {
+		if ( self::is_return_to_branch_post_request() || self::is_switch_to_manual_chosen_install_post_request() ) {
 			return false;
 		}
 		if ( ! function_exists( 'is_admin' ) ) {
@@ -237,6 +237,22 @@ final class ManagedReleaseTargetRegistrar {
 		$action = $_POST['action'] ?? $_GET['action'] ?? null;
 
 		return is_string( $action ) && 'ran_booster_release_return_to_branch' === $action;
+	}
+
+	private static function is_switch_to_manual_chosen_install_post_request(): bool {
+		if ( 'POST' !== strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? '' ) ) ) {
+			return false;
+		}
+		$script = basename( str_replace( '\\', '/', (string) ( $_SERVER['SCRIPT_NAME'] ?? '' ) ) );
+		if ( 'admin-post.php' !== ( $GLOBALS['pagenow'] ?? null ) && 'admin-post.php' !== $script ) {
+			return false;
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.NonceVerification.Missing -- Read-only request routing before the handler verifies capability and nonce; mutation fences remain active.
+		$action = $_POST['action'] ?? $_GET['action'] ?? null;
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only request routing before the handler verifies capability and nonce.
+		$switch = $_POST['switch_to_manual'] ?? null;
+
+		return is_string( $action ) && 'ran_booster_release_install_chosen' === $action && '1' === $switch;
 	}
 
 	private static function constant_enabled( string $name ): bool {
@@ -374,6 +390,48 @@ final class ManagedReleaseTargetRegistrar {
 	/** The target stays registered, so a later download in this request is refused. */
 	public function withdraw_switch( string $type, string $identifier ): void {
 		unset( $this->switches[ self::key( $type, $identifier ) ] );
+	}
+
+	/** Register one already-release-managed package after its policy was saved to Manual in this request. */
+	public function register_manual_target( string $type, string $identifier ): bool {
+		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) || '' === $identifier ) {
+			return false;
+		}
+		$key = self::key( $type, $identifier );
+		if ( isset( $this->targets[ $key ] ) ) {
+			return DeploymentPolicy::MANUAL->value === ( $this->registered_authorities[ $key ]['deployment_policy'] ?? null )
+				&& $this->native_target_is_active( $type, $identifier );
+		}
+		try {
+			$package = 'plugin' === $type
+				? $this->plugins->booster_plugin_from_file( $identifier )
+				: $this->themes->booster_theme_from_stylesheet( $identifier );
+			if ( PackageSource::RELEASE_ASSET !== $package->get_source()
+				|| DeploymentPolicy::MANUAL !== $package->get_deployment_policy()
+				|| null !== $package->get_subdirectory()
+				|| $this->has_reserved_core_self_update_target( $type, $identifier ) ) {
+				return false;
+			}
+			$assessment = $this->source_guard->assess(
+				(string) $package->get_provider_code(),
+				(string) $package->get_provider_repository_id(),
+				'plugin' === $type ? 1 : 2,
+				$identifier,
+				PackageSource::RELEASE_ASSET
+			);
+			if ( ! $assessment['allowed'] ) {
+				return false;
+			}
+			$this->targets[ $key ] = $this->register_package( $type, $package );
+			if ( $this->native_target_is_active( $type, $identifier ) ) {
+				return true;
+			}
+			unset( $this->targets[ $key ], $this->registered_authorities[ $key ] );
+		} catch ( Throwable ) {
+			unset( $this->targets[ $key ], $this->registered_authorities[ $key ] );
+		}
+
+		return false;
 	}
 
 	/** Report whether the target currently owns an unresolved branch deployment attempt. */
@@ -925,7 +983,7 @@ final class ManagedReleaseTargetRegistrar {
 			'update_available', 'newer_release_observed', 'no_candidates', 'no_newer_candidate' => 'succeeded',
 			'candidate_rejected', 'candidate_not_eligible' => 'rejected',
 			'policy_disabled', 'policy_forced_off', 'discovery_not_admitted' => 'skipped',
-			'unexpected_failure', 'runtime_busy', 'runtime_identity_invalid', 'filesystem_unavailable', 'offer_token_unavailable', 'release_list_failed', 'candidate_invalid', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed' => 'failed',
+			'unexpected_failure', 'runtime_busy', 'runtime_identity_invalid', 'filesystem_unavailable', 'offer_token_unavailable', 'release_list_failed', 'candidate_invalid', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed', 'repository_identity_changed', 'rate_limited' => 'failed',
 			default => null,
 		};
 		if ( null === $expected || $event['status'] !== $expected
@@ -1169,7 +1227,7 @@ final class ManagedReleaseTargetRegistrar {
 			$configuration->package_root(),
 			$identifier,
 			$configuration->channel(),
-			self::effective_policy( $package, $configuration )
+			self::effective_policy( $package )
 		);
 		if ( ! $target->register() ) {
 			throw new \RuntimeException( 'The managed release target could not be registered.' );
@@ -1378,7 +1436,7 @@ final class ManagedReleaseTargetRegistrar {
 			'credential_id'          => $package->get_credential_id(),
 			'private'                => $package->get_private() ? 1 : 0,
 			'configuration'          => $configuration->to_json(),
-			'deployment_policy'      => self::effective_policy( $package, $configuration, $fresh ),
+			'deployment_policy'      => self::effective_policy( $package, $fresh ),
 		);
 	}
 
@@ -1387,8 +1445,8 @@ final class ManagedReleaseTargetRegistrar {
 	 * read-only Check releases still answers. The saved policy is untouched and returns with the override.
 	 * The download-time snapshot reads fresh, so a pause saved after registration fails its authority match.
 	 */
-	private static function effective_policy( Package $package, ManagedReleaseConfiguration $configuration, bool $fresh = false ): string {
-		return PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, $configuration->channel(), $fresh )
+	private static function effective_policy( Package $package, bool $fresh = false ): string {
+		return PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, $fresh )
 			? DeploymentPolicy::DISABLED->value
 			: $package->get_deployment_policy()->value;
 	}

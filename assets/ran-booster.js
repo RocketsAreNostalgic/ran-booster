@@ -400,6 +400,9 @@
 			if (isBusy && error) {
 				error.hidden = true;
 			}
+			if (isBusy && announcement) {
+				announcement.textContent = '';
+			}
 		}
 
 		function activityUrl(value, filter) {
@@ -595,16 +598,36 @@
 						} else {
 							loadOlder.parentElement?.remove();
 						}
-						if (announcement) {
-							announcement.textContent = exhausted
-								? __(
-										'No older activity is available.',
-										'ran-booster'
+						if (exhausted) {
+							if (announcement) {
+								announcement.setAttribute(
+									'class',
+									'description ran-booster-activity__exhausted'
+								);
+								announcement.textContent = __(
+									'No older activity is available.',
+									'ran-booster'
+								);
+								if (hadFocus) {
+									announcement.setAttribute('tabindex', '-1');
+									announcement.focus?.({
+										preventScroll: true,
+									});
+								}
+							}
+						} else {
+							if (announcement) {
+								announcement.textContent = __(
+									'Older activity loaded.',
+									'ran-booster'
+								);
+							}
+							if (!next && hadFocus) {
+								incomingRows[0]
+									?.querySelector?.(
+										'a[href], button, [role="button"], summary'
 									)
-								: __('Older activity loaded.', 'ran-booster');
-							announcement.hidden = false;
-							if (hadFocus) {
-								announcement.focus?.({ preventScroll: true });
+									?.focus?.({ preventScroll: true });
 							}
 						}
 					} catch {
@@ -1110,14 +1133,17 @@
 			const section = openDetailsForHash(root, hash);
 			if (section) {
 				setDocumentationActiveLink(root, links, section);
-			} else if (useFirstSection) {
+				return section;
+			}
+			if (useFirstSection) {
 				setDocumentationActiveLink(root, links, sections[0]);
 			}
+			return null;
 		}
 
-		activateHash(window.location.hash, true);
+		const initialHashSection = activateHash(window.location.hash, true);
 		window.addEventListener('popstate', function () {
-			openDetailsForHash(root, window.location.hash);
+			activateHash(window.location.hash, false);
 		});
 		window.addEventListener('hashchange', function () {
 			activateHash(window.location.hash, false);
@@ -1127,7 +1153,12 @@
 				activateHash(link.getAttribute('href') || '', false);
 			});
 		});
-		initDocumentationSectionTracking(root, links, sections);
+		initDocumentationSectionTracking(
+			root,
+			links,
+			sections,
+			Boolean(initialHashSection)
+		);
 		initDocumentationPrintDetails(root);
 		// Opening one article collapses another, and a taller one above shifts
 		// the page. Before the next paint, bring a heading that ended up under
@@ -1368,16 +1399,14 @@
 		});
 	}
 
-	function initDocumentationSectionTracking(root, links, sections) {
+	function initDocumentationSectionTracking(
+		root,
+		links,
+		sections,
+		hasInitialHash = false
+	) {
 		let queued = false;
-		function schedule(event) {
-			if (
-				root.isConnected &&
-				event?.type === 'hashchange' &&
-				!getDocumentationSectionForHash(root, window.location.hash)
-			) {
-				return;
-			}
+		function schedule() {
 			if (queued) {
 				return;
 			}
@@ -1387,7 +1416,6 @@
 				if (!root.isConnected) {
 					window.removeEventListener('scroll', schedule);
 					window.removeEventListener('resize', schedule);
-					window.removeEventListener('hashchange', schedule);
 					return;
 				}
 				const target = root.querySelector(':target');
@@ -1450,17 +1478,35 @@
 		}
 		window.addEventListener('scroll', schedule, { passive: true });
 		window.addEventListener('resize', schedule);
-		window.addEventListener('hashchange', schedule);
 		root.addEventListener(
 			'toggle',
 			function (event) {
 				documentationState(root, 'toggle');
-				schedule(event);
+				const toggled = event?.target;
+				if (
+					toggled?.tagName === 'DETAILS' &&
+					toggled.open &&
+					toggled.getAttribute?.('name') ===
+						'ran-booster-documentation'
+				) {
+					const section =
+						toggled.closest?.(
+							'[data-ran-booster-ui-disclosure="documentation"]'
+						) ||
+						toggled.closest?.(
+							'.ran-booster-documentation__section'
+						);
+					if (section && root.contains?.(section)) {
+						setDocumentationActiveLink(root, links, section);
+					}
+				}
 			},
 			true
 		);
 		root.addEventListener('htmx:beforeCleanupElement', schedule);
-		schedule();
+		if (!hasInitialHash) {
+			schedule();
+		}
 	}
 
 	function initDocumentationPrintDetails(root) {

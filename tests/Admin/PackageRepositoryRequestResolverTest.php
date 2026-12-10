@@ -46,11 +46,10 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 			'expected_credential_id' => 'own-profile',
 		);
 		return array(
-			'another credential'              => array( array( 'credential_id' => 'other-profile' ) + $own, 'own-profile', true ),
-			'a first credential'              => array( $own, '', true ),
-			'any credential on install'       => array( $own, null, true ),
-			'a lookup profile beside its own' => array( array( 'public_lookup_profile_id' => 'lookup-profile' ) + $own, 'own-profile', true ),
-			'its own, as read'                => array(
+			'another credential'          => array( array( 'credential_id' => 'other-profile' ) + $own, 'own-profile', true ),
+			'a first credential'          => array( $own, '', true ),
+			'any credential on install'   => array( $own, null, true ),
+			'its own, as read'            => array(
 				array(
 					'credential_id'          => " own-profile\n",
 					'expected_credential_id' => ' own-profile ',
@@ -58,21 +57,19 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 				" own-profile\t",
 				false,
 			),
-			'its own, without a provider'     => array( array( 'provider' => null ) + $own, 'own-profile', true ),
-			'its own, slashed as posted'      => array( array( 'repository' => 'owner\\/example' ) + $own, 'own-profile', false ),
-			'anonymous'                       => array(
+			'its own, without a provider' => array( array( 'provider' => null ) + $own, 'own-profile', true ),
+			'its own, slashed as posted'  => array( array( 'repository' => 'owner\\/example' ) + $own, 'own-profile', false ),
+			'anonymous'                   => array(
 				array(
-					'credential_id'            => '  ',
-					'public_lookup_profile_id' => '',
+					'credential_id' => '  ',
 				) + $own,
 				'own-profile',
 				false,
 			),
-			'no credential fields'            => array( array(), '', false ),
-			'values that are not text'        => array(
+			'no credential fields'        => array( array(), '', false ),
+			'values that are not text'    => array(
 				array(
-					'credential_id'            => array( 'other-profile' ),
-					'public_lookup_profile_id' => 7,
+					'credential_id' => array( 'other-profile' ),
 				),
 				'',
 				false,
@@ -461,7 +458,7 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		);
 	}
 
-	public function test_public_lookup_profile_verifies_exactly_then_is_removed_before_persistence(): void {
+	public function test_trusted_public_lookup_profile_verifies_exactly_then_is_not_persisted(): void {
 		$provider = $this->credentialed_resolving_provider(
 			new RepositoryDescriptor(
 				ProviderCode::parse( 'gh' ),
@@ -478,9 +475,9 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 				'provider'                            => 'gh',
 				'repository'                          => 'owner/repository',
 				'credential_id'                       => '',
-				'public_lookup_profile_id'            => 'public_lookup',
 				'provider_repository_identity_source' => 'picker',
-			)
+			),
+			array( 'profile_id' => 'public_lookup' )
 		);
 
 		self::assertNotNull( $provider->request );
@@ -491,8 +488,8 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 				'provider'                            => 'gh',
 				'repository'                          => 'owner/repository',
 				'provider_repository_identity_source' => 'picker',
-				'public_lookup_profile_id'            => 'public_lookup',
-			)
+			),
+			array( 'profile_id' => 'public_lookup' )
 		);
 		self::assertNotNull( $provider->archive_request );
 		self::assertSame( 'public_lookup', $provider->archive_request->repository->credential_id );
@@ -504,45 +501,36 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		self::assertNull( PackageOperation::from_input( 'install-plugin', $result )->credential_id );
 	}
 
-	public function test_transient_lookup_identity_rejects_invalid_shape_and_durable_credential_conflict(): void {
+	public function test_chosen_credential_takes_precedence_over_trusted_public_lookup_and_ignores_submitted_lookup_field(): void {
 		$provider = $this->credentialed_resolving_provider(
 			new RepositoryDescriptor(
 				ProviderCode::parse( 'gh' ),
 				'owner/repository',
 				'repository',
 				'1001',
-				false,
+				true,
 				'main',
-				'public_lookup'
+				'package_access'
 			)
 		);
 		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) );
 
-		foreach (
+		$result = $resolver->resolve(
 			array(
-				array(
-					'credential_id'            => '',
-					'public_lookup_profile_id' => array( 'public_lookup' ),
-				),
-				array(
-					'credential_id'            => 'package_access',
-					'public_lookup_profile_id' => 'public_lookup',
-				),
-			) as $input
-		) {
-			try {
-				$resolver->resolve(
-					$input + array(
-						'provider'   => 'gh',
-						'repository' => 'owner/repository',
-						'provider_repository_identity_source' => 'picker',
-					)
-				);
-				self::fail( 'Expected the conflicting transient identity to be rejected.' );
-			} catch ( \InvalidArgumentException ) {
-				self::assertNull( $provider->request );
-			}
-		}
+				'provider'                            => 'gh',
+				'repository'                          => 'owner/repository',
+				'credential_id'                       => 'package_access',
+				'public_lookup_profile_id'            => 'stale_submitted_lookup',
+				'provider_repository_identity_source' => 'picker',
+			),
+			array( 'profile_id' => 'public_lookup' )
+		);
+
+		self::assertNotNull( $provider->request );
+		self::assertSame( 'package_access', $provider->request->credential_id );
+		self::assertFalse( $provider->request->public_only );
+		self::assertSame( 'package_access', $result['credential_id'] );
+		self::assertArrayNotHasKey( 'public_lookup_profile_id', $result );
 	}
 
 	public function test_public_lookup_rejects_private_exact_verification(): void {
@@ -566,9 +554,9 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 			array(
 				'provider'                            => 'gh',
 				'repository'                          => 'owner/private-repository',
-				'public_lookup_profile_id'            => 'public_lookup',
 				'provider_repository_identity_source' => 'picker',
-			)
+			),
+			array( 'profile_id' => 'public_lookup' )
 		);
 	}
 
@@ -702,14 +690,13 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 	/** @return array<string, array{array<string, mixed>}> */
 	public static function provider_dependent_changes(): array {
 		return array(
-			'repository'            => array( array( 'repository' => 'workspace/other' ) ),
-			'repository case'       => array( array( 'repository' => 'Workspace/Repository' ) ),
-			'credential'            => array( array( 'credential_id' => 'another-credential' ) ),
-			'credential removed'    => array( array( 'credential_id' => '' ) ),
-			'subdirectory'          => array( array( 'subdirectory' => 'packages/other' ) ),
-			'picker identity'       => array( array( 'provider_repository_identity_source' => 'picker' ) ),
-			'public lookup profile' => array( array( 'public_lookup_profile_id' => 'public_lookup' ) ),
-			'expected id mismatch'  => array( array( 'provider_repository_id' => 'another-id' ) ),
+			'repository'           => array( array( 'repository' => 'workspace/other' ) ),
+			'repository case'      => array( array( 'repository' => 'Workspace/Repository' ) ),
+			'credential'           => array( array( 'credential_id' => 'another-credential' ) ),
+			'credential removed'   => array( array( 'credential_id' => '' ) ),
+			'subdirectory'         => array( array( 'subdirectory' => 'packages/other' ) ),
+			'picker identity'      => array( array( 'provider_repository_identity_source' => 'picker' ) ),
+			'expected id mismatch' => array( array( 'provider_repository_id' => 'another-id' ) ),
 		);
 	}
 
@@ -930,9 +917,9 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 			$locator,
 			'repo-name',
 			$provider_id,
-			false,
+			true,
 			'main',
-			'lookup-profile'
+			'deploy-profile'
 		);
 		$seen_lookups    = array();
 		$seen_references = array();
@@ -979,7 +966,7 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 				'provider'                            => 'gh',
 				'repository'                          => "owner\\\\team/repo\\'name",
 				'provider_repository_id'              => "opaque\\\\id\\'42",
-				'public_lookup_profile_id'            => 'lookup-profile',
+				'credential_id'                       => 'deploy-profile',
 				'provider_repository_identity_source' => 'picker',
 			),
 			'stable'
@@ -989,9 +976,8 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 			'gh',
 			$locator,
 			'stable',
-			null,
+			'deploy-profile',
 			$provider_id,
-			'lookup-profile',
 			true
 		);
 
@@ -1000,15 +986,15 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		self::assertCount( 2, $seen_lookups );
 		self::assertSame( $locator, $seen_lookups[0]->locator );
 		self::assertSame( $locator, $seen_lookups[1]->locator );
-		self::assertSame( 'lookup-profile', $seen_lookups[0]->credential_id );
-		self::assertSame( 'lookup-profile', $seen_lookups[1]->credential_id );
-		self::assertTrue( $seen_lookups[0]->public_only );
-		self::assertTrue( $seen_lookups[1]->public_only );
+		self::assertSame( 'deploy-profile', $seen_lookups[0]->credential_id );
+		self::assertSame( 'deploy-profile', $seen_lookups[1]->credential_id );
+		self::assertFalse( $seen_lookups[0]->public_only );
+		self::assertFalse( $seen_lookups[1]->public_only );
 		self::assertCount( 2, $seen_references );
 		self::assertSame( $seen_references[0]->locator, $seen_references[1]->locator );
 		self::assertSame( $seen_references[0]->provider_repository_id, $seen_references[1]->provider_repository_id );
-		self::assertNull( $seen_references[0]->credential_id, 'Public lookup profile must not leak onto the package reference.' );
-		self::assertNull( $seen_references[1]->credential_id, 'Public lookup profile must not leak onto the package reference.' );
+		self::assertSame( 'deploy-profile', $seen_references[0]->credential_id );
+		self::assertSame( 'deploy-profile', $seen_references[1]->credential_id );
 	}
 
 	/** @return RepositoryProvider&CredentialedPublicRepositoryBrowser&object{request: ?RepositoryLookupRequest,archive_request:?ArchiveRequest} */
@@ -1049,5 +1035,85 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 				return new \RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive( 'https://example.test/unused.zip', str_repeat( 'a', 40 ) );
 			}
 		};
+	}
+
+	public function test_list_branches_requires_optional_capability_and_enforces_expected_repository_id(): void {
+		$without_lister = $this->resolving_provider(
+			new RepositoryDescriptor( ProviderCode::parse( 'bb' ), 'owner/repo', 'repo', 'repo-1', false, 'main', null )
+		);
+		$resolver_no    = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $without_lister ) ) );
+
+		try {
+			$resolver_no->list_branches(
+				array(
+					'provider'   => 'bb',
+					'repository' => 'owner/repo',
+				)
+			);
+			self::fail( 'Expected UnsupportedProviderCapability when provider does not implement RepositoryBranchLister.' );
+		} catch ( \RAN\RepositoryProvider\UnsupportedProviderCapability ) {
+			self::assertNull( $without_lister->request, 'Missing capability must fail before resolving the repository.' );
+		}
+
+		$descriptor = new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repo', 'repo', 'repo-42', false, 'main', null );
+		$lister     = new class( $descriptor ) implements RepositoryProvider, \RAN\RepositoryProvider\RepositoryBranchLister {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			public ?\RAN\RepositoryProvider\RepositoryBranchListRequest $list_request = null;
+
+			public function __construct( private RepositoryDescriptor $descriptor ) {
+			}
+
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
+			}
+
+			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
+				unset( $request );
+				return $this->descriptor;
+			}
+
+			public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
+				unset( $request );
+				return new \RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive( 'https://example.test/unused.zip', str_repeat( 'a', 40 ) );
+			}
+
+			public function list_branches( \RAN\RepositoryProvider\RepositoryBranchListRequest $request ): \RAN\RepositoryProvider\RepositoryBranchListResult {
+				$this->list_request = $request;
+				return new \RAN\RepositoryProvider\RepositoryBranchListResult(
+					array( 'main', 'develop', 'release/1.0' ),
+					null,
+					\RAN\RepositoryProvider\RepositoryBranchListResult::LIMIT
+				);
+			}
+		};
+		$resolver   = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $lister ) ) );
+
+		$listed = $resolver->list_branches(
+			array(
+				'provider'               => 'gh',
+				'repository'             => 'owner/repo',
+				'provider_repository_id' => 'repo-42',
+			)
+		);
+		self::assertSame( 'gh', $listed['provider'] );
+		self::assertSame( 'owner/repo', $listed['repository'] );
+		self::assertSame( 'repo-42', $listed['provider_repository_id'] );
+		self::assertSame( array( 'main', 'develop', 'release/1.0' ), $listed['branches'] );
+		self::assertSame( 'main', $listed['default_branch'], 'Default branch falls back to verified descriptor default when result omits it.' );
+		self::assertTrue( $listed['partial'] );
+		self::assertSame( \RAN\RepositoryProvider\RepositoryBranchListResult::LIMIT, $listed['partial_reason'] );
+		self::assertNotNull( $lister->list_request );
+		self::assertSame( 'repo-42', $lister->list_request->repository->provider_repository_id );
+
+		$this->expectException( RuntimeException::class );
+		$this->expectExceptionCode( PackageRepositoryRequestResolver::CODE_REPOSITORY_IDENTITY_MISMATCH );
+		$resolver->list_branches(
+			array(
+				'provider'               => 'gh',
+				'repository'             => 'owner/repo',
+				'provider_repository_id' => 'different-repo-id',
+			)
+		);
 	}
 }

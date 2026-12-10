@@ -22,14 +22,13 @@ final class InstallationFactsTest extends TestCase {
 		define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/private/path-canary' );
 		define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', 1 );
 		define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', true );
-		define( 'RAN_BOOSTER_ALLOW_DOWNGRADES', false );
 		define( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS', 65 );
 		require_once dirname( __DIR__ ) . '/Support/PackageSourceGateWordPressFunctions.php';
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$rows = ( new InstallationFacts( new ProviderRegistry() ) )->core_configuration();
 		self::assertSame( 'Enabled; source=code; locked', $rows['RAN_BOOSTER_ALLOW_BRANCH_SOURCES'] );
-		self::assertSame( 'Disabled; source=default', $rows['RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES'], 'Each override has its own row.' );
-		self::assertSame( 'Disabled; source=code; locked', $rows['RAN_BOOSTER_ALLOW_DOWNGRADES'] );
+		self::assertArrayNotHasKey( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', $rows );
+		self::assertArrayNotHasKey( 'RAN_BOOSTER_ALLOW_DOWNGRADES', $rows );
 		self::assertSame( 'Configured; value withheld', $rows['RAN_BOOSTER_GITHUB_TOKEN'] );
 		self::assertSame( 'Configured; value withheld', $rows['RAN_BOOSTER_ENCRYPTED_SECRETS_DIR'] );
 		self::assertSame( 'Invalid code value; archive admission refused', $rows['RAN_BOOSTER_MAX_DOWNLOAD_BYTES'] );

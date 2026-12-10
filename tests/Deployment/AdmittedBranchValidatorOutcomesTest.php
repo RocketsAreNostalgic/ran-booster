@@ -77,6 +77,7 @@ final class AdmittedBranchValidatorOutcomesTest extends TestCase {
 				1025 => 'archive_layout_invalid',
 				1026 => 'package_identity_mismatch',
 				1027 => 'archive_path_collision',
+				1028 => 'package_type_mismatch',
 			),
 			self::table()
 		);

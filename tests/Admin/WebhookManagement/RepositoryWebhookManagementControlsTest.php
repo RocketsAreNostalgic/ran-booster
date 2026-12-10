@@ -114,7 +114,10 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		$html         = (string) ob_get_clean();
 		self::assertSame( 'https://fixture-provider.example.test/owner%2Frepo/settings/hooks', $webhooks_url );
 
-		// #974: credential preselection + aria-describedby hint.
+		// #974 + #1445: required label, novalidate form, credential preselection, aria-describedby hint, and hidden ValidityIndicator above hint.
+		self::assertStringContainsString( 'Management credential (required)</label>', $html );
+		self::assertMatchesRegularExpression( '/<form id="repository-webhook-management-form"[^>]*\bnovalidate\b/', $html );
+		self::assertStringContainsString( 'id="repository-webhook-management-saved-credential-error"', $html );
 		self::assertStringContainsString( 'id="repository-webhook-management-saved-credential-hint"', $html );
 		self::assertStringContainsString( 'aria-describedby="repository-webhook-management-saved-credential-hint"', $html );
 		self::assertMatchesRegularExpression( '/<option value="cred_1" selected(?:\s*=\s*[\'"]selected[\'"])?>/', $html );
@@ -416,6 +419,8 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertStringContainsString( 'data-feedback-key="webhook_management_removed"', $removed_html );
 		self::assertStringContainsString( 'data-feedback-summary="Webhook removed from GitHub."', $removed_html );
 		self::assertStringContainsString( 'data-ran-booster-webhook-result="remove"', $removed_html );
+		self::assertMatchesRegularExpression( '~<div class="notice notice-success inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-success"[^>]*data-ran-booster-webhook-result="remove">\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Webhook removed</div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>Webhook removed from GitHub\.</p>\s*</div>\s*<svg class="ran-wp-ui-notice__icon"~', $removed_html );
+		self::assertStringNotContainsString( '<p><strong>Webhook removed</strong></p>', $removed_html );
 
 		// Listening Validate notice: no premature data-feedback-key, carries concise summary for timeout pointer.
 		$since         = '2026-09-05T12:00:00Z';
@@ -438,6 +443,108 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-webhook-listen=', $listen_html );
 		self::assertStringNotContainsString( 'data-feedback-key=', $listen_html );
 		self::assertStringContainsString( 'data-feedback-summary="Ping sent. Reload to check that it arrived."', $listen_html );
+	}
+
+	public function test_missing_credential_roundtrip_renders_validity_indicator_on_select_without_duplicate_notice(): void {
+		$registry = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );
+		$controls = $this->controls(
+			$registry,
+			array(),
+			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_1' ) ),
+			array(
+				'cred_1' => array(
+					'id'        => 'cred_1',
+					'label'     => 'Primary token',
+					'kind'      => 'fine_grained',
+					'source'    => 'file',
+					'immutable' => false,
+				),
+			)
+		);
+		$controls->register();
+
+		$invalid_action = WebhookManagementController::result_nonce_action( 'gh', '101', 'invalid_token', 'upsert', 'failed' );
+		$_GET           = array(
+			'webhook_management_result'         => 'invalid_token',
+			'webhook_management_operation'      => 'upsert',
+			'webhook_management_state'          => 'failed',
+			'webhook_management_provider'       => 'gh',
+			'webhook_management_repository'     => '101',
+			'_ran_booster_webhook_result_nonce' => 'nonce-for-' . hash( 'sha256', $invalid_action ),
+		);
+		ob_start();
+		$controls->render_repository_webhook_setup(
+			'gh',
+			'101',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101',
+			true,
+			'owner/repo'
+		);
+		$html = (string) ob_get_clean();
+
+		$document = new \DOMDocument();
+		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $document );
+
+		$select_nodes = $xpath->query( '//select[@id="repository-webhook-management-saved-credential"]' );
+		self::assertInstanceOf( \DOMNodeList::class, $select_nodes );
+		$select = $select_nodes->item( 0 );
+		self::assertInstanceOf( \DOMElement::class, $select );
+		self::assertSame( 'true', $select->getAttribute( 'aria-invalid' ) );
+		self::assertTrue( $select->hasAttribute( 'autofocus' ) );
+		self::assertSame(
+			'repository-webhook-management-saved-credential-error repository-webhook-management-saved-credential-hint',
+			$select->getAttribute( 'aria-describedby' )
+		);
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//select[@id="repository-webhook-management-saved-credential"]/option[@value="cred_1" and @selected])' ) );
+
+		$indicator_nodes = $xpath->query( '//p[@id="repository-webhook-management-saved-credential-error"]' );
+		self::assertInstanceOf( \DOMNodeList::class, $indicator_nodes );
+		$indicator = $indicator_nodes->item( 0 );
+		self::assertInstanceOf( \DOMElement::class, $indicator );
+		self::assertFalse( $indicator->hasAttribute( 'hidden' ) );
+		self::assertSame( 'ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid', $indicator->getAttribute( 'class' ) );
+		self::assertSame( 'Select one saved credential, then try again.', trim( (string) $xpath->evaluate( 'string(//p[@id="repository-webhook-management-saved-credential-error"])' ) ) );
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//div[contains(@class,"ran-booster-repository-webhook-management__select-action")]/following-sibling::*[1][self::p and @id="repository-webhook-management-saved-credential-error"]/following-sibling::*[1][self::span and @id="repository-webhook-management-saved-credential-hint"])' )
+		);
+		self::assertStringNotContainsString( 'ran-booster-repository-webhook-management__result', $html );
+	}
+
+	public function test_webhook_section_notices_render_heading_in_notice_title_part(): void {
+		$registry = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );
+		$controls = $this->controls( $registry );
+		$render   = new \ReflectionMethod( $controls, 'render_repository_webhook_section' );
+
+		ob_start();
+		$render->invoke(
+			$controls,
+			'<span>Not ready</span>',
+			null,
+			'',
+			'',
+			'',
+			null,
+			array(
+				array(
+					'class'   => 'notice-warning',
+					'heading' => 'Repository confirmation required',
+					'message' => 'Confirm the repository before running webhook setup.',
+					'details' => array( 'No remote changes were made.' ),
+				),
+				array(
+					'class'   => 'notice-warning',
+					'message' => 'Webhook setup is unavailable until Booster can confirm this managed repository.',
+				),
+			)
+		);
+		$html = (string) ob_get_clean();
+
+		self::assertMatchesRegularExpression( '~<div class="notice notice-warning inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Repository confirmation required</div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>Confirm the repository before running webhook setup\.</p>\s*<p>No remote changes were made\.</p>\s*</div><svg class="ran-wp-ui-notice__icon"~', $html );
+		self::assertStringNotContainsString( '<p><strong>Repository confirmation required</strong></p>', $html );
+		self::assertSame( 1, substr_count( $html, 'ran-wp-ui-notice__title' ) );
+		self::assertMatchesRegularExpression( '~<div class="notice notice-warning inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>Webhook setup is unavailable until Booster can confirm this managed repository\.</p>\s*</div><svg class="ran-wp-ui-notice__icon"~', $html );
 	}
 
 	public function test_enqueue_admin_assets_matches_booster_package_submenu_hooks(): void {

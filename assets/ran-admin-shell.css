@@ -22,6 +22,10 @@
 		--wpds-color-stroke-interactive-neutral-strong,
 		#6e6e6e
 	);
+	--ran-admin-shell-nav-hover-indicator: var(
+		--wpds-color-stroke-surface-neutral,
+		#c3c4c7
+	);
 	--ran-admin-shell-hover: var(
 		--wpds-color-background-interactive-neutral-weak-active,
 		#f0f0f1
@@ -53,7 +57,11 @@
 	--ran-admin-shell-text: #f6f7f7;
 	--ran-admin-shell-muted: #c3c4c7;
 	--ran-admin-shell-stroke: #73849e;
-	--ran-admin-shell-nav-indicator: #c3c4c7;
+	--ran-admin-shell-nav-indicator: var(
+		--ran-admin-shell-page-surface,
+		#f0f0f1
+	);
+	--ran-admin-shell-nav-hover-indicator: #73849e;
 	--ran-admin-shell-hover: #243b67;
 	--ran-admin-shell-focus: #8cafff;
 	--ran-admin-shell-action-text: #f6f7f7;
@@ -73,10 +81,14 @@ body.admin-bar .ran-admin-shell {
 	margin-block-start: 20px;
 }
 
-/* Opt-in native notice destination; empty or hidden output reserves no space. */
+/* Opt-in native notice destination; empty or hidden output reserves no space.
+ * Global notices share core's .wrap inline inset; the destination never takes
+ * .wrap's top margin. */
 .ran-admin-shell-notices {
 	clear: both;
 	display: flow-root;
+	margin-block: 0;
+	margin-inline: 2px 20px;
 }
 
 .ran-admin-shell-notices > .wp-header-end {
@@ -88,6 +100,18 @@ body.admin-bar .ran-admin-shell {
 .ran-admin-shell-notices > :is(div.notice, div.updated, div.error) {
 	clear: both;
 	margin-block-end: 20px;
+}
+
+/* Core keeps its update nag inset; other notices before the destination match it. */
+#wpbody-content
+	> :is(div.notice, div.updated, div.error):not(.update-nag, #update-nag):has(
+		~ .ran-admin-shell-notices
+	) {
+	margin-inline: 2px 20px;
+}
+
+.ran-admin-shell-notices > :is(div.notice, div.updated, div.error) {
+	margin-inline: 0;
 }
 
 .ran-admin-shell *,
@@ -265,6 +289,10 @@ body.admin-bar .ran-admin-shell {
 		--ran-admin-shell-nav-indicator,
 		var(--wp-admin-theme-color, #3858e9)
 	);
+	--ran-section-indicator-hover-color: var(
+		--ran-admin-shell-nav-hover-indicator,
+		var(--wpds-color-stroke-surface-neutral-strong, #8d8d8d)
+	);
 	--ran-section-focus-color: var(
 		--ran-admin-shell-focus,
 		var(--wp-admin-theme-color, #3858e9)
@@ -397,6 +425,7 @@ body.admin-bar .ran-admin-shell {
 	.ran-section-navigation,
 	.ran-admin-shell__breadcrumb a {
 		--ran-section-indicator-color: CanvasText;
+		--ran-section-indicator-hover-color: Highlight;
 		--ran-section-focus-color: Highlight;
 	}
 }
@@ -405,6 +434,17 @@ body.admin-bar .ran-admin-shell {
 	background: transparent;
 	color: inherit;
 	text-decoration: none;
+}
+
+@media (hover: hover) {
+	.ran-admin-shell__navigation > a:not([aria-current="page"]):hover {
+		border-block-end-color: var(--ran-admin-shell-nav-hover-indicator);
+	}
+
+	.ran-section-navigation
+		.ran-section-navigation__link:not([aria-current="page"]):hover {
+		border-block-end-color: var(--ran-section-indicator-hover-color);
+	}
 }
 
 .ran-admin-shell__breadcrumb a:hover {
@@ -469,6 +509,15 @@ body.admin-bar .ran-admin-shell {
 		margin-inline-start: -10px;
 	}
 
+	.ran-admin-shell-notices,
+	#wpbody-content
+		> :is(div.notice, div.updated, div.error):not(
+			.update-nag,
+			#update-nag
+		):has(~ .ran-admin-shell-notices) {
+		margin-inline: 0 12px;
+	}
+
 	body.admin-bar .ran-admin-shell {
 		top: 46px;
 	}
@@ -503,6 +552,7 @@ body.admin-bar .ran-admin-shell {
 		--ran-admin-shell-stroke: CanvasText;
 		--ran-admin-shell-nav-divider: CanvasText;
 		--ran-admin-shell-nav-indicator: CanvasText;
+		--ran-admin-shell-nav-hover-indicator: Highlight;
 		--ran-admin-shell-hover: Highlight;
 		--ran-admin-shell-focus: Highlight;
 		--ran-admin-shell-action-text: ButtonText;

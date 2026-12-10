@@ -425,12 +425,15 @@ final class InstallSubfolderValidationTest extends TestCase {
 		$html = $this->render_create_form( $type, $subdirectory, $branch );
 
 		self::assertStringContainsString( 'open data-ran-booster-force-open', $html );
+		self::assertStringContainsString( 'data-ran-booster-ui-disclosure="package-branch-advanced"', $html );
+		self::assertStringContainsString( 'data-ran-booster-repository-found="1"', $html );
+		self::assertStringContainsString( 'data-ran-booster-install-summary', $html );
 		self::assertMatchesRegularExpression(
 			'/<input[^>]*id="ran-booster-repository-subdirectory"[^>]*aria-describedby="ran-booster-repository-subdirectory-error ran-booster-repository-subdirectory-help"[^>]*aria-invalid="true"[^>]*autofocus/',
 			$html
 		);
 		self::assertStringContainsString(
-			'<p id="ran-booster-repository-subdirectory-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid">' . NoticeIcon::validity_error_markup() . '<span>' . esc_html( $expected_message ) . '</span></p>',
+			'<p id="ran-booster-repository-subdirectory-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="subdirectory">' . NoticeIcon::validity_error_markup() . '<span>' . esc_html( $expected_message ) . '</span></p>',
 			$html
 		);
 		self::assertStringNotContainsString( 'The repository root contains:', $html );
@@ -452,6 +455,54 @@ final class InstallSubfolderValidationTest extends TestCase {
 		self::assertStringNotContainsString( 'ran-booster-repository-subdirectory-error', $clean_html );
 		self::assertStringNotContainsString( 'aria-invalid', $clean_html );
 		self::assertStringNotContainsString( 'autofocus', $clean_html );
+	}
+
+	/** @return iterable<string, array{string, string, array<string, string>, string}> */
+	public static function other_package_type_cases(): iterable {
+		$theme  = "/*\nTheme Name: Starter\nVersion: 1.0.0\n*/\n";
+		$plugin = "<?php\n/*\nPlugin Name: Forms\nVersion: 1.0.0\n*/\n";
+		yield 'theme repository on Install a plugin' => array( 'plugin', '', array( 'repo-main/style.css' => $theme ), 'This repository holds a theme. Install it from <a href="https://example.test/wp-admin/admin.php?page=ran-booster-themes-create&amp;provider=gh&amp;return_repository=owner%2Fexample-repo">Install a theme</a>.' );
+		yield 'theme subfolder on Install a plugin' => array( 'plugin', 'themes/starter', array( 'repo-main/themes/starter/style.css' => $theme ), 'This repository holds a theme. Install it from <a href="https://example.test/wp-admin/admin.php?page=ran-booster-themes-create&amp;provider=gh&amp;return_repository=owner%2Fexample-repo">Install a theme</a>.' );
+		yield 'plugin repository on Install a theme' => array( 'theme', '', array( 'repo-main/forms.php' => $plugin ), 'This repository holds a plugin. Install it from <a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create&amp;provider=gh&amp;return_repository=owner%2Fexample-repo">Install a plugin</a>.' );
+		yield 'plugin subfolder on Install a theme' => array( 'theme', 'plugins/forms', array( 'repo-main/plugins/forms/forms.php' => $plugin ), 'This repository holds a plugin. Install it from <a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create&amp;provider=gh&amp;return_repository=owner%2Fexample-repo">Install a plugin</a>.' );
+	}
+
+	/**
+	 * #1534: the other type is named, with a link to its Install form, instead of the #928 subfolder field error.
+	 *
+	 * @param array<string, string> $entries
+	 */
+	#[DataProvider( 'other_package_type_cases' )]
+	public function test_an_archive_of_the_other_package_type_links_its_install_form_instead_of_a_field_error(
+		string $type,
+		string $subdirectory,
+		array $entries,
+		string $expected
+	): void {
+		$state      = $this->coordinator_state();
+		$controller = $this->controller_for( $this->validating_coordinator( $this->create_zip( $entries ), $state ) );
+		$messages   = array();
+
+		$result = $controller->perform(
+			$this->stub_dashboard(),
+			'install-' . $type,
+			$this->install_request( $type, $subdirectory, 'main' ),
+			array(),
+			static function ( mixed $message ) use ( &$messages ): void {
+				$messages[] = $message;
+			}
+		);
+
+		self::assertFalse( $result );
+		self::assertSame( 0, $state['installed_count'] );
+		self::assertSame( DeploymentOutcome::CODE_PACKAGE_TYPE_MISMATCH, $state['last_outcome_code'] );
+		self::assertNull( ( 'plugin' === $type ? PackagePagePresenter::plugin() : PackagePagePresenter::theme() )->take_install_subdirectory_error() );
+		self::assertCount( 1, $messages );
+		self::assertIsArray( $messages[0] );
+		self::assertSame( 'ran_booster_deployment_failed', $messages[0]['code'] ?? null );
+		self::assertIsString( $messages[0]['message'] ?? null );
+		self::assertStringStartsWith( $expected . ' Reference: <code>', $messages[0]['message'] );
+		self::assertStringNotContainsString( 'has no ' . $type . ' header', $messages[0]['message'] );
 	}
 
 	public function test_typed_path_and_branch_with_html_characters_are_safely_escaped(): void {
@@ -553,9 +604,77 @@ final class InstallSubfolderValidationTest extends TestCase {
 
 		self::assertStringNotContainsString( '.ran-booster-validity-indicator', $primitives );
 		self::assertStringContainsString( 'margin-block: var(--wpds-dimension-gap-sm) 0;', $primitives );
-		self::assertStringContainsString( '#ran-booster-repository-subdirectory[aria-invalid="true"]', $primitives );
+		self::assertMatchesRegularExpression( '/\.ran-booster-admin\s+\.ran-booster-settings-field\s+:is\(input, select, textarea\)\[aria-invalid="true"\]/', $primitives );
 		self::assertStringContainsString( 'border-color: var(--wpds-color-stroke-interactive-error);', $primitives );
 		self::assertStringContainsString( 'border-color: var(--wpds-color-stroke-interactive-error-active);', $primitives );
+	}
+
+	public function test_initial_create_form_renders_two_column_install_summary_and_gated_source_cards(): void {
+		$package_view              = PackagePagePresenter::plugin();
+		$explicit_provider         = false;
+		$open_repository_picker    = false;
+		$package_provider_settings = array(
+			'default_provider' => 'gh',
+			'providers'        => array(
+				array(
+					'code'                       => 'gh',
+					'label'                      => 'GitHub',
+					'owner_label'                => 'Owner',
+					'repository_url_base'        => 'https://github.com/',
+					'credentials_url'            => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh',
+					'available'                  => true,
+					'browse'                     => true,
+					'credentialed_public_browse' => false,
+					'provider_default_public_lookup_profile' => false,
+					'deploy'                     => true,
+					'webhooks'                   => true,
+					'default_credential_id'      => '',
+					'public_lookup'              => null,
+					'credential_profiles'        => array(),
+				),
+			),
+		);
+		$package_source            = array(
+			'choices'           => $package_view->get_source_choice_defaults( 'https://example.test/wp-admin/admin.php', false, 'create' ),
+			'advanced_sections' => array(),
+			'advanced_summary'  => 'Branch · repository default',
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-ran-booster-repository-found="0"', $html );
+		self::assertStringContainsString( '<h3 id="ran-booster-package-configuration-heading" class="ran-booster-section__title">Repository</h3>', $html );
+		self::assertStringContainsString( '<section id="ran-booster-advanced-source-settings" class="ran-booster-settings-section ran-booster-package-source-section" aria-labelledby="ran-booster-package-source-heading">', $html );
+		self::assertStringContainsString( '<h3 id="ran-booster-package-operation-heading" class="ran-booster-section__title">Updates</h3>', $html );
+		self::assertStringContainsString( 'aria-labelledby="ran-booster-package-operation-heading"', $html );
+		self::assertStringContainsString( '<p class="ran-booster-package-source__guidance" data-ran-booster-source-repository-guidance>Choose a source once the repository is found.</p>', $html );
+		self::assertStringContainsString( 'Install from published releases.', $html );
+		self::assertStringContainsString( 'Follows the repository&#039;s default branch.', $html );
+		self::assertStringContainsString( 'Installs the files as committed. Booster runs no build steps, so built assets must be committed, or you will need to trigger this process manually.', $html );
+		self::assertStringNotContainsString( 'aria-pressed="true"', $html );
+		self::assertStringNotContainsString( 'is-selected', $html );
+		self::assertStringNotContainsString( ' title="', $html );
+		self::assertStringContainsString( 'data-ran-booster-source-badge hidden', $html );
+		self::assertStringContainsString( 'data-ran-booster-ui-disclosure="package-branch-advanced"', $html );
+		self::assertStringContainsString( 'Advanced: branch and subfolder', $html );
+		self::assertStringNotContainsString( 'open data-ran-booster-force-open', $html );
+		self::assertStringContainsString( 'data-ran-booster-branch-link-choice', $html );
+		self::assertStringContainsString( 'data-ran-booster-release-install-error', $html );
+		self::assertStringContainsString( '<aside class="ran-booster-package-summary ran-booster-summary-grid ran-booster-summary-grid--standalone" aria-label="Install summary" data-ran-booster-install-summary>', $html );
+		self::assertStringContainsString( '<div data-ran-booster-install-summary-repository hidden>', $html );
+		self::assertStringContainsString( '<div data-ran-booster-install-summary-source hidden>', $html );
+		self::assertStringContainsString( 'data-ran-booster-install-summary-updates-badge><span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-informational-intent" data-ran-booster-badge data-ran-booster-badge-intent="informational">Manual</span>', $html );
+		self::assertStringContainsString( 'data-ran-booster-install-summary-wordpress-badge><span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">Inactive</span>', $html );
+		self::assertStringContainsString( 'Activate it after installing.', $html );
+
+		// Branch card is ordered before Releases in create mode.
+		$branch_pos   = strpos( $html, 'data-ran-booster-source-choice="branch"' );
+		$releases_pos = strpos( $html, 'data-ran-booster-source-choice="release_asset"' );
+		self::assertIsInt( $branch_pos );
+		self::assertIsInt( $releases_pos );
+		self::assertLessThan( $releases_pos, $branch_pos );
 	}
 
 	/** @return array{downloads: int, installed_count: int, last_outcome_code: string|null} */

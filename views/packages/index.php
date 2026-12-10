@@ -171,7 +171,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 					$unavailable_review_url = add_query_arg(
 						array(
 							'page'    => $package_view->get_page_slug(),
-							'package' => $unavailable_identifier,
+							'package' => rawurlencode( $unavailable_identifier ),
 						) + array_map( 'rawurlencode', $package_return_args ?? array() ),
 						$package_admin_url
 					);
@@ -389,7 +389,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 		>
 			<th scope="row" rowspan="2" class="check-column hide-if-no-js">
 				<?php $package_checkbox_id = 'ran-booster-select-' . $package_view->get_type() . '-' . $package_row_number; ?>
-				<input id="<?php echo esc_attr( $package_checkbox_id ); ?>" type="checkbox" name="ran_booster[identifiers][]" value="<?php echo esc_attr( $package_identifier ); ?>" form="<?php echo esc_attr( $bulk_form_id ); ?>" data-ran-booster-package-checkbox data-ran-booster-branch-reinstall-eligible="<?php echo esc_attr( ( ! $release_managed && ! $row['reinstall_needs_attention'] ) ? '1' : '0' ); ?>">
+				<input id="<?php echo esc_attr( $package_checkbox_id ); ?>" type="checkbox" name="ran_booster[identifiers][]" value="<?php echo htmlspecialchars( $package_identifier, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like package identifiers such as my-plugin/a&amp;b.php or repo&#65;id survive browser attribute round-trip. ?>" form="<?php echo esc_attr( $bulk_form_id ); ?>" data-ran-booster-package-checkbox data-ran-booster-branch-reinstall-eligible="<?php echo esc_attr( ( ! $release_managed && ! $row['reinstall_needs_attention'] ) ? '1' : '0' ); ?>">
 				<input type="hidden" name="ran_booster[adoption_tokens][<?php echo esc_attr( hash( 'sha256', $package_identifier ) ); ?>]" value="<?php echo esc_attr( \RAN\AdoptionIdentity::of( $package ) ?? '' ); ?>" form="<?php echo esc_attr( $bulk_form_id ); ?>">
 				<label class="screen-reader-text" for="<?php echo esc_attr( $package_checkbox_id ); ?>"><?php echo esc_html( sprintf( /* translators: %s is a package name. */ __( 'Select %s', 'ran-booster' ), $package->name ) ); ?></label>
 			</th>
@@ -447,6 +447,9 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 					?>
 				</p>
 				<p class="ran-booster-package-row__status-line"><?php echo true === $row['status_line_html'] ? wp_kses_post( (string) $row['status_line'] ) : esc_html( (string) $row['status_line'] ); ?></p>
+				<?php if ( $release_managed && is_array( $row['release_not_immutable_warning'] ?? null ) ) { ?>
+					<p class="ran-booster-package-row__status-line" data-ran-booster-release-not-immutable-warning><?php echo esc_html( (string) $row['release_not_immutable_warning']['message'] ); ?> <a href="<?php echo esc_url( (string) $row['release_not_immutable_warning']['docs_url'] ); ?>" target="_blank" rel="noopener noreferrer"><?php echo esc_html( (string) $row['release_not_immutable_warning']['docs_label'] ); ?> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></a></p>
+				<?php } ?>
 				<?php if ( ! $release_managed && '' !== (string) $row['paused_status_line'] ) { ?>
 					<p class="ran-booster-package-row__status-line" data-ran-booster-paused-status hidden><?php echo wp_kses_post( (string) $row['paused_status_line'] ); ?></p>
 				<?php } ?>
@@ -460,7 +463,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 							<?php \RAN\Admin\Component\NonceField::print( $package_view->get_action( 'update' ) ); ?>
 							<input type="hidden" name="ran_booster[action]" value="<?php echo esc_attr( $package_view->get_action( 'update' ) ); ?>">
 							<input type="hidden" name="ran_booster[repository]" value="<?php echo esc_attr( (string) $package->repository ); ?>">
-							<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo esc_attr( $package_identifier ); ?>">
+							<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo htmlspecialchars( $package_identifier, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like package identifiers such as my-plugin/a&amp;b.php or repo&#65;id survive browser attribute round-trip. ?>">
 							<?php require __DIR__ . '/expected-package.php'; ?>
 							<span class="ran-booster-reason-tooltip"<?php echo true === $row['reinstall_disabled'] ? ' data-ran-booster-reason-tooltip' : ''; ?>>
 								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() . ' button-update-package' . ( true === $row['reinstall_in_progress'] ? ' ran-booster-update-is-active' : '' ) ); ?>" <?php disabled( true === $row['reinstall_disabled'] ); ?> aria-disabled="<?php echo true === $row['reinstall_disabled'] ? 'true' : 'false'; ?>"<?php echo true === $row['reinstall_disabled'] ? ' title="' . esc_attr( (string) $row['reinstall_reason'] ) . '" aria-describedby="' . esc_attr( $reinstall_reason_id ) . '"' : ''; ?> data-ran-booster-update-button data-idle-label="<?php echo esc_attr( $idle_update_label ); ?>" data-update-can-run="<?php echo esc_attr( true === $row['reinstall_can_run'] ? '1' : '0' ); ?>" data-reinstall-confirm-title="<?php echo esc_attr( (string) $row['reinstall_confirm_title'] ); ?>" data-reinstall-confirm-context="<?php echo esc_attr( (string) $row['reinstall_confirm_context'] ); ?>" data-reinstall-confirm-action="<?php esc_attr_e( 'Reinstall', 'ran-booster' ); ?>" data-reinstall-confirm-message="<?php esc_attr_e( 'Reinstalling replaces the files with the latest commit and overwrites local changes.', 'ran-booster' ); ?>"<?php echo true === $row['reinstall_in_progress'] ? ' aria-busy="true" data-ran-booster-settled-reason="' . esc_attr( (string) $row['reinstall_settled_reason'] ) . '"' : ''; ?>>

@@ -6,6 +6,8 @@ namespace RAN\Tests\RepositoryProvider;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RAN\RepositoryProvider\Admin\MetadataRules;
+use RAN\RepositoryProvider\Admin\ProviderSetupMetadata;
 use RAN\RepositoryProvider\ArchiveRequest;
 use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
 use RAN\RepositoryProvider\PreparedArchive;
@@ -30,6 +32,8 @@ use RAN\RepositoryProvider\RepositoryReleaseMetadata;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTargetStatus;
+use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquirer;
+use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquisition;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
@@ -149,6 +153,106 @@ final class ProviderContractsTest extends TestCase {
 		self::assertSame( array( $candidate ), $list->candidates );
 		self::assertSame( '42', $candidate->provider_release_id );
 		self::assertSame( array( 'example-1.2.3+build.zip', $long_asset_name ), $candidate->expected_asset_names );
+		self::assertNull( $candidate->publication_immutable );
+		self::assertNull( $candidate->provenance_verified );
+	}
+
+	public function test_release_candidate_and_inspection_preserve_nullable_immutability_facts(): void {
+		$states = array( null, false, true );
+		foreach ( $states as $publication_immutable ) {
+			foreach ( $states as $provenance_verified ) {
+				$candidate  = new RepositoryReleaseCandidate(
+					'42',
+					'v1.2.3',
+					'1.2.3',
+					false,
+					'2026-08-17T12:00:00Z',
+					array( 'example-1.2.3.zip' ),
+					'asset-42',
+					str_repeat( 'a', 64 ),
+					$publication_immutable,
+					$provenance_verified
+				);
+				$inspection = new RepositoryReleaseInspection(
+					'42',
+					'v1.2.3',
+					'1.2.3',
+					str_repeat( 'a', 40 ),
+					'example-plugin',
+					'example.php',
+					'provider:v2:0123456789abcdef',
+					'asset-42',
+					str_repeat( 'a', 64 ),
+					$publication_immutable,
+					$provenance_verified
+				);
+
+				self::assertSame( $publication_immutable, $candidate->publication_immutable );
+				self::assertSame( $provenance_verified, $candidate->provenance_verified );
+				self::assertSame( $publication_immutable, $inspection->publication_immutable );
+				self::assertSame( $provenance_verified, $inspection->provenance_verified );
+			}
+		}
+	}
+
+	public function test_release_candidate_immutability_facts_agree_with_updater_automatic_eligibility(): void {
+		require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/runtime.php';
+
+		$updater_class  = new \ReflectionClass( \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::class );
+		$updater_method = $updater_class->getMethod( 'automatic_eligible' );
+		$updater        = $updater_class->newInstanceWithoutConstructor();
+		$updater_class->getProperty( 'policy' )->setValue( $updater, 'automatic' );
+
+		foreach ( array( false, true ) as $publication_immutable ) {
+			foreach ( array( false, true ) as $provenance_verified ) {
+				$candidate  = new RepositoryReleaseCandidate(
+					'42',
+					'v1.2.3',
+					'1.2.3',
+					false,
+					'2026-08-17T12:00:00Z',
+					array( 'example-1.2.3.zip' ),
+					'asset-42',
+					str_repeat( 'a', 64 ),
+					$publication_immutable,
+					$provenance_verified
+				);
+				$descriptor = \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor::create(
+					array(
+						'artifact_filename'          => 'example-1.2.3.zip',
+						'artifact_identity'          => 'asset-42',
+						'artifact_sha256'            => str_repeat( 'a', 64 ),
+						'artifact_size'              => 1024,
+						'assurance_facts'            => array(
+							'exact_artifact_identity'    => true,
+							'exact_commit_identity'      => true,
+							'exact_reacquisition_supported' => true,
+							'exact_release_identity'     => true,
+							'provenance_verified'        => (bool) $candidate->provenance_verified,
+							'publication_immutable'      => (bool) $candidate->publication_immutable,
+							'repository_identity_stable' => true,
+							'trusted_digest_source'      => true,
+						),
+						'canonical_update_uri'       => 'https://github.com/owner/example',
+						'channel'                    => 'stable',
+						'commit_identity'            => str_repeat( 'b', 40 ),
+						'installed_package_identity' => 'example/example.php',
+						'prerelease'                 => false,
+						'provider_code'              => 'github',
+						'release_identity'           => $candidate->provider_release_id,
+						'repository_identity'        => '123456',
+						'repository_locator'         => 'owner/example',
+						'tag'                        => $candidate->tag,
+						'target_type'                => 'plugin',
+						'version'                    => $candidate->version,
+					)
+				);
+
+				$updater_eligible = $updater_method->invoke( $updater, $descriptor );
+				$expected         = true === $candidate->publication_immutable && true === $candidate->provenance_verified;
+				self::assertSame( $expected, $updater_eligible );
+			}
+		}
 	}
 
 	public function test_release_listing_metadata_is_optional_and_preserves_unknown_search_state(): void {
@@ -531,6 +635,54 @@ final class ProviderContractsTest extends TestCase {
 		}
 	}
 
+	public function test_release_one_shot_acquisition_is_an_additive_typed_capability_and_readonly_value(): void {
+		self::assertTrue( ( new \ReflectionClass( RepositoryReleaseOneShotAcquirer::class ) )->isSubclassOf( \RAN\Provider\ProviderCapability::class ) );
+		self::assertSame( array( 'acquire_release_one_shot' ), get_class_methods( RepositoryReleaseOneShotAcquirer::class ) );
+
+		$method     = new \ReflectionMethod( RepositoryReleaseOneShotAcquirer::class, 'acquire_release_one_shot' );
+		$parameters = $method->getParameters();
+		self::assertSame( RepositoryReleaseOneShotAcquisition::class, (string) $method->getReturnType() );
+		self::assertSame(
+			array( 'package_type', 'repository', 'provider_release_id', 'tag', 'channel' ),
+			array_map( static fn ( \ReflectionParameter $parameter ): string => $parameter->name, $parameters )
+		);
+		self::assertSame( RepositoryReference::class, (string) $parameters[1]->getType() );
+		foreach ( array( 0, 2, 3, 4 ) as $index ) {
+			self::assertSame( 'string', (string) $parameters[ $index ]->getType() );
+		}
+
+		$value_class = new \ReflectionClass( RepositoryReleaseOneShotAcquisition::class );
+		self::assertTrue( $value_class->isFinal() );
+		self::assertTrue( $value_class->isReadOnly() );
+		self::assertSame(
+			array( 'inspection', 'artifact' ),
+			array_map(
+				static fn ( \ReflectionProperty $property ): string => $property->name,
+				$value_class->getProperties( \ReflectionProperty::IS_PUBLIC )
+			)
+		);
+		self::assertSame( RepositoryReleaseInspection::class, (string) $value_class->getProperty( 'inspection' )->getType() );
+		self::assertSame( RepositoryReleaseArtifact::class, (string) $value_class->getProperty( 'artifact' )->getType() );
+
+		$inspection = new RepositoryReleaseInspection(
+			'42',
+			'v1.2.3',
+			'1.2.3',
+			str_repeat( 'a', 40 ),
+			'example',
+			'example.php',
+			'v2:' . str_repeat( 'b', 64 ),
+			'asset-42',
+			str_repeat( 'c', 64 ),
+			true,
+			true
+		);
+		$artifact   = $this->createStub( RepositoryReleaseArtifact::class );
+		$acquired   = new RepositoryReleaseOneShotAcquisition( $inspection, $artifact );
+		self::assertSame( $inspection, $acquired->inspection );
+		self::assertSame( $artifact, $acquired->artifact );
+	}
+
 	public function test_release_artifact_is_one_shot_and_path_free(): void {
 		self::assertTrue( interface_exists( RepositoryReleaseArtifact::class ) );
 		$methods = get_class_methods( RepositoryReleaseArtifact::class );
@@ -549,21 +701,46 @@ final class ProviderContractsTest extends TestCase {
 		$rejection = RepositoryReleaseAcquisitionRejected::invalid_release();
 
 		self::assertSame( RepositoryReleaseAcquisitionRejected::INVALID_RELEASE, $rejection->reason );
+		self::assertNull( $rejection->detail );
 		self::assertSame(
 			RepositoryReleaseAcquisitionRejected::CLEANUP_FAILED,
 			RepositoryReleaseAcquisitionRejected::cleanup_failed()->reason
 		);
+		self::assertNull( RepositoryReleaseAcquisitionRejected::cleanup_failed()->detail );
 		self::assertSame( RepositoryReleaseAcquisitionRejected::CHANGED, RepositoryReleaseAcquisitionRejected::changed()->reason );
+		self::assertNull( RepositoryReleaseAcquisitionRejected::changed()->detail );
+		self::assertSame( RepositoryReleaseAcquisitionRejected::INCOMPATIBLE, RepositoryReleaseAcquisitionRejected::incompatible()->reason );
 		self::assertSame(
 			array(
 				'INVALID_RELEASE' => 'invalid_release',
 				'CLEANUP_FAILED'  => 'cleanup_failed',
 				'CHANGED'         => 'release_changed',
+				'INCOMPATIBLE'    => 'incompatible',
 			),
 			( new \ReflectionClass( RepositoryReleaseAcquisitionRejected::class ) )->getConstants()
 		);
 		self::assertTrue(
 			( new \ReflectionClass( RepositoryReleaseAcquisitionRejected::class ) )->getConstructor()?->isPrivate()
+		);
+	}
+
+	public function test_release_acquisition_rejection_detail_is_optional_bounded_and_scoped(): void {
+		$release_failure   = new \RAN\RepositoryProvider\ProviderFailure( 'package_asset_missing' );
+		$rate_failure      = new \RAN\RepositoryProvider\ProviderFailure( 'rate_limited', 429 );
+		$with_release_fail = RepositoryReleaseAcquisitionRejected::incompatible( 'package_header_missing', $release_failure );
+		$with_rate_fail    = RepositoryReleaseAcquisitionRejected::incompatible( 'package_header_missing', $rate_failure );
+
+		self::assertNull( RepositoryReleaseAcquisitionRejected::incompatible()->detail );
+		self::assertSame( 'package_header_missing', $with_release_fail->detail );
+		self::assertSame( $release_failure, $with_release_fail->failure );
+		self::assertNull( $with_rate_fail->failure );
+		self::assertSame( 'a' . str_repeat( 'b', 63 ), RepositoryReleaseAcquisitionRejected::incompatible( 'a' . str_repeat( 'b', 63 ) )->detail );
+		foreach ( array( '', 'Upper', 'package-header', '1abc', "abc\n", 'a' . str_repeat( 'b', 64 ), "caf\u{e9}" ) as $malformed ) {
+			self::assertNull( RepositoryReleaseAcquisitionRejected::incompatible( $malformed )->detail, $malformed );
+		}
+		self::assertSame(
+			RepositoryReleaseAcquisitionRejected::INCOMPATIBLE,
+			$with_release_fail->reason
 		);
 	}
 
@@ -581,8 +758,10 @@ final class ProviderContractsTest extends TestCase {
 		self::assertSame( 'release:42', $inspection->provider_release_id );
 		self::assertSame( 'commit:0123456789abcdef', $inspection->provider_commit_id );
 		self::assertSame( 'provider:v2:0123456789abcdef', $inspection->fingerprint );
+		self::assertNull( $inspection->publication_immutable );
+		self::assertNull( $inspection->provenance_verified );
 		self::assertSame(
-			array( 'provider_release_id', 'tag', 'version', 'provider_commit_id', 'package_root', 'main_file', 'fingerprint', 'artifact_identity', 'artifact_sha256' ),
+			array( 'provider_release_id', 'tag', 'version', 'provider_commit_id', 'package_root', 'main_file', 'fingerprint', 'artifact_identity', 'artifact_sha256', 'publication_immutable', 'provenance_verified' ),
 			array_map(
 				static fn ( \ReflectionProperty $property ): string => $property->name,
 				( new \ReflectionClass( RepositoryReleaseInspection::class ) )->getProperties( \ReflectionProperty::IS_PUBLIC )
@@ -676,6 +855,82 @@ final class ProviderContractsTest extends TestCase {
 				( new \ReflectionMethod( RepositoryReleaseMetadata::class, 'release_details_url' ) )->getParameters()
 			)
 		);
+	}
+
+	public function test_provider_setup_metadata_supports_optional_bounded_credential_hints(): void {
+		$links   = array(
+			array(
+				'label' => 'Tokens',
+				'url'   => 'https://example.test/tokens',
+			),
+		);
+		$default = new ProviderSetupMetadata(
+			'Create a read-only token.',
+			$links,
+			'Repository settings',
+			'Push',
+			'https://example.test/webhooks',
+			'https://example.test/deliveries'
+		);
+
+		self::assertNull( $default->credential_example );
+		self::assertNull( $default->credential_permission_hint );
+
+		$with_hints = new ProviderSetupMetadata(
+			'Create a read-only token.',
+			$links,
+			'Repository settings',
+			'Push',
+			'https://example.test/webhooks',
+			'https://example.test/deliveries',
+			' a personal access token ',
+			' Reads the repository. Needs Contents: read. '
+		);
+
+		self::assertSame( 'a personal access token', $with_hints->credential_example );
+		self::assertSame( 'Reads the repository. Needs Contents: read.', $with_hints->credential_permission_hint );
+
+		$invalid_values = array(
+			'',
+			'   ',
+			"line one\nline two",
+			"bad\x00value",
+			str_repeat( 'a', MetadataRules::DETAIL_LENGTH + 1 ),
+		);
+
+		foreach ( $invalid_values as $invalid ) {
+			try {
+				new ProviderSetupMetadata(
+					'Create a read-only token.',
+					$links,
+					'Repository settings',
+					'Push',
+					'https://example.test/webhooks',
+					'https://example.test/deliveries',
+					$invalid,
+					null
+				);
+				self::fail( 'Invalid credential_example must be rejected.' );
+			} catch ( \InvalidArgumentException ) {
+				self::addToAssertionCount( 1 );
+			}
+
+			try {
+				new ProviderSetupMetadata(
+					'Create a read-only token.',
+					$links,
+					'Repository settings',
+					'Push',
+					'https://example.test/webhooks',
+					'https://example.test/deliveries',
+					null,
+					$invalid
+				);
+				self::fail( 'Invalid credential_permission_hint must be rejected.' );
+			} catch ( \InvalidArgumentException ) {
+				self::addToAssertionCount( 1 );
+			}
+		}
 	}
 
 	public function test_repository_provider_has_the_exact_mandatory_api_four_surface(): void {

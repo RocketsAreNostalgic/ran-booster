@@ -14,12 +14,12 @@ $recovery_url         = add_query_arg(
 	array(
 		'page'            => $package_view->get_page_slug(),
 		'recovery'        => '1',
-		'recovery_target' => $recovery_identifier,
+		'recovery_target' => rawurlencode( $recovery_identifier ),
 	),
 	$package_view->get_admin_url()
 );
 $package_list_url     = add_query_arg( 'page', $package_view->get_page_slug(), $package_view->get_admin_url() );
-$package_settings_url = add_query_arg( 'package', $recovery_identifier, $package_list_url );
+$package_settings_url = add_query_arg( 'package', rawurlencode( $recovery_identifier ), $package_list_url );
 $troubleshooting_url  = add_query_arg(
 	array(
 		'page' => 'ran-booster',
@@ -84,9 +84,9 @@ $troubleshooting_url  = add_query_arg(
 				<?php if ( $recovery_unregistered ) { ?>
 					<input type="hidden" name="ran_booster[recovery_mode]" value="unregistered">
 				<?php } ?>
-				<input type="hidden" name="ran_booster[identifier]" value="<?php echo esc_attr( $recovery_identifier ); ?>">
+				<input type="hidden" name="ran_booster[identifier]" value="<?php echo htmlspecialchars( $recovery_identifier, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like package identifiers such as my-plugin/a&amp;b.php or repo&#65;id survive browser attribute round-trip. ?>">
 				<?php foreach ( $recovery_fields as $confirmation_field ) { ?>
-					<input type="hidden" name="ran_booster[<?php echo esc_attr( $confirmation_field ); ?>]" value="<?php echo esc_attr( (string) ( $recovery_confirmation[ $confirmation_field ] ?? '' ) ); ?>">
+					<input type="hidden" name="ran_booster[<?php echo esc_attr( $confirmation_field ); ?>]" value="<?php echo htmlspecialchars( (string) ( $recovery_confirmation[ $confirmation_field ] ?? '' ), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like recovery confirmation values survive browser attribute round-trip. ?>">
 				<?php } ?>
 				<p><label><input type="checkbox" name="ran_booster[confirm_package_removal]" value="1" required> <?php echo esc_html( sprintf( $recovery_checkbox_label, $recovery_name ) ); ?></label></p>
 				<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Stopping…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Stopping management. This can take a few seconds.', 'ran-booster' ) ); ?>"><?php echo esc_html( sprintf( /* translators: %s is the installed package name. */ _x( 'Stop managing %s', 'installed package name', 'ran-booster' ), $recovery_name ) ); ?></button>

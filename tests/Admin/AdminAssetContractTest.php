@@ -89,9 +89,10 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringNotContainsString( '.ran-booster-admin .ran-booster-activity__table', $css );
 
 		self::assertStringContainsString( '.ran-booster-dialog {', $css );
-		self::assertStringContainsString( "\n.ran-booster-repository-picker-modal {", $css );
-		self::assertStringContainsString( "\n.ran-booster-repository-picker-portal {", $css );
-		self::assertStringContainsString( "\nbody.ran-booster-repository-picker-open {", $css );
+		self::assertStringContainsString( '.ran-booster-repository-picker {', $css );
+		self::assertStringNotContainsString( '.ran-booster-repository-picker-modal', $css );
+		self::assertStringNotContainsString( '.ran-booster-repository-picker-portal', $css );
+		self::assertStringNotContainsString( 'body.ran-booster-repository-picker-open', $css );
 		self::assertStringContainsString( 'overflow: hidden;', $css );
 	}
 
@@ -343,11 +344,10 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( 'min-block-size: var(--ran-booster-space-24);', $block_rule[1] );
 		self::assertStringNotContainsString( 'display:', $block_rule[1] );
 
-		// Rows that hold only a link carry the row class; links inside sentences do not.
+		// Rows that hold only a link carry the row class; links inside sentences and notice action rows do not.
 		foreach (
 			array(
 				'views/onboarding.php',
-				'views/packages/create.php',
 				'views/provider.php',
 				'views/troubleshooting-installation.php',
 			) as $file
@@ -411,6 +411,17 @@ final class AdminAssetContractTest extends TestCase {
 		// The scroll origin follows the writing direction.
 		self::assertMatchesRegularExpression( '/\.ran-section-navigation:dir\(rtl\) \{\s*--ran-booster-nav-fade-left: var\(--ran-booster-nav-fade-end\);\s*--ran-booster-nav-fade-right: var\(--ran-booster-nav-fade-start\);/', $css );
 		self::assertMatchesRegularExpression( '/@media \(forced-colors: active\) \{\s*\.ran-admin-shell__navigation\.ran-section-navigation \{\s*mask-image: none;/', $css );
+	}
+
+	public function test_synced_admin_shell_aligns_pre_shell_notices_and_nav_indicators(): void {
+		$shell = $this->asset( 'ran-admin-shell.css' );
+
+		self::assertMatchesRegularExpression( '/\.ran-admin-shell-notices\s*\{[^}]*margin-inline:\s*2px 20px;/s', $shell );
+		self::assertMatchesRegularExpression( '/\.ran-admin-shell-notices\s*>\s*:is\(div\.notice,\s*div\.updated,\s*div\.error\)\s*\{[^}]*margin-inline:\s*0;/s', $shell );
+		self::assertMatchesRegularExpression( '/\.ran-admin-shell-notices,[^\{]*\{[^}]*margin-inline:\s*0 12px;/s', $shell );
+		self::assertMatchesRegularExpression( '/--ran-admin-shell-nav-indicator:\s*var\(\s*--ran-admin-shell-page-surface,\s*#f0f0f1\s*\);/s', $shell );
+		self::assertStringContainsString( '--ran-admin-shell-nav-hover-indicator: #73849e;', $shell );
+		self::assertStringContainsString( '.ran-admin-shell__navigation > a:not([aria-current="page"]):hover', $shell );
 	}
 
 	public function test_status_pills_are_badges_and_the_legacy_tile_utilities_are_gone(): void {
@@ -742,14 +753,21 @@ final class AdminAssetContractTest extends TestCase {
 	}
 
 	public function test_disclosure_hosts_own_their_margins_and_prominent_rules_stay_scoped(): void {
-		$css = $this->asset( 'ran-booster/25-admin-primitives.css' );
+		$css              = $this->asset( 'ran-booster/25-admin-primitives.css' );
+		$package_settings = $this->asset( 'ran-booster/65-package-settings.css' );
+		$release_css      = $this->asset( 'ran-booster-release-management.css' );
 		self::assertStringContainsString( '> details[data-ran-booster-ui-disclosure-fallback] {' . "\n\t" . 'margin: 0;', $css );
-		foreach ( array( 'troubleshooting-logging', 'troubleshooting-evidence', 'provider-webhook-setup', 'package-advanced-settings', 'package-branch-settings', 'package-release-track', 'package-danger-zone' ) as $kind ) {
+		foreach ( array( 'troubleshooting-logging', 'troubleshooting-evidence', 'provider-webhook-setup', 'package-advanced-settings', 'package-release-track', 'package-danger-zone' ) as $kind ) {
 			self::assertStringContainsString( 'data-ran-booster-ui-disclosure="' . $kind . '"', $css, $kind );
 		}
-		foreach ( array( 'repository-webhook-setup', 'repository-release-readiness', 'repository-release-workflow' ) as $removed ) {
+		foreach ( array( 'repository-webhook-setup', 'repository-release-readiness', 'repository-release-workflow', 'package-branch-settings', 'package-release-workflow-yaml' ) as $removed ) {
 			self::assertStringNotContainsString( 'data-ran-booster-ui-disclosure="' . $removed . '"', $css, $removed );
 		}
+		// Stacked Update source disclosures take one 12px gap with no additive child top margins.
+		self::assertMatchesRegularExpression( '/\.ran-booster-package-source-pane\.ran-booster-branch-pane--direct\s*\{[^}]*gap:\s*var\(--ran-booster-space-12\);/s', $package_settings );
+		self::assertMatchesRegularExpression( '/\.ran-booster-package-source-pane\.ran-booster-branch-pane--direct\s*>\s*\.ran-booster-package-source-readiness\s*\{\s*margin-block-start:\s*0;\s*\}/s', $package_settings );
+		self::assertMatchesRegularExpression( '/\.ran-booster-release-stack\s*\{[^}]*gap:\s*var\(--ran-booster-space-12\);/s', $release_css );
+		self::assertMatchesRegularExpression( '/\[data-ran-booster-ui-disclosure="package-release-track"\]\s*\{\s*margin-block-start:\s*var\(--ran-booster-space-12\);\s*\}/s', $css );
 		// A prominent header rule must name the host's own disclosure, never every nested one.
 		self::assertSame( 0, preg_match( '/density="prominent"\]\s+\.ran-booster-ui-disclosure__header/', $css ) );
 	}
@@ -903,7 +921,7 @@ final class AdminAssetContractTest extends TestCase {
 	public function test_framed_fact_grids_share_one_summary_grid_profile(): void {
 		$css = $this->asset( 'ran-booster/25-admin-primitives.css' );
 		foreach ( array(
-			'provider.php'      => 2,
+			'provider.php'      => 1,
 			'packages/edit.php' => 1,
 		) as $view => $expected ) {
 			self::assertSame( $expected, substr_count( $this->view( $view ), 'ran-booster-summary-grid' ) - substr_count( $this->view( $view ), 'ran-booster-summary-grid__label' ) - substr_count( $this->view( $view ), 'ran-booster-summary-grid--standalone' ), $view );
@@ -912,9 +930,11 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-summary-grid > div {', $css );
 		foreach ( array( 'repository-integration-status', 'readiness-overview' ) as $legacy ) {
 			foreach ( array( '30-provider-cards.css', '80-responsive.css' ) as $file ) {
-				self::assertStringNotContainsString( $legacy . ' > div', $this->asset( 'ran-booster/' . $file ) );
+				self::assertStringNotContainsString( $legacy, $this->asset( 'ran-booster/' . $file ) );
 			}
 		}
+		self::assertStringContainsString( '.ran-booster-readiness-item.ran-booster-push-readiness__item', $this->asset( 'ran-booster/30-provider-cards.css' ) );
+		self::assertStringContainsString( '.ran-booster-readiness-item.ran-booster-push-readiness__item', $this->asset( 'ran-booster/80-responsive.css' ) );
 	}
 
 	public function test_sticky_sidebars_and_focus_targets_clear_the_sticky_admin_shell(): void {
@@ -968,7 +988,12 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringNotContainsString( 'source-indicator', $settings );
 		self::assertStringNotContainsString( 'nav-tab', $settings );
 		self::assertStringNotContainsString( 'current-source', $settings );
-		self::assertStringNotContainsString( 'StatusBadge', $view );
+		// Edit tabs use SectionTabs::print_in_use_marker(); StatusBadge appears only in the create-mode source cards branch.
+		$content_pos = strpos( $view, 'ran-booster-source-choice__content' );
+		self::assertIsInt( $content_pos );
+		$edit_branch_pos = strpos( $view, '} else {', $content_pos );
+		self::assertIsInt( $edit_branch_pos );
+		self::assertStringNotContainsString( 'StatusBadge', substr( $view, $edit_branch_pos ) );
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-source-choices--navigation {', $settings );
 		self::assertStringContainsString( '.ran-booster-admin button.ran-booster-source-choice--navigation {', $settings );
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-source-choice--navigation.is-disabled {', $settings );
@@ -994,7 +1019,7 @@ final class AdminAssetContractTest extends TestCase {
 	}
 
 	private function assert_general_field_label_rule( string $css ): void {
-		if ( 1 !== preg_match( '/:is\(\s*\.ran-booster-admin,\s*\.ran-booster-repository-picker-portal,\s*\.ran-booster-ui-dialog-portal\s*\)\s+:is\(\s*label:not\(([^{]*?)\),\s*\.ran-booster-settings-field > label,\s*\.ran-booster-credential-modal__form label\s*\)\s*\{([^}]*)\}/', $css, $m ) ) {
+		if ( 1 !== preg_match( '/:is\(\s*\.ran-booster-admin,\s*\.ran-booster-ui-dialog-portal\s*\)\s+:is\(\s*label:not\(([^{]*?)\),\s*\.ran-booster-settings-field > label,\s*\.ran-booster-credential-modal__form label\s*\)\s*\{([^}]*)\}/', $css, $m ) ) {
 			self::fail( 'The shared form field label rule is missing.' );
 		}
 		self::assertStringContainsString( 'font-weight: var(--ran-booster-font-weight-semibold);', $m[2] );
@@ -1016,9 +1041,8 @@ final class AdminAssetContractTest extends TestCase {
 
 		// Per-label rules add layout only; none re-declares the label weight.
 		foreach ( array(
-			'ran-booster/65-package-settings.css'  => '/\.ran-booster-settings-field > label,[^{]*\{([^}]*)\}/',
-			'ran-booster/20-repository-picker.css' => '/\.ran-booster-repository-picker__public-search > label,[^{]*\{([^}]*)\}/',
-			'ran-booster/30-provider-cards.css'    => '/\.ran-booster-provider-receiver__field > label \{([^}]*)\}/',
+			'ran-booster/65-package-settings.css' => '/\.ran-booster-settings-field > label,[^{]*\{([^}]*)\}/',
+			'ran-booster/30-provider-cards.css'   => '/\.ran-booster-provider-receiver__field > label \{([^}]*)\}/',
 			'ran-booster/50-troubleshooting-and-activity.css' => '/\.ran-booster-troubleshooting__fields label \{([^}]*)\}/',
 			'ran-booster/30-provider-cards.css#credential-form' => '/\.ran-booster-credential-modal__form\s+label \{([^}]*)\}/',
 		) as $file => $pattern ) {
@@ -1113,25 +1137,26 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringNotContainsString( 'managed-release-browser__footer', $this->asset( 'ran-booster-release-management.css' ) );
 	}
 
-	public function test_first_settings_group_drops_only_its_divider_inside_the_settings_card_body(): void {
+	public function test_first_settings_group_keeps_its_ruled_heading_and_padding_inside_the_settings_card_body(): void {
 		$css = $this->asset( 'ran-booster/65-package-settings.css' );
 		if ( 1 !== preg_match( '/\n\t\.ran-booster-settings__group:first-of-type \{([^}]*)\}/', $css, $m ) ) {
 			self::fail( 'The first settings group rule is missing.' );
 		}
-		// The Card header already draws a divider, so the first group sits flush with the body without its own rule.
+		// Every Settings group keeps the same ruled legend and 16px heading padding; the first group drops only its top margin.
 		self::assertStringContainsString( 'margin-block-start: 0;', $m[1] );
-		self::assertStringContainsString( 'padding-block-start: 0;', $m[1] );
-		self::assertStringContainsString( 'border-block-start: 0;', $m[1] );
+		self::assertStringNotContainsString( 'padding-block-start', $m[1] );
+		self::assertStringNotContainsString( 'border-block-start', $m[1] );
 		self::assertStringNotContainsString( 'display', $m[1] );
 		self::assertStringNotContainsString( 'font', $m[1] );
 		// It is scoped to the Settings Card body, never to every Card (the old content-wide first-of-type rule removed other pages' dividers).
 		self::assertMatchesRegularExpression( '/\.ran-booster-admin\s*\.ran-booster-settings__card-body\s*> \[data-ran-booster-general-scope\]:nth-child\(\s*1 of \[data-ran-booster-general-scope\]\s*\)\s*\.ran-booster-settings__group:first-of-type \{/', $css );
 		self::assertStringNotContainsString( '.ran-booster-card__content > [data-ran-booster-general-scope]', str_replace( array( "\n", "\t" ), ' ', $css ) );
-		// Later groups keep the shared divider rule.
+		// Every group uses the shared ruled-legend divider and heading padding.
 		if ( 1 !== preg_match( '/\n\.ran-booster-admin \.ran-booster-settings__group \{([^}]*)\}/', $css, $group ) ) {
 			self::fail( 'The shared settings group rule is missing.' );
 		}
 		self::assertStringContainsString( 'border-block-start: 1px solid var(--ran-booster-divider);', $group[1] );
+		self::assertStringContainsString( 'padding-block-start: var(--ran-booster-space-16);', $group[1] );
 	}
 
 	public function test_settings_cards_share_one_inline_inset_for_header_body_and_footer(): void {
@@ -1428,17 +1453,17 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringNotContainsString( 'package-webhook-setup', $css );
 	}
 
-	public function test_package_source_repository_guidance_is_a_shared_static_notice(): void {
+	public function test_package_source_repository_guidance_is_muted_waiting_copy(): void {
 		$view     = $this->source( 'views/packages/source-choices.php' );
 		$settings = $this->asset( 'ran-booster/65-package-settings.css' );
 
-		self::assertStringContainsString( '<div class="notice notice-info inline ran-booster-package-source__guidance ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info" data-ran-booster-source-repository-guidance', $view );
-		self::assertStringContainsString( "\\RAN\\Admin\\Component\\NoticeIcon::print_intent( 'info' )", $view );
-		self::assertStringNotContainsString( '<p class="ran-booster-package-source__guidance"', $view );
+		self::assertStringContainsString( '<p class="ran-booster-package-source__guidance" data-ran-booster-source-repository-guidance', $view );
+		self::assertStringContainsString( "esc_html_e( 'Choose a source once the repository is found.', 'ran-booster' )", $view );
+		self::assertStringNotContainsString( 'ran-wp-ui-notice', $view );
 		$hook_start = (int) strpos( $view, 'data-ran-booster-source-repository-guidance' );
-		$notice     = substr( $view, $hook_start, (int) strpos( $view, "\n", $hook_start ) - $hook_start );
-		self::assertStringNotContainsString( 'role=', $notice );
-		self::assertStringNotContainsString( 'aria-live', $notice );
+		$guidance   = substr( $view, $hook_start, (int) strpos( $view, "\n", $hook_start ) - $hook_start );
+		self::assertStringNotContainsString( 'role=', $guidance );
+		self::assertStringNotContainsString( 'aria-live', $guidance );
 		$rule_start = (int) strpos( $settings, '.ran-booster-admin .ran-booster-package-source__guidance {' );
 		$rule       = substr( $settings, $rule_start, (int) strpos( $settings, '}', $rule_start ) - $rule_start );
 		self::assertStringNotContainsString( 'border-inline-start', $rule );
@@ -1680,13 +1705,12 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertFileDoesNotExist( dirname( __DIR__, 2 ) . '/assets/ran-booster/70-credential-dialog.css' );
 		self::assertStringNotContainsString( '.ran-booster-credential-modal {', $provider_styles );
 		self::assertStringNotContainsString( 'box-shadow: var(--ran-booster-shadow-modal);', $provider_styles );
-		self::assertStringContainsString( "'ran-booster-repository-picker-modal'", $picker_script );
-		self::assertStringContainsString( "'ran-booster-repository-picker-portal'", $picker_script );
-		self::assertStringContainsString( 'dialog.Popup', $picker_script );
-		self::assertStringContainsString( "'%s to add a search credential for more reliable repository lookup.'", $picker_script );
-		self::assertStringContainsString( 'credentialsLink.replaceWith(', $picker_script );
-		self::assertStringNotContainsString( "'to add a search credential for more reliable repository lookup.'", $picker_script );
-		self::assertStringNotContainsString( '.ran-booster-repository-picker {', $picker_styles );
+		self::assertStringNotContainsString( 'ran-booster-repository-picker-modal', $picker_script );
+		self::assertStringNotContainsString( 'ran-booster-repository-picker-portal', $picker_script );
+		self::assertStringNotContainsString( 'dialog.Popup', $picker_script );
+		self::assertStringContainsString( '.ran-booster-repository-picker {', $picker_styles );
+		self::assertStringContainsString( '.ran-booster-repository-picker__toolbar {', $picker_styles );
+		self::assertStringContainsString( '.ran-booster-repository-picker__repository {', $picker_styles );
 	}
 
 	public function test_admin_style_foundations_are_root_scoped_and_constrain_shared_literals(): void {
@@ -1872,17 +1896,11 @@ final class AdminAssetContractTest extends TestCase {
 		$credential_script = $this->asset( 'ran-booster-secure-inputs.js' );
 		$picker_script     = $this->asset( 'ran-booster-repository-picker.js' );
 
-		// The public Dialog portals the picker and owns Escape and focus containment.
-		self::assertStringContainsString( 'portal: createElement(dialog.Portal', $picker_script );
-		self::assertStringContainsString( 'container: portalContainer', $picker_script );
-		self::assertMatchesRegularExpression( '/onOpenChange\\(open\\) \\{\\s*if \\(!open\\) \\{\\s*closePicker\\(\\);/', $picker_script );
-		self::assertStringContainsString( 'initialFocus()', $picker_script );
-		self::assertStringContainsString( 'finalFocus()', $picker_script );
+		// Repository lookup renders inline without a dialog portal or body scroll lock.
+		self::assertStringNotContainsString( 'dialog.Portal', $picker_script );
+		self::assertStringNotContainsString( 'ran-booster-repository-picker-open', $picker_script );
 		self::assertStringNotContainsString( 'trapFocus(', $picker_script );
-		self::assertMatchesRegularExpression(
-			"/document\\.body\\.classList\\.add\\(\\s*'ran-booster-repository-picker-open'\\s*\\);/",
-			$picker_script
-		);
+		self::assertStringContainsString( 'data-ran-booster-repository-lookup', $picker_script );
 		self::assertStringNotContainsString( 'trapFocus(', $credential_script );
 		self::assertStringNotContainsString( "'ran-booster-repository-picker-open'", $credential_script );
 		self::assertSame( 3, substr_count( $credential_script, 'window.ranBoosterOpenDialog(button, form, {' ) );
@@ -1916,7 +1934,7 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( "data-hide-label=\"<?php esc_attr_e( 'Hide credential secret'", $modals );
 		self::assertStringContainsString( 'data-access-secret-visibility', $modals );
 		self::assertStringContainsString( 'aria-describedby="<?php echo esc_attr( $access_secret_describedby ); ?>"', $modals );
-		self::assertStringContainsString( 'class="screen-reader-text ran-booster-secret-help"', $modals );
+		self::assertStringContainsString( 'class="description ran-booster-secret-help"', $modals );
 		self::assertStringContainsString( 'hidden disabled><span class="dashicons dashicons-visibility" data-access-secret-visibility-icon', $modals );
 		self::assertStringNotContainsString( 'value="••••', $modals );
 		self::assertStringNotContainsString( 'autocomplete="new-password"', substr( $modals, 0, (int) strpos( $modals, 'data-credential-modal="webhook"' ) ) );
@@ -2561,15 +2579,23 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( '@keyframes ran-booster-update-stripes', $css );
 		self::assertStringNotContainsString( 'min-inline-size: 136px;', $css );
 		self::assertStringContainsString( 'ran-booster-update-is-active::before', $css );
+		self::assertStringContainsString( ':is(.ran-booster-admin, .ran-booster-ui-dialog-portal)', $css );
 		self::assertStringContainsString(
-			'var(--ran-booster-strong-divider) 8px',
+			'var(--ran-booster-progress-stripe) 8px',
 			$css
 		);
 		self::assertStringContainsString(
-			'var(--ran-booster-divider) 16px',
+			'transparent 16px',
 			$css
 		);
-		self::assertStringContainsString( 'opacity: 0.1;', $css );
+		self::assertStringContainsString(
+			'color-mix(',
+			$css
+		);
+		self::assertStringContainsString(
+			'.ran-wp-ui-button.ran-booster-update-is-active:is(',
+			$css
+		);
 		self::assertStringContainsString( '.ran-booster-portability__progress-button.ran-booster-update-is-active::before', $css );
 		self::assertStringContainsString( '[data-portability-preview-label]', $css );
 		self::assertStringContainsString( '[data-portability-apply-label]', $css );
@@ -2610,7 +2636,8 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertSame( 2, substr_count( $danger_zone, 'name="ran_booster[expected_source_revision]"' ) );
 		self::assertStringContainsString( "\$package_view->get_action( 'unlink' )", $danger_zone );
 		self::assertStringContainsString( "\$package_view->get_action( 'unlink-delete' )", $danger_zone );
-		self::assertStringContainsString( 'disabled data-ran-booster-package-removal-submit', $danger_zone );
+		self::assertSame( 2, substr_count( $danger_zone, 'data-ran-booster-package-removal-submit' ) );
+		self::assertStringNotContainsString( 'disabled data-ran-booster-package-removal-submit', $danger_zone );
 
 		self::assertStringContainsString( 'grid-column: 2;', $css );
 		self::assertStringContainsString( '.ran-booster-package-danger-zone {', $css );

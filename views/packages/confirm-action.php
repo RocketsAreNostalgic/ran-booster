@@ -25,7 +25,7 @@ if ( ! defined( 'WPINC' ) ) {
 	<h2 id="ran-booster-package-confirm-action-heading" class="ran-booster-dialog__title"><?php echo esc_html( $package_confirm_action['heading'] ); ?></h2>
 	<form method="post" action="<?php echo esc_url( $package_confirm_action['form_action'] ); ?>" class="ran-booster-confirm-action__form">
 		<?php foreach ( $package_confirm_action['hidden_fields'] as $field_name => $field_value ) { ?>
-			<input type="hidden" name="<?php echo esc_attr( $field_name ); ?>" value="<?php echo esc_attr( $field_value ); ?>">
+			<input type="hidden" name="<?php echo esc_attr( $field_name ); ?>" value="<?php echo htmlspecialchars( $field_value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like confirmation fields such as my-plugin/a&amp;b.php or repo&#65;id survive browser attribute round-trip. ?>">
 		<?php } ?>
 		<?php foreach ( $package_confirm_action['descriptions'] as $description ) { ?>
 			<p><?php echo esc_html( $description ); ?></p>

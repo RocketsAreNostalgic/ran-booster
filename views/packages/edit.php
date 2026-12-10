@@ -53,7 +53,8 @@ $edit_projection          = isset( $package_edit_projection ) && is_array( $pack
 		true === ( $package_paused ?? false ),
 		isset( $package_return_args ) && is_array( $package_return_args ) ? $package_return_args : array(),
 		isset( $submitted_package ) && is_array( $submitted_package ) ? $submitted_package : null,
-		isset( $repository_branch_check_outcome ) && is_string( $repository_branch_check_outcome ) ? $repository_branch_check_outcome : null
+		isset( $repository_branch_check_outcome ) && is_string( $repository_branch_check_outcome ) ? $repository_branch_check_outcome : null,
+		true === ( $package_repository_identity_conflict ?? false )
 	);
 
 $provider_options                    = $edit_projection['provider_options'];
@@ -74,11 +75,11 @@ $stored_deployment_policy            = $edit_projection['stored_deployment_polic
 $identifier_value                    = $edit_projection['identifier_value'];
 $stored_provider_code                = $edit_projection['stored_provider_code'];
 $provider_code                       = $edit_projection['provider_code'];
-$provider_repository_id              = $edit_projection['provider_repository_id'];
+$provider_repository_id              = is_string( $edit_projection['provider_repository_id'] ?? null ) ? $edit_projection['provider_repository_id'] : '';
 $provider_repository_identity_source = $edit_projection['provider_repository_identity_source'];
-$public_lookup_profile_id            = $edit_projection['public_lookup_profile_id'];
 $selected_provider_option            = $edit_projection['selected_provider_option'];
 $provider_unavailable                = $edit_projection['provider_unavailable'];
+$package_provider_label              = is_string( $edit_projection['provider_label'] ?? null ) ? $edit_projection['provider_label'] : '';
 $release_managed                     = $edit_projection['release_managed'];
 $package_mutation_available          = $edit_projection['package_mutation_available'];
 $repository_branch_check_outcome     = $edit_projection['repository_branch_check_outcome'];
@@ -122,10 +123,54 @@ $package_paused_text                 = $edit_projection['package_paused_text'];
 $automation_summary                  = $edit_projection['automation_summary'];
 $package_awaiting_first_push         = $edit_projection['package_awaiting_first_push'];
 $package_push_setup_url              = $edit_projection['package_push_setup_url'];
+$package_repository_detail_url       = is_string( $edit_projection['package_repository_detail_url'] ?? null ) && '' !== $edit_projection['package_repository_detail_url']
+	? $edit_projection['package_repository_detail_url']
+	: null;
+$package_provider_settings_url       = is_string( $edit_projection['package_provider_settings_url'] ?? null ) && '' !== $edit_projection['package_provider_settings_url']
+	? $edit_projection['package_provider_settings_url']
+	: null;
+$aside_release_version               = $release_managed
+	&& isset( $package_source )
+	&& is_array( $package_source['release_summary'] ?? null )
+	&& is_string( $package_source['release_summary']['installed_version'] ?? null )
+	? trim( $package_source['release_summary']['installed_version'] )
+	: '';
+$aside_installed_version             = ltrim(
+	'' !== $aside_release_version ? $aside_release_version : trim( $package->get_version() ),
+	'vV'
+);
+$package_field_errors                = \RAN\Admin\PackageAdminController::take_form_field_errors( 'edit:' . $package_view->get_type() );
+$package_field_errors_taken          = true;
+$package_field_autofocus_enabled     = 'true' !== ( $_SERVER['HTTP_HX_REQUEST'] ?? '' );
+$package_first_error_field           = match ( true ) {
+	isset( $package_field_errors['branch'] ) && '' !== $package_field_errors['branch'] => 'branch',
+	isset( $package_field_errors['subdirectory'] ) && '' !== $package_field_errors['subdirectory'] => 'subdirectory',
+	default => '',
+};
+$package_summary_errors = array();
+if ( count( $package_field_errors ) > 1 ) {
+	foreach ( array(
+		'branch'       => 'ran-booster-repository-branch',
+		'subdirectory' => 'ran-booster-repository-subdirectory',
+	) as $error_field => $error_target_id ) {
+		if ( isset( $package_field_errors[ $error_field ] ) ) {
+			$package_summary_errors[ $error_target_id ] = $package_field_errors[ $error_field ];
+		}
+	}
+}
 
 ?>
 <div class="ran-booster-package-settings__heading">
 	<h2 class="ran-booster-page-heading__title"><?php echo esc_html( sprintf( /* translators: %s is the item being edited. */ __( 'Edit %s', 'ran-booster' ), $package->name ) ); ?></h2>
+	<?php
+	if ( '' !== $package_provider_label ) {
+		if ( $provider_unavailable ) {
+			\RAN\Admin\Component\StatusBadge::print_tone( $package_provider_label, 'warning' );
+		} else {
+			\RAN\Admin\Component\StatusBadge::print_intent( $package_provider_label, 'none' );
+		}
+	}
+	?>
 	<?php if ( true === ( $package_working_copy ?? false ) ) { ?>
 		<?php \RAN\Admin\Component\StatusBadge::print_tone( __( 'Working copy', 'ran-booster' ), 'warning' ); ?>
 	<?php } ?>
@@ -138,8 +183,9 @@ $package_push_setup_url              = $edit_projection['package_push_setup_url'
 
 <?php if ( $provider_unavailable ) { ?>
 	<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error">
+		<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'Git provider unavailable.', 'ran-booster' ); ?></div>
 		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-		<p><strong><?php esc_html_e( 'Git provider unavailable.', 'ran-booster' ); ?></strong>
+		<p>
 			<?php
 			if ( isset( $selected_provider_option['unavailable_message'] ) ) {
 				echo esc_html( $selected_provider_option['unavailable_message'] );
@@ -197,17 +243,30 @@ $package_push_setup_url              = $edit_projection['package_push_setup_url'
 				</div>
 			</section>
 		<?php } else { ?>
-			<form id="ran-booster-package-edit-form" action="" method="POST" data-ran-booster-package-mutation <?php echo $submitted_action === $package_view->get_action( 'edit' ) ? 'data-ran-booster-attempted' : ''; ?>>
+			<form id="ran-booster-package-edit-form" action="" method="POST" data-ran-booster-package-mutation <?php echo $submitted_action === $package_view->get_action( 'edit' ) ? 'data-ran-booster-attempted' : ''; ?><?php echo array() !== $package_summary_errors ? ' aria-describedby="ran-booster-package-error-summary"' : ''; ?><?php echo array() !== $package_field_errors ? ' data-ran-booster-package-form-validation-failed="1"' : ''; ?>>
+						<?php if ( array() !== $package_summary_errors ) { ?>
+							<div id="ran-booster-package-error-summary" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" role="alert" tabindex="-1" data-ran-booster-package-error-summary data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error">
+								<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+									<p data-ran-booster-ui-notice-primary><?php esc_html_e( 'Review the highlighted fields before saving.', 'ran-booster' ); ?></p>
+									<ul data-ran-booster-field-error-summary>
+										<?php foreach ( $package_summary_errors as $error_target_id => $summary_message ) { ?>
+											<li><a href="#<?php echo esc_attr( $error_target_id ); ?>"><?php echo esc_html( $summary_message ); ?></a></li>
+										<?php } ?>
+									</ul>
+								</div>
+								<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?>
+							</div>
+						<?php } ?>
 						<?php \RAN\Admin\Component\NonceField::print( $package_view->get_action( 'edit' ) ); ?>
 						<?php if ( $show_branch_operations ) { ?>
 							<input type="hidden" name="_ran_booster_reinstall_nonce" value="<?php echo esc_attr( wp_create_nonce( $package_view->get_action( 'update' ) ) ); ?>">
 						<?php } ?>
 						<input type="hidden" name="ran_booster[action]" value="<?php echo esc_attr( $package_view->get_action( 'edit' ) ); ?>">
-						<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo esc_attr( $identifier_value ); ?>">
+						<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo htmlspecialchars( $identifier_value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like package identifiers such as my-plugin/a&amp;b.php or repo&#65;id survive browser attribute round-trip. ?>">
 						<?php require __DIR__ . '/expected-package.php'; ?>
-						<input type="hidden" name="ran_booster[provider_repository_id]" class="ran-booster-provider-repository-id-input" value="<?php echo esc_attr( $provider_repository_id ); ?>">
+						<?php $escaped_provider_repository_id = htmlspecialchars( $provider_repository_id, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); ?>
+						<input type="hidden" name="ran_booster[provider_repository_id]" class="ran-booster-provider-repository-id-input" value="<?php echo $escaped_provider_repository_id; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like opaque repository IDs such as repo&amp;id or repo&#65;id survive browser attribute round-trip. ?>">
 						<input type="hidden" name="ran_booster[provider_repository_identity_source]" class="ran-booster-provider-repository-identity-source-input" value="<?php echo esc_attr( $provider_repository_identity_source ); ?>">
-						<input type="hidden" name="ran_booster[public_lookup_profile_id]" class="ran-booster-public-lookup-profile-input" value="<?php echo esc_attr( $public_lookup_profile_id ); ?>">
 						<input type="hidden" name="ran_booster[provider]" class="ran-booster-provider-input" value="<?php echo esc_attr( $provider_code ); ?>">
 						<input type="hidden" name="ran_booster[repository]" value="<?php echo esc_attr( $repository_value ); ?>">
 						<?php if ( $provider_unavailable ) { ?>
@@ -268,13 +327,22 @@ $package_push_setup_url              = $edit_projection['package_push_setup_url'
 			<div>
 				<p class="ran-booster-summary-grid__label"><?php esc_html_e( 'Current source', 'ran-booster' ); ?></p>
 				<p class="ran-booster-package-summary__value"><?php echo esc_html( $source_summary ); ?></p>
+				<?php if ( '' !== $aside_installed_version ) { ?>
+					<p class="ran-booster-package-summary__meta" data-ran-booster-package-summary-version><?php echo esc_html( sprintf( /* translators: %s: installed package version without leading v. */ __( 'v%s installed', 'ran-booster' ), $aside_installed_version ) ); ?></p>
+				<?php } ?>
 				<p class="ran-booster-package-summary__meta">
-					<?php if ( $provider_unavailable ) { ?>
+					<?php if ( $provider_unavailable || '' === trim( $stored_repository_url_base ) ) { ?>
 						<code><?php echo esc_html( (string) $package->repository ); ?></code>
 					<?php } else { ?>
 						<a href="<?php echo esc_url( $repository_url ); ?>" class="ran-booster-repository-link" data-repository-base="<?php echo esc_attr( $stored_repository_url_base ); ?>" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'Open repository', 'ran-booster' ); ?><span class="screen-reader-text"> <?php echo esc_html( (string) $package->repository ); ?></span> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></a>
 					<?php } ?>
 				</p>
+				<?php if ( null !== $package_repository_detail_url ) { ?>
+					<div class="ran-booster-package-summary__meta ran-booster-standalone-link-row"><a href="<?php echo esc_url( $package_repository_detail_url ); ?>"><?php esc_html_e( 'Manage repository', 'ran-booster' ); ?></a></div>
+				<?php } ?>
+				<?php if ( null !== $package_provider_settings_url && '' !== $package_provider_label ) { ?>
+					<div class="ran-booster-package-summary__meta ran-booster-standalone-link-row"><a href="<?php echo esc_url( $package_provider_settings_url ); ?>"><?php echo esc_html( sprintf( /* translators: %s: Repository provider name. */ _x( 'Open %s settings', 'Repository provider settings link', 'ran-booster' ), $package_provider_label ) ); ?></a></div>
+				<?php } ?>
 		</div>
 		<div>
 			<p class="ran-booster-summary-grid__label">

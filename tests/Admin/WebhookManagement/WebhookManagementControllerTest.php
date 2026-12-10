@@ -129,6 +129,69 @@ final class WebhookManagementControllerTest extends TestCase {
 		self::assertSame( 'invalid_request', $query['webhook_management_result'] ?? null );
 	}
 
+	/** @return array<string, array{string, string, bool}> */
+	public static function missing_credential_operations(): array {
+		return array(
+			'upsert with blank secret' => array( 'upsert', '', true ),
+			'validate'                 => array( 'validate', '', true ),
+			'unconfirmed remove'       => array( 'remove', '', false ),
+		);
+	}
+
+	#[DataProvider( 'missing_credential_operations' )]
+	public function test_missing_credential_returns_invalid_token_redirect_across_operations_without_remote_calls_or_boxed_inline_notice(
+		string $operation,
+		string $profile_id,
+		bool $confirmed
+	): void {
+		$responses = array();
+		$facade    = new class( $responses ) implements \RAN\Admin\Interaction\AdminInteractionFacade {
+			/** @param list<\RAN\Admin\Interaction\AdminInteractionOutcome> $responses */
+			public function __construct( public array &$responses ) {
+			}
+
+			public function render_form_attributes( \RAN\Admin\Interaction\AdminInteractionRequest $request ): void {
+				unset( $request );
+			}
+
+			public function is_enhanced_request( \RAN\Admin\Interaction\AdminInteractionRequest $request ): bool {
+				unset( $request );
+
+				return true;
+			}
+
+			public function respond( \RAN\Admin\Interaction\AdminInteractionOutcome $outcome ): never {
+				$this->responses[] = $outcome;
+				throw new \RuntimeException( 'responded' );
+			}
+		};
+
+		$provider = new ControllerTestLifecycleProvider();
+		$harness  = $this->harness( $provider );
+		$harness['controller']->use_admin_interaction_facade( $facade );
+
+		$redirect = $harness['controller']->handle_admin_post(
+			$this->post_request( $operation, '', $profile_id, $confirmed ),
+			$this->nonce( $operation )
+		);
+		$query    = $this->query_of( $redirect );
+
+		self::assertSame( array(), $provider->calls );
+		self::assertSame( array(), $responses );
+		self::assertSame( 'invalid_token', $query['webhook_management_result'] ?? null );
+		self::assertArrayNotHasKey( 'ran_booster_confirm', $query );
+
+		// Capability and nonce checks still take precedence over missing credential.
+		$native_harness = $this->harness( new ControllerTestLifecycleProvider() );
+		$forged_query   = $this->query_of(
+			$native_harness['controller']->handle_admin_post(
+				$this->post_request( $operation, '', $profile_id, $confirmed ),
+				'forged-nonce'
+			)
+		);
+		self::assertSame( 'invalid_request', $forged_query['webhook_management_result'] ?? null );
+	}
+
 	public function test_validate_runs_check_then_ping_on_confirmed_and_skips_ping_on_drift_or_absence(): void {
 		// Confirmed -> calls check then ping, sets listen_since bumped past previous last_verified_at.
 		$confirmed = new ControllerTestLifecycleProvider(

@@ -7,8 +7,6 @@ namespace RAN\Admin\ReleaseManagement;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
-use RAN\PackageSource;
-use RAN\Deployment\PackageSourceGate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
@@ -18,7 +16,16 @@ use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
  * @phpstan-type Candidate array{release_id:string,tag:string,version:string,prerelease:bool,published_at:string,version_relationship:string,artifact_identity?:string,artifact_sha256?:string,zip_count?:int,latest_eligible?:bool}
  */
 final class ManagedReleaseBrowserOperations {
-	public function __construct( private readonly ManagedReleaseBrowser $browser, private readonly ReleaseTrackingFacade $releases ) {
+	/** @var (\Closure(string,string,int,string):string)|null */
+	private readonly ?\Closure $set_manual_policy;
+
+	/** @param (callable(string,string,int,string):string)|null $set_manual_policy */
+	public function __construct(
+		private readonly ManagedReleaseBrowser $browser,
+		private readonly ReleaseTrackingFacade $releases,
+		?callable $set_manual_policy = null
+	) {
+		$this->set_manual_policy = null === $set_manual_policy ? null : \Closure::fromCallable( $set_manual_policy );
 	}
 
 	/** @return array{code:string,successful:bool,data:array{candidates?:list<Candidate>,installed_version?:string,channel?:string,search_exhausted?:bool|null,diagnostics?:array<mixed>|null,rejection_reason?:string,rate_limited_provider?:string,rate_limit?:array{provider:string,retry_at:int|null}|null}} */
@@ -86,7 +93,7 @@ final class ManagedReleaseBrowserOperations {
 
 	/** @return array{code:string,successful:bool,data:array<mixed>} */
 
-	public function inspect( string $type, string $identifier, int $revision, string $release_id, string $tag, string $channel, string $nonce, string $authorized_scope ): array {
+	public function inspect( string $type, string $identifier, int $revision, string $release_id, string $tag, string $channel, string $nonce, string $authorized_scope, bool $updates_forced_off = false ): array {
 		if ( ! $this->valid_request( $type, $identifier, $revision, $channel )
 
 			|| ! $this->valid_opaque( $release_id, 191 )
@@ -122,11 +129,15 @@ final class ManagedReleaseBrowserOperations {
 			return $this->outcome( 'source_changed' );
 		}
 
-		$offered = self::persisted_offer_version( $status );
+		$offered      = self::persisted_offer_version( $status );
+		$relationship = self::version_relationship( $inspection->latest_version(), $status->installed_version() );
+		$refusal      = $this->chosen_refusal( $status, $revision, $channel, $release_id, $inspection->latest_version(), $updates_forced_off );
+		$has_artifact = '' !== $inspection->artifact_identity
+			&& '' !== $inspection->artifact_sha256
+			&& $inspection->release_identity() === $release_id;
 
 		$chosen = array();
-		if ( '' !== $inspection->artifact_identity && '' !== $inspection->artifact_sha256 && $this->chosen_allowed( $status, $revision, $channel, $release_id, $inspection->latest_version() )
-			&& $inspection->release_identity() === $release_id ) {
+		if ( '' === $refusal && $has_artifact ) {
 			$chosen             = array(
 				'release_id'        => $release_id,
 				'release_tag'       => $tag,
@@ -138,28 +149,43 @@ final class ManagedReleaseBrowserOperations {
 			$chosen['_wpnonce'] = wp_create_nonce( $this->chosen_action( $authorized_scope, $chosen ) );
 		}
 
-		return $this->outcome(
-			'release_ready',
-			true,
-			array(
-				'tag'                  => $inspection->release_tag(),
-				'version'              => $inspection->latest_version(),
-				'details_url'          => $inspection->release_url(),
-				'chosen_install'       => $chosen,
-				'installed_version'    => $status->installed_version(),
-				'version_relationship' => self::version_relationship( $inspection->latest_version(), $status->installed_version() ),
-				'native_offer'         => array(
-					'available'  => '' !== $offered,
-					// The filtered WordPress offer supplies a version without an independently proven release identity.
-					'release_id' => '',
-					'version'    => $offered,
-				),
-			)
+		$data = array(
+			'tag'                  => $inspection->release_tag(),
+			'version'              => $inspection->latest_version(),
+			'details_url'          => $inspection->release_url(),
+			'chosen_install'       => $chosen,
+			'chosen_refusal'       => $refusal,
+			'installed_version'    => $status->installed_version(),
+			'version_relationship' => $relationship,
+			'native_offer'         => array(
+				'available'  => '' !== $offered,
+				// The filtered WordPress offer supplies a version without an independently proven release identity.
+				'release_id' => '',
+				'version'    => $offered,
+			),
 		);
+		if ( 'manual_required' === $refusal ) {
+			$data['deployment_policy'] = $status->deployment_policy();
+			if ( $has_artifact && in_array( $relationship, array( 'newer', 'same' ), true ) ) {
+				$manual                 = array(
+					'release_id'        => $release_id,
+					'release_tag'       => $tag,
+					'release_version'   => $inspection->latest_version(),
+					'artifact_identity' => $inspection->artifact_identity,
+					'artifact_sha256'   => $inspection->artifact_sha256,
+					'installed_version' => $status->installed_version(),
+					'switch_to_manual'  => '1',
+				);
+				$manual['_wpnonce']     = wp_create_nonce( $this->chosen_action( $authorized_scope, $manual ) );
+				$data['manual_install'] = $manual;
+			}
+		}
+
+		return $this->outcome( 'release_ready', true, $data );
 	}
 
 	/** @param array<string,mixed> $request */
-	public function install_chosen( string $type, string $identifier, int $revision, string $channel, array $request ): string {
+	public function install_chosen( string $type, string $identifier, int $revision, string $channel, array $request, bool $updates_forced_off = false ): string {
 		$chosen = array();
 		foreach ( array( 'release_id', 'release_tag', 'release_version', 'artifact_identity', 'artifact_sha256', 'installed_version' ) as $key ) {
 			if ( ! is_string( $request[ $key ] ?? null ) || ! $this->valid_opaque( $request[ $key ], 255 ) ) {
@@ -167,42 +193,116 @@ final class ManagedReleaseBrowserOperations {
 			}
 			$chosen[ $key ] = wp_unslash( $request[ $key ] );
 		}
+		$switch_to_manual = false;
+		if ( array_key_exists( 'switch_to_manual', $request ) ) {
+			if ( '1' !== $request['switch_to_manual'] ) {
+				return 'invalid_request';
+			}
+			$switch_to_manual = true;
+		}
 		$nonce = $request['_wpnonce'] ?? null;
 		if ( ! is_string( $nonce ) ) {
 			return 'invalid_request';
 		}
-		$check   = function () use ( $type, $identifier, $revision, $channel, $chosen, $nonce ): string {
+		$signed = $switch_to_manual ? $chosen + array( 'switch_to_manual' => '1' ) : $chosen;
+		$scope  = $this->releases->nonce_action( 'inspect_candidate', $type, $identifier, $revision, $channel );
+		if ( false === wp_verify_nonce( $nonce, $this->chosen_action( $scope, $signed ) ) ) {
+			return 'invalid_request';
+		}
+		$relationship = self::version_relationship( $chosen['release_version'], $chosen['installed_version'] );
+		if ( ! in_array( $relationship, array( 'same', 'newer', 'older' ), true ) ) {
+			return 'invalid_request';
+		}
+		$older = 'older' === $relationship;
+		if ( ! $switch_to_manual && $older && '1' !== ( $request['confirm_older'] ?? null ) ) {
+			return 'invalid_request';
+		}
+
+		$check = function () use ( $type, $identifier, $revision, $channel, $chosen, $signed, $nonce, $updates_forced_off ): string {
 			$status = $this->releases->status( $type, $identifier );
 			$scope  = $this->releases->nonce_action( 'inspect_candidate', $type, $identifier, $revision, $channel );
 			return match ( true ) {
-				false === wp_verify_nonce( $nonce, $this->chosen_action( $scope, $chosen ) ) => 'invalid_request',
+				false === wp_verify_nonce( $nonce, $this->chosen_action( $scope, $signed ) ) => 'invalid_request',
 				$status->installed_version() !== $chosen['installed_version'] => 'confirmation_changed',
-				! $this->chosen_allowed( $status, $revision, $channel, $chosen['release_id'], $chosen['release_version'] ) => 'invalid_request',
+				'' !== $this->chosen_refusal( $status, $revision, $channel, $chosen['release_id'], $chosen['release_version'], $updates_forced_off ) => 'invalid_request',
 				default => '',
 			};
 		};
+
+		$switched_to_manual = false;
+		if ( $switch_to_manual ) {
+			$status = $this->releases->status( $type, $identifier );
+			if ( $status->installed_version() !== $chosen['installed_version'] ) {
+				return 'confirmation_changed';
+			}
+			$refusal = $this->chosen_refusal( $status, $revision, $channel, $chosen['release_id'], $chosen['release_version'], $updates_forced_off );
+			if ( '' !== $refusal && 'manual_required' !== $refusal ) {
+				return match ( $refusal ) {
+					'forced_off'     => 'chosen_forced_off',
+					'source_changed' => 'source_changed',
+					'blocked'        => 'chosen_blocked',
+					'ineligible'     => 'chosen_ineligible',
+					'self_target'    => 'chosen_self_target',
+					'native_offer'   => 'chosen_native_offer',
+					default          => 'invalid_request',
+				};
+			}
+			if ( $older ) {
+				return 'chosen_older_manual_required';
+			}
+			if ( null === $this->set_manual_policy ) {
+				return 'service_unavailable';
+			}
+			$policy_result = ( $this->set_manual_policy )( $type, $identifier, $revision, $channel );
+			if ( ! in_array( $policy_result, array( 'changed', 'unchanged' ), true ) ) {
+				return match ( $policy_result ) {
+					'registration_failed' => 'install_refused_manual_set',
+					'lock_unavailable'    => 'chosen_lock_unavailable',
+					'source_changed'      => 'source_changed',
+					'blocked'             => 'chosen_blocked',
+					'ineligible'          => 'chosen_ineligible',
+					default               => 'service_unavailable',
+				};
+			}
+			$switched_to_manual = 'changed' === $policy_result;
+		}
+
 		$blocker = $check();
 		if ( '' !== $blocker ) {
-			return $blocker;
+			if ( ! $switched_to_manual ) {
+				return $blocker;
+			}
+			return 'confirmation_changed' === $blocker ? 'confirmation_changed_manual_set' : 'install_refused_manual_set';
 		}
-		$older = 'older' === self::version_relationship( $chosen['release_version'], $chosen['installed_version'] );
-		if ( $older && '1' !== ( $request['confirm_older'] ?? null ) ) {
-			return 'invalid_request';
+
+		try {
+			$result = ManagedReleaseTargetRegistrar::install_release(
+				$type,
+				$identifier,
+				$chosen['release_id'],
+				$chosen['release_tag'],
+				$older,
+				$chosen['release_version'],
+				array(
+					'artifact_identity' => $chosen['artifact_identity'],
+					'artifact_sha256'   => $chosen['artifact_sha256'],
+					'installed_version' => $chosen['installed_version'],
+				),
+				static fn (): bool => '' === $check()
+			);
+		} catch ( \Throwable ) {
+			$result = 'failed';
 		}
-		$result = ManagedReleaseTargetRegistrar::install_release(
-			$type,
-			$identifier,
-			$chosen['release_id'],
-			$chosen['release_tag'],
-			$older,
-			$chosen['release_version'],
-			array(
-				'artifact_identity' => $chosen['artifact_identity'],
-				'artifact_sha256'   => $chosen['artifact_sha256'],
-				'installed_version' => $chosen['installed_version'],
-			),
-			static fn (): bool => '' === $check()
-		);
+
+		if ( $switched_to_manual ) {
+			return match ( $result ) {
+				'installed' => 'chosen_installed_manual_set',
+				'confirmation_changed' => 'confirmation_changed_manual_set',
+				'refused', 'policy_disabled', 'policy_forced_off', 'candidate_descriptor_mismatch', 'release_older' => 'install_refused_manual_set',
+				default => 'install_failed_manual_set',
+			};
+		}
+
 		return match ( $result ) {
 			'installed' => 'chosen_installed',
 			'confirmation_changed' => 'confirmation_changed',
@@ -215,22 +315,46 @@ final class ManagedReleaseBrowserOperations {
 		return 'ran_booster_install_chosen_' . hash( 'sha256', $scope . (string) wp_json_encode( $chosen, JSON_THROW_ON_ERROR ) );
 	}
 
-	private function chosen_allowed( ReleaseTrackingStatus $status, int $revision, string $channel, string $release_id, string $version ): bool {
+	private function chosen_refusal( ReleaseTrackingStatus $status, int $revision, string $channel, string $release_id, string $version, bool $updates_forced_off = false ): string {
+		$core_file   = dirname( __DIR__, 3 ) . '/ran-booster.php';
+		$core_base   = function_exists( __NAMESPACE__ . '\\plugin_basename' ) || function_exists( 'plugin_basename' )
+			? plugin_basename( $core_file )
+			: basename( dirname( $core_file ) ) . '/ran-booster.php';
 		$core_target = 'plugin' === $status->type() && 0 === strcasecmp(
 			ltrim( str_replace( '\\', '/', $status->identifier() ), '/' ),
-			plugin_basename( dirname( __DIR__, 3 ) . '/ran-booster.php' )
+			$core_base
 		);
-		if ( $core_target || 'release_asset' !== $status->source() || 'manual' !== $status->deployment_policy() || ! $status->eligible()
-			|| $status->source_revision() !== $revision || $status->channel() !== $channel || '' !== ReleaseTrackingOperations::repository_blocker( $status )
-			|| PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, $channel, true ) ) {
-			return false;
+		if ( $core_target ) {
+			return 'self_target';
 		}
-		return match ( self::version_relationship( $version, $status->installed_version() ) ) {
-			'same' => true,
-			'newer' => $release_id !== $status->native_offer_release_id() || '' === self::persisted_offer_version( $status ),
-			'older' => PackageSourceGate::allows( 'downgrades', true ),
-			default => false,
-		};
+		if ( 'release_asset' !== $status->source() || $status->source_revision() !== $revision || $status->channel() !== $channel ) {
+			return 'source_changed';
+		}
+		if ( '' !== ReleaseTrackingOperations::repository_blocker( $status ) ) {
+			return 'blocked';
+		}
+		if ( ! $status->eligible() ) {
+			return 'ineligible';
+		}
+		if ( $updates_forced_off ) {
+			return 'forced_off';
+		}
+		$relationship = self::version_relationship( $version, $status->installed_version() );
+		if ( ! in_array( $relationship, array( 'same', 'newer', 'older' ), true ) ) {
+			return 'invalid';
+		}
+		$offered = self::persisted_offer_version( $status );
+		if ( 'newer' === $relationship
+			&& '' !== $offered
+			&& ( '' !== $status->native_offer_release_id()
+				? $release_id === $status->native_offer_release_id()
+				: 'same' === self::version_relationship( $version, $offered ) ) ) {
+			return 'native_offer';
+		}
+		if ( 'manual' !== $status->deployment_policy() ) {
+			return 'manual_required';
+		}
+		return '';
 	}
 
 	/** The current native action uses WordPress's filtered offer. */

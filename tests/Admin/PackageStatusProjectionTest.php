@@ -1152,7 +1152,7 @@ final class PackageStatusProjectionTest extends TestCase {
 				self::assertSame( 8, $result['total_count'] );
 				self::assertSame( 8, $result['passed_count'] );
 				self::assertTrue( $result['is_ready'] );
-				self::assertSame( 'Ready', $result['badge_label'] );
+				self::assertSame( '8 of 8 ready', $result['badge_label'] );
 				self::assertSame( 'stable', $result['badge_intent'] );
 				self::assertSame( array(), $result['warnings'] );
 				self::assertSame( 1795000000, $result['checked_at'] );
@@ -1182,7 +1182,7 @@ final class PackageStatusProjectionTest extends TestCase {
 			self::assertSame( 7, $install['total_count'] );
 			self::assertSame( 7, $install['passed_count'] );
 			self::assertTrue( $install['is_ready'] );
-			self::assertSame( 'Ready', $install['badge_label'] );
+			self::assertSame( '7 of 7 ready', $install['badge_label'] );
 			self::assertSame( 'stable', $install['badge_intent'] );
 		}
 	}
@@ -1358,6 +1358,42 @@ final class PackageStatusProjectionTest extends TestCase {
 		self::assertSame( 'release_not_immutable', $warned['warnings'][0]['key'] );
 		self::assertSame( 'Release not immutable', $warned['warnings'][0]['label'] );
 		self::assertSame( 'is-warning', $warned['warnings'][0]['state'] );
+		self::assertSame( 'Automatic won\'t install 1.0.0: the release isn\'t immutable.', $warned['warnings'][0]['message'] );
+		self::assertSame( PackageStatusProjection::IMMUTABLE_RELEASES_DOCS_URL, $warned['warnings'][0]['fix_url'] );
+
+		// Tri-state context facts distinguish unknown (null) from explicit false.
+		$context_not_immutable = PackageStatusProjection::release_readiness(
+			'package_page',
+			'plugin',
+			$status->eligibility(),
+			$status,
+			$checked,
+			DeploymentPolicy::AUTOMATIC,
+			null,
+			array(
+				'publication_immutable' => true,
+				'provenance_verified'   => false,
+				'release_version'       => 'v2.0.0',
+			)
+		);
+		self::assertCount( 1, $context_not_immutable['warnings'] );
+		self::assertSame( 'Automatic won\'t install v2.0.0: the release isn\'t immutable.', $context_not_immutable['warnings'][0]['message'] );
+
+		$context_unknown = PackageStatusProjection::release_readiness(
+			'package_page',
+			'plugin',
+			$status->eligibility(),
+			$status,
+			$checked,
+			DeploymentPolicy::AUTOMATIC,
+			false,
+			array(
+				'publication_immutable' => null,
+				'provenance_verified'   => null,
+			)
+		);
+		self::assertSame( array(), $context_unknown['warnings'] );
+		self::assertTrue( $context_unknown['is_ready'] );
 
 		// Same on install_form with Automatic policy keeps badge amber at 7 of 7 ready.
 		$install_warned = PackageStatusProjection::release_readiness(
@@ -1396,7 +1432,7 @@ final class PackageStatusProjectionTest extends TestCase {
 			);
 			self::assertSame( array(), $result['warnings'] );
 			self::assertTrue( $result['is_ready'] );
-			self::assertSame( 'Ready', $result['badge_label'] );
+			self::assertSame( '8 of 8 ready', $result['badge_label'] );
 			self::assertSame( 'stable', $result['badge_intent'] );
 		}
 	}
@@ -1442,7 +1478,7 @@ final class PackageStatusProjectionTest extends TestCase {
 			);
 
 			self::assertFalse( $result['is_ready'], $code );
-			self::assertNotSame( 'Ready', $result['badge_label'], $code );
+			self::assertNotSame( '8 of 8 ready', $result['badge_label'], $code );
 			self::assertSame( '1 of 8 ready', $result['badge_label'], $code );
 			self::assertSame( 'high', $result['badge_intent'], $code );
 			self::assertSame( 'is-ok', $result['gates'][0]['state'], $code );
@@ -1492,7 +1528,7 @@ final class PackageStatusProjectionTest extends TestCase {
 			);
 
 			self::assertFalse( $result['is_ready'], $code );
-			self::assertNotSame( 'Ready', $result['badge_label'], $code );
+			self::assertNotSame( '8 of 8 ready', $result['badge_label'], $code );
 			self::assertSame( '0 of 8 ready', $result['badge_label'], $code );
 			self::assertSame( $expected_intent, $result['badge_intent'], $code );
 			self::assertSame( 'repository_access', $result['gates'][0]['key'], $code );
@@ -1575,6 +1611,278 @@ final class PackageStatusProjectionTest extends TestCase {
 				self::assertSame( 'is-pending', $result['gates'][ $i ]['state'], $label . ' later gate ' . $i );
 			}
 		}
+	}
+
+	public function test_release_automatic_eligibility_handles_tri_state_facts_and_agrees_with_updater(): void {
+		require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/runtime.php';
+
+		$expected_matrix = array(
+			array( true, true, true, 'eligible' ),
+			array( false, true, false, 'not_immutable' ),
+			array( true, false, false, 'not_immutable' ),
+			array( false, false, false, 'not_immutable' ),
+			array( false, null, false, 'not_immutable' ),
+			array( null, false, false, 'not_immutable' ),
+			array( null, null, null, 'unknown' ),
+			array( true, null, null, 'unknown' ),
+			array( null, true, null, 'unknown' ),
+		);
+
+		foreach ( $expected_matrix as list( $publication_immutable, $provenance_verified, $expected_eligible, $expected_reason ) ) {
+			$verdict = PackageStatusProjection::release_automatic_eligibility( $publication_immutable, $provenance_verified );
+			self::assertSame( $expected_eligible, $verdict['eligible'] );
+			self::assertSame( $expected_reason, $verdict['reason'] );
+
+			$warning = PackageStatusProjection::release_not_immutable_warning(
+				PackageSource::RELEASE_ASSET,
+				DeploymentPolicy::AUTOMATIC,
+				$publication_immutable,
+				$provenance_verified,
+				'1.2.3'
+			);
+			if ( 'not_immutable' === $expected_reason ) {
+				self::assertIsArray( $warning );
+				self::assertSame( 'not_immutable', $warning['reason'] );
+				self::assertSame( 'Automatic won\'t install 1.2.3: the release isn\'t immutable.', $warning['message'] );
+				self::assertSame( PackageStatusProjection::IMMUTABLE_RELEASES_DOCS_URL, $warning['docs_url'] );
+			} else {
+				self::assertNull( $warning );
+			}
+		}
+
+		// Confirm Core's rule agrees with NativePackageUpdater::automatic_eligible() for every boolean pair.
+		$updater_class  = new \ReflectionClass( \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::class );
+		$updater_method = $updater_class->getMethod( 'automatic_eligible' );
+		$updater        = $updater_class->newInstanceWithoutConstructor();
+		$updater_class->getProperty( 'policy' )->setValue( $updater, 'automatic' );
+
+		foreach ( array( false, true ) as $publication_immutable ) {
+			foreach ( array( false, true ) as $provenance_verified ) {
+				$descriptor = \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor::create(
+					array(
+						'artifact_filename'          => 'example-1.2.3.zip',
+						'artifact_identity'          => 'asset-42',
+						'artifact_sha256'            => str_repeat( 'a', 64 ),
+						'artifact_size'              => 1024,
+						'assurance_facts'            => array(
+							'exact_artifact_identity'    => true,
+							'exact_commit_identity'      => true,
+							'exact_reacquisition_supported' => true,
+							'exact_release_identity'     => true,
+							'provenance_verified'        => $provenance_verified,
+							'publication_immutable'      => $publication_immutable,
+							'repository_identity_stable' => true,
+							'trusted_digest_source'      => true,
+						),
+						'canonical_update_uri'       => 'https://github.com/owner/example',
+						'channel'                    => 'stable',
+						'commit_identity'            => str_repeat( 'b', 40 ),
+						'installed_package_identity' => 'example/example.php',
+						'prerelease'                 => false,
+						'provider_code'              => 'github',
+						'release_identity'           => '42',
+						'repository_identity'        => '123456',
+						'repository_locator'         => 'owner/example',
+						'tag'                        => 'v1.2.3',
+						'target_type'                => 'plugin',
+						'version'                    => '1.2.3',
+					)
+				);
+				$verdict    = PackageStatusProjection::release_automatic_eligibility( $publication_immutable, $provenance_verified );
+				self::assertSame(
+					$updater_method->invoke( $updater, $descriptor ),
+					true === $verdict['eligible']
+				);
+			}
+		}
+	}
+
+	public function test_edit_projection_projects_release_not_immutable_warning_only_for_automatic_not_immutable_releases(): void {
+		$provider = array(
+			'default_provider' => 'gh',
+			'providers'        => array(
+				$this->provider_row( available: true, deploy: true, webhooks: true, profiles: array() ),
+			),
+		);
+		$package  = $this->make_package( 'plugin', 'rel/rel.php', 'Release Plugin', source: PackageSource::RELEASE_ASSET, source_revision: 2, version: '1.0.0' );
+		$package->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
+
+		$warned = PackageStatusProjection::edit(
+			$package,
+			PackagePagePresenter::plugin(),
+			$provider,
+			null,
+			array(
+				'current'         => 'release_asset',
+				'selected'        => 'release_asset',
+				'unavailable'     => false,
+				'release_summary' => array(
+					'installed_version'     => '1.0.0',
+					'latest_version'        => '1.4.0',
+					'channel'               => 'stable',
+					'update_available'      => true,
+					'publication_immutable' => false,
+					'provenance_verified'   => false,
+				),
+			),
+			false
+		);
+		self::assertIsArray( $warned['release_not_immutable_warning'] );
+		self::assertSame(
+			'Automatic won\'t install 1.4.0: the release isn\'t immutable.',
+			$warned['release_not_immutable_warning']['message']
+		);
+
+		$unknown = PackageStatusProjection::edit(
+			$package,
+			PackagePagePresenter::plugin(),
+			$provider,
+			null,
+			array(
+				'current'         => 'release_asset',
+				'selected'        => 'release_asset',
+				'unavailable'     => false,
+				'release_summary' => array(
+					'installed_version'     => '1.0.0',
+					'latest_version'        => '1.4.0',
+					'channel'               => 'stable',
+					'update_available'      => true,
+					'publication_immutable' => null,
+					'provenance_verified'   => null,
+				),
+			),
+			false
+		);
+		self::assertNull( $unknown['release_not_immutable_warning'] );
+
+		$manual = PackageStatusProjection::edit(
+			$package,
+			PackagePagePresenter::plugin(),
+			$provider,
+			null,
+			array(
+				'current'         => 'release_asset',
+				'selected'        => 'release_asset',
+				'unavailable'     => false,
+				'release_summary' => array(
+					'installed_version'     => '1.0.0',
+					'latest_version'        => '1.4.0',
+					'channel'               => 'stable',
+					'update_available'      => true,
+					'publication_immutable' => false,
+					'provenance_verified'   => false,
+				),
+			),
+			false,
+			array(),
+			array( 'deployment_policy' => 'manual' )
+		);
+		self::assertNull( $manual['release_not_immutable_warning'] );
+	}
+
+	public function test_list_row_decision_5_status_lines_and_release_immutability_warning(): void {
+		$provider = $this->provider_row( available: true, deploy: true, webhooks: true, profiles: array() );
+
+		$disabled_plugin = $this->make_package( 'plugin', 'off/off.php', 'Disabled Plugin' );
+		$disabled_plugin->set_deployment_policy( DeploymentPolicy::DISABLED );
+		$disabled_theme = $this->make_package( 'theme', 'off-theme', 'Disabled Theme' );
+		$disabled_theme->set_deployment_policy( DeploymentPolicy::DISABLED );
+		$manual_branch = $this->make_package( 'plugin', 'man/man.php', 'Manual Branch' );
+		$working_copy  = $this->make_package( 'plugin', 'wc/wc.php', 'Working Copy' );
+		$release_auto  = $this->make_package( 'plugin', 'rel-auto/rel-auto.php', 'Release Auto', source: PackageSource::RELEASE_ASSET, source_revision: 2, version: '1.0.0' );
+		$release_auto->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
+
+		$row_for = static fn ( Package $package, PackagePagePresenter $presenter, array $ext = array(), bool $is_working_copy = false ): array => PackageStatusProjection::list_row(
+			$package,
+			$presenter,
+			$provider,
+			array(),
+			array(),
+			$ext,
+			array(),
+			false,
+			false,
+			$is_working_copy,
+			null,
+			null,
+			array(),
+			true
+		);
+
+		self::assertSame(
+			'Updates are off for this plugin.',
+			$row_for( $disabled_plugin, PackagePagePresenter::plugin() )['status_line']
+		);
+		self::assertSame(
+			'Updates are off for this theme.',
+			$row_for( $disabled_theme, PackagePagePresenter::theme() )['status_line']
+		);
+		self::assertSame(
+			'Manual: use Reinstall when you\'re ready.',
+			$row_for( $manual_branch, PackagePagePresenter::plugin() )['status_line']
+		);
+		self::assertSame(
+			'Working copy: Booster never overwrites these files. Updates are off.',
+			$row_for( $working_copy, PackagePagePresenter::plugin(), array(), true )['status_line']
+		);
+
+		$not_immutable_row = $row_for(
+			$release_auto,
+			PackagePagePresenter::plugin(),
+			array(
+				'channel'               => 'stable',
+				'status'                => 'You have version 1.0.0. An update to version 1.2.0 is available.',
+				'badges'                => array(),
+				'latest_version'        => '1.2.0',
+				'publication_immutable' => false,
+				'provenance_verified'   => false,
+			)
+		);
+		self::assertIsArray( $not_immutable_row['release_not_immutable_warning'] );
+		self::assertSame(
+			'Automatic won\'t install 1.2.0: the release isn\'t immutable.',
+			$not_immutable_row['release_not_immutable_warning']['message']
+		);
+
+		$html = $this->render_index(
+			PackagePagePresenter::plugin(),
+			array( $release_auto ),
+			array( $provider ),
+			array(
+				'items'       => array(),
+				'unavailable' => false,
+			),
+			array(
+				'rel-auto/rel-auto.php' => array(
+					'channel'               => 'stable',
+					'status'                => 'You have version 1.0.0. An update to version 1.2.0 is available.',
+					'badges'                => array(),
+					'latest_version'        => '1.2.0',
+					'publication_immutable' => false,
+					'provenance_verified'   => false,
+				),
+			),
+			array()
+		);
+		self::assertStringContainsString( 'data-ran-booster-release-not-immutable-warning', $html );
+		self::assertStringContainsString( 'Automatic won&#039;t install 1.2.0: the release isn&#039;t immutable.', $html );
+		self::assertStringContainsString( PackageStatusProjection::IMMUTABLE_RELEASES_DOCS_URL, $html );
+		self::assertStringContainsString( '(opens in a new tab)', $html );
+
+		// Unknown immutability facts must never render the warning on the list row.
+		$unknown_row = $row_for(
+			$release_auto,
+			PackagePagePresenter::plugin(),
+			array(
+				'channel'               => 'stable',
+				'status'                => 'You have version 1.0.0. An update to version 1.2.0 is available.',
+				'badges'                => array(),
+				'latest_version'        => '1.2.0',
+				'publication_immutable' => null,
+				'provenance_verified'   => null,
+			)
+		);
+		self::assertNull( $unknown_row['release_not_immutable_warning'] );
 	}
 }
 

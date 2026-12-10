@@ -379,25 +379,23 @@ final class DashboardIndexRoutingTest extends TestCase {
 		}
 	}
 
-	public function test_create_route_rejects_malformed_utf8_relink_without_emitting_a_target(): void {
+	public function test_create_route_reads_relink_as_connect_and_rejects_malformed_utf8(): void {
 		$GLOBALS['ran_booster_test_capabilities'] = array(
 			'manage_options'  => true,
 			'install_plugins' => true,
 		);
 		$dashboard                                = $this->dashboard( $this->throwing_secrets(), database: new ReadyDashboardDatabase() );
 
-		$_GET   = array(
-			'relink'  => "my-plugin/bad\x80.php",
-			'connect' => 'other/other.php',
-		);
+		// The recovery link is an ordinary Connect link (#1424).
+		$_GET   = array( 'relink' => "my-plugin/bad\x80.php" );
 		$result = $dashboard->get_plugins_create();
 		self::assertSame( 'packages/create', $result['view'] );
-		self::assertSame( '', $result['data']['recovery_identifier'] );
+		self::assertArrayNotHasKey( 'recovery_identifier', $result['data'] );
 		self::assertArrayNotHasKey( 'connect_identifier', $result['data'] );
 
 		$_GET  = array( 'relink' => 'recovered/recovered.php' );
 		$valid = $dashboard->get_plugins_create();
-		self::assertSame( 'recovered/recovered.php', $valid['data']['recovery_identifier'] );
+		self::assertSame( 'recovered/recovered.php', $valid['data']['connect_identifier'] );
 	}
 
 	public function test_repository_branch_check_rejects_missing_and_stale_nonce_without_provider_work(): void {
@@ -1750,9 +1748,9 @@ final class DashboardIndexRoutingTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/index.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'Page not found.', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>Page not found.</p></div>', $html );
 		self::assertStringContainsString( 'class="notice notice-error inline ', $html );
-		self::assertStringContainsString( 'href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=overview">Back to Overview</a>', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions><a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=overview">Back to Overview</a></div>', $html );
 		self::assertStringNotContainsString( '<script', $html );
 		self::assertStringNotContainsString( 'alert(1)', $html );
 		self::assertStringNotContainsString( 'debug-capture', $html );
@@ -3338,9 +3336,9 @@ final class DashboardIndexRoutingTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/index.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'Page not found.', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>Page not found.</p></div>', $html );
 		self::assertStringContainsString( 'class="notice notice-error inline ', $html );
-		self::assertStringContainsString( 'href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=overview">Back to Overview</a>', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions><a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=overview">Back to Overview</a></div>', $html );
 		foreach ( array( '<script', 'alert(1)', 'nonexistent', 'fixture-gone', 'assisted-hooks' ) as $echo ) {
 			self::assertStringNotContainsString( $echo, $html );
 		}
@@ -5398,6 +5396,105 @@ final class DashboardIndexRoutingTest extends TestCase {
 			'https://example.test/wp-admin/admin.php?page=ran-booster-themes&package=example-theme',
 			$data['package_settings_urls']['theme']['example']
 		);
+		self::assertSame(
+			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=plugin%2Fexample.php',
+			$this->canonical_query_url( $data['package_settings_urls']['plugin']['plugin/example.php'] )
+		);
+		self::assertSame(
+			'https://example.test/wp-admin/admin.php?page=ran-booster-themes&package=example-theme',
+			$data['package_settings_urls']['theme']['example-theme']
+		);
+		self::assertSame( 'Example Plugin', $data['package_display_names']['plugin']['plugin/example.php'] );
+		self::assertSame( 'Example Plugin', $data['package_display_names']['plugin']['example'] );
+		self::assertSame( 'Example Theme', $data['package_display_names']['theme']['example-theme'] );
+	}
+
+	public function test_activity_release_check_subjects_link_managed_packages_and_fall_back_for_unmanaged_packages(): void {
+		require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
+		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
+		$database                = new DashboardActivityWpdb();
+		$database->activity_rows = array(
+			array(
+				'id'               => 10,
+				'sort_at'          => '2026-10-12 18:00:00',
+				'provider'         => 'gh',
+				'subject_type'     => 'plugin',
+				'subject_identity' => 'ran-booster-github-example/ran-booster-github-example.php',
+				'status'           => 'succeeded',
+				'operation'        => 'release.check',
+				'provenance'       => 'core',
+				'correlation'      => str_repeat( 'a', 32 ),
+			),
+			array(
+				'id'               => 9,
+				'sort_at'          => '2026-10-12 17:59:00',
+				'provider'         => 'gh',
+				'subject_type'     => 'theme',
+				'subject_identity' => 'example-theme',
+				'status'           => 'succeeded',
+				'operation'        => 'release.check',
+				'provenance'       => 'core',
+				'correlation'      => str_repeat( 'b', 32 ),
+			),
+			array(
+				'id'               => 8,
+				'sort_at'          => '2026-10-12 17:58:00',
+				'provider'         => 'gh',
+				'subject_type'     => 'plugin',
+				'subject_identity' => 'removed-plugin/removed-plugin.php',
+				'status'           => 'succeeded',
+				'operation'        => 'release.check',
+				'provenance'       => 'core',
+				'correlation'      => str_repeat( 'c', 32 ),
+			),
+			array(
+				'id'               => 7,
+				'sort_at'          => '2026-10-12 17:57:00',
+				'provider'         => 'gh',
+				'subject_type'     => 'plugin',
+				'subject_identity' => 'ran-booster/ran-booster.php',
+				'status'           => 'succeeded',
+				'operation'        => 'release.check',
+				'provenance'       => 'core',
+				'correlation'      => str_repeat( 'd', 32 ),
+			),
+		);
+		$plugins                 = $this->createStub( PluginRepository::class );
+		$themes                  = $this->createStub( ThemeRepository::class );
+		$plugins->method( 'all_deployment_plugins' )->willReturn(
+			array(
+				'ran-booster-github-example/ran-booster-github-example.php' => $this->managed_package( 'ran-booster-github-example/ran-booster-github-example.php', 'RAN Booster GitHub Example', 'repository-1' ),
+			)
+		);
+		$themes->method( 'all_deployment_themes' )->willReturn(
+			array(
+				'example-theme' => $this->managed_package( 'example-theme', 'Example Theme', 'repository-2' ),
+			)
+		);
+		$_GET = array();
+
+		$presenter            = new DeploymentAdminPresenter( attempts: $this->deployment_attempts( $database ), plugins: $plugins, themes: $themes, activity_store: new \RAN\Activity\ActivityStore( $database, 'wp_ran_booster_activity' ) );
+		$deployment_activity  = $presenter->activity( array( 'gh' => 'GitHub' ) );
+		$troubleshooting_base = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+		$html = (string) ob_get_clean();
+
+		self::assertSame(
+			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=ran-booster-github-example%2Fran-booster-github-example.php',
+			$this->canonical_query_url( $deployment_activity['package_settings_urls']['plugin']['ran-booster-github-example/ran-booster-github-example.php'] )
+		);
+		self::assertStringContainsString( '>Plugin: RAN Booster GitHub Example</a>', $html );
+		self::assertMatchesRegularExpression( '#<td class="ran-booster-attempt-row__package" data-label="Subject">\s*<a href="https://example\.test/wp-admin/admin\.php\?page=ran-booster-plugins&amp;package=ran-booster-github-example(?:/|%2F)ran-booster-github-example\.php">Plugin: RAN Booster GitHub Example</a>\s*</td>#', $html );
+		self::assertStringNotContainsString( '>Plugin: ran-booster-github-example/ran-booster-github-example.php<', $html );
+		self::assertStringContainsString( '>Theme: Example Theme</a>', $html );
+		self::assertStringContainsString( 'page=ran-booster-themes&amp;package=example-theme', $html );
+		self::assertMatchesRegularExpression( '#<td class="ran-booster-attempt-row__package" data-label="Subject">\s*Plugin: removed-plugin/removed-plugin\.php\s*</td>#', $html );
+		self::assertMatchesRegularExpression( '#<td class="ran-booster-attempt-row__package" data-label="Subject">\s*Plugin: ran-booster/ran-booster\.php\s*</td>#', $html );
+		self::assertStringNotContainsString( 'package=removed-plugin/', $html );
+		self::assertStringNotContainsString( 'package=removed-plugin%2F', $html );
+		self::assertStringNotContainsString( 'package=ran-booster/', $html );
+		self::assertStringNotContainsString( 'package=ran-booster%2F', $html );
 	}
 
 	public function test_deployment_activity_links_fail_closed_for_ambiguous_or_unavailable_inventory(): void {

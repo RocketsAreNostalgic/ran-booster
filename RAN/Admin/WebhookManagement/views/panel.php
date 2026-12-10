@@ -11,6 +11,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 /** @var string $site_notice_id */
 /** @var bool $manual_setup_available */
 /** @var string $manual_disabled_reason */
+/** @var string $credential_error */
 $disabled               = true === ( $model['disabled'] ?? false );
 $file_mods_disabled     = true === ( $model['file_mods_disabled'] ?? false );
 $profile_disabled       = $disabled || true === ( $model['webhook_profile_disabled'] ?? false );
@@ -20,6 +21,7 @@ $site_notice_id         = isset( $site_notice_id ) && is_string( $site_notice_id
 $site_blocked           = '' !== $site_notice_id;
 $manual_setup_available = isset( $manual_setup_available ) && true === $manual_setup_available;
 $manual_disabled_reason = isset( $manual_disabled_reason ) && is_string( $manual_disabled_reason ) ? $manual_disabled_reason : '';
+$credential_error       = isset( $credential_error ) && is_string( $credential_error ) ? $credential_error : '';
 
 $render_result_notices = static function () use ( $result_notices, $webhooks_url ): void {
 	?>
@@ -33,11 +35,13 @@ $render_result_notices = static function () use ( $result_notices, $webhooks_url
 				$role         = 'error' === $intent && 'validate' !== $operation ? 'alert' : 'status';
 				$feedback_key = null === $listen && is_string( $notice['key'] ?? null ) && '' !== $notice['key'] ? $notice['key'] : null;
 				$summary      = is_string( $notice['summary'] ?? null ) && '' !== $notice['summary'] ? $notice['summary'] : null;
+				$notice_title = is_string( $notice['heading'] ?? null ) && '' !== $notice['heading'] ? $notice['heading'] : '';
 				?>
-				<div class="notice <?php echo esc_attr( $notice['class'] ); ?> inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $intent ); ?>" role="<?php echo esc_attr( $role ); ?>" aria-live="off" tabindex="-1" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $intent ); ?>"<?php echo null === $feedback_key ? '' : ' data-feedback-key="' . esc_attr( $feedback_key ) . '"'; ?><?php echo null === $summary ? '' : ' data-feedback-summary="' . esc_attr( $summary ) . '"'; ?><?php echo null === $listen ? ' data-ran-booster-webhook-result="' . esc_attr( $operation ) . '"' : ' data-ran-booster-webhook-listen="' . esc_url( $listen['status'] ) . '" data-ran-booster-webhook-settle="' . esc_url( $listen['settle'] ) . '" data-ran-booster-webhook-listen-label="' . esc_attr( $listen['label'] ) . '" data-ran-booster-webhook-operation="' . esc_attr( $operation ) . '"'; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-					<?php if ( isset( $notice['heading'] ) ) : ?>
-						<p><strong><?php echo esc_html( $notice['heading'] ); ?></strong></p>
-					<?php endif; ?>
+				<div class="notice <?php echo esc_attr( $notice['class'] ); ?> inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $intent ); ?>" role="<?php echo esc_attr( $role ); ?>" aria-live="off" tabindex="-1" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $intent ); ?>"<?php echo null === $feedback_key ? '' : ' data-feedback-key="' . esc_attr( $feedback_key ) . '"'; ?><?php echo null === $summary ? '' : ' data-feedback-summary="' . esc_attr( $summary ) . '"'; ?><?php echo null === $listen ? ' data-ran-booster-webhook-result="' . esc_attr( $operation ) . '"' : ' data-ran-booster-webhook-listen="' . esc_url( $listen['status'] ) . '" data-ran-booster-webhook-settle="' . esc_url( $listen['settle'] ) . '" data-ran-booster-webhook-listen-label="' . esc_attr( $listen['label'] ) . '" data-ran-booster-webhook-operation="' . esc_attr( $operation ) . '"'; ?>>
+				<?php if ( '' !== $notice_title ) : ?>
+					<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php echo esc_html( $notice_title ); ?></div>
+				<?php endif; ?>
+				<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
 					<?php if ( isset( $notice['lines'] ) ) : ?>
 						<?php foreach ( $notice['lines'] as $index => $line ) : ?>
 							<?php if ( null !== $listen && array_key_last( $notice['lines'] ) === $index ) : ?>
@@ -111,7 +115,7 @@ if ( 'cleanup' === $panel_part ) {
 	<form id="<?php echo esc_attr( $form_id ); ?>" method="post" action="<?php echo esc_url( $model['form_action'] ); ?>" class="ran-booster-repository-webhook-management__cleanup-form" data-ran-booster-submit-busy<?php echo $form_attributes; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Exact Core Admin Interaction facade owns these form attributes. ?>>
 		<input type="hidden" name="action" value="<?php echo esc_attr( $model['admin_action'] ); ?>">
 		<input type="hidden" name="provider_code" value="<?php echo esc_attr( $model['provider_code'] ); ?>">
-		<input type="hidden" name="repository_id" value="<?php echo esc_attr( $model['repository_id'] ); ?>">
+		<input type="hidden" name="repository_id" value="<?php echo htmlspecialchars( (string) $model['repository_id'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like opaque repository IDs such as repo&amp;id or repo&#65;id survive browser attribute round-trip. ?>">
 		<input type="hidden" name="booster_credential_id" value="<?php echo esc_attr( $cleanup_credential_id ); ?>">
 		<input type="hidden" name="return_url" value="<?php echo esc_url( $model['return_url'] ); ?>">
 		<input type="hidden" name="ran_booster_confirmed" value="0" data-ran-booster-confirm-input>
@@ -153,29 +157,36 @@ if ( 'actions' === $panel_part ) {
 	return;
 }
 
-$selected_profile = is_string( $model['webhook_profile_id'] ?? null ) ? $model['webhook_profile_id'] : '';
+$selected_profile         = is_string( $model['webhook_profile_id'] ?? null ) ? $model['webhook_profile_id'] : '';
+$has_credential_error     = '' !== $credential_error;
+$credential_error_message = __( 'Select one saved credential, then try again.', 'ran-booster' );
+$credential_describedby   = $has_credential_error
+	? 'repository-webhook-management-saved-credential-error repository-webhook-management-saved-credential-hint'
+	: 'repository-webhook-management-saved-credential-hint';
+$selected_credential_id   = $has_credential_error ? '' : ( $model['management_credential_id'] ?? null );
 ?>
 <div class="ran-booster-repository-webhook-management">
 	<div class="ran-booster-repository-webhook-management__panel">
 		<div class="ran-booster-public-lookup-profile__layout ran-booster-repository-webhook-management__layout">
-			<form id="<?php echo esc_attr( $form_id ); ?>" method="post" action="<?php echo esc_url( $model['form_action'] ); ?>" class="ran-booster-public-lookup-profile__form ran-booster-repository-webhook-management__form" data-ran-booster-submit-busy<?php echo $form_attributes; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Exact Core Admin Interaction facade owns these form attributes. ?>>
+			<form id="<?php echo esc_attr( $form_id ); ?>" method="post" action="<?php echo esc_url( $model['form_action'] ); ?>" class="ran-booster-public-lookup-profile__form ran-booster-repository-webhook-management__form" novalidate data-ran-booster-submit-busy<?php echo $form_attributes; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Exact Core Admin Interaction facade owns these form attributes. ?>>
 				<input type="hidden" name="action" value="<?php echo esc_attr( $model['admin_action'] ); ?>">
 				<input type="hidden" name="provider_code" value="<?php echo esc_attr( $model['provider_code'] ); ?>">
-				<input type="hidden" name="repository_id" value="<?php echo esc_attr( $model['repository_id'] ); ?>">
+				<input type="hidden" name="repository_id" value="<?php echo htmlspecialchars( (string) $model['repository_id'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like opaque repository IDs such as repo&amp;id or repo&#65;id survive browser attribute round-trip. ?>">
 				<input type="hidden" name="return_url" value="<?php echo esc_url( $model['return_url'] ); ?>">
 				<input type="hidden" name="ran_booster_confirmed" value="0" data-ran-booster-confirm-input>
 				<div id="repository-webhook-management-error"></div>
-				<div class="ran-booster-repository-webhook-management__field ran-booster-repository-webhook-management__field--wide">
-					<label class="ran-booster-public-lookup-profile__label" for="repository-webhook-management-saved-credential"><?php esc_html_e( 'Management credential', 'ran-booster' ); ?></label>
+				<div class="ran-booster-repository-webhook-management__field ran-booster-repository-webhook-management__field--wide ran-booster-settings-field">
+					<label class="ran-booster-public-lookup-profile__label" for="repository-webhook-management-saved-credential"><?php esc_html_e( 'Management credential (required)', 'ran-booster' ); ?></label>
 					<div class="ran-booster-repository-webhook-management__select-action">
-						<select id="repository-webhook-management-saved-credential" name="booster_credential_id" aria-describedby="repository-webhook-management-saved-credential-hint"<?php disabled( $disabled || $site_blocked ); ?><?php echo $disabled || $site_blocked ? '' : ' required'; ?>>
+						<select id="repository-webhook-management-saved-credential" name="booster_credential_id" aria-describedby="<?php echo esc_attr( $credential_describedby ); ?>" data-error-target="repository-webhook-management-saved-credential-error" data-error-message="<?php echo esc_attr( $credential_error_message ); ?>"<?php echo $has_credential_error ? ' aria-invalid="true" autofocus' : ''; ?><?php disabled( $disabled || $site_blocked ); ?><?php echo $disabled || $site_blocked ? '' : ' required'; ?>>
 							<option value=""><?php esc_html_e( 'Choose a saved credential', 'ran-booster' ); ?></option>
 							<?php foreach ( $model['credential_choices'] as $choice ) : ?>
-								<option value="<?php echo esc_attr( $choice['id'] ); ?>"<?php selected( $model['management_credential_id'] ?? null, $choice['id'] ); ?>><?php echo esc_html( $choice['label'] ); ?></option>
+								<option value="<?php echo esc_attr( $choice['id'] ); ?>"<?php selected( $selected_credential_id, $choice['id'] ); ?>><?php echo esc_html( $choice['label'] ); ?></option>
 							<?php endforeach; ?>
 						</select>
 						<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $model['credentials_url'] ); ?>"><?php esc_html_e( 'Manage credentials', 'ran-booster' ); ?></a>
 					</div>
+					<p id="repository-webhook-management-saved-credential-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="management_credential"<?php echo $has_credential_error ? '' : ' hidden'; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php echo esc_html( $credential_error ); ?></span></p>
 					<span class="description" id="repository-webhook-management-saved-credential-hint"><?php esc_html_e( 'Choose the saved credential used to manage this repository webhook. A current selection does not prove Git provider authority until the operation checks it.', 'ran-booster' ); ?></span>
 				</div>
 

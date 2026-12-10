@@ -118,7 +118,9 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( '<strong>Git provider unavailable.</strong>', $html );
+		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Git provider unavailable.</div>', $html );
+		self::assertStringNotContainsString( '<strong>Git provider unavailable.</strong>', $html );
+		self::assertMatchesRegularExpression( '~<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Git provider unavailable\.</div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>~', $html );
 		self::assertStringContainsString( '<code>temporarily-offline</code>', $html );
 		self::assertStringContainsString( '<code>owner/exact-repository</code>', $html );
 		self::assertStringContainsString( '<code>stable-provider-id</code>', $html );
@@ -226,7 +228,8 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
 		$html = (string) ob_get_clean();
 
-		self::assertSame( 1, substr_count( $html, '<strong>Git provider unavailable.</strong>' ) );
+		self::assertSame( 1, substr_count( $html, '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Git provider unavailable.</div>' ) );
+		self::assertStringNotContainsString( '<strong>Git provider unavailable.</strong>', $html );
 		self::assertStringContainsString( 'GitHub is unavailable because &lt;alpha&gt; could not load.', $html );
 		self::assertStringNotContainsString( '<alpha>', $html );
 		self::assertStringNotContainsString( 'until its Git provider is registered again', $html );
@@ -466,7 +469,8 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertStringContainsString( '>Disabled</span>', $html );
 		self::assertStringContainsString( 'Branch · release', $html );
 		self::assertStringNotContainsString( 'Branch · release · Disabled', $html );
-		self::assertStringContainsString( 'Booster will not overwrite this package', $html );
+		self::assertStringContainsString( 'Updates are off for this plugin.', $html );
+		self::assertStringNotContainsString( 'Booster will not overwrite this package', $html );
 		self::assertStringContainsString( 'Git provider', $html );
 		self::assertStringContainsString( 'Access', $html );
 		self::assertStringContainsString( '>Version</dt>', $html );
@@ -656,7 +660,7 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		$package->set_source( PackageSource::RELEASE_ASSET, 2 );
 		foreach ( array(
 			'error'   => array( 'Needs attention', '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=' . rawurlencode( (string) $package->get_identifier() ) . '&amp;ran_booster_open_advanced=1#ran-booster-advanced-source-settings">The release assets are invalid.</a>' ),
-			'pending' => array( 'Update available', 'Updates are paused by a <a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-prerelease_sources">site setting</a>.' ),
+			'pending' => array( 'Update available', 'Updates are paused by a <a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-branch_sources">site setting</a>.' ),
 		) as $tone => [ $badge, $line ] ) {
 			$package_extension_rows = array(
 				(string) $package->get_identifier() => array(
@@ -696,14 +700,19 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		$html                             = (string) ob_get_clean();
 		$development_environment_detected = false;
 
-		// The sentence sits once, in Updates under the select and above the local edits notice; Reinstall sits in the Update source footer disabled with it as the reason.
-		self::assertSame( 1, substr_count( $html, 'Updates are paused by a <a' ), 'The paused notice shows once; the button reason is plain.' );
+		// The sentence sits once, in Updates under the select and above the local edits notice; Reinstall sits in the Update source footer enabled so click refuses like the list (#1599, #1146).
+		self::assertSame( 1, substr_count( $html, 'Updates are paused by a <a' ), 'The paused notice shows once.' );
 		self::assertMatchesRegularExpression( '/id="ran-booster-package-operation-heading"[^>]*>Updates<\/h3>.*<\/p>\s*<\/div>\s*<div [^>]*data-ran-booster-ui-notice-intent="warning"><div [^>]*><p>Updates are paused by a <a href="[^"]*page=ran-booster-settings#ran-booster-general-branch_sources">site setting<\/a>\. Changes here are saved and apply only when re-enabled\.<\/p>.*Making local edits\? Choose Disabled\./s', $html );
 		self::assertStringNotContainsString( 'ran-booster-package-operation-settings__actions', $html );
 		self::assertStringContainsString( 'data-ran-booster-update-source-footer', $html );
-		self::assertMatchesRegularExpression( '/title="Updates are paused by a site setting\."[^>]*data-ran-booster-reinstall-capable="0"/s', $html );
-		self::assertStringNotContainsString( 'apply only when re-enabled.</span>', $html, 'The Reinstall reason keeps the one sentence.' );
-		self::assertStringContainsString( 'role="tooltip" hidden>Updates are paused by a site setting.</span>', $html );
+		$reinstall_tag = preg_match( '/<button\b[^>]*data-ran-booster-settings-reinstall[^>]*>/s', $html, $matches ) ? $matches[0] : '';
+		self::assertNotSame( '', $reinstall_tag );
+		self::assertSame( 0, preg_match( '/\sdisabled(\s|>)/', $reinstall_tag ) );
+		self::assertStringContainsString( 'aria-disabled="false"', $reinstall_tag );
+		self::assertStringContainsString( 'data-ran-booster-reinstall-capable="1"', $reinstall_tag );
+		self::assertStringContainsString( 'data-update-can-run="1"', $reinstall_tag );
+		self::assertStringNotContainsString( 'title="Updates are paused by a site setting."', $reinstall_tag );
+		self::assertStringNotContainsString( 'role="tooltip" hidden>Updates are paused by a site setting.</span>', $html );
 		self::assertMatchesRegularExpression( '/summary-grid__label">\s*Updates\s*<span [^>]*data-ran-booster-badge-intent="medium">Paused<\/span>\s*<\/p>\s*<p class="ran-booster-package-summary__value">Automatic<\/p>/', $html );
 
 		$package->set_source( PackageSource::RELEASE_ASSET, 2 );
@@ -716,7 +725,7 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-general-prerelease_sources">site setting</a>.', $html, 'A paused release package links to Preview tracks.' );
+		self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-general-branch_sources">site setting</a>.', $html, 'Paused sentence links to Branch sources.' );
 
 		$package_paused = false;
 		$package_source = null;
@@ -806,28 +815,32 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 			'providers'        => array( $this->provider_option( 'temporarily-offline', true ) ),
 		);
 		$package_source            = array(
-			'current'     => PackageSource::RELEASE_ASSET->value,
-			'selected'    => PackageSource::BRANCH->value,
-			'unavailable' => false,
+			'current'           => PackageSource::RELEASE_ASSET->value,
+			'selected'          => PackageSource::BRANCH->value,
+			'unavailable'       => false,
+			'advanced_sections' => array( '<div class="ran-booster-release-return"><ul class="ran-booster-readiness-list"><!-- ran-booster:return-branch-webhook-readiness --></ul></div>' ),
 		);
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
 		$html = (string) ob_get_clean();
 
-		// Releases packages keep the retained Branch readiness view in the Branch switch panel while hiding inactive Branch deployment settings (#894).
-		self::assertStringContainsString( 'id="ran-booster-branch-readiness"', $html );
+		// Releases packages inject webhook readiness rows into Switch to branch Step 2 instead of a nested Step 1 disclosure (#894, #1639).
+		self::assertStringNotContainsString( 'id="ran-booster-branch-readiness"', $html );
+		self::assertStringContainsString( '<strong>Webhook secret</strong>', $html );
+		self::assertStringContainsString( '<strong>Webhook receiver</strong>', $html );
 		self::assertStringContainsString( 'panel=repositories&amp;repository=stable-provider-id"', $html );
 		self::assertStringNotContainsString( 'repository_view', $html );
-		self::assertStringContainsString( '>Manage webhooks</a>', $html );
 		self::assertStringNotContainsString( 'id="ran-booster-repository-branch"', $html );
 		self::assertStringNotContainsString( 'ran-booster-branch-settings', $html );
 
-		$package_source['selected'] = PackageSource::RELEASE_ASSET->value;
+		$package_source['selected']          = PackageSource::RELEASE_ASSET->value;
+		$package_source['advanced_sections'] = array( '<div class="ran-booster-release-return">Step 1 choose</div>' );
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
 		$release_view = (string) ob_get_clean();
 		self::assertStringNotContainsString( 'Webhook setup', $release_view );
-		self::assertStringContainsString( '>Manage webhooks</a>', $release_view );
+		self::assertStringNotContainsString( 'id="ran-booster-branch-readiness"', $release_view );
+		self::assertStringNotContainsString( '>Manage webhooks</a>', $release_view );
 	}
 
 	public function test_release_managed_list_uses_the_existing_deployment_position_and_read_only_summary(): void {
@@ -988,7 +1001,8 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Repository locator supplied by', $html );
 		self::assertStringNotContainsString( 'Repository account and name', $html );
 		self::assertStringContainsString( 'name="ran_booster[repository]"', $html );
-		self::assertMatchesRegularExpression( '/ran-booster-open-repository-picker"[^>]* hidden\s+disabled="disabled"/', $html );
+		self::assertStringContainsString( 'data-ran-booster-browse-available="0"', $html );
+		self::assertStringContainsString( '>Look up</button>', $html );
 	}
 
 	public function test_repository_picker_remains_visible_for_browsing_providers(): void {
@@ -1002,7 +1016,8 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertStringContainsString( 'name="ran_booster[repository]"', $html );
-		self::assertStringContainsString( '>Pick Plugin repository</button>', $html );
+		self::assertStringContainsString( 'data-ran-booster-browse-available="1"', $html );
+		self::assertStringContainsString( '>Look up</button>', $html );
 		self::assertStringNotContainsString( 'hidden disabled="disabled"', $html );
 	}
 
@@ -1023,11 +1038,12 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 				self::assertStringNotContainsString( 'data-ran-booster-local-development-warning', $html );
 				continue;
 			}
-			self::assertMatchesRegularExpression( '/<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning" data-ran-booster-local-development-warning' . ( $hidden ? ' hidden' : '' ) . '>\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Making local edits\? Choose Disabled\.<\/div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>\s*Manual and Automatic can overwrite local changes when an update or reinstall runs\..*?<\/p>\s*<\/div>\s*<svg class="ran-wp-ui-notice__icon"[^>]*>.*?<\/svg>\s*<\/div>/s', $html );
-			if ( $links ) {
-				self::assertStringContainsString( 'Push-to-Deploy setting</a> | <a', $html );
-				self::assertStringContainsString( '>Docs</a>', $html );
-			} else {
+			$actions_pattern = $links
+				? '\s*<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>\s*<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="[^"]*panel=push-to-deploy#ran-booster-webhook-secrets-heading">Push-to-Deploy setting<\/a>\s*<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="[^"]*tab=documentation#ran-booster-push-to-deploy">Docs<\/a>\s*<\/div>'
+				: '';
+			self::assertMatchesRegularExpression( '/<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning" data-ran-booster-local-development-warning' . ( $hidden ? ' hidden' : '' ) . '>\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Making local edits\? Choose Disabled\.<\/div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>\s*Manual and Automatic can overwrite local changes when an update or reinstall runs\.\s*<\/p>\s*<\/div>' . $actions_pattern . '\s*<svg class="ran-wp-ui-notice__icon"[^>]*>.*?<\/svg>\s*<\/div>/s', $html );
+			if ( ! $links ) {
+				self::assertStringNotContainsString( 'ran-wp-ui-notice__actions', $html );
 				self::assertStringNotContainsString( 'Push-to-Deploy setting</a>', $html );
 			}
 		}
@@ -1316,6 +1332,99 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertStringNotContainsString( '<img', $html );
 		self::assertMatchesRegularExpression( '/value="profile&quot;selected"[^>]*selected="selected"/', $html );
 		self::assertMatchesRegularExpression( '/value="other-profile"[^>]*data-provider="other&quot;provider"[^>]*disabled="disabled"[^>]*hidden/', $html );
+	}
+
+	public function test_package_form_uses_neutral_credential_example_and_provider_setup_summary_verbatim(): void {
+		$summary  = 'Provider-supplied permission summary for fixture.';
+		$provider = new class( $summary ) implements \RAN\RepositoryProvider\RepositoryProvider {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			public function __construct( private readonly string $summary ) {
+			}
+
+			public function get_metadata(): \RAN\RepositoryProvider\ProviderMetadata {
+				return new \RAN\RepositoryProvider\ProviderMetadata(
+					\RAN\RepositoryProvider\ProviderCode::parse( 'fixture' ),
+					'Fixture provider',
+					'https://fixtures.example.test/',
+					'Owner',
+					new \RAN\RepositoryProvider\Admin\ProviderAdminMetadata(
+						array(),
+						array(),
+						new \RAN\RepositoryProvider\Admin\ProviderSetupMetadata(
+							$this->summary,
+							array(
+								array(
+									'label' => 'Fixture docs',
+									'url'   => 'https://fixtures.example.test/docs/tokens',
+								),
+							),
+							'Repository settings',
+							'Push events',
+							'https://fixtures.example.test/docs/webhooks',
+							'https://fixtures.example.test/docs/deliveries'
+						)
+					)
+				);
+			}
+		};
+		$registry = new \RAN\RepositoryProvider\ProviderRegistry( array( $provider ) );
+		$secrets  = $this->createStub( \RAN\Secrets\SecretsFile::class );
+		$secrets->method( 'credential_profiles' )->willReturn( array() );
+		$presenter = new \RAN\Admin\ProviderSettingsPresenter(
+			$registry,
+			$secrets,
+			new \RAN\Storage\CredentialUsageReader( new \RAN\Tests\Support\CredentialUsageDatabase(), 'wp_ran_booster_packages' ),
+			new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore(),
+			new \RAN\Tests\Support\InMemoryCredentialExpiryObservationStore()
+		);
+		$form      = $presenter->build_package_form( 'fixture' );
+
+		self::assertSame( 'an access token', $form['providers'][0]['credential_example'] ?? null );
+		self::assertSame( '', $form['providers'][0]['credential_permission_hint'] ?? null );
+
+		$supplied_provider  = new class() implements \RAN\RepositoryProvider\RepositoryProvider {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			public function get_metadata(): \RAN\RepositoryProvider\ProviderMetadata {
+				return new \RAN\RepositoryProvider\ProviderMetadata(
+					\RAN\RepositoryProvider\ProviderCode::parse( 'supplied' ),
+					'Supplied',
+					'https://supplied.example.test/',
+					'Owner',
+					new \RAN\RepositoryProvider\Admin\ProviderAdminMetadata(
+						array(),
+						array(),
+						new \RAN\RepositoryProvider\Admin\ProviderSetupMetadata(
+							'Long Provider Settings summary.',
+							array(
+								array(
+									'label' => 'Supplied docs',
+									'url'   => 'https://supplied.example.test/docs/tokens',
+								),
+							),
+							'Repository settings',
+							'Push events',
+							'https://supplied.example.test/docs/webhooks',
+							'https://supplied.example.test/docs/deliveries',
+							'a personal access token',
+							'Reads the repository. Needs Contents: read.'
+						)
+					)
+				);
+			}
+		};
+		$supplied_presenter = new \RAN\Admin\ProviderSettingsPresenter(
+			new \RAN\RepositoryProvider\ProviderRegistry( array( $supplied_provider ) ),
+			$secrets,
+			new \RAN\Storage\CredentialUsageReader( new \RAN\Tests\Support\CredentialUsageDatabase(), 'wp_ran_booster_packages' ),
+			new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore(),
+			new \RAN\Tests\Support\InMemoryCredentialExpiryObservationStore()
+		);
+		$supplied_form      = $supplied_presenter->build_package_form( 'supplied' );
+
+		self::assertSame( 'a personal access token', $supplied_form['providers'][0]['credential_example'] ?? null );
+		self::assertSame( 'Reads the repository. Needs Contents: read.', $supplied_form['providers'][0]['credential_permission_hint'] ?? null );
 	}
 
 	/** @return array<string, mixed> */

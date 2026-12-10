@@ -11,14 +11,11 @@ const pickerSource = fs.readFileSync(
 	'utf8'
 );
 
-test('repository picker delegates focus containment to the public Dialog', () => {
+test('inline repository lookup uses no modal dialog or custom focus trap', () => {
 	assert.doesNotMatch(pickerSource, /function trapFocus\(/);
-	assert.match(pickerSource, /initialFocus\(\)\s*\{/);
-	assert.match(pickerSource, /finalFocus\(\)\s*\{/);
-	assert.match(
-		pickerSource,
-		/onOpenChange\(open\)\s*\{\s*if \(!open\) \{\s*closePicker\(\);/
-	);
+	assert.doesNotMatch(pickerSource, /ran-booster-repository-picker-modal/);
+	assert.doesNotMatch(pickerSource, /ran-booster-repository-picker-open/);
+	assert.doesNotMatch(pickerSource, /dialog\.Portal/);
 });
 
 test('provider credential, delete, and webhook dialogs delegate focus containment to the public Dialog', () => {

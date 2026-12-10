@@ -590,3 +590,58 @@ test('export Notice intent updates keep the content node and announcement owner'
 		cleanup();
 	}
 });
+
+test('server-returned export password errors route to the password ValidityIndicator instead of the page notice', async () => {
+	const state = fixture(async () => ({
+		headers: new Headers({ 'content-type': 'application/json' }),
+		ok: false,
+		json: async () => ({
+			data: {
+				message: 'Password is too short or too simple.',
+			},
+		}),
+	}));
+	const password = control();
+	password.focusCount = 0;
+	password.focus = function () {
+		this.focusCount += 1;
+	};
+	password.setAttribute(
+		'data-error-target',
+		'ran-booster-portability-password-validation'
+	);
+	password.setAttribute(
+		'aria-describedby',
+		'ran-booster-portability-password-guidance'
+	);
+	const indicatorSpan = { textContent: '' };
+	const indicator = control();
+	indicator.id = 'ran-booster-portability-password-validation';
+	indicator.hidden = true;
+	indicator.querySelector = (sel) => (sel === 'span' ? indicatorSpan : null);
+	const origFormQuery = state.form.querySelector;
+	state.form.querySelector = (sel) =>
+		sel === '[data-portability-password]' ? password : origFormQuery(sel);
+	globalThis.document.getElementById = (id) =>
+		id === indicator.id ? indicator : null;
+
+	try {
+		loadFunction('initPortabilityExportDownload')();
+		await state.form.listeners.get('submit')(submitEvent());
+
+		assert.equal(state.message.hidden, true);
+		assert.equal(indicator.hidden, false);
+		assert.equal(
+			indicatorSpan.textContent,
+			'Password is too short or too simple.'
+		);
+		assert.equal(password.getAttribute('aria-invalid'), 'true');
+		assert.equal(
+			password.getAttribute('aria-describedby'),
+			'ran-booster-portability-password-validation ran-booster-portability-password-guidance'
+		);
+		assert.equal(password.focusCount, 1);
+	} finally {
+		cleanup();
+	}
+});

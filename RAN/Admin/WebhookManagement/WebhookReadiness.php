@@ -606,50 +606,30 @@ final class WebhookReadiness {
 	 * Checks only push-blocking rows in order: webhook receiver, webhook secrets,
 	 * then a verified webhook on each Branch repository.
 	 *
-	 * @param list<string> $site_reason_codes
 	 * @return array{state: string, summary: string, badge: string, badge_intent: string, open: bool, verified_label: string}
 	 */
 	public static function push_readiness_summary(
 		bool $provider_capable,
 		bool $site_ready,
-		array $site_reason_codes,
 		bool $storage_unavailable,
 		int $ready_secret_count,
 		bool $secrets_over_limit,
 		int $branch_repository_count,
 		int $verified_branch_repository_count
 	): array {
-		$verified_label = sprintf(
-			/* translators: 1: number of verified Branch repositories, 2: total number of Branch repositories. */
-			__( '%1$d of %2$d Branch repositories verified', 'ran-booster' ),
-			$verified_branch_repository_count,
-			$branch_repository_count
-		);
-
-		if ( 0 >= $branch_repository_count ) {
-			return array(
-				'state'          => 'neutral',
-				'summary'        => __( 'No Branch repositories yet', 'ran-booster' ),
-				'badge'          => __( 'No Branch repositories', 'ran-booster' ),
-				'badge_intent'   => 'none',
-				'open'           => false,
-				'verified_label' => __( 'No Branch repositories', 'ran-booster' ),
+		$verified_label = 0 >= $branch_repository_count
+			? __( 'No Branch repositories', 'ran-booster' )
+			: sprintf(
+				/* translators: 1: number of verified Branch repositories, 2: total number of Branch repositories. */
+				__( '%1$d of %2$d Branch repositories verified', 'ran-booster' ),
+				$verified_branch_repository_count,
+				$branch_repository_count
 			);
-		}
 
 		if ( ! $provider_capable || ! $site_ready ) {
-			$primary = Display\WebhookDisplayModel::primary_site_reason( $site_reason_codes );
-			$summary = match ( $primary ) {
-				'callback_requires_public_https' => __( 'This site needs a public HTTPS address', 'ran-booster' ),
-				'secrets_storage_unavailable'    => __( 'Secure credential storage is unavailable', 'ran-booster' ),
-				'database_unavailable'           => __( 'Database storage needs attention', 'ran-booster' ),
-				'managed_packages_unavailable'   => __( 'Managed packages are unavailable', 'ran-booster' ),
-				default                          => __( 'Webhook receiver is not ready', 'ran-booster' ),
-			};
-
 			return array(
 				'state'          => 'not_ready',
-				'summary'        => $summary,
+				'summary'        => __( 'Webhook receiver is not ready', 'ran-booster' ),
 				'badge'          => __( 'Not ready', 'ran-booster' ),
 				'badge_intent'   => 'medium',
 				'open'           => true,
@@ -670,6 +650,17 @@ final class WebhookReadiness {
 				'badge'          => __( 'Not ready', 'ran-booster' ),
 				'badge_intent'   => 'medium',
 				'open'           => true,
+				'verified_label' => $verified_label,
+			);
+		}
+
+		if ( 0 >= $branch_repository_count ) {
+			return array(
+				'state'          => 'neutral',
+				'summary'        => __( 'No Branch repositories yet', 'ran-booster' ),
+				'badge'          => __( 'No Branch repositories', 'ran-booster' ),
+				'badge_intent'   => 'none',
+				'open'           => false,
 				'verified_label' => $verified_label,
 			);
 		}

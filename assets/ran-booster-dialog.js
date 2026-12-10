@@ -7,7 +7,10 @@
 	// ranBoosterOpenDialog returns a handle with close() and teardown(), or
 	// null when the overlay is unavailable; callers then keep their native
 	// behaviour. Pointer dismissal stays enabled by default for read-only
-	// content; a form dialog opts out with disablePointerDismissal.
+	// content; a form dialog opts out with disablePointerDismissal. A
+	// canClose callback that returns false keeps the dialog open against
+	// Escape, the close button and outside presses, for example while a
+	// form it holds is submitting.
 	//
 	// The body is either one content node or a list of sections
 	// ({ id, label, content }) shown as public WordPress UI Tabs; a single
@@ -537,7 +540,7 @@
 							disablePointerDismissal:
 								options.disablePointerDismissal === true,
 							onOpenChange(next) {
-								if (!next) {
+								if (!next && options.canClose?.() !== false) {
 									handle.close();
 								}
 							},

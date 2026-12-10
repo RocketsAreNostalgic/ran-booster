@@ -367,9 +367,11 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 	public function test_a_paused_refusal_links_the_setting_says_no_files_were_changed_and_logs_only_its_code(): void {
 		$captured = $this->paused_refusal();
 
-		self::assertInstanceOf( \WP_Error::class, $captured[0] );
-		self::assertSame( 'Updates are paused by a <a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-branch_sources">site setting</a>. No files were changed.', $captured[0]->get_error_message() );
-		self::assertSame( array( 'feedback' => 'package_update_failed' ), $captured[0]->get_error_data() );
+		self::assertIsArray( $captured[0] );
+		self::assertSame( 'warning', $captured[0]['type'] ?? null );
+		self::assertSame( 'ran_booster_refused_source_paused', $captured[0]['code'] ?? null );
+		self::assertSame( 'Updates are paused by a <a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-branch_sources">site setting</a>. No files were changed.', $captured[0]['message'] ?? null );
+		self::assertSame( 'package_update_failed', $captured[0]['feedback'] ?? null );
 		self::assertSame(
 			array(
 				'operation'    => 'update-plugin',
@@ -384,8 +386,11 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
 		$captured                                 = $this->paused_refusal();
 
-		self::assertInstanceOf( \WP_Error::class, $captured[0] );
-		self::assertSame( 'Updates are paused by a site setting. No files were changed.', $captured[0]->get_error_message() );
+		self::assertIsArray( $captured[0] );
+		self::assertSame( 'warning', $captured[0]['type'] ?? null );
+		self::assertSame( 'ran_booster_refused_source_paused', $captured[0]['code'] ?? null );
+		self::assertSame( 'package_update_failed', $captured[0]['feedback'] ?? null );
+		self::assertSame( 'Updates are paused by a site setting. No files were changed.', $captured[0]['message'] ?? null );
 	}
 
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
@@ -394,16 +399,39 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		$GLOBALS['ran_booster_dashboard_test_multisite'] = true;
 		$captured                                        = $this->paused_refusal();
 
-		self::assertInstanceOf( \WP_Error::class, $captured[0] );
-		self::assertStringContainsString( '<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-general-branch_sources">site setting</a>', $captured[0]->get_error_message() );
+		self::assertIsArray( $captured[0] );
+		self::assertSame( 'warning', $captured[0]['type'] ?? null );
+		self::assertStringContainsString( '<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-general-branch_sources">site setting</a>', (string) ( $captured[0]['message'] ?? '' ) );
+	}
+
+	public function test_a_paused_refusal_renders_with_warning_intent_and_never_error_intent(): void {
+		foreach ( array( 'update-plugin', 'update-theme', 'edit-plugin' ) as $action ) {
+			$captured = $this->paused_refusal( $action );
+			self::assertIsArray( $captured[0], $action );
+			self::assertSame( 'warning', $captured[0]['type'] ?? null, $action );
+
+			$messages = array( $captured[0] );
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/notices.php';
+			$html = (string) ob_get_clean();
+
+			self::assertStringContainsString( 'notice-warning', $html, $action );
+			self::assertStringContainsString( 'is-warning', $html, $action );
+			self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="warning"', $html, $action );
+			self::assertStringContainsString( 'role="status"', $html, $action );
+			self::assertStringNotContainsString( 'notice-error', $html, $action );
+			self::assertStringNotContainsString( 'is-error', $html, $action );
+			self::assertStringNotContainsString( 'data-ran-booster-ui-notice-intent="error"', $html, $action );
+			self::assertStringNotContainsString( 'role="alert"', $html, $action );
+		}
 	}
 
 	/** @return array{0: \WP_Error|array<string, mixed>|null, 1: array<string, string>} */
-	private function paused_refusal(): array {
+	private function paused_refusal( string $action = 'update-plugin' ): array {
 		$captured = array( null, array() );
 		$result   = ( new \ReflectionMethod( PackageAdminController::class, 'coded_refusal' ) )->invoke(
 			new PackageAdminController(),
-			'update-plugin',
+			$action,
 			'source_paused',
 			static function ( \WP_Error|array $message, array $context ) use ( &$captured ): void {
 				$captured = array( $message, $context );
@@ -632,7 +660,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			$result = $controller->manage( $dashboard, 'recover-' . $type, $request, true );
 			if ( $allowed ) {
 				self::assertIsString( $result );
-				self::assertStringContainsString( 'relink=' . rawurlencode( $identifier ), $result );
+				self::assertStringContainsString( 'connect=' . rawurlencode( $identifier ), $result );
 				self::assertStringContainsString( 'ran_booster_package=' . rawurlencode( $identifier ), $result );
 			} else {
 				self::assertNotSame( 'capability', $boundary, 'Denied capabilities must terminate the request.' );
@@ -704,7 +732,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 					self::assertStringContainsString( 'page=ran-booster-' . $type . 's', $result );
 					self::assertStringContainsString( 'ran_booster_result=' . ( $folder_absent ? 'unlink-absent' : 'unlink-on-disk' ), $result );
 					self::assertStringContainsString( 'ran_booster_package=' . rawurlencode( $identifier ), $result );
-					self::assertStringNotContainsString( 'relink=', $result );
+					self::assertStringNotContainsString( 'connect=', $result );
 				} else {
 					self::assertNotSame( 'capability', $boundary );
 					self::assertFalse( $result );
@@ -1080,7 +1108,29 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		$providers        = new ProviderRegistry( array( $provider ) );
 		$lookup           = new InMemoryPublicRepositoryLookupProfileStore();
 		$lookup->profiles = array( 'gh' => 'public-profile' );
-		$request          = array_merge( $this->unchanged_edit_request(), array( 'branch' => 'release/next' ) );
+		$confirmed_commit = str_repeat( 'a', 40 );
+		$confirm_nonce    = wp_create_nonce(
+			PackageAdminController::branch_switch_confirm_nonce_action(
+				'plugin',
+				'fixture/fixture.php',
+				$package->get_source_revision(),
+				'repository-id',
+				'release/next',
+				'',
+				$confirmed_commit
+			)
+		);
+		$request          = array_merge(
+			$this->unchanged_edit_request(),
+			array(
+				'branch'                        => 'release/next',
+				'confirm_branch_switch'         => '1',
+				'confirmed_branch'              => 'release/next',
+				'confirmed_commit'              => $confirmed_commit,
+				'confirmed_subdirectory'        => '',
+				'confirmed_branch_switch_nonce' => $confirm_nonce,
+			)
+		);
 		$dashboard        = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::once() )
 			->method( 'post_package_operation' )
@@ -1088,6 +1138,8 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 				'edit-plugin',
 				self::callback(
 					static fn ( array $resolved ): bool => 'release/next' === $resolved['branch']
+						&& is_string( $resolved['selected_commit'] ?? null )
+						&& hash_equals( $confirmed_commit, $resolved['selected_commit'] )
 						&& '' === $resolved['credential_id']
 						&& '0' === $resolved['private']
 						&& ! array_key_exists( 'public_lookup_profile_id', $resolved )
@@ -1220,14 +1272,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			'deployment_policy' => 'manual',
 		);
 		$dashboard = $this->createMock( Dashboard::class );
-		$dashboard->expects( self::once() )
-			->method( 'add_failure_message' )
-			->with(
-				self::callback(
-					static fn ( mixed $message ): bool => $message instanceof WP_Error
-						&& 'Enter a repository-relative subdirectory. Do not use a leading slash, empty path segments, or current-directory and parent-directory segments.' === $message->get_error_message()
-				)
-			);
+		$dashboard->expects( self::never() )->method( 'add_failure_message' );
 		$dashboard->expects( self::never() )->method( 'post_package_operation' );
 
 		$result = ( new PackageAdminController(
@@ -1238,6 +1283,13 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		) )->manage( $dashboard, 'edit-plugin', $request, true );
 
 		self::assertFalse( $result );
+		self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'] ?? null );
+		self::assertSame(
+			array(
+				'subdirectory' => 'Enter a repository-relative subdirectory. Do not use a leading slash, empty path segments, or current-directory and parent-directory segments.',
+			),
+			PackageAdminController::take_form_field_errors( 'edit:plugin' )
+		);
 		self::assertCount( 0, $provider->requests );
 	}
 
@@ -1544,28 +1596,10 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		return array(
 			'install with a credential'             => array( 'install-plugin', null, array( 'credential_id' => 'deployment-profile' ), true ),
 			'install a theme with a credential'     => array( 'install-theme', null, array( 'credential_id' => 'deployment-profile' ), true ),
-			'install with a saved lookup profile'   => array(
-				'install-plugin',
-				null,
-				array(
-					'public_lookup_profile_id'            => 'lookup-profile',
-					'provider_repository_identity_source' => 'picker',
-				),
-				true,
-			),
 			'install anonymously'                   => array( 'install-plugin', null, array(), false ),
 			'edit to another credential'            => array( 'edit-plugin', 'deployment-profile', array( 'credential_id' => 'other-profile' ), true ),
 			'edit a theme to another credential'    => array( 'edit-theme', 'deployment-profile', array( 'credential_id' => 'other-profile' ), true ),
 			'edit a package without one to add one' => array( 'edit-plugin', null, array( 'credential_id' => 'deployment-profile' ), true ),
-			'edit with a saved lookup profile'      => array(
-				'edit-plugin',
-				'deployment-profile',
-				array(
-					'public_lookup_profile_id'            => 'lookup-profile',
-					'provider_repository_identity_source' => 'picker',
-				),
-				true,
-			),
 			'edit keeping its own credential'       => array( 'edit-plugin', 'deployment-profile', $own, false ),
 			'save and reinstall keeping its own'    => array( 'edit-plugin', 'deployment-profile', $own + array( 'reinstall_after_save' => '1' ), false ),
 			'edit clearing its credential'          => array( 'edit-plugin', 'deployment-profile', array(), false ),
@@ -1689,6 +1723,261 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		self::assertFalse( $result );
 		self::assertSame( 'package_install_failed', $dashboard->messages[0]['feedback'] );
 		self::assertSame( array( '[ran-booster] admin error notice emitted {"diagnostic_id":"ran_booster_credential_authority_missing","event":"admin_notice","source":"admin"}' ), $lines );
+	}
+
+	public function test_no_js_lookup_requires_manage_options_and_dispatches_to_wired_repository_picker(): void {
+		$provider  = new CapturingPublicLookupProvider();
+		$providers = new ProviderRegistry( array( $provider ) );
+		$secrets   = $this->createStub( SecretsFile::class );
+		$secrets->method( 'credential_profiles' )->willReturn( array() );
+		$picker     = new \RAN\Admin\RepositoryPickerController(
+			$providers,
+			$secrets,
+			new InMemoryPublicRepositoryLookupProfileStore()
+		);
+		$controller = new PackageAdminController(
+			repositories: new PackageRepositoryRequestResolver( $providers ),
+			providers: $providers,
+			repository_picker: $picker
+		);
+		$dashboard  = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'post_package_operation' );
+
+		// 1. A user with install_plugins but without manage_options is refused before any provider call.
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'install_plugins' => true,
+			'manage_options'  => false,
+		);
+		try {
+			$controller->manage(
+				$dashboard,
+				'install-plugin',
+				array(
+					'action'     => 'install-plugin',
+					'provider'   => 'gh',
+					'repository' => 'owner/example',
+					'lookup'     => '1',
+				),
+				true
+			);
+			self::fail( 'No-JS lookup must require manage_options.' );
+		} catch ( \RuntimeException $denied ) {
+			self::assertStringContainsString( 'You do not have sufficient permissions', $denied->getMessage() );
+			self::assertSame( array(), $provider->requests );
+		}
+
+		// 2. An administrator with manage_options runs lookup and records the result for the view.
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'install_plugins' => true,
+			'manage_options'  => true,
+		);
+		$result                                   = $controller->manage(
+			$dashboard,
+			'install-plugin',
+			array(
+				'action'     => 'install-plugin',
+				'provider'   => 'gh',
+				'repository' => 'owner/example',
+				'lookup'     => '1',
+			),
+			true
+		);
+
+		self::assertFalse( $result );
+		self::assertCount( 1, $provider->requests );
+		$recorded = \RAN\Admin\PackagePagePresenter::plugin()->take_install_lookup_result();
+		self::assertIsArray( $recorded );
+		self::assertTrue( $recorded['success'] );
+		self::assertSame( 'lookup', $recorded['mode'] );
+		self::assertSame( 'Repository found.', $recorded['data']['message'] ?? null );
+	}
+
+	public function test_no_js_owner_lookup_with_chosen_credential_dispatches_accessible_mode_with_owner(): void {
+		$code     = ProviderCode::parse( 'gh' );
+		$provider = new class( $code ) implements RepositoryProvider, CredentialedPublicRepositoryBrowser {
+
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			/** @var list<RepositoryBrowseRequest> */
+			public array $browse_requests = array();
+
+			public function __construct( private ProviderCode $code ) {
+			}
+
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata( $this->code, 'GitHub', 'https://github.com/', 'Owner' );
+			}
+
+			public function get_public_repository_browse_metadata(): PublicRepositoryBrowseMetadata {
+				return new PublicRepositoryBrowseMetadata( true );
+			}
+
+			public function browse_repositories( RepositoryBrowseRequest $request ): RepositoryBrowseResult {
+				$this->browse_requests[] = $request;
+				if ( \RAN\RepositoryProvider\RepositoryBrowseMode::ACCESSIBLE === $request->get_mode() ) {
+					return new RepositoryBrowseResult(
+						array(
+							new RepositoryDescriptor( $this->code, 'acme/private-plugin', 'private-plugin', '10', true, 'main', 'team_cred' ),
+							new RepositoryDescriptor( $this->code, 'other/unrelated', 'unrelated', '11', true, 'main', 'team_cred' ),
+						)
+					);
+				}
+
+				return new RepositoryBrowseResult(
+					array(
+						new RepositoryDescriptor( $this->code, 'acme/public-plugin', 'public-plugin', '12', false, 'main', null ),
+					)
+				);
+			}
+		};
+
+		$providers = new ProviderRegistry( array( $provider ) );
+		$secrets   = $this->createStub( SecretsFile::class );
+		$secrets->method( 'credential_profiles' )->willReturn(
+			array(
+				'team_cred' => array(
+					'id'            => 'team_cred',
+					'provider'      => 'gh',
+					'label'         => 'Team key',
+					'kind'          => 'fixture',
+					'configuration' => array(),
+					'source'        => 'file',
+					'immutable'     => false,
+					'configured'    => true,
+					'self_destruct' => false,
+					'destroy_on'    => null,
+				),
+			)
+		);
+		$picker     = new \RAN\Admin\RepositoryPickerController(
+			$providers,
+			$secrets,
+			new InMemoryPublicRepositoryLookupProfileStore()
+		);
+		$controller = new PackageAdminController(
+			repositories: new PackageRepositoryRequestResolver( $providers ),
+			providers: $providers,
+			repository_picker: $picker
+		);
+		$dashboard  = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'post_package_operation' );
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'install_plugins'  => true,
+			'manage_options'   => true,
+			'activate_plugins' => true,
+		);
+
+		$result = $controller->manage(
+			$dashboard,
+			'install-plugin',
+			array(
+				'action'        => 'install-plugin',
+				'provider'      => 'gh',
+				'repository'    => 'acme',
+				'credential_id' => 'team_cred',
+				'lookup'        => '1',
+			),
+			true
+		);
+
+		self::assertFalse( $result );
+		$recorded = \RAN\Admin\PackagePagePresenter::plugin()->take_install_lookup_result();
+		self::assertIsArray( $recorded );
+		self::assertTrue( $recorded['success'] );
+		self::assertSame( 'accessible', $recorded['mode'] );
+		self::assertCount( 2, $provider->browse_requests );
+		self::assertSame( \RAN\RepositoryProvider\RepositoryBrowseMode::ACCESSIBLE, $provider->browse_requests[0]->get_mode() );
+		self::assertSame( \RAN\RepositoryProvider\RepositoryBrowseMode::PUBLIC_OWNER, $provider->browse_requests[1]->get_mode() );
+		self::assertSame( 'acme', $provider->browse_requests[1]->get_owner() );
+		self::assertSame(
+			array( 'acme/private-plugin', 'acme/public-plugin' ),
+			array_column( $recorded['data']['repositories'] ?? array(), 'locator' )
+		);
+
+		// Without a chosen credential, owner lookup stays in public mode.
+		$public_result = $controller->manage(
+			$dashboard,
+			'install-plugin',
+			array(
+				'action'     => 'install-plugin',
+				'provider'   => 'gh',
+				'repository' => 'acme',
+				'lookup'     => '1',
+			),
+			true
+		);
+
+		self::assertFalse( $public_result );
+		$public_recorded = \RAN\Admin\PackagePagePresenter::plugin()->take_install_lookup_result();
+		self::assertIsArray( $public_recorded );
+		self::assertTrue( $public_recorded['success'] );
+		self::assertSame( 'public', $public_recorded['mode'] );
+		self::assertCount( 3, $provider->browse_requests );
+		self::assertSame( \RAN\RepositoryProvider\RepositoryBrowseMode::PUBLIC_OWNER, $provider->browse_requests[2]->get_mode() );
+		self::assertNull( $provider->browse_requests[2]->get_credential_id() );
+
+		// Trailing-slash owner input normalizes to owner browse in both accessible and public modes.
+		$trailing_accessible = $controller->manage(
+			$dashboard,
+			'install-plugin',
+			array(
+				'action'        => 'install-plugin',
+				'provider'      => 'gh',
+				'repository'    => 'acme/',
+				'credential_id' => 'team_cred',
+				'lookup'        => '1',
+			),
+			true
+		);
+		self::assertFalse( $trailing_accessible );
+		$trailing_accessible_recorded = \RAN\Admin\PackagePagePresenter::plugin()->take_install_lookup_result();
+		self::assertIsArray( $trailing_accessible_recorded );
+		self::assertTrue( $trailing_accessible_recorded['success'] );
+		self::assertSame( 'accessible', $trailing_accessible_recorded['mode'] );
+		self::assertSame( 'acme', $provider->browse_requests[4]->get_owner() );
+
+		$trailing_public = $controller->manage(
+			$dashboard,
+			'install-plugin',
+			array(
+				'action'     => 'install-plugin',
+				'provider'   => 'gh',
+				'repository' => 'acme/',
+				'lookup'     => '1',
+			),
+			true
+		);
+		self::assertFalse( $trailing_public );
+		$trailing_public_recorded = \RAN\Admin\PackagePagePresenter::plugin()->take_install_lookup_result();
+		self::assertIsArray( $trailing_public_recorded );
+		self::assertTrue( $trailing_public_recorded['success'] );
+		self::assertSame( 'public', $trailing_public_recorded['mode'] );
+		self::assertSame( 'acme', $provider->browse_requests[5]->get_owner() );
+
+		// Malformed slash inputs are still routed to lookup and rejected with invalid_repository_format.
+		foreach ( array( '/', '/repo', 'acme//', 'a/b/c', 'acme/repo/', './', '../', 'bad owner/' ) as $malformed ) {
+			$invalid_result = $controller->manage(
+				$dashboard,
+				'install-plugin',
+				array(
+					'action'     => 'install-plugin',
+					'provider'   => 'gh',
+					'repository' => $malformed,
+					'lookup'     => '1',
+				),
+				true
+			);
+			self::assertFalse( $invalid_result, $malformed );
+			$invalid_recorded = \RAN\Admin\PackagePagePresenter::plugin()->take_install_lookup_result();
+			self::assertIsArray( $invalid_recorded, $malformed );
+			self::assertFalse( $invalid_recorded['success'], $malformed );
+			self::assertSame( 'lookup', $invalid_recorded['mode'], $malformed );
+			self::assertSame( 400, $invalid_recorded['status'], $malformed );
+			self::assertSame( 'invalid_repository_format', $invalid_recorded['data']['reason'] ?? null, $malformed );
+			self::assertSame( 'Enter a repository in owner/repo format.', $invalid_recorded['data']['message'] ?? null, $malformed );
+		}
+		self::assertCount( 6, $provider->browse_requests, 'Malformed inputs must never trigger a browse call.' );
 	}
 
 	private function message_dashboard(): Dashboard {
@@ -1910,7 +2199,7 @@ final class CapturingPublicLookupProvider implements RepositoryProvider, Credent
 	}
 
 	public function get_metadata(): ProviderMetadata {
-		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner' );
+		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner', archive_api_version: 2 );
 	}
 
 	public function get_public_repository_browse_metadata(): PublicRepositoryBrowseMetadata {
@@ -1956,7 +2245,7 @@ final class FailingLookupProvider implements RepositoryProvider, CredentialedPub
 	}
 
 	public function get_metadata(): ProviderMetadata {
-		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner' );
+		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner', archive_api_version: 2 );
 	}
 
 	public function get_public_repository_browse_metadata(): PublicRepositoryBrowseMetadata {
@@ -1995,7 +2284,7 @@ final class CapturingRepositoryProvider implements RepositoryProvider {
 	public array $requests = array();
 
 	public function get_metadata(): ProviderMetadata {
-		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner' );
+		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner', archive_api_version: 2 );
 	}
 
 	public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {

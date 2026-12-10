@@ -29,7 +29,12 @@
 		const busyLabel = submitter?.getAttribute?.(
 			'data-ran-booster-busy-label'
 		);
-		if (!busyLabel) {
+		// A switch panel shows a held submitter's busy label itself.
+		if (
+			!busyLabel ||
+			form?.getAttribute?.('data-ran-booster-progress-held') === '1' ||
+			submitter.hasAttribute?.('data-ran-booster-progress-held')
+		) {
 			return null;
 		}
 		const saved = {
@@ -249,6 +254,7 @@
 			if (
 				!form ||
 				states.has(form) ||
+				form.getAttribute?.('data-ran-booster-progress-held') === '1' ||
 				!submitter?.getAttribute?.('data-ran-booster-busy-label')
 			) {
 				return false;
@@ -390,14 +396,36 @@
 		const errorRegionSeqsById = new Map();
 		const errorRegionSeqs = new WeakMap();
 
-		function parseHxLocationPath(location) {
-			let path = location;
+		function parseHxLocation(location) {
+			if (typeof location !== 'string' || !location) {
+				return null;
+			}
 			try {
-				path = JSON.parse(location).path || location;
+				const parsed = JSON.parse(location);
+				if (parsed && typeof parsed === 'object') {
+					return {
+						path:
+							typeof parsed.path === 'string' && parsed.path
+								? parsed.path
+								: location,
+						swap:
+							typeof parsed.swap === 'string' ? parsed.swap : '',
+					};
+				}
 			} catch {
 				// A plain path is the header's other form.
 			}
-			return path;
+			return { path: location, swap: '' };
+		}
+
+		function parseHxLocationPath(location) {
+			return parseHxLocation(location)?.path || location;
+		}
+
+		function hxLocationScrollsToTop(hxLocation) {
+			return /\b(?:show|scroll):window:top\b/i.test(
+				hxLocation?.swap || ''
+			);
 		}
 
 		function isSupersededPackageCheck(xhr) {
@@ -525,8 +553,6 @@
 						'ran-booster-general-hide_github',
 						'ran-booster-general-self_update_discovery',
 						'ran-booster-general-branch_sources',
-						'ran-booster-general-prerelease_sources',
-						'ran-booster-general-downgrades',
 						'ran-booster-general-numeric',
 					].includes(detail.target.id)) ||
 				(packageType &&
@@ -646,7 +672,9 @@
 				pendingInteractionState && pendingInteractionState.xhr === xhr
 			);
 			const interactionAwaitingSettle = Boolean(
-				interactionMatches && pendingInteractionState.awaitingSettle
+				interactionMatches &&
+				(pendingInteractionState.awaitingSettle ||
+					pendingInteractionState.awaitingFollowUp)
 			);
 			if (
 				xhr === sourceRequest &&
@@ -736,7 +764,156 @@
 			);
 		}
 
+		function packageRowIdentifier(form, row) {
+			const rowInput = row?.querySelector?.(
+				'input[name="ran_booster[identifiers][]"]'
+			);
+			const elements = (form.form || form).elements;
+			return (
+				rowInput?.value ||
+				elements?.namedItem?.('expected_identifier')?.value ||
+				elements?.namedItem?.('ran_booster[file]')?.value ||
+				elements?.namedItem?.('ran_booster[stylesheet]')?.value ||
+				''
+			);
+		}
+
+		function packageActionName(form) {
+			const elements = (form.form || form).elements;
+			return (
+				elements?.namedItem?.('action')?.value ||
+				elements?.namedItem?.('ran_booster[action]')?.value ||
+				''
+			);
+		}
+
+		function isFocusableControl(element) {
+			return Boolean(
+				element &&
+				!element.disabled &&
+				element.getAttribute?.('aria-disabled') !== 'true' &&
+				typeof element.focus === 'function'
+			);
+		}
+
+		function captureFocusTarget(form) {
+			const doc = form.ownerDocument || document;
+			const active = doc?.activeElement || null;
+			if (form.matches?.('[data-ran-booster-package-settings-save]')) {
+				return {
+					focusId: active?.id || null,
+					rowFocus: null,
+				};
+			}
+			const withinForm = Boolean(
+				active &&
+				active !== doc.body &&
+				(active === form || form.contains?.(active))
+			);
+			if (!withinForm) {
+				return { focusId: null, rowFocus: null };
+			}
+			if (active.id) {
+				return { focusId: active.id, rowFocus: null };
+			}
+			const row = form.closest?.('.ran-booster-package-row--primary');
+			const identifier = packageRowIdentifier(form, row);
+			if (!identifier) {
+				return { focusId: null, rowFocus: null };
+			}
+			const actionGroup = row?.querySelector?.(
+				'.ran-booster-package-row__action-group'
+			);
+			const groupForms = actionGroup?.querySelectorAll
+				? Array.from(actionGroup.querySelectorAll('form'))
+				: [];
+			return {
+				focusId: null,
+				rowFocus: {
+					identifier,
+					actionName: packageActionName(form),
+					formAction: form.getAttribute?.('action') || '',
+					actionIndex: groupForms.indexOf(form),
+				},
+			};
+		}
+
+		function resolveRestoredFocusTarget(state, doc) {
+			if (state.focusId) {
+				const byId =
+					doc.getElementById?.(state.focusId) ||
+					document.getElementById?.(state.focusId);
+				if (isFocusableControl(byId)) {
+					return byId;
+				}
+			}
+			const rowFocus = state.rowFocus;
+			if (!rowFocus?.identifier) {
+				return null;
+			}
+			const root = doc.querySelectorAll ? doc : document;
+			const rows = Array.from(
+				root.querySelectorAll?.('.ran-booster-package-row--primary') ||
+					[]
+			);
+			const matchedRow = rows.find(
+				(row) =>
+					row.querySelector?.(
+						'input[name="ran_booster[identifiers][]"]'
+					)?.value === rowFocus.identifier
+			);
+			const forms = matchedRow
+				? Array.from(
+						matchedRow.querySelectorAll?.(
+							'.ran-booster-package-row__action-group form, form[data-ran-booster-package-mutation]'
+						) || []
+					)
+				: Array.from(
+						root.querySelectorAll?.(
+							'form[data-ran-booster-package-mutation]'
+						) || []
+					).filter(
+						(candidate) =>
+							packageRowIdentifier(candidate, null) ===
+							rowFocus.identifier
+					);
+			let matchedForm = forms.find(
+				(candidate) =>
+					rowFocus.actionName &&
+					packageActionName(candidate) === rowFocus.actionName
+			);
+			if (
+				!matchedForm &&
+				rowFocus.actionIndex >= 0 &&
+				forms[rowFocus.actionIndex] &&
+				(!rowFocus.formAction ||
+					(forms[rowFocus.actionIndex].getAttribute?.('action') ||
+						'') === rowFocus.formAction)
+			) {
+				matchedForm = forms[rowFocus.actionIndex];
+			}
+			const matchedButton = matchedForm?.querySelector?.(
+				'button[type="submit"], [type="submit"]'
+			);
+			if (isFocusableControl(matchedButton)) {
+				return matchedButton;
+			}
+			if (matchedRow) {
+				const fallbackControls = Array.from(
+					matchedRow.querySelectorAll?.(
+						'.ran-booster-package-row__action-group a[href], .ran-booster-package-row__action-group button'
+					) || []
+				);
+				const fallback = fallbackControls.find(isFocusableControl);
+				if (fallback) {
+					return fallback;
+				}
+			}
+			return null;
+		}
+
 		function captureInteractionState(form, xhr) {
+			const { focusId, rowFocus } = captureFocusTarget(form);
 			pendingInteractionState = {
 				disclosureStates: {
 					...Object.fromEntries(
@@ -752,11 +929,14 @@
 				form,
 				xhr,
 				scrollY: window.scrollY,
-				focusId: form.matches?.(
-					'[data-ran-booster-package-settings-save]'
-				)
-					? form.ownerDocument?.activeElement?.id
-					: null,
+				focusId,
+				rowFocus,
+				awaitingFollowUp: false,
+				followUpPath: null,
+				followUpQueued: false,
+				followUpStarted: false,
+				followUpConfirmEvent: null,
+				followUpBlockingXhr: null,
 			};
 			if (window.ranBoosterUI) {
 				window.ranBoosterUI.rememberedDisclosureStates =
@@ -798,6 +978,12 @@
 			state.detachSettleListener?.();
 			state.detachSettleListener = null;
 			state.settlingTarget = null;
+			state.awaitingFollowUp = false;
+			state.followUpPath = null;
+			state.followUpQueued = false;
+			state.followUpStarted = false;
+			state.followUpConfirmEvent = null;
+			state.followUpBlockingXhr = null;
 			state.form = null;
 			state.xhr = null;
 			releaseOverflowAnchor(state);
@@ -865,14 +1051,11 @@
 			state.detachSettleListener?.();
 			state.detachSettleListener = null;
 			state.settlingTarget = null;
-			if (
-				state.focusId &&
-				state.form.ownerDocument.activeElement ===
-					state.form.ownerDocument.body
-			) {
-				document
-					.getElementById(state.focusId)
-					?.focus({ preventScroll: true });
+			const doc = state.form?.ownerDocument || document;
+			if (!doc?.activeElement || doc.activeElement === doc.body) {
+				resolveRestoredFocusTarget(state, doc)?.focus?.({
+					preventScroll: true,
+				});
 			}
 			state.form = null;
 			state.xhr = null;
@@ -926,13 +1109,33 @@
 			if (!submitter) {
 				return;
 			}
+			// A switch panel shows this submitter's progress itself and keeps it
+			// enabled, so it holds keyboard focus; repeat presses are ignored there.
+			const formHeld =
+				form.getAttribute?.('data-ran-booster-progress-held') === '1';
+			const held =
+				formHeld ||
+				Boolean(
+					submitter.hasAttribute?.('data-ran-booster-progress-held')
+				);
+			if (formHeld) {
+				busyStates.set(form, {
+					xhr,
+					controls: [],
+					submitter,
+					held: true,
+					formHeld: true,
+					submitterAriaBusy: null,
+					savedLabel: null,
+				});
+				form.setAttribute('aria-busy', 'true');
+				return;
+			}
 
 			const switchScope = [
 				'hide_github',
 				'self_update_discovery',
 				'branch_sources',
-				'prerelease_sources',
-				'downgrades',
 			].includes(form.dataset?.ranBoosterSettingsScope);
 			const controls = Array.from(
 				new Set([
@@ -949,6 +1152,7 @@
 			)
 				.filter(
 					(control) =>
+						!(held && control === submitter) &&
 						!(
 							form.dataset?.ranBoosterSettingsScope &&
 							(control.matches?.(
@@ -971,6 +1175,7 @@
 				xhr,
 				controls,
 				submitter,
+				held,
 				submitterAriaBusy: submitter.getAttribute('aria-busy'),
 				// Only submitters carrying data-ran-booster-busy-label opt in.
 				savedLabel: switchScope ? null : showBusyLabel(form, submitter),
@@ -989,6 +1194,9 @@
 					);
 				}
 			});
+			if (held) {
+				return;
+			}
 			submitter.setAttribute('aria-busy', 'true');
 			if (!switchScope) {
 				submitter.classList.add(
@@ -1007,6 +1215,9 @@
 		function holdSaveThroughRedirect(event) {
 			const xhr = event.detail?.xhr;
 			if (isSupersededPackageCheck(xhr)) {
+				if (pendingInteractionState?.xhr === xhr) {
+					clearPendingInteractionState(pendingInteractionState);
+				}
 				event.preventDefault();
 				return;
 			}
@@ -1031,6 +1242,9 @@
 				xhr.status < 300 &&
 				location
 			) {
+				const parsedLocation = parseHxLocation(location);
+				const locationPath =
+					parsedLocation?.path || parseHxLocationPath(location);
 				if (
 					form?.hasAttribute?.(
 						'data-ran-booster-package-settings-save'
@@ -1039,7 +1253,7 @@
 					heldSave = {
 						form,
 						xhr,
-						path: parseHxLocationPath(location),
+						path: locationPath,
 						followUp: null,
 						queued: false,
 						started: false,
@@ -1060,12 +1274,29 @@
 							)
 						);
 					}
-				} else if (isStandalonePackageCheck(form)) {
-					// HTMX retains only the latest queued HX-Location GET per target, so keep one slot.
-					pendingCheckFollowUp = {
-						path: parseHxLocationPath(location),
-						epoch: packageCheckEpochs.get(xhr) ?? packageSaveEpoch,
-					};
+				} else {
+					if (isStandalonePackageCheck(form)) {
+						// HTMX retains only the latest queued HX-Location GET per target, so keep one slot.
+						pendingCheckFollowUp = {
+							path: locationPath,
+							epoch:
+								packageCheckEpochs.get(xhr) ?? packageSaveEpoch,
+						};
+					}
+					if (
+						pendingInteractionState &&
+						pendingInteractionState.xhr === xhr &&
+						!hxLocationScrollsToTop(parsedLocation) &&
+						sameScreen(window.location.href, locationPath)
+					) {
+						pendingInteractionState.awaitingFollowUp = true;
+						pendingInteractionState.followUpPath = locationPath;
+						pendingInteractionState.followUpQueued = false;
+						pendingInteractionState.followUpStarted = false;
+						pendingInteractionState.followUpConfirmEvent = null;
+						pendingInteractionState.followUpBlockingXhr =
+							activeBodyXhr;
+					}
 				}
 			}
 		}
@@ -1075,6 +1306,23 @@
 				const a = new URL(first, window.location.href);
 				const b = new URL(second, window.location.href);
 				return a.pathname === b.pathname && a.search === b.search;
+			} catch {
+				return false;
+			}
+		}
+
+		function sameScreen(first, second) {
+			try {
+				const a = new URL(first, window.location.href);
+				const b = new URL(second, window.location.href);
+				return (
+					a.origin === b.origin &&
+					a.pathname === b.pathname &&
+					a.searchParams.get('page') === b.searchParams.get('page') &&
+					a.searchParams.get('tab') === b.searchParams.get('tab') &&
+					a.searchParams.get('package') ===
+						b.searchParams.get('package')
+				);
 			} catch {
 				return false;
 			}
@@ -1121,12 +1369,29 @@
 					packageCheckEpochs.set(followUpXhr, entry.epoch);
 				}
 			}
-			if (
-				followUpXhr &&
-				!requestForm(event) &&
-				packageCheckEpochs.has(followUpXhr)
-			) {
+			const isFollowUpRequest = Boolean(
+				followUpXhr && !requestForm(event)
+			);
+			if (isFollowUpRequest && packageCheckEpochs.has(followUpXhr)) {
 				attachCheckFollowUpGuard(event, followUpXhr);
+			}
+			if (
+				isFollowUpRequest &&
+				pendingInteractionState?.awaitingFollowUp &&
+				requestPath &&
+				samePage(requestPath, pendingInteractionState.followUpPath)
+			) {
+				if (isSupersededPackageCheck(followUpXhr)) {
+					clearPendingInteractionState(pendingInteractionState);
+				} else {
+					pendingInteractionState.xhr = followUpXhr;
+					pendingInteractionState.awaitingFollowUp = false;
+					pendingInteractionState.followUpPath = null;
+					pendingInteractionState.followUpQueued = false;
+					pendingInteractionState.followUpStarted = false;
+					pendingInteractionState.followUpConfirmEvent = null;
+					pendingInteractionState.followUpBlockingXhr = null;
+				}
 			}
 		}
 
@@ -1140,6 +1405,15 @@
 			) {
 				heldSave.started = true;
 				event.detail.timeout = 30000;
+			}
+			if (
+				pendingInteractionState?.awaitingFollowUp &&
+				samePage(
+					event.detail?.path,
+					pendingInteractionState.followUpPath
+				)
+			) {
+				pendingInteractionState.followUpStarted = true;
 			}
 		}
 
@@ -1209,6 +1483,8 @@
 			if (state?.xhr && state.xhr !== xhr) {
 				return;
 			}
+			const stillFormHeld =
+				form.getAttribute?.('data-ran-booster-progress-held') === '1';
 			if (state) {
 				state.controls.forEach(function (controlState) {
 					controlState.control.disabled = controlState.disabled;
@@ -1227,22 +1503,27 @@
 					}
 				});
 				const submitter = state.submitter;
-				if (state.submitterAriaBusy === null) {
-					submitter.removeAttribute('aria-busy');
-				} else {
-					submitter.setAttribute(
-						'aria-busy',
-						state.submitterAriaBusy
+				if (!state.held) {
+					if (state.submitterAriaBusy === null) {
+						submitter.removeAttribute('aria-busy');
+					} else {
+						submitter.setAttribute(
+							'aria-busy',
+							state.submitterAriaBusy
+						);
+					}
+					submitter.classList.remove(
+						'ran-booster-enhanced-mutation__submitter--busy'
 					);
+					submitter.classList.remove('ran-booster-update-is-active');
+					restoreBusyLabel(form, submitter, state.savedLabel);
 				}
-				submitter.classList.remove(
-					'ran-booster-enhanced-mutation__submitter--busy'
-				);
-				submitter.classList.remove('ran-booster-update-is-active');
-				restoreBusyLabel(form, submitter, state.savedLabel);
 				busyStates.delete(form);
 			}
 
+			if (stillFormHeld) {
+				return;
+			}
 			form.removeAttribute('aria-busy');
 			form.classList.remove('ran-booster-enhanced-mutation-is-busy');
 			if (
@@ -1381,7 +1662,12 @@
 			if (!region.hasAttribute('tabindex')) {
 				region.setAttribute('tabindex', '-1');
 			}
-			window.ranBoosterAnnounce(message, 'assertive', region);
+			const politeness =
+				region.getAttribute?.('data-ran-booster-ui-notice-intent') ===
+				'warning'
+					? 'polite'
+					: 'assertive';
+			window.ranBoosterAnnounce(message, politeness, region);
 			const focus = () => {
 				if (
 					region.isConnected !== false &&
@@ -1411,6 +1697,9 @@
 				: [];
 			if (!branch || allowGeneric) {
 				selectors.push('.notice-error, .error');
+			}
+			if (allowGeneric) {
+				selectors.push('.notice-warning[data-feedback-key]');
 			}
 			return selectors
 				.flatMap((selector) => [
@@ -1653,6 +1942,17 @@
 							);
 						}
 						if (entry.epoch < packageSaveEpoch) {
+							if (
+								pendingInteractionState?.awaitingFollowUp &&
+								samePage(
+									followUpPath,
+									pendingInteractionState.followUpPath
+								)
+							) {
+								clearPendingInteractionState(
+									pendingInteractionState
+								);
+							}
 							event.preventDefault();
 						}
 					}
@@ -1898,6 +2198,9 @@
 
 		document.addEventListener('htmx:beforeSwap', function (event) {
 			if (isSupersededPackageCheck(event.detail?.xhr)) {
+				if (pendingInteractionState?.xhr === event.detail?.xhr) {
+					clearPendingInteractionState(pendingInteractionState);
+				}
 				event.detail.shouldSwap = false;
 				return;
 			}
@@ -1936,15 +2239,33 @@
 				const attempted = edit?.hasAttribute(
 					'data-ran-booster-attempted'
 				);
+				const validationFailed =
+					event.detail.xhr.status === 400 &&
+					Boolean(
+						edit?.hasAttribute?.(
+							'data-ran-booster-package-form-validation-failed'
+						)
+					);
 				if (
 					samePackage &&
 					attempted &&
-					event.detail.xhr.status === 409 &&
+					(event.detail.xhr.status === 409 || validationFailed) &&
 					save.ready &&
 					requests.get(save.target) === save
 				) {
-					// The conflict form carries the refreshed expected values for a retry.
+					// A 409 conflict carries refreshed expected values for a retry;
+					// a 400 field-validation failure carries inline ValidityIndicator errors.
 					event.detail.shouldSwap = true;
+					if (validationFailed) {
+						save.validationFailed = true;
+						if (!isStaleErrorOwner(save.form, event.detail.xhr)) {
+							const noticeRegion = errorRegion(save.form);
+							if (noticeRegion) {
+								noticeRegion.hidden = true;
+							}
+							clearLockOwner();
+						}
+					}
 					promoteForcedDisclosures(response);
 					holdOverflowAnchor(event.detail.xhr);
 					return;
@@ -1970,6 +2291,21 @@
 						region || response,
 						true
 					);
+					const regionTarget = errorRegion(save.form);
+					if (
+						regionTarget?.hasAttribute?.(
+							'data-ran-booster-ui-notice'
+						)
+					) {
+						window.ranBoosterNotice?.setIntent?.(
+							regionTarget,
+							notice?.getAttribute?.(
+								'data-ran-booster-ui-notice-intent'
+							) === 'warning'
+								? 'warning'
+								: 'error'
+						);
+					}
 					focusError(
 						save.form,
 						renderedFailureMessage(notice) ||
@@ -1978,7 +2314,7 @@
 								'ran-booster'
 							)
 					);
-					pointToFailure(errorRegion(save.form), notice);
+					pointToFailure(regionTarget, notice);
 					// A lock refusal names its Booster owner beside the error; any other failure clears it.
 					clearLockOwner();
 					const owner =
@@ -2060,7 +2396,13 @@
 					}
 				});
 			}
-			const form = requestForm(event) || pendingInteractionState?.form;
+			const matchingInteraction =
+				pendingInteractionState &&
+				(!pendingInteractionState.xhr ||
+					pendingInteractionState.xhr === event.detail?.xhr)
+					? pendingInteractionState
+					: null;
+			const form = requestForm(event) || matchingInteraction?.form;
 			if (form?.dataset?.ranBoosterSettingsScope) {
 				if (general) {
 					general.awaitingSettle = true;
@@ -2157,6 +2499,68 @@
 				}
 			}
 
+			if (
+				save?.validationFailed &&
+				save.ready &&
+				!save.consumed &&
+				requests.get(save.target) === save
+			) {
+				save.consumed = true;
+				const updated =
+					document.getElementById(save.target.id) || event.target;
+				const firstInvalid = updated?.querySelector?.(
+					'[aria-invalid="true"]'
+				);
+				if (firstInvalid) {
+					const disclosureHost = firstInvalid.closest?.(
+						'[data-ran-booster-ui-disclosure]'
+					);
+					const disclosureTrigger =
+						disclosureHost?.querySelector?.('[role="button"]');
+					if (
+						disclosureTrigger?.getAttribute?.('aria-expanded') ===
+						'false'
+					) {
+						disclosureTrigger.click?.();
+					}
+					const disclosure = firstInvalid.closest?.('details');
+					if (disclosure && !disclosure.open) {
+						disclosure.open = true;
+					}
+					const doc = updated.ownerDocument || document;
+					const active = doc?.activeElement || null;
+					const canClaimFocus =
+						!active ||
+						active === doc.body ||
+						updated.contains?.(active) ||
+						active.isConnected === false;
+					if (canClaimFocus && isFocusableControl(firstInvalid)) {
+						if (pendingInteractionState) {
+							pendingInteractionState.scrollY = null;
+						}
+						firstInvalid.focus({ preventScroll: true });
+						firstInvalid.scrollIntoView?.({ block: 'nearest' });
+					}
+					const summary = updated.querySelector?.(
+						'[data-ran-booster-package-error-summary]'
+					);
+					const firstError = updated.querySelector?.(
+						'[data-ran-booster-field-error]:not([hidden])'
+					);
+					const announcement = summary
+						? summary
+								.querySelector?.(
+									'[data-ran-booster-ui-notice-primary]'
+								)
+								?.textContent?.trim() || ''
+						: firstError?.textContent?.trim() || '';
+					if (announcement) {
+						window.ranBoosterAnnounce?.(announcement, 'assertive');
+					}
+				}
+				return;
+			}
+
 			const success = cleanPackageResultUrl();
 			if (success && !isScopedFailureStatus(event.detail?.xhr?.status)) {
 				const updated = save && document.getElementById(save.target.id);
@@ -2218,6 +2622,14 @@
 					!focusRenderedFailure(form, scope, true) &&
 					explicit
 				) {
+					if (
+						explicit.hasAttribute?.(
+							'data-ran-booster-admin-mutation-error'
+						) &&
+						explicit.hasAttribute?.('data-ran-booster-ui-notice')
+					) {
+						window.ranBoosterNotice?.setIntent?.(explicit, 'error');
+					}
 					focusError(
 						form,
 						wp.i18n.__(
@@ -2235,7 +2647,13 @@
 		});
 
 		document.addEventListener('htmx:afterSettle', function (event) {
-			const form = requestForm(event) || pendingInteractionState?.form;
+			const matchingInteraction =
+				pendingInteractionState &&
+				(!pendingInteractionState.xhr ||
+					pendingInteractionState.xhr === event.detail?.xhr)
+					? pendingInteractionState
+					: null;
+			const form = requestForm(event) || matchingInteraction?.form;
 			if (form?.dataset?.ranBoosterSettingsScope) {
 				releaseRequestRecord(event.detail?.xhr);
 				return;
@@ -2390,18 +2808,43 @@
 					}
 				});
 			}
+			if (
+				pendingInteractionState?.followUpQueued &&
+				pendingInteractionState.awaitingFollowUp &&
+				xhr === pendingInteractionState.followUpBlockingXhr
+			) {
+				const state = pendingInteractionState;
+				queueMicrotask(() => {
+					if (
+						pendingInteractionState === state &&
+						state.awaitingFollowUp
+					) {
+						clearPendingInteractionState(state);
+					}
+				});
+			}
 		}
 
 		document.addEventListener('htmx:beforeOnLoad', holdSaveThroughRedirect);
 		document.addEventListener('htmx:confirm', function (event) {
+			if (event.detail?.verb !== 'get' || !event.detail?.path) {
+				return;
+			}
 			if (
 				heldSave &&
 				!heldSave.followUp &&
-				event.detail?.verb === 'get' &&
-				event.detail?.path &&
 				samePage(event.detail.path, heldSave.path)
 			) {
 				heldSave.confirmEvent = event;
+			}
+			if (
+				pendingInteractionState?.awaitingFollowUp &&
+				samePage(
+					event.detail.path,
+					pendingInteractionState.followUpPath
+				)
+			) {
+				pendingInteractionState.followUpConfirmEvent = event;
 			}
 		});
 		// beforeSend fires only for a request nothing cancelled, so a held save is never waiting on one that was.
@@ -2468,6 +2911,31 @@
 					}
 				});
 			}
+			if (
+				pendingInteractionState?.awaitingFollowUp &&
+				afterXhr &&
+				pendingInteractionState.xhr === afterXhr
+			) {
+				const confirmEvent =
+					pendingInteractionState.followUpConfirmEvent;
+				pendingInteractionState.followUpConfirmEvent = null;
+				if (
+					pendingInteractionState.followUpBlockingXhr &&
+					pendingInteractionState.followUpBlockingXhr ===
+						activeBodyXhr &&
+					confirmEvent &&
+					!confirmEvent.defaultPrevented &&
+					!pendingInteractionState.followUpStarted
+				) {
+					pendingInteractionState.followUpQueued = true;
+				} else {
+					pendingInteractionState.awaitingFollowUp = false;
+					pendingInteractionState.followUpPath = null;
+					pendingInteractionState.followUpQueued = false;
+					pendingInteractionState.followUpStarted = false;
+					pendingInteractionState.followUpBlockingXhr = null;
+				}
+			}
 			const form = requestForm(event);
 			if (form && heldSave?.form !== form) {
 				resetBusy(form, afterXhr);
@@ -2488,6 +2956,7 @@
 			if (
 				(isCurrentSource || capturedInteraction || hasTrackedRecord) &&
 				!capturedInteraction?.awaitingSettle &&
+				!capturedInteraction?.awaitingFollowUp &&
 				heldSave?.xhr !== afterXhr &&
 				heldSave?.followUp !== afterXhr
 			) {
@@ -2499,15 +2968,11 @@
 						capturedInteraction &&
 						pendingInteractionState === capturedInteraction &&
 						!capturedInteraction.awaitingSettle &&
+						!capturedInteraction.awaitingFollowUp &&
 						heldSave?.xhr !== afterXhr &&
 						heldSave?.followUp !== afterXhr
 					) {
-						releaseOverflowAnchor(pendingInteractionState);
-						pendingInteractionState = null;
-						if (window.ranBoosterUI) {
-							window.ranBoosterUI.rememberedDisclosureStates =
-								undefined;
-						}
+						clearPendingInteractionState(pendingInteractionState);
 					}
 				});
 			}
@@ -2528,6 +2993,16 @@
 					return;
 				}
 				const form = requestForm(event);
+				if (
+					!form &&
+					pendingInteractionState &&
+					((errorXhr && pendingInteractionState.xhr === errorXhr) ||
+						(eventName === 'htmx:targetError' &&
+							!errorXhr &&
+							pendingInteractionState.awaitingFollowUp))
+				) {
+					clearPendingInteractionState(pendingInteractionState);
+				}
 				if (form) {
 					resetBusy(form, errorXhr);
 				}
@@ -2575,6 +3050,18 @@
 							// This failure names no lock owner, so an earlier refusal's notice goes.
 							clearLockOwner();
 						}
+						const region = errorRegion(form);
+						if (
+							region?.hasAttribute?.(
+								'data-ran-booster-admin-mutation-error'
+							) &&
+							region.hasAttribute?.('data-ran-booster-ui-notice')
+						) {
+							window.ranBoosterNotice?.setIntent?.(
+								region,
+								'error'
+							);
+						}
 						focusError(
 							form,
 							wp.i18n.__(
@@ -2583,7 +3070,6 @@
 							)
 						);
 						// The generic sentence replaced any coded failure shown there.
-						const region = errorRegion(form);
 						if (
 							region?.hasAttribute?.(
 								'data-ran-booster-admin-mutation-error'
@@ -2630,11 +3116,7 @@
 				(!pendingInteractionState.xhr ||
 					pendingInteractionState.xhr === abortedXhr)
 			) {
-				releaseOverflowAnchor(pendingInteractionState);
-				pendingInteractionState = null;
-				if (window.ranBoosterUI) {
-					window.ranBoosterUI.rememberedDisclosureStates = undefined;
-				}
+				clearPendingInteractionState(pendingInteractionState);
 			}
 			releaseRequestRecord(abortedXhr);
 			const form = requestForm(event);

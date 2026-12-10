@@ -176,6 +176,7 @@ if ( 'packages' === $dashboard_section ) {
 			<?php if ( array() !== $overview_paused_lines ) { ?>
 				<p class="ran-booster-overview-package-policy">
 					<?php
+					$overview_paused_badge    = \RAN\Admin\Component\StatusBadge::markup( __( 'Paused', 'ran-booster' ), 'warning' );
 					$overview_paused_rendered = array();
 					foreach ( $overview_paused_lines as $overview_paused ) {
 						$overview_paused_parts = array();
@@ -183,9 +184,9 @@ if ( 'packages' === $dashboard_section ) {
 							$overview_paused_parts[] = '<a href="' . esc_url( $overview_paused_part['url'] ) . '">' . esc_html( $overview_paused_part['label'] ) . '</a>';
 						}
 						/* translators: 1: linked source setting name; 2: linked numbers of paused plugins and themes. */
-						$overview_paused_rendered[] = wp_kses_post( sprintf( __( '%1$s off: %2$s paused', 'ran-booster' ), '<a href="' . esc_url( $overview_paused['url'] ) . '">' . esc_html( $overview_paused['title'] ) . '</a>', implode( ', ', $overview_paused_parts ) ) );
+						$overview_paused_rendered[] = $overview_paused_badge . ' ' . wp_kses_post( sprintf( __( '%1$s off: %2$s paused', 'ran-booster' ), '<a href="' . esc_url( $overview_paused['url'] ) . '">' . esc_html( $overview_paused['title'] ) . '</a>', implode( ', ', $overview_paused_parts ) ) );
 					}
-					echo implode( '<br>', $overview_paused_rendered ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Each line is sanitized with wp_kses_post() above.
+					echo implode( '<br>', $overview_paused_rendered ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes the badge and wp_kses_post() sanitizes each line.
 					?>
 				</p>
 			<?php } ?>

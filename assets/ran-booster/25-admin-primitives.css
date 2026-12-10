@@ -44,11 +44,7 @@
  * block label (field, lookup profile, import fields).
  */
 
-:is(
-		.ran-booster-admin,
-		.ran-booster-repository-picker-portal,
-		.ran-booster-ui-dialog-portal
-	)
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	:is(
 		label:not(
 			.screen-reader-text,
@@ -190,6 +186,7 @@
 
 :is(
 		.ran-booster-admin,
+		.ran-booster-ui-dialog-portal,
 		:where(
 			[data-ran-booster-ui-notice]
 		)[data-ran-booster-ui-notice-scope="global"]
@@ -213,6 +210,7 @@
 	p,
 :is(
 		.ran-booster-admin,
+		.ran-booster-ui-dialog-portal,
 		:where(
 			[data-ran-booster-ui-notice]
 		)[data-ran-booster-ui-notice-scope="global"]
@@ -239,6 +237,7 @@
 	+ p,
 :is(
 		.ran-booster-admin,
+		.ran-booster-ui-dialog-portal,
 		:where(
 			[data-ran-booster-ui-notice]
 		)[data-ran-booster-ui-notice-scope="global"]
@@ -274,12 +273,12 @@
  * frame property back to the Notice. Inside a Card, the wp-ui box-sizing
  * utility makes the root inherit the Card content's content-box, so the
  * Notice's own border-box is restated. The Notice grid also outranks the
- * user agent's [hidden] rule, so hiding is restated here. A global notice
- * can render outside .ran-booster-admin, on core screens or where core
- * relocates it, so each rule also matches the global scope.
+ * user agent's [hidden] rule, so hiding is restated here. A global notice or
+ * a dialog-portaled notice renders outside .ran-booster-admin, so each rule
+ * also matches .ran-booster-ui-dialog-portal and the global scope.
  */
 
-.ran-booster-admin .notice.ran-wp-ui-notice,
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal) .notice.ran-wp-ui-notice,
 .notice.ran-wp-ui-notice[data-ran-booster-ui-notice-scope="global"] {
 	box-sizing: border-box;
 	padding: revert-layer;
@@ -289,12 +288,14 @@
 	background: revert-layer;
 }
 
-.ran-booster-admin .ran-wp-ui-notice[hidden],
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-wp-ui-notice[hidden],
 .ran-wp-ui-notice[data-ran-booster-ui-notice-scope="global"][hidden] {
 	display: none;
 }
 
-.ran-booster-admin .ran-wp-ui-notice__actions[hidden],
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-wp-ui-notice__actions[hidden],
 .ran-wp-ui-notice[data-ran-booster-ui-notice-scope="global"]
 	.ran-wp-ui-notice__actions[hidden] {
 	display: none;
@@ -307,7 +308,9 @@
  * absolute position over the end of the text.
  */
 
-.ran-booster-admin .notice.ran-wp-ui-notice > .notice-dismiss,
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.notice.ran-wp-ui-notice
+	> .notice-dismiss,
 .notice.ran-wp-ui-notice[data-ran-booster-ui-notice-scope="global"]
 	> .notice-dismiss {
 	position: static;
@@ -316,7 +319,9 @@
 	margin-inline-start: var(--wpds-dimension-gap-xs);
 }
 
-.ran-booster-admin .ran-wp-ui-notice > .ran-wp-ui-notice__title,
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-wp-ui-notice
+	> .ran-wp-ui-notice__title,
 .ran-wp-ui-notice[data-ran-booster-ui-notice-scope="global"]
 	> .ran-wp-ui-notice__title {
 	margin: 0;
@@ -634,7 +639,7 @@
  */
 
 .ran-booster-admin :is(.ran-booster-settings-section, .ran-booster-disclosure),
-:is(.ran-booster-repository-picker-modal, .ran-booster-dialog__surface) {
+.ran-booster-dialog__surface {
 	border-radius: var(--ran-booster-radius-card);
 }
 
@@ -651,18 +656,14 @@
 		.ran-booster-portability__credential-guidance,
 		.ran-booster-portability__credential-details,
 		.ran-booster-portability__credential-card,
-		.ran-booster-repository-picker__list,
+		.ran-booster-repository-picker,
+		.ran-booster-repository-picker__repository,
 		.ran-booster-source-switch-bar,
-		.ran-booster-switch-confirmation,
 		.ran-booster-release-code,
 		.ran-booster-public-lookup-profile__panel,
 		.ran-booster-documentation__search-hint,
 		.ran-booster-package-danger-zone__actions > form
 	) {
-	border-radius: var(--ran-booster-radius-inset);
-}
-
-.ran-booster-repository-picker__list {
 	border-radius: var(--ran-booster-radius-inset);
 }
 
@@ -683,9 +684,9 @@
 		.ran-booster-activity__details,
 		.ran-booster-troubleshooting__form,
 		.ran-booster-portability__credential-guidance,
-		.ran-booster-repository-picker__list,
+		.ran-booster-repository-picker,
+		.ran-booster-repository-picker__repository,
 		.ran-booster-source-switch-bar,
-		.ran-booster-switch-confirmation,
 		.ran-booster-release-code,
 		.ran-booster-public-lookup-profile__panel,
 		.ran-booster-package-danger-zone__actions > form
@@ -1461,15 +1462,6 @@
 	}
 }
 
-.ran-booster-admin
-	[data-ran-booster-ui-disclosure-tone="danger"]
-	.ran-booster-ui-disclosure,
-.ran-booster-admin
-	[data-ran-booster-ui-disclosure-tone="danger"]
-	> details[data-ran-booster-ui-disclosure-fallback] {
-	border-color: var(--ran-booster-status-error-border);
-}
-
 .ran-booster-admin .ran-booster-ui-disclosure__header > [role="button"] {
 	padding: 8px 16px;
 	font-size: var(--ran-booster-font-size-md);
@@ -1503,6 +1495,24 @@
 	color: var(--wpds-color-foreground-content-neutral);
 }
 
+/*
+ * Danger-toned disclosures keep their destructive border in both the mounted
+ * CollapsibleCard and the native <details> fallback. The fallback selector
+ * carries the disclosure attribute so it outranks the neutral fallback frame
+ * above.
+ */
+
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure-tone="danger"]
+	.ran-booster-ui-disclosure,
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure][data-ran-booster-ui-disclosure-tone="danger"]:not(
+		[data-ran-booster-ui-disclosure="documentation"]
+	)
+	> details[data-ran-booster-ui-disclosure-fallback] {
+	border-color: var(--ran-booster-status-error-border);
+}
+
 .ran-booster-admin
 	[data-ran-booster-ui-disclosure]:not(
 		[data-ran-booster-ui-disclosure="documentation"]
@@ -1521,6 +1531,24 @@
 	font-weight: var(--ran-booster-font-weight-medium);
 	line-height: 20px;
 	list-style: none;
+}
+
+/*
+ * Section-title headings inside a native fallback <summary> follow the summary
+ * typography so compact and prominent disclosures match the mounted trigger
+ * without JavaScript.
+ */
+
+.ran-booster-admin
+	[data-ran-booster-ui-disclosure]:not(
+		[data-ran-booster-ui-disclosure="documentation"]
+	)
+	> details[data-ran-booster-ui-disclosure-fallback]
+	> summary
+	.ran-booster-section__title {
+	font-size: inherit;
+	font-weight: inherit;
+	line-height: inherit;
 }
 
 .ran-booster-admin
@@ -1588,13 +1616,12 @@
 }
 
 .ran-booster-admin
-	:is(
-		[data-ran-booster-ui-disclosure="package-advanced-settings"],
-		[data-ran-booster-ui-disclosure="package-branch-settings"],
-		[data-ran-booster-ui-disclosure="package-release-track"],
-		[data-ran-booster-ui-disclosure="package-release-workflow-yaml"]
-	) {
+	[data-ran-booster-ui-disclosure="package-advanced-settings"] {
 	margin-block-start: var(--ran-booster-card-gap);
+}
+
+.ran-booster-admin [data-ran-booster-ui-disclosure="package-release-track"] {
+	margin-block-start: var(--ran-booster-space-12);
 }
 
 .ran-booster-admin [data-ran-booster-ui-disclosure="package-danger-zone"] {
@@ -1869,31 +1896,86 @@ div:has(> .ran-booster-popover__popup) {
 }
 
 .ran-booster-admin .ran-booster-settings-field p.ran-wp-ui-validity-indicator,
+.ran-booster-admin
+	.ran-booster-portability__import-field
+	p.ran-wp-ui-validity-indicator,
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-credential-modal__form
+	p.ran-wp-ui-validity-indicator,
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__secret-form
 	p.ran-wp-ui-validity-indicator {
 	margin-block: var(--wpds-dimension-gap-sm) 0;
 }
 
-.ran-booster-admin #ran-booster-repository-subdirectory[aria-invalid="true"],
+.ran-booster-admin
+	.ran-booster-settings-field
+	:is(input, select, textarea)[aria-invalid="true"],
+.ran-booster-admin
+	.ran-booster-release-return__branch-field
+	:is(input, select, textarea)[aria-invalid="true"],
+.ran-booster-admin
+	.ran-booster-portability__flow
+	.ran-booster-portability__export-form
+	:is(input, select, textarea)[aria-invalid="true"],
+.ran-booster-admin
+	.ran-booster-portability__flow
+	.ran-booster-portability__upload
+	.ran-booster-portability__import-field
+	:is(input, select, textarea)[aria-invalid="true"],
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-credential-modal__form
+	:is(input, select, textarea)[aria-invalid="true"],
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__secret-form
 	:is(input, select, textarea)[aria-invalid="true"] {
 	border-color: var(--wpds-color-stroke-interactive-error);
 }
 
 .ran-booster-admin
-	#ran-booster-repository-subdirectory[aria-invalid="true"]:hover,
+	.ran-booster-settings-field
+	:is(input, select, textarea)[aria-invalid="true"]:hover,
+.ran-booster-admin
+	.ran-booster-release-return__branch-field
+	:is(input, select, textarea)[aria-invalid="true"]:hover,
+.ran-booster-admin
+	.ran-booster-portability__flow
+	.ran-booster-portability__export-form
+	:is(input, select, textarea)[aria-invalid="true"]:hover,
+.ran-booster-admin
+	.ran-booster-portability__flow
+	.ran-booster-portability__upload
+	.ran-booster-portability__import-field
+	:is(input, select, textarea)[aria-invalid="true"]:hover,
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-credential-modal__form
+	:is(input, select, textarea)[aria-invalid="true"]:hover,
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__secret-form
 	:is(input, select, textarea)[aria-invalid="true"]:hover {
 	border-color: var(--wpds-color-stroke-interactive-error-active);
 }
 
 .ran-booster-admin
-	#ran-booster-repository-subdirectory[aria-invalid="true"]:focus,
+	.ran-booster-settings-field
+	:is(input, select, textarea)[aria-invalid="true"]:focus,
+.ran-booster-admin
+	.ran-booster-release-return__branch-field
+	:is(input, select, textarea)[aria-invalid="true"]:focus,
+.ran-booster-admin
+	.ran-booster-portability__flow
+	.ran-booster-portability__export-form
+	:is(input, select, textarea)[aria-invalid="true"]:focus,
+.ran-booster-admin
+	.ran-booster-portability__flow
+	.ran-booster-portability__upload
+	.ran-booster-portability__import-field
+	:is(input, select, textarea)[aria-invalid="true"]:focus,
 :is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
 	.ran-booster-credential-modal__form
+	:is(input, select, textarea)[aria-invalid="true"]:focus,
+:is(.ran-booster-admin, .ran-booster-ui-dialog-portal)
+	.ran-booster-manual-setup__secret-form
 	:is(input, select, textarea)[aria-invalid="true"]:focus {
 	border-color: var(--wpds-color-stroke-interactive-error);
 	box-shadow: 0 0 0 1px var(--wpds-color-stroke-interactive-error);

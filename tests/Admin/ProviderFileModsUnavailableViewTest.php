@@ -147,7 +147,8 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 
 		$populated_push_html  = $this->render_provider( 'overview', $this->saved_credentials(), $this->saved_webhooks(), task: 'push-to-deploy' );
 		$populated_push_xpath = $this->xpath( $populated_push_html );
-		self::assertSame( 1.0, $populated_push_xpath->evaluate( 'count(//a[normalize-space(.)="Manage webhook secrets"])' ) );
+		self::assertSame( 1.0, $populated_push_xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-webhook-secrets-heading"]//a[normalize-space(.)="Manage webhook secrets"])' ) );
+		self::assertSame( 1.0, $populated_push_xpath->evaluate( 'count(//ul[contains(@class,"ran-booster-push-readiness__list")]//a[normalize-space(.)="Manage webhook secrets"])' ) );
 		self::assertStringNotContainsString( 'ran-booster-open-credential-modal', $populated_push_html );
 	}
 
@@ -933,7 +934,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 
 		self::assertStringContainsString( '<span>1 of 16 secrets</span>', $html, 'The read-only constant secret sits outside the stored limit.' );
 		self::assertStringNotContainsString( 'ran-booster-secret-page-size', $html );
-		self::assertStringContainsString( 'data-modal="webhook">Add webhook secret</button>', $html );
+		self::assertStringContainsString( 'data-modal="webhook">Add webhook secret</a>', $html );
 		self::assertStringNotContainsString( 'ran-booster-webhook-capacity-note', $html );
 	}
 
@@ -947,8 +948,8 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertStringNotContainsString( 'ran-booster-secret-page-size', $html );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-webhook-capacity-note" and contains(., "Limit of 16 webhook secrets reached.") and contains(., "shared owner secret")])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-webhook-capacity-note" and normalize-space(.)="Add webhook secret"])' ) );
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[not(@disabled) and normalize-space(.)="Add webhook secret"])' ) );
-		self::assertSame( 16.0, $xpath->evaluate( 'count(//button[not(@disabled) and normalize-space(.)="Edit"])' ), 'Saved secrets stay editable at the limit.' );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[not(@disabled) and normalize-space(.)="Add webhook secret"] | //a[normalize-space(.)="Add webhook secret"])' ) );
+		self::assertSame( 16.0, $xpath->evaluate( 'count(//a[@data-modal="webhook" and normalize-space(.)="Edit"])' ), 'Saved secrets stay editable at the limit.' );
 	}
 
 	public function test_capacity_counts_saved_secrets_whose_scope_the_provider_no_longer_lists(): void {
@@ -986,7 +987,8 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$html  = $this->render_provider( 'overview', array(), $webhooks, task: 'push-to-deploy' );
 		$xpath = $this->xpath( $html );
 
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//a[normalize-space(.)="Manage webhook secrets"])' ), 'Retired-scope secrets count as rows, so Push-to-Deploy leads to them.' );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-webhook-secrets-heading"]//a[normalize-space(.)="Manage webhook secrets"])' ), 'Retired-scope secrets count as rows, so Push-to-Deploy leads to them.' );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//ul[contains(@class,"ran-booster-push-readiness__list")]//a[normalize-space(.)="Manage webhook secrets"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[normalize-space(.)="Add webhook secret"])' ) );
 		self::assertStringNotContainsString( 'data-modal="webhook"', $html );
 	}
@@ -1023,7 +1025,8 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		$webhooks = $this->many_webhooks( 17 );
 
 		$overview = $this->xpath( $this->render_provider( 'overview', array(), $webhooks, array(), array(), task: 'push-to-deploy' ) );
-		self::assertSame( 1.0, $overview->evaluate( 'count(//a[normalize-space(.)="Manage webhook secrets"])' ) );
+		self::assertSame( 1.0, $overview->evaluate( 'count(//section[@aria-labelledby="ran-booster-webhook-secrets-heading"]//a[normalize-space(.)="Manage webhook secrets"])' ) );
+		self::assertSame( 1.0, $overview->evaluate( 'count(//ul[contains(@class,"ran-booster-push-readiness__list")]//a[normalize-space(.)="Manage webhook secrets"])' ) );
 		self::assertSame( 0.0, $overview->evaluate( 'count(//button[normalize-space(.)="Add webhook secret"])' ) );
 
 		$html    = $this->render_provider( 'signing-secrets', array(), $webhooks, array(), array() );
@@ -1109,7 +1112,7 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertStringContainsString( '<span>21 of 25 secrets</span>', $html );
 		self::assertStringContainsString( '<label for="ran-booster-secret-page-size">Rows</label>', $html );
 		self::assertStringContainsString( 'Page 1 of 2', $html );
-		self::assertStringContainsString( 'data-modal="webhook">Add webhook secret</button>', $html );
+		self::assertStringContainsString( 'data-modal="webhook">Add webhook secret</a>', $html );
 	}
 
 	public function test_dashboard_storage_summary_reports_file_mods_policy_without_overview_provisioning_keys(): void {

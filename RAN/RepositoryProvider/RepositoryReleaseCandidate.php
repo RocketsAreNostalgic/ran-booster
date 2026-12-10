@@ -18,7 +18,9 @@ final readonly class RepositoryReleaseCandidate {
 		public string $published_at,
 		public array $expected_asset_names,
 		public string $artifact_identity = '',
-		public string $artifact_sha256 = ''
+		public string $artifact_sha256 = '',
+		public ?bool $publication_immutable = null,
+		public ?bool $provenance_verified = null
 	) {
 		if ( 1 !== preg_match( '/\A[^\x00-\x1F\x7F]{1,191}\z/D', $provider_release_id )
 			|| 1 !== preg_match( '/\A[^\x00-\x1F\x7F]{1,100}\z/D', $tag )

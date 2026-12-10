@@ -157,6 +157,8 @@ function buildCreateSubmitHarness({
 	const attrs = new Map([['hx-post', '/wp-admin/admin.php?page=create']]);
 	const submitButton = new FakeNode('button');
 	submitButton.textContent = 'Install plugin';
+	const siblingButton = new FakeNode('button');
+	siblingButton.textContent = 'Install and add another';
 	const busyStatus = new FakeNode('span');
 	const providerInput = { value: provider };
 	const policySelect = { value: policy };
@@ -165,8 +167,22 @@ function buildCreateSubmitHarness({
 	const inspectCalls = [];
 	const connectDialogs = [];
 	const errors = [];
+	const windowListeners = new Map();
+
+	const ownerWindow = {
+		ranBoosterAnnounce() {},
+		addEventListener(type, fn) {
+			windowListeners.set(type, fn);
+		},
+		removeEventListener(type, fn) {
+			if (windowListeners.get(type) === fn) {
+				windowListeners.delete(type);
+			}
+		},
+	};
 
 	const ownerDocument = {
+		defaultView: ownerWindow,
 		createElement(tag) {
 			const el = new FakeNode(tag);
 			el.name = '';
@@ -184,6 +200,7 @@ function buildCreateSubmitHarness({
 		},
 	};
 
+	let submitHandler = null;
 	const form = {
 		ownerDocument,
 		elements: {
@@ -239,6 +256,19 @@ function buildCreateSubmitHarness({
 			}
 		},
 		requestSubmit(submitter) {
+			let handoffPrevented = false;
+			if (submitHandler) {
+				submitHandler({
+					submitter,
+					preventDefault() {
+						handoffPrevented = true;
+					},
+					stopImmediatePropagation() {},
+				});
+			}
+			if (handoffPrevented) {
+				return;
+			}
 			const snapshot = {
 				submitter,
 				hxPost: attrs.get('hx-post'),
@@ -252,6 +282,8 @@ function buildCreateSubmitHarness({
 					value: el.value,
 				})),
 				buttonText: submitButton.textContent,
+				buttonDisabled: submitButton.disabled,
+				siblingDisabled: siblingButton.disabled,
 				buttonAriaBusy: submitButton.getAttribute('aria-busy'),
 			};
 			submissions.push(snapshot);
@@ -275,6 +307,8 @@ function buildCreateSubmitHarness({
 		} = env;
 		let releaseSelected = true;
 		let submittingProspectiveInstall = false;
+		let handoffSubmitPending = false;
+		let activeInstallRestore = null;
 		let installInFlight = false;
 		let activeInspectBusy = null;
 		let lastClickedInstallButton = null;
@@ -324,11 +358,11 @@ function buildCreateSubmitHarness({
 			},
 		},
 		wp: { i18n: { __: (text) => text, sprintf: (text) => text } },
-		window: { ranBoosterAnnounce() {} },
+		window: ownerWindow,
 		install: installSubmitter,
 		installActions: {
 			querySelector: () => submitButton,
-			querySelectorAll: () => [submitButton],
+			querySelectorAll: () => [submitButton, siblingButton],
 		},
 		connecting,
 		inspectCall: async (operation, extra) => {
@@ -356,13 +390,19 @@ function buildCreateSubmitHarness({
 			errors.push(err);
 		},
 	});
+	submitHandler = harness.inspectAndInstallRelease;
 
 	return {
 		harness,
 		form,
+		fields,
+		attrs,
 		formListeners,
+		windowListeners,
 		appendedInputs,
 		submitButton,
+		siblingButton,
+		installSubmitter,
 		submissions,
 		inspectCalls,
 		connectDialogs,
@@ -485,6 +525,104 @@ test('missing policy nonce for one-shot provider falls back safely to 2-step ins
 		'two-step-inspected-nonce'
 	);
 	assert.deepEqual(env.submissions[0].injected, []);
+});
+
+test('pending prospective install disables submit buttons and blocks any second submit outside the internal handoff', async () => {
+	const env = buildCreateSubmitHarness({
+		provider: 'acme',
+		policy: 'manual',
+		connecting: false,
+	});
+
+	let firstPrevented = false;
+	await env.harness.inspectAndInstallRelease({
+		preventDefault() {
+			firstPrevented = true;
+		},
+		stopImmediatePropagation() {},
+		submitter: env.submitButton,
+	});
+
+	assert.equal(firstPrevented, true);
+	assert.equal(env.submissions.length, 1);
+	assert.equal(env.submissions[0].buttonDisabled, true);
+	assert.equal(env.submissions[0].siblingDisabled, true);
+	assert.equal(env.submitButton.disabled, true);
+	assert.equal(env.siblingButton.disabled, true);
+
+	// A second submit while pending must be prevented (even with submitter === installSubmitter or visible button).
+	for (const submitter of [
+		env.submitButton,
+		env.siblingButton,
+		env.installSubmitter,
+		null,
+	]) {
+		let secondPrevented = false;
+		let secondStopped = false;
+		await env.harness.inspectAndInstallRelease({
+			preventDefault() {
+				secondPrevented = true;
+			},
+			stopImmediatePropagation() {
+				secondStopped = true;
+			},
+			submitter,
+		});
+		assert.equal(secondPrevented, true);
+		assert.equal(secondStopped, true);
+	}
+	assert.equal(env.submissions.length, 1);
+});
+
+test('pageshow (bfcache / Back) restores busy buttons, form state, and transient one-shot fields/nonces', async () => {
+	const env = buildCreateSubmitHarness({
+		provider: 'acme',
+		policy: 'automatic',
+		connecting: false,
+	});
+
+	await env.harness.inspectAndInstallRelease({
+		preventDefault() {},
+		stopImmediatePropagation() {},
+		submitter: env.submitButton,
+	});
+
+	assert.equal(env.submissions.length, 1);
+	assert.equal(env.submitButton.disabled, true);
+	assert.equal(env.siblingButton.disabled, true);
+	assert.equal(env.submitButton.textContent, 'Installing…');
+	assert.equal(env.appendedInputs.length, 1);
+	assert.equal(
+		env.fields.get('ran_booster_release_install_nonce').value,
+		'nonce-automatic'
+	);
+	assert.equal(typeof env.windowListeners.get('pageshow'), 'function');
+
+	// Simulate returning via browser Back / bfcache.
+	env.windowListeners.get('pageshow')({ persisted: true });
+
+	assert.equal(env.submitButton.disabled, false);
+	assert.equal(env.siblingButton.disabled, false);
+	assert.equal(env.submitButton.textContent, 'Install plugin');
+	assert.equal(env.submitButton.getAttribute('aria-busy'), null);
+	assert.equal(env.appendedInputs.length, 0);
+	assert.equal(env.fields.get('ran_booster_release_install_nonce').value, '');
+	assert.equal(env.fields.get('release_fingerprint').value, '');
+	assert.equal(
+		env.fields.get('ran_booster_release_install_another').value,
+		''
+	);
+	assert.equal(env.fields.get('ran_booster[action]').disabled, false);
+	assert.equal(env.attrs.get('hx-post'), '/wp-admin/admin.php?page=create');
+	assert.equal(env.windowListeners.has('pageshow'), false);
+
+	// After pageshow restoration, a fresh submission is accepted again.
+	await env.harness.inspectAndInstallRelease({
+		preventDefault() {},
+		stopImmediatePropagation() {},
+		submitter: env.submitButton,
+	});
+	assert.equal(env.submissions.length, 2);
 });
 
 function createManagedReviewHarness(inspectResponse) {

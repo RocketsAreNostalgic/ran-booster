@@ -10,9 +10,7 @@ use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
 use RAN\Admin\PackageConnectionEligibility;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\RepositoryProvider\Admin\MetadataRules;
-use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
-use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquirer;
 use Throwable;
 
 /** @internal Owns untrusted prospective values, result projection and exact facade calls. */
@@ -22,11 +20,7 @@ final class ProspectiveReleaseOperations {
 
 	/** @param callable(string, array<string, mixed>, string): \RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult $read_candidates */
 
-	public function __construct(
-		private readonly ProspectiveReleaseFacade $prospective,
-		callable $read_candidates,
-		private readonly ?ProviderRegistry $providers = null
-	) {
+	public function __construct( private readonly ProspectiveReleaseFacade $prospective, callable $read_candidates ) {
 
 		$this->read_candidates = \Closure::fromCallable( $read_candidates );
 	}
@@ -51,45 +45,9 @@ final class ProspectiveReleaseOperations {
 	 * @return list<string>
 	 */
 	public function one_shot_provider_codes( string $type ): array {
-		if ( ! in_array( $type, array( 'plugin', 'theme' ), true )
-			|| ! $this->prospective instanceof NativeProspectiveReleaseFacade ) {
-			return array();
-		}
-
-		$registry = $this->provider_registry();
-		if ( null === $registry ) {
-			return array();
-		}
-
-		$supported = array();
-		foreach ( $this->prospective->supported_provider_codes( $type ) as $provider ) {
-			try {
-				$capability = $registry->require_capability( $provider, RepositoryReleaseOneShotAcquirer::class );
-				if ( $capability instanceof RepositoryReleaseOneShotAcquirer ) {
-					$supported[] = $provider;
-				}
-			} catch ( Throwable ) {
-				continue;
-			}
-		}
-
-		return $supported;
-	}
-
-	private function provider_registry(): ?ProviderRegistry {
-		if ( null !== $this->providers ) {
-			return $this->providers;
-		}
-		if ( ! $this->prospective instanceof NativeProspectiveReleaseFacade ) {
-			return null;
-		}
-		try {
-			$property = new \ReflectionProperty( NativeProspectiveReleaseFacade::class, 'providers' );
-			$registry = $property->getValue( $this->prospective );
-			return $registry instanceof ProviderRegistry ? $registry : null;
-		} catch ( Throwable ) {
-			return null;
-		}
+		return $this->prospective instanceof NativeProspectiveReleaseFacade
+			? $this->prospective->one_shot_provider_codes( $type )
+			: array();
 	}
 
 	/**

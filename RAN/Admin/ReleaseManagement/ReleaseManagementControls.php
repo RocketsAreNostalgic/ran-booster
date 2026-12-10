@@ -1004,11 +1004,16 @@ final class ReleaseManagementControls {
 			wp_enqueue_style( 'ran-booster-release-management', plugins_url( 'assets/ran-booster-release-management.css', $plugin_root . '/ran-booster.php' ), array( 'ran-booster-styles' ), is_file( $asset_root . '/ran-booster-release-management.css' ) ? (string) filemtime( $asset_root . '/ran-booster-release-management.css' ) : '1' );
 			return;
 		}
-		$projection = $this->request_boundary(
-			function () use ( $type ): array {
+		$expected_create_page = 'theme' === $type ? 'ran-booster-themes-create' : 'ran-booster-plugins-create';
+		$can_install_one_shot = $expected_create_page === $page
+			&& current_user_can( 'manage_options' )
+			&& current_user_can( 'theme' === $type ? 'install_themes' : 'install_plugins' )
+			&& ! ( $this->updates_forced_off )();
+		$projection           = $this->request_boundary(
+			function () use ( $type, $can_install_one_shot ): array {
 				$one_shot_providers = $this->prospective_operations->one_shot_provider_codes( $type );
 				$one_shot_nonces    = array();
-				if ( array() !== $one_shot_providers ) {
+				if ( $can_install_one_shot && array() !== $one_shot_providers ) {
 					foreach ( \RAN\Deployment\DeploymentPolicy::cases() as $policy ) {
 						$one_shot_nonces[ $policy->value ] = $this->prospective_operations->nonce_action( 'install_one_shot', $type, $policy );
 					}

@@ -128,6 +128,85 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 		self::assertSame( array(), $localized_two_step['nonces']['installOneShot'] );
 	}
 
+	public function test_partial_provider_with_one_shot_acquirer_but_missing_prospective_capabilities_is_rejected_everywhere(): void {
+		$one_shot_calls = 0;
+		$partial        = $this->createStubForIntersectionOfInterfaces(
+			array(
+				RepositoryProvider::class,
+				RepositoryReleaseInspector::class,
+				RepositoryReleaseAcquirer::class,
+				RepositoryReleaseOneShotAcquirer::class,
+				RepositoryReleaseMetadata::class,
+				RepositoryReleaseNativeTargets::class,
+			)
+		);
+		$this->configure_provider_basics( $partial, 'partial', 'Partial' );
+		$partial->method( 'acquire_release_one_shot' )->willReturnCallback(
+			static function () use ( &$one_shot_calls ): never {
+				++$one_shot_calls;
+				throw new \RuntimeException( 'partial provider must never be admitted for one-shot install' );
+			}
+		);
+		self::assertInstanceOf( RepositoryProvider::class, $partial );
+
+		$env = $this->build_environment( array( $partial ) );
+
+		// Omitted from both facade and operations one_shot_provider_codes().
+		self::assertSame( array(), $env['facade']->one_shot_provider_codes( 'plugin' ) );
+		self::assertSame( array(), $env['operations']->one_shot_provider_codes( 'plugin' ) );
+		self::assertSame( array(), $env['operations']->supported_provider_codes( 'plugin' ) );
+
+		// Refused at install_one_shot() POST admission before provider invocation.
+		$nonce   = 'nonce-for-' . $env['facade']->nonce_action( 'install_one_shot', 'plugin', null, DeploymentPolicy::MANUAL );
+		$outcome = $env['controls']->process_prospective_request(
+			'install',
+			array(
+				'expected_type'                     => 'plugin',
+				'ran_booster_release_install_mode'  => 'one_shot',
+				'ran_booster_release_install_nonce' => $nonce,
+				'release_id'                        => '42',
+				'release_tag'                       => 'v1.2.3',
+				'release_channel'                   => 'stable',
+				'ran_booster'                       => array(
+					'provider'               => 'partial',
+					'repository'             => 'owner/example',
+					'provider_repository_id' => 'repo-42',
+					'deployment_policy'      => 'manual',
+				),
+			)
+		);
+
+		self::assertFalse( $outcome['successful'] );
+		self::assertSame( 'unsupported_provider', $outcome['code'] );
+		self::assertSame( 0, $one_shot_calls );
+	}
+
+	public function test_enqueue_prospective_assets_withholds_one_shot_nonces_without_install_capability_or_when_file_mods_disabled(): void {
+		$acme = $this->create_one_shot_provider( 'acme', 'Acme' );
+		$env  = $this->build_environment( array( $acme ) );
+
+		$cases = array(
+			'missing install_plugins on plugins create' => array( 'ran-booster-plugins-create', array( 'install_plugins' ), true ),
+			'missing install_themes on themes create'   => array( 'ran-booster-themes-create', array( 'install_themes' ), true ),
+			'missing manage_options on plugins create'  => array( 'ran-booster-plugins-create', array( 'manage_options' ), true ),
+			'file mods disabled on plugins create'      => array( 'ran-booster-plugins-create', array(), false ),
+		);
+
+		foreach ( $cases as $label => $case ) {
+			ReleaseManagementFixture::reset_word_press();
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods']            = $case[2];
+			$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = $case[1];
+			$_GET['page'] = $case[0]; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Test screen fixture.
+
+			$env['controls']->enqueue_prospective_assets();
+
+			$localized = $GLOBALS['ran_booster_release_management_test_localized']['ran-booster-release-management']['ranBoosterReleaseManagement'] ?? null;
+			self::assertIsArray( $localized, $label );
+			self::assertSame( array( 'acme' ), $localized['oneShotProviders'], $label );
+			self::assertSame( array(), $localized['nonces']['installOneShot'], $label );
+		}
+	}
+
 	public function test_execute_one_shot_install_succeeds_without_inspect_or_fingerprint_and_rejects_connect_and_wrong_policy_nonce(): void {
 		$inspect_calls  = 0;
 		$one_shot_calls = 0;

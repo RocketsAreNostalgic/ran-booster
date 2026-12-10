@@ -178,13 +178,14 @@ final class RepositoryWebhookManagementControls {
 	/**
 	 * @param array<string,mixed> $model
 	 */
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The included panel view reads $panel_part, $site_notice_id, $manual_setup_available, and $manual_disabled_reason as local template variables.
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The included panel view reads $panel_part, $site_notice_id, $manual_setup_available, $manual_disabled_reason, and $credential_error as local template variables.
 	private function render_repository_webhook_panel_model(
 		array $model,
 		string $panel_part,
 		string $site_notice_id = '',
 		bool $manual_setup_available = false,
-		string $manual_disabled_reason = ''
+		string $manual_disabled_reason = '',
+		string $credential_error = ''
 	): string {
 		ob_start();
 		if ( null !== ( $model['interaction_request'] ?? null ) ) {
@@ -281,8 +282,13 @@ final class RepositoryWebhookManagementControls {
 			}
 		}
 
+		$credential_error = '';
 		if ( is_array( $model ) ) {
 			$model['webhooks_url'] = $this->repository_webhook_settings_url( $provider_code, $model['repository'] );
+			if ( is_array( $model['result'] ?? null ) && 'webhook_management_invalid_token' === ( $model['result']['key'] ?? null ) ) {
+				$credential_error = $model['result']['message'];
+				$model['result']  = null;
+			}
 		}
 
 		$manual_available       = ! $site_blocked && $has_branch_consumer && '' !== trim( $manual_setup_html );
@@ -293,7 +299,7 @@ final class RepositoryWebhookManagementControls {
 		$this->render_repository_webhook_section(
 			StatusBadge::for_intent( $readiness_state['badge']['label'], $readiness_state['badge']['intent'] ),
 			$site_blocked ? null : WebhookDisplayModel::state_line( $in_use, $verified_at ),
-			is_array( $model ) ? $this->render_repository_webhook_panel_model( $model, 'form', $site_notice_id, $manual_available, $manual_disabled_reason ) : '',
+			is_array( $model ) ? $this->render_repository_webhook_panel_model( $model, 'form', $site_notice_id, $manual_available, $manual_disabled_reason, $credential_error ) : '',
 			is_array( $model ) ? $this->render_repository_webhook_panel_model( $model, 'actions', $site_notice_id, $manual_available, $manual_disabled_reason ) : '',
 			$manual_available ? $manual_setup_html : '',
 			$site_notice,

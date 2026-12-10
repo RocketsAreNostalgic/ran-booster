@@ -1,0 +1,185 @@
+<?php
+
+declare(strict_types=1);
+
+namespace RAN\Tests\Admin;
+
+use DOMDocument;
+use DOMElement;
+use DOMNodeList;
+use DOMXPath;
+use PHPUnit\Framework\TestCase;
+use RAN\Admin\SecretsStorageSetupPresenter;
+use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageProvisioner;
+use RAN\Secrets\SecretsStorageProvisioningResult;
+
+require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
+
+final class SettingsStorageValidationTest extends TestCase {
+	private const DOCUMENTATION_URL = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=documentation#ran-booster-credential-storage';
+	private const ACTION_URL        = 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage';
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
+	protected function tearDown(): void {
+		unset(
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'],
+			$GLOBALS['ran_booster_package_mutation_guard_contexts']
+		);
+
+		parent::tearDown();
+	}
+
+	public function test_reset_form_renders_required_label_novalidate_and_hidden_validity_indicator_above_help(): void {
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+
+		$html  = $this->render_reset_storage(
+			SecretsStorageProvisioningResult::storage_needs_attention(
+				'/private/.ran-booster/0123456789abcdef/ran-booster-store.json',
+				SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC,
+				'storage_file_missing',
+				'The encrypted credential file is missing.'
+			)
+		);
+		$xpath = $this->xpath( $html );
+
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//form[@novalidate and @data-ran-booster-storage-reset-form and contains(@class,"ran-booster-settings-field")])' )
+		);
+		self::assertSame(
+			'Type ' . SecretsStorageProvisioner::RESET_CONFIRMATION . ' to confirm (required)',
+			trim( (string) $xpath->evaluate( 'string(//label[@for="ran-booster-reset-confirmation"])' ) )
+		);
+
+		$input = $this->first_element( $xpath, '//input[@id="ran-booster-reset-confirmation"]' );
+		self::assertSame( 'ran-booster-reset-confirmation-help', $input->getAttribute( 'aria-describedby' ) );
+		self::assertFalse( $input->hasAttribute( 'aria-invalid' ) );
+		self::assertFalse( $input->hasAttribute( 'autofocus' ) );
+		self::assertSame( 'ran-booster-reset-confirmation-error', $input->getAttribute( 'data-error-target' ) );
+		self::assertSame(
+			'Type ' . SecretsStorageProvisioner::RESET_CONFIRMATION . ' exactly to confirm resetting credential storage.',
+			$input->getAttribute( 'data-error-message' )
+		);
+
+		$indicator = $this->first_element( $xpath, '//p[@id="ran-booster-reset-confirmation-error"]' );
+		self::assertTrue( $indicator->hasAttribute( 'hidden' ) );
+		self::assertSame( 'ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid', $indicator->getAttribute( 'class' ) );
+		self::assertSame( 'reset_confirmation', $indicator->getAttribute( 'data-ran-booster-field-error' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-reset-confirmation-error"]/svg[contains(@class,"ran-wp-ui-validity-indicator__icon")])' ) );
+
+		// Indicator sits directly under the input and above its help text.
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//input[@id="ran-booster-reset-confirmation"]/following-sibling::*[1][self::p and @id="ran-booster-reset-confirmation-error"]/following-sibling::*[1][self::p and @id="ran-booster-reset-confirmation-help"])' )
+		);
+	}
+
+	public function test_invalid_reset_roundtrip_renders_visible_validity_indicator_aria_invalid_and_autofocus(): void {
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+
+		$html  = $this->render_reset_storage(
+			SecretsStorageProvisioningResult::storage_needs_attention(
+				'/private/.ran-booster/0123456789abcdef/ran-booster-store.json',
+				SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC,
+				'storage_reset_request_invalid',
+				'The empty-storage reset request is invalid. Review the current storage state and try again.'
+			)
+		);
+		$xpath = $this->xpath( $html );
+
+		$input = $this->first_element( $xpath, '//input[@id="ran-booster-reset-confirmation"]' );
+		self::assertSame( 'true', $input->getAttribute( 'aria-invalid' ) );
+		self::assertTrue( $input->hasAttribute( 'autofocus' ) );
+		self::assertSame(
+			'ran-booster-reset-confirmation-error ran-booster-reset-confirmation-help',
+			$input->getAttribute( 'aria-describedby' )
+		);
+
+		$indicator = $this->first_element( $xpath, '//p[@id="ran-booster-reset-confirmation-error"]' );
+		self::assertFalse( $indicator->hasAttribute( 'hidden' ) );
+		self::assertSame(
+			'Type ' . SecretsStorageProvisioner::RESET_CONFIRMATION . ' exactly to confirm resetting credential storage.',
+			trim( (string) $xpath->evaluate( 'string(//p[@id="ran-booster-reset-confirmation-error"])' ) )
+		);
+	}
+
+	public function test_recovery_state_preserves_reset_form_after_invalid_confirmation_on_missing_key_storage(): void {
+		$root      = sys_get_temp_dir() . '/ran-booster-storage-validation-' . bin2hex( random_bytes( 8 ) );
+		$base      = $root . '/.ran-booster';
+		$leaf      = $base . '/0123456789abcdef';
+		$candidate = $leaf . '/ran-booster-store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create a disposable test directory for recovery_state() scanning.
+		self::assertTrue( mkdir( $leaf, 0700, true ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create a disposable ciphertext fixture for recovery_state().
+		self::assertNotFalse( file_put_contents( $candidate, 'encrypted-canary' ) );
+		try {
+			$secrets = $this->createMock( SecretsFile::class );
+			$secrets->method( 'can_reset_orphaned_ciphertext_at' )->with( $candidate )->willReturn( true );
+			$provisioner = new SecretsStorageProvisioner( secrets: $secrets );
+
+			$invalid_result = SecretsStorageProvisioningResult::storage_needs_attention(
+				$candidate,
+				SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC,
+				'storage_reset_request_invalid',
+				'The empty-storage reset request is invalid. Review the current storage state and try again.'
+			);
+			$recovery       = $provisioner->recovery_state( $invalid_result );
+
+			self::assertIsArray( $recovery );
+			self::assertSame( 'reset_available', $recovery['state'] );
+			self::assertSame( SecretsStorageProvisioner::RESET_CONFIRMATION, $recovery['confirmation'] );
+		} finally {
+			if ( file_exists( $candidate ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up disposable test fixture.
+				unlink( $candidate );
+			}
+			foreach ( array( $leaf, $base, $root ) as $directory ) {
+				if ( is_dir( $directory ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up disposable test directory.
+					rmdir( $directory );
+				}
+			}
+		}
+	}
+
+	private function render_reset_storage( SecretsStorageProvisioningResult $result ): string {
+		$root                                 = (string) realpath( dirname( __DIR__, 2 ) );
+		$secrets_storage                      = ( new SecretsStorageSetupPresenter() )->build(
+			$result,
+			self::ACTION_URL,
+			$root,
+			true,
+			array(
+				'state'          => 'reset_available',
+				'message'        => 'An orphaned database key was found.',
+				'candidate_path' => null,
+				'token'          => null,
+				'confirmation'   => SecretsStorageProvisioner::RESET_CONFIRMATION,
+			)
+		);
+		$credential_storage_documentation_url = self::DOCUMENTATION_URL;
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/settings-storage.php';
+
+		return (string) ob_get_clean();
+	}
+
+	private function first_element( DOMXPath $xpath, string $query ): DOMElement {
+		$nodes = $xpath->query( $query );
+		self::assertInstanceOf( DOMNodeList::class, $nodes );
+		$element = $nodes->item( 0 );
+		self::assertInstanceOf( DOMElement::class, $element );
+
+		return $element;
+	}
+
+	private function xpath( string $html ): DOMXPath {
+		$document = new DOMDocument();
+		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+
+		return new DOMXPath( $document );
+	}
+}

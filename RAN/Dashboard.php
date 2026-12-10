@@ -16,6 +16,7 @@ use RAN\Admin\DevelopmentSafetyNoticeController;
 use RAN\Admin\DeploymentAdminPresenter;
 use RAN\Admin\OnboardingPresenter;
 use RAN\Admin\PackageConnectionEligibility;
+use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\PackageAdminController;
 use RAN\Admin\PackageStatusProjection;
@@ -56,6 +57,9 @@ use WP_Error;
 class Dashboard {
 	/** @var list<mixed> */
 	public $messages = array();
+
+	/** @var array<string, true> Install-form load hooks already registered during this request. */
+	private static array $registered_install_update_hooks = array();
 
 	/** @var array{token: string, operation: string, started_at: int}|null The recorded owner of a lock that refused this request's action. */
 	private ?array $updater_lock_owner = null;
@@ -165,7 +169,7 @@ class Dashboard {
 		?\RAN\Admin\GitHubVisibility $github_visibility = null,
 		?\RAN\Troubleshooting\CoreSelfUpdateStatus $core_updates = null,
 		private ?\RAN\Admin\CredentialExpiryNotice $credential_expiry_notice = null,
-		?\RAN\RepositoryProvider\ProviderRegistry $providers = null,
+		private ?\RAN\RepositoryProvider\ProviderRegistry $providers = null,
 		private ?\RAN\Admin\WebhookManagement\WebhookReadiness $webhook_readiness = null,
 		private ?\RAN\Admin\ReleaseManagement\ReleaseManagementControls $release_management = null,
 		?\RAN\Admin\RepositoryPickerController $repository_picker = null
@@ -208,6 +212,190 @@ class Dashboard {
 		$this->webhook_management = $webhook_management;
 
 		$this->core_self_update_development_notice = $core_self_update_development_notice;
+
+		// The install forms refresh WordPress's update record on their own load action, before rendering (#1424).
+		if ( function_exists( 'doing_action' ) && function_exists( 'get_plugin_page_hookname' ) && ( doing_action( 'admin_menu' ) || doing_action( 'network_admin_menu' ) ) ) {
+			foreach ( array(
+				'plugin' => 'ran-booster-plugins-create',
+				'theme'  => 'ran-booster-themes-create',
+			) as $type => $page ) {
+				$hook = 'load-' . get_plugin_page_hookname( $page, 'ran-booster' );
+				if ( isset( self::$registered_install_update_hooks[ $hook ] ) ) {
+					continue;
+				}
+				self::$registered_install_update_hooks[ $hook ] = true;
+				add_action(
+					$hook,
+					function () use ( $type ): void {
+						$this->refresh_install_update_record( $type );
+					}
+				);
+			}
+		}
+	}
+
+	/**
+	 * Run WordPress's own update check for the install form's package type, as `load-plugins.php` and
+	 * `load-themes.php` do, only when an installed, unmanaged package with no `Update URI` is missing
+	 * from the record, so Connect can judge it (#1424). WordPress itself skips a subsite outside the
+	 * network admin, whose package list would overwrite the network-wide record.
+	 */
+	public function refresh_install_update_record( string $type ): void {
+		$check = 'plugin' === $type ? 'wp_update_plugins' : 'wp_update_themes';
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only request-method gate; the check changes no Booster state.
+		if ( 'GET' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || wp_doing_ajax()
+			|| ! current_user_can( 'manage_options' )
+			|| ( is_multisite() && ! is_main_site() && ! is_network_admin() ) ) {
+			return;
+		}
+		if ( ! function_exists( $check ) && defined( 'ABSPATH' ) && is_readable( ABSPATH . 'wp-includes/update.php' ) ) {
+			include_once ABSPATH . 'wp-includes/update.php';
+		}
+		if ( ! function_exists( $check ) ) {
+			return;
+		}
+		$record  = get_site_transient( 'plugin' === $type ? 'update_plugins' : 'update_themes' );
+		$checked = is_object( $record ) && is_array( $record->checked ?? null ) ? $record->checked : array();
+		try {
+			$managed = 'plugin' === $type ? $this->plugins->all_booster_plugins() : $this->themes->all_booster_themes();
+		} catch ( Throwable ) {
+			return;
+		}
+		foreach ( $this->installed_headers( $type ) as $identifier => $headers ) {
+			if ( '' === trim( $headers['update_uri'] ) && ! isset( $managed[ $identifier ] ) && ( $checked[ $identifier ] ?? null ) !== $headers['version'] ) {
+				$check();
+				return;
+			}
+		}
+	}
+
+	/**
+	 * Every installed plugin or theme with the headers Connect reads.
+	 *
+	 * @return array<string, array{name: string, version: ?string, update_uri: string, uri: string}>
+	 */
+	private function installed_headers( string $type ): array {
+		$installed = array();
+		if ( 'plugin' === $type ) {
+			if ( ! function_exists( 'get_plugins' ) && defined( 'ABSPATH' ) && is_readable( ABSPATH . 'wp-admin/includes/plugin.php' ) ) {
+				include_once ABSPATH . 'wp-admin/includes/plugin.php';
+			}
+			foreach ( function_exists( 'get_plugins' ) ? get_plugins() : array() as $file => $headers ) {
+				$installed[ (string) $file ] = array(
+					'name'       => is_string( $headers['Name'] ?? null ) && '' !== $headers['Name'] ? $headers['Name'] : (string) $file,
+					'version'    => is_string( $headers['Version'] ?? null ) ? $headers['Version'] : null,
+					'update_uri' => is_string( $headers['UpdateURI'] ?? null ) ? $headers['UpdateURI'] : '',
+					'uri'        => is_string( $headers['PluginURI'] ?? null ) ? $headers['PluginURI'] : '',
+				);
+			}
+			return $installed;
+		}
+		foreach ( function_exists( 'wp_get_themes' ) ? wp_get_themes() : array() as $stylesheet => $theme ) {
+			$name       = $theme->get( 'Name' );
+			$version    = $theme->get( 'Version' );
+			$update_uri = $theme->get( 'UpdateURI' );
+			$uri        = $theme->get( 'ThemeURI' );
+
+			$installed[ (string) $stylesheet ] = array(
+				'name'       => is_string( $name ) && '' !== $name ? $name : (string) $stylesheet,
+				'version'    => is_string( $version ) ? $version : null,
+				'update_uri' => is_string( $update_uri ) ? $update_uri : '',
+				'uri'        => is_string( $uri ) ? $uri : '',
+			);
+		}
+
+		return $installed;
+	}
+
+	/**
+	 * The install form's "Connect an installed plugin/theme" choices (#1424) and the managed
+	 * repositories its lookup recognises (#1473), or null where Connect is unavailable. Eligibility is
+	 * PackageConnectionEligibility's, as on the Plugins and Themes screens; a reason is named only
+	 * where Booster already knows it.
+	 *
+	 * @return array{choices: list<array{identifier: string, name: string, eligible: bool, reason: string, provider: string, repository: string, suggest_provider: string, suggest_repository: string, working_copy: string}>, managed: list<array{provider: string, repository_id: string, repository: string, subdirectory: string, name: string, url: string}>}|null
+	 */
+	private function connect_choices( PackagePagePresenter $package_view ): ?array {
+		$type = $package_view->get_type();
+		if ( ! \RAN\Runtime\RuntimeSupport::current()->allows_managed_operations()
+			|| ! current_user_can( 'manage_options' )
+			|| ! current_user_can( 'theme' === $type ? 'install_themes' : 'install_plugins' ) ) {
+			return null;
+		}
+		try {
+			$managed   = ( 'plugin' === $type ? $this->plugins->all_booster_plugins() : $this->themes->all_booster_themes() ) ?? array();
+			$providers = null === $this->providers ? array() : array_values( $this->providers->metadata() );
+		} catch ( Throwable ) {
+			return null;
+		}
+		$eligibility = new PackageConnectionEligibility( $providers, function_exists( 'get_site_transient' ) ? get_site_transient( 'plugin' === $type ? 'update_plugins' : 'update_themes' ) : false );
+		// A Plugin URI or Theme URI is only a suggestion; with no update record it is read like an Update URI.
+		$suggestions = new PackageConnectionEligibility( $providers, null );
+		$choices     = array();
+		foreach ( $this->installed_headers( $type ) as $identifier => $headers ) {
+			$reason = match ( true ) {
+				'plugin' === $type && str_contains( $identifier, '/' ) && PackageMutationGuard::is_booster_folder( 'plugin', PackageDirectory::installed_slug( 'plugin', $identifier ) ) => 'booster',
+				isset( $managed[ $identifier ] ) => 'managed',
+				'plugin' === $type && ! str_contains( $identifier, '/' ) => 'single_file',
+				default => '',
+			};
+			$connection = '' === $reason && PackageConnectionEligibility::is_supported_identifier( $type, $identifier )
+				? $eligibility->connection( $identifier, $headers['update_uri'], $headers['version'] )
+				: null;
+			$suggestion = null !== $connection && '' === $connection['repository'] && '' !== trim( $headers['uri'] )
+				? $suggestions->connection( $identifier, $headers['uri'] )
+				: null;
+			$folder     = 'plugin' === $type
+				? ( defined( 'WP_PLUGIN_DIR' ) ? rtrim( WP_PLUGIN_DIR, '/\\' ) . '/' . PackageDirectory::installed_slug( 'plugin', $identifier ) : '' )
+				: rtrim( (string) get_theme_root( $identifier ), '/\\' ) . '/' . $identifier;
+			$marker     = '';
+			if ( null !== $connection && '' !== $folder ) {
+				foreach ( array( '.git', '.svn', '.hg', '.bzr' ) as $candidate ) {
+					if ( file_exists( $folder . '/' . $candidate ) || is_link( $folder . '/' . $candidate ) ) {
+						$marker = $candidate;
+						break;
+					}
+				}
+			}
+			$choices[] = array(
+				'identifier'         => $identifier,
+				'name'               => $headers['name'],
+				'eligible'           => null !== $connection,
+				'reason'             => $reason,
+				'provider'           => $connection['provider'] ?? '',
+				'repository'         => $connection['repository'] ?? '',
+				'suggest_provider'   => $suggestion['provider'] ?? '',
+				'suggest_repository' => $suggestion['repository'] ?? '',
+				'working_copy'       => $marker,
+			);
+		}
+		usort( $choices, static fn ( array $a, array $b ): int => strnatcasecmp( $a['name'], $b['name'] ) );
+		$managed_repositories = array();
+		foreach ( $managed as $package ) {
+			$identifier = (string) $package->get_identifier();
+			if ( '' === $identifier ) {
+				continue;
+			}
+			$managed_repositories[] = array(
+				'provider'      => (string) $package->get_provider_code(),
+				'repository_id' => (string) $package->get_provider_repository_id(),
+				'repository'    => (string) $package->get_repository(),
+				'subdirectory'  => (string) $package->get_subdirectory(),
+				'name'          => $package->get_display_name(),
+				'url'           => add_query_arg(
+					array(
+						'page'    => $package_view->get_page_slug(),
+						'package' => rawurlencode( $identifier ),
+					),
+					$package_view->get_admin_url()
+				),
+			);
+		}
+
+		return array(
+			'choices' => $choices,
+			'managed' => $managed_repositories,
+		);
 	}
 
 
@@ -1956,18 +2144,12 @@ class Dashboard {
 		}
 		$success = ( $this->package_admin ?? throw new \Error( 'The package administration controller is unavailable.' ) )->add_success_notice( $this, $package_view->get_type() );
 
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only installed-target prefill; normal adoption validates the target and nonce.
-		$relink_requested = isset( $_GET['relink'] ) && is_string( $_GET['relink'] ) && '' !== $_GET['relink'];
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only installed-target prefill; normal adoption validates the target and nonce.
-		$relink = $relink_requested ? wp_unslash( $_GET['relink'] ) : '';
-		if ( '' !== $relink && 1 !== preg_match( '//u', $relink ) ) {
-			$relink = '';
-		}
-		$connection        = ! $relink_requested ? $this->requested_connection( $package_view->get_type() ) : array();
+		$connect_choices   = $this->connect_choices( $package_view );
+		$connection        = $this->requested_connection( $package_view->get_type(), $connect_choices['choices'] ?? array() );
 		$provider          = $connection['connect_provider'] ?? $this->requested_provider();
 		$return_credential = $this->requested_credential_saved();
 		$return_repository = $this->requested_return_repository();
-		$create_extras     = array( 'recovery_identifier' => $relink ) + $connection;
+		$create_extras     = array( 'connect_choices' => $connect_choices ) + $connection;
 		if ( '' !== $return_credential ) {
 			$create_extras['return_credential_id'] = $return_credential;
 		}
@@ -2267,13 +2449,15 @@ class Dashboard {
 	}
 
 	/**
-	 * Read the Plugins or Themes screen's "Connect to Booster" preselection (#959, #892)
-	 * and re-adoption prefill (#1515).
-	 * It only fills the form; installing still checks capability, nonce and folder name.
+	 * Read the Plugins or Themes screen's "Connect to Booster" preselection (#959, #892), re-adoption
+	 * prefill (#1515) and the recovery link, which is now an ordinary Connect link (#1424). The form
+	 * preselects only a package that can be connected, and its `Update URI` wins over `&provider=` and
+	 * `&repository=`. It only fills the form; connecting checks capability, nonce and eligibility again.
 	 *
+	 * @param list<array{identifier: string, eligible: bool, provider: string, repository: string}> $choices
 	 * @return array{connect_identifier?: string, connect_repository?: string, connect_provider?: string, connect_subdirectory?: string}
 	 */
-	private function requested_connection( string $type = 'plugin' ): array {
+	private function requested_connection( string $type = 'plugin', array $choices = array() ): array {
 		$capability = 'theme' === $type ? 'install_themes' : 'install_plugins';
 		if ( ! \RAN\Runtime\RuntimeSupport::from_multisite( is_multisite() )->allows_managed_operations()
 			|| ! \RAN\Runtime\RuntimeSupport::current()->allows_managed_operations()
@@ -2281,10 +2465,18 @@ class Dashboard {
 			|| ! current_user_can( $capability ) ) {
 			return array();
 		}
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only, pattern-checked form prefill; adoption validates the target and nonce.
-		$identifier = isset( $_GET['connect'] ) && is_string( $_GET['connect'] ) ? wp_unslash( $_GET['connect'] ) : '';
+		$requested = isset( $_GET['connect'] ) ? 'connect' : 'relink'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only, pattern-checked form prefill; connecting validates the target and nonce.
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only, pattern-checked form prefill; connecting validates the target and nonce.
+		$identifier = isset( $_GET[ $requested ] ) && is_string( $_GET[ $requested ] ) ? wp_unslash( $_GET[ $requested ] ) : '';
 		if ( ! PackageConnectionEligibility::is_supported_identifier( $type, $identifier ) ) {
 			return array();
+		}
+		$choice = null;
+		foreach ( $choices as $candidate ) {
+			if ( $candidate['eligible'] && $candidate['identifier'] === $identifier ) {
+				$choice = $candidate;
+				break;
+			}
 		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only, pattern-checked form prefill; adoption validates the repository and nonce.
 		$repository = isset( $_GET['repository'] ) && is_string( $_GET['repository'] ) ? wp_unslash( $_GET['repository'] ) : '';
@@ -2305,6 +2497,10 @@ class Dashboard {
 		}
 		if ( null !== $provider ) {
 			$connection['connect_provider'] = $provider;
+		}
+		if ( null !== $choice && '' !== $choice['repository'] ) {
+			$connection['connect_provider']   = $choice['provider'];
+			$connection['connect_repository'] = $choice['repository'];
 		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only, normalized form prefill; adoption validates the subdirectory and nonce.
 		$raw_subdirectory = isset( $_GET['subdirectory'] ) && is_string( $_GET['subdirectory'] ) ? wp_unslash( $_GET['subdirectory'] ) : '';

@@ -35,6 +35,37 @@ $lookup_partial_message  = $lookup_success && true === ( $lookup_data['partial']
 	? $lookup_data['message']
 	: '';
 
+// A found repository that is already managed, or named by an installed package's Update URI (#1473).
+$lookup_match      = null;
+$lookup_descriptor = $lookup_success && 'lookup' === $lookup_mode && is_array( $lookup_data['repository'] ?? null ) ? $lookup_data['repository'] : null;
+if ( null !== $lookup_descriptor && isset( $connect_data ) && is_array( $connect_data ) && ( ! isset( $selected_connect ) || '' === $selected_connect ) ) {
+	$lookup_provider = (string) ( $lookup_descriptor['provider'] ?? '' );
+	$lookup_id       = (string) ( $lookup_descriptor['provider_repository_id'] ?? '' );
+	$lookup_folder   = isset( $subdirectory_value ) && is_string( $subdirectory_value ) ? trim( $subdirectory_value, " \t/" ) : '';
+	foreach ( $connect_data['managed'] as $managed_repository ) {
+		if ( '' !== $lookup_id && $managed_repository['provider'] === $lookup_provider && $managed_repository['repository_id'] === $lookup_id && $managed_repository['subdirectory'] === $lookup_folder ) {
+			$lookup_match = array( 'managed', $managed_repository['name'], $managed_repository['url'] );
+			break;
+		}
+	}
+	foreach ( null === $lookup_match ? $connect_data['choices'] : array() as $lookup_choice ) {
+		if ( $lookup_choice['eligible'] && $lookup_choice['provider'] === $lookup_provider && 0 === strcasecmp( $lookup_choice['repository'], (string) ( $lookup_descriptor['locator'] ?? '' ) ) ) {
+			$lookup_match = array(
+				'installed',
+				$lookup_choice['name'],
+				add_query_arg(
+					array(
+						'page'    => $package_view->get_create_page_slug(),
+						'connect' => rawurlencode( $lookup_choice['identifier'] ),
+					),
+					$package_view->get_admin_url()
+				),
+			);
+			break;
+		}
+	}
+}
+
 $add_credential_url = '';
 if ( ! $repository_read_only && isset( $selected_provider_option ) && is_array( $selected_provider_option ) ) {
 	$raw_credentials_url = is_string( $selected_provider_option['credentials_url'] ?? null ) ? $selected_provider_option['credentials_url'] : '';
@@ -50,10 +81,9 @@ if ( ! $repository_read_only && isset( $selected_provider_option ) && is_array( 
 		if ( '' !== $current_repo && \RAN\Admin\PackageConnectionEligibility::is_supported_repository( $current_repo ) ) {
 			$add_args['return_repository'] = rawurlencode( $current_repo );
 		}
-		if ( isset( $recovery_identifier ) && is_string( $recovery_identifier ) && '' !== $recovery_identifier ) {
-			$add_args['return_relink'] = rawurlencode( $recovery_identifier );
-		} elseif ( isset( $connect_identifier ) && is_string( $connect_identifier ) && '' !== $connect_identifier ) {
-			$add_args['return_connect'] = rawurlencode( $connect_identifier );
+		$return_connect = isset( $selected_connect ) && is_string( $selected_connect ) ? $selected_connect : '';
+		if ( '' !== $return_connect ) {
+			$add_args['return_connect'] = rawurlencode( $return_connect );
 		}
 		$add_credential_url = add_query_arg( $add_args, $credentials_base ) . '#ran-booster-credential-editor';
 	}
@@ -143,6 +173,15 @@ $repository_picker_hidden_attribute = $repository_read_only && ! $provider_brows
 				<?php if ( $has_status_message ) { ?>
 					<?php if ( $lookup_success ) { ?>
 						<p class="ran-booster-repository-lookup__found"><?php esc_html_e( 'Repository found.', 'ran-booster' ); ?></p>
+						<?php if ( null !== $lookup_match ) { ?>
+							<div class="notice notice-info inline ran-wp-ui-notice ran-wp-ui-box-sizing is-info ran-booster-repository-lookup__match" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>
+								<?php if ( 'managed' === $lookup_match[0] ) { ?>
+									<?php esc_html_e( 'Already managed by Booster.', 'ran-booster' ); ?> <a href="<?php echo esc_url( $lookup_match[2] ); ?>"><?php echo esc_html( sprintf( /* translators: %s: plugin or theme name. */ _x( 'Manage %s', 'package name', 'ran-booster' ), $lookup_match[1] ) ); ?></a>
+								<?php } else { ?>
+									<?php esc_html_e( 'Already on this site.', 'ran-booster' ); ?> <a href="<?php echo esc_url( $lookup_match[2] ); ?>"><?php esc_html_e( 'Connect it instead', 'ran-booster' ); ?></a>
+								<?php } ?>
+							</p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?></div>
+						<?php } ?>
 					<?php } else { ?>
 						<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( is_string( $lookup_data['message'] ?? null ) ? $lookup_data['message'] : '' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
 					<?php } ?>

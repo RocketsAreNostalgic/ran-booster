@@ -76,6 +76,44 @@ final class DeploymentRequestTest extends TestCase {
 		new DeploymentRequest( 'owner/example', null, false, 'main', 'example', null, DeploymentPolicy::MANUAL, 1, installed_identifier: 'example/main.php', adoption_token: 'gh:42:11111111-1111-4111-8111-111111111111', expected_identifier: 'example/main.php' );
 	}
 
+	public function test_connect_identifier_accepts_supported_mixed_case_special_char_and_255_byte_targets(): void {
+		$long_plugin = 'example/' . str_repeat( 'a', 243 ) . '.php';
+		self::assertSame( 255, strlen( $long_plugin ) );
+
+		foreach ( array(
+			array( 'MixedCase', 'MixedCase/Main.php' ),
+			array( 'MixedTheme', 'MixedTheme' ),
+			array( 'my-plugin', 'my-plugin/a&b.php' ),
+			array( 'my-plugin', 'my-plugin/m%20ain.php' ),
+			array( 'example', $long_plugin ),
+		) as list( $slug, $identifier ) ) {
+			$request  = new DeploymentRequest( 'owner/example', null, false, 'main', $slug, null, DeploymentPolicy::MANUAL, 1, connect_identifier: $identifier );
+			$restored = DeploymentRequest::from_json( $request->to_json() );
+			self::assertSame( $identifier, $restored->connect_identifier );
+			self::assertSame( $request->to_json(), $restored->to_json() );
+			self::assertNull( $restored->expected_identifier );
+		}
+
+		foreach ( array(
+			array( 'example', 'example/' . str_repeat( 'a', 244 ) . '.php' ),
+			array( 'example', 'other/main.php' ),
+			array( 'MixedCase', 'mixedcase/main.php' ),
+			array( 'example', 'example/nested/main.php' ),
+			array( 'example', 'example/main.txt' ),
+			array( 'example', '' ),
+		) as list( $slug, $invalid ) ) {
+			try {
+				new DeploymentRequest( 'owner/example', null, false, 'main', $slug, null, DeploymentPolicy::MANUAL, 1, connect_identifier: $invalid );
+				self::fail( 'Unsupported connect identifier must refuse: ' . $invalid );
+			} catch ( InvalidArgumentException $failure ) {
+				self::assertSame( 'The connect package identity is invalid.', $failure->getMessage() );
+			}
+		}
+
+		$this->expectException( InvalidArgumentException::class );
+		new DeploymentRequest( 'owner/example', null, false, 'main', 'example', null, DeploymentPolicy::MANUAL, 1, expected_identifier: 'example/main.php', connect_identifier: 'example/main.php' );
+	}
+
 	public function test_canonical_request_round_trips_with_only_the_nine_allowed_keys(): void {
 		$request = $this->request();
 

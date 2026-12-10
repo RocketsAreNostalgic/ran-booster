@@ -145,45 +145,56 @@ final class PackageRecoverRedirectEncodingTest extends TestCase {
 		);
 
 		self::assertIsString( $redirect );
-		self::assertStringContainsString( 'relink=' . rawurlencode( $identifier ), $redirect );
+		self::assertStringContainsString( 'connect=' . rawurlencode( $identifier ), $redirect );
 		self::assertStringContainsString( 'ran_booster_package=' . rawurlencode( $identifier ), $redirect );
-		self::assertStringNotContainsString( 'relink=' . rawurlencode( rawurlencode( $identifier ) ), $redirect, 'Identifier must not be double-encoded.' );
+		self::assertStringNotContainsString( 'connect=' . rawurlencode( rawurlencode( $identifier ) ), $redirect, 'Identifier must not be double-encoded.' );
 
 		$query = $this->parse_sanitized_redirect_query( $redirect );
 		self::assertSame( 'ran-booster-' . $type . 's-create', $query['page'] ?? null );
 		self::assertSame( 'unlink', $query['ran_booster_result'] ?? null );
-		self::assertSame( $identifier, $query['relink'] ?? null );
+		self::assertSame( $identifier, $query['connect'] ?? null );
 		self::assertSame( $identifier, $query['ran_booster_package'] ?? null );
 
 		// Follow the redirect into the create route and render the form template.
 		$_SERVER['REQUEST_METHOD'] = 'GET';
 		$_GET                      = $query;
-		if ( ! $valid_utf8 ) {
-			$_GET['connect'] = 'plugin' === $type ? 'other/other.php' : 'other-theme';
-		}
 
 		$result = 'plugin' === $type ? $dashboard->get_plugins_create() : $dashboard->get_themes_create();
 		self::assertIsArray( $result );
 		self::assertSame( 'packages/create', $result['view'] );
 		self::assertIsArray( $result['data'] );
-
-		$expected_recovery_identifier = $valid_utf8 ? $identifier : '';
-		self::assertSame( $expected_recovery_identifier, $result['data']['recovery_identifier'] ?? null );
-		if ( ! $valid_utf8 ) {
+		self::assertArrayNotHasKey( 'recovery_identifier', $result['data'] );
+		if ( ! $valid_utf8 || ! \RAN\Admin\PackageConnectionEligibility::is_supported_identifier( $type, $identifier ) ) {
+			// Only an identifier Connect supports is preselected; the rest open a plain install form.
 			self::assertArrayNotHasKey( 'connect_identifier', $result['data'] );
+			return;
 		}
+		// The recovery link is an ordinary Connect link (#1424): the form preselects the exact package.
+		self::assertSame( $identifier, $result['data']['connect_identifier'] ?? null );
 
-		$html  = $this->render_create_view( $type, $result['data'] );
-		$field = 'plugin' === $type ? 'file' : 'stylesheet';
-		if ( $valid_utf8 ) {
-			$expected_html = htmlspecialchars( $identifier, ENT_QUOTES, 'UTF-8', true );
-			self::assertStringContainsString( '<input type="hidden" name="ran_booster[exact_identifier]" value="1">', $html );
-			self::assertStringContainsString( '<input type="hidden" name="ran_booster[' . $field . ']" value="' . $expected_html . '">', $html );
-			self::assertSame( $identifier, html_entity_decode( $expected_html, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
-		} else {
-			self::assertStringNotContainsString( 'name="ran_booster[exact_identifier]"', $html );
-			self::assertStringNotContainsString( 'name="ran_booster[' . $field . ']"', $html );
-		}
+		$data                    = $result['data'];
+		$data['connect_choices'] = array(
+			'choices' => array(
+				array(
+					'identifier'         => $identifier,
+					'name'               => 'Recovered',
+					'eligible'           => true,
+					'reason'             => '',
+					'provider'           => '',
+					'repository'         => '',
+					'suggest_provider'   => '',
+					'suggest_repository' => '',
+					'working_copy'       => '',
+				),
+			),
+			'managed' => array(),
+		);
+		$html                    = $this->render_create_view( $type, $data );
+		$expected_html           = htmlspecialchars( $identifier, ENT_QUOTES, 'UTF-8', true );
+		self::assertStringContainsString( '<option value="' . $expected_html . '"', $html );
+		self::assertMatchesRegularExpression( '/<option value="' . preg_quote( $expected_html, '/' ) . '"[^>]* selected="selected">Recovered<\/option>/', $html );
+		self::assertSame( $identifier, html_entity_decode( $expected_html, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+		self::assertStringNotContainsString( 'name="ran_booster[exact_identifier]"', $html );
 	}
 
 	#[DataProvider( 'recovery_identifiers' )]
@@ -215,7 +226,7 @@ final class PackageRecoverRedirectEncodingTest extends TestCase {
 			self::assertSame( 'ran-booster-' . $type . 's', $query['page'] ?? null );
 			self::assertSame( $folder_absent ? 'unlink-absent' : 'unlink-on-disk', $query['ran_booster_result'] ?? null );
 			self::assertSame( $identifier, $query['ran_booster_package'] ?? null );
-			self::assertArrayNotHasKey( 'relink', $query );
+			self::assertArrayNotHasKey( 'connect', $query );
 		}
 	}
 
@@ -411,7 +422,7 @@ final class PackageRecoverRedirectEncodingTest extends TestCase {
 		$package_provider_settings = is_array( $data['package_provider_settings'] ?? null ) ? $data['package_provider_settings'] : array();
 		$explicit_provider         = (bool) ( $data['explicit_provider'] ?? false );
 		$open_repository_picker    = (bool) ( $data['open_repository_picker'] ?? false );
-		$recovery_identifier       = is_string( $data['recovery_identifier'] ?? null ) ? $data['recovery_identifier'] : '';
+		$connect_choices           = is_array( $data['connect_choices'] ?? null ) ? $data['connect_choices'] : null;
 		$connect_identifier        = is_string( $data['connect_identifier'] ?? null ) ? $data['connect_identifier'] : '';
 		$connect_repository        = is_string( $data['connect_repository'] ?? null ) ? $data['connect_repository'] : '';
 

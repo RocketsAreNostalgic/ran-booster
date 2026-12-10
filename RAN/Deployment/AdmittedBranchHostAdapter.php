@@ -112,11 +112,24 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		private readonly RepositorySourceGuard $source_guard,
 		private readonly WordPressUpdaterLock $updater_lock,
 		private readonly WordPressCorePackageExecutor $executor,
-		private readonly string $maintenance_path
+		private readonly string $maintenance_path,
+		private readonly ?\Closure $connect_ready = null
 	) {
 		if ( '' === trim( $maintenance_path ) ) {
 			throw new RuntimeException( 'The WordPress maintenance path is invalid.' );
 		}
+		$data = $attempt->safe_data();
+		if ( null !== $connect_ready && ( 'install' !== $data['operation'] || 'manual' !== $data['source'] || null === $attempt->get_request()->connect_identifier ) ) {
+			throw new RuntimeException( 'The connect attempt is invalid.' );
+		}
+	}
+
+	/**
+	 * Branch Connect (#1424): the exact installed package this request replaces and adopts, or null.
+	 * Only the admitting request carries the readiness check, so a reclaimed row never connects.
+	 */
+	private function connect_identifier(): ?string {
+		return null === $this->connect_ready ? null : $this->attempt->get_request()->connect_identifier;
 	}
 
 	/** Construct the immutable package declaration from Booster's admitted snapshot. */
@@ -142,6 +155,10 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			}
 		}
 
+		$connect = $this->connect_identifier();
+		if ( null !== $connect && 'plugin' === $data['package_type'] && ! str_contains( $connect, '/' ) ) {
+			$this->stage( DeploymentOutcome::CODE_PACKAGE_SINGLE_FILE_UNSUPPORTED );
+		}
 		if ( 'update' === $data['operation'] ) {
 			if ( null === $request->adoption_token || null === $request->installed_identifier ) {
 				$this->stage( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED );
@@ -161,6 +178,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			}
 		}
 
+		// Connect runs the runner's update path on the installed package: its baseline, downgrade check and exact main file.
 		return new BranchDeploymentDeclaration(
 			(string) $this->attempt->get_id(),
 			(string) $data['package_type'],
@@ -169,9 +187,9 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			(string) $data['provider_repository_id'],
 			$request->configured_branch,
 			'webhook' === $data['source'] ? (string) $data['requested_ref'] : null,
-			(string) $data['operation'],
+			null === $connect ? (string) $data['operation'] : 'update',
 			$request->subdirectory,
-			$identifier,
+			$connect ?? $identifier,
 			// The Branch updater reads selected_commit as confirmed rollback intent; updates keep its downgrade check (#1326).
 			...( null === $request->selected_commit || 'install' !== $data['operation'] ? array() : array( 'selected_commit' => $request->selected_commit ) ),
 			...( null === $request->expected_identifier ? array() : array( 'expected_identifier' => $request->expected_identifier ) )
@@ -429,6 +447,14 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		$request = $this->attempt->get_request();
 
 		try {
+			$connect = $this->connect_identifier();
+			if ( null !== $connect ) {
+				$baseline = $this->connect_target( (string) $data['package_type'], $connect );
+				if ( ! $defer_existing ) {
+					$this->baseline_state = $baseline;
+				}
+				return $baseline;
+			}
 			if ( 'install' === $data['operation'] ) {
 				if ( PackageMutationGuard::is_booster_folder( (string) $data['package_type'], $request->package_slug ) ) {
 					$this->stage( DeploymentOutcome::CODE_DEPLOYMENT_SELF_UPDATE_BLOCKED );
@@ -493,6 +519,15 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		$this->assert_declaration( $deployment );
 		$data    = $this->attempt->safe_data();
 		$request = $this->attempt->get_request();
+		$connect = $this->connect_identifier();
+		if ( null !== $connect ) {
+			// The replaced package is still the exact unmanaged target; adoption follows under this lock.
+			$repository = 'plugin' === $data['package_type'] ? $this->plugins : $this->themes;
+			if ( ! $repository->is_installed( $connect ) || $repository->has_management_record( $connect ) ) {
+				throw new RuntimeException( 'The connected package changed during deployment.' );
+			}
+			return;
+		}
 		try {
 			if ( null === $request->installed_identifier ) {
 				$this->stage( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED );
@@ -523,7 +558,11 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 
 	public function baseline_now( BranchDeploymentDeclaration $deployment, array $baseline ): ?array {
 		try {
-			$current = $this->package_from_identifier( $deployment->package_type, $baseline['identifier'] );
+			$current = match ( true ) {
+				null === $this->connect_identifier() => $this->package_from_identifier( $deployment->package_type, $baseline['identifier'] ),
+				'plugin' === $deployment->package_type => $this->plugins->installed_plugin_from_file( $baseline['identifier'] ),
+				default => $this->themes->installed_theme_from_stylesheet( $baseline['identifier'] ),
+			};
 			return array( 'identifier' => (string) $current->get_identifier() ) + $this->package_runtime_state( $current );
 		} catch ( Throwable ) {
 			return null;
@@ -532,9 +571,15 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 
 	public function adopt( BranchDeploymentDeclaration $deployment ): bool {
 		$this->assert_declaration( $deployment );
-		$installed = $this->installed_package( $deployment->package_type, $deployment->slug );
-		$request   = $this->attempt->get_request();
-		if ( null !== $request->expected_identifier && $installed->get_identifier() !== $request->expected_identifier ) {
+		$connect   = $this->connect_identifier();
+		$installed = match ( true ) {
+			null === $connect => $this->installed_package( $deployment->package_type, $deployment->slug ),
+			'plugin' === $deployment->package_type => $this->plugins->installed_plugin_from_file( $connect ),
+			default => $this->themes->installed_theme_from_stylesheet( $connect ),
+		};
+		$request = $this->attempt->get_request();
+		if ( ( null !== $connect && $installed->get_identifier() !== $connect )
+			|| ( null !== $request->expected_identifier && $installed->get_identifier() !== $request->expected_identifier ) ) {
 			return false;
 		}
 		$data       = $this->attempt->safe_data();
@@ -594,7 +639,12 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 
 		$this->mutation_lock_token = $token;
 		try {
-			return $operation();
+			$outcome = $operation();
+			// Connect adopts the replaced package before the lock is released; files without a record are never called connected.
+			if ( null !== $this->connect_identifier() && DeploymentOutcome::CODE_DEPLOYED === $outcome && ! $this->adopt_connected() ) {
+				return DeploymentOutcome::CODE_PERSISTENCE_UNCERTAIN;
+			}
+			return $outcome;
 		} finally {
 			$this->mutation_lock_token = null;
 			try {
@@ -607,6 +657,41 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 				throw new BranchDeploymentLockReleaseFailure( 'The WordPress updater lock could not be released.' );
 			}
 		}
+	}
+
+	private function adopt_connected(): bool {
+		try {
+			return $this->adopt( $this->declaration() );
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception( 'connected package adoption failed', $failure, $this->attempt->log_context() + array( 'step' => 'connect_adopt' ) );
+			return false;
+		}
+	}
+
+	/**
+	 * The Connect target, read fresh: the exact installed package, still unmanaged, outside Booster's
+	 * folder, still ready for the request, and clear of another package's repository.
+	 *
+	 * @return array{identifier:string,version:string,active:bool}
+	 */
+	private function connect_target( string $type, string $identifier ): array {
+		$request = $this->attempt->get_request();
+		$data    = $this->attempt->safe_data();
+		if ( PackageMutationGuard::is_booster_folder( $type, $request->package_slug ) ) {
+			$this->stage( DeploymentOutcome::CODE_DEPLOYMENT_SELF_UPDATE_BLOCKED );
+		}
+		$repository = 'plugin' === $type ? $this->plugins : $this->themes;
+		if ( ! $repository->is_installed( $identifier ) || $repository->has_management_record( $identifier ) ) {
+			$this->stage( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED );
+		}
+		$package = 'plugin' === $type ? $this->plugins->installed_plugin_from_file( $identifier ) : $this->themes->installed_theme_from_stylesheet( $identifier );
+		$ready   = $this->connect_ready;
+		if ( ! hash_equals( $identifier, (string) $package->get_identifier() ) || null === $ready || true !== $ready( $package ) ) {
+			$this->stage( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED );
+		}
+		$this->source_guard->assert_allowed( (string) $data['provider'], (string) $data['provider_repository_id'], 'plugin' === $type ? 1 : 2, $identifier, PackageSource::BRANCH );
+
+		return array( 'identifier' => $identifier ) + $this->package_runtime_state( $package );
 	}
 
 	private function assert_declaration( BranchDeploymentDeclaration $deployment ): void {

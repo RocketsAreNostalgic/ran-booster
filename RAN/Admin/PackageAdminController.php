@@ -9,6 +9,7 @@ use LogicException;
 use RAN\Dashboard;
 use RAN\Deployment\DeploymentCheckFailure;
 use RAN\Deployment\DeploymentOutcome;
+use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentStorageFailure;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\InvalidPackageSubdirectory;
@@ -102,7 +103,7 @@ final class PackageAdminController {
 			}
 		}
 		// Only a skipped provider re-check set below may carry this marker; never the browser.
-		unset( $request['repository_check_skipped'], $request['repository_check_rate_limit'] );
+		unset( $request['repository_check_skipped'], $request['repository_check_rate_limit'], $request['connect_verified'] );
 		$reinstall = in_array( $action, array( 'edit-plugin', 'edit-theme' ), true )
 			&& $this->enabled( $request, 'reinstall_after_save' );
 		if ( $reinstall ) {
@@ -128,6 +129,15 @@ final class PackageAdminController {
 				return false;
 			}
 		}
+		$connect = null;
+		if ( in_array( $action, array( 'install-plugin', 'install-theme' ), true )
+			&& is_string( $request['connect'] ?? null ) && '' !== $request['connect'] ) {
+			$connect = $this->admit_connect( $dashboard, $action, $request );
+			if ( null === $connect ) {
+				return false;
+			}
+			$request = $connect['request'];
+		}
 		if ( in_array( $action, array( 'install-plugin', 'install-theme', 'edit-plugin', 'edit-theme' ), true ) ) {
 			// Choosing a saved credential needs secret authority; a package keeps its own under its capabilities (#1318).
 			if ( PackageRepositoryRequestResolver::chooses_credential( $request, $stored_package )
@@ -139,6 +149,16 @@ final class PackageAdminController {
 			if ( null === $request ) {
 				return false;
 			}
+		}
+		if ( null !== $connect ) {
+			// A confirmed older build must match the exact blocked commit and the current branch head; if the branch moved, fail closed so the downgrade check runs again (#903).
+			$resolved_ref = is_string( $request['resolved_ref'] ?? null ) ? $request['resolved_ref'] : '';
+			if ( '' !== $connect['older_commit']
+				&& 1 === preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $resolved_ref )
+				&& hash_equals( $connect['older_commit'], $resolved_ref ) ) {
+				$request['selected_commit'] = $connect['older_commit'];
+			}
+			$request['connect_verified'] = $connect['identifier'];
 		}
 		foreach ( self::EXPECTED_PACKAGE_FIELDS as $field ) {
 			if ( is_string( $request[ $field ] ?? null ) ) {
@@ -197,7 +217,7 @@ final class PackageAdminController {
 			return add_query_arg(
 				array(
 					'page'                      => 'ran-booster-' . $type . 's-create',
-					'relink'                    => rawurlencode( $fields['identifier'] ),
+					'connect'                   => rawurlencode( $fields['identifier'] ),
 					'ran_booster_result'        => 'unlink',
 					'ran_booster_package'       => rawurlencode( $fields['identifier'] ),
 					'_ran_booster_notice_nonce' => wp_create_nonce( 'ran-booster-package-success|' . $type . '|unlink|' . $fields['identifier'] ),
@@ -306,7 +326,11 @@ final class PackageAdminController {
 				: null;
 			$reinstall = 'edit' === $operation->operation
 				&& $this->enabled( $request, 'reinstall_after_save' );
-			$result    = $this->operations->execute( $operation );
+			// Only admit_connect() sets this, after manage() drops any browser-supplied copy.
+			$connect = 'install' === $operation->operation && is_string( $request['connect_verified'] ?? null ) ? $request['connect_verified'] : null;
+			$result  = null === $connect
+				? $this->operations->execute( $operation )
+				: $this->operations->connect( $operation, $connect, $this->connect_ready( $operation, $connect ) );
 			if ( $reinstall && 'edited' === ( $result['status'] ?? null ) && ( $result['package'] ?? null ) instanceof Package ) {
 				$dashboard->mark_package_edit_saved();
 				$dashboard->add_message(
@@ -378,6 +402,26 @@ final class PackageAdminController {
 		if ( 'already-managed' === $status && ( $result['package'] ?? null ) instanceof Package ) {
 
 			return $this->success_redirect( $operation, $result['package'], $list_arguments, false, true, 'already-managed' );
+		}
+		if ( null !== $connect && in_array( $status, array( 'succeeded', 'linked' ), true ) && ( $result['package'] ?? null ) instanceof Package ) {
+			\RAN\Logging\BoosterLogger::log(
+				'package connected',
+				array(
+					'event'        => 'package_connected',
+					'operation'    => $action,
+					'outcome_code' => 'linked' === $status ? 'connected_link_only' : 'connected_replaced',
+					'step'         => 'package_connect',
+				)
+			);
+
+			return $this->success_redirect( $operation, $result['package'], $list_arguments, false, true, 'linked' === $status ? 'connect-unchanged' : 'connect' );
+		}
+		if ( null !== $connect && 'failed' === $status && DeploymentOutcome::CODE_DOWNGRADE_BLOCKED === ( $result['outcome_code'] ?? null ) ) {
+			// Stopped before any file changed: the form asks for the database-backup confirmation pinned to this exact commit (#903).
+			status_header( 409 );
+			$blocked_commit = is_string( $result['resolved_ref'] ?? null ) ? $result['resolved_ref'] : '';
+			PackagePagePresenter::record_connect_older( $operation->package_type, $blocked_commit );
+			return false;
 		}
 		if ( in_array( $status, array( 'succeeded', 'edited', 'linked' ), true ) && ( $result['package'] ?? null ) instanceof Package ) {
 
@@ -464,7 +508,7 @@ final class PackageAdminController {
 		$nonce      = wp_unslash( (string) $_GET['_ran_booster_notice_nonce'] );
 		// The provider code and retry time are signed with the result, so a changed or added value fails verification.
 		$retry = self::requested_retry();
-		if ( ! in_array( $operation, array( 'install', 'update', 'edit', 'edit-installed', 'edit-unverified', 'edit-rate-limited', 'unlink', 'unlink-absent', 'unlink-on-disk', 'unlink-and-delete', 'already-managed' ), true )
+		if ( ! in_array( $operation, array( 'install', 'update', 'edit', 'edit-installed', 'edit-unverified', 'edit-rate-limited', 'unlink', 'unlink-absent', 'unlink-on-disk', 'unlink-and-delete', 'already-managed', 'connect', 'connect-unchanged' ), true )
 			|| false === wp_verify_nonce( $nonce, self::success_nonce_action( $type, $operation, $identifier, $retry ) ) ) {
 			return null;
 		}
@@ -536,6 +580,22 @@ final class PackageAdminController {
 			);
 
 			return compact( 'operation', 'identifier' );
+		}
+		if ( in_array( $operation, array( 'connect', 'connect-unchanged' ), true ) ) {
+			$dashboard->add_message(
+				array(
+					'type'     => 'success',
+					'feedback' => 'package_' . str_replace( '-', '_', $operation ),
+					'message'  => 'connect' === $operation
+						? ( 'plugin' === $type ? __( 'Plugin connected. Booster replaced its files from the branch.', 'ran-booster' ) : __( 'Theme connected. Booster replaced its files from the branch.', 'ran-booster' ) )
+						: ( 'plugin' === $type ? __( 'Plugin connected with updates disabled. Its files were not changed.', 'ran-booster' ) : __( 'Theme connected with updates disabled. Its files were not changed.', 'ran-booster' ) ),
+				)
+			);
+
+			return array(
+				'operation'  => 'edit',
+				'identifier' => $identifier,
+			);
 		}
 		$completed = match ( $operation ) {
 			'install' => __( 'installed', 'ran-booster' ),
@@ -1026,6 +1086,159 @@ final class PackageAdminController {
 		$stored['repository_check_skipped'] = $marker;
 
 		return $stored;
+	}
+
+	/**
+	 * Admit a Connect request from the install form (#1424): the chosen package must still be installed,
+	 * connectable and named by the submitted repository; a working copy connects link-only with Updates
+	 * Disabled, and any other package needs the replace-files confirmation. The service checks again under lock.
+	 *
+	 * @param array<string, mixed> $request
+	 * @return array{request: array<string, mixed>, identifier: string, older_commit: string}|null
+	 */
+	private function admit_connect( Dashboard $dashboard, string $action, array $request ): ?array {
+		$type         = 'install-plugin' === $action ? 'plugin' : 'theme';
+		$identifier   = wp_unslash( (string) $request['connect'] );
+		$older_commit = '1' === ( $request['confirm_older'] ?? null ) && is_string( $request['connect_older_commit'] ?? null )
+			? trim( wp_unslash( $request['connect_older_commit'] ) )
+			: '';
+		if ( 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $older_commit ) ) {
+			$older_commit = '';
+		}
+		unset( $request['connect'], $request['connect_older_commit'], $request['dry-run'], $request['exact_identifier'], $request['expected_identifier'], $request['selected_commit'], $request['install_another'], $request['file'], $request['stylesheet'] );
+		$facts   = self::connect_facts( $type, $identifier );
+		$refusal = null;
+		if ( null === $facts || null === $this->connection( $type, $identifier, $facts ) ) {
+			$refusal = 'plugin' === $type
+				? __( 'This plugin can\'t be connected. Choose another plugin, or refresh the page.', 'ran-booster' )
+				: __( 'This theme can\'t be connected. Choose another theme, or refresh the page.', 'ran-booster' );
+		} elseif ( ! $this->names_requested_repository( $type, $identifier, $facts, $request ) ) {
+			$refusal = __( 'Its Update URI names a different repository. Choose that repository to connect it.', 'ran-booster' );
+		} elseif ( $facts['working_copy'] && DeploymentPolicy::DISABLED->value !== ( $request['deployment_policy'] ?? null ) ) {
+			$refusal = __( 'A working copy connects with Updates set to Disabled. Nothing was changed.', 'ran-booster' );
+		} elseif ( ! $facts['working_copy'] && '1' !== ( $request['confirm_replace'] ?? null ) ) {
+			$refusal = __( 'Confirm that Booster should replace the installed files. No files were changed.', 'ran-booster' );
+		}
+		if ( null !== $refusal ) {
+			status_header( 400 );
+			$dashboard->add_message( new WP_Error( 'ran_booster_connect_refused', $refusal, self::failure_feedback( $action ) ) );
+			return null;
+		}
+		if ( $facts['working_copy'] ) {
+			$request['dry-run']                                    = '1';
+			$request['exact_identifier']                           = '1';
+			$request[ 'plugin' === $type ? 'file' : 'stylesheet' ] = $identifier;
+		}
+
+		return array(
+			'request'      => $request,
+			'identifier'   => $identifier,
+			'older_commit' => $facts['working_copy'] ? '' : $older_commit,
+		);
+	}
+
+	/**
+	 * The readiness check Connect repeats under the updater lock: the same eligibility and
+	 * repository rules, read from fresh headers.
+	 *
+	 * @return \Closure(Package): bool
+	 */
+	private function connect_ready( PackageOperation $operation, string $identifier ): \Closure {
+		return function ( Package $package ) use ( $operation, $identifier ): bool {
+			$type = $operation->package_type;
+			if ( ! hash_equals( $identifier, (string) $package->get_identifier() ) ) {
+				return false;
+			}
+			$facts = self::connect_facts( $type, $identifier, true );
+
+			return null !== $facts
+				&& null !== $this->connection( $type, $identifier, $facts )
+				&& $this->names_requested_repository(
+					$type,
+					$identifier,
+					$facts,
+					array(
+						'provider'   => (string) $operation->provider_code,
+						'repository' => (string) $operation->repository,
+					)
+				);
+		};
+	}
+
+	/**
+	 * Installed headers Connect needs, or null when the package is missing, Booster itself, or
+	 * outside its own folder.
+	 *
+	 * @return array{update_uri: string, version: ?string, working_copy: bool}|null
+	 */
+	public static function connect_facts( string $type, string $identifier, bool $fresh = false ): ?array {
+		if ( ! PackageConnectionEligibility::is_supported_identifier( $type, $identifier ) ) {
+			return null;
+		}
+		if ( 'plugin' === $type ) {
+			if ( PackageMutationGuard::is_booster_folder( 'plugin', PackageDirectory::installed_slug( 'plugin', $identifier ) ) || ! defined( 'WP_PLUGIN_DIR' ) ) {
+				return null;
+			}
+			if ( ! function_exists( 'get_plugins' ) && ! function_exists( __NAMESPACE__ . '\\get_plugins' ) && defined( 'ABSPATH' ) && is_readable( ABSPATH . 'wp-admin/includes/plugin.php' ) ) {
+				include_once ABSPATH . 'wp-admin/includes/plugin.php';
+			}
+			if ( $fresh && function_exists( 'wp_clean_plugins_cache' ) ) {
+				wp_clean_plugins_cache( false );
+			}
+			$headers = get_plugins()[ $identifier ] ?? null;
+			if ( ! is_array( $headers ) ) {
+				return null;
+			}
+
+			return array(
+				'update_uri'   => is_string( $headers['UpdateURI'] ?? null ) ? $headers['UpdateURI'] : '',
+				'version'      => is_string( $headers['Version'] ?? null ) ? $headers['Version'] : null,
+				'working_copy' => \RAN\UpdaterSupport\V1\TargetWorkingCopy::is_working_copy( rtrim( WP_PLUGIN_DIR, '/\\' ) . '/' . PackageDirectory::installed_slug( 'plugin', $identifier ) ),
+			);
+		}
+		if ( $fresh && function_exists( 'wp_clean_themes_cache' ) ) {
+			wp_clean_themes_cache( false );
+		}
+		$theme = wp_get_theme( $identifier );
+		if ( ! $theme->exists() || false !== $theme->errors() ) {
+			return null;
+		}
+		$update_uri = $theme->get( 'UpdateURI' );
+		$version    = $theme->get( 'Version' );
+
+		return array(
+			'update_uri'   => is_string( $update_uri ) ? $update_uri : '',
+			'version'      => is_string( $version ) ? $version : null,
+			'working_copy' => \RAN\UpdaterSupport\V1\TargetWorkingCopy::is_working_copy( rtrim( (string) get_theme_root( $identifier ), '/\\' ) . '/' . $identifier ),
+		);
+	}
+
+	/**
+	 * @param array{update_uri: string, version: ?string, working_copy: bool} $facts
+	 * @return array{provider: string, repository: string}|null
+	 */
+	private function connection( string $type, string $identifier, array $facts ): ?array {
+		$providers = null === $this->providers ? array() : array_values( $this->providers->metadata() );
+
+		return ( new PackageConnectionEligibility( $providers, get_site_transient( 'plugin' === $type ? 'update_plugins' : 'update_themes' ) ) )
+			->connection( $identifier, $facts['update_uri'], $facts['version'] );
+	}
+
+	/**
+	 * An `Update URI` that names a repository must name the requested one; an empty URI names none.
+	 *
+	 * @param array{update_uri: string, version: ?string, working_copy: bool} $facts
+	 * @param array<string, mixed>                                            $request
+	 */
+	private function names_requested_repository( string $type, string $identifier, array $facts, array $request ): bool {
+		$named = $this->connection( $type, $identifier, $facts );
+		if ( null === $named || '' === $named['repository'] ) {
+			return null !== $named;
+		}
+		$provider   = is_string( $request['provider'] ?? null ) ? sanitize_key( wp_unslash( $request['provider'] ) ) : '';
+		$repository = is_string( $request['repository'] ?? null ) ? trim( wp_unslash( $request['repository'] ) ) : '';
+
+		return $provider === $named['provider'] && 0 === strcasecmp( $repository, $named['repository'] );
 	}
 
 	/**

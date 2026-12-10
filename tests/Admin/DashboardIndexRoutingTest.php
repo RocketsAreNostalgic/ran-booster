@@ -379,25 +379,23 @@ final class DashboardIndexRoutingTest extends TestCase {
 		}
 	}
 
-	public function test_create_route_rejects_malformed_utf8_relink_without_emitting_a_target(): void {
+	public function test_create_route_reads_relink_as_connect_and_rejects_malformed_utf8(): void {
 		$GLOBALS['ran_booster_test_capabilities'] = array(
 			'manage_options'  => true,
 			'install_plugins' => true,
 		);
 		$dashboard                                = $this->dashboard( $this->throwing_secrets(), database: new ReadyDashboardDatabase() );
 
-		$_GET   = array(
-			'relink'  => "my-plugin/bad\x80.php",
-			'connect' => 'other/other.php',
-		);
+		// The recovery link is an ordinary Connect link (#1424).
+		$_GET   = array( 'relink' => "my-plugin/bad\x80.php" );
 		$result = $dashboard->get_plugins_create();
 		self::assertSame( 'packages/create', $result['view'] );
-		self::assertSame( '', $result['data']['recovery_identifier'] );
+		self::assertArrayNotHasKey( 'recovery_identifier', $result['data'] );
 		self::assertArrayNotHasKey( 'connect_identifier', $result['data'] );
 
 		$_GET  = array( 'relink' => 'recovered/recovered.php' );
 		$valid = $dashboard->get_plugins_create();
-		self::assertSame( 'recovered/recovered.php', $valid['data']['recovery_identifier'] );
+		self::assertSame( 'recovered/recovered.php', $valid['data']['connect_identifier'] );
 	}
 
 	public function test_repository_branch_check_rejects_missing_and_stale_nonce_without_provider_work(): void {

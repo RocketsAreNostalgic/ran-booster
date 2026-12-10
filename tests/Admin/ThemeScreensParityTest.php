@@ -726,17 +726,34 @@ final class ThemeScreensParityTest extends TestCase {
 		$connect_identifier        = 'my-theme';
 		$connect_repository        = 'Owner/my-theme';
 		$messages                  = array();
+		$connect_choices           = array(
+			'choices' => array(
+				array(
+					'identifier'         => 'my-theme',
+					'name'               => 'My Theme',
+					'eligible'           => true,
+					'reason'             => '',
+					'provider'           => '',
+					'repository'         => '',
+					'suggest_provider'   => '',
+					'suggest_repository' => '',
+					'working_copy'       => '',
+				),
+			),
+			'managed' => array(),
+		);
 
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
 		$theme_create = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'Connect this installed theme: <code>my-theme</code>', $theme_create );
-		self::assertStringContainsString( '<input type="hidden" name="ran_booster[stylesheet]" value="my-theme">', $theme_create );
+		self::assertStringContainsString( 'Connect an installed theme', $theme_create );
+		self::assertMatchesRegularExpression( '/<option value="my-theme"[^>]* selected="selected">My Theme<\/option>/', $theme_create );
+		self::assertStringContainsString( 'Which themes can be connected?', $theme_create );
 		self::assertStringContainsString( 'placeholder="example/theme"', $theme_create );
 		self::assertStringNotContainsString( 'example/plugin', $theme_create );
-		self::assertStringNotContainsString( 'Connect this installed plugin', $theme_create );
-		self::assertStringContainsString( 'Link an already installed theme', $theme_create );
+		self::assertStringNotContainsString( 'Connect an installed plugin', $theme_create );
+		self::assertStringNotContainsString( 'Link an already installed theme', $theme_create );
 		self::assertStringContainsString( 'Install New Theme', $theme_create );
 		self::assertStringContainsString( 'Install theme', $theme_create );
 

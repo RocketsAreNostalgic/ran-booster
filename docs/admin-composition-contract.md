@@ -197,12 +197,12 @@ form audit (`#1445` Part 2) is recorded in
     and Bitbucket `403` permission denials stay in the lookup status region or
     page notices. Failed actions (such as an uncertain Connect result) stay
     error notices in the page notices region.
-  - **Inline lookup list (`#894`, `#1464`, `#1505`):** owner and accessible
+  - **Inline lookup list (`#894`, `#1464`):** owner and accessible
     repository results render inline directly under **Repository** inside a
     tinted panel (`assets/ran-booster/20-repository-picker.css`), one boxed row
     per result (name above details) with count and filter on one line, with no
     picker dialog and no separate credential dropdown. See
-    [Package install named static additions](#package-install-named-static-additions-894-1464-1505-1626).
+    [Package install named static additions](#package-install-named-static-additions-894-1464-1626).
 - **Failed chosen-release check on Install/Connect (`#894`, `#1424`; `#1445`
   addendum, 2026-12-08):** when inspecting the chosen release on Install or
   Connect fails because the release itself is not installable (missing published
@@ -288,16 +288,53 @@ standard above:
 Summary of concrete `#1445` Part 2 follow-up code gaps identified above (for
 separate scoped fix issues — none are changed by this contract record):
 
-1. **Install / Connect (`views/packages/create.php`, `views/packages/fields/repository.php`, `RAN/Admin/PackageAdminController.php`):** add `"(required)"` to the Repository label and `novalidate` on the install form so empty submits use `ValidityIndicator` instead of a browser tooltip, and route non-lookup Branch/Subdirectory submit format failures to `ValidityIndicator`.
-2. **Edit package (`views/packages/edit.php`, `views/packages/fields/branch.php`, `views/packages/fields/subdirectory.php`):** render Edit Branch and Subdirectory validation errors as `ValidityIndicator` field errors instead of page notices.
-3. **Package Danger zone (`views/packages/danger-zone.php`):** avoid hardcoding `disabled` on server-rendered submit buttons so confirmation-checkbox submits remain usable without JavaScript.
-4. **Switch to branch (`RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php`, `assets/ran-booster-release-management.js`):** convert field-caused `#ran-booster-return-target-branch` lookup/validation errors from `.ran-booster-release-return__lookup-status.is-error` below the hint to `ValidityIndicator` above the hint with `aria-invalid`, `aria-describedby`, and focus.
-5. **Settings numeric limits (`views/settings-general.php`):** add `novalidate`, render per-field `ValidityIndicator` indicators directly under each invalid numeric input, and move focus to the first invalid field while keeping the multi-field summary notice.
-6. **Settings storage reset (`views/settings-storage.php`):** replace the native `required` + `pattern` browser tooltip on `#ran-booster-reset-confirmation` with `"(required)"` in its label, `novalidate`, and a server-authoritative `ValidityIndicator` field error.
-7. **Provider credential modal (`views/provider/modals.php`):** add `"(required)"` to always-required `Label` and required provider configuration field labels, and make `"Required when adding."` visible hint text rather than `.screen-reader-text`.
-8. **Provider webhook secret modal & manual setup (`views/provider/modals.php`, `views/provider/manual-setup.php`):** add `"(required)"` to webhook secret `Label`, add a server-rendered inline no-JS open state for `#ran-booster-webhook-editor`, and repopulate the server-rendered `ValidityIndicator` on inline no-JS manual-setup POST failures.
-9. **Repository Push-to-Deploy webhook management (`RAN/Admin/WebhookManagement/views/panel.php`):** mark `Management credential` consistently (`"(required)"` or conditional hint), add `novalidate`, and render missing/invalid credential errors with `ValidityIndicator`.
-10. **Transporter (`views/portability.php`, `assets/ran-booster-secure-inputs.js`, `assets/ran-booster-portability.js`):** add `novalidate` and move Export password errors from the boxed warning Notice below help text to `ValidityIndicator` directly under the invalid field above help text; mark `Blueprint ZIP` as `"(required)"` and render Import preview field errors with `ValidityIndicator`, `aria-invalid`, `aria-describedby`, and focus.
+1. **Install / Connect (`views/packages/create.php`,
+   `views/packages/fields/repository.php`, `RAN/Admin/PackageAdminController.php`):**
+   add `"(required)"` to the Repository label and `novalidate` on the install
+   form so empty submits use `ValidityIndicator` instead of a browser tooltip,
+   and route non-lookup Branch/Subdirectory submit format failures to
+   `ValidityIndicator`.
+2. **Edit package (`views/packages/edit.php`,
+   `views/packages/fields/branch.php`, `views/packages/fields/subdirectory.php`):**
+   render Edit Branch and Subdirectory validation errors as `ValidityIndicator`
+   field errors instead of page notices.
+3. **Package Danger zone (`views/packages/danger-zone.php`):** avoid hardcoding
+   `disabled` on server-rendered submit buttons so confirmation-checkbox
+   submits remain usable without JavaScript.
+4. **Switch to branch (`RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php`,
+   `assets/ran-booster-release-management.js`):** convert field-caused
+   `#ran-booster-return-target-branch` lookup/validation errors from
+   `.ran-booster-release-return__lookup-status.is-error` below the hint to
+   `ValidityIndicator` above the hint with `aria-invalid`, `aria-describedby`,
+   and focus.
+5. **Settings numeric limits (`views/settings-general.php`):** add
+   `novalidate`, render per-field `ValidityIndicator` indicators directly under
+   each invalid numeric input, and move focus to the first invalid field while
+   keeping the multi-field summary notice.
+6. **Settings storage reset (`views/settings-storage.php`):** replace the
+   native `required` + `pattern` browser tooltip on
+   `#ran-booster-reset-confirmation` with `"(required)"` in its label,
+   `novalidate`, and a server-authoritative `ValidityIndicator` field error.
+7. **Provider credential modal (`views/provider/modals.php`):** add
+   `"(required)"` to always-required `Label` and required provider
+   configuration field labels, and make `"Required when adding."` visible hint
+   text rather than `.screen-reader-text`.
+8. **Provider webhook secret modal & manual setup (`views/provider/modals.php`,
+   `views/provider/manual-setup.php`):** add `"(required)"` to webhook secret
+   `Label`, add a server-rendered inline no-JS open state for
+   `#ran-booster-webhook-editor`, and repopulate the server-rendered
+   `ValidityIndicator` on inline no-JS manual-setup POST failures.
+9. **Repository Push-to-Deploy webhook management
+   (`RAN/Admin/WebhookManagement/views/panel.php`):** mark `Management
+   credential` consistently (`"(required)"` or conditional hint), add
+   `novalidate`, and render missing/invalid credential errors with
+   `ValidityIndicator`.
+10. **Transporter (`views/portability.php`, `assets/ran-booster-secure-inputs.js`,
+    `assets/ran-booster-portability.js`):** add `novalidate` and move Export
+    password errors from the boxed warning Notice below help text to
+    `ValidityIndicator` directly under the invalid field above help text; mark
+    `Blueprint ZIP` as `"(required)"` and render Import preview field errors
+    with `ValidityIndicator`, `aria-invalid`, `aria-describedby`, and focus.
 
 ### Credential editor Dialog
 
@@ -1179,7 +1216,7 @@ literals and no new persistent state (#770, #1464):
   static Card naming no provider sits below `Get started`, keeping both `Browse
   extensions` buttons.
 
-### Package install named static additions (#894, #1464, #1505, #1626)
+### Package install named static additions (#894, #1464, #1626)
 
 Install / Connect (`views/packages/create.php`,
 `views/packages/fields/repository.php`, `views/packages/source-choices.php`,
@@ -1187,9 +1224,8 @@ Install / Connect (`views/packages/create.php`,
 existing native controls, tokens, `StatusBadge`, and `ButtonClasses`, with new
 Booster CSS only and no new `@wordpress/ui` runtime:
 
-- **Repository / branch lookup list (`#894`, `#1464`, `#1505`):** Replaces the
-  retired repository picker dialog with an inline tinted panel
-  (`.ran-booster-repository-picker` in
+- **Repository lookup list (`#894`, `#1464`):** Replaces the retired repository
+  picker dialog with an inline tinted panel (`.ran-booster-repository-picker` in
   `assets/ran-booster/20-repository-picker.css`, using
   `--ran-booster-surface-subtle`, `--ran-booster-border`, and the shared inset
   radius in `assets/ran-booster/25-admin-primitives.css`) placed directly under
@@ -1208,13 +1244,12 @@ Booster CSS only and no new `@wordpress/ui` runtime:
   `views/packages/fields/repository.php` with `RAN/Admin/RepositoryPickerController.php`
   and enhanced by `renderRepositories()` in
   `assets/ran-booster-repository-picker.js`, with native `formnovalidate` submit
-  fallback without JavaScript. The same static lookup-list component serves
-  branch fields (`#1505`, displaying branch names only with the default branch
-  marked) wherever a provider implements
-  `RAN\RepositoryProvider\RepositoryBranchLister`
-  (`RAN/RepositoryProvider/RepositoryBranchLister.php`,
-  `RepositoryBranchListRequest.php`, `RepositoryBranchListResult.php`);
-  providers without that capability show `Look up` only.
+  fallback without JavaScript. **Planned (`#1505`, owner 2026-12-05):** branch
+  fields will reuse this same static lookup-list component (displaying branch
+  names only with the default branch marked) wherever a provider implements
+  `RAN\RepositoryProvider\RepositoryBranchLister` (provider contract landed in
+  `#1622`; branch-field UI is not yet built, and providers without that
+  capability will show `Look up` only).
 - **Install source choice cards (`#894`, `#1626`):** `views/packages/source-choices.php`
   (in `create` mode inside `views/packages/source-settings.php`) renders the
   **Releases** and **Branch** source choices as static selectable cards
@@ -1252,13 +1287,13 @@ CSS built from existing Booster primitives and tokens, adding zero new
 | Overview & Onboarding underlined card headers & stacked group | `#966` | Static Card frame, shared `.ran-booster-settings-section__header` / `__body`, container-queried `.ran-booster-overview-stack` | `views/onboarding.php`, `views/overview-dashboard.php`, `assets/ran-booster-onboarding.css`, `assets/ran-booster/65-package-settings.css` |
 | Onboarding branded welcome band | `#770` | Admin Shell 135° gradient tokens, cream nozzle SVG asset, `forced-colors` fallback | `views/onboarding.php`, `assets/ran-booster-onboarding.css`, `assets/booster-nozzle-10364e-cream-transparent.svg` |
 | Onboarding three-segment progress bar & checklist | `#770`, `#1464` | Static Card, decorative `aria-hidden="true"` `.ran-booster-onboarding__progress-bar` (optional storage segment tinted with dashed border), text progress summary, `NoticeIcon`, `StatusBadge`, `ButtonClasses` (`@wordpress/ui` `Meter` rejected) | `views/onboarding.php`, `assets/ran-booster-onboarding.css` |
-| Repository / branch lookup list | `#894`, `#1464`, `#1505` | Tinted panel (`.ran-booster-repository-picker`), single-line count/filter toolbar, `ButtonClasses::for( 'neutral', 'minimal' )`, boxed result buttons, native `formnovalidate` fallback, shared with `RepositoryBranchLister` | `views/packages/fields/repository.php`, `RAN/Admin/RepositoryPickerController.php`, `RAN/RepositoryProvider/RepositoryBranchLister.php`, `assets/ran-booster/20-repository-picker.css`, `assets/ran-booster-repository-picker.js` |
+| Repository lookup list *(branch-field reuse planned under `#1505`; contract in `#1622`, UI pending)* | `#894`, `#1464` | Tinted panel (`.ran-booster-repository-picker`), single-line count/filter toolbar, `ButtonClasses::for( 'neutral', 'minimal' )`, boxed result buttons, native `formnovalidate` fallback | `views/packages/fields/repository.php`, `RAN/Admin/RepositoryPickerController.php`, `assets/ran-booster/20-repository-picker.css`, `assets/ran-booster-repository-picker.js` |
 | Install source choice cards | `#894`, `#1626` | Native `aria-pressed` `<button>` cards (`.ran-booster-source-choice`), decorative radio circle, `StatusBadge::for_intent( 'Selected', 'informational' )`, existing surface/control tokens | `views/packages/source-choices.php`, `views/packages/source-settings.php`, `views/packages/create.php`, `assets/ran-booster/65-package-settings.css`, `assets/ran-booster-release-management.css` |
 | Eight-gate Release readiness & Branch readiness lists | `#965`, `#894` | Compact `CollapsibleCard` (`<details>` fallback), `.ran-booster-readiness-list`, `NoticeIcon`, `StatusBadge`, `ButtonClasses`, footer band `.ran-booster-readiness-actions` | `RAN/Admin/PackageStatusProjection.php`, `RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php`, `views/packages/branch-readiness.php`, `assets/ran-booster/65-package-settings.css`, `assets/ran-booster-release-management.css` |
-| Provider `Used by` inline disclosure | `#1562` | Native borderless `<details class="ran-booster-usage-disclosure">` + plain `<ul>` | `RAN/Admin/Component/ProviderManagementTableRenderer.php`, `assets/ran-booster/30-provider-cards.css`, `assets/ran-booster/80-responsive.css` |
+| Provider `Used by` inline disclosure | `#1562` | Native borderless `<details class="ran-booster-usage-disclosure">` + plain `<ul>` | `views/provider.php`, `assets/ran-booster/30-provider-cards.css` |
 | Manual webhook setup step list & shared secret field | `#1418` | Static `<dl class="ran-booster-manual-setup__rows">`, `views/copy-displayed-value.php`, `views/provider/secret-field.php`, `ValidityIndicator`, `ButtonClasses` (inside existing `Dialog` or inline fallback) | `views/provider/manual-setup.php`, `views/provider/secret-field.php`, `assets/ran-booster-repository-webhook-management.css` |
 | Unavailable managed packages warning list | `#1464`, `#894` | Static warning Notice (`.ran-booster-unavailable-packages`), `NoticeIcon`, `ButtonClasses::secondary( false, true )` | `views/packages/index.php`, `assets/ran-booster/60-packages.css` |
-| Server-rendered no-JS confirmation cards | `#1551`, `#1413` | Static Card frame (`.ran-wp-ui-card`), `ButtonClasses`, `ValidityIndicator` (where replacement required) | `views/provider/confirm-action.php`, `views/packages/confirm-action.php`, `assets/ran-booster/30-provider-cards.css`, `assets/ran-booster/65-package-settings.css` |
+| Server-rendered no-JS confirmation cards | `#1551`, `#1558`, `#1559` | Static Card frame (`.ran-wp-ui-card`), `ButtonClasses`, `ValidityIndicator` (where replacement required) | `views/provider/confirm-action.php`, `views/packages/confirm-action.php`, `assets/ran-booster/30-provider-cards.css`, `assets/ran-booster/65-package-settings.css` |
 
 ### Type scale
 

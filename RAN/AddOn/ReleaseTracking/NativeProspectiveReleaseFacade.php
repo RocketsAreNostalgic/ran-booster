@@ -229,6 +229,29 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		return $supported;
 	}
 
+	/**
+	 * Return the bounded provider codes supporting the complete prospective workflow plus one-shot acquisition.
+	 *
+	 * @return list<string>
+	 */
+	public function one_shot_provider_codes( string $type ): array {
+		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
+			return array();
+		}
+
+		$supported = array();
+		foreach ( $this->providers->ordered_metadata() as $metadata ) {
+			$provider = $metadata->code->value;
+			if ( null === $this->release_one_shot_acquirer( $provider ) ) {
+				continue;
+			}
+
+			$supported[] = $provider;
+		}
+
+		return $supported;
+	}
+
 
 	public function list_candidates(
 		string $type,
@@ -1746,6 +1769,9 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	}
 
 	private function release_one_shot_acquirer( string $provider ): ?RepositoryReleaseOneShotAcquirer {
+		if ( ! $this->candidate_reader->supports_provider_code( $provider ) ) {
+			return null;
+		}
 		try {
 			$capability = $this->providers->require_capability( $provider, RepositoryReleaseOneShotAcquirer::class );
 		} catch ( Throwable ) {

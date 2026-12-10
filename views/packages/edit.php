@@ -147,8 +147,9 @@ $aside_installed_version             = ltrim(
 
 <?php if ( $provider_unavailable ) { ?>
 	<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error">
+		<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'Git provider unavailable.', 'ran-booster' ); ?></div>
 		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-		<p><strong><?php esc_html_e( 'Git provider unavailable.', 'ran-booster' ); ?></strong>
+		<p>
 			<?php
 			if ( isset( $selected_provider_option['unavailable_message'] ) ) {
 				echo esc_html( $selected_provider_option['unavailable_message'] );

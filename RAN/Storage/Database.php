@@ -371,9 +371,12 @@ class Database {
 	}
 
 	public static function attempt_table_name(): string {
-		global $wpdb;
+		$wpdb   = $GLOBALS['wpdb'] ?? null;
+		$prefix = is_object( $wpdb ) && isset( $wpdb->prefix ) && is_string( $wpdb->prefix )
+			? $wpdb->prefix
+			: '';
 
-		return $wpdb->prefix . 'ran_booster_deployment_attempts';
+		return $prefix . 'ran_booster_deployment_attempts';
 	}
 
 	private function package_schema( string $table_name, string $charset_collate ): string {

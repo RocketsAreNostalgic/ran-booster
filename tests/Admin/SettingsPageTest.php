@@ -1023,6 +1023,26 @@ final class SettingsPageTest extends TestCase {
 		return $dashboard;
 	}
 
+	public function test_general_preferences_and_limits_share_one_heading_style_and_inline_alignment(): void {
+		$css = (string) file_get_contents( dirname( __DIR__, 2 ) . '/assets/ran-booster/65-package-settings.css' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Contract read of repository stylesheet.
+
+		// Both Settings cards keep the ruled legend and 16px heading padding on their first group, dropping only its top margin.
+		if ( 1 !== preg_match( '/\n\t\.ran-booster-settings__group:first-of-type \{([^}]*)\}/', $css, $first_group ) ) {
+			self::fail( 'The first settings group rule is missing.' );
+		}
+		self::assertStringContainsString( 'margin-block-start: 0;', $first_group[1] );
+		self::assertStringNotContainsString( 'border-block-start', $first_group[1] );
+		self::assertStringNotContainsString( 'padding-block-start', $first_group[1] );
+
+		// History and Download limits drop their leading paragraph top margin so every group uses the same 16px legend gap.
+		self::assertMatchesRegularExpression( '/\.ran-booster-admin \.ran-booster-settings__history-fields p,\s*\.ran-booster-admin \.ran-booster-settings__group > legend \+ p \{\s*margin-block-start: 0;\s*\}/', $css );
+
+		// Notices, update summaries and Configuration constants share the same flush inline-start edge as labels across both cards.
+		self::assertStringNotContainsString( '--ran-booster-switch-gutter', $css );
+		self::assertStringNotContainsString( '--ran-booster-switch-content-edge', $css );
+		self::assertMatchesRegularExpression( '/\.ran-booster-admin\s*\.ran-booster-settings__group\s*> \.ran-booster-settings__reason \{\s*margin-inline: 0;\s*\}/', $css );
+	}
+
 	private function dispatcher( Dashboard $dashboard, bool $enhanced = false ): Dispatcher {
 		$providers = new ProviderRegistry();
 		$plugins   = new class() extends PluginRepository { public function __construct() {} };

@@ -202,8 +202,9 @@ manual-ZIP instructions in a global banner.
 On Booster and Plugins screens, a qualified administrator viewing a detected
 source checkout instead sees one informational notice:
 
-> **Booster development detected:** Core updates are disabled to protect
-> this source checkout.
+> **Booster development detected**
+>
+> Core updates are disabled to protect this source checkout.
 
 An administrator can dismiss the notice with its dismiss control. The notice
 describes this site's checkout, so its dismissal is site-scoped by design. It is

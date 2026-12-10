@@ -11,7 +11,7 @@
  *   credential_permission_hint?: string,
  *   credential_profiles: list<array{id: string, label: string, kind: string, kind_label: string, detail: string, source: string, configured: bool}>
  * }> $provider_options
- * @var string $selected_credential_id
+ * @var string|null $selected_credential_id
  * @var array<string, mixed>|null $selected_provider_option
  * @var \RAN\Admin\PackagePagePresenter|null $package_view
  * @var array<string, mixed>|null $install_lookup_result
@@ -22,8 +22,11 @@
 
 defined( 'WPINC' ) || die;
 
-$package_field_grid   = isset( $package_field_layout ) && 'grid' === $package_field_layout;
-$repository_read_only = isset( $repository_read_only ) && true === $repository_read_only;
+$package_field_grid     = isset( $package_field_layout ) && 'grid' === $package_field_layout;
+$repository_read_only   = isset( $repository_read_only ) && true === $repository_read_only;
+$selected_credential_id = isset( $selected_credential_id ) && is_string( $selected_credential_id )
+	? $selected_credential_id
+	: '';
 
 $active_provider_option = isset( $selected_provider_option ) && is_array( $selected_provider_option )
 	? $selected_provider_option

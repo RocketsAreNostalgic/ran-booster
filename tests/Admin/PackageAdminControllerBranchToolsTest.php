@@ -131,11 +131,12 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		?RepositoryDescriptor $descriptor = null,
 		?\Closure $on_list = null,
 		?\Closure $on_archive = null,
-		?\Closure $on_path = null
+		?\Closure $on_path = null,
+		int $archive_api_version = 2
 	): RepositoryProvider&RepositoryBranchLister&RepositoryPathInspector&\RAN\RepositoryProvider\WebhookNormalizer {
 		$descriptor ??= new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repo', 'repo', 'repo-101', false, 'main', null );
 
-		return new class( $descriptor, $on_list, $on_archive, $on_path ) implements RepositoryProvider, RepositoryBranchLister, RepositoryPathInspector, \RAN\RepositoryProvider\WebhookNormalizer {
+		return new class( $descriptor, $on_list, $on_archive, $on_path, $archive_api_version ) implements RepositoryProvider, RepositoryBranchLister, RepositoryPathInspector, \RAN\RepositoryProvider\WebhookNormalizer {
 			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
 			/**
@@ -147,12 +148,13 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 				private RepositoryDescriptor $descriptor,
 				private ?\Closure $on_list,
 				private ?\Closure $on_archive,
-				private ?\Closure $on_path
+				private ?\Closure $on_path,
+				private int $archive_api_version
 			) {
 			}
 
 			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
+				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', archive_api_version: $this->archive_api_version );
 			}
 
 			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
@@ -700,26 +702,8 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		self::assertSame( 'switch_confirm', $confirm['mode'] );
 		self::assertTrue( $confirm['data']['resets_to_manual'] );
 
-		// Submitting confirm_branch_switch_submit WITHOUT checkbox fails closed (returns true to stay on form).
-		self::assertTrue(
-			$handler->invoke(
-				$controller,
-				'edit',
-				'plugin',
-				array(
-					'file'                         => 'example/example.php',
-					'expected_source_revision'     => '6',
-					'branch'                       => 'develop',
-					'confirm_branch_switch_submit' => '1',
-				)
-			)
-		);
-		$blocked = PackageAdminController::take_branch_field_result( 'edit:plugin' );
-		self::assertIsArray( $blocked );
-		self::assertSame( 'switch_confirm', $blocked['mode'] );
-		self::assertNotEmpty( $blocked['data']['confirmation_error'] );
-
-		// Submitting confirm_branch_switch_submit WITH confirm_branch_switch=1 proceeds (returns false).
+		// No-JS inline confirm_branch_switch_submit routes through the central verifier:
+		// without consent checkbox, manage() fails closed with HTTP 400 and ran_booster_branch_switch_not_confirmed.
 		self::assertFalse(
 			$handler->invoke(
 				$controller,
@@ -730,10 +714,126 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 					'expected_source_revision'     => '6',
 					'branch'                       => 'develop',
 					'confirm_branch_switch_submit' => '1',
-					'confirm_branch_switch'        => '1',
 				)
 			)
 		);
+		$dashboard = new class() extends \RAN\Dashboard {
+			/** @var list<array{action: string, request: array<string, mixed>}> */
+			public array $posted = array();
+			/** @var list<mixed> */
+			public array $recorded_messages = array();
+
+			public function __construct() {
+			}
+
+			/** @param array<string, mixed> $request */
+			public function post_package_operation( string $action, array $request ): string {
+				$this->posted[] = array(
+					'action'  => $action,
+					'request' => $request,
+				);
+				return 'https://example.test/wp-admin/admin.php?ran_booster_result=edit-installed';
+			}
+
+			public function add_message( $message ): void {
+				$this->recorded_messages[] = $message;
+			}
+		};
+		self::assertFalse(
+			$controller->manage(
+				$dashboard,
+				'edit-plugin',
+				array(
+					'file'                         => 'example/example.php',
+					'provider'                     => 'gh',
+					'repository'                   => 'owner/repo',
+					'branch'                       => 'develop',
+					'deployment_policy'            => DeploymentPolicy::AUTOMATIC->value,
+					'expected_source_revision'     => '6',
+					'confirm_branch_switch_submit' => '1',
+				),
+				true
+			)
+		);
+		self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'] );
+		self::assertCount( 0, $dashboard->posted );
+		$last_msg = end( $dashboard->recorded_messages );
+		self::assertInstanceOf( \WP_Error::class, $last_msg );
+		self::assertSame( 'ran_booster_branch_switch_not_confirmed', $last_msg->get_error_code() );
+		$blocked = PackageAdminController::take_branch_field_result( 'edit:plugin' );
+		self::assertIsArray( $blocked );
+		self::assertSame( 'switch_confirm', $blocked['mode'] );
+		self::assertNotEmpty( $blocked['data']['confirmation_error'] );
+	}
+
+	public function test_archive_api_v1_provider_is_refused_upfront_in_preflight_and_edit_boundary(): void {
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options' => true,
+			'update_plugins' => true,
+		);
+		$stored                                   = $this->stored_plugin( branch: 'main', policy: DeploymentPolicy::MANUAL, revision: 5 );
+		$provider                                 = $this->make_lister_provider( archive_api_version: 1 );
+		$controller                               = $this->controller_for( $provider, $stored );
+
+		// Preflight refuses Archive API v1 upfront and never mints confirm_nonce.
+		$preflight = $controller->dispatch_branch_operation(
+			'switch_preflight',
+			array(
+				'context'                  => 'edit',
+				'package_type'             => 'plugin',
+				'file'                     => 'example/example.php',
+				'expected_source_revision' => '5',
+				'branch'                   => 'develop',
+			)
+		);
+		self::assertFalse( $preflight['success'] );
+		self::assertSame( 400, $preflight['status'] );
+		self::assertSame( 'provider_unavailable', $preflight['data']['reason'] );
+		self::assertArrayNotHasKey( 'confirm_nonce', $preflight['data'] );
+
+		// Server-side Edit submit also refuses Archive API v1 before deploying or offering consent.
+		$dashboard = new class() extends \RAN\Dashboard {
+			/** @var list<array{action: string, request: array<string, mixed>}> */
+			public array $posted = array();
+			/** @var list<mixed> */
+			public array $recorded_messages = array();
+
+			public function __construct() {
+			}
+
+			/** @param array<string, mixed> $request */
+			public function post_package_operation( string $action, array $request ): string {
+				$this->posted[] = array(
+					'action'  => $action,
+					'request' => $request,
+				);
+				return 'https://example.test/wp-admin/admin.php?ran_booster_result=edit-installed';
+			}
+
+			public function add_message( $message ): void {
+				$this->recorded_messages[] = $message;
+			}
+		};
+		self::assertFalse(
+			$controller->manage(
+				$dashboard,
+				'edit-plugin',
+				array(
+					'file'                     => 'example/example.php',
+					'provider'                 => 'gh',
+					'repository'               => 'owner/repo',
+					'branch'                   => 'develop',
+					'deployment_policy'        => DeploymentPolicy::MANUAL->value,
+					'expected_source_revision' => '5',
+				),
+				true
+			)
+		);
+		self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'] );
+		self::assertCount( 0, $dashboard->posted );
+		$last_msg = end( $dashboard->recorded_messages );
+		self::assertInstanceOf( \WP_Error::class, $last_msg );
+		self::assertSame( 'ran_booster_branch_switch_provider_unavailable', $last_msg->get_error_code() );
 	}
 
 	public function test_manage_edit_enforces_signed_commit_bound_confirmation_for_normal_save_and_refuses_moved_head(): void {

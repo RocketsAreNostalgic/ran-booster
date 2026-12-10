@@ -2199,7 +2199,7 @@ final class CapturingPublicLookupProvider implements RepositoryProvider, Credent
 	}
 
 	public function get_metadata(): ProviderMetadata {
-		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner' );
+		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner', archive_api_version: 2 );
 	}
 
 	public function get_public_repository_browse_metadata(): PublicRepositoryBrowseMetadata {
@@ -2245,7 +2245,7 @@ final class FailingLookupProvider implements RepositoryProvider, CredentialedPub
 	}
 
 	public function get_metadata(): ProviderMetadata {
-		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner' );
+		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner', archive_api_version: 2 );
 	}
 
 	public function get_public_repository_browse_metadata(): PublicRepositoryBrowseMetadata {
@@ -2284,7 +2284,7 @@ final class CapturingRepositoryProvider implements RepositoryProvider {
 	public array $requests = array();
 
 	public function get_metadata(): ProviderMetadata {
-		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner' );
+		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner', archive_api_version: 2 );
 	}
 
 	public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {

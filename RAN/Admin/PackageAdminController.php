@@ -2181,6 +2181,31 @@ final class PackageAdminController {
 				),
 			);
 		}
+		if ( ! defined( \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::class . '::ADMITTED_API_VERSION' )
+			|| ! in_array( constant( \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::class . '::ADMITTED_API_VERSION' ), array( 2, 3, 4 ), true ) ) {
+			return array(
+				'success' => false,
+				'status'  => 503,
+				'data'    => array(
+					'reason'  => 'provider_unavailable',
+					'message' => __( 'Commit-pinned branch switching requires a compatible Booster updater runtime. Update Booster and try again.', 'ran-booster' ),
+				),
+			);
+		}
+		$provider_code = is_string( $repo_request['provider'] ?? null ) && '' !== trim( wp_unslash( $repo_request['provider'] ) )
+			? sanitize_key( wp_unslash( $repo_request['provider'] ) )
+			: (string) $stored_package->get_provider_code();
+		$provider_meta = '' !== $provider_code ? ( $this->providers?->metadata()[ $provider_code ] ?? null ) : null;
+		if ( null === $provider_meta || 2 !== $provider_meta->archive_api_version ) {
+			return array(
+				'success' => false,
+				'status'  => 400,
+				'data'    => array(
+					'reason'  => 'provider_unavailable',
+					'message' => __( 'This Git provider does not support commit-pinned branch switching. Update the provider plugin to a compatible version and try again.', 'ran-booster' ),
+				),
+			);
+		}
 		if ( PackageSourceGate::pauses( PackageSource::BRANCH, fresh: true ) ) {
 			return array(
 				'success' => false,
@@ -2258,11 +2283,10 @@ final class PackageAdminController {
 		$do_list      = $this->enabled( $request, 'branch_list' );
 		$do_lookup    = $this->enabled( $request, 'branch_lookup' );
 		$do_switch    = 'edit' === $context && $this->enabled( $request, 'switch_branch' );
-		$do_confirm   = 'edit' === $context && $this->enabled( $request, 'confirm_branch_switch_submit' );
 		$do_cancel    = 'edit' === $context && $this->enabled( $request, 'cancel_branch_switch' );
 		$filter_query = is_string( $request['branch_filter'] ?? null ) ? trim( wp_unslash( $request['branch_filter'] ) ) : '';
 
-		if ( '' === $select && ! $do_list && ! $do_lookup && ! $do_switch && ! $do_confirm && ! $do_cancel ) {
+		if ( '' === $select && ! $do_list && ! $do_lookup && ! $do_switch && ! $do_cancel ) {
 			return false;
 		}
 
@@ -2335,26 +2359,6 @@ final class PackageAdminController {
 					'success' => $result['success'],
 					'status'  => $result['status'],
 					'data'    => $result['data'],
-				)
-			);
-			return true;
-		}
-
-		if ( $do_confirm ) {
-			if ( $this->enabled( $request, 'confirm_branch_switch' ) ) {
-				// Proceed through the standard edit-plugin/edit-theme save and deploy path.
-				return false;
-			}
-			$preflight = $this->dispatch_branch_operation( 'switch_preflight', $dispatch_request );
-			self::record_branch_field_result(
-				$result_key,
-				array(
-					'mode'    => $preflight['success'] ? 'switch_confirm' : 'switch_error',
-					'success' => $preflight['success'],
-					'status'  => $preflight['status'],
-					'data'    => $preflight['data'] + array(
-						'confirmation_error' => __( 'Confirm that Booster should install the new branch before continuing.', 'ran-booster' ),
-					),
 				)
 			);
 			return true;

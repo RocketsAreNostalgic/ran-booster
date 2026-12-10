@@ -113,6 +113,7 @@ function createMiniDom() {
 			this.classList = new ClassList(this);
 			this.hidden = false;
 			this.disabled = false;
+			this.required = false;
 			this.checked = false;
 			this.value = '';
 			this.id = '';
@@ -165,6 +166,10 @@ function createMiniDom() {
 				this.className = str;
 			} else if (name === 'hidden') {
 				this.hidden = true;
+			} else if (name === 'required') {
+				this.required = true;
+			} else if (name === 'type') {
+				this.type = str;
 			}
 		}
 		getAttribute(name) {
@@ -180,12 +185,29 @@ function createMiniDom() {
 			if (name === 'hidden') {
 				return this.hidden;
 			}
+			if (name === 'required') {
+				return this.required;
+			}
 			return this.attributes.has(name);
 		}
 		removeAttribute(name) {
 			this.attributes.delete(name);
 			if (name === 'hidden') {
 				this.hidden = false;
+			} else if (name === 'required') {
+				this.required = false;
+			}
+		}
+		removeChild(child) {
+			this.children = this.children.filter((c) => c !== child);
+			if (child.parentNode === this) {
+				child.parentNode = null;
+			}
+			return child;
+		}
+		remove() {
+			if (this.parentNode) {
+				this.parentNode.removeChild(this);
 			}
 		}
 		appendChild(child) {
@@ -259,12 +281,21 @@ function createMiniDom() {
 			for (const entry of docListeners) {
 				if (entry.type === event.type && entry.capture) {
 					entry.fn(event);
+					if (event.immediatePropagationStopped) {
+						return !event.defaultPrevented;
+					}
 				}
+			}
+			if (event.propagationStopped) {
+				return !event.defaultPrevented;
 			}
 			for (const node of path) {
 				const list = node.listeners.get(event.type) || [];
 				for (const fn of list) {
 					fn(event);
+					if (event.immediatePropagationStopped) {
+						break;
+					}
 				}
 				if (!event.bubbles || event.propagationStopped) {
 					break;
@@ -274,6 +305,9 @@ function createMiniDom() {
 				for (const entry of docListeners) {
 					if (entry.type === event.type && !entry.capture) {
 						entry.fn(event);
+						if (event.immediatePropagationStopped) {
+							break;
+						}
 					}
 				}
 			}
@@ -306,10 +340,15 @@ function createMiniDom() {
 			cancelable: true,
 			defaultPrevented: false,
 			propagationStopped: false,
+			immediatePropagationStopped: false,
 			preventDefault() {
 				this.defaultPrevented = true;
 			},
 			stopPropagation() {
+				this.propagationStopped = true;
+			},
+			stopImmediatePropagation() {
+				this.immediatePropagationStopped = true;
 				this.propagationStopped = true;
 			},
 			...extra,
@@ -881,7 +920,11 @@ test('Option B direct branch switch opens mounted shared Dialog outside form, ga
 		null
 	);
 
-	// Direct htmx:beforeRequest on Save button is also intercepted when branch changed.
+	// Direct htmx:beforeRequest on Save button is also intercepted in capture phase BEFORE any bubble-phase listener runs.
+	let bubbleHtmxCalls = 0;
+	saveInterceptEnv.doc.addEventListener('htmx:beforeRequest', () => {
+		bubbleHtmxCalls += 1;
+	});
 	const htmxEv = saveInterceptEnv.makeEvent('htmx:beforeRequest', {
 		bubbles: true,
 		cancelable: true,
@@ -892,8 +935,242 @@ test('Option B direct branch switch opens mounted shared Dialog outside form, ga
 		true,
 		'htmx:beforeRequest from Save button with changed branch must be intercepted.'
 	);
+	assert.equal(
+		bubbleHtmxCalls,
+		0,
+		'Capture-phase htmx:beforeRequest guard must stop propagation before bubble-phase busy handlers run.'
+	);
 	await new Promise((r) => setTimeout(r, 0));
 	assert.equal(saveInterceptEnv.dialogs.length, 2);
+
+	// 1c. Server-rendered inline confirmation with unchecked required checkbox + stale hidden fields
+	// does NOT duplicate inputs or stall requestSubmit() when confirming via modal after a moved-HEAD refusal.
+	const movedHeadEnv = setupEditRuntime({
+		dialogImpl(trigger, body, options, dialogs) {
+			const handle = {
+				closed: false,
+				body,
+				options,
+				close() {
+					this.closed = true;
+					options.onClose?.();
+				},
+			};
+			dialogs.push(handle);
+			return handle;
+		},
+		nextBranch: 'develop',
+	});
+	const fieldEl = movedHeadEnv.doc.querySelector(
+		'[data-ran-booster-branch-field]'
+	);
+	const inlineConfirm = movedHeadEnv.doc.createElement('div');
+	inlineConfirm.setAttribute('data-ran-booster-branch-switch-confirm', '');
+	for (const [name, val] of [
+		['ran_booster[confirmed_branch]', 'develop'],
+		[
+			'ran_booster[confirmed_commit]',
+			'1111111111111111111111111111111111111111',
+		],
+		['ran_booster[confirmed_subdirectory]', 'packages/old'],
+		['ran_booster[confirmed_branch_switch_nonce]', 'stale-nonce'],
+	]) {
+		const staleHidden = movedHeadEnv.doc.createElement('input');
+		staleHidden.setAttribute('type', 'hidden');
+		staleHidden.setAttribute('name', name);
+		staleHidden.setAttribute('form', movedHeadEnv.form.id);
+		staleHidden.value = val;
+		inlineConfirm.appendChild(staleHidden);
+	}
+	const inlineCheckbox = movedHeadEnv.doc.createElement('input');
+	inlineCheckbox.setAttribute('type', 'checkbox');
+	inlineCheckbox.setAttribute('name', 'ran_booster[confirm_branch_switch]');
+	inlineCheckbox.setAttribute('required', '');
+	inlineCheckbox.setAttribute('form', movedHeadEnv.form.id);
+	inlineCheckbox.checked = false;
+	inlineConfirm.appendChild(inlineCheckbox);
+	fieldEl.appendChild(inlineConfirm);
+
+	const movedSaveBtn = movedHeadEnv.doc.createElement('button');
+	movedSaveBtn.id = 'ran-booster-package-settings-save';
+	movedSaveBtn.setAttribute('data-ran-booster-package-settings-save', '');
+	movedSaveBtn.setAttribute('form', movedHeadEnv.form.id);
+	movedHeadEnv.doc.body.appendChild(movedSaveBtn);
+
+	const checkFormValidity = (formEl, docEl) => {
+		const allInputs = docEl.body.findAll(
+			(el) =>
+				el.tagName === 'INPUT' &&
+				!el.disabled &&
+				(formEl.contains(el) || el.getAttribute('form') === formEl.id)
+		);
+		return allInputs.every((el) => {
+			if (!el.required) {
+				return true;
+			}
+			return el.type === 'checkbox'
+				? Boolean(el.checked)
+				: Boolean(el.value);
+		});
+	};
+	movedHeadEnv.form.checkValidity = () =>
+		checkFormValidity(movedHeadEnv.form, movedHeadEnv.doc);
+	let movedSubmits = 0;
+	movedHeadEnv.form.requestSubmit = () => {
+		if (!movedHeadEnv.form.checkValidity()) {
+			return;
+		}
+		movedSubmits += 1;
+		movedHeadEnv.form.dispatchEvent(
+			movedHeadEnv.makeEvent('submit', {
+				bubbles: true,
+				cancelable: true,
+			})
+		);
+	};
+
+	movedSaveBtn.click();
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(movedHeadEnv.dialogs.length, 1);
+	assert.equal(inlineConfirm.hidden, true);
+
+	const movedDlg = movedHeadEnv.dialogs[0];
+	const movedConsent = movedDlg.body.querySelector(
+		'[data-ran-booster-switch-consent]'
+	);
+	const movedConfirm = movedDlg.options.footer.querySelector(
+		'[data-ran-booster-branch-switch-dialog-confirm]'
+	);
+	movedConsent.checked = true;
+	movedConsent.dispatchEvent(movedHeadEnv.makeEvent('change'));
+	movedConfirm.click();
+
+	assert.equal(
+		movedSubmits,
+		1,
+		'Modal confirm must submit cleanly after neutralizing stale inline confirmation.'
+	);
+	for (const fieldName of [
+		'ran_booster[confirm_branch_switch]',
+		'ran_booster[confirmed_branch]',
+		'ran_booster[confirmed_commit]',
+		'ran_booster[confirmed_subdirectory]',
+		'ran_booster[confirmed_branch_switch_nonce]',
+	]) {
+		const matches = movedHeadEnv.doc.body.findAll(
+			(el) =>
+				el.tagName === 'INPUT' && el.name === fieldName && !el.disabled
+		);
+		assert.equal(
+			matches.length,
+			1,
+			`Expected strictly one active input for ${fieldName}`
+		);
+	}
+	assert.equal(
+		movedHeadEnv.form.querySelector(
+			'input[name="ran_booster[confirmed_commit]"]'
+		)?.value,
+		'abcdef1234567890abcdef1234567890abcdef12'
+	);
+
+	// 1d. If another invalid required field blocks validity during modal confirm,
+	// the dialog closes and does NOT lock permanently in busy state.
+	const invalidFieldEnv = setupEditRuntime({
+		dialogImpl(trigger, body, options, dialogs) {
+			const handle = {
+				closed: false,
+				body,
+				options,
+				close() {
+					this.closed = true;
+					options.onClose?.();
+				},
+			};
+			dialogs.push(handle);
+			return handle;
+		},
+		nextBranch: 'develop',
+	});
+	const brokenInput = invalidFieldEnv.doc.createElement('input');
+	brokenInput.setAttribute('type', 'text');
+	brokenInput.setAttribute('required', '');
+	brokenInput.value = '';
+	invalidFieldEnv.form.appendChild(brokenInput);
+	let reportedInvalid = 0;
+	invalidFieldEnv.form.checkValidity = () =>
+		checkFormValidity(invalidFieldEnv.form, invalidFieldEnv.doc);
+	invalidFieldEnv.form.reportValidity = () => {
+		reportedInvalid += 1;
+		return false;
+	};
+	invalidFieldEnv.form.dispatchEvent(
+		invalidFieldEnv.makeEvent('submit', {
+			submitter: invalidFieldEnv.switchBtn,
+		})
+	);
+	await new Promise((r) => setTimeout(r, 0));
+	const invalidDlg = invalidFieldEnv.dialogs[0];
+	const invalidConsent = invalidDlg.body.querySelector(
+		'[data-ran-booster-switch-consent]'
+	);
+	const invalidConfirm = invalidDlg.options.footer.querySelector(
+		'[data-ran-booster-branch-switch-dialog-confirm]'
+	);
+	invalidConsent.checked = true;
+	invalidConsent.dispatchEvent(invalidFieldEnv.makeEvent('change'));
+	invalidConfirm.click();
+
+	assert.equal(reportedInvalid, 1);
+	assert.equal(invalidDlg.closed, true);
+	assert.equal(
+		invalidDlg.options.canClose(),
+		true,
+		'Dialog must never stay locked in busy state when form validity fails.'
+	);
+	assert.equal(invalidFieldEnv.getSubmitted(), 0);
+
+	// 1e. Even if requestSubmit() throws or silently fails to dispatch submit,
+	// busy progress is released so the dialog stays dismissible.
+	const stalledEnv = setupEditRuntime({
+		dialogImpl(trigger, body, options, dialogs) {
+			const handle = {
+				closed: false,
+				body,
+				options,
+				close() {
+					this.closed = true;
+					options.onClose?.();
+				},
+			};
+			dialogs.push(handle);
+			return handle;
+		},
+		nextBranch: 'develop',
+	});
+	stalledEnv.form.requestSubmit = () => {
+		// Simulates a browser silently refusing to dispatch submit without throwing.
+	};
+	stalledEnv.form.dispatchEvent(
+		stalledEnv.makeEvent('submit', { submitter: stalledEnv.switchBtn })
+	);
+	await new Promise((r) => setTimeout(r, 0));
+	const stalledDlg = stalledEnv.dialogs[0];
+	const stalledConsent = stalledDlg.body.querySelector(
+		'[data-ran-booster-switch-consent]'
+	);
+	const stalledConfirm = stalledDlg.options.footer.querySelector(
+		'[data-ran-booster-branch-switch-dialog-confirm]'
+	);
+	stalledConsent.checked = true;
+	stalledConsent.dispatchEvent(stalledEnv.makeEvent('change'));
+	stalledConfirm.click();
+	await new Promise((r) => setTimeout(r, 10));
+	assert.equal(
+		stalledDlg.options.canClose(),
+		true,
+		'Dialog must release busy lock when requestSubmit does not dispatch a submit event.'
+	);
 
 	// 2. Fail closed when ranBoosterOpenDialog is missing (never submits unconfirmed!).
 	const missingDialogEnv = setupEditRuntime({ dialogImpl: null });

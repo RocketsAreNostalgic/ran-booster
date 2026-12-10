@@ -1854,7 +1854,8 @@ final class BranchChangeSaveProvider implements RepositoryProvider {
 			ProviderCode::parse( 'gh' ),
 			'GitHub',
 			'https://github.com/',
-			'Owner'
+			'Owner',
+			archive_api_version: 2
 		);
 	}
 

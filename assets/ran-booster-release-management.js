@@ -2490,6 +2490,9 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		if (record.status) {
 			record.status.textContent = '';
 		}
+		if (form.dataset?.ranBoosterBranchSwitchConfirmed === '1') {
+			delete form.dataset.ranBoosterBranchSwitchConfirmed;
+		}
 	}
 
 	// A submit that was cancelled or silently failed to dispatch before any
@@ -5730,29 +5733,16 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			return;
 		}
 
+		// Neutralize any server-rendered inline confirmation once the modal takes over
+		// so its required checkbox and hidden fields cannot duplicate inputs or stall submit.
+		clearInlineDirectBranchConfirm(field, form);
+
 		cancel.addEventListener('click', () => handle.close());
 		confirm.addEventListener('click', () => {
 			if (switchProgress.has(form) || !consent.checkbox.checked) {
 				return;
 			}
-			const progress = holdSwitchProgress(form, confirm, {
-				message: __(
-					'Switching branch. This can take a few seconds.',
-					'ran-booster'
-				),
-				label: __('Switching…', 'ran-booster'),
-				others: [consent.checkbox, cancel, trigger],
-				scrollY,
-				onEnd: ({ succeeded } = {}) => {
-					if (succeeded) {
-						handle.close();
-					} else if (typeof handle.teardown === 'function') {
-						handle.teardown();
-					} else {
-						handle.close();
-					}
-				},
-			});
+			clearInlineDirectBranchConfirm(field, form);
 			branchInput.value = targetBranch;
 			const policySelect = readDirectBranchFormField(
 				form,
@@ -5790,14 +5780,46 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				'ran_booster[confirmed_branch_switch_nonce]',
 				confirmNonce
 			);
+			if (
+				typeof form.checkValidity === 'function' &&
+				!form.checkValidity()
+			) {
+				clearDirectBranchConfirmedFields(form);
+				handle.close();
+				form.reportValidity?.();
+				return;
+			}
+			const progress = holdSwitchProgress(form, confirm, {
+				message: __(
+					'Switching branch. This can take a few seconds.',
+					'ran-booster'
+				),
+				label: __('Switching…', 'ran-booster'),
+				others: [consent.checkbox, cancel, trigger],
+				scrollY,
+				onEnd: ({ succeeded } = {}) => {
+					if (!succeeded) {
+						delete form.dataset.ranBoosterBranchSwitchConfirmed;
+					}
+					if (succeeded) {
+						handle.close();
+					} else if (typeof handle.teardown === 'function') {
+						handle.teardown();
+					} else {
+						handle.close();
+					}
+				},
+			});
 			form.dataset.ranBoosterBranchSwitchConfirmed = '1';
 			if (progress) {
-				// Let the form submit synchronously or via HTMX with progress active.
-				if (typeof form.requestSubmit === 'function') {
-					form.requestSubmit();
-				} else {
-					form.submit?.();
-				}
+				// Let the form submit synchronously or via HTMX with fail-safe progress recovery.
+				submitHeldSwitchForm(form, progress, () => {
+					if (typeof form.requestSubmit === 'function') {
+						form.requestSubmit();
+					} else {
+						form.submit?.();
+					}
+				});
 			}
 		});
 	}
@@ -5810,26 +5832,110 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		'ran_booster[confirmed_branch_switch_nonce]',
 	];
 
-	function setDirectBranchHiddenField(form, name, value) {
-		let input = form.querySelector?.(`input[name="${name}"]`);
-		if (!input) {
-			input = document.createElement('input');
-			input.type = 'hidden';
-			input.name = name;
-			form.appendChild(input);
+	function findDirectBranchFormInputs(form, name) {
+		const seen = new Set();
+		const inputs = [];
+		const add = (node) => {
+			if (node && !seen.has(node)) {
+				seen.add(node);
+				inputs.push(node);
+			}
+		};
+		form?.querySelectorAll?.(`input[name="${name}"]`)?.forEach(add);
+		if (form?.id && typeof document?.querySelectorAll === 'function') {
+			document
+				.querySelectorAll(`input[name="${name}"][form="${form.id}"]`)
+				.forEach(add);
 		}
-		input.value = value;
+		return inputs;
+	}
+
+	function clearInlineDirectBranchConfirm(field, form) {
+		const root =
+			field?.querySelector?.(
+				'[data-ran-booster-branch-switch-confirm]'
+			) ||
+			document?.querySelector?.(
+				'[data-ran-booster-branch-field] [data-ran-booster-branch-switch-confirm]'
+			);
+		if (root) {
+			root.querySelectorAll?.('input, button, select, textarea')?.forEach(
+				(control) => {
+					control.required = false;
+					control.removeAttribute?.('required');
+					control.disabled = true;
+					control.checked = false;
+				}
+			);
+			root.replaceChildren?.();
+			root.hidden = true;
+		}
+		const actions = field?.querySelector?.(
+			'[data-ran-booster-branch-switch-actions]'
+		);
+		if (actions) {
+			const preview = field?.querySelector?.(
+				'[data-ran-booster-branch-change-preview]'
+			);
+			const branchInput = readDirectBranchFormField(
+				form,
+				'.ran-booster-branch-input'
+			);
+			const saved = (
+				preview?.getAttribute?.('data-ran-booster-saved-branch') || ''
+			).trim();
+			const current = String(branchInput?.value || '').trim();
+			if (saved && current !== saved) {
+				actions.hidden = false;
+			}
+		}
+	}
+
+	function setDirectBranchHiddenField(form, name, value) {
+		const existing = findDirectBranchFormInputs(form, name);
+		let canonical = null;
+		existing.forEach((node) => {
+			const isHiddenInsideForm =
+				node.type === 'hidden' && form.contains?.(node);
+			if (isHiddenInsideForm && !canonical) {
+				canonical = node;
+				return;
+			}
+			node.required = false;
+			node.removeAttribute?.('required');
+			node.disabled = true;
+			node.checked = false;
+			node.value = '';
+			if (typeof node.remove === 'function') {
+				node.remove();
+			} else {
+				node.parentNode?.removeChild?.(node);
+			}
+		});
+		if (!canonical) {
+			canonical = document.createElement('input');
+			canonical.type = 'hidden';
+			canonical.name = name;
+			form.appendChild(canonical);
+		}
+		canonical.disabled = false;
+		canonical.value = value;
 	}
 
 	function clearDirectBranchConfirmedFields(form) {
 		if (!form) {
 			return;
 		}
+		if (form.dataset?.ranBoosterBranchSwitchConfirmed === '1') {
+			delete form.dataset.ranBoosterBranchSwitchConfirmed;
+		}
 		DIRECT_BRANCH_CONFIRM_FIELDS.forEach((name) => {
-			const input = form.querySelector?.(`input[name="${name}"]`);
-			if (input) {
+			findDirectBranchFormInputs(form, name).forEach((input) => {
 				input.value = '';
-			}
+				input.checked = false;
+				input.required = false;
+				input.removeAttribute?.('required');
+			});
 		});
 	}
 
@@ -6016,28 +6122,34 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				true
 			);
 
-			document.addEventListener('htmx:beforeRequest', (event) => {
-				const elt = event.detail?.elt || event.target;
-				const saveBtn = elt?.matches?.(
-					'#ran-booster-package-settings-save, [data-ran-booster-package-settings-save]'
-				)
-					? elt
-					: null;
-				if (!saveBtn) {
-					return;
-				}
-				const form =
-					saveBtn.form ||
-					document.getElementById?.(
-						saveBtn.getAttribute?.('form') ||
-							'ran-booster-package-edit-form'
-					);
-				if (!shouldInterceptDirectBranchSave(form)) {
-					return;
-				}
-				event.preventDefault();
-				runDirectBranchSwitchPreflight(form, saveBtn);
-			});
+			document.addEventListener(
+				'htmx:beforeRequest',
+				(event) => {
+					const elt = event.detail?.elt || event.target;
+					const saveBtn = elt?.matches?.(
+						'#ran-booster-package-settings-save, [data-ran-booster-package-settings-save]'
+					)
+						? elt
+						: null;
+					if (!saveBtn) {
+						return;
+					}
+					const form =
+						saveBtn.form ||
+						document.getElementById?.(
+							saveBtn.getAttribute?.('form') ||
+								'ran-booster-package-edit-form'
+						);
+					if (!shouldInterceptDirectBranchSave(form)) {
+						return;
+					}
+					event.preventDefault();
+					event.stopPropagation();
+					event.stopImmediatePropagation?.();
+					runDirectBranchSwitchPreflight(form, saveBtn);
+				},
+				true
+			);
 
 			document.addEventListener('keydown', (event) => {
 				if (event.key !== 'Escape') {

@@ -15,6 +15,7 @@
  * @var string $general_scope Optional fixed response scope.
  * @var array<string,string> $general_tokens Scoped persistence fences.
  * @var ?string $general_failed_scope Optional native failed operation scope.
+ * @var bool $general_save_level_error Optional explicit save-level failure flag.
  * @var list<array{key:string,label:string,url:string,active:bool,provider:bool}> $general_navigation Optional confirmed navigation.
  * @var bool $development_site Whether the branch sources override is always on here.
  * @var string $site_address The address a saved source override is bound to.
@@ -158,14 +159,15 @@ if ( ! $is_htmx_fragment ) {
 		}
 	}
 }
-$numeric_baseline = array();
+$general_save_level_error = true === ( $general_save_level_error ?? false );
+$numeric_baseline         = array();
 foreach ( array( 'history_rows', 'history_days', 'max_download_bytes' ) as $numeric_key ) {
 	if ( ! $field( $numeric_key )['locked'] ) {
 		$numeric_baseline[] = array( 'ran_booster[preferences][' . ( 'max_download_bytes' === $numeric_key ? 'max_download_mib' : $numeric_key ) . ']', 'max_download_bytes' === $numeric_key ? $mib_value( $download_bytes ) : (string) $field( $numeric_key )['value'] );
 	}
 }
 /** @param string $scope Fixed Core-owned preference group. */
-$open_scope = static function ( string $scope ) use ( $general_tokens, $general_feedback, $general_save_succeeded, $general_failed_scope, $general_scope, $github_visibility, $field, $field_error, $general_errors, $global_failure, $mib_value, $download_bytes, $numeric_baseline, $numeric_fields ): void {
+$open_scope = static function ( string $scope ) use ( $general_tokens, $general_feedback, $general_save_succeeded, $general_failed_scope, $general_save_level_error, $general_scope, $github_visibility, $field, $field_error, $general_errors, $global_failure, $mib_value, $download_bytes, $numeric_baseline, $numeric_fields ): void {
 	$failed     = ( $general_scope === $scope && false === $general_save_succeeded ) || $general_failed_scope === $scope;
 	$is_numeric = 'numeric' === $scope;
 	$fields     = match ( $scope ) {
@@ -192,7 +194,7 @@ $open_scope = static function ( string $scope ) use ( $general_tokens, $general_
 		}
 		$numeric_summary      = count( $numeric_error_items ) > 1;
 		$generic_field_notice = __( 'Settings were not saved. Check the fields or reload the page and try again.', 'ran-booster' );
-		$has_save_level_error = $failed && ( ! $numeric_has_request_error || ! in_array( $general_feedback, array( null, '', $generic_field_notice ), true ) );
+		$has_save_level_error = $failed && ( $general_save_level_error || ! $numeric_has_request_error || ! in_array( $general_feedback, array( null, '', $generic_field_notice ), true ) );
 		$field_summary_only   = $numeric_summary && ! $has_save_level_error;
 		$has_error            = $numeric_summary || $has_save_level_error;
 		$notice_primary       = $failed && '' !== (string) ( $general_feedback ?? '' )

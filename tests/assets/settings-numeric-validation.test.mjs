@@ -364,6 +364,7 @@ function createNumericHarness({
 			name: def.name,
 			value: values[def.key] ?? '',
 			disabled: false,
+			isConnected: true,
 			validity: { badInput: false },
 			ownerDocument: doc,
 			form,
@@ -825,4 +826,127 @@ test('HTMX afterSwap numeric validation failure does not steal focus when the us
 	assert.equal(h.doc.activeElement, outside);
 	assert.equal(days.focusCount, 0);
 	assert.equal(h.notice.focusCount, 0);
+});
+
+test('HTMX afterSwap moves focus to the first invalid numeric field when HTMX restored same-ID focus onto a replacement control inside the swapped region', () => {
+	const h = createNumericHarness({
+		values: {
+			history_rows: '2000',
+			history_days: '30',
+			max_download_mib: '50',
+		},
+	});
+	const originalRows = h.inputs.get('history_rows');
+	h.doc.activeElement = originalRows;
+	const xhr = {
+		responseText: '',
+		getResponseHeader: () => null,
+	};
+	h.fire('htmx:beforeRequest', h.form, {
+		detail: { elt: h.form, xhr },
+	});
+
+	// Simulate HTMX replacing the numeric region and restoring focus by ID onto the NEW #ran-booster-history-rows node inside the swapped region.
+	const days = h.inputs.get('history_days');
+	days.setAttribute('aria-invalid', 'true');
+	h.notice.setAttribute('data-ran-booster-general-failed', '');
+	const replacementRows = {
+		...originalRows,
+		isConnected: true,
+	};
+	const swappedRegion = {
+		...h.region,
+		id: 'ran-booster-general-numeric',
+		contains: (node) => node === replacementRows || node === days,
+	};
+	const swappedForm = {
+		...h.form,
+		parentElement: swappedRegion,
+	};
+	swappedRegion.querySelector = (selector) => {
+		if (selector === '[data-ran-booster-settings-scope]') {
+			return swappedForm;
+		}
+		if (
+			selector ===
+			'input[type="number"][aria-invalid="true"]:not(:disabled)'
+		) {
+			return days;
+		}
+		return null;
+	};
+	const origGetById = h.doc.getElementById;
+	h.doc.getElementById = (id) =>
+		id === 'ran-booster-general-numeric' ? swappedRegion : origGetById(id);
+	const origQueryAll = h.doc.querySelectorAll;
+	h.doc.querySelectorAll = (selector) =>
+		selector === '[data-ran-booster-settings-scope]'
+			? [swappedForm]
+			: origQueryAll(selector);
+	h.doc.activeElement = replacementRows;
+
+	h.fire('htmx:afterSwap', swappedRegion, {
+		detail: { xhr },
+	});
+
+	assert.equal(h.doc.activeElement, days);
+	assert.equal(days.focusCount, 1);
+
+	// A same-ID element outside the swapped region must still not let Booster steal focus.
+	const h2 = createNumericHarness({
+		values: {
+			history_rows: '2000',
+			history_days: '30',
+			max_download_mib: '50',
+		},
+	});
+	const rows2 = h2.inputs.get('history_rows');
+	h2.doc.activeElement = rows2;
+	const xhr2 = { responseText: '', getResponseHeader: () => null };
+	h2.fire('htmx:beforeRequest', h2.form, {
+		detail: { elt: h2.form, xhr: xhr2 },
+	});
+	const days2 = h2.inputs.get('history_days');
+	days2.setAttribute('aria-invalid', 'true');
+	h2.notice.setAttribute('data-ran-booster-general-failed', '');
+	const outsideSameId = { id: rows2.id, isConnected: true };
+	const swappedRegion2 = {
+		...h2.region,
+		id: 'ran-booster-general-numeric',
+		contains: (node) => node === days2,
+	};
+	const swappedForm2 = {
+		...h2.form,
+		parentElement: swappedRegion2,
+	};
+	swappedRegion2.querySelector = (selector) => {
+		if (selector === '[data-ran-booster-settings-scope]') {
+			return swappedForm2;
+		}
+		if (
+			selector ===
+			'input[type="number"][aria-invalid="true"]:not(:disabled)'
+		) {
+			return days2;
+		}
+		return null;
+	};
+	const origGetById2 = h2.doc.getElementById;
+	h2.doc.getElementById = (id) =>
+		id === 'ran-booster-general-numeric'
+			? swappedRegion2
+			: origGetById2(id);
+	const origQueryAll2 = h2.doc.querySelectorAll;
+	h2.doc.querySelectorAll = (selector) =>
+		selector === '[data-ran-booster-settings-scope]'
+			? [swappedForm2]
+			: origQueryAll2(selector);
+	h2.doc.activeElement = outsideSameId;
+
+	h2.fire('htmx:afterSwap', swappedRegion2, {
+		detail: { xhr: xhr2 },
+	});
+
+	assert.equal(h2.doc.activeElement, outsideSameId);
+	assert.equal(days2.focusCount, 0);
 });

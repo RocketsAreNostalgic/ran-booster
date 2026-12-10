@@ -958,12 +958,17 @@
 		const active = next.form.ownerDocument.activeElement;
 		const restoreFocus =
 			record.focus &&
-			(active === record.active ||
+			(active === null ||
+				active === record.active ||
 				active === next.form.ownerDocument.body ||
 				(record.focus === next.toggle?.id &&
 					active === next.toggle &&
 					next.toggle.isConnected &&
-					region.contains(active)));
+					region.contains(active)) ||
+				(!next.toggle &&
+					active.isConnected &&
+					region.contains(active) &&
+					active.id === record.focus));
 		if (saved && restoreFocus) {
 			const host =
 				record.focus === next.toggle?.id &&

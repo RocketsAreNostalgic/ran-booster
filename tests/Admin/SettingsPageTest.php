@@ -1134,6 +1134,8 @@ final class SettingsPageTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_no_js_numeric_post_rejection_renders_per_field_validity_indicators_and_autofocus(): void {
+		require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
+		$GLOBALS['ran_booster_general_preference_raw'] = 'a:0:{}';
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled option boundary for no-JS POST validation proof.
 		$GLOBALS['wpdb'] = new class() {
 			public string $options    = 'wp_options';
@@ -1144,6 +1146,14 @@ final class SettingsPageTest extends TestCase {
 			}
 			public function get_var(): string {
 				return 'a:0:{}';
+			}
+			/** @return list<object> */
+			public function get_results(): array {
+				return array();
+			}
+			public function query( string $query ): bool {
+				unset( $query );
+				return true;
 			}
 		};
 		$store           = new GeneralPreferenceStore();
@@ -1163,15 +1173,85 @@ final class SettingsPageTest extends TestCase {
 		);
 		self::assertFalse( $saved );
 
-		$xpath = $this->general_view( $dashboard->get_settings()['data'] );
+		$data = $dashboard->get_settings()['data'];
+		self::assertFalse( $data['general_save_level_error'] );
+		$xpath = $this->general_view( $data );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="numeric" and @novalidate and not(contains(@action, "#"))])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-history-rows" and @value="" and @aria-invalid="true" and @aria-describedby="ran-booster-history-rows-error ran-booster-history-help" and @autofocus])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-history-rows-error" and not(@hidden) and span="Enter a whole number from 200 to 100,000."])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-history-days" and @value="30" and not(@aria-invalid) and not(@autofocus)])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-max-download-mib" and @value="999" and @aria-invalid="true" and @aria-describedby="ran-booster-max-download-mib-error ran-booster-max-download-mib-help" and not(@autofocus)])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-max-download-mib-error" and not(@hidden) and span="Enter a number from 1 to under 512 MiB."])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert"]//ul[@data-ran-booster-field-error-summary])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert" and @data-ran-booster-field-summary-only and not(@data-ran-booster-save-level-error)]//ul[@data-ran-booster-field-error-summary])' ) );
 		self::assertSame( 2.0, $xpath->evaluate( 'count(//ul[@data-ran-booster-field-error-summary]/li/a)' ) );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_db_transaction_failure_keeps_save_level_notice_visible_alongside_one_or_two_invalid_numeric_fields(): void {
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled option boundary where START TRANSACTION fails.
+		$GLOBALS['wpdb'] = new class() {
+			public string $options    = 'wp_options';
+			public string $last_error = '';
+			public function prepare( string $query, mixed ...$arguments ): string {
+				unset( $arguments );
+				return $query;
+			}
+			public function get_var(): string {
+				return 'a:0:{}';
+			}
+			public function query( string $query ): bool {
+				return 'START TRANSACTION' !== $query;
+			}
+		};
+		$store           = new GeneralPreferenceStore();
+		$token           = $store->view_snapshot()['tokens']['numeric'];
+
+		// Case 1: DB transaction failure alongside 1 invalid numeric field.
+		$dashboard_one = $this->settings_dashboard( new SettingsPageStorageProvisioner( null ) );
+		( new ReflectionProperty( Dashboard::class, 'github_visibility' ) )->setValue( $dashboard_one, new \RAN\Admin\GitHubVisibility( $store, null, $GLOBALS['wpdb'] ) );
+		self::assertFalse(
+			$dashboard_one->post_save_general_settings(
+				array(
+					'scope'       => 'numeric',
+					'token'       => $token,
+					'preferences' => array(
+						'history_rows'     => '50',
+						'history_days'     => '30',
+						'max_download_mib' => '50',
+					),
+				)
+			)
+		);
+		$data_one = $dashboard_one->get_settings()['data'];
+		self::assertTrue( $data_one['general_save_level_error'] );
+		$xpath_one = $this->general_view( $data_one );
+		self::assertSame( 1.0, $xpath_one->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert" and @data-ran-booster-save-level-error and not(@data-ran-booster-field-summary-only)])' ) );
+		self::assertSame( 1.0, $xpath_one->evaluate( 'count(//p[@id="ran-booster-history-rows-error" and not(@hidden)])' ) );
+
+		// Case 2: DB transaction failure alongside 2 invalid numeric fields.
+		$dashboard_two = $this->settings_dashboard( new SettingsPageStorageProvisioner( null ) );
+		( new ReflectionProperty( Dashboard::class, 'github_visibility' ) )->setValue( $dashboard_two, new \RAN\Admin\GitHubVisibility( $store, null, $GLOBALS['wpdb'] ) );
+		self::assertFalse(
+			$dashboard_two->post_save_general_settings(
+				array(
+					'scope'       => 'numeric',
+					'token'       => $token,
+					'preferences' => array(
+						'history_rows'     => '',
+						'history_days'     => '30',
+						'max_download_mib' => '999',
+					),
+				)
+			)
+		);
+		$data_two = $dashboard_two->get_settings()['data'];
+		self::assertTrue( $data_two['general_save_level_error'] );
+		$xpath_two = $this->general_view( $data_two );
+		self::assertSame( 1.0, $xpath_two->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert" and @data-ran-booster-save-level-error and not(@data-ran-booster-field-summary-only)]//ul[@data-ran-booster-field-error-summary])' ) );
+		self::assertSame( 2.0, $xpath_two->evaluate( 'count(//ul[@data-ran-booster-field-error-summary]/li/a)' ) );
+		self::assertSame( 1.0, $xpath_two->evaluate( 'count(//p[@id="ran-booster-history-rows-error" and not(@hidden)])' ) );
+		self::assertSame( 1.0, $xpath_two->evaluate( 'count(//p[@id="ran-booster-max-download-mib-error" and not(@hidden)])' ) );
 	}
 
 	public function test_enhanced_general_save_reports_only_full_success(): void {

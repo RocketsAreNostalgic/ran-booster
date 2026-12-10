@@ -1150,6 +1150,7 @@
 				});
 		};
 
+		let syncingReleasesBlock = false;
 		const setReleasesBlocked = function (blocked) {
 			const tab = form.querySelector(
 				'[data-ran-booster-source-choice="release_asset"]'
@@ -1158,42 +1159,53 @@
 				return;
 			}
 			if (blocked) {
-				if (tab.getAttribute('aria-pressed') === 'true') {
-					form.querySelector(
-						'[data-ran-booster-source-choice="branch"]'
-					)?.click?.();
-				}
-				const description = tab.querySelector(
-					'[data-ran-booster-source-description]'
-				);
-				if (
-					description &&
-					tab.getAttribute('data-ran-booster-connect-blocked') !== '1'
-				) {
-					releasesDescription = description.textContent;
-					description.textContent =
-						type === 'theme'
-							? __(
-									"Connect first, then switch to Releases on the theme's page.",
-									'ran-booster'
-								)
-							: __(
-									"Connect first, then switch to Releases on the plugin's page.",
-									'ran-booster'
-								);
-				}
-				tab.setAttribute('aria-disabled', 'true');
-				tab.setAttribute('data-ran-booster-connect-blocked', '1');
-				const badge = tab.querySelector(
-					'[data-ran-booster-source-badge]'
-				);
-				if (badge) {
-					const notice = doc.createElement('span');
-					notice.className =
-						'ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent';
-					notice.textContent = __('After connecting', 'ran-booster');
-					badge.replaceChildren(notice);
-					badge.hidden = false;
+				syncingReleasesBlock = true;
+				try {
+					if (tab.getAttribute('aria-pressed') === 'true') {
+						form.querySelector(
+							'[data-ran-booster-source-choice="branch"]'
+						)?.click?.();
+					}
+					const description = tab.querySelector(
+						'[data-ran-booster-source-description]'
+					);
+					if (description) {
+						if (
+							tab.getAttribute(
+								'data-ran-booster-connect-blocked'
+							) !== '1'
+						) {
+							releasesDescription = description.textContent;
+						}
+						description.textContent =
+							type === 'theme'
+								? __(
+										"Connect first, then switch to Releases on the theme's page.",
+										'ran-booster'
+									)
+								: __(
+										"Connect first, then switch to Releases on the plugin's page.",
+										'ran-booster'
+									);
+					}
+					tab.setAttribute('aria-disabled', 'true');
+					tab.setAttribute('data-ran-booster-connect-blocked', '1');
+					const badge = tab.querySelector(
+						'[data-ran-booster-source-badge]'
+					);
+					if (badge) {
+						const notice = doc.createElement('span');
+						notice.className =
+							'ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent';
+						notice.textContent = __(
+							'After connecting',
+							'ran-booster'
+						);
+						badge.replaceChildren(notice);
+						badge.hidden = false;
+					}
+				} finally {
+					syncingReleasesBlock = false;
 				}
 			} else if (
 				tab.getAttribute('data-ran-booster-connect-blocked') === '1'
@@ -1475,6 +1487,22 @@
 		form.addEventListener(
 			'change',
 			function () {
+				const mode = connectMode(
+					select.selectedOptions ? select.selectedOptions[0] : null
+				);
+				if (mode !== '') {
+					setReleasesBlocked(true);
+				}
+			},
+			{ signal }
+		);
+
+		form.addEventListener(
+			'ran-booster:install-summary-sync',
+			function () {
+				if (syncingReleasesBlock) {
+					return;
+				}
 				const mode = connectMode(
 					select.selectedOptions ? select.selectedOptions[0] : null
 				);

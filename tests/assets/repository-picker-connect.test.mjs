@@ -341,6 +341,12 @@ function buildConnectDom({ preListeners = () => {} } = {}) {
 	form.appendChild(providerInput);
 	form.appendChild(status);
 
+	const branchTab = new FakeNode('button', {
+		'data-ran-booster-source-choice': 'branch',
+		'aria-pressed': 'true',
+	});
+	form.appendChild(branchTab);
+
 	const releaseTab = new FakeNode('button', {
 		'data-ran-booster-source-choice': 'release_asset',
 	});
@@ -418,7 +424,9 @@ function buildConnectDom({ preListeners = () => {} } = {}) {
 		form,
 		select,
 		status,
+		branchTab,
 		releaseTab,
+		releaseDesc,
 		releaseBadge,
 		lookups,
 		announcements,
@@ -521,4 +529,56 @@ test('initConnectSelect replaces any existing lookup match notice instead of app
 			.length,
 		0
 	);
+});
+
+test('initConnectSelect keeps Releases blocked and restores Branch when async release discovery finishes', () => {
+	const dom = buildConnectDom();
+	let branchClicks = 0;
+	dom.branchTab.click = () => {
+		branchClicks += 1;
+		dom.branchTab.setAttribute('aria-pressed', 'true');
+		dom.releaseTab.setAttribute('aria-pressed', 'false');
+		// Mirror release-management re-emitting install-summary-sync when Branch is selected.
+		dom.form.dispatchEvent(
+			new dom.FakeEvent('ran-booster:install-summary-sync', {
+				bubbles: true,
+			})
+		);
+	};
+
+	dom.select.value = 'widget/widget.php';
+	dom.select.dispatchEvent(new dom.FakeEvent('change', { bubbles: true }));
+	assert.equal(dom.releaseTab.getAttribute('aria-disabled'), 'true');
+	assert.equal(
+		dom.releaseDesc.textContent,
+		"Connect first, then switch to Releases on the plugin's page."
+	);
+	assert.equal(dom.releaseBadge.children[0]?.textContent, 'After connecting');
+
+	// Simulate async release discovery unblocking and auto-selecting Releases.
+	dom.releaseTab.removeAttribute('aria-disabled');
+	dom.releaseTab.setAttribute('aria-pressed', 'true');
+	dom.branchTab.setAttribute('aria-pressed', 'false');
+	dom.releaseDesc.textContent = 'Latest eligible release: v1.2.0';
+	dom.releaseBadge.children[0].textContent = 'Selected';
+	dom.form.dispatchEvent(
+		new dom.FakeEvent('ran-booster:install-summary-sync', {
+			bubbles: true,
+		})
+	);
+
+	assert.equal(branchClicks, 1);
+	assert.equal(dom.branchTab.getAttribute('aria-pressed'), 'true');
+	assert.equal(dom.releaseTab.getAttribute('aria-pressed'), 'false');
+	assert.equal(dom.releaseTab.getAttribute('aria-disabled'), 'true');
+	assert.equal(
+		dom.releaseTab.getAttribute('data-ran-booster-connect-blocked'),
+		'1'
+	);
+	assert.equal(
+		dom.releaseDesc.textContent,
+		"Connect first, then switch to Releases on the plugin's page."
+	);
+	assert.equal(dom.releaseBadge.hidden, false);
+	assert.equal(dom.releaseBadge.children[0]?.textContent, 'After connecting');
 });

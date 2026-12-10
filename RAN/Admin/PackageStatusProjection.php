@@ -1140,7 +1140,8 @@ final class PackageStatusProjection {
 		bool $package_paused,
 		array $package_return_args = array(),
 		?array $submitted_package = null,
-		?string $repository_branch_check_outcome = null
+		?string $repository_branch_check_outcome = null,
+		bool $repository_identity_conflict = false
 	): array {
 		$provider_options      = is_array( $package_provider_settings['providers'] ?? null ) ? $package_provider_settings['providers'] : array();
 		$default_provider_code = is_string( $package_provider_settings['default_provider'] ?? null ) ? $package_provider_settings['default_provider'] : '';
@@ -1210,6 +1211,11 @@ final class PackageStatusProjection {
 
 		$readiness            = self::readiness( $package, $selected_provider_option );
 		$provider_unavailable = ! $readiness['provider_available'];
+		$provider_label       = ! $provider_unavailable
+			&& is_string( $selected_provider_option['label'] ?? null )
+			&& '' !== trim( $selected_provider_option['label'] )
+			? trim( $selected_provider_option['label'] )
+			: trim( $stored_provider_code );
 		$release_managed      = PackageSource::RELEASE_ASSET === $package->get_source();
 		$mutation_available   = $readiness['provider_can_deploy'];
 
@@ -1260,7 +1266,9 @@ final class PackageStatusProjection {
 		$stored_repository_url_base = is_string( $selected_provider_option['repository_url_base'] ?? null )
 			? $selected_provider_option['repository_url_base']
 			: '';
-		$repository_url             = $stored_repository_url_base . ltrim( (string) $package->get_repository(), '/' );
+		$repository_url             = '' !== trim( $stored_repository_url_base )
+			? $stored_repository_url_base . ltrim( (string) $package->get_repository(), '/' )
+			: '';
 		$admin_url                  = $package_view->get_admin_url();
 		$encoded_return_args        = array_map( 'rawurlencode', $package_return_args );
 		$install_another_url        = add_query_arg(
@@ -1439,12 +1447,20 @@ final class PackageStatusProjection {
 		$edit_readiness_reasons          = is_array( $edit_readiness_repository['reason_codes'] ?? null )
 			? $edit_readiness_repository['reason_codes']
 			: array();
-		$edit_readiness_repository_id    = AdminRoutes::repository_id( $edit_readiness_repository['repository_id'] ?? null );
+		$edit_identity_conflict          = $repository_identity_conflict
+			|| in_array( 'repository_identity_conflict', $edit_readiness_reasons, true )
+			|| ( is_array( $package_branch_readiness['identity_conflicts'] ?? null )
+				&& array() !== $package_branch_readiness['identity_conflicts'] );
+		$edit_readiness_repository_id    = $edit_identity_conflict
+			? ''
+			: AdminRoutes::repository_id( $edit_readiness_repository['repository_id'] ?? null );
 		$edit_push_repository_id         = '' !== $edit_readiness_repository_id
 			? $edit_readiness_repository_id
-			: ( ! in_array( 'repository_identity_conflict', $edit_readiness_reasons, true )
+			: ( ! $edit_identity_conflict
 				? (string) ( $package->get_provider_repository_id() ?? '' )
 				: '' );
+		$package_repository_detail_url   = PackagePagePresenter::repository_detail_url( $admin_url, $stored_provider_code, $edit_push_repository_id, ! $provider_unavailable );
+		$package_provider_settings_url   = PackagePagePresenter::provider_settings_url( $admin_url, $stored_provider_code, ! $provider_unavailable );
 		$package_push_setup_url          = $package_awaiting_first_push
 			? PackagePagePresenter::push_to_deploy_url( $admin_url, $stored_provider_code, $edit_push_repository_id, ! $provider_unavailable )
 			: null;
@@ -1482,6 +1498,7 @@ final class PackageStatusProjection {
 			'provider_repository_identity_source' => $identity_source,
 			'selected_provider_option'            => $selected_provider_option,
 			'provider_unavailable'                => $provider_unavailable,
+			'provider_label'                      => $provider_label,
 			'release_managed'                     => $release_managed,
 			'package_mutation_available'          => $mutation_available,
 			'repository_branch_check_outcome'     => $branch_check_outcome,
@@ -1527,6 +1544,8 @@ final class PackageStatusProjection {
 			'automation_summary'                  => self::policy_label( $package->get_deployment_policy() ),
 			'package_awaiting_first_push'         => $package_awaiting_first_push,
 			'package_push_setup_url'              => $package_push_setup_url,
+			'package_repository_detail_url'       => $package_repository_detail_url,
+			'package_provider_settings_url'       => $package_provider_settings_url,
 			'readiness'                           => $readiness,
 		);
 	}

@@ -630,7 +630,7 @@ final class RepositoryDetailRenderer {
 			<?php if ( 'post' === ( $action['type'] ?? null ) ) { ?>
 				<form method="post" action="<?php echo esc_url( (string) ( $action['url'] ?? '' ) ); ?>">
 				<?php foreach ( is_array( $action['hidden'] ?? null ) ? $action['hidden'] : array() as $name => $value ) { ?>
-					<input type="hidden" name="<?php echo esc_attr( (string) $name ); ?>" value="<?php echo esc_attr( (string) $value ); ?>">
+					<input type="hidden" name="<?php echo esc_attr( (string) $name ); ?>" value="<?php echo htmlspecialchars( (string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like hidden action values such as my-plugin/a&amp;b.php or repo&#65;id survive browser attribute round-trip. ?>">
 				<?php } ?>
 					<button type="submit" class="<?php echo esc_attr( ButtonClasses::secondary() ); ?>"<?php disabled( true === ( $action['disabled'] ?? false ) ); ?><?php echo '' !== $described_by ? ' aria-describedby="' . esc_attr( $described_by ) . '"' : ''; ?>><?php echo esc_html( (string) ( $action['label'] ?? '' ) ); ?></button>
 				</form>

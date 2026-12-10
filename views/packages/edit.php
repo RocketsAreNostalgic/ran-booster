@@ -262,7 +262,7 @@ if ( count( $package_field_errors ) > 1 ) {
 							<input type="hidden" name="_ran_booster_reinstall_nonce" value="<?php echo esc_attr( wp_create_nonce( $package_view->get_action( 'update' ) ) ); ?>">
 						<?php } ?>
 						<input type="hidden" name="ran_booster[action]" value="<?php echo esc_attr( $package_view->get_action( 'edit' ) ); ?>">
-						<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo esc_attr( $identifier_value ); ?>">
+						<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo htmlspecialchars( $identifier_value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like package identifiers such as my-plugin/a&amp;b.php or repo&#65;id survive browser attribute round-trip. ?>">
 						<?php require __DIR__ . '/expected-package.php'; ?>
 						<?php $escaped_provider_repository_id = htmlspecialchars( $provider_repository_id, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); ?>
 						<input type="hidden" name="ran_booster[provider_repository_id]" class="ran-booster-provider-repository-id-input" value="<?php echo $escaped_provider_repository_id; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like opaque repository IDs such as repo&amp;id or repo&#65;id survive browser attribute round-trip. ?>">

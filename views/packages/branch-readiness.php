@@ -406,7 +406,7 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 							'source_view' => 'branch',
 						) + $repository_branch_check_args + ( $package_return_args ?? array() ) as $check_field => $check_value ) {
 							?>
-							<input type="hidden" name="<?php echo esc_attr( (string) $check_field ); ?>" value="<?php echo esc_attr( (string) $check_value ); ?>">
+							<input type="hidden" name="<?php echo esc_attr( (string) $check_field ); ?>" value="<?php echo htmlspecialchars( (string) $check_value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like query parameters such as my-plugin/a&amp;b.php or repo&#65;id survive browser attribute round-trip. ?>">
 						<?php } ?>
 						<button
 						type="submit"

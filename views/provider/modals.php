@@ -118,9 +118,9 @@ if ( $has_credential_settings && ! $credentials_read_only ) {
 						<input type="hidden" name="ran_booster[return_repository]" value="<?php echo esc_attr( $access_return_repository ); ?>">
 					<?php } ?>
 					<?php if ( '' !== $access_return_relink ) { ?>
-						<input type="hidden" name="ran_booster[return_relink]" value="<?php echo esc_attr( $access_return_relink ); ?>">
+						<input type="hidden" name="ran_booster[return_relink]" value="<?php echo htmlspecialchars( $access_return_relink, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like package identifiers such as my-plugin/a&amp;b.php or repo&#65;id survive browser attribute round-trip. ?>">
 					<?php } elseif ( '' !== $access_return_connect ) { ?>
-						<input type="hidden" name="ran_booster[return_connect]" value="<?php echo esc_attr( $access_return_connect ); ?>">
+						<input type="hidden" name="ran_booster[return_connect]" value="<?php echo htmlspecialchars( $access_return_connect, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like package identifiers such as my-plugin/a&amp;b.php or repo&#65;id survive browser attribute round-trip. ?>">
 					<?php } ?>
 				<?php } ?>
 				<?php if ( '' !== $provider_trust_notice ) { ?>

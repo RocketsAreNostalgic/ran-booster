@@ -322,6 +322,7 @@ function buildCreateSubmitHarness({
 		let activeInspectBusy = null;
 		let lastClickedInstallButton = null;
 		let requestSequence = 0;
+		let installInspectSequence = 0;
 		let selectedRelease = {
 			id: '42',
 			tag: 'v1.2.3',
@@ -367,6 +368,7 @@ function buildCreateSubmitHarness({
 			selectedDeploymentPolicy,
 			chooseBranch,
 			handlePageShow,
+			requestSequence: () => requestSequence,
 		};
 	`
 	);
@@ -675,7 +677,7 @@ test('pageshow (bfcache / Back) restores busy buttons, form state, and transient
 	});
 	assert.equal(env.submissions.length, 2);
 
-	// Persisted pageshow invalidates an in-flight 2-step inspection so its late resolution does not POST.
+	// Persisted pageshow invalidates an in-flight 2-step inspection without breaking an active discovery request.
 	let resolveInspect;
 	const pendingInspect = new Promise((resolve) => {
 		resolveInspect = resolve;
@@ -692,9 +694,18 @@ test('pageshow (bfcache / Back) restores busy buttons, form state, and transient
 		stopImmediatePropagation() {},
 		submitter: twoStep.submitButton,
 	});
+	const discoverySequenceBeforeBack = twoStep.harness.requestSequence();
 	assert.equal(twoStep.submitButton.disabled, true);
 	twoStep.harness.handlePageShow({ persisted: true });
 	assert.equal(twoStep.submitButton.disabled, false);
+	assert.equal(
+		twoStep.attrs.get('data-ran-booster-release-install-blocked'),
+		'0'
+	);
+	assert.equal(
+		twoStep.harness.requestSequence(),
+		discoverySequenceBeforeBack
+	);
 	resolveInspect({
 		successful: true,
 		code: 'release_ready',

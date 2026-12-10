@@ -7538,6 +7538,7 @@ function initializeCreateReleaseWorkflow() {
 		'[data-ran-booster-advanced-source-summary]'
 	);
 	let requestSequence = 0;
+	let installInspectSequence = 0;
 	let selectedRelease = null;
 	let userSelectedReleaseId = '';
 	let loadedCandidates = [];
@@ -9055,11 +9056,17 @@ function initializeCreateReleaseWorkflow() {
 			if (!pageShowEvent?.persisted) {
 				return;
 			}
-			if (typeof requestSequence !== 'undefined') {
-				requestSequence += 1;
+			if (typeof installInspectSequence !== 'undefined') {
+				installInspectSequence += 1;
 			}
 			restoreForm();
 			clearTransientFields();
+			if (
+				typeof setReleaseInstallBlocked === 'function' &&
+				typeof releaseSelected !== 'undefined'
+			) {
+				setReleaseInstallBlocked(releaseSelected && !selectedRelease);
+			}
 		}
 		function restoreOnCancel(requestEvent) {
 			const target = requestEvent.detail?.elt || requestEvent.target;
@@ -9490,12 +9497,20 @@ function initializeCreateReleaseWorkflow() {
 		);
 		activeInspectBusy = busy;
 		const sequence = ++requestSequence;
+		const inspectSequence =
+			typeof installInspectSequence !== 'undefined'
+				? ++installInspectSequence
+				: 0;
 		try {
 			const response = await request('inspect', {
 				release_id: selectedRelease.id,
 				release_tag: selectedRelease.tag,
 			});
-			if (sequence !== requestSequence) {
+			if (
+				sequence !== requestSequence ||
+				(typeof installInspectSequence !== 'undefined' &&
+					inspectSequence !== installInspectSequence)
+			) {
 				if (activeInspectBusy === busy) {
 					busy.restore();
 					activeInspectBusy = null;
@@ -9541,7 +9556,11 @@ function initializeCreateReleaseWorkflow() {
 			installInFlight = false;
 			showCandidateUnavailable(response.code, response.data);
 		} catch {
-			if (sequence === requestSequence) {
+			if (
+				sequence === requestSequence &&
+				(typeof installInspectSequence === 'undefined' ||
+					inspectSequence === installInspectSequence)
+			) {
 				busy.restore();
 				activeInspectBusy = null;
 				installInFlight = false;
@@ -9729,7 +9748,7 @@ function initializeCreateReleaseWorkflow() {
 			cleanupCreateWorkflow();
 			return;
 		}
-		requestSequence += 1;
+		installInspectSequence += 1;
 		activeInstallRestore?.();
 		if (activeInspectBusy) {
 			activeInspectBusy.restore();
@@ -9738,6 +9757,7 @@ function initializeCreateReleaseWorkflow() {
 		installInFlight = false;
 		submittingProspectiveInstall = false;
 		handoffSubmitPending = false;
+		setReleaseInstallBlocked(releaseSelected && !selectedRelease);
 		const staleMode = form.querySelector?.(
 			'input[name="ran_booster_release_install_mode"]'
 		);

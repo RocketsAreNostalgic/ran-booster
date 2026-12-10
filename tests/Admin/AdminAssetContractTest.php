@@ -2636,7 +2636,8 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertSame( 2, substr_count( $danger_zone, 'name="ran_booster[expected_source_revision]"' ) );
 		self::assertStringContainsString( "\$package_view->get_action( 'unlink' )", $danger_zone );
 		self::assertStringContainsString( "\$package_view->get_action( 'unlink-delete' )", $danger_zone );
-		self::assertStringContainsString( 'disabled data-ran-booster-package-removal-submit', $danger_zone );
+		self::assertSame( 2, substr_count( $danger_zone, 'data-ran-booster-package-removal-submit' ) );
+		self::assertStringNotContainsString( 'disabled data-ran-booster-package-removal-submit', $danger_zone );
 
 		self::assertStringContainsString( 'grid-column: 2;', $css );
 		self::assertStringContainsString( '.ran-booster-package-danger-zone {', $css );

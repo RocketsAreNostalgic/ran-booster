@@ -162,6 +162,32 @@ test('package-removal initialization is idempotent', () => {
 	assert.equal(fixture.form.dataset.ranBoosterPackageRemovalBound, 'true');
 });
 
+test('danger-zone markup avoids hardcoded disabled on submit buttons while JS progressively gates unchecked forms', () => {
+	const view = fs.readFileSync(
+		new URL('../../views/packages/danger-zone.php', import.meta.url),
+		'utf8'
+	);
+	const buttons =
+		view.match(
+			/<button\b(?:(?!<\/button>)[\s\S])*?data-ran-booster-package-removal-submit(?:(?!<\/button>)[\s\S])*?>/g
+		) || [];
+	assert.equal(buttons.length, 2);
+	for (const tag of buttons) {
+		assert.doesNotMatch(tag, /\sdisabled(?:\s|=|>)/);
+	}
+
+	const preChecked = removalForm();
+	preChecked.confirmation.checked = true;
+	const unchecked = removalForm();
+	const initialize = loadFunction('initConfirmedPackageRemovals')(
+		environment([preChecked, unchecked])
+	);
+	initialize();
+
+	assert.equal(preChecked.submit.disabled, false);
+	assert.equal(unchecked.submit.disabled, true);
+});
+
 function readoptFixture({ hydrated = true } = {}) {
 	const linkListeners = [];
 	const link = {

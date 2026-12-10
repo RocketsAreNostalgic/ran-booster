@@ -1110,7 +1110,9 @@ final class RepeatPackageViewTest extends TestCase {
 		);
 		self::assertSame( 2, substr_count( $danger_zone, 'name="ran_booster[expected_source_revision]" value="1"' ) );
 		self::assertSame( 2, substr_count( $danger_zone, 'name="ran_booster[confirm_package_removal]" value="1" required' ) );
-		self::assertSame( 2, substr_count( $danger_zone, 'disabled data-ran-booster-package-removal-submit' ) );
+		self::assertSame( 2, substr_count( $danger_zone, 'data-ran-booster-package-removal-submit' ) );
+		self::assertSame( 0, substr_count( $danger_zone, 'disabled data-ran-booster-package-removal-submit' ) );
+		self::assertSame( 0, preg_match( '/<button\b[^>]*data-ran-booster-package-removal-submit[^>]*\bdisabled\b|<button\b[^>]*\bdisabled\b[^>]*data-ran-booster-package-removal-submit/', $danger_zone ) );
 		self::assertStringContainsString(
 			'name="ran_booster[' . $package_view->get_identifier_field() . ']" value="' . $package->get_identifier() . '"',
 			$danger_zone

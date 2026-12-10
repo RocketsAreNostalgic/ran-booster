@@ -24,7 +24,7 @@ if ( ! defined( 'WPINC' ) ) {
 	die;
 }
 
-$field               = static function ( string $key ) use ( $general_settings ): array {
+$field                  = static function ( string $key ) use ( $general_settings ): array {
 	return $general_settings[ $key ] ?? array(
 		'value'  => 0,
 		'source' => 'default',
@@ -32,8 +32,21 @@ $field               = static function ( string $key ) use ( $general_settings )
 		'error'  => 'unavailable',
 	);
 };
-$field_error         = static function ( string $key ) use ( $general_errors, $field ): ?string {
+$numeric_error_messages = array(
+	'history_rows'       => __( 'Enter a whole number from 200 to 100,000.', 'ran-booster' ),
+	'history_days'       => __( 'Enter a whole number from 1 to 365.', 'ran-booster' ),
+	'max_download_bytes' => __( 'Enter a number from 1 to under 512 MiB.', 'ran-booster' ),
+);
+$numeric_fields         = array(
+	'history_rows'       => array( 'ran-booster-history-rows', 'ran-booster-history-rows-error', 'ran-booster-history-help', __( 'Maximum records', 'ran-booster' ) ),
+	'history_days'       => array( 'ran-booster-history-days', 'ran-booster-history-days-error', 'ran-booster-history-help', __( 'Retention days', 'ran-booster' ) ),
+	'max_download_bytes' => array( 'ran-booster-max-download-mib', 'ran-booster-max-download-mib-error', 'ran-booster-max-download-mib-help', __( 'Maximum repository ZIP download (MiB)', 'ran-booster' ) ),
+);
+$field_error            = static function ( string $key ) use ( $general_errors, $field, $numeric_error_messages ): ?string {
 	$value = $general_errors[ $key ] ?? $field( $key )['error'];
+	if ( isset( $numeric_error_messages[ $key ] ) && __( 'Enter a valid value within the displayed limits.', 'ran-booster' ) === $value ) {
+		return $numeric_error_messages[ $key ];
+	}
 	return match ( $value ) {
 		'invalid_code' => __( 'The configured value is invalid. Correct the named constant; runtime safety restrictions still apply.', 'ran-booster' ),
 		'invalid_saved' => __( 'The saved preference is invalid. Booster is using its safe fallback.', 'ran-booster' ),
@@ -41,6 +54,19 @@ $field_error         = static function ( string $key ) use ( $general_errors, $f
 		'address_changed' => null,
 		default => is_string( $value ) && '' !== $value ? $value : null,
 	};
+};
+$first_invalid_numeric  = null;
+foreach ( array_keys( $numeric_fields ) as $numeric_key ) {
+	if ( ! $field( $numeric_key )['locked'] && array_key_exists( $numeric_key, $general_errors ) && null !== $field_error( $numeric_key ) ) {
+		$first_invalid_numeric = $numeric_key;
+		break;
+	}
+}
+$render_numeric_indicator = static function ( string $key ) use ( $field_error, $numeric_fields ): void {
+	$error = $field_error( $key );
+	?>
+	<p id="<?php echo esc_attr( $numeric_fields[ $key ][1] ); ?>" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="<?php echo esc_attr( $key ); ?>"<?php echo null === $error ? ' hidden' : ''; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php echo esc_html( $error ?? '' ); ?></span></p>
+	<?php
 };
 $value               = static function ( string $key ) use ( $general_attempted, $field ): string {
 	$attempted = $general_attempted[ $key ] ?? null;
@@ -135,21 +161,41 @@ foreach ( array( 'history_rows', 'history_days', 'max_download_bytes' ) as $nume
 	}
 }
 /** @param string $scope Fixed Core-owned preference group. */
-$open_scope = static function ( string $scope ) use ( $general_tokens, $general_feedback, $general_save_succeeded, $general_failed_scope, $general_scope, $github_visibility, $field, $field_error, $general_errors, $global_failure, $mib_value, $download_bytes, $numeric_baseline ): void {
-	$failed = ( $general_scope === $scope && false === $general_save_succeeded ) || $general_failed_scope === $scope;
-	$fields = match ( $scope ) {
+$open_scope = static function ( string $scope ) use ( $general_tokens, $general_feedback, $general_save_succeeded, $general_failed_scope, $general_scope, $github_visibility, $field, $field_error, $general_errors, $global_failure, $mib_value, $download_bytes, $numeric_baseline, $numeric_fields ): void {
+	$failed     = ( $general_scope === $scope && false === $general_save_succeeded ) || $general_failed_scope === $scope;
+	$is_numeric = 'numeric' === $scope;
+	$fields     = match ( $scope ) {
 		'hide_github' => array( 'hide_github' => array( 'ran-booster-hide-github-error', __( 'Hide GitHub UI', 'ran-booster' ) ) ),
 		'self_update_discovery' => array( 'self_update_discovery' => array( 'ran-booster-self-update-discovery-error', __( 'Check for Core updates', 'ran-booster' ) ) ),
 		'branch_sources' => array( 'branch_sources' => array( 'ran-booster-branch-sources-error', __( 'Allow branch sources', 'ran-booster' ) ) ),
-		default => array(
-			'history_rows'       => array( 'ran-booster-history-rows-error', __( 'Maximum records', 'ran-booster' ) ),
-			'history_days'       => array( 'ran-booster-history-days-error', __( 'Retention days', 'ran-booster' ) ),
-			'max_download_bytes' => array( 'ran-booster-max-download-mib-error', __( 'Maximum repository ZIP download (MiB)', 'ran-booster' ) ),
-		),
+		default => array(),
 	};
-	$has_error = $failed;
-	foreach ( $fields as $field_key => $_presentation ) {
-		$has_error = $has_error || null !== $field_error( $field_key );
+	$numeric_error_items       = array();
+	$numeric_has_request_error = false;
+	if ( $is_numeric ) {
+		foreach ( $numeric_fields as $field_key => $presentation ) {
+			$message = $field_error( $field_key );
+			if ( null !== $message ) {
+				$numeric_error_items[]     = array(
+					'input_id' => $presentation[0],
+					'label'    => $presentation[3],
+					'message'  => $message,
+				);
+				$numeric_has_request_error = $numeric_has_request_error || array_key_exists( $field_key, $general_errors );
+			}
+		}
+		$numeric_summary = count( $numeric_error_items ) > 1;
+		$has_error       = $numeric_summary || ( $failed && array() === $numeric_error_items );
+		$notice_primary  = $failed && '' !== (string) ( $general_feedback ?? '' )
+			? (string) $general_feedback
+			: ( $numeric_summary ? __( 'Review the highlighted fields before saving.', 'ran-booster' ) : '' );
+	} else {
+		$numeric_summary = false;
+		$has_error       = $failed;
+		foreach ( $fields as $field_key => $_presentation ) {
+			$has_error = $has_error || null !== $field_error( $field_key );
+		}
+		$notice_primary = $failed ? ( $general_feedback ?? '' ) : '';
 	}
 	?>
 	<div id="ran-booster-general-<?php echo esc_attr( $scope ); ?>" data-ran-booster-general-scope="<?php echo esc_attr( $scope ); ?>"<?php echo ! empty( $general_save_succeeded ) ? ' data-ran-booster-general-saved' : ''; ?>>
@@ -157,17 +203,24 @@ $open_scope = static function ( string $scope ) use ( $general_tokens, $general_
 	if ( 'self_update_discovery' === $scope ) {
 		?>
 		<form id="ran-booster-check-core-updates" method="post" action="<?php echo esc_url( admin_url( 'admin.php?page=ran-booster-settings' ) ); ?>"><?php \RAN\Admin\Component\NonceField::print( 'ran-booster-check-core-updates' ); ?><input type="hidden" name="ran_booster[action]" value="check-core-updates"></form><?php } ?>
-	<form method="post" action="<?php echo esc_url( admin_url( 'admin.php?page=ran-booster-settings#ran-booster-general-' . $scope ) ); ?>" class="ran-booster-settings__general-form" data-ran-booster-general-form data-ran-booster-settings-scope="<?php echo esc_attr( $scope ); ?>" data-ran-booster-confirmed="<?php echo esc_attr( 'numeric' === $scope ? '' : ( $field( $scope )['value'] && ( 'hide_github' !== $scope || $github_visibility['eligible'] ) ? '1' : '0' ) ); ?>" data-ran-booster-baseline="<?php echo esc_attr( (string) wp_json_encode( $numeric_baseline ) ); ?>" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-general-<?php echo esc_attr( $scope ); ?>-error" hx-post="<?php echo esc_url( admin_url( 'admin.php?page=ran-booster-settings' ) ); ?>" hx-target="#ran-booster-general-<?php echo esc_attr( $scope ); ?>" hx-swap="outerHTML show:none" hx-sync="this:drop" hx-request='{"timeout":30000}'>
+	<form method="post" action="<?php echo esc_url( admin_url( 'admin.php?page=ran-booster-settings#ran-booster-general-' . $scope ) ); ?>" class="ran-booster-settings__general-form"<?php echo $is_numeric ? ' novalidate' : ''; ?> data-ran-booster-general-form data-ran-booster-settings-scope="<?php echo esc_attr( $scope ); ?>" data-ran-booster-confirmed="<?php echo esc_attr( $is_numeric ? '' : ( $field( $scope )['value'] && ( 'hide_github' !== $scope || $github_visibility['eligible'] ) ? '1' : '0' ) ); ?>" data-ran-booster-baseline="<?php echo esc_attr( (string) wp_json_encode( $numeric_baseline ) ); ?>" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-general-<?php echo esc_attr( $scope ); ?>-error" hx-post="<?php echo esc_url( admin_url( 'admin.php?page=ran-booster-settings' ) ); ?>" hx-target="#ran-booster-general-<?php echo esc_attr( $scope ); ?>" hx-swap="outerHTML show:none" hx-sync="this:drop" hx-request='{"timeout":30000}'>
 		<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-save-general-settings' ); ?>
 		<input type="hidden" name="ran_booster[action]" value="save-general-settings">
 		<input type="hidden" name="ran_booster[scope]" value="<?php echo esc_attr( $scope ); ?>">
 		<input type="hidden" name="ran_booster[token]" value="<?php echo esc_attr( $general_tokens[ $scope ] ?? '' ); ?>">
-		<div id="ran-booster-general-<?php echo esc_attr( $scope ); ?>-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error data-ran-booster-ui-notice<?php echo $failed ? ' data-ran-booster-general-failed' : ''; ?><?php echo $failed && ! $global_failure ? ' role="alert" tabindex="-1"' : ''; ?><?php echo $has_error ? '' : ' hidden'; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><?php echo esc_html( $failed ? ( $general_feedback ?? '' ) : '' ); ?></p>
+		<div id="ran-booster-general-<?php echo esc_attr( $scope ); ?>-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error data-ran-booster-ui-notice<?php echo $failed ? ' data-ran-booster-general-failed' : ''; ?><?php echo $has_error && $failed && ! $global_failure ? ' role="alert" tabindex="-1"' : ''; ?><?php echo $has_error ? '' : ' hidden'; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><?php echo esc_html( $notice_primary ); ?></p>
 			<p data-ran-booster-ui-notice-detail<?php echo $failed ? '' : ' hidden'; ?>>
 			<?php
 			if ( $failed ) {
 				?>
-				<?php esc_html_e( 'Current saved value:', 'ran-booster' ); ?> <?php echo esc_html( 'numeric' === $scope ? sprintf( /* translators: 1: saved maximum records, 2: saved retention days, 3: saved download limit in MiB. */ __( 'Maximum records: %1$s; Retention days: %2$s; Download limit: %3$s MiB.', 'ran-booster' ), (string) $field( 'history_rows' )['value'], (string) $field( 'history_days' )['value'], $mib_value( $download_bytes ) ) : ( $field( $scope )['value'] ? __( 'On', 'ran-booster' ) : __( 'Off', 'ran-booster' ) ) ); ?><?php } ?></p>
+				<?php esc_html_e( 'Current saved value:', 'ran-booster' ); ?> <?php echo esc_html( $is_numeric ? sprintf( /* translators: 1: saved maximum records, 2: saved retention days, 3: saved download limit in MiB. */ __( 'Maximum records: %1$s; Retention days: %2$s; Download limit: %3$s MiB.', 'ran-booster' ), (string) $field( 'history_rows' )['value'], (string) $field( 'history_days' )['value'], $mib_value( $download_bytes ) ) : ( $field( $scope )['value'] ? __( 'On', 'ran-booster' ) : __( 'Off', 'ran-booster' ) ) ); ?><?php } ?></p>
+			<?php if ( $numeric_summary ) { ?>
+				<ul data-ran-booster-field-error-summary<?php echo $numeric_has_request_error ? ' data-ran-booster-ui-notice-request-field' : ''; ?>>
+					<?php foreach ( $numeric_error_items as $error_item ) { ?>
+						<li><a href="#<?php echo esc_attr( $error_item['input_id'] ); ?>"><?php echo esc_html( $error_item['label'] . ': ' . $error_item['message'] ); ?></a></li>
+					<?php } ?>
+				</ul>
+			<?php } ?>
 			<?php foreach ( $fields as $field_key => $presentation ) { ?>
 				<?php if ( null !== $field_error( $field_key ) ) { ?>
 					<p id="<?php echo esc_attr( $presentation[0] ); ?>" data-ran-booster-ui-notice-field<?php echo array_key_exists( $field_key, $general_errors ) ? ' data-ran-booster-ui-notice-request-field' : ''; ?>><?php echo esc_html( $presentation[1] . ': ' . $field_error( $field_key ) ); ?></p>
@@ -380,14 +433,16 @@ if ( 'all' === $general_scope ) {
 			<fieldset class="ran-booster-settings__group">
 				<legend><?php echo esc_html( $group_titles['history'] ); ?></legend>
 				<div class="ran-booster-settings__history-fields">
-					<div>
-				<p><label for="ran-booster-history-rows"><?php esc_html_e( 'Maximum records', 'ran-booster' ); ?></label><br><input id="ran-booster-history-rows" type="number" min="200" max="100000" step="1" name="ran_booster[preferences][history_rows]" value="<?php echo esc_attr( $value( 'history_rows' ) ); ?>"<?php disabled( $field( 'history_rows' )['locked'] ); ?><?php echo null === $field_error( 'history_rows' ) ? '' : ' aria-invalid="true" aria-describedby="ran-booster-history-rows-error"'; ?>></p>
+					<div class="ran-booster-settings-field">
+				<p><label for="ran-booster-history-rows"><?php esc_html_e( 'Maximum records', 'ran-booster' ); ?></label><br><input id="ran-booster-history-rows" type="number" min="200" max="100000" step="1" name="ran_booster[preferences][history_rows]" value="<?php echo esc_attr( $value( 'history_rows' ) ); ?>" data-error-target="ran-booster-history-rows-error" data-error-message="<?php echo esc_attr( $numeric_error_messages['history_rows'] ); ?>" data-field-label="<?php echo esc_attr( $numeric_fields['history_rows'][3] ); ?>" aria-describedby="<?php echo esc_attr( null === $field_error( 'history_rows' ) ? 'ran-booster-history-help' : 'ran-booster-history-rows-error ran-booster-history-help' ); ?>"<?php disabled( $field( 'history_rows' )['locked'] ); ?><?php echo null === $field_error( 'history_rows' ) ? '' : ' aria-invalid="true"'; ?><?php echo 'history_rows' === $first_invalid_numeric ? ' autofocus' : ''; ?>></p>
+						<?php $render_numeric_indicator( 'history_rows' ); ?>
 					</div>
-					<div>
-				<p><label for="ran-booster-history-days"><?php esc_html_e( 'Retention days', 'ran-booster' ); ?></label><br><input id="ran-booster-history-days" type="number" min="1" max="365" step="1" name="ran_booster[preferences][history_days]" value="<?php echo esc_attr( $value( 'history_days' ) ); ?>"<?php disabled( $field( 'history_days' )['locked'] ); ?><?php echo null === $field_error( 'history_days' ) ? '' : ' aria-invalid="true" aria-describedby="ran-booster-history-days-error"'; ?>></p>
+					<div class="ran-booster-settings-field">
+				<p><label for="ran-booster-history-days"><?php esc_html_e( 'Retention days', 'ran-booster' ); ?></label><br><input id="ran-booster-history-days" type="number" min="1" max="365" step="1" name="ran_booster[preferences][history_days]" value="<?php echo esc_attr( $value( 'history_days' ) ); ?>" data-error-target="ran-booster-history-days-error" data-error-message="<?php echo esc_attr( $numeric_error_messages['history_days'] ); ?>" data-field-label="<?php echo esc_attr( $numeric_fields['history_days'][3] ); ?>" aria-describedby="<?php echo esc_attr( null === $field_error( 'history_days' ) ? 'ran-booster-history-help' : 'ran-booster-history-days-error ran-booster-history-help' ); ?>"<?php disabled( $field( 'history_days' )['locked'] ); ?><?php echo null === $field_error( 'history_days' ) ? '' : ' aria-invalid="true"'; ?><?php echo 'history_days' === $first_invalid_numeric ? ' autofocus' : ''; ?>></p>
+						<?php $render_numeric_indicator( 'history_days' ); ?>
 					</div>
 				</div>
-				<p class="description"><?php esc_html_e( 'Lowering these values does not immediately delete protected records. Pruned records cannot be recovered.', 'ran-booster' ); ?></p>
+				<p id="ran-booster-history-help" class="description"><?php esc_html_e( 'Lowering these values does not immediately delete protected records. Pruned records cannot be recovered.', 'ran-booster' ); ?></p>
 				<?php
 				$render_configuration(
 					array(
@@ -397,11 +452,12 @@ if ( 'all' === $general_scope ) {
 				);
 				?>
 			</fieldset>
-			<fieldset class="ran-booster-settings__group">
+			<fieldset class="ran-booster-settings__group ran-booster-settings-field">
 				<legend><?php echo esc_html( $group_titles['download'] ); ?></legend>
-					<p><label for="ran-booster-max-download-mib"><?php esc_html_e( 'Maximum repository ZIP download (MiB)', 'ran-booster' ); ?></label><br><input id="ran-booster-max-download-mib" type="number" min="1" max="511.99999904632568359375" step="any" inputmode="decimal" name="ran_booster[preferences][max_download_mib]" value="<?php echo esc_attr( $download_mib_value ); ?>"<?php disabled( $field( 'max_download_bytes' )['locked'] ); ?><?php echo null === $field_error( 'max_download_bytes' ) ? '' : ' aria-invalid="true" aria-describedby="ran-booster-max-download-mib-error"'; ?>></p>
+					<p><label for="ran-booster-max-download-mib"><?php esc_html_e( 'Maximum repository ZIP download (MiB)', 'ran-booster' ); ?></label><br><input id="ran-booster-max-download-mib" type="number" min="1" max="511.99999904632568359375" step="any" inputmode="decimal" name="ran_booster[preferences][max_download_mib]" value="<?php echo esc_attr( $download_mib_value ); ?>" data-error-target="ran-booster-max-download-mib-error" data-error-message="<?php echo esc_attr( $numeric_error_messages['max_download_bytes'] ); ?>" data-field-label="<?php echo esc_attr( $numeric_fields['max_download_bytes'][3] ); ?>" aria-describedby="<?php echo esc_attr( null === $field_error( 'max_download_bytes' ) ? 'ran-booster-max-download-mib-help' : 'ran-booster-max-download-mib-error ran-booster-max-download-mib-help' ); ?>"<?php disabled( $field( 'max_download_bytes' )['locked'] ); ?><?php echo null === $field_error( 'max_download_bytes' ) ? '' : ' aria-invalid="true"'; ?><?php echo 'max_download_bytes' === $first_invalid_numeric ? ' autofocus' : ''; ?>></p>
+					<?php $render_numeric_indicator( 'max_download_bytes' ); ?>
 					<div class="ran-booster-popover-anchor">
-						<p class="description"><?php esc_html_e( 'Limits the compressed repository ZIP.', 'ran-booster' ); ?></p>
+						<p id="ran-booster-max-download-mib-help" class="description"><?php esc_html_e( 'Limits the compressed repository ZIP.', 'ran-booster' ); ?></p>
 						<?php
 						if ( null !== $branch_ceiling ) {
 							/* translators: 1: derived branch expansion ceiling in MiB, 2: exact ceiling in bytes. */

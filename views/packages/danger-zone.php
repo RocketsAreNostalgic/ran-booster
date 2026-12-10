@@ -41,7 +41,7 @@ $delete_description  = 'plugin' === $package_view->get_type()
 				<?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'I understand Booster will stop managing this %s.', 'ran-booster' ), $package_type_label ) ); ?>
 			</label>
 			<p class="description"><?php esc_html_e( 'The installed files and WordPress activation state are unchanged.', 'ran-booster' ); ?></p>
-			<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'outline' ) ); ?>" disabled data-ran-booster-package-removal-submit data-ran-booster-busy-label="<?php echo esc_attr( __( 'Stopping…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Stopping management. This can take a few seconds.', 'ran-booster' ) ); ?>">
+			<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'outline' ) ); ?>" data-ran-booster-package-removal-submit data-ran-booster-busy-label="<?php echo esc_attr( __( 'Stopping…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Stopping management. This can take a few seconds.', 'ran-booster' ) ); ?>">
 				<?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Stop managing %s', 'ran-booster' ), $package_type_label ) ); ?>
 			</button>
 			<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
@@ -60,7 +60,7 @@ $delete_description  = 'plugin' === $package_view->get_type()
 			<p class="description">
 				<?php echo esc_html( $delete_description ); ?>
 			</p>
-			<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) ); ?>" disabled data-ran-booster-package-removal-submit data-ran-booster-busy-label="<?php echo esc_attr( __( 'Deleting…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Removing the package. This can take a few seconds.', 'ran-booster' ) ); ?>">
+			<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) ); ?>" data-ran-booster-package-removal-submit data-ran-booster-busy-label="<?php echo esc_attr( __( 'Deleting…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Removing the package. This can take a few seconds.', 'ran-booster' ) ); ?>">
 				<?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Stop managing and delete %s', 'ran-booster' ), $package_type_label ) ); ?>
 			</button>
 			<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>

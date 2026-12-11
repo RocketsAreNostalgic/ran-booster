@@ -1358,7 +1358,7 @@ final class ReleaseManagementControls {
 						'ran-booster-package-mutation-error',
 						null,
 						$nonce,
-						static fn ( string $value, string $expected ): int|false => wp_verify_nonce( $value, $expected )
+						static fn (): false => false
 					);
 				}
 			}
@@ -2351,7 +2351,7 @@ final class ReleaseManagementControls {
 					'ran-booster-package-mutation-error',
 					null,
 					$nonce,
-					static fn ( string $value, string $expected ): int|false => wp_verify_nonce( $value, $expected )
+					static fn (): false => false
 				);
 			}
 			return $fallback;

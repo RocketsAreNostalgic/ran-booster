@@ -4,10 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Deployment;
 
-require_once dirname( __DIR__ ) . '/Support/ProviderCredentialDispatcherWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/WPError.php';
-require_once dirname( __DIR__ ) . '/Support/ProviderProfileAdminControllerWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/PackageOperationWordPressFunctions.php';
 require_once __DIR__ . '/PackageMutationGuardWordPressFunctions.php';
 
 use RAN\AbstractPackage;

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin\WebhookManagement;
 
-require_once dirname( __DIR__ ) . '/AdminViewWordPressFunctions.php';
 require_once __DIR__ . '/RepositoryWebhookManagementControlsWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/Support/WebhookManagementCapabilityProviders.php';
 
@@ -30,6 +29,8 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\CompleteWebhookManagementCapabilityProvider;
 use RAN\Tests\Support\UnnormalizedWebhookManagementCapabilityProvider;
+
+require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 
 final class RepositoryWebhookManagementControlsTest extends TestCase {
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
@@ -577,7 +578,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_enqueue_admin_assets_follows_translated_wordpress_menu_hook_prefix(): void {
-		require_once dirname( __DIR__, 2 ) . '/Support/PluginPageHooknameWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_test_plugin_page_hookname'] = static fn ( string $slug, string $parent_page ): string => 'ran-booster' === $parent_page ? 'propulseur_page_' . $slug : 'admin_page_' . $slug;
 
 		$registry = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );

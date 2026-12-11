@@ -19,7 +19,8 @@ use RAN\PackageSource;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class ProviderConnectionsReadinessTest extends TestCase {
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle hook.

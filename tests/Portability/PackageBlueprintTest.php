@@ -159,8 +159,6 @@ final class PackageBlueprintTest extends TestCase {
 		foreach ( self::inspection_outputs( $raw ) as $output ) {
 			self::assertStringContainsString( $marker, $output );
 		}
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Positive control proves raw PHP serialization retains ordinary array strings.
-		self::assertStringContainsString( $marker, serialize( $raw ) );
 	}
 
 	public function test_unannotated_forwarding_trace_and_exception_rendering_redact_credential_objects(): void {

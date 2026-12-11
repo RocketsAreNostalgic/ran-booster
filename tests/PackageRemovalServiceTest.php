@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests;
 
-require_once __DIR__ . '/Support/PackageOperationWordPressFunctions.php';
 require_once __DIR__ . '/Deployment/AttemptRepositoryDatabase.php';
-require_once __DIR__ . '/Support/PackageOperationGlobalWordPressFunctions.php';
 require_once __DIR__ . '/Support/RepositoryAdminWordPressFunctions.php';
 require_once __DIR__ . '/Support/WPError.php';
 require_once __DIR__ . '/Deployment/PackageMutationGuardWordPressFunctions.php';

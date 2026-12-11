@@ -65,11 +65,9 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 		require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
 		require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 		require_once dirname( __DIR__ ) . '/Deployment/DeploymentCoordinatorWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/PackageOperationWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
 		require_once dirname( __DIR__ ) . '/Support/WPError.php';
-		require_once dirname( __DIR__ ) . '/Logging/LoggingWordPressFunctions.php';
 
 		$this->database = new AttemptRepositoryDatabase();
 		$this->plugins  = $this->createMock( PluginRepository::class );
@@ -186,7 +184,7 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 	}
 
 	public function test_ordinary_ref_reaches_manual_admission_without_filesystem_execution(): void {
-		$this->configure( 'feature/token-cleanup', false );
+		$this->configure( 'feature/token-cleanup', false, allow_archive_preparation: true );
 		$this->seed_management();
 		$result = $this->coordinator->execute_manual( PackageOperation::from_input( 'update-plugin', $this->manual_request() ) );
 		self::assertSame( 'failed', $result['status'] );
@@ -241,7 +239,7 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 		);
 	}
 
-	private function configure( string $ref, bool $guard_activity = true ): void {
+	private function configure( string $ref, bool $guard_activity = true, bool $allow_archive_preparation = false ): void {
 		$this->package = Plugin::from_wp_array(
 			'example/example.php',
 			array(
@@ -268,7 +266,11 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 		$provider = $this->createMockForIntersectionOfInterfaces( array( RepositoryProvider::class, WebhookNormalizer::class ) );
 		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
 		$provider->method( 'get_provider_diagnostics' )->willReturn( $this->createStub( ProviderDiagnostics::class ) );
-		$provider->expects( self::never() )->method( 'prepare_archive' );
+		if ( $allow_archive_preparation ) {
+			$provider->expects( self::once() )->method( 'prepare_archive' )->willThrowException( new \RuntimeException( 'Isolated archive preparation is intentionally unavailable.' ) );
+		} else {
+			$provider->expects( self::never() )->method( 'prepare_archive' );
+		}
 		$provider->method( 'get_webhook_policy' )->willReturn( new InertWebhookPolicy( ProviderCode::parse( 'gh' ), array( 'x-fixture-signature' ) ) );
 		$provider->method( 'normalize_webhook' )->willReturn( WebhookEnvelope::events( new PushEvent( ProviderCode::parse( 'gh' ), 'owner/example', 'R_example', $ref, str_repeat( 'a', 40 ), 'delivery-840' ) ) );
 		self::assertInstanceOf( RepositoryProvider::class, $provider );

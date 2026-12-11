@@ -17,7 +17,8 @@ use RAN\Storage\ThemeRepository;
 use RAN\Theme;
 use RuntimeException;
 
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+
 require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
 require_once __DIR__ . '/../Activity/ActivityConnection.php';
 

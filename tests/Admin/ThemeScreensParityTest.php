@@ -43,7 +43,7 @@ final class ThemeScreensParityTest extends TestCase {
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
 		require_once dirname( __DIR__ ) . '/Support/WpThemeStub.php';
-		require_once __DIR__ . '/ThemeScreensParityGlobalWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		require_once __DIR__ . '/BoosterPluginRowWordPressFunctions.php';
 		require_once __DIR__ . '/BoosterPluginRowRuntimeFunctions.php';
 		require_once __DIR__ . '/ThemeScreensParityWordPressFunctions.php';
@@ -310,7 +310,7 @@ final class ThemeScreensParityTest extends TestCase {
 	}
 
 	public function test_dashboard_themes_create_prefills_connect_for_authorized_supported_theme_only(): void {
-		require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 		$dashboard = $this->routing_dashboard();
 
@@ -352,11 +352,11 @@ final class ThemeScreensParityTest extends TestCase {
 	}
 
 	public function test_themes_screen_failure_notice_matches_plugin_failure_row_semantics(): void {
-		require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
 		require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
 		require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
-		require_once __DIR__ . '/CredentialExpiryWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		require_once __DIR__ . '/BackgroundDeploymentFailureWordPressFunctions.php';
 
 		$database = new AttemptRepositoryDatabase();
@@ -530,7 +530,7 @@ final class ThemeScreensParityTest extends TestCase {
 	}
 
 	public function test_managed_themes_rows_show_active_parent_of_active_and_inactive_wordpress_badges(): void {
-		require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 		$child_theme  = $this->managed_theme( 'child-theme', 'Child Theme' );
 		$parent_theme = $this->managed_theme( 'parent-theme', 'Parent Theme' );
@@ -583,7 +583,7 @@ final class ThemeScreensParityTest extends TestCase {
 	}
 
 	public function test_edit_theme_summary_uses_active_parent_of_active_and_inactive_wordpress_state(): void {
-		require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 		$provider_settings = array(
 			'default_provider' => 'gh',
@@ -695,7 +695,7 @@ final class ThemeScreensParityTest extends TestCase {
 	}
 
 	public function test_theme_forms_and_documentation_use_theme_appropriate_copy_and_placeholders(): void {
-		require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 		$provider_settings = array(
 			'default_provider' => 'gh',

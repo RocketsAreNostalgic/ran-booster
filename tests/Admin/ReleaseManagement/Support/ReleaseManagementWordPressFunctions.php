@@ -6,7 +6,6 @@ namespace RAN\Admin\ReleaseManagement;
 
 use RuntimeException;
 
-require_once dirname( __DIR__, 3 ) . '/Support/FeedbackWordPressFunctions.php';
 
 if ( ! defined( 'WPINC' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- WordPress core constant required by included views.

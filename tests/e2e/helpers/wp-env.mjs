@@ -534,10 +534,12 @@ export async function bootstrapE2eEnvironment() {
 		return state;
 	} catch (error) {
 		const cleanupErrors = [];
+		let restoreSucceeded = true;
 		if (existingRestore) {
 			try {
 				restoreExistingSiteState(existingRestore);
 			} catch (restoreError) {
+				restoreSucceeded = false;
 				cleanupErrors.push(restoreError);
 			}
 		}
@@ -548,10 +550,12 @@ export async function bootstrapE2eEnvironment() {
 				cleanupErrors.push(killError);
 			}
 		}
-		try {
-			fs.rmSync(scratchDir, { recursive: true, force: true });
-		} catch (rmError) {
-			cleanupErrors.push(rmError);
+		if (restoreSucceeded) {
+			try {
+				fs.rmSync(scratchDir, { recursive: true, force: true });
+			} catch (rmError) {
+				cleanupErrors.push(rmError);
+			}
 		}
 		if (cleanupErrors.length > 0) {
 			throw new AggregateError(
@@ -575,11 +579,13 @@ export async function teardownE2eEnvironment() {
 	}
 	const state = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
 	const errors = [];
+	let restoreSucceeded = true;
 
 	if (state.existingRestore) {
 		try {
 			restoreExistingSiteState(state.existingRestore);
 		} catch (error) {
+			restoreSucceeded = false;
 			errors.push(error);
 		}
 	}
@@ -592,17 +598,23 @@ export async function teardownE2eEnvironment() {
 		}
 	}
 
-	if (state.scratchDir && fs.existsSync(state.scratchDir)) {
+	if (
+		restoreSucceeded &&
+		state.scratchDir &&
+		fs.existsSync(state.scratchDir)
+	) {
 		try {
 			fs.rmSync(state.scratchDir, { recursive: true, force: true });
 		} catch (error) {
 			errors.push(error);
 		}
 	}
-	try {
-		fs.rmSync(STATE_FILE, { force: true });
-	} catch (error) {
-		errors.push(error);
+	if (restoreSucceeded) {
+		try {
+			fs.rmSync(STATE_FILE, { force: true });
+		} catch (error) {
+			errors.push(error);
+		}
 	}
 
 	if (errors.length === 1) {
@@ -861,28 +873,115 @@ function verifyExistingDisposableSite(
 	);
 }
 
+function lstatIfExists(filePath) {
+	try {
+		return fs.lstatSync(filePath);
+	} catch (error) {
+		if (error && error.code === 'ENOENT') {
+			return null;
+		}
+		throw error;
+	}
+}
+
+function assertContainedNonSymlink(
+	targetPath,
+	rootDir,
+	{ mustExist = false, expectType = null } = {}
+) {
+	const canonicalRoot = fs.realpathSync(rootDir);
+	const resolvedTarget = path.resolve(targetPath);
+	const rel = path.relative(canonicalRoot, resolvedTarget);
+	if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) {
+		throw new Error(
+			`Refusing existing-site path outside verified root ${canonicalRoot}: ${targetPath}`
+		);
+	}
+
+	const segments = rel.split(path.sep);
+	let current = canonicalRoot;
+	for (let i = 0; i < segments.length; i += 1) {
+		current = path.join(current, segments[i]);
+		const isFinal = i === segments.length - 1;
+		const stat = lstatIfExists(current);
+		if (!stat) {
+			if (isFinal && mustExist) {
+				throw new Error(
+					`Required existing-site path is missing: ${current}`
+				);
+			}
+			return null;
+		}
+		if (stat.isSymbolicLink()) {
+			throw new Error(
+				`Refusing symlinked existing-site path: ${current}`
+			);
+		}
+		const realCurrent = fs.realpathSync(current);
+		if (
+			realCurrent !== current ||
+			!realCurrent.startsWith(`${canonicalRoot}${path.sep}`)
+		) {
+			throw new Error(
+				`Existing-site path escaped verified root ${canonicalRoot}: ${current}`
+			);
+		}
+		if (!isFinal && !stat.isDirectory()) {
+			throw new Error(
+				`Expected existing-site parent directory: ${current}`
+			);
+		}
+		if (isFinal) {
+			if (expectType === 'file' && !stat.isFile()) {
+				throw new Error(`Expected regular file at: ${current}`);
+			}
+			if (expectType === 'dir' && !stat.isDirectory()) {
+				throw new Error(`Expected directory at: ${current}`);
+			}
+			return stat;
+		}
+	}
+	return null;
+}
+
 function snapshotExistingSiteState(wpPath, scratchDir) {
 	const wpConfigPath = path.join(wpPath, 'wp-config.php');
+	const wpContentDir = path.join(wpPath, 'wp-content');
 	const wpConfigBackupPath = path.join(scratchDir, 'wp-config.backup.php');
-	const muDir = path.join(wpPath, 'wp-content/mu-plugins');
+	const muDir = path.join(wpContentDir, 'mu-plugins');
 	const muPluginPath = path.join(muDir, 'e2e-http-intercept.php');
 	const muPluginBackupPath = path.join(
 		scratchDir,
 		'e2e-http-intercept.backup.php'
 	);
 
-	if (!fs.existsSync(wpConfigPath)) {
-		throw new Error(`Expected wp-config.php in existing site: ${wpPath}`);
-	}
+	assertContainedNonSymlink(wpConfigPath, wpPath, {
+		mustExist: true,
+		expectType: 'file',
+	});
+	assertContainedNonSymlink(wpContentDir, wpPath, {
+		mustExist: true,
+		expectType: 'dir',
+	});
+	const muDirStat = assertContainedNonSymlink(muDir, wpPath, {
+		mustExist: false,
+		expectType: 'dir',
+	});
+	const muPluginStat = assertContainedNonSymlink(muPluginPath, wpPath, {
+		mustExist: false,
+		expectType: 'file',
+	});
+
 	fs.copyFileSync(wpConfigPath, wpConfigBackupPath);
 
-	const muDirExisted = fs.existsSync(muDir);
-	const muPluginExisted = fs.existsSync(muPluginPath);
+	const muDirExisted = muDirStat !== null;
+	const muPluginExisted = muPluginStat !== null;
 	if (muPluginExisted) {
 		fs.copyFileSync(muPluginPath, muPluginBackupPath);
 	}
 
 	return {
+		wpPath,
 		wpConfigPath,
 		wpConfigBackupPath,
 		muDir,
@@ -894,27 +993,75 @@ function snapshotExistingSiteState(wpPath, scratchDir) {
 }
 
 function restoreExistingSiteState(snapshot) {
-	if (
-		snapshot.wpConfigBackupPath &&
-		fs.existsSync(snapshot.wpConfigBackupPath)
-	) {
-		fs.copyFileSync(snapshot.wpConfigBackupPath, snapshot.wpConfigPath);
-	}
-	if (snapshot.muPluginExisted) {
+	const restoreErrors = [];
+
+	try {
+		assertContainedNonSymlink(snapshot.wpConfigPath, snapshot.wpPath, {
+			mustExist: false,
+			expectType: 'file',
+		});
 		if (
-			snapshot.muPluginBackupPath &&
-			fs.existsSync(snapshot.muPluginBackupPath)
+			!snapshot.wpConfigBackupPath ||
+			!fs.existsSync(snapshot.wpConfigBackupPath)
 		) {
-			fs.copyFileSync(snapshot.muPluginBackupPath, snapshot.muPluginPath);
+			throw new Error(
+				`Missing wp-config.php backup at ${snapshot.wpConfigBackupPath || '(unset)'}.`
+			);
 		}
-	} else if (fs.existsSync(snapshot.muPluginPath)) {
-		fs.rmSync(snapshot.muPluginPath, { force: true });
+		fs.copyFileSync(snapshot.wpConfigBackupPath, snapshot.wpConfigPath);
+	} catch (error) {
+		restoreErrors.push(error);
 	}
-	if (!snapshot.muDirExisted && fs.existsSync(snapshot.muDir)) {
-		const remaining = fs.readdirSync(snapshot.muDir);
-		if (remaining.length === 0) {
-			fs.rmdirSync(snapshot.muDir);
+
+	try {
+		assertContainedNonSymlink(snapshot.muDir, snapshot.wpPath, {
+			mustExist: false,
+			expectType: 'dir',
+		});
+		assertContainedNonSymlink(snapshot.muPluginPath, snapshot.wpPath, {
+			mustExist: false,
+			expectType: 'file',
+		});
+		if (snapshot.muPluginExisted) {
+			if (
+				!snapshot.muPluginBackupPath ||
+				!fs.existsSync(snapshot.muPluginBackupPath)
+			) {
+				throw new Error(
+					`Missing MU-plugin backup at ${snapshot.muPluginBackupPath || '(unset)'}.`
+				);
+			}
+			fs.copyFileSync(snapshot.muPluginBackupPath, snapshot.muPluginPath);
+		} else if (lstatIfExists(snapshot.muPluginPath)) {
+			fs.rmSync(snapshot.muPluginPath, { force: true });
 		}
+		if (!snapshot.muDirExisted && lstatIfExists(snapshot.muDir)) {
+			const remaining = fs.readdirSync(snapshot.muDir);
+			if (remaining.length === 0) {
+				fs.rmdirSync(snapshot.muDir);
+			}
+		}
+	} catch (error) {
+		restoreErrors.push(error);
+	}
+
+	if (restoreErrors.length > 0) {
+		const retainedBackups = [
+			snapshot.wpConfigBackupPath,
+			snapshot.muPluginExisted ? snapshot.muPluginBackupPath : null,
+		].filter((backupPath) => backupPath && fs.existsSync(backupPath));
+		throw new AggregateError(
+			restoreErrors,
+			`Failed to restore existing disposable site cleanly; retained backup file(s): ${retainedBackups.join(', ') || '(none)'}`
+		);
+	}
+
+	// Delete backups only after BOTH wp-config.php and MU-plugin restored cleanly.
+	if (snapshot.wpConfigBackupPath) {
+		fs.rmSync(snapshot.wpConfigBackupPath, { force: true });
+	}
+	if (snapshot.muPluginBackupPath) {
+		fs.rmSync(snapshot.muPluginBackupPath, { force: true });
 	}
 }
 

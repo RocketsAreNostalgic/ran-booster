@@ -159,6 +159,30 @@ if ( ! defined( 'ABSPATH' ) ) {
 	);
 
 	add_filter(
+		'http_request_args',
+		static function (
+			array $parsed_args,
+			string $url
+		) use (
+			$stub_host,
+			$stub_port,
+			$site_host,
+			$site_port,
+			$parse_url_parts
+		): array {
+			$parts      = $parse_url_parts( $url );
+			$is_stub    = '' !== $stub_host && $stub_host === $parts['host'] && $stub_port === $parts['port'];
+			$is_wp_site = '' !== $site_host && $site_host === $parts['host'] && $site_port === $parts['port'];
+			if ( $is_stub || $is_wp_site ) {
+				$parsed_args['redirection'] = 0;
+			}
+			return $parsed_args;
+		},
+		PHP_INT_MAX,
+		2
+	);
+
+	add_filter(
 		'pre_http_request',
 		static function (
 			mixed $pre,
@@ -195,12 +219,15 @@ if ( ! defined( 'ABSPATH' ) ) {
 				}
 			}
 
-			// Allow native transport strictly to the verified loopback stub or site endpoint.
-			if ( '' !== $stub_host && $stub_host === $host && $stub_port === $port ) {
-				return false;
-			}
-
-			if ( '' !== $site_host && $site_host === $host && $site_port === $port ) {
+			// Allow native transport strictly to the verified loopback stub or site endpoint with redirects disabled.
+			$is_stub    = '' !== $stub_host && $stub_host === $host && $stub_port === $port;
+			$is_wp_site = '' !== $site_host && $site_host === $host && $site_port === $port;
+			if ( $is_stub || $is_wp_site ) {
+				if ( 0 !== (int) ( $parsed_args['redirection'] ?? 0 ) ) {
+					$safe_args                = $parsed_args;
+					$safe_args['redirection'] = 0;
+					return wp_remote_request( $url, $safe_args );
+				}
 				return false;
 			}
 
@@ -290,18 +317,20 @@ if ( ! defined( 'ABSPATH' ) ) {
 			if ( null !== $pre ) {
 				return $pre;
 			}
-			$to       = $atts['to'] ?? array();
-			$to_count = is_array( $to ) ? count( $to ) : ( is_string( $to ) && '' !== trim( $to ) ? 1 : 0 );
-			$subject  = is_string( $atts['subject'] ?? null ) ? substr( trim( $atts['subject'] ), 0, 200 ) : '';
-			$message  = is_string( $atts['message'] ?? null ) ? $atts['message'] : '';
+			$to          = $atts['to'] ?? array();
+			$to_count    = is_array( $to ) ? count( $to ) : ( is_string( $to ) && '' !== trim( $to ) ? 1 : 0 );
+			$raw_subject = is_string( $atts['subject'] ?? null ) ? trim( $atts['subject'] ) : '';
+			$message     = is_string( $atts['message'] ?? null ) ? $atts['message'] : '';
 			$append_jsonl(
 				$mail_log,
 				array(
-					'timestamp'   => time(),
-					'to_count'    => $to_count,
-					'subject'     => $subject,
-					'has_body'    => '' !== trim( $message ),
-					'body_length' => strlen( $message ),
+					'timestamp'               => time(),
+					'to_count'                => $to_count,
+					'has_subject'             => '' !== $raw_subject,
+					'subject_length'          => strlen( $raw_subject ),
+					'is_booster_notification' => str_starts_with( $raw_subject, '[RAN Booster]' ),
+					'has_body'                => '' !== trim( $message ),
+					'body_length'             => strlen( $message ),
 				)
 			);
 			return true;

@@ -20,6 +20,9 @@ use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Secrets\WpConfigSecretsPathWriter;
 
+/**
+ * Verifies encrypted secrets storage provisioning, provenance, validation, recovery, and reset flows.
+ */
 #[CoversClass( SecretsStorageProvisioner::class )]
 #[CoversClass( SecretsStorageProvisioningResult::class )]
 final class SecretsStorageProvisionerTest extends TestCase {
@@ -655,7 +658,7 @@ final class SecretsStorageProvisionerTest extends TestCase {
 	public function test_a_booster_written_setting_cannot_authorize_unknown_mapping_or_reset(): void {
 		$provisioner                           = $this->provisioner();
 		$provisioner->configured               = $this->candidate;
-		$provisioner->document_root_missing    = true;
+		$provisioner->document_root_override   = $this->wordpress_root . '/wp-content';
 		$provisioner->orphaned_reset_available = true;
 		( new WpConfigSecretsPathWriter() )->write( $this->config_path, $this->candidate );
 
@@ -669,6 +672,87 @@ final class SecretsStorageProvisionerTest extends TestCase {
 			$provisioner->reset_orphaned_storage( SecretsStorageProvisioner::RESET_CONFIRMATION )->code()
 		);
 		self::assertTrue( ( new WpConfigSecretsPathWriter() )->has_owned_definition( $this->config_path, $this->candidate ) );
+	}
+
+	public function test_automatic_configured_path_validates_without_document_root_while_unsafe_paths_fail(): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the provisioned automatic leaf directory for CLI/cron validation.
+		self::assertTrue( mkdir( dirname( $this->candidate ), 0700, true ) );
+		( new WpConfigSecretsPathWriter() )->write( $this->config_path, $this->candidate );
+
+		$provisioner                        = $this->provisioner();
+		$provisioner->configured            = $this->candidate;
+		$provisioner->document_root_missing = true;
+
+		$status = $provisioner->status();
+		self::assertSame( SecretsStorageProvisioningResult::PATH_CONFIGURED, $status->status() );
+		self::assertSame( SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, $status->path_source() );
+
+		$provisioner->configured = $this->wordpress_root . '/.ran-booster/0123456789abcdef/ran-booster-store.json';
+		self::assertSame( 'configured_path_unsafe', $provisioner->status()->code() );
+
+		// A relocated WP_PLUGIN_DIR outside ABSPATH and WP_CONTENT_DIR rejects candidates inside it when DOCUMENT_ROOT is unset.
+		$relocated_plugins = $this->root . '/shared-plugins';
+		$inside_plugins    = $relocated_plugins . '/.ran-booster/0123456789abcdef/ran-booster-store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create a relocated WP_PLUGIN_DIR outside ABSPATH and WP_CONTENT_DIR.
+		self::assertTrue( mkdir( dirname( $inside_plugins ), 0700, true ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Reset wp-config.php before writing Booster's owned definition for the relocated-plugin candidate.
+		self::assertNotFalse( file_put_contents( $this->config_path, "<?php\n/* That's all, stop editing! Happy publishing. */\n" ) );
+		( new WpConfigSecretsPathWriter() )->write( $this->config_path, $inside_plugins );
+		$provisioner->plugins_dir_override = $relocated_plugins;
+		$provisioner->configured           = $inside_plugins;
+		self::assertSame( 'configured_path_unsafe', $provisioner->status()->code() );
+
+		// A leftover automatic marker comment alongside a different active path must fail closed without DOCUMENT_ROOT.
+		$other_path = $this->root . '/private/.ran-booster/fedcba9876543210/ran-booster-store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create an eligible sibling directory that does not match the marker's owned path.
+		self::assertTrue( mkdir( dirname( $other_path ), 0700, true ) );
+		self::assertNotFalse(
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed a leftover automatic marker comment paired with a different path constant.
+			file_put_contents(
+				$this->config_path,
+				"<?php\n/* RAN Booster encrypted secrets storage. */\ndefine( 'RAN_BOOSTER_SECRETS_FILE', "
+				. sprintf( "'%s'", addcslashes( $other_path, "\\'" ) )
+				. " );\n"
+			)
+		);
+		$provisioner->plugins_dir_override = null;
+		$provisioner->configured           = $other_path;
+		$leftover_status                   = $provisioner->status();
+		self::assertSame( SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, $leftover_status->path_source() );
+		self::assertSame( 'configured_path_unsafe', $leftover_status->code() );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_symlinked_wp_plugin_dir_resolves_canonical_boundary_without_breaking_healthy_storage(): void {
+		$real_plugins = $this->root . '/real-plugins';
+		$plugins_link = $this->root . '/plugins-link';
+		$inside_real  = $real_plugins . '/.ran-booster/0123456789abcdef/ran-booster-store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the canonical target directory for a symlinked WP_PLUGIN_DIR.
+		self::assertTrue( mkdir( dirname( $inside_real ), 0700, true ) );
+		self::assertTrue( symlink( $real_plugins, $plugins_link ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the healthy automatic storage leaf directory outside WP_PLUGIN_DIR.
+		self::assertTrue( mkdir( dirname( $this->candidate ), 0700, true ) );
+		( new WpConfigSecretsPathWriter() )->write( $this->config_path, $this->candidate );
+
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Model a symlinked WordPress WP_PLUGIN_DIR in this isolated process test.
+		define( 'WP_PLUGIN_DIR', $plugins_link );
+
+		$provisioner                             = $this->provisioner();
+		$provisioner->use_real_plugins_directory = true;
+		$provisioner->configured                 = $this->candidate;
+		$provisioner->document_root_missing      = true;
+
+		$status = $provisioner->status();
+		self::assertSame( SecretsStorageProvisioningResult::PATH_CONFIGURED, $status->status() );
+		self::assertSame( SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, $status->path_source() );
+
+		// A candidate inside the symlinked WP_PLUGIN_DIR's canonical target must still be rejected.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Reset wp-config.php before writing an owned definition for the canonical-target candidate.
+		self::assertNotFalse( file_put_contents( $this->config_path, "<?php\n/* That's all, stop editing! Happy publishing. */\n" ) );
+		( new WpConfigSecretsPathWriter() )->write( $this->config_path, $inside_real );
+		$provisioner->configured = $inside_real;
+		self::assertSame( 'configured_path_unsafe', $provisioner->status()->code() );
 	}
 
 	#[RunInSeparateProcess]
@@ -703,7 +787,7 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed a deliberately reformatted but identifiable fixture marker and setting.
 		self::assertNotFalse( file_put_contents( $this->config_path, $config ) );
 		$provisioner->configured               = $this->candidate;
-		$provisioner->document_root_missing    = true;
+		$provisioner->document_root_override   = $this->wordpress_root . '/wp-content';
 		$provisioner->orphaned_reset_available = true;
 		$status                                = $provisioner->status();
 
@@ -747,12 +831,20 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		require __DIR__ . '/fixtures/wp-cli-config-functions.php';
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Model the WordPress CLI bootstrap in this isolated test.
 		define( 'WP_CLI', true );
-		$selected                = $this->root . '/cli-config.php';
-		$provisioner             = $this->provisioner();
-		$private                 = $this->root . '/operator-private';
-		$provisioner->configured = $private . '/ran-booster-store.json';
+		$account     = $this->root . '/www/vhosts/example';
+		$wordpress   = $account . '/httpdocs';
+		$config_path = $wordpress . '/wp-config.php';
+		$selected    = $this->root . '/cli-config.php';
+		$private     = $account . '/operator-private';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create a wider-webroot layout where only the operator exception authorizes the private path.
+		self::assertTrue( mkdir( $wordpress . '/wp-content/plugins/ran-booster', 0700, true ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Prepare an existing private directory for the operator-path fixture.
-		self::assertTrue( mkdir( $private, 0700 ) );
+		self::assertTrue( mkdir( $private, 0700, true ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed the site wp-config.php inside the wider-webroot fixture.
+		self::assertNotFalse( file_put_contents( $config_path, "<?php\n/* That's all, stop editing! Happy publishing. */\n" ) );
+		$provisioner                        = $this->provisioner();
+		$provisioner->root                  = $wordpress;
+		$provisioner->configured            = $private . '/ran-booster-store.json';
 		$provisioner->document_root_missing = true;
 
 		$manual    = "<?php\ndefine( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', " . sprintf( "'%s'", addcslashes( $private, "\\'" ) ) . " );\n";
@@ -767,10 +859,10 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		self::assertSame( 'configured_path_unsafe', $status->code() );
 
 		// Each included file has the opposite marker state to the config WP-CLI selected.
-		$provisioner->included = array( $this->config_path );
+		$provisioner->included = array( $config_path );
 		self::assertSame( SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, $provisioner->status()->path_source() );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Swap the exact synthetic files' marker states.
-		self::assertNotFalse( file_put_contents( $this->config_path, $automatic ) );
+		self::assertNotFalse( file_put_contents( $config_path, $automatic ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Swap the exact synthetic files' marker states.
 		self::assertNotFalse( file_put_contents( $selected, $manual ) );
 		$status = $provisioner->status();
@@ -779,16 +871,16 @@ final class SecretsStorageProvisionerTest extends TestCase {
 
 		// The selected config imports the active declaration instead of defining it directly.
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed the imported synthetic marker and definition.
-		self::assertNotFalse( file_put_contents( $this->config_path, $automatic . substr( $manual, 6 ) ) );
+		self::assertNotFalse( file_put_contents( $config_path, $automatic . substr( $manual, 6 ) ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed the selected synthetic importer.
-		self::assertNotFalse( file_put_contents( $selected, "<?php\nrequire __DIR__ . '/wordpress/wp-config.php';\n" ) );
+		self::assertNotFalse( file_put_contents( $selected, "<?php\nrequire __DIR__ . '/www/vhosts/example/httpdocs/wp-config.php';\n" ) );
 		self::assertSame( SecretsStorageProvisioningResult::PATH_SOURCE_UNKNOWN, $provisioner->status()->path_source() );
 		self::assertSame( 'configured_path_unsafe', $provisioner->status()->code() );
-		$GLOBALS['ran_booster_cli_selected_config'] = $this->config_path;
+		$GLOBALS['ran_booster_cli_selected_config'] = $config_path;
 		$provisioner->included                      = array();
 		self::assertSame( SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, $provisioner->status()->path_source() );
 
-		$provisioner->included = array( $this->config_path );
+		$provisioner->included = array( $config_path );
 		foreach ( array( false, $this->root . '/absent.php', 'relative.php', $selected . '/..' ) as $unverifiable ) {
 			$GLOBALS['ran_booster_cli_selected_config'] = $unverifiable;
 			$status                                     = $provisioner->status();
@@ -811,6 +903,8 @@ final class SecretsStorageProvisionerTest extends TestCase {
 	public function test_wp_cli_without_a_locator_does_not_guess_the_config(): void {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Model a CLI environment with no usable locator.
 		define( 'WP_CLI', true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create an otherwise eligible private storage directory so unknown provenance must still fail closed.
+		self::assertTrue( mkdir( dirname( $this->candidate ), 0700, true ) );
 		$provisioner                        = $this->provisioner();
 		$provisioner->configured            = $this->candidate;
 		$provisioner->document_root_missing = true;
@@ -1727,6 +1821,9 @@ final class TestSecretsStorageProvisioner extends SecretsStorageProvisioner {
 	public string $health_failure_reason             = \RAN\Secrets\SecretsStorageUnavailable::REASON_GENERIC;
 	public bool $read_runtime_configuration          = false;
 	public bool $document_root_missing               = false;
+	public ?string $document_root_override           = null;
+	public ?string $plugins_dir_override             = null;
+	public bool $use_real_plugins_directory          = false;
 	public bool $force_unsafe                        = false;
 	public bool $unsafe_after_probe                  = false;
 	public bool $recovery_authentication_fails       = false;
@@ -1774,10 +1871,15 @@ final class TestSecretsStorageProvisioner extends SecretsStorageProvisioner {
 		return ! $this->probe_fails && parent::probe_candidate( $candidate, $owned_leaf );
 	}
 
-	protected function validate_configured_candidate( string $candidate, bool $operator_configured = false ): bool {
+	#[\Override]
+	protected function validate_configured_candidate(
+		string $candidate,
+		bool $operator_configured = false,
+		bool $verified_automatic = false
+	): bool {
 		return ! ( $this->force_unsafe && $candidate !== $this->configured )
 			&& ! ( $this->unsafe_after_probe && $this->probe_called )
-			&& parent::validate_configured_candidate( $candidate, $operator_configured );
+			&& parent::validate_configured_candidate( $candidate, $operator_configured, $verified_automatic );
 	}
 
 	protected function recovery_credentials_fit( string $candidate ): bool {
@@ -1862,8 +1964,22 @@ final class TestSecretsStorageProvisioner extends SecretsStorageProvisioner {
 		return $this->root . '/wp-content/plugins/ran-booster';
 	}
 
+	#[\Override]
+	protected function plugins_directory(): ?string {
+		if ( $this->use_real_plugins_directory ) {
+			return parent::plugins_directory();
+		}
+
+		return $this->plugins_dir_override ?? $this->root . '/wp-content/plugins';
+	}
+
+	#[\Override]
 	protected function document_root(): ?string {
-		return $this->document_root_missing ? null : $this->root;
+		if ( $this->document_root_missing ) {
+			return null;
+		}
+
+		return $this->document_root_override ?? $this->root;
 	}
 
 	protected function included_files(): array {

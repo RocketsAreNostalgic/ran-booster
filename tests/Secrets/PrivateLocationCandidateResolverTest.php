@@ -9,6 +9,9 @@ namespace RAN\Tests\Secrets;
 use PHPUnit\Framework\TestCase;
 use RAN\Secrets\PrivateLocationCandidateResolver;
 
+/**
+ * Verifies private secrets location discovery and configured-path boundary enforcement.
+ */
 final class PrivateLocationCandidateResolverTest extends TestCase {
 
 	private string $root;
@@ -122,9 +125,136 @@ final class PrivateLocationCandidateResolverTest extends TestCase {
 		self::assertStringStartsWith( dirname( $public ) . '/.ran-booster/', $candidate );
 		self::assertTrue( $resolver->validate_configured( $candidate, $wordpress, $content, $plugin, $public ) );
 		self::assertFalse( $resolver->validate_configured( $candidate, $wordpress, $content, $plugin ) );
+		self::assertTrue( $resolver->validate_configured( $candidate, $wordpress, $content, $plugin, null, false, true ) );
+		self::assertTrue( $resolver->validate_configured( $candidate, $wordpress, $content, $plugin, '', false, true ) );
+		self::assertFalse( $resolver->validate_configured( $candidate, $wordpress, $content, $plugin, $content, false, true ) );
+		self::assertFalse( $resolver->validate_configured( $public . '/.ran-booster/0123456789abcdef/ran-booster-store.json', $wordpress, $content, $plugin, null, false, true ) );
 		self::assertNull( $resolver->resolve( $wordpress, $content, $plugin ) );
+		self::assertNull( $resolver->resolve( $wordpress, $content, $plugin, '' ) );
+		self::assertNull( $resolver->resolve( $wordpress, $content, $plugin, '   ' ) );
 		self::assertNull( $resolver->resolve( $wordpress, $content, $plugin, $wordpress ) );
 		self::assertNull( $resolver->resolve( $wordpress, $content, $plugin, $content ) );
+	}
+
+	public function test_configured_automatic_path_validates_without_document_root_while_rejecting_unsafe_boundaries(): void {
+		$resolver  = new PrivateLocationCandidateResolver( $this->temporary_boundary );
+		$site      = $this->root . '/home/site';
+		$public    = $site . '/public_html';
+		$wordpress = $public . '/blog';
+		$content   = $wordpress . '/wp-content';
+		$plugin    = $content . '/plugins/ran-booster';
+		$private   = $site . '/.ran-booster/' . str_repeat( 'a', 32 );
+		$valid     = $private . '/ran-booster-store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
+		self::assertTrue( mkdir( $plugin, 0700, true ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
+		self::assertTrue( mkdir( $private, 0700, true ) );
+		self::assertTrue( symlink( $private, $site . '/private-link' ) );
+
+		// Unverified provenance still fails closed when DOCUMENT_ROOT is absent or empty.
+		self::assertFalse( $resolver->validate_configured( $valid, $wordpress, $content, $plugin, null ) );
+		self::assertFalse( $resolver->validate_configured( $valid, $wordpress, $content, $plugin, '' ) );
+
+		// Verified automatic sibling validates under CLI/cron (null, empty, whitespace) and HTTP.
+		self::assertTrue( $resolver->validate_configured( $valid, $wordpress, $content, $plugin, null, false, true ) );
+		self::assertTrue( $resolver->validate_configured( $valid, $wordpress, $content, $plugin, '', false, true ) );
+		self::assertTrue( $resolver->validate_configured( $valid, $wordpress, $content, $plugin, '   ', false, true ) );
+		self::assertTrue( $resolver->validate_configured( $valid, $wordpress . '/', $content, $plugin, null, false, true ) );
+		self::assertTrue( $resolver->validate_configured( $valid, $wordpress, $content, $plugin, $public, false, true ) );
+
+		// Initial automatic provisioning still refuses without an observed DOCUMENT_ROOT.
+		self::assertNull( $resolver->resolve( $wordpress, $content, $plugin, null ) );
+		self::assertNull( $resolver->resolve( $wordpress, $content, $plugin, '' ) );
+		self::assertNull( $resolver->resolve( $wordpress, $content, $plugin, '   ' ) );
+
+		// Unsafe and public paths remain rejected when DOCUMENT_ROOT is absent or empty.
+		$unsafe_candidates = array(
+			$public . '/.ran-booster/' . str_repeat( 'b', 32 ) . '/ran-booster-store.json',
+			$wordpress . '/.ran-booster/' . str_repeat( 'c', 32 ) . '/ran-booster-store.json',
+			$content . '/ran-booster-store.json',
+			$plugin . '/ran-booster-store.json',
+			$this->temporary_boundary . '/ran-booster-store.json',
+			$site . '/.ran-booster/../.ran-booster/' . str_repeat( 'a', 32 ) . '/ran-booster-store.json',
+			$site . '/private-link/ran-booster-store.json',
+		);
+		foreach ( $unsafe_candidates as $unsafe_candidate ) {
+			self::assertFalse( $resolver->validate_configured( $unsafe_candidate, $wordpress, $content, $plugin, null, false, true ) );
+			self::assertFalse( $resolver->validate_configured( $unsafe_candidate, $wordpress, $content, $plugin, '', false, true ) );
+		}
+
+		// Nested public/web/html layouts reject candidates inside the web root and accept private siblings under CLI/cron.
+		foreach ( array( 'public', 'web', 'html' ) as $web_root_name ) {
+			$nested_site    = $this->root . '/nested-' . $web_root_name;
+			$nested_public  = $nested_site . '/' . $web_root_name;
+			$nested_wp      = $nested_public . '/wp';
+			$nested_content = $nested_wp . '/wp-content';
+			$nested_plugin  = $nested_content . '/plugins/ran-booster';
+			$nested_private = $nested_site . '/.ran-booster/' . str_repeat( 'd', 32 );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create nested webroot fixture layouts for LocalWP, Bedrock, and standard Apache roots.
+			self::assertTrue( mkdir( $nested_plugin, 0700, true ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the sibling private storage directory outside the named web root.
+			self::assertTrue( mkdir( $nested_private, 0700, true ) );
+
+			self::assertFalse(
+				$resolver->validate_configured(
+					$nested_public . '/.ran-booster/' . str_repeat( 'e', 32 ) . '/ran-booster-store.json',
+					$nested_wp,
+					$nested_content,
+					$nested_plugin,
+					null,
+					false,
+					true
+				)
+			);
+			self::assertTrue(
+				$resolver->validate_configured(
+					$nested_private . '/ran-booster-store.json',
+					$nested_wp,
+					$nested_content,
+					$nested_plugin,
+					null,
+					false,
+					true
+				)
+			);
+		}
+
+		// A separate VCS working copy containing the candidate itself is rejected without DOCUMENT_ROOT.
+		$other_repo           = $site . '/other-repo';
+		$other_repo_candidate = $other_repo . '/.ran-booster/' . str_repeat( 'f', 32 ) . '/ran-booster-store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create a separate VCS working copy outside WordPress to verify candidate ancestor checks.
+		self::assertTrue( mkdir( $other_repo . '/.git', 0700, true ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the candidate directory inside the separate VCS working copy.
+		self::assertTrue( mkdir( dirname( $other_repo_candidate ), 0700, true ) );
+		self::assertFalse( $resolver->validate_configured( $other_repo_candidate, $wordpress, $content, $plugin, null, false, true ) );
+		self::assertFalse( $resolver->validate_configured( $other_repo_candidate, $wordpress, $content, $plugin, null, true ) );
+
+		// A relocated WP_PLUGIN_DIR outside ABSPATH and WP_CONTENT_DIR rejects candidates inside it without breaking resolve() or automatic_storage_base().
+		$relocated_plugins = $site . '/custom-plugins';
+		$inside_plugins    = $relocated_plugins . '/.ran-booster/' . str_repeat( '9', 32 ) . '/ran-booster-store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create a relocated plugins directory outside ABSPATH and WP_CONTENT_DIR.
+		self::assertTrue( mkdir( dirname( $inside_plugins ), 0700, true ) );
+		$resolved_with_sibling_plugins = $resolver->resolve( $wordpress, $content, $plugin, $public, $discarded, array( $relocated_plugins ) );
+		self::assertIsString( $resolved_with_sibling_plugins );
+		self::assertStringStartsWith( $site . '/.ran-booster/', $resolved_with_sibling_plugins );
+		self::assertSame(
+			$site . '/.ran-booster',
+			$resolver->automatic_storage_base( $wordpress, $content, $plugin, $public, array( $relocated_plugins ) )
+		);
+		self::assertFalse( $resolver->validate_configured( $inside_plugins, $wordpress, $content, $plugin, null, false, true, array( $relocated_plugins ) ) );
+		self::assertFalse( $resolver->validate_configured( $inside_plugins, $wordpress, $content, $plugin, null, true, false, array( $relocated_plugins ) ) );
+		self::assertTrue( $resolver->validate_configured( $valid, $wordpress, $content, $plugin, null, false, true, array( $relocated_plugins ) ) );
+
+		// Non-empty DOCUMENT_ROOT (HTTP) keeps strict containment and canonical-directory checks.
+		self::assertFalse( $resolver->validate_configured( $valid, $wordpress, $content, $plugin, $content, false, true ) );
+		self::assertFalse( $resolver->validate_configured( $valid, $wordpress, $content, $plugin, $site . '/missing-docroot', false, true ) );
+		self::assertFalse( $resolver->validate_configured( $public . '/.ran-booster/0123456789abcdef/ran-booster-store.json', $wordpress, $content, $plugin, $public, false, true ) );
+
+		// A VCS working-copy ancestor covering the site still invalidates the automatic path without DOCUMENT_ROOT.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
+		self::assertTrue( mkdir( $site . '/.git', 0700 ) );
+		self::assertFalse( $resolver->validate_configured( $valid, $wordpress, $content, $plugin, null, false, true ) );
+		self::assertFalse( $resolver->validate_configured( $valid, $wordpress, $content, $plugin, '', false, true ) );
 	}
 
 	public function test_rejects_the_old_basename_as_a_configured_path_before_creating_directories(): void {

@@ -284,6 +284,16 @@ function wp_json_encode( mixed $value ): string|false {
 	return json_encode( $value );
 }
 
+function get_current_user_id(): int {
+	$user_id = $GLOBALS['ran_booster_release_management_test_user_id'] ?? 1;
+
+	return is_int( $user_id ) ? $user_id : 1;
+}
+
+function wp_hash( string $data, string $scheme = 'auth' ): string {
+	return hash_hmac( 'sha256', $data, 'ran-booster-release-management-test-' . $scheme );
+}
+
 function wp_make_link_relative( string $link ): string {
 	$parts = wp_parse_url( $link );
 	if ( ! is_array( $parts ) ) {

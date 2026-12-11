@@ -142,12 +142,16 @@ final class ProspectiveReleaseCandidateReader {
 					throw new InvalidArgumentException( 'The release candidate identity is incompatible.' );
 				}
 				$candidates[] = array(
-					'release_id'           => $release_id,
-					'tag'                  => $candidate->tag,
-					'version'              => $candidate->version,
-					'prerelease'           => $candidate->prerelease,
-					'published_at'         => $candidate->published_at,
-					'expected_asset_names' => $candidate->expected_asset_names,
+					'release_id'            => $release_id,
+					'tag'                   => $candidate->tag,
+					'version'               => $candidate->version,
+					'prerelease'            => $candidate->prerelease,
+					'published_at'          => $candidate->published_at,
+					'expected_asset_names'  => $candidate->expected_asset_names,
+					'artifact_identity'     => $candidate->artifact_identity,
+					'artifact_sha256'       => $candidate->artifact_sha256,
+					'publication_immutable' => $candidate->publication_immutable,
+					'provenance_verified'   => $candidate->provenance_verified,
 				);
 			}
 

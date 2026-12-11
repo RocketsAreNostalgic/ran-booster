@@ -7,11 +7,19 @@ namespace RAN\Tests\RepositoryProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
+use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
+use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
+use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\Admin\PackageStatusProjection;
+use RAN\Admin\ReleaseManagement\ProspectiveReleaseOperations;
 use RAN\Booster;
 use RAN\BoosterServiceProvider;
 use RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls;
+use RAN\Deployment\DeploymentPolicy;
 use RAN\Internal\CoreContainer;
+use RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader;
 use RAN\PackageArtifactLimit;
+use RAN\PackageSource;
 use RAN\RepositoryProvider\Admin\ProviderNavigationPlacement;
 use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
 use RAN\RepositoryProvider\CredentialValidator;
@@ -23,25 +31,40 @@ use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialPolicySupplier;
 use RAN\RepositoryProvider\ProviderCredentialStore;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
+use RAN\RepositoryProvider\RepositoryBranchLister;
+use RAN\RepositoryProvider\RepositoryBranchListRequest;
+use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\RepositoryReleaseAcquirer;
+use RAN\RepositoryProvider\RepositoryReleaseAcquisitionRejected;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
+use RAN\RepositoryProvider\RepositoryReleaseInspectionRejected;
 use RAN\RepositoryProvider\RepositoryReleaseInspector;
 use RAN\RepositoryProvider\RepositoryReleaseMetadata;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
+use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquirer;
+use RAN\RepositoryProvider\RepositoryReleaseReadUnavailable;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\RepositoryWebhookSettingsLink;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\Secrets\SecretsFile;
+use RAN\Storage\Database;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\RepositorySourceGuard;
+use RAN\Storage\ThemeRepository;
+use RAN\Tests\RepositoryProvider\Support\EmptyAuthenticatedWebhookDeliveryEvidenceReader;
+use RAN\Tests\RepositoryProvider\Support\RepositoryResolverSecretsStub;
+use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
+use RAN\WordPress\WordPressUpdaterLock;
 
 require_once dirname( __DIR__ ) . '/Admin/Interaction/AdminInteractionWordPressFunctions.php';
+require_once __DIR__ . '/Support/RepositoryResolverWordPressFunctions.php';
 
 if ( ! defined( 'ABSPATH' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise the WordPress-owned constant without changing its runtime identity.
 	define( 'ABSPATH', dirname( __DIR__ ) . '/fixtures/wordpress/' );
 }
-
-require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class BuiltInGitHubRegistrationTest extends TestCase {
 
@@ -178,35 +201,56 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Core composition requires the WordPress table prefix.
 		$GLOBALS['wpdb'] = new \RAN\Tests\RepositoryProvider\HostSelectionDatabase();
 
+		$updater = require dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/bootstrap.php';
+		self::assertIsObject( $updater );
 		( new BoosterServiceProvider(
 			static function ( ProviderSecretPolicyCatalog $policies ) use ( &$secrets ): RegistrationTrackingSecretsFile {
 				$secrets = new RegistrationTrackingSecretsFile( $policies );
 
 				return $secrets;
 			}
-		) )->register( $container, $runtime, ( require dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/bootstrap.php' ), $GLOBALS['wpdb']->basename );
+		) )->register( $container, $runtime, $updater, $GLOBALS['wpdb']->basename );
 
 		self::assertInstanceOf( RegistrationTrackingSecretsFile::class, $secrets );
 		self::assertSame( array(), $container->make( ProviderRegistry::class )->all() );
 		self::assertSame( 0, $secrets->credential_stores_issued );
 		self::assertSame( 0, $secrets->credential_store->reads );
-		$container->make( ProviderRegistry::class )->seal();
-		self::assertSame( ProviderRegistry::GITHUB_BUNDLED, $container->make( ProviderRegistry::class )->github_supplier() );
-		$provider = $container->make( ProviderRegistry::class )->get( 'gh' );
+		$registry = $container->make( ProviderRegistry::class );
+		$registry->seal();
+		self::assertSame( ProviderRegistry::GITHUB_BUNDLED, $registry->github_supplier() );
+		$provider = $registry->get( 'gh' );
 		$metadata = $provider->get_metadata();
 
 		self::assertInstanceOf( GitHubProvider::class, $provider );
 		self::assertInstanceOf( CredentialValidator::class, $provider );
 		self::assertInstanceOf( CredentialedPublicRepositoryBrowser::class, $provider );
+		self::assertInstanceOf( RepositoryBranchLister::class, $provider );
 		self::assertInstanceOf( ProviderCredentialPolicySupplier::class, $provider );
 		self::assertInstanceOf( WebhookNormalizer::class, $provider );
 		self::assertInstanceOf( RepositoryWebhookSettingsLink::class, $provider );
 		self::assertInstanceOf( RepositoryWebhookLifecycle::class, $provider );
 		self::assertInstanceOf( RepositoryReleaseAcquirer::class, $provider );
+		self::assertInstanceOf( RepositoryReleaseOneShotAcquirer::class, $provider );
 		self::assertInstanceOf( RepositoryReleaseCandidateListing::class, $provider );
 		self::assertInstanceOf( RepositoryReleaseInspector::class, $provider );
 		self::assertInstanceOf( RepositoryReleaseMetadata::class, $provider );
 		self::assertInstanceOf( RepositoryReleaseNativeTargets::class, $provider );
+		self::assertSame( $provider, $registry->require_capability( 'gh', RepositoryBranchLister::class ) );
+		self::assertSame( $provider, $registry->require_capability( 'gh', RepositoryReleaseOneShotAcquirer::class ) );
+		self::assertSame( array( 'gh' ), $container->make( ProspectiveReleaseFacade::class )->one_shot_provider_codes( 'plugin' ) );
+		self::assertSame( array( 'gh' ), $container->make( ProspectiveReleaseFacade::class )->one_shot_provider_codes( 'theme' ) );
+		self::assertTrue( is_callable( array( $updater, 'releases' ) ) );
+		$source = $updater->releases(
+			'github',
+			'plugin',
+			'owner/example',
+			'123456',
+			'stable',
+			null,
+			PackageArtifactLimit::resolve(),
+			rejection_reasons: true
+		);
+		self::assertIsObject( $source );
 		self::assertInstanceOf( GitHubDiagnostics::class, $provider->get_provider_diagnostics() );
 		self::assertInstanceOf( GitHubCredentialPolicy::class, $provider->get_credential_policy() );
 		self::assertInstanceOf( GitHubWebhookPolicy::class, $provider->get_webhook_policy() );
@@ -230,6 +274,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_core_supplies_configured_artifact_limit_to_bundled_git_hub(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$configured_limit = 67_108_864;
 		define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', $configured_limit );
 
@@ -251,6 +296,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_invalid_configured_artifact_limit_does_not_abort_core_registration(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', 512 );
 
 		$container = new CoreContainer();
@@ -269,6 +315,400 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 
 		$this->expectException( \InvalidArgumentException::class );
 		$artifact_limit_supplier();
+	}
+
+	public function test_bundled_git_hub_lists_branches_via_live_branch_lister_capability(): void {
+		$provider   = GitHubProvider::create(
+			new RepositoryResolverSecretsStub(),
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
+			new \stdClass()
+		);
+		$repository = new RepositoryReference( 'owner/example', '123456', false, null );
+		self::assertInstanceOf( RepositoryBranchLister::class, $provider );
+
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				array(
+					'response' => array( 'code' => 200 ),
+					'body'     => '{"id":123456,"full_name":"owner/example","private":false,"default_branch":"main"}',
+				),
+				array(
+					'response' => array( 'code' => 200 ),
+					'body'     => '[{"name":"main"},{"name":"release/beta"}]',
+				),
+			)
+		);
+		$result = $provider->list_branches( new RepositoryBranchListRequest( $repository ) );
+		self::assertSame( array( 'main', 'release/beta' ), $result->branches );
+		self::assertSame( 'main', $result->default_branch );
+
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				array(
+					'response' => array( 'code' => 200 ),
+					'body'     => '{"id":999999,"full_name":"owner/example","private":false,"default_branch":"main"}',
+				),
+			)
+		);
+		try {
+			$provider->list_branches( new RepositoryBranchListRequest( $repository ) );
+			self::fail( 'Changed repository identity must fail branch listing.' );
+		} catch ( ProviderRequestFailed $failure ) {
+			self::assertSame( 409, $failure->getCode() );
+			self::assertSame( 'repository_identity_changed', $failure->failure->reason );
+		}
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_bundled_git_hub_preserves_one_shot_assurance_type_mismatch_and_identity_changed(): void {
+		define( 'RAN_BOOSTER_GITHUB_REAL_BROKER_TEST', true );
+		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
+		require_once dirname( __DIR__ ) . '/Admin/ReleaseManagement/Support/ReleaseManagementWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
+		require __DIR__ . '/GitHubExternalExtensionWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated broker activation and source guard require WordPress globals.
+		$GLOBALS['wp_version'] = '6.8.0';
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated source guard requires the WordPress table prefix.
+		$GLOBALS['wpdb']                                 = new \RAN\Tests\RepositoryProvider\HostSelectionDatabase();
+		$GLOBALS['ran_booster_test_temp_files']          = array();
+		$GLOBALS['ran_booster_test_safe_http_requests']  = array();
+		$GLOBALS['ran_booster_test_safe_http_responses'] = array();
+		$GLOBALS['ran_booster_prospective_options']      = array();
+		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+
+		$updater = require dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/bootstrap.php';
+		self::assertIsObject( $updater );
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise the WordPress core after_setup_theme hook that activates the release-updater broker.
+		do_action( 'after_setup_theme' );
+
+		$provider = GitHubProvider::create(
+			new RepositoryResolverSecretsStub(),
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
+			$updater,
+			static fn (): int => 52_428_800
+		);
+		self::assertInstanceOf( GitHubProvider::class, $provider );
+
+		$listed_zip  = $this->zip_bytes(
+			'example/example.php',
+			"<?php\n/*\n * Plugin Name: Example Plugin\n * Version: 1.2.3\n * Update URI: https://github.com/owner/example\n */\n"
+		);
+		$listed_sha  = hash( 'sha256', $listed_zip );
+		$swapped_zip = $this->zip_bytes(
+			'example/example.php',
+			"<?php\n/*\n * Plugin Name: Example Plugin Swapped\n * Version: 1.2.3\n * Update URI: https://github.com/owner/example\n */\n"
+		);
+		$swapped_sha = hash( 'sha256', $swapped_zip );
+		self::assertNotSame( $listed_sha, $swapped_sha );
+
+		$theme_zip = $this->zip_bytes(
+			'example/style.css',
+			"/*\nTheme Name: Example Theme\nVersion: 1.2.3\nUpdate URI: https://github.com/owner/example\n*/\n"
+		);
+		$theme_sha = hash( 'sha256', $theme_zip );
+
+		$registry     = new ProviderRegistry( array( $provider ) );
+		$resolver     = new PackageRepositoryRequestResolver( $registry );
+		$reader       = new ProspectiveReleaseCandidateReader( $resolver, $registry );
+		$install_call = 0;
+		$executor     = $this->createStub( WordPressCorePackageExecutor::class );
+		$executor->method( 'install_plugin' )->willReturnCallback(
+			static function () use ( &$install_call ): never {
+				++$install_call;
+				throw new \RuntimeException( 'Installer must not run for a swapped release asset.' );
+			}
+		);
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'has_management_record' )->willReturn( false );
+		$lock = $this->createStub( WordPressUpdaterLock::class );
+		$lock->method( 'acquire' )->willReturn( 'lock-1' );
+		$lock->method( 'current_token' )->willReturn( 'lock-1' );
+		$lock->method( 'release' )->willReturn( true );
+		$source_guard_db = new class() {
+			public string $last_error = '';
+
+			public function prepare( string $query, mixed ...$arguments ): string {
+				unset( $arguments );
+				return $query;
+			}
+
+			/** @return list<object> */
+			public function get_results( string $query ): array {
+				unset( $query );
+				return array();
+			}
+		};
+		$facade          = new NativeProspectiveReleaseFacade(
+			$resolver,
+			$executor,
+			$plugins,
+			$this->createStub( ThemeRepository::class ),
+			$lock,
+			$registry,
+			can_manage: static fn (): bool => true,
+			verify_nonce: static fn ( string $nonce, string $action ): bool => 'nonce-for-' . $action === $nonce,
+			current_user_id: static fn (): int => 7,
+			source_guard: new RepositorySourceGuard( $source_guard_db, $this->createStub( Database::class ) ),
+			unresolved_attempt: static fn (): bool => false,
+			destination_exists: static fn (): bool => false
+		);
+
+		$repo_request = array(
+			'provider'               => 'gh',
+			'repository'             => 'owner/example',
+			'provider_repository_id' => '123456',
+		);
+		$repo_json    = '{"id":123456,"full_name":"owner/example","private":false,"default_branch":"main"}';
+
+		// 1. Real beta.27 + beta.33 listing emits publication_immutable (true|false), provenance_verified (null), and asset binding.
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				array(
+					'response' => array( 'code' => 200 ),
+					'body'     => $repo_json,
+				),
+			)
+		);
+		$GLOBALS['ran_booster_test_safe_http_responses'] = array(
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => sprintf(
+					'[{"id":42,"tag_name":"v1.2.3","html_url":"https://github.com/owner/example/releases/tag/v1.2.3","draft":false,"prerelease":false,"published_at":"2026-12-10T00:00:00Z","immutable":false,"assets":[{"id":55,"name":"example.zip","state":"uploaded","size":%d,"digest":"sha256:%s","url":"https://api.github.com/repos/owner/example/releases/assets/55","browser_download_url":"https://github.com/owner/example/releases/download/v1.2.3/example.zip"}]},{"id":41,"tag_name":"v1.2.2","html_url":"https://github.com/owner/example/releases/tag/v1.2.2","draft":false,"prerelease":false,"published_at":"2026-12-01T00:00:00Z","immutable":true,"assets":[{"id":54,"name":"example.zip","state":"uploaded","size":%d,"digest":"sha256:%s","url":"https://api.github.com/repos/owner/example/releases/assets/54","browser_download_url":"https://github.com/owner/example/releases/download/v1.2.2/example.zip"}]}]',
+					strlen( $listed_zip ),
+					$listed_sha,
+					strlen( $listed_zip ),
+					$listed_sha
+				),
+			),
+		);
+
+		$operations = new ProspectiveReleaseOperations( $facade, array( $reader, 'read' ) );
+		$listed     = $operations->list_candidates( 'plugin', $repo_request, 'stable' );
+		self::assertTrue( $listed['successful'], $listed['code'] );
+		$candidates = $listed['data']['candidates'] ?? null;
+		self::assertIsArray( $candidates );
+		self::assertCount( 2, $candidates );
+		self::assertIsArray( $candidates[0] );
+		self::assertIsArray( $candidates[1] );
+		self::assertSame( '42', $candidates[0]['release_id'] );
+		self::assertSame( '55', $candidates[0]['artifact_identity'] );
+		self::assertSame( $listed_sha, $candidates[0]['artifact_sha256'] );
+		self::assertIsString( $candidates[0]['listing_proof'] ?? null );
+		self::assertNotSame( '', $candidates[0]['listing_proof'] );
+		self::assertFalse( $candidates[0]['publication_immutable'] );
+		self::assertNull( $candidates[0]['provenance_verified'] );
+		self::assertTrue( $candidates[1]['publication_immutable'] );
+		self::assertNull( $candidates[1]['provenance_verified'] );
+
+		// #890: Mutable listing triggers the non-immutable Automatic warning; immutable listing with null provenance does not.
+		$mutable_warning = PackageStatusProjection::release_not_immutable_warning(
+			PackageSource::RELEASE_ASSET,
+			DeploymentPolicy::AUTOMATIC,
+			$candidates[0]['publication_immutable'],
+			$candidates[0]['provenance_verified'],
+			$candidates[0]['version']
+		);
+		self::assertIsArray( $mutable_warning );
+		self::assertSame( 'not_immutable', $mutable_warning['reason'] );
+		self::assertNull(
+			PackageStatusProjection::release_not_immutable_warning(
+				PackageSource::RELEASE_ASSET,
+				DeploymentPolicy::AUTOMATIC,
+				$candidates[1]['publication_immutable'],
+				$candidates[1]['provenance_verified'],
+				$candidates[1]['version']
+			)
+		);
+
+		// 2. #1434: Stripped listing proof or stripped artifact evidence fails closed with 0 downloads.
+		$nonce = 'nonce-for-' . $facade->nonce_action( 'install_one_shot', 'plugin', null, DeploymentPolicy::MANUAL );
+		$GLOBALS['ran_booster_test_safe_http_requests'] = array();
+		$stripped                                       = $operations->execute(
+			'install_one_shot',
+			'plugin',
+			$repo_request,
+			'42',
+			'v1.2.3',
+			'',
+			'stable',
+			$nonce,
+			DeploymentPolicy::MANUAL,
+			null,
+			false,
+			false,
+			'',
+			'',
+			$candidates[0]['listing_proof']
+		);
+		self::assertFalse( $stripped['successful'] );
+		self::assertSame( 'invalid_request', $stripped['code'] );
+		self::assertSame( array(), $GLOBALS['ran_booster_test_safe_http_requests'] );
+
+		// Swapping asset 55 -> 56 (different digest) under same release_id + tag refuses with release_changed, discards temp ZIP, never installs.
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				array(
+					'response' => array( 'code' => 200 ),
+					'body'     => $repo_json,
+				),
+			)
+		);
+		$GLOBALS['ran_booster_test_safe_http_requests']  = array();
+		$GLOBALS['ran_booster_test_temp_files']          = array();
+		$GLOBALS['ran_booster_test_safe_http_responses'] = array(
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => $repo_json,
+			),
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => sprintf(
+					'{"id":42,"tag_name":"v1.2.3","html_url":"https://github.com/owner/example/releases/tag/v1.2.3","draft":false,"prerelease":false,"published_at":"2026-12-10T00:00:00Z","immutable":false,"assets":[{"id":56,"name":"example.zip","state":"uploaded","size":%d,"digest":"sha256:%s","url":"https://api.github.com/repos/owner/example/releases/assets/56","browser_download_url":"https://github.com/owner/example/releases/download/v1.2.3/example.zip"}]}',
+					strlen( $swapped_zip ),
+					$swapped_sha
+				),
+			),
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => str_repeat( 'b', 40 ),
+			),
+			array(
+				'response'     => array( 'code' => 200 ),
+				'headers'      => array(),
+				'body'         => '',
+				'stream_bytes' => $swapped_zip,
+			),
+		);
+		$swapped = $operations->execute(
+			'install_one_shot',
+			'plugin',
+			$repo_request,
+			'42',
+			'v1.2.3',
+			'',
+			'stable',
+			$nonce,
+			DeploymentPolicy::MANUAL,
+			null,
+			false,
+			false,
+			$candidates[0]['artifact_identity'],
+			$candidates[0]['artifact_sha256'],
+			$candidates[0]['listing_proof']
+		);
+		self::assertFalse( $swapped['successful'] );
+		self::assertSame( 'release_changed', $swapped['code'] );
+		self::assertSame( 0, $install_call );
+		self::assertCount( 1, $GLOBALS['ran_booster_test_temp_files'] );
+		self::assertFileDoesNotExist( $GLOBALS['ran_booster_test_temp_files'][0] );
+		$stream_calls = array_values(
+			array_filter(
+				$GLOBALS['ran_booster_test_safe_http_requests'],
+				static fn ( array $req ): bool => ! empty( $req['args']['stream'] )
+			)
+		);
+		self::assertCount( 1, $stream_calls );
+
+		// 3. #1534: Real beta.27 + beta.33 preserves package_type_mismatch on inspect_release and acquire_release_one_shot.
+		$repository  = new RepositoryReference( 'owner/example', '123456', false, null );
+		$theme_body  = sprintf(
+			'{"id":42,"tag_name":"v1.2.3","html_url":"https://github.com/owner/example/releases/tag/v1.2.3","draft":false,"prerelease":false,"published_at":"2026-12-10T00:00:00Z","immutable":true,"assets":[{"id":57,"name":"example.zip","state":"uploaded","size":%d,"digest":"sha256:%s","url":"https://api.github.com/repos/owner/example/releases/assets/57","browser_download_url":"https://github.com/owner/example/releases/download/v1.2.3/example.zip"}]}',
+			strlen( $theme_zip ),
+			$theme_sha
+		);
+		$queue_theme = static function () use ( $repo_json, $theme_body, $theme_zip ): void {
+			$GLOBALS['ran_booster_test_safe_http_responses'] = array(
+				array(
+					'response' => array( 'code' => 200 ),
+					'headers'  => array(),
+					'body'     => $repo_json,
+				),
+				array(
+					'response' => array( 'code' => 200 ),
+					'headers'  => array(),
+					'body'     => $theme_body,
+				),
+				array(
+					'response' => array( 'code' => 200 ),
+					'headers'  => array(),
+					'body'     => str_repeat( 'b', 40 ),
+				),
+				array(
+					'response'     => array( 'code' => 200 ),
+					'headers'      => array(),
+					'body'         => '',
+					'stream_bytes' => $theme_zip,
+				),
+			);
+		};
+		$queue_theme();
+		try {
+			$provider->inspect_release( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
+			self::fail( 'inspect_release must preserve package_type_mismatch.' );
+		} catch ( RepositoryReleaseInspectionRejected $rejected ) {
+			self::assertSame( RepositoryReleaseInspectionRejected::INCOMPATIBLE, $rejected->reason );
+			self::assertSame( 'package_type_mismatch', $rejected->detail );
+		}
+		$queue_theme();
+		try {
+			$provider->acquire_release_one_shot( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
+			self::fail( 'acquire_release_one_shot must preserve package_type_mismatch.' );
+		} catch ( RepositoryReleaseAcquisitionRejected $rejected ) {
+			self::assertSame( RepositoryReleaseAcquisitionRejected::INCOMPATIBLE, $rejected->reason );
+			self::assertSame( 'package_type_mismatch', $rejected->detail );
+		}
+
+		// 4. #1662: Real beta.27 + beta.33 propagates 409 repository_identity_changed on inspect_release and acquire_release_one_shot.
+		$changed_repo                                    = array(
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => '{"id":999999,"full_name":"owner/example","private":false,"default_branch":"main"}',
+			),
+		);
+		$GLOBALS['ran_booster_test_safe_http_responses'] = $changed_repo;
+		try {
+			$provider->inspect_release( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
+			self::fail( 'inspect_release must report 409 repository_identity_changed.' );
+		} catch ( RepositoryReleaseReadUnavailable $unavailable ) {
+			self::assertSame( 409, $unavailable->getCode() );
+			self::assertSame( 'repository_identity_changed', $unavailable->failure?->reason );
+		}
+		$GLOBALS['ran_booster_test_safe_http_responses'] = $changed_repo;
+		try {
+			$provider->acquire_release_one_shot( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
+			self::fail( 'acquire_release_one_shot must report 409 repository_identity_changed.' );
+		} catch ( \RuntimeException $unavailable ) {
+			self::assertInstanceOf( RepositoryReleaseReadUnavailable::class, $unavailable );
+			self::assertSame( 409, $unavailable->getCode() );
+			self::assertSame( 'repository_identity_changed', $unavailable->failure?->reason );
+		}
+	}
+
+	private function zip_bytes( string $entry_path, string $contents ): string {
+		$path = tempnam( sys_get_temp_dir(), 'ran-zip-' );
+		self::assertIsString( $path );
+		$zip = new \ZipArchive();
+		self::assertTrue( true === $zip->open( $path, \ZipArchive::CREATE | \ZipArchive::OVERWRITE ) );
+		self::assertTrue( $zip->addFromString( $entry_path, $contents ) );
+		self::assertTrue( $zip->close() );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local test-owned ZIP bytes.
+		$bytes = file_get_contents( $path );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up local test-owned ZIP fixture.
+		unlink( $path );
+		self::assertIsString( $bytes );
+
+		return $bytes;
 	}
 }
 

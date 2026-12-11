@@ -416,7 +416,17 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 					$prospective->results['list_candidates'] = array() === $candidates ? ProspectiveReleaseResult::failure( 'no_releases', $data ) : ProspectiveReleaseResult::success( 'release_candidates_available', $data );
 					$result                                  = $controls->process_prospective_request( 'list_candidates', $this->request( 'list_candidates', $type, channel: $channel ) );
 					self::assertSame( array() !== $candidates, $result['successful'] );
-					self::assertSame( $candidates, $result['data']['candidates'] );
+					$projected_candidates = $result['data']['candidates'];
+					self::assertIsArray( $projected_candidates );
+					$without_proof = array();
+					foreach ( $projected_candidates as $projected_candidate ) {
+						self::assertIsArray( $projected_candidate );
+						self::assertIsString( $projected_candidate['listing_proof'] ?? null );
+						self::assertNotSame( '', $projected_candidate['listing_proof'] );
+						unset( $projected_candidate['listing_proof'] );
+						$without_proof[] = $projected_candidate;
+					}
+					self::assertSame( $candidates, $without_proof );
 					self::assertNull( $result['data']['diagnostics'] );
 					self::assertNull( $result['data']['search_exhausted'] );
 				}

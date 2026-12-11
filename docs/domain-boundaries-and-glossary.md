@@ -7,8 +7,8 @@ storage contracts alongside the
 [package update orchestration decision register](package-update-orchestration-decision-register.md)
 and the [portability decision register](portability-decision-register.md).
 
-User-facing administration wording remains governed by
-[admin terminology audit and plan](admin-terminology-audit-and-plan.md).
+User-facing administration wording and component conventions are governed by
+[administration composition contract](admin-composition-contract.md).
 
 ## Context map
 

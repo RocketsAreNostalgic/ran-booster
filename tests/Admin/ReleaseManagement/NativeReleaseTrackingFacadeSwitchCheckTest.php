@@ -663,21 +663,17 @@ final class SwitchFacadeInMemoryBranchEvidence extends RepositoryBranchCheckEvid
 	/** @var array<string, mixed> */
 	public array $records = array();
 
+	/** @return array<array-key, mixed> */
 	protected function read_option(): array {
 		return $this->records;
 	}
 
-	protected function write_option( array $records ): bool {
+	protected function write_option( mixed $expected, array $records ): bool {
+		if ( $expected !== $this->records ) {
+			return false;
+		}
 		$this->records = $records;
 
-		return true;
-	}
-
-	protected function acquire_mutation_lock(): bool {
-		return true;
-	}
-
-	protected function release_mutation_lock(): bool {
 		return true;
 	}
 }
@@ -687,21 +683,17 @@ final class SwitchFacadeInMemoryCheckStore extends SwitchToReleasesCheckStore {
 	/** @var array<string, mixed> */
 	public array $records = array();
 
+	/** @return array<array-key, mixed> */
 	protected function read_option(): array {
 		return $this->records;
 	}
 
-	protected function write_option( array $records ): bool {
+	protected function write_option( mixed $expected, array $records ): bool {
+		if ( $expected !== $this->records ) {
+			return false;
+		}
 		$this->records = $records;
 
-		return true;
-	}
-
-	protected function acquire_mutation_lock(): bool {
-		return true;
-	}
-
-	protected function release_mutation_lock(): bool {
 		return true;
 	}
 }

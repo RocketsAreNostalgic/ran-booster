@@ -17,6 +17,7 @@ use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentRequest;
 use RAN\Deployment\DeploymentState;
+use RAN\Deployment\DeploymentStorageFailure;
 use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\ManagedRepository;
 use RAN\PackageSource;
@@ -35,9 +36,12 @@ use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;
 use RAN\Storage\PackageMutationResult;
+use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PackageStorageOperation;
+use RAN\Storage\PluginNotFound;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
+use RAN\Storage\ThemeNotFound;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy;
 use RAN\Tests\Support\RepositorySourceGuardDatabase;
@@ -122,6 +126,8 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 		yield 'stale form' => array( 'stale', DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED );
 		yield 'package disabled for deployments' => array( 'disabled', DeploymentOutcome::CODE_POLICY_BLOCKED );
 		yield 'release-managed package' => array( 'release', DeploymentOutcome::CODE_DEPLOYMENT_RELEASE_SOURCE_BLOCKED );
+		yield 'file modifications disabled' => array( 'file_mods', DeploymentOutcome::CODE_DEPLOYMENT_FILE_MODS_DISABLED );
+		yield 'unregistered provider' => array( 'provider_unregistered', DeploymentOutcome::CODE_PROVIDER_UNREGISTERED );
 	}
 
 	#[DataProvider( 'manual_update_refusals' )]
@@ -135,19 +141,132 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 		} elseif ( 'release' === $scenario ) {
 			$package->set_source( PackageSource::RELEASE_ASSET, 1 );
 			$expected = array( 'expected_source' => 'release_asset' );
+		} elseif ( 'file_mods' === $scenario ) {
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+		} elseif ( 'provider_unregistered' === $scenario ) {
+			$this->providers = new ProviderRegistry();
 		}
 		$command = $this->update_command( 'plugin', $package, $expected );
 		if ( 'stale' === $scenario ) {
 			$package->set_deployment_policy( DeploymentPolicy::MANUAL );
 		}
 
+		$coordinator = $this->coordinator( $this->createMock( WordPressCorePackageExecutor::class ) );
 		try {
-			$this->coordinator( $this->createMock( WordPressCorePackageExecutor::class ) )->execute_manual( $command );
+			$coordinator->execute_manual( $command );
 			self::fail( $scenario );
 		} catch ( DeploymentCheckFailure $failure ) {
 			self::assertSame( $code, $failure->outcome_code, $scenario );
 		}
+		self::assertFalse( $coordinator->last_manual_attempt_admitted() );
 		self::assertSame( array(), $this->database->rows, 'Nothing is admitted or recorded.' );
+	}
+
+	public function test_a_manual_install_refused_for_an_unregistered_provider_carries_its_closed_code(): void {
+		$this->providers = new ProviderRegistry();
+		$coordinator     = $this->coordinator( $this->createMock( WordPressCorePackageExecutor::class ) );
+
+		try {
+			$coordinator->execute_manual( PackageOperation::from_input( 'install-plugin', $this->install_input() ) );
+			self::fail( 'An unregistered provider must refuse a manual install before admission.' );
+		} catch ( DeploymentCheckFailure $failure ) {
+			self::assertSame( DeploymentOutcome::CODE_PROVIDER_UNREGISTERED, $failure->outcome_code );
+		}
+		self::assertFalse( $coordinator->last_manual_attempt_admitted() );
+		self::assertSame( array(), $this->database->rows, 'Nothing is admitted or recorded.' );
+	}
+
+	public function test_a_manual_update_for_an_unlinked_package_carries_snapshot_changed_while_storage_errors_propagate(): void {
+		$plugin = $this->package( 'plugin', 'mypackage', 'packages/MyPackage' );
+		$theme  = $this->package( 'theme', 'mytheme', 'packages/MyTheme' );
+		$this->plugins->method( 'booster_plugin_from_file' )->willThrowException( new PluginNotFound( 'Unlinked.' ) );
+		$this->themes->method( 'booster_theme_from_stylesheet' )->willThrowException( new ThemeNotFound( 'Unlinked.' ) );
+		$coordinator = $this->coordinator( $this->createMock( WordPressCorePackageExecutor::class ) );
+
+		foreach ( array(
+			'plugin' => $this->update_command( 'plugin', $plugin ),
+			'theme'  => $this->update_command( 'theme', $theme ),
+		) as $type => $command ) {
+			try {
+				$coordinator->execute_manual( $command );
+				self::fail( $type );
+			} catch ( DeploymentCheckFailure $failure ) {
+				self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $failure->outcome_code, $type );
+			}
+		}
+
+		$this->plugins = $this->createMock( PluginRepository::class );
+		$storage_error = PackageStorageFailure::query_failed();
+		$this->plugins->method( 'booster_plugin_from_file' )->willThrowException( $storage_error );
+		try {
+			$this->coordinator( $this->createMock( WordPressCorePackageExecutor::class ) )->execute_manual( $this->update_command( 'plugin', $plugin ) );
+			self::fail( 'Genuine storage failure must propagate.' );
+		} catch ( PackageStorageFailure $caught ) {
+			self::assertSame( $storage_error, $caught );
+		}
+		self::assertSame( array(), $this->database->rows, 'Nothing is admitted or recorded.' );
+	}
+
+	public function test_a_manual_install_and_update_refuse_an_invalid_archive_limit_constant_with_its_closed_code(): void {
+		define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', 512 );
+		$package = $this->package( 'plugin', 'mypackage', 'packages/MyPackage' );
+		$this->inventory( 'plugin', $package );
+		$coordinator = $this->coordinator( $this->createMock( WordPressCorePackageExecutor::class ) );
+
+		foreach ( array(
+			'install' => PackageOperation::from_input( 'install-plugin', $this->install_input() ),
+			'update'  => $this->update_command( 'plugin', $package ),
+		) as $route => $command ) {
+			try {
+				$coordinator->execute_manual( $command );
+				self::fail( $route );
+			} catch ( DeploymentCheckFailure $failure ) {
+				self::assertSame( DeploymentOutcome::CODE_ARCHIVE_LIMIT_INVALID, $failure->outcome_code, $route );
+			}
+			self::assertFalse( $coordinator->last_manual_attempt_admitted(), $route );
+		}
+		self::assertSame( array(), $this->database->rows, 'Nothing is admitted or recorded.' );
+	}
+
+	public function test_transactional_snapshot_drift_refuses_manual_update_with_snapshot_changed_while_storage_error_stays_storage_failure(): void {
+		$package    = $this->package( 'plugin', 'mypackage', 'packages/MyPackage' );
+		$identifier = (string) $package->get_identifier();
+		$this->inventory( 'plugin', $package );
+		$this->database->management[ $identifier ]      = (string) $package->get_adoption_token();
+		$this->database->management_rows[ $identifier ] = array(
+			'provider'               => 'gh',
+			'provider_repository_id' => 'R_example',
+			'repository'             => 'owner/example',
+			'branch'                 => 'release-v2',
+			'private'                => 0,
+			'credential_id'          => null,
+			'subdirectory'           => 'packages/MyPackage',
+			'deployment_policy'      => 'automatic',
+			'source'                 => 'branch',
+			'source_revision'        => 2,
+		);
+		$coordinator                                    = $this->coordinator( $this->createMock( WordPressCorePackageExecutor::class ) );
+
+		try {
+			$coordinator->execute_manual( $this->update_command( 'plugin', $package ) );
+			self::fail( 'Transactional snapshot drift must refuse manual update.' );
+		} catch ( DeploymentCheckFailure $failure ) {
+			self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $failure->outcome_code );
+		}
+		self::assertFalse( $coordinator->last_manual_attempt_admitted() );
+		self::assertSame( array(), $this->database->rows );
+		self::assertContains( 'ROLLBACK', $this->database->queries );
+
+		$this->database->management_rows[ $identifier ]['branch']          = 'main';
+		$this->database->management_rows[ $identifier ]['source_revision'] = 1;
+		$this->database->fail_insert                                       = true;
+		try {
+			$coordinator->execute_manual( $this->update_command( 'plugin', $package ) );
+			self::fail( 'Genuine storage failure must stay DeploymentStorageFailure.' );
+		} catch ( DeploymentStorageFailure ) {
+			self::assertFalse( $coordinator->last_manual_attempt_admitted() );
+			self::assertSame( array(), $this->database->rows );
+		}
 	}
 
 	/** @return iterable<string, array{string, string, string, string}> */

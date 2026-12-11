@@ -914,6 +914,220 @@ final class WebhookManagementControllerTest extends TestCase {
 		}
 	}
 
+	public function test_default_webhook_operation_lease_uses_wp_options_cas_with_busy_rejection_stale_reclaim_and_owner_verified_release(): void {
+		$original = $GLOBALS['wpdb'] ?? null;
+		try {
+			$database = new class() {
+				public string $options    = 'wp_options';
+				public string $last_error = '';
+				/** @var array<string, string> */
+				public array $rows = array();
+				/** @var list<string> */
+				public array $queries = array();
+
+				/** @return array{string, list<mixed>} */
+				public function prepare( string $query, mixed ...$args ): array {
+					return array( $query, array_values( $args ) );
+				}
+
+				/**
+				 * @param array{string, list<mixed>} $prepared
+				 * @return array{option_value: string}|null
+				 */
+				public function get_row( array $prepared, string $output = 'OBJECT' ): ?array {
+					unset( $output );
+					[$sql, $args]    = $prepared;
+					$this->queries[] = $sql;
+					$option          = is_string( $args[1] ?? null ) ? $args[1] : '';
+
+					return array_key_exists( $option, $this->rows )
+						? array( 'option_value' => $this->rows[ $option ] )
+						: null;
+				}
+
+				/** @param array{string, list<mixed>} $prepared */
+				public function query( array $prepared ): int {
+					[$sql, $args]    = $prepared;
+					$this->queries[] = $sql;
+					if ( str_starts_with( $sql, 'INSERT IGNORE' ) ) {
+						$option = is_string( $args[1] ?? null ) ? $args[1] : '';
+						if ( isset( $this->rows[ $option ] ) ) {
+							return 0;
+						}
+						$this->rows[ $option ] = (string) ( $args[2] ?? '' );
+						return 1;
+					}
+					if ( str_starts_with( $sql, 'UPDATE' ) ) {
+						$option   = is_string( $args[2] ?? null ) ? $args[2] : '';
+						$expected = (string) ( $args[3] ?? '' );
+						if ( ( $this->rows[ $option ] ?? null ) !== $expected ) {
+							return 0;
+						}
+						$this->rows[ $option ] = (string) ( $args[1] ?? '' );
+						return 1;
+					}
+					if ( str_starts_with( $sql, 'DELETE' ) ) {
+						$option   = is_string( $args[1] ?? null ) ? $args[1] : '';
+						$expected = (string) ( $args[2] ?? '' );
+						if ( ( $this->rows[ $option ] ?? null ) !== $expected ) {
+							return 0;
+						}
+						unset( $this->rows[ $option ] );
+						return 1;
+					}
+					return 0;
+				}
+			};
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- SQLite-compatible wpdb double without GET_LOCK/RELEASE_LOCK.
+			$GLOBALS['wpdb'] = $database;
+
+			$now         = '2026-12-11T06:00:00.000000Z';
+			$provider    = new ControllerTestLifecycleProvider();
+			$coordinator = $this->coordinator_with_default_lease(
+				$provider,
+				static function () use ( &$now ): string {
+					return $now;
+				}
+			);
+
+			// 1. Normal acquire + owner-verified release leaves zero rows and never calls GET_LOCK.
+			$ok = $coordinator->execute( 'validate', 'gh', '101', 'cred_1', null );
+			self::assertTrue( $ok['successful'] );
+			self::assertSame( array(), $database->rows );
+			foreach ( $database->queries as $sql ) {
+				self::assertStringNotContainsString( 'GET_LOCK', $sql );
+				self::assertStringNotContainsString( 'RELEASE_LOCK', $sql );
+			}
+
+			// 2. Unexpired lease rejects concurrent caller non-blockingly as operation_busy.
+			$lock_option                    = 'ran_booster_wh_lock_' . substr( hash( 'sha256', "gh\0" . '101' ), 0, 32 );
+			$database->rows[ $lock_option ] = ( strtotime( $now ) + 60 ) . '|' . str_repeat( 'a', 32 );
+			$busy                           = $coordinator->execute( 'validate', 'gh', '101', 'cred_1', null );
+			self::assertSame( 'operation_busy', $busy['code'] );
+			self::assertCount( 2, $provider->calls, 'Busy operation must not call the provider.' );
+
+			// 3. Expired lease is atomically reclaimed via CAST(... AS BINARY) CAS and released cleanly.
+			$now       = '2026-12-11T06:02:00.000000Z';
+			$reclaimed = $coordinator->execute( 'validate', 'gh', '101', 'cred_1', null );
+			self::assertTrue( $reclaimed['successful'] );
+			self::assertSame( array(), $database->rows );
+
+			// 3b. Empty-string malformed lease row is distinguished from missing via get_row() and reclaimed cleanly.
+			$database->rows[ $lock_option ] = '';
+			$reclaimed_empty                = $coordinator->execute( 'validate', 'gh', '101', 'cred_1', null );
+			self::assertTrue( $reclaimed_empty['successful'] );
+			self::assertSame( array(), $database->rows );
+
+			// 4. Owner-verified release never deletes a replacement worker's lease.
+			$new_owner          = ( strtotime( $now ) + 120 ) . '|' . str_repeat( 'b', 32 );
+			$reclaimed_provider = new class( $database, $lock_option, $new_owner ) implements RepositoryProvider, RepositoryWebhookLifecycle, WebhookNormalizer {
+				use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+				public function __construct(
+					private readonly object $database,
+					private readonly string $lock_option,
+					private readonly string $new_owner
+				) {}
+				public function get_metadata(): ProviderMetadata {
+					return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
+				}
+				public function upsert( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id, #[\SensitiveParameter] string $signing_secret ): RepositoryWebhookOperationResult {
+					unset( $repository_id, $repository, $callback_url, $credential_profile_id, $signing_secret );
+					return WebhookManagementControllerTest::op_result( 'succeeded', 'configured_pending_delivery', 'configured_pending_delivery', 'matched' );
+				}
+				public function check( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
+					unset( $repository_id, $repository, $callback_url, $credential_profile_id );
+					if ( property_exists( $this->database, 'rows' ) && is_array( $this->database->rows ) ) {
+						$this->database->rows[ $this->lock_option ] = $this->new_owner;
+					}
+					return WebhookManagementControllerTest::op_result( 'succeeded', 'configuration_confirmed', 'unverified', 'matched' );
+				}
+				public function ping( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
+					unset( $repository_id, $repository, $callback_url, $credential_profile_id );
+					return WebhookManagementControllerTest::op_result( 'succeeded', 'ping_requested', 'unverified', 'unknown' );
+				}
+				public function delete( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
+					unset( $repository_id, $repository, $callback_url, $credential_profile_id );
+					return WebhookManagementControllerTest::op_result( 'succeeded', 'removed', 'absent', 'unknown', null );
+				}
+				public function normalize_webhook( WebhookRequest $request ): WebhookEnvelope {
+					unset( $request );
+					return WebhookEnvelope::probe( '101' );
+				}
+				public function get_webhook_policy(): ProviderWebhookPolicy {
+					return new \RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy( ProviderCode::parse( 'gh' ) );
+				}
+				public function diagnose_webhook_readiness(): \RAN\RepositoryProvider\ProviderDiagnosticResult {
+					return new \RAN\RepositoryProvider\ProviderDiagnosticResult( \RAN\RepositoryProvider\ProviderDiagnosticResult::WARNING, 'test.webhook.delivery_unverified', 'Unverified.', 'Test.' );
+				}
+			};
+			$stolen_coordinator = $this->coordinator_with_default_lease(
+				$reclaimed_provider,
+				static function () use ( &$now ): string {
+					return $now;
+				}
+			);
+			$release_failed     = $stolen_coordinator->execute( 'validate', 'gh', '101', 'cred_1', null );
+			self::assertSame( 'operation_lock_release_failed', $release_failed['code'] );
+			self::assertSame( array( $lock_option => $new_owner ), $database->rows, 'Delayed release must never delete a replacement owner lease.' );
+		} finally {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore database double.
+			$GLOBALS['wpdb'] = $original;
+		}
+	}
+
+	/** @param callable(): string $clock */
+	private function coordinator_with_default_lease( RepositoryProvider $provider, callable $clock ): WebhookOperationCoordinator {
+		$package = $this->createMock( \RAN\Package::class );
+		$package->method( 'get_identifier' )->willReturn( 'owner/repo.php' );
+		$package->method( 'get_provider_code' )->willReturn( 'gh' );
+		$package->method( 'get_repository' )->willReturn( new ManagedRepository( 'gh', 'owner/repo', '101', 'main', true, 'cred_1' ) );
+		$package->method( 'get_provider_repository_id' )->willReturn( '101' );
+		$package->method( 'get_source' )->willReturn( PackageSource::BRANCH );
+		$package->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::AUTOMATIC );
+		$package->method( 'get_credential_id' )->willReturn( 'cred_1' );
+
+		$plugin_repo = $this->createMock( PluginRepository::class );
+		$plugin_repo->method( 'all_deployment_plugins' )->willReturn( array( $package ) );
+		$theme_repo = $this->createMock( ThemeRepository::class );
+		$theme_repo->method( 'all_deployment_themes' )->willReturn( array() );
+		$secrets   = new ControllerTestSecretsFile( self::SECRET_ID, '101' );
+		$storage   = array(
+			'exists' => false,
+			'value'  => array(),
+		);
+		$state     = new WebhookStateStore(
+			static function ( string $option, mixed $expected, mixed $replacement, bool $was_present ) use ( &$storage ): bool {
+				unset( $option, $expected, $was_present );
+				$storage = array(
+					'exists' => true,
+					'value'  => $replacement,
+				);
+				return true;
+			},
+			static fn (): array => $storage
+		);
+		$readiness = new WebhookReadiness(
+			$plugin_repo,
+			$theme_repo,
+			$secrets,
+			$this->createMock( Database::class ),
+			static fn (): bool => true,
+			static fn (): string => 'https://example.com/wp-json/ran-booster/v1/webhooks/gh'
+		);
+
+		return new WebhookOperationCoordinator(
+			$readiness,
+			$state,
+			$secrets,
+			new ProviderRegistry( array( $provider ) ),
+			null,
+			null,
+			null,
+			$clock
+		);
+	}
+
 	/** @return array<string, string> */
 	private function post_request( string $operation, string $credential_id, string $profile_id, bool $confirmed = true ): array {
 		return array(

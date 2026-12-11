@@ -228,7 +228,7 @@ class SecretsStorageProvisioner {
 		$current = $status->candidate_path();
 		if ( SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION !== $status->status()
 			|| null === $current
-			|| 'configured_path_unsafe' === $status->code()
+			|| in_array( $status->code(), array( 'configured_path_unsafe', 'storage_key_unavailable' ), true )
 		) {
 			return null;
 		}
@@ -262,11 +262,25 @@ class SecretsStorageProvisioner {
 		}
 		if ( array() === $candidates ) {
 			try {
+				$can_reset_here = $this->can_offer_orphaned_storage_reset( $status, $current );
 				if ( $missing_key && $this->orphaned_ciphertext_reset_available( $current ) ) {
+					if ( ! $can_reset_here ) {
+						return array(
+							'state'          => 'blocked',
+							'message'        => __(
+								'Booster found encrypted credential storage at this configured path without its matching database key. Because this path is not a Booster-managed default location, resetting storage is refused here. Restore the matching database key or verify the configured path manually.',
+								'ran-booster'
+							),
+							'candidate_path' => null,
+							'token'          => null,
+							'confirmation'   => null,
+						);
+					}
+
 					return array(
 						'state'          => 'reset_available',
 						'message'        => __(
-							'Booster found encrypted credential storage without its matching database key. Restore the matching database key if possible, or explicitly discard the unauthenticated ciphertext and start with empty credential storage.',
+							'Booster found encrypted credential storage at the configured path without its matching database key. Restore the matching database key if possible, or explicitly reset storage to delete the unauthenticated encrypted file and start over.',
 							'ran-booster'
 						),
 						'candidate_path' => null,
@@ -275,10 +289,23 @@ class SecretsStorageProvisioner {
 					);
 				}
 				if ( $missing_ciphertext && $this->orphaned_key_reset_available( $current ) ) {
+					if ( ! $can_reset_here ) {
+						return array(
+							'state'          => 'blocked',
+							'message'        => __(
+								'Booster found a database encryption key, but no encrypted file was found at this configured path. Because Booster cannot verify whether a custom storage path was moved or mistyped, resetting storage is refused here to protect the existing key. Verify your configured path or restore the matching encrypted file.',
+								'ran-booster'
+							),
+							'candidate_path' => null,
+							'token'          => null,
+							'confirmation'   => null,
+						);
+					}
+
 					return array(
 						'state'          => 'reset_available',
 						'message'        => __(
-							'Booster found a database encryption key without its matching encrypted file. Restore the matching file if possible, or explicitly reset this empty credential store.',
+							'Booster found a database encryption key, but no matching encrypted file was found at the configured path. Restore the matching file if possible, or explicitly reset storage to delete the database encryption key; any matching encrypted file elsewhere will become permanently unreadable.',
 							'ran-booster'
 						),
 						'candidate_path' => null,
@@ -373,6 +400,9 @@ class SecretsStorageProvisioner {
 		);
 	}
 
+	/**
+	 * Reset an orphaned key or ciphertext half only for a verified automatic storage path.
+	 */
 	public function reset_orphaned_storage( string $confirmation ): SecretsStorageProvisioningResult {
 		$status  = $this->status();
 		$current = $status->candidate_path();
@@ -382,6 +412,9 @@ class SecretsStorageProvisioner {
 			|| ! hash_equals( self::RESET_CONFIRMATION, $confirmation )
 		) {
 			return $this->reset_failure( $status, 'storage_reset_request_invalid', __( 'The empty-storage reset request is invalid. Review the current storage state and try again.', 'ran-booster' ) );
+		}
+		if ( ! $this->can_offer_orphaned_storage_reset( $status, $current ) ) {
+			return $this->reset_failure( $status, 'storage_reset_refused', __( 'Storage reset is not available for a custom or unverified storage path. Verify the configured path or restore the matching storage set manually.', 'ran-booster' ) );
 		}
 
 		$offer = $this->recovery_state( $status );
@@ -703,6 +736,34 @@ class SecretsStorageProvisioner {
 		return $candidates;
 	}
 
+	protected function expected_automatic_storage_base(): ?string {
+		return $this->resolver->automatic_storage_base(
+			$this->wordpress_root(),
+			$this->content_directory(),
+			$this->plugin_directory(),
+			$this->document_root()
+		);
+	}
+
+	private function can_offer_orphaned_storage_reset( SecretsStorageProvisioningResult $status, string $current ): bool {
+		if ( SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC !== $status->path_source() ) {
+			return false;
+		}
+		$base          = $this->automatic_storage_base( $current );
+		$expected_base = $this->expected_automatic_storage_base();
+		if ( null === $base || null === $expected_base || ! hash_equals( $expected_base, $base ) ) {
+			return false;
+		}
+
+		try {
+			$config = $this->loaded_wp_config_path( true );
+
+			return null !== $config && $this->writer->has_exclusive_owned_definition( $config, $current );
+		} catch ( Throwable ) {
+			return false;
+		}
+	}
+
 	private function automatic_storage_base( string $current ): ?string {
 		$directory = dirname( $current );
 		$base      = dirname( $directory );
@@ -911,11 +972,11 @@ class SecretsStorageProvisioner {
 		return match ( $failure->reason() ) {
 			SecretsStorageUnavailable::REASON_KEY_MISSING => $this->path_failure(
 				'storage_key_missing',
-				__( 'ran-booster-store.json and ran-booster-store.json.lock exist, but the matching database encryption key is missing. Restore the file and database key from the same backup; Booster will not delete unauthenticated ciphertext.', 'ran-booster' )
+				__( 'ran-booster-store.json and ran-booster-store.json.lock exist, but the matching database encryption key is missing. Restore the file and database key from the same backup; Booster will not delete unauthenticated ciphertext automatically.', 'ran-booster' )
 			),
 			SecretsStorageUnavailable::REASON_FILE_MISSING => $this->path_failure(
 				'storage_file_missing',
-				__( 'The database encryption key exists, but ran-booster-store.json is missing. Restore the matching encrypted file from the same backup before using or uninstalling Booster.', 'ran-booster' )
+				__( 'The database encryption key exists, but no ran-booster-store.json file was found at the configured path. Verify the configured path or restore the matching encrypted file from the same backup before using or uninstalling Booster.', 'ran-booster' )
 			),
 			SecretsStorageUnavailable::REASON_ORPHAN_LOCK => $this->path_failure(
 				'storage_orphan_lock',

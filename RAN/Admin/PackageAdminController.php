@@ -23,6 +23,7 @@ use RAN\PackageOperationService;
 use RAN\PackageRepositoryChangeRejected;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\{GitReferenceSyntax, InvalidProviderCode, ProviderFailure, ProviderRegistry, RepositoryBranchListResult, RepositoryLocator, RepositoryPathInspector, RepositoryReference, UnknownProvider, UnsupportedProviderCapability};
+use RAN\Runtime\UnsupportedRuntimeException;
 use RAN\Storage\{PackageStorageFailure, PluginRepository, ThemeRepository};
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\UpdaterSupport\V1\TargetWorkingCopy;
@@ -421,6 +422,8 @@ final class PackageAdminController {
 			return false;
 		} catch ( PackageFolderMismatch $failure ) {
 			return $this->folder_mismatch( $action, $failure, $add_context_message );
+		} catch ( UnsupportedRuntimeException ) {
+			return $this->coded_refusal( $action, DeploymentOutcome::CODE_DEPLOYMENT_MULTISITE_UNSUPPORTED, $add_context_message );
 		} catch ( DeploymentCheckFailure $failure ) {
 			// Refused before admission with a closed code whose copy exists; nothing was recorded.
 			return $this->coded_refusal( $action, $failure->outcome_code, $add_context_message );

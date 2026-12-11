@@ -276,6 +276,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 			$database                                = new \RAN\Tests\Activity\ActivityConnection();
 			$activity                                = new \RAN\Activity\ActivityStore( $database, 'test_activity' );
 			$evidence                                = new class() extends \RAN\Admin\RepositoryBranchCheckEvidenceStore {
+				/** @return array<array-key, mixed> */
 				protected function read_option(): array {
 					return array( 'generation' => 1 );
 				}
@@ -382,6 +383,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 			$activity                                = new \RAN\Activity\ActivityStore( $database, 'test_activity' );
 			$evidence                                = new class() extends \RAN\Admin\RepositoryBranchCheckEvidenceStore {
 				public int $generation = 1;
+				/** @return array<array-key, mixed> */
 				protected function read_option(): array {
 					return array( 'generation' => $this->generation ); }
 			};
@@ -436,6 +438,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 			$database->fail_insert                   = 'insert' === $failure;
 			$database->query_results                 = array( false );
 			$evidence                                = new class() extends \RAN\Admin\RepositoryBranchCheckEvidenceStore {
+				/** @return array<array-key, mixed> */
 				protected function read_option(): array {
 					return array( 'generation' => 1 ); }
 			};
@@ -452,6 +455,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$database                                = new \RAN\Tests\Activity\ActivityConnection();
 		$evidence                                = new class() extends \RAN\Admin\RepositoryBranchCheckEvidenceStore {
+			/** @return array<array-key, mixed> */
 			protected function read_option(): array {
 				return array( 'generation' => 1 ); }
 		};
@@ -532,6 +536,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$database                                = new \RAN\Tests\Activity\ActivityConnection();
 		$evidence                                = new class() extends \RAN\Admin\RepositoryBranchCheckEvidenceStore {
+			/** @return array<array-key, mixed> */
 			protected function read_option(): array {
 				return array( 'generation' => 1 ); }
 		};

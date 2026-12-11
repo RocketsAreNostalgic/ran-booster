@@ -9,7 +9,6 @@ use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\CoreSelfUpdateDevelopmentNotice;
 use RAN\Admin\DevelopmentSafetyNoticeController;
-use RAN\Tests\Support\NoticePreferenceLockDatabase;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
@@ -20,14 +19,64 @@ require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.ph
 final class DevelopmentSafetyNoticeControllerTest extends TestCase {
 
 	private mixed $previous_wpdb = null;
-	private NoticePreferenceLockDatabase $lock_database;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
 		$this->previous_wpdb = $GLOBALS['wpdb'] ?? null;
-		$this->lock_database = new NoticePreferenceLockDatabase();
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Install the isolated advisory-lock database double for this test.
-		$GLOBALS['wpdb'] = $this->lock_database;
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Install the isolated wp_options CAS lease database double for this test.
+		$GLOBALS['wpdb'] = new class() {
+			public string $options    = 'wp_options';
+			public string $usermeta   = 'wp_usermeta';
+			public string $last_error = '';
+			/** @var array<string, string> */
+			public array $rows = array();
+
+			/** @return array{string, list<mixed>} */
+			public function prepare( string $query, mixed ...$args ): array {
+				return array( $query, array_values( $args ) );
+			}
+
+			/**
+			 * @param array{string, list<mixed>} $prepared
+			 * @return array{option_value: string}|null
+			 */
+			public function get_row( array $prepared, string $output = 'OBJECT' ): ?array {
+				unset( $output );
+				$option = is_string( $prepared[1][1] ?? null ) ? $prepared[1][1] : '';
+
+				return array_key_exists( $option, $this->rows ) ? array( 'option_value' => $this->rows[ $option ] ) : null;
+			}
+
+			/** @param array{string, list<mixed>} $prepared */
+			public function query( array $prepared ): int {
+				[$sql, $args] = $prepared;
+				if ( str_starts_with( $sql, 'INSERT IGNORE' ) ) {
+					$option = is_string( $args[1] ?? null ) ? $args[1] : '';
+					if ( isset( $this->rows[ $option ] ) ) {
+						return 0;
+					}
+					$this->rows[ $option ] = (string) ( $args[2] ?? '' );
+					return 1;
+				}
+				if ( str_starts_with( $sql, 'UPDATE' ) ) {
+					$option = is_string( $args[2] ?? null ) ? $args[2] : '';
+					if ( ( $this->rows[ $option ] ?? null ) !== (string) ( $args[3] ?? '' ) ) {
+						return 0;
+					}
+					$this->rows[ $option ] = (string) ( $args[1] ?? '' );
+					return 1;
+				}
+				if ( str_starts_with( $sql, 'DELETE' ) ) {
+					$option = is_string( $args[1] ?? null ) ? $args[1] : '';
+					if ( ( $this->rows[ $option ] ?? null ) !== (string) ( $args[2] ?? '' ) ) {
+						return 0;
+					}
+					unset( $this->rows[ $option ] );
+					return 1;
+				}
+				return 0;
+			}
+		};
 
 		$_POST = array( 'state' => DevelopmentSafetyNoticeController::ONBOARDING_NOTICE_STATE );
 		$GLOBALS['ran_booster_repository_admin_allowed']               = true;

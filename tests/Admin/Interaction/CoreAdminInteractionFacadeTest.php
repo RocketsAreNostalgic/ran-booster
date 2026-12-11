@@ -1079,6 +1079,35 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		return 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101#ran-booster-repository-webhook-management-operation-heading';
 	}
 
+	public function test_save_webhook_profile_accepts_distinct_manual_setup_error_region_and_rejects_arbitrary_regions(): void {
+		$facade  = $this->facade();
+		$request = $facade->provider_profile_request(
+			'save-webhook-profile',
+			'fixture',
+			array(),
+			ProviderProfileAdminController::MANUAL_WEBHOOK_ERROR_REGION
+		);
+
+		self::assertSame( ProviderProfileAdminController::MANUAL_WEBHOOK_ERROR_REGION, $request->error_region_id );
+
+		// Non-HTMX signed redirect with manual-setup error region verifies cleanly on landing.
+		$this->capture_termination(
+			static fn () => $facade->respond_to_provider_profile_validation_failure(
+				$request,
+				'Choose a managed repository for this webhook secret.'
+			)
+		);
+		self::assertCount( 1, $this->redirects );
+		$this->load_query_from_url( $this->redirects[0] );
+		$GLOBALS['ran_booster_interaction_test_actions'] = array();
+		$facade->prepare_pending_feedback();
+		self::assertCount( 1, $GLOBALS['ran_booster_interaction_test_actions'] );
+
+		// Arbitrary or cross-action error regions are rejected.
+		$this->expectException( InvalidArgumentException::class );
+		$facade->provider_profile_request( 'save-access-profile', 'fixture', array(), ProviderProfileAdminController::MANUAL_WEBHOOK_ERROR_REGION );
+	}
+
 	private function transporter_request(): AdminInteractionRequest {
 		return AdminInteractionRequest::transporter_migration_source_row(
 			'wp-pusher:review-package',

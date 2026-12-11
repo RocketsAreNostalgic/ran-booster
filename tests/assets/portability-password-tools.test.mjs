@@ -407,7 +407,7 @@ test('the visibility control reveals and re-masks only the primary field', () =>
 		assert.equal(state.visibility.getAttribute('aria-pressed'), 'true');
 		assert.equal(
 			state.visibility.getAttribute('aria-label'),
-			'Hide password'
+			'Show password'
 		);
 		assert.equal(state.visibility.getAttribute('title'), 'Hide password');
 		assert.equal(

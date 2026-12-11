@@ -14,11 +14,13 @@
  * @var string $entry_body        Escaped body markup, or an empty string when there is nothing to expand.
  * @var string $entry_label       Plain-text accessible name for the disclosure button.
  * @var string $entry_id          Optional host element ID.
+ * @var bool   $entry_open        Optional initial open state for the disclosure.
  */
 if ( ! defined( 'WPINC' ) ) {
 	die;
 }
 $entry_id           = isset( $entry_id ) && is_string( $entry_id ) ? $entry_id : '';
+$entry_open         = isset( $entry_open ) && true === $entry_open;
 $entry_id_attribute = '' !== $entry_id ? ' id="' . esc_attr( $entry_id ) . '"' : '';
 if ( '' === trim( $entry_body ) ) {
 	?>
@@ -41,7 +43,7 @@ if ( '' === trim( $entry_body ) ) {
 }
 ?>
 <div<?php echo $entry_id_attribute; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- The ID is escaped where the attribute is built. ?> class="ran-booster-troubleshooting__installation-entry" data-ran-booster-ui-disclosure="installation-section" data-ran-booster-ui-disclosure-density="prominent">
-<details class="ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback>
+<details class="ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback<?php echo $entry_open ? ' open' : ''; ?>>
 <summary aria-label="<?php echo esc_attr( $entry_label ); ?>"><span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading><span class="ran-booster-troubleshooting__entry-title"><?php echo $entry_title; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by the caller. ?></span>
 <?php
 if ( '' !== $entry_description ) {

@@ -7,11 +7,12 @@ namespace RAN\Admin;
 use RAN\Admin\Component\ButtonClasses;
 use RAN\Admin\Component\NoticeIcon;
 use RAN\Deployment\{DeploymentAttempt, DeploymentAttemptRepository, DeploymentOutcome, DeploymentStorageFailure, PackageMutationGuard};
-use RAN\RepositoryProvider\ProviderFailure;
+use RAN\RepositoryProvider\{InvalidProviderCode, ProviderCode, ProviderFailure};
 use RAN\Logging\BoosterLogger;
 use RAN\Activity\ActivityStore;
 use RAN\{Package, PackageSource};
 use RAN\Storage\{PluginRepository, ThemeRepository};
+use RAN\UpdaterSupport\V1\PluginFileIdentifier;
 use RAN\WordPress\WordPressUpdaterLock;
 use Throwable;
 
@@ -481,7 +482,24 @@ final class DeploymentAdminPresenter {
 				}
 			}
 			if ( null === $selected_package ) {
-				$notice = __( 'That Activity subject is no longer available in retained activity.', 'ran-booster' );
+				$requested_package = $this->requested_empty_package_option( $decoded, $provider_labels, $package_labels );
+				if ( null === $requested_package ) {
+					$notice = __( 'That Activity subject is no longer available in retained activity.', 'ran-booster' );
+				} elseif ( null !== $selected_provider_filter && $selected_provider_filter !== $requested_package['provider'] ) {
+					$notice = __( 'The Activity subject filter was cleared because it does not match the selected Git provider.', 'ran-booster' );
+				} else {
+					$selected_package   = array(
+						'value'            => $requested_package['value'],
+						'provider'         => $requested_package['provider'],
+						'subject_type'     => $requested_package['subject_type'],
+						'subject_identity' => $requested_package['subject_identity'],
+						'label'            => $requested_package['label'],
+					);
+					$visible_packages[] = $selected_package;
+					$notice             = $requested_package['managed']
+						? __( 'No activity has been recorded for this package yet. Run a check or deployment from its settings page, or clear filters to view other activity.', 'ran-booster' )
+						: __( 'No retained activity was found for that Activity subject. Clear filters to view other recorded activity.', 'ran-booster' );
+				}
 			} elseif ( null !== $selected_provider_filter && $selected_provider_filter !== $selected_package['provider'] ) {
 				$selected_package = null;
 				$notice           = __( 'The Activity subject filter was cleared because it does not match the selected Git provider.', 'ran-booster' );
@@ -511,6 +529,60 @@ final class DeploymentAdminPresenter {
 			),
 			'notice'       => $notice,
 			'reset_cursor' => $reset_cursor,
+		);
+	}
+
+	/**
+	 * Keep a valid package subject filter pinned when that package has no retained rows, so Activity shows an empty state instead of another package's rows.
+	 *
+	 * @param array<string, string> $provider_labels
+	 * @param array<string, string> $package_labels
+	 * @return array{value:string,provider:string,subject_type:string,subject_identity:string,label:string,managed:bool}|null
+	 */
+	private function requested_empty_package_option( mixed $decoded, array $provider_labels, array $package_labels ): ?array {
+		if ( ! is_array( $decoded ) || ! array_is_list( $decoded ) || 3 !== count( $decoded ) ) {
+			return null;
+		}
+		[$subject_provider, $subject_type, $subject_identity] = $decoded;
+		if ( ! is_string( $subject_provider ) ) {
+			return null;
+		}
+		try {
+			$subject_provider = ProviderCode::parse( $subject_provider )->value;
+		} catch ( InvalidProviderCode ) {
+			return null;
+		}
+		if ( ! is_string( $subject_type ) || ! in_array( $subject_type, array( 'plugin', 'theme' ), true ) ) {
+			return null;
+		}
+		$max_identity_bytes = 'plugin' === $subject_type ? 255 : 191;
+		$valid_identity     = is_string( $subject_identity )
+			&& '' !== $subject_identity
+			&& strlen( $subject_identity ) <= $max_identity_bytes
+			&& ( 'plugin' === $subject_type
+				? PluginFileIdentifier::is_valid( $subject_identity )
+				: 1 === preg_match( '/\A[a-zA-Z0-9][a-zA-Z0-9_.-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9_.-]*)*\z/D', $subject_identity ) );
+		if ( ! $valid_identity ) {
+			return null;
+		}
+		$value = wp_json_encode( array( $subject_provider, $subject_type, $subject_identity ) );
+		if ( ! is_string( $value ) ) {
+			return null;
+		}
+		$label_key = $subject_provider . "\0" . $subject_type . "\0" . $subject_identity;
+
+		return array(
+			'value'            => $value,
+			'provider'         => $subject_provider,
+			'subject_type'     => $subject_type,
+			'subject_identity' => $subject_identity,
+			'label'            => sprintf(
+				'%1$s · %2$s: %3$s',
+				$this->provider_label( $subject_provider, $provider_labels ),
+				'theme' === $subject_type ? __( 'Theme', 'ran-booster' ) : __( 'Plugin', 'ran-booster' ),
+				$package_labels[ $label_key ] ?? $subject_identity
+			),
+			'managed'          => isset( $package_labels[ $label_key ] ),
 		);
 	}
 

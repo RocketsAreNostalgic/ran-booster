@@ -230,7 +230,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	/** @return iterable<string,array{string,string,string}> */
 	public static function branch_install_refusals(): iterable {
 		yield 'source paused' => array( 'source_paused', 'skipped', 'Updates are paused by a site setting.' );
-		yield 'provider unavailable' => array( 'provider_unavailable', 'failed', 'The Git provider could not be reached or returned an invalid response. Try again later.' );
+		yield 'provider unavailable' => array( 'provider_unavailable', 'failed', 'The Git provider could not be reached or returned an invalid response. Check outbound HTTPS access, WP_HTTP_BLOCK_EXTERNAL and host firewall rules, confirm the provider is reachable, then retry.' );
 	}
 
 	public function test_a_paused_site_skips_a_branch_blueprint_package_before_installing(): void {

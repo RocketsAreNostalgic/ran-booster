@@ -5099,9 +5099,115 @@ final class TroubleshootingViewTest extends TestCase {
 			$html = (string) ob_get_clean();
 
 			$this->assert_flat_profile_layout( $html );
-			self::assertStringContainsString( 'credentials' === $provider_view ? 'No credentials match the current filters.' : 'No webhook secrets match the current filters.', $html );
+			self::assertStringContainsString(
+				'credentials' === $provider_view
+					? 'No credentials are saved for this Git provider. An expired credential with automatic removal enabled is deleted automatically; use Add credential to save a replacement.'
+					: 'No webhook secrets are saved for this Git provider. Use Add webhook secret to save one.',
+				$html
+			);
+			self::assertStringNotContainsString( 'No credentials match the current filters.', $html );
+			self::assertStringNotContainsString( 'No webhook secrets match the current filters.', $html );
 			self::assertStringContainsString( 'credentials' === $provider_view ? '>Add credential</a>' : '>Add webhook secret</a>', $html );
+
+			$provider_list_state['search'] = 'missing-token';
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/provider.php';
+			$filtered_html = (string) ob_get_clean();
+			self::assertStringContainsString( 'credentials' === $provider_view ? 'No credentials match the current filters.' : 'No webhook secrets match the current filters.', $filtered_html );
+			unset( $provider_list_state );
 		}
+	}
+
+	public function test_signing_secrets_view_explains_unsupported_provider_with_docs_link(): void {
+		$provider_view                        = 'signing-secrets';
+		$provider                             = $this->provider_without_optional_settings();
+		$provider['label']                    = 'Example Git';
+		$provider['capabilities']['webhooks'] = false;
+		$credential_profiles                  = array();
+		$webhook_profiles                     = array();
+		$provider_view_data                   = $this->provider_view_data( get_defined_vars() );
+		$provider_view_data['provider_has_webhook_settings'] = false;
+		$provider_view_data['has_webhook_settings']          = false;
+		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output.
+		extract( $provider_view_data );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-ran-booster-webhook-settings-unsupported', $html );
+		self::assertStringContainsString( 'Example Git does not support webhook secrets in Booster.', $html );
+		self::assertStringContainsString( 'tab=documentation#ran-booster-push-to-deploy', $html );
+		self::assertStringContainsString( '>Read Push-to-Deploy documentation</a>', $html );
+
+		// A webhook-capable provider with unavailable storage shows only the storage-recovery notice, never unsupported.
+		$provider['label']                                   = 'GitHub';
+		$provider['capabilities']['webhooks']                = true;
+		$provider['webhook_scopes']                          = $this->webhook_scopes();
+		$secrets_storage_unavailable                         = true;
+		$provider_view_data                                  = $this->provider_view_data( get_defined_vars() );
+		$provider_view_data['storage_unavailable']           = true;
+		$provider_view_data['provider_has_webhook_settings'] = true;
+		$provider_view_data['has_webhook_settings']          = false;
+		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output.
+		extract( $provider_view_data );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider.php';
+		$storage_blocked_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-ran-booster-provider-storage-notice', $storage_blocked_html );
+		self::assertStringNotContainsString( 'data-ran-booster-webhook-settings-unsupported', $storage_blocked_html );
+		self::assertStringNotContainsString( 'does not support webhook secrets in Booster.', $storage_blocked_html );
+	}
+
+	public function test_installation_panel_opens_paused_database_and_unavailable_inventory_with_ordered_steps(): void {
+		$troubleshooting_panel = 'installation';
+		$troubleshooting       = array(
+			'environment'       => array(
+				'WordPress' => '7.0',
+				'PHP'       => '8.3',
+				'Database'  => '5.7.44',
+			),
+			'storage'           => array(
+				'state'   => 'healthy',
+				'message' => 'Storage is ready.',
+			),
+			'database'          => array(
+				'state'                   => 'unsupported',
+				'schema_version'          => '15.0',
+				'expected_schema_version' => '16.0',
+				'message'                 => 'Database operations are paused because this database does not meet Booster’s storage requirements. Existing data was left unchanged.',
+				'steps'                   => array(
+					'Move or restore this site to MySQL 8.0 or newer or MariaDB 10.11 or newer with InnoDB available.',
+					'Open Diagnostics in Troubleshooting and run a check to confirm Database storage passes.',
+				),
+			),
+			'package_inventory' => array(
+				'state'   => 'incomplete',
+				'plugins' => null,
+				'themes'  => 0,
+				'message' => 'Managed package inventory is incomplete: 1 saved package record has invalid settings.',
+				'steps'   => array(
+					'Open Managed plugins and Managed themes to see which package list fails to load or reports invalid saved settings.',
+					'Repair or remove the invalid package record in Booster’s package table, or re-adopt the package after verifying its provider and repository.',
+				),
+			),
+			'components'        => array(),
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/troubleshooting.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'id="ran-booster-installation-database"', $html );
+		self::assertStringContainsString( 'id="ran-booster-installation-package-inventory"', $html );
+		self::assertSame( 2, substr_count( $html, 'data-ran-booster-ui-disclosure-fallback open>' ) );
+		self::assertStringContainsString( 'Database operations are paused', $html );
+		self::assertStringContainsString( 'Move or restore this site to MySQL 8.0 or newer', $html );
+		self::assertStringContainsString( 'tab=documentation#ran-booster-requirements', $html );
+		self::assertStringContainsString( '>Incomplete</span>', $html );
+		self::assertStringContainsString( 'Managed package inventory is incomplete: 1 saved package record has invalid settings.', $html );
+		self::assertStringContainsString( 'page=ran-booster-plugins', $html );
+		self::assertStringContainsString( 'page=ran-booster-themes', $html );
+		self::assertStringContainsString( 'panel=diagnostics', $html );
 	}
 
 	private function assert_flat_profile_layout( string $html ): void {

@@ -151,15 +151,29 @@ final class CoreAdminInteractionFacade implements
 			? $this->rotated_webhook['id']
 			: null;
 	}
-	/** @param array<string, string> $rotation ProviderProfileAdminController::rotation_args() for a secret whose value changed. */
+	/**
+	 * @param array<string, string> $rotation ProviderProfileAdminController::rotation_args() for a secret whose value changed.
+	 * @throws InvalidArgumentException When the route, provider, view, or error region is not allowlisted for the action.
+	 */
 	public function provider_profile_request(
 		string $action,
 		string $provider,
-		array $rotation = array()
+		array $rotation = array(),
+		?string $error_region_id = null
 	): SignedAdminInteractionRequest {
 		$contract = self::PROVIDER_PROFILE_ACTIONS[ $action ] ?? null;
 		if ( ! is_array( $contract ) || 1 !== preg_match( '/^[a-z][a-z0-9_-]{0,31}$/D', $provider ) ) {
 			throw new InvalidArgumentException( 'Provider profile interaction route is invalid.' );
+		}
+		$resolved_error_region = $contract['error'];
+		if ( null !== $error_region_id ) {
+			$allowed_error_regions = 'save-webhook-profile' === $action
+				? array( $contract['error'], ProviderProfileAdminController::MANUAL_WEBHOOK_ERROR_REGION )
+				: array( $contract['error'] );
+			if ( ! in_array( $error_region_id, $allowed_error_regions, true ) ) {
+				throw new InvalidArgumentException( 'Provider profile interaction error region is invalid.' );
+			}
+			$resolved_error_region = $error_region_id;
 		}
 
 		$args = array(
@@ -198,7 +212,7 @@ final class CoreAdminInteractionFacade implements
 				),
 				is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' )
 			),
-			$contract['error']
+			$resolved_error_region
 		);
 	}
 	public function respond_to_provider_profile_success( SignedAdminInteractionRequest $request, string $message ): never {
@@ -276,12 +290,16 @@ final class CoreAdminInteractionFacade implements
 				return null;
 			}
 			parse_str( (string) ( $url['query'] ?? '' ), $query );
-			$action  = substr( $operation, strlen( 'core:' ) );
-			$tab     = is_string( $query['tab'] ?? null ) ? $query['tab'] : '';
-			$request = $this->provider_profile_request(
+			$action           = substr( $operation, strlen( 'core:' ) );
+			$tab              = is_string( $query['tab'] ?? null ) ? $query['tab'] : '';
+			$allowed_error_id = 'save-webhook-profile' === $action && ProviderProfileAdminController::MANUAL_WEBHOOK_ERROR_REGION === $error_id
+				? $error_id
+				: null;
+			$request          = $this->provider_profile_request(
 				$action,
 				$tab,
-				'save-webhook-profile' === $action ? ProviderProfileAdminController::verified_rotation( $tab, $query ) : array()
+				'save-webhook-profile' === $action ? ProviderProfileAdminController::verified_rotation( $tab, $query ) : array(),
+				$allowed_error_id
 			);
 			return hash_equals( $return_url, $request->canonical_url )
 				&& hash_equals( $error_id, $request->error_region_id )

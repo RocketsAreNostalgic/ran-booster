@@ -5951,6 +5951,106 @@ final class DashboardIndexRoutingTest extends TestCase {
 		}
 	}
 
+	public function test_activity_filtered_to_a_package_with_zero_retained_rows_never_falls_through_to_other_packages(): void {
+		require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
+		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
+		$database                  = new DashboardActivityWpdb();
+		$database->activity_rows[] = array(
+			'id'               => 1,
+			'sort_at'          => '2026-10-12 17:00:00',
+			'provider'         => 'gh',
+			'subject_type'     => 'plugin',
+			'subject_identity' => 'other/plugin.php',
+			'status'           => 'succeeded',
+			'correlation'      => str_repeat( 'a', 32 ),
+			'operation'        => 'branch.check',
+		);
+		$quiet_plugin              = \RAN\Plugin::from_wp_array(
+			'quiet/quiet.php',
+			array(
+				'Name'        => 'Quiet Plugin',
+				'PluginURI'   => '',
+				'Version'     => '1.0.0',
+				'Description' => '',
+				'Author'      => '',
+				'AuthorURI'   => '',
+				'TextDomain'  => '',
+				'DomainPath'  => '',
+				'Network'     => false,
+				'Title'       => 'Quiet Plugin',
+				'AuthorName'  => '',
+			)
+		);
+		$quiet_plugin->set_repository( new \RAN\ManagedRepository( 'gh', 'org/quiet', 'R_quiet', 'main' ) );
+		$plugins = $this->createStub( \RAN\Storage\PluginRepository::class );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'quiet/quiet.php' => $quiet_plugin ) );
+		$themes = $this->createStub( \RAN\Storage\ThemeRepository::class );
+		$themes->method( 'all_deployment_themes' )->willReturn( array() );
+
+		$presenter    = new DeploymentAdminPresenter(
+			attempts: $this->deployment_attempts( $database ),
+			plugins: $plugins,
+			themes: $themes,
+			activity_store: new \RAN\Activity\ActivityStore( $database, 'wp_ran_booster_activity' )
+		);
+		$quiet_filter = (string) wp_json_encode( array( 'gh', 'plugin', 'quiet/quiet.php' ) );
+		$_GET         = array( 'activity_package' => $quiet_filter );
+		$managed_page = $presenter->activity( array( 'gh' => 'GitHub' ) );
+
+		self::assertFalse( $managed_page['unavailable'] );
+		self::assertSame( array(), $managed_page['items'] );
+		self::assertSame(
+			array(
+				'provider'         => 'gh',
+				'subject_identity' => 'quiet/quiet.php',
+				'subject_type'     => 'plugin',
+			),
+			$managed_page['filters']
+		);
+		self::assertSame( $quiet_filter, $managed_page['filter_state']['package'] );
+		self::assertContains( $quiet_filter, array_column( $managed_page['filter_options']['packages'], 'value' ) );
+		self::assertStringContainsString( 'No activity has been recorded for this package yet.', (string) $managed_page['filter_notice'] );
+		self::assertStringNotContainsString( 'no longer available in retained activity', (string) $managed_page['filter_notice'] );
+
+		$unknown_filter = (string) wp_json_encode( array( 'bb', 'theme', 'removed-theme' ) );
+		$_GET           = array(
+			'activity_provider' => 'bb',
+			'activity_package'  => $unknown_filter,
+		);
+		$unknown_page   = $presenter->activity(
+			array(
+				'gh' => 'GitHub',
+				'bb' => 'Bitbucket',
+			)
+		);
+		self::assertSame( array(), $unknown_page['items'] );
+		self::assertSame( 'removed-theme', $unknown_page['filters']['subject_identity'] );
+		self::assertSame( $unknown_filter, $unknown_page['filter_state']['package'] );
+		self::assertStringContainsString( 'No retained activity was found for that Activity subject.', (string) $unknown_page['filter_notice'] );
+
+		foreach ( array(
+			array( 'INVALID_PROVIDER', 'plugin', 'quiet/quiet.php' ),
+			array( 'overview', 'plugin', 'quiet/quiet.php' ),
+			array( 'gh', 'plugin', 'Not a plugin file!' ),
+			array( 'gh', 'plugin', '../escape/plugin.php' ),
+			array( 'bb', 'theme', '../escape' ),
+			array( 'bb', 'theme', 'Arbitrary Theme Label' ),
+		) as $malformed_subject ) {
+			$malformed_filter = (string) wp_json_encode( $malformed_subject );
+			$_GET             = array( 'activity_package' => $malformed_filter );
+			$rejected_page    = $presenter->activity(
+				array(
+					'gh' => 'GitHub',
+					'bb' => 'Bitbucket',
+				)
+			);
+			self::assertSame( '', $rejected_page['filter_state']['package'], $malformed_filter );
+			self::assertNotContains( $malformed_filter, array_column( $rejected_page['filter_options']['packages'], 'value' ), $malformed_filter );
+			self::assertSame( 'That Activity subject is no longer available in retained activity.', $rejected_page['filter_notice'], $malformed_filter );
+		}
+		$_GET = array();
+	}
+
 	public function test_non_package_subject_keeps_a_matching_cursor_and_resets_when_changed(): void {
 		require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
 		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = \RAN\Activity\ActivityStore::SCHEMA_VERSION;

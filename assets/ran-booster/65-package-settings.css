@@ -1,3 +1,9 @@
+/*
+ * Package edit, source-switch, and release-readiness screen styles.
+ * Loaded after 00-foundations.css and 25-admin-primitives.css inside
+ * .ran-booster-admin; overrides WordPress admin form and notice spacing locally.
+ */
+
 .ran-booster-admin .ran-booster-package-settings__heading {
 	margin-block: 0;
 }
@@ -1632,6 +1638,14 @@
 		input:focus-visible
 		+ .ran-booster-settings__switch-control {
 		outline-color: Highlight;
+	}
+
+	.ran-booster-admin .ran-booster-switch-disclosure--disabled {
+		border-color: GrayText;
+	}
+
+	.ran-booster-admin .ran-booster-switch-disclosure__disabled-trigger {
+		color: GrayText;
 	}
 }
 

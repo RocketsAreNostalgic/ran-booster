@@ -1372,10 +1372,6 @@ final class ManagedReleaseTargetRegistrar {
 
 	/**
 	 * Prevent WordPress automatic updates from starting for a managed release plugin working copy.
-	 *
-	 * @param mixed $update Current automatic update decision.
-	 * @param mixed $item   WordPress update offer object.
-	 * @return mixed
 	 */
 	public function block_working_copy_plugin_auto_update( mixed $update, mixed $item ): mixed {
 		return $this->block_working_copy_auto_update( 'plugin', $update, $item );
@@ -1383,10 +1379,6 @@ final class ManagedReleaseTargetRegistrar {
 
 	/**
 	 * Prevent WordPress automatic updates from starting for a managed release theme working copy.
-	 *
-	 * @param mixed $update Current automatic update decision.
-	 * @param mixed $item   WordPress update offer object.
-	 * @return mixed
 	 */
 	public function block_working_copy_theme_auto_update( mixed $update, mixed $item ): mixed {
 		return $this->block_working_copy_auto_update( 'theme', $update, $item );

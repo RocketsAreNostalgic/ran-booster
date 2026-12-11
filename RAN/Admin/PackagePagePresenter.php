@@ -252,9 +252,7 @@ final class PackagePagePresenter {
 	/**
 	 * The list's one Reinstall rule, shared by its rows and the progress poll that settles them.
 	 *
-	 * @param array<string, mixed>|null $provider     The package's provider-list row; null when it is not registered.
-	 * @param DeploymentAttempt|null    $latest       The newest attempt for this package lifetime.
-	 * @param bool                      $working_copy Whether the installed target folder is a version-controlled working copy.
+	 * @param array<string, mixed>|null $provider The package's provider-list row; null when it is not registered.
 	 * @return array{credential: array<string, mixed>|null, provider_can_deploy: bool, credential_available: bool, can_run: bool, in_progress: bool, needs_attention: bool, disabled_reason: string, settled_reason: string}
 	 */
 	public static function reinstall_eligibility( Package $package, ?array $provider, ?DeploymentAttempt $latest, bool $working_copy = false ): array {
@@ -263,19 +261,13 @@ final class PackagePagePresenter {
 
 	/**
 	 * Shared reason shown when commit actions are disabled for a version-controlled working copy.
-	 *
-	 * @return string
 	 */
 	public static function working_copy_disabled_reason(): string {
 		return __( 'This is a version-controlled working copy. Update it with your version-control tools.', 'ran-booster' );
 	}
 
 	/**
-	 * Determine whether the installed package directory for an identifier is a working copy.
-	 *
-	 * @param string $type       Package type ('plugin' or 'theme').
-	 * @param string $identifier Installed package identifier.
-	 * @return bool
+	 * Determine whether an installed plugin or theme identifier points to a version-controlled working copy.
 	 */
 	public static function is_working_copy_identifier( string $type, string $identifier ): bool {
 		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {

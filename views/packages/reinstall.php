@@ -28,9 +28,11 @@ $reinstall_reason           = match ( true ) {
 	$provider_unavailable       => __( 'Restore the Git provider before reinstalling.', 'ran-booster' ),
 	default                     => __( 'Set Updates to Manual or Automatic before reinstalling.', 'ran-booster' ),
 };
-$reinstall_describedby     = '' !== $repository_changed_notice
-	? $repository_changed_notice
-	: ( '' !== $working_copy_notice ? $working_copy_notice : 'ran-booster-reinstall-reason' );
+$reinstall_describedby = match ( true ) {
+	'' !== $repository_changed_notice => $repository_changed_notice,
+	'' !== $working_copy_notice       => $working_copy_notice,
+	default                           => 'ran-booster-reinstall-reason',
+};
 $reinstall_branch          = isset( $saved_branch_value ) && is_string( $saved_branch_value ) && '' !== trim( $saved_branch_value )
 	? trim( $saved_branch_value )
 	: ( isset( $package ) && $package instanceof \RAN\Package && '' !== trim( (string) $package->get_branch() )

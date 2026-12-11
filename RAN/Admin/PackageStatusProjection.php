@@ -354,10 +354,7 @@ final class PackageStatusProjection {
 	/**
 	 * The list's one Reinstall rule, shared by its rows and the progress poll that settles them.
 	 *
-	 * @param Package                   $package      Managed package.
-	 * @param array<string, mixed>|null $provider     The package's provider-list row; null when it is not registered.
-	 * @param DeploymentAttempt|null    $latest       The newest attempt for this package lifetime.
-	 * @param bool                      $working_copy Whether the installed target folder is a version-controlled working copy.
+	 * @param array<string, mixed>|null $provider The package's provider-list row; null when it is not registered.
 	 * @return array{
 	 *   credential: array<string, mixed>|null,
 	 *   provider_can_deploy: bool,

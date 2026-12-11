@@ -13,7 +13,6 @@ use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
 use RAN\Admin\CredentialAuthority;
 use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\PackageConnectionEligibility;
-use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\PackageRepositoryRequestResolver;
 use RAN\Admin\ProviderTabLinks;
 use RAN\Deployment\CredentialShapedRef;
@@ -331,7 +330,7 @@ final class ReleaseManagementControls {
 			$repository_state       = $this->request_repository_state( $type, $identifier, $revision );
 			$changed_blocked        = (bool) ( $repository_state['blocked'] ?? false );
 			$changed_notice_id      = $changed_blocked ? ( $repository_state['notice_id'] ?? '' ) : '';
-			$working_copy_blocked   = '' !== $type && '' !== $identifier && PackagePagePresenter::is_working_copy_identifier( $type, $identifier );
+			$working_copy_blocked   = '' !== $type && '' !== $identifier && PackageMutationGuard::is_working_copy_identifier( $type, $identifier );
 			$working_copy_notice_id = $working_copy_blocked ? 'ran-booster-working-copy-reason' : '';
 			$updates_forced_off     = $this->updates_forced_off_for_display();
 			$nonce_actions          = null === $status ? array() : array(
@@ -658,7 +657,7 @@ final class ReleaseManagementControls {
 			&& null !== $package
 			&& is_callable( array( $package, 'identifier' ) )
 			&& is_string( $package->identifier() )
-			&& PackagePagePresenter::is_working_copy_identifier( $type, $package->identifier() );
+			&& PackageMutationGuard::is_working_copy_identifier( $type, $package->identifier() );
 		$working_copy_notice_id = $working_copy_blocked ? 'ran-booster-working-copy-reason' : '';
 		$this->request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $package, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, null, $return_notice_html, $return_lookup, $return_branch_input, $repository_state, $kept_switch_check, $switch_releases_open, $return_branch_list_available, $return_branch_list, $working_copy_blocked, $working_copy_notice_id ), null );
 		if ( $release_pane ) {

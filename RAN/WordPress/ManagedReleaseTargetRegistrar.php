@@ -23,7 +23,6 @@ use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeNotFound;
 use RAN\Storage\ThemeRepository;
 use RAN\UpdaterSupport\V1\PackageDirectory;
-use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use Throwable;
 
@@ -1397,15 +1396,8 @@ final class ManagedReleaseTargetRegistrar {
 		if ( ! isset( $this->targets[ $key ] ) && ! isset( $this->registered_authorities[ $key ] ) ) {
 			return $update;
 		}
-		$folder = explode( '/', $identifier, 2 )[0];
-		if ( substr_count( $identifier, '/' ) !== ( 'plugin' === $type ? 1 : 0 ) || ! PackageDirectory::is_valid_name( $folder ) ) {
-			return $update;
-		}
-		$root = 'plugin' === $type
-			? ( defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : '' )
-			: ( function_exists( 'get_theme_root' ) ? get_theme_root( $identifier ) : '' );
 
-		return '' !== $root && TargetWorkingCopy::is_working_copy( rtrim( $root, '/\\' ) . '/' . $folder )
+		return PackageMutationGuard::is_working_copy_identifier( $type, $identifier )
 			? false
 			: $update;
 	}

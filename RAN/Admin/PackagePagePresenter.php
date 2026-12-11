@@ -13,12 +13,11 @@ use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentAttempt;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Deployment\PackageMutationGuard;
 use RAN\Deployment\PackageSourceGate;
 use RAN\Logging\BoosterLogger;
 use RAN\Package;
 use RAN\PackageSource;
-use RAN\UpdaterSupport\V1\PackageDirectory;
-use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 use Throwable;
 
 /**
@@ -264,24 +263,6 @@ final class PackagePagePresenter {
 	 */
 	public static function working_copy_disabled_reason(): string {
 		return __( 'This is a version-controlled working copy. Update it with your version-control tools.', 'ran-booster' );
-	}
-
-	/**
-	 * Determine whether an installed plugin or theme identifier points to a version-controlled working copy.
-	 */
-	public static function is_working_copy_identifier( string $type, string $identifier ): bool {
-		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
-			return false;
-		}
-		$folder = explode( '/', $identifier, 2 )[0];
-		if ( substr_count( $identifier, '/' ) !== ( 'plugin' === $type ? 1 : 0 ) || ! PackageDirectory::is_valid_name( $folder ) ) {
-			return false;
-		}
-		$root = 'plugin' === $type
-			? ( defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : '' )
-			: ( function_exists( __NAMESPACE__ . '\\get_theme_root' ) || function_exists( 'get_theme_root' ) ? get_theme_root( $identifier ) : '' );
-
-		return '' !== $root && TargetWorkingCopy::is_working_copy( rtrim( $root, '/\\' ) . '/' . $folder );
 	}
 
 	/**
@@ -1398,7 +1379,7 @@ final class PackagePagePresenter {
 	}
 
 	private function is_working_copy( Package $package ): bool {
-		return self::is_working_copy_identifier( $this->type, (string) $package->get_identifier() );
+		return PackageMutationGuard::is_working_copy_identifier( $this->type, (string) $package->get_identifier() );
 	}
 
 	private function clean_buffer( int $buffer_level ): void {

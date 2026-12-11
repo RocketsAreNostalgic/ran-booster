@@ -6,7 +6,6 @@ namespace RAN\Deployment;
 
 use InvalidArgumentException;
 use RAN\Activity\ActivityStore;
-use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\AdoptionIdentity;
 use RAN\Logging\BoosterLogger;
@@ -575,7 +574,7 @@ class DeploymentCoordinator {
 						3 => (string) $package->get_branch() === $event->branch,
 						4 => null !== $package->get_provider_repository_id() && hash_equals( (string) $package->get_provider_repository_id(), $event->provider_repository_id ),
 						5 => $allowed,
-						6 => ! PackagePagePresenter::is_working_copy_identifier( $type, (string) $package->get_identifier() ),
+						6 => ! PackageMutationGuard::is_working_copy_identifier( $type, (string) $package->get_identifier() ),
 					),
 					true
 				);

@@ -7,6 +7,7 @@ namespace RAN\Admin;
 use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentAttempt;
 use RAN\Deployment\DeploymentAttemptRepository;
+use RAN\Deployment\PackageMutationGuard;
 use RAN\Logging\BoosterLogger;
 use RAN\PackageSource;
 use RAN\Storage\PluginNotFound;
@@ -147,7 +148,7 @@ final readonly class PackageUpdateProgressController {
 			$package,
 			$providers[ (string) $package->get_provider_code() ] ?? null,
 			$latest,
-			PackagePagePresenter::is_working_copy_identifier( $package_type, (string) $package->get_identifier() )
+			PackageMutationGuard::is_working_copy_identifier( $package_type, (string) $package->get_identifier() )
 		);
 
 		return array(

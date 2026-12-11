@@ -5,10 +5,20 @@ declare(strict_types=1);
 namespace RAN\Tests\Quality;
 
 use PHPUnit\Framework\TestCase;
+use PhpParser\Node;
+use PhpParser\NodeFinder;
+use PhpParser\NodeTraverser;
+use PhpParser\NodeVisitor\NameResolver;
+use PhpParser\Parser;
+use PhpParser\ParserFactory;
 
 /**
  * Frozen baseline ratchets preventing new production reflection, reverse Admin
  * layer dependencies, and test reflection/source-scanner debt.
+ *
+ * Uses nikic/php-parser with NameResolver to resolve real PHP class, namespace,
+ * group-use, and function aliases; dynamic class/callable string dispatch is
+ * intentionally outside static allowlist scope.
  */
 final class CodeHealthRatchetTest extends TestCase {
 	/**
@@ -26,7 +36,7 @@ final class CodeHealthRatchetTest extends TestCase {
 
 	/**
 	 * Tracked files under RAN/Deployment/, RAN/AddOn/, and RAN/Storage/ with
-	 * legacy RAN\Admin\* references queued for removal.
+	 * legacy RAN\Admin\* references (5 direct imports + 2 inline references).
 	 */
 	private const REVERSE_ADMIN_IMPORT_ALLOWLIST = array(
 		'RAN/AddOn/Portability/NativePortabilityFacade.php',
@@ -135,10 +145,12 @@ final class CodeHealthRatchetTest extends TestCase {
 		'tests/Admin/WebhookManagement/WebhookManagementCurrentRuntimeBoundaryTest.php',
 	);
 
+	private ?Parser $parser = null;
+
 	public function test_production_reflection_is_confined_to_frozen_allowlist(): void {
 		$actual = $this->matching_php_files(
 			array( 'RAN' ),
-			fn ( string $source ): bool => $this->uses_reflection_or_closure_bind( $source )
+			fn ( array $nodes ): bool => $this->uses_reflection_or_closure_bind( $nodes )
 		);
 
 		$this->assert_ratchet_matches(
@@ -151,7 +163,7 @@ final class CodeHealthRatchetTest extends TestCase {
 	public function test_domain_addon_and_storage_layers_do_not_add_admin_dependencies(): void {
 		$actual = $this->matching_php_files(
 			array( 'RAN/Deployment', 'RAN/AddOn', 'RAN/Storage' ),
-			fn ( string $source ): bool => $this->references_admin_namespace( $source )
+			fn ( array $nodes ): bool => $this->references_admin_namespace( $nodes )
 		);
 
 		$this->assert_ratchet_matches(
@@ -164,7 +176,7 @@ final class CodeHealthRatchetTest extends TestCase {
 	public function test_new_instance_without_constructor_is_confined_to_frozen_allowlist(): void {
 		$actual = $this->matching_php_files(
 			array( 'tests' ),
-			fn ( string $source ): bool => $this->calls_new_instance_without_constructor( $source )
+			fn ( array $nodes ): bool => $this->calls_new_instance_without_constructor( $nodes )
 		);
 
 		$this->assert_ratchet_matches(
@@ -177,7 +189,7 @@ final class CodeHealthRatchetTest extends TestCase {
 	public function test_admin_ui_source_scanning_is_confined_to_frozen_allowlist(): void {
 		$actual = $this->matching_php_files(
 			array( 'tests/Admin' ),
-			fn ( string $source ): bool => $this->calls_file_get_contents( $source ),
+			fn ( array $nodes ): bool => $this->calls_file_get_contents( $nodes ),
 			static fn ( string $relative ): bool => str_ends_with( $relative, 'Test.php' )
 		);
 
@@ -188,10 +200,48 @@ final class CodeHealthRatchetTest extends TestCase {
 		);
 	}
 
+	public function test_name_resolution_detects_aliased_usages_without_alias_false_positives(): void {
+		$aliased_closure = $this->parse_resolved_ast(
+			"<?php\nnamespace RAN\\Deployment;\nuse Closure as Callback;\nCallback::bind( static function (): void {}, null );\n",
+			'aliased-closure-probe.php'
+		);
+		self::assertTrue( $this->uses_reflection_or_closure_bind( $aliased_closure ) );
+
+		$aliased_reflection = $this->parse_resolved_ast(
+			"<?php\nnamespace RAN\\Deployment;\nuse ReflectionClass as Inspector;\n\$r = new Inspector( \\stdClass::class );\n",
+			'aliased-reflection-probe.php'
+		);
+		self::assertTrue( $this->uses_reflection_or_closure_bind( $aliased_reflection ) );
+
+		$aliased_admin = $this->parse_resolved_ast(
+			"<?php\nnamespace RAN\\Deployment;\nuse RAN as Root;\nRoot\\Admin\\Foo::bar();\n",
+			'aliased-admin-probe.php'
+		);
+		self::assertTrue( $this->references_admin_namespace( $aliased_admin ) );
+
+		$non_admin_alias = $this->parse_resolved_ast(
+			"<?php\nnamespace RAN\\Deployment;\nuse RAN\\{Storage\\Database as Admin};\n\$ref = Admin::class;\n",
+			'non-admin-alias-probe.php'
+		);
+		self::assertFalse( $this->references_admin_namespace( $non_admin_alias ) );
+
+		$aliased_file_read = $this->parse_resolved_ast(
+			"<?php\nnamespace RAN\\Tests\\Admin;\nuse function file_get_contents as read_file;\n\$css = read_file( '/tmp/probe.css' );\n",
+			'aliased-file-read-probe.php'
+		);
+		self::assertTrue( $this->calls_file_get_contents( $aliased_file_read ) );
+
+		$namespaced_file_read = $this->parse_resolved_ast(
+			"<?php\nnamespace RAN\\Tests\\Admin;\nuse function RAN\\Tests\\Admin\\file_get_contents;\n\$css = file_get_contents( '/tmp/probe.css' );\n",
+			'namespaced-file-read-probe.php'
+		);
+		self::assertFalse( $this->calls_file_get_contents( $namespaced_file_read ) );
+	}
+
 	/**
-	 * @param list<string>                     $directories
-	 * @param callable(string): bool           $matcher
-	 * @param (callable(string): bool)|null    $path_filter
+	 * @param list<string>                  $directories
+	 * @param callable(array<Node>): bool   $matcher
+	 * @param (callable(string): bool)|null $path_filter
 	 * @return list<string>
 	 */
 	private function matching_php_files( array $directories, callable $matcher, ?callable $path_filter = null ): array {
@@ -210,10 +260,11 @@ final class CodeHealthRatchetTest extends TestCase {
 				if ( null !== $path_filter && ! $path_filter( $relative ) ) {
 					continue;
 				}
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect local owned PHP source tokens for code-health ratchets.
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect local owned PHP source AST for code-health ratchets.
 				$source = file_get_contents( $file->getPathname() );
 				self::assertIsString( $source, 'Unable to read ' . $relative );
-				if ( $matcher( $source ) ) {
+				$nodes = $this->parse_resolved_ast( $source, $relative );
+				if ( $matcher( $nodes ) ) {
 					$matches[] = $relative;
 				}
 			}
@@ -221,6 +272,20 @@ final class CodeHealthRatchetTest extends TestCase {
 
 		sort( $matches );
 		return array_values( array_unique( $matches ) );
+	}
+
+	/**
+	 * @return array<Node>
+	 */
+	private function parse_resolved_ast( string $source, string $label ): array {
+		if ( null === $this->parser ) {
+			$this->parser = ( new ParserFactory() )->createForNewestSupportedVersion();
+		}
+
+		$nodes = $this->parser->parse( $source );
+		self::assertIsArray( $nodes, 'Unable to parse ' . $label );
+
+		return ( new NodeTraverser( new NameResolver() ) )->traverse( $nodes );
 	}
 
 	/**
@@ -243,173 +308,111 @@ final class CodeHealthRatchetTest extends TestCase {
 		);
 	}
 
-	private function uses_reflection_or_closure_bind( string $source ): bool {
-		$tokens = token_get_all( $source );
-		$count  = count( $tokens );
-
-		for ( $index = 0; $index < $count; ++$index ) {
-			$token = $tokens[ $index ];
-			if ( ! is_array( $token ) ) {
-				continue;
+	/**
+	 * @param array<Node> $nodes
+	 */
+	private function uses_reflection_or_closure_bind( array $nodes ): bool {
+		foreach ( $this->imported_targets( $nodes ) as $target ) {
+			if ( 1 === preg_match( '/^Reflection[A-Za-z0-9_]*$/i', $target ) ) {
+				return true;
 			}
+		}
 
-			$name = token_name( $token[0] );
-
-			if ( in_array( $name, array( 'T_STRING', 'T_NAME_QUALIFIED', 'T_NAME_FULLY_QUALIFIED' ), true ) ) {
-				$prev      = $this->previous_significant_token( $tokens, $index );
-				$prev_name = is_array( $prev ) ? token_name( $prev[0] ) : null;
+		$finder = new NodeFinder();
+		return null !== $finder->findFirst(
+			$nodes,
+			static function ( Node $node ): bool {
+				if ( $node instanceof Node\Name\FullyQualified && 1 === preg_match( '/^Reflection[A-Za-z0-9_]*$/i', $node->toString() ) ) {
+					return true;
+				}
 				if (
-					1 === preg_match( '/^\\\\?Reflection[A-Za-z0-9_]*$/i', $token[1] )
-					&& ! in_array( $prev_name, array( 'T_OBJECT_OPERATOR', 'T_NULLSAFE_OBJECT_OPERATOR', 'T_DOUBLE_COLON', 'T_FUNCTION', 'T_CONST', 'T_CLASS', 'T_INTERFACE', 'T_TRAIT', 'T_ENUM' ), true )
+					$node instanceof Node\Expr\StaticCall
+					&& $node->class instanceof Node\Name\FullyQualified
+					&& 'closure' === strtolower( $node->class->toString() )
+					&& $node->name instanceof Node\Identifier
+					&& in_array( strtolower( $node->name->toString() ), array( 'bind', 'bindto' ), true )
 				) {
 					return true;
 				}
-			}
-
-			if ( 'T_DOUBLE_COLON' === $name ) {
-				$prev = $this->previous_significant_token( $tokens, $index );
-				$next = $this->next_significant_token( $tokens, $index );
 				if (
-					is_array( $prev )
-					&& in_array( token_name( $prev[0] ), array( 'T_STRING', 'T_NAME_FULLY_QUALIFIED' ), true )
-					&& 'closure' === strtolower( ltrim( $prev[1], '\\' ) )
-					&& is_array( $next )
-					&& 'T_STRING' === token_name( $next[0] )
-					&& in_array( strtolower( $next[1] ), array( 'bind', 'bindto' ), true )
+					( $node instanceof Node\Expr\MethodCall || $node instanceof Node\Expr\NullsafeMethodCall )
+					&& $node->name instanceof Node\Identifier
+					&& 'bindto' === strtolower( $node->name->toString() )
 				) {
 					return true;
 				}
+				return false;
 			}
-
-			if ( in_array( $name, array( 'T_OBJECT_OPERATOR', 'T_NULLSAFE_OBJECT_OPERATOR' ), true ) ) {
-				$next = $this->next_significant_token( $tokens, $index );
-				if ( is_array( $next ) && 'T_STRING' === token_name( $next[0] ) && 'bindto' === strtolower( $next[1] ) ) {
-					return true;
-				}
-			}
-		}
-
-		return false;
+		);
 	}
 
-	private function references_admin_namespace( string $source ): bool {
-		$tokens          = token_get_all( $source );
-		$count           = count( $tokens );
-		$in_ran_groupuse = false;
-
-		for ( $index = 0; $index < $count; ++$index ) {
-			$token = $tokens[ $index ];
-
-			if ( $in_ran_groupuse ) {
-				if ( '}' === $token || ';' === $token ) {
-					$in_ran_groupuse = false;
-					continue;
-				}
-				if ( is_array( $token ) && in_array( token_name( $token[0] ), array( 'T_STRING', 'T_NAME_QUALIFIED' ), true ) && 1 === preg_match( '/^Admin(?:\\\\|$)/i', $token[1] ) ) {
-					return true;
-				}
-				continue;
-			}
-
-			if ( ! is_array( $token ) ) {
-				continue;
-			}
-
-			$name = token_name( $token[0] );
-
-			if ( in_array( $name, array( 'T_NAME_QUALIFIED', 'T_NAME_FULLY_QUALIFIED' ), true ) && 1 === preg_match( '/^\\\\?RAN\\\\Admin(?:\\\\|$)/i', $token[1] ) ) {
-				return true;
-			}
-
-			if ( 'T_USE' === $name ) {
-				$prefix_index = $this->next_significant_index( $tokens, $index );
-				if ( null !== $prefix_index && is_array( $tokens[ $prefix_index ] ) && in_array( token_name( $tokens[ $prefix_index ][0] ), array( 'T_STRING', 'T_NAME_QUALIFIED', 'T_NAME_FULLY_QUALIFIED' ), true ) && 'ran' === strtolower( trim( $tokens[ $prefix_index ][1], '\\' ) ) ) {
-					$sep_index = $this->next_significant_index( $tokens, $prefix_index );
-					if ( null !== $sep_index && is_array( $tokens[ $sep_index ] ) && 'T_NS_SEPARATOR' === token_name( $tokens[ $sep_index ][0] ) ) {
-						$brace_index = $this->next_significant_index( $tokens, $sep_index );
-						if ( null !== $brace_index && '{' === $tokens[ $brace_index ] ) {
-							$in_ran_groupuse = true;
-						}
-					}
-				}
-			}
-		}
-
-		return false;
-	}
-
-	private function calls_new_instance_without_constructor( string $source ): bool {
-		foreach ( token_get_all( $source ) as $token ) {
-			if ( is_array( $token ) && 'T_STRING' === token_name( $token[0] ) && 'newinstancewithoutconstructor' === strtolower( $token[1] ) ) {
+	/**
+	 * @param array<Node> $nodes
+	 */
+	private function references_admin_namespace( array $nodes ): bool {
+		foreach ( $this->imported_targets( $nodes ) as $target ) {
+			if ( 1 === preg_match( '/^RAN\\\\Admin(?:\\\\|$)/i', $target ) ) {
 				return true;
 			}
 		}
 
-		return false;
-	}
-
-	private function calls_file_get_contents( string $source ): bool {
-		$tokens = token_get_all( $source );
-		$count  = count( $tokens );
-
-		for ( $index = 0; $index < $count; ++$index ) {
-			$token = $tokens[ $index ];
-			if ( ! is_array( $token ) || ! in_array( token_name( $token[0] ), array( 'T_STRING', 'T_NAME_FULLY_QUALIFIED' ), true ) ) {
-				continue;
-			}
-			if ( 'file_get_contents' !== strtolower( ltrim( $token[1], '\\' ) ) ) {
-				continue;
-			}
-			$prev      = $this->previous_significant_token( $tokens, $index );
-			$prev_name = is_array( $prev ) ? token_name( $prev[0] ) : null;
-			$next      = $this->next_significant_token( $tokens, $index );
-			if (
-				'(' === $next
-				&& ! in_array( $prev_name, array( 'T_FUNCTION', 'T_OBJECT_OPERATOR', 'T_NULLSAFE_OBJECT_OPERATOR', 'T_DOUBLE_COLON' ), true )
-			) {
-				return true;
-			}
-		}
-
-		return false;
+		$finder = new NodeFinder();
+		return null !== $finder->findFirst(
+			$nodes,
+			static fn ( Node $node ): bool => $node instanceof Node\Name\FullyQualified
+				&& 1 === preg_match( '/^RAN\\\\Admin(?:\\\\|$)/i', $node->toString() )
+		);
 	}
 
 	/**
-	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
-	 * @return array{0: int, 1: string, 2: int}|string|null
+	 * @param array<Node> $nodes
 	 */
-	private function previous_significant_token( array $tokens, int $index ): array|string|null {
-		for ( $cursor = $index - 1; $cursor >= 0; --$cursor ) {
-			if ( is_array( $tokens[ $cursor ] ) && in_array( $tokens[ $cursor ][0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
-				continue;
-			}
-			return $tokens[ $cursor ];
-		}
-
-		return null;
+	private function calls_new_instance_without_constructor( array $nodes ): bool {
+		$finder = new NodeFinder();
+		return null !== $finder->findFirst(
+			$nodes,
+			static fn ( Node $node ): bool => ( $node instanceof Node\Expr\MethodCall || $node instanceof Node\Expr\NullsafeMethodCall )
+				&& $node->name instanceof Node\Identifier
+				&& 'newinstancewithoutconstructor' === strtolower( $node->name->toString() )
+		);
 	}
 
 	/**
-	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
-	 * @return array{0: int, 1: string, 2: int}|string|null
+	 * @param array<Node> $nodes
 	 */
-	private function next_significant_token( array $tokens, int $index ): array|string|null {
-		$next_index = $this->next_significant_index( $tokens, $index );
-		return null === $next_index ? null : $tokens[ $next_index ];
+	private function calls_file_get_contents( array $nodes ): bool {
+		$finder = new NodeFinder();
+		return null !== $finder->findFirst(
+			$nodes,
+			static fn ( Node $node ): bool => $node instanceof Node\Expr\FuncCall
+				&& $node->name instanceof Node\Name
+				&& 'file_get_contents' === strtolower( $node->name->toString() )
+		);
 	}
 
 	/**
-	 * @param list<array{0: int, 1: string, 2: int}|string> $tokens
+	 * Collects resolved import targets from use and group-use statements (ignoring aliases).
+	 *
+	 * @param array<Node> $nodes
+	 * @return list<string>
 	 */
-	private function next_significant_index( array $tokens, int $index ): ?int {
-		$count = count( $tokens );
-		for ( $cursor = $index + 1; $cursor < $count; ++$cursor ) {
-			if ( is_array( $tokens[ $cursor ] ) && in_array( $tokens[ $cursor ][0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
-				continue;
+	private function imported_targets( array $nodes ): array {
+		$finder  = new NodeFinder();
+		$targets = array();
+
+		foreach ( $finder->findInstanceOf( $nodes, Node\Stmt\Use_::class ) as $use_stmt ) {
+			foreach ( $use_stmt->uses as $use ) {
+				$targets[] = ltrim( $use->name->toString(), '\\' );
 			}
-			return $cursor;
 		}
 
-		return null;
+		foreach ( $finder->findInstanceOf( $nodes, Node\Stmt\GroupUse::class ) as $group_use ) {
+			$prefix = ltrim( $group_use->prefix->toString(), '\\' );
+			foreach ( $group_use->uses as $use ) {
+				$targets[] = $prefix . '\\' . ltrim( $use->name->toString(), '\\' );
+			}
+		}
+
+		return $targets;
 	}
 }

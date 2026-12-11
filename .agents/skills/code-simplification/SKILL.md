@@ -126,7 +126,9 @@ Compare before and after honestly:
 
 ## Booster Stack Examples
 
-### PHP 8.3 / WordPress (`RANWordPressPlugin` + PHPStan Level 8)
+### PHP 8.2+ / WordPress (`RANWordPressPlugin` + PHPStan Level 8)
+
+Target the repository's current `composer.json` PHP `8.2` floor (PHP `8.3` features such as typed class constants unlock once `#978` raises the floor).
 
 ```php
 // SIMPLIFY: Nested ternary -> PHP 8 match expression

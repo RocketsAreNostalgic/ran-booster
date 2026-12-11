@@ -33,30 +33,32 @@ Current upstream provenance:
 
 - **WordPress Admin + `@wordpress/ui`:** Compose Booster surfaces with semantic HTML and `@wordpress/ui` primitives + `--wpds-*` / `wp-theme` CSS custom properties per `docs/admin-composition-contract.md`. Preserving native progressive-enhancement / no-JS fallbacks is mandatory.
 - **Dynamic announcements (HTMX & async actions):** Announce status updates and validation summaries through WordPress's `wp.a11y.speak()` / `assets/ran-booster-announce.js` or semantic `role="status"` (`aria-live="polite"`) and `role="alert"` (`aria-live="assertive"`) regions. Manage focus explicitly after HTMX swaps and dialog close so keyboard focus is never dropped onto `<body>`.
-- **Browser & automated verification (`#1046` & `tests/browser/`):** Prefer real rendered browser checks against an externally marked disposable WordPress site using `tests/browser/` helpers (`page-frame.mjs`, `overview-activity.mjs`, `package-settings.mjs`) and Booster's Playwright + `axe-core` harness (tracked under `#1046`) alongside `pnpm check`. Do not rely on `file_get_contents()` PHP source-text regexes or unpinned `npx --yes` scripts to prove accessibility.
+- **Currently runnable checks:** Run `pnpm check` (including `pnpm test:assets`), manual keyboard/focus/visual/screen-reader verification, and Booster's tracked browser helpers under `tests/browser/` (`page-frame.mjs`, `overview-activity.mjs`, `package-settings.mjs`) against an externally marked disposable WordPress site.
+- **Planned automated browser audit (`#1046`, conditional until landed):** Once `#1046` lands Booster's Playwright + `axe-core` harness, run it as an automated smoke test alongside the checks above. Until `#1046` is merged, do not claim Playwright/`axe-core` ran; record automated browser a11y checks as unavailable/pending `#1046` rather than substituting `file_get_contents()` PHP source-text regexes or unpinned `npx --yes` scripts.
 
 ## Workflow
 
-### Phase 1: Automated Browser Audit (Smoke Test)
+### Phase 1: Automated Checks & Browser Smoke Test
 
-Run Playwright + `axe-core` (with WCAG 2.2 AA tags where configured under `#1046`) and relevant `tests/browser/*.mjs` checks against a prepared disposable WordPress admin page:
-
-- Triage violations by impact: **Critical** (blocks AT completely, e.g., empty button), **Serious** (low contrast, missing label), **Moderate** (skipped heading level, redundant ARIA), **Minor**.
-- Inspect every flagged node in the rendered DOM to confirm it is a real defect rather than a WordPress Core chrome artifact outside Booster's boundary.
-- Treat a clean automated scan as a **smoke test only** — never as proof of WCAG 2.2 AA conformance.
+1. Run `pnpm check` (`pnpm test:assets` verifies static `@wordpress/ui` class composition, focus/dialog/announcement helpers, and design-token integrity) and any applicable `tests/browser/*.mjs` checks against a prepared disposable WordPress admin page.
+2. **When `#1046` Playwright + `axe-core` is available:** Run it with WCAG 2.2 AA tags against the rendered disposable admin page:
+   - Triage violations by impact: **Critical** (blocks AT completely, e.g., empty button), **Serious** (low contrast, missing label), **Moderate** (skipped heading level, redundant ARIA), **Minor**.
+   - Inspect every flagged node in the rendered DOM to confirm it is a real defect rather than a WordPress Core chrome artifact outside Booster's boundary.
+   - Treat a clean automated scan as a **smoke test only** — never as proof of WCAG 2.2 AA conformance.
 
 ### Phase 2: Manual Verification
 
 **Keyboard audit:**
 1. Tab and Shift+Tab through every interactive control — confirm focus order matches visual order and focus ring is clearly visible against all backgrounds.
 2. Activate buttons (`Enter` / `Space`) and links (`Enter`); verify no clickable `<div>`/`<span>` elements exist.
-3. Open and close modals, alert dialogs, and popovers — confirm focus moves into dialogs, stays trapped while open, closes on `Escape`, and returns to the triggering control on close.
-4. Test HTMX route/form swaps and progressive-enhancement no-JS paths — confirm no keyboard traps and no lost focus.
+3. **Modal dialogs (`AlertDialog`, modal drawers):** Confirm focus moves into the modal, **traps focus strictly inside the modal while open**, closes on `Escape`, and returns focus to the triggering control on close.
+4. **Nonmodal popovers and hints:** Confirm they **do NOT trap focus** — Tab moves naturally out of or through the popover without locking the user in, `Escape` or outside click dismisses them, and dismissal returns focus to the triggering control when triggered by keyboard.
+5. Test HTMX route/form swaps and progressive-enhancement no-JS paths — confirm no keyboard traps and no lost focus.
 
 **Visual & responsive audit:**
 1. **Color contrast:** >= `4.5:1` for normal text, >= `3:1` for large text (>= `18pt` / `24px`, or bold >= `14pt` / `~18.67px`), and >= `3:1` for UI components and focus indicators. Never round a failing ratio up. Never use color as the sole state indicator.
 2. **Target size (`SC 2.5.8`, WCAG 2.2 AA):** Every pointer/touch target meets at least `24×24` CSS px (or satisfies `SC 2.5.8`'s spacing/inline normative exception). (`44×44` CSS px is the enhanced AAA target, `SC 2.5.5`.)
-3. **200% zoom & narrow viewports:** Zoom to 200% and check narrow admin widths — no clipped text, horizontal overflow, overlapping badges, or obscured focus.
+3. **200% text resize (`SC 1.4.4`) & 320 CSS px reflow (`SC 1.4.10`):** Test both 200% zoom/text resize and a `320` CSS px viewport width — no clipped text, loss of functionality, overlapping badges, or forced two-dimensional scrolling (except exempt data tables/toolbars where permitted).
 4. **Forced colors / High Contrast:** Verify borders, focus outlines, buttons, status indicators, and `[hidden]` visibility remain distinguishable under `forced-colors: active`.
 5. **Reduced motion (`prefers-reduced-motion: reduce`):** Confirm non-essential transitions and spinner/motion effects respect reduced-motion preferences.
 
@@ -99,17 +101,17 @@ Record the exact browser + AT pair tested. If screen-reader testing could not ru
 - Focus outlines removed (`outline: none`) without a high-contrast visible replacement
 - Color-only error/status states without text, icon, or non-color cues
 - Missing `<label>` associations or unassociated `aria-invalid` error messages
-- Modals/popovers that fail to trap focus, ignore `Escape`, or lose focus on close
+- Modal dialogs that fail to trap focus, ignore `Escape`, or lose focus on close — or nonmodal popovers/hints that erroneously trap focus
 - Targets failing `SC 2.5.8` (`24×24` CSS px size-or-spacing) without a normative exception
 - Skipped heading levels, missing `alt` text (`alt=""` for decorative), or `tabindex > 0`
-- Claiming screen-reader compliance without naming the tested browser + AT pair
+- Claiming Playwright/`axe-core` or screen-reader compliance without actually running them (or naming the tested browser + AT pair)
 
 ## Verification Checklist
 
-- [ ] `pnpm check` passes (including static `@wordpress/ui` and design-token checks)
-- [ ] Automated Playwright / `axe-core` audit passes with zero Critical or Serious violations on Booster surfaces
-- [ ] Keyboard navigation verified (`Tab`, `Shift+Tab`, `Enter`, `Space`, `Escape`, no traps, logical order)
-- [ ] Focus visibility, contrast (`4.5:1` text / `3:1` large text & UI), `200%` zoom, `forced-colors`, and `prefers-reduced-motion` verified
+- [ ] `pnpm check` passes (including `pnpm test:assets` static `@wordpress/ui` and design-token checks)
+- [ ] Tracked `tests/browser/*.mjs` checks ran where applicable; automated Playwright / `axe-core` audit passed with zero Critical or Serious violations once `#1046` is available (otherwise recorded as pending `#1046`)
+- [ ] Keyboard navigation verified (`Tab`, `Shift+Tab`, `Enter`, `Space`, `Escape`, logical order, modal focus trapping, nonmodal popovers do not trap focus)
+- [ ] Focus visibility, contrast (`4.5:1` text / `3:1` large text & UI), `200%` text resize (`SC 1.4.4`), `320` CSS px reflow (`SC 1.4.10`), `forced-colors`, and `prefers-reduced-motion` verified
 - [ ] Targets satisfy WCAG 2.2 AA `SC 2.5.8` (`24×24` CSS px size or spacing / normative exception)
 - [ ] Form labels, `aria-invalid`/error associations, headings, `alt` text, and `aria-live` updates verified
 - [ ] Screen-reader check recorded with named browser + AT pair, or explicitly marked `manual (untested)`

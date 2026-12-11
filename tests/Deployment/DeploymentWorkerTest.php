@@ -27,6 +27,7 @@ use RAN\Logging\TemporaryDebugCapture;
 use RAN\Deployment\DeploymentStorageFailure;
 use RuntimeException;
 
+/** Contract tests for single-pass WP-Cron deployment worker execution and wakeup gating. */
 final class DeploymentWorkerTest extends TestCase {
 	private AttemptRepositoryDatabase $database;
 	private DeploymentAttemptRepository $attempts;
@@ -142,6 +143,99 @@ final class DeploymentWorkerTest extends TestCase {
 		self::assertSame( 'running', $this->database->rows[1]['state'] );
 	}
 
+	public function test_unresolved_needs_attention_blocks_same_package_claim_and_cron_wakeup(): void {
+		$first = $this->admit( 'alpha', 'delivery-alpha-1' );
+		self::assertNotNull( $this->attempts->claim_next() );
+		$this->attempts->finish( $first->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_MAINTENANCE_REMAINING ) );
+
+		// New webhook delivery for the halted package is skipped at admission (not queued).
+		self::assertSame(
+			array(),
+			$this->attempts->admit_webhook_batch(
+				'gh',
+				'delivery-alpha-2',
+				hash( 'sha256', 'delivery-alpha-2' ),
+				array(
+					array(
+						'operation'               => 'update',
+						'package_type'            => 'plugin',
+						'provider_repository_id'  => 'R_alpha',
+						'requested_ref'           => 'main',
+						'package_source'          => 'branch',
+						'package_source_revision' => 1,
+						'request'                 => $this->request( 'alpha' ),
+					),
+				)
+			)
+		);
+
+		// Even if a pre-upgrade legacy queued row exists behind unresolved needs_attention, wakeup and claim stay fenced.
+		$legacy                   = $this->database->rows[0];
+		$legacy['id']             = 99;
+		$legacy['correlation_id'] = str_repeat( 'e', 32 );
+		$legacy['delivery_id']    = 'delivery-alpha-legacy';
+		$legacy['state']          = DeploymentState::QUEUED->value;
+		$legacy['outcome_code']   = null;
+		$legacy['finished_at']    = null;
+		$this->database->rows[]   = $legacy;
+
+		$wakeup = new WordPressWorkerWakeup( $this->attempts );
+		self::assertSame( 'not_required', $wakeup->request() );
+		self::assertSame( array(), WordPressWorkerWakeupCron::$events );
+		self::assertSame(
+			array(
+				'status'        => 'empty',
+				'runner_status' => 'not_required',
+			),
+			$this->worker()->run_once()
+		);
+		self::assertSame( 0, $this->coordinator->calls );
+		self::assertSame( DeploymentState::QUEUED, $this->attempts->find_exact( 99 )?->get_state() );
+		self::assertSame( array(), WordPressWorkerWakeupCron::$events );
+	}
+
+	public function test_worker_serializes_rapid_same_package_webhooks_without_spin_scheduling(): void {
+		$first  = $this->admit( 'alpha', 'delivery-alpha-1' );
+		$second = $this->admit( 'alpha', 'delivery-alpha-2' );
+
+		// While the first attempt remains running, cron must not spin-schedule and a second pass must not claim #2.
+		$first_pass = $this->worker()->run_once();
+		self::assertSame( 'processed', $first_pass['status'] );
+		self::assertSame( 'not_required', $first_pass['runner_status'] );
+		self::assertSame( array( $first->get_id() ), $this->coordinator->attempt_ids );
+		self::assertSame( array(), WordPressWorkerWakeupCron::$events );
+
+		$concurrent_pass = $this->worker()->run_once();
+		self::assertSame( 'empty', $concurrent_pass['status'] );
+		self::assertSame( 'not_required', $concurrent_pass['runner_status'] );
+		self::assertSame( DeploymentState::QUEUED, $this->attempts->find_exact( $second->get_id() )?->get_state() );
+
+		// Once #1 finishes cleanly, wakeup schedules #2 and the next worker pass claims it.
+		$this->attempts->finish( $first->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+		self::assertSame( 'scheduled', ( new WordPressWorkerWakeup( $this->attempts ) )->request() );
+		self::assertCount( 1, WordPressWorkerWakeupCron::$events );
+
+		$second_pass = $this->worker()->run_once();
+		self::assertSame( 'processed', $second_pass['status'] );
+		self::assertSame( 'not_required', $second_pass['runner_status'] );
+		self::assertSame( array( $first->get_id(), $second->get_id() ), $this->coordinator->attempt_ids );
+	}
+
+	public function test_worker_processes_unblocked_package_without_scheduling_for_blocked_package(): void {
+		$blocked_first  = $this->admit( 'blocked', 'delivery-blocked-1' );
+		$blocked_queued = $this->admit( 'blocked', 'delivery-blocked-2' );
+		$other          = $this->admit( 'other', 'delivery-other-1' );
+		self::assertSame( $blocked_first->get_id(), $this->attempts->claim_next()?->get_id() );
+
+		$result = $this->worker()->run_once();
+
+		self::assertSame( 'processed', $result['status'] );
+		self::assertSame( 'not_required', $result['runner_status'] );
+		self::assertSame( array( $other->get_id() ), $this->coordinator->attempt_ids );
+		self::assertSame( DeploymentState::QUEUED, $this->attempts->find_exact( $blocked_queued->get_id() )?->get_state() );
+		self::assertSame( array(), WordPressWorkerWakeupCron::$events );
+	}
+
 	public function test_activity_listeners_run_after_the_next_worker_wakeup(): void {
 		$this->admit( 'first' );
 		$this->admit( 'second' );
@@ -238,11 +332,12 @@ final class DeploymentWorkerTest extends TestCase {
 		return new DeploymentWorker( $this->attempts, $this->coordinator, new WordPressWorkerWakeup( $this->attempts ) );
 	}
 
-	private function admit( string $slug ): DeploymentAttempt {
+	private function admit( string $slug, ?string $delivery_id = null ): DeploymentAttempt {
+		$delivery = $delivery_id ?? 'delivery-' . $slug;
 		return $this->attempts->admit_webhook_batch(
 			'gh',
-			'delivery-' . $slug,
-			hash( 'sha256', 'delivery-' . $slug ),
+			$delivery,
+			hash( 'sha256', $delivery ),
 			array(
 				array(
 					'operation'               => 'update',

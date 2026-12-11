@@ -151,7 +151,10 @@ final class CoreAdminInteractionFacade implements
 			? $this->rotated_webhook['id']
 			: null;
 	}
-	/** @param array<string, string> $rotation ProviderProfileAdminController::rotation_args() for a secret whose value changed. */
+	/**
+	 * @param array<string, string> $rotation ProviderProfileAdminController::rotation_args() for a secret whose value changed.
+	 * @throws InvalidArgumentException When the route, provider, view, or error region is not allowlisted for the action.
+	 */
 	public function provider_profile_request(
 		string $action,
 		string $provider,

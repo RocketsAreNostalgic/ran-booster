@@ -532,8 +532,9 @@ final class SiteKeyStoreTest extends TestCase {
 		);
 		self::assertCount( 1, $load_callbacks );
 
-		// 1. Healthy DB: upgrades legacy plain-base64 key before All Settings queries wp_options, with no query filter added.
+		// 1. Healthy DB: upgrades legacy plain-base64 key before All Settings queries wp_options, adds no query filter, and still attaches the site-key save guards unconditionally.
 		$_SERVER['REQUEST_METHOD']                = 'GET';
+		$_REQUEST                                 = array();
 		$_POST                                    = array();
 		$GLOBALS['ran_booster_bootstrap_filters'] = array();
 		( $load_callbacks[0]['callback'] )();
@@ -544,7 +545,10 @@ final class SiteKeyStoreTest extends TestCase {
 		self::assertSame( 'off', $upgraded['autoload'] );
 		self::assertSame( array(), $database->queries );
 		self::assertSame( '', $database->last_query );
-		self::assertSame( array(), $GLOBALS['ran_booster_bootstrap_filters'] );
+		$get_filter_hooks = array_column( $GLOBALS['ran_booster_bootstrap_filters'], 'hook' );
+		self::assertNotContains( 'query', $get_filter_hooks );
+		self::assertContains( 'allowed_options', $get_filter_hooks );
+		self::assertContains( 'pre_update_option_' . SiteKeyStore::OPTION_NAME, $get_filter_hooks );
 
 		// 2. Failed upgrade on GET wp-admin/options.php: registers a targeted query filter hiding only ran_booster_secrets_key_v1 from the All Settings listing.
 		$database->row                            = array(
@@ -592,80 +596,84 @@ final class SiteKeyStoreTest extends TestCase {
 		self::assertContains( 'allowed_options', $post_filter_hooks );
 		self::assertContains( 'pre_update_option_' . SiteKeyStore::OPTION_NAME, $post_filter_hooks );
 
-		// 4. Stale All Settings POST opened before upgrade (including query-string action=update via $_REQUEST) cannot overwrite the hardened site key while unrelated options remain writable.
+		// 4. Stale All Settings POST opened before upgrade (including actions that only become 'update' after WordPress's sanitize_text_field($_REQUEST['action']) routing) cannot overwrite the hardened site key while unrelated options remain writable.
 		$database->fail_write_error = null;
 		$database->row              = array(
 			'option_value' => self::canonical_serialized( self::KEY ),
 			'autoload'     => 'off',
 		);
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Simulate a stale All Settings POST trying to restore a legacy plain-base64 key value.
-		$stale_posted_key                         = base64_encode( self::WINNER );
-		$stale_post                               = array(
+		$stale_posted_key = base64_encode( self::WINNER );
+		$stale_post       = array(
 			'option_page'             => 'options',
 			'page_options'            => 'blogname,' . SiteKeyStore::OPTION_NAME,
 			'blogname'                => 'Updated Site Title',
 			SiteKeyStore::OPTION_NAME => $stale_posted_key,
 		);
-		$_SERVER['REQUEST_METHOD']                = 'POST';
-		$_REQUEST                                 = array( 'action' => 'update' );
-		$_POST                                    = $stale_post;
-		$GLOBALS['ran_booster_bootstrap_filters'] = array();
-		( $load_callbacks[0]['callback'] )();
+		foreach ( array( 'update', '<b>update</b>', "\x00update" ) as $requested_action ) {
+			$_SERVER['REQUEST_METHOD']                = 'POST';
+			$_REQUEST                                 = array( 'action' => $requested_action );
+			$_POST                                    = $stale_post;
+			$GLOBALS['ran_booster_bootstrap_filters'] = array();
+			( $load_callbacks[0]['callback'] )();
 
-		$filters_by_hook = array();
-		foreach ( $GLOBALS['ran_booster_bootstrap_filters'] as $entry ) {
-			$filters_by_hook[ $entry['hook'] ][] = $entry['callback'];
-		}
-		self::assertArrayNotHasKey( 'query', $filters_by_hook );
-		self::assertArrayHasKey( 'allowed_options', $filters_by_hook );
-		self::assertArrayHasKey( 'pre_update_option_' . SiteKeyStore::OPTION_NAME, $filters_by_hook );
-
-		$filtered_allowed = $filters_by_hook['allowed_options'][0](
-			array(
-				'general' => array( 'blogname', SiteKeyStore::OPTION_NAME, ' ' . SiteKeyStore::OPTION_NAME . ' ' ),
-				'options' => array( SiteKeyStore::OPTION_NAME ),
-			)
-		);
-		self::assertSame(
-			array(
-				'general' => array( 'blogname' ),
-				'options' => array(),
-			),
-			$filtered_allowed
-		);
-
-		// Simulate WordPress wp-admin/options.php's page_options update_option() loop with pre_update_option_{$option}.
-		$options_table = array(
-			'blogname'                => 'Original Site Title',
-			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Mirror get_option() returning the unserialized canonical array.
-			SiteKeyStore::OPTION_NAME => array( 'key' => base64_encode( self::KEY ) ),
-		);
-		$writes        = array();
-		foreach ( explode( ',', $stale_post['page_options'] ) as $option_name ) {
-			$option_name = trim( $option_name );
-			$old_value   = $options_table[ $option_name ] ?? false;
-			$new_value   = $stale_post[ $option_name ] ?? null;
-			foreach ( $filters_by_hook[ 'pre_update_option_' . $option_name ] ?? array() as $pre_update ) {
-				$new_value = $pre_update( $new_value, $old_value, $option_name );
+			$filters_by_hook = array();
+			foreach ( $GLOBALS['ran_booster_bootstrap_filters'] as $entry ) {
+				$filters_by_hook[ $entry['hook'] ][] = $entry['callback'];
 			}
-			if ( $new_value === $old_value ) {
-				continue;
-			}
-			$options_table[ $option_name ] = $new_value;
-			$writes[]                      = $option_name;
-		}
-		self::assertSame( array( 'blogname' ), $writes );
-		self::assertSame( 'Updated Site Title', $options_table['blogname'] );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Compare against the preserved canonical site-key array.
-		self::assertSame( array( 'key' => base64_encode( self::KEY ) ), $options_table[ SiteKeyStore::OPTION_NAME ] );
+			self::assertArrayNotHasKey( 'query', $filters_by_hook, $requested_action );
+			self::assertArrayHasKey( 'allowed_options', $filters_by_hook, $requested_action );
+			self::assertArrayHasKey( 'pre_update_option_' . SiteKeyStore::OPTION_NAME, $filters_by_hook, $requested_action );
 
-		// When no site key exists yet ($old_value === false), pre_update_option still short-circuits update_option() before add_option().
-		self::assertFalse(
-			$filters_by_hook[ 'pre_update_option_' . SiteKeyStore::OPTION_NAME ][0](
-				$stale_posted_key,
-				false
-			)
-		);
+			$filtered_allowed = $filters_by_hook['allowed_options'][0](
+				array(
+					'general' => array( 'blogname', SiteKeyStore::OPTION_NAME, ' ' . SiteKeyStore::OPTION_NAME . ' ' ),
+					'options' => array( SiteKeyStore::OPTION_NAME ),
+				)
+			);
+			self::assertSame(
+				array(
+					'general' => array( 'blogname' ),
+					'options' => array(),
+				),
+				$filtered_allowed,
+				$requested_action
+			);
+
+			// Simulate WordPress wp-admin/options.php's page_options update_option() loop with pre_update_option_{$option}.
+			$options_table = array(
+				'blogname'                => 'Original Site Title',
+				// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Mirror get_option() returning the unserialized canonical array.
+				SiteKeyStore::OPTION_NAME => array( 'key' => base64_encode( self::KEY ) ),
+			);
+			$writes        = array();
+			foreach ( explode( ',', $stale_post['page_options'] ) as $option_name ) {
+				$option_name = trim( $option_name );
+				$old_value   = $options_table[ $option_name ] ?? false;
+				$new_value   = $stale_post[ $option_name ] ?? null;
+				foreach ( $filters_by_hook[ 'pre_update_option_' . $option_name ] ?? array() as $pre_update ) {
+					$new_value = $pre_update( $new_value, $old_value, $option_name );
+				}
+				if ( $new_value === $old_value ) {
+					continue;
+				}
+				$options_table[ $option_name ] = $new_value;
+				$writes[]                      = $option_name;
+			}
+			self::assertSame( array( 'blogname' ), $writes, $requested_action );
+			self::assertSame( 'Updated Site Title', $options_table['blogname'], $requested_action );
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Compare against the preserved canonical site-key array.
+			self::assertSame( array( 'key' => base64_encode( self::KEY ) ), $options_table[ SiteKeyStore::OPTION_NAME ], $requested_action );
+
+			// When no site key exists yet ($old_value === false), pre_update_option still short-circuits update_option() before add_option().
+			self::assertFalse(
+				$filters_by_hook[ 'pre_update_option_' . SiteKeyStore::OPTION_NAME ][0](
+					$stale_posted_key,
+					false
+				),
+				$requested_action
+			);
+		}
 
 		// Booster's own SiteKeyStore direct SQL path remains completely unaffected.
 		$store = new SiteKeyStore();

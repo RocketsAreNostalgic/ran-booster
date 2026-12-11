@@ -16,6 +16,7 @@
 					'hide_github',
 					'self_update_discovery',
 					'branch_sources',
+					'deployment_failure_emails',
 				].includes(form.dataset.ranBoosterSettingsScope) &&
 				(form.matches(':active') || form.querySelector(':active'))
 		);

@@ -7,17 +7,17 @@ namespace RAN\Tests\Admin;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
+use RAN\Activity\ActivityStore;
 use RAN\Admin\BackgroundDeploymentFailureMonitor;
 use RAN\Admin\DeploymentAdminPresenter;
 use RAN\Admin\ManagedPluginFailureRows;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
+use RAN\AdoptionIdentity;
 use RAN\Booster;
-use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
-use RAN\Deployment\DeploymentRequest;
 use RAN\Internal\CoreContainer;
 use RAN\ManagedRepository;
 use RAN\PackageSource;
@@ -31,7 +31,7 @@ use RAN\Storage\Database;
 use RAN\Storage\DatabaseCompatibilityFailure;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
-use RAN\Tests\Deployment\AttemptRepositoryDatabase;
+use RAN\Tests\Activity\ActivityConnection;
 use RAN\Theme;
 use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Troubleshooting\TroubleshootingService;
@@ -353,20 +353,18 @@ final class ThemeScreensParityTest extends TestCase {
 
 	public function test_themes_screen_failure_notice_matches_plugin_failure_row_semantics(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
+		require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
+		require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 		require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
 		require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		require_once __DIR__ . '/BackgroundDeploymentFailureWordPressFunctions.php';
 
-		$database = new AttemptRepositoryDatabase();
-		$attempts = new DeploymentAttemptRepository(
-			$database,
-			'wp_ran_booster_deployment_attempts',
-			database_lifecycle: $this->createStub( Database::class )
-		);
-		$theme    = $this->managed_theme( 'failing-theme', 'Failing Theme' );
-		$repo     = new class( $theme ) extends ThemeRepository {
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$theme                                   = $this->managed_theme( 'failing-theme', 'Failing Theme' );
+		$theme->set_repository( new ManagedRepository( 'gh', 'owner/failing-theme', 'R_theme', 'main', true, 'profile_theme' ) );
+		$theme->set_adoption_token( AdoptionIdentity::create( 'gh', 'R_theme' ) );
+		$plugins = $this->createStub( PluginRepository::class );
+		$repo    = new class( $theme ) extends ThemeRepository {
 			public function __construct( private Theme $theme ) {
 			}
 
@@ -386,58 +384,66 @@ final class ThemeScreensParityTest extends TestCase {
 		$GLOBALS['ran_booster_background_failure_actions']    = array();
 		$GLOBALS['ran_booster_package_view_multisite']        = false;
 
+		$make_monitor = static function ( array $activity_rows ) use ( $plugins, $repo ): BackgroundDeploymentFailureMonitor {
+			$db               = new ActivityConnection();
+			$db->read_results = array( $activity_rows );
+
+			return new BackgroundDeploymentFailureMonitor( new ActivityStore( $db ), $plugins, $repo, new ProviderRegistry() );
+		};
+
 		// No failures => no admin notice hook registered (no spam).
 		$rows = new ManagedPluginFailureRows(
-			$this->createStub( PluginRepository::class ),
-			new BackgroundDeploymentFailureMonitor( $attempts, new ProviderRegistry() ),
+			$plugins,
+			$make_monitor( array() ),
 			null,
 			$repo
 		);
 		$rows->register_themes();
 		self::assertSame( array(), $GLOBALS['ran_booster_background_failure_actions'] );
 
-		// Add a current webhook failure for the managed theme.
-		$request        = new DeploymentRequest(
-			'owner/failing-theme',
-			'profile_theme',
-			true,
-			'main',
-			'failing-theme',
-			null,
-			DeploymentPolicy::AUTOMATIC,
-			null
-		);
-		$database->rows = array(
-			array(
-				'id'                      => 9,
-				'correlation_id'          => substr( hash( 'sha256', 'theme-fail' ), 0, 32 ),
-				'source'                  => 'webhook',
-				'operation'               => 'update',
-				'package_type'            => 'theme',
-				'package_slug'            => 'failing-theme',
-				'package_source'          => 'branch',
-				'package_source_revision' => 1,
-				'release_identity'        => null,
-				'provider'                => 'gh',
-				'provider_repository_id'  => 'R_theme',
-				'requested_ref'           => 'main',
-				'resolved_ref'            => null,
-				'delivery_id'             => 'delivery-9',
-				'delivery_digest'         => str_repeat( 'a', 64 ),
-				'state'                   => DeploymentOutcome::from_code( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED )->get_state()->value,
-				'mutation_started_at'     => null,
-				'outcome_code'            => DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED,
-				'request_json'            => $request->to_json(),
-				'created_at'              => '2026-07-23 12:09:00',
-				'finished_at'             => '2026-07-23 12:09:30',
+		// Add a current deciding update failure for the managed theme.
+		$token        = (string) AdoptionIdentity::of( $theme );
+		$failure_rows = array(
+			(object) array(
+				'id'               => 9,
+				'correlation'      => substr( hash( 'sha256', 'theme-fail' ), 0, 32 ),
+				'sort_at'          => '2026-07-23 12:09:30',
+				'started_at'       => '2026-07-23 12:09:00',
+				'completed_at'     => '2026-07-23 12:09:30',
+				'provider'         => 'gh',
+				'subject_type'     => 'theme',
+				'subject_identity' => 'failing-theme',
+				'adoption_token'   => $token,
+				'context'          => '',
+				'context_key'      => hash( 'sha256', "theme\0failing-theme\0" . $token . "\0" ),
+				'operation'        => 'update',
+				'purpose'          => null,
+				'provenance'       => 'core',
+				'actor'            => 0,
+				'status'           => 'failed',
+				'stage'            => 'completed',
+				'reason'           => DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED,
+				'message'          => '',
+				'remediation'      => '',
+				'facts'            => \RAN\Admin\wp_json_encode(
+					array(
+						'deployment_attempt_id'   => 9,
+						'deployment_package_slug' => 'failing-theme',
+						'deployment_source'       => 'webhook',
+						'deployment_state'        => 'failed',
+						'deployment_outcome'      => DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED,
+						'deployment_resolved_at'  => null,
+					)
+				),
+				'effect'           => 'none',
 			),
 		);
 
 		// Missing update_themes capability registers nothing.
 		$GLOBALS['ran_booster_repository_admin_capabilities']['update_themes'] = false;
 		$rows_denied = new ManagedPluginFailureRows(
-			$this->createStub( PluginRepository::class ),
-			new BackgroundDeploymentFailureMonitor( $attempts, new ProviderRegistry() ),
+			$plugins,
+			$make_monitor( $failure_rows ),
 			null,
 			$repo
 		);
@@ -449,10 +455,10 @@ final class ThemeScreensParityTest extends TestCase {
 			'manage_options' => true,
 			'update_themes'  => true,
 		);
-		$monitor = new BackgroundDeploymentFailureMonitor( $attempts, new ProviderRegistry() );
+		$monitor = $make_monitor( $failure_rows );
 		self::assertTrue( ( new DeploymentAdminPresenter( $monitor ) )->should_render() );
 		$rows_suppressed = new ManagedPluginFailureRows(
-			$this->createStub( PluginRepository::class ),
+			$plugins,
 			$monitor,
 			null,
 			$repo
@@ -468,7 +474,7 @@ final class ThemeScreensParityTest extends TestCase {
 		$GLOBALS['ran_booster_repository_admin_user_meta'][17][ DeploymentAdminPresenter::USER_META_KEY ] = $monitor->fingerprint();
 		self::assertFalse( ( new DeploymentAdminPresenter( $monitor ) )->should_render() );
 		$rows_single = new ManagedPluginFailureRows(
-			$this->createStub( PluginRepository::class ),
+			$plugins,
 			$monitor,
 			null,
 			$repo
@@ -482,7 +488,7 @@ final class ThemeScreensParityTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertStringContainsString( 'data-ran-booster-background-theme-failure-notice', $html );
-		self::assertStringContainsString( 'Booster automatic deployment failed:', $html );
+		self::assertStringContainsString( 'RAN Booster update failed', $html );
 		self::assertStringContainsString( 'Failing Theme', $html );
 		self::assertStringContainsString( 'Git provider rejected', $html );
 		self::assertStringContainsString( 'Review deployment', $html );

@@ -4,26 +4,28 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
-use RAN\Deployment\DeploymentAttempt;
-use RAN\Deployment\DeploymentAttemptRepository;
-use RAN\Deployment\DeploymentState;
+use RAN\Activity\ActivityStore;
+use RAN\AdoptionIdentity;
 use RAN\Logging\BoosterLogger;
+use RAN\Package;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeRepository;
 use Throwable;
 
 /**
- * Derives the newest actionable webhook failure for each managed package.
+ * Derives current update failures and stuck runs from Booster's shared Activity projection.
  */
 final class BackgroundDeploymentFailureMonitor {
-
-	private const MAX_ATTEMPTS = 100;
 
 	/** @var list<array<string, int|string|null>>|null */
 	private ?array $failures = null;
 
 	public function __construct(
-		private DeploymentAttemptRepository $attempts,
+		private ActivityStore $activity,
+		private PluginRepository $plugins,
+		private ThemeRepository $themes,
 		private ProviderRegistry $providers
 	) {
 	}
@@ -35,7 +37,13 @@ final class BackgroundDeploymentFailureMonitor {
 		}
 
 		try {
-			$attempts = $this->attempts->recent_history( self::MAX_ATTEMPTS );
+			list( $managed, $read ) = $this->adopted_packages();
+			if ( array() === $read ) {
+				$this->failures = array();
+
+				return $this->failures;
+			}
+			$result = $this->activity->decisive_update_outcomes( $read );
 		} catch ( Throwable $failure ) {
 			BoosterLogger::log_exception(
 				'background deployment failure status unavailable',
@@ -50,54 +58,151 @@ final class BackgroundDeploymentFailureMonitor {
 			return $this->failures;
 		}
 
-		$seen     = array();
-		$failures = array();
-		foreach ( $attempts as $attempt ) {
-			if ( ! $attempt instanceof DeploymentAttempt ) {
-				continue;
-			}
-			$data = $attempt->safe_data();
-			$key  = (string) $data['package_type'] . "\0" . (string) $data['package_slug'];
-			if ( isset( $seen[ $key ] ) ) {
-				continue;
-			}
-			$seen[ $key ] = true;
+		if ( ! $result['available'] ) {
+			$this->failures = array();
 
-			if ( 'webhook' !== $data['source']
-				|| ! in_array( $attempt->get_state(), array( DeploymentState::FAILED, DeploymentState::NEEDS_ATTENTION ), true )
-				|| ( DeploymentState::NEEDS_ATTENTION === $attempt->get_state() && ! $attempt->requires_operator_resolution() )
-				|| ! is_string( $data['outcome_code'] )
-				|| ! is_string( $data['finished_at'] )
-				|| 'skipped' === DeploymentOutcomeMessage::display_state( $attempt->get_state()->value, $data['outcome_code'] )
-			) {
-				continue;
-			}
-
-			$request        = $attempt->get_request();
-			$provider       = (string) $data['provider'];
-			$provider_label = strtoupper( $provider );
-			try {
-				$provider_label = $this->providers->get( ProviderCode::parse( $provider ) )->get_metadata()->label;
-			} catch ( Throwable ) {
-				$provider_label = strtoupper( $provider );
-			}
-
-			$failures[] = array(
-				'attempt_id'     => $attempt->get_id(),
-				'correlation_id' => $attempt->get_correlation_id(),
-				'package_type'   => (string) $data['package_type'],
-				'package_slug'   => (string) $data['package_slug'],
-				'provider'       => $provider,
-				'provider_label' => $provider_label,
-				'credential_id'  => $request->credential_id,
-				'state'          => $attempt->get_state()->value,
-				'outcome_code'   => (string) $data['outcome_code'],
-			);
+			return $this->failures;
 		}
 
-		$this->failures = $failures;
+		$ranked = array();
+		foreach ( $result['outcomes'] as $index => $outcome ) {
+			if ( ! isset( $managed[ $index ] ) ) {
+				continue;
+			}
+			$entry = $this->project_failure( $managed[ $index ]['type'], $managed[ $index ]['package'], $outcome );
+			if ( null !== $entry ) {
+				$ranked[] = $entry;
+			}
+		}
+
+		usort(
+			$ranked,
+			static fn ( array $a, array $b ): int => array( $b['sort_at'], $b['failure']['attempt_id'] ) <=> array( $a['sort_at'], $a['failure']['attempt_id'] )
+		);
+
+		$this->failures = array_column( $ranked, 'failure' );
 
 		return $this->failures;
+	}
+
+	/**
+	 * @return array{
+	 *     0: list<array{type: 'plugin'|'theme', package: Package}>,
+	 *     1: list<array{subject_type: 'plugin'|'theme', subject_identity: string, adoption_token: string}>
+	 * }
+	 */
+	private function adopted_packages(): array {
+		$managed = array();
+		$read    = array();
+		foreach ( array(
+			'plugin' => $this->plugins->all_booster_plugins(),
+			'theme'  => $this->themes->all_booster_themes(),
+		) as $type => $packages ) {
+			if ( ! is_array( $packages ) ) {
+				continue;
+			}
+			foreach ( $packages as $package ) {
+				if ( ! $package instanceof Package ) {
+					continue;
+				}
+				$token      = AdoptionIdentity::of( $package );
+				$identifier = $package->get_identifier();
+				if ( null === $token || ! is_string( $identifier ) ) {
+					continue;
+				}
+				$managed[] = array(
+					'type'    => $type,
+					'package' => $package,
+				);
+				$read[]    = array(
+					'subject_type'     => $type,
+					'subject_identity' => $identifier,
+					'adoption_token'   => $token,
+				);
+			}
+		}
+
+		return array( $managed, $read );
+	}
+
+	/**
+	 * @param array{state: 'needs_review'|'failed'|'clear', record: array<string, int|string|null>|null} $outcome
+	 * @return array{sort_at: string, failure: array<string, int|string|null>}|null
+	 */
+	private function project_failure( string $type, Package $package, array $outcome ): ?array {
+		$record = $outcome['record'];
+		if ( 'clear' === $outcome['state'] || null === $record ) {
+			return null;
+		}
+
+		$decoded     = is_string( $record['facts'] ?? null ) ? json_decode( $record['facts'], true ) : null;
+		$facts       = is_array( $decoded ) ? $decoded : array();
+		$attempt_id  = is_int( $facts['deployment_attempt_id'] ?? null ) && $facts['deployment_attempt_id'] > 0
+			? $facts['deployment_attempt_id']
+			: null;
+		$correlation = is_string( $record['correlation'] ?? null ) && '' !== $record['correlation']
+			? $record['correlation']
+			: null;
+		if ( null === $attempt_id || null === $correlation ) {
+			return null;
+		}
+
+		$is_stuck = 'needs_review' === $outcome['state'] && 'running' === ( $facts['deployment_state'] ?? null );
+		$state    = match ( true ) {
+			$is_stuck => 'running',
+			'needs_review' === $outcome['state'] => 'needs_attention',
+			default => 'failed',
+		};
+		$outcome_code = $is_stuck ? null : $this->outcome_code( $facts, $record );
+		if ( ! $is_stuck && null === $outcome_code ) {
+			return null;
+		}
+
+		$package_slug = is_string( $facts['deployment_package_slug'] ?? null ) && '' !== $facts['deployment_package_slug']
+			? $facts['deployment_package_slug']
+			: (string) $package->get_slug();
+		$provider     = is_string( $record['provider'] ?? null ) && '' !== $record['provider']
+			? $record['provider']
+			: (string) $package->get_provider_code();
+		$credential   = trim( $package->get_credential_id() );
+
+		return array(
+			'sort_at' => is_string( $record['sort_at'] ?? null ) ? $record['sort_at'] : '',
+			'failure' => array(
+				'attempt_id'     => $attempt_id,
+				'correlation_id' => $correlation,
+				'package_type'   => $type,
+				'package_slug'   => $package_slug,
+				'provider'       => $provider,
+				'provider_label' => $this->provider_label( $provider ),
+				'credential_id'  => ! $is_stuck && '' !== $credential ? $package->get_credential_id() : null,
+				'state'          => $state,
+				'outcome_code'   => $outcome_code,
+			),
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $facts
+	 * @param array<string, int|string|null> $record
+	 */
+	private function outcome_code( array $facts, array $record ): ?string {
+		if ( is_string( $facts['deployment_outcome'] ?? null ) && '' !== $facts['deployment_outcome'] ) {
+			return $facts['deployment_outcome'];
+		}
+		if ( is_string( $record['reason'] ?? null ) && '' !== $record['reason'] ) {
+			return $record['reason'];
+		}
+
+		return null;
+	}
+
+	private function provider_label( string $provider ): string {
+		try {
+			return $this->providers->get( ProviderCode::parse( $provider ) )->get_metadata()->label;
+		} catch ( Throwable ) {
+			return strtoupper( $provider );
+		}
 	}
 
 	/** @return array<string, int|string|null>|null */

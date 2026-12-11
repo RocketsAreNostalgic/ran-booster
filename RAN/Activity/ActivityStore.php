@@ -29,6 +29,8 @@ final class ActivityStore {
 	public const TABLE_SUFFIX   = 'ran_booster_activity';
 	/** Seconds before a repeated background skip of the same kind is recorded again. */
 	public const SKIPPED_HEARTBEAT = 86400;
+	/** Seconds before an unfinished running deployment reads as needing review (#849). */
+	public const STUCK_RUNNING_SECONDS = 1800;
 	/** Credentials embedded in a URL, or a credential word followed by a value: refused in any stored text fact. */
 	public const SECRET_SHAPE = CredentialShapedRef::SECRET_SHAPE;
 	/** A vendor token prefix, a Bitbucket token prefix or a run of 32 or more hex digits: refused in each stored name. */
@@ -38,7 +40,7 @@ final class ActivityStore {
 	public const ADDON_REPORT_REASONS = array( 'addon.source_tables_missing', 'addon.source_schema_unsupported', 'addon.source_read_failed' );
 	private const PURPOSES            = array( 'branch.check', 'release.check', 'workflow.assessment', self::ADDON_REPORT_PURPOSE );
 	/** Failed deployment reasons that neither show nor clear a failed update. */
-	private const UPDATE_REFUSALS    = array( 'lock_unavailable', 'policy_blocked', 'provider_rate_limited', 'provider_selection_changed', 'source_paused', 'stale_event' );
+	public const UPDATE_REFUSALS     = array( 'lock_unavailable', 'policy_blocked', 'provider_rate_limited', 'provider_selection_changed', 'source_paused', 'stale_event' );
 	private const DEPLOYMENT_STATES  = array( 'queued', 'running', 'succeeded', 'failed', 'needs_attention' );
 	private const BASE_COLUMNS       = array( 'id', 'correlation', 'sort_at', 'started_at', 'completed_at', 'provider', 'subject_type', 'subject_identity', 'adoption_token', 'context', 'context_key', 'operation', 'purpose', 'provenance', 'actor', 'status', 'stage', 'reason', 'message', 'remediation', 'facts', 'effect' );
 	private const PROJECTION_COLUMNS = array(
@@ -1001,7 +1003,10 @@ final class ActivityStore {
 			);
 		}
 		$scope = array() === $keys ? '0 = 1' : $this->prepare( 'context_key IN (' . implode( ',', array_fill( 0, count( $keys ), '%s' ) ) . ')', ...$keys );
-		$rows  = ! $this->available() || null === $scope ? null : $this->rows( "SELECT * FROM {$this->table} WHERE id IN (" . $this->decisive_ids_sql( $scope ) . ") OR ($scope AND purpose IS NULL AND deployment_attempt_id IS NOT NULL AND deployment_state = 'needs_attention' AND deployment_resolved_at IS NULL) ORDER BY id DESC" );
+		$stuck = $this->prepare( 'started_at <= %s', gmdate( 'Y-m-d H:i:s', time() - self::STUCK_RUNNING_SECONDS ) );
+		$rows  = ! $this->available() || null === $scope || null === $stuck
+			? null
+			: $this->rows( "SELECT * FROM {$this->table} WHERE id IN (" . $this->decisive_ids_sql( $scope ) . ") OR ($scope AND purpose IS NULL AND deployment_attempt_id IS NOT NULL AND deployment_state = 'needs_attention' AND deployment_resolved_at IS NULL) OR ($scope AND purpose IS NULL AND deployment_attempt_id IS NOT NULL AND deployment_state = 'running' AND deployment_resolved_at IS NULL AND completed_at IS NULL AND $stuck) ORDER BY id DESC" );
 		if ( null === $rows ) {
 			return $unavailable;
 		}

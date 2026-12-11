@@ -924,6 +924,41 @@ final class GeneralPreferenceStoreTest extends TestCase {
 		}
 	}
 
+	public function test_deployment_failure_emails_defaults_on_and_saves_without_site_address_binding(): void {
+		$store    = new GeneralPreferenceStore();
+		$lock     = static fn ( callable $operation ): string => $operation();
+		$eligible = static fn (): bool => true;
+
+		self::assertSame(
+			array(
+				'value'  => true,
+				'source' => 'default',
+				'locked' => false,
+				'error'  => null,
+			),
+			$store->projection()['deployment_failure_emails']
+		);
+		unset( $GLOBALS['ran_booster_general_preference_cached_option'] );
+		self::assertTrue( $store->deployment_failure_emails() );
+
+		$token = $store->view_snapshot()['tokens']['deployment_failure_emails'];
+		self::assertSame( 'saved', $store->save( $token, array( 'deployment_failure_emails' => '0' ), $lock, $eligible, 'deployment_failure_emails' ) );
+		self::assertFalse( ( new GeneralPreferenceStore() )->deployment_failure_emails() );
+		self::assertFalse( ( new GeneralPreferenceStore() )->projection()['deployment_failure_emails']['value'] );
+		$stored = \RAN\Settings\maybe_unserialize( $GLOBALS['ran_booster_general_preference_raw'] );
+		self::assertIsArray( $stored );
+		self::assertFalse( $stored['deployment_failure_emails'] ?? null );
+		self::assertArrayNotHasKey( 'deployment_failure_emails_address', $stored );
+
+		// Turning it back On removes the non-default key cleanly.
+		$next_token = $store->view_snapshot()['tokens']['deployment_failure_emails'];
+		self::assertSame( 'saved', $store->save( $next_token, array( 'deployment_failure_emails' => '1' ), $lock, $eligible, 'deployment_failure_emails' ) );
+		self::assertTrue( $store->deployment_failure_emails() );
+		$restored = \RAN\Settings\maybe_unserialize( $GLOBALS['ran_booster_general_preference_raw'] );
+		self::assertIsArray( $restored );
+		self::assertArrayNotHasKey( 'deployment_failure_emails', $restored );
+	}
+
 	/** @param array<string,mixed> $value */
 	private function seed( array $value ): void {
 		$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize( $value );

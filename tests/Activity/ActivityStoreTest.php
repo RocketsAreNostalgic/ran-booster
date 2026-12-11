@@ -1263,6 +1263,18 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertStringContainsString( "reason NOT IN ('lock_unavailable','policy_blocked','provider_rate_limited','provider_selection_changed','source_paused','stale_event')", $query );
 		self::assertStringContainsString( "status = 'succeeded' AND reason = 'deployed'", $query );
 		self::assertStringContainsString( 'completed_at IS NOT NULL', $query );
+		self::assertSame( 1800, ActivityStore::STUCK_RUNNING_SECONDS );
+		self::assertStringContainsString( "deployment_state = 'running' AND deployment_resolved_at IS NULL AND completed_at IS NULL AND started_at <=", $query );
+
+		$this->connection->read_results = array(
+			array(
+				$row( 2, 'incomplete', '{"deployment_state":"running","deployment_resolved_at":null}' ),
+				$row( 2, 'succeeded', '{"deployment_state":"succeeded"}' ),
+			),
+		);
+		$stuck                          = $this->store->decisive_update_outcomes( $packages );
+		self::assertTrue( $stuck['available'] );
+		self::assertSame( 'needs_review', $stuck['outcomes'][2]['state'] );
 
 		$this->connection->read_results = array( false );
 		self::assertFalse( $this->store->decisive_update_outcomes( $packages )['available'] );

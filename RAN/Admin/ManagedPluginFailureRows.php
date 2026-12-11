@@ -104,9 +104,9 @@ final readonly class ManagedPluginFailureRows {
 			<?php foreach ( $affected as $item ) { ?>
 				<?php $failure = $item['failure']; ?>
 				<p>
-					<strong><?php esc_html_e( 'Booster automatic deployment failed:', 'ran-booster' ); ?></strong>
-					<?php echo esc_html( $item['name'] ); ?> —
-					<?php echo wp_kses_post( DeploymentOutcomeMessage::for_code_html( (string) $failure['outcome_code'] ) ); ?>
+					<strong><?php esc_html_e( 'RAN Booster update failed', 'ran-booster' ); ?></strong> —
+					<?php echo esc_html( $item['name'] ); ?>:
+					<?php echo wp_kses_post( $this->detail_html( $failure ) ); ?>
 					<a href="<?php echo esc_url( $this->activity_url( $failure ) ); ?>"><?php esc_html_e( 'Review deployment', 'ran-booster' ); ?></a>
 					<?php if ( is_string( $failure['credential_id'] ) && '' !== $failure['credential_id'] && ! PackageMutationGuard::file_mods_disabled() ) { ?>
 						<a href="<?php echo esc_url( $this->credential_url( $failure ) ); ?>"><?php esc_html_e( 'Replace credential', 'ran-booster' ); ?></a>
@@ -131,8 +131,8 @@ final readonly class ManagedPluginFailureRows {
 				<div class="update-message notice inline notice-error notice-alt" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global">
 					<div data-ran-booster-ui-notice-content>
 						<p>
-							<strong><?php esc_html_e( 'Booster automatic deployment failed.', 'ran-booster' ); ?></strong>
-							<?php echo wp_kses_post( DeploymentOutcomeMessage::for_code_html( (string) $failure['outcome_code'] ) ); ?>
+							<strong><?php esc_html_e( 'RAN Booster update failed', 'ran-booster' ); ?></strong> —
+							<?php echo wp_kses_post( $this->detail_html( $failure ) ); ?>
 							<a href="<?php echo esc_url( $this->activity_url( $failure ) ); ?>"><?php esc_html_e( 'Review deployment', 'ran-booster' ); ?></a>
 							<?php if ( is_string( $failure['credential_id'] ) && '' !== $failure['credential_id'] && ! PackageMutationGuard::file_mods_disabled() ) { ?>
 								<a href="<?php echo esc_url( $this->credential_url( $failure ) ); ?>"><?php esc_html_e( 'Replace credential', 'ran-booster' ); ?></a>
@@ -143,6 +143,13 @@ final readonly class ManagedPluginFailureRows {
 			</td>
 		</tr>
 		<?php
+	}
+
+	/** @param array<string, int|string|null> $failure */
+	private function detail_html( array $failure ): string {
+		return 'running' === $failure['state']
+			? esc_html__( 'Still running. Review it in Activity.', 'ran-booster' )
+			: DeploymentOutcomeMessage::for_code_html( (string) $failure['outcome_code'] );
 	}
 
 	/** @param array<string, int|string|null> $failure */

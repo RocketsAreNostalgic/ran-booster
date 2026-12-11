@@ -1757,6 +1757,58 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		self::assertSame( 'needs_attention', $notifier->stored_states[0] );
 	}
 
+	public function test_unattended_cron_bulk_failure_notifies_but_interactive_manual_reinstall_does_not(): void {
+		$this->enable_activity();
+		$provider                  = new ParityRepositoryProvider( new ParityProviderArchive( str_repeat( 'a', 40 ) ) );
+		$provider->prepare_failure = new RuntimeException( 'upstream outage', 502 );
+		$notifier                  = new ParityFailureNotifier( $this->database );
+		$coordinator               = $this->coordinator( $provider, $notifier );
+
+		// Queued bulk reinstall executed via cron (execute_claimed) notifies on failure.
+		$bulk_outcome = $coordinator->execute_claimed( $this->running_update() );
+		self::assertSame( DeploymentState::FAILED, $bulk_outcome->get_state() );
+		self::assertCount( 1, $notifier->attempts );
+		self::assertSame( 'manual', $notifier->attempts[0]->safe_data()['source'] );
+
+		// Single interactive manual reinstall (execute_manual) does not invoke the failure email notifier.
+		$token = 'gh:R_example:11111111-1111-4111-8111-111111111111';
+		$this->database->management['example/example.php']      = $token;
+		$this->database->management_rows['example/example.php'] = array(
+			'provider'               => 'gh',
+			'provider_repository_id' => 'R_example',
+			'repository'             => 'owner/example',
+			'branch'                 => 'main',
+			'private'                => 0,
+			'credential_id'          => null,
+			'subdirectory'           => null,
+			'deployment_policy'      => DeploymentPolicy::AUTOMATIC->value,
+			'source'                 => 'branch',
+			'source_revision'        => 1,
+		);
+		$command = \RAN\PackageOperation::from_input(
+			'update-plugin',
+			array(
+				'file'                            => 'example/example.php',
+				'repository'                      => 'owner/example',
+				'expected_provider'               => 'gh',
+				'expected_provider_repository_id' => 'R_example',
+				'expected_repository'             => 'owner/example',
+				'expected_branch'                 => 'main',
+				'expected_credential_id'          => '',
+				'expected_subdirectory'           => '',
+				'expected_private'                => false,
+				'expected_package_slug'           => 'example',
+				'expected_deployment_policy'      => 'automatic',
+				'expected_source'                 => 'branch',
+				'expected_source_revision'        => '1',
+				'expected_adoption_token'         => $token,
+			)
+		);
+		$manual  = $coordinator->execute_manual( $command );
+		self::assertSame( 'failed', $manual['status'] );
+		self::assertCount( 1, $notifier->attempts, 'Single interactive manual Reinstall must not trigger failure emails.' );
+	}
+
 	public function test_reconcile_review_and_activity_failure_share_transaction(): void {
 		$this->enable_activity();
 		$attempt = $this->running_update();

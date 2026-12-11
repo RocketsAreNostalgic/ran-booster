@@ -1126,6 +1126,7 @@ test('General request capture tracks every scoped target and ignores others', ()
 		['ran-booster-general-hide_github', true],
 		['ran-booster-general-self_update_discovery', true],
 		['ran-booster-general-branch_sources', true],
+		['ran-booster-general-deployment_failure_emails', true],
 		['ran-booster-general-prerelease_sources', false],
 		['ran-booster-general-downgrades', false],
 		['ran-booster-general-numeric', true],
@@ -2166,6 +2167,7 @@ test('General busy state leaves only the mounted switch subtree operable', () =>
 		'hide_github',
 		'self_update_discovery',
 		'branch_sources',
+		'deployment_failure_emails',
 		'numeric',
 	]) {
 		const state = fixture();

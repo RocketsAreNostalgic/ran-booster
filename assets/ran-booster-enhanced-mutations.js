@@ -553,6 +553,7 @@
 						'ran-booster-general-hide_github',
 						'ran-booster-general-self_update_discovery',
 						'ran-booster-general-branch_sources',
+						'ran-booster-general-deployment_failure_emails',
 						'ran-booster-general-numeric',
 					].includes(detail.target.id)) ||
 				(packageType &&
@@ -1136,6 +1137,7 @@
 				'hide_github',
 				'self_update_discovery',
 				'branch_sources',
+				'deployment_failure_emails',
 			].includes(form.dataset?.ranBoosterSettingsScope);
 			const controls = Array.from(
 				new Set([

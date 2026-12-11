@@ -197,4 +197,131 @@ final class DeploymentAdminPresenterUtcTest extends TestCase {
 		self::assertSame( '2026-08-01 11:00:00', $result['items']['pkg-5/pkg-5.php']['check']['earlier_observation']['sort_at'] ?? null );
 		self::assertSame( '2026-08-01 12:00:00', $result['items']['pkg-55/pkg-55.php']['check']['earlier']['sort_at'] ?? null );
 	}
+
+	public function test_package_activity_preserves_healthy_chunks_when_a_later_activity_chunk_fails(): void {
+		$packages = array();
+		$evidence = new \RAN\Admin\RepositoryBranchCheckEvidenceStore();
+		$captures = array();
+		for ( $index = 1; $index <= 51; ++$index ) {
+			$slug       = 'chunk-pkg-' . $index;
+			$identifier = $slug . '/' . $slug . '.php';
+			$repo_id    = (string) ( 6000 + $index );
+			$token      = sprintf( 'gh:%s:22222222-2222-4222-8222-%012d', $repo_id, $index );
+			$plugin     = \RAN\Plugin::from_wp_array(
+				$identifier,
+				array(
+					'Name'        => 'Chunk Package ' . $index,
+					'PluginURI'   => '',
+					'Version'     => '1.0.0',
+					'Description' => '',
+					'Author'      => '',
+					'AuthorURI'   => '',
+					'TextDomain'  => '',
+					'DomainPath'  => '',
+					'Network'     => false,
+					'Title'       => 'Chunk Package ' . $index,
+					'AuthorName'  => '',
+				)
+			);
+			$plugin->set_repository( new \RAN\ManagedRepository( 'gh', 'owner/' . $slug, $repo_id, 'main' ) );
+			$plugin->set_adoption_token( $token );
+			$plugin->set_source( \RAN\PackageSource::RELEASE_ASSET, 1 );
+			$plugin->set_deployment_policy( \RAN\Deployment\DeploymentPolicy::DISABLED );
+			$packages[]              = $plugin;
+			$captures[ $identifier ] = $evidence->activity_context( 'plugin', $plugin, 'release.check' );
+		}
+
+		$pkg1_id      = 'chunk-pkg-1/chunk-pkg-1.php';
+		$pkg51_id     = 'chunk-pkg-51/chunk-pkg-51.php';
+		$pkg1_capture = $captures[ $pkg1_id ];
+		$pkg1_ctx_key = hash( 'sha256', 'plugin' . "\0" . $pkg1_capture['subject_identity'] . "\0" . (string) $pkg1_capture['adoption_token'] . "\0" . $pkg1_capture['context'] );
+
+		// 1) Partial chunk failure inside ActivityStore::summaries(): chunk 1 succeeds, chunk 2 fails.
+		$summary_conn               = new ActivityConnection();
+		$summary_conn->read_results = array(
+			array(
+				(object) array(
+					'id'               => '201',
+					'context_key'      => $pkg1_ctx_key,
+					'subject_type'     => 'plugin',
+					'subject_identity' => $pkg1_capture['subject_identity'],
+					'adoption_token'   => $pkg1_capture['adoption_token'],
+					'context'          => $pkg1_capture['context'],
+					'purpose'          => 'release.check',
+					'status'           => 'succeeded',
+					'sort_at'          => '2026-08-02 10:00:00',
+				),
+			),
+			array(), // Chunk 1 observed.
+			false,   // Chunk 2 latest fails -> chunk 2 targets marked unavailable without discarding chunk 1.
+			array(), // Established fallback for chunk 1's 50 disabled releases.
+			array(), // Earlier fallback for chunk 1's 49 packages without latest.
+		);
+		$summary_presenter          = new DeploymentAdminPresenter(
+			attempts: new DeploymentAttemptRepository(
+				new AttemptRepositoryDatabase(),
+				'wp_ran_booster_deployment_attempts',
+				database_lifecycle: $this->createStub( Database::class )
+			),
+			activity_store: new ActivityStore( $summary_conn )
+		);
+		$summary_result             = $summary_presenter->package_activity( $packages, 'plugin' );
+
+		self::assertFalse( $summary_result['unavailable'] );
+		self::assertTrue( $summary_result['items'][ $pkg1_id ]['check']['available'] ?? false );
+		self::assertSame( '2026-08-02 10:00:00', $summary_result['items'][ $pkg1_id ]['check']['latest']['sort_at'] ?? null );
+		self::assertFalse( $summary_result['items'][ $pkg51_id ]['check']['available'] ?? true );
+		self::assertArrayHasKey( 'latest', $summary_result['items'][ $pkg51_id ]['check'] ?? array() );
+		self::assertNull( $summary_result['items'][ $pkg51_id ]['check']['latest'] );
+
+		// 2) Partial chunk failure inside ActivityStore::latest_for_adoptions() for both established and earlier fallbacks.
+		$fallback_conn               = new ActivityConnection();
+		$fallback_conn->read_results = array(
+			array(), // Summaries chunk 1 latest (empty -> all 50 need fallback).
+			array(), // Summaries chunk 1 observed.
+			array(), // Summaries chunk 2 latest (empty -> pkg 51 needs fallback).
+			array(), // Summaries chunk 2 observed.
+			array(   // Established fallback chunk 1 succeeds for pkg-1.
+				(object) array(
+					'id'               => '301',
+					'subject_type'     => 'plugin',
+					'subject_identity' => $pkg1_capture['subject_identity'],
+					'adoption_token'   => $pkg1_capture['adoption_token'],
+					'purpose'          => 'release.check',
+					'status'           => 'succeeded',
+					'sort_at'          => '2026-08-02 11:00:00',
+				),
+			),
+			false,   // Established fallback chunk 2 fails.
+			array(   // Earlier fallback chunk 1 succeeds for pkg-1.
+				(object) array(
+					'id'               => '401',
+					'subject_type'     => 'plugin',
+					'subject_identity' => $pkg1_capture['subject_identity'],
+					'adoption_token'   => $pkg1_capture['adoption_token'],
+					'purpose'          => 'release.check',
+					'status'           => 'succeeded',
+					'sort_at'          => '2026-08-02 12:00:00',
+				),
+			),
+			false,   // Earlier fallback chunk 2 fails -> only chunk 2 (pkg-51) becomes unavailable.
+		);
+		$fallback_presenter          = new DeploymentAdminPresenter(
+			attempts: new DeploymentAttemptRepository(
+				new AttemptRepositoryDatabase(),
+				'wp_ran_booster_deployment_attempts',
+				database_lifecycle: $this->createStub( Database::class )
+			),
+			activity_store: new ActivityStore( $fallback_conn )
+		);
+		$fallback_result             = $fallback_presenter->package_activity( $packages, 'plugin' );
+
+		self::assertFalse( $fallback_result['unavailable'] );
+		self::assertTrue( $fallback_result['items'][ $pkg1_id ]['check']['available'] ?? false );
+		self::assertSame( '2026-08-02 11:00:00', $fallback_result['items'][ $pkg1_id ]['check']['earlier_observation']['sort_at'] ?? null );
+		self::assertSame( '2026-08-02 12:00:00', $fallback_result['items'][ $pkg1_id ]['check']['earlier']['sort_at'] ?? null );
+		self::assertFalse( $fallback_result['items'][ $pkg51_id ]['check']['available'] ?? true );
+		self::assertArrayNotHasKey( 'earlier_observation', $fallback_result['items'][ $pkg51_id ]['check'] ?? array() );
+		self::assertArrayNotHasKey( 'earlier', $fallback_result['items'][ $pkg51_id ]['check'] ?? array() );
+	}
 }

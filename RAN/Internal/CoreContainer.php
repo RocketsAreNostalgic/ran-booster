@@ -23,11 +23,12 @@ final class CoreContainer {
 	private array $resolved = array();
 
 	/**
+	 * Register a service instance or factory; when $shared is true, a factory's result is memoized for this container's lifetime.
+	 *
 	 * @internal Core composition only; this is not an extension API.
 	 *
 	 * @param string          $alias    Service lookup key.
 	 * @param callable|object $concrete Factory or instance.
-	 * @param bool            $shared   Whether a factory's result is memoized for this container's lifetime.
 	 */
 	public function bind( $alias, $concrete, bool $shared = false ): void {
 		$this->services[ $alias ] = $concrete;

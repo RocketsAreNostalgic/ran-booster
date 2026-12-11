@@ -1325,7 +1325,7 @@ final class ManagedReleaseTargetRegistrar {
 
 	/**
 	 * @param bool $fresh Mutation fences read the source setting past the request's option cache.
-	 * @return array{release: bool, authority: array<string, int|string>|null}
+	 * @return array{release: bool, authority: array<string, int|string>|null, cacheable?: bool}
 	 */
 	private function native_authority_snapshot( string $type, string $identifier, bool $fresh = false ): array {
 		$package = 'plugin' === $type
@@ -1373,6 +1373,7 @@ final class ManagedReleaseTargetRegistrar {
 			return array(
 				'release'   => true,
 				'authority' => null,
+				'cacheable' => 'repository_source_unavailable' !== $assessment['code'],
 			);
 		}
 		try {
@@ -1381,6 +1382,7 @@ final class ManagedReleaseTargetRegistrar {
 			return array(
 				'release'   => true,
 				'authority' => null,
+				'cacheable' => false,
 			);
 		}
 
@@ -1526,9 +1528,14 @@ final class ManagedReleaseTargetRegistrar {
 				$current  = $snapshot['authority'];
 			} else {
 				try {
-					$snapshot                      = $this->native_authority_snapshot( $type, $identifier );
-					$current                       = $snapshot['authority'];
-					$this->offer_snapshots[ $key ] = $snapshot;
+					$snapshot = $this->native_authority_snapshot( $type, $identifier );
+					$current  = $snapshot['authority'];
+					if ( $snapshot['cacheable'] ?? true ) {
+						$this->offer_snapshots[ $key ] = array(
+							'release'   => $snapshot['release'],
+							'authority' => $current,
+						);
+					}
 				} catch ( Throwable ) {
 					$snapshot = array(
 						'release'   => false,

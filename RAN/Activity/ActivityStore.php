@@ -1145,6 +1145,7 @@ final class ActivityStore {
 			);
 		}
 
+		$all_available = true;
 		foreach ( array_chunk( array_keys( $targets ), 50 ) as $chunk ) {
 			$chunk_keys     = array();
 			$chunk_purposes = array();
@@ -1161,13 +1162,14 @@ final class ActivityStore {
 				...$unique_keys,
 				...$unique_purposes
 			);
-			if ( null === $where ) {
-				return $unavailable;
-			}
-			$latest   = $this->rows( "SELECT * FROM {$this->table} WHERE id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY context_key, purpose ORDER BY status = 'skipped', id DESC) AS rn FROM {$this->table} WHERE $where) AS ranked WHERE rn = 1)" );
-			$observed = $this->rows( "SELECT * FROM {$this->table} WHERE id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY context_key, purpose ORDER BY id DESC) AS rn FROM {$this->table} WHERE $where AND effect <> 'none') AS ranked WHERE rn = 1)" );
+			$latest          = null === $where ? null : $this->rows( "SELECT * FROM {$this->table} WHERE id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY context_key, purpose ORDER BY status = 'skipped', id DESC) AS rn FROM {$this->table} WHERE $where) AS ranked WHERE rn = 1)" );
+			$observed        = null === $where || null === $latest ? null : $this->rows( "SELECT * FROM {$this->table} WHERE id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY context_key, purpose ORDER BY id DESC) AS rn FROM {$this->table} WHERE $where AND effect <> 'none') AS ranked WHERE rn = 1)" );
 			if ( null === $latest || null === $observed ) {
-				return $unavailable;
+				$all_available = false;
+				foreach ( $chunk as $index ) {
+					$summaries[ $index ] = $unavailable_entry;
+				}
+				continue;
 			}
 			foreach ( array(
 				'latest'      => $latest,
@@ -1191,7 +1193,7 @@ final class ActivityStore {
 		}
 
 		return array(
-			'available' => true,
+			'available' => $all_available,
 			'summaries' => array_values( $summaries ),
 		);
 	}
@@ -1200,13 +1202,13 @@ final class ActivityStore {
 	 * Batch passive display read across settings revisions in one bounded query per chunk of 50 targets.
 	 *
 	 * @param list<array{subject_type:string,subject_identity:string,adoption_token:string,purpose:string}> $targets
-	 * @return array{available:bool,records:list<?Record>}
+	 * @return array{available:bool,results:list<array{available:bool,record:?Record}>}
 	 */
 	public function latest_for_adoptions( array $targets, bool $established_only = false ): array {
 		if ( array() === $targets ) {
 			return array(
 				'available' => true,
-				'records'   => array(),
+				'results'   => array(),
 			);
 		}
 		if ( 1 === count( $targets ) ) {
@@ -1220,12 +1222,16 @@ final class ActivityStore {
 
 			return array(
 				'available' => $only['available'],
-				'records'   => array( $only['record'] ),
+				'results'   => array( $only ),
 			);
 		}
-		$unavailable = array(
+		$unavailable_entry = array(
 			'available' => false,
-			'records'   => array_fill( 0, count( $targets ), null ),
+			'record'    => null,
+		);
+		$unavailable       = array(
+			'available' => false,
+			'results'   => array_fill( 0, count( $targets ), $unavailable_entry ),
 		);
 		if ( ! $this->available() ) {
 			return $unavailable;
@@ -1235,7 +1241,15 @@ final class ActivityStore {
 				return $unavailable;
 			}
 		}
-		$records = array_fill( 0, count( $targets ), null );
+		$results       = array_fill(
+			0,
+			count( $targets ),
+			array(
+				'available' => true,
+				'record'    => null,
+			)
+		);
+		$all_available = true;
 		foreach ( array_chunk( array_keys( $targets ), 50 ) as $chunk ) {
 			$clauses = array();
 			foreach ( $chunk as $index ) {
@@ -1248,31 +1262,33 @@ final class ActivityStore {
 					$target['purpose']
 				);
 			}
-			if ( in_array( null, $clauses, true ) ) {
-				return $unavailable;
-			}
-			$where = '(' . implode( ' OR ', $clauses ) . ')' . ( $established_only ? " AND effect <> 'none'" : '' );
-			$rows  = $this->rows( "SELECT * FROM {$this->table} WHERE id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY subject_type, subject_identity, adoption_token, purpose ORDER BY id DESC) AS rn FROM {$this->table} WHERE $where) AS ranked WHERE rn = 1)" );
+			$rows = in_array( null, $clauses, true )
+				? null
+				: $this->rows( "SELECT * FROM {$this->table} WHERE id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY subject_type, subject_identity, adoption_token, purpose ORDER BY id DESC) AS rn FROM {$this->table} WHERE (" . implode( ' OR ', $clauses ) . ')' . ( $established_only ? " AND effect <> 'none'" : '' ) . ') AS ranked WHERE rn = 1)' );
 			if ( null === $rows ) {
-				return $unavailable;
+				$all_available = false;
+				foreach ( $chunk as $index ) {
+					$results[ $index ] = $unavailable_entry;
+				}
+				continue;
 			}
 			foreach ( $rows as $row ) {
 				foreach ( $chunk as $index ) {
 					$target = $targets[ $index ];
-					if ( null === $records[ $index ]
+					if ( null === $results[ $index ]['record']
 						&& ( $row['subject_type'] ?? null ) === $target['subject_type']
 						&& ( $row['subject_identity'] ?? null ) === $target['subject_identity']
 						&& ( $row['adoption_token'] ?? null ) === $target['adoption_token']
 						&& ( $row['purpose'] ?? null ) === $target['purpose'] ) {
-						$records[ $index ] = $row;
+						$results[ $index ]['record'] = $row;
 					}
 				}
 			}
 		}
 
 		return array(
-			'available' => true,
-			'records'   => array_values( $records ),
+			'available' => $all_available,
+			'results'   => array_values( $results ),
 		);
 	}
 

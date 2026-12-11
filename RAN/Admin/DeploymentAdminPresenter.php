@@ -816,11 +816,10 @@ final class DeploymentAdminPresenter {
 		}
 		if ( array() !== $established_targets ) {
 			$established = $activity_store->latest_for_adoptions( $established_targets, true );
-			if ( true === $established['available'] ) {
-				foreach ( $established_ids as $index => $identifier ) {
-					if ( isset( $checks[ $identifier ] ) ) {
-						$checks[ $identifier ] = $checks[ $identifier ] + array( 'earlier_observation' => $established['records'][ $index ] );
-					}
+			foreach ( $established_ids as $index => $identifier ) {
+				$entry = $established['results'][ $index ];
+				if ( true === $entry['available'] && isset( $checks[ $identifier ] ) ) {
+					$checks[ $identifier ] = $checks[ $identifier ] + array( 'earlier_observation' => $entry['record'] );
 				}
 			}
 		}
@@ -830,8 +829,9 @@ final class DeploymentAdminPresenter {
 				if ( ! isset( $checks[ $identifier ] ) ) {
 					continue;
 				}
-				if ( true === $earlier['available'] ) {
-					$checks[ $identifier ] = $checks[ $identifier ] + array( 'earlier' => $earlier['records'][ $index ] );
+				$entry = $earlier['results'][ $index ];
+				if ( true === $entry['available'] ) {
+					$checks[ $identifier ] = $checks[ $identifier ] + array( 'earlier' => $entry['record'] );
 				} else {
 					// A failed fallback read is not an empty history.
 					$checks[ $identifier ] = array(

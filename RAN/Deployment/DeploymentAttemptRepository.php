@@ -39,6 +39,7 @@ final class DeploymentAttemptRepository {
 	private const DELIVERY_ACK_TYPE        = 'delivery';
 	private const ISOLATION_SERIALIZABLE   = 'SERIALIZABLE';
 	private const ISOLATION_READ_COMMITTED = 'READ COMMITTED';
+	private const DEADLOCK_RETRY_LIMIT     = 4;
 
 	/** @var callable(): DateTimeImmutable */
 	private $clock;
@@ -87,7 +88,7 @@ final class DeploymentAttemptRepository {
 		$this->assert_safe_text( $requested_ref, 255 );
 		$this->assert_package_source( $package_source, $package_source_revision );
 
-		return $this->transaction(
+		$running = $this->transaction(
 			function () use ( $operation, $package_type, $provider, $provider_repository_id, $request, $requested_ref, $package_source, $package_source_revision ): DeploymentAttempt {
 				$this->lock_adoption( $operation, $package_type, $provider, $provider_repository_id, $request, $package_source, $package_source_revision, true );
 				$current_rows = $this->lock_attempt_capacity();
@@ -114,12 +115,15 @@ final class DeploymentAttemptRepository {
 				$data['state'] = DeploymentState::RUNNING->value;
 				$running       = $this->insert_and_read( $data );
 				$this->record_activity_start( $running, 'deployment.running' );
-				BoosterLogger::log( 'attempt admitted (manual)', $running->log_context() + array( 'transition' => 'new->running' ) );
 
 				return $running;
 			},
-			self::ISOLATION_SERIALIZABLE
+			self::ISOLATION_SERIALIZABLE,
+			retry_deadlock: true
 		);
+		BoosterLogger::log( 'attempt admitted (manual)', $running->log_context() + array( 'transition' => 'new->running' ) );
+
+		return $running;
 	}
 
 	/**
@@ -208,7 +212,8 @@ final class DeploymentAttemptRepository {
 					'busy'     => $busy,
 				);
 			},
-			self::ISOLATION_SERIALIZABLE
+			self::ISOLATION_SERIALIZABLE,
+			retry_deadlock: true
 		);
 
 		foreach ( $result['admitted'] as $attempt ) {
@@ -221,9 +226,11 @@ final class DeploymentAttemptRepository {
 	/**
 	 * Admit one authenticated webhook delivery atomically under SERIALIZABLE isolation.
 	 *
-	 * Skips targets halted in unresolved needs_attention (recording a delivery
-	 * acknowledgement when all targets are skipped) while still queueing targets
-	 * behind a running attempt for sequential execution.
+	 * Skips targets halted in unresolved needs_attention while still queueing targets
+	 * behind a running attempt for sequential execution. Replays insert zero rows and
+	 * never prune or exhaust capacity; a fresh delivery whose targets are empty or all
+	 * skipped inserts one DELIVERY_ACK_TYPE row (reserving capacity for that single row)
+	 * so later replays remain idempotent even after operator resolution.
 	 *
 	 * @param list<array{operation: string, package_type: string, provider_repository_id: string, requested_ref: string, package_source: string, package_source_revision: int, request: DeploymentRequest}> $targets
 	 * @return list<DeploymentAttempt>
@@ -363,7 +370,8 @@ final class DeploymentAttemptRepository {
 					'replayed' => false,
 				);
 			},
-			self::ISOLATION_SERIALIZABLE
+			self::ISOLATION_SERIALIZABLE,
+			retry_deadlock: true
 		);
 
 		if ( ! $result['replayed'] ) {
@@ -452,9 +460,11 @@ final class DeploymentAttemptRepository {
 					}
 					return $this->claim_locked_row( array( $row ) );
 				},
-				self::ISOLATION_SERIALIZABLE
+				self::ISOLATION_SERIALIZABLE,
+				retry_deadlock: true
 			);
 			if ( null !== $claimed ) {
+				BoosterLogger::log( 'attempt claimed from queue', $claimed->log_context() + array( 'transition' => 'queued->running' ) );
 				return $claimed;
 			}
 		}
@@ -512,7 +522,9 @@ final class DeploymentAttemptRepository {
 		}
 		$attempt = $this->transaction(
 			function () use ( $id, $outcome, $at, $working_copy_observation, $package_hint, &$working_copy, &$drained ): DeploymentAttempt {
-				$history = null;
+				$working_copy = false;
+				$drained      = array();
+				$history      = null;
 				if ( null !== $package_hint ) {
 					$history = $this->lock_package_history( $package_hint['package_type'], $package_hint['package_slug'] );
 					$this->require_locked_history_row( $history, $id, $package_hint );
@@ -942,9 +954,11 @@ final class DeploymentAttemptRepository {
 			throw DeploymentStorageFailure::inconsistent();
 		}
 		$drained = array();
+		$outcome = null;
 
 		$attempt = $this->transaction(
-			function () use ( $id, $at, $runner_throw, $package_hint, &$drained ): DeploymentAttempt {
+			function () use ( $id, $at, $runner_throw, $package_hint, &$drained, &$outcome ): DeploymentAttempt {
+				$drained = array();
 				$history = $this->lock_package_history( $package_hint['package_type'], $package_hint['package_slug'] );
 				$stored  = DeploymentAttempt::from_database( $this->require_locked_history_row( $history, $id, $package_hint ) );
 				$outcome = $stored->outcome_for_confirmed_stop();
@@ -962,17 +976,19 @@ final class DeploymentAttemptRepository {
 				if ( DeploymentState::NEEDS_ATTENTION === $outcome->get_state() ) {
 					$drained = $this->drain_queued_history_rows( $history, $id, $data['finished_at'] );
 				}
-				BoosterLogger::log(
-					'attempt reconciled as stopped',
-					$attempt->log_context() + array(
-						'transition'   => 'running->' . $outcome->get_state()->value,
-						'outcome_code' => $outcome->get_code(),
-					)
-				);
 				return $attempt;
 			},
 			self::ISOLATION_READ_COMMITTED
 		);
+		if ( null !== $outcome ) {
+			BoosterLogger::log(
+				'attempt reconciled as stopped',
+				$attempt->log_context() + array(
+					'transition'   => 'running->' . $outcome->get_state()->value,
+					'outcome_code' => $outcome->get_code(),
+				)
+			);
+		}
 		$this->log_drained_attempts( $drained );
 
 		return $attempt;
@@ -1002,6 +1018,7 @@ final class DeploymentAttemptRepository {
 
 		$attempt = $this->transaction(
 			function () use ( $id, $correlation_id, $user_id, $at, $package_hint, &$drained ): DeploymentAttempt {
+				$drained = array();
 				$history = $this->lock_package_history( $package_hint['package_type'], $package_hint['package_slug'] );
 				$row     = $this->require_locked_history_row( $history, $id, $package_hint, $correlation_id );
 				$stored  = DeploymentAttempt::from_database( $row );
@@ -1022,17 +1039,17 @@ final class DeploymentAttemptRepository {
 				}
 				$this->require_activity_progress( $attempt, 'deployment.operator_reviewed' );
 				$drained = $this->drain_queued_history_rows( $history, $id, $data['resolved_at'] );
-				BoosterLogger::log(
-					'attempt operator resolution recorded',
-					$attempt->log_context() + array(
-						'resolved_by' => $user_id,
-						'transition'  => 'needs_attention->resolved',
-					)
-				);
 
 				return $attempt;
 			},
 			self::ISOLATION_READ_COMMITTED
+		);
+		BoosterLogger::log(
+			'attempt operator resolution recorded',
+			$attempt->log_context() + array(
+				'resolved_by' => $user_id,
+				'transition'  => 'needs_attention->resolved',
+			)
 		);
 		$this->log_drained_attempts( $drained );
 
@@ -1057,7 +1074,6 @@ final class DeploymentAttemptRepository {
 			throw DeploymentStorageFailure::inconsistent();
 		}
 		$this->require_activity_progress( $running, 'deployment.running' );
-		BoosterLogger::log( 'attempt claimed from queue', $running->log_context() + array( 'transition' => 'queued->running' ) );
 
 		return $running;
 	}
@@ -1704,64 +1720,134 @@ final class DeploymentAttemptRepository {
 	}
 
 	/**
+	 * Execute one session-checked transaction with bounded retry on pre-commit InnoDB 1213 deadlocks.
+	 *
+	 * Never retries after COMMIT is attempted or on non-deadlock persistence or domain failures.
+	 *
 	 * @template TResult
 	 * @param callable(): TResult $operation
 	 * @return TResult
 	 */
-	private function transaction( callable $operation, ?string $isolation = null ): mixed {
+	private function transaction( callable $operation, ?string $isolation = null, bool $retry_deadlock = false ): mixed {
 		$this->require_storage_support();
-		$database = $this->write_connection();
-		// wpdb can reconnect and replay statements. Only the session that starts this transaction has its marker.
-		$marker = bin2hex( random_bytes( 16 ) );
-		$set    = $database->prepare( 'SET @ran_booster_deployment_session = %s', $marker );
-		$check  = $database->prepare( 'SELECT 1 WHERE @ran_booster_deployment_session = %s', $marker );
-		if ( false === $database->query( $set ) ) {
-			throw DeploymentStorageFailure::unavailable();
-		}
-		if ( self::ISOLATION_SERIALIZABLE === $isolation && false === $database->query( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' ) ) {
-			throw DeploymentStorageFailure::unavailable();
-		}
-		if ( self::ISOLATION_READ_COMMITTED === $isolation && false === $database->query( 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED' ) ) {
-			throw DeploymentStorageFailure::unavailable();
-		}
-		if ( false === $database->query( 'START TRANSACTION' ) ) {
-			throw DeploymentStorageFailure::unavailable();
-		}
-		try {
-			try {
-				$session_ready = 1 === $database->query( $check );
-			} catch ( Throwable ) {
-				$session_ready = false;
-			}
-			if ( ! $session_ready ) {
+		$database     = $this->write_connection();
+		$max_attempts = $retry_deadlock ? self::DEADLOCK_RETRY_LIMIT : 1;
+		for ( $attempt_number = 1; $attempt_number <= $max_attempts; ++$attempt_number ) {
+			$this->clear_database_error( $database );
+			// wpdb can reconnect and replay statements. Only the session that starts this transaction has its marker.
+			$marker = bin2hex( random_bytes( 16 ) );
+			$set    = $database->prepare( 'SET @ran_booster_deployment_session = %s', $marker );
+			$check  = $database->prepare( 'SELECT 1 WHERE @ran_booster_deployment_session = %s', $marker );
+			if ( false === $database->query( $set ) ) {
 				throw DeploymentStorageFailure::unavailable();
 			}
-			$result = $operation();
-			if ( false === $database->query( 'COMMIT' ) ) {
+			if ( self::ISOLATION_SERIALIZABLE === $isolation && false === $database->query( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' ) ) {
+				throw DeploymentStorageFailure::unavailable();
+			}
+			if ( self::ISOLATION_READ_COMMITTED === $isolation && false === $database->query( 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED' ) ) {
+				throw DeploymentStorageFailure::unavailable();
+			}
+			if ( false === $database->query( 'START TRANSACTION' ) ) {
+				throw DeploymentStorageFailure::unavailable();
+			}
+			$commit_attempted = false;
+			try {
+				try {
+					$session_ready = 1 === $database->query( $check );
+				} catch ( Throwable ) {
+					$session_ready = false;
+				}
+				if ( ! $session_ready ) {
+					throw DeploymentStorageFailure::unavailable();
+				}
+				$result           = $operation();
+				$commit_attempted = true;
+				if ( false === $database->query( 'COMMIT' ) ) {
+					throw DeploymentStorageFailure::transaction_commit_failed();
+				}
+			} catch ( Throwable $exception ) {
+				$retryable_deadlock = $retry_deadlock
+					&& ! $commit_attempted
+					&& $attempt_number < $max_attempts
+					&& $this->is_retryable_deadlock( $exception, $database );
+				$this->activity?->settle_transaction( false );
+				try {
+					if ( false === $database->query( 'ROLLBACK' ) ) {
+						$retryable_deadlock = false;
+					}
+				} catch ( Throwable ) {
+					$retryable_deadlock = false;
+				}
+				if ( $retryable_deadlock ) {
+					usleep( random_int( 5000, 20000 ) );
+					continue;
+				}
+				throw $exception;
+			}
+
+			// COMMIT has returned. A failed check leaves the outcome uncertain even if the writes are already durable.
+			try {
+				$confirmed = 1 === $database->query( $check );
+			} catch ( Throwable ) {
+				$confirmed = false;
+			}
+			// Only a verified COMMIT announces the Activity outcomes this transaction stored.
+			$this->activity?->settle_transaction( $confirmed );
+			if ( ! $confirmed ) {
 				throw DeploymentStorageFailure::transaction_commit_failed();
 			}
-		} catch ( Throwable $exception ) {
-			$this->activity?->settle_transaction( false );
-			try {
-				$database->query( 'ROLLBACK' );
-			} catch ( Throwable ) {
-				unset( $database );
-			}
-			throw $exception;
+			return $result;
 		}
 
-		// COMMIT has returned. A failed check leaves the outcome uncertain even if the writes are already durable.
-		try {
-			$confirmed = 1 === $database->query( $check );
-		} catch ( Throwable ) {
-			$confirmed = false;
+		throw DeploymentStorageFailure::unavailable();
+	}
+
+	private function is_retryable_deadlock( Throwable $exception, \wpdb|DeploymentWriteConnection $database ): bool {
+		if ( $exception instanceof DeploymentStorageFailure ) {
+			if ( 0 !== $exception->getCode()
+				|| DeploymentStorageFailure::unavailable()->getMessage() !== $exception->getMessage() ) {
+				return false;
+			}
+
+			return self::is_deadlock_text( $this->read_database_error( $database ) );
 		}
-		// Only a verified COMMIT announces the Activity outcomes this transaction stored.
-		$this->activity?->settle_transaction( $confirmed );
-		if ( ! $confirmed ) {
-			throw DeploymentStorageFailure::transaction_commit_failed();
+		if ( $exception instanceof DeploymentCheckFailure
+			|| $exception instanceof DatabaseCompatibilityFailure
+			|| $exception instanceof DatabaseLifecycleFailure ) {
+			return false;
 		}
-		return $result;
+		$code = (string) $exception->getCode();
+
+		return '1213' === $code
+			|| '40001' === $code
+			|| self::is_deadlock_text( $exception->getMessage() )
+			|| self::is_deadlock_text( $this->read_database_error( $database ) );
+	}
+
+	private static function is_deadlock_text( string $text ): bool {
+		return '' !== $text
+			&& ( false !== stripos( $text, 'Deadlock found' )
+				|| str_contains( $text, 'SQLSTATE[40001]' )
+				|| 1 === preg_match( '/\b1213\b/', $text ) );
+	}
+
+	private function clear_database_error( object $database ): void {
+		if ( property_exists( $database, 'last_error' ) ) {
+			$database->last_error = '';
+		} elseif ( method_exists( $database, '__set' ) && is_callable( array( $database, '__set' ) ) ) {
+			$database->__set( 'last_error', '' );
+		}
+	}
+
+	private function read_database_error( object $database ): string {
+		if ( property_exists( $database, 'last_error' ) ) {
+			return (string) $database->last_error;
+		}
+		if ( method_exists( $database, '__get' ) && is_callable( array( $database, '__get' ) ) ) {
+			return (string) $database->__get( 'last_error' );
+		}
+
+		return '';
 	}
 
 	/** @param array<string, int|string|null> $expected */

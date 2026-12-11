@@ -93,6 +93,7 @@ namespace RAN\Tests\Deployment {
 		public ?int $abort_authority_read          = null;
 		public int $authority_reads                = 0;
 		public bool $deadlock_next_management_lock = false;
+		public int $deadlock_inserts_remaining     = 0;
 		public int $automatic_rollbacks            = 0;
 		public bool $fail_commit                   = false;
 		public bool $fail_rollback                 = false;
@@ -143,6 +144,13 @@ namespace RAN\Tests\Deployment {
 				return 1;
 			}
 			++$this->insert_calls;
+			if ( $this->deadlock_inserts_remaining > 0 ) {
+				--$this->deadlock_inserts_remaining;
+				$this->rollback_snapshot();
+				++$this->automatic_rollbacks;
+				$this->last_error = 'Deadlock found when trying to get lock; try restarting transaction';
+				return false;
+			}
 			if ( $this->fail_insert || $this->insert_calls === $this->fail_insert_number ) {
 				return false;
 			}

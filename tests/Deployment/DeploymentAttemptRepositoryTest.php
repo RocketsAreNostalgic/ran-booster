@@ -1912,6 +1912,138 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$assert_manual_lock_order( $this->database->queries, 'manual_batch' );
 	}
 
+	public function test_transaction_retries_pre_commit_innodb_deadlocks_without_retrying_commit_or_other_failures(): void {
+		// 1. Pre-commit wpdb-style 1213 deadlock on insert retries cleanly and succeeds on attempt 3 without double-logging.
+		$directory = sys_get_temp_dir() . '/ran-deadlock-log-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$capture = new \RAN\Logging\TemporaryDebugCapture( $directory . '/secrets.json', static fn (): int => time() );
+		$capture->start();
+		\RAN\Logging\BoosterLogger::configure_capture( $capture );
+		try {
+			$this->database->deadlock_inserts_remaining = 2;
+			$this->database->queries                    = array();
+
+			$attempt = $this->webhook( 'deadlock-retry', 'delivery-deadlock-retry' );
+
+			self::assertSame( DeploymentState::QUEUED, $attempt->get_state() );
+			self::assertCount( 1, $this->database->rows );
+			self::assertSame( 3, count( array_keys( $this->database->queries, 'START TRANSACTION', true ) ) );
+			self::assertSame( 2, count( array_keys( $this->database->queries, 'ROLLBACK', true ) ) );
+			self::assertSame( 1, count( array_keys( $this->database->queries, 'COMMIT', true ) ) );
+			self::assertCount( 1, $capture->snapshot()['entries'] );
+		} finally {
+			\RAN\Logging\BoosterLogger::configure_capture( null );
+			foreach ( array( '/ran-booster-debug.php', '/ran-booster-debug.php.lock' ) as $file ) {
+				if ( is_file( $directory . $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+					unlink( $directory . $file );
+				}
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+			rmdir( $directory );
+		}
+
+		// 2. Pre-commit thrown SQLSTATE 40001 / 1213 Throwable on UPDATE retries cleanly and succeeds on attempt 2.
+		$this->database->queries             = array();
+		$this->database->fail_query_contains = 'UPDATE `wp_ran_booster_deployment_attempts`';
+		$this->database->query_failure       = new \RuntimeException( 'SQLSTATE[40001]: Serialization failure: 1213 Deadlock found when trying to get lock', 40001 );
+		$claimed                             = $this->repository->claim_next();
+		self::assertNotNull( $claimed );
+		self::assertSame( DeploymentState::RUNNING, $claimed->get_state() );
+		self::assertSame( 2, count( array_keys( $this->database->queries, 'START TRANSACTION', true ) ) );
+		self::assertSame( 1, count( array_keys( $this->database->queries, 'ROLLBACK', true ) ) );
+		self::assertSame( 1, count( array_keys( $this->database->queries, 'COMMIT', true ) ) );
+
+		// 3. Exhausting all 4 pre-commit deadlock attempts fails closed.
+		$this->database->queries                    = array();
+		$this->database->deadlock_inserts_remaining = 4;
+		try {
+			$this->webhook( 'deadlock-exhausted', 'delivery-deadlock-exhausted' );
+			self::fail( 'Exhausted deadlock retries must fail closed.' );
+		} catch ( DeploymentStorageFailure $failure ) {
+			self::assertSame( DeploymentStorageFailure::unavailable()->getMessage(), $failure->getMessage() );
+			self::assertSame( 4, count( array_keys( $this->database->queries, 'START TRANSACTION', true ) ) );
+			self::assertSame( 4, count( array_keys( $this->database->queries, 'ROLLBACK', true ) ) );
+		}
+
+		// 4. Failures on COMMIT are NEVER retried even if last_error contains deadlock text.
+		$this->database->queries      = array();
+		$this->database->fail_commit  = true;
+		$this->database->before_query = function ( string $query ): void {
+			if ( 'COMMIT' === $query ) {
+				$this->database->last_error = 'Deadlock found when trying to get lock; try restarting transaction';
+			}
+		};
+		try {
+			$this->webhook( 'commit-no-retry', 'delivery-commit-no-retry' );
+			self::fail( 'Commit failures must never retry.' );
+		} catch ( DeploymentStorageFailure $failure ) {
+			self::assertSame( DeploymentStorageFailure::transaction_commit_failed()->getMessage(), $failure->getMessage() );
+			self::assertSame( 1, count( array_keys( $this->database->queries, 'START TRANSACTION', true ) ) );
+			self::assertSame( 1, count( array_keys( $this->database->queries, 'COMMIT', true ) ) );
+		} finally {
+			$this->database->fail_commit  = false;
+			$this->database->before_query = null;
+			$this->database->last_error   = '';
+		}
+
+		// 5. Non-deadlock persistence failures fail on attempt 1 without retrying.
+		$this->database->queries     = array();
+		$this->database->fail_insert = true;
+		try {
+			$this->webhook( 'non-deadlock', 'delivery-non-deadlock' );
+			self::fail( 'Non-deadlock insert failure must not retry.' );
+		} catch ( DeploymentStorageFailure ) {
+			self::assertSame( 1, count( array_keys( $this->database->queries, 'START TRANSACTION', true ) ) );
+		} finally {
+			$this->database->fail_insert = false;
+		}
+	}
+
+	public function test_all_blocked_fresh_webhook_reserves_one_acknowledgement_row_while_replay_never_prunes(): void {
+		$this->seed_attempts( array_fill( 0, 199, DeploymentState::SUCCEEDED->value ) );
+		$running = $this->manual( 'blocked-cap' );
+		$this->repository->finish( $running->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_INTERRUPTED ) );
+		self::assertCount( 200, $this->database->rows );
+
+		// Fresh all-blocked webhook inserts 1 DELIVERY_ACK_TYPE row (pruning 1 terminal row) and queues 0 attempts.
+		$digest                  = hash( 'sha256', 'delivery-all-blocked-cap' );
+		$this->database->queries = array();
+		$first                   = $this->repository->admit_webhook_batch(
+			'gh',
+			'delivery-all-blocked-cap',
+			$digest,
+			array( $this->target( 'blocked-cap' ) )
+		);
+		self::assertSame( array(), $first );
+		self::assertCount( 200, $this->database->rows );
+		self::assertNotContains( 1, array_column( $this->database->rows, 'id' ) );
+		self::assertStringContainsString( 'DELETE FROM `wp_ran_booster_deployment_attempts` WHERE id IN (1)', implode( "\n", $this->database->queries ) );
+		$last_key = array_key_last( $this->database->rows );
+		self::assertNotNull( $last_key );
+		self::assertSame( 'delivery', $this->database->rows[ $last_key ]['package_type'] );
+
+		// Replace remaining terminal rows with protected queued rows; replay still succeeds with 0 pruning or exhaustion.
+		foreach ( $this->database->rows as &$row ) {
+			if ( 'succeeded' === $row['state'] && 'delivery' !== $row['package_type'] ) {
+				$row['state'] = 'queued';
+			}
+		}
+		unset( $row );
+		$this->database->queries = array();
+		$replay                  = $this->repository->admit_webhook_batch(
+			'gh',
+			'delivery-all-blocked-cap',
+			$digest,
+			array( $this->target( 'blocked-cap' ) )
+		);
+		self::assertSame( array(), $replay );
+		self::assertCount( 200, $this->database->rows );
+		self::assertStringNotContainsString( 'USE INDEX (PRIMARY)', implode( "\n", $this->database->queries ) );
+		self::assertStringNotContainsString( 'DELETE FROM', implode( "\n", $this->database->queries ) );
+	}
+
 	public function test_rapid_same_package_webhooks_run_sequentially_and_never_concurrently(): void {
 		$first  = $this->webhook( 'alpha', 'delivery-alpha-1' );
 		$second = $this->webhook( 'alpha', 'delivery-alpha-2' );

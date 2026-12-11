@@ -83,7 +83,10 @@ page already confirms inline (the danger-zone removal checkbox).
   `ranBoosterOpenDialog` for one focused task or read-only detail view.
 - **Footer layout:** every dialog footer follows `@wordpress/ui` 0.26.0 —
   right-aligned (`justify-content: flex-end`), `[Cancel] [Action]` with the
-  action last, Cancel as a minimal neutral button, and no background band.
+  action last, Cancel as a neutral outline button (matching
+  `ButtonClasses::for( 'neutral', 'outline' )` across `Dialog`, `AlertDialog`
+  confirmations, and server-rendered confirmation steps; supersedes the earlier
+  minimal-cancel exception under `#1710`), and no background band.
   Footer bands belong to cards, disclosures and switch panels, never dialogs.
   Actions stay in `Dialog.Footer` while tall bodies scroll.
 - **Confirmations, fallback and no-JS:** every `AlertDialog` confirmation keeps

@@ -482,9 +482,9 @@ const mountDisclosure = (host) =>
 		})
 	);
 
-// Dialog footers read [Cancel] [Action]; Cancel is the minimal neutral Button.
+// Dialog footers read [Cancel] [Action]; Cancel is the neutral outline Button.
 const DIALOG_CANCEL_BUTTON_CLASS =
-	'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-neutral is-minimal';
+	'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-neutral is-outline';
 
 // The shared anonymous rate-limit hint from the server: its sentence and a link to the lookup card.
 const appendLookupHint = (target, hint) => {
@@ -5838,7 +5838,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 
 		const confirm = createSwitchButton(
-			'ran-wp-ui-button ran-wp-ui-box-sizing is-solid is-brand',
+			PRIMARY_BUTTON_CLASS,
 			'data-ran-booster-branch-switch-dialog-confirm',
 			__('Switch branch', 'ran-booster')
 		);
@@ -9343,11 +9343,11 @@ function initializeCreateReleaseWorkflow() {
 			body.appendChild(consentLabel);
 
 			const footer = doc.createElement('div');
-			footer.className = 'ran-booster-dialog__footer-actions';
+			footer.className = 'ran-booster-switch-dialog__actions';
 			const cancelButton = doc.createElement('button');
 			cancelButton.type = 'button';
 			cancelButton.className =
-				'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-neutral is-minimal';
+				'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-neutral is-outline';
 			cancelButton.textContent = wp.i18n.__('Cancel', 'ran-booster');
 
 			const confirmButton = doc.createElement('button');

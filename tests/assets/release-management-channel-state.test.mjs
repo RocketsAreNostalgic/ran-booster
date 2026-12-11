@@ -2949,9 +2949,22 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 		const buttons = dialog.options.footer.children.filter(
 			(node) => node.tagName === 'BUTTON'
 		);
+		const cancelButton = buttons[0];
 		const confirmButton = buttons[1];
+		assert.equal(
+			dialog.options.footer.className,
+			'ran-booster-switch-dialog__actions'
+		);
+		assert.ok(cancelButton);
+		const cancelClasses = cancelButton.className.split(/\s+/);
+		assert.ok(cancelClasses.includes('is-neutral'));
+		assert.ok(cancelClasses.includes('is-outline'));
+		assert.equal(cancelClasses.includes('is-minimal'), false);
 		assert.ok(checkbox);
 		assert.ok(confirmButton);
+		const confirmClasses = confirmButton.className.split(/\s+/);
+		assert.ok(confirmClasses.includes('is-brand'));
+		assert.ok(confirmClasses.includes('is-solid'));
 		assert.equal(confirmButton.disabled, true);
 		confirmButton.dispatch('click');
 		assert.equal(installCalls.length, 0);

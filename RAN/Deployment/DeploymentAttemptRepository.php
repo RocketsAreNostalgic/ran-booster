@@ -1602,6 +1602,12 @@ final class DeploymentAttemptRepository {
 		}
 	}
 
+	/**
+	 * Prune aged and overflow terminal rows while enforcing row capacity without locking the queue index.
+	 *
+	 * Locks package_history before reading or deleting prunable IDs so concurrent finish, reconcile,
+	 * and resolve transitions never deadlock against cross-package admissions.
+	 */
 	private function reserve_capacity( int $incoming_rows ): void {
 		if ( 0 === $incoming_rows ) {
 			return;
@@ -1609,21 +1615,10 @@ final class DeploymentAttemptRepository {
 		if ( $incoming_rows < 0 || $incoming_rows > self::MAX_WEBHOOK_TARGETS ) {
 			throw DeploymentStorageFailure::invalid_record();
 		}
-		$policy = ActivityStore::retention_policy( $this->configured_max_attempt_rows );
-		$aged   = $this->write_connection()->query(
-			$this->prepare(
-				"DELETE FROM %i WHERE (state IN ('succeeded','failed') OR (state = 'needs_attention' AND resolved_at IS NOT NULL AND resolved_by IS NOT NULL)) AND created_at < %s ORDER BY created_at, id LIMIT 100",
-				$this->table_name,
-				$this->time_string( $this->now()->sub( new \DateInterval( 'P' . $policy['maximum_days'] . 'D' ) ) )
-			)
-		);
-		if ( ! is_int( $aged ) || $aged < 0 || $aged > 100 ) {
-			throw DeploymentStorageFailure::unavailable();
-		}
-
+		$policy     = ActivityStore::retention_policy( $this->configured_max_attempt_rows );
 		$count_rows = $this->read_rows(
 			$this->prepare(
-				'SELECT COUNT(*) AS total FROM %i FOR UPDATE',
+				"SELECT COUNT(*) AS total FROM %i FORCE INDEX (package_history) WHERE package_type >= '' FOR UPDATE",
 				$this->table_name
 			)
 		);
@@ -1635,6 +1630,24 @@ final class DeploymentAttemptRepository {
 			throw DeploymentStorageFailure::inconsistent();
 		}
 
+		$aged_candidates = $this->read_rows(
+			$this->prepare(
+				"SELECT id FROM %i USE INDEX (PRIMARY) WHERE (state IN ('succeeded','failed') OR (state = 'needs_attention' AND resolved_at IS NOT NULL AND resolved_by IS NOT NULL)) AND created_at < %s ORDER BY created_at, id LIMIT 100 FOR UPDATE",
+				$this->table_name,
+				$this->time_string( $this->now()->sub( new \DateInterval( 'P' . $policy['maximum_days'] . 'D' ) ) )
+			)
+		);
+		if ( count( $aged_candidates ) > 100 ) {
+			throw DeploymentStorageFailure::unavailable();
+		}
+		if ( array() !== $aged_candidates ) {
+			$this->delete_prunable_candidates( $aged_candidates );
+			$current_rows -= count( $aged_candidates );
+			if ( $current_rows < 0 ) {
+				throw DeploymentStorageFailure::inconsistent();
+			}
+		}
+
 		$maximum_rows = $this->retention_configuration_status()['maximum_rows'];
 		$prune_rows   = max( 0, $current_rows + $incoming_rows - $maximum_rows );
 		if ( 0 === $prune_rows ) {
@@ -1643,7 +1656,7 @@ final class DeploymentAttemptRepository {
 
 		$candidates = $this->read_rows(
 			$this->prepare(
-				"SELECT id FROM %i WHERE (state IN ('succeeded','failed') OR (state = 'needs_attention' AND resolved_at IS NOT NULL AND resolved_by IS NOT NULL)) ORDER BY created_at, id LIMIT %d FOR UPDATE",
+				"SELECT id FROM %i USE INDEX (PRIMARY) WHERE (state IN ('succeeded','failed') OR (state = 'needs_attention' AND resolved_at IS NOT NULL AND resolved_by IS NOT NULL)) ORDER BY created_at, id LIMIT %d FOR UPDATE",
 				$this->table_name,
 				$prune_rows
 			)
@@ -1652,6 +1665,15 @@ final class DeploymentAttemptRepository {
 			throw DeploymentStorageFailure::capacity_exhausted();
 		}
 
+		$this->delete_prunable_candidates( $candidates );
+	}
+
+	/**
+	 * Delete validated prunable attempt rows by primary key after locking package_history.
+	 *
+	 * @param list<object> $candidates
+	 */
+	private function delete_prunable_candidates( array $candidates ): void {
 		$ids = array();
 		foreach ( $candidates as $candidate ) {
 			$id = is_numeric( $candidate->id ?? null ) ? (int) $candidate->id : 0;

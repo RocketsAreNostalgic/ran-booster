@@ -755,7 +755,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		}
 		self::assertSame( 7, min( $ids ) );
 		self::assertStringContainsString(
-			"SELECT id FROM `wp_ran_booster_deployment_attempts` WHERE (state IN ('succeeded','failed') OR (state = 'needs_attention' AND resolved_at IS NOT NULL AND resolved_by IS NOT NULL)) ORDER BY created_at, id LIMIT 6 FOR UPDATE",
+			"SELECT id FROM `wp_ran_booster_deployment_attempts` USE INDEX (PRIMARY) WHERE (state IN ('succeeded','failed') OR (state = 'needs_attention' AND resolved_at IS NOT NULL AND resolved_by IS NOT NULL)) ORDER BY created_at, id LIMIT 6 FOR UPDATE",
 			implode( "\n", $this->database->queries )
 		);
 	}
@@ -950,7 +950,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	public function test_delete_and_commit_failures_restore_pruned_rows(): void {
 		foreach ( array( 'delete', 'commit' ) as $failure ) {
 			$this->database   = new AttemptRepositoryDatabase();
-			$this->repository = $this->repository_with_maximum();
+			$this->repository = $this->repository_with_maximum( 200 );
 			$this->seed_attempts( array_fill( 0, 200, DeploymentState::SUCCEEDED->value ) );
 			$before = $this->database->rows;
 
@@ -1820,6 +1820,51 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		} finally {
 			$this->database->before_query = null;
 		}
+	}
+
+	public function test_capacity_reservation_locks_package_history_before_primary_pruning_without_queue_scans(): void {
+		$this->seed_attempts( array_fill( 0, 202, DeploymentState::SUCCEEDED->value ) );
+		// Make the first two rows aged while keeping 200 fresh rows so both aged and overflow pruning run.
+		$this->database->rows[0]['created_at'] = '2026-06-01 00:00:00';
+		$this->database->rows[1]['created_at'] = '2026-06-01 00:00:01';
+		$this->database->queries               = array();
+
+		$attempt = $this->webhook( 'cross-pkg-b', 'delivery-cross-pkg-b' );
+
+		self::assertSame( DeploymentState::QUEUED, $attempt->get_state() );
+		self::assertCount( 200, $this->database->rows );
+		self::assertNotContains( 1, array_column( $this->database->rows, 'id' ) );
+		self::assertNotContains( 2, array_column( $this->database->rows, 'id' ) );
+		self::assertNotContains( 3, array_column( $this->database->rows, 'id' ) );
+		self::assertContains( 4, array_column( $this->database->rows, 'id' ) );
+
+		$count_index  = null;
+		$aged_index   = null;
+		$over_index   = null;
+		$delete_count = 0;
+		foreach ( $this->database->queries as $index => $query ) {
+			if ( str_contains( $query, "SELECT COUNT(*) AS total FROM `wp_ran_booster_deployment_attempts` FORCE INDEX (package_history) WHERE package_type >= '' FOR UPDATE" ) ) {
+				$count_index = $index;
+			}
+			if ( str_contains( $query, 'SELECT id FROM `wp_ran_booster_deployment_attempts` USE INDEX (PRIMARY)' ) && str_contains( $query, 'AND created_at <' ) ) {
+				$aged_index = $index;
+			}
+			if ( str_contains( $query, 'SELECT id FROM `wp_ran_booster_deployment_attempts` USE INDEX (PRIMARY)' ) && str_contains( $query, 'LIMIT 1 FOR UPDATE' ) ) {
+				$over_index = $index;
+			}
+			if ( str_starts_with( $query, 'DELETE FROM `wp_ran_booster_deployment_attempts`' ) ) {
+				++$delete_count;
+				self::assertStringContainsString( 'WHERE id IN (', $query );
+				self::assertStringNotContainsString( 'ORDER BY created_at', $query );
+			}
+		}
+
+		self::assertNotNull( $count_index );
+		self::assertNotNull( $aged_index );
+		self::assertNotNull( $over_index );
+		self::assertLessThan( $aged_index, $count_index );
+		self::assertLessThan( $over_index, $aged_index );
+		self::assertSame( 2, $delete_count );
 	}
 
 	public function test_rapid_same_package_webhooks_run_sequentially_and_never_concurrently(): void {

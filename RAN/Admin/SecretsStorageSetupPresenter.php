@@ -84,7 +84,11 @@ final readonly class SecretsStorageSetupPresenter {
 			$recovery_state     = is_string( $recovery['state'] ?? null )
 				? $recovery['state']
 				: 'blocked';
-			$reset_confirmation = is_string( $recovery['confirmation'] ?? null )
+			$can_offer_reset    = SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC === $result->path_source();
+			if ( 'reset_available' === $recovery_state && ! $can_offer_reset ) {
+				$recovery_state = 'blocked';
+			}
+			$reset_confirmation = $can_offer_reset && is_string( $recovery['confirmation'] ?? null )
 				? $recovery['confirmation']
 				: null;
 			$recovery_payload   = array(
@@ -98,6 +102,7 @@ final readonly class SecretsStorageSetupPresenter {
 					&& null !== $recovery_candidate
 					&& null !== $recovery_token,
 				'can_reset'           => ! $file_mods_disabled
+					&& $can_offer_reset
 					&& 'reset_available' === $recovery_state
 					&& null !== $reset_confirmation,
 				'reset_confirmation'  => $reset_confirmation,

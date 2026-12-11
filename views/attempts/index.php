@@ -144,11 +144,22 @@ $origin_labels = array(
 					: ( is_string( $display_names[ $package_type ][ $project_label ] ?? null ) && '' !== $display_names[ $package_type ][ $project_label ]
 						? $display_names[ $package_type ][ $project_label ]
 						: $subject_identity );
-				$subject_label    = match ( $package_type ) {
+				$addon_slug       = null;
+				$addon_reason     = null;
+				if ( $recorded_check && \RAN\Activity\ActivityStore::ADDON_REPORT_PURPOSE === ( $item['operation'] ?? '' ) ) {
+					$raw_facts = is_string( $item['facts'] ?? null ) && strlen( $item['facts'] ) <= 4096 ? json_decode( $item['facts'], true ) : null;
+					if ( is_array( $raw_facts ) && is_string( $raw_facts['addon_slug'] ?? null ) && \RAN\Activity\ActivityStore::valid_addon_slug( $raw_facts['addon_slug'] ) ) {
+						$addon_slug = $raw_facts['addon_slug'];
+					}
+					if ( is_string( $item['reason'] ?? null ) && in_array( $item['reason'], \RAN\Activity\ActivityStore::ADDON_REPORT_REASONS, true ) ) {
+						$addon_reason = DeploymentOutcomeMessage::for_activity( $state, $item['reason'] );
+					}
+				}
+				$subject_label = match ( $package_type ) {
 					'plugin' => __( 'Plugin', 'ran-booster' ) . ': ' . $subject_display,
 					'theme' => __( 'Theme', 'ran-booster' ) . ': ' . $subject_display,
 					'provider' => $provider_label,
-					'site' => __( 'This site', 'ran-booster' ),
+					'site' => null !== $addon_slug ? __( 'Add-on', 'ran-booster' ) . ': ' . $addon_slug : __( 'This site', 'ran-booster' ),
 					default => $provider_label . ' · ' . __( 'Repository', 'ran-booster' ) . ': ' . $subject_identity,
 				};
 				$package_settings_url   = is_string( $settings_urls[ $package_type ][ $subject_identity ] ?? null )
@@ -167,11 +178,19 @@ $origin_labels = array(
 					'workflow.assessment' => __( 'Workflow assessment', 'ran-booster' ),
 					default => ucfirst( str_replace( array( '.', '_' ), ' ', (string) ( $item['operation'] ?? '' ) ) ),
 				};
+				$details_activity = null !== $addon_reason
+					? sprintf(
+						/* translators: 1: activity name, 2: translated add-on failure reason. */
+						_x( '%1$s: %2$s', 'activity name and add-on failure reason', 'ran-booster' ),
+						$activity_label,
+						$addon_reason
+					)
+					: $activity_label;
 				$details_label = sprintf(
 					/* translators: 1: activity subject, 2: activity name, 3: recorded time. Gives each row's disclosure a distinct accessible name. */
 					__( 'View details: %1$s, %2$s, %3$s', 'ran-booster' ),
 					$subject_label,
-					$activity_label,
+					$details_activity,
 					\RAN\Admin\PackageStatusProjection::format_site_datetime( (string) ( $item['created_at'] ?? '' ) )
 				);
 				?>

@@ -5,6 +5,8 @@ parameters:
 	tmpDir: vendor/.phpstan-cache/integration
 	level: 8
 	treatPhpDocTypesAsCertain: false
+	parallel:
+		maximumNumberOfProcesses: 1
 	# Installed/historical hosts provide these values; the source checkout is not their runtime.
 	dynamicConstantNames:
 		- RAN_BOOSTER_API_VERSION

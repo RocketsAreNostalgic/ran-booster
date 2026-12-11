@@ -26,7 +26,8 @@ require_once __DIR__ . '/DiagnosticRunMemory.php';
 require_once __DIR__ . '/DiagnosticRunFixture.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Logging/LoggingWordPressFunctions.php';
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class SupportReportTest extends TestCase {
 	public function test_listing_context_and_source_codes_are_omitted_even_when_they_are_valid_display_values(): void {

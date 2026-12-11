@@ -7,8 +7,6 @@ namespace RAN\Tests\Admin\ReleaseManagement;
 require_once __DIR__ . '/Support/ReleaseManagementWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/Storage/StorageTestEnvironment.php';
 require_once dirname( __DIR__, 2 ) . '/Support/RepositoryAdminWordPressFunctions.php';
-require_once dirname( __DIR__, 2 ) . '/Support/ProviderFailureWordPressFunctions.php';
-require_once dirname( __DIR__, 2 ) . '/Logging/LoggingWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/WordPress/RuntimeUpdaterFacade.php';
 require_once dirname( __DIR__, 3 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
 
@@ -58,6 +56,8 @@ use RAN\WordPress\ManagedReleaseStore;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
+
+require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 
 final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 
@@ -180,7 +180,7 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_cooldown_prevents_second_remote_check_within_sixty_seconds(): void {
-		require_once dirname( __DIR__, 2 ) . '/WordPress/ReadOnlyCheckWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_read_only_check'] = array(
 			'calls'      => array(),
 			'transients' => array(),

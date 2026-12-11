@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\AddOn;
 
-require_once __DIR__ . '/../Support/ExternalFixtureAddOnWordPressFunctions.php';
-
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
@@ -14,6 +12,8 @@ use RAN\AddOn\Portability\PortabilityApplyResult;
 use RAN\AddOn\Portability\PortabilityCandidate;
 use RAN\AddOn\Portability\PortabilityFacade;
 use RAN\AddOn\Portability\PortabilityReviewResult;
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class ExternalFixturePortabilityPluginTest extends TestCase {
 

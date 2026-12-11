@@ -5,13 +5,11 @@ declare(strict_types=1);
 namespace RAN\Tests\WordPress;
 
 require_once __DIR__ . '/ManagedReleaseRuntimeWordPressFunctions.php';
-require_once __DIR__ . '/../Internal/AnonymousLookupCooldownWordPressFunctions.php';
 require_once __DIR__ . '/RuntimeReleaseStore.php';
 require_once __DIR__ . '/RuntimeUpdaterFacade.php';
 require_once __DIR__ . '/../Activity/ActivityConnection.php';
 require_once __DIR__ . '/../Activity/InMemoryActivityConnection.php';
 require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
-require_once __DIR__ . '/ManagedReleaseActivityWordPressFunctions.php';
 require_once __DIR__ . '/../Storage/StorageTestEnvironment.php';
 require_once __DIR__ . '/RuntimeReleaseProvider.php';
 require_once __DIR__ . '/../Support/WPError.php';
@@ -66,6 +64,8 @@ use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use RAN\Tests\Support\PackageInstalledActionRecorder as Recorder;
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class ManagedReleaseRuntimeTest extends TestCase {
 	use \RAN\Tests\Support\CapturesBoosterLog;
@@ -1227,7 +1227,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_an_exact_release_install_announces_once_only_when_the_updater_reports_it_installed( bool $switching, string $code, int $announced ): void {
-		require_once __DIR__ . '/ReadOnlyCheckWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$installed                     = new \ArrayObject( array( 'version' => '1.0.0' ) );
 		$package                       = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, source: $switching ? PackageSource::BRANCH : PackageSource::RELEASE_ASSET, source_revision: 3 );
 		[ $registrar, $lock, $facade ] = $this->native_plugin_registrar( $package, installed: $installed );
@@ -2306,7 +2306,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_the_default_install_requires_finalized_host_completion( mixed $answer, string $code ): void {
-		require_once __DIR__ . '/ReadOnlyCheckWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_read_only_check'] = array(
 			'calls'      => array(),
 			'transients' => array(),
@@ -2334,7 +2334,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_switch_surfaces_late_confirmation_change_after_verified_cleanup( string $cleanup, string $expected ): void {
-		require_once __DIR__ . '/ReadOnlyCheckWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_read_only_check'] = array(
 			'calls'  => array(),
 			'answer' => array(
@@ -2376,7 +2376,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_confirmed_install_rechecks_chosen_permission_under_lock_and_reports_replaced_assets(): void {
-		require_once __DIR__ . '/ReadOnlyCheckWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		[ $registrar, $lock ]                   = $this->native_plugin_registrar( $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL ) );
 		$allowed                                = true;
 		$confirmation                           = array(
@@ -4663,7 +4663,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_the_default_read_only_check_calls_the_updater_filter_once_a_minute_per_package(): void {
-		require_once __DIR__ . '/ReadOnlyCheckWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$report                                 = array(
 			'status'            => 'succeeded',
 			'reason'            => 'no_newer_candidate',
@@ -4796,7 +4796,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_the_default_check_releases_asks_the_updater_to_refresh_only_its_target(): void {
-		require_once __DIR__ . '/ReadOnlyCheckWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$package                                = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
 		[$registrar]                            = $this->native_plugin_registrar( $package );
 		$GLOBALS['ran_booster_read_only_check'] = array(
@@ -6744,7 +6744,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_enable_forwards_allow_older_to_exact_install_only_when_explicitly_confirmed(): void {
-		require_once __DIR__ . '/ReadOnlyCheckWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_read_only_check'] = array(
 			'calls'      => array(),
 			'transients' => array(),

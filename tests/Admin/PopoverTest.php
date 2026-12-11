@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
-
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\Popover;
 

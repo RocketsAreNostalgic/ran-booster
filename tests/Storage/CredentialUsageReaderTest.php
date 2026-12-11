@@ -333,7 +333,7 @@ final class CredentialUsageReaderTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_a_theme_is_installed_only_with_a_stylesheet_under_its_own_registered_root(): void {
-		require_once __DIR__ . '/CredentialUsageReaderWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$base = sys_get_temp_dir() . '/ran-booster-credential-usage-' . bin2hex( random_bytes( 8 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable default and secondary theme roots.
 		mkdir( $base . '/secondary/registered', 0700, true );

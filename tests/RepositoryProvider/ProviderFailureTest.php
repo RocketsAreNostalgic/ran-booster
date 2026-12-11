@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\RepositoryProvider;
 
-require_once __DIR__ . '/../Support/ProviderFailureWordPressFunctions.php';
-
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;

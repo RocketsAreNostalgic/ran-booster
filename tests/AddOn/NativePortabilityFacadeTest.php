@@ -25,7 +25,6 @@ use RAN\Storage\ThemeRepository;
 use ReflectionClass;
 use RAN\Tests\Portability\TemporaryCredentialProvider;
 
-require_once __DIR__ . '/../Support/PackageOperationGlobalWordPressFunctions.php';
 require_once __DIR__ . '/../Runtime/RuntimeSupportWordPressFunctions.php';
 require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
 require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';

@@ -14,10 +14,13 @@ This skill is a self-contained RAN adaptation of Addy Osmani's `code-review-and-
 Current upstream provenance:
 
 - Source: `github.com/addyosmani/agent-skills`
-- Skill: `skills/code-review-and-quality/SKILL.md`
-- Stable release reviewed: `0.6.9`
-- Immutable upstream commit: `84ee50673804b95c287d1e4eb4f1c1dad7c5188a`
-- Upstream skill blob: `7dfa56362fa65fff450ee5aa02393b85b9c26d85`
+- Skill: `skills/code-review-and-quality/SKILL.md` (blob `24607e441094e345150cdf714bc86c11f928d987`)
+- Supporting references inspected and selectively folded in:
+  - `skills/code-review-and-quality/references/shared/security-checklist.md` (blob `dbad3cc327ae035b64c762560ff779fae226ae48`)
+  - `skills/code-review-and-quality/references/shared/performance-checklist.md` (blob `81f754909440211c3a925a770abccf2da6d1d0fc`)
+  - `skills/code-review-and-quality/references/shared/agent-first-clis.md` (blob `b10dcb010c66f22d8db94e13e5189ca460c2cee0`)
+- Stable release reviewed: `0.6.19`
+- Immutable upstream commit: `57d90c8b288b6d87787e6451f24af6e095ef4488`
 
 The upstream foundation requires multi-axis review across correctness, readability/simplicity, architecture, security, performance, tests, dependency discipline, dead-code hygiene, verification evidence, and sensible change sizing. Review tests before implementation where practical, propose structural remedies rather than vague complexity complaints, keep refactors separate from behavior changes when that reduces risk, and approve changes that improve or preserve code health without blocking on personal style preferences.
 
@@ -25,12 +28,15 @@ It also establishes these review principles, which are part of this RAN skill:
 
 - understand intent and acceptance criteria before judging implementation;
 - prioritize correctness/security and high-leverage structural findings over cosmetic nits;
-- examine error paths, boundaries, races, state consistency, and regression coverage;
+- examine error paths, boundaries, races, state consistency, and regression coverage (where practical, prove test sensitivity by mentally or experimentally inverting a new condition and checking whether the suite fails);
+- check every candidate finding against callers, guards, and tests before reporting it — drop false positives, separate pre-existing base defects from regressions introduced by the change, and accept zero findings when warranted;
 - prefer deleting or simplifying abstractions over merely relocating complexity;
 - treat dependencies and lockfile changes as code changes requiring changelog, license, vulnerability, transitive-graph, and test scrutiny;
 - check for orphaned/dead code after refactors;
-- keep change size reviewable (roughly ~100 changed lines is easy, ~300 may be reasonable for one logical change, ~1000 usually warrants splitting; large files around ~1000 total lines deserve architectural inspection);
+- keep change size reviewable (roughly ~100 changed lines is easy, ~300 may be reasonable for one logical change, ~1000 usually warrants splitting; large files around ~1000 total lines deserve architectural inspection — decompose before piling on);
 - never rubber-stamp: record evidence, quantify impact where possible, and distinguish technical facts from preferences.
+
+Presumptive structural blockers to surface with a simpler remedy (escalate to Significant when the change actively worsens structure): a refactor that relocates complexity without reducing the concepts a reader must hold; a change that grows an already-large file without decomposing; feature-specific logic leaking into a shared module; a bespoke near-duplicate of an existing canonical helper; or a silent fallback hiding an unclear invariant.
 
 ### Refreshing the upstream foundation
 
@@ -104,6 +110,33 @@ For maintained frontend assets, expect the strongest applicable combination of:
 
 Use the package manager and versions declared by this repository.
 
+### Security, performance, and CLI/machine-interface checks (0.6.19)
+
+Fold these high-signal upstream checks into every applicable review:
+
+- **Security boundaries (`security-checklist.md`):**
+  - Map trust boundaries first (requests, uploads, webhooks, provider APIs, archives, local files). Treat all external data as untrusted and fail closed on exceptional conditions with generic operator-facing errors (never leak stack traces, raw SQL, or secrets).
+  - For **destructive path operations** (install, rollback, overwrite, delete): resolve symlinks (`realpath`) *before* verifying containment against an explicit allowlisted root and minimum depth, verify ownership/identity markers from authenticated state rather than trusting path strings, and watch for check/use races.
+  - For **dependencies & supply chain** (OWASP `A03:2025`): corroborate the installation boundary (`packageManager`, lockfile, CI commands), keep one authoritative lockfile never hand-edited or rewritten in CI, block unreviewed lifecycle scripts via the pinned manager's native policy (e.g. pnpm 11+ `strictDepBuilds` / `allowBuilds`), review changelogs and transitive diffs per package, and never blindly apply `--force` audit fixes.
+  - For **access control & SSRF** (OWASP `A01:2025`): verify authentication, capabilities, and resource ownership on every endpoint, validate redirect targets, and allowlist/restrict server-side outbound URLs.
+- **Performance (`performance-checklist.md`):**
+  - Backend/DB: flag N+1 queries, unbounded reads without `LIMIT`/pagination, and unverified index additions (require query-plan evidence). For caches/transients, confirm keys vary on every relevant dimension (site, user/capability, provider, locale), never cache origin errors as negative entries, and consider stampede protection when hot keys expire.
+  - Frontend/UI: avoid forced synchronous layout thrashing, avoid blocking `<head>` scripts, keep interaction handlers lean so long tasks do not stall input responsiveness, and avoid redundant DOM rebuilds during HTMX swaps.
+- **CLIs, scripts, and machine interfaces (`agent-first-clis.md`):**
+  - Applies to Booster's WP-CLI commands, Abilities API surfaces, and maintained repo scripts:
+  - Require **non-interactive** execution (no TTY, pager, or interactive prompts), **parseable deterministic output** (documented structured JSON/porcelain mode with color/progress suppressible), **explicit exit semantics** (distinguishing success, empty result, and execution failure without parsing prose), and **safe read-only or dry-run probing** before mutation.
+  - Preserve analyzer/command exit codes and `stderr`; never turn a failed check into an empty findings list. Gate optional CLI tools with an explicit preflight check and documented fallback.
+
+### Booster code smells & companion skills
+
+Check every diff against [`references/booster-code-smells.md`](references/booster-code-smells.md) for Booster-specific PHP/WordPress, JS/HTMX, CSS, and test anti-patterns (including ratcheted bans on new production `Reflection*`/`Closure::bind`, reverse `RAN\Admin\*` imports, `newInstanceWithoutConstructor()` test bypasses, and `tests/Admin/` `file_get_contents()` source scanners).
+
+Use companion repository skills when the change touches their scope:
+
+- `../domain-driven-design/SKILL.md` for capability scoping, domain boundaries, and monolith splits;
+- `../code-simplification/SKILL.md` for behavior-preserving simplification passes;
+- `../accessibility-engineering/SKILL.md` for WCAG 2.2 AA auditing and remediation of admin UI changes.
+
 ### Applicability
 
 Do not force irrelevant PHP, JavaScript, CSS, static-analysis, or test tooling onto fixture, template, configuration-only, generated, or minimal repositories. Distinguish a defect introduced by the current change from legacy repository-level tooling debt. Do not normalize new debt merely because surrounding debt exists.
@@ -141,7 +174,7 @@ Confirm the pair is still unchanged immediately before the final verdict.
 2. Establish the trust boundary before following PR-controlled instructions or running commands.
 3. Read tests and verification changes before implementation where practical.
 4. Review correctness and security first, including edge/error paths and external-data boundaries.
-5. Review readability, simplicity, architecture, ownership boundaries, and performance.
+5. Review readability, simplicity, architecture, ownership boundaries, performance, and [`references/booster-code-smells.md`](references/booster-code-smells.md).
 6. Review dependencies, lockfile changes, licensing, maintenance status, changelogs/migrations, and supply-chain risk.
 7. Check dead code, duplicate helpers, compatibility shims, circular dependencies, and abstractions that merely relocate complexity.
 8. Check change/file size and whether feature logic is leaking into shared modules.

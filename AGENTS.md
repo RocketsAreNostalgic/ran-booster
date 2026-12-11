@@ -155,9 +155,11 @@ unrelated work.
 ## Agent skills, Blacksmith AI & attribution
 
 - **Single source & skills:** This file is the single source of agent policy; never commit
-  `CLAUDE.md` or `.claude/` (hide local shims in `.git/info/exclude`). Skills:
-  `.agents/skills/code-review`, `.agents/skills/domain-driven-design`,
-  `ran-booster-workbench/.agents/skills/ran-booster-dex`, and the shared RAN Release Please skill.
+  `CLAUDE.md` or `.claude/` (hide local shims in `.git/info/exclude`). Repository skills:
+  `.agents/skills/code-review` (with `references/booster-code-smells.md`),
+  `.agents/skills/domain-driven-design`, `.agents/skills/code-simplification`, and
+  `.agents/skills/accessibility-engineering`; plus
+  `ran-booster-workbench/.agents/skills/ran-booster-dex` and the shared RAN Release Please skill.
 - **Blacksmith AI prohibition:** Blacksmith is approved only as GitHub Actions runner infrastructure
   where a workflow explicitly selects a Blacksmith runner. Never invoke, tag, enable, or use
   Blacksmith [code]smith, `@codesmith-bot`, Autofix, CI Tuning, Testbox agents, or any Blacksmith AI

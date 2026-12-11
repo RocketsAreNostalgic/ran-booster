@@ -421,25 +421,29 @@
 	}
 
 	function initSecretVisibility(input, visibility, icon, onToggle) {
+		const toggleLabel =
+			visibility.dataset.showLabel ||
+			visibility.getAttribute?.('aria-label') ||
+			'';
 		function reset() {
 			input.type = 'password';
 			visibility.setAttribute('aria-pressed', 'false');
-			visibility.setAttribute('aria-label', visibility.dataset.showLabel);
-			visibility.setAttribute('title', visibility.dataset.showLabel);
+			visibility.setAttribute('aria-label', toggleLabel);
+			visibility.setAttribute('title', toggleLabel);
 			icon.classList.add('dashicons-visibility');
 			icon.classList.remove('dashicons-hidden');
 		}
 
 		visibility.addEventListener('click', function () {
 			const showing = input.type === 'password';
-			const label = showing
-				? visibility.dataset.hideLabel
-				: visibility.dataset.showLabel;
+			const tooltip = showing
+				? visibility.dataset.hideLabel || toggleLabel
+				: toggleLabel;
 
 			input.type = showing ? 'text' : 'password';
 			visibility.setAttribute('aria-pressed', showing ? 'true' : 'false');
-			visibility.setAttribute('aria-label', label);
-			visibility.setAttribute('title', label);
+			visibility.setAttribute('aria-label', toggleLabel);
+			visibility.setAttribute('title', tooltip);
 			icon.classList.toggle('dashicons-visibility', !showing);
 			icon.classList.toggle('dashicons-hidden', showing);
 			input.focus();
@@ -711,31 +715,6 @@
 		}
 	}
 
-	/**
-	 * Keep the canonical `#ran-booster-webhook-profile-error` ID on the active
-	 * webhook secret form so HTMX `HX-Retarget` lands inside the open dialog or
-	 * submitting inline form without duplicate IDs in the document.
-	 *
-	 * @param {HTMLFormElement|null} form Active webhook-profile form.
-	 */
-	function claimWebhookProfileErrorTarget(form) {
-		const target = form?.querySelector?.(
-			'[data-ran-booster-admin-mutation-error]'
-		);
-		if (!target) {
-			return;
-		}
-		const previous = document.getElementById(
-			'ran-booster-webhook-profile-error'
-		);
-		if (previous && previous !== target) {
-			previous.id =
-				previous.dataset?.fallbackErrorId ||
-				'ran-booster-manual-webhook-profile-error';
-		}
-		target.id = 'ran-booster-webhook-profile-error';
-	}
-
 	function resetCredentialModal(modal) {
 		const form = modal.querySelector('form');
 		form?.reset();
@@ -973,6 +952,13 @@
 		const notice = form?.querySelector?.('#' + errorId);
 		if (notice) {
 			notice.hidden = true;
+			if (
+				errorId === 'ran-booster-webhook-profile-error' ||
+				errorId === 'ran-booster-manual-webhook-profile-error' ||
+				errorId === 'ran-booster-swap-access-profile-error'
+			) {
+				notice.removeAttribute?.('role');
+			}
 			const primary = notice.querySelector?.(
 				'[data-ran-booster-ui-notice-primary]'
 			);
@@ -2171,7 +2157,6 @@
 			button.dataset.ranBoosterCredentialOpenBound = 'true';
 			button.addEventListener('click', (event) => {
 				event.preventDefault();
-				claimWebhookProfileErrorTarget(form);
 				clearAllFieldErrors(form);
 				clearFormSummaryError(
 					form,
@@ -2926,9 +2911,14 @@
 		const cancelButton =
 			dialogCancel ||
 			form.querySelector('[data-ran-booster-manual-secret-cancel]');
-		const errorRegion = form.querySelector(
-			'[data-ran-booster-admin-mutation-error]'
-		);
+
+		function currentManualErrorRegion() {
+			return (
+				form.querySelector?.(
+					'[data-ran-booster-admin-mutation-error]'
+				) || null
+			);
+		}
 
 		function isNewOrReplace(value) {
 			return value === '__new__' || value === '__replace__';
@@ -2936,9 +2926,11 @@
 
 		function clearManualErrors() {
 			clearFieldError(secretInput);
+			const errorRegion = currentManualErrorRegion();
 			if (errorRegion) {
 				errorRegion.hidden = true;
-				const primary = errorRegion.querySelector(
+				errorRegion.removeAttribute?.('role');
+				const primary = errorRegion.querySelector?.(
 					'[data-ran-booster-ui-notice-primary]'
 				);
 				if (primary) {
@@ -3084,43 +3076,46 @@
 				event.preventDefault();
 				return;
 			}
-			claimWebhookProfileErrorTarget(form);
 			clearManualErrors();
 			secretInput.value = secretInput.value.trim();
 			const secretValue = secretInput.value;
 			if (!secretValue) {
+				const message = __('Enter the webhook secret.', 'ran-booster');
 				event.preventDefault();
 				event.stopImmediatePropagation?.();
-				setFieldError(
-					secretInput,
-					__('Enter the webhook secret.', 'ran-booster')
-				);
+				setFieldError(secretInput, message);
+				window.ranBoosterAnnounce?.(message, 'assertive');
 				secretInput.focus();
 				return;
 			}
 			if (secretValue.length < 32 || secretValue.length > 512) {
+				const message = __(
+					'Webhook secrets must be between 32 and 512 characters.',
+					'ran-booster'
+				);
 				event.preventDefault();
 				event.stopImmediatePropagation?.();
-				setFieldError(
-					secretInput,
-					__(
-						'Webhook secrets must be between 32 and 512 characters.',
-						'ran-booster'
-					)
-				);
+				setFieldError(secretInput, message);
+				window.ranBoosterAnnounce?.(message, 'assertive');
 				secretInput.focus();
 			}
 		});
 
+		const initialErrorRegion = currentManualErrorRegion();
 		const errorRegionText = String(
-			errorRegion?.querySelector?.('[data-ran-booster-ui-notice-primary]')
-				?.textContent ||
-				errorRegion?.textContent ||
+			initialErrorRegion?.querySelector?.(
+				'[data-ran-booster-ui-notice-primary]'
+			)?.textContent ||
+				initialErrorRegion?.textContent ||
 				''
 		).trim();
 		const hasServerManualError =
 			secretInput.getAttribute?.('aria-invalid') === 'true' ||
-			Boolean(errorRegion && !errorRegion.hidden && errorRegionText);
+			Boolean(
+				initialErrorRegion &&
+				!initialErrorRegion.hidden &&
+				errorRegionText
+			);
 		let pendingServerError = hasServerManualError;
 
 		const state = {
@@ -3190,10 +3185,6 @@
 						return;
 					}
 					const state = initManualSetupContent(content);
-					const manualForm = content.querySelector(
-						'[data-ran-booster-manual-secret-form]'
-					);
-					claimWebhookProfileErrorTarget(manualForm);
 					const footer = state?.footer || null;
 					const preserveServerError = Boolean(
 						state?.consumePendingServerError?.()

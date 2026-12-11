@@ -1306,4 +1306,135 @@ final class ProviderModalValidationTest extends TestCase {
 			}
 		}
 	}
+
+	public function test_webhook_modals_and_manual_setup_use_distinct_error_targets_omit_hidden_alert_role_and_emit_conditional_required(): void {
+		$render_modals = static function ( array $scopes, array $profiles = array() ): string {
+			$has_credential_settings = false;
+			$has_webhook_settings    = true;
+			$provider                = array(
+				'code'             => 'gh',
+				'label'            => 'GitHub',
+				'credential_kinds' => array(),
+				'webhook_scopes'   => $scopes,
+			);
+			$webhook_profiles        = $profiles;
+			$managed_repositories    = array(
+				'owners'       => array( 'acme' ),
+				'repositories' => array( array( 'target' => 'acme/plugin' ) ),
+			);
+			$credentials_url         = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials';
+			$secrets_url             = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=signing-secrets';
+			$credential_form         = array(
+				'open'          => false,
+				'id'            => '',
+				'label'         => '',
+				'kind'          => '',
+				'configuration' => array(),
+				'expires_on'    => '',
+				'provider_max'  => '',
+				'self_destruct' => false,
+			);
+
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/provider/modals.php';
+			return (string) ob_get_clean();
+		};
+
+		try {
+			// 1. Server-opened Add webhook secret with target-requiring scope emits required on both target and secret, and omits role="alert" on the initially hidden error slot.
+			$_GET       = array( 'add_webhook_secret' => '1' );
+			$target_doc = new \DOMDocument();
+			$target_doc->loadHTML(
+				$render_modals(
+					array(
+						array(
+							'code'               => 'owner',
+							'label'              => 'Owner',
+							'requires_target'    => true,
+							'target_label'       => 'Owner',
+							'target_placeholder' => 'owner',
+							'description'        => 'Choose a managed owner.',
+						),
+					)
+				),
+				LIBXML_NOERROR | LIBXML_NOWARNING
+			);
+			$target_xpath = new \DOMXPath( $target_doc );
+
+			self::assertSame( 1.0, $target_xpath->evaluate( 'count(//select[@id="ran-booster-webhook-target"][@required])' ) );
+			self::assertSame( 1.0, $target_xpath->evaluate( 'count(//input[@id="ran-booster-webhook-secret"][@required])' ) );
+			self::assertSame( 1.0, $target_xpath->evaluate( 'count(//*[@id="ran-booster-webhook-profile-error"][@hidden][@tabindex="-1"][not(@role)][not(@data-fallback-error-id)])' ) );
+
+			// 2. Server-opened Edit webhook secret with non-target scope omits required on target and secret.
+			$_GET          = array( 'edit_webhook_secret' => 'wh_site_1' );
+			$no_target_doc = new \DOMDocument();
+			$no_target_doc->loadHTML(
+				$render_modals(
+					array(
+						array(
+							'code'               => 'site',
+							'label'              => 'Site-wide',
+							'requires_target'    => false,
+							'target_label'       => '',
+							'target_placeholder' => '',
+							'description'        => '',
+						),
+					),
+					array(
+						array(
+							'id'        => 'wh_site_1',
+							'label'     => 'Site hook',
+							'scope'     => 'site',
+							'target'    => '',
+							'origin'    => 'manual',
+							'source'    => 'file',
+							'immutable' => false,
+							'editable'  => true,
+							'retired'   => false,
+						),
+					)
+				),
+				LIBXML_NOERROR | LIBXML_NOWARNING
+			);
+			$no_target_xpath = new \DOMXPath( $no_target_doc );
+
+			self::assertSame( 1.0, $no_target_xpath->evaluate( 'count(//select[@id="ran-booster-webhook-target"][not(@required)])' ) );
+			self::assertSame( 1.0, $no_target_xpath->evaluate( 'count(//input[@id="ran-booster-webhook-secret"][not(@required)])' ) );
+
+			// 3. Manual setup targets #ran-booster-manual-webhook-profile-error (never #ran-booster-webhook-profile-error) and omits role="alert" when initially hidden.
+			$manual_setup = array(
+				'provider_code'         => 'gh',
+				'provider_label'        => 'GitHub',
+				'repository'            => 'acme/plugin',
+				'webhooks_url'          => 'https://github.com/acme/plugin/settings/hooks',
+				'payload_url'           => 'https://example.test/wp-json/ran-booster/v1/webhooks/gh',
+				'event'                 => 'Push events',
+				'profiles'              => array(),
+				'selected_profile_id'   => '',
+				'repository_profile'    => null,
+				'can_save_secret'       => true,
+				'save_disabled_reason'  => '',
+				'storage_setup_on_save' => false,
+				'interaction_values'    => '{}',
+				'field_prefix'          => 'ran-booster-manual-webhook',
+			);
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/provider/manual-setup.php';
+			$manual_html = (string) ob_get_clean();
+			$manual_doc  = new \DOMDocument();
+			$manual_doc->loadHTML( '<?xml encoding="utf-8" ?>' . $manual_html, LIBXML_NOERROR | LIBXML_NOWARNING );
+			$manual_xpath = new \DOMXPath( $manual_doc );
+
+			self::assertSame(
+				'#ran-booster-manual-webhook-profile-error',
+				$manual_xpath->evaluate( 'string(//form[@data-ran-booster-manual-secret-form]/@data-ran-booster-error-target)' )
+			);
+			self::assertSame(
+				1.0,
+				$manual_xpath->evaluate( 'count(//*[@id="ran-booster-manual-webhook-profile-error"][@hidden][@tabindex="-1"][not(@role)][not(@data-fallback-error-id)])' )
+			);
+		} finally {
+			$_GET = array();
+		}
+	}
 }

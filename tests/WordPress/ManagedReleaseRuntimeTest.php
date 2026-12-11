@@ -7580,6 +7580,76 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		self::assertSame( 'registration_failed', $failing_facade->set_deployment_policy_manual( 'plugin', 'example/example.php', 3, 'stable' ) );
 		self::assertSame( DeploymentPolicy::MANUAL, $failing_package->get_deployment_policy() );
 	}
+
+	public function test_enable_refuses_unreserved_booster_folder_and_active_maintenance_via_shared_guard(): void {
+		$store     = new RuntimeReleaseStore();
+		$providers = $this->release_metadata_registry();
+		$themes    = $this->createStub( ThemeRepository::class );
+
+		$booster_id      = 'RAN-Booster/other.php';
+		$booster_package = $this->package( 'plugin', $booster_id, 'RAN-Booster', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH );
+		$booster_plugins = $this->createStub( PluginRepository::class );
+		$booster_plugins->method( 'booster_plugin_from_file' )->willReturn( $booster_package );
+		$booster_registrar = $this->registrar( $booster_plugins, $themes, $store, new RuntimeUpdaterLock(), $providers );
+		$switch_calls      = 0;
+		$booster_facade    = $this->facade(
+			$booster_plugins,
+			$themes,
+			$store,
+			$booster_registrar,
+			new RuntimeUpdaterLock(),
+			$providers,
+			static fn (): bool => true,
+			static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
+			metadata_eligible: static fn (): bool => true,
+			switch_install: static function () use ( &$switch_calls ): string {
+				++$switch_calls;
+				return 'installed';
+			}
+		);
+		$booster_nonce     = $booster_facade->nonce_action( 'enable', 'plugin', $booster_id, 1 );
+		$booster_result    = $booster_facade->enable( 'plugin', $booster_id, 1, 'stable', $booster_nonce );
+		self::assertFalse( $booster_result->successful() );
+		self::assertSame( 'forbidden', $booster_result->code() );
+		self::assertSame( 0, $switch_calls );
+
+		$this->repository_rows = array();
+		$maintenance           = sys_get_temp_dir() . '/ran-booster-switch-maint-' . bin2hex( random_bytes( 6 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable maintenance fixture owned by this test.
+		file_put_contents( $maintenance, '<?php $upgrading = time();' );
+		try {
+			$package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH );
+			$plugins = $this->createStub( PluginRepository::class );
+			$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+			$registrar = $this->registrar( $plugins, $themes, $store, new RuntimeUpdaterLock(), $providers );
+			$facade    = $this->facade(
+				$plugins,
+				$themes,
+				$store,
+				$registrar,
+				new RuntimeUpdaterLock(),
+				$providers,
+				static fn (): bool => true,
+				static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
+				metadata_eligible: static fn (): bool => true,
+				switch_install: static function () use ( &$switch_calls ): string {
+					++$switch_calls;
+					return 'installed';
+				},
+				maintenance_path: $maintenance
+			);
+			$nonce     = $facade->nonce_action( 'enable', 'plugin', 'example/example.php', 1 );
+			$result    = $facade->enable( 'plugin', 'example/example.php', 1, 'stable', $nonce );
+
+			self::assertFalse( $result->successful() );
+			self::assertSame( 'operation_in_progress', $result->code() );
+			self::assertSame( 0, $switch_calls );
+			self::assertSame( array(), $store->transitions );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the disposable maintenance fixture owned by this test.
+			unlink( $maintenance );
+		}
+	}
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This exact fixture spy remains beside the contract it exercises; its existing class identity and load order are intentional.

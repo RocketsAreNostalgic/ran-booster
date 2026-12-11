@@ -2522,7 +2522,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	}
 
 	#[DataProvider( 'unpaired_installed_failures' )]
-	public function test_an_installed_failure_the_eligibility_check_does_not_state_keeps_the_generic_sentence( string $eligibility_code, string $failure_code ): void {
+	public function test_an_installed_failure_the_eligibility_check_does_not_state_uses_its_actionable_bucket( string $eligibility_code, string $failure_code, string $expected_sentence, string $expected_docs_anchor ): void {
 		$generic = 'Published release status needs attention.';
 		$package = new PackageProjection( 'release_asset' );
 		$status  = ReleaseManagementFixture::status( 'release_asset', eligibility_code: $eligibility_code, failure_code: $failure_code );
@@ -2532,18 +2532,100 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$rows = ( new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay() )->present_management( array( $package->identifier() => array() ), 'plugin', array( $package ), array( $package->identifier() => $status ) );
 
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-release-status-notice' ) );
-		self::assertStringContainsString( $generic, $html );
+		self::assertStringContainsString( $expected_sentence, $html );
+		self::assertStringNotContainsString( $generic, $html );
 		self::assertStringContainsString( 'Why this happened and how to fix it', $html );
-		self::assertSame( $generic, $rows[ $package->identifier() ]['status'] );
+		self::assertStringContainsString( 'tab=documentation#' . $expected_docs_anchor, $html );
+		self::assertSame( $expected_sentence, $rows[ $package->identifier() ]['status'] );
 	}
 
-	/** @return array<string,array{string,string}> */
+	/** @return array<string,array{string,string,string,string}> */
 	public static function unpaired_installed_failures(): array {
 		return array(
-			'eligible package'          => array( 'eligible', 'github_updater_installed_header_missing' ),
-			'unreadable installed file' => array( 'missing_update_uri', 'github_updater_installed_file_unreadable' ),
-			'other eligibility code'    => array( 'mismatched_update_uri', 'github_updater_installed_header_missing' ),
+			'eligible package'          => array( 'eligible', 'github_updater_installed_header_missing', 'The installed package header is missing the required Update URI header.', 'ran-booster-release-requirements' ),
+			'unreadable installed file' => array( 'missing_update_uri', 'github_updater_installed_file_unreadable', 'The installed package files or folder layout do not meet WordPress release-update requirements.', 'ran-booster-package-requirements' ),
+			'other eligibility code'    => array( 'mismatched_update_uri', 'github_updater_installed_header_missing', 'The installed package header is missing the required Update URI header.', 'ran-booster-release-requirements' ),
 		);
+	}
+
+	public function test_release_managed_package_shows_exact_update_uri_header_line_for_missing_or_mismatched_header(): void {
+		foreach ( array(
+			'plugin' => 'main plugin file header',
+			'theme'  => 'style.css in the theme header',
+		) as $type => $file_hint ) {
+			$package = new PackageProjection( 'release_asset', $type );
+			$status  = ReleaseManagementFixture::status( 'release_asset', eligibility_code: 'missing_update_uri', failure_code: 'github_updater_installed_header_missing' );
+			ob_start();
+			( new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay() )->render_settings( $package, $status, $package->settings_url() );
+			$html = (string) ob_get_clean();
+
+			self::assertStringContainsString( 'Add this exact header, deploy the corrected package, then check again:', $html, $type );
+			self::assertStringContainsString( $file_hint, $html, $type );
+			self::assertStringContainsString( 'Update URI: https://github.com/example/example', $html, $type );
+			self::assertStringContainsString( 'Copy Update URI header', $html, $type );
+		}
+	}
+
+	public function test_every_github_updater_code_maps_to_an_actionable_bucket_with_docs_link(): void {
+		$generic = 'Published release status needs attention.';
+		$codes   = array(
+			'github_updater_declaration_invalid'           => 'ran-booster-release-requirements',
+			'github_updater_provider_code_invalid'         => 'ran-booster-release-requirements',
+			'github_updater_repository_locator_invalid'    => 'ran-booster-release-requirements',
+			'github_updater_repository_identity_invalid'   => 'ran-booster-release-requirements',
+			'github_updater_release_channel_invalid'       => 'ran-booster-release-requirements',
+			'github_updater_update_policy_invalid'         => 'ran-booster-release-requirements',
+			'github_updater_credential_resolver_invalid'   => 'ran-booster-release-requirements',
+			'github_updater_maximum_artifact_bytes_invalid' => 'ran-booster-release-requirements',
+			'github_updater_installed_file_invalid'        => 'ran-booster-package-requirements',
+			'github_updater_installed_file_missing'        => 'ran-booster-package-requirements',
+			'github_updater_installed_file_unreadable'     => 'ran-booster-package-requirements',
+			'github_updater_installed_file_not_regular'    => 'ran-booster-package-requirements',
+			'github_updater_installed_file_symlink'        => 'ran-booster-package-requirements',
+			'github_updater_installed_file_outside_root'   => 'ran-booster-package-requirements',
+			'github_updater_installed_file_root_ambiguous' => 'ran-booster-package-requirements',
+			'github_updater_installed_file_changed'        => 'ran-booster-package-requirements',
+			'github_updater_plugin_root_level_unsupported' => 'ran-booster-package-requirements',
+			'github_updater_theme_header_file_invalid'     => 'ran-booster-package-requirements',
+			'github_updater_theme_nested_identity_unsupported' => 'ran-booster-package-requirements',
+			'github_updater_installed_header_missing'      => 'ran-booster-release-requirements',
+			'github_updater_installed_header_ambiguous'    => 'ran-booster-release-requirements',
+			'github_updater_installed_header_invalid'      => 'ran-booster-release-requirements',
+			'github_updater_installed_update_uri_mismatch' => 'ran-booster-release-requirements',
+			'github_updater_installed_requirement_incompatible' => 'ran-booster-requirements',
+			'github_updater_unsupported_provider'          => 'ran-booster-release-requirements',
+			'github_updater_target_declaration_conflict'   => 'ran-booster-release-requirements',
+			'github_updater_target_composition_failed'     => 'ran-booster-release-requirements',
+			'github_updater_activation_boundary_missed'    => 'ran-booster-requirements',
+			'github_updater_runtime_environment_invalid'   => 'ran-booster-requirements',
+			'github_updater_runtime_selection_inactive'    => 'ran-booster-requirements',
+			'github_updater_runtime_load_failed'           => 'ran-booster-requirements',
+			'github_updater_runtime_handoff_invalid'       => 'ran-booster-requirements',
+			'github_updater_protocol_conflict_inactive'    => 'ran-booster-requirements',
+			'github_updater_status_unavailable'            => 'ran-booster-requirements',
+			'github_updater_release_incompatible'          => 'ran-booster-release-requirements',
+		);
+
+		$display = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
+		$package = new PackageProjection( 'release_asset' );
+		$unique  = array();
+		foreach ( $codes as $code => $anchor ) {
+			$status = ReleaseManagementFixture::status( 'release_asset', eligibility_code: 'eligible', failure_code: $code );
+			ob_start();
+			$display->render_settings( $package, $status, $package->settings_url() );
+			$html = (string) ob_get_clean();
+			$rows = $display->present_management( array( $package->identifier() => array() ), 'plugin', array( $package ), array( $package->identifier() => $status ) );
+
+			self::assertNotSame( $generic, $rows[ $package->identifier() ]['status'], $code );
+			self::assertStringNotContainsString( $generic, $html, $code );
+			self::assertStringNotContainsString( 'Ask the site administrator', $html, $code );
+			self::assertStringContainsString( 'tab=documentation#' . $anchor, $html, $code );
+			self::assertStringContainsString( '<code>' . $code . '</code>', $html, $code );
+			$unique[ $rows[ $package->identifier() ]['status'] ] = true;
+		}
+		// 9 distinct short messages across the 8 buckets (Update URI bucket distinguishes missing vs mismatched).
+		self::assertGreaterThanOrEqual( 6, count( $unique ) );
+		self::assertLessThanOrEqual( 9, count( $unique ) );
 	}
 
 	public function test_manual_and_automatic_packages_keep_the_up_to_date_wording(): void {

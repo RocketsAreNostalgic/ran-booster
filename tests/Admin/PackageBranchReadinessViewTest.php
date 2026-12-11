@@ -1254,7 +1254,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 			'unable_to_check'          => 'Booster could not access the saved repository and branch. Check the branch name and repository access, then try again.',
 			'credential_rejected'      => 'The Git provider rejected the selected credential. Replace or update it.',
 			'credential_expired'       => 'The selected credential has expired. Replace or update it.',
-			'credential_unavailable'   => 'Booster could not read the saved credential.',
+			'credential_unavailable'   => 'Booster could not read the saved credential. Check Secure credential storage in Settings, confirm the credential is still saved, then retry.',
 			'access_denied'            => 'The Git provider denied access. Check the credential permissions and repository access.',
 			'not_found_or_no_access'   => 'The repository was not found, or the selected credential cannot access it. Check that it exists and that the selected credential can access it.',
 			'repository_changed'       => 'The repository changed identity. Review the package source.',

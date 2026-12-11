@@ -15,6 +15,7 @@ use RAN\RepositoryProvider\ProviderDiagnosticResult;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\Secrets\SecretsFile;
+use RAN\Storage\Database;
 
 /**
  * Runs one bounded, selected-provider troubleshooting operation.
@@ -69,8 +70,17 @@ final class TroubleshootingService {
 		);
 		$payload = $this->with_installation_context( $payload, $github );
 		unset( $payload['installation_details'][ __( 'Diagnostic Git provider', 'ran-booster' ) ] );
-		$payload['environment']          = $facts->environment();
-		$payload['storage']              = $storage;
+		$payload['environment'] = $facts->environment();
+		$payload['storage']     = $storage;
+		$recorded_schema        = function_exists( 'get_option' ) ? get_option( Database::VERSION_OPTION, '' ) : '';
+		$database_status        = $this->local->database_installation_status( is_string( $recorded_schema ) ? $recorded_schema : null );
+		if ( null !== $database_status ) {
+			$payload['database'] = $database_status;
+		}
+		$package_inventory_status = $this->local->package_inventory_status();
+		if ( null !== $package_inventory_status ) {
+			$payload['package_inventory'] = $package_inventory_status;
+		}
 		$payload['components']           = $facts->components();
 		$payload['components_truncated'] = $facts->components_truncated();
 		return $payload;

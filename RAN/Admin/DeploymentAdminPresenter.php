@@ -455,7 +455,24 @@ final class DeploymentAdminPresenter {
 				}
 			}
 			if ( null === $selected_package ) {
-				$notice = __( 'That Activity subject is no longer available in retained activity.', 'ran-booster' );
+				$requested_package = $this->requested_empty_package_option( $decoded, $provider_labels, $package_labels );
+				if ( null === $requested_package ) {
+					$notice = __( 'That Activity subject is no longer available in retained activity.', 'ran-booster' );
+				} elseif ( null !== $provider && $provider !== $requested_package['provider'] ) {
+					$notice = __( 'The Activity subject filter was cleared because it does not match the selected Git provider.', 'ran-booster' );
+				} else {
+					$selected_package   = array(
+						'value'            => $requested_package['value'],
+						'provider'         => $requested_package['provider'],
+						'subject_type'     => $requested_package['subject_type'],
+						'subject_identity' => $requested_package['subject_identity'],
+						'label'            => $requested_package['label'],
+					);
+					$visible_packages[] = $selected_package;
+					$notice             = $requested_package['managed']
+						? __( 'No activity has been recorded for this package yet. Run a check or deployment from its settings page, or clear filters to view other activity.', 'ran-booster' )
+						: __( 'No retained activity was found for that Activity subject. Clear filters to view other recorded activity.', 'ran-booster' );
+				}
 			} elseif ( null !== $provider && $provider !== $selected_package['provider'] ) {
 				$selected_package = null;
 				$notice           = __( 'The Activity subject filter was cleared because it does not match the selected Git provider.', 'ran-booster' );
@@ -485,6 +502,48 @@ final class DeploymentAdminPresenter {
 			),
 			'notice'       => $notice,
 			'reset_cursor' => $reset_cursor,
+		);
+	}
+
+	/**
+	 * Keep a valid package subject filter pinned when that package has no retained rows, so Activity shows an empty state instead of another package's rows.
+	 *
+	 * @param array<string, string> $provider_labels
+	 * @param array<string, string> $package_labels
+	 * @return array{value:string,provider:string,subject_type:string,subject_identity:string,label:string,managed:bool}|null
+	 */
+	private function requested_empty_package_option( mixed $decoded, array $provider_labels, array $package_labels ): ?array {
+		if ( ! is_array( $decoded ) || ! array_is_list( $decoded ) || 3 !== count( $decoded ) ) {
+			return null;
+		}
+		[$subject_provider, $subject_type, $subject_identity] = $decoded;
+		if ( ! is_string( $subject_provider ) || '' === $subject_provider || strlen( $subject_provider ) > 64 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $subject_provider ) ) {
+			return null;
+		}
+		if ( ! is_string( $subject_type ) || ! in_array( $subject_type, array( 'plugin', 'theme' ), true ) ) {
+			return null;
+		}
+		if ( ! is_string( $subject_identity ) || '' === $subject_identity || strlen( $subject_identity ) > 255 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $subject_identity ) ) {
+			return null;
+		}
+		$value = wp_json_encode( array( $subject_provider, $subject_type, $subject_identity ) );
+		if ( ! is_string( $value ) ) {
+			return null;
+		}
+		$label_key = $subject_provider . "\0" . $subject_type . "\0" . $subject_identity;
+
+		return array(
+			'value'            => $value,
+			'provider'         => $subject_provider,
+			'subject_type'     => $subject_type,
+			'subject_identity' => $subject_identity,
+			'label'            => sprintf(
+				'%1$s · %2$s: %3$s',
+				$this->provider_label( $subject_provider, $provider_labels ),
+				'theme' === $subject_type ? __( 'Theme', 'ran-booster' ) : __( 'Plugin', 'ran-booster' ),
+				$package_labels[ $label_key ] ?? $subject_identity
+			),
+			'managed'          => isset( $package_labels[ $label_key ] ),
 		);
 	}
 

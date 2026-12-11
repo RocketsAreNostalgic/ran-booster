@@ -516,6 +516,92 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		self::assertStringNotContainsString( 'Authorization:', $encoded );
 	}
 
+	public function test_installation_database_and_inventory_status_report_ordered_steps_without_running_upgrades(): void {
+		$unsupported_db = new class() extends \RAN\Storage\Database {
+			public int $upgrades = 0;
+
+			public function is_supported(): bool {
+				return false;
+			}
+
+			public function is_ready(): bool {
+				return false;
+			}
+
+			public function maybe_upgrade(): void {
+				++$this->upgrades;
+			}
+		};
+		$unsupported    = new LocalTroubleshootingService(
+			new SecretsFile( $this->secrets_directory . '/secrets.json', array() ),
+			database: $unsupported_db
+		);
+		$db_status      = $unsupported->database_installation_status( '15.0' );
+		$inv_status     = $unsupported->package_inventory_status();
+
+		self::assertSame( 0, $unsupported_db->upgrades );
+		self::assertIsArray( $db_status );
+		self::assertSame( 'unsupported', $db_status['state'] );
+		self::assertSame( '15.0', $db_status['schema_version'] );
+		self::assertNotEmpty( $db_status['steps'] );
+		self::assertStringContainsString( 'MySQL 8.0', $db_status['steps'][0] );
+		self::assertIsArray( $inv_status );
+		self::assertSame( 'unavailable', $inv_status['state'] );
+		self::assertNotEmpty( $inv_status['steps'] );
+
+		$unready_db = new class() extends \RAN\Storage\Database {
+			public int $upgrades = 0;
+
+			public function is_supported(): bool {
+				return true;
+			}
+
+			public function is_ready(): bool {
+				return false;
+			}
+
+			public function maybe_upgrade(): void {
+				++$this->upgrades;
+			}
+		};
+		$unready    = new LocalTroubleshootingService(
+			new SecretsFile( $this->secrets_directory . '/secrets.json', array() ),
+			database: $unready_db
+		);
+		$schema_row = $unready->database_installation_status( null );
+
+		self::assertSame( 0, $unready_db->upgrades );
+		self::assertIsArray( $schema_row );
+		self::assertSame( 'schema_unavailable', $schema_row['state'] );
+		self::assertSame( 'Unavailable', $schema_row['schema_version'] );
+		self::assertNotEmpty( $schema_row['steps'] );
+
+		$ready_db     = new class() extends \RAN\Storage\Database {
+			public int $upgrades = 0;
+
+			public function is_supported(): bool {
+				return true;
+			}
+
+			public function is_ready(): bool {
+				return true;
+			}
+
+			public function maybe_upgrade(): void {
+				++$this->upgrades;
+			}
+		};
+		$ready        = new LocalTroubleshootingService(
+			new SecretsFile( $this->secrets_directory . '/secrets.json', array() ),
+			database: $ready_db
+		);
+		$ready_status = $ready->database_installation_status( \RAN\Storage\Database::$booster_db_version );
+		self::assertSame( 0, $ready_db->upgrades );
+		self::assertIsArray( $ready_status );
+		self::assertSame( 'ready', $ready_status['state'] );
+		self::assertSame( array(), $ready_status['steps'] );
+	}
+
 	public function test_zero_inode_file_identity_comparisons_are_rejected(): void {
 		$reflection = new \ReflectionClass( LocalTroubleshootingService::class );
 

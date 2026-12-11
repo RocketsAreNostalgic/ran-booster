@@ -203,6 +203,9 @@ final class ReleaseManagementDisplay {
 		<section class="ran-booster-release-management" aria-labelledby="ran-booster-release-management-heading">
 			<?php ob_start(); ?>
 				<?php $this->render_gate_notice( $gate_notice, $repository_conflict_code, $repository_conflict ); ?>
+				<?php if ( $status_available && ! $eligibility->eligible() && $this->requires_update_uri_remediation( $eligibility ) ) { ?>
+					<?php $this->render_update_uri_remediation( $package->type(), $eligibility->expected_update_uri() ); ?>
+				<?php } ?>
 				<?php if ( '' !== $operation_notice_html || $status_notice_visible ) { ?>
 					<div class="ran-booster-release-notices" data-ran-booster-release-notices>
 						<?php // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Retain the public named-parameter contract. Captured trusted admin operation notice. ?>
@@ -732,17 +735,7 @@ final class ReleaseManagementDisplay {
 								<?php } ?>
 							</ul>
 							<?php if ( $status_available && ! $eligibility->eligible() && $this->requires_update_uri_remediation( $eligibility ) ) { ?>
-								<div class="notice notice-info inline ran-wp-ui-notice ran-wp-ui-box-sizing is-info ran-booster-release-remediation" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info">
-									<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'Add this exact header, deploy the corrected package, then check again:', 'ran-booster' ); ?></div>
-									<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-										<?php
-										$copy_value = 'Update URI: ' . $expected_update_uri;
-										$copy_label = __( 'Copy Update URI header', 'ran-booster' );
-										include dirname( __DIR__, 3 ) . '/views/copy-displayed-value.php';
-										?>
-									</div>
-									<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?>
-								</div>
+								<?php $this->render_update_uri_remediation( $package->type(), $expected_update_uri ); ?>
 							<?php } ?>
 							<?php $this->render_release_track_settings( 'branch', $toggle_disabled, $effective_channel, $package, $track_nonce_action, $track_form_id, $preflight_action, $preflight_nonces, $status, array() ); ?>
 							<?php if ( $has_release_select ) { ?>
@@ -2822,6 +2815,42 @@ final class ReleaseManagementDisplay {
 			'package_archive_entry_limit' => __( 'The published ZIP has an unsafe or unsupported archive structure.', 'ran-booster' ),
 			'package_header_ambiguous' => __( 'The published ZIP contains more than one possible WordPress package header.', 'ran-booster' ),
 			'release_version_invalid' => __( 'The published release tag does not contain a valid package version.', 'ran-booster' ),
+			// Grouped operator-actionable buckets for the 35 github_updater_* status and registration codes (#1134).
+			'github_updater_installed_header_missing' => __( 'The installed package header is missing the required Update URI header.', 'ran-booster' ),
+			'github_updater_installed_update_uri_mismatch' => __( 'The installed package Update URI header does not match its configured repository.', 'ran-booster' ),
+			'github_updater_installed_header_ambiguous',
+			'github_updater_installed_header_invalid' => __( 'The installed plugin or theme header is invalid or ambiguous.', 'ran-booster' ),
+			'github_updater_installed_requirement_incompatible' => __( 'This site does not meet the PHP or WordPress version required by the installed package header.', 'ran-booster' ),
+			'github_updater_installed_file_invalid',
+			'github_updater_installed_file_missing',
+			'github_updater_installed_file_unreadable',
+			'github_updater_installed_file_not_regular',
+			'github_updater_installed_file_symlink',
+			'github_updater_installed_file_outside_root',
+			'github_updater_installed_file_root_ambiguous',
+			'github_updater_installed_file_changed',
+			'github_updater_plugin_root_level_unsupported',
+			'github_updater_theme_header_file_invalid',
+			'github_updater_theme_nested_identity_unsupported' => __( 'The installed package files or folder layout do not meet WordPress release-update requirements.', 'ran-booster' ),
+			'github_updater_declaration_invalid',
+			'github_updater_provider_code_invalid',
+			'github_updater_repository_locator_invalid',
+			'github_updater_repository_identity_invalid',
+			'github_updater_release_channel_invalid',
+			'github_updater_update_policy_invalid',
+			'github_updater_credential_resolver_invalid',
+			'github_updater_maximum_artifact_bytes_invalid' => __( 'This package’s saved release configuration or site download limit is invalid.', 'ran-booster' ),
+			'github_updater_unsupported_provider',
+			'github_updater_target_declaration_conflict',
+			'github_updater_target_composition_failed' => __( 'The release updater could not attach to this package’s Git provider or target.', 'ran-booster' ),
+			'github_updater_release_incompatible' => __( 'A published release was found, but its ZIP asset, folder layout, version or Update URI does not match this package.', 'ran-booster' ),
+			'github_updater_activation_boundary_missed',
+			'github_updater_runtime_environment_invalid',
+			'github_updater_runtime_selection_inactive',
+			'github_updater_runtime_load_failed',
+			'github_updater_runtime_handoff_invalid',
+			'github_updater_protocol_conflict_inactive',
+			'github_updater_status_unavailable' => __( 'Booster’s published-release runtime is inactive or unavailable for this package.', 'ran-booster' ),
 			default => $default_message ?? __( 'Published release status needs attention.', 'ran-booster' ),
 		};
 	}
@@ -2832,6 +2861,7 @@ final class ReleaseManagementDisplay {
 		}
 		return str_starts_with( $code, 'package_' )
 			|| str_starts_with( $code, 'release_' )
+			|| str_starts_with( $code, 'github_updater_' )
 			|| in_array( $code, array( 'invalid_release_assets', 'preflight_unavailable', 'subdirectory_not_supported', 'target_registration_failed', 'download_digest_mismatch', 'download_size_mismatch', 'archive_php_requirement_incompatible', 'archive_wordpress_requirement_incompatible' ), true );
 	}
 
@@ -2860,7 +2890,7 @@ final class ReleaseManagementDisplay {
 			'repository_release_owner_exists' => __( 'Stop managing the other packages in Booster before switching this package to releases. Their files can stay installed.', 'ran-booster' ),
 			'subdirectory_not_supported' => __( 'Return the package to Branch to keep its configured repository subdirectory.', 'ran-booster' ),
 			'package_update_uri_missing',
-			'package_update_uri_invalid' => __( 'Correct the Update URI in the packaged plugin or theme header, publish a new ZIP, then recheck.', 'ran-booster' ),
+			'package_update_uri_invalid' => __( 'Add or update the exact Update URI: https://github.com/owner/repo line in the main plugin file or theme style.css, publish a new ZIP, then recheck.', 'ran-booster' ),
 			'download_digest_mismatch',
 			'download_size_mismatch' => __( 'Check the uploaded ZIP on the release, then use Check releases to get a fresh offer.', 'ran-booster' ),
 			'archive_php_requirement_incompatible',
@@ -2875,9 +2905,44 @@ final class ReleaseManagementDisplay {
 			'package_header_invalid',
 			'package_header_ambiguous' => __( 'Correct the plugin or theme header in the distributable ZIP, publish a new release asset, then recheck.', 'ran-booster' ),
 			'release_runtime_unavailable',
-			'package_zip_extension_unavailable' => __( 'Ask the site administrator to restore the required PHP and temporary-file runtime support, then retry.', 'ran-booster' ),
+			'package_zip_extension_unavailable' => __( 'Enable the PHP ZIP extension and confirm temporary-file storage is writable on this server, then retry.', 'ran-booster' ),
 			'release_configuration_invalid',
 			'target_registration_failed' => __( 'Return the package to Branch, verify its repository settings, then validate and switch it back to Published releases.', 'ran-booster' ),
+			'github_updater_installed_header_missing',
+			'github_updater_installed_update_uri_mismatch' => __( 'Add or update the exact Update URI: https://github.com/owner/repo line in the main plugin file or theme style.css, deploy the corrected package, then run Check now.', 'ran-booster' ),
+			'github_updater_installed_header_ambiguous',
+			'github_updater_installed_header_invalid' => __( 'Ensure the package has one valid Plugin Name or Theme Name, Version and Update URI header in its main plugin file or theme style.css, then run Check now.', 'ran-booster' ),
+			'github_updater_installed_requirement_incompatible' => __( 'Update this site’s PHP or WordPress version to meet Requires PHP and Requires at least, or install a compatible package version, then run Check now.', 'ran-booster' ),
+			'github_updater_installed_file_invalid',
+			'github_updater_installed_file_missing',
+			'github_updater_installed_file_unreadable',
+			'github_updater_installed_file_not_regular',
+			'github_updater_installed_file_symlink',
+			'github_updater_installed_file_outside_root',
+			'github_updater_installed_file_root_ambiguous',
+			'github_updater_installed_file_changed',
+			'github_updater_plugin_root_level_unsupported',
+			'github_updater_theme_header_file_invalid',
+			'github_updater_theme_nested_identity_unsupported' => __( 'Verify the plugin or theme is installed as regular readable files inside its own directory under wp-content/plugins/ or wp-content/themes/ (no symlinks or loose root-level plugin files), then run Check now.', 'ran-booster' ),
+			'github_updater_declaration_invalid',
+			'github_updater_provider_code_invalid',
+			'github_updater_repository_locator_invalid',
+			'github_updater_repository_identity_invalid',
+			'github_updater_release_channel_invalid',
+			'github_updater_update_policy_invalid',
+			'github_updater_credential_resolver_invalid',
+			'github_updater_maximum_artifact_bytes_invalid' => __( 'Check this package’s repository, credential, release track and RAN_BOOSTER_MAX_DOWNLOAD_BYTES setting, or switch the package to Branch and back to Published releases.', 'ran-booster' ),
+			'github_updater_unsupported_provider',
+			'github_updater_target_declaration_conflict',
+			'github_updater_target_composition_failed' => __( 'Confirm the GitHub provider is active and no other plugin registers a release updater for this same package, then run Check now.', 'ran-booster' ),
+			'github_updater_release_incompatible' => __( 'Confirm the release has one .zip asset whose top-level folder, Version, Update URI, Requires PHP and Requires at least headers match this package, then run Check now.', 'ran-booster' ),
+			'github_updater_activation_boundary_missed',
+			'github_updater_runtime_environment_invalid',
+			'github_updater_runtime_selection_inactive',
+			'github_updater_runtime_load_failed',
+			'github_updater_runtime_handoff_invalid',
+			'github_updater_protocol_conflict_inactive',
+			'github_updater_status_unavailable' => __( 'No package-level fix applies here. Review Requirements in Documentation and Troubleshooting → Installation for PHP, WordPress or updater runtime conflicts.', 'ran-booster' ),
 			'preflight_unavailable' => 'operation_in_progress' === $reason
 				? __( 'Wait for the running deployment to finish or resolve it before switching this package to releases.', 'ran-booster' )
 				: __( 'Review the release, repository access and packaged WordPress headers, then retry. If it still fails, open Troubleshooting with the error code below.', 'ran-booster' ),
@@ -2914,15 +2979,73 @@ final class ReleaseManagementDisplay {
 		return sprintf( $message, '' !== $installed ? $installed : __( 'unknown', 'ran-booster' ) );
 	}
 
+	/** Render the exact Update URI header copy notice for an ineligible package. */
+	private function render_update_uri_remediation( string $package_type, string $expected_update_uri ): void {
+		$file_hint = 'theme' === $package_type
+			? __( 'Add this line to style.css in the theme header:', 'ran-booster' )
+			: __( 'Add this line to the main plugin file header:', 'ran-booster' );
+		?>
+		<div class="notice notice-info inline ran-wp-ui-notice ran-wp-ui-box-sizing is-info ran-booster-release-remediation" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info">
+			<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'Add this exact header, deploy the corrected package, then check again:', 'ran-booster' ); ?></div>
+			<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+				<p><?php echo esc_html( $file_hint ); ?></p>
+				<?php
+				$copy_value = 'Update URI: ' . $expected_update_uri;
+				$copy_label = __( 'Copy Update URI header', 'ran-booster' );
+				include dirname( __DIR__, 3 ) . '/views/copy-displayed-value.php';
+				?>
+			</div>
+			<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?>
+		</div>
+		<?php
+	}
+
+	private function diagnostic_docs_anchor( string $code ): string {
+		return match ( $code ) {
+			'github_updater_installed_requirement_incompatible',
+			'github_updater_activation_boundary_missed',
+			'github_updater_runtime_environment_invalid',
+			'github_updater_runtime_selection_inactive',
+			'github_updater_runtime_load_failed',
+			'github_updater_runtime_handoff_invalid',
+			'github_updater_protocol_conflict_inactive',
+			'github_updater_status_unavailable',
+			'release_runtime_unavailable',
+			'package_zip_extension_unavailable',
+			'archive_php_requirement_incompatible',
+			'archive_wordpress_requirement_incompatible' => 'ran-booster-requirements',
+			'github_updater_installed_file_invalid',
+			'github_updater_installed_file_missing',
+			'github_updater_installed_file_unreadable',
+			'github_updater_installed_file_not_regular',
+			'github_updater_installed_file_symlink',
+			'github_updater_installed_file_outside_root',
+			'github_updater_installed_file_root_ambiguous',
+			'github_updater_installed_file_changed',
+			'github_updater_plugin_root_level_unsupported',
+			'github_updater_theme_header_file_invalid',
+			'github_updater_theme_nested_identity_unsupported' => 'ran-booster-package-requirements',
+			default => 'ran-booster-release-requirements',
+		};
+	}
+
 	private function render_failure_help( string $code, string $message = '', string $reason = '', string $detail = '' ): void {
+		$admin_base          = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
 		$troubleshooting_url = add_query_arg(
 			array(
 				'page'  => 'ran-booster',
 				'tab'   => 'troubleshooting',
 				'panel' => 'logging',
 			),
-			admin_url( 'admin.php' )
+			$admin_base
 		);
+		$documentation_url   = add_query_arg(
+			array(
+				'page' => 'ran-booster',
+				'tab'  => 'documentation',
+			),
+			$admin_base
+		) . '#' . $this->diagnostic_docs_anchor( $code );
 		?>
 		<div data-ran-booster-ui-disclosure="release-failure-help" data-ran-booster-ui-disclosure-density="compact">
 		<details data-ran-booster-ui-disclosure-fallback class="ran-booster-disclosure">
@@ -2930,7 +3053,7 @@ final class ReleaseManagementDisplay {
 			<div data-ran-booster-ui-disclosure-content class="ran-booster-disclosure__body">
 			<p><strong><?php esc_html_e( 'What Booster found:', 'ran-booster' ); ?></strong> <?php echo esc_html( '' !== $message ? $message : $this->diagnostic_message( $code, $reason ) ); ?></p>
 			<p><strong><?php esc_html_e( 'What to do:', 'ran-booster' ); ?></strong> <?php echo esc_html( $this->diagnostic_action( $code, $reason, $detail ) ); ?></p>
-			<p><a href="<?php echo esc_url( $troubleshooting_url ); ?>"><?php esc_html_e( 'Open Troubleshooting', 'ran-booster' ); ?></a></p>
+			<p><a href="<?php echo esc_url( $documentation_url ); ?>"><?php esc_html_e( 'Read documentation', 'ran-booster' ); ?></a> · <a href="<?php echo esc_url( $troubleshooting_url ); ?>"><?php esc_html_e( 'Open Troubleshooting', 'ran-booster' ); ?></a></p>
 			<p><strong><?php esc_html_e( 'Technical reason:', 'ran-booster' ); ?></strong> <code><?php echo esc_html( $code ); ?></code></p>
 			</div>
 		</details></div>

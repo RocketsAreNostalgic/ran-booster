@@ -25,6 +25,13 @@ $storage_labels      = array(
 	'storage_file'        => __( 'Storage file', 'ran-booster' ),
 );
 $components          = is_array( $troubleshooting['components'] ?? null ) ? $troubleshooting['components'] : array();
+$database_status     = is_array( $troubleshooting['database'] ?? null ) ? $troubleshooting['database'] : null;
+$package_inventory   = is_array( $troubleshooting['package_inventory'] ?? null ) ? $troubleshooting['package_inventory'] : null;
+$admin_base          = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+$diagnostics_url     = $admin_base . '?page=ran-booster&tab=troubleshooting&panel=diagnostics';
+$requirements_url    = $admin_base . '?page=ran-booster&tab=documentation#ran-booster-requirements';
+$plugins_list_url    = $admin_base . '?page=ran-booster-plugins';
+$themes_list_url     = $admin_base . '?page=ran-booster-themes';
 ?>
 <section id="ran-booster-installation-details" aria-labelledby="ran-booster-installation-heading">
 <h3 id="ran-booster-installation-heading" class="ran-booster-section__title ran-booster-section__title--ruled"><?php esc_html_e( 'Installation', 'ran-booster' ); ?></h3>
@@ -55,7 +62,78 @@ $entry_title = esc_html__( 'Environment', 'ran-booster' );
 $entry_label = __( 'Environment', 'ran-booster' );
 $entry_badge = '';
 $entry_id    = '';
+$entry_open  = false;
 require __DIR__ . '/troubleshooting-installation-entry.php';
+
+if ( null !== $database_status ) {
+	$database_state    = is_string( $database_status['state'] ?? null ) ? $database_status['state'] : 'unknown';
+	$database_badges   = array(
+		'ready'              => array( __( 'Ready', 'ran-booster' ), 'stable' ),
+		'unsupported'        => array( __( 'Paused', 'ran-booster' ), 'high' ),
+		'schema_unavailable' => array( __( 'Paused', 'ran-booster' ), 'high' ),
+	);
+	$database_badge    = $database_badges[ $database_state ] ?? array( __( 'Unknown', 'ran-booster' ), 'none' );
+	$database_steps    = is_array( $database_status['steps'] ?? null ) ? $database_status['steps'] : array();
+	$entry_description = esc_html( is_string( $database_status['message'] ?? null ) ? $database_status['message'] : __( 'Database storage status is unavailable.', 'ran-booster' ) );
+	ob_start();
+	?>
+	<dl class="ran-booster-troubleshooting__fields-list">
+		<div><dt><?php esc_html_e( 'Database version', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( is_string( $environment['Database'] ?? null ) ? $environment['Database'] : __( 'Unknown', 'ran-booster' ) ); ?></code></dd></div>
+		<div><dt><?php esc_html_e( 'Installed schema', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( is_string( $database_status['schema_version'] ?? null ) ? $database_status['schema_version'] : __( 'Unavailable', 'ran-booster' ) ); ?></code></dd></div>
+		<div><dt><?php esc_html_e( 'Expected schema', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( is_string( $database_status['expected_schema_version'] ?? null ) ? $database_status['expected_schema_version'] : __( 'Unavailable', 'ran-booster' ) ); ?></code></dd></div>
+	</dl>
+	<?php if ( array() !== $database_steps ) { ?>
+		<p><strong><?php esc_html_e( 'Steps to fix:', 'ran-booster' ); ?></strong></p>
+		<ol>
+			<?php foreach ( $database_steps as $database_step ) { ?>
+				<?php if ( is_string( $database_step ) && '' !== $database_step ) { ?>
+					<li><?php echo esc_html( $database_step ); ?></li>
+				<?php } ?>
+			<?php } ?>
+		</ol>
+	<?php } ?>
+	<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $diagnostics_url ); ?>"><?php esc_html_e( 'Open Diagnostics', 'ran-booster' ); ?></a> · <a href="<?php echo esc_url( $requirements_url ); ?>"><?php esc_html_e( 'Read database requirements', 'ran-booster' ); ?></a></p>
+	<?php
+	$entry_body  = (string) ob_get_clean();
+	$entry_title = esc_html__( 'Database storage', 'ran-booster' );
+	$entry_label = __( 'Database storage', 'ran-booster' );
+	$entry_badge = \RAN\Admin\Component\StatusBadge::for_intent( (string) $database_badge[0], (string) $database_badge[1] );
+	$entry_id    = 'ran-booster-installation-database';
+	$entry_open  = 'ready' !== $database_state;
+	require __DIR__ . '/troubleshooting-installation-entry.php';
+}
+
+if ( null !== $package_inventory ) {
+	$inventory_state   = is_string( $package_inventory['state'] ?? null ) ? $package_inventory['state'] : 'unavailable';
+	$inventory_badge   = 'ready' === $inventory_state
+		? array( __( 'Available', 'ran-booster' ), 'stable' )
+		: array( __( 'Needs attention', 'ran-booster' ), 'high' );
+	$inventory_steps   = is_array( $package_inventory['steps'] ?? null ) ? $package_inventory['steps'] : array();
+	$entry_description = esc_html( is_string( $package_inventory['message'] ?? null ) ? $package_inventory['message'] : __( 'Managed package inventory status is unavailable.', 'ran-booster' ) );
+	ob_start();
+	?>
+	<?php if ( array() !== $inventory_steps ) { ?>
+		<p><strong><?php esc_html_e( 'Steps to fix:', 'ran-booster' ); ?></strong></p>
+		<ol>
+			<?php foreach ( $inventory_steps as $inventory_step ) { ?>
+				<?php if ( is_string( $inventory_step ) && '' !== $inventory_step ) { ?>
+					<li><?php echo esc_html( $inventory_step ); ?></li>
+				<?php } ?>
+			<?php } ?>
+		</ol>
+	<?php } else { ?>
+		<p><?php esc_html_e( 'If Overview reports an incomplete inventory, open Managed plugins and Managed themes to inspect any package record with invalid saved settings.', 'ran-booster' ); ?></p>
+	<?php } ?>
+	<p class="ran-booster-standalone-link-row"><a href="<?php echo esc_url( $plugins_list_url ); ?>"><?php esc_html_e( 'Managed plugins', 'ran-booster' ); ?></a> · <a href="<?php echo esc_url( $themes_list_url ); ?>"><?php esc_html_e( 'Managed themes', 'ran-booster' ); ?></a> · <a href="<?php echo esc_url( $diagnostics_url ); ?>"><?php esc_html_e( 'Open Diagnostics', 'ran-booster' ); ?></a></p>
+	<?php
+	$entry_body  = (string) ob_get_clean();
+	$entry_title = esc_html__( 'Managed package inventory', 'ran-booster' );
+	$entry_label = __( 'Managed package inventory', 'ran-booster' );
+	$entry_badge = \RAN\Admin\Component\StatusBadge::for_intent( (string) $inventory_badge[0], (string) $inventory_badge[1] );
+	$entry_id    = 'ran-booster-installation-package-inventory';
+	$entry_open  = 'ready' !== $inventory_state;
+	require __DIR__ . '/troubleshooting-installation-entry.php';
+}
 
 // Secure credential storage.
 $entry_description = esc_html( $storage['message'] ?? __( 'Storage status is unavailable.', 'ran-booster' ) );
@@ -99,6 +177,7 @@ $entry_title = esc_html__( 'Secure credential storage', 'ran-booster' );
 $entry_label = __( 'Secure credential storage', 'ran-booster' );
 $entry_badge = \RAN\Admin\Component\StatusBadge::for_intent( (string) $storage_status[0], 'ok' === $storage_status[1] ? 'stable' : ( 'warning' === $storage_status[1] ? 'medium' : ( 'error' === $storage_status[1] ? 'high' : 'none' ) ) );
 $entry_id    = '';
+$entry_open  = false;
 require __DIR__ . '/troubleshooting-installation-entry.php';
 ?>
 			<?php
@@ -142,6 +221,7 @@ require __DIR__ . '/troubleshooting-installation-entry.php';
 			$entry_description = esc_html( $self_update_message );
 			$entry_badge       = \RAN\Admin\Component\StatusBadge::for_intent( (string) $self_update_label, 'enabled' === $self_update_mode ? 'stable' : 'none' );
 			$entry_id          = '';
+			$entry_open        = false;
 			require __DIR__ . '/troubleshooting-installation-entry.php';
 			?>
 </section>
@@ -208,6 +288,7 @@ foreach ( $components as $component ) {
 	$entry_description = null !== $source || isset( $component['Provider'] ) ? esc_html( $source ?? __( 'Provider source unknown', 'ran-booster' ) ) : '';
 	$entry_badge       = \RAN\Admin\Component\StatusBadge::for_intent( (string) $component_status, 'ok' === $tone ? 'stable' : 'none' );
 	$entry_id          = $is_github ? 'ran-booster-github-provider-diagnostics' : '';
+	$entry_open        = false;
 	require __DIR__ . '/troubleshooting-installation-entry.php';
 }
 ?>

@@ -63,7 +63,7 @@ final class DeploymentOutcomeMessage {
 			'permission_denied', 'access_denied' => self::for_code( 'provider_access_denied' ),
 			'repository_not_found_or_no_access', 'not_found_or_no_access' => self::for_code( 'provider_repository_missing' ),
 			'repository_identity_changed', 'repository_changed' => self::for_code( 'provider_repository_changed' ),
-			'provider_unreachable' => __( 'The Git provider could not be reached during the branch check. Try again later.', 'ran-booster' ),
+			'provider_unreachable' => __( 'The Git provider could not be reached during the branch check. Check outbound HTTPS access, WP_HTTP_BLOCK_EXTERNAL and host firewall rules, then run the check again.', 'ran-booster' ),
 			'unable_to_check' => __( 'The branch check could not complete. Review the package settings and try again.', 'ran-booster' ),
 			'provider_unavailable' => self::for_code( 'provider_unavailable' ),
 			'verified' => __( 'Repository branch and archive verified.', 'ran-booster' ),
@@ -177,7 +177,11 @@ final class DeploymentOutcomeMessage {
 			),
 			'provider_request_invalid'       => __( 'The repository or credential configuration is invalid. Review the managed package settings.', 'ran-booster' ),
 			'provider_credential_rejected'   => __( 'The Git provider rejected the selected credential. Replace or update it.', 'ran-booster' ),
-			'provider_credential_unavailable' => __( 'Booster could not read the saved credential.', 'ran-booster' ),
+			'provider_credential_unavailable' => sprintf(
+				/* translators: %s: the Secure credential storage section in Booster Settings. */
+				__( 'Booster could not read the saved credential. Check %s, confirm the credential is still saved, then retry.', 'ran-booster' ),
+				self::credential_storage_label()
+			),
 			'provider_access_denied'         => __( 'The Git provider denied access. Check the credential permissions and repository access.', 'ran-booster' ),
 			'provider_repository_missing'    => __( 'The Git provider could not find the repository or revision. Check that it exists and that the selected credential can access it.', 'ran-booster' ),
 			'provider_reference_unavailable' => __( 'The requested repository revision is no longer available. Review the configured branch or reference.', 'ran-booster' ),
@@ -185,7 +189,7 @@ final class DeploymentOutcomeMessage {
 			'provider_redirected'            => __( 'The branch lookup was redirected. The branch may have been renamed or the repository moved. Check the current name on the provider.', 'ran-booster' ),
 			'provider_rate_limited'          => __( 'The Git provider rate limit was reached. Wait for its quota to reset or use an authenticated credential.', 'ran-booster' ),
 			'provider_selection_changed'     => __( 'The GitHub implementation changed after this deployment was requested. Review the current Git provider and submit a new deployment.', 'ran-booster' ),
-			'provider_unavailable'           => __( 'The Git provider could not be reached or returned an invalid response. Try again later.', 'ran-booster' ),
+			'provider_unavailable'           => __( 'The Git provider could not be reached or returned an invalid response. Check outbound HTTPS access, WP_HTTP_BLOCK_EXTERNAL and host firewall rules, confirm the provider is reachable, then retry.', 'ran-booster' ),
 			'provider_unregistered'          => __( 'The saved Git provider is not active on this site. Activate the provider add-on and try again.', 'ran-booster' ),
 			'archive_compressed_too_large'   => sprintf(
 				/* translators: %s: the Download limits control in Booster Settings. */
@@ -354,7 +358,7 @@ final class DeploymentOutcomeMessage {
 	}
 
 	/**
-	 * The same copy as for_code() as escaped HTML, with a control's phrase linked to it: Troubleshooting logging, or Download limits in Booster Settings.
+	 * The same copy as for_code() as escaped HTML, linking Troubleshooting logging, Download limits, or Secure credential storage in Settings.
 	 *
 	 * Only HTML surfaces call this. Plain-text surfaces keep for_code(), and a reader who cannot open the control gets the phrase unlinked.
 	 */
@@ -365,13 +369,18 @@ final class DeploymentOutcomeMessage {
 		}
 		$admin_url = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
 		foreach ( array(
-			self::logging_label()         => '?page=ran-booster&tab=troubleshooting&panel=logging',
-			self::download_limits_label() => '?page=ran-booster-settings#ran-booster-general-numeric',
+			self::logging_label()            => '?page=ran-booster&tab=troubleshooting&panel=logging',
+			self::download_limits_label()    => '?page=ran-booster-settings#ran-booster-general-numeric',
+			self::credential_storage_label() => '?page=ran-booster-settings#ran-booster-storage',
 		) as $label => $query ) {
 			$text = str_replace( esc_html( $label ), '<a href="' . esc_url( $admin_url . $query ) . '">' . esc_html( $label ) . '</a>', $text );
 		}
 
 		return $text;
+	}
+
+	private static function credential_storage_label(): string {
+		return __( 'Secure credential storage in Settings', 'ran-booster' );
 	}
 
 	private static function download_limits_label(): string {

@@ -536,10 +536,10 @@ final readonly class PortabilityApplicationService {
 				$result    = $this->operations->execute( $operation );
 			}
 			if ( TargetPackageAction::ADOPT === $item->action ) {
-				$this->assert_disabled_result_or_record( $result, $item->package, $credential_id, $repository_private, $verification_recorded );
 				if ( 'uncertain' === ( $result['status'] ?? null ) ) {
 					return $this->result( 'failed', __( 'Booster could not confirm the release adoption outcome. Review the Blueprint again before making another change.', 'ran-booster' ), $credential_state );
 				}
+				$this->assert_disabled_result_or_record( $result, $item->package, $credential_id, $repository_private, $verification_recorded );
 
 				return $this->result( 'adopted', __( 'Adopted: deployment disabled', 'ran-booster' ), $credential_state );
 			}

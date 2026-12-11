@@ -2141,4 +2141,83 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			unset( $GLOBALS['ran_booster_activity_options'] );
 		}
 	}
+
+	public function test_transporter_release_adoption_lock_release_uncertainty_writes_zero_activity_even_when_reread_config_is_null(): void {
+		$connection                              = new \RAN\Tests\Activity\ActivityConnection();
+		$activity                                = new ActivityStore( $connection );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		try {
+			$plugin  = Plugin::from_wp_array(
+				'example/example.php',
+				array(
+					'Name'        => 'Example',
+					'PluginURI'   => '',
+					'Version'     => '1.0.0',
+					'Description' => '',
+					'Author'      => '',
+					'AuthorURI'   => '',
+					'TextDomain'  => '',
+					'DomainPath'  => '',
+					'Network'     => false,
+					'Title'       => 'Example',
+					'AuthorName'  => '',
+				)
+			);
+			$plugins = $this->createStub( PluginRepository::class );
+			$plugins->method( 'is_installed' )->willReturn( true );
+			$plugins->method( 'has_management_record' )->willReturn( false );
+			$plugins->method( 'installed_plugin_from_file' )->willReturn( $plugin );
+			$plugins->method( 'booster_plugin_from_file' )->willReturn( $plugin );
+			$plugins->method( 'adopt_release' )->willReturn( PackageMutationResult::changed( PackageStorageOperation::INSERT ) );
+			$themes = $this->createStub( ThemeRepository::class );
+			$store  = $this->createStub( ManagedReleaseStore::class );
+			// Reread configuration returns null so target_verified() would fail if called before handling 'uncertain'.
+			$store->method( 'configuration' )->willReturn( null );
+			$provider = $this->release_provider();
+			$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
+			$provider->method( 'expected_update_uri' )->willReturn( 'https://github.com/owner/repository' );
+			$provider->method( 'release_details_url' )->willReturn( 'https://github.com/owner/repository/releases/tag/v1.2.3' );
+			$provider->method( 'list_release_candidates' )->willReturn( $this->candidate_list() );
+			$provider->method( 'inspect_release' )->willReturn( $this->release_inspection_object() );
+			$provider->method( 'has_registered_native_target' )->willReturn( false );
+			$catalog  = new ProviderSecretPolicyCatalog();
+			$registry = new ProviderRegistry( array( $provider ), $catalog );
+			$lock     = $this->createStub( WordPressUpdaterLock::class );
+			$lock->method( 'try_acquire_without_reclaim' )->willReturn( 'lock' );
+			$lock->method( 'release' )->willReturn( false );
+			$lock->method( 'current_token' )->willReturn( 'lock' );
+			$guard      = new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) );
+			$registrar  = new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $registry, $guard );
+			$tracking   = new NativeReleaseTrackingFacade( $plugins, $themes, $store, $registrar, $lock, $registry, metadata_eligible: static fn (): bool => true, source_guard: $guard );
+			$operations = new PackageOperationService(
+				$plugins,
+				$themes,
+				$this->createStub( DeploymentCoordinator::class ),
+				new PackageRemovalService( $plugins, $themes, $this->createStub( PackageRemovalGateway::class ), null, $lock ),
+				$lock,
+				$guard,
+				$activity
+			);
+			$secrets    = new SecretsFile( null, array(), $catalog );
+			$service    = new PortabilityApplicationService(
+				new BlueprintReviewer( $plugins, $themes ),
+				new BlueprintRepositoryVerifier( $registry, $secrets ),
+				$operations,
+				$secrets,
+				$tracking,
+				$store,
+				activity: $activity
+			);
+			$config     = new ManagedReleaseConfiguration( 'example', 'example.php' );
+			$blueprint  = new PackageBlueprint( array( new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', '', null, $config ) ) );
+
+			$result = $service->apply( $blueprint, 0, 'adopt', array(), null, true, true, null );
+
+			self::assertSame( 'failed', $result['status'] );
+			self::assertStringContainsString( 'could not confirm the release adoption outcome', $result['message'] );
+			self::assertCount( 0, $connection->inserted, 'Uncertain lock release must write ZERO Activity rows.' );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
+	}
 }

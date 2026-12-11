@@ -725,6 +725,8 @@ final readonly class OnboardingPresenter {
 
 		return match ( $trimmed ) {
 			'install'             => __( 'Install', 'ran-booster' ),
+			'package.install'     => __( 'Install release', 'ran-booster' ),
+			'package.adopt'       => __( 'Adopt package', 'ran-booster' ),
 			'update',
 			'package.update'      => __( 'Update', 'ran-booster' ),
 			'deploy',
@@ -736,6 +738,7 @@ final readonly class OnboardingPresenter {
 			'diagnostics.run'     => __( 'Run diagnostics', 'ran-booster' ),
 			'addon.report'        => __( 'Add-on report', 'ran-booster' ),
 			'blueprint.export'    => __( 'Blueprint export', 'ran-booster' ),
+			'blueprint.apply'     => __( 'Blueprint apply', 'ran-booster' ),
 			'workflow.assessment' => __( 'Workflow assessment', 'ran-booster' ),
 			'webhook.upsert'      => __( 'Configure webhook', 'ran-booster' ),
 			'webhook.check'       => __( 'Check webhook', 'ran-booster' ),

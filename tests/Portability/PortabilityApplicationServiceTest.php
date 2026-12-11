@@ -7,6 +7,7 @@ namespace RAN\Tests\Portability;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RAN\Activity\ActivityStore;
 use RAN\AddOn\Portability\PortabilityCandidate;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
@@ -67,6 +68,8 @@ require_once __DIR__ . '/../Deployment/PackageMutationGuardWordPressFunctions.ph
 require_once __DIR__ . '/../Runtime/RuntimeSupportWordPressFunctions.php';
 require_once __DIR__ . '/WpPusherCoexistenceWordPressFunctions.php';
 require_once __DIR__ . '/../Support/RepositorySourceGuardDatabase.php';
+require_once __DIR__ . '/../Activity/ActivityConnection.php';
+require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
 
 final class PortabilityApplicationServiceTest extends TestCase {
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
@@ -1626,7 +1629,8 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		?ThemeRepository $themes = null,
 		?WordPressCorePackageExecutor $executor = null,
 		?WordPressUpdaterLock $lock = null,
-		?callable $unresolved_attempt = null
+		?callable $unresolved_attempt = null,
+		?ActivityStore $activity = null
 	): NativeProspectiveReleaseFacade {
 		$registry = new ProviderRegistry( array( $provider ), new ProviderSecretPolicyCatalog() );
 		if ( null === $lock ) {
@@ -1648,7 +1652,8 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			current_user_id: static fn (): int => 7,
 			source_guard: new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) ),
 			unresolved_attempt: $unresolved_attempt ?? static fn (): bool => false,
-			destination_exists: static fn (): bool => false
+			destination_exists: static fn (): bool => false,
+			activity: $activity
 		);
 	}
 
@@ -1751,7 +1756,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		);
 	}
 
-	private function service( PluginRepository $plugins, ThemeRepository $themes, RepositoryProvider $provider, ?PackageOperationService $operations = null, ?NativeProspectiveReleaseFacade $prospective = null, ?ManagedReleaseStore $store = null, ?SecretsFile $secrets = null ): PortabilityApplicationService {
+	private function service( PluginRepository $plugins, ThemeRepository $themes, RepositoryProvider $provider, ?PackageOperationService $operations = null, ?NativeProspectiveReleaseFacade $prospective = null, ?ManagedReleaseStore $store = null, ?SecretsFile $secrets = null, ?ActivityStore $activity = null ): PortabilityApplicationService {
 		$catalog   = new ProviderSecretPolicyCatalog();
 		$secrets ??= new SecretsFile( null, array(), $catalog );
 		$registry = new ProviderRegistry( array( $provider ), $catalog );
@@ -1761,7 +1766,171 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			$operations ?? ( new ReflectionClass( PackageOperationService::class ) )->newInstanceWithoutConstructor(),
 			$secrets,
 			release_store: $store ?? new ManagedReleaseStore(),
-			prospective_releases: $prospective
+			prospective_releases: $prospective,
+			activity: $activity
 		);
+	}
+
+	public function test_transporter_apply_reuses_delegated_owners_records_failures_and_unconfirmed_and_skips_no_change_or_skipped(): void {
+		$connection                              = new \RAN\Tests\Activity\ActivityConnection();
+		$activity                                = new ActivityStore( $connection );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		try {
+			// 1. Branch adoption through Transporter: exactly ONE package.adopt row (no duplicate).
+			$plugin = Plugin::from_wp_array(
+				'example/example.php',
+				array(
+					'Name'        => 'Example',
+					'PluginURI'   => '',
+					'Version'     => '1.0.0',
+					'Description' => '',
+					'Author'      => '',
+					'AuthorURI'   => '',
+					'TextDomain'  => '',
+					'DomainPath'  => '',
+					'Network'     => false,
+					'Title'       => 'Example',
+					'AuthorName'  => '',
+				)
+			);
+			$plugin->set_adoption_token( 'gh:repository-id:11111111-1111-4111-8111-111111111111' );
+			$plugins = $this->createStub( PluginRepository::class );
+			$plugins->method( 'is_installed' )->willReturn( true );
+			$plugins->method( 'has_management_record' )->willReturn( false );
+			$plugins->method( 'installed_plugin_from_file' )->willReturn( $plugin );
+			$plugins->method( 'booster_plugin_from_file' )->willReturn( $plugin );
+			$plugins->method( 'adopt' )->willReturn( PackageMutationResult::changed( PackageStorageOperation::INSERT ) );
+			$lock = $this->createStub( WordPressUpdaterLock::class );
+			$lock->method( 'try_acquire_without_reclaim' )->willReturn( 'lock-token' );
+			$lock->method( 'release' )->willReturn( true );
+			$guard      = new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) );
+			$operations = new PackageOperationService(
+				$plugins,
+				$this->createStub( ThemeRepository::class ),
+				$this->createStub( DeploymentCoordinator::class ),
+				( new ReflectionClass( PackageRemovalService::class ) )->newInstanceWithoutConstructor(),
+				$lock,
+				$guard,
+				$activity
+			);
+			$provider   = $this->provider();
+			$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
+			$blueprint = new PackageBlueprint( array( $this->package( 'example/example.php' ) ) );
+			$service   = $this->service( $plugins, $this->createStub( ThemeRepository::class ), $provider, $operations, activity: $activity );
+
+			// Review/Preview writes ZERO Activity rows.
+			$service->review( $blueprint );
+			self::assertCount( 0, $connection->inserted );
+
+			// Skipped row (adopt unchecked) & unauthorized ($can_install = false) write ZERO Activity rows.
+			self::assertSame( 'skipped', $service->apply( $blueprint, 0, 'adopt', array(), null, false, true, null )['status'] );
+			self::assertSame( 'failed', $service->apply( $blueprint, 0, 'adopt', array(), null, true, false, null )['status'] );
+			self::assertCount( 0, $connection->inserted );
+
+			// Selected Branch adoption writes EXACTLY ONE package.adopt row (no duplicate blueprint.apply row).
+			self::assertSame( 'adopted', $service->apply( $blueprint, 0, 'adopt', array(), null, true, true, null )['status'] );
+			self::assertCount( 1, $connection->inserted );
+			self::assertSame( 'package.adopt', $connection->inserted[0]['operation'] );
+
+			// 2. Already-managed no-change row writes ZERO Activity rows.
+			$managed_plugins = $this->createStub( PluginRepository::class );
+			$managed_plugins->method( 'is_installed' )->willReturn( true );
+			$managed_plugins->method( 'has_management_record' )->willReturn( true );
+			$managed_plugins->method( 'booster_plugin_from_file' )->willReturn( $plugin );
+			$managed_service = $this->service( $managed_plugins, $this->createStub( ThemeRepository::class ), $provider, $operations, activity: $activity );
+			self::assertSame( 'unchanged', $managed_service->apply( $blueprint, 0, 'managed', array(), null, false, true, null )['status'] );
+			self::assertCount( 1, $connection->inserted );
+
+			// 3. Prospective Release install through Transporter:
+			//    - Verified install writes EXACTLY ONE package.install row (no duplicate).
+			//    - Post-install verification mismatch preserves lower package.install row and writes ONE distinct blueprint.apply unconfirmed row.
+			$release_plugin  = Plugin::from_wp_array(
+				'example/example.php',
+				array(
+					'Name'        => 'Example',
+					'PluginURI'   => '',
+					'Version'     => '1.2.3',
+					'Description' => '',
+					'Author'      => '',
+					'AuthorURI'   => '',
+					'TextDomain'  => '',
+					'DomainPath'  => '',
+					'Network'     => false,
+					'Title'       => 'Example',
+					'AuthorName'  => '',
+				)
+			);
+			$state           = new class() {
+				public bool $installed = false;
+				public bool $managed   = false;
+			};
+			$release_plugins = $this->createStub( PluginRepository::class );
+			$release_plugins->method( 'is_installed' )->willReturnCallback( static fn (): bool => $state->installed );
+			$release_plugins->method( 'has_management_record' )->willReturnCallback( static fn (): bool => $state->managed );
+			$release_plugins->method( 'installed_plugin_from_file' )->willReturn( $release_plugin );
+			$release_plugins->method( 'booster_plugin_from_file' )->willReturn( $release_plugin );
+			$release_plugins->method( 'adopt_release' )->willReturnCallback(
+				static function () use ( $state ): PackageMutationResult {
+					$state->managed = true;
+					return PackageMutationResult::changed( PackageStorageOperation::INSERT );
+				}
+			);
+			$release_provider = $this->release_provider();
+			$release_provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
+			$release_provider->method( 'list_release_candidates' )->willReturn( $this->candidate_list() );
+			$release_provider->method( 'inspect_release' )->willReturn( $this->release_inspection_object() );
+			$release_provider->method( 'acquire_release' )->willReturnCallback( fn (): RepositoryReleaseArtifact => $this->release_artifact( 'example', 'example.php', '1.2.3' ) );
+			$executor = $this->createStub( WordPressCorePackageExecutor::class );
+			$executor->method( 'install_plugin' )->willReturnCallback(
+				static function () use ( $state ): CorePackageExecutionResult {
+					$state->installed = true;
+					return CorePackageExecutionResult::succeeded();
+				}
+			);
+			$config        = new ManagedReleaseConfiguration( 'example', 'example.php' );
+			$release_store = $this->createStub( ManagedReleaseStore::class );
+			$release_store->method( 'configuration' )->willReturn( $config );
+			$facade          = $this->prospective_facade( $release_provider, $release_plugins, executor: $executor, activity: $activity );
+			$release_package = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', '', null, $config );
+			$release_service = $this->service( $release_plugins, $this->createStub( ThemeRepository::class ), $release_provider, prospective: $facade, store: $release_store, activity: $activity );
+
+			$installed = $release_service->apply( new PackageBlueprint( array( $release_package ) ), 0, 'install', array(), null, false, true, null, $this->release_review() );
+			self::assertSame( 'installed', $installed['status'] );
+			self::assertCount( 2, $connection->inserted );
+			self::assertSame( 'package.install', $connection->inserted[1]['operation'] );
+
+			// Now force post-delegation target_verified() mismatch (stored policy is MANUAL instead of DISABLED).
+			$state->installed = false;
+			$state->managed   = false;
+			$mismatched_store = $this->createStub( ManagedReleaseStore::class );
+			$mismatched_store->method( 'configuration' )->willReturn( null );
+			$mismatch_service = $this->service( $release_plugins, $this->createStub( ThemeRepository::class ), $release_provider, prospective: $facade, store: $mismatched_store, activity: $activity );
+			$unconfirmed      = $mismatch_service->apply( new PackageBlueprint( array( $release_package ) ), 0, 'install', array(), null, false, true, null, $this->release_review() );
+			self::assertSame( 'failed', $unconfirmed['status'] );
+			self::assertCount( 4, $connection->inserted );
+			self::assertSame( 'package.install', $connection->inserted[2]['operation'] );
+			self::assertSame( 'blueprint.apply', $connection->inserted[3]['operation'] );
+
+			$progress = array_values( array_filter( $connection->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET stage = %s' ) ) );
+			self::assertCount( 1, $progress );
+			self::assertSame( 'blueprint.verification_unconfirmed', $progress[0]['args'][0] );
+
+			// 4. Non-delegated Apply rejection (stale candidate fingerprint) records ONE blueprint.apply rejected row.
+			$state->installed  = false;
+			$state->managed    = false;
+			$no_facade_service = $this->service( $release_plugins, $this->createStub( ThemeRepository::class ), $release_provider, prospective: null, store: $release_store, activity: $activity );
+			$failed_apply      = $no_facade_service->apply_candidate(
+				new PortabilityCandidate( 'plugin', 'example/example.php', 'Example', 'gh', 'owner/repository', 'main' ),
+				'stale-fingerprint'
+			);
+			self::assertSame( 'blocked', $failed_apply->status );
+			self::assertSame( 'review_changed', $failed_apply->reason );
+			self::assertCount( 5, $connection->inserted );
+			self::assertSame( 'blueprint.apply', $connection->inserted[4]['operation'] );
+			$completions = array_values( array_filter( $connection->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET status = %s' ) ) );
+			self::assertSame( array( 'rejected', 'review_changed' ), array( $completions[3]['args'][0], $completions[3]['args'][1] ) );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
 	}
 }

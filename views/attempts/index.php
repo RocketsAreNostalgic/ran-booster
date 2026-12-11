@@ -172,8 +172,11 @@ $origin_labels = array(
 					: __( 'Open plugin settings', 'ran-booster' );
 				$activity_label         = match ( $item['operation'] ?? '' ) {
 					'addon.report' => __( 'Add-on report', 'ran-booster' ),
+					'blueprint.apply' => __( 'Blueprint apply', 'ran-booster' ),
 					'blueprint.export' => __( 'Blueprint export', 'ran-booster' ),
 					'branch.check' => __( 'Branch check', 'ran-booster' ),
+					'package.adopt' => __( 'Adopt package', 'ran-booster' ),
+					'package.install' => __( 'Install release', 'ran-booster' ),
 					'release.check' => __( 'Release check', 'ran-booster' ),
 					'workflow.assessment' => __( 'Workflow assessment', 'ran-booster' ),
 					default => ucfirst( str_replace( array( '.', '_' ), ' ', (string) ( $item['operation'] ?? '' ) ) ),

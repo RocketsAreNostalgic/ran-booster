@@ -97,6 +97,22 @@ final class ProspectiveReleaseOperations {
 			return $outcome( $result->code(), false, $facts );
 		}
 		if ( $result->successful() && 'release_candidates_available' === $result->code() && isset( $data['candidates'] ) && count( $data['candidates'] ) > 0 && count( $data['candidates'] ) <= 8 && ( ! isset( $data['channel'] ) || hash_equals( $channel, (string) $data['channel'] ) ) ) {
+			foreach ( $data['candidates'] as $index => $candidate ) {
+				$proof = $this->listing_proof(
+					$type,
+					$repository,
+					$channel,
+					$candidate['release_id'],
+					$candidate['tag'],
+					$candidate['artifact_identity'] ?? '',
+					$candidate['artifact_sha256'] ?? ''
+				);
+				if ( '' === $proof ) {
+					return $outcome( 'operation_failed', false );
+				}
+				$data['candidates'][ $index ]['listing_proof'] = $proof;
+			}
+
 			return $outcome( 'release_candidates_available', true, $data );
 		}
 		return $outcome( 'operation_failed', false );
@@ -120,7 +136,8 @@ final class ProspectiveReleaseOperations {
 		bool $confirm_older = false,
 		bool $confirm_replace = false,
 		string $expected_artifact_identity = '',
-		string $expected_artifact_sha256 = ''
+		string $expected_artifact_sha256 = '',
+		string $listing_proof = ''
 	): array {
 		$outcome = static fn ( string $code, bool $successful, array $data = array() ): array => array(
 			'type'       => in_array( $type, array( 'plugin', 'theme' ), true ) ? $type : 'plugin',
@@ -143,7 +160,7 @@ final class ProspectiveReleaseOperations {
 			|| ! $this->valid_release_tag( $tag )
 			|| ( 'install' === $operation && ! $this->valid_fingerprint( $fingerprint ) )
 			|| ( 'install_one_shot' === $operation && null !== $connect_identifier )
-			|| ( 'install_one_shot' !== $operation && ( '' !== $expected_artifact_identity || '' !== $expected_artifact_sha256 ) )
+			|| ( 'install_one_shot' !== $operation && ( '' !== $expected_artifact_identity || '' !== $expected_artifact_sha256 || '' !== $listing_proof ) )
 			|| ( '' !== $expected_artifact_identity && ! $this->valid_artifact_identity( $expected_artifact_identity ) )
 			|| ( '' !== $expected_artifact_sha256 && ! $this->valid_artifact_sha256( $expected_artifact_sha256 ) )
 			|| ( null !== $connect_identifier && ! PackageConnectionEligibility::is_supported_identifier( $type, $connect_identifier ) ) ) {
@@ -151,8 +168,24 @@ final class ProspectiveReleaseOperations {
 		}
 
 		if ( 'install_one_shot' === $operation ) {
-			if ( ! $this->prospective instanceof NativeProspectiveReleaseFacade ) {
+			if ( ! $this->prospective instanceof NativeProspectiveReleaseFacade
+				|| ! in_array( $repository['provider'], $this->prospective->one_shot_provider_codes( $type ), true ) ) {
 				return $outcome( 'unsupported_provider', false );
+			}
+			$expected_proof = $this->listing_proof(
+				$type,
+				$repository,
+				$channel,
+				$release_id,
+				$tag,
+				$expected_artifact_identity,
+				$expected_artifact_sha256
+			);
+			if ( '' === $listing_proof
+				|| strlen( $listing_proof ) > 128
+				|| '' === $expected_proof
+				|| ! hash_equals( $expected_proof, $listing_proof ) ) {
+				return $outcome( 'invalid_request', false );
 			}
 			$result = $this->prospective->install_one_shot(
 				$type,
@@ -213,6 +246,42 @@ final class ProspectiveReleaseOperations {
 		}
 
 		return $outcome( $code, $successful, $data );
+	}
+
+	/**
+	 * Stateless HMAC binding a listed candidate's identity and artifact evidence to the current user (#1434).
+	 *
+	 * @param array<string, string> $repository
+	 */
+	private function listing_proof(
+		string $type,
+		array $repository,
+		string $channel,
+		string $release_id,
+		string $tag,
+		string $artifact_identity,
+		string $artifact_sha256
+	): string {
+		$payload = wp_json_encode(
+			array(
+				'v1',
+				get_current_user_id(),
+				$type,
+				$repository['provider'] ?? '',
+				strtolower( trim( wp_unslash( $repository['repository'] ?? '' ) ) ),
+				trim( wp_unslash( $repository['provider_repository_id'] ?? '' ) ),
+				$channel,
+				$release_id,
+				$tag,
+				$artifact_identity,
+				$artifact_sha256,
+			)
+		);
+		if ( ! is_string( $payload ) ) {
+			return '';
+		}
+
+		return wp_hash( 'ran_booster_prospective_listing_proof|' . $payload, 'nonce' );
 	}
 
 	/**

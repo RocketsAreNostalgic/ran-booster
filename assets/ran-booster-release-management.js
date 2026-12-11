@@ -7634,19 +7634,38 @@ function initializeCreateReleaseWorkflow() {
 				typeof selectedRelease.version === 'string'
 					? selectedRelease.version.trim()
 					: '';
-			createNotImmutableMessage.textContent = version
-				? wp.i18n.sprintf(
-						/* translators: %s: release version or tag, for example 1.2.3 or v1.2.3. */
-						wp.i18n.__(
-							"Automatic won't install %s: the release isn't immutable.",
+			const notAttested =
+				selectedRelease.publicationImmutable === true &&
+				selectedRelease.provenanceVerified === false;
+			if (notAttested) {
+				createNotImmutableMessage.textContent = version
+					? wp.i18n.sprintf(
+							/* translators: %s: release version or tag, for example 1.2.3 or v1.2.3. */
+							wp.i18n.__(
+								"Automatic won't install %s: the release provenance isn't verified.",
+								'ran-booster'
+							),
+							version
+						)
+					: wp.i18n.__(
+							"Automatic won't install this release: the release provenance isn't verified.",
 							'ran-booster'
-						),
-						version
-					)
-				: wp.i18n.__(
-						"Automatic won't install this release: the release isn't immutable.",
-						'ran-booster'
-					);
+						);
+			} else {
+				createNotImmutableMessage.textContent = version
+					? wp.i18n.sprintf(
+							/* translators: %s: release version or tag, for example 1.2.3 or v1.2.3. */
+							wp.i18n.__(
+								"Automatic won't install %s: the release isn't immutable.",
+								'ran-booster'
+							),
+							version
+						)
+					: wp.i18n.__(
+							"Automatic won't install this release: the release isn't immutable.",
+							'ran-booster'
+						);
+			}
 		}
 		if (policyField && createNotImmutableWarning.id) {
 			const describedBy = (
@@ -8797,6 +8816,10 @@ function initializeCreateReleaseWorkflow() {
 				typeof preferred.artifact_sha256 === 'string'
 					? preferred.artifact_sha256
 					: '',
+			listingProof:
+				typeof preferred.listing_proof === 'string'
+					? preferred.listing_proof
+					: '',
 			publicationImmutable:
 				typeof preferred.publication_immutable === 'boolean'
 					? preferred.publication_immutable
@@ -9013,6 +9036,10 @@ function initializeCreateReleaseWorkflow() {
 			oneShotNonce && typeof selectedRelease.artifactSha256 === 'string'
 				? selectedRelease.artifactSha256
 				: '';
+		const listingProof =
+			oneShotNonce && typeof selectedRelease.listingProof === 'string'
+				? selectedRelease.listingProof
+				: '';
 		const values = {
 			release_id: selectedRelease.id,
 			release_tag: selectedRelease.tag,
@@ -9021,6 +9048,7 @@ function initializeCreateReleaseWorkflow() {
 				: selectedRelease.fingerprint,
 			release_artifact_identity: expectedArtifactIdentity,
 			release_artifact_sha256: expectedArtifactSha256,
+			release_listing_proof: listingProof,
 			ran_booster_release_install_nonce: oneShotNonce
 				? oneShotNonce
 				: selectedRelease.installNonce,
@@ -9037,7 +9065,8 @@ function initializeCreateReleaseWorkflow() {
 			if (!field) {
 				if (
 					(name === 'release_artifact_identity' ||
-						name === 'release_artifact_sha256') &&
+						name === 'release_artifact_sha256' ||
+						name === 'release_listing_proof') &&
 					value !== '' &&
 					ownerDocument &&
 					typeof form.appendChild === 'function'
@@ -9127,6 +9156,7 @@ function initializeCreateReleaseWorkflow() {
 				'release_fingerprint',
 				'release_artifact_identity',
 				'release_artifact_sha256',
+				'release_listing_proof',
 				'ran_booster_release_install_another',
 			]) {
 				const field = form.elements.namedItem(name);
@@ -9792,6 +9822,10 @@ function initializeCreateReleaseWorkflow() {
 						typeof chosen.artifact_sha256 === 'string'
 							? chosen.artifact_sha256
 							: '',
+					listingProof:
+						typeof chosen.listing_proof === 'string'
+							? chosen.listing_proof
+							: '',
 					publicationImmutable:
 						typeof chosen.publication_immutable === 'boolean'
 							? chosen.publication_immutable
@@ -9802,6 +9836,16 @@ function initializeCreateReleaseWorkflow() {
 							: null,
 				}
 			: null;
+		for (const name of [
+			'release_artifact_identity',
+			'release_artifact_sha256',
+			'release_listing_proof',
+		]) {
+			const field = form.elements?.namedItem?.(name);
+			if (field && 'value' in field) {
+				field.value = '';
+			}
+		}
 		userSelectedReleaseId = chosen ? String(chosen.release_id) : '';
 		if (chosen) {
 			setReleaseCardVisual({
@@ -9926,6 +9970,7 @@ function initializeCreateReleaseWorkflow() {
 			'release_fingerprint',
 			'release_artifact_identity',
 			'release_artifact_sha256',
+			'release_listing_proof',
 			'ran_booster_release_install_another',
 		]) {
 			const field = form.elements?.namedItem?.(name);

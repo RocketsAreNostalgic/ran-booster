@@ -119,13 +119,23 @@ final class PackageStatusProjection {
 			return null;
 		}
 		$version = is_string( $release_version ) ? trim( $release_version ) : '';
-		$message = '' !== $version
-			? sprintf(
-				/* translators: %s: release version or tag, for example 1.2.3 or v1.2.3. */
-				__( 'Automatic won\'t install %s: the release isn\'t immutable.', 'ran-booster' ),
-				$version
-			)
-			: __( 'Automatic won\'t install this release: the release isn\'t immutable.', 'ran-booster' );
+		if ( 'not_attested' === $verdict['reason'] ) {
+			$message = '' !== $version
+				? sprintf(
+					/* translators: %s: release version or tag, for example 1.2.3 or v1.2.3. */
+					__( 'Automatic won\'t install %s: the release provenance isn\'t verified.', 'ran-booster' ),
+					$version
+				)
+				: __( 'Automatic won\'t install this release: the release provenance isn\'t verified.', 'ran-booster' );
+		} else {
+			$message = '' !== $version
+				? sprintf(
+					/* translators: %s: release version or tag, for example 1.2.3 or v1.2.3. */
+					__( 'Automatic won\'t install %s: the release isn\'t immutable.', 'ran-booster' ),
+					$version
+				)
+				: __( 'Automatic won\'t install this release: the release isn\'t immutable.', 'ran-booster' );
+		}
 
 		return array(
 			'reason'     => 'not_immutable',

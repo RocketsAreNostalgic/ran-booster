@@ -201,7 +201,13 @@ final class PackageFieldsLocalisationTest extends TestCase {
 
 			if ( $expects_warning ) {
 				self::assertStringContainsString( 'data-ran-booster-release-not-immutable-warning', $html, $label );
-				self::assertStringContainsString( 'Automatic won&#039;t install v2.3.4: the release isn&#039;t immutable.', $html, $label );
+				self::assertStringContainsString(
+					'provenance false' === $label
+						? 'Automatic won&#039;t install v2.3.4: the release provenance isn&#039;t verified.'
+						: 'Automatic won&#039;t install v2.3.4: the release isn&#039;t immutable.',
+					$html,
+					$label
+				);
 				self::assertStringContainsString( 'https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases', $html, $label );
 				self::assertStringContainsString( 'target="_blank" rel="noopener noreferrer"', $html, $label );
 				self::assertStringContainsString( '(opens in a new tab)', $html, $label );

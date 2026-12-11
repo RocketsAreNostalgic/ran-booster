@@ -950,8 +950,9 @@ test('Review release keeps failing closed with the generic failure message on un
 	);
 });
 
-test('one-shot install forwards listed artifact identity and sha256 and clears them on restore', async () => {
+test('one-shot install forwards listed artifact identity, sha256, and listing proof and clears them on restore', async () => {
 	const sha = 'a'.repeat(64);
+	const proof = 'f'.repeat(64);
 	const env = buildCreateSubmitHarness({
 		provider: 'acme',
 		policy: 'manual',
@@ -964,6 +965,7 @@ test('one-shot install forwards listed artifact identity and sha256 and clears t
 		channel: 'stable',
 		artifactIdentity: '55',
 		artifactSha256: sha,
+		listingProof: proof,
 		publicationImmutable: false,
 		provenanceVerified: null,
 	});
@@ -977,6 +979,7 @@ test('one-shot install forwards listed artifact identity and sha256 and clears t
 	assert.deepEqual(env.submissions[0].injected, [
 		{ name: 'release_artifact_identity', value: '55' },
 		{ name: 'release_artifact_sha256', value: sha },
+		{ name: 'release_listing_proof', value: proof },
 		{ name: 'ran_booster_release_install_mode', value: 'one_shot' },
 	]);
 	env.formListeners.get('htmx:afterRequest')?.();
@@ -1077,6 +1080,21 @@ test('install screen toggles non-immutable warning for mutable Releases + Automa
 	assert.equal(
 		policyAttrs.get('aria-describedby'),
 		'ran-booster-deployment-policy-description'
+	);
+
+	// Immutable but unattested (publicationImmutable: true, provenanceVerified: false) emits accurate provenance wording.
+	harness.setSelectedRelease({
+		id: '44',
+		tag: 'v1.2.5',
+		version: '1.2.5',
+		publicationImmutable: true,
+		provenanceVerified: false,
+	});
+	harness.syncReleaseImmutabilityWarning();
+	assert.equal(warning.hidden, false);
+	assert.equal(
+		warningMessage.textContent,
+		"Automatic won't install 1.2.5: the release provenance isn't verified."
 	);
 
 	// Switching back to mutable warns, then switching policy to manual or source to branch hides it.

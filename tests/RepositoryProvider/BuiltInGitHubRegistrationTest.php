@@ -11,6 +11,7 @@ use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
 use RAN\Admin\PackageRepositoryRequestResolver;
 use RAN\Admin\PackageStatusProjection;
+use RAN\Admin\ReleaseManagement\ProspectiveReleaseOperations;
 use RAN\Booster;
 use RAN\BoosterServiceProvider;
 use RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls;
@@ -362,6 +363,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 	public function test_bundled_git_hub_preserves_one_shot_assurance_type_mismatch_and_identity_changed(): void {
 		define( 'RAN_BOOSTER_GITHUB_REAL_BROKER_TEST', true );
 		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
+		require_once dirname( __DIR__ ) . '/Admin/ReleaseManagement/Support/ReleaseManagementWordPressFunctions.php';
 		require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 		require_once dirname( __DIR__ ) . '/Logging/LoggingWordPressFunctions.php';
 		require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
@@ -487,14 +489,19 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			),
 		);
 
-		$listed = $reader->read( 'plugin', $repo_request, 'stable' );
-		self::assertTrue( $listed->successful(), $listed->code() );
-		$candidates = $listed->data()['candidates'];
+		$operations = new ProspectiveReleaseOperations( $facade, array( $reader, 'read' ) );
+		$listed     = $operations->list_candidates( 'plugin', $repo_request, 'stable' );
+		self::assertTrue( $listed['successful'], $listed['code'] );
+		$candidates = $listed['data']['candidates'] ?? null;
 		self::assertIsArray( $candidates );
 		self::assertCount( 2, $candidates );
+		self::assertIsArray( $candidates[0] );
+		self::assertIsArray( $candidates[1] );
 		self::assertSame( '42', $candidates[0]['release_id'] );
 		self::assertSame( '55', $candidates[0]['artifact_identity'] );
 		self::assertSame( $listed_sha, $candidates[0]['artifact_sha256'] );
+		self::assertIsString( $candidates[0]['listing_proof'] ?? null );
+		self::assertNotSame( '', $candidates[0]['listing_proof'] );
 		self::assertFalse( $candidates[0]['publication_immutable'] );
 		self::assertNull( $candidates[0]['provenance_verified'] );
 		self::assertTrue( $candidates[1]['publication_immutable'] );
@@ -520,7 +527,31 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			)
 		);
 
-		// 2. #1434: Swapping asset 55 -> 56 (different digest) under same release_id + tag refuses with release_changed, discards temp ZIP, never installs.
+		// 2. #1434: Stripped listing proof or stripped artifact evidence fails closed with 0 downloads.
+		$nonce = 'nonce-for-' . $facade->nonce_action( 'install_one_shot', 'plugin', null, DeploymentPolicy::MANUAL );
+		$GLOBALS['ran_booster_test_safe_http_requests'] = array();
+		$stripped                                       = $operations->execute(
+			'install_one_shot',
+			'plugin',
+			$repo_request,
+			'42',
+			'v1.2.3',
+			'',
+			'stable',
+			$nonce,
+			DeploymentPolicy::MANUAL,
+			null,
+			false,
+			false,
+			'',
+			'',
+			$candidates[0]['listing_proof']
+		);
+		self::assertFalse( $stripped['successful'] );
+		self::assertSame( 'invalid_request', $stripped['code'] );
+		self::assertSame( array(), $GLOBALS['ran_booster_test_safe_http_requests'] );
+
+		// Swapping asset 55 -> 56 (different digest) under same release_id + tag refuses with release_changed, discards temp ZIP, never installs.
 		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
 			array(
 				array(
@@ -558,21 +589,25 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 				'stream_bytes' => $swapped_zip,
 			),
 		);
-		$nonce   = 'nonce-for-' . $facade->nonce_action( 'install_one_shot', 'plugin', null, DeploymentPolicy::MANUAL );
-		$swapped = $facade->install_one_shot(
+		$swapped = $operations->execute(
+			'install_one_shot',
 			'plugin',
 			$repo_request,
 			'42',
 			'v1.2.3',
+			'',
 			'stable',
 			$nonce,
-			null,
 			DeploymentPolicy::MANUAL,
+			null,
+			false,
+			false,
 			$candidates[0]['artifact_identity'],
-			$candidates[0]['artifact_sha256']
+			$candidates[0]['artifact_sha256'],
+			$candidates[0]['listing_proof']
 		);
-		self::assertFalse( $swapped->successful() );
-		self::assertSame( 'release_changed', $swapped->code() );
+		self::assertFalse( $swapped['successful'] );
+		self::assertSame( 'release_changed', $swapped['code'] );
 		self::assertSame( 0, $install_call );
 		self::assertCount( 1, $GLOBALS['ran_booster_test_temp_files'] );
 		self::assertFileDoesNotExist( $GLOBALS['ran_booster_test_temp_files'][0] );

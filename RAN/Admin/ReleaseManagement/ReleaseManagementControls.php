@@ -2355,13 +2355,16 @@ final class ReleaseManagementControls {
 		$fingerprint     = 'install_one_shot' === $operation ? '' : ( is_string( $request['release_fingerprint'] ?? null ) ? wp_unslash( $request['release_fingerprint'] ) : '' );
 		$artifact_id     = '';
 		$artifact_sha256 = '';
+		$listing_proof   = '';
 		if ( 'install_one_shot' === $operation ) {
 			if ( ( array_key_exists( 'release_artifact_identity', $request ) && ! is_string( $request['release_artifact_identity'] ) )
-				|| ( array_key_exists( 'release_artifact_sha256', $request ) && ! is_string( $request['release_artifact_sha256'] ) ) ) {
+				|| ( array_key_exists( 'release_artifact_sha256', $request ) && ! is_string( $request['release_artifact_sha256'] ) )
+				|| ( array_key_exists( 'release_listing_proof', $request ) && ! is_string( $request['release_listing_proof'] ) ) ) {
 				return $fallback;
 			}
 			$artifact_id     = is_string( $request['release_artifact_identity'] ?? null ) ? wp_unslash( $request['release_artifact_identity'] ) : '';
 			$artifact_sha256 = is_string( $request['release_artifact_sha256'] ?? null ) ? wp_unslash( $request['release_artifact_sha256'] ) : '';
+			$listing_proof   = is_string( $request['release_listing_proof'] ?? null ) ? wp_unslash( $request['release_listing_proof'] ) : '';
 		}
 		$channel         = array_key_exists( 'release_channel', $request ) ? $this->release_channel_from( $request ) : 'stable';
 		$confirm_older   = null !== $connect && is_scalar( $repository['confirm_older'] ?? null ) && '1' === (string) $repository['confirm_older'];
@@ -2372,7 +2375,7 @@ final class ReleaseManagementControls {
 		}
 
 		$outcome         = $this->request_boundary(
-			fn (): array => 'list_candidates' === $operation ? $this->prospective_operations->list_candidates( $type, $repository, $channel ) : $this->prospective_operations->execute( $operation, $type, $repository, $release_id, $tag, $fingerprint, $channel, $nonce, $initial_policy, $connect, $confirm_older, $confirm_replace, $artifact_id, $artifact_sha256 ),
+			fn (): array => 'list_candidates' === $operation ? $this->prospective_operations->list_candidates( $type, $repository, $channel ) : $this->prospective_operations->execute( $operation, $type, $repository, $release_id, $tag, $fingerprint, $channel, $nonce, $initial_policy, $connect, $confirm_older, $confirm_replace, $artifact_id, $artifact_sha256, $listing_proof ),
 			$this->prospective_outcome( $type, 'service_unavailable' )
 		);
 		$outcome['data'] = $this->lookup_data( $outcome['code'], $outcome['data'] );

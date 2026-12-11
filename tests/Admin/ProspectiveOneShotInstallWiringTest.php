@@ -34,6 +34,8 @@ use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryReleaseAcquirer;
 use RAN\RepositoryProvider\RepositoryReleaseAcquisitionRejected;
 use RAN\RepositoryProvider\RepositoryReleaseArtifact;
+use RAN\RepositoryProvider\RepositoryReleaseCandidate;
+use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
 use RAN\RepositoryProvider\RepositoryReleaseInspection;
 use RAN\RepositoryProvider\RepositoryReleaseInspectionRejected;
@@ -232,6 +234,7 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 			'repository'             => 'owner/example',
 			'provider_repository_id' => 'repo-42',
 		);
+		$listing_proof  = $this->listing_proof_for( $env['operations'], 'plugin', $repo );
 
 		// Connect identifier is always refused for install_one_shot.
 		$connect_refusal = $env['operations']->execute(
@@ -244,7 +247,12 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 			'stable',
 			'nonce-for-' . $env['facade']->nonce_action( 'install_one_shot', 'plugin', null, DeploymentPolicy::MANUAL ),
 			DeploymentPolicy::MANUAL,
-			'example/example.php'
+			'example/example.php',
+			false,
+			false,
+			'',
+			'',
+			$listing_proof
 		);
 		self::assertFalse( $connect_refusal['successful'] );
 		self::assertSame( 'invalid_request', $connect_refusal['code'] );
@@ -260,7 +268,13 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 			'',
 			'stable',
 			'nonce-for-' . $env['facade']->nonce_action( 'install_one_shot', 'plugin', null, DeploymentPolicy::MANUAL ),
-			DeploymentPolicy::AUTOMATIC
+			DeploymentPolicy::AUTOMATIC,
+			null,
+			false,
+			false,
+			'',
+			'',
+			$listing_proof
 		);
 		self::assertFalse( $wrong_policy['successful'] );
 		self::assertSame( 'forbidden', $wrong_policy['code'] );
@@ -285,7 +299,7 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 		self::assertFalse( $unsupported['successful'] );
 		self::assertSame( 'unsupported_provider', $unsupported['code'] );
 
-		// Valid one-shot install succeeds without fingerprint and never invokes inspect_release.
+		// Valid one-shot install with genuine empty artifact identity/digest succeeds with signed listing proof.
 		$installed = $env['operations']->execute(
 			'install_one_shot',
 			'plugin',
@@ -295,7 +309,13 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 			'',
 			'stable',
 			'nonce-for-' . $env['facade']->nonce_action( 'install_one_shot', 'plugin', null, DeploymentPolicy::AUTOMATIC ),
-			DeploymentPolicy::AUTOMATIC
+			DeploymentPolicy::AUTOMATIC,
+			null,
+			false,
+			false,
+			'',
+			'',
+			$listing_proof
 		);
 		self::assertTrue( $installed['successful'] );
 		self::assertSame( 'installed', $installed['code'] );
@@ -340,21 +360,28 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 			}
 		);
 		$env  = $this->build_environment( array( $acme ) );
+		$repo = array(
+			'provider'               => 'acme',
+			'repository'             => 'owner/example',
+			'provider_repository_id' => 'repo-42',
+		);
 
 		$outcome = $env['operations']->execute(
 			'install_one_shot',
 			'plugin',
-			array(
-				'provider'               => 'acme',
-				'repository'             => 'owner/example',
-				'provider_repository_id' => 'repo-42',
-			),
+			$repo,
 			'42',
 			'v1.2.3',
 			'',
 			'stable',
 			'nonce-for-' . $env['facade']->nonce_action( 'install_one_shot', 'plugin', null, DeploymentPolicy::MANUAL ),
-			DeploymentPolicy::MANUAL
+			DeploymentPolicy::MANUAL,
+			null,
+			false,
+			false,
+			'',
+			'',
+			$this->listing_proof_for( $env['operations'], 'plugin', $repo )
 		);
 
 		self::assertFalse( $outcome['successful'] );
@@ -421,7 +448,13 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 		self::assertSame( 'invalid_request', $bogus_mode['code'] );
 
 		// Valid one-shot POST installs and redirects to package settings.
-		$redirect = $env['controls']->process_prospective_install_redirect(
+		$repo          = array(
+			'provider'               => 'acme',
+			'repository'             => 'owner/example',
+			'provider_repository_id' => 'repo-42',
+		);
+		$listing_proof = $this->listing_proof_for( $env['operations'], 'plugin', $repo );
+		$redirect      = $env['controls']->process_prospective_install_redirect(
 			array(
 				'expected_type'                     => 'plugin',
 				'ran_booster_release_install_mode'  => 'one_shot',
@@ -429,6 +462,7 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 				'release_id'                        => '42',
 				'release_tag'                       => 'v1.2.3',
 				'release_channel'                   => 'stable',
+				'release_listing_proof'             => $listing_proof,
 				'ran_booster'                       => array(
 					'provider'               => 'acme',
 					'repository'             => 'owner/example',
@@ -454,6 +488,7 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 				'release_id'                          => '42',
 				'release_tag'                         => 'v1.2.3',
 				'release_channel'                     => 'stable',
+				'release_listing_proof'               => $this->listing_proof_for( $env_another['operations'], 'plugin', $repo ),
 				'ran_booster'                         => array(
 					'provider'               => 'acme',
 					'repository'             => 'owner/example',
@@ -480,6 +515,11 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 			}
 		);
 		$env_mismatch  = $this->build_environment( array( $acme_mismatch ) );
+		$repo          = array(
+			'provider'               => 'acme',
+			'repository'             => 'owner/example',
+			'provider_repository_id' => 'repo-42',
+		);
 		$redirect      = $env_mismatch['controls']->process_prospective_install_redirect(
 			array(
 				'expected_type'                     => 'plugin',
@@ -488,6 +528,7 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 				'release_id'                        => '42',
 				'release_tag'                       => 'v1.2.3',
 				'release_channel'                   => 'stable',
+				'release_listing_proof'             => $this->listing_proof_for( $env_mismatch['operations'], 'plugin', $repo ),
 				'ran_booster'                       => array(
 					'provider'               => 'acme',
 					'repository'             => 'owner/example',
@@ -526,6 +567,7 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 				'release_id'                        => '42',
 				'release_tag'                       => 'v1.2.3',
 				'release_channel'                   => 'stable',
+				'release_listing_proof'             => $this->listing_proof_for( $env_existing['operations'], 'plugin', $repo ),
 				'ran_booster'                       => array(
 					'provider'               => 'acme',
 					'repository'             => 'owner/example',
@@ -557,6 +599,7 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 				'release_id'                        => '42',
 				'release_tag'                       => 'v1.2.3',
 				'release_channel'                   => 'stable',
+				'release_listing_proof'             => $this->listing_proof_for( $env_digest['operations'], 'plugin', $repo ),
 				'ran_booster'                       => array(
 					'provider'               => 'acme',
 					'repository'             => 'owner/example',
@@ -697,7 +740,8 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 		string $code,
 		string $label,
 		?callable $on_inspect = null,
-		?callable $on_one_shot = null
+		?callable $on_one_shot = null,
+		?RepositoryReleaseCandidateList $candidates = null
 	): RepositoryProvider {
 		$provider = $this->createStubForIntersectionOfInterfaces(
 			array(
@@ -711,6 +755,21 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 			)
 		);
 		$this->configure_provider_basics( $provider, $code, $label );
+		$provider->method( 'list_release_candidates' )->willReturn(
+			$candidates ?? new RepositoryReleaseCandidateList(
+				array(
+					new RepositoryReleaseCandidate(
+						'42',
+						'v1.2.3',
+						'1.2.3',
+						false,
+						'2026-12-10T00:00:00Z',
+						array( 'example.zip' )
+					),
+				),
+				'stable'
+			)
+		);
 		if ( null !== $on_inspect ) {
 			$provider->method( 'inspect_release' )->willReturnCallback( $on_inspect );
 		}
@@ -720,6 +779,27 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 		self::assertInstanceOf( RepositoryProvider::class, $provider );
 
 		return $provider;
+	}
+
+	/** @param array<string, mixed> $repository */
+	private function listing_proof_for(
+		ProspectiveReleaseOperations $operations,
+		string $type,
+		array $repository,
+		string $channel = 'stable'
+	): string {
+		$listed = $operations->list_candidates( $type, $repository, $channel );
+		self::assertTrue( $listed['successful'], $listed['code'] );
+		$candidates = $listed['data']['candidates'] ?? null;
+		self::assertIsArray( $candidates );
+		self::assertNotEmpty( $candidates );
+		$first = $candidates[0];
+		self::assertIsArray( $first );
+		$proof = $first['listing_proof'] ?? null;
+		self::assertIsString( $proof );
+		self::assertNotSame( '', $proof );
+
+		return $proof;
 	}
 
 	/** @param \PHPUnit\Framework\MockObject\Stub $provider */
@@ -819,10 +899,11 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 	}
 
 	public function test_one_shot_install_refuses_swapped_artifact_identity_or_sha256_and_discards_artifact(): void {
-		$listed_sha = str_repeat( 'a', 64 );
-		$swapped    = str_repeat( 'b', 64 );
-		$artifact   = $this->make_artifact( 'example-plugin', 'example-plugin.php', '1.2.3' );
-		$acquired   = new RepositoryReleaseOneShotAcquisition(
+		$listed_sha     = str_repeat( 'a', 64 );
+		$swapped        = str_repeat( 'b', 64 );
+		$one_shot_calls = 0;
+		$artifact       = $this->make_artifact( 'example-plugin', 'example-plugin.php', '1.2.3' );
+		$acquired       = new RepositoryReleaseOneShotAcquisition(
 			new RepositoryReleaseInspection(
 				'42',
 				'v1.2.3',
@@ -838,9 +919,40 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 			),
 			$artifact
 		);
-		$provider   = $this->create_one_shot_provider( 'acme', 'Acme', null, static fn (): RepositoryReleaseOneShotAcquisition => $acquired );
-		$env        = $this->build_environment( array( $provider ) );
-		$nonce      = 'nonce-for-' . $env['facade']->nonce_action( 'install_one_shot', 'plugin', null, DeploymentPolicy::MANUAL );
+		$candidates     = new RepositoryReleaseCandidateList(
+			array(
+				new RepositoryReleaseCandidate(
+					'42',
+					'v1.2.3',
+					'1.2.3',
+					false,
+					'2026-12-10T00:00:00Z',
+					array( 'example-plugin.zip' ),
+					'55',
+					$listed_sha,
+					false,
+					null
+				),
+			),
+			'stable'
+		);
+		$provider       = $this->create_one_shot_provider(
+			'acme',
+			'Acme',
+			null,
+			static function () use ( &$one_shot_calls, $acquired ): RepositoryReleaseOneShotAcquisition {
+				++$one_shot_calls;
+				return $acquired;
+			},
+			$candidates
+		);
+		$env            = $this->build_environment( array( $provider ) );
+		$repo           = array(
+			'provider'   => 'acme',
+			'repository' => 'owner/example',
+		);
+		$listing_proof  = $this->listing_proof_for( $env['operations'], 'plugin', $repo );
+		$nonce          = 'nonce-for-' . $env['facade']->nonce_action( 'install_one_shot', 'plugin', null, DeploymentPolicy::MANUAL );
 
 		$request = array(
 			'expected_type'                     => 'plugin',
@@ -851,6 +963,7 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 			'release_channel'                   => 'stable',
 			'release_artifact_identity'         => '55',
 			'release_artifact_sha256'           => $listed_sha,
+			'release_listing_proof'             => $listing_proof,
 			'ran_booster'                       => array(
 				'provider'          => 'acme',
 				'repository'        => 'owner/example',
@@ -858,16 +971,30 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 			),
 		);
 
+		// Missing, stripped, or tampered listing evidence is rejected before provider acquisition (0 downloads).
+		$tampered_cases = array(
+			'missing listing proof'      => array_diff_key( $request, array( 'release_listing_proof' => true ) ),
+			'blank listing proof'        => array( 'release_listing_proof' => '' ) + $request,
+			'tampered listing proof'     => array( 'release_listing_proof' => str_repeat( '0', 64 ) ) + $request,
+			'stripped artifact identity' => array( 'release_artifact_identity' => '' ) + $request,
+			'stripped artifact sha256'   => array( 'release_artifact_sha256' => '' ) + $request,
+			'tampered artifact identity' => array( 'release_artifact_identity' => '56' ) + $request,
+			'tampered artifact sha256'   => array( 'release_artifact_sha256' => $swapped ) + $request,
+			'tampered release id'        => array( 'release_id' => '43' ) + $request,
+			'tampered release tag'       => array( 'release_tag' => 'v1.2.4' ) + $request,
+			'malformed artifact sha256'  => array( 'release_artifact_sha256' => 'not-a-sha256' ) + $request,
+		);
+		foreach ( $tampered_cases as $label => $tampered_request ) {
+			$rejected = $env['controls']->process_prospective_request( 'install', $tampered_request );
+			self::assertFalse( $rejected['successful'], $label );
+			self::assertSame( 'invalid_request', $rejected['code'], $label );
+		}
+		self::assertSame( 0, $one_shot_calls );
+
+		// Valid listing proof reaches acquisition, detects swapped asset 55 -> 56, refuses with release_changed, and discards artifact.
 		$outcome = $env['controls']->process_prospective_request( 'install', $request );
 		self::assertFalse( $outcome['successful'] );
 		self::assertSame( 'release_changed', $outcome['code'] );
-
-		// Malformed sha256 or non-string artifact fields are rejected before provider invocation.
-		$bad = $env['controls']->process_prospective_request(
-			'install',
-			array( 'release_artifact_sha256' => 'not-a-sha256' ) + $request
-		);
-		self::assertFalse( $bad['successful'] );
-		self::assertSame( 'invalid_request', $bad['code'] );
+		self::assertSame( 1, $one_shot_calls );
 	}
 }

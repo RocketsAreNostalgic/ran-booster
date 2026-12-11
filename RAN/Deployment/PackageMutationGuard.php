@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace RAN\Deployment;
 
 use RAN\Logging\BoosterLogger;
+use RAN\Package;
+use RAN\PackageSource;
+use RAN\Plugin;
 use RAN\Portability\WpPusherCoexistencePolicy;
 use RAN\Runtime\RuntimeSupport;
 use RAN\UpdaterSupport\V1\PackageDirectory;
@@ -114,6 +117,40 @@ final class PackageMutationGuard {
 	/** A plugin install folder that a case-folding filesystem would treat as Booster's own. */
 	public static function is_booster_folder( string $type, string $folder ): bool {
 		return 'plugin' === $type && PackageDirectory::names_collide( 'ran-booster', $folder );
+	}
+
+	public static function assert_not_booster_plugin( Package $package ): void {
+		$identifier = (string) $package->get_identifier();
+		if ( $package instanceof Plugin && str_contains( $identifier, '/' ) && self::is_booster_folder( 'plugin', PackageDirectory::installed_slug( 'plugin', $identifier ) ) ) {
+			self::assert_plugin_file_allowed( self::BOOSTER_PLUGIN_FILE );
+		}
+	}
+
+	public static function maintenance_active( ?string $maintenance_path = null ): bool {
+		$path = null !== $maintenance_path && '' !== trim( $maintenance_path )
+			? $maintenance_path
+			: ( defined( 'ABSPATH' ) ? rtrim( (string) constant( 'ABSPATH' ), '/\\' ) . '/.maintenance' : '' );
+
+		return '' !== $path && ( file_exists( $path ) || is_link( $path ) );
+	}
+
+	/**
+	 * Shared local pre-install safety guard across Branch, Prospective Release and Switch tracks.
+	 *
+	 * @param (callable(string, string): bool)|null $destination_exists
+	 * @param (callable(string, string): bool)|null $unresolved_attempt
+	 * @return 'source_paused'|'file_mods_disabled'|'self_update_blocked'|'destination_exists'|'unresolved_attempt'|'maintenance_active'|null
+	 */
+	public static function pre_install_blocker( string $type, string $folder, PackageSource $source, ?string $identifier = null, bool $check_file_mods = false, bool $check_destination = false, ?callable $destination_exists = null, ?callable $unresolved_attempt = null, bool $check_maintenance = false, ?string $maintenance_path = null ): ?string {
+		return match ( true ) {
+			PackageSourceGate::pauses( $source, fresh: true ) => 'source_paused',
+			$check_file_mods && self::file_mods_disabled() => 'file_mods_disabled',
+			self::is_booster_folder( $type, $folder ) || ( null !== $identifier && self::is_booster_plugin_file( $identifier ) ) => 'self_update_blocked',
+			$check_destination && ( null !== $destination_exists ? $destination_exists( $type, $folder ) : self::install_destination_exists( $type, $folder ) ) => 'destination_exists',
+			null !== $unresolved_attempt && null !== $identifier && $unresolved_attempt( $type, $identifier ) => 'unresolved_attempt',
+			$check_maintenance && self::maintenance_active( $maintenance_path ) => 'maintenance_active',
+			default => null,
+		};
 	}
 
 	/**

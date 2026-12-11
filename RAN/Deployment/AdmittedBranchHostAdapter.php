@@ -7,7 +7,6 @@ declare(strict_types=1);
 
 namespace RAN\Deployment;
 
-use RAN\AdoptionIdentity;
 use RAN\ManagedRepository;
 use RAN\Logging\BoosterLogger;
 use RAN\Package;
@@ -137,11 +136,8 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		if ( null !== $this->attempt->get_request()->expected_identifier && ( ! defined( \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::class . '::ADMITTED_API_VERSION' ) || ! in_array( constant( \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::class . '::ADMITTED_API_VERSION' ), array( 3, 4 ), true ) ) ) {
 			$this->stage( DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE );
 		}
-		if ( null === $this->attempt->safe_data()['mutation_started_at'] ) {
-			// The site may have paused branch sources after admission, possibly from another request.
-			if ( PackageSourceGate::pauses( PackageSource::BRANCH, fresh: true ) ) {
-				$this->stage( DeploymentOutcome::CODE_SOURCE_PAUSED );
-			}
+		if ( null === $this->attempt->safe_data()['mutation_started_at'] && PackageSourceGate::pauses( PackageSource::BRANCH, fresh: true ) ) {
+			$this->stage( DeploymentOutcome::CODE_SOURCE_PAUSED );
 		}
 		$data       = $this->attempt->safe_data();
 		$request    = $this->attempt->get_request();
@@ -456,10 +452,11 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 				return $baseline;
 			}
 			if ( 'install' === $data['operation'] ) {
-				if ( PackageMutationGuard::is_booster_folder( (string) $data['package_type'], $request->package_slug ) ) {
-					$this->stage( DeploymentOutcome::CODE_DEPLOYMENT_SELF_UPDATE_BLOCKED );
+				$blocker = PackageMutationGuard::pre_install_blocker( (string) $data['package_type'], $request->package_slug, PackageSource::BRANCH, check_destination: true );
+				if ( 'source_paused' === $blocker || 'self_update_blocked' === $blocker ) {
+					$this->stage( 'source_paused' === $blocker ? DeploymentOutcome::CODE_SOURCE_PAUSED : DeploymentOutcome::CODE_DEPLOYMENT_SELF_UPDATE_BLOCKED );
 				}
-				if ( PackageMutationGuard::install_destination_exists( (string) $data['package_type'], $request->package_slug ) ) {
+				if ( 'destination_exists' === $blocker ) {
 					if ( $this->existing_management_matches_install_target() ) {
 						if ( $defer_existing ) {
 							return null;
@@ -512,7 +509,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 	}
 
 	public function maintenance_active(): bool {
-		return file_exists( $this->maintenance_path );
+		return PackageMutationGuard::maintenance_active( $this->maintenance_path );
 	}
 
 	public function recheck_managed( BranchDeploymentDeclaration $deployment ): void {
@@ -677,8 +674,9 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 	private function connect_target( string $type, string $identifier ): array {
 		$request = $this->attempt->get_request();
 		$data    = $this->attempt->safe_data();
-		if ( PackageMutationGuard::is_booster_folder( $type, $request->package_slug ) ) {
-			$this->stage( DeploymentOutcome::CODE_DEPLOYMENT_SELF_UPDATE_BLOCKED );
+		$blocker = PackageMutationGuard::pre_install_blocker( $type, $request->package_slug, PackageSource::BRANCH, $identifier );
+		if ( null !== $blocker ) {
+			$this->stage( 'source_paused' === $blocker ? DeploymentOutcome::CODE_SOURCE_PAUSED : DeploymentOutcome::CODE_DEPLOYMENT_SELF_UPDATE_BLOCKED );
 		}
 		$repository = 'plugin' === $type ? $this->plugins : $this->themes;
 		if ( ! $repository->is_installed( $identifier ) || $repository->has_management_record( $identifier ) ) {
@@ -1053,19 +1051,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 
 	/** @param array<string, bool|int|string|null> $data */
 	private function assert_package_snapshot( Package $package, array $data, DeploymentRequest $request ): void {
-		if ( null === $request->adoption_token || AdoptionIdentity::of( $package ) !== $request->adoption_token
-			|| $package->get_identifier() !== $request->installed_identifier
-			|| $package->get_provider_code() !== $data['provider']
-			|| ! hash_equals( (string) $package->get_provider_repository_id(), (string) $data['provider_repository_id'] )
-			|| ! hash_equals( (string) $package->get_repository(), $request->repository )
-			|| ! hash_equals( (string) $package->get_branch(), $request->configured_branch )
-			|| ! hash_equals( $package->get_credential_id(), (string) $request->credential_id )
-			|| ! hash_equals( (string) $package->get_subdirectory(), (string) $request->subdirectory )
-			|| (bool) $package->get_private() !== $request->is_private
-			|| ! hash_equals( (string) $package->get_slug(), $request->package_slug )
-			|| $package->get_deployment_policy() !== $request->deployment_policy
-			|| $package->get_source()->value !== ( $data['package_source'] ?? null )
-			|| $package->get_source_revision() !== ( $data['package_source_revision'] ?? null ) ) {
+		if ( ! PackageSnapshotMatcher::matches_attempt( $package, $data, $request ) ) {
 			$this->stage( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED );
 		}
 	}

@@ -1,8 +1,8 @@
 === RAN Booster ===
 Tags: git, deploy, deployment, github
 Requires at least: 7.0
-Tested up to: 7.0
-Requires PHP: 8.2
+Tested up to: 7.2
+Requires PHP: 8.3
 <!-- x-release-please-start-version -->
 Stable tag: 1.0.0-beta.53
 <!-- x-release-please-end -->
@@ -141,7 +141,7 @@ WordPress, theme, and other-plugin messages.
 == Supported beta operations ==
 
 WordPress 7.0 is the declared beta minimum; CI exercises that exact floor and
-the current 7.0.3 patch release on PHP 8.2. The supported envelope is a
+WordPress 7.2 on PHP 8.3, plus WordPress 7.2 on PHP 8.5. The supported envelope is a
 single-site installation using MySQL 8.0 or newer or MariaDB 10.11 or newer,
 where Booster's
 managed-package and deployment-attempt tables use InnoDB,

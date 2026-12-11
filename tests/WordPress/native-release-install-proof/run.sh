@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Run only on a freshly provisioned, marked disposable site with Core installed.
 : "${RAN_NATIVE_RELEASE_INSTALL_PROOF_SITE:?Set the isolated disposable WordPress root}"
-: "${PHP_BIN:?Set the PHP 8.2 executable}"
+: "${PHP_BIN:?Set the PHP 8.3 executable}"
 wp_cli="${WP_CLI_BIN:-wp}"
 proof="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/NativeReleaseInstallProof.php"
 export RAN_NATIVE_RELEASE_INSTALL_PROOF_SITE

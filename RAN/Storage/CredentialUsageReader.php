@@ -182,32 +182,36 @@ final class CredentialUsageReader {
 			throw new RuntimeException( 'Booster could not reassign connected packages to the replacement credential.' );
 		}
 
-		if ( false === $database->query( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' )
-			|| false === $database->query( 'START TRANSACTION' ) ) {
-			throw new RuntimeException( 'Booster could not reassign connected packages to the replacement credential.' );
-		}
-
 		try {
-			$updated = $database->query( $update_query );
-			$this->assert_query_succeeded( $database );
-			if ( ! is_int( $updated ) || $updated < 0 ) {
-				throw new RuntimeException( 'Booster could not reassign connected packages to the replacement credential.' );
-			}
+			return AtomicStorage::serializable_transaction(
+				$database,
+				function () use ( $database, $update_query, $count_query ): int {
+					$updated = $database->query( $update_query );
+					$this->assert_query_succeeded( $database );
+					if ( ! is_int( $updated ) || $updated < 0 ) {
+						throw new RuntimeException( 'Booster could not reassign connected packages to the replacement credential.' );
+					}
 
-			$remaining = $database->get_var( $count_query );
-			$this->assert_query_succeeded( $database );
-			if ( ( ! is_int( $remaining ) && ( ! is_string( $remaining ) || '0' !== $remaining ) ) || 0 !== (int) $remaining ) {
-				throw new RuntimeException( 'Booster could not verify that connected packages were reassigned.' );
-			}
+					$remaining = $database->get_var( $count_query );
+					$this->assert_query_succeeded( $database );
+					if ( ( ! is_int( $remaining ) && ( ! is_string( $remaining ) || '0' !== $remaining ) ) || 0 !== (int) $remaining ) {
+						throw new RuntimeException( 'Booster could not verify that connected packages were reassigned.' );
+					}
 
-			if ( false === $database->query( 'COMMIT' ) ) {
-				throw new RuntimeException( 'Booster could not reassign connected packages to the replacement credential.' );
-			}
-			$this->assert_query_succeeded( $database );
+					return $updated;
+				},
+				static fn (): never => throw new RuntimeException( 'Booster could not reassign connected packages to the replacement credential.' ),
+				static fn (): never => throw new RuntimeException( 'Booster could not reassign connected packages to the replacement credential.' ),
+				commit: function () use ( $database ): bool {
+					if ( false === $database->query( 'COMMIT' ) ) {
+						return false;
+					}
+					$this->assert_query_succeeded( $database );
 
-			return $updated;
+					return true;
+				}
+			);
 		} catch ( \Throwable $failure ) {
-			$database->query( 'ROLLBACK' );
 			if ( $failure instanceof RuntimeException ) {
 				throw $failure;
 			}

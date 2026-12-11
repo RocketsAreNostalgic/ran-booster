@@ -1377,7 +1377,7 @@ final class PackageStatusProjectionTest extends TestCase {
 			)
 		);
 		self::assertCount( 1, $context_not_immutable['warnings'] );
-		self::assertSame( 'Automatic won\'t install v2.0.0: the release isn\'t immutable.', $context_not_immutable['warnings'][0]['message'] );
+		self::assertSame( 'Automatic won\'t install v2.0.0: the release provenance isn\'t verified.', $context_not_immutable['warnings'][0]['message'] );
 
 		$context_unknown = PackageStatusProjection::release_readiness(
 			'package_page',
@@ -1619,19 +1619,22 @@ final class PackageStatusProjectionTest extends TestCase {
 		$expected_matrix = array(
 			array( true, true, true, 'eligible' ),
 			array( false, true, false, 'not_immutable' ),
-			array( true, false, false, 'not_immutable' ),
+			array( true, false, false, 'not_attested' ),
 			array( false, false, false, 'not_immutable' ),
 			array( false, null, false, 'not_immutable' ),
-			array( null, false, false, 'not_immutable' ),
+			array( null, false, null, 'unknown' ),
 			array( null, null, null, 'unknown' ),
 			array( true, null, null, 'unknown' ),
 			array( null, true, null, 'unknown' ),
 		);
 
 		foreach ( $expected_matrix as list( $publication_immutable, $provenance_verified, $expected_eligible, $expected_reason ) ) {
-			$verdict = PackageStatusProjection::release_automatic_eligibility( $publication_immutable, $provenance_verified );
+			$updater_verdict = \RAN\WPReleaseUpdater\V1\Contract\AutomaticEligibility::evaluate( $publication_immutable, $provenance_verified );
+			$verdict         = PackageStatusProjection::release_automatic_eligibility( $publication_immutable, $provenance_verified );
 			self::assertSame( $expected_eligible, $verdict['eligible'] );
 			self::assertSame( $expected_reason, $verdict['reason'] );
+			self::assertSame( $updater_verdict['reason'], $verdict['reason'] );
+			self::assertSame( $updater_verdict['eligible'], true === $verdict['eligible'] );
 
 			$warning = PackageStatusProjection::release_not_immutable_warning(
 				PackageSource::RELEASE_ASSET,
@@ -1640,15 +1643,33 @@ final class PackageStatusProjectionTest extends TestCase {
 				$provenance_verified,
 				'1.2.3'
 			);
-			if ( 'not_immutable' === $expected_reason ) {
+			if ( in_array( $expected_reason, array( 'not_immutable', 'not_attested' ), true ) ) {
 				self::assertIsArray( $warning );
 				self::assertSame( 'not_immutable', $warning['reason'] );
-				self::assertSame( 'Automatic won\'t install 1.2.3: the release isn\'t immutable.', $warning['message'] );
+				self::assertSame(
+					'not_attested' === $expected_reason
+						? 'Automatic won\'t install 1.2.3: the release provenance isn\'t verified.'
+						: 'Automatic won\'t install 1.2.3: the release isn\'t immutable.',
+					$warning['message']
+				);
 				self::assertSame( PackageStatusProjection::IMMUTABLE_RELEASES_DOCS_URL, $warning['docs_url'] );
 			} else {
 				self::assertNull( $warning );
 			}
 		}
+
+		$empty_version_not_attested = PackageStatusProjection::release_not_immutable_warning(
+			PackageSource::RELEASE_ASSET,
+			DeploymentPolicy::AUTOMATIC,
+			true,
+			false,
+			''
+		);
+		self::assertIsArray( $empty_version_not_attested );
+		self::assertSame(
+			'Automatic won\'t install this release: the release provenance isn\'t verified.',
+			$empty_version_not_attested['message']
+		);
 
 		// Confirm Core's rule agrees with NativePackageUpdater::automatic_eligible() for every boolean pair.
 		$updater_class  = new \ReflectionClass( \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::class );

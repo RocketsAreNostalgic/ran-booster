@@ -365,6 +365,7 @@ function createHarness({
 	withDialogRuntime = true,
 	replacementOptions = [],
 	storageSetupNote = false,
+	manualServerError = '',
 } = {}) {
 	const doc = new EventTarget();
 	doc.readyState = 'complete';
@@ -832,7 +833,30 @@ function createHarness({
 		'data-label': 'Existing webhook',
 		'data-scope': 'owner',
 		'data-target': 'acme',
+		'data-webhook-in-use': '1',
 	});
+	const webhookUnusedEditTrigger = el('button', {
+		type: 'button',
+		class: 'ran-booster-open-credential-modal',
+		'data-modal': 'webhook',
+		'data-id': 'wh_unused',
+		'data-label': 'Unused webhook',
+		'data-scope': 'owner',
+		'data-target': 'acme',
+		'data-webhook-in-use': '0',
+	});
+	const webhookInUseWarning = el(
+		'div',
+		{
+			'data-ran-booster-webhook-in-use-warning': '',
+			hidden: true,
+		},
+		[
+			el('p', {
+				text: 'Repositories using this secret will need Set up to send the new value.',
+			}),
+		]
+	);
 	const webhookStorageSetupNote = storageSetupNote
 		? el('p', {
 				class: 'description',
@@ -969,6 +993,7 @@ function createHarness({
 					class: 'ran-booster-webhook-target-help',
 				}),
 			]),
+			webhookInUseWarning,
 			webhookSecretInput,
 			webhookGenerateButton,
 			webhookSecretError,
@@ -994,6 +1019,156 @@ function createHarness({
 		]
 	);
 
+	let manualOpenButton = null;
+	let manualErrorRegion = null;
+	let manualErrorPrimary = null;
+	let manualCloseButton = null;
+	let manualCancelButton = null;
+	if (manualServerError) {
+		manualOpenButton = el('button', {
+			type: 'button',
+			'data-ran-booster-manual-setup-open': '',
+			text: 'Manual setup',
+		});
+		manualErrorPrimary = el('p', {
+			'data-ran-booster-ui-notice-primary': '',
+			text: manualServerError,
+		});
+		manualErrorRegion = el(
+			'div',
+			{
+				id: 'ran-booster-manual-webhook-profile-error',
+				'data-fallback-error-id':
+					'ran-booster-manual-webhook-profile-error',
+				'data-ran-booster-admin-mutation-error': '',
+				role: 'alert',
+				hidden: false,
+			},
+			[manualErrorPrimary]
+		);
+		const manualSelect = el(
+			'select',
+			{
+				'data-ran-booster-manual-secret-select': '',
+				'data-initial-value': '__replace__',
+				value: '__replace__',
+			},
+			[
+				el('option', {
+					value: '__replace__',
+					'data-profile-id': 'wh_repo_1',
+					'data-profile-label': 'Repo hook',
+					'data-profile-target': 'acme/plugin',
+					text: 'Replace "Repo hook" with a new value',
+				}),
+			]
+		);
+		const manualSecretInput = el('input', {
+			type: 'password',
+			name: 'ran_booster[secret]',
+			'data-webhook-secret-input': '',
+			'data-error-target': 'ran-booster-manual-webhook-secret-error',
+		});
+		const manualSecretError = el(
+			'p',
+			{ id: 'ran-booster-manual-webhook-secret-error', hidden: true },
+			[el('span')]
+		);
+		const manualToolRoot = el(
+			'div',
+			{
+				'data-ran-booster-manual-secret-editor': '',
+				'data-webhook-secret-tools': '',
+				hidden: false,
+			},
+			[
+				manualSecretInput,
+				manualSecretError,
+				el('button', {
+					type: 'button',
+					'data-webhook-secret-visibility': '',
+					'data-show-label': 'Show secret',
+					'data-hide-label': 'Hide secret',
+					hidden: true,
+				}),
+				el('button', {
+					type: 'button',
+					'data-copy-value-button': '',
+					disabled: true,
+				}),
+				el('span', { 'data-copy-value-status': '' }),
+				el('div', { 'data-ran-booster-manual-secret-actions': '' }),
+			]
+		);
+		const manualForm = el(
+			'form',
+			{
+				id: 'ran-booster-manual-webhook-secret-form',
+				'data-ran-booster-manual-secret-form': '',
+			},
+			[
+				manualErrorRegion,
+				el('input', {
+					type: 'hidden',
+					'data-ran-booster-manual-secret-id': '',
+					value: 'wh_repo_1',
+				}),
+				el('input', {
+					type: 'hidden',
+					'data-ran-booster-manual-secret-label': '',
+					value: 'Repo hook',
+				}),
+				el('input', {
+					type: 'hidden',
+					'data-ran-booster-manual-secret-target': '',
+					value: 'acme/plugin',
+				}),
+				manualSelect,
+				manualToolRoot,
+			]
+		);
+		manualCancelButton = el('button', {
+			type: 'button',
+			'data-ran-booster-manual-secret-cancel': '',
+			text: 'Cancel',
+		});
+		manualCloseButton = el('button', {
+			type: 'button',
+			'data-ran-booster-manual-setup-close': '',
+			hidden: true,
+			text: 'Close',
+		});
+		const manualFooter = el(
+			'div',
+			{ 'data-ran-booster-manual-setup-footer': '', hidden: true },
+			[
+				manualCancelButton,
+				el('button', {
+					type: 'submit',
+					'data-ran-booster-manual-secret-save': '',
+					text: 'Save webhook secret',
+				}),
+				manualCloseButton,
+			]
+		);
+		const manualContent = el(
+			'div',
+			{ 'data-ran-booster-manual-setup-content': '' },
+			[manualForm, manualFooter]
+		);
+		const manualSource = el(
+			'div',
+			{ 'data-ran-booster-manual-setup-source': '', class: 'hide-if-js' },
+			[manualContent]
+		);
+		const manualSection = el(
+			'section',
+			{ class: 'ran-booster-repository-webhook-section' },
+			[manualOpenButton, manualSource]
+		);
+		region.append(manualSection);
+	}
+
 	region.append(
 		accessTrigger,
 		accessEditTrigger,
@@ -1003,6 +1178,7 @@ function createHarness({
 		deleteModal,
 		webhookTrigger,
 		webhookEditTrigger,
+		webhookUnusedEditTrigger,
 		webhookModal
 	);
 	doc.body.appendChild(region);
@@ -1054,6 +1230,8 @@ function createHarness({
 		deleteConfirm,
 		webhookTrigger,
 		webhookEditTrigger,
+		webhookUnusedEditTrigger,
+		webhookInUseWarning,
 		webhookStorageSetupNote,
 		webhookModal,
 		webhookForm,
@@ -1068,6 +1246,11 @@ function createHarness({
 		webhookSecretInput,
 		webhookSecretError,
 		webhookGenerateButton,
+		manualOpenButton,
+		manualErrorRegion,
+		manualErrorPrimary,
+		manualCloseButton,
+		manualCancelButton,
 	};
 }
 
@@ -1705,4 +1888,62 @@ test('Replace credential with require_secret=1 requires a non-blank secret befor
 	const ordinaryEditSubmit = new Event('submit', { cancelable: true });
 	h.accessForm.dispatchEvent(ordinaryEditSubmit);
 	assert.equal(ordinaryEditSubmit.defaultPrevented, false);
+});
+
+test('webhook edit dialog shows pre-save Set up warning for in-use secrets, hides for unused/add, and allows blank secret on edit', () => {
+	const h = createHarness({ withDialogRuntime: true });
+
+	// Editing an in-use secret opens the shared Dialog, shows the pre-save warning, and allows keeping the saved secret blank.
+	h.webhookEditTrigger.dispatchEvent(
+		new Event('click', { cancelable: true })
+	);
+	assert.equal(h.renderRecord.contentSlot.contains(h.webhookForm), true);
+	assert.equal(h.webhookInUseWarning.hidden, false);
+	assert.equal(h.webhookSecretInput.required, false);
+	assert.equal(h.webhookLabelInput.value, 'Existing webhook');
+
+	const blankEditSubmit = new Event('submit', { cancelable: true });
+	h.webhookForm.dispatchEvent(blankEditSubmit);
+	assert.equal(blankEditSubmit.defaultPrevented, false);
+
+	// Closing resets the warning to hidden.
+	h.webhookCancel.dispatchEvent(new Event('click', { cancelable: true }));
+	assert.equal(h.webhookInUseWarning.hidden, true);
+
+	// Editing an unused secret keeps the pre-save warning hidden.
+	h.webhookUnusedEditTrigger.dispatchEvent(
+		new Event('click', { cancelable: true })
+	);
+	assert.equal(h.webhookInUseWarning.hidden, true);
+	h.webhookCancel.dispatchEvent(new Event('click', { cancelable: true }));
+
+	// Adding a new secret keeps the pre-save warning hidden.
+	h.webhookTrigger.dispatchEvent(new Event('click', { cancelable: true }));
+	assert.equal(h.webhookInUseWarning.hidden, true);
+});
+
+test('manual setup dialog source preserves server-rendered alert through hydration and first open, then clears on close', () => {
+	const alertText = 'Choose a managed repository for this webhook secret.';
+	const h = createHarness({
+		withDialogRuntime: true,
+		manualServerError: alertText,
+	});
+
+	// Hydration keeps the server-rendered alert intact inside the dialog source.
+	assert.equal(h.manualErrorRegion.hidden, false);
+	assert.equal(h.manualErrorPrimary.textContent, alertText);
+
+	// First open preserves the server-rendered alert inside the Manual setup dialog.
+	h.manualOpenButton.dispatchEvent(new Event('click', { cancelable: true }));
+	assert.equal(h.manualErrorRegion.hidden, false);
+	assert.equal(h.manualErrorPrimary.textContent, alertText);
+
+	// Closing clears the alert, and a subsequent reopen starts clean.
+	const activeRoot = h.renderRecord.mountedRoots.at(-1);
+	activeRoot.lastRootProps.onOpenChange(false);
+	assert.equal(h.manualErrorRegion.hidden, true);
+	assert.equal(h.manualErrorPrimary.textContent, '');
+
+	h.manualOpenButton.dispatchEvent(new Event('click', { cancelable: true }));
+	assert.equal(h.manualErrorRegion.hidden, true);
 });

@@ -316,8 +316,14 @@ class Database {
 			&& ! defined( 'RAN_BOOSTER_GITHUB_TOKEN' );
 		if ( $fresh ) {
 			$wpdb->last_error = '';
-			$query            = $wpdb->prepare( 'SELECT option_name FROM %i WHERE option_name LIKE %s LIMIT 1', $wpdb->options, $wpdb->esc_like( 'ran_booster_' ) . '%' );
-			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Identifiers and the LIKE pattern are prepared above.
+			$query            = $wpdb->prepare(
+				'SELECT option_name FROM %i WHERE option_name LIKE %s AND option_name NOT LIKE %s AND option_name NOT LIKE %s LIMIT 1',
+				$wpdb->options,
+				$wpdb->esc_like( 'ran_booster_' ) . '%',
+				$wpdb->esc_like( AtomicStorage::WEBHOOK_LOCK_PREFIX ) . '%',
+				$wpdb->esc_like( AtomicStorage::NOTICE_LOCK_PREFIX ) . '%'
+			);
+			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Identifiers and LIKE patterns are prepared above.
 			$existing_option = $wpdb->get_var( $query );
 			$fresh           = ! $this->identity_read_failed() && null === $existing_option;
 		}

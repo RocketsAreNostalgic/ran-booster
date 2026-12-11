@@ -107,17 +107,54 @@ final class SettingsStorageValidationTest extends TestCase {
 
 	public function test_recovery_state_preserves_reset_form_after_invalid_confirmation_on_missing_key_storage(): void {
 		$root      = sys_get_temp_dir() . '/ran-booster-storage-validation-' . bin2hex( random_bytes( 8 ) );
+		$wp_root   = $root . '/wordpress';
+		$config    = $wp_root . '/wp-config.php';
 		$base      = $root . '/.ran-booster';
 		$leaf      = $base . '/0123456789abcdef';
 		$candidate = $leaf . '/ran-booster-store.json';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create a disposable test directory for recovery_state() scanning.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable directories for recovery_state() ownership and scanning.
 		self::assertTrue( mkdir( $leaf, 0700, true ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable WordPress root for owned wp-config.php verification.
+		self::assertTrue( mkdir( $wp_root, 0700, true ) );
+		$canonical_root = realpath( $root );
+		self::assertIsString( $canonical_root );
+		$wp_root   = $canonical_root . '/wordpress';
+		$config    = $wp_root . '/wp-config.php';
+		$base      = $canonical_root . '/.ran-booster';
+		$leaf      = $base . '/0123456789abcdef';
+		$candidate = $leaf . '/ran-booster-store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed disposable wp-config.php for owned automatic definition verification.
+		self::assertNotFalse( file_put_contents( $config, "<?php\n/* That's all, stop editing! Happy publishing. */\n" ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set required 0600 permissions on disposable wp-config.php.
+		self::assertTrue( chmod( $config, 0600 ) );
+		( new \RAN\Secrets\WpConfigSecretsPathWriter() )->write( $config, $candidate );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create a disposable ciphertext fixture for recovery_state().
 		self::assertNotFalse( file_put_contents( $candidate, 'encrypted-canary' ) );
 		try {
 			$secrets = $this->createMock( SecretsFile::class );
 			$secrets->method( 'can_reset_orphaned_ciphertext_at' )->with( $candidate )->willReturn( true );
-			$provisioner = new SecretsStorageProvisioner( secrets: $secrets );
+			$provisioner = new class( $secrets, $wp_root, $config, $base ) extends SecretsStorageProvisioner {
+				public function __construct(
+					SecretsFile $secrets,
+					private readonly string $wp_root,
+					private readonly string $config,
+					private readonly string $auto_base
+				) {
+					parent::__construct( secrets: $secrets );
+				}
+
+				protected function wordpress_root(): string {
+					return $this->wp_root;
+				}
+
+				protected function included_files(): array {
+					return array( $this->config );
+				}
+
+				protected function expected_automatic_storage_base(): string {
+					return $this->auto_base;
+				}
+			};
 
 			$invalid_result = SecretsStorageProvisioningResult::storage_needs_attention(
 				$candidate,
@@ -131,11 +168,13 @@ final class SettingsStorageValidationTest extends TestCase {
 			self::assertSame( 'reset_available', $recovery['state'] );
 			self::assertSame( SecretsStorageProvisioner::RESET_CONFIRMATION, $recovery['confirmation'] );
 		} finally {
-			if ( file_exists( $candidate ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up disposable test fixture.
-				unlink( $candidate );
+			foreach ( array( $candidate, $config, $config . '.ran-booster.lock' ) as $file ) {
+				if ( file_exists( $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up disposable test fixture.
+					unlink( $file );
+				}
 			}
-			foreach ( array( $leaf, $base, $root ) as $directory ) {
+			foreach ( array( $leaf, $base, $wp_root, $canonical_root ) as $directory ) {
 				if ( is_dir( $directory ) ) {
 					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up disposable test directory.
 					rmdir( $directory );

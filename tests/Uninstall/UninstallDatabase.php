@@ -120,6 +120,22 @@ final class UninstallDatabase extends \RAN\Storage\SchemaConnection {
 			$name = stripslashes( $matches[2] );
 			return array_key_exists( $name, $options ) ? array( (object) array( 'option_name' => $name ) ) : array();
 		}
+		if ( preg_match( '/^SELECT option_value FROM `([^`]+)` WHERE option_name = \'([^\']+)\'$/', $query, $matches ) === 1
+			&& $matches[1] === $this->options
+		) {
+			$option_name = stripslashes( $matches[2] );
+			return array_key_exists( $option_name, $options )
+				? array( (object) array( 'option_value' => maybe_serialize( $options[ $option_name ] ) ) )
+				: array();
+		}
+		if ( preg_match( '/^SELECT autoload FROM `([^`]+)` WHERE option_name = \'([^\']+)\'$/', $query, $matches ) === 1
+			&& $matches[1] === $this->options
+		) {
+			$option_name = stripslashes( $matches[2] );
+			return array_key_exists( $option_name, $options )
+				? array( (object) array( 'autoload' => 'off' ) )
+				: array();
+		}
 		if ( preg_match( '/^SELECT option_value FROM `([^`]+)` WHERE option_name = \'([^\']+)\' AND CAST\(option_name AS BINARY\) = CAST\(\'([^\']+)\' AS BINARY\) LIMIT 1$/', $query, $matches ) === 1
 			&& $matches[1] === $this->options
 			&& $matches[2] === $matches[3]

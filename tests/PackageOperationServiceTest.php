@@ -2663,7 +2663,7 @@ final class PackageOperationServiceTest extends TestCase {
 
 	/** @return iterable<string, array{string}> */
 	public static function check_refusal_codes(): iterable {
-		foreach ( array( 'deployment_file_mods_disabled', 'policy_blocked', 'deployment_snapshot_changed', 'deployment_release_source_blocked' ) as $code ) {
+		foreach ( array( 'deployment_file_mods_disabled', 'policy_blocked', 'deployment_snapshot_changed', 'deployment_release_source_blocked', 'provider_unregistered', 'archive_limit_invalid' ) as $code ) {
 			yield $code => array( $code );
 		}
 	}
@@ -2677,6 +2677,7 @@ final class PackageOperationServiceTest extends TestCase {
 		self::assertFalse( $dashboard->post_package_operation( 'update-plugin', $this->input( 'update-plugin' ) ) );
 		self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'] );
 		self::assertCount( 1, $dashboard->messages );
+		self::assertSame( 'ran_booster_refused_' . $code, $dashboard->messages[0]['code'] );
 		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( $code ), $dashboard->messages[0]['message'] );
 		self::assertStringNotContainsString( 'Internal detail', $dashboard->messages[0]['message'] );
 		self::assertStringNotContainsString( 'ran_booster_manual_action_failed', $dashboard->messages[0]['message'] );
@@ -2686,6 +2687,22 @@ final class PackageOperationServiceTest extends TestCase {
 		$generic        = $this->dashboard( $other );
 		self::assertFalse( $generic->post_package_operation( 'update-plugin', $this->input( 'update-plugin' ) ) );
 		self::assertStringContainsString( 'Reference: ran_booster_manual_action_failed.', $generic->messages[0]['message'] );
+		self::assertStringNotContainsString( 'Internal detail', $generic->messages[0]['message'] );
+		unset( $GLOBALS['ran_booster_test_status_header'] );
+	}
+
+	public function test_a_multisite_refusal_at_perform_shows_its_closed_copy_without_raw_exception_text(): void {
+		$coordinator          = new OperationCoordinator();
+		$coordinator->failure = \RAN\Runtime\UnsupportedRuntimeException::multisite();
+		$dashboard            = $this->dashboard( $coordinator );
+
+		self::assertFalse( $dashboard->post_package_operation( 'update-plugin', $this->input( 'update-plugin' ) ) );
+		self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'] );
+		self::assertCount( 1, $dashboard->messages );
+		self::assertSame( 'ran_booster_refused_deployment_multisite_unsupported', $dashboard->messages[0]['code'] );
+		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'deployment_multisite_unsupported' ), $dashboard->messages[0]['message'] );
+		self::assertStringNotContainsString( 'ran_booster_manual_action_failed', $dashboard->messages[0]['message'] );
+		self::assertStringNotContainsString( 'Booster managed operations are unavailable', $dashboard->messages[0]['message'] );
 		unset( $GLOBALS['ran_booster_test_status_header'] );
 	}
 

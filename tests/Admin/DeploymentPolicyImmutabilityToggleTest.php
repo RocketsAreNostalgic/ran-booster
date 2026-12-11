@@ -131,7 +131,11 @@ final class DeploymentPolicyImmutabilityToggleTest extends TestCase {
 				$html
 			);
 		}
-		self::assertStringContainsString( 'Automatic won&#039;t install v1.4.0: the release isn&#039;t immutable.', $html );
+		$expected_message = true === ( $release_summary['publication_immutable'] ?? null )
+			&& false === ( $release_summary['provenance_verified'] ?? null )
+			? 'Automatic won&#039;t install v1.4.0: the release provenance isn&#039;t verified.'
+			: 'Automatic won&#039;t install v1.4.0: the release isn&#039;t immutable.';
+		self::assertStringContainsString( $expected_message, $html );
 	}
 
 	/** @return iterable<string, array{string, array<string, mixed>, bool, bool}> */
@@ -150,7 +154,7 @@ final class DeploymentPolicyImmutabilityToggleTest extends TestCase {
 			'disabled',
 			array(
 				'release_version'       => 'v1.4.0',
-				'publication_immutable' => null,
+				'publication_immutable' => true,
 				'provenance_verified'   => false,
 			),
 			true,

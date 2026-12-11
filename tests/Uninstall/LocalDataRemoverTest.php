@@ -2018,6 +2018,121 @@ final class LocalDataRemoverTest extends TestCase {
 		self::assertSame( 'unrelated-notice-case', $GLOBALS['ran_booster_uninstall_options'][ $uppercase_notice ] );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_uninstall_cleans_leftover_ephemeral_cas_lease_options_byte_exact_and_evicts_cache(): void {
+		$webhook_lock  = \RAN\Storage\AtomicStorage::WEBHOOK_LOCK_PREFIX . str_repeat( 'a', 32 );
+		$notice_lock   = \RAN\Storage\AtomicStorage::NOTICE_LOCK_PREFIX . str_repeat( 'b', 32 );
+		$upper_webhook = strtoupper( \RAN\Storage\AtomicStorage::WEBHOOK_LOCK_PREFIX ) . 'other';
+		$upper_notice  = strtoupper( \RAN\Storage\AtomicStorage::NOTICE_LOCK_PREFIX ) . 'other';
+		$GLOBALS['ran_booster_uninstall_options'][ $webhook_lock ]  = '1796212920|' . str_repeat( 'c', 32 );
+		$GLOBALS['ran_booster_uninstall_options'][ $notice_lock ]   = '1796212920|' . str_repeat( 'd', 32 );
+		$GLOBALS['ran_booster_uninstall_options'][ $upper_webhook ] = 'keep-upper-webhook';
+		$GLOBALS['ran_booster_uninstall_options'][ $upper_notice ]  = 'keep-upper-notice';
+		$GLOBALS['ran_booster_uninstall_options']['unrelated_opt']  = 'keep';
+		$GLOBALS['ran_booster_uninstall_cache_deletes']             = array();
+
+		$database = new class( $this->database ) extends \RAN\Storage\SchemaConnection {
+			public string $prefix;
+			public string $base_prefix;
+			public string $options;
+			public string $sitemeta;
+			public string $usermeta;
+
+			public function __construct( private readonly UninstallDatabase $inner ) {
+				$this->prefix      = $inner->prefix;
+				$this->base_prefix = $inner->base_prefix;
+				$this->options     = $inner->options;
+				$this->sitemeta    = $inner->sitemeta;
+				$this->usermeta    = $inner->usermeta;
+			}
+
+			public function query( string $query ): int|bool {
+				if ( 1 === preg_match( "/^DELETE FROM `wp_options` WHERE option_name LIKE '([^']+)%' AND CAST\\(option_name AS BINARY\\) LIKE CAST\\('([^']+)%' AS BINARY\\)$/", $query, $matches )
+					&& $matches[1] === $matches[2] ) {
+					$this->inner->writes[] = $query;
+					if ( null !== $this->inner->failure_contains && str_contains( $query, $this->inner->failure_contains ) ) {
+						return false;
+					}
+					$prefix  = str_replace( array( '\\_', '\\%', '\\\\' ), array( '_', '%', '\\' ), stripslashes( $matches[1] ) );
+					$deleted = 0;
+					foreach ( array_keys( $GLOBALS['ran_booster_uninstall_options'] ) as $option_name ) {
+						if ( is_string( $option_name ) && str_starts_with( $option_name, $prefix ) ) {
+							unset( $GLOBALS['ran_booster_uninstall_options'][ $option_name ] );
+							++$deleted;
+						}
+					}
+
+					return $deleted;
+				}
+
+				return $this->inner->query( $query );
+			}
+
+			public function get_charset_collate(): string {
+				return $this->inner->get_charset_collate();
+			}
+
+			public function esc_like( string $value ): string {
+				return $this->inner->esc_like( $value );
+			}
+
+			public function prepare( string $query, mixed ...$arguments ): mixed {
+				return $this->inner->prepare( $query, ...$arguments );
+			}
+
+			public function get_var( string $query ): mixed {
+				return $this->inner->get_var( $query );
+			}
+
+			public function get_row( string $query ): mixed {
+				return $this->inner->get_row( $query );
+			}
+
+			public function get_results( string $query ): mixed {
+				return $this->inner->get_results( $query );
+			}
+		};
+
+		$remover = new TestableLocalDataRemover(
+			$this->secrets( null ),
+			new TemporaryDebugCapture( null ),
+			$this->createStub( WpConfigSecretsPathWriter::class ),
+			$database,
+			null
+		);
+		$remover->remove();
+
+		self::assertArrayNotHasKey( $webhook_lock, $GLOBALS['ran_booster_uninstall_options'] );
+		self::assertArrayNotHasKey( $notice_lock, $GLOBALS['ran_booster_uninstall_options'] );
+		self::assertSame( 'keep-upper-webhook', $GLOBALS['ran_booster_uninstall_options'][ $upper_webhook ] );
+		self::assertSame( 'keep-upper-notice', $GLOBALS['ran_booster_uninstall_options'][ $upper_notice ] );
+		self::assertSame( 'keep', $GLOBALS['ran_booster_uninstall_options']['unrelated_opt'] );
+		self::assertContains(
+			array(
+				'key'   => 'alloptions',
+				'group' => 'options',
+			),
+			$GLOBALS['ran_booster_uninstall_cache_deletes']
+		);
+		self::assertContains(
+			array(
+				'key'   => 'notoptions',
+				'group' => 'options',
+			),
+			$GLOBALS['ran_booster_uninstall_cache_deletes']
+		);
+
+		// Failure during ephemeral lock prefix cleanup aborts uninstall cleanly.
+		$this->database->failure_contains = $this->database->esc_like( \RAN\Storage\AtomicStorage::WEBHOOK_LOCK_PREFIX ) . '%';
+		try {
+			$remover->remove();
+			self::fail( 'Failed ephemeral lock cleanup must abort uninstall.' );
+		} catch ( RuntimeException $failure ) {
+			self::assertSame( 'Booster options could not be removed.', $failure->getMessage() );
+		}
+	}
+
 	/** @return SecretsFile&\PHPUnit\Framework\MockObject\Stub */
 	private function secrets( ?string $path ): SecretsFile {
 		$secrets = $this->createStub( SecretsFile::class );

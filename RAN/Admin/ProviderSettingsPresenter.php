@@ -1997,7 +1997,7 @@ final readonly class ProviderSettingsPresenter {
 			'webhook_summary'                   => $summaries['webhook'],
 			'credential_list'                   => $credential_list,
 			'webhook_list'                      => $webhook_list,
-			'webhook_rotation_notice'           => 'signing-secrets' === $provider_view ? $this->rotation_notice( $webhook_rows, $data, $provider_code, $provider_label, $managed_webhooks ) : null,
+			'webhook_rotation_notice'           => in_array( $provider_view, array( 'signing-secrets', 'overview' ), true ) ? $this->rotation_notice( $webhook_rows, $data, $provider_code, $provider_label, $managed_webhooks ) : null,
 			'credential_sort_urls'              => $urls['credentials']['sort'],
 			'webhook_sort_urls'                 => $urls['secrets']['sort'],
 			'credential_pagination'             => $urls['credentials']['pagination'],
@@ -2399,7 +2399,7 @@ final readonly class ProviderSettingsPresenter {
 				'delete_confirmation_title'  => __( 'Delete webhook secret', 'ran-booster' ),
 				'delete_confirmation_action' => __( 'Delete', 'ran-booster' ),
 				'status_key'                 => ! $refused && ! empty( $profile['configured'] ) && ! empty( $usage['available'] ) && empty( $profile['retired'] ) ? 'ready' : 'attention',
-				'search_value'               => strtolower( implode( ' ', array( $label, $scope, $target, $usage_label, 0 === $usage_total ? __( 'Not used', 'ran-booster' ) : '', $health ) ) ),
+				'search_value'               => strtolower( implode( ' ', array( $label, $scope, $target, $usage_label, $health ) ) ),
 			);
 		}
 
@@ -2407,7 +2407,8 @@ final readonly class ProviderSettingsPresenter {
 	}
 
 	/**
-	 * Give each secret the Branch repositories whose pushes it may sign (#1454).
+	 * Give each secret the Branch repositories whose pushes it may sign (#1454)
+	 * and mark any configured secret covering no Branch repository as unused (#1508).
 	 * A repository links to its Push-to-Deploy card only when exactly one live,
 	 * openable repository row matches it; otherwise it is listed as plain text.
 	 *
@@ -2416,29 +2417,48 @@ final readonly class ProviderSettingsPresenter {
 	 * @return list<array<string,mixed>>
 	 */
 	private function with_push_repositories( array $rows, array $data, bool $managed ): array {
-		$readiness = is_array( $data['webhook_assistance_readiness']['repositories'] ?? null ) ? $data['webhook_assistance_readiness']['repositories'] : array();
-		$live      = array();
+		$readiness_projection = $data['webhook_assistance_readiness'] ?? null;
+		$readiness_reasons    = is_array( $readiness_projection ) && is_array( $readiness_projection['site']['reason_codes'] ?? null )
+			? $readiness_projection['site']['reason_codes']
+			: array();
+		$coverage_available   = is_array( $readiness_projection )
+			&& is_array( $readiness_projection['repositories'] ?? null )
+			&& array() === array_intersect( $readiness_reasons, array( 'database_unavailable', 'managed_packages_unavailable' ) );
+		$readiness            = $coverage_available ? $readiness_projection['repositories'] : array();
+		$live                 = array();
 		foreach ( is_array( $data['repository_table_rows'] ?? null ) ? $data['repository_table_rows'] : array() as $repository ) {
 			if ( is_array( $repository ) && is_string( $repository['detail_url'] ?? null ) && '' !== $repository['detail_url'] && empty( $repository['historical'] ) ) {
 				$live[ WebhookReadiness::repository_key( (string) ( $repository['repository'] ?? '' ) ) ][] = $repository;
 			}
 		}
-		$default_card = $managed ? 'ran-booster-repository-webhook-automation-heading' : 'ran-booster-repository-webhook-heading';
+		$default_card   = $managed ? 'ran-booster-repository-webhook-automation-heading' : 'ran-booster-repository-webhook-heading';
+		$not_used_token = strtolower( __( 'Not used', 'ran-booster' ) );
 		foreach ( $rows as $index => $row ) {
+			$covered                             = $coverage_available ? WebhookReadiness::covered_repositories( $readiness, $row ) : array();
 			$rows[ $index ]['push_repositories'] = array_map(
-				static function ( array $covered ) use ( $live, $default_card ): array {
-					$matches = $live[ WebhookReadiness::repository_key( $covered['repository'] ) ] ?? array();
-					$match   = 1 === count( $matches ) && null !== $covered['repository_id'] && ( $matches[0]['repository_id'] ?? null ) === $covered['repository_id'] ? $matches[0] : null;
+				static function ( array $covered_repository ) use ( $live, $default_card ): array {
+					$matches = $live[ WebhookReadiness::repository_key( $covered_repository['repository'] ) ] ?? array();
+					$match   = 1 === count( $matches ) && null !== $covered_repository['repository_id'] && ( $matches[0]['repository_id'] ?? null ) === $covered_repository['repository_id'] ? $matches[0] : null;
 					// An incomplete package inventory replaces the Push-to-Deploy card with its own panel.
 					$card = 0 < (int) ( $match['package_summaries_omitted'] ?? 0 ) ? 'ran-booster-repository-incomplete-inventory-heading' : $default_card;
 
 					return array(
-						'repository' => $covered['repository'],
+						'repository' => $covered_repository['repository'],
 						'url'        => null === $match ? null : $match['detail_url'] . '#' . $card,
 					);
 				},
-				WebhookReadiness::covered_repositories( $readiness, $row )
+				$covered
 			);
+			$usage_available                     = is_array( $row['usage'] ?? null ) && ! empty( $row['usage']['available'] );
+			$not_used                            = ! empty( $row['configured'] ) && (
+				$coverage_available
+					? array() === $covered
+					: ( null === $readiness_projection && $usage_available && 0 === (int) ( $row['usage']['total'] ?? 0 ) )
+			);
+			$rows[ $index ]['not_used']          = $not_used;
+			if ( $not_used ) {
+				$rows[ $index ]['search_value'] = trim( (string) ( $rows[ $index ]['search_value'] ?? '' ) . ' ' . $not_used_token );
+			}
 		}
 
 		return $rows;
@@ -2553,8 +2573,13 @@ final readonly class ProviderSettingsPresenter {
 						&& ( '' === $state['scope'] || ( $row['scope_key'] ?? null ) === $state['scope'] );
 					}
 
+					$matches_status = '' === $state['status']
+						|| ( 'not_used' === $state['status']
+							? ! empty( $row['not_used'] )
+							: ( $row['status_key'] ?? null ) === $state['status'] );
+
 					return ( '' === $state['scope'] || ( $row['scope'] ?? null ) === $state['scope'] )
-					&& ( '' === $state['status'] || ( $row['status_key'] ?? null ) === $state['status'] );
+						&& $matches_status;
 				}
 			)
 		);

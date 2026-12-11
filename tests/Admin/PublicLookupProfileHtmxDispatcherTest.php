@@ -43,14 +43,27 @@ final class PublicLookupProfileHtmxDispatcherTest extends TestCase {
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
 		$this->original_database = $GLOBALS['wpdb'] ?? null;
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Install or restore the isolated test-owned database connection for the real advisory lock.
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Install or restore the isolated test-owned database connection for real CAS writes.
 		$GLOBALS['wpdb']           = new class() {
-			public string $options = 'wp_options';
-			public function prepare( string $query, string $name ): string {
-				return $query . $name;
+			public string $options    = 'wp_options';
+			public string $last_error = '';
+			public ?string $stored    = null;
+			/** @return array{string, list<mixed>} */
+			public function prepare( string $query, mixed ...$args ): array {
+				return array( $query, array_values( $args ) );
 			}
-			public function get_var( string $query ): string {
-				return str_starts_with( $query, 'SELECT ' ) ? '1' : '0';
+			/** @param array{string, list<mixed>} $prepared */
+			public function query( array $prepared ): int {
+				[$sql, $args] = $prepared;
+				if ( str_starts_with( $sql, 'INSERT IGNORE' ) && null === $this->stored ) {
+					$this->stored = is_string( $args[2] ?? null ) ? $args[2] : null;
+					return 1;
+				}
+				if ( str_starts_with( $sql, 'UPDATE' ) && ( $args[3] ?? null ) === $this->stored ) {
+					$this->stored = is_string( $args[1] ?? null ) ? $args[1] : null;
+					return 1;
+				}
+				return 0;
 			}
 		};
 		$_POST                     = array(
@@ -323,14 +336,20 @@ final class HtmxPublicLookupTestController extends ProviderProfileAdminControlle
 	}
 }
 
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Explicit option seam exercises the real evidence mutation lock through the controller.
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Explicit option seam exercises real wp_options CAS writes through the controller.
 final class HtmxLookupEvidenceStore extends RepositoryBranchCheckEvidenceStore {
 	/** @var array<string, mixed> */
 	public array $records = array();
-	protected function read_option(): array {
-		return $this->records;
+	protected function read_option(): mixed {
+		$wpdb = $GLOBALS['wpdb'] ?? null;
+		$raw  = is_object( $wpdb ) && property_exists( $wpdb, 'stored' ) ? $wpdb->stored : null;
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Decodes only this fixture-owned stored snapshot.
+		return is_string( $raw ) ? unserialize( $raw, array( 'allowed_classes' => false ) ) : null;
 	}
-	protected function write_option( array $records ): bool {
+	protected function write_option( mixed $expected, array $records ): bool {
+		if ( ! parent::write_option( $expected, $records ) ) {
+			return false;
+		}
 		$this->records = $records;
 		return true;
 	}

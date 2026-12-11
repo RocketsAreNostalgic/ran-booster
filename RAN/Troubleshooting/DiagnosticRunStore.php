@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Troubleshooting;
 
+use RAN\Storage\AtomicStorage;
 use RuntimeException;
 use Throwable;
 
@@ -191,17 +192,7 @@ class DiagnosticRunStore {
 	}
 
 	protected function compare_and_swap( ?string $expected, string $replacement ): bool {
-		global $wpdb;
-		$written = null === $expected
-			? $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO %i (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $wpdb->options, self::OPTION_NAME, $replacement ) ) // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic creation of the one nonautoload diagnostic-input option.
-			: $wpdb->query( $wpdb->prepare( 'UPDATE %i SET option_value = %s WHERE option_name = %s AND CAST(option_value AS BINARY) = CAST(%s AS BINARY)', $wpdb->options, $replacement, self::OPTION_NAME, $expected ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Exact raw-value comparison preserves concurrent completions.
-		if ( 1 !== $written || '' !== (string) $wpdb->last_error ) {
-			return false;
-		}
-		wp_cache_delete( self::OPTION_NAME, 'options' );
-		wp_cache_delete( 'alloptions', 'options' );
-		wp_cache_delete( 'notoptions', 'options' );
-		return true;
+		return AtomicStorage::compare_and_swap_raw_option( self::OPTION_NAME, $expected, $replacement );
 	}
 
 	/** @return array<string,StoredRun> */

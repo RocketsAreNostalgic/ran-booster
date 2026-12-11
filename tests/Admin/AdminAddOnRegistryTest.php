@@ -202,21 +202,7 @@ final class AdminAddOnRegistryTest extends TestCase {
 		);
 
 		$registry = new AdminAddOnRegistry( 17 );
-		try {
-			do_action( 'ran_booster_register_admin_tabs', $registry );
-		} catch ( \Throwable $failure ) {
-			\RAN\Logging\BoosterLogger::log_exception(
-				'add-on tab registration listener failed',
-				$failure,
-				array(
-					'source' => 'admin',
-					'step'   => 'add_on_tab_registration',
-					'event'  => 'ran_booster_register_admin_tabs',
-				)
-			);
-		} finally {
-			$registry->seal();
-		}
+		$registry->dispatch_registration();
 
 		self::assertSame( array( $healthy ), $registry->all() );
 		self::assertSame( $healthy, $registry->get( 'healthy' ) );

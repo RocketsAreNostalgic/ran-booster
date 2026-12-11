@@ -6,6 +6,7 @@ namespace RAN\Admin;
 
 use LogicException;
 use RAN\Logging\BoosterLogger;
+use Throwable;
 
 /**
  * One-request registry for trusted add-on dashboard tabs.
@@ -67,6 +68,31 @@ final class AdminAddOnRegistry {
 		$this->add_on_slugs[ $tab->add_on_slug() ] = true;
 
 		return true;
+	}
+
+	/**
+	 * Run the native WordPress tab-registration hook inside a fail-closed boundary and always seal the registry.
+	 *
+	 * Per-tab validation errors (API version, duplicate key/slug, unapproved facade) fail closed in register()
+	 * without interrupting sibling add-ons. Uncaught listener Throwables are caught, logged with bounded metadata,
+	 * and leave already-registered tabs intact while preserving native WordPress do_action() dispatch semantics.
+	 */
+	public function dispatch_registration(): void {
+		try {
+			do_action( 'ran_booster_register_admin_tabs', $this );
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'add-on tab registration listener failed',
+				$failure,
+				array(
+					'source' => 'admin',
+					'step'   => 'add_on_tab_registration',
+					'event'  => 'ran_booster_register_admin_tabs',
+				)
+			);
+		} finally {
+			$this->seal();
+		}
 	}
 
 	public function seal(): void {

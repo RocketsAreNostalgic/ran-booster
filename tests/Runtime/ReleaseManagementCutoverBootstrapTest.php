@@ -136,10 +136,7 @@ final class ReleaseManagementCutoverBootstrapTest extends TestCase {
 		self::assertStringContainsString( 'RAN Booster Add-on API 17 conflicts with an existing API version marker.', $bootstrap );
 		self::assertStringNotContainsString( "RAN_BOOSTER_ADDON_API_VERSION', 15", $bootstrap );
 		self::assertStringContainsString( '$add_on_registry = new AdminAddOnRegistry( RAN_BOOSTER_ADDON_API_VERSION );', $bootstrap );
-		self::assertMatchesRegularExpression(
-			'/try\s*\{\s*do_action\(\s*\'ran_booster_register_admin_tabs\',\s*\$add_on_registry\s*\);\s*\}\s*catch\s*\(\s*Throwable\s+\$failure\s*\).*?finally\s*\{\s*\$add_on_registry->seal\(\);\s*\}/s',
-			$bootstrap
-		);
+		self::assertStringContainsString( '$add_on_registry->dispatch_registration();', $bootstrap );
 	}
 
 	public function test_uninstall_retains_no_retired_workflow_bot_state_references(): void {

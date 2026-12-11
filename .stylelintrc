@@ -17,6 +17,24 @@
 			{
 				"except": ["after-single-line-comment", "first-nested"]
 			}
+		],
+		"declaration-no-important": [
+			true,
+			{
+				"severity": "warning"
+			}
+		],
+		"max-nesting-depth": [
+			3,
+			{
+				"severity": "warning"
+			}
+		],
+		"selector-max-id": [
+			0,
+			{
+				"severity": "warning"
+			}
 		]
 	}
 }

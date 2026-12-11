@@ -178,7 +178,121 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertStringNotContainsString( 'ran-booster-credential-editor', $html );
 		self::assertStringNotContainsString( 'save-access-profile', $html );
 		self::assertStringNotContainsString( 'delete-access-profile', $html );
+		self::assertStringNotContainsString( 'swap-access-profile', $html );
+		self::assertStringNotContainsString( 'ran-booster-open-swap-credential-modal', $html );
+		self::assertStringNotContainsString( 'Replace token', $html );
 		self::assertStringContainsString( 'ran-booster-credential-search', $html );
+	}
+
+	public function test_credentials_view_renders_replace_token_on_expired_rows_and_swap_consumers_only_when_eligible_and_authorized(): void {
+		$credentials = array(
+			array(
+				'id'            => 'expired_cred',
+				'label'         => 'Expired PAT',
+				'kind'          => 'api-key',
+				'configuration' => array( 'tenant' => 'acme' ),
+				'source'        => 'file',
+				'immutable'     => false,
+				'configured'    => true,
+			),
+			array(
+				'id'            => 'healthy_cred',
+				'label'         => 'Healthy PAT',
+				'kind'          => 'api-key',
+				'configuration' => array( 'tenant' => 'acme' ),
+				'source'        => 'file',
+				'immutable'     => false,
+				'configured'    => true,
+			),
+		);
+
+		$html  = $this->render_provider(
+			'credentials',
+			$credentials,
+			array(),
+			adjust: static function ( array $data ): array {
+				foreach ( $data['credential_profiles'] as &$profile ) {
+					if ( 'expired_cred' === $profile['id'] ) {
+						$profile['expiry_status']         = array(
+							'stage'       => 'expired',
+							'badge_tone'  => 'error',
+							'badge_label' => 'Expired 2026-01-01',
+						);
+						$profile['usage']                 = array(
+							'available' => true,
+							'total'     => 2,
+							'packages'  => array(
+								array(
+									'type'         => 'plugin',
+									'identifier'   => 'acme/plugin.php',
+									'display_name' => 'Acme Plugin',
+									'installed'    => true,
+									'edit_url'     => null,
+								),
+							),
+						);
+						$profile['public_lookup_default'] = true;
+					} else {
+						$profile['expiry_status']         = array(
+							'stage'       => 'future',
+							'badge_tone'  => 'neutral',
+							'badge_label' => 'Expires 2027-12-01',
+						);
+						$profile['usage']                 = array(
+							'available' => true,
+							'total'     => 0,
+							'packages'  => array(),
+						);
+						$profile['public_lookup_default'] = false;
+					}
+				}
+				unset( $profile );
+
+				return $data;
+			}
+		);
+		$xpath = $this->xpath( $html );
+
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//a[@data-require-secret="1" and @data-id="expired_cred" and normalize-space(.)="Replace token"])' ) );
+		self::assertStringContainsString( 'replace_credential=expired_cred', (string) $xpath->evaluate( 'string(//a[@data-require-secret="1"]/@href)' ) );
+		self::assertStringContainsString( 'require_secret=1', (string) $xpath->evaluate( 'string(//a[@data-require-secret="1"]/@href)' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//a[@data-require-secret="1" and @data-id="healthy_cred"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//a[contains(@class,"ran-booster-open-swap-credential-modal") and @data-id="expired_cred" and normalize-space(.)="Swap consumers"])' ) );
+		self::assertStringContainsString( 'ran_booster_confirm=swap-credential', (string) $xpath->evaluate( 'string(//a[contains(@class,"ran-booster-open-swap-credential-modal")]/@href)' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//a[contains(@class,"ran-booster-open-swap-credential-modal") and @data-id="healthy_cred"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-swap-access-modal"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-delete-access-transfer-public-lookup"])' ) );
+
+		// Without CredentialAuthority (activate_plugins=false), Replace token, Swap consumers, and credential modals are omitted.
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'activate_plugins' => false );
+		try {
+			$unauthorized_html = $this->render_provider(
+				'credentials',
+				$credentials,
+				array(),
+				adjust: static function ( array $data ): array {
+					$data['credential_profiles'][0]['expiry_status'] = array(
+						'stage'       => 'expired',
+						'badge_tone'  => 'error',
+						'badge_label' => 'Expired 2026-01-01',
+					);
+					$data['credential_profiles'][0]['usage']         = array(
+						'available' => true,
+						'total'     => 2,
+						'packages'  => array(),
+					);
+
+					return $data;
+				}
+			);
+			self::assertStringNotContainsString( 'Replace token', $unauthorized_html );
+			self::assertStringNotContainsString( 'Swap consumers', $unauthorized_html );
+			self::assertStringNotContainsString( 'id="ran-booster-swap-access-modal"', $unauthorized_html );
+			self::assertStringNotContainsString( 'id="ran-booster-credential-editor"', $unauthorized_html );
+			self::assertStringNotContainsString( 'id="ran-booster-delete-access-modal"', $unauthorized_html );
+		} finally {
+			unset( $GLOBALS['ran_booster_test_capabilities'] );
+		}
 	}
 
 	public function test_signing_secrets_view_disables_mutations_while_keeping_read_only_list_and_constant_labels(): void {

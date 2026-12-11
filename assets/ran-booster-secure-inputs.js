@@ -374,6 +374,7 @@
 		if (
 			![
 				'core:save-access-profile',
+				'core:swap-access-profile',
 				'core:delete-access-profile',
 				'core:save-webhook-profile',
 				'core:delete-webhook-profile',
@@ -1220,6 +1221,25 @@
 		return errors;
 	}
 
+	function validateSwapCredentialForm(form) {
+		const errors = [];
+		const replacement = form.elements['ran_booster[replacement_id]'];
+		if (
+			replacement &&
+			!replacement.disabled &&
+			replacement.value.trim() === ''
+		) {
+			errors.push({
+				control: replacement,
+				message: __(
+					'Choose a replacement credential before swapping.',
+					'ran-booster'
+				),
+			});
+		}
+		return errors;
+	}
+
 	function bindFieldErrorValidation(form, errorId, validate) {
 		if (!form || form.dataset?.ranBoosterValidationBound === 'true') {
 			return;
@@ -1334,21 +1354,29 @@
 						return;
 					}
 					const id = button.getAttribute('data-id') || '';
+					const requireSecret =
+						id !== '' &&
+						button.getAttribute('data-require-secret') === '1';
 					const destination = button.href;
 					const switchIdentity = (
 						deferred = false,
 						confirmed = false
 					) => {
+						const currentRequireSecret =
+							form.elements['ran_booster[require_secret]']
+								?.value === '1';
 						if (
 							(deferred ||
 								confirmed ||
 								typeof window.ranBoosterOpenDialog ===
 									'function') &&
 							(form.elements['ran_booster[id]'].value !== id ||
+								currentRequireSecret !== requireSecret ||
 								(!dirty && editor.hidden))
 						) {
 							if (
 								form.elements['ran_booster[id]'].value !== id ||
+								currentRequireSecret !== requireSecret ||
 								id === ''
 							) {
 								const error = form.querySelector(
@@ -1386,9 +1414,10 @@
 						}
 						const replacing =
 							id !== '' &&
-							new URL(window.location.href).searchParams.get(
-								'replace_credential'
-							) === id;
+							(requireSecret ||
+								new URL(window.location.href).searchParams.get(
+									'replace_credential'
+								) === id);
 						try {
 							dialog = window.ranBoosterOpenDialog(button, form, {
 								title: editor.querySelector(
@@ -1555,10 +1584,50 @@
 		}
 		const footer = form.querySelector('[data-dialog-footer]');
 		const cancel = footer?.querySelector('[data-delete-credential-cancel]');
+		const replacementSelect = form.querySelector(
+			'[data-delete-credential-replacement]'
+		);
+		const transferField = form.querySelector(
+			'[data-delete-credential-public-transfer]'
+		);
+		const transferInput = form.querySelector(
+			'[data-delete-credential-public-transfer-input]'
+		);
+		const publicDefaultMessage = form.querySelector(
+			'[data-delete-credential-public-default]'
+		);
 		let dialog = null;
 		let activeTrigger = null;
 		let activeTitle = __('Delete repository credential?', 'ran-booster');
 		let pendingAlertSubmit = false;
+
+		const syncDeletePublicLookupTransfer = () => {
+			const isPublicDefault = modal.dataset?.publicLookupDefault === '1';
+			const target = replacementSelect?.value || '';
+			const canTransfer =
+				isPublicDefault &&
+				Boolean(replacementSelect && !replacementSelect.disabled) &&
+				target !== '' &&
+				target !== ':default';
+			if (transferField) {
+				transferField.toggleAttribute('hidden', !canTransfer);
+			}
+			if (transferInput) {
+				if (!canTransfer) {
+					transferInput.disabled = true;
+				} else if (transferInput.disabled) {
+					transferInput.disabled = false;
+					transferInput.checked = true;
+				}
+			}
+			if (publicDefaultMessage) {
+				publicDefaultMessage.toggleAttribute(
+					'hidden',
+					!isPublicDefault ||
+						(canTransfer && Boolean(transferInput?.checked))
+				);
+			}
+		};
 
 		const setTriggerBusy = (busy) => {
 			if (!activeTrigger) {
@@ -1689,6 +1758,14 @@
 				'ran-booster-delete-access-profile-error',
 				validateDeleteCredentialForm
 			);
+			replacementSelect?.addEventListener(
+				'change',
+				syncDeletePublicLookupTransfer
+			);
+			transferInput?.addEventListener(
+				'change',
+				syncDeletePublicLookupTransfer
+			);
 			cancel?.addEventListener('click', () => {
 				if (dialog) {
 					dialog.close();
@@ -1746,6 +1823,7 @@
 						'ran-booster-delete-access-profile-error'
 					);
 					populateDeleteCredentialModal(modal, button);
+					syncDeletePublicLookupTransfer();
 					const title =
 						modal
 							.querySelector('.ran-booster-dialog__title')
@@ -1834,6 +1912,178 @@
 						return;
 					}
 					if (openDeleteDialog(button, title, false)) {
+						event.preventDefault();
+					}
+				});
+			});
+	}
+
+	function initSwapCredentialDialog() {
+		const modal = document.querySelector('[data-credential-swap-modal]');
+		if (!modal) {
+			return;
+		}
+		const form = modal.querySelector('form');
+		if (!form) {
+			return;
+		}
+		const footer = form.querySelector('[data-dialog-footer]');
+		const cancel = footer?.querySelector('[data-swap-credential-cancel]');
+		const replacementSelect = form.querySelector(
+			'[data-swap-credential-replacement]'
+		);
+		const transferField = form.querySelector(
+			'[data-swap-credential-public-transfer]'
+		);
+		const transferInput = form.querySelector(
+			'[data-swap-credential-public-transfer-input]'
+		);
+		let dialog = null;
+
+		const syncSwapPublicLookupTransfer = () => {
+			const isPublicDefault = modal.dataset?.publicLookupDefault === '1';
+			if (!isPublicDefault) {
+				transferField?.toggleAttribute('hidden', true);
+				if (transferInput) {
+					transferInput.disabled = true;
+				}
+				return;
+			}
+			const usageTotal = Number.parseInt(
+				modal.dataset?.swapUsageTotal || '0',
+				10
+			);
+			if (usageTotal <= 0) {
+				transferField?.toggleAttribute('hidden', true);
+				if (transferInput) {
+					transferInput.disabled = false;
+					transferInput.checked = true;
+				}
+				return;
+			}
+			const target = replacementSelect?.value || '';
+			const canTransfer = target !== '' && target !== ':default';
+			transferField?.toggleAttribute('hidden', !canTransfer);
+			if (transferInput) {
+				if (!canTransfer) {
+					transferInput.disabled = true;
+				} else if (transferInput.disabled) {
+					transferInput.disabled = false;
+					transferInput.checked = true;
+				}
+			}
+		};
+
+		const handleSwapSubmitOutcome = (event) => {
+			if (!dialog) {
+				return;
+			}
+			const status = event.detail?.xhr?.status;
+			if (
+				event.type === 'htmx:afterRequest' &&
+				event.detail?.successful === undefined &&
+				status === 0
+			) {
+				return;
+			}
+			const failed =
+				event.type === 'htmx:sendError' ||
+				event.type === 'htmx:timeout' ||
+				event.detail?.successful === false ||
+				(typeof status === 'number' && status >= 400);
+			if (!failed) {
+				return;
+			}
+			const region = form.querySelector(
+				'#ran-booster-swap-access-profile-error'
+			);
+			if (region) {
+				region.hidden = false;
+				region.focus?.();
+			}
+		};
+
+		if (modal.dataset.bound !== 'true') {
+			modal.dataset.bound = 'true';
+			bindFieldErrorValidation(
+				form,
+				'ran-booster-swap-access-profile-error',
+				validateSwapCredentialForm
+			);
+			replacementSelect?.addEventListener(
+				'change',
+				syncSwapPublicLookupTransfer
+			);
+			cancel?.addEventListener('click', () => {
+				if (dialog) {
+					dialog.close();
+				}
+			});
+			form.addEventListener('htmx:afterRequest', handleSwapSubmitOutcome);
+			form.addEventListener('htmx:sendError', handleSwapSubmitOutcome);
+			form.addEventListener('htmx:timeout', handleSwapSubmitOutcome);
+		}
+
+		document
+			.querySelectorAll('.ran-booster-open-swap-credential-modal')
+			.forEach((button) => {
+				if (button.dataset.ranBoosterCredentialSwapBound === 'true') {
+					return;
+				}
+				button.dataset.ranBoosterCredentialSwapBound = 'true';
+				button.addEventListener('click', (event) => {
+					if (
+						event.ctrlKey ||
+						event.metaKey ||
+						event.shiftKey ||
+						event.altKey ||
+						event.button > 0
+					) {
+						return;
+					}
+					if (button.getAttribute('aria-disabled') === 'true') {
+						event.preventDefault();
+						return;
+					}
+					if (typeof window.ranBoosterOpenDialog !== 'function') {
+						return;
+					}
+					clearAllFieldErrors(form);
+					clearFormSummaryError(
+						form,
+						'ran-booster-swap-access-profile-error'
+					);
+					populateSwapCredentialModal(modal, button);
+					syncSwapPublicLookupTransfer();
+					const title =
+						modal
+							.querySelector('.ran-booster-dialog__title')
+							?.textContent?.trim() ||
+						__('Swap credential consumers', 'ran-booster');
+					try {
+						dialog = window.ranBoosterOpenDialog(button, form, {
+							title,
+							footer,
+							initialFocus: () =>
+								replacementSelect && !replacementSelect.disabled
+									? replacementSelect
+									: cancel,
+							disablePointerDismissal: true,
+							closeLabel: __('Close', 'ran-booster'),
+							onClose: () => {
+								dialog = null;
+								form.reset();
+								clearAllFieldErrors(form);
+								clearFormSummaryError(
+									form,
+									'ran-booster-swap-access-profile-error'
+								);
+							},
+						});
+					} catch {
+						dialog = null;
+					}
+					if (dialog) {
 						event.preventDefault();
 					}
 				});
@@ -1950,6 +2200,7 @@
 	function initCredentialSettings() {
 		initCredentialEditor();
 		initDeleteCredentialDialog();
+		initSwapCredentialDialog();
 		initWebhookSecretDialog();
 	}
 
@@ -1973,6 +2224,14 @@
 		const publicDefaultMessage = modal.querySelector(
 			'[data-delete-credential-public-default]'
 		);
+		const transferField = modal.querySelector(
+			'[data-delete-credential-public-transfer]'
+		);
+		const transferInput = modal.querySelector(
+			'[data-delete-credential-public-transfer-input]'
+		);
+		const isPublicDefault =
+			button.getAttribute('data-public-lookup-default') === '1';
 		const packageRegion = modal.querySelector(
 			'[data-delete-credential-packages]'
 		);
@@ -2061,13 +2320,150 @@
 			packageList.appendChild(usageTemplate.content.cloneNode(true));
 		}
 		packageRegion.toggleAttribute('hidden', !showPackages);
-		publicDefaultMessage.toggleAttribute(
-			'hidden',
-			button.getAttribute('data-public-lookup-default') !== '1'
-		);
+		if (modal.dataset) {
+			modal.dataset.publicLookupDefault = isPublicDefault ? '1' : '0';
+		}
+		if (transferField) {
+			transferField.toggleAttribute('hidden', true);
+		}
+		if (transferInput) {
+			transferInput.disabled = true;
+			transferInput.checked = true;
+		}
+		publicDefaultMessage.toggleAttribute('hidden', !isPublicDefault);
 		confirmButton.disabled = !usageKnown || inUse;
 		if (showReplacement) {
 			confirmButton.disabled = false;
+		}
+	}
+
+	function populateSwapCredentialModal(modal, button) {
+		const form = modal.querySelector('form');
+		const usageTotal = Number.parseInt(
+			button.getAttribute('data-usage-total') || '0',
+			10
+		);
+		const usageKnown = Number.isInteger(usageTotal) && usageTotal >= 0;
+		const inUse = usageKnown && usageTotal > 0;
+		const isPublicDefault =
+			button.getAttribute('data-public-lookup-default') === '1';
+		const label =
+			button.getAttribute('data-label') ||
+			__('this credential', 'ran-booster');
+		const inUseMessage = modal.querySelector(
+			'[data-swap-credential-in-use]'
+		);
+		const packageRegion = modal.querySelector(
+			'[data-swap-credential-packages]'
+		);
+		const packageList = modal.querySelector(
+			'[data-swap-credential-package-list]'
+		);
+		const replacementSelect = modal.querySelector(
+			'[data-swap-credential-replacement]'
+		);
+		const replacementHelp = modal.querySelector(
+			'[data-swap-credential-replacement-help]'
+		);
+		const publicOnlyMessage = modal.querySelector(
+			'[data-swap-credential-public-only]'
+		);
+		const transferField = modal.querySelector(
+			'[data-swap-credential-public-transfer]'
+		);
+		const transferInput = modal.querySelector(
+			'[data-swap-credential-public-transfer-input]'
+		);
+		const confirmButton = modal.querySelector(
+			'[data-swap-credential-confirm]'
+		);
+		const sourceId = button.getAttribute('data-id') || '';
+		const listedPackageCount = Number.parseInt(
+			button.getAttribute('data-usage-listed') || '',
+			10
+		);
+		const usageTemplateId =
+			button.getAttribute('data-usage-template') || '';
+		const usageTemplate = usageTemplateId
+			? modal.ownerDocument.getElementById(usageTemplateId)
+			: null;
+		const showPackages =
+			inUse &&
+			Number.isInteger(listedPackageCount) &&
+			listedPackageCount > 0 &&
+			Boolean(usageTemplate);
+
+		form.reset();
+		form.elements['ran_booster[id]'].value = sourceId;
+		if (modal.dataset) {
+			modal.dataset.publicLookupDefault = isPublicDefault ? '1' : '0';
+			modal.dataset.swapUsageTotal = usageKnown ? String(usageTotal) : '';
+		}
+		modal.querySelector('[data-swap-credential-label]').textContent =
+			sprintf(
+				/* translators: %s: credential label. */
+				__('“%s”', 'ran-booster'),
+				label
+			);
+
+		let availableTargets = 0;
+		if (replacementSelect) {
+			Array.from(replacementSelect.options || []).forEach(
+				function (option) {
+					if (option.value === '') {
+						option.disabled = false;
+						option.hidden = false;
+						return;
+					}
+					const excluded =
+						(sourceId !== '' && option.value === sourceId) ||
+						(!inUse && option.value === ':default');
+					option.disabled = excluded;
+					option.hidden = excluded;
+					if (!excluded) {
+						availableTargets += 1;
+					}
+				}
+			);
+			replacementSelect.value = '';
+			replacementSelect.disabled = availableTargets === 0;
+			replacementSelect.required = availableTargets > 0;
+		}
+		if (replacementHelp) {
+			replacementHelp.textContent = inUse
+				? replacementHelp.dataset.packagesMessage || ''
+				: replacementHelp.dataset.publicOnlyMessage || '';
+		}
+		if (inUseMessage) {
+			inUseMessage.toggleAttribute('hidden', !inUse);
+			inUseMessage.textContent = inUse
+				? sprintf(
+						/* translators: %d: number of managed packages using this credential. */
+						_n(
+							'This credential is used by %d managed package.',
+							'This credential is used by %d managed packages.',
+							usageTotal,
+							'ran-booster'
+						),
+						usageTotal
+					)
+				: '';
+		}
+		if (packageList) {
+			packageList.replaceChildren();
+			if (showPackages) {
+				packageList.appendChild(usageTemplate.content.cloneNode(true));
+			}
+		}
+		packageRegion?.toggleAttribute('hidden', !showPackages);
+		publicOnlyMessage?.toggleAttribute('hidden', inUse || !isPublicDefault);
+		transferField?.toggleAttribute('hidden', true);
+		if (transferInput) {
+			transferInput.disabled = inUse || !isPublicDefault;
+			transferInput.checked = true;
+		}
+		if (confirmButton) {
+			confirmButton.disabled = !usageKnown || availableTargets === 0;
 		}
 	}
 
@@ -2088,6 +2484,10 @@
 		form.elements['ran_booster[id]'].value =
 			button.getAttribute('data-id') || '';
 		labelInput.value = button.getAttribute('data-label') || '';
+		const requireSecret =
+			isEdit &&
+			modalKind === 'access' &&
+			button.getAttribute('data-require-secret') === '1';
 		const credentialType =
 			modalKind === 'access'
 				? sprintf(
@@ -2096,21 +2496,31 @@
 						providerLabel
 					)
 				: __('webhook secret', 'ran-booster');
-		modal.querySelector('.ran-booster-dialog__title').textContent = isEdit
-			? sprintf(
-					/* translators: %s is the item being edited. */
-					__('Edit %s', 'ran-booster'),
-					credentialType
-				)
-			: sprintf(
-					/* translators: %s: credential type. */
-					__('Add %s', 'ran-booster'),
-					credentialType
-				);
-		modal.querySelector('.ran-booster-secret-input').required = !isEdit;
+		let modalTitle = sprintf(
+			/* translators: %s: credential type. */
+			__('Add %s', 'ran-booster'),
+			credentialType
+		);
+		if (isEdit) {
+			modalTitle = requireSecret
+				? sprintf(
+						/* translators: %s is the credential label. */
+						__('Replace %s', 'ran-booster'),
+						credentialType
+					)
+				: sprintf(
+						/* translators: %s is the item being edited. */
+						__('Edit %s', 'ran-booster'),
+						credentialType
+					);
+		}
+		modal.querySelector('.ran-booster-dialog__title').textContent =
+			modalTitle;
+		modal.querySelector('.ran-booster-secret-input').required =
+			!isEdit || requireSecret;
 		const requireSecretInput = form.elements['ran_booster[require_secret]'];
 		if (requireSecretInput) {
-			requireSecretInput.value = '';
+			requireSecretInput.value = requireSecret ? '1' : '';
 		}
 		const returnPageInput = form.elements['ran_booster[return_page]'];
 		if (returnPageInput) {
@@ -2120,9 +2530,13 @@
 		if (modalKind === 'access') {
 			const secretHelp = modal.querySelector('[data-access-secret-help]');
 			if (secretHelp) {
-				secretHelp.textContent = isEdit
-					? secretHelp.dataset.editMessage
-					: secretHelp.dataset.addMessage;
+				let helpMessage = secretHelp.dataset.addMessage;
+				if (requireSecret) {
+					helpMessage = secretHelp.dataset.replaceMessage;
+				} else if (isEdit) {
+					helpMessage = secretHelp.dataset.editMessage;
+				}
+				secretHelp.textContent = helpMessage;
 			}
 			modal.querySelector('.ran-booster-secret-input').dataset.saved =
 				isEdit ? 'true' : 'false';

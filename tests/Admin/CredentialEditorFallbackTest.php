@@ -242,7 +242,8 @@ final class CredentialEditorFallbackTest extends TestCase {
 			self::assertTrue( $form['open'] );
 			self::assertTrue( $form['require_secret'] );
 			$xpath = $this->xpath( $this->render( $form ) );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@name="ran_booster[secret]"][@required])' ) );
+			self::assertSame( 'Replace repository credential', trim( (string) $xpath->evaluate( 'string(//*[@id="ran-booster-access-modal-title"])' ) ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@name="ran_booster[secret]"][@required][@autofocus])' ) );
 			self::assertSame( '1', $xpath->evaluate( 'string(//input[@name="ran_booster[require_secret]"]/@value)' ) );
 			self::assertSame( 'ran-booster-plugins-create', $xpath->evaluate( 'string(//input[@name="ran_booster[return_page]"]/@value)' ) );
 			self::assertSame( 'acme/private-plugin', $xpath->evaluate( 'string(//input[@name="ran_booster[return_repository]"]/@value)' ) );
@@ -250,8 +251,13 @@ final class CredentialEditorFallbackTest extends TestCase {
 			$_GET['return_page'] = 'ran-booster-untrusted';
 			$rejected            = $this->request( $dashboard );
 			self::assertSame( '', $rejected['return_page'] );
+
+			// Without CredentialAuthority, credential_form refuses to open even when replace_credential is requested.
+			$GLOBALS['ran_booster_test_capabilities'] = array( 'activate_plugins' => false );
+			self::assertFalse( $this->project( $request )['open'] );
 		} finally {
 			$_GET = array();
+			unset( $GLOBALS['ran_booster_test_capabilities'] );
 		}
 	}
 

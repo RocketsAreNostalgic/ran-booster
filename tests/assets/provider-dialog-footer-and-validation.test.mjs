@@ -634,6 +634,20 @@ function createHarness({
 		'data-label': 'Existing key',
 		'data-kind': 'token',
 	});
+	const accessReplaceTrigger = el('a', {
+		href: 'https://example.test/wp-admin/admin.php?replace_credential=cred_1&require_secret=1',
+		class: 'ran-booster-open-credential-modal',
+		'data-modal': 'access',
+		'data-require-secret': '1',
+		'data-id': 'cred_1',
+		'data-label': 'Existing key',
+		'data-kind': 'token',
+	});
+	const accessRequireSecretInput = el('input', {
+		type: 'hidden',
+		name: 'ran_booster[require_secret]',
+		value: '',
+	});
 	const accessStorageSetupNote = storageSetupNote
 		? el('p', {
 				class: 'description',
@@ -647,6 +661,7 @@ function createHarness({
 		[
 			accessError,
 			el('input', { type: 'hidden', name: 'ran_booster[id]', value: '' }),
+			accessRequireSecretInput,
 			accessLabelInput,
 			accessLabelError,
 			el('p', { 'data-credential-native-help': '' }),
@@ -702,6 +717,15 @@ function createHarness({
 		'data-usage-total': '2',
 		'data-usage-listed': '0',
 		'data-public-lookup-default': '0',
+	});
+	const deleteInUsePublicTrigger = el('a', {
+		href: 'https://example.test/confirm-delete-public',
+		class: 'ran-booster-open-delete-credential-modal',
+		'data-id': 'cred_2',
+		'data-label': 'In-use default key',
+		'data-usage-total': '2',
+		'data-usage-listed': '0',
+		'data-public-lookup-default': '1',
 	});
 	const deleteCancel = el('button', {
 		type: 'button',
@@ -765,6 +789,29 @@ function createHarness({
 			el('span', { id: 'ran-booster-delete-access-replacement-help' }),
 		]
 	);
+	const deletePublicTransferInput = el('input', {
+		id: 'ran-booster-delete-access-transfer-public-lookup',
+		type: 'checkbox',
+		name: 'ran_booster[transfer_public_lookup]',
+		value: '1',
+		checked: true,
+		disabled: true,
+		'data-delete-credential-public-transfer-input': '',
+	});
+	const deletePublicTransferField = el(
+		'div',
+		{
+			class: 'ran-booster-credential-modal__field',
+			'data-delete-credential-public-transfer': '',
+			hidden: true,
+		},
+		[deletePublicTransferInput]
+	);
+	const deletePublicDefaultMessage = el('p', {
+		'data-delete-credential-public-default': '',
+		text: 'This credential is the default for public repository lookup.',
+		hidden: true,
+	});
 	const deleteForm = el(
 		'form',
 		{ id: 'ran-booster-delete-access-profile-form', novalidate: '' },
@@ -786,11 +833,8 @@ function createHarness({
 				el('div', { 'data-delete-credential-package-list': '' }),
 			]),
 			deleteReplacementField,
-			el('p', {
-				'data-delete-credential-public-default': '',
-				text: 'This credential is the default for public repository lookup.',
-				hidden: true,
-			}),
+			deletePublicTransferField,
+			deletePublicDefaultMessage,
 			el(
 				'div',
 				{ id: 'ran-booster-delete-access-profile-error', hidden: true },
@@ -816,6 +860,151 @@ function createHarness({
 				text: 'Delete repository credential?',
 			}),
 			deleteForm,
+		]
+	);
+
+	// Swap consumers dialog
+	const swapTrigger = el('a', {
+		href: 'https://example.test/confirm-swap',
+		class: 'ran-booster-open-swap-credential-modal',
+		'data-id': 'cred_2',
+		'data-label': 'Expired key',
+		'data-usage-total': '2',
+		'data-usage-listed': '0',
+		'data-public-lookup-default': '1',
+	});
+	const swapPublicOnlyTrigger = el('a', {
+		href: 'https://example.test/confirm-swap-public',
+		class: 'ran-booster-open-swap-credential-modal',
+		'data-id': 'cred_2',
+		'data-label': 'Lookup key',
+		'data-usage-total': '0',
+		'data-usage-listed': '0',
+		'data-public-lookup-default': '1',
+	});
+	const swapCancel = el('button', {
+		type: 'button',
+		'data-swap-credential-cancel': '',
+		text: 'Cancel',
+	});
+	const swapConfirm = el('button', {
+		type: 'submit',
+		form: 'ran-booster-swap-access-profile-form',
+		'data-swap-credential-confirm': '',
+		text: 'Swap consumers',
+	});
+	const swapFooter = el(
+		'div',
+		{
+			class: 'ran-booster-credential-modal__actions',
+			'data-dialog-footer': '',
+		},
+		[swapCancel, swapConfirm]
+	);
+	const swapReplacementSelect = el(
+		'select',
+		{
+			id: 'ran-booster-swap-access-replacement',
+			name: 'ran_booster[replacement_id]',
+			'data-swap-credential-replacement': '',
+			'data-error-target': 'ran-booster-swap-access-replacement-error',
+			'aria-describedby': 'ran-booster-swap-access-replacement-help',
+		},
+		[
+			el('option', { value: '', text: 'Choose a replacement' }),
+			el('option', {
+				value: ':default',
+				text: 'Default / public repository',
+			}),
+			...replacementOptions.map((option) =>
+				el('option', { value: option.id, text: option.label })
+			),
+		]
+	);
+	const swapReplacementError = el(
+		'p',
+		{
+			id: 'ran-booster-swap-access-replacement-error',
+			class: 'ran-wp-ui-validity-indicator is-invalid',
+			hidden: true,
+		},
+		[el('span')]
+	);
+	const swapTransferInput = el('input', {
+		id: 'ran-booster-swap-access-transfer-public-lookup',
+		type: 'checkbox',
+		name: 'ran_booster[transfer_public_lookup]',
+		value: '1',
+		checked: true,
+		disabled: true,
+		'data-swap-credential-public-transfer-input': '',
+	});
+	const swapTransferField = el(
+		'div',
+		{
+			class: 'ran-booster-credential-modal__field',
+			'data-swap-credential-public-transfer': '',
+			hidden: true,
+		},
+		[swapTransferInput]
+	);
+	const swapPublicOnlyNote = el('p', {
+		'data-swap-credential-public-only': '',
+		hidden: true,
+	});
+	const swapError = el(
+		'div',
+		{
+			id: 'ran-booster-swap-access-profile-error',
+			role: 'alert',
+			tabindex: '-1',
+			hidden: true,
+		},
+		[
+			el('div', { 'data-ran-booster-ui-notice-content': '' }, [
+				el('p', { 'data-ran-booster-ui-notice-primary': '' }),
+			]),
+		]
+	);
+	const swapForm = el(
+		'form',
+		{ id: 'ran-booster-swap-access-profile-form', novalidate: '' },
+		[
+			el('input', { type: 'hidden', name: 'ran_booster[id]', value: '' }),
+			el('p', { id: 'ran-booster-swap-access-modal-description' }, [
+				el('strong', { 'data-swap-credential-label': '' }),
+			]),
+			el('p', { 'data-swap-credential-in-use': '', hidden: true }),
+			el('div', { 'data-swap-credential-packages': '', hidden: true }, [
+				el('div', { 'data-swap-credential-package-list': '' }),
+			]),
+			swapReplacementSelect,
+			swapReplacementError,
+			el('span', {
+				id: 'ran-booster-swap-access-replacement-help',
+				'data-swap-credential-replacement-help': '',
+				'data-packages-message': 'Packages message',
+				'data-public-only-message': 'Public only message',
+			}),
+			swapTransferField,
+			swapPublicOnlyNote,
+			swapError,
+			swapFooter,
+		]
+	);
+	const swapModal = el(
+		'div',
+		{
+			id: 'ran-booster-swap-access-modal',
+			'data-credential-swap-modal': '',
+			hidden: true,
+		},
+		[
+			el('h2', {
+				class: 'ran-booster-dialog__title',
+				text: 'Swap credential consumers',
+			}),
+			swapForm,
 		]
 	);
 
@@ -1172,10 +1361,15 @@ function createHarness({
 	region.append(
 		accessTrigger,
 		accessEditTrigger,
+		accessReplaceTrigger,
 		accessEditor,
 		deleteTrigger,
 		deleteBlockedTrigger,
+		deleteInUsePublicTrigger,
 		deleteModal,
+		swapTrigger,
+		swapPublicOnlyTrigger,
+		swapModal,
 		webhookTrigger,
 		webhookEditTrigger,
 		webhookUnusedEditTrigger,
@@ -1204,6 +1398,8 @@ function createHarness({
 		renderRecord,
 		accessTrigger,
 		accessEditTrigger,
+		accessReplaceTrigger,
+		accessRequireSecretInput,
 		accessStorageSetupNote,
 		accessEditor,
 		accessForm,
@@ -1220,14 +1416,31 @@ function createHarness({
 		accessSecretError,
 		deleteTrigger,
 		deleteBlockedTrigger,
+		deleteInUsePublicTrigger,
 		deleteModal,
 		deleteForm,
 		deleteReplacementField,
 		deleteReplacementSelect,
 		deleteReplacementError,
+		deletePublicTransferField,
+		deletePublicTransferInput,
+		deletePublicDefaultMessage,
 		deleteFooter,
 		deleteCancel,
 		deleteConfirm,
+		swapTrigger,
+		swapPublicOnlyTrigger,
+		swapModal,
+		swapForm,
+		swapReplacementSelect,
+		swapReplacementError,
+		swapTransferField,
+		swapTransferInput,
+		swapPublicOnlyNote,
+		swapError,
+		swapFooter,
+		swapCancel,
+		swapConfirm,
 		webhookTrigger,
 		webhookEditTrigger,
 		webhookUnusedEditTrigger,
@@ -1946,4 +2159,154 @@ test('manual setup dialog source preserves server-rendered alert through hydrati
 
 	h.manualOpenButton.dispatchEvent(new Event('click', { cancelable: true }));
 	assert.equal(h.manualErrorRegion.hidden, true);
+});
+
+test('inline Replace token trigger focuses secret, requires non-blank secret, and resets cleanly when switching back to Edit', () => {
+	const h = createHarness({ withDialogRuntime: true });
+
+	const replaceClick = new Event('click', { cancelable: true });
+	h.accessReplaceTrigger.dispatchEvent(replaceClick);
+	assert.equal(replaceClick.defaultPrevented, true);
+	assert.equal(h.accessRequireSecretInput.value, '1');
+	assert.equal(h.accessSecretInput.required, true);
+	assert.equal(
+		h.renderRecord.lastTree.children[0].props.initialFocus(),
+		h.accessSecretInput
+	);
+	assert.equal(
+		h.accessEditor.querySelector('.ran-booster-dialog__title')?.textContent,
+		'Replace GitHub repository credential'
+	);
+
+	// Blank submit fails on the required secret field.
+	const blankSubmit = new Event('submit', { cancelable: true });
+	h.accessForm.dispatchEvent(blankSubmit);
+	assert.equal(blankSubmit.defaultPrevented, true);
+	assert.equal(h.accessSecretError.hidden, false);
+	assert.equal(h.doc.activeElement, h.accessSecretInput);
+
+	h.accessCancel.dispatchEvent(new Event('click', { cancelable: true }));
+
+	// Opening normal Edit on the same credential clears require_secret and focuses Label.
+	const editClick = new Event('click', { cancelable: true });
+	h.accessEditTrigger.dispatchEvent(editClick);
+	assert.equal(editClick.defaultPrevented, true);
+	assert.equal(h.accessRequireSecretInput.value, '');
+	assert.equal(h.accessSecretInput.required, false);
+	assert.equal(h.accessSecretError.hidden, true);
+	assert.equal(
+		h.renderRecord.lastTree.children[0].props.initialFocus(),
+		h.accessLabelInput
+	);
+	assert.equal(
+		h.accessEditor.querySelector('.ran-booster-dialog__title')?.textContent,
+		'Edit GitHub repository credential'
+	);
+});
+
+test('in-use delete dialog toggles default public-lookup transfer checkbox when choosing a saved replacement', () => {
+	const h = createHarness({
+		withDialogRuntime: true,
+		replacementOptions: [
+			{ id: 'cred_2', label: 'In-use default key' },
+			{ id: 'cred_3', label: 'New key' },
+		],
+	});
+
+	h.deleteInUsePublicTrigger.dispatchEvent(
+		new Event('click', { cancelable: true })
+	);
+	assert.equal(h.deletePublicTransferField.hidden, true);
+	assert.equal(h.deletePublicTransferInput.disabled, true);
+	assert.equal(h.deletePublicDefaultMessage.hidden, false);
+
+	// Selecting another saved credential enables & checks transfer and hides the Anonymous fallback warning.
+	h.deleteReplacementSelect.value = 'cred_3';
+	h.deleteReplacementSelect.dispatchEvent(
+		new Event('change', { bubbles: true })
+	);
+	assert.equal(h.deletePublicTransferField.hidden, false);
+	assert.equal(h.deletePublicTransferInput.disabled, false);
+	assert.equal(h.deletePublicTransferInput.checked, true);
+	assert.equal(h.deletePublicDefaultMessage.hidden, true);
+
+	// Unchecking restores the Anonymous fallback warning.
+	h.deletePublicTransferInput.checked = false;
+	h.deletePublicTransferInput.dispatchEvent(
+		new Event('change', { bubbles: true })
+	);
+	assert.equal(h.deletePublicDefaultMessage.hidden, false);
+
+	// Switching to :default disables & hides transfer and keeps Anonymous warning visible.
+	h.deleteReplacementSelect.value = ':default';
+	h.deleteReplacementSelect.dispatchEvent(
+		new Event('change', { bubbles: true })
+	);
+	assert.equal(h.deletePublicTransferField.hidden, true);
+	assert.equal(h.deletePublicTransferInput.disabled, true);
+	assert.equal(h.deletePublicDefaultMessage.hidden, false);
+});
+
+test('Swap consumers dialog mounts in Dialog.Footer, validates target, syncs public-lookup transfer, and focuses 422 errors', () => {
+	const h = createHarness({
+		withDialogRuntime: true,
+		replacementOptions: [
+			{ id: 'cred_2', label: 'Expired key' },
+			{ id: 'cred_3', label: 'Replacement key' },
+		],
+	});
+
+	const click = new Event('click', { cancelable: true });
+	h.swapTrigger.dispatchEvent(click);
+	assert.equal(click.defaultPrevented, true);
+	assert.equal(h.renderRecord.contentSlot.contains(h.swapForm), true);
+	assert.equal(h.renderRecord.footerSlot.contains(h.swapFooter), true);
+	assert.equal(
+		h.renderRecord.lastTree.children[0].props.initialFocus(),
+		h.swapReplacementSelect
+	);
+	assert.equal(h.swapReplacementSelect.options[2].disabled, true);
+	assert.equal(h.swapReplacementSelect.options[3].disabled, false);
+	assert.equal(h.swapTransferField.hidden, true);
+
+	// Submitting without choosing a target shows ValidityIndicator and focuses select.
+	const missingSubmit = new Event('submit', { cancelable: true });
+	h.swapForm.dispatchEvent(missingSubmit);
+	assert.equal(missingSubmit.defaultPrevented, true);
+	assert.equal(h.swapReplacementError.hidden, false);
+	assert.equal(h.doc.activeElement, h.swapReplacementSelect);
+
+	// Selecting another saved credential enables & checks default public-lookup transfer and clears validation error.
+	h.swapReplacementSelect.value = 'cred_3';
+	h.swapReplacementSelect.dispatchEvent(
+		new Event('change', { bubbles: true })
+	);
+	assert.equal(h.swapReplacementError.hidden, true);
+	assert.equal(h.swapTransferField.hidden, false);
+	assert.equal(h.swapTransferInput.disabled, false);
+	assert.equal(h.swapTransferInput.checked, true);
+
+	const validSubmit = new Event('submit', { cancelable: true });
+	h.swapForm.dispatchEvent(validSubmit);
+	assert.equal(validSubmit.defaultPrevented, false);
+
+	// HTMX 422 keeps the Swap dialog open and focuses #ran-booster-swap-access-profile-error.
+	const failedSwap = new Event('htmx:afterRequest', { bubbles: true });
+	failedSwap.detail = { successful: false, xhr: { status: 422 } };
+	h.swapForm.dispatchEvent(failedSwap);
+	assert.equal(h.swapError.hidden, false);
+	assert.equal(h.doc.activeElement, h.swapError);
+
+	h.swapCancel.dispatchEvent(new Event('click', { cancelable: true }));
+
+	// Public-lookup-only swap hides :default, keeps transfer input enabled+checked, and shows public-only note.
+	h.swapPublicOnlyTrigger.dispatchEvent(
+		new Event('click', { cancelable: true })
+	);
+	assert.equal(h.swapReplacementSelect.options[1].disabled, true);
+	assert.equal(h.swapReplacementSelect.options[1].hidden, true);
+	assert.equal(h.swapPublicOnlyNote.hidden, false);
+	assert.equal(h.swapTransferField.hidden, true);
+	assert.equal(h.swapTransferInput.disabled, false);
+	assert.equal(h.swapTransferInput.checked, true);
 });

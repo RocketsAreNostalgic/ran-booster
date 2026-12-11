@@ -55,7 +55,7 @@ $delete_replacement_options = isset( $delete_replacement_credentials ) && is_arr
 $is_webhook_modal_only    = ! empty( $webhook_modal_only );
 $render_credential_modals = ! $is_webhook_modal_only;
 
-if ( $render_credential_modals && $has_credential_settings && ! $credentials_read_only ) {
+if ( $render_credential_modals && $has_credential_settings && ! $credentials_read_only && \RAN\Admin\CredentialAuthority::held() ) {
 	$provider_trust_notice        = is_string( $provider['trust_notice'] ?? null ) ? $provider['trust_notice'] : '';
 	$credential_field_errors      = is_array( $credential_form['field_errors'] ?? null ) ? $credential_form['field_errors'] : array();
 	$has_top_credential_error     = isset( $credential_form_error ) && '' !== $credential_form_error
@@ -109,11 +109,24 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 			'You are about to delete %1$s from this site. This removes its saved secret and cannot be undone.',
 			'ran-booster'
 		);
+	$swap_credential_description =
+		/* translators: 1: credential label. */
+		__(
+			'Swap connected packages from %1$s to another credential. The existing credential stays saved so you can verify access before removing it.',
+			'ran-booster'
+		);
+	$access_modal_title      = '' === $credential_form['id']
+		? __( 'Add repository credential', 'ran-booster' )
+		: ( $access_require_secret
+			? __( 'Replace repository credential', 'ran-booster' )
+			: __( 'Edit repository credential', 'ran-booster' ) );
+	$access_secret_autofocus = 'secret' === $credential_first_error_field
+		|| ( '' === $credential_first_error_field && $access_require_secret );
 	?>
 	<div id="ran-booster-credential-editor" class="ran-booster-credential-editor" data-credential-draft="<?php echo ! empty( $credential_form['draft'] ) ? 'true' : 'false'; ?>" data-credential-modal="access" hx-history="false" data-provider-label="<?php echo esc_attr( $provider['label'] ); ?>" <?php echo $credential_form['open'] ? '' : 'hidden'; ?>>
 		<div>
 			<div class="ran-booster-dialog__header">
-				<h2 id="ran-booster-access-modal-title" class="ran-booster-dialog__title"><?php echo esc_html( '' === $credential_form['id'] ? __( 'Add repository credential', 'ran-booster' ) : __( 'Edit repository credential', 'ran-booster' ) ); ?></h2>
+				<h2 id="ran-booster-access-modal-title" class="ran-booster-dialog__title"><?php echo esc_html( $access_modal_title ); ?></h2>
 			</div>
 			<form id="ran-booster-access-profile-form" method="post" action="#ran-booster-credential-editor" class="ran-booster-credential-modal__form" autocomplete="off" novalidate hx-history="false"<?php echo $has_top_credential_error ? ' aria-describedby="ran-booster-access-profile-error"' : ''; ?> data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-access-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-request='{"timeout":30000}' hx-vals="<?php echo esc_attr( $provider_profile_interaction_values( 'save-access-profile' ) ); ?>">
 				<div id="ran-booster-access-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error role="alert" tabindex="-1"<?php echo $has_top_credential_error ? '' : ' hidden'; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><?php echo esc_html( $has_top_credential_error ? $credential_form_error : '' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
@@ -195,7 +208,7 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 				<div class="ran-booster-credential-modal__field" data-access-secret-tools>
 					<label for="ran-booster-access-secret"><span class="ran-booster-secret-label"><?php esc_html_e( 'Credential secret', 'ran-booster' ); ?></span></label>
 					<span class="wp-pwd ran-booster-secret-field">
-						<input id="ran-booster-access-secret" type="password" name="ran_booster[secret]" class="ran-booster-secret-input" data-saved="<?php echo '' === $credential_form['id'] ? 'false' : 'true'; ?>" <?php echo '' === $credential_form['id'] || $access_require_secret ? 'required' : ''; ?> autocomplete="off" autocapitalize="none" spellcheck="false" data-error-target="ran-booster-access-secret-error" aria-describedby="<?php echo esc_attr( $access_secret_describedby ); ?>"<?php echo '' !== $access_secret_error ? ' aria-invalid="true"' : ''; ?><?php echo 'secret' === $credential_first_error_field ? ' autofocus' : ''; ?>>
+						<input id="ran-booster-access-secret" type="password" name="ran_booster[secret]" class="ran-booster-secret-input" data-saved="<?php echo '' === $credential_form['id'] ? 'false' : 'true'; ?>" <?php echo '' === $credential_form['id'] || $access_require_secret ? 'required' : ''; ?> autocomplete="off" autocapitalize="none" spellcheck="false" data-error-target="ran-booster-access-secret-error" aria-describedby="<?php echo esc_attr( $access_secret_describedby ); ?>"<?php echo '' !== $access_secret_error ? ' aria-invalid="true"' : ''; ?><?php echo $access_secret_autofocus ? ' autofocus' : ''; ?>>
 						<button type="button" class="wp-hide-pw ran-booster-portability__password-visibility" data-access-secret-visibility data-show-label="<?php esc_attr_e( 'Show credential secret', 'ran-booster' ); ?>" data-hide-label="<?php esc_attr_e( 'Hide credential secret', 'ran-booster' ); ?>" aria-controls="ran-booster-access-secret" aria-label="<?php esc_attr_e( 'Show credential secret', 'ran-booster' ); ?>" aria-pressed="false" title="<?php esc_attr_e( 'Show credential secret', 'ran-booster' ); ?>" hidden disabled><span class="dashicons dashicons-visibility" data-access-secret-visibility-icon aria-hidden="true"></span></button>
 					</span>
 					<?php $render_validity_indicator( 'ran-booster-access-secret-error', 'secret', $access_secret_error ); ?>
@@ -240,11 +253,55 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 				<?php $render_validity_indicator( 'ran-booster-delete-access-replacement-error', 'replacement_id' ); ?>
 				<span id="ran-booster-delete-access-replacement-help" class="description"><?php esc_html_e( 'All connected packages will switch to this selection before the deleted credential is removed.', 'ran-booster' ); ?></span>
 			</div>
+			<div class="ran-booster-credential-modal__field" data-delete-credential-public-transfer hidden>
+				<label><input id="ran-booster-delete-access-transfer-public-lookup" type="checkbox" name="ran_booster[transfer_public_lookup]" value="1" checked disabled aria-describedby="ran-booster-delete-access-transfer-public-lookup-help" data-delete-credential-public-transfer-input> <?php esc_html_e( 'Transfer default public repository lookup to the replacement credential', 'ran-booster' ); ?></label>
+				<span id="ran-booster-delete-access-transfer-public-lookup-help" class="description"><?php echo esc_html( sprintf( /* translators: 1: provider label. */ __( 'Uncheck to return %1$s public lookup to Anonymous instead.', 'ran-booster' ), $provider['label'] ) ); ?></span>
+			</div>
 			<p data-delete-credential-public-default hidden><?php echo esc_html( sprintf( /* translators: 1: provider label. */ __( 'This credential is the default for public repository lookup. Deleting it returns %1$s public lookup to Anonymous and the Git provider’s public API limits.', 'ran-booster' ), $provider['label'] ) ); ?></p>
 			<div id="ran-booster-delete-access-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error role="alert" tabindex="-1" hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
 			<div class="ran-booster-credential-modal__actions" data-dialog-footer>
 				<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline' ) ); ?>" data-delete-credential-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
 				<button type="submit" form="ran-booster-delete-access-profile-form" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) ); ?>" data-delete-credential-confirm><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button>
+			</div>
+		</form>
+	</div>
+
+	<div id="ran-booster-swap-access-modal" class="ran-booster-credential-dialog-host" data-credential-swap-modal hidden>
+		<h2 id="ran-booster-swap-access-modal-title" class="ran-booster-dialog__title"><?php esc_html_e( 'Swap credential consumers', 'ran-booster' ); ?></h2>
+		<form id="ran-booster-swap-access-profile-form" method="post" action="" class="ran-booster-credential-modal__form" novalidate aria-describedby="ran-booster-swap-access-modal-description" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-swap-access-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-vals="<?php echo esc_attr( $provider_profile_interaction_values( 'swap-access-profile' ) ); ?>">
+			<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-save-secrets' ); ?>
+			<input type="hidden" name="ran_booster[action]" value="swap-access-profile">
+			<input type="hidden" name="ran_booster[provider]" value="<?php echo esc_attr( $provider['code'] ); ?>">
+			<input type="hidden" name="ran_booster[id]" value="">
+			<input type="hidden" name="ran_booster[confirmed]" value="1">
+			<p id="ran-booster-swap-access-modal-description"><?php printf( esc_html( $swap_credential_description ), '<strong data-swap-credential-label></strong>' ); ?></p>
+			<p data-swap-credential-in-use hidden></p>
+			<div class="ran-booster-delete-credential-packages" data-swap-credential-packages aria-labelledby="ran-booster-swap-credential-packages-title" hidden>
+				<p id="ran-booster-swap-credential-packages-title" class="ran-booster-delete-credential-packages__title"><strong><?php esc_html_e( 'Connected packages', 'ran-booster' ); ?></strong></p>
+				<div data-swap-credential-package-list></div>
+			</div>
+			<div class="ran-booster-credential-modal__field" data-swap-credential-replacement-field>
+				<label for="ran-booster-swap-access-replacement"><?php esc_html_e( 'Target credential (required)', 'ran-booster' ); ?>
+					<select id="ran-booster-swap-access-replacement" name="ran_booster[replacement_id]" data-swap-credential-replacement data-error-target="ran-booster-swap-access-replacement-error" aria-describedby="ran-booster-swap-access-replacement-help" required>
+						<option value=""><?php esc_html_e( 'Choose a replacement', 'ran-booster' ); ?></option>
+						<option value="<?php echo esc_attr( \RAN\Admin\ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT ); ?>"><?php esc_html_e( 'Default / public repository', 'ran-booster' ); ?></option>
+						<?php foreach ( $delete_replacement_options as $replacement_option ) { ?>
+							<option value="<?php echo esc_attr( $replacement_option['id'] ); ?>"><?php echo esc_html( $replacement_option['label'] ); ?></option>
+						<?php } ?>
+					</select>
+				</label>
+				<?php $render_validity_indicator( 'ran-booster-swap-access-replacement-error', 'replacement_id' ); ?>
+				<span id="ran-booster-swap-access-replacement-help" class="description" data-swap-credential-replacement-help data-packages-message="<?php esc_attr_e( 'All connected packages will switch to this selection. The current credential will remain saved.', 'ran-booster' ); ?>" data-public-only-message="<?php esc_attr_e( 'Default public repository lookup will switch to this credential. The current credential will remain saved.', 'ran-booster' ); ?>"><?php esc_html_e( 'All connected packages will switch to this selection. The current credential will remain saved.', 'ran-booster' ); ?></span>
+			</div>
+			<div class="ran-booster-credential-modal__field" data-swap-credential-public-transfer hidden>
+				<label><input id="ran-booster-swap-access-transfer-public-lookup" type="checkbox" name="ran_booster[transfer_public_lookup]" value="1" checked disabled aria-describedby="ran-booster-swap-access-transfer-public-lookup-help" data-swap-credential-public-transfer-input> <?php esc_html_e( 'Transfer default public repository lookup to the replacement credential', 'ran-booster' ); ?></label>
+				<span id="ran-booster-swap-access-transfer-public-lookup-help" class="description"><?php echo esc_html( sprintf( /* translators: 1: provider label. */ __( 'Uncheck to keep %1$s public lookup assigned to the current credential.', 'ran-booster' ), $provider['label'] ) ); ?></span>
+			</div>
+			<p data-swap-credential-public-only hidden><?php echo esc_html( sprintf( /* translators: 1: provider label. */ __( 'This credential is currently the default for %1$s public repository lookup. Choosing another saved credential transfers that default without removing this credential.', 'ran-booster' ), $provider['label'] ) ); ?></p>
+			<div id="ran-booster-swap-access-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error role="alert" tabindex="-1" hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+			<div class="ran-booster-credential-modal__actions" data-dialog-footer>
+				<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline' ) ); ?>" data-swap-credential-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
+				<button type="submit" form="ran-booster-swap-access-profile-form" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-swap-credential-confirm><?php esc_html_e( 'Swap consumers', 'ran-booster' ); ?></button>
 			</div>
 		</form>
 	</div>

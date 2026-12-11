@@ -170,6 +170,7 @@ class Dispatcher {
 
 			$credential_actions = array(
 				'save-access-profile',
+				'swap-access-profile',
 				'delete-access-profile',
 				'save-webhook-profile',
 				'delete-webhook-profile',

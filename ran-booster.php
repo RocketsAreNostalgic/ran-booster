@@ -273,8 +273,7 @@ $ran_booster_core_development_notice->register();
 
 			$portability       = $ran_booster_container->make( PortabilityFacade::class );
 			$admin_interaction = $ran_booster_container->make( AdminInteractionFacade::class );
-			$is_admin_request  = ! function_exists( 'is_admin' ) || is_admin() || ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() ) || ( defined( 'WP_CLI' ) && WP_CLI );
-			if ( $is_admin_request ) {
+			if ( Booster::should_register_admin_hooks() ) {
 				add_action(
 					'plugins_loaded',
 					static function () use ( $ran_booster_container ): void {

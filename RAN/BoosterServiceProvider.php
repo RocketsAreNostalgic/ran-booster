@@ -70,6 +70,9 @@ use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\ManagedReleaseUpdaterRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
 
+/**
+ * Registers Core service bindings, request-scoped shared factories, and early bootstrap guards.
+ */
 final class BoosterServiceProvider {
 	private readonly ?\Closure $secrets_factory;
 

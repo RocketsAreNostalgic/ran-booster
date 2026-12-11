@@ -15,6 +15,9 @@ use RAN\Storage\DatabaseCompatibilityFailure;
 use RAN\Storage\DatabaseLifecycleFailure;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 
+/**
+ * Wires Core WordPress hooks, admin menus, assets, and request-scoped service callbacks.
+ */
 class Booster {
 	private CoreContainer $container;
 
@@ -74,9 +77,26 @@ class Booster {
 		$this->container = $container ?? new CoreContainer();
 	}
 
-	/** @return void */
+	/**
+	 * Whether this request should register WordPress admin hooks and controls.
+	 *
+	 * Public front-end HTTP requests return false so admin controllers remain deferred,
+	 * while admin, AJAX, WP-CLI, and non-WordPress test harnesses return true.
+	 */
+	public static function should_register_admin_hooks(): bool {
+		return ! function_exists( 'is_admin' )
+			|| is_admin()
+			|| ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() )
+			|| ( defined( 'WP_CLI' ) && WP_CLI );
+	}
+
+	/**
+	 * Register WordPress hooks for the current request context, keeping admin-only hooks off public front-end requests.
+	 *
+	 * @return void
+	 */
 	public function init() {
-		$is_admin_request = ! function_exists( 'is_admin' ) || is_admin() || ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() ) || ( defined( 'WP_CLI' ) && WP_CLI );
+		$is_admin_request = self::should_register_admin_hooks();
 
 		if ( $is_admin_request ) {
 			add_action( 'admin_init', $this->service_callback( \RAN\Admin\CredentialSelfDestructPurger::class, 'purge' ), 1 );

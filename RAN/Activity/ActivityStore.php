@@ -1169,31 +1169,22 @@ final class ActivityStore {
 			if ( null === $latest || null === $observed ) {
 				return $unavailable;
 			}
-			foreach ( $latest as $row ) {
-				foreach ( $chunk as $index ) {
-					$target = $targets[ $index ];
-					if ( null === $summaries[ $index ]['latest']
-						&& ( $row['context_key'] ?? null ) === $keys[ $index ]
-						&& ( $row['subject_type'] ?? null ) === $target['subject_type']
-						&& ( $row['subject_identity'] ?? null ) === $target['subject_identity']
-						&& ( $row['adoption_token'] ?? null ) === $target['adoption_token']
-						&& ( $row['context'] ?? null ) === $target['context']
-						&& ( $row['purpose'] ?? null ) === $target['purpose'] ) {
-						$summaries[ $index ]['latest'] = $row;
-					}
-				}
-			}
-			foreach ( $observed as $row ) {
-				foreach ( $chunk as $index ) {
-					$target = $targets[ $index ];
-					if ( null === $summaries[ $index ]['observation']
-						&& ( $row['context_key'] ?? null ) === $keys[ $index ]
-						&& ( $row['subject_type'] ?? null ) === $target['subject_type']
-						&& ( $row['subject_identity'] ?? null ) === $target['subject_identity']
-						&& ( $row['adoption_token'] ?? null ) === $target['adoption_token']
-						&& ( $row['context'] ?? null ) === $target['context']
-						&& ( $row['purpose'] ?? null ) === $target['purpose'] ) {
-						$summaries[ $index ]['observation'] = $row;
+			foreach ( array(
+				'latest'      => $latest,
+				'observation' => $observed,
+			) as $field => $rows ) {
+				foreach ( $rows as $row ) {
+					foreach ( $chunk as $index ) {
+						$target = $targets[ $index ];
+						if ( null === $summaries[ $index ][ $field ]
+							&& ( $row['context_key'] ?? null ) === $keys[ $index ]
+							&& ( $row['subject_type'] ?? null ) === $target['subject_type']
+							&& ( $row['subject_identity'] ?? null ) === $target['subject_identity']
+							&& ( $row['adoption_token'] ?? null ) === $target['adoption_token']
+							&& ( $row['context'] ?? null ) === $target['context']
+							&& ( $row['purpose'] ?? null ) === $target['purpose'] ) {
+							$summaries[ $index ][ $field ] = $row;
+						}
 					}
 				}
 			}

@@ -142,46 +142,97 @@ final class ContainerTest extends RANBoosterTestCase {
 	}
 
 	public function test_dashboard_and_dispatcher_share_request_scoped_controllers(): void {
-		$container = new CoreContainer();
-		$booster   = new \RAN\Booster( $container );
+		$container          = new CoreContainer();
+		$booster            = new \RAN\Booster( $container );
+		$database           = $this->createStub( \RAN\Storage\Database::class );
+		$plugins            = $this->createStub( \RAN\Storage\PluginRepository::class );
+		$themes             = $this->createStub( \RAN\Storage\ThemeRepository::class );
+		$providers          = new \RAN\RepositoryProvider\ProviderRegistry();
+		$secrets            = new \RAN\Secrets\SecretsFile( path: '' );
+		$credential_usage   = new \RAN\Storage\CredentialUsageReader( null, 'wp_ran_booster_packages', $database );
+		$public_profiles    = new \RAN\Admin\PublicRepositoryLookupProfileStore();
+		$expiry_obs         = new \RAN\Admin\CredentialExpiryObservationStore();
+		$updater_lock       = new \RAN\WordPress\WordPressUpdaterLock();
+		$attempts           = new \RAN\Deployment\DeploymentAttemptRepository( new \stdClass(), 'wp_ran_booster_deployment_attempts', database_lifecycle: $database );
+		$activity           = new \RAN\Activity\ActivityStore( new \stdClass(), 'wp_ran_booster_activity' );
+		$monitor            = new \RAN\Admin\BackgroundDeploymentFailureMonitor( $activity, $plugins, $themes, $providers );
+		$tab_links          = new \RAN\Admin\ProviderTabLinks( static fn (): \RAN\Admin\AdminTabRegistry => new \RAN\Admin\AdminTabRegistry( $providers ) );
+		$coordinator        = new \RAN\Deployment\DeploymentCoordinator(
+			$attempts,
+			$plugins,
+			$themes,
+			$providers,
+			new \RAN\Deployment\WordPressWorkerWakeup( $attempts ),
+			'/tmp/.maintenance',
+			$updater_lock
+		);
+		$removals           = new \RAN\PackageRemoval\PackageRemovalService(
+			$plugins,
+			$themes,
+			new \RAN\PackageRemoval\WordPressPackageRemovalGateway(),
+			$attempts,
+			$updater_lock
+		);
+		$package_operations = new \RAN\PackageOperationService(
+			$plugins,
+			$themes,
+			$coordinator,
+			$removals,
+			$updater_lock
+		);
+		$provider_settings  = new \RAN\Admin\ProviderSettingsPresenter( $providers, $secrets, $credential_usage, $public_profiles, $expiry_obs );
+		$troubleshooting    = new \RAN\Troubleshooting\TroubleshootingService(
+			new \RAN\Troubleshooting\LocalTroubleshootingService( $secrets, $attempts, database: $database ),
+			$providers
+		);
+		$request_resolver   = new \RAN\Admin\PackageRepositoryRequestResolver( $providers );
+		$bulk_actions       = new \RAN\Admin\BulkPackageActionService( $plugins, $themes, $providers, $secrets, $coordinator, $updater_lock );
+		$webhook_authority  = new \RAN\Admin\ManagedPackageWebhookAuthorityResolver( $plugins, $themes );
+		$debug_capture      = new \RAN\Logging\TemporaryDebugCapture( null );
+		$secrets_storage    = new \RAN\Secrets\SecretsStorageProvisioner( secrets: $secrets );
+		$notice_preference  = new \RAN\Admin\NoticePreference();
+
 		$container->bind( \RAN\Booster::class, $booster );
-		$container->bind( \RAN\Storage\Database::class, $this->createStub( \RAN\Storage\Database::class ) );
-		$container->bind( \RAN\Storage\PluginRepository::class, $this->createStub( \RAN\Storage\PluginRepository::class ) );
-		$container->bind( \RAN\Storage\ThemeRepository::class, $this->createStub( \RAN\Storage\ThemeRepository::class ) );
-		$container->bind( \RAN\Admin\ProviderSettingsPresenter::class, ( new \ReflectionClass( \RAN\Admin\ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Troubleshooting\TroubleshootingService::class, ( new \ReflectionClass( \RAN\Troubleshooting\TroubleshootingService::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Admin\AdminTabRegistry::class, ( new \ReflectionClass( \RAN\Admin\AdminTabRegistry::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Admin\ProviderDocumentationPresenter::class, ( new \ReflectionClass( \RAN\Admin\ProviderDocumentationPresenter::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\PackageOperationService::class, ( new \ReflectionClass( \RAN\PackageOperationService::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Deployment\DeploymentAttemptRepository::class, ( new \ReflectionClass( \RAN\Deployment\DeploymentAttemptRepository::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Logging\TemporaryDebugCapture::class, ( new \ReflectionClass( \RAN\Logging\TemporaryDebugCapture::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Secrets\SecretsStorageProvisioner::class, ( new \ReflectionClass( \RAN\Secrets\SecretsStorageProvisioner::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Admin\AdminAddOnRegistry::class, ( new \ReflectionClass( \RAN\Admin\AdminAddOnRegistry::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls::class, ( new \ReflectionClass( \RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Admin\CoreSelfUpdateDevelopmentNotice::class, ( new \ReflectionClass( \RAN\Admin\CoreSelfUpdateDevelopmentNotice::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\PackageRemoval\PackageRemovalService::class, ( new \ReflectionClass( \RAN\PackageRemoval\PackageRemovalService::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Activity\ActivityStore::class, ( new \ReflectionClass( \RAN\Activity\ActivityStore::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Settings\GeneralPreferenceStore::class, ( new \ReflectionClass( \RAN\Settings\GeneralPreferenceStore::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Admin\GitHubVisibility::class, ( new \ReflectionClass( \RAN\Admin\GitHubVisibility::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Troubleshooting\CoreSelfUpdateStatus::class, ( new \ReflectionClass( \RAN\Troubleshooting\CoreSelfUpdateStatus::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Admin\CredentialExpiryNotice::class, ( new \ReflectionClass( \RAN\Admin\CredentialExpiryNotice::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\RepositoryProvider\ProviderRegistry::class, ( new \ReflectionClass( \RAN\RepositoryProvider\ProviderRegistry::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Admin\WebhookManagement\WebhookReadiness::class, ( new \ReflectionClass( \RAN\Admin\WebhookManagement\WebhookReadiness::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Admin\ReleaseManagement\ReleaseManagementControls::class, ( new \ReflectionClass( \RAN\Admin\ReleaseManagement\ReleaseManagementControls::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Admin\RepositoryPickerController::class, ( new \ReflectionClass( \RAN\Admin\RepositoryPickerController::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Admin\BackgroundDeploymentFailureMonitor::class, ( new \ReflectionClass( \RAN\Admin\BackgroundDeploymentFailureMonitor::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Admin\ProviderTabLinks::class, ( new \ReflectionClass( \RAN\Admin\ProviderTabLinks::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Admin\PackageRepositoryRequestResolver::class, ( new \ReflectionClass( \RAN\Admin\PackageRepositoryRequestResolver::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Admin\BulkPackageActionService::class, ( new \ReflectionClass( \RAN\Admin\BulkPackageActionService::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Admin\PublicRepositoryLookupProfileStore::class, ( new \ReflectionClass( \RAN\Admin\PublicRepositoryLookupProfileStore::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Secrets\SecretsFile::class, ( new \ReflectionClass( \RAN\Secrets\SecretsFile::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Admin\ManagedPackageWebhookAuthorityResolver::class, ( new \ReflectionClass( \RAN\Admin\ManagedPackageWebhookAuthorityResolver::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\WordPress\WordPressUpdaterLock::class, ( new \ReflectionClass( \RAN\WordPress\WordPressUpdaterLock::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Deployment\DeploymentCoordinator::class, ( new \ReflectionClass( \RAN\Deployment\DeploymentCoordinator::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Storage\CredentialUsageReader::class, ( new \ReflectionClass( \RAN\Storage\CredentialUsageReader::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Admin\CredentialExpiryObservationStore::class, ( new \ReflectionClass( \RAN\Admin\CredentialExpiryObservationStore::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Admin\ProviderProfileAdminController::class, ( new \ReflectionClass( \RAN\Admin\ProviderProfileAdminController::class ) )->newInstanceWithoutConstructor() );
-		$container->bind( \RAN\Admin\NoticePreference::class, ( new \ReflectionClass( \RAN\Admin\NoticePreference::class ) )->newInstanceWithoutConstructor() );
+		$container->bind( \RAN\Storage\Database::class, $database );
+		$container->bind( \RAN\Storage\PluginRepository::class, $plugins );
+		$container->bind( \RAN\Storage\ThemeRepository::class, $themes );
+		$container->bind( \RAN\RepositoryProvider\ProviderRegistry::class, $providers );
+		$container->bind( \RAN\Secrets\SecretsFile::class, $secrets );
+		$container->bind( \RAN\Storage\CredentialUsageReader::class, $credential_usage );
+		$container->bind( \RAN\Admin\PublicRepositoryLookupProfileStore::class, $public_profiles );
+		$container->bind( \RAN\Admin\CredentialExpiryObservationStore::class, $expiry_obs );
+		$container->bind( \RAN\WordPress\WordPressUpdaterLock::class, $updater_lock );
+		$container->bind( \RAN\Deployment\DeploymentAttemptRepository::class, $attempts );
+		$container->bind( \RAN\Activity\ActivityStore::class, $activity );
+		$container->bind( \RAN\Admin\BackgroundDeploymentFailureMonitor::class, $monitor );
+		$container->bind( \RAN\Admin\ProviderTabLinks::class, $tab_links );
+		$container->bind( \RAN\Deployment\DeploymentCoordinator::class, $coordinator );
+		$container->bind( \RAN\PackageRemoval\PackageRemovalService::class, $removals );
+		$container->bind( \RAN\PackageOperationService::class, $package_operations );
+		$container->bind( \RAN\Admin\ProviderSettingsPresenter::class, $provider_settings );
+		$container->bind( \RAN\Troubleshooting\TroubleshootingService::class, $troubleshooting );
+		$container->bind( \RAN\Admin\PackageRepositoryRequestResolver::class, $request_resolver );
+		$container->bind( \RAN\Admin\BulkPackageActionService::class, $bulk_actions );
+		$container->bind( \RAN\Admin\ManagedPackageWebhookAuthorityResolver::class, $webhook_authority );
+		$container->bind( \RAN\Logging\TemporaryDebugCapture::class, $debug_capture );
+		$container->bind( \RAN\Secrets\SecretsStorageProvisioner::class, $secrets_storage );
+		$container->bind( \RAN\Admin\NoticePreference::class, $notice_preference );
+		$container->bind(
+			\RAN\Admin\ProviderProfileAdminController::class,
+			static fn ( CoreContainer $c ): \RAN\Admin\ProviderProfileAdminController => new \RAN\Admin\ProviderProfileAdminController(
+				$c->make( \RAN\Dashboard::class ),
+				$providers,
+				$secrets,
+				$webhook_authority,
+				$updater_lock,
+				$credential_usage,
+				$public_profiles,
+				$expiry_obs,
+				activity: $activity,
+				secrets_storage: $secrets_storage
+			),
+			shared: true
+		);
 		$container->bind(
 			\RAN\Admin\DeploymentAdminPresenter::class,
 			static fn ( CoreContainer $c ): \RAN\Admin\DeploymentAdminPresenter => new \RAN\Admin\DeploymentAdminPresenter(
@@ -205,8 +256,7 @@ final class ContainerTest extends RANBoosterTestCase {
 				$c->make( \RAN\Admin\DeploymentAdminPresenter::class ),
 				$c->make( \RAN\Admin\BulkPackageActionService::class ),
 				$c->make( \RAN\PackageRemoval\PackageRemovalService::class ),
-				$c->make( \RAN\Admin\PublicRepositoryLookupProfileStore::class ),
-				$c->make( \RAN\Admin\RepositoryPickerController::class )
+				$c->make( \RAN\Admin\PublicRepositoryLookupProfileStore::class )
 			),
 			shared: true
 		);
@@ -231,27 +281,8 @@ final class ContainerTest extends RANBoosterTestCase {
 				$c->make( \RAN\Storage\ThemeRepository::class ),
 				$c->make( \RAN\Admin\ProviderSettingsPresenter::class ),
 				$c->make( \RAN\Troubleshooting\TroubleshootingService::class ),
-				$c->make( \RAN\Admin\AdminTabRegistry::class ),
-				$c->make( \RAN\Admin\ProviderDocumentationPresenter::class ),
-				$c->make( \RAN\PackageOperationService::class ),
-				$c->make( \RAN\Deployment\DeploymentAttemptRepository::class ),
-				$c->make( \RAN\Logging\TemporaryDebugCapture::class ),
-				$c->make( \RAN\Secrets\SecretsStorageProvisioner::class ),
-				$c->make( \RAN\Admin\AdminAddOnRegistry::class ),
-				$c->make( \RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls::class ),
-				$c->make( \RAN\Admin\CoreSelfUpdateDevelopmentNotice::class ),
-				$c->make( \RAN\PackageRemoval\PackageRemovalService::class ),
-				$c->make( \RAN\Activity\ActivityStore::class ),
-				$c->make( \RAN\Settings\GeneralPreferenceStore::class ),
-				$c->make( \RAN\Admin\GitHubVisibility::class ),
-				$c->make( \RAN\Troubleshooting\CoreSelfUpdateStatus::class ),
-				$c->make( \RAN\Admin\CredentialExpiryNotice::class ),
-				$c->make( \RAN\RepositoryProvider\ProviderRegistry::class ),
-				$c->make( \RAN\Admin\WebhookManagement\WebhookReadiness::class ),
-				$c->make( \RAN\Admin\ReleaseManagement\ReleaseManagementControls::class ),
-				$c->make( \RAN\Admin\RepositoryPickerController::class ),
-				$c->make( \RAN\Admin\DeploymentAdminPresenter::class ),
-				$c->make( \RAN\Admin\PackageAdminController::class )
+				deployment_admin: $c->make( \RAN\Admin\DeploymentAdminPresenter::class ),
+				package_admin: $c->make( \RAN\Admin\PackageAdminController::class )
 			),
 			shared: true
 		);

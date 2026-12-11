@@ -726,99 +726,10 @@ final class DeploymentAdminPresenter {
 
 		try {
 			$summaries = $this->attempts->package_activity_summaries( $type, $attempt_targets );
-			/** @var array<array-key, array{available: bool, latest: array<string, int|string|null>|null, observation: array<string, int|string|null>|null, earlier?: mixed, earlier_observation?: mixed}> $checks */
-			$checks = array();
-			if ( null !== $this->activity_store && array() !== $eligible ) {
-				$evidence         = new RepositoryBranchCheckEvidenceStore();
-				$summary_ids      = array();
-				$summary_targets  = array();
-				$summary_packages = array();
-				foreach ( $eligible as $identifier => $package ) {
-					$purpose = PackageSource::RELEASE_ASSET === $package->get_source() ? 'release.check' : 'branch.check';
-					$capture = $evidence->activity_context( $type, $package, $purpose );
-					if ( null === $capture['adoption_token'] ) {
-						$checks[ $identifier ] = array(
-							'available'   => true,
-							'latest'      => null,
-							'observation' => null,
-						);
-						continue;
-					}
-					$summary_ids[]      = $identifier;
-					$summary_packages[] = $package;
-					$summary_targets[]  = array(
-						'subject_type'     => $type,
-						'subject_identity' => $capture['subject_identity'],
-						'adoption_token'   => $capture['adoption_token'],
-						'context'          => $capture['context'],
-						'purpose'          => $purpose,
-					);
-				}
-				if ( array() !== $summary_targets ) {
-					$batched             = $this->activity_store->summaries( $summary_targets );
-					$established_ids     = array();
-					$established_targets = array();
-					$earlier_ids         = array();
-					$earlier_targets     = array();
-					foreach ( $summary_ids as $index => $identifier ) {
-						$check                 = $batched['summaries'][ $index ];
-						$checks[ $identifier ] = $check;
-						if ( true !== $check['available'] ) {
-							continue;
-						}
-						$package = $summary_packages[ $index ];
-						$target  = $summary_targets[ $index ];
-						if ( PackageSource::RELEASE_ASSET === $package->get_source() && \RAN\Deployment\DeploymentPolicy::DISABLED === $package->get_deployment_policy() && null === $check['observation'] ) {
-							// A settings save starts a new context, so a disabled release package looks across revisions for its last established result.
-							$established_ids[]     = $identifier;
-							$established_targets[] = array(
-								'subject_type'     => $target['subject_type'],
-								'subject_identity' => $target['subject_identity'],
-								'adoption_token'   => $target['adoption_token'],
-								'purpose'          => $target['purpose'],
-							);
-						}
-						if ( null === $check['latest'] ) {
-							$earlier_ids[]     = $identifier;
-							$earlier_targets[] = array(
-								'subject_type'     => $target['subject_type'],
-								'subject_identity' => $target['subject_identity'],
-								'adoption_token'   => $target['adoption_token'],
-								'purpose'          => $target['purpose'],
-							);
-						}
-					}
-					if ( array() !== $established_targets ) {
-						$established = $this->activity_store->latest_for_adoptions( $established_targets, true );
-						if ( true === $established['available'] ) {
-							foreach ( $established_ids as $index => $identifier ) {
-								if ( isset( $checks[ $identifier ] ) ) {
-									$checks[ $identifier ] = $checks[ $identifier ] + array( 'earlier_observation' => $established['records'][ $index ] );
-								}
-							}
-						}
-					}
-					if ( array() !== $earlier_targets ) {
-						$earlier = $this->activity_store->latest_for_adoptions( $earlier_targets );
-						foreach ( $earlier_ids as $index => $identifier ) {
-							if ( ! isset( $checks[ $identifier ] ) ) {
-								continue;
-							}
-							if ( true === $earlier['available'] ) {
-								$checks[ $identifier ] = $checks[ $identifier ] + array( 'earlier' => $earlier['records'][ $index ] );
-							} else {
-								// A failed fallback read is not an empty history.
-								$checks[ $identifier ] = array(
-									'available'   => false,
-									'latest'      => $checks[ $identifier ]['latest'],
-									'observation' => $checks[ $identifier ]['observation'],
-								) + $checks[ $identifier ];
-							}
-						}
-					}
-				}
-			}
-			$items = array();
+			$checks    = null !== $this->activity_store && array() !== $eligible
+				? $this->batched_package_checks( $this->activity_store, $type, $eligible )
+				: array();
+			$items     = array();
 			foreach ( $summaries as $identifier => $summary ) {
 				$items[ $identifier ] = isset( $checks[ $identifier ] )
 					? array(
@@ -834,6 +745,105 @@ final class DeploymentAdminPresenter {
 		}
 
 		return $this->package_activity_result( $items, false );
+	}
+
+	/**
+	 * Load check summaries and cross-revision fallback observations for eligible packages in bounded batches.
+	 *
+	 * @param array<string, Package> $eligible
+	 * @return array<string, array{available: bool, latest: array<string, int|string|null>|null, observation: array<string, int|string|null>|null, earlier?: mixed, earlier_observation?: mixed}>
+	 */
+	private function batched_package_checks( ActivityStore $activity_store, string $type, array $eligible ): array {
+		/** @var array<string, array{available: bool, latest: array<string, int|string|null>|null, observation: array<string, int|string|null>|null, earlier?: mixed, earlier_observation?: mixed}> $checks */
+		$checks           = array();
+		$evidence         = new RepositoryBranchCheckEvidenceStore();
+		$summary_ids      = array();
+		$summary_targets  = array();
+		$summary_packages = array();
+		foreach ( $eligible as $identifier => $package ) {
+			$purpose = PackageSource::RELEASE_ASSET === $package->get_source() ? 'release.check' : 'branch.check';
+			$capture = $evidence->activity_context( $type, $package, $purpose );
+			if ( null === $capture['adoption_token'] ) {
+				$checks[ $identifier ] = array(
+					'available'   => true,
+					'latest'      => null,
+					'observation' => null,
+				);
+				continue;
+			}
+			$summary_ids[]      = $identifier;
+			$summary_packages[] = $package;
+			$summary_targets[]  = array(
+				'subject_type'     => $type,
+				'subject_identity' => $capture['subject_identity'],
+				'adoption_token'   => $capture['adoption_token'],
+				'context'          => $capture['context'],
+				'purpose'          => $purpose,
+			);
+		}
+		if ( array() === $summary_targets ) {
+			return $checks;
+		}
+
+		$batched             = $activity_store->summaries( $summary_targets );
+		$established_ids     = array();
+		$established_targets = array();
+		$earlier_ids         = array();
+		$earlier_targets     = array();
+		foreach ( $summary_ids as $index => $identifier ) {
+			$check                 = $batched['summaries'][ $index ];
+			$checks[ $identifier ] = $check;
+			if ( true !== $check['available'] ) {
+				continue;
+			}
+			$package    = $summary_packages[ $index ];
+			$target     = $summary_targets[ $index ];
+			$base_query = array(
+				'subject_type'     => $target['subject_type'],
+				'subject_identity' => $target['subject_identity'],
+				'adoption_token'   => $target['adoption_token'],
+				'purpose'          => $target['purpose'],
+			);
+			if ( PackageSource::RELEASE_ASSET === $package->get_source() && \RAN\Deployment\DeploymentPolicy::DISABLED === $package->get_deployment_policy() && null === $check['observation'] ) {
+				// A settings save starts a new context, so a disabled release package looks across revisions for its last established result.
+				$established_ids[]     = $identifier;
+				$established_targets[] = $base_query;
+			}
+			if ( null === $check['latest'] ) {
+				$earlier_ids[]     = $identifier;
+				$earlier_targets[] = $base_query;
+			}
+		}
+		if ( array() !== $established_targets ) {
+			$established = $activity_store->latest_for_adoptions( $established_targets, true );
+			if ( true === $established['available'] ) {
+				foreach ( $established_ids as $index => $identifier ) {
+					if ( isset( $checks[ $identifier ] ) ) {
+						$checks[ $identifier ] = $checks[ $identifier ] + array( 'earlier_observation' => $established['records'][ $index ] );
+					}
+				}
+			}
+		}
+		if ( array() !== $earlier_targets ) {
+			$earlier = $activity_store->latest_for_adoptions( $earlier_targets );
+			foreach ( $earlier_ids as $index => $identifier ) {
+				if ( ! isset( $checks[ $identifier ] ) ) {
+					continue;
+				}
+				if ( true === $earlier['available'] ) {
+					$checks[ $identifier ] = $checks[ $identifier ] + array( 'earlier' => $earlier['records'][ $index ] );
+				} else {
+					// A failed fallback read is not an empty history.
+					$checks[ $identifier ] = array(
+						'available'   => false,
+						'latest'      => $checks[ $identifier ]['latest'],
+						'observation' => $checks[ $identifier ]['observation'],
+					) + $checks[ $identifier ];
+				}
+			}
+		}
+
+		return $checks;
 	}
 
 	/**

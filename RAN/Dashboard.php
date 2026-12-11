@@ -51,6 +51,8 @@ use Throwable;
 use WP_Error;
 
 /**
+ * Renders Core WordPress admin screens and coordinates request-scoped admin feedback state.
+ *
  * @phpstan-import-type BranchCheckOutcome from RepositoryBranchCheckEvidenceStore
  * @phpstan-import-type PackageProviderSettings from ProviderSettingsPresenter
  */

@@ -162,6 +162,46 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		self::assertSame( 0, $provisioner->provision_calls );
 	}
 
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_storage_route_changed_link_and_redirect_use_network_admin_url_on_multisite(): void {
+		require_once dirname( __DIR__ ) . '/Support/WPError.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+
+		foreach ( array(
+			false => 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage',
+			true  => 'https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-storage',
+		) as $is_multisite => $expected_url ) {
+			$GLOBALS['ran_booster_package_view_multisite'] = (bool) $is_multisite;
+			$_GET        = array( 'page' => 'ran-booster' );
+			$provisioner = new SetupActionProvisioner( SecretsStorageProvisioningResult::setup_available( '/private/canary/secrets.json' ) );
+			$dashboard   = $this->createMock( Dashboard::class );
+			$dashboard->expects( self::once() )->method( 'add_message' )->with(
+				self::callback(
+					static fn ( \WP_Error $error ): bool => 'ran_booster_storage_route_changed' === $error->get_error_code()
+						&& str_contains( $error->get_error_message(), 'href="' . $expected_url . '"' )
+				)
+			);
+			$this->dispatcher( $dashboard, $provisioner )->dispatch_post_requests();
+		}
+
+		$GLOBALS['ran_booster_package_view_multisite'] = true;
+		$_GET        = array( 'page' => 'ran-booster-settings' );
+		$provisioner = new SetupActionProvisioner(
+			SecretsStorageProvisioningResult::pending_verification( '/private/canary/secrets.json' )
+		);
+
+		try {
+			$this->dispatcher( $this->createStub( Dashboard::class ), $provisioner )->dispatch_post_requests();
+			self::fail( 'Successful multisite setup must redirect to Network Admin.' );
+		} catch ( SetupActionRedirect $redirect ) {
+			self::assertSame(
+				'https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-storage',
+				$redirect->url
+			);
+		}
+	}
+
 	/** @return iterable<string, array{string, array<string,string>}> */
 	public static function overview_forbidden_action_cases(): iterable {
 		yield 'create' => array( 'create-secure-storage', array() );

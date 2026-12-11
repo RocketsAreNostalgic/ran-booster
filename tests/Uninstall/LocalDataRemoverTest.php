@@ -2018,6 +2018,44 @@ final class LocalDataRemoverTest extends TestCase {
 		self::assertSame( 'unrelated-notice-case', $GLOBALS['ran_booster_uninstall_options'][ $uppercase_notice ] );
 	}
 
+	public function test_uninstall_cleans_leftover_ephemeral_cas_lease_options_without_touching_unrelated_options(): void {
+		$webhook_lock = \RAN\Storage\AtomicStorage::WEBHOOK_LOCK_PREFIX . str_repeat( 'a', 32 );
+		$notice_lock  = \RAN\Storage\AtomicStorage::NOTICE_LOCK_PREFIX . str_repeat( 'b', 32 );
+		$GLOBALS['ran_booster_uninstall_options'][ $webhook_lock ] = '1796212920|' . str_repeat( 'c', 32 );
+		$GLOBALS['ran_booster_uninstall_options'][ $notice_lock ]  = '1796212920|' . str_repeat( 'd', 32 );
+		$GLOBALS['ran_booster_uninstall_options']['unrelated_opt'] = 'keep';
+
+		$remover = $this->remover( $this->secrets( null ), $this->createStub( WpConfigSecretsPathWriter::class ) );
+		$remover->remove();
+
+		self::assertContains(
+			$this->database->prepare(
+				'DELETE FROM %i WHERE option_name LIKE %s',
+				$this->database->options,
+				$this->database->esc_like( \RAN\Storage\AtomicStorage::WEBHOOK_LOCK_PREFIX ) . '%'
+			),
+			$this->database->writes
+		);
+		self::assertContains(
+			$this->database->prepare(
+				'DELETE FROM %i WHERE option_name LIKE %s',
+				$this->database->options,
+				$this->database->esc_like( \RAN\Storage\AtomicStorage::NOTICE_LOCK_PREFIX ) . '%'
+			),
+			$this->database->writes
+		);
+		self::assertSame( 'keep', $GLOBALS['ran_booster_uninstall_options']['unrelated_opt'] );
+
+		// Failure during ephemeral lock prefix cleanup aborts uninstall cleanly.
+		$this->database->failure_contains = $this->database->esc_like( \RAN\Storage\AtomicStorage::WEBHOOK_LOCK_PREFIX ) . '%';
+		try {
+			$remover->remove();
+			self::fail( 'Failed ephemeral lock cleanup must abort uninstall.' );
+		} catch ( RuntimeException $failure ) {
+			self::assertSame( 'Booster options could not be removed.', $failure->getMessage() );
+		}
+	}
+
 	/** @return SecretsFile&\PHPUnit\Framework\MockObject\Stub */
 	private function secrets( ?string $path ): SecretsFile {
 		$secrets = $this->createStub( SecretsFile::class );

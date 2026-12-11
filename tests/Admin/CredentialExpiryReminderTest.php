@@ -31,7 +31,6 @@ use RAN\Tests\Admin\Support\ExpiryReminderProvider;
 use RAN\Tests\Secrets\InMemorySiteKeyStore;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
-use RAN\Tests\Support\NoticePreferenceLockDatabase;
 
 // Direct local filesystem operations exercise the sidecar-backed reminder fixture.
 
@@ -43,7 +42,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 	private const UNSAVED_TAG = 'fedcba9876543210fedcba9876543210';
 
 	private mixed $previous_wpdb;
-	private NoticePreferenceLockDatabase $lock_database;
+	private ReminderLeaseDatabase $lock_database;
 	private string $directory;
 	private string $path;
 	private SecretsFile $secrets;
@@ -55,8 +54,8 @@ final class CredentialExpiryReminderTest extends TestCase {
 	protected function setUp(): void {
 		parent::setUp();
 		$this->previous_wpdb = $GLOBALS['wpdb'] ?? null;
-		$this->lock_database = new NoticePreferenceLockDatabase();
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Install the isolated advisory-lock database double for this test.
+		$this->lock_database = new ReminderLeaseDatabase();
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Install the isolated wp_options CAS lease database double for this test.
 		$GLOBALS['wpdb']                                = $this->lock_database;
 		$GLOBALS['ran_booster_admin_test_translations'] = array();
 		$GLOBALS['ran_booster_expiry_test_screen']      = 'toplevel_page_ran-booster';
@@ -512,25 +511,50 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assertTrue( ( new CredentialExpiryNotice( $reminders ) )->should_render() );
 	}
 
-	public function test_event_saves_use_standard_user_meta_without_mysql_advisory_locks(): void {
-		$original = $GLOBALS['wpdb'] ?? null;
-		try {
-			// Prove save_events() works cleanly on SQLite/non-GET_LOCK connections without advisory locks.
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Exercise NoticePreference without a MySQL GET_LOCK connection.
-			$GLOBALS['wpdb'] = null;
-			$preferences     = new NoticePreference( fn (): DateTimeImmutable => $this->now );
-			$known           = array(
-				'a' => 'one',
-				'b' => 'two',
-			);
-			self::assertTrue( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known ) );
-			self::assertTrue( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'b' => 'two' ), NoticePreference::MODE_DISMISS, $known ) );
-			self::assertSame( array( 'a', 'b' ), $preferences->suppressed_events( 17, CredentialExpiryNotice::USER_META_KEY, $known ) );
-			self::assertFalse( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'stale' ), NoticePreference::MODE_DISMISS, $known ) );
-		} finally {
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the test database fixture.
-			$GLOBALS['wpdb'] = $original;
+	public function test_concurrent_event_saves_preserve_both_acknowledgements_via_wp_options_cas_lease(): void {
+		$preferences                      = new NoticePreference( fn (): DateTimeImmutable => $this->now );
+		$known                            = array(
+			'a' => 'one',
+			'b' => 'two',
+		);
+		$inner_success                    = false;
+		$this->lock_database->before_lock = static function () use ( $preferences, $known, &$inner_success ): void {
+			$inner_success = $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known );
+		};
+		$outer_success                    = $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'b' => 'two' ), NoticePreference::MODE_DISMISS, $known );
+		self::assertTrue( $inner_success );
+		self::assertTrue( $outer_success );
+		self::assertSame( array( 'a', 'b' ), $preferences->suppressed_events( 17, CredentialExpiryNotice::USER_META_KEY, $known ) );
+		self::assertSame( array(), $this->lock_database->rows, 'Released CAS leases must leave zero rows.' );
+		foreach ( $this->lock_database->queries as $sql ) {
+			self::assertStringNotContainsString( 'GET_LOCK', $sql );
+			self::assertStringNotContainsString( 'RELEASE_LOCK', $sql );
 		}
+	}
+
+	public function test_event_save_fails_closed_on_contended_unexpired_lease_and_reclaims_expired_or_empty_lease(): void {
+		$preferences = new NoticePreference( fn (): DateTimeImmutable => $this->now );
+		$known       = array(
+			'a' => 'one',
+			'b' => 'two',
+		);
+		$lock_option = \RAN\Storage\AtomicStorage::NOTICE_LOCK_PREFIX . substr( hash( 'sha256', "wp_usermeta\0" . '17' . "\0" . CredentialExpiryNotice::USER_META_KEY ), 0, 32 );
+
+		// Contended unexpired lease fails closed without mutating user meta.
+		$this->lock_database->rows[ $lock_option ] = ( $this->now->getTimestamp() + 10 ) . '|' . str_repeat( 'a', 32 );
+		self::assertFalse( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known ) );
+		self::assertSame( array(), $GLOBALS['ran_booster_repository_admin_user_meta'] );
+
+		// Expired lease is atomically reclaimed and released cleanly.
+		$this->lock_database->rows[ $lock_option ] = ( $this->now->getTimestamp() - 1 ) . '|' . str_repeat( 'a', 32 );
+		self::assertTrue( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known ) );
+		self::assertSame( array(), $this->lock_database->rows );
+
+		// Empty-string malformed lease row is also reclaimed cleanly.
+		$this->lock_database->rows[ $lock_option ] = '';
+		self::assertTrue( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'b' => 'two' ), NoticePreference::MODE_DISMISS, $known ) );
+		self::assertSame( array( 'a', 'b' ), $preferences->suppressed_events( 17, CredentialExpiryNotice::USER_META_KEY, $known ) );
+		self::assertSame( array(), $this->lock_database->rows );
 	}
 
 	public function test_event_preferences_retain_other_current_dismissals(): void {
@@ -912,5 +936,71 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assertIsArray( $profile );
 
 		return $profile;
+	}
+}
+
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Bounded wp_options CAS lease test double beside CredentialExpiryReminderTest.
+final class ReminderLeaseDatabase {
+	public string $options        = 'wp_options';
+	public string $usermeta       = 'wp_usermeta';
+	public string $last_error     = '';
+	public ?\Closure $before_lock = null;
+	/** @var array<string, string> */
+	public array $rows = array();
+	/** @var list<string> */
+	public array $queries = array();
+
+	/** @return array{string, list<mixed>} */
+	public function prepare( string $query, mixed ...$args ): array {
+		return array( $query, array_values( $args ) );
+	}
+
+	/**
+	 * @param array{string, list<mixed>} $prepared
+	 * @return array{option_value: string}|null
+	 */
+	public function get_row( array $prepared, string $output = 'OBJECT' ): ?array {
+		unset( $output );
+		[$sql, $args]    = $prepared;
+		$this->queries[] = $sql;
+		$option          = is_string( $args[1] ?? null ) ? $args[1] : '';
+
+		return array_key_exists( $option, $this->rows ) ? array( 'option_value' => $this->rows[ $option ] ) : null;
+	}
+
+	/** @param array{string, list<mixed>} $prepared */
+	public function query( array $prepared ): int {
+		[$sql, $args]    = $prepared;
+		$this->queries[] = $sql;
+		if ( str_starts_with( $sql, 'INSERT IGNORE' ) ) {
+			if ( null !== $this->before_lock ) {
+				$callback          = $this->before_lock;
+				$this->before_lock = null;
+				$callback();
+			}
+			$option = is_string( $args[1] ?? null ) ? $args[1] : '';
+			if ( isset( $this->rows[ $option ] ) ) {
+				return 0;
+			}
+			$this->rows[ $option ] = (string) ( $args[2] ?? '' );
+			return 1;
+		}
+		if ( str_starts_with( $sql, 'UPDATE' ) ) {
+			$option = is_string( $args[2] ?? null ) ? $args[2] : '';
+			if ( ( $this->rows[ $option ] ?? null ) !== (string) ( $args[3] ?? '' ) ) {
+				return 0;
+			}
+			$this->rows[ $option ] = (string) ( $args[1] ?? '' );
+			return 1;
+		}
+		if ( str_starts_with( $sql, 'DELETE' ) ) {
+			$option = is_string( $args[1] ?? null ) ? $args[1] : '';
+			if ( ( $this->rows[ $option ] ?? null ) !== (string) ( $args[2] ?? '' ) ) {
+				return 0;
+			}
+			unset( $this->rows[ $option ] );
+			return 1;
+		}
+		return 0;
 	}
 }

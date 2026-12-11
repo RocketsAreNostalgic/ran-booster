@@ -929,13 +929,19 @@ final class WebhookManagementControllerTest extends TestCase {
 					return array( $query, array_values( $args ) );
 				}
 
-				/** @param array{string, list<mixed>} $prepared */
-				public function get_var( array $prepared ): ?string {
+				/**
+				 * @param array{string, list<mixed>} $prepared
+				 * @return array{option_value: string}|null
+				 */
+				public function get_row( array $prepared, string $output = 'OBJECT' ): ?array {
+					unset( $output );
 					[$sql, $args]    = $prepared;
 					$this->queries[] = $sql;
 					$option          = is_string( $args[1] ?? null ) ? $args[1] : '';
 
-					return $this->rows[ $option ] ?? null;
+					return array_key_exists( $option, $this->rows )
+						? array( 'option_value' => $this->rows[ $option ] )
+						: null;
 				}
 
 				/** @param array{string, list<mixed>} $prepared */
@@ -1003,6 +1009,12 @@ final class WebhookManagementControllerTest extends TestCase {
 			$now       = '2026-12-11T06:02:00.000000Z';
 			$reclaimed = $coordinator->execute( 'validate', 'gh', '101', 'cred_1', null );
 			self::assertTrue( $reclaimed['successful'] );
+			self::assertSame( array(), $database->rows );
+
+			// 3b. Empty-string malformed lease row is distinguished from missing via get_row() and reclaimed cleanly.
+			$database->rows[ $lock_option ] = '';
+			$reclaimed_empty                = $coordinator->execute( 'validate', 'gh', '101', 'cred_1', null );
+			self::assertTrue( $reclaimed_empty['successful'] );
 			self::assertSame( array(), $database->rows );
 
 			// 4. Owner-verified release never deletes a replacement worker's lease.

@@ -7,12 +7,20 @@ namespace RAN\Storage;
 /**
  * Shared SERIALIZABLE SQL transaction, wp_options CAS, and lease primitives.
  *
- * Uses MySQL 8+ and SQLite-compatible `CAST(option_value AS BINARY)` predicates,
- * non-autoload (`'no'`) option writes, and full WordPress option cache eviction.
+ * Uses MySQL 8.0+ / MariaDB bytewise `CAST(option_value AS BINARY)` comparisons
+ * (avoiding the deprecated bare `BINARY` operator), non-autoload (`'no'`) option
+ * writes, and full WordPress option cache eviction.
  *
  * @internal
  */
 final class AtomicStorage {
+
+	public const WEBHOOK_LOCK_PREFIX     = 'ran_booster_wh_lock_';
+	public const NOTICE_LOCK_PREFIX      = 'ran_booster_notice_lock_';
+	public const EPHEMERAL_LOCK_PREFIXES = array(
+		self::WEBHOOK_LOCK_PREFIX,
+		self::NOTICE_LOCK_PREFIX,
+	);
 
 	/**
 	 * Execute one callback inside a SERIALIZABLE SQL transaction.
@@ -98,7 +106,7 @@ final class AtomicStorage {
 			$result = null === $expected
 				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic insert of one non-autoload option.
 				? $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO %i (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $wpdb->options, $option, $replacement ) )
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Byte-exact CAS preserves concurrent option updates across MySQL and SQLite.
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Byte-exact CAS preserves concurrent option updates without the deprecated bare BINARY operator.
 				: $wpdb->query( $wpdb->prepare( "UPDATE %i SET option_value = %s, autoload = 'no' WHERE option_name = %s AND CAST(option_value AS BINARY) = CAST(%s AS BINARY)", $wpdb->options, $replacement, $option, $expected ) );
 			$written = 1 === $result && ! self::has_last_error( $wpdb );
 			return $written;
@@ -126,11 +134,12 @@ final class AtomicStorage {
 			return null;
 		}
 
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Uncached lease read for expiry check and atomic stale-lease reclaim.
-		$existing = $wpdb->get_var( $wpdb->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', $wpdb->options, $option ) );
-		if ( ! is_string( $existing ) || self::has_last_error( $wpdb ) ) {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Uncached lease read distinguishes missing rows from empty malformed values.
+		$row = $wpdb->get_row( $wpdb->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', $wpdb->options, $option ), 'ARRAY_A' );
+		if ( ! is_array( $row ) || ! is_string( $row['option_value'] ?? null ) || self::has_last_error( $wpdb ) ) {
 			return null;
 		}
+		$existing = $row['option_value'];
 		if ( 1 === preg_match( '/\A([1-9][0-9]*)\|[0-9a-f]{32}\z/D', $existing, $matches ) && (int) $matches[1] > $now ) {
 			return null;
 		}
@@ -170,6 +179,6 @@ final class AtomicStorage {
 	private static function has_options_connection( mixed $wpdb, bool $needs_read = false ): bool {
 		return is_object( $wpdb ) && isset( $wpdb->options ) && is_string( $wpdb->options ) && '' !== $wpdb->options
 			&& method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'query' )
-			&& ( ! $needs_read || method_exists( $wpdb, 'get_var' ) );
+			&& ( ! $needs_read || method_exists( $wpdb, 'get_row' ) );
 	}
 }

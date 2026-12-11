@@ -26,6 +26,7 @@ use RAN\Secrets\PosixLockedFile;
 use RAN\Secrets\SecretsFile;
 use RAN\Secrets\WpConfigPathWriteException;
 use RAN\Secrets\WpConfigSecretsPathWriter;
+use RAN\Storage\AtomicStorage;
 use RAN\Storage\Database;
 use RAN\Storage\SchemaConnection;
 use RAN\WordPress\ManagedReleaseConfiguration;
@@ -799,6 +800,28 @@ class LocalDataRemover {
 			delete_option( $option );
 			if ( ! $this->option_is_absent( $option ) ) {
 				throw new RuntimeException( 'Booster options could not be removed.' );
+			}
+		}
+
+		if ( ( $this->database instanceof \wpdb || $this->database instanceof SchemaConnection )
+			&& isset( $this->database->options ) && is_string( $this->database->options ) && '' !== $this->database->options ) {
+			$deleted_locks = 0;
+			foreach ( AtomicStorage::EPHEMERAL_LOCK_PREFIXES as $prefix ) {
+				$query = $this->database->prepare(
+					'DELETE FROM %i WHERE option_name LIKE %s',
+					$this->database->options,
+					$this->database->esc_like( $prefix ) . '%'
+				);
+				// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared scoped prefix cleanup removes any interrupted ephemeral CAS lease rows.
+				$deleted = is_string( $query ) ? $this->database->query( $query ) : false;
+				if ( false === $deleted ) {
+					throw new RuntimeException( 'Booster options could not be removed.' );
+				}
+				$deleted_locks += is_int( $deleted ) ? $deleted : 0;
+			}
+			if ( $deleted_locks > 0 && function_exists( 'wp_cache_delete' ) ) {
+				wp_cache_delete( 'alloptions', 'options' );
+				wp_cache_delete( 'notoptions', 'options' );
 			}
 		}
 	}

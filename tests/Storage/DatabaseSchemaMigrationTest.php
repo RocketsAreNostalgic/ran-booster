@@ -730,6 +730,22 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 		self::assertArrayNotHasKey( OnboardingPresenter::PRESENTATION_OPTION, $ran_booster_storage_test_options );
 	}
 
+	public function test_ephemeral_cas_lease_options_do_not_block_fresh_install_onboarding(): void {
+		global $ran_booster_storage_test_options, $wpdb;
+
+		$ran_booster_storage_test_options[ \RAN\Storage\AtomicStorage::WEBHOOK_LOCK_PREFIX . str_repeat( 'a', 32 ) ] = '1796212920|' . str_repeat( 'b', 32 );
+		$ran_booster_storage_test_options[ \RAN\Storage\AtomicStorage::NOTICE_LOCK_PREFIX . str_repeat( 'c', 32 ) ]  = '1796212920|' . str_repeat( 'd', 32 );
+
+		( new Database( $wpdb ) )->install();
+		self::assertSame( 'automatic', $ran_booster_storage_test_options[ OnboardingPresenter::PRESENTATION_OPTION ] ?? null );
+
+		// A real persistent Booster option still marks the site non-fresh.
+		$this->setUp();
+		$ran_booster_storage_test_options['ran_booster_general_settings'] = array( 'history_days' => 14 );
+		( new Database( $wpdb ) )->install();
+		self::assertArrayNotHasKey( OnboardingPresenter::PRESENTATION_OPTION, $ran_booster_storage_test_options );
+	}
+
 	public function test_mode_one_mixed_case_activity_table_stops_install_before_ddl_or_onboarding(): void {
 		global $ran_booster_storage_test_options, $wpdb;
 

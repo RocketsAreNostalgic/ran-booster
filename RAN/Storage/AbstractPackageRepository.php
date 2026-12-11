@@ -671,7 +671,8 @@ abstract class AbstractPackageRepository {
 				foreach ( array_keys( $normalized ) as $identifier ) {
 					$rows = $this->locked_package_rows( $identifier );
 					if ( 1 !== count( $rows ) || (string) ( $rows[0]->deployment_policy ?? '' ) !== $policy->value ) {
-						throw PackageStorageFailure::after_write_could_not_be_verified( PackageStorageOperation::UPDATE );
+						$failure = PackageStorageFailure::after_write_could_not_be_verified( PackageStorageOperation::UPDATE );
+						throw $failure;
 					}
 				}
 
@@ -682,7 +683,10 @@ abstract class AbstractPackageRepository {
 				);
 			},
 			static fn (): never => throw PackageStorageFailure::transaction_unavailable(),
-			static fn (): never => throw PackageStorageFailure::after_write_could_not_be_verified( PackageStorageOperation::UPDATE )
+			static function (): never {
+				$failure = PackageStorageFailure::after_write_could_not_be_verified( PackageStorageOperation::UPDATE );
+				throw $failure;
+			}
 		);
 	}
 

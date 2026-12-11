@@ -501,7 +501,7 @@ final class WebhookOperationCoordinator {
 	 * @return WebhookOperationOutcome
 	 */
 	private function with_target_lock( string $operation, string $provider_code, string $repository_id, callable $callback ): array {
-		$name = 'ran_booster_wh_lock_' . substr( hash( 'sha256', $provider_code . "\0" . $repository_id ), 0, 32 );
+		$name = AtomicStorage::WEBHOOK_LOCK_PREFIX . substr( hash( 'sha256', $provider_code . "\0" . $repository_id ), 0, 32 );
 		try {
 			if ( isset( $this->held_locks[ $name ] ) || ! ( $this->acquire_lock )( $name ) ) {
 				return $this->outcome( $operation, 'operation_busy', inline_safe: true );

@@ -41,10 +41,11 @@ or characterization dumps.
   webhook-lifecycle, and portability seams.
 - [Provider-owned repository-webhook fitness](characterization/provider-owned-repository-webhook-fitness.md):
   historical v3 characterization evidence (call/byte/timeout ceilings and
-  rejected shapes) retained until `#1714` consolidates webhook docs; see
-  [Provider extension contract](provider-extension-contract.md) and
+  rejected shapes) retained until `#1714` consolidates webhook docs;
   [RepositoryWebhookLifecycle v4](../RAN/RepositoryProvider/RepositoryWebhookLifecycle.php)
-  for the live v4 stateless contract.
+  is the sole live v4 stateless authority (the webhook section in
+  [Provider extension contract](provider-extension-contract.md) is stale
+  pending `#1714`).
 - [Administration composition contract](admin-composition-contract.md),
   [Enhanced admin interactions](enhanced-admin-interactions.md),
   [Feedback policy](feedback-policy.md), and

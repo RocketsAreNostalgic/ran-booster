@@ -382,8 +382,23 @@ unset( $chapter );
 			<summary><?php esc_html_e( 'Protect your files and know what actually moves', 'ran-booster' ); ?></summary>
 			<div class="ran-booster-documentation__content ran-booster-disclosure__body">
 				<h4><?php esc_html_e( 'Local development', 'ran-booster' ); ?></h4>
+				<p>
+					<?php
+					echo wp_kses_post(
+						sprintf(
+							/* translators: 1: .git code literal, 2: .svn code literal, 3: .hg code literal, 4: .bzr code literal. */
+							esc_html__( 'Booster never overwrites a package folder that holds %1$s, %2$s, %3$s or %4$s. The check covers the package folder itself, not parent folders. Such a package shows a Working copy badge, and its updates and reinstalls are unavailable.', 'ran-booster' ),
+							'<code>.git</code>',
+							'<code>.svn</code>',
+							'<code>.hg</code>',
+							'<code>.bzr</code>'
+						)
+					);
+					?>
+				</p>
+				<p><?php esc_html_e( 'To let Booster manage the files again, push or back up your local work first, then move the version-control folder out of the package folder — do not delete it, or unpushed commits and local history are lost. Protection stays active until the version-control marker leaves the package folder; once it is gone, the next update or reinstall replaces the files with no need to stop managing or re-adopt. Folders without version control have no such protection: set Updates to Disabled while you edit them.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'WordPress local or development configuration and localhost addresses provide development context. Debug mode or a nonstandard port alone does not establish that a site is local. These signals do not establish whether incoming webhooks can reach it.', 'ran-booster' ); ?></p>
-				<p><?php esc_html_e( 'Booster can still download and replace managed plugins and themes on a local site. A local site running an official Booster release may also receive updates for Booster itself. Protection of Booster’s own source checkout is a separate policy; review its effective update status in Settings or Troubleshooting. Dismissing local-development guidance changes neither that protection nor any package’s Updates setting.', 'ran-booster' ); ?></p>
+				<p><?php esc_html_e( 'For folders without version control, Booster can still download and replace managed plugins and themes on a local site. A local site running an official Booster release may also receive updates for Booster itself. Protection of Booster’s own source checkout is a separate policy; review its effective update status in Settings or Troubleshooting. Dismissing local-development guidance changes neither that protection nor any package’s Updates setting.', 'ran-booster' ); ?></p>
 				<h4><?php esc_html_e( 'Deployment modes protect files you are editing', 'ran-booster' ); ?></h4>
 				<ul>
 					<li>
@@ -439,7 +454,7 @@ unset( $chapter );
 					);
 					?>
 				</p>
-				<p><?php esc_html_e( 'Using the optional Connect an installed plugin or Connect an installed theme selector on Add a plugin or Add a theme, you can still connect a version-controlled working copy without changing any files so it appears in your inventory and can be included in a Transporter Blueprint. While any version-control marker is present, Booster locks Updates to Disabled and refuses branch reinstalls, Push-to-Deploy replacements and published release updates so uncommitted edits and local repository history are never overwritten.', 'ran-booster' ); ?></p>
+				<p><?php esc_html_e( 'Using the optional Connect an installed plugin or Connect an installed theme selector on Add a plugin or Add a theme, you can still connect a version-controlled working copy without changing any files so it appears in your inventory and can be included in a Transporter Blueprint. Initial Connect locks Updates to Disabled for a working copy; on the package edit screen Updates remains editable, while Booster continues to disable and refuse branch reinstalls, Push-to-Deploy replacements and published release updates until the version-control marker is gone so uncommitted edits and local repository history are never overwritten.', 'ran-booster' ); ?></p>
 				<p>
 					<?php
 					echo wp_kses_post(

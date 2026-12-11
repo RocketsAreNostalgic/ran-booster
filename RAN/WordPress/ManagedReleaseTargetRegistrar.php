@@ -113,6 +113,8 @@ final class ManagedReleaseTargetRegistrar {
 				add_filter( 'site_transient_update_themes', $register_before_offer_filter, PHP_INT_MIN );
 				add_filter( 'site_transient_update_plugins', array( $this, 'suppress_unauthorized_plugin_offers' ), PHP_INT_MAX );
 				add_filter( 'site_transient_update_themes', array( $this, 'suppress_unauthorized_theme_offers' ), PHP_INT_MAX );
+				add_filter( 'auto_update_plugin', array( $this, 'block_working_copy_plugin_auto_update' ), PHP_INT_MAX, 2 );
+				add_filter( 'auto_update_theme', array( $this, 'block_working_copy_theme_auto_update' ), PHP_INT_MAX, 2 );
 				add_filter(
 					'rest_pre_dispatch',
 					function ( mixed $result ): mixed {
@@ -171,6 +173,8 @@ final class ManagedReleaseTargetRegistrar {
 				add_filter( 'upgrader_pre_install', array( $this, 'fence_native_mutation' ), 1, 2 );
 				add_filter( 'site_transient_update_plugins', array( $this, 'suppress_unauthorized_plugin_offers' ), PHP_INT_MAX );
 				add_filter( 'site_transient_update_themes', array( $this, 'suppress_unauthorized_theme_offers' ), PHP_INT_MAX );
+				add_filter( 'auto_update_plugin', array( $this, 'block_working_copy_plugin_auto_update' ), PHP_INT_MAX, 2 );
+				add_filter( 'auto_update_theme', array( $this, 'block_working_copy_theme_auto_update' ), PHP_INT_MAX, 2 );
 				add_action( 'upgrader_process_complete', array( $this, 'complete_native_mutation' ), PHP_INT_MAX, 2 );
 			}
 		}
@@ -1363,6 +1367,39 @@ final class ManagedReleaseTargetRegistrar {
 
 	private function native_target_is_active( string $type, string $identifier ): bool {
 		return true === $this->status( $type, $identifier )?->active;
+	}
+
+	/**
+	 * Prevent WordPress automatic updates from starting for a managed release plugin working copy.
+	 */
+	public function block_working_copy_plugin_auto_update( mixed $update, mixed $item ): mixed {
+		return $this->block_working_copy_auto_update( 'plugin', $update, $item );
+	}
+
+	/**
+	 * Prevent WordPress automatic updates from starting for a managed release theme working copy.
+	 */
+	public function block_working_copy_theme_auto_update( mixed $update, mixed $item ): mixed {
+		return $this->block_working_copy_auto_update( 'theme', $update, $item );
+	}
+
+	private function block_working_copy_auto_update( string $type, mixed $update, mixed $item ): mixed {
+		if ( false === $update || ! is_object( $item ) ) {
+			return $update;
+		}
+		$vars       = get_object_vars( $item );
+		$identifier = 'plugin' === $type ? ( $vars['plugin'] ?? null ) : ( $vars['theme'] ?? null );
+		if ( ! is_string( $identifier ) || '' === $identifier ) {
+			return $update;
+		}
+		$key = self::key( $type, $identifier );
+		if ( ! isset( $this->targets[ $key ] ) && ! isset( $this->registered_authorities[ $key ] ) ) {
+			return $update;
+		}
+
+		return PackageMutationGuard::is_working_copy_identifier( $type, $identifier )
+			? false
+			: $update;
 	}
 
 	private function suppress_unauthorized_offers( string $type, mixed $transient ): mixed {

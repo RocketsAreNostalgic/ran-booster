@@ -1903,30 +1903,31 @@ final readonly class ProviderSettingsPresenter {
 		$urls['secrets']['pagination']['item_count_label'] = sprintf( /* translators: 1: number of saved signing secrets, 2: the Git provider's signing-secret limit. */ __( '%1$d of %2$d secrets', 'ran-booster' ), $stored_webhooks, $webhook_limit );
 		$urls['secrets']['pagination']['page_size']        = $webhook_limit > 20;
 
-		$interaction_values              = wp_json_encode(
+		$interaction_values        = wp_json_encode(
 			array(
 				'ran_booster_interaction[operation]' => 'core:delete-webhook-profile',
 				'ran_booster_interaction[target]'    => ProviderProfileAdminController::TARGET_KEY,
 			)
 		);
-		$credential_return_url           = $this->list_return_url( $provider_url, 'credentials', $state, (int) $credential_list['current'] );
-		$webhook_return_url              = $this->list_return_url( $provider_url, 'signing-secrets', $state, (int) $webhook_list['current'] );
-		$has_deletable_in_use_credential = false;
-		if ( 'credentials' === $provider_view && ! $file_mods_disabled ) {
+		$credential_return_url     = $this->list_return_url( $provider_url, 'credentials', $state, (int) $credential_list['current'] );
+		$webhook_return_url        = $this->list_return_url( $provider_url, 'signing-secrets', $state, (int) $webhook_list['current'] );
+		$credential_authority_held = CredentialAuthority::held();
+		$eligible_replacement_ids  = array();
+		if ( 'credentials' === $provider_view && ! $file_mods_disabled && $credential_authority_held ) {
 			foreach ( $credential_list['rows'] as $visible_credential_row ) {
+				$visible_id    = is_string( $visible_credential_row['id'] ?? null ) ? $visible_credential_row['id'] : '';
 				$visible_usage = is_array( $visible_credential_row['usage'] ?? null ) ? $visible_credential_row['usage'] : array();
 				if (
-					! empty( $visible_credential_row['editable'] )
+					'' !== $visible_id
 					&& ! empty( $visible_usage['available'] )
-					&& 0 < (int) ( $visible_usage['total'] ?? 0 )
+					&& ( 0 < (int) ( $visible_usage['total'] ?? 0 ) || ! empty( $visible_credential_row['public_lookup_default'] ) )
 				) {
-					$has_deletable_in_use_credential = true;
-					break;
+					$eligible_replacement_ids[] = $visible_id;
 				}
 			}
 		}
 		$delete_replacement_credentials = array();
-		if ( $has_deletable_in_use_credential ) {
+		if ( array() !== $eligible_replacement_ids ) {
 			foreach ( $credential_projection['rows'] as $credential_row ) {
 				$candidate_id = is_string( $credential_row['id'] ?? null ) ? $credential_row['id'] : '';
 				if ( '' === $candidate_id || empty( $credential_row['configured'] ) ) {
@@ -1939,7 +1940,16 @@ final readonly class ProviderSettingsPresenter {
 						: $candidate_id,
 				);
 			}
-			if ( count( $delete_replacement_credentials ) < 2 ) {
+			$has_distinct_replacement = false;
+			foreach ( $eligible_replacement_ids as $source_id ) {
+				foreach ( $delete_replacement_credentials as $candidate ) {
+					if ( $candidate['id'] !== $source_id ) {
+						$has_distinct_replacement = true;
+						break 2;
+					}
+				}
+			}
+			if ( ! $has_distinct_replacement ) {
 				$delete_replacement_credentials = array();
 			}
 		}
@@ -2029,7 +2039,7 @@ final readonly class ProviderSettingsPresenter {
 			'return_relink'     => '',
 			'field_errors'      => array(),
 		);
-		if ( $file_mods_disabled ) {
+		if ( $file_mods_disabled || ! CredentialAuthority::held() ) {
 			return $form;
 		}
 		$form['open']           = ! empty( $request['open'] );
@@ -2065,11 +2075,16 @@ final readonly class ProviderSettingsPresenter {
 				$form['require_secret'] = false;
 				return $form;
 			}
-			$row                  = $matches[0];
-			$form                 = array_merge( $form, array_intersect_key( $row, array_flip( array( 'id', 'label', 'kind', 'configuration', 'self_destruct' ) ) ) );
-			$form['open']         = true;
-			$form['provider_max'] = $row['provider_expires_on'];
-			$form['expires_on']   = ! empty( $row['self_destruct'] ) ? ( $row['destroy_on'] ?? '' ) : ( ! empty( $row['expiry']['manual_expires_on'] ) ? $row['expiry']['manual_expires_on'] : $row['provider_expires_on'] );
+			$row          = $matches[0];
+			$copy_keys    = $form['require_secret']
+				? array( 'id', 'label', 'kind', 'configuration' )
+				: array( 'id', 'label', 'kind', 'configuration', 'self_destruct' );
+			$form         = array_merge( $form, array_intersect_key( $row, array_flip( $copy_keys ) ) );
+			$form['open'] = true;
+			if ( ! $form['require_secret'] ) {
+				$form['provider_max'] = $row['provider_expires_on'];
+				$form['expires_on']   = ! empty( $row['self_destruct'] ) ? ( $row['destroy_on'] ?? '' ) : ( ! empty( $row['expiry']['manual_expires_on'] ) ? $row['expiry']['manual_expires_on'] : $row['provider_expires_on'] );
+			}
 		} else {
 			$form['require_secret'] = false;
 		}
@@ -2100,7 +2115,7 @@ final readonly class ProviderSettingsPresenter {
 	}
 
 	/**
-	 * Shared server-rendered no-JS confirmation projection for destructive credential and webhook-secret deletes.
+	 * Shared server-rendered no-JS confirmation projection for credential deletes, consumer swaps, and webhook-secret deletes.
 	 *
 	 * @param list<array<string, mixed>> $credential_rows
 	 * @param list<array<string, mixed>> $webhook_rows
@@ -2111,6 +2126,10 @@ final readonly class ProviderSettingsPresenter {
 	 *     packages: list<array{type: string, identifier: string, display_name: string, installed: bool, edit_url: ?string}>,
 	 *     replacement_options?: list<array{id: string, label: string}>,
 	 *     replacement_error?: string,
+	 *     replacement_label?: string,
+	 *     replacement_help?: string,
+	 *     transfer_public_lookup?: array{label: string, help: string, checked: bool, error?: string},
+	 *     confirm_intent?: 'danger'|'primary',
 	 *     can_confirm: bool,
 	 *     confirm_label: string,
 	 *     cancel_url: string,
@@ -2147,6 +2166,9 @@ final readonly class ProviderSettingsPresenter {
 			if ( 'delete-credential' === $requested && 'credentials' === $provider_view ) {
 				$kind = 'delete-credential';
 				$id   = $target_id;
+			} elseif ( 'swap-credential' === $requested && 'credentials' === $provider_view ) {
+				$kind = 'swap-credential';
+				$id   = $target_id;
 			} elseif ( 'delete-webhook-secret' === $requested && 'signing-secrets' === $provider_view ) {
 				$kind = 'delete-webhook-secret';
 				$id   = $target_id;
@@ -2171,24 +2193,14 @@ final readonly class ProviderSettingsPresenter {
 			$usage_available     = ! empty( $usage['available'] );
 			$usage_total         = $usage_available ? max( 0, (int) ( $usage['total'] ?? 0 ) ) : -1;
 			$in_use              = $usage_available && $usage_total > 0;
+			$other_credentials   = $this->other_configured_credentials( $credential_rows, $id );
 			$replacement_options = array();
 			if ( $in_use ) {
 				$replacement_options[] = array(
 					'id'    => ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT,
 					'label' => __( 'Default / public repository', 'ran-booster' ),
 				);
-				foreach ( $credential_rows as $candidate ) {
-					$candidate_id = is_string( $candidate['id'] ?? null ) ? $candidate['id'] : '';
-					if ( '' === $candidate_id || $candidate_id === $id || empty( $candidate['configured'] ) ) {
-						continue;
-					}
-					$replacement_options[] = array(
-						'id'    => $candidate_id,
-						'label' => is_string( $candidate['label'] ?? null ) && '' !== trim( $candidate['label'] )
-							? $candidate['label']
-							: $candidate_id,
-					);
-				}
+				$replacement_options   = array_merge( $replacement_options, $other_credentials );
 			}
 			$replacement_error = null !== $pending && '' !== $provider_code
 				? ( ProviderProfileAdminController::take_field_errors( $provider_code )['replacement_id'] ?? '' )
@@ -2216,33 +2228,29 @@ final readonly class ProviderSettingsPresenter {
 			} else {
 				$descriptions[] = __( 'Booster has verified that no managed package currently uses this credential.', 'ran-booster' );
 			}
-			if ( ! empty( $row['public_lookup_default'] ) ) {
-				$descriptions[] = sprintf(
-					/* translators: 1: provider label. */
-					__( 'This credential is the default for public repository lookup. Deleting it returns %1$s public lookup to Anonymous and the Git provider’s public API limits.', 'ran-booster' ),
-					$provider_label
-				);
-			}
-			$packages = array();
-			if ( $in_use && is_array( $usage['packages'] ?? null ) ) {
-				foreach ( $usage['packages'] as $package ) {
-					if ( ! is_array( $package ) || ! is_string( $package['identifier'] ?? null ) ) {
-						continue;
-					}
-					$display_name = is_string( $package['display_name'] ?? null ) && '' !== trim( $package['display_name'] )
-						? trim( $package['display_name'] )
-						: $package['identifier'];
-					$packages[]   = array(
-						'type'         => is_string( $package['type'] ?? null ) ? $package['type'] : 'plugin',
-						'identifier'   => $package['identifier'],
-						'display_name' => $display_name,
-						'installed'    => ! empty( $package['installed'] ),
-						'edit_url'     => is_string( $package['edit_url'] ?? null ) ? $package['edit_url'] : null,
+			$holds_public_lookup = ! empty( $row['public_lookup_default'] );
+			$transfer_control    = null;
+			if ( $holds_public_lookup ) {
+				if ( $in_use && array() !== $other_credentials ) {
+					$transfer_control = array(
+						'label'   => __( 'Transfer default public repository lookup to the replacement credential', 'ran-booster' ),
+						'help'    => sprintf(
+							/* translators: 1: provider label. */
+							__( 'Applies when you choose another saved credential above. Uncheck or choose Default / public repository to return %1$s public lookup to Anonymous.', 'ran-booster' ),
+							$provider_label
+						),
+						'checked' => true,
+					);
+				} else {
+					$descriptions[] = sprintf(
+						/* translators: 1: provider label. */
+						__( 'This credential is the default for public repository lookup. Deleting it returns %1$s public lookup to Anonymous and the Git provider’s public API limits.', 'ran-booster' ),
+						$provider_label
 					);
 				}
 			}
-
-			return array(
+			$packages = $in_use ? $this->confirm_packages( $usage ) : array();
+			$result   = array(
 				'kind'                => 'delete-credential',
 				/* translators: %s: item label. */
 				'heading'             => sprintf( __( 'Delete %s?', 'ran-booster' ), $label ),
@@ -2262,6 +2270,118 @@ final readonly class ProviderSettingsPresenter {
 					'ran_booster[confirmed]' => '1',
 				),
 			);
+			if ( null !== $transfer_control ) {
+				$result['transfer_public_lookup'] = $transfer_control;
+			}
+
+			return $result;
+		}
+
+		if ( 'swap-credential' === $kind ) {
+			$matches = array_values( array_filter( $credential_rows, static fn ( array $row ): bool => ( $row['id'] ?? null ) === $id ) );
+			if ( array() === $matches ) {
+				return null;
+			}
+			$row          = $matches[0];
+			$label        = is_string( $row['label'] ?? null ) && '' !== $row['label'] ? $row['label'] : __( 'this credential', 'ran-booster' );
+			$quoted_label = sprintf(
+				/* translators: %s: credential label. */
+				__( '“%s”', 'ran-booster' ),
+				$label
+			);
+			$usage               = is_array( $row['usage'] ?? null ) ? $row['usage'] : array();
+			$usage_available     = ! empty( $usage['available'] );
+			$usage_total         = $usage_available ? max( 0, (int) ( $usage['total'] ?? 0 ) ) : -1;
+			$in_use              = $usage_available && $usage_total > 0;
+			$holds_public_lookup = ! empty( $row['public_lookup_default'] );
+			$other_credentials   = $this->other_configured_credentials( $credential_rows, $id );
+			if ( array() === $other_credentials || ( $usage_available && ! $in_use && ! $holds_public_lookup ) ) {
+				return null;
+			}
+			$replacement_options = $other_credentials;
+			$field_errors        = null !== $pending && '' !== $provider_code
+				? ProviderProfileAdminController::take_field_errors( $provider_code )
+				: array();
+			$replacement_error   = $field_errors['replacement_id'] ?? '';
+			$transfer_error      = $field_errors['transfer_public_lookup'] ?? '';
+			$descriptions        = array(
+				$in_use
+					? sprintf(
+						/* translators: 1: credential label. */
+						__( 'Swap connected packages from %1$s to another credential. %1$s stays saved so you can verify access before removing it.', 'ran-booster' ),
+						$quoted_label
+					)
+					: sprintf(
+						/* translators: 1: provider label, 2: credential label. */
+						__( 'Transfer %1$s default public repository lookup from %2$s to another saved credential. %2$s stays saved until you remove it.', 'ran-booster' ),
+						$provider_label,
+						$quoted_label
+					),
+			);
+			if ( ! $usage_available ) {
+				$descriptions[] = __( 'Booster could not verify which managed packages use this credential. Swapping consumers is disabled until usage can be verified.', 'ran-booster' );
+			} elseif ( $in_use ) {
+				$descriptions[] = sprintf(
+					/* translators: %d: number of managed packages using this credential. */
+					_n(
+						'This credential is used by %d managed package.',
+						'This credential is used by %d managed packages.',
+						$usage_total,
+						'ran-booster'
+					),
+					$usage_total
+				);
+			}
+			$hidden_fields    = array(
+				'ran_booster[action]'    => 'swap-access-profile',
+				'ran_booster[provider]'  => $provider_code,
+				'ran_booster[id]'        => $id,
+				'ran_booster[confirmed]' => '1',
+			);
+			$transfer_control = null;
+			if ( $holds_public_lookup ) {
+				if ( $in_use ) {
+					$transfer_control = array(
+						'label'   => __( 'Transfer default public repository lookup to the replacement credential', 'ran-booster' ),
+						'help'    => sprintf(
+							/* translators: 1: provider label. */
+							__( 'Uncheck to keep %1$s public lookup assigned to the current credential.', 'ran-booster' ),
+							$provider_label
+						),
+						'checked' => true,
+					);
+					if ( '' !== $transfer_error ) {
+						$transfer_control['error'] = $transfer_error;
+					}
+				} else {
+					$hidden_fields['ran_booster[transfer_public_lookup]'] = '1';
+				}
+			}
+			$result = array(
+				'kind'                => 'swap-credential',
+				/* translators: %s: item label. */
+				'heading'             => sprintf( __( 'Swap consumers for %s', 'ran-booster' ), $label ),
+				'descriptions'        => $descriptions,
+				'packages'            => $in_use ? $this->confirm_packages( $usage ) : array(),
+				'replacement_options' => $replacement_options,
+				'replacement_error'   => $replacement_error,
+				'replacement_label'   => __( 'Target credential (required)', 'ran-booster' ),
+				'replacement_help'    => $in_use
+					? __( 'All connected packages will switch to this selection. The current credential will remain saved.', 'ran-booster' )
+					: __( 'Default public repository lookup will switch to this credential. The current credential will remain saved.', 'ran-booster' ),
+				'confirm_intent'      => 'primary',
+				'can_confirm'         => $usage_available,
+				'confirm_label'       => __( 'Swap consumers', 'ran-booster' ),
+				'cancel_url'          => $credential_return_url,
+				'form_action'         => $credential_return_url,
+				'nonce_action'        => 'ran-booster-save-secrets',
+				'hidden_fields'       => $hidden_fields,
+			);
+			if ( null !== $transfer_control ) {
+				$result['transfer_public_lookup'] = $transfer_control;
+			}
+
+			return $result;
 		}
 
 		if ( 'delete-webhook-secret' === $kind ) {
@@ -2293,6 +2413,60 @@ final readonly class ProviderSettingsPresenter {
 		}
 
 		return null;
+	}
+
+	/**
+	 * Collect configured credentials other than $exclude_id for delete/swap replacement selects.
+	 *
+	 * @param list<array<string, mixed>> $credential_rows
+	 * @return list<array{id: string, label: string}>
+	 */
+	private function other_configured_credentials( array $credential_rows, string $exclude_id ): array {
+		$options = array();
+		foreach ( $credential_rows as $candidate ) {
+			$candidate_id = is_string( $candidate['id'] ?? null ) ? $candidate['id'] : '';
+			if ( '' === $candidate_id || $candidate_id === $exclude_id || empty( $candidate['configured'] ) ) {
+				continue;
+			}
+			$options[] = array(
+				'id'    => $candidate_id,
+				'label' => is_string( $candidate['label'] ?? null ) && '' !== trim( $candidate['label'] )
+					? $candidate['label']
+					: $candidate_id,
+			);
+		}
+
+		return $options;
+	}
+
+	/**
+	 * Normalize display-safe connected package entries for server-rendered confirmation screens.
+	 *
+	 * @param array<string, mixed> $usage
+	 * @return list<array{type: string, identifier: string, display_name: string, installed: bool, edit_url: ?string}>
+	 */
+	private function confirm_packages( array $usage ): array {
+		$packages = array();
+		if ( ! is_array( $usage['packages'] ?? null ) ) {
+			return $packages;
+		}
+		foreach ( $usage['packages'] as $package ) {
+			if ( ! is_array( $package ) || ! is_string( $package['identifier'] ?? null ) ) {
+				continue;
+			}
+			$display_name = is_string( $package['display_name'] ?? null ) && '' !== trim( $package['display_name'] )
+				? trim( $package['display_name'] )
+				: $package['identifier'];
+			$packages[]   = array(
+				'type'         => is_string( $package['type'] ?? null ) ? $package['type'] : 'plugin',
+				'identifier'   => $package['identifier'],
+				'display_name' => $display_name,
+				'installed'    => ! empty( $package['installed'] ),
+				'edit_url'     => is_string( $package['edit_url'] ?? null ) ? $package['edit_url'] : null,
+			);
+		}
+
+		return $packages;
 	}
 
 	/**

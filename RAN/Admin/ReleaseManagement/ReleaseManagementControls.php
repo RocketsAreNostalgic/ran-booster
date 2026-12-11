@@ -326,12 +326,14 @@ final class ReleaseManagementControls {
 
 	public function render_update_source_actions( string $current_source, string $selected_source, string $type = '', string $identifier = '', int $revision = 0 ): void {
 		if ( 'release_asset' === $current_source && 'release_asset' === $selected_source ) {
-			$status             = $revision > 0 ? $this->request_boundary( fn () => $this->tracking->status( $type, $identifier, $revision ), null ) : null;
-			$repository_state   = $this->request_repository_state( $type, $identifier, $revision );
-			$changed_blocked    = (bool) ( $repository_state['blocked'] ?? false );
-			$changed_notice_id  = $changed_blocked ? ( $repository_state['notice_id'] ?? '' ) : '';
-			$updates_forced_off = $this->updates_forced_off_for_display();
-			$nonce_actions      = null === $status ? array() : array(
+			$status                 = $revision > 0 ? $this->request_boundary( fn () => $this->tracking->status( $type, $identifier, $revision ), null ) : null;
+			$repository_state       = $this->request_repository_state( $type, $identifier, $revision );
+			$changed_blocked        = (bool) ( $repository_state['blocked'] ?? false );
+			$changed_notice_id      = $changed_blocked ? ( $repository_state['notice_id'] ?? '' ) : '';
+			$working_copy_blocked   = '' !== $type && '' !== $identifier && PackageMutationGuard::is_working_copy_identifier( $type, $identifier );
+			$working_copy_notice_id = $working_copy_blocked ? 'ran-booster-working-copy-reason' : '';
+			$updates_forced_off     = $this->updates_forced_off_for_display();
+			$nonce_actions          = null === $status ? array() : array(
 				'list_candidates'   => $this->request_boundary(
 					fn (): string => $this->tracking->nonce_action( 'list_candidates', $status->type(), $status->identifier(), $status->source_revision(), $status->channel() ),
 					''
@@ -341,7 +343,7 @@ final class ReleaseManagementControls {
 					''
 				),
 			);
-			$review_available   = ! $changed_blocked && ReleaseManagementDisplay::managed_browser_enabled( $status, $nonce_actions );
+			$review_available       = ! $changed_blocked && ! $working_copy_blocked && ReleaseManagementDisplay::managed_browser_enabled( $status, $nonce_actions );
 			$this->request_boundary(
 				fn () => $this->display->render_update_source_actions(
 					$status,
@@ -349,7 +351,9 @@ final class ReleaseManagementControls {
 					$review_available,
 					'' !== $type ? $type : 'plugin',
 					$changed_blocked,
-					$changed_notice_id
+					$changed_notice_id,
+					$working_copy_blocked,
+					$working_copy_notice_id
 				),
 				null
 			);
@@ -649,7 +653,13 @@ final class ReleaseManagementControls {
 					);
 			}
 		}
-		$this->request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $package, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, null, $return_notice_html, $return_lookup, $return_branch_input, $repository_state, $kept_switch_check, $switch_releases_open, $return_branch_list_available, $return_branch_list ), null );
+		$working_copy_blocked   = 'edit' === $mode
+			&& null !== $package
+			&& is_callable( array( $package, 'identifier' ) )
+			&& is_string( $package->identifier() )
+			&& PackageMutationGuard::is_working_copy_identifier( $type, $package->identifier() );
+		$working_copy_notice_id = $working_copy_blocked ? 'ran-booster-working-copy-reason' : '';
+		$this->request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $package, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, null, $return_notice_html, $return_lookup, $return_branch_input, $repository_state, $kept_switch_check, $switch_releases_open, $return_branch_list_available, $return_branch_list, $working_copy_blocked, $working_copy_notice_id ), null );
 		if ( $release_pane ) {
 			?>
 			</div>

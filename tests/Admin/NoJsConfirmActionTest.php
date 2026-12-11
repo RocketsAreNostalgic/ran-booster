@@ -232,11 +232,144 @@ final class NoJsConfirmActionTest extends TestCase {
 		self::assertSame( 'true', $xpath->evaluate( 'string(//select[@id="ran-booster-confirm-action-replacement"]/@aria-invalid)' ) );
 		self::assertSame( 'ran-booster-confirm-action-replacement-error ran-booster-confirm-action-replacement-help', $xpath->evaluate( 'string(//select[@id="ran-booster-confirm-action-replacement"]/@aria-describedby)' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//select[@id="ran-booster-confirm-action-replacement"][@autofocus])' ) );
-		self::assertSame( 'Choose a replacement before deleting.', trim( (string) $xpath->evaluate( 'string(//p[@id="ran-booster-confirm-action-replacement-error"])' ) ) );
+		self::assertSame(
+			'Choose a replacement before deleting.',
+			trim( (string) $xpath->evaluate( 'string(//p[@id="ran-booster-confirm-action-replacement-error"])' ) )
+		);
 		self::assertLessThan(
 			strpos( $html, 'id="ran-booster-confirm-action-replacement-help"' ),
 			strpos( $html, 'id="ran-booster-confirm-action-replacement-error"' )
 		);
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_delete_credential_confirm_step_offers_public_lookup_transfer_when_in_use_with_saved_replacement(): void {
+		$_GET = array(
+			'ran_booster_confirm' => 'delete-credential',
+			'confirm_id'          => 'cred_in_use',
+		);
+
+		$confirm = $this->project_confirm_action(
+			'credentials',
+			array(
+				array(
+					'id'                    => 'cred_in_use',
+					'label'                 => 'Active key',
+					'editable'              => true,
+					'configured'            => true,
+					'public_lookup_default' => true,
+					'usage'                 => array(
+						'available' => true,
+						'total'     => 1,
+						'packages'  => array(
+							array(
+								'type'         => 'plugin',
+								'identifier'   => 'acme/plugin.php',
+								'display_name' => 'Acme Plugin',
+								'installed'    => true,
+								'edit_url'     => 'admin.php?page=ran-booster-plugins&package=acme%2Fplugin.php',
+							),
+						),
+					),
+				),
+				array(
+					'id'         => 'cred_backup',
+					'label'      => 'Backup key',
+					'editable'   => true,
+					'configured' => true,
+					'usage'      => array(
+						'available' => true,
+						'total'     => 0,
+						'packages'  => array(),
+					),
+				),
+			)
+		);
+
+		self::assertNotNull( $confirm );
+		self::assertIsArray( $confirm['transfer_public_lookup'] ?? null );
+		$xpath = $this->xpath( $this->render_confirm( $confirm, false, true ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@name="ran_booster[transfer_public_lookup]"][@type="checkbox"][@value="1"][@checked])' ) );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_swap_credential_confirm_step_renders_primary_action_target_select_and_public_lookup_transfer(): void {
+		$_GET = array(
+			'ran_booster_confirm' => 'swap-credential',
+			'confirm_id'          => 'cred_old',
+		);
+
+		$rows = array(
+			array(
+				'id'                    => 'cred_old',
+				'label'                 => 'Expired PAT',
+				'editable'              => true,
+				'configured'            => true,
+				'public_lookup_default' => true,
+				'usage'                 => array(
+					'available' => true,
+					'total'     => 2,
+					'packages'  => array(
+						array(
+							'type'         => 'plugin',
+							'identifier'   => 'acme/plugin.php',
+							'display_name' => 'Acme Plugin',
+							'installed'    => true,
+							'edit_url'     => 'admin.php?page=ran-booster-plugins&package=acme%2Fplugin.php',
+						),
+					),
+				),
+			),
+			array(
+				'id'         => 'cred_new',
+				'label'      => 'Fine-grained PAT',
+				'editable'   => true,
+				'configured' => true,
+				'usage'      => array(
+					'available' => true,
+					'total'     => 0,
+					'packages'  => array(),
+				),
+			),
+		);
+
+		$confirm = $this->project_confirm_action( 'credentials', $rows );
+		self::assertNotNull( $confirm );
+		self::assertSame( 'swap-credential', $confirm['kind'] );
+		self::assertSame( 'Swap consumers for Expired PAT', $confirm['heading'] );
+		self::assertSame( 'primary', $confirm['confirm_intent'] ?? null );
+		self::assertTrue( $confirm['can_confirm'] );
+
+		$xpath = $this->xpath( $this->render_confirm( $confirm, false, true ) );
+		self::assertSame( 'swap-access-profile', $xpath->evaluate( 'string(//input[@name="ran_booster[action]"]/@value)' ) );
+		self::assertSame( '1', $xpath->evaluate( 'string(//input[@name="ran_booster[confirmed]"]/@value)' ) );
+		self::assertSame( 'Swap consumers', trim( (string) $xpath->evaluate( 'string(//button[@data-ran-booster-confirm-submit])' ) ) );
+		self::assertSame( ButtonClasses::primary(), $xpath->evaluate( 'string(//button[@data-ran-booster-confirm-submit]/@class)' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="cred_new"])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="cred_old"])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="' . ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT . '"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@name="ran_booster[transfer_public_lookup]"][@type="checkbox"][@checked])' ) );
+
+		// Swap confirmation is unavailable when only 1 configured credential exists.
+		self::assertNull( $this->project_confirm_action( 'credentials', array( $rows[0] ) ) );
+
+		// Public-lookup-only swap (0 connected packages) omits :default and posts hidden transfer_public_lookup=1.
+		$rows[0]['usage'] = array(
+			'available' => true,
+			'total'     => 0,
+			'packages'  => array(),
+		);
+		$public_only      = $this->project_confirm_action( 'credentials', $rows );
+		self::assertNotNull( $public_only );
+		$public_xpath = $this->xpath( $this->render_confirm( $public_only, false, true ) );
+		self::assertSame( 0.0, $public_xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="' . ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT . '"])' ) );
+		self::assertSame( '1', $public_xpath->evaluate( 'string(//input[@type="hidden"][@name="ran_booster[transfer_public_lookup]"]/@value)' ) );
+
+		// Unauthorized users never get a swap confirmation step.
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'activate_plugins' => false );
+		self::assertNull( $this->project_confirm_action( 'credentials', $rows ) );
 	}
 
 	#[RunInSeparateProcess]

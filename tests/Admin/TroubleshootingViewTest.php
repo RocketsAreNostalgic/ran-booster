@@ -28,6 +28,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
+/** Contracts for Troubleshooting and Activity server-rendered admin views. */
 final class TroubleshootingViewTest extends TestCase {
 
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
@@ -1975,6 +1976,92 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertSame( 'View details: GitHub, Diagnostics run, November 10, 2026 10:49 pm', $names[1] );
 		self::assertSame( 'View details: Plugin: example/example.php, Install, November 9, 2026 8:00 am', $names[2] );
 		self::assertSame( 3, substr_count( $html, '>View details</summary>' ) );
+	}
+
+	/**
+	 * Two different add-on failure reports recorded in the same minute must carry
+	 * their validated add-on identifier and translated failure reason in row
+	 * context and disclosure accessible names so screen-reader controls stay distinct.
+	 */
+	public function test_addon_failure_reports_in_same_minute_have_distinct_disclosure_accessible_names(): void {
+		$deployment_activity  = array(
+			'items' => array(
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '21',
+					'created_at'         => '2026-11-10 22:51:10',
+					'state'              => 'failed',
+					'package_type'       => 'site',
+					'subject_identity'   => 'site',
+					'operation'          => 'addon.report',
+					'reason'             => 'addon.source_tables_missing',
+					'facts'              => '{"addon_slug":"wp-pusher-migrator","reason":"addon.source_tables_missing"}',
+				),
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '22',
+					'created_at'         => '2026-11-10 22:51:42',
+					'state'              => 'failed',
+					'package_type'       => 'site',
+					'subject_identity'   => 'site',
+					'operation'          => 'addon.report',
+					'reason'             => 'addon.source_read_failed',
+					'facts'              => '{"addon_slug":"wp-pusher-migrator","error_code":1146,"reason":"addon.source_read_failed"}',
+				),
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '23',
+					'created_at'         => '2026-11-10 22:51:50',
+					'state'              => 'failed',
+					'package_type'       => 'site',
+					'subject_identity'   => 'site',
+					'operation'          => 'addon.report',
+					'reason'             => 'addon.source_tables_missing',
+					'facts'              => '{"addon_slug":"other-first-party-addon","reason":"addon.source_tables_missing"}',
+				),
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '24',
+					'created_at'         => '2026-11-10 22:51:55',
+					'state'              => 'failed',
+					'package_type'       => 'site',
+					'subject_identity'   => 'site',
+					'operation'          => 'addon.report',
+					'reason'             => 'unlisted_raw_reason',
+					'facts'              => '{"addon_slug":"Bad <Slug>"}',
+				),
+			),
+		);
+		$troubleshooting_base = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+		$html = (string) ob_get_clean();
+
+		$count = preg_match_all( '/<summary aria-label="([^"]*)">View details<\/summary>/', $html, $matches );
+		self::assertSame( 4, $count );
+		$names = $matches[1];
+		self::assertCount( 4, array_unique( $names ) );
+		self::assertSame(
+			'View details: Add-on: wp-pusher-migrator, Add-on report: The add-on could not find the expected source plugin database tables., November 10, 2026 10:51 pm',
+			$names[0]
+		);
+		self::assertSame(
+			'View details: Add-on: wp-pusher-migrator, Add-on report: The add-on encountered a database error while reading source plugin records., November 10, 2026 10:51 pm',
+			$names[1]
+		);
+		self::assertSame(
+			'View details: Add-on: other-first-party-addon, Add-on report: The add-on could not find the expected source plugin database tables., November 10, 2026 10:51 pm',
+			$names[2]
+		);
+		self::assertSame(
+			'View details: This site, Add-on report, November 10, 2026 10:51 pm',
+			$names[3]
+		);
+		self::assertStringContainsString( 'Add-on: wp-pusher-migrator', $html );
+		self::assertStringContainsString( 'Add-on: other-first-party-addon', $html );
+		self::assertStringNotContainsString( 'Bad &lt;Slug&gt;', $html );
+		self::assertStringNotContainsString( 'Bad <Slug>', $html );
 	}
 
 	public function test_activity_subjects_keep_provider_and_repository_records_distinct(): void {
@@ -4246,9 +4333,10 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'name="ran_booster[action]" value="delete-access-profile"', $html );
 		self::assertStringContainsString( 'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:save-access-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"', $html );
 		self::assertStringContainsString( 'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:delete-access-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"', $html );
-		self::assertSame( 2, substr_count( $html, 'hx-target="#ran-booster-provider-profile-region"' ) );
-		self::assertSame( 2, substr_count( $html, 'hx-select="#ran-booster-provider-profile-region"' ) );
+		self::assertSame( 3, substr_count( $html, 'hx-target="#ran-booster-provider-profile-region"' ) );
+		self::assertSame( 3, substr_count( $html, 'hx-select="#ran-booster-provider-profile-region"' ) );
 		self::assertStringContainsString( 'data-ran-booster-error-target="#ran-booster-access-profile-error"', $html );
+		self::assertStringContainsString( 'data-ran-booster-error-target="#ran-booster-swap-access-profile-error"', $html );
 		self::assertStringContainsString( 'data-ran-booster-error-target="#ran-booster-delete-access-profile-error"', $html );
 		self::assertStringContainsString( 'core:save-access-profile', html_entity_decode( $html, ENT_QUOTES, 'UTF-8' ) );
 		self::assertStringContainsString( 'data-delete-credential-confirm>Delete</button>', $html );

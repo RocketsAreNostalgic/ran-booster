@@ -11,6 +11,7 @@ use RAN\Plugin;
 use RAN\Portability\WpPusherCoexistencePolicy;
 use RAN\Runtime\RuntimeSupport;
 use RAN\UpdaterSupport\V1\PackageDirectory;
+use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 use RuntimeException;
 
 /**
@@ -117,6 +118,24 @@ final class PackageMutationGuard {
 	/** A plugin install folder that a case-folding filesystem would treat as Booster's own. */
 	public static function is_booster_folder( string $type, string $folder ): bool {
 		return 'plugin' === $type && PackageDirectory::names_collide( 'ran-booster', $folder );
+	}
+
+	/**
+	 * Determine whether an installed plugin or theme identifier points to a version-controlled working copy.
+	 */
+	public static function is_working_copy_identifier( string $type, string $identifier ): bool {
+		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
+			return false;
+		}
+		$folder = explode( '/', $identifier, 2 )[0];
+		if ( substr_count( $identifier, '/' ) !== ( 'plugin' === $type ? 1 : 0 ) || ! PackageDirectory::is_valid_name( $folder ) ) {
+			return false;
+		}
+		$root = 'plugin' === $type
+			? ( defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : '' )
+			: ( function_exists( __NAMESPACE__ . '\\get_theme_root' ) || function_exists( 'get_theme_root' ) ? get_theme_root( $identifier ) : '' );
+
+		return '' !== $root && TargetWorkingCopy::is_working_copy( rtrim( $root, '/\\' ) . '/' . $folder );
 	}
 
 	public static function assert_not_booster_plugin( Package $package ): void {

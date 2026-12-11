@@ -12,6 +12,9 @@ require_once __DIR__ . '/fixtures/shared-host-functions.php';
 use PHPUnit\Framework\TestCase;
 use RAN\Secrets\PrivateLocationCandidateResolver;
 
+/**
+ * Verifies shared-host ancestor ownership and HTTP/CLI parity for private secrets paths.
+ */
 final class PrivateLocationCandidateResolverSharedHostTest extends TestCase {
 
 	private string $root;

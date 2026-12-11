@@ -9,12 +9,11 @@ use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 // Candidate discovery must inspect native paths rather than a WordPress transport.
 
 /**
- * Suggests one site-specific secrets path outside known public/VCS boundaries.
+ * Suggests and validates site-specific secrets paths outside known public and VCS boundaries.
  */
 final class PrivateLocationCandidateResolver {
 
-	/** @var list<string> */
-	private const PUBLIC_WEB_ROOT_BASENAMES = array(
+	private const array PUBLIC_WEB_ROOT_BASENAMES = array(
 		'public_html',
 		'htdocs',
 		'www',
@@ -29,6 +28,8 @@ final class PrivateLocationCandidateResolver {
 	}
 
 	/**
+	 * Suggest one randomized automatic secrets path after verifying HTTP DOCUMENT_ROOT context.
+	 *
 	 * @param array<array-key, mixed>|null $discarded Previous contents are discarded before candidate discovery.
 	 * @param-out list<array{directory:string,code:string,reason:string,component:string|null}> $discarded
 	 */
@@ -100,7 +101,7 @@ final class PrivateLocationCandidateResolver {
 	}
 
 	/**
-	 * Validate an operator-configured location without creating or modifying it.
+	 * Validate a configured automatic or operator secrets path without creating or modifying it.
 	 */
 	public function validate_configured(
 		string $candidate,
@@ -319,6 +320,9 @@ final class PrivateLocationCandidateResolver {
 		return true;
 	}
 
+	/**
+	 * Normalize an absent or whitespace-only DOCUMENT_ROOT value to null.
+	 */
 	private function normalize_document_root( ?string $document_root ): ?string {
 		return is_string( $document_root ) && '' !== trim( $document_root ) ? $document_root : null;
 	}

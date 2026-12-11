@@ -20,6 +20,9 @@ use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Secrets\WpConfigSecretsPathWriter;
 
+/**
+ * Verifies encrypted secrets storage provisioning, provenance, validation, recovery, and reset flows.
+ */
 #[CoversClass( SecretsStorageProvisioner::class )]
 #[CoversClass( SecretsStorageProvisioningResult::class )]
 final class SecretsStorageProvisionerTest extends TestCase {
@@ -1893,6 +1896,7 @@ final class TestSecretsStorageProvisioner extends SecretsStorageProvisioner {
 		return $this->root . '/wp-content/plugins/ran-booster';
 	}
 
+	#[\Override]
 	protected function document_root(): ?string {
 		if ( $this->document_root_missing ) {
 			return null;

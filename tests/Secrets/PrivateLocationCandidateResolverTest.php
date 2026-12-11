@@ -9,6 +9,9 @@ namespace RAN\Tests\Secrets;
 use PHPUnit\Framework\TestCase;
 use RAN\Secrets\PrivateLocationCandidateResolver;
 
+/**
+ * Verifies private secrets location discovery and configured-path boundary enforcement.
+ */
 final class PrivateLocationCandidateResolverTest extends TestCase {
 
 	private string $root;

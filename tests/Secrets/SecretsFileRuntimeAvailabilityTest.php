@@ -25,6 +25,9 @@ use RAN\Secrets\SiteKeyStore;
 use RAN\Secrets\WpConfigSecretsPathWriter;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 
+/**
+ * Verifies runtime availability, retention, deletion, and CLI/cron store operations for SecretsFile.
+ */
 final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 
 	public function test_self_destruct_credential_is_withheld_and_physically_purged_after_deadline(): void {

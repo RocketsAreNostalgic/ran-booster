@@ -1816,9 +1816,20 @@ final class DeploymentAttemptRepository {
 			|| $exception instanceof DatabaseLifecycleFailure ) {
 			return false;
 		}
-		$code = (string) $exception->getCode();
+		if ( $exception instanceof \PDOException ) {
+			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Native PHP PDOException::$errorInfo property.
+			$error_info = $exception->errorInfo;
+			if ( is_array( $error_info ) ) {
+				$sqlstate    = $error_info[0] ?? null;
+				$driver_code = $error_info[1] ?? null;
+				if ( '40001' === $sqlstate || ( is_numeric( $driver_code ) && 1213 === (int) $driver_code ) ) {
+					return true;
+				}
+			}
+		}
+		$code = $exception->getCode();
 
-		return '1213' === $code
+		return 1213 === $code
 			|| '40001' === $code
 			|| self::is_deadlock_text( $exception->getMessage() )
 			|| self::is_deadlock_text( $this->read_database_error( $database ) );
@@ -1826,9 +1837,8 @@ final class DeploymentAttemptRepository {
 
 	private static function is_deadlock_text( string $text ): bool {
 		return '' !== $text
-			&& ( false !== stripos( $text, 'Deadlock found' )
-				|| str_contains( $text, 'SQLSTATE[40001]' )
-				|| 1 === preg_match( '/\b1213\b/', $text ) );
+			&& ( false !== stripos( $text, 'deadlock found when trying to get lock' )
+				|| false !== stripos( $text, 'sqlstate[40001]' ) );
 	}
 
 	private function clear_database_error( object $database ): void {

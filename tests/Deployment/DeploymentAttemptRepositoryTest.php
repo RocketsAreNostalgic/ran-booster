@@ -1988,16 +1988,33 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			$this->database->last_error   = '';
 		}
 
-		// 5. Non-deadlock persistence failures fail on attempt 1 without retrying.
+		// 5. Non-deadlock persistence failures (including duplicate-key errors containing '1213') fail on attempt 1 without retrying.
 		$this->database->queries     = array();
 		$this->database->fail_insert = true;
+		$this->database->last_error  = "Duplicate entry 'delivery-1213' for key 'delivery'";
 		try {
-			$this->webhook( 'non-deadlock', 'delivery-non-deadlock' );
+			$this->webhook( 'non-deadlock', 'delivery-1213' );
 			self::fail( 'Non-deadlock insert failure must not retry.' );
 		} catch ( DeploymentStorageFailure ) {
 			self::assertSame( 1, count( array_keys( $this->database->queries, 'START TRANSACTION', true ) ) );
 		} finally {
 			$this->database->fail_insert = false;
+			$this->database->last_error  = '';
+		}
+		$queued_for_dup = $this->webhook( 'dup-1213', 'delivery-1213-queued' );
+		self::assertSame( DeploymentState::QUEUED, $queued_for_dup->get_state() );
+		$this->database->queries             = array();
+		$this->database->fail_query_contains = 'UPDATE `wp_ran_booster_deployment_attempts`';
+		$this->database->query_failure       = new \RuntimeException( "Duplicate entry 'delivery-1213' for key 'delivery'" );
+		try {
+			$this->repository->claim_next();
+			self::fail( 'Duplicate-key error mentioning 1213 must not retry.' );
+		} catch ( \RuntimeException $exception ) {
+			self::assertStringContainsString( 'delivery-1213', $exception->getMessage() );
+			self::assertSame( 1, count( array_keys( $this->database->queries, 'START TRANSACTION', true ) ) );
+		} finally {
+			$this->database->fail_query_contains = null;
+			$this->database->query_failure       = null;
 		}
 	}
 

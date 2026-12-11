@@ -807,12 +807,14 @@ class LocalDataRemover {
 			&& isset( $this->database->options ) && is_string( $this->database->options ) && '' !== $this->database->options ) {
 			$deleted_locks = 0;
 			foreach ( AtomicStorage::EPHEMERAL_LOCK_PREFIXES as $prefix ) {
+				$like  = $this->database->esc_like( $prefix ) . '%';
 				$query = $this->database->prepare(
-					'DELETE FROM %i WHERE option_name LIKE %s',
+					'DELETE FROM %i WHERE option_name LIKE %s AND CAST(option_name AS BINARY) LIKE CAST(%s AS BINARY)',
 					$this->database->options,
-					$this->database->esc_like( $prefix ) . '%'
+					$like,
+					$like
 				);
-				// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared scoped prefix cleanup removes any interrupted ephemeral CAS lease rows.
+				// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared byte-exact prefix cleanup removes any interrupted ephemeral CAS lease rows.
 				$deleted = is_string( $query ) ? $this->database->query( $query ) : false;
 				if ( false === $deleted ) {
 					throw new RuntimeException( 'Booster options could not be removed.' );

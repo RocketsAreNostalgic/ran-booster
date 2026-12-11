@@ -261,6 +261,78 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 		$codec->decrypt( $envelope, $source_key );
 	}
 
+	public function test_reexport_with_rotated_secret_keeps_portable_id_and_refuses_silent_overwrite(): void {
+		$codec            = new EncryptedSecretsEnvelopeCodec();
+		$source_key_store = new InMemorySiteKeyStore( $this->source_path );
+		$target_key_store = new InMemorySiteKeyStore( $this->target_path );
+		$source_policies  = new ProviderSecretPolicyCatalog();
+		$source_policies->register( ProviderCode::parse( 'gh' ), new GitHubCredentialPolicy(), null );
+		$target_policies = new ProviderSecretPolicyCatalog();
+		$target_policies->register( ProviderCode::parse( 'gh' ), new GitHubCredentialPolicy(), null );
+		$source_secrets = new SecretsFile( $this->source_path, array(), $source_policies, $source_key_store, $codec );
+		$target_secrets = new SecretsFile( $this->target_path, array(), $target_policies, $target_key_store, $codec );
+		// phpcs:ignore Generic.Strings.UnnecessaryStringConcat.Found -- Keep the fixture token split so credential scanners do not treat it as a live PAT.
+		$rotated_token = 'ghp_' . 'ZYXWVUTSRQPONMLKJIHGFEDCBA9876543210abcd';
+
+		$source_secrets->save_credential(
+			'gh',
+			'source-credential',
+			array(
+				'label'         => 'Portable credential',
+				'kind'          => 'classic',
+				'configuration' => array(),
+			),
+			self::CLASSIC_TOKEN
+		);
+
+		$password        = 'correct-horse-battery-staple';
+		$archive         = new BlueprintArchive();
+		$first_blueprint = $this->exporter( $source_secrets )->export( array( 'gh' => array( 'source-credential' ) ) );
+		$archive->write_to( $this->archive_path, $first_blueprint, $password );
+		$first_imported = $archive->read_from( $this->archive_path, $password );
+
+		$target_id = $target_secrets->import_credentials_if_absent( $first_imported, $first_imported->credentials[0] )[0];
+		$tag       = $target_secrets->credential_material_tag( 'gh', $target_id );
+		self::assertMatchesRegularExpression( '/\Aportable_[0-9a-f]{55}\z/', $target_id );
+
+		// Re-exporting the exact same credential re-imports idempotently under the same portable ID.
+		$repeat_blueprint = $this->exporter( $source_secrets )->export( array( 'gh' => array( 'source-credential' ) ) );
+		$archive->write_to( $this->archive_path, $repeat_blueprint, $password );
+		$repeat_imported = $archive->read_from( $this->archive_path, $password );
+		self::assertSame( $first_imported->artifact_identity(), $repeat_imported->artifact_identity() );
+		self::assertSame( $target_id, $target_secrets->import_credentials_if_absent( $repeat_imported, $repeat_imported->credentials[0] )[0] );
+		self::assertSame( $tag, $target_secrets->credential_material_tag( 'gh', $target_id ) );
+
+		// Rotating only the source secret keeps the exact artifact identity and refuses silent overwrite on the target.
+		$source_secrets->save_credential(
+			'gh',
+			'source-credential',
+			array(
+				'label'         => 'Portable credential',
+				'kind'          => 'classic',
+				'configuration' => array(),
+			),
+			$rotated_token
+		);
+		$rotated_blueprint = $this->exporter( $source_secrets )->export( array( 'gh' => array( 'source-credential' ) ) );
+		$archive->write_to( $this->archive_path, $rotated_blueprint, $password );
+		$rotated_imported = $archive->read_from( $this->archive_path, $password );
+
+		self::assertSame( $first_imported->artifact_identity(), $rotated_imported->artifact_identity() );
+		try {
+			$target_secrets->import_credentials_if_absent( $rotated_imported, $rotated_imported->credentials[0] );
+			self::fail( 'Expected a re-exported blueprint with a rotated secret to fail closed on import.' );
+		} catch ( RuntimeException $exception ) {
+			self::assertSame( 'A portability credential conflicts with an existing target credential.', $exception->getMessage() );
+		}
+
+		$material = $target_secrets->credential_material( 'gh', $target_id );
+		self::assertNotNull( $material );
+		self::assertSame( self::CLASSIC_TOKEN, $material['secret'] );
+		self::assertSame( $tag, $target_secrets->credential_material_tag( 'gh', $target_id ) );
+		self::assertSame( array( $target_id ), array_keys( $target_secrets->credential_profiles( 'gh' ) ) );
+	}
+
 	private function exporter( SecretsFile $secrets ): ManagedPackageBlueprintExporter {
 		$packages = array();
 		foreach ( array(

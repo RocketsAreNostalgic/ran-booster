@@ -782,6 +782,152 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		self::assertCount( 1, $this->secrets->credential_profiles( 'alpha' ) );
 	}
 
+	public function test_portable_credential_id_does_not_depend_on_secret_and_rotated_secret_fails_closed(): void {
+		$original_credential = $this->portable_credential( array( 'tenant' => 'fixture' ) );
+		$rotated_credential  = $this->portable_credential(
+			array( 'tenant' => 'fixture' ),
+			array( 'secret' => 'synthetic-rotated-portable-value' )
+		);
+		$original_blueprint  = $this->portable_blueprint( $original_credential );
+		$rotated_blueprint   = $this->portable_blueprint( $rotated_credential );
+
+		self::assertSame( $original_blueprint->artifact_identity(), $rotated_blueprint->artifact_identity() );
+
+		$original_ids = $this->secrets->import_credentials_if_absent( $original_blueprint, $original_credential );
+		self::assertCount( 1, $original_ids );
+		self::assertMatchesRegularExpression( '/\Aportable_[0-9a-f]{55}\z/', $original_ids[0] );
+
+		$tag_before  = $this->secrets->credential_material_tag( 'alpha', $original_ids[0] );
+		$hash_before = hash_file( 'sha256', $this->path );
+
+		// Importing the rotated-secret blueprint into a fresh store proves the derived ID is completely independent of the secret.
+		$other_path    = $this->directory . '/other-secrets.json';
+		$other_secrets = new SecretsFile( $other_path, array(), $this->policies, new InMemorySiteKeyStore( $other_path ), $this->codec );
+		try {
+			$rotated_ids = $other_secrets->import_credentials_if_absent( $rotated_blueprint, $rotated_credential );
+			self::assertSame( $original_ids, $rotated_ids );
+		} finally {
+			InMemorySiteKeyStore::reset( $other_path );
+			foreach ( array( $other_path, $other_path . '.lock' ) as $file ) {
+				if ( is_file( $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
+					unlink( $file );
+				}
+			}
+		}
+
+		// Re-importing the unchanged blueprint remains idempotent without rewriting the store.
+		self::assertSame( $original_ids, $this->secrets->import_credentials_if_absent( $original_blueprint, $original_credential ) );
+		self::assertSame( $tag_before, $this->secrets->credential_material_tag( 'alpha', $original_ids[0] ) );
+		self::assertSame( $hash_before, hash_file( 'sha256', $this->path ) );
+
+		// Importing the rotated secret over the existing profile fails closed and leaves the stored credential untouched.
+		try {
+			$this->secrets->import_credentials_if_absent( $rotated_blueprint, $rotated_credential );
+			self::fail( 'Expected a rotated secret with the same portable credential ID to fail closed as a conflict.' );
+		} catch ( RuntimeException $exception ) {
+			self::assertSame( 'A portability credential conflicts with an existing target credential.', $exception->getMessage() );
+		}
+
+		$stored = $this->secrets->credential_material( 'alpha', $original_ids[0] );
+		self::assertNotNull( $stored );
+		self::assertSame( 'synthetic-portable-value', $stored['secret'] );
+		self::assertSame( $tag_before, $this->secrets->credential_material_tag( 'alpha', $original_ids[0] ) );
+		self::assertSame( $hash_before, hash_file( 'sha256', $this->path ) );
+	}
+
+	public function test_portable_credential_import_refuses_in_blueprint_collision_after_provider_normalization(): void {
+		$catalog = new ProviderSecretPolicyCatalog();
+		$catalog->register(
+			ProviderCode::parse( 'alpha' ),
+			new class() implements ProviderCredentialPolicy {
+				public function get_provider(): ProviderCode {
+					return ProviderCode::parse( 'alpha' );
+				}
+
+				public function get_constant_names(): array {
+					return array();
+				}
+
+				public function credential_from_constants( array $constants ): ?array {
+					unset( $constants );
+
+					return null;
+				}
+
+				public function normalize_credential( array $metadata, #[\SensitiveParameter] mixed $secret ): array {
+					return array(
+						'label'         => trim( (string) ( $metadata['label'] ?? '' ) ),
+						'kind'          => trim( (string) ( $metadata['kind'] ?? '' ) ),
+						'configuration' => array( 'owner' => '' ),
+						'secret'        => (string) $secret,
+					);
+				}
+			},
+			null
+		);
+
+		$collision_path = $this->directory . '/collision-secrets.json';
+		$secrets        = new SecretsFile( $collision_path, array(), $catalog, new InMemorySiteKeyStore( $collision_path ), $this->codec );
+		$first_package  = new BlueprintPackage( 'plugin', 'fixture/first.php', 'First', 'alpha', 'repo-1', 'fixture/first', 'main', null );
+		$second_package = new BlueprintPackage( 'plugin', 'fixture/second.php', 'Second', 'alpha', 'repo-2', 'fixture/second', 'main', null );
+		$first          = $this->portable_credential(
+			array(),
+			array(
+				'secret'   => 'synthetic-first-value',
+				'packages' => array(
+					array(
+						'type'       => 'plugin',
+						'identifier' => 'fixture/first.php',
+					),
+				),
+			)
+		);
+		$second         = $this->portable_credential(
+			array( 'owner' => '' ),
+			array(
+				'secret'   => 'synthetic-second-value',
+				'packages' => array(
+					array(
+						'type'       => 'plugin',
+						'identifier' => 'fixture/second.php',
+					),
+				),
+			)
+		);
+		$blueprint      = new PackageBlueprint( array( $first_package, $second_package ), array( $first, $second ) );
+
+		try {
+			try {
+				$secrets->import_credentials_if_absent( $blueprint, $first, $second );
+				self::fail( 'Expected colliding normalized credentials inside one batch to be refused.' );
+			} catch ( RuntimeException $exception ) {
+				self::assertSame( 'A portability credential conflicts with another credential in this blueprint.', $exception->getMessage() );
+			}
+			self::assertFileDoesNotExist( $collision_path );
+
+			$imported_ids = $secrets->import_credentials_if_absent( $blueprint, $first );
+			self::assertCount( 1, $imported_ids );
+			try {
+				$secrets->import_credentials_if_absent( $blueprint, $second );
+				self::fail( 'Expected a colliding normalized credential in a second import call to fail closed.' );
+			} catch ( RuntimeException $exception ) {
+				self::assertSame( 'A portability credential conflicts with an existing target credential.', $exception->getMessage() );
+			}
+			$stored = $secrets->credential_material( 'alpha', $imported_ids[0] );
+			self::assertNotNull( $stored );
+			self::assertSame( 'synthetic-first-value', $stored['secret'] );
+		} finally {
+			InMemorySiteKeyStore::reset( $collision_path );
+			foreach ( array( $collision_path, $collision_path . '.lock' ) as $file ) {
+				if ( is_file( $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
+					unlink( $file );
+				}
+			}
+		}
+	}
+
 	/**
 	 * @param array<string, mixed> $blueprint_configuration
 	 * @param array<string, mixed> $needle_overrides

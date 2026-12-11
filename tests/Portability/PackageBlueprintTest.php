@@ -304,12 +304,16 @@ final class PackageBlueprintTest extends TestCase {
 		new BlueprintCredential( 'gh', 'Lookup token', 'classic', array(), 'lookup-secret', array() );
 	}
 
-	public function test_v2_documents_keep_their_bytes_and_artifact_identity(): void {
+	public function test_v2_documents_keep_their_bytes_and_secret_free_artifact_identity(): void {
 		$credential = new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'secret', array( $this->identity() ) );
 		$v2         = str_replace( '"version":3', '"version":2', ( new PackageBlueprint( array( $this->package() ), array( $credential ) ) )->canonical_json() );
+		$rotated    = str_replace( '"secret":"secret"', '"secret":"rotated-secret"', $v2 );
 		$read       = PackageBlueprint::from_json( $v2 );
+		$read_other = PackageBlueprint::from_json( $rotated );
 
-		self::assertSame( hash( 'sha256', $v2 ), $read->artifact_identity() );
+		self::assertSame( hash( 'sha256', str_replace( ',"secret":"secret"', '', $v2 ) ), $read->artifact_identity() );
+		self::assertSame( $read->artifact_identity(), $read_other->artifact_identity() );
+		self::assertNotSame( $read->artifact_identity(), ( new PackageBlueprint( array( $this->package() ), array( $credential ) ) )->artifact_identity() );
 		self::assertFalse( $read->credentials[0]->public_lookup );
 		self::assertStringContainsString( '"version":3', $read->canonical_json() );
 	}
@@ -400,20 +404,55 @@ final class PackageBlueprintTest extends TestCase {
 		self::assertSame( $previous, ini_get( 'zend.exception_ignore_args' ) );
 	}
 
-	public function test_secret_changes_remain_distinct_for_blueprint_membership_and_canonical_identity(): void {
+	public function test_secret_changes_keep_artifact_identity_while_remaining_distinct_for_canonical_json_and_membership(): void {
 		$known     = new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'first-secret-marker', array( $this->identity() ) );
 		$different = new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'second-secret-marker', array( $this->identity() ) );
 		$blueprint = new PackageBlueprint( array( $this->package() ), array( $known ) );
 		$changed   = new PackageBlueprint( array( $this->package() ), array( $different ) );
 
 		self::assertNotSame( $blueprint->canonical_json(), $changed->canonical_json() );
-		self::assertNotSame( $blueprint->artifact_identity(), $changed->artifact_identity() );
+		self::assertSame( $blueprint->artifact_identity(), $changed->artifact_identity() );
+		self::assertSame(
+			$blueprint->artifact_identity(),
+			PackageBlueprint::from_json( $changed->canonical_json() )->artifact_identity()
+		);
 
 		try {
 			( new SecretsFile( null, array() ) )->import_credentials_if_absent( $blueprint, $different );
 			self::fail( 'A credential with different secret material must not match blueprint membership.' );
 		} catch ( RuntimeException $exception ) {
 			self::assertSame( 'The portability credential is not part of this blueprint.', $exception->getMessage() );
+		}
+	}
+
+	public function test_duplicate_non_secret_credential_profile_with_different_secrets_is_rejected(): void {
+		$this->expectException( InvalidArgumentException::class );
+		new PackageBlueprint(
+			array( $this->package(), $this->package( 'theme', 'example-theme', 'Example Theme' ) ),
+			array(
+				new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'first-secret', array( $this->identity() ) ),
+				new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'second-secret', array( $this->identity( 'theme', 'example-theme' ) ) ),
+			)
+		);
+	}
+
+	public function test_artifact_identity_changes_for_every_non_secret_credential_metadata_field(): void {
+		$packages = array( $this->package(), $this->package( 'theme', 'example-theme', 'Example Theme' ) );
+		$base     = new PackageBlueprint(
+			$packages,
+			array( new BlueprintCredential( 'gh', 'Token', 'classic', array( 'owner' => 'team' ), 'secret-one', array( $this->identity() ) ) )
+		);
+		$variants = array(
+			'label'         => new BlueprintCredential( 'gh', 'Renamed', 'classic', array( 'owner' => 'team' ), 'secret-one', array( $this->identity() ) ),
+			'kind'          => new BlueprintCredential( 'gh', 'Token', 'fine-grained', array( 'owner' => 'team' ), 'secret-one', array( $this->identity() ) ),
+			'configuration' => new BlueprintCredential( 'gh', 'Token', 'classic', array( 'owner' => 'other' ), 'secret-one', array( $this->identity() ) ),
+			'packages'      => new BlueprintCredential( 'gh', 'Token', 'classic', array( 'owner' => 'team' ), 'secret-one', array( $this->identity( 'theme', 'example-theme' ) ) ),
+			'public_lookup' => new BlueprintCredential( 'gh', 'Token', 'classic', array( 'owner' => 'team' ), 'secret-one', array( $this->identity() ), true ),
+		);
+
+		foreach ( $variants as $field => $credential ) {
+			$candidate = new PackageBlueprint( $packages, array( $credential ) );
+			self::assertNotSame( $base->artifact_identity(), $candidate->artifact_identity(), 'Expected artifact_identity() to change when ' . $field . ' changes.' );
 		}
 	}
 

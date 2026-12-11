@@ -2816,7 +2816,7 @@ final class ReleaseManagementDisplay {
 			'package_header_ambiguous' => __( 'The published ZIP contains more than one possible WordPress package header.', 'ran-booster' ),
 			'release_version_invalid' => __( 'The published release tag does not contain a valid package version.', 'ran-booster' ),
 			// Grouped operator-actionable buckets for the 35 github_updater_* status and registration codes (#1134).
-			'github_updater_installed_header_missing' => __( 'The installed package header is missing the required Update URI header.', 'ran-booster' ),
+			'github_updater_installed_header_missing' => __( 'The installed plugin or theme is missing a required header (such as Version or Update URI).', 'ran-booster' ),
 			'github_updater_installed_update_uri_mismatch' => __( 'The installed package Update URI header does not match its configured repository.', 'ran-booster' ),
 			'github_updater_installed_header_ambiguous',
 			'github_updater_installed_header_invalid' => __( 'The installed plugin or theme header is invalid or ambiguous.', 'ran-booster' ),
@@ -2908,7 +2908,7 @@ final class ReleaseManagementDisplay {
 			'package_zip_extension_unavailable' => __( 'Enable the PHP ZIP extension and confirm temporary-file storage is writable on this server, then retry.', 'ran-booster' ),
 			'release_configuration_invalid',
 			'target_registration_failed' => __( 'Return the package to Branch, verify its repository settings, then validate and switch it back to Published releases.', 'ran-booster' ),
-			'github_updater_installed_header_missing',
+			'github_updater_installed_header_missing' => __( 'Check that the main plugin file or theme style.css declares a valid Plugin Name or Theme Name, Version and Update URI header, deploy the corrected package, then run Check now.', 'ran-booster' ),
 			'github_updater_installed_update_uri_mismatch' => __( 'Add or update the exact Update URI: https://github.com/owner/repo line in the main plugin file or theme style.css, deploy the corrected package, then run Check now.', 'ran-booster' ),
 			'github_updater_installed_header_ambiguous',
 			'github_updater_installed_header_invalid' => __( 'Ensure the package has one valid Plugin Name or Theme Name, Version and Update URI header in its main plugin file or theme style.css, then run Check now.', 'ran-booster' ),
@@ -2942,7 +2942,7 @@ final class ReleaseManagementDisplay {
 			'github_updater_runtime_load_failed',
 			'github_updater_runtime_handoff_invalid',
 			'github_updater_protocol_conflict_inactive',
-			'github_updater_status_unavailable' => __( 'No package-level fix applies here. Review Requirements in Documentation and Troubleshooting → Installation for PHP, WordPress or updater runtime conflicts.', 'ran-booster' ),
+			'github_updater_status_unavailable' => __( 'No package-level fix applies here. Review Published release runtime and protocol conflicts in Documentation and Troubleshooting → Installation.', 'ran-booster' ),
 			'preflight_unavailable' => 'operation_in_progress' === $reason
 				? __( 'Wait for the running deployment to finish or resolve it before switching this package to releases.', 'ran-booster' )
 				: __( 'Review the release, repository access and packaged WordPress headers, then retry. If it still fails, open Troubleshooting with the error code below.', 'ran-booster' ),
@@ -3000,16 +3000,17 @@ final class ReleaseManagementDisplay {
 		<?php
 	}
 
+	/** Map a release diagnostic code to its matching Documentation anchor. */
 	private function diagnostic_docs_anchor( string $code ): string {
 		return match ( $code ) {
-			'github_updater_installed_requirement_incompatible',
 			'github_updater_activation_boundary_missed',
 			'github_updater_runtime_environment_invalid',
 			'github_updater_runtime_selection_inactive',
 			'github_updater_runtime_load_failed',
 			'github_updater_runtime_handoff_invalid',
 			'github_updater_protocol_conflict_inactive',
-			'github_updater_status_unavailable',
+			'github_updater_status_unavailable' => 'ran-booster-release-runtime',
+			'github_updater_installed_requirement_incompatible',
 			'release_runtime_unavailable',
 			'package_zip_extension_unavailable',
 			'archive_php_requirement_incompatible',
@@ -3029,23 +3030,31 @@ final class ReleaseManagementDisplay {
 		};
 	}
 
+	/** Render the expandable failure remediation panel with targeted Documentation and Troubleshooting links. */
 	private function render_failure_help( string $code, string $message = '', string $reason = '', string $detail = '' ): void {
-		$admin_base          = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
-		$troubleshooting_url = add_query_arg(
+		$admin_base            = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+		$docs_anchor           = $this->diagnostic_docs_anchor( $code );
+		$troubleshooting_panel = in_array( $docs_anchor, array( 'ran-booster-release-runtime', 'ran-booster-requirements' ), true )
+			? 'installation'
+			: 'logging';
+		$troubleshooting_url   = add_query_arg(
 			array(
 				'page'  => 'ran-booster',
 				'tab'   => 'troubleshooting',
-				'panel' => 'logging',
+				'panel' => $troubleshooting_panel,
 			),
 			$admin_base
 		);
-		$documentation_url   = add_query_arg(
+		$troubleshooting_label = 'installation' === $troubleshooting_panel
+			? __( 'Open Troubleshooting installation', 'ran-booster' )
+			: __( 'Open Troubleshooting', 'ran-booster' );
+		$documentation_url     = add_query_arg(
 			array(
 				'page' => 'ran-booster',
 				'tab'  => 'documentation',
 			),
 			$admin_base
-		) . '#' . $this->diagnostic_docs_anchor( $code );
+		) . '#' . $docs_anchor;
 		?>
 		<div data-ran-booster-ui-disclosure="release-failure-help" data-ran-booster-ui-disclosure-density="compact">
 		<details data-ran-booster-ui-disclosure-fallback class="ran-booster-disclosure">
@@ -3053,7 +3062,7 @@ final class ReleaseManagementDisplay {
 			<div data-ran-booster-ui-disclosure-content class="ran-booster-disclosure__body">
 			<p><strong><?php esc_html_e( 'What Booster found:', 'ran-booster' ); ?></strong> <?php echo esc_html( '' !== $message ? $message : $this->diagnostic_message( $code, $reason ) ); ?></p>
 			<p><strong><?php esc_html_e( 'What to do:', 'ran-booster' ); ?></strong> <?php echo esc_html( $this->diagnostic_action( $code, $reason, $detail ) ); ?></p>
-			<p><a href="<?php echo esc_url( $documentation_url ); ?>"><?php esc_html_e( 'Read documentation', 'ran-booster' ); ?></a> · <a href="<?php echo esc_url( $troubleshooting_url ); ?>"><?php esc_html_e( 'Open Troubleshooting', 'ran-booster' ); ?></a></p>
+			<p><a href="<?php echo esc_url( $documentation_url ); ?>"><?php esc_html_e( 'Read documentation', 'ran-booster' ); ?></a> · <a href="<?php echo esc_url( $troubleshooting_url ); ?>"><?php echo esc_html( $troubleshooting_label ); ?></a></p>
 			<p><strong><?php esc_html_e( 'Technical reason:', 'ran-booster' ); ?></strong> <code><?php echo esc_html( $code ); ?></code></p>
 			</div>
 		</details></div>

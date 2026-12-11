@@ -1343,9 +1343,9 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 				$render_secret_toolbar
 			);
 			?>
-		<?php } else { ?>
+		<?php } elseif ( ! $provider_has_webhook_settings ) { ?>
 			<?php
-			$provider_docs_url = ( function_exists( 'is_network_admin' ) && is_network_admin() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) )
+			$provider_docs_url = ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) )
 				. '?page=ran-booster&tab=documentation#ran-booster-push-to-deploy';
 			?>
 			<div class="notice notice-info inline ran-booster-provider__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-webhook-settings-unsupported data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info">

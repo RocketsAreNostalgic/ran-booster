@@ -5998,6 +5998,27 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertSame( 'removed-theme', $unknown_page['filters']['subject_identity'] );
 		self::assertSame( $unknown_filter, $unknown_page['filter_state']['package'] );
 		self::assertStringContainsString( 'No retained activity was found for that Activity subject.', (string) $unknown_page['filter_notice'] );
+
+		foreach ( array(
+			array( 'INVALID_PROVIDER', 'plugin', 'quiet/quiet.php' ),
+			array( 'overview', 'plugin', 'quiet/quiet.php' ),
+			array( 'gh', 'plugin', 'Not a plugin file!' ),
+			array( 'gh', 'plugin', '../escape/plugin.php' ),
+			array( 'bb', 'theme', '../escape' ),
+			array( 'bb', 'theme', 'Arbitrary Theme Label' ),
+		) as $malformed_subject ) {
+			$malformed_filter = (string) wp_json_encode( $malformed_subject );
+			$_GET             = array( 'activity_package' => $malformed_filter );
+			$rejected_page    = $presenter->activity(
+				array(
+					'gh' => 'GitHub',
+					'bb' => 'Bitbucket',
+				)
+			);
+			self::assertSame( '', $rejected_page['filter_state']['package'], $malformed_filter );
+			self::assertNotContains( $malformed_filter, array_column( $rejected_page['filter_options']['packages'], 'value' ), $malformed_filter );
+			self::assertSame( 'That Activity subject is no longer available in retained activity.', $rejected_page['filter_notice'], $malformed_filter );
+		}
 		$_GET = array();
 	}
 

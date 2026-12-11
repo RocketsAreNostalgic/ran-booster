@@ -1,5 +1,7 @@
 <?php // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Included view bindings are supplied by the caller; declarations and hooks still require prefixes.
 /**
+ * Troubleshooting Installation panel: read-only environment, database, inventory, storage and component entries.
+ *
  * @var array<string, mixed> $troubleshooting
  * @var array<string, mixed> $core_self_update
  */
@@ -105,9 +107,12 @@ if ( null !== $database_status ) {
 
 if ( null !== $package_inventory ) {
 	$inventory_state   = is_string( $package_inventory['state'] ?? null ) ? $package_inventory['state'] : 'unavailable';
-	$inventory_badge   = 'ready' === $inventory_state
-		? array( __( 'Available', 'ran-booster' ), 'stable' )
-		: array( __( 'Needs attention', 'ran-booster' ), 'high' );
+	$inventory_badges  = array(
+		'ready'       => array( __( 'Available', 'ran-booster' ), 'stable' ),
+		'incomplete'  => array( __( 'Incomplete', 'ran-booster' ), 'high' ),
+		'unavailable' => array( __( 'Needs attention', 'ran-booster' ), 'high' ),
+	);
+	$inventory_badge   = $inventory_badges[ $inventory_state ] ?? $inventory_badges['unavailable'];
 	$inventory_steps   = is_array( $package_inventory['steps'] ?? null ) ? $package_inventory['steps'] : array();
 	$entry_description = esc_html( is_string( $package_inventory['message'] ?? null ) ? $package_inventory['message'] : __( 'Managed package inventory status is unavailable.', 'ran-booster' ) );
 	ob_start();

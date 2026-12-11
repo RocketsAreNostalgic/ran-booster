@@ -64,6 +64,7 @@ $reserved_documentation_ids = array_fill_keys(
 		'ran-booster-package-requirements',
 		'ran-booster-release-requirements',
 		'ran-booster-skipped-releases',
+		'ran-booster-release-runtime',
 		'ran-booster-deployment-recovery',
 		'ran-booster-push-to-deploy',
 		'ran-booster-webhook-cleanup',
@@ -668,6 +669,9 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 				<p><?php esc_html_e( 'Listing checks release metadata. Selecting a release inspects its exact ZIP, including its published digest. Automatic preflight considers at most two candidates and continues only after incompatibility.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'Open a managed package’s Releases settings or choose Releases while adding a package to see its current search. Troubleshooting does not fetch or retain that list.', 'ran-booster' ); ?></p>
 				<p><a href="<?php echo esc_url( $manage_plugins_url ); ?>"><?php esc_html_e( 'Manage plugins', 'ran-booster' ); ?></a> · <a href="<?php echo esc_url( $manage_themes_url ); ?>"><?php esc_html_e( 'Manage themes', 'ran-booster' ); ?></a></p>
+				<h4 id="ran-booster-release-runtime"><?php esc_html_e( 'Published release runtime and protocol conflicts', 'ran-booster' ); ?></h4>
+				<p><?php esc_html_e( 'Booster shares one published-release updater runtime with WordPress and any other plugin bundling a compatible RAN updater library. If another active plugin loads an incompatible updater protocol, or if runtime selection or handoff fails, Booster keeps published-release updates inactive for affected packages instead of running a conflicting update.', 'ran-booster' ); ?></p>
+				<p><?php esc_html_e( 'No package setting can clear a runtime or protocol conflict. Confirm this site meets PHP and WordPress requirements, update Booster and any plugin bundling a RAN updater to compatible versions, and review Troubleshooting → Installation for active component versions.', 'ran-booster' ); ?> <a href="<?php echo esc_url( add_query_arg( 'panel', 'installation', $troubleshooting_url ) ); ?>"><?php esc_html_e( 'Open Troubleshooting installation', 'ran-booster' ); ?></a>.</p>
 				<h4><?php esc_html_e( 'Branch sources, preview releases and older releases', 'ran-booster' ); ?></h4>
 				<p><?php esc_html_e( 'On a local or development site, Branch sources are always enabled. On any other site, Branch sources are paused until an administrator turns on Allow branch sources in Booster Settings. That saved setting is bound to the site’s address, ignoring the http/https scheme, a leading www. on a multi-label host and a trailing slash. A database copied from staging to live therefore arrives with Branch sources off. Overview shows a Needs attention entry while Branch packages are paused, until you turn the setting on again for the live address.', 'ran-booster' ); ?></p>
 				<p>

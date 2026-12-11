@@ -2542,9 +2542,9 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	/** @return array<string,array{string,string,string,string}> */
 	public static function unpaired_installed_failures(): array {
 		return array(
-			'eligible package'          => array( 'eligible', 'github_updater_installed_header_missing', 'The installed package header is missing the required Update URI header.', 'ran-booster-release-requirements' ),
+			'eligible package'          => array( 'eligible', 'github_updater_installed_header_missing', 'The installed plugin or theme is missing a required header (such as Version or Update URI).', 'ran-booster-release-requirements' ),
 			'unreadable installed file' => array( 'missing_update_uri', 'github_updater_installed_file_unreadable', 'The installed package files or folder layout do not meet WordPress release-update requirements.', 'ran-booster-package-requirements' ),
-			'other eligibility code'    => array( 'mismatched_update_uri', 'github_updater_installed_header_missing', 'The installed package header is missing the required Update URI header.', 'ran-booster-release-requirements' ),
+			'other eligibility code'    => array( 'mismatched_update_uri', 'github_updater_installed_header_missing', 'The installed plugin or theme is missing a required header (such as Version or Update URI).', 'ran-booster-release-requirements' ),
 		);
 	}
 
@@ -2563,53 +2563,64 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			self::assertStringContainsString( $file_hint, $html, $type );
 			self::assertStringContainsString( 'Update URI: https://github.com/example/example', $html, $type );
 			self::assertStringContainsString( 'Copy Update URI header', $html, $type );
+
+			// When Update URI is valid (eligible) and Version or another header is missing, do not show the Update URI copy box.
+			$missing_version_status = ReleaseManagementFixture::status( 'release_asset', eligibility_code: 'eligible', failure_code: 'github_updater_installed_header_missing' );
+			ob_start();
+			( new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay() )->render_settings( $package, $missing_version_status, $package->settings_url() );
+			$missing_version_html = (string) ob_get_clean();
+
+			self::assertStringNotContainsString( 'Copy Update URI header', $missing_version_html, $type );
+			self::assertStringNotContainsString( 'ran-booster-release-remediation', $missing_version_html, $type );
+			self::assertStringContainsString( 'missing a required header (such as Version or Update URI)', $missing_version_html, $type );
+			self::assertStringContainsString( 'Version and Update URI header', $missing_version_html, $type );
 		}
 	}
 
 	public function test_every_github_updater_code_maps_to_an_actionable_bucket_with_docs_link(): void {
 		$generic = 'Published release status needs attention.';
 		$codes   = array(
-			'github_updater_declaration_invalid'           => 'ran-booster-release-requirements',
-			'github_updater_provider_code_invalid'         => 'ran-booster-release-requirements',
-			'github_updater_repository_locator_invalid'    => 'ran-booster-release-requirements',
-			'github_updater_repository_identity_invalid'   => 'ran-booster-release-requirements',
-			'github_updater_release_channel_invalid'       => 'ran-booster-release-requirements',
-			'github_updater_update_policy_invalid'         => 'ran-booster-release-requirements',
-			'github_updater_credential_resolver_invalid'   => 'ran-booster-release-requirements',
-			'github_updater_maximum_artifact_bytes_invalid' => 'ran-booster-release-requirements',
-			'github_updater_installed_file_invalid'        => 'ran-booster-package-requirements',
-			'github_updater_installed_file_missing'        => 'ran-booster-package-requirements',
-			'github_updater_installed_file_unreadable'     => 'ran-booster-package-requirements',
-			'github_updater_installed_file_not_regular'    => 'ran-booster-package-requirements',
-			'github_updater_installed_file_symlink'        => 'ran-booster-package-requirements',
-			'github_updater_installed_file_outside_root'   => 'ran-booster-package-requirements',
-			'github_updater_installed_file_root_ambiguous' => 'ran-booster-package-requirements',
-			'github_updater_installed_file_changed'        => 'ran-booster-package-requirements',
-			'github_updater_plugin_root_level_unsupported' => 'ran-booster-package-requirements',
-			'github_updater_theme_header_file_invalid'     => 'ran-booster-package-requirements',
-			'github_updater_theme_nested_identity_unsupported' => 'ran-booster-package-requirements',
-			'github_updater_installed_header_missing'      => 'ran-booster-release-requirements',
-			'github_updater_installed_header_ambiguous'    => 'ran-booster-release-requirements',
-			'github_updater_installed_header_invalid'      => 'ran-booster-release-requirements',
-			'github_updater_installed_update_uri_mismatch' => 'ran-booster-release-requirements',
-			'github_updater_installed_requirement_incompatible' => 'ran-booster-requirements',
-			'github_updater_unsupported_provider'          => 'ran-booster-release-requirements',
-			'github_updater_target_declaration_conflict'   => 'ran-booster-release-requirements',
-			'github_updater_target_composition_failed'     => 'ran-booster-release-requirements',
-			'github_updater_activation_boundary_missed'    => 'ran-booster-requirements',
-			'github_updater_runtime_environment_invalid'   => 'ran-booster-requirements',
-			'github_updater_runtime_selection_inactive'    => 'ran-booster-requirements',
-			'github_updater_runtime_load_failed'           => 'ran-booster-requirements',
-			'github_updater_runtime_handoff_invalid'       => 'ran-booster-requirements',
-			'github_updater_protocol_conflict_inactive'    => 'ran-booster-requirements',
-			'github_updater_status_unavailable'            => 'ran-booster-requirements',
-			'github_updater_release_incompatible'          => 'ran-booster-release-requirements',
+			'github_updater_declaration_invalid'           => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_provider_code_invalid'         => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_repository_locator_invalid'    => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_repository_identity_invalid'   => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_release_channel_invalid'       => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_update_policy_invalid'         => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_credential_resolver_invalid'   => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_maximum_artifact_bytes_invalid' => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_installed_file_invalid'        => array( 'ran-booster-package-requirements', 'logging' ),
+			'github_updater_installed_file_missing'        => array( 'ran-booster-package-requirements', 'logging' ),
+			'github_updater_installed_file_unreadable'     => array( 'ran-booster-package-requirements', 'logging' ),
+			'github_updater_installed_file_not_regular'    => array( 'ran-booster-package-requirements', 'logging' ),
+			'github_updater_installed_file_symlink'        => array( 'ran-booster-package-requirements', 'logging' ),
+			'github_updater_installed_file_outside_root'   => array( 'ran-booster-package-requirements', 'logging' ),
+			'github_updater_installed_file_root_ambiguous' => array( 'ran-booster-package-requirements', 'logging' ),
+			'github_updater_installed_file_changed'        => array( 'ran-booster-package-requirements', 'logging' ),
+			'github_updater_plugin_root_level_unsupported' => array( 'ran-booster-package-requirements', 'logging' ),
+			'github_updater_theme_header_file_invalid'     => array( 'ran-booster-package-requirements', 'logging' ),
+			'github_updater_theme_nested_identity_unsupported' => array( 'ran-booster-package-requirements', 'logging' ),
+			'github_updater_installed_header_missing'      => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_installed_header_ambiguous'    => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_installed_header_invalid'      => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_installed_update_uri_mismatch' => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_installed_requirement_incompatible' => array( 'ran-booster-requirements', 'installation' ),
+			'github_updater_unsupported_provider'          => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_target_declaration_conflict'   => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_target_composition_failed'     => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_activation_boundary_missed'    => array( 'ran-booster-release-runtime', 'installation' ),
+			'github_updater_runtime_environment_invalid'   => array( 'ran-booster-release-runtime', 'installation' ),
+			'github_updater_runtime_selection_inactive'    => array( 'ran-booster-release-runtime', 'installation' ),
+			'github_updater_runtime_load_failed'           => array( 'ran-booster-release-runtime', 'installation' ),
+			'github_updater_runtime_handoff_invalid'       => array( 'ran-booster-release-runtime', 'installation' ),
+			'github_updater_protocol_conflict_inactive'    => array( 'ran-booster-release-runtime', 'installation' ),
+			'github_updater_status_unavailable'            => array( 'ran-booster-release-runtime', 'installation' ),
+			'github_updater_release_incompatible'          => array( 'ran-booster-release-requirements', 'logging' ),
 		);
 
 		$display = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
 		$package = new PackageProjection( 'release_asset' );
 		$unique  = array();
-		foreach ( $codes as $code => $anchor ) {
+		foreach ( $codes as $code => [$anchor, $panel] ) {
 			$status = ReleaseManagementFixture::status( 'release_asset', eligibility_code: 'eligible', failure_code: $code );
 			ob_start();
 			$display->render_settings( $package, $status, $package->settings_url() );
@@ -2620,10 +2631,11 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			self::assertStringNotContainsString( $generic, $html, $code );
 			self::assertStringNotContainsString( 'Ask the site administrator', $html, $code );
 			self::assertStringContainsString( 'tab=documentation#' . $anchor, $html, $code );
+			self::assertStringContainsString( 'tab=troubleshooting&amp;panel=' . $panel, $html, $code );
 			self::assertStringContainsString( '<code>' . $code . '</code>', $html, $code );
 			$unique[ $rows[ $package->identifier() ]['status'] ] = true;
 		}
-		// 9 distinct short messages across the 8 buckets (Update URI bucket distinguishes missing vs mismatched).
+		// 9 distinct short messages across the 8 buckets (header bucket distinguishes missing required headers vs mismatched Update URI).
 		self::assertGreaterThanOrEqual( 6, count( $unique ) );
 		self::assertLessThanOrEqual( 9, count( $unique ) );
 	}

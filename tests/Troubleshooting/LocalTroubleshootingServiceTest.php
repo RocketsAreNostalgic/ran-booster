@@ -600,6 +600,78 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		self::assertIsArray( $ready_status );
 		self::assertSame( 'ready', $ready_status['state'] );
 		self::assertSame( array(), $ready_status['steps'] );
+
+		$previous_wpdb = $GLOBALS['wpdb'] ?? null;
+		try {
+			$make_row  = static function ( string $package, string $provider = 'gh' ): object {
+				return (object) array(
+					'package'           => $package,
+					'repository'        => 'owner/repo',
+					'branch'            => 'main',
+					'package_type'      => 1,
+					'provider'          => $provider,
+					'deployment_policy' => 'manual',
+					'source'            => 'branch',
+					'private'           => 0,
+				);
+			};
+			$wpdb_stub = new class() {
+				public string $last_error = '';
+				public string $prefix     = 'wp_';
+				/** @var list<object> */
+				public array $plugin_rows = array();
+				public function prepare( string $query, mixed ...$args ): string {
+					return '' === $query ? '' : (string) ( $args[1] ?? '' );
+				}
+				/** @return list<object> */
+				public function get_results( string $query ): array {
+					return '1' === $query ? $this->plugin_rows : array();
+				}
+			};
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Replace the database global with an isolated read-only double for this test.
+			$GLOBALS['wpdb'] = $wpdb_stub;
+
+			// Invalid saved provider row must report incomplete rather than ready.
+			$wpdb_stub->plugin_rows = array( $make_row( 'broken/broken.php', 'INVALID_PROVIDER' ) );
+			$invalid_status         = $ready->package_inventory_status();
+			self::assertIsArray( $invalid_status );
+			self::assertSame( 'incomplete', $invalid_status['state'] );
+			self::assertStringContainsString( '1 saved package record has invalid settings', $invalid_status['message'] );
+			self::assertNotEmpty( $invalid_status['steps'] );
+			self::assertSame( 0, $ready_db->upgrades );
+
+			// More than 100 saved rows (truncated snapshot) must report incomplete, never ready with count 100.
+			$many_rows = array();
+			for ( $i = 1; $i <= 101; $i++ ) {
+				$many_rows[] = $make_row( "pkg-{$i}/pkg-{$i}.php" );
+			}
+			$wpdb_stub->plugin_rows = $many_rows;
+			$truncated_status       = $ready->package_inventory_status();
+			self::assertIsArray( $truncated_status );
+			self::assertSame( 'incomplete', $truncated_status['state'] );
+			self::assertNull( $truncated_status['plugins'] );
+			self::assertSame( 0, $truncated_status['themes'] );
+			self::assertStringContainsString( 'more than 100 package records', $truncated_status['message'] );
+			self::assertNotEmpty( $truncated_status['steps'] );
+			self::assertSame( 0, $ready_db->upgrades );
+
+			// Valid bounded rows report ready.
+			$wpdb_stub->plugin_rows = array( $make_row( 'healthy/healthy.php' ) );
+			$healthy_status         = $ready->package_inventory_status();
+			self::assertIsArray( $healthy_status );
+			self::assertSame( 'ready', $healthy_status['state'] );
+			self::assertSame( 1, $healthy_status['plugins'] );
+			self::assertSame( 0, $healthy_status['themes'] );
+			self::assertSame( array(), $healthy_status['steps'] );
+			self::assertSame( 0, $ready_db->upgrades );
+		} finally {
+			if ( null === $previous_wpdb ) {
+				unset( $GLOBALS['wpdb'] );
+			} else {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the test runner's previous database global.
+				$GLOBALS['wpdb'] = $previous_wpdb;
+			}
+		}
 	}
 
 	public function test_zero_inode_file_identity_comparisons_are_rejected(): void {

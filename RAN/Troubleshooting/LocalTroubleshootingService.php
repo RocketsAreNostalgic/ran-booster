@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Troubleshooting;
 
+use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
 use RAN\Secrets\PosixLockedFile;
 use RAN\Secrets\SecretsFile;
@@ -12,6 +13,7 @@ use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\Storage\Database;
 use RAN\Storage\DatabaseCompatibilityFailure;
 use RAN\Storage\DatabaseLifecycleFailure;
+use RAN\Storage\PackageModel;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use Throwable;
@@ -155,9 +157,9 @@ class LocalTroubleshootingService {
 	/**
 	 * Read-only managed package inventory check for Troubleshooting → Installation.
 	 *
-	 * Uses bounded read-only snapshots without schema preparation or package hydration.
+	 * Uses bounded read-only snapshots and pure value-object validation without schema preparation or writes.
 	 *
-	 * @return array{state:'ready'|'unavailable',plugins:?int,themes:?int,message:string,steps:list<string>}|null
+	 * @return array{state:'ready'|'incomplete'|'unavailable',plugins:?int,themes:?int,message:string,steps:list<string>}|null
 	 */
 	public function package_inventory_status(): ?array {
 		if ( null === $this->database ) {
@@ -186,6 +188,7 @@ class LocalTroubleshootingService {
 		$empty     = array(
 			'available' => false,
 			'records'   => array(),
+			'truncated' => false,
 		);
 		$snapshots = array(
 			'plugins' => $empty,
@@ -215,13 +218,57 @@ class LocalTroubleshootingService {
 		if ( ! $plugins['available'] || ! $themes['available'] ) {
 			return array(
 				'state'   => 'unavailable',
-				'plugins' => $plugins['available'] ? count( $plugins['records'] ) : null,
-				'themes'  => $themes['available'] ? count( $themes['records'] ) : null,
+				'plugins' => $plugins['available'] && ! $plugins['truncated'] ? count( $plugins['records'] ) : null,
+				'themes'  => $themes['available'] && ! $themes['truncated'] ? count( $themes['records'] ) : null,
 				'message' => __( 'Booster could not read the complete managed package inventory from its database table.', 'ran-booster' ),
 				'steps'   => array(
 					__( 'Open Managed plugins and Managed themes to identify which package list reports unreadable records.', 'ran-booster' ),
 					__( 'Open Diagnostics in Troubleshooting and run a check to verify Database storage and Deployment history.', 'ran-booster' ),
 					__( 'Verify Booster’s package table permissions and schema, then reload Troubleshooting.', 'ran-booster' ),
+				),
+			);
+		}
+
+		$invalid_count = 0;
+		foreach ( array_merge( $plugins['records'], $themes['records'] ) as $record ) {
+			if ( ! $this->is_valid_inventory_record( $record ) ) {
+				++$invalid_count;
+			}
+		}
+
+		if ( $invalid_count > 0 ) {
+			return array(
+				'state'   => 'incomplete',
+				'plugins' => $plugins['truncated'] ? null : count( $plugins['records'] ),
+				'themes'  => $themes['truncated'] ? null : count( $themes['records'] ),
+				'message' => sprintf(
+					/* translators: %d: number of saved managed package rows with invalid settings. */
+					_n(
+						'Managed package inventory is incomplete: %d saved package record has invalid settings.',
+						'Managed package inventory is incomplete: %d saved package records have invalid settings.',
+						$invalid_count,
+						'ran-booster'
+					),
+					$invalid_count
+				),
+				'steps'   => array(
+					__( 'Open Managed plugins and Managed themes to see which package list fails to load or reports invalid saved settings.', 'ran-booster' ),
+					__( 'Repair or remove the invalid package record in Booster’s package table, or re-adopt the package after verifying its provider and repository.', 'ran-booster' ),
+					__( 'Reload Troubleshooting to confirm Managed package inventory reports Available.', 'ran-booster' ),
+				),
+			);
+		}
+
+		if ( $plugins['truncated'] || $themes['truncated'] ) {
+			return array(
+				'state'   => 'incomplete',
+				'plugins' => $plugins['truncated'] ? null : count( $plugins['records'] ),
+				'themes'  => $themes['truncated'] ? null : count( $themes['records'] ),
+				'message' => __( 'Managed package inventory is incomplete in this read-only check because more than 100 package records exist in a table.', 'ran-booster' ),
+				'steps'   => array(
+					__( 'Open Managed plugins and Managed themes to inspect the full package lists.', 'ran-booster' ),
+					__( 'Open Diagnostics in Troubleshooting and run a check to confirm Database storage passes.', 'ran-booster' ),
+					__( 'Check Overview to confirm every managed plugin and theme hydrates cleanly.', 'ran-booster' ),
 				),
 			);
 		}
@@ -249,6 +296,29 @@ class LocalTroubleshootingService {
 			),
 			'steps'   => array(),
 		);
+	}
+
+	/**
+	 * Validate one read-only snapshot row with the same value objects used during hydration.
+	 *
+	 * @param array<string, int|string|null> $record
+	 */
+	private function is_valid_inventory_record( array $record ): bool {
+		try {
+			new PackageModel(
+				array(
+					'package'           => $record['package'] ?? null,
+					'repository'        => $record['repository'] ?? null,
+					'deployment_policy' => $record['deployment_policy'] ?? null,
+					'source'            => $record['source'] ?? null,
+					'private'           => $record['private'] ?? null,
+				)
+			);
+			ProviderCode::parse( is_string( $record['provider'] ?? null ) ? $record['provider'] : '' );
+			return true;
+		} catch ( Throwable ) {
+			return false;
+		}
 	}
 
 	/**

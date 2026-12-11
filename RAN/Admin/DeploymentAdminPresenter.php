@@ -7,11 +7,12 @@ namespace RAN\Admin;
 use RAN\Admin\Component\ButtonClasses;
 use RAN\Admin\Component\NoticeIcon;
 use RAN\Deployment\{DeploymentAttempt, DeploymentAttemptRepository, DeploymentOutcome, DeploymentStorageFailure, PackageMutationGuard};
-use RAN\RepositoryProvider\ProviderFailure;
+use RAN\RepositoryProvider\{InvalidProviderCode, ProviderCode, ProviderFailure};
 use RAN\Logging\BoosterLogger;
 use RAN\Activity\ActivityStore;
 use RAN\{Package, PackageSource};
 use RAN\Storage\{PluginRepository, ThemeRepository};
+use RAN\UpdaterSupport\V1\PluginFileIdentifier;
 use RAN\WordPress\WordPressUpdaterLock;
 use Throwable;
 
@@ -517,13 +518,25 @@ final class DeploymentAdminPresenter {
 			return null;
 		}
 		[$subject_provider, $subject_type, $subject_identity] = $decoded;
-		if ( ! is_string( $subject_provider ) || '' === $subject_provider || strlen( $subject_provider ) > 64 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $subject_provider ) ) {
+		if ( ! is_string( $subject_provider ) ) {
+			return null;
+		}
+		try {
+			$subject_provider = ProviderCode::parse( $subject_provider )->value;
+		} catch ( InvalidProviderCode ) {
 			return null;
 		}
 		if ( ! is_string( $subject_type ) || ! in_array( $subject_type, array( 'plugin', 'theme' ), true ) ) {
 			return null;
 		}
-		if ( ! is_string( $subject_identity ) || '' === $subject_identity || strlen( $subject_identity ) > 255 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $subject_identity ) ) {
+		$max_identity_bytes = 'plugin' === $subject_type ? 255 : 191;
+		$valid_identity     = is_string( $subject_identity )
+			&& '' !== $subject_identity
+			&& strlen( $subject_identity ) <= $max_identity_bytes
+			&& ( 'plugin' === $subject_type
+				? PluginFileIdentifier::is_valid( $subject_identity )
+				: 1 === preg_match( '/\A[a-zA-Z0-9][a-zA-Z0-9_.-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9_.-]*)*\z/D', $subject_identity ) );
+		if ( ! $valid_identity ) {
 			return null;
 		}
 		$value = wp_json_encode( array( $subject_provider, $subject_type, $subject_identity ) );

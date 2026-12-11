@@ -5051,14 +5051,15 @@ final class TroubleshootingViewTest extends TestCase {
 	}
 
 	public function test_signing_secrets_view_explains_unsupported_provider_with_docs_link(): void {
-		$provider_view                              = 'signing-secrets';
-		$provider                                   = $this->provider_without_optional_settings();
-		$provider['label']                          = 'Example Git';
-		$provider['capabilities']['webhooks']       = false;
-		$credential_profiles                        = array();
-		$webhook_profiles                           = array();
-		$provider_view_data                         = $this->provider_view_data( get_defined_vars() );
-		$provider_view_data['has_webhook_settings'] = false;
+		$provider_view                        = 'signing-secrets';
+		$provider                             = $this->provider_without_optional_settings();
+		$provider['label']                    = 'Example Git';
+		$provider['capabilities']['webhooks'] = false;
+		$credential_profiles                  = array();
+		$webhook_profiles                     = array();
+		$provider_view_data                   = $this->provider_view_data( get_defined_vars() );
+		$provider_view_data['provider_has_webhook_settings'] = false;
+		$provider_view_data['has_webhook_settings']          = false;
 		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output.
 		extract( $provider_view_data );
 		ob_start();
@@ -5069,6 +5070,25 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'Example Git does not support webhook secrets in Booster.', $html );
 		self::assertStringContainsString( 'tab=documentation#ran-booster-push-to-deploy', $html );
 		self::assertStringContainsString( '>Read Push-to-Deploy documentation</a>', $html );
+
+		// A webhook-capable provider with unavailable storage shows only the storage-recovery notice, never unsupported.
+		$provider['label']                                   = 'GitHub';
+		$provider['capabilities']['webhooks']                = true;
+		$provider['webhook_scopes']                          = $this->webhook_scopes();
+		$secrets_storage_unavailable                         = true;
+		$provider_view_data                                  = $this->provider_view_data( get_defined_vars() );
+		$provider_view_data['storage_unavailable']           = true;
+		$provider_view_data['provider_has_webhook_settings'] = true;
+		$provider_view_data['has_webhook_settings']          = false;
+		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output.
+		extract( $provider_view_data );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider.php';
+		$storage_blocked_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-ran-booster-provider-storage-notice', $storage_blocked_html );
+		self::assertStringNotContainsString( 'data-ran-booster-webhook-settings-unsupported', $storage_blocked_html );
+		self::assertStringNotContainsString( 'does not support webhook secrets in Booster.', $storage_blocked_html );
 	}
 
 	public function test_installation_panel_opens_paused_database_and_unavailable_inventory_with_ordered_steps(): void {
@@ -5094,13 +5114,13 @@ final class TroubleshootingViewTest extends TestCase {
 				),
 			),
 			'package_inventory' => array(
-				'state'   => 'unavailable',
+				'state'   => 'incomplete',
 				'plugins' => null,
-				'themes'  => null,
-				'message' => 'Booster could not read the complete managed package inventory from its database table.',
+				'themes'  => 0,
+				'message' => 'Managed package inventory is incomplete: 1 saved package record has invalid settings.',
 				'steps'   => array(
-					'Open Managed plugins and Managed themes to identify which package list reports unreadable records.',
-					'Open Diagnostics in Troubleshooting and run a check to verify Database storage and Deployment history.',
+					'Open Managed plugins and Managed themes to see which package list fails to load or reports invalid saved settings.',
+					'Repair or remove the invalid package record in Booster’s package table, or re-adopt the package after verifying its provider and repository.',
 				),
 			),
 			'components'        => array(),
@@ -5111,11 +5131,12 @@ final class TroubleshootingViewTest extends TestCase {
 
 		self::assertStringContainsString( 'id="ran-booster-installation-database"', $html );
 		self::assertStringContainsString( 'id="ran-booster-installation-package-inventory"', $html );
-		self::assertStringContainsString( 'data-ran-booster-ui-disclosure-fallback open>', $html );
+		self::assertSame( 2, substr_count( $html, 'data-ran-booster-ui-disclosure-fallback open>' ) );
 		self::assertStringContainsString( 'Database operations are paused', $html );
 		self::assertStringContainsString( 'Move or restore this site to MySQL 8.0 or newer', $html );
 		self::assertStringContainsString( 'tab=documentation#ran-booster-requirements', $html );
-		self::assertStringContainsString( 'Booster could not read the complete managed package inventory', $html );
+		self::assertStringContainsString( '>Incomplete</span>', $html );
+		self::assertStringContainsString( 'Managed package inventory is incomplete: 1 saved package record has invalid settings.', $html );
 		self::assertStringContainsString( 'page=ran-booster-plugins', $html );
 		self::assertStringContainsString( 'page=ran-booster-themes', $html );
 		self::assertStringContainsString( 'panel=diagnostics', $html );

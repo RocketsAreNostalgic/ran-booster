@@ -84,6 +84,8 @@ final class DocumentationViewTest extends TestCase {
 		self::assertStringContainsString( 'Host, Origin, Referer, forwarded headers, reverse DNS, hidden paths and in-WordPress IP checks do not prove webhook identity', $html );
 		self::assertStringContainsString( '<h4 id="ran-booster-webhook-cleanup">Retained webhook setup and cleanup</h4>', $html );
 		self::assertStringContainsString( '<h4 id="ran-booster-skipped-releases">Why published releases may be skipped</h4>', $html );
+		self::assertStringContainsString( '<h4 id="ran-booster-release-runtime">Published release runtime and protocol conflicts</h4>', $html );
+		self::assertStringContainsString( 'panel=installation">Open Troubleshooting installation</a>', $html );
 		self::assertStringContainsString( 'at most two candidates', $html );
 		self::assertStringContainsString( 'Troubleshooting does not fetch or retain that list.', $html );
 		self::assertStringContainsString( '?page=ran-booster-plugins', $html );

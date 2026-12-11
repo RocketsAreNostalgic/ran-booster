@@ -137,7 +137,7 @@ final class ReleaseManagementCutoverBootstrapTest extends TestCase {
 		self::assertStringNotContainsString( "RAN_BOOSTER_ADDON_API_VERSION', 15", $bootstrap );
 		self::assertStringContainsString( '$add_on_registry = new AdminAddOnRegistry( RAN_BOOSTER_ADDON_API_VERSION );', $bootstrap );
 		self::assertMatchesRegularExpression(
-			'/try\s*\{\s*\$add_on_registry->dispatch_registration_hook\(\);\s*\}\s*finally\s*\{\s*\$add_on_registry->seal\(\);\s*\}/s',
+			'/try\s*\{\s*do_action\(\s*\'ran_booster_register_admin_tabs\',\s*\$add_on_registry\s*\);\s*\}\s*catch\s*\(\s*Throwable\s+\$failure\s*\).*?finally\s*\{\s*\$add_on_registry->seal\(\);\s*\}/s',
 			$bootstrap
 		);
 	}

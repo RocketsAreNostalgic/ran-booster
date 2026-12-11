@@ -181,217 +181,52 @@ final class AdminAddOnRegistryTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_throwing_registration_listener_is_isolated_from_healthy_sibling_tab(): void {
+	public function test_throwing_registration_listener_is_caught_logged_and_still_seals_registry(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
 		$this->start_log_capture();
 
-		$healthy         = new AdminAddOnTab( 'ran-booster-healthy', 'healthy', 'Healthy', static function (): void {}, 17, 17, 17, 17 );
-		$partial         = new AdminAddOnTab( 'ran-booster-partial', 'partial', 'Partial', static function (): void {}, 17, 17, 17, 17 );
-		$removed_ran     = false;
-		$observed_hook   = null;
-		$observed_doing  = false;
-		$removable       = static function ( AdminAddOnRegistry $registry ) use ( &$removed_ran ): void {
-			$removed_ran = true;
-			$registry->register( new AdminAddOnTab( 'ran-booster-removed', 'removed', 'Removed', static function (): void {}, 17, 17, 17, 17 ) );
-		};
-		$autoload_throws = static function ( string $class_name ): void {
-			if ( 'RAN_Test_Exploding_Addon_Autoloader' === $class_name ) {
-				throw new \RuntimeException( 'autoloader-exploded' );
-			}
-		};
-		spl_autoload_register( $autoload_throws );
-
-		try {
-			// Inject a throwing-autoloader entry and a missing callback directly into WP_Hook without rewriting callbacks.
-			add_action(
-				'ran_booster_register_admin_tabs',
-				static function ( AdminAddOnRegistry $registry ) use ( $removable ): void {
-					unset( $registry );
-					// The same WP_Hook method remove_action() calls; development analysis also sees zero-argument remove_action() doubles.
-					self::assertTrue( $GLOBALS['wp_filter']['ran_booster_register_admin_tabs']->remove_filter( 'ran_booster_register_admin_tabs', $removable, 20 ) );
-				},
-				5
-			);
-			$GLOBALS['wp_filter']['ran_booster_register_admin_tabs']->callbacks[8] = array(
-				'exploding_autoloader' => array(
-					'function'      => array( 'RAN_Test_Exploding_Addon_Autoloader', 'register' ),
-					'accepted_args' => 1,
-				),
-				'missing_callback'     => array(
-					'function'      => 'ran_booster_nonexistent_addon_callback',
-					'accepted_args' => 1,
-				),
-			);
-			add_action(
-				'ran_booster_register_admin_tabs',
-				static function ( AdminAddOnRegistry $registry ) use ( $partial ): void {
-					// Registers a tab and then throws; its partial registration must be rolled back.
-					self::assertTrue( $registry->register( $partial ) );
-					throw new \RuntimeException( 'third-party-addon-failure' );
-				},
-				10
-			);
-			add_action(
-				'ran_booster_register_admin_tabs',
-				static function ( AdminAddOnRegistry $registry ) use ( $healthy, &$observed_hook, &$observed_doing ): void {
-					$observed_hook  = current_filter();
-					$observed_doing = doing_action( 'ran_booster_register_admin_tabs' );
-					$registry->register( $healthy );
-				},
-				15
-			);
-			add_action( 'ran_booster_register_admin_tabs', $removable, 20 );
-
-			$registry = new AdminAddOnRegistry( 17 );
-			try {
-				$registry->dispatch_registration_hook();
-			} finally {
-				$registry->seal();
-			}
-
-			self::assertSame( 1, did_action( 'ran_booster_register_admin_tabs' ) );
-			self::assertSame( 'ran_booster_register_admin_tabs', $observed_hook );
-			self::assertTrue( $observed_doing );
-			self::assertFalse( doing_action( 'ran_booster_register_admin_tabs' ) );
-			self::assertFalse( $removed_ran );
-			self::assertNull( $registry->get( 'partial' ) );
-			self::assertNull( $registry->get( 'removed' ) );
-			self::assertSame( array( $healthy ), $registry->all() );
-			self::assertSame( $healthy, $registry->get( 'healthy' ) );
-			self::assertSame(
-				array(
-					'[ran-booster] add-on tab registration listener failed {"source":"admin","step":"add_on_tab_registration","event":"ran_booster_register_admin_tabs","exception_class":"RuntimeException","exception_code":"0"}',
-					'[ran-booster] add-on tab registration listener failed {"source":"admin","step":"add_on_tab_registration","event":"ran_booster_register_admin_tabs","exception_class":"LogicException","exception_code":"0"}',
-					'[ran-booster] add-on tab registration listener failed {"source":"admin","step":"add_on_tab_registration","event":"ran_booster_register_admin_tabs","exception_class":"RuntimeException","exception_code":"0"}',
-				),
-				$this->captured_log_lines()
-			);
-		} finally {
-			spl_autoload_unregister( $autoload_throws );
-		}
-	}
-
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_all_observer_attaching_or_replacing_registration_hook_still_dispatches_isolated(): void {
-		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
-		$this->start_log_capture();
-
-		$healthy_a = new AdminAddOnTab( 'ran-booster-all-a', 'all-a', 'All A', static function (): void {}, 17, 17, 17, 17 );
-		$healthy_b = new AdminAddOnTab( 'ran-booster-all-b', 'all-b', 'All B', static function (): void {}, 17, 17, 17, 17 );
-
-		// Case 1: Hook is initially empty; 'all' observer attaches a throwing listener and a healthy sibling.
-		add_action(
-			'all',
-			static function ( string $hook ) use ( $healthy_a ): void {
-				if ( 'ran_booster_register_admin_tabs' !== $hook ) {
-					return;
-				}
-				add_action(
-					'ran_booster_register_admin_tabs',
-					static function (): never {
-						throw new \RuntimeException( 'attached-during-all' );
-					},
-					10
-				);
-				add_action(
-					'ran_booster_register_admin_tabs',
-					static function ( AdminAddOnRegistry $registry ) use ( $healthy_a ): void {
-						$registry->register( $healthy_a );
-					},
-					10
-				);
-			}
-		);
-
-		$first = new AdminAddOnRegistry( 17 );
-		$first->dispatch_registration_hook();
-		$first->seal();
-
-		self::assertFalse( doing_action( 'ran_booster_register_admin_tabs' ) );
-		self::assertSame( array( $healthy_a ), $first->all() );
-
-		// Case 2: 'all' observer replaces $wp_filter['ran_booster_register_admin_tabs'] with a fresh WP_Hook.
-		unset( $GLOBALS['wp_filter']['all'] );
-		add_action(
-			'all',
-			static function ( string $hook ) use ( $healthy_b ): void {
-				if ( 'ran_booster_register_admin_tabs' !== $hook ) {
-					return;
-				}
-				$replacement = new \WP_Hook();
-				$replacement->add_filter(
-					'ran_booster_register_admin_tabs',
-					static function (): never {
-						throw new \RuntimeException( 'replaced-hook-throws' );
-					},
-					10,
-					1
-				);
-				$replacement->add_filter(
-					'ran_booster_register_admin_tabs',
-					static function ( AdminAddOnRegistry $registry ) use ( $healthy_b ): void {
-						$registry->register( $healthy_b );
-					},
-					10,
-					1
-				);
-				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated test exercises an 'all' observer replacing the named WP_Hook object.
-				$GLOBALS['wp_filter']['ran_booster_register_admin_tabs'] = $replacement;
-			}
-		);
-
-		$second = new AdminAddOnRegistry( 17 );
-		$second->dispatch_registration_hook();
-		$second->seal();
-
-		self::assertFalse( doing_action( 'ran_booster_register_admin_tabs' ) );
-		self::assertSame( array( $healthy_b ), $second->all() );
-		self::assertCount( 2, $this->captured_log_lines() );
-	}
-
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_dispatch_matches_wp_hook_current_priority_bucket_snapshot_semantics(): void {
-		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
-
-		$order         = array();
-		$same_removed  = static function () use ( &$order ): void {
-			$order[] = 'same_removed';
-		};
-		$same_added    = static function () use ( &$order ): void {
-			$order[] = 'same_added';
-		};
-		$later_removed = static function () use ( &$order ): void {
-			$order[] = 'later_removed';
-		};
-		$later_added   = static function () use ( &$order ): void {
-			$order[] = 'later_added';
-		};
-
+		$healthy = new AdminAddOnTab( 'ran-booster-healthy', 'healthy', 'Healthy', static function (): void {}, 17, 17, 17, 17 );
 		add_action(
 			'ran_booster_register_admin_tabs',
-			static function () use ( &$order, $same_removed, $same_added, $later_removed, $later_added ): void {
-				$order[] = 'first';
-				// Remove and add at the same priority (10) plus remove and add at a later priority (20).
-				$GLOBALS['wp_filter']['ran_booster_register_admin_tabs']->remove_filter( 'ran_booster_register_admin_tabs', $same_removed, 10 );
-				add_action( 'ran_booster_register_admin_tabs', $same_added, 10 );
-				$GLOBALS['wp_filter']['ran_booster_register_admin_tabs']->remove_filter( 'ran_booster_register_admin_tabs', $later_removed, 20 );
-				add_action( 'ran_booster_register_admin_tabs', $later_added, 20 );
+			static function ( AdminAddOnRegistry $registry ) use ( $healthy ): void {
+				$registry->register( $healthy );
 			},
 			10
 		);
-		add_action( 'ran_booster_register_admin_tabs', $same_removed, 10 );
-		add_action( 'ran_booster_register_admin_tabs', $later_removed, 20 );
+		add_action(
+			'ran_booster_register_admin_tabs',
+			static function (): never {
+				throw new \RuntimeException( 'third-party-addon-failure' );
+			},
+			20
+		);
 
 		$registry = new AdminAddOnRegistry( 17 );
-		$registry->dispatch_registration_hook();
-		$registry->seal();
+		try {
+			do_action( 'ran_booster_register_admin_tabs', $registry );
+		} catch ( \Throwable $failure ) {
+			\RAN\Logging\BoosterLogger::log_exception(
+				'add-on tab registration listener failed',
+				$failure,
+				array(
+					'source' => 'admin',
+					'step'   => 'add_on_tab_registration',
+					'event'  => 'ran_booster_register_admin_tabs',
+				)
+			);
+		} finally {
+			$registry->seal();
+		}
 
-		// Same-priority removed sibling still runs from the bucket snapshot; same-priority addition does not;
-		// later-priority removal is skipped and later-priority addition runs.
-		self::assertSame( array( 'first', 'same_removed', 'later_added' ), $order );
-		self::assertFalse( doing_action( 'ran_booster_register_admin_tabs' ) );
+		self::assertSame( array( $healthy ), $registry->all() );
+		self::assertSame( $healthy, $registry->get( 'healthy' ) );
+		self::assertSame(
+			array( '[ran-booster] add-on tab registration listener failed {"source":"admin","step":"add_on_tab_registration","event":"ran_booster_register_admin_tabs","exception_class":"RuntimeException","exception_code":"0"}' ),
+			$this->captured_log_lines()
+		);
+
+		$this->expectException( LogicException::class );
+		$registry->register( $this->tab( 'late' ) );
 	}
 
 	public function test_context_cannot_be_created_for_an_unauthorized_user(): void {

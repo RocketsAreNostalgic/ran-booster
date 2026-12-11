@@ -284,7 +284,17 @@ $ran_booster_core_development_notice->register();
 			$ran_booster_container->make( RepositoryWebhookManagementControls::class )->register();
 			$add_on_registry = new AdminAddOnRegistry( RAN_BOOSTER_ADDON_API_VERSION );
 			try {
-				$add_on_registry->dispatch_registration_hook();
+				do_action( 'ran_booster_register_admin_tabs', $add_on_registry );
+			} catch ( Throwable $failure ) {
+				\RAN\Logging\BoosterLogger::log_exception(
+					'add-on tab registration listener failed',
+					$failure,
+					array(
+						'source' => 'admin',
+						'step'   => 'add_on_tab_registration',
+						'event'  => 'ran_booster_register_admin_tabs',
+					)
+				);
 			} finally {
 				$add_on_registry->seal();
 			}

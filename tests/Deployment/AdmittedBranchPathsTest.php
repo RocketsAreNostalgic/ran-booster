@@ -15,6 +15,7 @@ use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentRequest;
 use RAN\Deployment\PackageMutationGuard;
+use RAN\Deployment\ReleaseArtifactCleanupFailure;
 use RAN\Deployment\ReleaseArtifactCustodian;
 use RAN\ManagedRepository;
 use RAN\PackageSource;
@@ -176,34 +177,87 @@ final class AdmittedBranchPathsTest extends TestCase {
 		$source                                    = $this->base . '/secondary/registered/release.zip';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable provider custody bytes.
 		file_put_contents( $source, 'release bytes' );
-		$custody = new class( $source ) implements RepositoryReleaseArtifactCustody {
-			public function __construct( private string $source ) {}
-			public function inspect( callable $inspection ): mixed {
-				return $inspection( $this->source );
-			}
-			public function discard(): bool {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- The provider discards its own disposable custody file.
-				return unlink( $this->source );
-			}
-			public function resolved_ref(): string {
-				return str_repeat( 'a', 40 );
-			}
-			public function version(): string {
-				return '1.0.0';
-			}
-			public function size(): int {
-				return strlen( 'release bytes' );
-			}
-			public function sha256(): string {
-				return hash( 'sha256', 'release bytes' );
-			}
-		};
 
-		$prepared = ReleaseArtifactCustodian::claim( $custody );
+		$prepared = ReleaseArtifactCustodian::claim( $this->release_custody( $source ) );
 		try {
 			self::assertMatchesRegularExpression( '#\A' . preg_quote( $this->base, '#' ) . '/themes/ran-booster-release-[0-9a-f]{32}/archive\.zip\z#D', $prepared->get_path() );
 		} finally {
 			$prepared->cleanup();
+		}
+	}
+
+	public function test_release_custody_rejects_symlink_swapped_directory_before_opening_destination_copy(): void {
+		define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', 1048576 );
+		$temp_root                  = $this->base . '/themes';
+		$replacement                = $this->base . '/replacement';
+		$sentinel                   = $replacement . '/sentinel.txt';
+		$source                     = $this->base . '/secondary/registered/release.zip';
+		$swapped                    = null;
+		$destination_open_attempted = false;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable replacement target outside the Core custody directory.
+		mkdir( $replacement, 0700 );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Sentinel verifies the replacement target stays untouched.
+		file_put_contents( $sentinel, 'keep' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable provider custody bytes.
+		file_put_contents( $source, 'release bytes' );
+
+		$GLOBALS['ran_booster_admitted_temp_root'] = $temp_root;
+		$GLOBALS['ran_booster_paths_before_fopen'] = static function ( string $filename, string $mode ) use ( $source, $temp_root, $replacement, &$swapped, &$destination_open_attempted ): void {
+			if ( 'x+b' === $mode ) {
+				$destination_open_attempted = true;
+				return;
+			}
+			if ( $source !== $filename || 'rb' !== $mode ) {
+				return;
+			}
+			$directories = glob( $temp_root . '/ran-booster-release-*' );
+			if ( ! is_array( $directories ) || 1 !== count( $directories ) ) {
+				return;
+			}
+			$directory = $directories[0];
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Replace the freshly created custody directory with a symlink before Core opens archive.zip.
+			if ( rmdir( $directory ) && symlink( $replacement, $directory ) ) {
+				$swapped = $directory;
+			}
+		};
+
+		try {
+			try {
+				ReleaseArtifactCustodian::claim( $this->release_custody( $source ) );
+				self::fail( 'A symlink-swapped custody directory must fail closed.' );
+			} catch ( ReleaseArtifactCleanupFailure $failure ) {
+				self::assertInstanceOf( ReleaseArtifactCleanupFailure::class, $failure );
+			}
+
+			self::assertIsString( $swapped );
+			self::assertTrue( is_link( $swapped ) );
+			self::assertFalse( $destination_open_attempted );
+			self::assertFileDoesNotExist( $replacement . '/archive.zip' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local disposable sentinel file.
+			self::assertSame( 'keep', file_get_contents( $sentinel ) );
+			self::assertFileDoesNotExist( $source );
+		} finally {
+			unset( $GLOBALS['ran_booster_paths_before_fopen'] );
+			if ( is_string( $swapped ) && is_link( $swapped ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the disposable test symlink.
+				unlink( $swapped );
+			}
+			if ( file_exists( $replacement . '/archive.zip' ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up leaked copy if the regression guard fails.
+				unlink( $replacement . '/archive.zip' );
+			}
+			if ( file_exists( $sentinel ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove disposable sentinel file.
+				unlink( $sentinel );
+			}
+			if ( is_dir( $replacement ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable replacement directory.
+				rmdir( $replacement );
+			}
+			if ( file_exists( $source ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up provider file if discard did not run.
+				unlink( $source );
+			}
 		}
 	}
 
@@ -233,6 +287,31 @@ final class AdmittedBranchPathsTest extends TestCase {
 		} catch ( \RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchStageFailure $failure ) {
 			self::assertSame( \RAN\Deployment\DeploymentOutcome::CODE_DEPLOYMENT_FILESYSTEM_UNSUPPORTED, $failure->outcome_code );
 		}
+	}
+
+	private function release_custody( string $source ): RepositoryReleaseArtifactCustody {
+		return new class( $source ) implements RepositoryReleaseArtifactCustody {
+			public function __construct( private string $source ) {}
+			public function inspect( callable $inspection ): mixed {
+				return $inspection( $this->source );
+			}
+			public function discard(): bool {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- The provider discards its own disposable custody file.
+				return unlink( $this->source );
+			}
+			public function resolved_ref(): string {
+				return str_repeat( 'a', 40 );
+			}
+			public function version(): string {
+				return '1.0.0';
+			}
+			public function size(): int {
+				return strlen( 'release bytes' );
+			}
+			public function sha256(): string {
+				return hash( 'sha256', 'release bytes' );
+			}
+		};
 	}
 
 	private function plugin( string $identifier, string $token ): Plugin {

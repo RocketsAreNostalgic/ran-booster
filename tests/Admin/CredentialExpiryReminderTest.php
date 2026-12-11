@@ -631,42 +631,24 @@ final class CredentialExpiryReminderTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_wpdb_transactional_save_locks_before_writing_bypasses_cache_and_guards_session(): void {
+	public function test_wpdb_single_statement_usermeta_cas_prevents_clobber_duplicates_and_case_collisions(): void {
 		require_once dirname( __DIR__ ) . '/Storage/DatabaseDropInWpdb.php';
 
 		$database = new class() extends \wpdb {
-			public string $options                = 'wp_options';
-			public string $usermeta               = 'wp_usermeta';
-			public string $last_error             = '';
-			public string $connection_id          = '42';
-			public ?\Closure $before_for_update   = null;
-			public ?\Closure $before_usermeta_sql = null;
-			public ?\Closure $on_commit           = null;
-			/** @var array<string, string> */
-			public array $table_engines = array(
-				'wp_options'  => 'InnoDB',
-				'wp_usermeta' => 'InnoDB',
-			);
+			public string $options         = 'wp_options';
+			public string $usermeta        = 'wp_usermeta';
+			public string $last_error      = '';
+			public ?\Closure $after_select = null;
+			public ?\Closure $before_write = null;
 			/** @var array<string, string> */
 			public array $option_rows = array();
 			/** @var list<array{umeta_id: int, user_id: int, meta_key: string, meta_value: string}> */
 			public array $usermeta_rows = array();
-			/** @var array<string, string>|null */
-			private ?array $tx_option_snapshot = null;
-			/** @var list<array{umeta_id: int, user_id: int, meta_key: string, meta_value: string}>|null */
-			private ?array $tx_usermeta_snapshot = null;
-			private bool $savepoint_active       = false;
 			/** @var list<string> */
 			public array $queries = array();
 
 			public function prepare( string $query, mixed ...$args ): string {
 				return (string) wp_json_encode( array( $query, array_values( $args ) ) );
-			}
-
-			public function __get( string $name ): mixed {
-				unset( $name );
-
-				return null;
 			}
 
 			/** @return list<object> */
@@ -677,30 +659,24 @@ final class CredentialExpiryReminderTest extends TestCase {
 				}
 				[$sql, $args]    = $decoded;
 				$this->queries[] = $sql;
-				if ( str_contains( $sql, 'information_schema.TABLES' ) ) {
-					$out = array();
-					foreach ( array( $args[0] ?? '', $args[1] ?? '' ) as $table ) {
-						if ( is_string( $table ) && isset( $this->table_engines[ $table ] ) ) {
-							$out[] = (object) array(
-								'table_name' => $table,
-								'engine'     => $this->table_engines[ $table ],
-							);
-						}
-					}
-
-					return $out;
-				}
 				if ( str_contains( $sql, 'SELECT umeta_id, meta_value FROM %i' ) ) {
 					$user_id = (int) ( $args[1] ?? 0 );
 					$key     = (string) ( $args[2] ?? '' );
 					$out     = array();
 					foreach ( $this->usermeta_rows as $row ) {
+						// Byte-exact comparison matching CAST(meta_key AS BINARY).
 						if ( $row['user_id'] === $user_id && $row['meta_key'] === $key ) {
 							$out[] = (object) array(
 								'umeta_id'   => $row['umeta_id'],
 								'meta_value' => $row['meta_value'],
 							);
+							break;
 						}
+					}
+					if ( null !== $this->after_select ) {
+						$callback           = $this->after_select;
+						$this->after_select = null;
+						$callback();
 					}
 
 					return $out;
@@ -709,108 +685,11 @@ final class CredentialExpiryReminderTest extends TestCase {
 				return array();
 			}
 
-			public function reset_usermeta(): void {
-				$this->usermeta_rows = array();
-				$this->queries       = array();
-			}
-
-			public function get_var( string $query ): ?string {
-				if ( 'SELECT CONNECTION_ID()' === $query ) {
-					$this->queries[] = $query;
-
-					return $this->connection_id;
-				}
-				$decoded = json_decode( $query, true );
-				if ( ! is_array( $decoded ) || ! is_string( $decoded[0] ?? null ) || ! is_array( $decoded[1] ?? null ) ) {
-					return null;
-				}
-				[$sql, $args]    = $decoded;
-				$this->queries[] = $sql;
-				if ( str_contains( $sql, 'SELECT option_value FROM %i WHERE option_name = %s FOR UPDATE' ) ) {
-					if ( null !== $this->before_for_update ) {
-						$callback                = $this->before_for_update;
-						$this->before_for_update = null;
-						$callback();
-					}
-					$option = is_string( $args[1] ?? null ) ? $args[1] : '';
-
-					return $this->option_rows[ $option ] ?? null;
-				}
-				if ( str_contains( $sql, 'SELECT meta_value FROM %i WHERE user_id = %d AND meta_key = %s' ) ) {
-					$user_id = (int) ( $args[1] ?? 0 );
-					$key     = (string) ( $args[2] ?? '' );
-					foreach ( $this->usermeta_rows as $row ) {
-						if ( $row['user_id'] === $user_id && $row['meta_key'] === $key ) {
-							return $row['meta_value'];
-						}
-					}
-
-					return null;
-				}
-
-				return null;
-			}
-
 			/**
 			 * @param string $query
 			 * @return int|false
 			 */
 			public function query( $query ) {
-				if ( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' === $query ) {
-					$this->queries[] = $query;
-
-					return 1;
-				}
-				if ( 'START TRANSACTION' === $query ) {
-					$this->queries[]            = $query;
-					$this->tx_option_snapshot   = $this->option_rows;
-					$this->tx_usermeta_snapshot = $this->usermeta_rows;
-					$this->savepoint_active     = false;
-
-					return 1;
-				}
-				if ( 'SAVEPOINT ran_booster_notice_save' === $query ) {
-					$this->queries[]        = $query;
-					$this->savepoint_active = true;
-
-					return 1;
-				}
-				if ( 'RELEASE SAVEPOINT ran_booster_notice_save' === $query ) {
-					$this->queries[] = $query;
-					if ( ! $this->savepoint_active ) {
-						return false;
-					}
-					$this->savepoint_active = false;
-
-					return 1;
-				}
-				if ( 'COMMIT' === $query ) {
-					$this->queries[] = $query;
-					if ( null !== $this->on_commit ) {
-						$callback        = $this->on_commit;
-						$this->on_commit = null;
-						$callback();
-					}
-					$this->tx_option_snapshot   = null;
-					$this->tx_usermeta_snapshot = null;
-					$this->savepoint_active     = false;
-
-					return 1;
-				}
-				if ( 'ROLLBACK' === $query ) {
-					$this->queries[] = $query;
-					if ( null !== $this->tx_option_snapshot ) {
-						$this->option_rows = $this->tx_option_snapshot;
-					}
-					if ( null !== $this->tx_usermeta_snapshot ) {
-						$this->usermeta_rows = $this->tx_usermeta_snapshot;
-					}
-					$this->tx_option_snapshot   = null;
-					$this->tx_usermeta_snapshot = null;
-					$this->savepoint_active     = false;
-
-					return 1;
-				}
 				$decoded = json_decode( $query, true );
 				if ( ! is_array( $decoded ) || ! is_string( $decoded[0] ?? null ) || ! is_array( $decoded[1] ?? null ) ) {
 					return false;
@@ -841,44 +720,71 @@ final class CredentialExpiryReminderTest extends TestCase {
 					unset( $this->option_rows[ $option ] );
 					return 1;
 				}
-				if ( str_starts_with( $sql, 'INSERT INTO %i (user_id, meta_key, meta_value)' ) ) {
-					if ( null !== $this->before_usermeta_sql ) {
-						$callback                  = $this->before_usermeta_sql;
-						$this->before_usermeta_sql = null;
+				if ( str_starts_with( $sql, 'INSERT INTO %i (user_id, meta_key, meta_value) SELECT' ) ) {
+					if ( null !== $this->before_write ) {
+						$callback           = $this->before_write;
+						$this->before_write = null;
 						$callback();
+					}
+					$user_id = (int) ( $args[1] ?? 0 );
+					$key     = (string) ( $args[2] ?? '' );
+					$value   = (string) ( $args[3] ?? '' );
+					foreach ( $this->usermeta_rows as $row ) {
+						if ( $row['user_id'] === $user_id && $row['meta_key'] === $key ) {
+							return 0;
+						}
 					}
 					$this->usermeta_rows[] = array(
 						'umeta_id'   => count( $this->usermeta_rows ) + 1,
-						'user_id'    => (int) ( $args[1] ?? 0 ),
-						'meta_key'   => (string) ( $args[2] ?? '' ),
-						'meta_value' => (string) ( $args[3] ?? '' ),
+						'user_id'    => $user_id,
+						'meta_key'   => $key,
+						'meta_value' => $value,
 					);
 					return 1;
 				}
-				if ( str_starts_with( $sql, 'UPDATE %i SET meta_value' ) ) {
-					if ( null !== $this->before_usermeta_sql ) {
-						$callback                  = $this->before_usermeta_sql;
-						$this->before_usermeta_sql = null;
+				if ( str_starts_with( $sql, 'UPDATE %i SET meta_value = %s WHERE umeta_id = %d' ) ) {
+					if ( null !== $this->before_write ) {
+						$callback           = $this->before_write;
+						$this->before_write = null;
 						$callback();
 					}
-					$value   = (string) ( $args[1] ?? '' );
-					$user_id = (int) ( $args[2] ?? 0 );
-					$key     = (string) ( $args[3] ?? '' );
-					$updated = 0;
+					$next_value     = (string) ( $args[1] ?? '' );
+					$umeta_id       = (int) ( $args[2] ?? 0 );
+					$user_id        = (int) ( $args[3] ?? 0 );
+					$key            = (string) ( $args[4] ?? '' );
+					$expected_value = (string) ( $args[5] ?? '' );
 					foreach ( $this->usermeta_rows as $index => $row ) {
-						if ( $row['user_id'] === $user_id && $row['meta_key'] === $key ) {
-							$this->usermeta_rows[ $index ]['meta_value'] = $value;
-							++$updated;
+						if ( $row['umeta_id'] === $umeta_id
+							&& $row['user_id'] === $user_id
+							&& $row['meta_key'] === $key
+							&& $row['meta_value'] === $expected_value ) {
+							$this->usermeta_rows[ $index ]['meta_value'] = $next_value;
+							return 1;
 						}
 					}
-					return $updated;
+					return 0;
 				}
 
 				return 0;
 			}
+
+			public function reset_usermeta(): void {
+				$this->usermeta_rows = array();
+				$this->queries       = array();
+			}
+
+			/** @param list<array{umeta_id: int, user_id: int, meta_key: string, meta_value: string}> $rows */
+			public function seed_usermeta( array $rows ): void {
+				$this->usermeta_rows = $rows;
+				$this->queries       = array();
+			}
+
+			public function clear_queries(): void {
+				$this->queries = array();
+			}
 		};
 
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Exercise the real wpdb SERIALIZABLE transaction branch in an isolated process.
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Exercise the wpdb single-statement usermeta CAS path in an isolated process.
 		$GLOBALS['wpdb'] = $database;
 		$preferences     = new NoticePreference( fn (): DateTimeImmutable => $this->now );
 		$known           = array(
@@ -886,103 +792,89 @@ final class CredentialExpiryReminderTest extends TestCase {
 			'b' => 'two',
 		);
 
-		// 1. Happy path: FOR UPDATE locks the lease without deleting it before the usermeta SQL write, never touches WordPress user_meta cache while uncommitted, and deletes the lease only immediately before COMMIT.
-		$lease_held_during_write       = false;
-		$database->before_usermeta_sql = static function () use ( $database, &$lease_held_during_write ): void {
-			$lease_held_during_write = array() !== $database->option_rows;
-		};
+		// 1. Missing-row guarded INSERT succeeds even when a case-variant meta_key row exists, bypasses update_user_meta(), and evicts user_meta cache in finally.
+		$upper_key = strtoupper( CredentialExpiryNotice::USER_META_KEY );
+		$database->seed_usermeta(
+			array(
+				array(
+					'umeta_id'   => 1,
+					'user_id'    => 17,
+					'meta_key'   => $upper_key,
+					'meta_value' => 'case-variant-untouched',
+				),
+			)
+		);
+		$GLOBALS['ran_booster_attempt_cache_deletes'] = array();
 		self::assertTrue( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known ) );
-		self::assertTrue( $lease_held_during_write, 'The lease row must remain held while usermeta is written inside the transaction.' );
-		self::assertSame( array(), $GLOBALS['ran_booster_repository_admin_user_meta'], 'Transactional SQL save must not call update_user_meta() or publish uncommitted data to user_meta cache.' );
-		self::assertCount( 1, $database->usermeta_rows );
+		self::assertSame( array(), $GLOBALS['ran_booster_repository_admin_user_meta'], 'Direct wpdb CAS must not call update_user_meta().' );
+		self::assertContains( array( 17, 'user_meta' ), $GLOBALS['ran_booster_attempt_cache_deletes'] );
+		self::assertCount( 2, $database->usermeta_rows );
+		self::assertSame( 'case-variant-untouched', $database->usermeta_rows[0]['meta_value'], 'CAST(meta_key AS BINARY) must not collide with case-variant meta keys.' );
 		self::assertSame( array(), $database->option_rows );
-		$for_update_idx = array_search( 'SELECT option_value FROM %i WHERE option_name = %s FOR UPDATE', $database->queries, true );
-		$insert_idx     = array_search( 'INSERT INTO %i (user_id, meta_key, meta_value) VALUES (%d, %s, %s)', $database->queries, true );
-		$delete_idx     = array_search( 'DELETE FROM %i WHERE option_name = %s AND CAST(option_value AS BINARY) = CAST(%s AS BINARY)', $database->queries, true );
-		$commit_idx     = array_search( 'COMMIT', $database->queries, true );
-		self::assertIsInt( $for_update_idx );
-		self::assertIsInt( $insert_idx );
-		self::assertIsInt( $delete_idx );
-		self::assertIsInt( $commit_idx );
-		self::assertLessThan( $insert_idx, $for_update_idx );
-		self::assertLessThan( $delete_idx, $insert_idx );
-		self::assertLessThan( $commit_idx, $delete_idx );
+		foreach ( $database->queries as $sql ) {
+			self::assertStringNotContainsString( 'START TRANSACTION', $sql );
+			self::assertStringNotContainsString( 'information_schema', $sql );
+			self::assertDoesNotMatchRegularExpression( '/\bBINARY\s+meta_/i', $sql, 'Must use CAST(... AS BINARY) rather than deprecated bare BINARY.' );
+		}
 
-		// 2. Subsequent transactional save updates the existing SQL row while preserving prior dismissal 'a'.
+		// 2. Identical re-suppression short-circuits cleanly without issuing a redundant UPDATE (no 0-row matched-vs-changed false failure).
+		$database->clear_queries();
+		self::assertTrue( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known ) );
+		foreach ( $database->queries as $sql ) {
+			self::assertStringNotContainsString( 'UPDATE %i SET meta_value', $sql );
+		}
+
+		// 3. Existing-row CAS UPDATE merges 'b' while preserving 'a' and leaves the case-variant row untouched.
 		self::assertTrue( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'b' => 'two' ), NoticePreference::MODE_DISMISS, $known ) );
-		self::assertCount( 1, $database->usermeta_rows );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Inspect the serialized usermeta value written directly by SQL.
-		$stored_meta = unserialize( $database->usermeta_rows[0]['meta_value'], array( 'allowed_classes' => false ) );
-		self::assertIsArray( $stored_meta );
-		self::assertSame( array( 'a', 'b' ), array_keys( $stored_meta['events'] ) );
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Inspect serialized usermeta payload written by SQL CAS.
+		$merged_meta = unserialize( $database->usermeta_rows[1]['meta_value'], array( 'allowed_classes' => false ) );
+		self::assertIsArray( $merged_meta );
+		self::assertSame( array( 'a', 'b' ), array_keys( $merged_meta['events'] ) );
+		self::assertSame( 'case-variant-untouched', $database->usermeta_rows[0]['meta_value'] );
 
-		// 3. Explicit-$now caller stalling past 15s with NO replacement writer fails closed right after FOR UPDATE and leaves usermeta untouched.
-		$database->usermeta_rows     = array();
-		$database->queries           = array();
-		$explicit_now                = $this->now->getTimestamp();
-		$database->before_for_update = function (): void {
-			$this->now = $this->now->modify( '+16 seconds' );
-		};
-		self::assertFalse( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known, $explicit_now ) );
-		self::assertSame( array(), $database->usermeta_rows );
-		self::assertContains( 'ROLLBACK', $database->queries );
-		self::assertSame( array(), $database->option_rows );
-
-		// 4. Stalled writer whose lease was replaced before FOR UPDATE rolls back without overwriting the replacement's usermeta.
+		// 4. Stalled writer seeing "no row" inserts 0 rows (no duplicate, no clobber) when a replacement writer already inserted.
 		$database->reset_usermeta();
-		$started_at                  = $this->now->getTimestamp();
-		$replacement_success         = null;
-		$database->before_for_update = function () use ( $database, $preferences, $known, $started_at, &$replacement_success ): void {
+		$started_at             = $this->now->getTimestamp();
+		$replacement_success    = null;
+		$database->before_write = function () use ( $database, $preferences, $known, $started_at, &$replacement_success ): void {
 			$database->option_rows = array();
 			$replacement_success   = $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'b' => 'two' ), NoticePreference::MODE_DISMISS, $known, $started_at + 16 );
 		};
 		self::assertFalse( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known, $started_at ) );
 		self::assertTrue( $replacement_success );
-		self::assertCount( 1, $database->usermeta_rows );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Verify replacement usermeta survived untouched.
-		$replacement_meta = unserialize( $database->usermeta_rows[0]['meta_value'], array( 'allowed_classes' => false ) );
-		self::assertIsArray( $replacement_meta );
-		self::assertSame( array( 'b' ), array_keys( $replacement_meta['events'] ) );
-		self::assertSame( array(), $database->option_rows );
+		self::assertCount( 1, $database->usermeta_rows, 'Guarded INSERT must not create a duplicate row.' );
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Verify replacement insert survived untouched.
+		$inserted_meta = unserialize( $database->usermeta_rows[0]['meta_value'], array( 'allowed_classes' => false ) );
+		self::assertIsArray( $inserted_meta );
+		self::assertSame( array( 'b' ), array_keys( $inserted_meta['events'] ) );
 
-		// 5. Silent error-2006 reconnection swapping the MySQL session during COMMIT fails closed instead of treating a fresh-session COMMIT replay as success.
-		$database->usermeta_rows = array();
-		$database->queries       = array();
-		$database->connection_id = '42';
-		$database->on_commit     = static function () use ( $database ): void {
-			$database->connection_id = '99';
+		// 5. Stalled writer updating an existing row affects 0 rows (fails closed, zero clobber) when a replacement writer modified meta_value mid-flight.
+		$database->reset_usermeta();
+		self::assertTrue( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known, $started_at ) );
+		$replacement_update_success = null;
+		$database->before_write     = function () use ( $database, $preferences, $known, $started_at, &$replacement_update_success ): void {
+			$database->option_rows      = array();
+			$replacement_update_success = $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'b' => 'two' ), NoticePreference::MODE_DISMISS, $known, $started_at + 16 );
 		};
-		self::assertFalse( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known ) );
-		self::assertContains( 'ROLLBACK', $database->queries );
-		self::assertSame( array(), $database->option_rows );
+		self::assertFalse( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_SNOOZE, $known, $started_at ) );
+		self::assertTrue( $replacement_update_success );
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Verify replacement update survived untouched.
+		$updated_meta = unserialize( $database->usermeta_rows[0]['meta_value'], array( 'allowed_classes' => false ) );
+		self::assertIsArray( $updated_meta );
+		self::assertSame( array( 'a', 'b' ), array_keys( $updated_meta['events'] ) );
+		self::assertSame( NoticePreference::MODE_DISMISS, $updated_meta['events']['a']['mode'] );
 
-		// 6. Mid-transaction session swap before RELEASE SAVEPOINT aborts before deleting the lease or committing.
-		$database->usermeta_rows       = array();
-		$database->queries             = array();
-		$database->connection_id       = '42';
-		$database->before_usermeta_sql = static function () use ( $database ): void {
-			$database->connection_id = '108';
+		// 6. Explicit-$now caller stalling past 15s with NO replacement writer fails closed before writing and evicts user_meta cache in finally.
+		$database->reset_usermeta();
+		$GLOBALS['ran_booster_attempt_cache_deletes'] = array();
+		$explicit_now                                 = $this->now->getTimestamp();
+		$database->after_select                       = function (): void {
+			$this->now = $this->now->modify( '+16 seconds' );
 		};
-		self::assertFalse( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known ) );
-		self::assertNotContains( 'COMMIT', $database->queries );
-		self::assertContains( 'ROLLBACK', $database->queries );
+		self::assertFalse( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known, $explicit_now ) );
+		self::assertSame( array(), $database->usermeta_rows );
+		self::assertContains( array( 17, 'user_meta' ), $GLOBALS['ran_booster_attempt_cache_deletes'] );
 		self::assertSame( array(), $database->option_rows );
-
-		// 7. Non-transactional table engine (MyISAM wp_options or wp_usermeta) falls back cleanly to CAS-refresh + write-then-release without starting a transaction.
-		foreach ( array( 'wp_options', 'wp_usermeta' ) as $myisam_table ) {
-			$database->table_engines                           = array(
-				'wp_options'  => 'InnoDB',
-				'wp_usermeta' => 'InnoDB',
-			);
-			$database->table_engines[ $myisam_table ]          = 'MyISAM';
-			$database->queries                                 = array();
-			$database->option_rows                             = array();
-			$GLOBALS['ran_booster_repository_admin_user_meta'] = array();
-			self::assertTrue( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known ) );
-			self::assertNotContains( 'START TRANSACTION', $database->queries, 'Non-transactional ' . $myisam_table . ' must not rely on SQL transaction rollback.' );
-			self::assertSame( array( 'a' ), $preferences->suppressed_events( 17, CredentialExpiryNotice::USER_META_KEY, $known ) );
-			self::assertSame( array(), $database->option_rows );
-		}
 	}
 
 	public function test_event_preferences_retain_other_current_dismissals(): void {

@@ -12,8 +12,8 @@ use RAN\Storage\AtomicStorage;
  * Bounded per-user acknowledgement and event-snooze storage.
  *
  * Multi-event saves serialize under a per-user/key wp_options CAS lease and
- * verify lease ownership atomically with the user-meta write so an expired
- * writer cannot overwrite a newer dismissal.
+ * commit via a single-statement byte-exact wp_usermeta CAS on wpdb so a
+ * stalled writer past the lease cannot overwrite a newer dismissal.
  *
  * @internal
  */
@@ -55,11 +55,7 @@ final class NoticePreference {
 	 * @return list<string>
 	 */
 	public function suppressed_events( int $user_id, string $key, array $events, ?int $now = null ): array {
-		return self::suppressed_event_ids(
-			get_user_meta( $user_id, $key, true ),
-			$events,
-			$now ?? ( $this->clock )()->getTimestamp()
-		);
+		return self::suppressed_event_ids( get_user_meta( $user_id, $key, true ), $events, $now ?? ( $this->clock )()->getTimestamp() );
 	}
 
 	/**
@@ -94,185 +90,14 @@ final class NoticePreference {
 		}
 
 		$known = $known ?? $events;
-
-		global $wpdb;
-		if ( $wpdb instanceof \wpdb && self::has_transactional_tables( $wpdb ) ) {
-			return $this->save_events_in_transaction(
-				$wpdb,
-				$lock_option,
-				$lease,
-				$user_id,
-				$key,
-				$events,
-				$mode,
-				$known,
-				$acquired_at,
-				$acquired_clock,
-				$acquired_mono_ns
-			);
-		}
-
-		return $this->save_events_with_cas_lease(
-			$lock_option,
-			$lease,
-			$user_id,
-			$key,
-			$events,
-			$mode,
-			$known,
-			$acquired_at,
-			$acquired_clock,
-			$acquired_mono_ns
-		);
-	}
-
-	/**
-	 * @param array<string, string> $events Visible events to save.
-	 * @param array<string, string> $known  Current event identities.
-	 */
-	private function save_events_in_transaction(
-		\wpdb $database,
-		string $lock_option,
-		string $lease,
-		int $user_id,
-		string $key,
-		array $events,
-		string $mode,
-		array $known,
-		int $acquired_at,
-		int $acquired_clock,
-		int $acquired_mono_ns
-	): bool {
-		$pinned        = self::pinned_wpdb_session( $database );
-		$connection_id = self::current_connection_id( $database );
-		$committed     = false;
-		try {
-			if ( null === $connection_id || ( null !== $pinned && $connection_id !== $pinned[1] ) ) {
-				return false;
-			}
-			$committed = AtomicStorage::serializable_transaction(
-				$database,
-				function () use ( $database, $pinned, $connection_id, $lock_option, $lease, $user_id, $key, $events, $mode, $known, $acquired_at, $acquired_clock, $acquired_mono_ns ): bool {
-					if ( ! self::session_matches( $database, $pinned, $connection_id ) ) {
-						return false;
-					}
-					// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Anchor the open SQL transaction so a silent reconnect or implicit commit fails RELEASE SAVEPOINT.
-					if ( false === $database->query( 'SAVEPOINT ran_booster_notice_save' ) || self::has_last_error( $database ) ) {
-						return false;
-					}
-
-					// Exclusively lock and verify the lease row without releasing it before the write succeeds.
-					$lock_sql = $database->prepare(
-						'SELECT option_value FROM %i WHERE option_name = %s FOR UPDATE',
-						$database->options,
-						$lock_option
-					);
-					if ( ! is_string( $lock_sql ) ) {
-						return false;
-					}
-					// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared -- Prepared query locks and verifies lease ownership via FOR UPDATE.
-					$lease_value = $database->get_var( $lock_sql );
-					if ( self::has_last_error( $database )
-						|| ! is_string( $lease_value )
-						|| ! hash_equals( $lease, $lease_value )
-						|| $this->is_lease_expired( $acquired_clock, $acquired_mono_ns ) ) {
-						return false;
-					}
-
-					if ( ! $this->write_usermeta_in_transaction( $database, $user_id, $key, $events, $mode, $known, $acquired_at ) ) {
-						return false;
-					}
-
-					if ( $this->is_lease_expired( $acquired_clock, $acquired_mono_ns )
-						|| ! self::session_matches( $database, $pinned, $connection_id ) ) {
-						return false;
-					}
-					// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Confirm the original transaction is still open before releasing the lease row.
-					if ( false === $database->query( 'RELEASE SAVEPOINT ran_booster_notice_save' ) || self::has_last_error( $database ) ) {
-						return false;
-					}
-					// Delete the verified lease row only at the very end immediately before COMMIT.
-					$delete_sql = $database->prepare(
-						'DELETE FROM %i WHERE option_name = %s AND CAST(option_value AS BINARY) = CAST(%s AS BINARY)',
-						$database->options,
-						$lock_option,
-						$lease
-					);
-					if ( ! is_string( $delete_sql ) ) {
-						return false;
-					}
-					// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared -- Prepared CAS delete releases the verified lease right before COMMIT.
-					$deleted = $database->query( $delete_sql );
-
-					return 1 === $deleted && ! self::has_last_error( $database );
-				},
-				static fn (): bool => false,
-				static fn (): bool => false,
-				static fn ( bool $saved ): bool => $saved,
-				commit: static function () use ( $database, $pinned, $connection_id ): bool {
-					if ( ! self::session_matches( $database, $pinned, $connection_id ) ) {
-						return false;
-					}
-					if ( null !== $pinned ) {
-						$pinned_dbh = $pinned[0];
-						try {
-							return true === $pinned_dbh->query( 'COMMIT' ) && 0 === $pinned_dbh->errno;
-						} catch ( \Throwable ) {
-							return false;
-						}
-					}
-					// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Commit strictly on the verified session when no raw mysqli handle is exposed.
-					if ( false === $database->query( 'COMMIT' ) || self::has_last_error( $database ) ) {
-						return false;
-					}
-
-					return self::current_connection_id( $database ) === $connection_id;
-				}
-			);
-
-			return $committed;
-		} finally {
-			// Evict shared caches only after COMMIT or ROLLBACK so uncommitted values never enter object cache.
-			self::evict_user_meta_cache( $user_id );
-			AtomicStorage::invalidate_option_cache( $lock_option );
-			if ( ! $committed ) {
-				AtomicStorage::release_option_lease( $lock_option, $lease );
-			}
-		}
-	}
-
-	/**
-	 * @param array<string, string> $events Visible events to save.
-	 * @param array<string, string> $known  Current event identities.
-	 */
-	private function save_events_with_cas_lease(
-		string $lock_option,
-		string $lease,
-		int $user_id,
-		string $key,
-		array $events,
-		string $mode,
-		array $known,
-		int $acquired_at,
-		int $acquired_clock,
-		int $acquired_mono_ns
-	): bool {
 		$saved = false;
 		try {
-			self::evict_user_meta_cache( $user_id );
-			$stored = $this->build_stored_events( get_user_meta( $user_id, $key, true ), $events, $mode, $known, $acquired_at );
-			if ( null !== $stored ) {
-				$elapsed = $this->elapsed_lease_seconds( $acquired_clock, $acquired_mono_ns );
-				if ( $elapsed < self::LOCK_TTL_SECONDS ) {
-					$commit_lease = ( $acquired_at + $elapsed + self::LOCK_TTL_SECONDS ) . '|' . bin2hex( random_bytes( 16 ) );
-					if ( AtomicStorage::compare_and_swap_raw_option( $lock_option, $lease, $commit_lease, false ) ) {
-						$lease = $commit_lease;
-						update_user_meta( $user_id, $key, array( 'events' => $stored ) );
-						$saved = count( $events ) === count( $this->suppressed_events( $user_id, $key, $events, $acquired_at ) );
-					}
-				}
-			}
+			global $wpdb;
+			$saved = $wpdb instanceof \wpdb
+				? $this->save_events_with_usermeta_cas( $wpdb, $user_id, $key, $events, $mode, $known, $acquired_at, $acquired_clock, $acquired_mono_ns )
+				: $this->save_events_with_cas_lease( $lock_option, $lease, $user_id, $key, $events, $mode, $known, $acquired_at, $acquired_clock, $acquired_mono_ns );
 		} finally {
+			self::evict_user_meta_cache( $user_id );
 			$released = AtomicStorage::release_option_lease( $lock_option, $lease );
 		}
 
@@ -280,22 +105,17 @@ final class NoticePreference {
 	}
 
 	/**
-	 * Read, merge, write, and read back user meta directly in SQL without touching object cache.
+	 * Uncached wp_usermeta read + single-statement byte-exact CAS UPDATE or guarded INSERT.
 	 *
 	 * @param array<string, string> $events Visible events to save.
 	 * @param array<string, string> $known  Current event identities.
 	 */
-	private function write_usermeta_in_transaction(
-		\wpdb $database,
-		int $user_id,
-		string $key,
-		array $events,
-		string $mode,
-		array $known,
-		int $now
-	): bool {
+	private function save_events_with_usermeta_cas( \wpdb $database, int $user_id, string $key, array $events, string $mode, array $known, int $acquired_at, int $acquired_clock, int $acquired_mono_ns ): bool {
+		if ( '' === $database->usermeta ) {
+			return false;
+		}
 		$select_sql = $database->prepare(
-			'SELECT umeta_id, meta_value FROM %i WHERE user_id = %d AND meta_key = %s ORDER BY umeta_id ASC FOR UPDATE',
+			'SELECT umeta_id, meta_value FROM %i WHERE user_id = %d AND CAST(meta_key AS BINARY) = CAST(%s AS BINARY) ORDER BY umeta_id ASC LIMIT 1',
 			$database->usermeta,
 			$user_id,
 			$key
@@ -303,93 +123,91 @@ final class NoticePreference {
 		if ( ! is_string( $select_sql ) ) {
 			return false;
 		}
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared -- Prepared query reads and locks usermeta rows directly inside the transaction without touching shared object cache.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared -- Prepared uncached read bypasses shared object cache for byte-exact usermeta CAS.
 		$rows = $database->get_results( $select_sql );
 		if ( ! is_array( $rows ) || self::has_last_error( $database ) ) {
 			return false;
 		}
 
-		$current = array() !== $rows && is_object( $rows[0] ?? null ) && isset( $rows[0]->meta_value )
-			? self::unserialize_meta( $rows[0]->meta_value )
-			: '';
-		$stored  = $this->build_stored_events( $current, $events, $mode, $known, $now );
-		if ( null === $stored ) {
+		$existing_row = $rows[0] ?? null;
+		$has_row      = is_object( $existing_row ) && isset( $existing_row->umeta_id, $existing_row->meta_value )
+			&& is_numeric( $existing_row->umeta_id ) && is_string( $existing_row->meta_value );
+		if ( array() !== $rows && ! $has_row ) {
 			return false;
 		}
 
-		$serialized = self::serialize_meta( array( 'events' => $stored ) );
-		if ( array() === $rows ) {
-			$insert_sql = $database->prepare(
-				'INSERT INTO %i (user_id, meta_key, meta_value) VALUES (%d, %s, %s)',
+		$existing_raw = $has_row ? $existing_row->meta_value : '';
+		$stored       = self::build_stored_events( $has_row ? self::unserialize_meta( $existing_raw ) : '', $events, $mode, $known, $acquired_at );
+		if ( null === $stored || $this->elapsed_lease_seconds( $acquired_clock, $acquired_mono_ns ) >= self::LOCK_TTL_SECONDS ) {
+			return false;
+		}
+
+		$next_raw = self::serialize_meta( array( 'events' => $stored ) );
+		if ( $has_row && $next_raw === $existing_raw ) {
+			return true;
+		}
+
+		$write_sql = $has_row
+			? $database->prepare(
+				'UPDATE %i SET meta_value = %s WHERE umeta_id = %d AND user_id = %d AND CAST(meta_key AS BINARY) = CAST(%s AS BINARY) AND CAST(meta_value AS BINARY) = CAST(%s AS BINARY)',
+				$database->usermeta,
+				$next_raw,
+				(int) $existing_row->umeta_id,
+				$user_id,
+				$key,
+				$existing_raw
+			)
+			: $database->prepare(
+				'INSERT INTO %i (user_id, meta_key, meta_value) SELECT %d, %s, %s FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM %i WHERE user_id = %d AND CAST(meta_key AS BINARY) = CAST(%s AS BINARY))',
 				$database->usermeta,
 				$user_id,
 				$key,
-				$serialized
-			);
-			if ( ! is_string( $insert_sql ) ) {
-				return false;
-			}
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared -- Prepared query inserts new usermeta row directly inside the transaction.
-			$written = $database->query( $insert_sql );
-			if ( 1 !== $written || self::has_last_error( $database ) ) {
-				return false;
-			}
-		} else {
-			$update_sql = $database->prepare(
-				'UPDATE %i SET meta_value = %s WHERE user_id = %d AND meta_key = %s',
+				$next_raw,
 				$database->usermeta,
-				$serialized,
 				$user_id,
 				$key
 			);
-			if ( ! is_string( $update_sql ) ) {
-				return false;
-			}
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared -- Prepared query updates all matching usermeta rows directly inside the transaction.
-			$written = $database->query( $update_sql );
-			if ( false === $written || self::has_last_error( $database ) ) {
-				return false;
-			}
-		}
-
-		$readback_sql = $database->prepare(
-			'SELECT meta_value FROM %i WHERE user_id = %d AND meta_key = %s ORDER BY umeta_id ASC LIMIT 1',
-			$database->usermeta,
-			$user_id,
-			$key
-		);
-		if ( ! is_string( $readback_sql ) ) {
-			return false;
-		}
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared -- Prepared query reads back the written usermeta row without populating object cache.
-		$readback = $database->get_var( $readback_sql );
-		if ( ! is_string( $readback ) || self::has_last_error( $database ) ) {
+		if ( ! is_string( $write_sql ) ) {
 			return false;
 		}
 
-		return count( $events ) === count( self::suppressed_event_ids( self::unserialize_meta( $readback ), $events, $now ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared -- Prepared single-statement byte-exact usermeta CAS prevents stale-writer overwrites and duplicate inserts.
+		return 1 === $database->query( $write_sql ) && ! self::has_last_error( $database );
+	}
+
+	/**
+	 * Non-wpdb fallback: pre-write lease expiry check and byte-exact CAS refresh before update_user_meta().
+	 *
+	 * @param array<string, string> $events Visible events to save.
+	 * @param array<string, string> $known  Current event identities.
+	 */
+	private function save_events_with_cas_lease( string $lock_option, string &$lease, int $user_id, string $key, array $events, string $mode, array $known, int $acquired_at, int $acquired_clock, int $acquired_mono_ns ): bool {
+		self::evict_user_meta_cache( $user_id );
+		$stored  = self::build_stored_events( get_user_meta( $user_id, $key, true ), $events, $mode, $known, $acquired_at );
+		$elapsed = $this->elapsed_lease_seconds( $acquired_clock, $acquired_mono_ns );
+		if ( null === $stored || $elapsed >= self::LOCK_TTL_SECONDS ) {
+			return false;
+		}
+		$commit_lease = ( $acquired_at + $elapsed + self::LOCK_TTL_SECONDS ) . '|' . bin2hex( random_bytes( 16 ) );
+		if ( ! AtomicStorage::compare_and_swap_raw_option( $lock_option, $lease, $commit_lease, false ) ) {
+			return false;
+		}
+		$lease = $commit_lease;
+		update_user_meta( $user_id, $key, array( 'events' => $stored ) );
+
+		return count( $events ) === count( $this->suppressed_events( $user_id, $key, $events, $acquired_at ) );
 	}
 
 	/**
 	 * @param array<string, string> $events Visible event identities.
 	 * @param array<string, string> $known  Current event identities.
-	 * @return array<string, array{event: string, mode: string, until?: int}>|null
+	 * @return array<string, array<string, mixed>>|null
 	 */
-	private function build_stored_events( mixed $value, array $events, string $mode, array $known, int $now ): ?array {
+	private static function build_stored_events( mixed $value, array $events, string $mode, array $known, int $now ): ?array {
 		$stored = array();
 		foreach ( self::suppressed_event_ids( $value, $known, $now ) as $id ) {
 			if ( is_array( $value ) && is_array( $value['events'] ?? null ) && is_array( $value['events'][ $id ] ?? null ) ) {
-				$record = $value['events'][ $id ];
-				if ( is_string( $record['event'] ?? null ) && is_string( $record['mode'] ?? null ) ) {
-					$entry = array(
-						'event' => $record['event'],
-						'mode'  => $record['mode'],
-					);
-					if ( is_int( $record['until'] ?? null ) ) {
-						$entry['until'] = $record['until'];
-					}
-					$stored[ $id ] = $entry;
-				}
+				$stored[ $id ] = $value['events'][ $id ];
 			}
 		}
 		foreach ( $events as $id => $event ) {
@@ -432,96 +250,11 @@ final class NoticePreference {
 	}
 
 	/** @phpstan-impure */
-	private function is_lease_expired( int $acquired_clock, int $acquired_mono_ns ): bool {
-		return $this->elapsed_lease_seconds( $acquired_clock, $acquired_mono_ns ) >= self::LOCK_TTL_SECONDS;
-	}
-
-	/** @phpstan-impure */
 	private function elapsed_lease_seconds( int $acquired_clock, int $acquired_mono_ns ): int {
 		$clock_elapsed = max( 0, ( $this->clock )()->getTimestamp() - $acquired_clock );
 		$mono_elapsed  = (int) floor( max( 0, hrtime( true ) - $acquired_mono_ns ) / 1000000000 );
 
 		return max( $clock_elapsed, $mono_elapsed );
-	}
-
-	private static function has_transactional_tables( \wpdb $database ): bool {
-		if ( '' === $database->options || '' === $database->usermeta ) {
-			return false;
-		}
-		$engine_sql = $database->prepare(
-			'SELECT TABLE_NAME AS table_name, ENGINE AS engine FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (%s, %s)',
-			$database->options,
-			$database->usermeta
-		);
-		if ( ! is_string( $engine_sql ) ) {
-			return false;
-		}
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared -- Prepared query verifies both wp_options and wp_usermeta use InnoDB before relying on SQL transaction rollback.
-		$rows = $database->get_results( $engine_sql );
-		if ( ! is_array( $rows ) || self::has_last_error( $database ) ) {
-			return false;
-		}
-		$expected = array_values( array_unique( array( strtolower( $database->options ), strtolower( $database->usermeta ) ) ) );
-		$engines  = array();
-		foreach ( $rows as $row ) {
-			if ( ! is_object( $row ) || ! isset( $row->table_name, $row->engine )
-				|| ! is_string( $row->table_name ) || ! is_string( $row->engine ) ) {
-				return false;
-			}
-			$engines[ strtolower( $row->table_name ) ] = strtolower( trim( $row->engine ) );
-		}
-		foreach ( $expected as $table ) {
-			if ( 'innodb' !== ( $engines[ $table ] ?? null ) ) {
-				return false;
-			}
-		}
-
-		return true;
-	}
-
-	/**
-	 * @return array{0: \mysqli, 1: string}|null
-	 */
-	// phpcs:ignore WordPress.DB.RestrictedClasses.mysql__mysqli -- Capture the active wpdb mysqli handle and thread ID so silent 2006 reconnects cannot replay COMMIT on a fresh session.
-	private static function pinned_wpdb_session( \wpdb $database ): ?array {
-		$dbh = $database->__get( 'dbh' );
-		// phpcs:ignore WordPress.DB.RestrictedClasses.mysql__mysqli -- Fail closed to SQL connection-ID checks when wpdb exposes no raw mysqli handle.
-		if ( ! $dbh instanceof \mysqli ) {
-			return null;
-		}
-		$thread_id = (string) $dbh->thread_id;
-		if ( 1 !== preg_match( '/\A[1-9]\d*\z/D', $thread_id ) ) {
-			return null;
-		}
-
-		return array( $dbh, $thread_id );
-	}
-
-	private static function current_connection_id( \wpdb $database ): ?string {
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Read the active MySQL session identifier to detect silent reconnects mid-transaction.
-		$value = $database->get_var( 'SELECT CONNECTION_ID()' );
-		if ( self::has_last_error( $database ) || ( ! is_string( $value ) && ! is_int( $value ) ) ) {
-			return null;
-		}
-		$id = (string) $value;
-
-		return 1 === preg_match( '/\A[1-9]\d*\z/D', $id ) ? $id : null;
-	}
-
-	/**
-	 * @param array{0: \mysqli, 1: string}|null $pinned
-	 */
-	// phpcs:ignore WordPress.DB.RestrictedClasses.mysql__mysqli -- Verify the exact same mysqli handle and MySQL connection ID still own the active transaction.
-	private static function session_matches( \wpdb $database, ?array $pinned, string $connection_id ): bool {
-		if ( null !== $pinned ) {
-			list( $pinned_dbh, $pinned_thread_id ) = $pinned;
-			if ( $database->__get( 'dbh' ) !== $pinned_dbh
-				|| (string) $pinned_dbh->thread_id !== $pinned_thread_id ) {
-				return false;
-			}
-		}
-
-		return self::current_connection_id( $database ) === $connection_id;
 	}
 
 	private static function serialize_meta( mixed $value ): string {
@@ -537,12 +270,9 @@ final class NoticePreference {
 			return $raw;
 		}
 		$trimmed = trim( $raw );
-		if ( '' === $trimmed ) {
-			return $raw;
-		}
-		$encoded = function_exists( 'is_serialized' )
+		$encoded = '' !== $trimmed && ( function_exists( 'is_serialized' )
 			? is_serialized( $trimmed )
-			: ( 'N;' === $trimmed || ( strlen( $trimmed ) >= 4 && ':' === $trimmed[1] && 1 === preg_match( '/\A[aidsb]:/', $trimmed ) ) );
+			: ( 'N;' === $trimmed || ( strlen( $trimmed ) >= 4 && ':' === $trimmed[1] && 1 === preg_match( '/\A[aidsb]:/', $trimmed ) ) ) );
 		if ( ! $encoded ) {
 			return $raw;
 		}

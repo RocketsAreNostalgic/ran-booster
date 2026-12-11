@@ -417,10 +417,12 @@ final readonly class ProviderSettingsPresenter {
 				'credential_profiles'                    => array(),
 				'public_lookup'                          => null,
 			);
-			if ( 'gh' === $stored_provider && null !== $this->github_supplier?->sentence() ) {
-				$unavailable['unavailable_message'] = (string) $this->github_supplier->sentence();
-			} elseif ( null !== $this->github_supplier?->conflict_sentence( $stored_provider ) ) {
-				$unavailable['unavailable_message'] = (string) $this->github_supplier->conflict_sentence( $stored_provider );
+
+			$unavailable_message = 'gh' === $stored_provider
+				? $this->github_supplier?->sentence()
+				: $this->github_supplier?->conflict_sentence( $stored_provider );
+			if ( null !== $unavailable_message ) {
+				$unavailable['unavailable_message'] = $unavailable_message;
 			}
 			$providers[] = $unavailable;
 		}

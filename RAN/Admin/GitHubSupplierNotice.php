@@ -8,14 +8,15 @@ use RAN\Admin\Component\NoticeIcon;
 use RAN\RepositoryProvider\ProviderRegistry;
 
 /**
- * Says once, to an administrator, that the plugin supplying GitHub changed.
+ * Announces one-shot GitHub supplier changes and active non-GitHub provider conflicts to administrators.
  *
- * The option holds only the last supplier an administrator was shown. It is per
+ * The option holds only the last GitHub supplier an administrator was shown. It is per
  * site, because providers register per request from the plugins active on that
- * site. It carries no approval: the supplier is already in effect.
+ * site. It carries no approval: the supplier is already in effect. Non-GitHub
+ * conflict warnings are stateless and persist while the conflict remains active.
  */
 final class GitHubSupplierNotice {
-	public const OPTION = 'ran_booster_github_supplier_shown';
+	public const string OPTION = 'ran_booster_github_supplier_shown';
 
 	public function __construct( private ProviderRegistry $providers ) {
 	}

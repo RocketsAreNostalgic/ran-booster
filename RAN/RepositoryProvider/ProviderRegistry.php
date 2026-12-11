@@ -10,11 +10,17 @@ use RAN\PackageArtifactLimit;
 use RAN\Provider\ProviderCapability as ProviderCapabilityContract;
 use RAN\RepositoryProvider\Admin\ProviderNavigationOrderer;
 
+/**
+ * One-request registry for repository providers, their secret policies, and conflict isolation.
+ *
+ * Host-owned registries defer non-`gh` credential-store claims and `gh` superseding until
+ * seal() so conflicting claimants invoke zero factories and receive zero credential stores.
+ */
 final class ProviderRegistry {
-	public const GITHUB_BUNDLED            = 'bundled';
-	public const GITHUB_SUPERSEDE_FAILED   = 'supersede_failed';
-	public const GITHUB_SUPERSEDE_CONFLICT = 'supersede_conflict';
-	public const PROVIDER_CONFLICT         = 'provider_conflict';
+	public const string GITHUB_BUNDLED            = 'bundled';
+	public const string GITHUB_SUPERSEDE_FAILED   = 'supersede_failed';
+	public const string GITHUB_SUPERSEDE_CONFLICT = 'supersede_conflict';
+	public const string PROVIDER_CONFLICT         = 'provider_conflict';
 
 	/**
 	 * @var array<string, RepositoryProvider>
@@ -100,8 +106,10 @@ final class ProviderRegistry {
 	 * that callable contract before invoking the factory.
 	 *
 	 * @param callable $factory Provider factory.
+	 * @throws LogicException When registration is closed, re-entrant, or targets `gh` outside Core.
+	 * @throws InvalidProviderCode When the provider code is invalid.
+	 * @throws InvalidProviderPolicy When the factory contract or provider policy is invalid.
 	 */
-
 	public function register_with_credential_store( ProviderCode|string $code, callable $factory ): void {
 		if ( null !== $this->bundled_github_factory && ! $this->github_registering ) {
 			$this->assert_not_registering();
@@ -661,13 +669,19 @@ final class ProviderRegistry {
 	}
 
 
+	private function has_provider_claim( string $code_value ): bool {
+		return isset( $this->providers[ $code_value ] )
+			|| isset( $this->conflicted_providers[ $code_value ] )
+			|| isset( $this->pending_provider_claims[ $code_value ] );
+	}
+
 	private function can_register_code( ProviderCode $code, ?string $claimant ): bool {
 		$this->assert_not_sealed();
 		if ( 'gh' === $code->value && null !== $this->bundled_github_factory && ! $this->github_registering ) {
 			throw new LogicException( 'GitHub is registered by Core.' );
 		}
 
-		if ( isset( $this->providers[ $code->value ] ) || isset( $this->conflicted_providers[ $code->value ] ) || isset( $this->pending_provider_claims[ $code->value ] ) ) {
+		if ( $this->has_provider_claim( $code->value ) ) {
 			if ( 'gh' === $code->value ) {
 				throw new LogicException( 'Repository provider is already registered.' );
 			}
@@ -681,7 +695,7 @@ final class ProviderRegistry {
 	private function record_deferred_provider_claim( ProviderCode $code, \Closure $factory ): void {
 		$key    = $code->value;
 		$plugin = self::claimant( $factory );
-		if ( isset( $this->providers[ $key ] ) || isset( $this->conflicted_providers[ $key ] ) || isset( $this->pending_provider_claims[ $key ] ) ) {
+		if ( $this->has_provider_claim( $key ) ) {
 			$this->record_provider_conflict( $code, $plugin );
 			return;
 		}
@@ -697,7 +711,7 @@ final class ProviderRegistry {
 
 		foreach ( $pending as $code_value => $claims ) {
 			$code = ProviderCode::parse( $code_value );
-			if ( isset( $this->conflicted_providers[ $code_value ] ) || isset( $this->providers[ $code_value ] ) || count( $claims ) > 1 ) {
+			if ( $this->has_provider_claim( $code_value ) || count( $claims ) > 1 ) {
 				foreach ( $claims as $claim ) {
 					$this->record_provider_conflict( $code, $claim['plugin'] );
 				}

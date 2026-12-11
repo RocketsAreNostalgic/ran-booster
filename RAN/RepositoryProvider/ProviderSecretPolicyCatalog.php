@@ -6,6 +6,9 @@ namespace RAN\RepositoryProvider;
 
 use RuntimeException;
 
+/**
+ * Per-request catalog of validated provider credential and webhook secret policies.
+ */
 final class ProviderSecretPolicyCatalog {
 	/** @var array<string, array{credential: ProviderCredentialPolicy|null, webhook: ProviderWebhookPolicy|null}> */
 	private array $policies = array();
@@ -53,7 +56,6 @@ final class ProviderSecretPolicyCatalog {
 	public function remove( ProviderCode $provider ): void {
 		unset( $this->policies[ $provider->value ] );
 	}
-
 
 	public function credential_policy( ProviderCode|string $provider ): ProviderCredentialPolicy {
 		$provider = $this->normalize_code( $provider );

@@ -10,6 +10,8 @@ use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentStorageFailure;
 use RAN\BoosterGitHubProvider\V1\WebhookNormalizer as GitHubWebhookNormalizer;
 use RAN\BoosterGitHubProvider\V1\WebhookPolicy as GitHubWebhookPolicy;
+use RAN\ManagedRepository;
+use RAN\Package;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
@@ -21,6 +23,8 @@ use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\RepositoryProvider\WebhookRejected;
 use RAN\RepositoryProvider\WebhookRequest;
 use RAN\Secrets\SecretsFile;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeRepository;
 use RAN\Webhook\WebhookProcessor;
 use RAN\Webhook\SignedWebhookVerifier;
 use RuntimeException;
@@ -999,12 +1003,16 @@ final class WebhookProcessorTest extends TestCase {
 
 	/**
 	 * @param array<string, array{scope: string, target: string, authority_id: string, secret: string}>|null $materials
+	 * @param list<array{provider?: string, repository_id: string, repository: string, type?: 'plugin'|'theme'}> $managed_repositories
 	 */
 	private function processor(
 		ProviderRegistry $registry,
 		DeploymentCoordinator $coordinator,
 		?array $materials = null,
-		?WebhookStateStore $state = null
+		?WebhookStateStore $state = null,
+		array $managed_repositories = array(),
+		?PluginRepository $plugins = null,
+		?ThemeRepository $themes = null
 	): WebhookProcessor {
 		$secrets = new class($materials) extends SecretsFile {
 			/** @var array<string, array{scope: string, target: string, authority_id: string, secret: string}> */
@@ -1030,7 +1038,34 @@ final class WebhookProcessorTest extends TestCase {
 			}
 		};
 
-		return new WebhookProcessor( $registry, $coordinator, new SignedWebhookVerifier( $secrets ), $state );
+		if ( array() !== $managed_repositories ) {
+			$plugin_packages = array();
+			$theme_packages  = array();
+			foreach ( $managed_repositories as $index => $entry ) {
+				$provider = $entry['provider'] ?? 'gh';
+				$package  = $this->createStub( Package::class );
+				$package->method( 'get_provider_code' )->willReturn( $provider );
+				$package->method( 'get_provider_repository_id' )->willReturn( $entry['repository_id'] );
+				$package->method( 'get_repository' )->willReturn(
+					new ManagedRepository( $provider, $entry['repository'], $entry['repository_id'], 'main', false, null )
+				);
+				if ( 'theme' === ( $entry['type'] ?? 'plugin' ) ) {
+					$theme_packages[ 'theme-' . $index ] = $package;
+				} else {
+					$plugin_packages[ 'plugin-' . $index . '/plugin.php' ] = $package;
+				}
+			}
+			if ( null === $plugins ) {
+				$plugins = $this->createStub( PluginRepository::class );
+				$plugins->method( 'all_deployment_plugins' )->willReturn( $plugin_packages );
+			}
+			if ( null === $themes ) {
+				$themes = $this->createStub( ThemeRepository::class );
+				$themes->method( 'all_deployment_themes' )->willReturn( $theme_packages );
+			}
+		}
+
+		return new WebhookProcessor( $registry, $coordinator, new SignedWebhookVerifier( $secrets ), $state, $plugins, $themes );
 	}
 
 	/**
@@ -1097,6 +1132,12 @@ final class WebhookProcessorTest extends TestCase {
 		$body    = '{"zen":"Keep it logically awesome."}';
 		$request = $this->request( $body, $this->signed_headers( $body ) );
 		$probe   = static fn ( ?string $repository_id, ?string $repository = null ): ProviderRegistry => new ProviderRegistry( array( new WebhookProcessorProvider( static fn (): WebhookEnvelope => WebhookEnvelope::probe( $repository_id, $repository ) ) ) );
+		$managed = array(
+			array(
+				'repository_id' => '4001',
+				'repository'    => 'owner/example',
+			),
+		);
 
 		// Booster-created hook with secret provenance preserves secret fields while setting last_verified_at and last_verified_secret_id.
 		$existing = $this->state_store(
@@ -1110,7 +1151,7 @@ final class WebhookProcessorTest extends TestCase {
 				),
 			)
 		);
-		self::assertSame( 200, $this->processor( $probe( '4001', 'owner/example' ), new WebhookProcessorCoordinator(), null, $existing['store'] )->handle( 'gh', $request )->get_status() );
+		self::assertSame( 200, $this->processor( $probe( '4001' ), new WebhookProcessorCoordinator(), null, $existing['store'], $managed )->handle( 'gh', $request )->get_status() );
 		$saved = $existing['store']->find( 'gh', '4001' );
 		self::assertIsArray( $saved );
 		self::assertIsString( $saved['last_verified_at'] );
@@ -1206,7 +1247,7 @@ final class WebhookProcessorTest extends TestCase {
 		$ping_by_repo = $this->state_store();
 		self::assertSame(
 			200,
-			$this->processor( $probe( '4001', 'owner/example' ), new WebhookProcessorCoordinator(), $materials, $ping_by_repo['store'] )
+			$this->processor( $probe( '4001' ), new WebhookProcessorCoordinator(), $materials, $ping_by_repo['store'], $managed )
 				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $repo_secret ) ) )
 				->get_status()
 		);
@@ -1215,7 +1256,7 @@ final class WebhookProcessorTest extends TestCase {
 		$ping_by_owner = $this->state_store();
 		self::assertSame(
 			200,
-			$this->processor( $probe( '4001', 'owner/example' ), new WebhookProcessorCoordinator(), $materials, $ping_by_owner['store'] )
+			$this->processor( $probe( '4001' ), new WebhookProcessorCoordinator(), $materials, $ping_by_owner['store'], $managed )
 				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_secret ) ) )
 				->get_status()
 		);
@@ -1238,7 +1279,7 @@ final class WebhookProcessorTest extends TestCase {
 		$ping_filtered_repo    = $this->state_store();
 		self::assertSame(
 			200,
-			$this->processor( $probe( '4001', 'owner/example' ), new WebhookProcessorCoordinator(), $other_repo_same_bytes, $ping_filtered_repo['store'] )
+			$this->processor( $probe( '4001' ), new WebhookProcessorCoordinator(), $other_repo_same_bytes, $ping_filtered_repo['store'], $managed )
 				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_secret ) ) )
 				->get_status()
 		);
@@ -1247,7 +1288,7 @@ final class WebhookProcessorTest extends TestCase {
 		$ping_ambiguous = $this->state_store();
 		self::assertSame(
 			200,
-			$this->processor( $probe( '4001', 'owner/example' ), new WebhookProcessorCoordinator(), $same_bytes, $ping_ambiguous['store'] )
+			$this->processor( $probe( '4001' ), new WebhookProcessorCoordinator(), $same_bytes, $ping_ambiguous['store'], $managed )
 				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_secret ) ) )
 				->get_status()
 		);
@@ -1258,13 +1299,13 @@ final class WebhookProcessorTest extends TestCase {
 
 		// Probe without repository_id or unsigned delivery writes nothing.
 		$no_repo = $this->state_store();
-		self::assertSame( 200, $this->processor( $probe( null ), new WebhookProcessorCoordinator(), null, $no_repo['store'] )->handle( 'gh', $request )->get_status() );
+		self::assertSame( 200, $this->processor( $probe( null ), new WebhookProcessorCoordinator(), null, $no_repo['store'], $managed )->handle( 'gh', $request )->get_status() );
 		self::assertSame( 0, ( $no_repo['writes'] )() );
 
 		$unsigned = $this->state_store();
 		self::assertSame(
 			401,
-			$this->processor( $probe( '4001', 'owner/example' ), new WebhookProcessorCoordinator(), null, $unsigned['store'] )
+			$this->processor( $probe( '4001' ), new WebhookProcessorCoordinator(), null, $unsigned['store'], $managed )
 				->handle( 'gh', $this->request( $body, array( 'X-Hub-Signature-256' => 'sha256=' . str_repeat( '0', 64 ) ) ) )
 				->get_status()
 		);
@@ -1272,7 +1313,7 @@ final class WebhookProcessorTest extends TestCase {
 
 		// Store write failures never affect the webhook HTTP response.
 		$failing = $this->state_store( array(), false );
-		$failed  = $this->processor( $probe( '4001', 'owner/example' ), new WebhookProcessorCoordinator(), null, $failing['store'] )->handle( 'gh', $request );
+		$failed  = $this->processor( $probe( '4001' ), new WebhookProcessorCoordinator(), null, $failing['store'], $managed )->handle( 'gh', $request );
 		self::assertSame( 200, $failed->get_status() );
 		self::assertSame( array( 'message' => 'Webhook verified.' ), $failed->get_data() );
 		self::assertNull( $failing['store']->find( 'gh', '4001' ) );
@@ -1294,6 +1335,16 @@ final class WebhookProcessorTest extends TestCase {
 				'target'       => 'owner-a',
 				'authority_id' => '',
 				'secret'       => $owner_secret,
+			),
+		);
+		$managed      = array(
+			array(
+				'repository_id' => '4001',
+				'repository'    => 'owner-a/repo-one',
+			),
+			array(
+				'repository_id' => '9999',
+				'repository'    => 'owner-b/unrelated',
 			),
 		);
 		$probe        = static fn ( ?string $repository_id, ?string $repository = null, ?ProviderWebhookPolicy $policy = null ): ProviderRegistry => new ProviderRegistry(
@@ -1328,18 +1379,22 @@ final class WebhookProcessorTest extends TestCase {
 				),
 			);
 
-			// Unauthorized probes (wrong repo ID, wrong owner, owner secret without locator, locator without ID) must fail closed with 401 scope_mismatch and zero store writes.
+			// 1. Unauthorized probes (wrong repo ID, wrong owner, spoofed locator for another repo ID, unmanaged repo ID with owner secret, locator without ID) must fail closed with 401 scope_mismatch and zero store writes.
 			$rejected_cases = array(
 				'repo secret targeting unrelated repo with locator' => array( '9999', 'owner-b/unrelated', $repo_secret ),
 				'repo secret targeting unrelated repo without locator' => array( '9999', null, $repo_secret ),
-				'owner secret targeting different owner'  => array( '9999', 'owner-b/unrelated', $owner_secret ),
-				'owner secret without repository locator' => array( '9999', null, $owner_secret ),
-				'locator only without repository id'      => array( null, 'owner-a/repo-one', $owner_secret ),
+				'repo secret with mismatched payload locator' => array( '4001', 'owner-b/unrelated', $repo_secret ),
+				'owner secret targeting different owner' => array( '9999', 'owner-b/unrelated', $owner_secret ),
+				'owner secret with spoofed payload locator for victim repo id' => array( '9999', 'owner-a/fake', $owner_secret ),
+				'owner secret with spoofed payload locator for unmanaged repo id' => array( '8888', 'owner-a/fake', $owner_secret ),
+				'owner secret targeting unmanaged repo id without locator' => array( '8888', null, $owner_secret ),
+				'owner secret targeting different owner without locator' => array( '9999', null, $owner_secret ),
+				'locator only without repository id'     => array( null, 'owner-a/repo-one', $owner_secret ),
 			);
 			foreach ( $rejected_cases as $label => list( $repository_id, $repository, $secret ) ) {
 				$capture->start();
 				$store    = $this->state_store( $existing_state );
-				$response = $this->processor( $probe( $repository_id, $repository ), new WebhookProcessorCoordinator(), $materials, $store['store'] )
+				$response = $this->processor( $probe( $repository_id, $repository ), new WebhookProcessorCoordinator(), $materials, $store['store'], $managed )
 					->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $secret ) ) );
 				self::assertSame( 401, $response->get_status(), $label );
 				self::assertSame( array( 'message' => 'Webhook authentication failed.' ), $response->get_data(), $label );
@@ -1352,31 +1407,140 @@ final class WebhookProcessorTest extends TestCase {
 				);
 			}
 
-			// A repository-scoped secret authorizes its exact repository ID both with and without a repository locator.
+			// 2. Real locked GitHub WebhookNormalizer (which passes only repository_id on ping) authorizes owner-scoped and repo-scoped pings via Core's trusted managed storage and rejects out-of-scope or spoofed pings.
+			$github_secrets    = new SecretsFile( '/unused/github-ping-secrets.php', array() );
+			$github_normalizer = new GitHubWebhookNormalizer(
+				$github_secrets->credentials_for( 'gh' ),
+				new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
+			);
+			$github_registry   = new ProviderRegistry(
+				array(
+					new WebhookProcessorProvider(
+						static fn ( WebhookRequest $request ): WebhookEnvelope => $github_normalizer->normalize_webhook( $request ),
+						$github_normalizer->get_webhook_policy()
+					),
+				)
+			);
+			$github_ping       = function ( int $repository_id, string $full_name, string $secret ): callable {
+				$ping_body = (string) wp_json_encode(
+					array(
+						'zen'        => 'Keep it logically awesome.',
+						'repository' => array(
+							'id'        => $repository_id,
+							'full_name' => $full_name,
+						),
+					)
+				);
+
+				return $this->request(
+					$ping_body,
+					array(
+						'X-GitHub-Event'      => 'ping',
+						'X-GitHub-Delivery'   => 'delivery-ping-' . $repository_id,
+						'X-Hub-Signature-256' => 'sha256=' . hash_hmac( 'sha256', $ping_body, $secret ),
+					)
+				);
+			};
+
+			$gh_owner_ok = $this->state_store();
+			self::assertSame(
+				200,
+				$this->processor( $github_registry, new WebhookProcessorCoordinator(), $materials, $gh_owner_ok['store'], $managed )
+					->handle( 'gh', $github_ping( 4001, 'owner-a/repo-one', $owner_secret ) )
+					->get_status()
+			);
+			self::assertSame( 1, ( $gh_owner_ok['writes'] )() );
+			self::assertSame( 'owner_profile', $gh_owner_ok['store']->find( 'gh', '4001' )['last_verified_secret_id'] ?? null );
+
+			$gh_owner_spoofed = $this->state_store( $existing_state );
+			self::assertSame(
+				401,
+				$this->processor( $github_registry, new WebhookProcessorCoordinator(), $materials, $gh_owner_spoofed['store'], $managed )
+					->handle( 'gh', $github_ping( 9999, 'owner-a/spoofed-name', $owner_secret ) )
+					->get_status()
+			);
+			self::assertSame( 0, ( $gh_owner_spoofed['writes'] )() );
+			self::assertNull( $gh_owner_spoofed['store']->find( 'gh', '9999' )['last_verified_at'] ?? null );
+
+			$gh_owner_unmanaged = $this->state_store();
+			self::assertSame(
+				401,
+				$this->processor( $github_registry, new WebhookProcessorCoordinator(), $materials, $gh_owner_unmanaged['store'], $managed )
+					->handle( 'gh', $github_ping( 8888, 'owner-a/unmanaged', $owner_secret ) )
+					->get_status()
+			);
+			self::assertSame( 0, ( $gh_owner_unmanaged['writes'] )() );
+
+			$gh_repo_ok = $this->state_store();
+			self::assertSame(
+				200,
+				$this->processor( $github_registry, new WebhookProcessorCoordinator(), $materials, $gh_repo_ok['store'], $managed )
+					->handle( 'gh', $github_ping( 4001, 'owner-a/repo-one', $repo_secret ) )
+					->get_status()
+			);
+			self::assertSame( 1, ( $gh_repo_ok['writes'] )() );
+			self::assertSame( 'repo_profile', $gh_repo_ok['store']->find( 'gh', '4001' )['last_verified_secret_id'] ?? null );
+
+			// 3. A repository-scoped secret authorizes its exact repository ID both with matching managed locator and without a locator (even without managed storage), while refusing any other repository ID.
 			foreach ( array(
-				'repo secret with locator'    => 'owner-a/repo-one',
-				'repo secret without locator' => null,
-			) as $label => $repository ) {
+				'repo secret with matching managed locator' => array( 'owner-a/repo-one', $managed ),
+				'repo secret without locator (managed)'   => array( null, $managed ),
+				'repo secret without locator (unmanaged)' => array( null, array() ),
+			) as $label => list( $repository, $repos ) ) {
 				$store    = $this->state_store();
-				$response = $this->processor( $probe( '4001', $repository ), new WebhookProcessorCoordinator(), $materials, $store['store'] )
+				$response = $this->processor( $probe( '4001', $repository ), new WebhookProcessorCoordinator(), $materials, $store['store'], $repos )
 					->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $repo_secret ) ) );
 				self::assertSame( 200, $response->get_status(), $label );
 				self::assertSame( 1, ( $store['writes'] )(), $label );
 				self::assertSame( 'repo_profile', $store['store']->find( 'gh', '4001' )['last_verified_secret_id'] ?? null, $label );
 			}
 
-			// An owner-scoped secret authorizes a probe carrying a matching repository locator.
+			// 4. An owner-scoped secret authorizes a probe carrying a matching trusted repository locator.
 			$owner_ok = $this->state_store();
 			self::assertSame(
 				200,
-				$this->processor( $probe( '4001', 'owner-a/repo-one' ), new WebhookProcessorCoordinator(), $materials, $owner_ok['store'] )
+				$this->processor( $probe( '4001', 'owner-a/repo-one' ), new WebhookProcessorCoordinator(), $materials, $owner_ok['store'], $managed )
 					->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_secret ) ) )
 					->get_status()
 			);
 			self::assertSame( 1, ( $owner_ok['writes'] )() );
 			self::assertSame( 'owner_profile', $owner_ok['store']->find( 'gh', '4001' )['last_verified_secret_id'] ?? null );
 
-			// Defensive guard: even if a batch authorize_webhook() call returned true while zero individual profiles authorized, refuse with 401 and write nothing.
+			// 5. Conflicting managed locators across different owners for the same repository_id fail closed for an owner-scoped secret.
+			$conflicting_managed = array(
+				array(
+					'repository_id' => '4001',
+					'repository'    => 'owner-a/repo-one',
+					'type'          => 'plugin',
+				),
+				array(
+					'repository_id' => '4001',
+					'repository'    => 'owner-b/transferred-repo',
+					'type'          => 'theme',
+				),
+			);
+			$conflict_store      = $this->state_store();
+			self::assertSame(
+				401,
+				$this->processor( $probe( '4001' ), new WebhookProcessorCoordinator(), $materials, $conflict_store['store'], $conflicting_managed )
+					->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_secret ) ) )
+					->get_status()
+			);
+			self::assertSame( 0, ( $conflict_store['writes'] )() );
+
+			// 6. Storage read failure while resolving managed locators fails closed for owner-scoped secrets.
+			$failing_plugins = $this->createStub( PluginRepository::class );
+			$failing_plugins->method( 'all_deployment_plugins' )->willThrowException( new RuntimeException( 'database offline' ) );
+			$storage_fail_store = $this->state_store();
+			self::assertSame(
+				401,
+				$this->processor( $probe( '4001' ), new WebhookProcessorCoordinator(), $materials, $storage_fail_store['store'], array(), $failing_plugins )
+					->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_secret ) ) )
+					->get_status()
+			);
+			self::assertSame( 0, ( $storage_fail_store['writes'] )() );
+
+			// 7. Defensive guard: even if a batch authorize_webhook() call returned true while zero individual profiles authorized, refuse with 401 and write nothing.
 			$inconsistent_policy = new class() implements ProviderWebhookPolicy {
 				private GitHubWebhookPolicy $inner;
 
@@ -1432,7 +1596,7 @@ final class WebhookProcessorTest extends TestCase {
 				),
 			);
 			$defensive_store     = $this->state_store();
-			$defensive_response  = $this->processor( $probe( '9999', 'owner-b/unrelated', $inconsistent_policy ), new WebhookProcessorCoordinator(), $same_bytes_profiles, $defensive_store['store'] )
+			$defensive_response  = $this->processor( $probe( '9999', 'owner-b/unrelated', $inconsistent_policy ), new WebhookProcessorCoordinator(), $same_bytes_profiles, $defensive_store['store'], $managed )
 				->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $repo_secret ) ) );
 			self::assertSame( 401, $defensive_response->get_status() );
 			self::assertSame( 0, ( $defensive_store['writes'] )() );
@@ -1452,7 +1616,13 @@ final class WebhookProcessorTest extends TestCase {
 	public function test_marking_a_delivery_verified_logs_one_bounded_line(): void {
 		$body      = '{"zen":"Keep it logically awesome."}';
 		$request   = $this->request( $body, $this->signed_headers( $body ) );
-		$probe     = static fn (): ProviderRegistry => new ProviderRegistry( array( new WebhookProcessorProvider( static fn (): WebhookEnvelope => WebhookEnvelope::probe( '4001', 'owner/example' ) ) ) );
+		$probe     = static fn (): ProviderRegistry => new ProviderRegistry( array( new WebhookProcessorProvider( static fn (): WebhookEnvelope => WebhookEnvelope::probe( '4001' ) ) ) );
+		$managed   = array(
+			array(
+				'repository_id' => '4001',
+				'repository'    => 'owner/example',
+			),
+		);
 		$directory = sys_get_temp_dir() . '/ran-webhook-verified-log-' . bin2hex( random_bytes( 8 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
 		self::assertTrue( mkdir( $directory, 0700 ) );
@@ -1462,8 +1632,8 @@ final class WebhookProcessorTest extends TestCase {
 		try {
 			$ok      = $this->state_store();
 			$failing = $this->state_store( array(), false );
-			$this->processor( $probe(), new WebhookProcessorCoordinator(), null, $ok['store'] )->handle( 'gh', $request );
-			$this->processor( $probe(), new WebhookProcessorCoordinator(), null, $failing['store'] )->handle( 'gh', $request );
+			$this->processor( $probe(), new WebhookProcessorCoordinator(), null, $ok['store'], $managed )->handle( 'gh', $request );
+			$this->processor( $probe(), new WebhookProcessorCoordinator(), null, $failing['store'], $managed )->handle( 'gh', $request );
 
 			$lines = array_values( array_filter( array_column( $capture->snapshot()['entries'], 'line' ), static fn ( string $line ): bool => str_contains( $line, 'Webhook delivery' ) ) );
 			self::assertSame(

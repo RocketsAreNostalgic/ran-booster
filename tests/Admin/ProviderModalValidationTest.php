@@ -1486,9 +1486,19 @@ final class ProviderModalValidationTest extends TestCase {
 				'config_managed' => true,
 			)
 		);
-		self::assertStringContainsString( 'Env hook', $config_managed );
-		self::assertStringContainsString( 'Managed by deployment configuration', $config_managed );
-		self::assertStringNotContainsString( 'Edit secret', $config_managed );
+		$cm_doc         = new \DOMDocument();
+		$cm_doc->loadHTML( '<?xml encoding="utf-8" ?>' . $config_managed, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$cm_xpath = new \DOMXPath( $cm_doc );
+		self::assertSame( 'Env hook', trim( (string) $cm_xpath->evaluate( 'string(//*[@data-ran-booster-repository-webhook-secret]//strong)' ) ) );
+		self::assertSame(
+			0.0,
+			$cm_xpath->evaluate( 'count(//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-repository-webhook-management__secret-meta ")]//span[@class="description"])' )
+		);
+		self::assertSame(
+			1.0,
+			$cm_xpath->evaluate( 'count(//*[@data-ran-booster-repository-webhook-secret]/span[@class="description"][normalize-space(.)="Managed by deployment configuration"])' )
+		);
+		self::assertSame( 0.0, $cm_xpath->evaluate( 'count(//*[@data-ran-booster-repository-webhook-secret]//a | //*[@data-ran-booster-repository-webhook-secret]//button)' ) );
 	}
 
 	/**

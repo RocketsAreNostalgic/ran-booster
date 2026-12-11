@@ -52,10 +52,12 @@ final readonly class WebhookEnvelope {
 		return $this->reason;
 	}
 
+	/** Return the optional repository ID carried by a probe envelope, or null for other envelope types. */
 	public function get_repository_id(): ?string {
 		return $this->repository_id;
 	}
 
+	/** Return the optional repository locator carried by a probe envelope, or null for other envelope types. */
 	public function get_repository(): ?string {
 		return $this->repository;
 	}

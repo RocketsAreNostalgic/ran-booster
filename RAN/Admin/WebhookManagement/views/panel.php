@@ -1,4 +1,10 @@
 <?php // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Included view bindings are supplied by the caller; declarations and hooks still require prefixes.
+/**
+ * Fixed Core template for the repository webhook management panel (form, actions,
+ * cleanup, and result fragments) rendered by RepositoryWebhookManagementControls.
+ *
+ * All template variables below are caller-bound by the owning controls renderer.
+ */
 
 declare( strict_types = 1 );
 

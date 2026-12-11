@@ -70,7 +70,12 @@ class DeploymentCoordinator {
 		}
 	}
 
-	/** @return array{status: 'succeeded'|'failed', correlation_id: string, outcome_code: string, resolved_ref?: string} */
+	/**
+	 * Admit and execute one manual deployment synchronously, prompting the worker
+	 * afterward when a clean settlement may have unblocked queued work.
+	 *
+	 * @return array{status: 'succeeded'|'failed', correlation_id: string, outcome_code: string, resolved_ref?: string}
+	 */
 	public function execute_manual( PackageOperation $command ): array {
 		return $this->admit_and_run( $command, null, null );
 	}
@@ -198,6 +203,9 @@ class DeploymentCoordinator {
 		$this->last_manual_attempt_admitted = true;
 		$resolved_ref                       = null;
 		$outcome                            = $this->execute_running( $attempt, 'manual', $connect_ready, $resolved_ref );
+		if ( DeploymentState::NEEDS_ATTENTION !== $outcome->get_state() ) {
+			$this->request_worker();
+		}
 
 		$result = array(
 			'status'         => DeploymentState::SUCCEEDED === $outcome->get_state() ? 'succeeded' : 'failed',

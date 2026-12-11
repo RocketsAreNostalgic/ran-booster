@@ -148,9 +148,38 @@ final class DeploymentWorkerTest extends TestCase {
 		self::assertNotNull( $this->attempts->claim_next() );
 		$this->attempts->finish( $first->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_MAINTENANCE_REMAINING ) );
 
-		$queued = $this->admit( 'alpha', 'delivery-alpha-2' );
-		$wakeup = new WordPressWorkerWakeup( $this->attempts );
+		// New webhook delivery for the halted package is skipped at admission (not queued).
+		self::assertSame(
+			array(),
+			$this->attempts->admit_webhook_batch(
+				'gh',
+				'delivery-alpha-2',
+				hash( 'sha256', 'delivery-alpha-2' ),
+				array(
+					array(
+						'operation'               => 'update',
+						'package_type'            => 'plugin',
+						'provider_repository_id'  => 'R_alpha',
+						'requested_ref'           => 'main',
+						'package_source'          => 'branch',
+						'package_source_revision' => 1,
+						'request'                 => $this->request( 'alpha' ),
+					),
+				)
+			)
+		);
 
+		// Even if a pre-upgrade legacy queued row exists behind unresolved needs_attention, wakeup and claim stay fenced.
+		$legacy                   = $this->database->rows[0];
+		$legacy['id']             = 99;
+		$legacy['correlation_id'] = str_repeat( 'e', 32 );
+		$legacy['delivery_id']    = 'delivery-alpha-legacy';
+		$legacy['state']          = DeploymentState::QUEUED->value;
+		$legacy['outcome_code']   = null;
+		$legacy['finished_at']    = null;
+		$this->database->rows[]   = $legacy;
+
+		$wakeup = new WordPressWorkerWakeup( $this->attempts );
 		self::assertSame( 'not_required', $wakeup->request() );
 		self::assertSame( array(), WordPressWorkerWakeupCron::$events );
 		self::assertSame(
@@ -161,7 +190,7 @@ final class DeploymentWorkerTest extends TestCase {
 			$this->worker()->run_once()
 		);
 		self::assertSame( 0, $this->coordinator->calls );
-		self::assertSame( DeploymentState::QUEUED, $this->attempts->find_exact( $queued->get_id() )?->get_state() );
+		self::assertSame( DeploymentState::QUEUED, $this->attempts->find_exact( 99 )?->get_state() );
 		self::assertSame( array(), WordPressWorkerWakeupCron::$events );
 	}
 
@@ -193,12 +222,10 @@ final class DeploymentWorkerTest extends TestCase {
 	}
 
 	public function test_worker_processes_unblocked_package_without_scheduling_for_blocked_package(): void {
-		$blocked_first = $this->admit( 'blocked', 'delivery-blocked-1' );
-		self::assertNotNull( $this->attempts->claim_next() );
-		$this->attempts->finish( $blocked_first->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_ACTIVATION_STATE_CHANGED ) );
-
+		$blocked_first  = $this->admit( 'blocked', 'delivery-blocked-1' );
 		$blocked_queued = $this->admit( 'blocked', 'delivery-blocked-2' );
 		$other          = $this->admit( 'other', 'delivery-other-1' );
+		self::assertSame( $blocked_first->get_id(), $this->attempts->claim_next()?->get_id() );
 
 		$result = $this->worker()->run_once();
 

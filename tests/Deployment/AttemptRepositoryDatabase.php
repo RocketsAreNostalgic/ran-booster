@@ -692,6 +692,8 @@ namespace RAN\Tests\Deployment {
 			}
 			if ( str_contains( $query, "state = 'running' OR (state = 'needs_attention' AND (resolved_at IS NULL OR resolved_by IS NULL))" ) ) {
 				$rows = array_filter( $rows, self::is_blocking_attempt( ... ) );
+			} elseif ( str_contains( $query, "state = 'needs_attention' AND (resolved_at IS NULL OR resolved_by IS NULL)" ) ) {
+				$rows = array_filter( $rows, self::is_unresolved_needs_attention( ... ) );
 			}
 			if ( str_contains( $query, "state IN ('queued','running')" ) ) {
 				$rows = array_filter(
@@ -750,9 +752,13 @@ namespace RAN\Tests\Deployment {
 
 		/** @param array<string, mixed> $row */
 		private static function is_blocking_attempt( array $row ): bool {
-			return 'running' === $row['state']
-				|| ( 'needs_attention' === $row['state']
-					&& ( null === ( $row['resolved_at'] ?? null ) || null === ( $row['resolved_by'] ?? null ) ) );
+			return 'running' === $row['state'] || self::is_unresolved_needs_attention( $row );
+		}
+
+		/** @param array<string, mixed> $row */
+		private static function is_unresolved_needs_attention( array $row ): bool {
+			return 'needs_attention' === $row['state']
+				&& ( null === ( $row['resolved_at'] ?? null ) || null === ( $row['resolved_by'] ?? null ) );
 		}
 	}
 }

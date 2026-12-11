@@ -1556,33 +1556,144 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		self::assertSame( DeploymentState::RUNNING, $second->get_state() );
 	}
 
-	public function test_unresolved_needs_attention_fences_same_package_webhook_until_resolved(): void {
+	public function test_unresolved_needs_attention_skips_incoming_webhooks_with_replay_safe_acknowledgement(): void {
 		$initial = $this->webhook( 'alpha', 'delivery-alpha-1' );
 		$running = $this->repository->claim_next();
 		self::assertNotNull( $running );
 		$attention = $this->repository->finish( $running->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_RESTORATION_UNCERTAIN ) );
 		self::assertSame( DeploymentState::NEEDS_ATTENTION, $attention->get_state() );
 
-		$queued = $this->webhook( 'alpha', 'delivery-alpha-2' );
-		self::assertSame( DeploymentState::QUEUED, $queued->get_state() );
+		// Single-target delivery for a package in unresolved needs_attention is skipped and acknowledged.
+		$skipped_digest = hash( 'sha256', 'delivery-alpha-2' );
+		self::assertSame(
+			array(),
+			$this->repository->admit_webhook_batch( 'gh', 'delivery-alpha-2', $skipped_digest, array( $this->target( 'alpha' ) ) )
+		);
 		self::assertNull( $this->repository->earliest_queued_at() );
 		self::assertNull( $this->repository->claim_next() );
-		self::assertSame( DeploymentState::QUEUED, $this->repository->find_exact( $queued->get_id() )?->get_state() );
 
-		// A half-resolved row (missing resolved_by) must continue to fail closed.
+		// A half-resolved row (missing resolved_by) must continue to fail closed at admission.
 		$this->database->rows[0]['resolved_at'] = '2026-07-19 00:05:00';
-		self::assertNull( $this->repository->earliest_queued_at() );
-		self::assertNull( $this->repository->claim_next() );
+		self::assertSame(
+			array(),
+			$this->repository->admit_webhook_batch( 'gh', 'delivery-alpha-half', hash( 'sha256', 'delivery-alpha-half' ), array( $this->target( 'alpha' ) ) )
+		);
 		$this->database->rows[0]['resolved_at'] = null;
 
-		$this->repository->resolve_needs_attention( $attention->get_id(), $attention->get_correlation_id(), 7 );
+		// Mixed-target delivery skips the blocked package while queueing the healthy sibling.
+		$mixed_digest = hash( 'sha256', 'delivery-mixed-1' );
+		$mixed        = $this->repository->admit_webhook_batch(
+			'gh',
+			'delivery-mixed-1',
+			$mixed_digest,
+			array( $this->target( 'alpha' ), $this->target( 'beta' ) )
+		);
+		self::assertCount( 1, $mixed );
+		self::assertSame( 'beta', $mixed[0]->safe_data()['package_slug'] );
 
-		self::assertNotNull( $this->repository->earliest_queued_at() );
+		// Resolving needs_attention must NOT retroactively admit replayed deliveries, but allows fresh pushes.
+		$this->repository->resolve_needs_attention( $attention->get_id(), $attention->get_correlation_id(), 7 );
+		self::assertSame(
+			array(),
+			$this->repository->admit_webhook_batch( 'gh', 'delivery-alpha-2', $skipped_digest, array( $this->target( 'alpha' ) ) )
+		);
+		$replayed_mixed = $this->repository->admit_webhook_batch(
+			'gh',
+			'delivery-mixed-1',
+			$mixed_digest,
+			array( $this->target( 'alpha' ), $this->target( 'beta' ) )
+		);
+		self::assertCount( 1, $replayed_mixed );
+		self::assertSame( $mixed[0]->get_id(), $replayed_mixed[0]->get_id() );
+
+		$fresh = $this->webhook( 'alpha', 'delivery-alpha-fresh' );
+		self::assertSame( DeploymentState::QUEUED, $fresh->get_state() );
+		self::assertNotSame( $initial->get_id(), $fresh->get_id() );
+		$claimed_beta  = $this->repository->claim_next();
+		$claimed_fresh = $this->repository->claim_next();
+		self::assertSame( $mixed[0]->get_id(), $claimed_beta?->get_id() );
+		self::assertSame( $fresh->get_id(), $claimed_fresh?->get_id() );
+	}
+
+	public function test_needs_attention_transition_drains_preexisting_queued_webhooks_for_same_package(): void {
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$this->repository                        = new DeploymentAttemptRepository(
+			$this->database,
+			'wp_ran_booster_deployment_attempts',
+			static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-07-19 00:00:00 UTC' ),
+			function ( int $length ): string {
+				return str_repeat( chr( $this->random_byte++ ), $length );
+			},
+			$this->database_lifecycle,
+			configured_max_attempt_rows: 200,
+			activity: new ActivityStore( $this->database, 'wp_ran_booster_activity' )
+		);
+
+		$first  = $this->webhook( 'alpha', 'delivery-alpha-1' );
+		$second = $this->webhook( 'alpha', 'delivery-alpha-2' );
+		$other  = $this->webhook( 'beta', 'delivery-beta-1' );
+
+		$running = $this->repository->claim_next();
+		self::assertSame( $first->get_id(), $running?->get_id() );
+
+		// Entering needs_attention via finish() drains same-package queued rows without touching other packages.
+		$attention = $this->repository->finish( $first->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_RESTORATION_UNCERTAIN ) );
+		self::assertSame( DeploymentState::NEEDS_ATTENTION, $attention->get_state() );
+
+		$drained = $this->repository->find_exact( $second->get_id() );
+		self::assertSame( DeploymentState::FAILED, $drained?->get_state() );
+		self::assertSame( DeploymentOutcome::CODE_STALE_EVENT, $drained->get_outcome()?->get_code() );
+		self::assertSame( DeploymentState::QUEUED, $this->repository->find_exact( $other->get_id() )?->get_state() );
+		self::assertSame( 'failed', $this->database->activity_rows[1]['status'] );
+		self::assertSame( DeploymentOutcome::CODE_STALE_EVENT, $this->database->activity_rows[1]['reason'] );
+
+		// Even after Allow retry, the drained webhook is never replayed.
+		$this->repository->resolve_needs_attention( $attention->get_id(), $attention->get_correlation_id(), 7 );
 		$claimed = $this->repository->claim_next();
-		self::assertNotNull( $claimed );
-		self::assertSame( $queued->get_id(), $claimed->get_id() );
-		self::assertSame( DeploymentState::RUNNING, $claimed->get_state() );
-		self::assertNotSame( $initial->get_id(), $claimed->get_id() );
+		self::assertSame( $other->get_id(), $claimed?->get_id() );
+		self::assertNull( $this->repository->claim_next() );
+	}
+
+	public function test_post_fence_reconciliation_drains_preexisting_queued_webhooks(): void {
+		$first  = $this->webhook( 'gamma', 'delivery-gamma-1' );
+		$second = $this->webhook( 'gamma', 'delivery-gamma-2' );
+		self::assertSame( $first->get_id(), $this->repository->claim_next()?->get_id() );
+		$this->repository->mark_mutation_started( $first->get_id() );
+		$interrupted = $this->repository->reconcile_confirmed_stopped( $first->get_id() );
+		self::assertSame( DeploymentState::NEEDS_ATTENTION, $interrupted->get_state() );
+
+		$drained = $this->repository->find_exact( $second->get_id() );
+		self::assertNotNull( $drained );
+		self::assertSame( DeploymentState::FAILED, $drained->get_state() );
+		self::assertSame( DeploymentOutcome::CODE_STALE_EVENT, $drained->get_outcome()?->get_code() );
+	}
+
+	public function test_resolve_needs_attention_defensively_drains_pre_upgrade_queued_rows(): void {
+		$first = $this->webhook( 'legacy', 'delivery-legacy-1' );
+		self::assertSame( $first->get_id(), $this->repository->claim_next()?->get_id() );
+		$attention = $this->repository->finish( $first->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_INTERRUPTED ) );
+
+		// Simulate a pre-upgrade site that already had a queued row sitting behind unresolved needs_attention.
+		$legacy_queued                   = $this->database->rows[0];
+		$legacy_queued['id']             = 2;
+		$legacy_queued['correlation_id'] = str_repeat( 'c', 32 );
+		$legacy_queued['delivery_id']    = 'delivery-legacy-stale';
+		$legacy_queued['state']          = DeploymentState::QUEUED->value;
+		$legacy_queued['outcome_code']   = null;
+		$legacy_queued['finished_at']    = null;
+		$this->database->rows[]          = $legacy_queued;
+
+		// Defense-in-depth fences keep the legacy row blocked before Allow retry.
+		self::assertNull( $this->repository->earliest_queued_at() );
+		self::assertNull( $this->repository->claim_next() );
+
+		// Allow retry defensively drains the legacy queued row so it can never replay later.
+		$this->repository->resolve_needs_attention( $attention->get_id(), $attention->get_correlation_id(), 7 );
+		$drained = $this->repository->find_exact( 2 );
+		self::assertSame( DeploymentState::FAILED, $drained?->get_state() );
+		self::assertSame( DeploymentOutcome::CODE_STALE_EVENT, $drained->get_outcome()?->get_code() );
+		self::assertNull( $this->repository->earliest_queued_at() );
+		self::assertNull( $this->repository->claim_next() );
 	}
 
 	public function test_rapid_same_package_webhooks_run_sequentially_and_never_concurrently(): void {
@@ -1654,7 +1765,6 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 
 		$running = $this->webhook( 'shared', 'delivery-shared-1' );
 		self::assertNotNull( $this->repository->claim_next() );
-		$this->repository->finish( $running->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_INTERRUPTED ) );
 
 		$clock                = new DateTimeImmutable( '2026-07-19 00:01:00 UTC' );
 		$blocked_plugin_queue = $this->webhook( 'shared', 'delivery-shared-2' );
@@ -1664,14 +1774,14 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$clock                = new DateTimeImmutable( '2026-07-19 00:03:00 UTC' );
 		$unblocked_other_plug = $this->webhook( 'other', 'delivery-other-1' );
 
-		// earliest_queued_at skips the blocked plugin row (00:01:00) and picks the unblocked theme (00:02:00).
+		// earliest_queued_at skips the plugin row blocked by running (00:01:00) and picks the unblocked theme (00:02:00).
 		self::assertSame( '2026-07-19 00:02:00', $this->repository->earliest_queued_at()?->format( 'Y-m-d H:i:s' ) );
 
 		$claimed_theme = $this->repository->claim_next();
 		self::assertNotNull( $claimed_theme );
 		self::assertSame( $unblocked_theme->get_id(), $claimed_theme->get_id() );
 
-		// With the theme now running and the plugin still in needs_attention, the other plugin is next.
+		// With the theme now running and the plugin still running, the other plugin is next.
 		self::assertSame( '2026-07-19 00:03:00', $this->repository->earliest_queued_at()?->format( 'Y-m-d H:i:s' ) );
 		$claimed_other = $this->repository->claim_next();
 		self::assertNotNull( $claimed_other );
@@ -1681,6 +1791,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		self::assertNull( $this->repository->earliest_queued_at() );
 		self::assertNull( $this->repository->claim_next() );
 		self::assertSame( DeploymentState::QUEUED, $this->repository->find_exact( $blocked_plugin_queue->get_id() )?->get_state() );
+		self::assertSame( DeploymentState::RUNNING, $this->repository->find_exact( $running->get_id() )?->get_state() );
 	}
 
 	public function test_claim_transition_failure_rolls_back_its_state_change(): void {

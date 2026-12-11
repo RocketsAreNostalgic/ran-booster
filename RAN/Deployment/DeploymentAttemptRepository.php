@@ -215,6 +215,12 @@ final class DeploymentAttemptRepository {
 	}
 
 	/**
+	 * Admit one authenticated webhook delivery atomically under SERIALIZABLE isolation.
+	 *
+	 * Skips targets halted in unresolved needs_attention (recording a delivery
+	 * acknowledgement when all targets are skipped) while still queueing targets
+	 * behind a running attempt for sequential execution.
+	 *
 	 * @param list<array{operation: string, package_type: string, provider_repository_id: string, requested_ref: string, package_source: string, package_source_revision: int, request: DeploymentRequest}> $targets
 	 * @return list<DeploymentAttempt>
 	 */
@@ -254,7 +260,7 @@ final class DeploymentAttemptRepository {
 		}
 		uasort( $normalized, static fn ( array $a, array $b ): int => array( $a['package_type'], $a['request']->installed_identifier ) <=> array( $b['package_type'], $b['request']->installed_identifier ) );
 
-		return $this->transaction(
+		$result = $this->transaction(
 			function () use ( $provider, $delivery_id, $delivery_digest, $normalized ): array {
 				foreach ( $normalized as $target ) {
 					$this->lock_adoption( $target['operation'], $target['package_type'], $provider, $target['provider_repository_id'], $target['request'], $target['package_source'], $target['package_source_revision'] );
@@ -281,18 +287,36 @@ final class DeploymentAttemptRepository {
 					$existing[ $key ] = $attempt;
 				}
 				if ( array() !== $rows ) {
-					return array_values( $existing );
+					return array(
+						'attempts' => array_values( $existing ),
+						'skipped'  => array(),
+						'replayed' => true,
+					);
 				}
-				if ( array() === $normalized ) {
+
+				$admissible = array();
+				$skipped    = array();
+				foreach ( $normalized as $target ) {
+					if ( $this->has_unresolved_needs_attention( $target['package_type'], $target['request']->package_slug ) ) {
+						$skipped[] = $target;
+						continue;
+					}
+					$admissible[] = $target;
+				}
+				if ( array() === $admissible ) {
 					$this->reserve_capacity( 1 );
 					$this->insert_delivery_acknowledgement( $provider, $delivery_id, $delivery_digest );
 
-					return array();
+					return array(
+						'attempts' => array(),
+						'skipped'  => $skipped,
+						'replayed' => false,
+					);
 				}
 
-				$this->reserve_capacity( count( $normalized ) );
+				$this->reserve_capacity( count( $admissible ) );
 				$attempts = array();
-				foreach ( $normalized as $target ) {
+				foreach ( $admissible as $target ) {
 					$attempts[] = $this->insert_and_read(
 						$this->row_data(
 							'webhook',
@@ -310,14 +334,38 @@ final class DeploymentAttemptRepository {
 					);
 					$this->record_activity_start( $attempts[ array_key_last( $attempts ) ], 'deployment.queued' );
 				}
-				foreach ( $attempts as $attempt ) {
-					BoosterLogger::log( 'attempt queued (webhook)', $attempt->log_context() + array( 'transition' => 'new->queued' ) );
-				}
 
-				return $attempts;
+				return array(
+					'attempts' => $attempts,
+					'skipped'  => $skipped,
+					'replayed' => false,
+				);
 			},
 			true
 		);
+
+		if ( ! $result['replayed'] ) {
+			foreach ( $result['attempts'] as $attempt ) {
+				BoosterLogger::log( 'attempt queued (webhook)', $attempt->log_context() + array( 'transition' => 'new->queued' ) );
+			}
+			foreach ( $result['skipped'] as $target ) {
+				BoosterLogger::log(
+					'webhook target skipped (unresolved needs_attention)',
+					array(
+						'operation'               => $target['operation'],
+						'package_slug'            => $target['request']->package_slug,
+						'package_source'          => $target['package_source'],
+						'package_source_revision' => $target['package_source_revision'],
+						'package_type'            => $target['package_type'],
+						'provider'                => $provider,
+						'reason'                  => 'unresolved_needs_attention',
+						'source'                  => 'webhook',
+					)
+				);
+			}
+		}
+
+		return $result['attempts'];
 	}
 	/**
 	 * Claim the oldest eligible queued attempt atomically under SERIALIZABLE isolation.
@@ -412,12 +460,17 @@ final class DeploymentAttemptRepository {
 			}
 		);
 	}
+	/**
+	 * Transition one running attempt to its terminal outcome, draining any queued
+	 * attempts for the same package when the outcome requires operator attention.
+	 */
 	public function finish( int $attempt_id, DeploymentOutcome $outcome, ?DateTimeInterface $at = null, ?DeploymentAttempt $working_copy_observation = null ): DeploymentAttempt {
 		RuntimeSupport::assert_managed_operations_allowed();
 		$id           = $this->positive_id( $attempt_id );
 		$working_copy = false;
+		$drained      = array();
 		$attempt      = $this->transaction(
-			function () use ( $id, $outcome, $at, $working_copy_observation, &$working_copy ): DeploymentAttempt {
+			function () use ( $id, $outcome, $at, $working_copy_observation, &$working_copy, &$drained ): DeploymentAttempt {
 				if ( null !== $working_copy_observation && $id === $working_copy_observation->get_id()
 					&& DeploymentOutcome::CODE_POLICY_BLOCKED === $outcome->get_code() ) {
 					// Optional refinement must not continue after an authority read aborts the transaction.
@@ -450,6 +503,10 @@ final class DeploymentAttemptRepository {
 					) === $working_copy_observation->safe_data()
 					&& $attempt->get_request()->to_json() === $working_copy_observation->get_request()->to_json();
 				$this->record_activity_outcome( $attempt, $outcome, working_copy: $working_copy, source_code: DeploymentState::FAILED === $outcome->get_state() ? $outcome->get_provider_failure()?->source_code : null );
+				if ( DeploymentState::NEEDS_ATTENTION === $outcome->get_state() ) {
+					$attempt_data = $attempt->safe_data();
+					$drained      = $this->drain_queued_package_attempts( $attempt_data['package_type'], $attempt_data['package_slug'], $data['finished_at'] );
+				}
 				return $attempt;
 			}
 		);
@@ -460,6 +517,7 @@ final class DeploymentAttemptRepository {
 				'outcome_code' => $outcome->get_code(),
 			) + ( $working_copy ? array( 'branch_refusal' => 'target_is_working_copy' ) : array() )
 		);
+		$this->log_drained_attempts( $drained );
 		return $attempt;
 	}
 	public function find_exact( int $attempt_id ): ?DeploymentAttempt {
@@ -825,14 +883,16 @@ final class DeploymentAttemptRepository {
 	}
 
 	/**
-	 * Reconcile after an administrator confirms the stop or the owning runner throws.
+	 * Reconcile after an administrator confirms the stop or the owning runner throws,
+	 * draining queued attempts for the same package when post-fence uncertainty requires attention.
 	 */
 	public function reconcile_confirmed_stopped( int $attempt_id, ?DateTimeInterface $at = null, bool $runner_throw = false ): DeploymentAttempt {
 		RuntimeSupport::assert_managed_operations_allowed();
-		$id = $this->positive_id( $attempt_id );
+		$id      = $this->positive_id( $attempt_id );
+		$drained = array();
 
-		return $this->transaction(
-			function () use ( $id, $at, $runner_throw ): DeploymentAttempt {
+		$attempt = $this->transaction(
+			function () use ( $id, $at, $runner_throw, &$drained ): DeploymentAttempt {
 				$stored  = DeploymentAttempt::from_database( $this->locked_attempt_row( $id ) );
 				$outcome = $stored->outcome_for_confirmed_stop();
 				$data    = array(
@@ -846,6 +906,10 @@ final class DeploymentAttemptRepository {
 				$attempt = $this->require_exact( $id );
 				$this->assert_attempt_data( $attempt, $data );
 				$this->record_activity_outcome( $attempt, $outcome, $runner_throw );
+				if ( DeploymentState::NEEDS_ATTENTION === $outcome->get_state() ) {
+					$attempt_data = $attempt->safe_data();
+					$drained      = $this->drain_queued_package_attempts( $attempt_data['package_type'], $attempt_data['package_slug'], $data['finished_at'] );
+				}
 				BoosterLogger::log(
 					'attempt reconciled as stopped',
 					$attempt->log_context() + array(
@@ -856,7 +920,15 @@ final class DeploymentAttemptRepository {
 				return $attempt;
 			}
 		);
+		$this->log_drained_attempts( $drained );
+
+		return $attempt;
 	}
+
+	/**
+	 * Record operator resolution for one needs_attention attempt and defensively drain
+	 * any pre-existing queued attempts for that package so Allow retry starts clean.
+	 */
 	public function resolve_needs_attention(
 		int $attempt_id,
 		string $correlation_id,
@@ -867,9 +939,10 @@ final class DeploymentAttemptRepository {
 		$id = $this->positive_id( $attempt_id );
 		$this->assert_hex( $correlation_id, 32 );
 		$user_id = $this->positive_id( $resolved_by );
+		$drained = array();
 
-		return $this->transaction(
-			function () use ( $id, $correlation_id, $user_id, $at ): DeploymentAttempt {
+		$attempt = $this->transaction(
+			function () use ( $id, $correlation_id, $user_id, $at, &$drained ): DeploymentAttempt {
 				$row    = $this->locked_attempt_row( $id, $correlation_id );
 				$stored = DeploymentAttempt::from_database( $row );
 				if ( ! $stored->requires_operator_resolution() ) {
@@ -888,6 +961,8 @@ final class DeploymentAttemptRepository {
 					throw DeploymentStorageFailure::inconsistent();
 				}
 				$this->require_activity_progress( $attempt, 'deployment.operator_reviewed' );
+				$attempt_data = $attempt->safe_data();
+				$drained      = $this->drain_queued_package_attempts( $attempt_data['package_type'], $attempt_data['package_slug'], $data['resolved_at'] );
 				BoosterLogger::log(
 					'attempt operator resolution recorded',
 					$attempt->log_context() + array(
@@ -899,6 +974,9 @@ final class DeploymentAttemptRepository {
 				return $attempt;
 			}
 		);
+		$this->log_drained_attempts( $drained );
+
+		return $attempt;
 	}
 
 	/** @param list<object> $rows */
@@ -1346,6 +1424,79 @@ final class DeploymentAttemptRepository {
 		}
 
 		return array() !== $rows;
+	}
+
+	/** Lock the package history slice and report whether an unresolved needs_attention row blocks new webhook queueing. */
+	private function has_unresolved_needs_attention( string $package_type, string $package_slug ): bool {
+		// Exception: package_slug = %s follows the table collation and keeps the package_history index for this FOR UPDATE lock.
+		$query = $this->prepare(
+			"SELECT id FROM %i WHERE package_type = %s AND package_slug = %s AND state = 'needs_attention' AND (resolved_at IS NULL OR resolved_by IS NULL) ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE",
+			$this->table_name,
+			$package_type,
+			$package_slug
+		);
+		$rows  = $this->read_rows( $query );
+		if ( count( $rows ) > 1 ) {
+			throw DeploymentStorageFailure::inconsistent();
+		}
+
+		return array() !== $rows;
+	}
+
+	/**
+	 * Drain queued attempts for one package to a stale-event failure inside the caller's transaction.
+	 *
+	 * @return list<DeploymentAttempt>
+	 */
+	private function drain_queued_package_attempts( string $package_type, string $package_slug, string $finished_at ): array {
+		// Exception: package_slug = %s follows the table collation and keeps the package_history index for this FOR UPDATE lock.
+		$rows = $this->read_rows(
+			$this->prepare(
+				"SELECT * FROM %i WHERE package_type = %s AND package_slug = %s AND state = 'queued' ORDER BY created_at, id FOR UPDATE",
+				$this->table_name,
+				$package_type,
+				$package_slug
+			)
+		);
+		if ( array() === $rows ) {
+			return array();
+		}
+
+		$outcome = DeploymentOutcome::from_code( DeploymentOutcome::CODE_STALE_EVENT );
+		$data    = array(
+			'state'        => $outcome->get_state()->value,
+			'outcome_code' => $outcome->get_code(),
+			'finished_at'  => $finished_at,
+		);
+		$drained = array();
+		foreach ( $rows as $row ) {
+			$queued = DeploymentAttempt::from_database( $row );
+			if ( DeploymentState::QUEUED !== $queued->get_state() ) {
+				throw DeploymentStorageFailure::inconsistent();
+			}
+			if ( 1 !== $this->write_connection()->query( $this->update_query( $queued->get_id(), DeploymentState::QUEUED, $data ) ) ) {
+				throw DeploymentStorageFailure::unavailable();
+			}
+			$failed = $this->require_exact( $queued->get_id() );
+			$this->assert_attempt_data( $failed, $data );
+			$this->record_activity_outcome( $failed, $outcome );
+			$drained[] = $failed;
+		}
+
+		return $drained;
+	}
+
+	/** @param list<DeploymentAttempt> $drained */
+	private function log_drained_attempts( array $drained ): void {
+		foreach ( $drained as $stale ) {
+			BoosterLogger::log(
+				'queued attempt drained (needs_attention)',
+				$stale->log_context() + array(
+					'transition'   => 'queued->failed',
+					'outcome_code' => DeploymentOutcome::CODE_STALE_EVENT,
+				)
+			);
+		}
 	}
 
 	private function reserve_capacity( int $incoming_rows ): void {

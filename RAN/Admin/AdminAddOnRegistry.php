@@ -13,6 +13,8 @@ use Throwable;
  */
 final class AdminAddOnRegistry {
 
+	private const REGISTRATION_HOOK = 'ran_booster_register_admin_tabs';
+
 	/** @var array<string, AdminAddOnTab> */
 	private array $tabs = array();
 
@@ -71,48 +73,91 @@ final class AdminAddOnRegistry {
 	}
 
 	/**
-	 * Wrap registered WordPress callbacks on the tab-registration hook so a throwing listener cannot abort sibling add-ons.
+	 * Dispatch the WordPress tab-registration hook with per-listener isolation and rollback on failure.
+	 *
+	 * Preserves original WP_Hook callbacks so has_action() and remove_action() work natively during dispatch,
+	 * catches autoloader, non-callable, and listener Throwables per callback, and rolls back any tabs
+	 * registered by a listener that subsequently throws.
 	 */
-	public function isolate_hook( string $hook = 'ran_booster_register_admin_tabs' ): void {
+	public function dispatch_registration_hook(): void {
+		$hook        = self::REGISTRATION_HOOK;
 		$hook_object = $GLOBALS['wp_filter'][ $hook ] ?? null;
-		if ( ! $hook_object instanceof \WP_Hook
-			|| ! function_exists( 'remove_action' )
-			|| ! function_exists( 'add_action' ) ) {
+		if ( ! $hook_object instanceof \WP_Hook ) {
+			if ( function_exists( 'do_action' ) ) {
+				$saved_tabs  = $this->tabs;
+				$saved_slugs = $this->add_on_slugs;
+				try {
+					do_action( 'ran_booster_register_admin_tabs', $this );
+				} catch ( Throwable $failure ) {
+					$this->tabs         = $saved_tabs;
+					$this->add_on_slugs = $saved_slugs;
+					$this->log_listener_failure( $failure );
+				}
+			}
 			return;
 		}
 
-		$snapshot = $hook_object->callbacks;
-		foreach ( $snapshot as $priority => $entries ) {
-			if ( ! is_int( $priority ) || ! is_array( $entries ) ) {
-				continue;
-			}
-			foreach ( $entries as $entry ) {
-				if ( ! is_array( $entry ) || ! is_callable( $entry['function'] ?? null ) ) {
-					continue;
+		$previous_count = is_int( $GLOBALS['wp_actions'][ $hook ] ?? null ) ? $GLOBALS['wp_actions'][ $hook ] : 0;
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Mirror WordPress do_action() invocation accounting while isolating individual listeners without rewriting WP_Hook callbacks.
+		$GLOBALS['wp_actions'][ $hook ] = $previous_count + 1;
+
+		$all_hook = $GLOBALS['wp_filter']['all'] ?? null;
+		if ( $all_hook instanceof \WP_Hook ) {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Mirror WordPress do_action() current-filter stack for 'all' hook observers.
+			$GLOBALS['wp_current_filter'][] = $hook;
+			try {
+				$all_args = array( $hook, $this );
+				$all_hook->do_all_hook( $all_args );
+			} catch ( Throwable $failure ) {
+				$this->log_listener_failure( $failure );
+			} finally {
+				if ( is_array( $GLOBALS['wp_current_filter'] ?? null ) ) {
+					array_pop( $GLOBALS['wp_current_filter'] );
 				}
-				$callback      = $entry['function'];
-				$accepted_args = is_int( $entry['accepted_args'] ?? null ) ? max( 0, $entry['accepted_args'] ) : 1;
-				remove_action( $hook, $callback, $priority );
-				add_action(
-					$hook,
-					static function ( mixed ...$args ) use ( $callback, $accepted_args ): void {
-						try {
-							$callback( ...array_slice( $args, 0, $accepted_args ) );
-						} catch ( Throwable $failure ) {
-							BoosterLogger::log_exception(
-								'add-on tab registration listener failed',
-								$failure,
-								array(
-									'source' => 'admin',
-									'step'   => 'add_on_tab_registration',
-									'event'  => 'ran_booster_register_admin_tabs',
-								)
-							);
+			}
+		}
+
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Mirror WordPress do_action() current-filter stack during per-listener isolated dispatch.
+		$GLOBALS['wp_current_filter'][] = $hook;
+		try {
+			$last_priority = null;
+			while ( true ) {
+				$pending = array();
+				foreach ( array_keys( $hook_object->callbacks ) as $priority ) {
+					if ( is_int( $priority ) && ( null === $last_priority || $priority > $last_priority ) ) {
+						$pending[] = $priority;
+					}
+				}
+				if ( array() === $pending ) {
+					break;
+				}
+				$last_priority = min( $pending );
+				$executed_ids  = array();
+				while ( true ) {
+					$bucket = $hook_object->callbacks[ $last_priority ] ?? null;
+					if ( ! is_array( $bucket ) ) {
+						break;
+					}
+					$next_id = null;
+					foreach ( array_keys( $bucket ) as $callback_id ) {
+						if ( ! isset( $executed_ids[ $callback_id ] ) ) {
+							$next_id = $callback_id;
+							break;
 						}
-					},
-					$priority,
-					$accepted_args
-				);
+					}
+					if ( null === $next_id ) {
+						break;
+					}
+					$executed_ids[ $next_id ] = true;
+					$entry                    = $bucket[ $next_id ];
+					if ( is_array( $entry ) ) {
+						$this->invoke_isolated_entry( $entry );
+					}
+				}
+			}
+		} finally {
+			if ( is_array( $GLOBALS['wp_current_filter'] ?? null ) ) {
+				array_pop( $GLOBALS['wp_current_filter'] );
 			}
 		}
 	}
@@ -149,6 +194,36 @@ final class AdminAddOnRegistry {
 			$booster_url,
 			$scope,
 			$this->add_on_api_version
+		);
+	}
+
+	/** @param array<string, mixed> $entry */
+	private function invoke_isolated_entry( array $entry ): void {
+		$saved_tabs  = $this->tabs;
+		$saved_slugs = $this->add_on_slugs;
+		try {
+			$callback = $entry['function'] ?? null;
+			if ( ! is_callable( $callback ) ) {
+				throw new LogicException( 'Add-on tab registration callback is not callable.' );
+			}
+			$accepted_args = is_int( $entry['accepted_args'] ?? null ) ? max( 0, $entry['accepted_args'] ) : 1;
+			call_user_func_array( $callback, array_slice( array( $this ), 0, $accepted_args ) );
+		} catch ( Throwable $failure ) {
+			$this->tabs         = $saved_tabs;
+			$this->add_on_slugs = $saved_slugs;
+			$this->log_listener_failure( $failure );
+		}
+	}
+
+	private function log_listener_failure( Throwable $failure ): void {
+		BoosterLogger::log_exception(
+			'add-on tab registration listener failed',
+			$failure,
+			array(
+				'source' => 'admin',
+				'step'   => 'add_on_tab_registration',
+				'event'  => 'ran_booster_register_admin_tabs',
+			)
 		);
 	}
 

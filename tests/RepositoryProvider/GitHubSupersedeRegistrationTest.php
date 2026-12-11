@@ -164,6 +164,134 @@ final class GitHubSupersedeRegistrationTest extends TestCase {
 		}
 	}
 
+	public function test_conflicting_non_github_claimants_never_invoke_factories_or_issue_credential_stores(): void {
+		$credentials     = $this->createStub( ProviderCredentialStore::class );
+		$evidence        = $this->createStub( AuthenticatedWebhookDeliveryEvidenceReader::class );
+		$bundled         = $this->provider();
+		$bitbucket       = $this->provider( 'https://bitbucket.org/', 'bb', 'Bitbucket' );
+		$issued_for      = array();
+		$gl_factory_runs = 0;
+		$bb_factory_runs = 0;
+
+		$registry = new ProviderRegistry(
+			credential_store_factory: static function ( ProviderCode $code ) use ( $credentials, &$issued_for ): ProviderCredentialStore {
+				$issued_for[] = $code->value;
+				return $credentials;
+			},
+			delivery_evidence_reader_factory: static fn (): AuthenticatedWebhookDeliveryEvidenceReader => $evidence,
+			bundled_github_factory: static function ( ProviderCredentialStore $store, AuthenticatedWebhookDeliveryEvidenceReader $reader, ProviderRegistrationContext $context ) use ( $bundled ): RepositoryProvider {
+				unset( $store, $reader, $context );
+				return $bundled;
+			}
+		);
+
+		$gl_claim = static function ( ProviderCredentialStore $store, AuthenticatedWebhookDeliveryEvidenceReader $reader, ProviderRegistrationContext $context ) use ( &$gl_factory_runs ): RepositoryProvider {
+			unset( $store, $reader, $context );
+			++$gl_factory_runs;
+			throw new \LogicException( 'Conflicting non-GitHub factory must never run.' );
+		};
+		$bb_claim = static function ( ProviderCredentialStore $store, AuthenticatedWebhookDeliveryEvidenceReader $reader, ProviderRegistrationContext $context ) use ( $bitbucket, &$bb_factory_runs ): RepositoryProvider {
+			unset( $store, $reader, $context );
+			++$bb_factory_runs;
+			return $bitbucket;
+		};
+
+		// Two claimants on 'gl' plus a third claimant on 'gl' and a healthy unconflicted 'bb' claim.
+		$registry->register_with_credential_store( 'gl', $gl_claim );
+		$registry->register_with_credential_store( 'gl', $gl_claim );
+		$registry->register_with_credential_store( 'gl', $gl_claim );
+		$registry->register_with_credential_store( 'bb', $bb_claim );
+
+		// Nothing executes before seal().
+		self::assertSame( 0, $gl_factory_runs );
+		self::assertSame( 0, $bb_factory_runs );
+		self::assertSame( array(), $issued_for );
+
+		$registry->seal();
+
+		self::assertSame( 0, $gl_factory_runs );
+		self::assertSame( 1, $bb_factory_runs );
+		self::assertSame( array( 'bb', 'gh' ), $issued_for );
+		self::assertArrayNotHasKey( 'gl', $registry->all() );
+		self::assertArrayHasKey( 'gl', $registry->conflicted_providers() );
+		self::assertSame( $bitbucket, $registry->get( 'bb' ) );
+		self::assertSame( $bundled, $registry->get( 'gh' ) );
+	}
+
+	public function test_wp_plugin_paths_requires_a_directory_boundary_so_sibling_paths_do_not_bleed(): void {
+		$root         = sys_get_temp_dir() . '/ran-wp-plugin-paths-' . bin2hex( random_bytes( 6 ) );
+		$plugins_dir  = $root . '/plugins';
+		$supplier_dir = $root . '/dev/supplier';
+		$neighbor_dir = $root . '/dev/supplier-neighbor';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated wp_plugin_paths boundary fixture.
+		mkdir( $plugins_dir, 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated wp_plugin_paths boundary fixture.
+		mkdir( $supplier_dir, 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated wp_plugin_paths boundary fixture.
+		mkdir( $neighbor_dir, 0700, true );
+
+		$factory_code  = <<<'PHP'
+<?php
+declare(strict_types=1);
+use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidenceReader;
+use RAN\RepositoryProvider\ProviderCredentialStore;
+use RAN\RepositoryProvider\ProviderRegistrationContext;
+use RAN\RepositoryProvider\RepositoryProvider;
+return static function ( ProviderCredentialStore $credentials, AuthenticatedWebhookDeliveryEvidenceReader $evidence, ProviderRegistrationContext $context ): RepositoryProvider {
+	unset( $credentials, $evidence, $context );
+	return $GLOBALS['ran_booster_supersede_provider'];
+};
+PHP;
+		$supplier_file = $supplier_dir . '/plugin.php';
+		$neighbor_file = $neighbor_dir . '/plugin.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated wp_plugin_paths boundary fixture.
+		file_put_contents( $supplier_file, $factory_code );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated wp_plugin_paths boundary fixture.
+		file_put_contents( $neighbor_file, $factory_code );
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Emulate WP_PLUGIN_DIR in this separate process.
+		define( 'WP_PLUGIN_DIR', $plugins_dir );
+		$real_supplier = realpath( $supplier_dir );
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Emulate WordPress's $wp_plugin_paths realpath map in this isolated process.
+		$GLOBALS['wp_plugin_paths'] = array(
+			$plugins_dir . '/supplier' => is_string( $real_supplier ) ? $real_supplier : $supplier_dir,
+		);
+
+		try {
+			$provider                                  = $this->provider();
+			$GLOBALS['ran_booster_supersede_provider'] = $provider;
+
+			$neighbor_registry = $this->registry();
+			$neighbor_registry->supersede_github( require $neighbor_file );
+			$neighbor_registry->seal();
+			self::assertSame( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, $neighbor_registry->github_supplier() );
+			self::assertSame( array(), $neighbor_registry->github_claimants() );
+			$this->assert_unavailable( $neighbor_registry );
+
+			$supplier_registry = $this->registry();
+			$supplier_registry->supersede_github( require $supplier_file );
+			$supplier_registry->seal();
+			self::assertSame( 'supplier', $supplier_registry->github_supplier() );
+			self::assertSame( array( 'supplier' ), $supplier_registry->github_claimants() );
+			self::assertSame( $provider, $supplier_registry->get( 'gh' ) );
+		} finally {
+			unset( $GLOBALS['wp_plugin_paths'] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated wp_plugin_paths boundary cleanup.
+			unlink( $supplier_file );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated wp_plugin_paths boundary cleanup.
+			unlink( $neighbor_file );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated wp_plugin_paths boundary cleanup.
+			rmdir( $supplier_dir );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated wp_plugin_paths boundary cleanup.
+			rmdir( $neighbor_dir );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated wp_plugin_paths boundary cleanup.
+			rmdir( $root . '/dev' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated wp_plugin_paths boundary cleanup.
+			rmdir( $plugins_dir );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated wp_plugin_paths boundary cleanup.
+			rmdir( $root );
+		}
+	}
+
 	public function test_claimant_attribution_resolves_symlinked_plugin_directory_and_bound_wrapper_factory(): void {
 		$root        = sys_get_temp_dir() . '/ran-symlink-claimant-' . bin2hex( random_bytes( 6 ) );
 		$plugins_dir = $root . '/plugins';

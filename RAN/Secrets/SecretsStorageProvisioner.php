@@ -57,7 +57,11 @@ class SecretsStorageProvisioner {
 		}
 		if ( is_string( $configured ) ) {
 			$source       = $this->configured_path_source( $configured );
-			$path_is_safe = $this->validate_configured_candidate( $configured, SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL === $source );
+			$path_is_safe = $this->validate_configured_candidate(
+				$configured,
+				SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL === $source,
+				SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC === $source
+			);
 			if ( ! $path_is_safe ) {
 				return SecretsStorageProvisioningResult::storage_needs_attention(
 					$configured,
@@ -488,14 +492,22 @@ class SecretsStorageProvisioner {
 		);
 	}
 
-	protected function validate_configured_candidate( string $candidate, bool $operator_configured = false ): bool {
+	/**
+	 * Validate a configured or newly provisioned secrets path against runtime boundaries.
+	 */
+	protected function validate_configured_candidate(
+		string $candidate,
+		bool $operator_configured = false,
+		bool $verified_automatic = false
+	): bool {
 		return $this->resolver->validate_configured(
 			$candidate,
 			$this->wordpress_root(),
 			$this->content_directory(),
 			$this->plugin_directory(),
 			$this->document_root(),
-			$operator_configured
+			$operator_configured,
+			$verified_automatic
 		);
 	}
 

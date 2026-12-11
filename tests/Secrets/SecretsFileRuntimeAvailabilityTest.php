@@ -845,6 +845,9 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		}
 	}
 
+	/**
+	 * Recursively remove a disposable test directory tree.
+	 */
 	private function remove_tree( string $path ): void {
 		if ( is_link( $path ) || is_file( $path ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.

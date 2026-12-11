@@ -18,6 +18,9 @@ final class PrivateLocationCandidateResolver {
 		'htdocs',
 		'www',
 		'httpdocs',
+		'public',
+		'web',
+		'html',
 	);
 
 	private string $temporary_root;
@@ -109,11 +112,14 @@ final class PrivateLocationCandidateResolver {
 		string $content_dir,
 		string $plugin_dir,
 		?string $document_root = null,
-		bool $operator_configured = false
+		bool $operator_configured = false,
+		bool $verified_automatic = false
 	): bool {
 		$document_root = $this->normalize_document_root( $document_root );
 		$boundaries    = $this->unsafe_boundaries( $wordpress_root, $content_dir, $plugin_dir, $document_root );
-		if ( null === $boundaries || ( ! $operator_configured && ! $this->automatic_context_allows( $candidate, $wordpress_root, $document_root ) ) ) {
+		if ( null === $boundaries
+			|| ( ! $operator_configured && ! $this->automatic_context_allows( $candidate, $wordpress_root, $document_root, $verified_automatic ) )
+		) {
 			return false;
 		}
 
@@ -136,6 +142,11 @@ final class PrivateLocationCandidateResolver {
 		foreach ( $boundaries as $boundary ) {
 			if ( $this->contains( $boundary, $candidate ) ) {
 				return $this->failure( 'inside_unsafe_boundary', 'The candidate is inside a public web or version-control directory.', $boundary );
+			}
+		}
+		for ( $ancestor = dirname( $candidate ); '/' !== $ancestor; $ancestor = dirname( $ancestor ) ) {
+			if ( TargetWorkingCopy::is_working_copy( $ancestor ) ) {
+				return $this->failure( 'inside_unsafe_boundary', 'The candidate is inside a public web or version-control directory.', $ancestor );
 			}
 		}
 		if ( null !== $private_base && ( ! is_dir( $private_base ) || is_link( $private_base ) ) ) {
@@ -286,23 +297,31 @@ final class PrivateLocationCandidateResolver {
 	 * Server context describes this mapping. A possible wider named root is a
 	 * reason to decline automatic placement, never evidence against an operator path.
 	 *
-	 * Initial automatic provisioning requires an observed DOCUMENT_ROOT containing
-	 * WordPress; validating an already-configured path when DOCUMENT_ROOT is absent
-	 * (WP-CLI or system cron) still enforces named public web-root ancestors of
-	 * WordPress.
+	 * HTTP requests strictly require an observed canonical DOCUMENT_ROOT containing
+	 * WordPress. Initial provisioning and unverified or unknown provenance always
+	 * require DOCUMENT_ROOT; verified automatic paths under CLI/cron (where PHP has
+	 * no DOCUMENT_ROOT) anchor named public web-root checks to the canonical
+	 * WordPress root while continuing to enforce ABSPATH, WP_CONTENT_DIR, plugin
+	 * directory, VCS roots (WordPress and candidate ancestors), temporary storage,
+	 * symlinks, permissions, and ownership without adding persistent state.
 	 */
 	private function automatic_context_allows(
 		string $candidate,
 		string $wordpress_root,
-		?string $document_root
+		?string $document_root,
+		bool $allow_missing_document_root = false
 	): bool {
 		$canonical_wordpress = $this->canonical_directory( $wordpress_root );
 		if ( null === $canonical_wordpress ) {
 			return false;
 		}
 
-		$anchor = $canonical_wordpress;
-		if ( null !== $document_root ) {
+		if ( null === $document_root ) {
+			if ( ! $allow_missing_document_root ) {
+				return false;
+			}
+			$anchor = $canonical_wordpress;
+		} else {
 			$anchor = $this->canonical_directory( $document_root );
 			if ( null === $anchor || ! $this->contains( $anchor, $canonical_wordpress ) ) {
 				return false;

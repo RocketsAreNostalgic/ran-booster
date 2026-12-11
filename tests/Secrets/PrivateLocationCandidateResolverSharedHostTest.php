@@ -192,14 +192,15 @@ final class PrivateLocationCandidateResolverSharedHostTest extends TestCase {
 		$sidecar       = $this->root . '/account/.ran-booster/' . str_repeat( 'a', 32 ) . '/ran-booster-store.json';
 		$public_inside = $doc_root . '/.ran-booster/' . str_repeat( 'b', 32 ) . '/ran-booster-store.json';
 
-		// HTTP (DOCUMENT_ROOT present) and WP-CLI/cron (DOCUMENT_ROOT unset/empty) agree for automatic paths.
-		self::assertTrue( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, $doc_root ) );
-		self::assertTrue( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, null ) );
-		self::assertTrue( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, '' ) );
+		// HTTP (DOCUMENT_ROOT present) and WP-CLI/cron (DOCUMENT_ROOT unset/empty) agree for verified automatic paths.
+		self::assertTrue( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, $doc_root, false, true ) );
+		self::assertTrue( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, null, false, true ) );
+		self::assertTrue( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, '', false, true ) );
+		self::assertFalse( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, null ) );
 
 		// A path inside public_html remains rejected even when DOCUMENT_ROOT is absent.
-		self::assertFalse( $resolver->validate_configured( $public_inside, $wordpress, $content, $plugin, $doc_root ) );
-		self::assertFalse( $resolver->validate_configured( $public_inside, $wordpress, $content, $plugin, null ) );
+		self::assertFalse( $resolver->validate_configured( $public_inside, $wordpress, $content, $plugin, $doc_root, false, true ) );
+		self::assertFalse( $resolver->validate_configured( $public_inside, $wordpress, $content, $plugin, null, false, true ) );
 
 		// When the 0775 ancestor belongs to PHP's effective group, both HTTP and CLI reject it.
 		$effective_group                             = posix_getegid();
@@ -214,8 +215,8 @@ final class PrivateLocationCandidateResolverSharedHostTest extends TestCase {
 			'groups' => array(),
 		);
 
-		self::assertFalse( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, $doc_root ) );
-		self::assertFalse( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, null ) );
+		self::assertFalse( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, $doc_root, false, true ) );
+		self::assertFalse( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, null, false, true ) );
 	}
 
 		/** @param list<array{directory:string,code:string,reason:string,component:string|null}> $discarded */

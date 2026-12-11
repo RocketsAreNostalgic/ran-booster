@@ -738,9 +738,9 @@ final class SecretsStorageProvisionerTest extends TestCase {
 	}
 
 	public function test_unreadable_and_ambiguous_config_provenance_cannot_grant_the_operator_exception(): void {
-		$provisioner                         = $this->provisioner();
-		$provisioner->configured             = $this->candidate;
-		$provisioner->document_root_override = $this->wordpress_root . '/wp-content';
+		$provisioner                        = $this->provisioner();
+		$provisioner->configured            = $this->candidate;
+		$provisioner->document_root_missing = true;
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Model a deployment configuration that the current PHP process cannot read.
 		self::assertTrue( chmod( $this->config_path, 0000 ) );
 		try {
@@ -839,13 +839,10 @@ final class SecretsStorageProvisionerTest extends TestCase {
 	public function test_wp_cli_without_a_locator_does_not_guess_the_config(): void {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Model a CLI environment with no usable locator.
 		define( 'WP_CLI', true );
-		$account   = $this->root . '/www/vhosts/example';
-		$wordpress = $account . '/httpdocs';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create a wider-webroot layout where unknown provenance cannot grant the operator exception.
-		self::assertTrue( mkdir( $wordpress . '/wp-content/plugins/ran-booster', 0700, true ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create an otherwise eligible private storage directory so unknown provenance must still fail closed.
+		self::assertTrue( mkdir( dirname( $this->candidate ), 0700, true ) );
 		$provisioner                        = $this->provisioner();
-		$provisioner->root                  = $wordpress;
-		$provisioner->configured            = $account . '/.ran-booster/0123456789abcdef/ran-booster-store.json';
+		$provisioner->configured            = $this->candidate;
 		$provisioner->document_root_missing = true;
 		$status                             = $provisioner->status();
 
@@ -1808,10 +1805,15 @@ final class TestSecretsStorageProvisioner extends SecretsStorageProvisioner {
 		return ! $this->probe_fails && parent::probe_candidate( $candidate, $owned_leaf );
 	}
 
-	protected function validate_configured_candidate( string $candidate, bool $operator_configured = false ): bool {
+	#[\Override]
+	protected function validate_configured_candidate(
+		string $candidate,
+		bool $operator_configured = false,
+		bool $verified_automatic = false
+	): bool {
 		return ! ( $this->force_unsafe && $candidate !== $this->configured )
 			&& ! ( $this->unsafe_after_probe && $this->probe_called )
-			&& parent::validate_configured_candidate( $candidate, $operator_configured );
+			&& parent::validate_configured_candidate( $candidate, $operator_configured, $verified_automatic );
 	}
 
 	protected function recovery_credentials_fit( string $candidate ): bool {

@@ -5444,14 +5444,23 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const nonce =
 			form.getAttribute?.('data-ran-booster-return-preflight-nonce') ||
 			'';
-		if (!panel || !pickerPanel || !listEl || !url || !nonce) {
+		if (
+			!panel ||
+			!pickerPanel ||
+			!listEl ||
+			!url ||
+			!nonce ||
+			form.dataset.ranBoosterReturnChecking === '1' ||
+			button?.getAttribute?.('aria-disabled') === 'true'
+		) {
 			return false;
 		}
 		const { __ } = wp.i18n;
 		form.dataset.ranBoosterReturnChecking = '1';
 		const originalLabel = button?.textContent || '';
 		if (button) {
-			button.disabled = true;
+			button.setAttribute?.('aria-busy', 'true');
+			button.setAttribute?.('aria-disabled', 'true');
 			button.textContent =
 				button.getAttribute?.('data-ran-booster-busy-label') ||
 				__('Listing…', 'ran-booster');
@@ -5480,7 +5489,8 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			delete form.dataset.ranBoosterReturnChecking;
 			listEl.classList?.remove?.('is-checking');
 			if (button) {
-				button.disabled = false;
+				button.removeAttribute?.('aria-busy');
+				button.removeAttribute?.('aria-disabled');
 				button.textContent = originalLabel;
 			}
 		}
@@ -5636,7 +5646,10 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			return;
 		}
 
-		if (form.dataset?.ranBoosterBranchSwitchChecking === '1') {
+		if (
+			form.dataset?.ranBoosterBranchSwitchChecking === '1' ||
+			trigger?.getAttribute?.('aria-disabled') === 'true'
+		) {
 			return;
 		}
 		form.dataset.ranBoosterBranchSwitchChecking = '1';
@@ -5644,7 +5657,8 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 
 		const originalLabel = trigger?.textContent || '';
 		if (trigger) {
-			trigger.disabled = true;
+			trigger.setAttribute?.('aria-busy', 'true');
+			trigger.setAttribute?.('aria-disabled', 'true');
 			trigger.textContent =
 				trigger.getAttribute?.('data-ran-booster-busy-label') ||
 				__('Checking branch…', 'ran-booster');
@@ -5719,7 +5733,8 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		} finally {
 			delete form.dataset.ranBoosterBranchSwitchChecking;
 			if (trigger) {
-				trigger.disabled = false;
+				trigger.removeAttribute?.('aria-busy');
+				trigger.removeAttribute?.('aria-disabled');
 				trigger.textContent = originalLabel;
 			}
 		}

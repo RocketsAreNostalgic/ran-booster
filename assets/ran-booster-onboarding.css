@@ -540,7 +540,7 @@
 }
 
 .ran-booster-admin .ran-booster-portability__mode:hover,
-.ran-booster-admin .ran-booster-portability__mode[aria-pressed="true"] {
+.ran-booster-admin .ran-booster-portability__mode[aria-expanded="true"] {
 	border-color: var(--ran-booster-color-blue-300);
 	background: var(--ran-booster-surface-info);
 }
@@ -575,7 +575,7 @@
 	.ran-booster-portability__mode:hover
 	.ran-booster-portability__mode-icon,
 .ran-booster-admin
-	.ran-booster-portability__mode[aria-pressed="true"]
+	.ran-booster-portability__mode[aria-expanded="true"]
 	.ran-booster-portability__mode-icon {
 	color: var(--ran-booster-color-blue-300);
 }
@@ -2300,6 +2300,12 @@ label + .ran-booster-secret-field {
 
 	.ran-booster-admin .ran-booster-onboarding__welcome-rings {
 		display: none;
+	}
+
+	.ran-booster-admin .ran-booster-portability__mode[aria-expanded="true"] {
+		border-color: Highlight;
+		outline: 2px solid Highlight;
+		outline-offset: -2px;
 	}
 }
 

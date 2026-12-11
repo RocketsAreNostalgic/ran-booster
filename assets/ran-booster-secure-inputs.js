@@ -6,7 +6,9 @@
 	const webhookSecretToolResets = new WeakMap();
 	const manualSetupResets = new WeakMap();
 	const clipboardStates = new WeakMap();
+	const deleteCredentialModalStates = new WeakMap();
 	const activeSwapDialogs = new WeakMap();
+	const webhookSecretModalStates = new WeakMap();
 	let activeManualSetupDialog = null;
 
 	function onDomReady(callback) {
@@ -446,7 +448,6 @@
 			visibility.setAttribute('title', tooltip);
 			icon.classList.toggle('dashicons-visibility', !showing);
 			icon.classList.toggle('dashicons-hidden', showing);
-			input.focus();
 			if (onToggle) {
 				onToggle(showing);
 			}
@@ -493,6 +494,7 @@
 					return;
 				}
 				if (showing) {
+					input.focus();
 					input.select();
 					if (status.dataset.copyFailedMessage) {
 						showStatus(status.dataset.copyFailedMessage);
@@ -742,6 +744,13 @@
 					option.value === '' ||
 					Boolean(option.dataset.webhookProfileId);
 			});
+		const webhookSecretLabel = modal.querySelector?.(
+			'.ran-booster-webhook-secret-label'
+		);
+		if (webhookSecretLabel?.dataset?.addLabel) {
+			webhookSecretLabel.textContent =
+				webhookSecretLabel.dataset.addLabel;
+		}
 		const accessTools = modal.querySelector('[data-access-secret-tools]');
 		accessSecretToolResets.get(accessTools)?.();
 		const webhookTools = modal.querySelector('[data-webhook-secret-tools]');
@@ -952,13 +961,7 @@
 		const notice = form?.querySelector?.('#' + errorId);
 		if (notice) {
 			notice.hidden = true;
-			if (
-				errorId === 'ran-booster-webhook-profile-error' ||
-				errorId === 'ran-booster-manual-webhook-profile-error' ||
-				errorId === 'ran-booster-swap-access-profile-error'
-			) {
-				notice.removeAttribute?.('role');
-			}
+			notice.removeAttribute?.('role');
 			const primary = notice.querySelector?.(
 				'[data-ran-booster-ui-notice-primary]'
 			);
@@ -1383,6 +1386,7 @@
 								);
 								if (error) {
 									error.hidden = true;
+									error.removeAttribute?.('role');
 									error.querySelector(
 										'[data-ran-booster-ui-notice-primary]'
 									).textContent = '';
@@ -1592,10 +1596,18 @@
 		const publicDefaultMessage = form.querySelector(
 			'[data-delete-credential-public-default]'
 		);
-		let dialog = null;
-		let activeTrigger = null;
-		let activeTitle = __('Delete repository credential?', 'ran-booster');
-		let pendingAlertSubmit = false;
+		// Share modal state across HTMX re-inits so persistent modal listeners
+		// and newly swapped triggers reference the same active dialog and trigger.
+		let state = deleteCredentialModalStates.get(modal);
+		if (!state) {
+			state = {
+				dialog: null,
+				activeTrigger: null,
+				activeTitle: __('Delete repository credential?', 'ran-booster'),
+				pendingAlertSubmit: false,
+			};
+			deleteCredentialModalStates.set(modal, state);
+		}
 
 		const syncDeletePublicLookupTransfer = () => {
 			const isPublicDefault = modal.dataset?.publicLookupDefault === '1';
@@ -1626,22 +1638,41 @@
 		};
 
 		const setTriggerBusy = (busy) => {
-			if (!activeTrigger) {
+			if (!state.activeTrigger) {
 				return;
 			}
 			if (busy) {
-				activeTrigger.setAttribute('aria-busy', 'true');
-				activeTrigger.setAttribute('aria-disabled', 'true');
-				activeTrigger.classList.add(
+				state.activeTrigger.setAttribute('aria-busy', 'true');
+				state.activeTrigger.setAttribute('aria-disabled', 'true');
+				state.activeTrigger.classList.add(
 					'ran-booster-enhanced-mutation__submitter--busy'
 				);
 				return;
 			}
-			activeTrigger.removeAttribute('aria-busy');
-			activeTrigger.removeAttribute('aria-disabled');
-			activeTrigger.classList.remove(
+			state.activeTrigger.removeAttribute('aria-busy');
+			state.activeTrigger.removeAttribute('aria-disabled');
+			state.activeTrigger.classList.remove(
 				'ran-booster-enhanced-mutation__submitter--busy'
 			);
+		};
+
+		const revealDeleteErrorRegion = () => {
+			const region = form.querySelector(
+				'#ran-booster-delete-access-profile-error'
+			);
+			if (!region) {
+				return;
+			}
+			const wasHidden = region.hidden;
+			region.hidden = false;
+			if (wasHidden) {
+				window.ranBoosterAnnounce?.(
+					region.textContent || '',
+					'assertive',
+					region
+				);
+			}
+			region.focus?.();
 		};
 
 		const openDeleteDialog = (button, title, focusErrorRegion = false) => {
@@ -1649,7 +1680,7 @@
 				form.querySelector('#ran-booster-delete-access-profile-error');
 			if (typeof window.ranBoosterOpenDialog === 'function') {
 				try {
-					dialog = window.ranBoosterOpenDialog(button, form, {
+					state.dialog = window.ranBoosterOpenDialog(button, form, {
 						title,
 						footer,
 						initialFocus: focusErrorRegion
@@ -1658,7 +1689,7 @@
 						disablePointerDismissal: true,
 						closeLabel: __('Close', 'ran-booster'),
 						onClose: () => {
-							dialog = null;
+							state.dialog = null;
 							form.reset();
 							clearAllFieldErrors(form);
 							clearFormSummaryError(
@@ -1668,34 +1699,26 @@
 						},
 					});
 				} catch {
-					dialog = null;
+					state.dialog = null;
 				}
 			}
-			if (dialog) {
+			if (state.dialog) {
 				if (focusErrorRegion) {
-					const region = errorTarget();
-					if (region) {
-						region.hidden = false;
-						region.focus?.();
-					}
+					revealDeleteErrorRegion();
 				}
 				return true;
 			}
 			if (focusErrorRegion) {
 				modal.hidden = false;
 				modal.removeAttribute('hidden');
-				const region = errorTarget();
-				if (region) {
-					region.hidden = false;
-					region.focus?.();
-				}
+				revealDeleteErrorRegion();
 				return true;
 			}
 			return false;
 		};
 
 		const handleDeleteSubmitOutcome = (event) => {
-			if (!pendingAlertSubmit && !dialog) {
+			if (!state.pendingAlertSubmit && !state.dialog) {
 				return;
 			}
 			const status = event.detail?.xhr?.status;
@@ -1708,8 +1731,8 @@
 			) {
 				return;
 			}
-			if (pendingAlertSubmit) {
-				pendingAlertSubmit = false;
+			if (state.pendingAlertSubmit) {
+				state.pendingAlertSubmit = false;
 				setTriggerBusy(false);
 			}
 			const failed =
@@ -1720,21 +1743,15 @@
 			if (!failed) {
 				return;
 			}
-			if (dialog) {
-				const region = form.querySelector(
-					'#ran-booster-delete-access-profile-error'
-				);
-				if (region) {
-					region.hidden = false;
-					region.focus?.();
-				}
+			if (state.dialog) {
+				revealDeleteErrorRegion();
 				return;
 			}
-			openDeleteDialog(activeTrigger, activeTitle, true);
+			openDeleteDialog(state.activeTrigger, state.activeTitle, true);
 		};
 
 		const clearAbortedAlertSubmit = (event) => {
-			if (!pendingAlertSubmit) {
+			if (!state.pendingAlertSubmit) {
 				return;
 			}
 			if (
@@ -1743,7 +1760,7 @@
 			) {
 				return;
 			}
-			pendingAlertSubmit = false;
+			state.pendingAlertSubmit = false;
 			setTriggerBusy(false);
 		};
 
@@ -1763,8 +1780,8 @@
 				syncDeletePublicLookupTransfer
 			);
 			cancel?.addEventListener('click', () => {
-				if (dialog) {
-					dialog.close();
+				if (state.dialog) {
+					state.dialog.close();
 					return;
 				}
 				if (!modal.hidden) {
@@ -1775,7 +1792,7 @@
 						form,
 						'ran-booster-delete-access-profile-error'
 					);
-					activeTrigger?.focus?.();
+					state.activeTrigger?.focus?.();
 				}
 			});
 			form.addEventListener(
@@ -1825,8 +1842,8 @@
 							.querySelector('.ran-booster-dialog__title')
 							?.textContent?.trim() ||
 						__('Delete repository credential?', 'ran-booster');
-					activeTrigger = button;
-					activeTitle = title;
+					state.activeTrigger = button;
+					state.activeTitle = title;
 					const confirmButton = form.querySelector(
 						'[data-delete-credential-confirm]'
 					);
@@ -1837,7 +1854,7 @@
 						Boolean(confirmButton?.disabled) ||
 						Boolean(replacementField && !replacementField.hidden);
 					const submitDeleteForm = () => {
-						pendingAlertSubmit = true;
+						state.pendingAlertSubmit = true;
 						setTriggerBusy(true);
 						if (typeof form.requestSubmit === 'function') {
 							form.requestSubmit();
@@ -2106,8 +2123,16 @@
 		}
 		const footer = form.querySelector('[data-dialog-footer]');
 		const cancel = footer?.querySelector('[data-webhook-cancel]');
-		let dialog = null;
-		let inlineTrigger = null;
+		// Share modal state across HTMX tab swaps so the persistent Cancel
+		// button closes dialogs opened by newly swapped triggers.
+		let state = webhookSecretModalStates.get(modal);
+		if (!state) {
+			state = {
+				dialog: null,
+				inlineTrigger: null,
+			};
+			webhookSecretModalStates.set(modal, state);
+		}
 
 		if (modal.dataset.bound !== 'true') {
 			modal.dataset.bound = 'true';
@@ -2129,8 +2154,8 @@
 				clearFieldError(form.elements['ran_booster[secret]']);
 			});
 			cancel?.addEventListener('click', () => {
-				if (dialog) {
-					dialog.close();
+				if (state.dialog) {
+					state.dialog.close();
 					return;
 				}
 				if (!modal.hidden) {
@@ -2141,8 +2166,8 @@
 						'ran-booster-webhook-profile-error'
 					);
 					modal.hidden = true;
-					inlineTrigger?.focus?.();
-					inlineTrigger = null;
+					state.inlineTrigger?.focus?.();
+					state.inlineTrigger = null;
 				}
 			});
 		}
@@ -2164,8 +2189,9 @@
 				);
 				populateCredentialModal(modal, button);
 				if (typeof window.ranBoosterOpenDialog === 'function') {
+					let opened = null;
 					try {
-						dialog = window.ranBoosterOpenDialog(button, form, {
+						opened = window.ranBoosterOpenDialog(button, form, {
 							title:
 								modal.querySelector(
 									'.ran-booster-dialog__title'
@@ -2177,7 +2203,7 @@
 							disablePointerDismissal: true,
 							closeLabel: __('Close', 'ran-booster'),
 							onClose: () => {
-								dialog = null;
+								state.dialog = null;
 								resetCredentialModal(modal);
 								clearAllFieldErrors(form);
 								clearFormSummaryError(
@@ -2187,11 +2213,12 @@
 							},
 						});
 					} catch {
-						dialog = null;
+						opened = null;
 					}
+					state.dialog = opened;
 				}
-				if (!dialog) {
-					inlineTrigger = button;
+				if (!state.dialog) {
+					state.inlineTrigger = button;
 					modal.hidden = false;
 					form.elements['ran_booster[label]']?.focus?.();
 				}
@@ -2600,6 +2627,17 @@
 			updateCredentialFields(modal);
 			updateCredentialSelfDestructFields(modal);
 		} else {
+			const secretLabel = modal.querySelector?.(
+				'.ran-booster-webhook-secret-label'
+			);
+			if (secretLabel?.dataset) {
+				const nextLabel = isEdit
+					? secretLabel.dataset.editLabel
+					: secretLabel.dataset.addLabel;
+				if (nextLabel) {
+					secretLabel.textContent = nextLabel;
+				}
+			}
 			const secretInput = modal.querySelector(
 				'[data-webhook-secret-input]'
 			);

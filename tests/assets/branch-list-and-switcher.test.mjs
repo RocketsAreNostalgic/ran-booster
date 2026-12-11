@@ -814,7 +814,14 @@ test('Option B direct branch switch opens mounted shared Dialog outside form, ga
 	});
 	okEnv.form.dispatchEvent(submitEv);
 	assert.equal(submitEv.defaultPrevented, true);
+	// Direct branch switch preflight keeps trigger focusable via aria-disabled/aria-busy.
+	assert.equal(okEnv.switchBtn.disabled, false);
+	assert.equal(okEnv.switchBtn.getAttribute('aria-disabled'), 'true');
+	assert.equal(okEnv.switchBtn.getAttribute('aria-busy'), 'true');
 	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(okEnv.switchBtn.disabled, false);
+	assert.equal(okEnv.switchBtn.getAttribute('aria-disabled'), null);
+	assert.equal(okEnv.switchBtn.getAttribute('aria-busy'), null);
 
 	assert.equal(okEnv.dialogs.length, 1);
 	assert.equal(
@@ -1387,8 +1394,13 @@ test('repository-picker branch tools discard slow lookup and list responses afte
 
 	listBtn.click();
 	lookupBtn.click();
-	assert.equal(listBtn.disabled, true);
-	assert.equal(lookupBtn.disabled, true);
+	// Branch triggers keep focusability via aria-disabled/aria-busy instead of native disabled.
+	assert.equal(listBtn.disabled, false);
+	assert.equal(listBtn.getAttribute('aria-disabled'), 'true');
+	assert.equal(listBtn.getAttribute('aria-busy'), 'true');
+	assert.equal(lookupBtn.disabled, false);
+	assert.equal(lookupBtn.getAttribute('aria-disabled'), 'true');
+	assert.equal(lookupBtn.getAttribute('aria-busy'), 'true');
 
 	// Repository changes while both requests are still in flight.
 	repoInput.value = 'owner/new-repo';
@@ -1398,8 +1410,12 @@ test('repository-picker branch tools discard slow lookup and list responses afte
 		})
 	);
 	assert.equal(listBtn.disabled, false);
+	assert.equal(listBtn.getAttribute('aria-disabled'), null);
+	assert.equal(listBtn.getAttribute('aria-busy'), null);
 	assert.equal(listBtn.textContent, 'List branches');
 	assert.equal(lookupBtn.disabled, false);
+	assert.equal(lookupBtn.getAttribute('aria-disabled'), null);
+	assert.equal(lookupBtn.getAttribute('aria-busy'), null);
 	assert.equal(lookupBtn.textContent, 'Look up');
 	assert.equal(panel.hidden, true);
 
@@ -1543,7 +1559,14 @@ test('Switch to branch List branches renders tinted names-only list with Default
 	const submitEv = makeEvent('submit', { submitter: listBtn });
 	form.dispatchEvent(submitEv);
 	assert.equal(submitEv.defaultPrevented, true);
+	// Trigger stays focusable via aria-disabled/aria-busy while listing branches.
+	assert.equal(listBtn.disabled, false);
+	assert.equal(listBtn.getAttribute('aria-disabled'), 'true');
+	assert.equal(listBtn.getAttribute('aria-busy'), 'true');
 	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(listBtn.disabled, false);
+	assert.equal(listBtn.getAttribute('aria-disabled'), null);
+	assert.equal(listBtn.getAttribute('aria-busy'), null);
 
 	assert.equal(fetchCalls.length, 1);
 	assert.equal(fetchCalls[0].get('action'), 'ran_booster_branch_return_list');

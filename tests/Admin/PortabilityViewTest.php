@@ -69,6 +69,7 @@ final class PortabilityViewTest extends TestCase {
 		self::assertStringContainsString( 'What do you want to do on this site?', $html );
 		self::assertStringNotContainsString( 'Preview-only beta', $html );
 		self::assertSame( 2, substr_count( $html, 'data-portability-mode=' ) );
+		self::assertSame( 2.0, $xpath->evaluate( 'count(//button[@data-portability-mode][@aria-expanded="false"][not(@aria-pressed)])' ) );
 		self::assertStringContainsString( 'id="ran-booster-portability-export"', $html );
 		self::assertStringContainsString( 'id="ran-booster-portability-import"', $html );
 		self::assertMatchesRegularExpression( '/id="ran-booster-portability-export"[^>]+hidden>/', $html );

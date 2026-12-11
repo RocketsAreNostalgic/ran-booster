@@ -696,6 +696,9 @@ function importFixture(fetchResponse, rowSets = {}, options = {}) {
 		removeAttribute(name) {
 			reviewAttributes.delete(name);
 		},
+		setAttribute(name, value) {
+			reviewAttributes.set(name, String(value));
+		},
 		toggleAttribute(name, force) {
 			if (force) {
 				reviewAttributes.set(name, '');
@@ -1389,7 +1392,7 @@ test('HTMX credential refresh keeps the full review and restores selections afte
 			detail: refreshDetail,
 		});
 		assert.equal(state.review.innerHTML, fullReview);
-		assert.equal(state.review.getAttribute('aria-busy'), '');
+		assert.equal(state.review.getAttribute('aria-busy'), 'true');
 		assert.equal(state.review.classList.contains('is-updating'), true);
 		assert.equal(state.apply.disabled, true);
 		assert.equal(state.rows()[0].choice.disabled, true);
@@ -1453,13 +1456,15 @@ test('failed HTMX credential refresh retains the review and keeps Apply disabled
 		state.listeners.get('root:htmx:beforeRequest')({
 			detail: refreshDetail,
 		});
+		assert.equal(state.review.getAttribute('aria-busy'), 'true');
+		assert.equal(state.rows()[0].choice.disabled, true);
 		state.listeners.get('root:htmx:afterRequest')({
 			detail: { ...refreshDetail, successful: false },
 		});
 
 		assert.equal(state.review.innerHTML, fullReview);
 		assert.equal(state.rows().length, 1);
-		assert.equal(state.rows()[0].choice.disabled, true);
+		assert.equal(state.rows()[0].choice.disabled, false);
 		assert.equal(state.apply.disabled, true);
 		assert.equal(state.reviewError.hidden, false);
 		assert.equal(state.review.getAttribute('aria-busy'), null);

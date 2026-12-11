@@ -415,7 +415,12 @@
 				event.preventDefault();
 				return;
 			}
-			if (event.shiftKey ? stray || current === first : false) {
+			if (
+				event.shiftKey &&
+				(stray ||
+					current === first ||
+					current?.getAttribute?.('role') === 'dialog')
+			) {
 				event.preventDefault();
 				last.focus();
 			} else if (!event.shiftKey && (stray || current === last)) {
@@ -424,10 +429,18 @@
 			}
 		}
 
-		function closeButton() {
-			return (
-				portal.querySelector('[data-wp-ui-dialog-close-icon]') || true
+		// Deprioritize the tooltip-wrapped close icon button so opening a dialog
+		// never pops its tooltip (which would consume the first Escape press).
+		function defaultInitialFocus() {
+			const contentStop = tabStops().find(
+				(node) =>
+					!node.hasAttribute('data-wp-ui-dialog-close-icon') &&
+					!node.hasAttribute('data-wp-ui-overlay-scroll-container')
 			);
+			if (contentStop) {
+				return contentStop;
+			}
+			return portal.querySelector('[role="dialog"]') || true;
 		}
 
 		function finalFocus() {
@@ -561,7 +574,7 @@
 									container: portal,
 								}),
 								initialFocus:
-									options.initialFocus ?? closeButton,
+									options.initialFocus ?? defaultInitialFocus,
 								finalFocus,
 							},
 							createElement(

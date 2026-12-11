@@ -5,6 +5,66 @@
 	let packageLeaveForm;
 	let packageSaveAndCheckSync;
 	const submittedPackageFingerprints = new WeakMap();
+	const liveBoundNodes = new WeakSet();
+	const restoredBoundSelectors = [
+		[
+			'#ran-booster-package-edit-form, #ran-booster-package-create-form',
+			'ranBoosterLeaveGuardBound',
+		],
+		[
+			'#ran-booster-package-edit-form, #ran-booster-package-create-form',
+			'ranBoosterSourceUnsavedGuardBound',
+		],
+		[
+			'#ran-booster-package-edit-form, #ran-booster-package-create-form',
+			'ranBoosterSaveAndCheckBound',
+		],
+		[
+			'.ran-booster-deployment-policy-field',
+			'ranBoosterOperationControlsBound',
+		],
+		['[data-ran-booster-save-and-check]', 'ranBoosterSaveAndCheckBound'],
+		[
+			'[data-ran-booster-readopt-shortcut]',
+			'ranBoosterReadoptShortcutBound',
+		],
+		[
+			'[data-ran-booster-confirmed-package-removal]',
+			'ranBoosterPackageRemovalBound',
+		],
+		[
+			'[data-ran-booster-package-create="1"]',
+			'ranBoosterSourceControlsBound',
+		],
+		['[data-ran-booster-source-controls]', 'ranBoosterSourceTabsBound'],
+		[
+			'[data-ran-booster-ui-disclosure="package-branch-settings"]',
+			'ranBoosterBranchSettingsDisclosureBound',
+		],
+		['[data-ran-booster-bulk-form]', 'ranBoosterBulkControlsBound'],
+	];
+
+	function queryRestoredNodes(selector) {
+		const nodes =
+			typeof document.querySelectorAll === 'function'
+				? Array.from(document.querySelectorAll(selector))
+				: [];
+		if (nodes.length > 0) {
+			return nodes;
+		}
+		const single = document.querySelector?.(selector);
+		return single ? [single] : [];
+	}
+
+	function recordBoundNodes() {
+		restoredBoundSelectors.forEach(function ([selector, flag]) {
+			queryRestoredNodes(selector).forEach(function (node) {
+				if (node?.dataset?.[flag] === 'true') {
+					liveBoundNodes.add(node);
+				}
+			});
+		});
+	}
 
 	document.addEventListener('click', handlePackageReinstallClick, true);
 	document.addEventListener('click', handleDeploymentPolicyFocusClick);
@@ -95,45 +155,16 @@
 		}
 	});
 
-	// History restores replace the form with a clone whose data attributes survive, but listeners do not.
+	// History restores replace DOM subtrees with clones whose data attributes survive, but listeners do not.
 	document.addEventListener('htmx:historyRestore', function () {
-		const form = document.querySelector(
-			'#ran-booster-package-edit-form, #ran-booster-package-create-form'
-		);
-		const restored = Boolean(form && form !== packageLeaveForm);
-		if (restored) {
-			delete form.dataset.ranBoosterLeaveGuardBound;
-			delete form.dataset.ranBoosterSourceUnsavedGuardBound;
-			delete form.dataset.ranBoosterSaveAndCheckBound;
-			document
-				.querySelectorAll?.('.ran-booster-deployment-policy-field')
-				.forEach(function (field) {
-					if (field.dataset) {
-						delete field.dataset.ranBoosterOperationControlsBound;
-					}
-				});
-			document
-				.querySelectorAll?.('[data-ran-booster-save-and-check]')
-				.forEach(function (button) {
-					if (button.dataset) {
-						delete button.dataset.ranBoosterSaveAndCheckBound;
-					}
-				});
-			document
-				.querySelectorAll?.('[data-ran-booster-readopt-shortcut]')
-				.forEach(function (link) {
-					if (link.dataset) {
-						delete link.dataset.ranBoosterReadoptShortcutBound;
-					}
-				});
-		}
-		initPackageLeaveGuard();
-		if (restored) {
-			initPackageOperationControls();
-			initPackageSourceUnsavedGuard();
-			initPackageSaveAndCheck();
-			initReadoptShortcuts();
-		}
+		restoredBoundSelectors.forEach(function ([selector, flag]) {
+			queryRestoredNodes(selector).forEach(function (node) {
+				if (node?.dataset && !liveBoundNodes.has(node)) {
+					delete node.dataset[flag];
+				}
+			});
+		});
+		initPackageAdmin();
 	});
 
 	function consumeAdvancedSettingsOpenRequest() {
@@ -159,6 +190,7 @@
 		initConfirmedPackageRemovals();
 		initReadoptShortcuts();
 		initPackageUpdateProgress();
+		recordBoundNodes();
 	}
 
 	function revealBranchSettingsDisclosure(element) {
@@ -183,10 +215,10 @@
 
 	function initBranchSettingsDisclosure() {
 		document
-			.querySelectorAll(
+			.querySelectorAll?.(
 				'[data-ran-booster-ui-disclosure="package-branch-settings"]'
 			)
-			.forEach(function (host) {
+			?.forEach(function (host) {
 				if (
 					host.dataset?.ranBoosterBranchSettingsDisclosureBound ===
 					'true'
@@ -229,10 +261,10 @@
 				return;
 			}
 			document
-				.querySelectorAll(
+				.querySelectorAll?.(
 					'.ran-booster-package-row__update-form [data-ran-booster-reason-tooltip] [data-ran-booster-update-button]'
 				)
-				.forEach(function (button) {
+				?.forEach(function (button) {
 					if (
 						button.getAttribute('aria-disabled') !== 'true' ||
 						button.getAttribute('aria-busy') === 'true'
@@ -643,8 +675,8 @@
 
 	function initPackageSourceControls() {
 		document
-			.querySelectorAll('[data-ran-booster-package-create="1"]')
-			.forEach(function (form) {
+			.querySelectorAll?.('[data-ran-booster-package-create="1"]')
+			?.forEach(function (form) {
 				if (form.dataset?.ranBoosterSourceControlsBound === 'true') {
 					return;
 				}
@@ -1153,8 +1185,8 @@
 			});
 
 		document
-			.querySelectorAll('[data-ran-booster-source-controls]')
-			.forEach(function (sourceControls) {
+			.querySelectorAll?.('[data-ran-booster-source-controls]')
+			?.forEach(function (sourceControls) {
 				if (
 					sourceControls.dataset?.ranBoosterSourceTabsBound === 'true'
 				) {
@@ -1580,10 +1612,10 @@
 	 */
 	function initPackageMutationForms() {
 		document
-			.querySelectorAll(
+			.querySelectorAll?.(
 				'.ran-booster-admin form[method="post"][data-ran-booster-package-mutation]'
 			)
-			.forEach(function (form) {
+			?.forEach(function (form) {
 				if (form.hasAttribute('data-ran-booster-native-submit')) {
 					return;
 				}
@@ -1735,8 +1767,8 @@
 
 	function initConfirmedPackageRemovals() {
 		document
-			.querySelectorAll('[data-ran-booster-confirmed-package-removal]')
-			.forEach(function (form) {
+			.querySelectorAll?.('[data-ran-booster-confirmed-package-removal]')
+			?.forEach(function (form) {
 				if (form.dataset.ranBoosterPackageRemovalBound === 'true') {
 					return;
 				}
@@ -2126,10 +2158,10 @@
 			);
 		}
 		document
-			.querySelectorAll(
+			.querySelectorAll?.(
 				'[data-ran-booster-package-progress][data-package-source="branch"]'
 			)
-			.forEach(function (row) {
+			?.forEach(function (row) {
 				const id = row.getAttribute('data-attempt-id') || '';
 				const reference =
 					row.getAttribute('data-attempt-reference') || '';

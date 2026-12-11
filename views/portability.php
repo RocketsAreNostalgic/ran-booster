@@ -223,14 +223,14 @@ $portability_migration             = ( static function (): array {
 		<h3 id="ran-booster-portability-mode-heading" class="ran-booster-section__title" tabindex="-1"><?php esc_html_e( 'What do you want to do on this site?', 'ran-booster' ); ?></h3>
 		<div class="ran-booster-portability__mode-options ran-booster-portability__mode-options--<?php echo array() === $portability_migration['modes'] ? 'native' : 'migration'; ?>">
 			<div class="ran-booster-portability__mode-group">
-				<button type="button" class="ran-booster-portability__mode" data-portability-mode="export" aria-controls="ran-booster-portability-export" aria-expanded="false" aria-pressed="false">
+				<button type="button" class="ran-booster-portability__mode" data-portability-mode="export" aria-controls="ran-booster-portability-export" aria-expanded="false">
 					<span class="ran-booster-portability__mode-icon dashicons dashicons-database-export" aria-hidden="true"></span>
 					<span class="ran-booster-portability__mode-text">
 						<span class="ran-booster-portability__mode-title"><?php esc_html_e( 'Create a Blueprint', 'ran-booster' ); ?></span>
 						<span class="ran-booster-portability__mode-description"><?php esc_html_e( 'Capture the packages Booster manages here.', 'ran-booster' ); ?></span>
 					</span>
 				</button>
-				<button type="button" class="ran-booster-portability__mode" data-portability-mode="import" aria-controls="ran-booster-portability-import" aria-expanded="false" aria-pressed="false">
+				<button type="button" class="ran-booster-portability__mode" data-portability-mode="import" aria-controls="ran-booster-portability-import" aria-expanded="false">
 					<span class="ran-booster-portability__mode-icon dashicons dashicons-database-import" aria-hidden="true"></span>
 					<span class="ran-booster-portability__mode-text">
 						<span class="ran-booster-portability__mode-title"><?php esc_html_e( 'Open a Blueprint', 'ran-booster' ); ?></span>

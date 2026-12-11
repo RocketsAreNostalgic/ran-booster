@@ -687,3 +687,138 @@ test('expiry and failure dismiss buttons reveal only when their dismissal config
 	assert.equal(expiry.button.hidden, false);
 	assert.equal(expiry.button.style.display, '');
 });
+
+for (const [kind, mode] of [
+	['credential-expiry', 'dismiss'],
+	['credential-expiry', 'snooze'],
+	['background-failure', 'acknowledge'],
+]) {
+	test(`${kind} ${mode} keeps focus via aria-disabled while pending and hands focus to h1 on removal`, async () => {
+		let resolve;
+		const handlers = {};
+		const heading = {
+			attributes: {},
+			setAttribute(name, value) {
+				this.attributes[name] = value;
+			},
+			focus() {
+				doc.activeElement = this;
+			},
+		};
+		const doc = {
+			activeElement: null,
+			addEventListener(type, callback) {
+				(handlers[type] ||= []).push(callback);
+			},
+			querySelectorAll() {
+				return [];
+			},
+			getElementById() {
+				return null;
+			},
+			querySelector(selector) {
+				return selector === '#wpbody-content h1' ? heading : null;
+			},
+			createElement() {
+				return { dataset: {} };
+			},
+		};
+		const activeButton = {
+			attributes: {},
+			dataset: { ranBoosterNoticePreferenceMode: mode },
+			_disabled: false,
+			get disabled() {
+				return this._disabled;
+			},
+			set disabled(value) {
+				this._disabled = value;
+				if (value && doc.activeElement === this) {
+					doc.activeElement = null;
+				}
+			},
+			getAttribute(name) {
+				return this.attributes[name] ?? null;
+			},
+			setAttribute(name, value) {
+				this.attributes[name] = value;
+			},
+			removeAttribute(name) {
+				delete this.attributes[name];
+			},
+		};
+		const siblingButton = { disabled: false };
+		const notice = {
+			ownerDocument: doc,
+			dataset: {
+				ranBoosterNoticeState: 'signed-state',
+				ranBoosterNoticeScope: 'booster',
+			},
+			removed: false,
+			setAttribute() {},
+			removeAttribute() {},
+			querySelectorAll() {
+				return [activeButton, siblingButton];
+			},
+			querySelector() {
+				return null;
+			},
+			contains(node) {
+				return node === activeButton;
+			},
+			dispatchEvent() {},
+			remove() {
+				this.removed = true;
+			},
+		};
+		activeButton.closest = (selector) =>
+			selector.includes(kind) ? notice : null;
+		const config = {
+			ajaxUrl: '/ajax',
+			action: kind,
+			nonce: 'nonce',
+			errorMessage: 'Failed',
+		};
+		const window = {
+			fetch: () =>
+				new Promise((done) => {
+					resolve = done;
+				}),
+			CustomEvent: class {
+				constructor(type, options) {
+					this.type = type;
+					this.bubbles = options.bubbles;
+				}
+			},
+			ranBoosterCredentialExpiryNotice: config,
+			ranBoosterBackgroundFailureNotice: config,
+		};
+		withAnnounce(window);
+		vm.runInNewContext(source, {
+			window,
+			document: doc,
+			URLSearchParams,
+			WeakSet,
+			Error,
+		});
+
+		doc.activeElement = activeButton;
+		handlers.click[0]({
+			target: { closest: () => activeButton },
+			preventDefault() {},
+			stopImmediatePropagation() {},
+		});
+
+		assert.equal(activeButton.disabled, false);
+		assert.equal(activeButton.getAttribute('aria-disabled'), 'true');
+		assert.equal(siblingButton.disabled, true);
+		assert.equal(doc.activeElement, activeButton);
+
+		resolve({ ok: true, json: async () => ({ success: true }) });
+		await flush();
+
+		assert.equal(notice.removed, true);
+		assert.equal(doc.activeElement, heading);
+		assert.equal(heading.attributes.tabindex, '-1');
+		assert.equal(activeButton.getAttribute('aria-disabled'), null);
+	});
+}

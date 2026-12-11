@@ -87,7 +87,11 @@ function openFragment(mode) {
 		delete globalThis.window;
 	}
 
-	return !flow.hidden && button.getAttribute('aria-pressed') === 'true';
+	return (
+		!flow.hidden &&
+		button.getAttribute('aria-expanded') === 'true' &&
+		button.getAttribute('aria-pressed') === null
+	);
 }
 
 // The same grammar the Transporter view enforces for an add-on mode name.

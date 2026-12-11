@@ -2058,6 +2058,9 @@ final class ReleaseManagementDisplay {
 			<input type="hidden" name="release_id" value="">
 			<input type="hidden" name="release_tag" value="">
 			<input type="hidden" name="release_fingerprint" value="">
+			<input type="hidden" name="release_artifact_identity" value="">
+			<input type="hidden" name="release_artifact_sha256" value="">
+			<input type="hidden" name="release_listing_proof" value="">
 			<input type="hidden" name="ran_booster_release_install_another" value="">
 			<div class="ran-booster-release-status" role="status" aria-live="polite" aria-atomic="true" data-ran-booster-release-status hidden>
 				<div>

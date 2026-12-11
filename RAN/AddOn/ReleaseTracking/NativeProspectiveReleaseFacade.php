@@ -601,11 +601,17 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		string $channel,
 		string $nonce,
 		?string $expected_identifier = null,
-		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL
+		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL,
+		?string $expected_artifact_identity = null,
+		?string $expected_artifact_sha256 = null
 	): ProspectiveReleaseResult {
 		$refusal = $this->admit( 'install_one_shot', $type, $channel, PackageRepositoryRequestResolver::chooses_credential( $repository_request, null ), $nonce, $release_id, $tag, null, $expected_identifier, $initial_policy );
 		if ( null !== $refusal ) {
 			return $refusal;
+		}
+		if ( ( null !== $expected_artifact_identity && '' !== $expected_artifact_identity && 1 !== preg_match( '/\A[^\x00-\x1F\x7F]{1,191}\z/D', $expected_artifact_identity ) )
+			|| ( null !== $expected_artifact_sha256 && '' !== $expected_artifact_sha256 && 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $expected_artifact_sha256 ) ) ) {
+			return $this->refused( $type, 'release_invalid' );
 		}
 		$acquirer = $this->admit_one_shot_install_provider( $repository_request['provider'] ?? null );
 		if ( $acquirer instanceof ProspectiveReleaseResult ) {
@@ -618,7 +624,18 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			return ProspectiveReleaseResult::failure( 'install_failed' );
 		}
 
-		return $this->run_install_one_shot( $acquirer, $type, $decoded, $release_id, $tag, $channel, $expected_identifier, $initial_policy );
+		return $this->run_install_one_shot(
+			$acquirer,
+			$type,
+			$decoded,
+			$release_id,
+			$tag,
+			$channel,
+			$expected_identifier,
+			$initial_policy,
+			$expected_artifact_identity,
+			$expected_artifact_sha256
+		);
 	}
 
 	/**
@@ -689,7 +706,9 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		string $tag,
 		string $channel,
 		?string $expected_identifier,
-		DeploymentPolicy $initial_policy
+		DeploymentPolicy $initial_policy,
+		?string $expected_artifact_identity = null,
+		?string $expected_artifact_sha256 = null
 	): ProspectiveReleaseResult {
 		$descriptor = $this->resolve_install_descriptor( $type, $target );
 		if ( $descriptor instanceof ProspectiveReleaseResult ) {
@@ -717,6 +736,29 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				)
 			);
 			return ProspectiveReleaseResult::failure( 'unable_to_check' );
+		}
+
+		$artifact_identity_mismatch = null !== $expected_artifact_identity
+			&& '' !== $expected_artifact_identity
+			&& ! hash_equals( $expected_artifact_identity, $acquired->inspection->artifact_identity );
+		$artifact_sha256_mismatch   = null !== $expected_artifact_sha256
+			&& '' !== $expected_artifact_sha256
+			&& ! hash_equals( $expected_artifact_sha256, $acquired->inspection->artifact_sha256 );
+		if ( $artifact_identity_mismatch || $artifact_sha256_mismatch ) {
+			try {
+				$discarded = $acquired->artifact->discard();
+			} catch ( Throwable ) {
+				$discarded = false;
+			}
+			if ( ! $discarded ) {
+				BoosterLogger::log(
+					'prospective release artifact cleanup failed',
+					array( 'step' => 'prospective_release_cleanup' )
+				);
+				return $this->refused( $type, 'installation_cleanup_failed' );
+			}
+
+			return $this->refused( $type, 'release_changed' );
 		}
 
 		return $this->finish_install( $type, $descriptor, $acquired->artifact, $tag, $channel, $expected_identifier, $initial_policy, $acquired->inspection, $release_id );

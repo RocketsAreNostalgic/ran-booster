@@ -197,6 +197,9 @@ final readonly class WebhookProcessor {
 		}
 
 		$managed_locators = $this->managed_repository_locators( $provider_code, $repository_id );
+		if ( null === $managed_locators ) {
+			return array();
+		}
 		if ( null !== $payload_repository ) {
 			$matches_managed = false;
 			foreach ( $managed_locators as $managed_locator ) {
@@ -223,24 +226,25 @@ final readonly class WebhookProcessor {
 
 	/**
 	 * Resolve every trusted managed-package repository locator bound to this
-	 * provider and stable repository ID from Core storage.
+	 * provider and stable repository ID from Core storage, preserving exact
+	 * provider locators verbatim and returning null if storage cannot be read.
 	 *
-	 * @return list<string>
+	 * @return list<string>|null
 	 */
-	private function managed_repository_locators( ProviderCode $provider_code, string $repository_id ): array {
+	private function managed_repository_locators( ProviderCode $provider_code, string $repository_id ): ?array {
 		$packages = array();
 		if ( null !== $this->plugins ) {
 			try {
 				$packages = array_merge( $packages, $this->plugins->all_deployment_plugins() );
 			} catch ( Throwable ) {
-				return array();
+				return null;
 			}
 		}
 		if ( null !== $this->themes ) {
 			try {
 				$packages = array_merge( $packages, $this->themes->all_deployment_themes() );
 			} catch ( Throwable ) {
-				return array();
+				return null;
 			}
 		}
 
@@ -253,13 +257,13 @@ final readonly class WebhookProcessor {
 			if ( ! is_string( $managed_id ) || '' === trim( $managed_id ) || ! hash_equals( $managed_id, $repository_id ) ) {
 				continue;
 			}
-			$locator = trim( (string) $package->get_repository(), " \t\n\r\0\x0B/" );
-			if ( '' !== $locator ) {
-				$locators[ strtolower( $locator ) ] = $locator;
+			$locator = (string) $package->get_repository();
+			if ( '' !== trim( $locator ) && ! in_array( $locator, $locators, true ) ) {
+				$locators[] = $locator;
 			}
 		}
 
-		return array_values( $locators );
+		return $locators;
 	}
 
 	/**

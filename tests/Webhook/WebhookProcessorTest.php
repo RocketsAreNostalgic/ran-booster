@@ -1528,19 +1528,116 @@ final class WebhookProcessorTest extends TestCase {
 			);
 			self::assertSame( 0, ( $conflict_store['writes'] )() );
 
-			// 6. Storage read failure while resolving managed locators fails closed for owner-scoped secrets.
+			// 6. Storage read failure while resolving managed locators fails closed for both owner-scoped and repository-pinned secrets, while a successful empty lookup still allows a repository-pinned secret.
 			$failing_plugins = $this->createStub( PluginRepository::class );
 			$failing_plugins->method( 'all_deployment_plugins' )->willThrowException( new RuntimeException( 'database offline' ) );
-			$storage_fail_store = $this->state_store();
+			foreach ( array(
+				'owner secret on storage failure' => $owner_secret,
+				'repo secret on storage failure'  => $repo_secret,
+			) as $label => $secret ) {
+				$storage_fail_store = $this->state_store();
+				self::assertSame(
+					401,
+					$this->processor( $probe( '4001' ), new WebhookProcessorCoordinator(), $materials, $storage_fail_store['store'], array(), $failing_plugins )
+						->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $secret ) ) )
+						->get_status(),
+					$label
+				);
+				self::assertSame( 0, ( $storage_fail_store['writes'] )(), $label );
+			}
+			$empty_plugins = $this->createStub( PluginRepository::class );
+			$empty_plugins->method( 'all_deployment_plugins' )->willReturn( array() );
+			$empty_themes = $this->createStub( ThemeRepository::class );
+			$empty_themes->method( 'all_deployment_themes' )->willReturn( array() );
+			$empty_lookup_store = $this->state_store();
+			self::assertSame(
+				200,
+				$this->processor( $probe( '4001' ), new WebhookProcessorCoordinator(), $materials, $empty_lookup_store['store'], array(), $empty_plugins, $empty_themes )
+					->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $repo_secret ) ) )
+					->get_status()
+			);
+			self::assertSame( 1, ( $empty_lookup_store['writes'] )() );
+
+			// 7. Distinct-case opaque provider locators are preserved verbatim (never lowercased or trimmed) so case-sensitive providers decide equivalence themselves.
+			$case_sensitive_policy = new class() implements ProviderWebhookPolicy {
+				private GitHubWebhookPolicy $inner;
+				/** @var list<string> */
+				public array $seen_locators = array();
+
+				public function __construct() {
+					$this->inner = new GitHubWebhookPolicy();
+				}
+
+				public function get_provider(): ProviderCode {
+					return $this->inner->get_provider();
+				}
+
+				public function get_retained_headers(): array {
+					return $this->inner->get_retained_headers();
+				}
+
+				public function get_signature_header(): string {
+					return $this->inner->get_signature_header();
+				}
+
+				public function normalize_webhook( array $metadata, mixed $secret ): array {
+					return $this->inner->normalize_webhook( $metadata, $secret );
+				}
+
+				public function get_constant_names(): array {
+					return $this->inner->get_constant_names();
+				}
+
+				public function webhook_from_constants( array $constants ): ?array {
+					return $this->inner->webhook_from_constants( $constants );
+				}
+
+				public function authorize_webhook( \RAN\RepositoryProvider\SignedWebhookVerification $verification, string $repository_authority_id, string $repository ): bool {
+					unset( $repository_authority_id );
+					$this->seen_locators[] = $repository;
+					foreach ( $verification->get_profiles() as $profile ) {
+						if ( 'owner' === $profile['scope'] && str_starts_with( $repository, $profile['target'] . '/' ) ) {
+							return true;
+						}
+					}
+					return false;
+				}
+
+				public function repository_target_matches( string $target, string $repository_locator ): bool {
+					return $target === $repository_locator;
+				}
+			};
+			$case_materials        = array(
+				'case_owner' => array(
+					'scope'        => 'owner',
+					'target'       => 'TenantA',
+					'authority_id' => '',
+					'secret'       => $owner_secret,
+				),
+			);
+			$distinct_case_managed = array(
+				array(
+					'repository_id' => '4001',
+					'repository'    => 'TenantA/OpaqueRepo',
+					'type'          => 'plugin',
+				),
+				array(
+					'repository_id' => '4001',
+					'repository'    => 'tenanta/OpaqueRepo',
+					'type'          => 'theme',
+				),
+			);
+			$case_store            = $this->state_store();
 			self::assertSame(
 				401,
-				$this->processor( $probe( '4001' ), new WebhookProcessorCoordinator(), $materials, $storage_fail_store['store'], array(), $failing_plugins )
+				$this->processor( $probe( '4001', 'TenantA/OpaqueRepo', $case_sensitive_policy ), new WebhookProcessorCoordinator(), $case_materials, $case_store['store'], $distinct_case_managed )
 					->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $owner_secret ) ) )
 					->get_status()
 			);
-			self::assertSame( 0, ( $storage_fail_store['writes'] )() );
+			self::assertSame( 0, ( $case_store['writes'] )() );
+			self::assertSame( array( 'TenantA/OpaqueRepo', 'tenanta/OpaqueRepo' ), $case_sensitive_policy->seen_locators );
 
-			// 7. Defensive guard: even if a batch authorize_webhook() call returned true while zero individual profiles authorized, refuse with 401 and write nothing.
+			// 8. Defensive guard: even if a batch authorize_webhook() call returned true while zero individual profiles authorized, refuse with 401 and write nothing.
 			$inconsistent_policy = new class() implements ProviderWebhookPolicy {
 				private GitHubWebhookPolicy $inner;
 

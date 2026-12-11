@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN\Tests\AddOn;
 
 use PHPUnit\Framework\TestCase;
+use RAN\Activity\ActivityStore;
 use RAN\AddOn\Portability\NativePortabilityFacade;
 use RAN\AddOn\Portability\PortabilityApplyResult;
 use RAN\AddOn\Portability\PortabilityCandidate;
@@ -27,6 +28,8 @@ use RAN\Tests\Portability\TemporaryCredentialProvider;
 require_once __DIR__ . '/../Support/PackageOperationGlobalWordPressFunctions.php';
 require_once __DIR__ . '/../Runtime/RuntimeSupportWordPressFunctions.php';
 require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
+require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
+require_once __DIR__ . '/../Activity/InMemoryActivityConnection.php';
 
 final class NativePortabilityFacadeTest extends TestCase {
 
@@ -43,7 +46,7 @@ final class NativePortabilityFacadeTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
-		unset( $GLOBALS['ran_booster_package_mutation_guard_multisite'], $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_test_capability_checks'] );
+		unset( $GLOBALS['ran_booster_package_mutation_guard_multisite'], $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_test_capability_checks'], $GLOBALS['ran_booster_activity_options'] );
 	}
 
 	public function test_core_publishes_the_exact_facade_after_provider_sealing_and_before_dashboard_binding(): void {
@@ -195,12 +198,41 @@ final class NativePortabilityFacadeTest extends TestCase {
 		}
 	}
 
+	public function test_report_failure_records_closed_migrator_cases_and_fails_closed_for_invalid_or_unauthorized_calls(): void {
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$memory                                  = new \RAN\Tests\Activity\InMemoryActivityConnection();
+		$activity                                = new ActivityStore( $memory );
+
+		$facade = $this->facade( true, activity: $activity );
+		self::assertTrue( $facade->report_failure( 'wp-pusher-migrator', 'addon.source_tables_missing' ) );
+		self::assertTrue( $facade->report_failure( 'wp-pusher-migrator', 'addon.source_schema_unsupported' ) );
+		self::assertTrue( $facade->report_failure( 'wp-pusher-migrator', 'addon.source_read_failed', 1146 ) );
+		self::assertFalse( $facade->report_failure( 'wp-pusher-migrator', 'unknown_free_text_reason' ) );
+		self::assertFalse( $facade->report_failure( 'Invalid Slug', 'addon.source_tables_missing' ) );
+		self::assertFalse( $facade->report_failure( 'wp-pusher-migrator', 'addon.source_read_failed', -5 ) );
+
+		// Unauthorized callers and unsupported Multisite runtimes cannot write Activity rows.
+		self::assertFalse( $this->facade( true, false, null, false, false, $activity )->report_failure( 'other-addon', 'addon.source_tables_missing' ) );
+		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = true;
+		self::assertFalse( $facade->report_failure( 'other-addon', 'addon.source_tables_missing' ) );
+		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
+
+		self::assertCount( 3, $memory->rows );
+		self::assertSame( '{"addon_slug":"wp-pusher-migrator","error_code":1146,"reason":"addon.source_read_failed"}', $memory->rows[2]['facts'] );
+
+		// Non-integer SQL error strings are rejected at the PHP type boundary.
+		$this->expectException( \TypeError::class );
+		// @phpstan-ignore argument.type (Negative contract test verifies PHP strict_types rejects raw SQL error strings.)
+		$facade->report_failure( 'wp-pusher-migrator', 'addon.source_read_failed', 'SELECT * FROM wp_wppusher' );
+	}
+
 	private function facade(
 		bool $installed,
 		bool $managed = false,
 		?Plugin $managed_package = null,
 		bool $authorized = true,
-		bool $provider_private = false
+		bool $provider_private = false,
+		?ActivityStore $activity = null
 	): NativePortabilityFacade {
 		$plugins = $this->createStub( PluginRepository::class );
 		$themes  = $this->createStub( ThemeRepository::class );
@@ -233,7 +265,8 @@ final class NativePortabilityFacadeTest extends TestCase {
 			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The Portability authorization callback retains its production callable signature while this fixture selects a controlled result.
 			can_manage: static fn ( string $type, bool $apply ): bool => $authorized,
 			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The Portability authorization callback retains its production callable signature while this fixture selects a controlled result.
-			verify_nonce: static fn ( string $nonce, string $action ): bool => 'valid-nonce' === $nonce
+			verify_nonce: static fn ( string $nonce, string $action ): bool => 'valid-nonce' === $nonce,
+			activity: $activity
 		);
 	}
 

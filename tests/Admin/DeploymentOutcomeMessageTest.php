@@ -393,4 +393,38 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			DeploymentOutcomeMessage::for_package_type_mismatch( 'theme', null )
 		);
 	}
+
+	public function test_addon_failure_reasons_use_core_owned_copy_and_bounded_facts(): void {
+		self::assertSame(
+			'The add-on could not find the expected source plugin database tables.',
+			DeploymentOutcomeMessage::for_activity( 'failed', 'addon.source_tables_missing' )
+		);
+		self::assertSame(
+			'The installed source plugin schema or API version is not supported by this add-on.',
+			DeploymentOutcomeMessage::for_activity( 'failed', 'addon.source_schema_unsupported' )
+		);
+		self::assertSame(
+			'The add-on encountered a database error while reading source plugin records.',
+			DeploymentOutcomeMessage::for_activity( 'failed', 'addon.source_read_failed' )
+		);
+		self::assertSame(
+			array(
+				'Add-on'     => 'wp-pusher-migrator',
+				'Error code' => '1146',
+			),
+			DeploymentOutcomeMessage::activity_facts( '{"addon_slug":"wp-pusher-migrator","error_code":1146,"reason":"addon.source_read_failed"}' )
+		);
+		self::assertSame(
+			array( 'Add-on' => 'unknown' ),
+			DeploymentOutcomeMessage::activity_facts( '{"addon_slug":"unknown"}' )
+		);
+		self::assertSame(
+			array(),
+			DeploymentOutcomeMessage::activity_facts( '{"addon_slug":"Bad Slug","error_code":"SELECT * FROM wp_users"}' )
+		);
+		self::assertSame(
+			array(),
+			DeploymentOutcomeMessage::activity_facts( '{"addon_slug":"ghp-0123456789abcdef","error_code":-1}' )
+		);
+	}
 }

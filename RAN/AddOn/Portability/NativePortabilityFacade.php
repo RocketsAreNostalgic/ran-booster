@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\AddOn\Portability;
 
+use RAN\Activity\ActivityStore;
 use RAN\Admin\CredentialAuthority;
 use RAN\Logging\BoosterLogger;
 use RAN\Portability\PortabilityApplicationService;
@@ -26,7 +27,8 @@ final class NativePortabilityFacade extends PortabilityFacade {
 	public function __construct(
 		private PortabilityApplicationService $application,
 		?callable $can_manage = null,
-		?callable $verify_nonce = null
+		?callable $verify_nonce = null,
+		private ?ActivityStore $activity = null
 	) {
 		$this->can_manage   = null === $can_manage
 			? static fn ( string $type, bool $apply ): bool => current_user_can( 'manage_options' )
@@ -89,7 +91,7 @@ final class NativePortabilityFacade extends PortabilityFacade {
 		}
 
 		// A ran_booster_activity_recorded listener runs after the adoption result is settled, outside its catch.
-		return \RAN\Activity\ActivityStore::announce_after(
+		return ActivityStore::announce_after(
 			function () use ( $candidate, $expected_fingerprint ): PortabilityApplyResult {
 				try {
 					return $this->application->apply_candidate( $candidate, $expected_fingerprint );
@@ -105,6 +107,19 @@ final class NativePortabilityFacade extends PortabilityFacade {
 				}
 			}
 		);
+	}
+
+	public function report_failure( string $addon_slug, string $reason, ?int $error_code = null ): bool {
+		try {
+			if ( ! RuntimeSupport::current()->allows_managed_operations() || ! ( $this->can_manage )( 'plugin', false ) ) {
+				return false;
+			}
+		} catch ( Throwable ) {
+			return false;
+		}
+		$actor = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+
+		return ( $this->activity ?? new ActivityStore() )->record_addon_failure( $addon_slug, $reason, $error_code, $actor );
 	}
 
 	private function authorized(

@@ -39,6 +39,9 @@ final class DeploymentOutcomeMessage {
 			return $unmatched . ' ' . __( 'Repeats within an hour are not listed; turn on debug logging to see them.', 'ran-booster' );
 		}
 		return match ( $reason ) {
+			'addon.source_tables_missing' => __( 'The add-on could not find the expected source plugin database tables.', 'ran-booster' ),
+			'addon.source_schema_unsupported' => __( 'The installed source plugin schema or API version is not supported by this add-on.', 'ran-booster' ),
+			'addon.source_read_failed' => __( 'The add-on encountered a database error while reading source plugin records.', 'ran-booster' ),
 			'blueprint.exported' => __( 'Blueprint exported.', 'ran-booster' ),
 			'diagnostics.partial' => __( 'Diagnostics returned a partial report.', 'ran-booster' ),
 			'diagnostics.passed' => __( 'Diagnostics passed.', 'ran-booster' ),
@@ -93,6 +96,8 @@ final class DeploymentOutcomeMessage {
 		}
 		$details = array();
 		foreach ( array(
+			'addon_slug'                => array( __( 'Add-on', 'ran-booster' ), 'addon_slug' ),
+			'error_code'                => array( __( 'Error code', 'ran-booster' ), 'error_code' ),
 			'plugin_count'              => array( __( 'Plugins', 'ran-booster' ), 'export_count' ),
 			'theme_count'               => array( __( 'Themes', 'ran-booster' ), 'export_count' ),
 			'credential_count'          => array( __( 'Credentials', 'ran-booster' ), 'export_count' ),
@@ -112,16 +117,20 @@ final class DeploymentOutcomeMessage {
 			$date  = 'date' === $allowed && is_string( $value ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/', $value ) ? \DateTimeImmutable::createFromFormat( '!Y-m-d\TH:i:s\Z', $value ) : false;
 			if ( ( 'count' === $allowed && is_int( $value ) && $value >= 0 && $value <= 8 )
 				|| ( 'export_count' === $allowed && is_int( $value ) && $value >= 0 && $value <= 999999 )
+				|| ( 'addon_slug' === $allowed && is_string( $value ) && \RAN\Activity\ActivityStore::valid_addon_slug( $value ) )
+				|| ( 'error_code' === $allowed && is_int( $value ) && $value >= 0 && $value <= 999999 )
 				|| ( 'date' === $allowed && is_string( $value ) && $date instanceof \DateTimeImmutable && $date->format( 'Y-m-d\TH:i:s\Z' ) === $value && 'known' === ( $facts['expiry_state'] ?? null ) )
 				|| ( 'code' === $allowed && is_string( $value ) && 1 === preg_match( '/\A[a-z0-9][a-z0-9_.-]{0,95}\z/', $value ) )
 				|| ( is_array( $allowed ) && is_string( $value ) && in_array( $value, $allowed, true ) ) ) {
-				$details[ $label ] = 'export_count' === $allowed ? self::export_list( (int) $value, $facts[ 'exported_' . str_replace( '_count', 's', $key ) ] ?? null ) : match ( $value ) {
-					'unknown' => __( 'Unknown', 'ran-booster' ), 'known' => __( 'Known', 'ran-booster' ), 'not_reported' => __( 'Not reported', 'ran-booster' ),
-					'succeeded' => __( 'Completed', 'ran-booster' ), 'failed' => __( 'Failed', 'ran-booster' ), 'partial' => __( 'Partially completed', 'ran-booster' ), 'ambiguous' => __( 'Outcome uncertain', 'ran-booster' ),
-					'configured_pending_delivery' => __( 'Configured; delivery not yet verified', 'ran-booster' ), 'verified' => __( 'Verified', 'ran-booster' ), 'unverified' => __( 'Not verified', 'ran-booster' ), 'absent' => __( 'Absent', 'ran-booster' ),
-					'confirmed' => __( 'Confirmed', 'ran-booster' ), 'unconfirmed', 'not_confirmed' => __( 'Not confirmed', 'ran-booster' ),
-					default => (string) $value,
-				};
+				$details[ $label ] = 'export_count' === $allowed
+					? self::export_list( (int) $value, $facts[ 'exported_' . str_replace( '_count', 's', $key ) ] ?? null )
+					: ( ! is_array( $allowed ) ? (string) $value : match ( $value ) {
+						'unknown' => __( 'Unknown', 'ran-booster' ), 'known' => __( 'Known', 'ran-booster' ), 'not_reported' => __( 'Not reported', 'ran-booster' ),
+						'succeeded' => __( 'Completed', 'ran-booster' ), 'failed' => __( 'Failed', 'ran-booster' ), 'partial' => __( 'Partially completed', 'ran-booster' ), 'ambiguous' => __( 'Outcome uncertain', 'ran-booster' ),
+						'configured_pending_delivery' => __( 'Configured; delivery not yet verified', 'ran-booster' ), 'verified' => __( 'Verified', 'ran-booster' ), 'unverified' => __( 'Not verified', 'ran-booster' ), 'absent' => __( 'Absent', 'ran-booster' ),
+						'confirmed' => __( 'Confirmed', 'ran-booster' ), 'unconfirmed', 'not_confirmed' => __( 'Not confirmed', 'ran-booster' ),
+						default => (string) $value,
+					} );
 			}
 		}
 		return $details;

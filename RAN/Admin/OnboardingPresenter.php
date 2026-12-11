@@ -732,6 +732,7 @@ final readonly class OnboardingPresenter {
 			'branch.check'        => __( 'Check branch', 'ran-booster' ),
 			'credential.validate' => __( 'Validate credential', 'ran-booster' ),
 			'diagnostics.run'     => __( 'Run diagnostics', 'ran-booster' ),
+			'addon.report'        => __( 'Add-on report', 'ran-booster' ),
 			'blueprint.export'    => __( 'Blueprint export', 'ran-booster' ),
 			'workflow.assessment' => __( 'Workflow assessment', 'ran-booster' ),
 			'webhook.upsert'      => __( 'Configure webhook', 'ran-booster' ),

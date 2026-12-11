@@ -32,8 +32,11 @@ final class ActivityStore {
 	/** Credentials embedded in a URL, or a credential word followed by a value: refused in any stored text fact. */
 	public const SECRET_SHAPE = CredentialShapedRef::SECRET_SHAPE;
 	/** A vendor token prefix, a Bitbucket token prefix or a run of 32 or more hex digits: refused in each stored name. */
-	public const TOKEN_SHAPE = '/(?<![a-z0-9])(?:' . BoosterLogger::TOKEN_PREFIXES . ')|AT(?:BB|CTT3|ATT3)|[0-9A-Fa-f]{32,}/';
-	private const PURPOSES   = array( 'branch.check', 'release.check', 'workflow.assessment' );
+	public const TOKEN_SHAPE          = '/(?<![a-z0-9])(?:' . BoosterLogger::TOKEN_PREFIXES . ')|AT(?:BB|CTT3|ATT3)|[0-9A-Fa-f]{32,}/';
+	public const ADDON_REPORT_PURPOSE = 'addon.report';
+	/** Closed first-party add-on failure reason codes (#867). */
+	public const ADDON_REPORT_REASONS = array( 'addon.source_tables_missing', 'addon.source_schema_unsupported', 'addon.source_read_failed' );
+	private const PURPOSES            = array( 'branch.check', 'release.check', 'workflow.assessment', self::ADDON_REPORT_PURPOSE );
 	/** Failed deployment reasons that neither show nor clear a failed update. */
 	private const UPDATE_REFUSALS    = array( 'lock_unavailable', 'policy_blocked', 'provider_rate_limited', 'provider_selection_changed', 'source_paused', 'stale_event' );
 	private const DEPLOYMENT_STATES  = array( 'queued', 'running', 'succeeded', 'failed', 'needs_attention' );
@@ -224,6 +227,56 @@ final class ActivityStore {
 			'maximum_rows' => $valid_rows ? $rows : 2000,
 			'maximum_days' => $valid_days ? $days : 30,
 			'source'       => $configured ? 'configured' : 'default',
+		);
+	}
+
+	public static function valid_addon_slug( string $slug ): bool {
+		return 1 === preg_match( '/\A[a-z][a-z0-9-]{0,63}\z/', $slug ) && FailureText::identifier( $slug ) === $slug;
+	}
+
+	/** Record a closed first-party add-on failure in Activity and the bounded debug log (#867). */
+	public function record_addon_failure( string $addon_slug, string $reason, ?int $error_code = null, int $actor = 0 ): bool {
+		if ( ! self::valid_addon_slug( $addon_slug ) || ! in_array( $reason, self::ADDON_REPORT_REASONS, true ) || $actor < 0
+			|| ( null !== $error_code && ( $error_code < 0 || $error_code > 999999 ) ) ) {
+			return false;
+		}
+		$facts = array_filter(
+			array(
+				'addon_slug' => $addon_slug,
+				'reason'     => $reason,
+				'error_code' => $error_code,
+			),
+			static fn ( string|int|null $value ): bool => null !== $value
+		);
+		$log   = array_filter(
+			array(
+				'operation'      => self::ADDON_REPORT_PURPOSE,
+				'source'         => $addon_slug,
+				'outcome_code'   => $reason,
+				'exception_code' => null === $error_code ? null : (string) $error_code,
+			),
+			static fn ( ?string $value ): bool => null !== $value
+		);
+		return self::announce_after(
+			function () use ( $addon_slug, $reason, $actor, $facts, $log ): bool {
+				$id       = $this->begin(
+					'',
+					new ActivityRequest( self::ADDON_REPORT_PURPOSE ),
+					array(
+						'subject_type'     => 'site',
+						'subject_identity' => 'site',
+						'adoption_token'   => null,
+						// Bound per-add-on-and-reason writes to one row per hour via discard_repeated_skip().
+						'context'          => hash( 'sha256', $addon_slug . "\0" . $reason . "\0" . gmdate( 'YmdH' ) ),
+						'purpose'          => self::ADDON_REPORT_PURPOSE,
+						'provenance'       => 'core',
+						'actor'            => $actor,
+					)
+				);
+				$recorded = null !== $id && ! $this->discard_repeated_skip( $id, $reason, 'failed' ) && $this->complete( $id, 'failed', $reason, facts: $facts );
+				BoosterLogger::log( 'Add-on failure reported.', $log );
+				return $recorded;
+			}
 		);
 	}
 
@@ -854,7 +907,7 @@ final class ActivityStore {
 			'latest'      => null,
 			'observation' => null,
 		);
-		if ( ! $this->available() || ! in_array( $purpose, self::PURPOSES, true ) ) {
+		if ( ! $this->available() || self::ADDON_REPORT_PURPOSE === $purpose || ! in_array( $purpose, self::PURPOSES, true ) ) {
 			return $unavailable;
 		}
 		try {
@@ -897,7 +950,7 @@ final class ActivityStore {
 			'available' => false,
 			'record'    => null,
 		);
-		if ( ! $this->available() || ! in_array( $purpose, self::PURPOSES, true ) ) {
+		if ( ! $this->available() || self::ADDON_REPORT_PURPOSE === $purpose || ! in_array( $purpose, self::PURPOSES, true ) ) {
 			return $unavailable;
 		}
 		$where = $this->prepare( 'CAST(subject_type AS BINARY) = CAST(%s AS BINARY) AND subject_identity = %s AND adoption_token = %s AND CAST(purpose AS BINARY) = CAST(%s AS BINARY)', $subject_type, $subject_identity, $adoption_token, $purpose );
@@ -1215,7 +1268,8 @@ final class ActivityStore {
 			|| strlen( $capture['context'] ) > 2048
 			|| ! in_array( $capture['provenance'], array( 'core', 'provider' ), true )
 			|| ( null !== $capture['purpose'] && ! in_array( $capture['purpose'], self::PURPOSES, true ) )
-			|| ( null !== $capture['purpose'] && null === $capture['adoption_token'] )
+			|| ( self::ADDON_REPORT_PURPOSE === $capture['purpose'] && ( 'site' !== $capture['subject_type'] || null !== $capture['adoption_token'] ) )
+			|| ( null !== $capture['purpose'] && self::ADDON_REPORT_PURPOSE !== $capture['purpose'] && null === $capture['adoption_token'] )
 			|| ( $capture['actor'] ?? 0 ) < 0 ) {
 			throw new InvalidArgumentException( 'Invalid activity context.' );
 		}
@@ -1264,6 +1318,9 @@ final class ActivityStore {
 				'deployment_settled_by' => 'runner_throw' === $value,
 				'branch_refusal' => 'target_is_working_copy' === $value,
 				'deployment_outcome' => null === $value || ( is_string( $value ) && 1 === preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/', $value ) ),
+				'addon_slug' => is_string( $value ) && self::valid_addon_slug( $value ),
+				'reason' => is_string( $value ) && in_array( $value, self::ADDON_REPORT_REASONS, true ),
+				'error_code' => is_int( $value ) && $value >= 0 && $value <= 999999,
 				default => null,
 			};
 			if ( null !== $valid ) {

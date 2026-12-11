@@ -72,6 +72,24 @@ final class PrivateLocationCandidateResolver {
 	}
 
 	/**
+	 * Compute the deterministic automatic .ran-booster parent directory for this site.
+	 */
+	public function automatic_storage_base(
+		string $wordpress_root,
+		string $content_dir,
+		string $plugin_dir,
+		?string $document_root = null
+	): ?string {
+		$boundaries = $this->unsafe_boundaries( $wordpress_root, $content_dir, $plugin_dir, $document_root );
+		if ( null === $boundaries ) {
+			return null;
+		}
+		$private_base = $this->automatic_private_base( $boundaries );
+
+		return null === $private_base ? null : $private_base . '/.ran-booster';
+	}
+
+	/**
 	 * Validate an operator-configured location without creating or modifying it.
 	 */
 	public function validate_configured(

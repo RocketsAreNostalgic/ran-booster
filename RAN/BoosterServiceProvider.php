@@ -51,6 +51,7 @@ use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsRuntimeAvailability;
 use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageUnavailable;
+use RAN\Secrets\SiteKeyStore;
 use RAN\Portability\BlueprintArchive;
 use RAN\Portability\PortabilityApplicationService;
 use RAN\PackageRemoval\PackageRemovalGateway;
@@ -146,6 +147,19 @@ final class BoosterServiceProvider {
 						$exception,
 						array( 'step' => 'secrets_sidecar_validation' )
 					);
+				}
+			}
+		);
+
+		add_action(
+			'load-options.php',
+			static function (): void {
+				// Upgrade any legacy plain-base64 site key to its serialized array form before All Settings queries wp_options.
+				try {
+					( new SiteKeyStore() )->load( true );
+				// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- A transient site-key read failure must never break WordPress Settings.
+				} catch ( \Throwable ) {
+					// Fail closed on site-key storage without disrupting unrelated WordPress options screens.
 				}
 			}
 		);

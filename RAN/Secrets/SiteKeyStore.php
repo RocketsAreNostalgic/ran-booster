@@ -123,7 +123,7 @@ class SiteKeyStore {
 		);
 		$state = $this->run_query( $wpdb, $query );
 
-		if ( false === $state['result'] || '' !== $state['last_error'] || ! is_array( $state['rows'] ) ) {
+		if ( false === $state['result'] || $state['has_error'] || ! is_array( $state['rows'] ) ) {
 			throw new RuntimeException( 'The Booster site key could not be read from the database.' );
 		}
 		if ( 0 === $state['result'] && array() === $state['rows'] ) {
@@ -160,7 +160,7 @@ class SiteKeyStore {
 			'off'
 		);
 		$state = $this->run_query( $wpdb, $query );
-		if ( 1 !== $state['result'] || '' !== $state['last_error'] ) {
+		if ( 1 !== $state['result'] || $state['has_error'] ) {
 			return false;
 		}
 
@@ -182,7 +182,7 @@ class SiteKeyStore {
 			self::OPTION_NAME
 		);
 		$state = $this->run_query( $wpdb, $query );
-		if ( 1 !== $state['result'] || '' !== $state['last_error'] || ! is_array( $state['rows'] ) || 1 !== count( $state['rows'] ) ) {
+		if ( 1 !== $state['result'] || $state['has_error'] || ! is_array( $state['rows'] ) || 1 !== count( $state['rows'] ) ) {
 			return null;
 		}
 
@@ -221,7 +221,7 @@ class SiteKeyStore {
 		}
 
 		$query = $wpdb->prepare(
-			'UPDATE %i SET option_value = %s WHERE option_name = %s AND option_value = %s',
+			'UPDATE %i SET option_value = %s WHERE option_name = %s AND CAST(option_value AS BINARY) = CAST(%s AS BINARY)',
 			$wpdb->options,
 			$canonical_encoded,
 			self::OPTION_NAME,
@@ -229,7 +229,7 @@ class SiteKeyStore {
 		);
 		$state = $this->run_query( $wpdb, $query );
 
-		return '' === $state['last_error'] && is_int( $state['result'] ) ? $state['result'] : false;
+		return ! $state['has_error'] && is_int( $state['result'] ) ? $state['result'] : false;
 	}
 
 	protected function delete_stored_value_exact(
@@ -244,13 +244,13 @@ class SiteKeyStore {
 
 		$query = null === $legacy_encoded
 			? $wpdb->prepare(
-				'DELETE FROM %i WHERE option_name = %s AND option_value = %s',
+				'DELETE FROM %i WHERE option_name = %s AND CAST(option_value AS BINARY) = CAST(%s AS BINARY)',
 				$wpdb->options,
 				self::OPTION_NAME,
 				$encoded
 			)
 			: $wpdb->prepare(
-				'DELETE FROM %i WHERE option_name = %s AND option_value IN (%s, %s)',
+				'DELETE FROM %i WHERE option_name = %s AND (CAST(option_value AS BINARY) = CAST(%s AS BINARY) OR CAST(option_value AS BINARY) = CAST(%s AS BINARY))',
 				$wpdb->options,
 				self::OPTION_NAME,
 				$encoded,
@@ -258,7 +258,7 @@ class SiteKeyStore {
 			);
 		$state = $this->run_query( $wpdb, $query );
 
-		return '' === $state['last_error'] && is_int( $state['result'] ) ? $state['result'] : false;
+		return ! $state['has_error'] && is_int( $state['result'] ) ? $state['result'] : false;
 	}
 
 	protected function invalidate_option_cache(): void {
@@ -348,33 +348,58 @@ class SiteKeyStore {
 	}
 
 	/**
-	 * Execute a prepared direct wp_options query and immediately flush wpdb memory.
+	 * Execute a prepared direct wp_options query while suppressing error output
+	 * and scrubbing SAVEQUERIES and wpdb buffers even on failure.
 	 *
 	 * @param \wpdb $wpdb
-	 * @return array{result: int|bool, last_error: string, rows: array<int, mixed>|null}
+	 * @return array{result: int|bool, has_error: bool, rows: array<int, mixed>|null}
 	 */
 	private function run_query( object $wpdb, #[\SensitiveParameter] mixed $query ): array {
 		if ( ! is_string( $query ) || '' === $query ) {
 			return array(
-				'result'     => false,
-				'last_error' => '',
-				'rows'       => null,
+				'result'    => false,
+				'has_error' => false,
+				'rows'      => null,
 			);
 		}
 
-		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Direct SQL keeps the site key out of persistent object caches and distinguishes read failure from absence.
-		$result     = $wpdb->query( $query );
-		$last_error = $wpdb->last_error;
-		$rows       = isset( $wpdb->last_result ) && is_array( $wpdb->last_result ) ? $wpdb->last_result : null;
-		if ( method_exists( $wpdb, 'flush' ) ) {
-			$wpdb->flush();
-		}
+		$suppress_errors      = method_exists( $wpdb, 'suppress_errors' ) ? $wpdb->suppress_errors( ... ) : null;
+		$previous_suppression = null !== $suppress_errors ? (bool) $suppress_errors( true ) : null;
+		$before_queries       = get_object_vars( $wpdb )['queries'] ?? null;
+		$queries_before       = is_array( $before_queries ) ? count( $before_queries ) : 0;
 
-		return array(
-			'result'     => $result,
-			'last_error' => $last_error,
-			'rows'       => $rows,
-		);
+		try {
+			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Direct SQL keeps the site key out of persistent object caches and distinguishes read failure from absence.
+			$result    = $wpdb->query( $query );
+			$has_error = '' !== $wpdb->last_error;
+			$rows      = isset( $wpdb->last_result ) && is_array( $wpdb->last_result ) ? $wpdb->last_result : null;
+
+			return array(
+				'result'    => $result,
+				'has_error' => $has_error,
+				'rows'      => $rows,
+			);
+		} finally {
+			if ( method_exists( $wpdb, 'flush' ) ) {
+				$wpdb->flush();
+			}
+			$vars = get_object_vars( $wpdb );
+			if ( array_key_exists( 'last_query', $vars ) ) {
+				$wpdb->last_query = '';
+			}
+			if ( array_key_exists( 'last_error', $vars ) ) {
+				$wpdb->last_error = '';
+			}
+			if ( array_key_exists( 'last_result', $vars ) && is_array( $vars['last_result'] ) ) {
+				$wpdb->last_result = array();
+			}
+			if ( array_key_exists( 'queries', $vars ) && is_array( $vars['queries'] ) && count( $vars['queries'] ) > $queries_before ) {
+				$wpdb->queries = array_slice( $wpdb->queries, 0, $queries_before );
+			}
+			if ( null !== $previous_suppression && null !== $suppress_errors ) {
+				$suppress_errors( $previous_suppression );
+			}
+		}
 	}
 
 	private function require_raw_key( #[\SensitiveParameter] string $key ): void {

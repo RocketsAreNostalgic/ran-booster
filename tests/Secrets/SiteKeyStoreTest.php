@@ -383,6 +383,153 @@ final class SiteKeyStoreTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
+	public function test_direct_wpdb_queries_suppress_error_printing_and_scrub_savequeries_and_buffers_on_success_and_throw(): void {
+		$database                    = new SyntheticOptionsDatabase();
+		$preexisting_query           = array( 'SELECT 1', 0.001, 'unrelated', 0.0, array() );
+		$database->queries           = array( $preexisting_query );
+		$database->errors_suppressed = false;
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Exercise real SiteKeyStore SQL hygiene against a focused wpdb double.
+		$GLOBALS['wpdb'] = $database;
+
+		$store   = new SiteKeyStore();
+		$created = $store->load_or_create();
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Assert exact base64 key bytes do not remain in wpdb diagnostics.
+		$encoded = base64_encode( $created['key'] );
+
+		self::assertSame( array( $preexisting_query ), $database->queries );
+		self::assertSame( '', $database->last_query );
+		self::assertSame( array(), $database->last_result );
+		self::assertSame( '', $database->last_error );
+		self::assertSame( array(), $database->printed_errors );
+		self::assertFalse( $database->errors_suppressed );
+
+		// DB write error must never print SQL containing the key or leave it in SAVEQUERIES.
+		$database->fail_write_error = 'Duplicate or deadlocked key query';
+		try {
+			$store->delete_exact( $created['key'] );
+			self::fail( 'A failing exact delete must throw.' );
+		} catch ( RuntimeException ) {
+			self::assertSame( array( $preexisting_query ), $database->queries );
+			self::assertSame( '', $database->last_query );
+			self::assertSame( '', $database->last_error );
+			self::assertSame( array(), $database->printed_errors );
+			self::assertFalse( $database->errors_suppressed );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Inspect serialized fixture diagnostics for key leakage.
+			self::assertStringNotContainsString( $encoded, (string) json_encode( $database->queries ) );
+		}
+
+		// A thrown query exception must still scrub SAVEQUERIES, last_query, last_result, and restore suppress_errors.
+		$database->throw_next_query = true;
+		try {
+			$store->delete_exact( $created['key'] );
+			self::fail( 'A thrown database query must propagate.' );
+		} catch ( RuntimeException $exception ) {
+			self::assertSame( 'Synthetic driver failure.', $exception->getMessage() );
+			self::assertSame( array( $preexisting_query ), $database->queries );
+			self::assertSame( '', $database->last_query );
+			self::assertSame( array(), $database->last_result );
+			self::assertSame( '', $database->last_error );
+			self::assertSame( array(), $database->printed_errors );
+			self::assertFalse( $database->errors_suppressed );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Inspect serialized fixture diagnostics for key leakage.
+			self::assertStringNotContainsString( $encoded, (string) json_encode( $database->queries ) );
+		}
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_binary_collation_predicates_prevent_case_colliding_base64_keys_from_matching_on_upgrade_or_delete(): void {
+		$database = new SyntheticOptionsDatabase();
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Exercise case-insensitive MySQL collation against real SiteKeyStore SQL predicates.
+		$GLOBALS['wpdb'] = $database;
+
+		$key_a = self::WINNER;
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Construct two distinct 32-byte keys whose canonical base64 differs only in ASCII case.
+		$b64_a = base64_encode( $key_a );
+		$b64_b = strtolower( $b64_a[0] ) === $b64_a[0]
+			? strtoupper( $b64_a[0] ) . substr( $b64_a, 1 )
+			: strtolower( $b64_a[0] ) . substr( $b64_a, 1 );
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Decode the case-flipped canonical base64 into its distinct 32-byte key.
+		$key_b = base64_decode( $b64_b, true );
+		self::assertIsString( $key_b );
+		self::assertSame( 32, strlen( $key_b ) );
+		self::assertSame( 0, strcasecmp( $b64_a, $b64_b ) );
+		self::assertFalse( hash_equals( $key_a, $key_b ) );
+
+		$store = new SiteKeyStore();
+
+		// 1. Legacy plain-base64 row must not be deleted by a case-colliding key.
+		$database->row = array(
+			'option_value' => $b64_a,
+			'autoload'     => 'off',
+		);
+		self::assertFalse( $store->delete_exact( $key_b ) );
+		self::assertSame( $b64_a, $database->current_row()['option_value'] ?? null );
+
+		// 2. Legacy upgrade UPDATE must not match a case-colliding key either.
+		$prober = new class() extends SiteKeyStore {
+			public function run_upgrade( string $legacy, string $canonical ): int|false {
+				return $this->upgrade_stored_value( $legacy, $canonical );
+			}
+		};
+		self::assertSame( 0, $prober->run_upgrade( $b64_b, self::canonical_serialized( $key_b ) ) );
+		self::assertSame( $b64_a, $database->current_row()['option_value'] ?? null );
+
+		// 3. Genuine load(true) upgrades key_a in place; canonical serialized row still rejects case-colliding delete.
+		self::assertSame( $key_a, $store->load( true ) );
+		self::assertSame( self::canonical_serialized( $key_a ), $database->current_row()['option_value'] ?? null );
+		self::assertFalse( $store->delete_exact( $key_b ) );
+		self::assertSame( self::canonical_serialized( $key_a ), $database->current_row()['option_value'] ?? null );
+
+		// 4. Exact bytewise match deletes key_a cleanly.
+		self::assertTrue( $store->delete_exact( $key_a ) );
+		self::assertNull( $database->current_row() );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_load_options_hook_upgrades_legacy_plain_key_before_all_settings_renders_and_fails_safely(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
+		if ( ! defined( 'ABSPATH' ) ) {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Provide isolated ABSPATH for BoosterServiceProvider registration.
+			define( 'ABSPATH', dirname( __DIR__ ) . '/fixtures/wordpress/' );
+		}
+
+		$database      = new SyntheticOptionsDatabase();
+		$database->row = array(
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Seed legacy plain-base64 key option before wp-admin/options.php loads.
+			'option_value' => base64_encode( self::KEY ),
+			'autoload'     => 'on',
+		);
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Bind synthetic wpdb for real load-options.php hook execution.
+		$GLOBALS['wpdb'] = $database;
+
+		$container = new \RAN\Internal\CoreContainer();
+		$runtime   = new \RAN\Booster( $container );
+		( new \RAN\BoosterServiceProvider() )->register( $container, $runtime, new \stdClass(), 'ran-booster/ran-booster.php' );
+
+		self::assertIsArray( $GLOBALS['wp_filter'] ?? null );
+		self::assertArrayHasKey( 'load-options.php', $GLOBALS['wp_filter'] );
+
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound, WordPress.NamingConventions.ValidHookName.UseUnderscores -- Invoke WordPress's actual All Settings load hook.
+		do_action( 'load-options.php' );
+
+		$upgraded = $database->current_row();
+		self::assertIsArray( $upgraded );
+		self::assertSame( self::canonical_serialized( self::KEY ), $upgraded['option_value'] );
+		self::assertSame( 'off', $upgraded['autoload'] );
+		self::assertSame( array(), $database->queries );
+		self::assertSame( '', $database->last_query );
+
+		// A transient DB read failure on load-options.php must never break WordPress Settings or alter the row.
+		$database->fail_next_read = true;
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound, WordPress.NamingConventions.ValidHookName.UseUnderscores -- Invoke WordPress's actual All Settings load hook under read failure.
+		do_action( 'load-options.php' );
+		self::assertSame( $upgraded, $database->current_row() );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_transient_key_read_failure_and_mismatched_key_preserve_existing_key_and_encrypted_store(): void {
 		$root = sys_get_temp_dir() . '/ran-booster-key-custody-' . bin2hex( random_bytes( 8 ) );
 		$path = $root . '/ran-booster-store.json';
@@ -639,12 +786,26 @@ final class SyntheticOptionsDatabase {
 	public string $last_error = '';
 	public string $last_query = '';
 	/** @var list<object> */
-	public array $last_result       = array();
-	public bool $fail_next_read     = false;
-	public ?string $error_next_read = null;
-	public int $insert_calls        = 0;
-	public int $flushes             = 0;
-	public int $inspections         = 0;
+	public array $last_result = array();
+	/** @var list<array{0: string, 1: float, 2: string, 3: float, 4: array<mixed>}> */
+	public array $queries          = array();
+	public bool $errors_suppressed = false;
+	/** @var list<string> */
+	public array $printed_errors     = array();
+	public bool $fail_next_read      = false;
+	public ?string $error_next_read  = null;
+	public ?string $fail_write_error = null;
+	public bool $throw_next_query    = false;
+	public int $insert_calls         = 0;
+	public int $flushes              = 0;
+	public int $inspections          = 0;
+
+	public function suppress_errors( bool $suppress = true ): bool {
+		$previous                = $this->errors_suppressed;
+		$this->errors_suppressed = $suppress;
+
+		return $previous;
+	}
 
 	public function prepare( string $query, mixed ...$arguments ): string {
 		foreach ( $arguments as $argument ) {
@@ -662,6 +823,12 @@ final class SyntheticOptionsDatabase {
 		$this->last_query  = $query;
 		$this->last_error  = '';
 		$this->last_result = array();
+		$this->queries[]   = array( $query, 0.001, 'SiteKeyStore', 0.0, array() );
+
+		if ( $this->throw_next_query ) {
+			$this->throw_next_query = false;
+			throw new RuntimeException( 'Synthetic driver failure.' );
+		}
 
 		if ( preg_match( '/^SELECT (option_value|autoload) FROM `wp_options` WHERE option_name = \'([^\']+)\'$/', $query, $matches ) === 1
 			&& SiteKeyStore::OPTION_NAME === stripslashes( $matches[2] )
@@ -674,6 +841,9 @@ final class SyntheticOptionsDatabase {
 			if ( null !== $this->error_next_read ) {
 				$this->last_error      = $this->error_next_read;
 				$this->error_next_read = null;
+				if ( ! $this->errors_suppressed ) {
+					$this->printed_errors[] = $this->last_error . ': ' . $query;
+				}
 
 				return false;
 			}
@@ -684,6 +854,16 @@ final class SyntheticOptionsDatabase {
 			$this->last_result = array( (object) array( $column => $this->row[ $column ] ) );
 
 			return 1;
+		}
+
+		if ( null !== $this->fail_write_error ) {
+			$this->last_error       = $this->fail_write_error;
+			$this->fail_write_error = null;
+			if ( ! $this->errors_suppressed ) {
+				$this->printed_errors[] = $this->last_error . ': ' . $query;
+			}
+
+			return false;
 		}
 
 		if ( preg_match( '/^INSERT IGNORE INTO `wp_options` \(option_name, option_value, autoload\) VALUES \(\'([^\']+)\', \'((?:\\\\.|[^\'])*)\', \'([^\']+)\'\)$/', $query, $matches ) === 1
@@ -712,7 +892,7 @@ final class SyntheticOptionsDatabase {
 			return 1;
 		}
 
-		if ( preg_match( '/^UPDATE `wp_options` SET option_value = \'((?:\\\\.|[^\'])*)\' WHERE option_name = \'([^\']+)\' AND option_value = \'((?:\\\\.|[^\'])*)\'$/', $query, $matches ) === 1
+		if ( preg_match( '/^UPDATE `wp_options` SET option_value = \'((?:\\\\.|[^\'])*)\' WHERE option_name = \'([^\']+)\' AND CAST\(option_value AS BINARY\) = CAST\(\'((?:\\\\.|[^\'])*)\' AS BINARY\)$/', $query, $matches ) === 1
 			&& SiteKeyStore::OPTION_NAME === stripslashes( $matches[2] )
 		) {
 			if ( null === $this->row || stripslashes( $matches[3] ) !== $this->row['option_value'] ) {
@@ -723,7 +903,19 @@ final class SyntheticOptionsDatabase {
 			return 1;
 		}
 
-		if ( preg_match( '/^DELETE FROM `wp_options` WHERE option_name = \'([^\']+)\' AND option_value IN \(\'((?:\\\\.|[^\'])*)\', \'((?:\\\\.|[^\'])*)\'\)$/', $query, $matches ) === 1
+		// Simulate MySQL default case-insensitive collation when CAST(... AS BINARY) is omitted.
+		if ( preg_match( '/^UPDATE `wp_options` SET option_value = \'((?:\\\\.|[^\'])*)\' WHERE option_name = \'([^\']+)\' AND option_value = \'((?:\\\\.|[^\'])*)\'$/', $query, $matches ) === 1
+			&& SiteKeyStore::OPTION_NAME === stripslashes( $matches[2] )
+		) {
+			if ( null === $this->row || 0 !== strcasecmp( stripslashes( $matches[3] ), $this->row['option_value'] ) ) {
+				return 0;
+			}
+			$this->row['option_value'] = stripslashes( $matches[1] );
+
+			return 1;
+		}
+
+		if ( preg_match( '/^DELETE FROM `wp_options` WHERE option_name = \'([^\']+)\' AND \(CAST\(option_value AS BINARY\) = CAST\(\'((?:\\\\.|[^\'])*)\' AS BINARY\) OR CAST\(option_value AS BINARY\) = CAST\(\'((?:\\\\.|[^\'])*)\' AS BINARY\)\)$/', $query, $matches ) === 1
 			&& SiteKeyStore::OPTION_NAME === stripslashes( $matches[1] )
 		) {
 			if ( null === $this->row ) {
@@ -731,6 +923,34 @@ final class SyntheticOptionsDatabase {
 			}
 			$allowed = array( stripslashes( $matches[2] ), stripslashes( $matches[3] ) );
 			if ( ! in_array( $this->row['option_value'], $allowed, true ) ) {
+				return 0;
+			}
+			$this->row = null;
+
+			return 1;
+		}
+
+		if ( preg_match( '/^DELETE FROM `wp_options` WHERE option_name = \'([^\']+)\' AND CAST\(option_value AS BINARY\) = CAST\(\'((?:\\\\.|[^\'])*)\' AS BINARY\)$/', $query, $matches ) === 1
+			&& SiteKeyStore::OPTION_NAME === stripslashes( $matches[1] )
+		) {
+			if ( null === $this->row || stripslashes( $matches[2] ) !== $this->row['option_value'] ) {
+				return 0;
+			}
+			$this->row = null;
+
+			return 1;
+		}
+
+		// Simulate MySQL default case-insensitive collation when CAST(... AS BINARY) is omitted.
+		if ( preg_match( '/^DELETE FROM `wp_options` WHERE option_name = \'([^\']+)\' AND option_value IN \(\'((?:\\\\.|[^\'])*)\', \'((?:\\\\.|[^\'])*)\'\)$/', $query, $matches ) === 1
+			&& SiteKeyStore::OPTION_NAME === stripslashes( $matches[1] )
+		) {
+			if ( null === $this->row ) {
+				return 0;
+			}
+			if ( 0 !== strcasecmp( stripslashes( $matches[2] ), $this->row['option_value'] )
+				&& 0 !== strcasecmp( stripslashes( $matches[3] ), $this->row['option_value'] )
+			) {
 				return 0;
 			}
 			$this->row = null;

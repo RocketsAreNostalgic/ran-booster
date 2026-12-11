@@ -736,9 +736,32 @@ class SecretsStorageProvisioner {
 		return $candidates;
 	}
 
+	protected function expected_automatic_storage_base(): ?string {
+		return $this->resolver->automatic_storage_base(
+			$this->wordpress_root(),
+			$this->content_directory(),
+			$this->plugin_directory(),
+			$this->document_root()
+		);
+	}
+
 	private function can_offer_orphaned_storage_reset( SecretsStorageProvisioningResult $status, string $current ): bool {
-		return SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC === $status->path_source()
-			&& null !== $this->automatic_storage_base( $current );
+		if ( SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC !== $status->path_source() ) {
+			return false;
+		}
+		$base          = $this->automatic_storage_base( $current );
+		$expected_base = $this->expected_automatic_storage_base();
+		if ( null === $base || null === $expected_base || ! hash_equals( $expected_base, $base ) ) {
+			return false;
+		}
+
+		try {
+			$config = $this->loaded_wp_config_path( true );
+
+			return null !== $config && $this->writer->has_exclusive_owned_definition( $config, $current );
+		} catch ( Throwable ) {
+			return false;
+		}
 	}
 
 	private function automatic_storage_base( string $current ): ?string {

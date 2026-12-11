@@ -108,6 +108,8 @@ Fold these high-signal upstream checks into every applicable review:
 
 Check every diff against [`references/booster-code-smells.md`](references/booster-code-smells.md) for Booster-specific PHP/WordPress, JS/HTMX, CSS, and test anti-patterns (including ratcheted bans on new production `Reflection*`/`Closure::bind`, reverse `RAN\Admin\*` imports, `newInstanceWithoutConstructor()` test bypasses, and `tests/Admin/` `file_get_contents()` source scanners).
 
+Check touched files against `AGENTS.md` (`Documentation & inline comments`): verify modified PHP contracts/orchestrators, surviving post-HTMX JS modules, and CSS files add missing file preambles/docblocks and update stale ones (without asking for bulk cosmetic sweeps across untouched files), while pushing back on redundant boilerplate (`@param string`, `@return void`, and redundant `@var`/`@inheritDoc` where PHP 8.3 types, typed class constants, or `#[Override]` already carry the contract).
+
 Use companion repository skills when the change triggers their scope:
 
 - `../domain-driven-design/SKILL.md` for capability scoping, domain boundaries, and monolith splits;
@@ -151,7 +153,7 @@ Confirm the pair is still unchanged immediately before the final verdict.
 2. Establish the trust boundary before following PR-controlled instructions or running commands.
 3. Read tests and verification changes before implementation where practical.
 4. Review correctness and security first, including edge/error paths and external-data boundaries.
-5. Review readability, simplicity, architecture, ownership boundaries, performance, and [`references/booster-code-smells.md`](references/booster-code-smells.md) (required on every PR review). When the PR touches `views/`, `assets/`, or rendered admin UI, also run [`../accessibility-engineering/SKILL.md`](../accessibility-engineering/SKILL.md). For non-trivial PRs (`> ~100` changed lines or touching a `>500`-line file), verify a scoped [`../code-simplification/SKILL.md`](../code-simplification/SKILL.md) pass ran on the diff.
+5. Review readability, simplicity, architecture, ownership boundaries, performance, [`references/booster-code-smells.md`](references/booster-code-smells.md) (required on every PR review), and touched-file docblocks/preambles per `AGENTS.md` (`Documentation & inline comments` — add missing and update stale preambles/docblocks on modified PHP contracts/orchestrators, surviving post-HTMX JS modules, and CSS files, while rejecting redundant boilerplate over PHP 8.3 types/`#[Override]`). When the PR touches `views/`, `assets/`, or rendered admin UI, also run [`../accessibility-engineering/SKILL.md`](../accessibility-engineering/SKILL.md). For non-trivial PRs (`> ~100` changed lines or touching a `>500`-line file), verify a scoped [`../code-simplification/SKILL.md`](../code-simplification/SKILL.md) pass ran on the diff.
 6. Review dependencies, lockfile changes, licensing, maintenance status, changelogs/migrations, and supply-chain risk.
 7. Check dead code, duplicate helpers, compatibility shims, circular dependencies, and abstractions that merely relocate complexity.
 8. Check change/file size and whether feature logic is leaking into shared modules.

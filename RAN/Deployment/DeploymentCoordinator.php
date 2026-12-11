@@ -168,7 +168,10 @@ class DeploymentCoordinator {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
 				throw new DeploymentCheckFailure( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, 'The managed package is no longer available.' );
 			}
-			$this->assert_submitted_snapshot( $command, $package );
+			if ( ! PackageSnapshotMatcher::matches_operation( $command, $package ) ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
+				throw new DeploymentCheckFailure( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, 'The managed package changed after this form was opened.' );
+			}
 			$this->assert_branch_source( $package );
 			if ( ! $package->get_deployment_policy()->allows_manual_mutation() ) {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
@@ -224,29 +227,6 @@ class DeploymentCoordinator {
 			'busy'          => count( $admission['busy'] ),
 			'runner_status' => $queued > 0 ? $this->request_worker() : 'not_required',
 		);
-	}
-
-	private function assert_submitted_snapshot( PackageOperation $command, Package $package ): void {
-		if ( ! $command->has_expected_package() ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
-			throw new DeploymentCheckFailure( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, 'The managed package changed after this form was opened.' );
-		}
-		$expected = $command->expected_package;
-		if ( null === AdoptionIdentity::of( $package ) || AdoptionIdentity::of( $package ) !== $expected['adoption_token']
-			|| $package->get_provider_code() !== $expected['provider']
-			|| ! hash_equals( (string) $package->get_provider_repository_id(), (string) $expected['provider_repository_id'] )
-			|| ! hash_equals( (string) $package->get_repository(), (string) $expected['repository'] )
-			|| ! hash_equals( (string) $package->get_branch(), (string) $expected['branch'] )
-			|| ! hash_equals( $package->get_credential_id(), (string) $expected['credential_id'] )
-			|| ! hash_equals( (string) $package->get_subdirectory(), (string) $expected['subdirectory'] )
-			|| (bool) $package->get_private() !== $expected['private']
-			|| ! hash_equals( (string) $package->get_slug(), (string) $expected['package_slug'] )
-			|| $package->get_deployment_policy() !== $expected['deployment_policy']
-			|| $package->get_source() !== $expected['source']
-			|| $package->get_source_revision() !== $expected['source_revision'] ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
-			throw new DeploymentCheckFailure( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, 'The managed package changed after this form was opened.' );
-		}
 	}
 
 	/**

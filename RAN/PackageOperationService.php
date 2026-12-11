@@ -12,6 +12,7 @@ use RAN\Deployment\DeploymentState;
 use RAN\Deployment\DeploymentStorageFailure;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\PackageMutationGuard;
+use RAN\Deployment\PackageSnapshotMatcher;
 use RAN\Deployment\PackageSourceGate;
 use RAN\Logging\BoosterLogger;
 use RAN\PackageRemoval\PackageRemovalService;
@@ -148,9 +149,7 @@ final readonly class PackageOperationService {
 		$package = 'plugin' === $operation->package_type
 			? $this->plugins->installed_plugin_from_file( $identifier )
 			: $this->themes->installed_theme_from_stylesheet( $identifier );
-		if ( $package instanceof Plugin && str_contains( (string) $package->get_identifier(), '/' ) && PackageMutationGuard::is_booster_folder( 'plugin', PackageDirectory::installed_slug( 'plugin', (string) $package->get_identifier() ) ) ) {
-			PackageMutationGuard::assert_plugin_file_allowed( PackageMutationGuard::BOOSTER_PLUGIN_FILE );
-		}
+		PackageMutationGuard::assert_not_booster_plugin( $package );
 		$folder = 'plugin' === $operation->package_type
 			? rtrim( WP_PLUGIN_DIR, '/\\' ) . '/' . PackageDirectory::installed_slug( 'plugin', $identifier )
 			: rtrim( (string) get_theme_root( $identifier ), '/\\' ) . '/' . $identifier;
@@ -388,9 +387,7 @@ final readonly class PackageOperationService {
 			: ( 'plugin' === $operation->package_type
 				? $this->plugins->installed_plugin_from_file( $operation->identifier )
 				: $this->themes->installed_theme_from_stylesheet( $operation->identifier ) );
-		if ( $package instanceof Plugin && str_contains( (string) $package->get_identifier(), '/' ) && PackageMutationGuard::is_booster_folder( 'plugin', PackageDirectory::installed_slug( 'plugin', (string) $package->get_identifier() ) ) ) {
-			PackageMutationGuard::assert_plugin_file_allowed( PackageMutationGuard::BOOSTER_PLUGIN_FILE );
-		}
+		PackageMutationGuard::assert_not_booster_plugin( $package );
 		$folder = PackageDirectory::installed_slug( $operation->package_type, (string) $package->get_identifier() );
 		if ( ! PackageDirectory::installed_folder_matches( $folder, $slug ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; the controller escapes each value when it builds the message.
@@ -429,9 +426,7 @@ final readonly class PackageOperationService {
 		$package    = 'plugin' === $operation->package_type
 			? $this->plugins->installed_plugin_from_file( $identifier )
 			: $this->themes->installed_theme_from_stylesheet( $identifier );
-		if ( $package instanceof Plugin && str_contains( (string) $package->get_identifier(), '/' ) && PackageMutationGuard::is_booster_folder( 'plugin', PackageDirectory::installed_slug( 'plugin', (string) $package->get_identifier() ) ) ) {
-			PackageMutationGuard::assert_plugin_file_allowed( PackageMutationGuard::BOOSTER_PLUGIN_FILE );
-		}
+		PackageMutationGuard::assert_not_booster_plugin( $package );
 		$this->apply_repository( $package, $operation );
 		$package->set_subdirectory( null );
 		$package->set_source( PackageSource::RELEASE_ASSET, 1 );
@@ -608,7 +603,7 @@ final readonly class PackageOperationService {
 	private function edit( PackageOperation $operation, ?array &$committed_edit = null ): array {
 		$identifier = $operation->identifier ?? throw new RuntimeException( 'The package identity is unavailable.' );
 		$existing   = $this->find( $operation->package_type, $identifier );
-		if ( ! $this->matches_expected_package( $operation, $existing ) ) {
+		if ( ! PackageSnapshotMatcher::matches_operation( $operation, $existing ) ) {
 			return array(
 				'status'  => 'conflict',
 				'package' => $existing,
@@ -878,27 +873,6 @@ final readonly class PackageOperationService {
 			'expected_source_revision' => $expected_source_revision,
 			'expected_adoption_token'  => $operation->get_expected_adoption_token(),
 		);
-	}
-
-	private function matches_expected_package( PackageOperation $operation, Package $package ): bool {
-		if ( ! $operation->has_expected_package() ) {
-			return false;
-		}
-		$expected = $operation->expected_package;
-
-		return null !== AdoptionIdentity::of( $package )
-			&& AdoptionIdentity::of( $package ) === $expected['adoption_token']
-			&& $package->get_provider_code() === $expected['provider']
-			&& hash_equals( (string) $package->get_provider_repository_id(), (string) $expected['provider_repository_id'] )
-			&& hash_equals( (string) $package->get_repository(), (string) $expected['repository'] )
-			&& hash_equals( (string) $package->get_branch(), (string) $expected['branch'] )
-			&& hash_equals( $package->get_credential_id(), (string) $expected['credential_id'] )
-			&& hash_equals( (string) $package->get_subdirectory(), (string) $expected['subdirectory'] )
-			&& (bool) $package->get_private() === $expected['private']
-			&& hash_equals( (string) $package->get_slug(), (string) $expected['package_slug'] )
-			&& $package->get_deployment_policy() === $expected['deployment_policy']
-			&& $package->get_source() === $expected['source']
-			&& $package->get_source_revision() === $expected['source_revision'];
 	}
 
 	/**

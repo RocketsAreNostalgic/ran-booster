@@ -136,6 +136,25 @@ The facade never returns `install`. Apply returns `adopted`, `unchanged`,
 repository, branch, subdirectory, credential profile, provider privacy, and
 Disabled policy.
 
+## Closed first-party failure reporting
+
+`PortabilityFacade::report_failure( string $addon_slug, string $reason, mixed $error_code = null ): bool`
+records a bounded site-level `addon.report` failure in Activity and Booster's
+debug logger without accepting free text, raw SQL or provider payloads. Add-ons
+supporting older Portability API 5 hosts should feature-detect the method with
+`method_exists( $portability, 'report_failure' )`.
+
+- `$addon_slug` must be a short lowercase add-on identifier (`[a-z][a-z0-9-]{0,63}`).
+- `$reason` must match Core's closed allowlist: `addon.source_tables_missing`,
+  `addon.source_schema_unsupported`, or `addon.source_read_failed`.
+- `$error_code`, when supplied for a database read error, must be an integer
+  from `0` to `999999` (`null` omits it); non-integer values fail closed even
+  from callers without `declare(strict_types=1)`.
+
+`report_failure()` returns `true` when the Activity row was persisted. It
+returns `false` on validation or authorization refusal, unsupported runtimes,
+best-effort hourly per-add-on-and-reason deduplication, or write failure.
+
 ## Source bridge and operator ownership
 
 Core is source-agnostic. A bridge must own source-version and schema checks,

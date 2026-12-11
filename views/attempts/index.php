@@ -160,6 +160,7 @@ $origin_labels = array(
 					? __( 'Open theme settings', 'ran-booster' )
 					: __( 'Open plugin settings', 'ran-booster' );
 				$activity_label         = match ( $item['operation'] ?? '' ) {
+					'addon.report' => __( 'Add-on report', 'ran-booster' ),
 					'blueprint.export' => __( 'Blueprint export', 'ran-booster' ),
 					'branch.check' => __( 'Branch check', 'ran-booster' ),
 					'release.check' => __( 'Release check', 'ran-booster' ),

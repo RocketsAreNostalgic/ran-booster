@@ -15,7 +15,7 @@ final class LocalTroubleshootingServiceFixture extends LocalTroubleshootingServi
 
 	public bool $multisite                  = false;
 	public bool $file_modifications_allowed = true;
-	public string $php_version              = '8.2.0';
+	public string $php_version              = '8.3.0';
 	public string $wordpress_version        = '7.0.1';
 	public string $filesystem_method        = 'direct';
 	public string $temporary_directory;

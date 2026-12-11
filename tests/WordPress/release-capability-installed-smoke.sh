@@ -52,7 +52,7 @@ if [[ -e "$fixture_target" || -L "$fixture_target" || -e "$plugin_target" || -L 
 	echo 'A disposable release-capability fixture target already exists.' >&2
 	exit 2
 fi
-expected_php="${RAN_BOOSTER_TEST_PHP_VERSION-8.2}"
+expected_php="${RAN_BOOSTER_TEST_PHP_VERSION-8.3}"
 if [[ ! "$expected_php" =~ ^[0-9]+\.[0-9]+$ ]] || ! actual_php="$("$php_bin" -r 'echo PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION;')" || [[ "$actual_php" != "$expected_php" ]]; then
 	echo "The installed release-capability proof requires PHP $expected_php (major.minor)." >&2
 	exit 2

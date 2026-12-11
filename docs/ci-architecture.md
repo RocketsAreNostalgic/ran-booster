@@ -5,7 +5,7 @@ RAN Booster follows the organization-level quality policy while retaining a loca
 The common policy remains:
 - test the exact source revision;
 - use locked dependency manifests;
-- retain PHP 8.2 as the supported floor;
+- retain PHP 8.3 as the supported floor;
 - use pinned third-party Actions and declared toolchain versions;
 - keep project-controlled build/test execution read-only and credential-free;
 - make repository aggregates (`composer check`, `pnpm check`) authoritative for their code surfaces; and

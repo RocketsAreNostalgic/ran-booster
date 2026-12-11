@@ -2593,11 +2593,11 @@ final class RepeatPackageViewTest extends TestCase {
 		);
 
 		$current = $render( array( 'latest' => $record ) + $base );
-		self::assertStringContainsString( '2026-11-01 10:00:00', $current );
+		self::assertStringContainsString( '<time datetime="2026-11-01T10:00:00Z">November 1, 2026 10:00 am</time>', $current );
 		self::assertStringNotContainsString( 'before the latest settings change', $current );
 
 		$earlier = $render( array( 'earlier' => $record ) + $base );
-		self::assertStringContainsString( '2026-11-01 10:00:00', $earlier );
+		self::assertStringContainsString( '<time datetime="2026-11-01T10:00:00Z">November 1, 2026 10:00 am</time>', $earlier );
 		self::assertStringContainsString( '(before the latest settings change)', $earlier );
 
 		$none = $render( $base );
@@ -2652,10 +2652,10 @@ final class RepeatPackageViewTest extends TestCase {
 
 		$disabled = $render( \RAN\Deployment\DeploymentPolicy::DISABLED, \RAN\PackageSource::RELEASE_ASSET, $newer );
 		self::assertStringContainsString( 'Last observed newer release', $disabled );
-		self::assertStringContainsString( '1.2.0, seen 2026-11-01 10:00:00. Not an available update.', $disabled );
+		self::assertStringContainsString( '1.2.0, seen <time datetime="2026-11-01T10:00:00Z">November 1, 2026 10:00 am</time>. Not an available update.', $disabled );
 
-		self::assertStringContainsString( '1.2.0, seen 2026-11-01 10:00:00.', $render( \RAN\Deployment\DeploymentPolicy::DISABLED, \RAN\PackageSource::RELEASE_ASSET, $newer, true ), 'The observation survives a settings save.' );
-		self::assertStringContainsString( '1.2.0-dev, seen 2026-11-01 10:00:00.', $render( \RAN\Deployment\DeploymentPolicy::DISABLED, \RAN\PackageSource::RELEASE_ASSET, '{"relationship":"newer","candidate_version":"1.2.0-dev"}', false, '1.2.0-alpha' ) );
+		self::assertStringContainsString( '1.2.0, seen <time datetime="2026-11-01T10:00:00Z">November 1, 2026 10:00 am</time>.', $render( \RAN\Deployment\DeploymentPolicy::DISABLED, \RAN\PackageSource::RELEASE_ASSET, $newer, true ), 'The observation survives a settings save.' );
+		self::assertStringContainsString( '1.2.0-dev, seen <time datetime="2026-11-01T10:00:00Z">November 1, 2026 10:00 am</time>.', $render( \RAN\Deployment\DeploymentPolicy::DISABLED, \RAN\PackageSource::RELEASE_ASSET, '{"relationship":"newer","candidate_version":"1.2.0-dev"}', false, '1.2.0-alpha' ) );
 		self::assertStringNotContainsString( 'Last observed newer release', $render( \RAN\Deployment\DeploymentPolicy::DISABLED, \RAN\PackageSource::RELEASE_ASSET, '{"relationship":"newer","candidate_version":"1.2.0-alpha"}', false, '1.2.0-dev' ) );
 		self::assertStringNotContainsString( 'Last observed newer release', $render( \RAN\Deployment\DeploymentPolicy::DISABLED, \RAN\PackageSource::RELEASE_ASSET, '{"relationship":"newer","candidate_version":"1.0.0"}', false, '1.0' ) );
 		self::assertStringNotContainsString( 'Last observed newer release', $render( \RAN\Deployment\DeploymentPolicy::DISABLED, \RAN\PackageSource::RELEASE_ASSET, '{"relationship":"newer","candidate_version":"0.0.1"}' ) );

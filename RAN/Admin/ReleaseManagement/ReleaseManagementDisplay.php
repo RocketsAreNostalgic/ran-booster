@@ -746,11 +746,16 @@ final class ReleaseManagementDisplay {
 		if ( null === $timestamp ) {
 			return '';
 		}
-		$checked_on = (string) wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $timestamp );
+		$time_html = \RAN\Admin\PackageStatusProjection::site_time_html(
+			$timestamp,
+			'',
+			static fn ( string $format, int $time ): string|false => wp_date( $format, $time ),
+			static fn ( string $option ): mixed => get_option( $option )
+		);
 
-		return '' !== $checked_on
+		return '' !== $time_html
 			/* translators: %s is the date and time of the last check. */
-			? sprintf( esc_html__( 'Checked %s', 'ran-booster' ), '<time datetime="' . esc_attr( gmdate( 'Y-m-d\TH:i:s\Z', $timestamp ) ) . '">' . esc_html( $checked_on ) . '</time>' )
+			? sprintf( esc_html__( 'Checked %s', 'ran-booster' ), $time_html )
 			: '';
 	}
 

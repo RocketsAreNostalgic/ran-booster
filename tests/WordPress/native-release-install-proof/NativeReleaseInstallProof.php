@@ -25,18 +25,24 @@ final class RAN_Booster_NativeReleaseInstallProof {
 	private string $archive_root;
 
 	public function __construct( private string $kind, private string $scenario ) {
-		$site = getenv( 'RAN_NATIVE_RELEASE_INSTALL_PROOF_SITE' );
-		$root = is_string( $site ) ? realpath( $site ) : false;
+		$site               = getenv( 'RAN_NATIVE_RELEASE_INSTALL_PROOF_SITE' );
+		$root               = is_string( $site ) ? realpath( $site ) : false;
+		$expected_wordpress = getenv( 'RAN_BOOSTER_TEST_WORDPRESS_VERSION' );
+		$expected_wordpress = false === $expected_wordpress ? '7.2' : $expected_wordpress;
+		$expected_php       = getenv( 'RAN_BOOSTER_TEST_PHP_VERSION' );
+		$expected_php       = false === $expected_php ? '8.3' : $expected_php;
 		if ( ! defined( 'WP_CLI' ) || ! WP_CLI || false === $root || realpath( ABSPATH ) !== $root
 			|| realpath( WP_CONTENT_DIR ) !== $root . '/wp-content' || realpath( WP_PLUGIN_DIR ) !== $root . '/wp-content/plugins'
 			|| realpath( get_theme_root() ) !== $root . '/wp-content/themes' || 'http://localhost' !== get_option( 'siteurl' )
 			|| is_link( $root . '/.ran-booster-disposable-test-site' )
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact disposable-site ownership marker before any fixture mutation.
 			|| "RAN Booster disposable test site\n" !== file_get_contents( $root . '/.ran-booster-disposable-test-site' )
-			|| '7.0.3' !== get_bloginfo( 'version' ) || 802 !== PHP_MAJOR_VERSION * 100 + PHP_MINOR_VERSION
+			|| 1 !== preg_match( '/\A[0-9]+\.[0-9]+(?:\.[0-9]+)?\z/D', $expected_wordpress )
+			|| 1 !== preg_match( '/\A[0-9]+\.[0-9]+\z/D', $expected_php )
+			|| get_bloginfo( 'version' ) !== $expected_wordpress || PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION !== $expected_php
 			// The raw stored-row check needs single-site options storage.
 			|| is_multisite() || wp_using_ext_object_cache() ) {
-			throw new RuntimeException( 'Disposable WordPress 7.0.3 / PHP 8.2 identity not established.' );
+			throw new RuntimeException( 'Disposable WordPress ' . $expected_wordpress . ' / PHP ' . $expected_php . ' identity not established.' );
 		}
 		if ( ! in_array( $kind, array( 'plugin', 'theme' ), true ) || ! in_array( $scenario, array( 'current', 'automatic', 'equal', 'older', 'newer', 'prerelease', 'repository-race', 'revision-race', 'mutable', 'assurance', 'disabled', 'active', 'restore', 'restore-newer', 'restore-fail', 'kill-current', 'kill-newer' ), true ) ) {
 			throw new RuntimeException( 'Unknown proof case.' );
@@ -59,7 +65,7 @@ final class RAN_Booster_NativeReleaseInstallProof {
 	}
 
 	private function contents( string $version ): string {
-		return ( 'plugin' === $this->kind ? "<?php\n/*\nPlugin" : '/*' . "\nTheme" ) . ' Name: Native release install proof' . "\nVersion: $version\nRequires at least: 7.0\nRequires PHP: 8.2\nUpdate URI: https://github.com/" . $this->repository . "\n*/\n";
+		return ( 'plugin' === $this->kind ? "<?php\n/*\nPlugin" : '/*' . "\nTheme" ) . ' Name: Native release install proof' . "\nVersion: $version\nRequires at least: 7.0\nRequires PHP: 8.3\nUpdate URI: https://github.com/" . $this->repository . "\n*/\n";
 	}
 
 	private function archive( int $number ): string {

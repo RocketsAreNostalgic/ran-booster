@@ -154,7 +154,7 @@ final class BoosterServiceProvider {
 		add_action(
 			'load-options.php',
 			static function (): void {
-				// Always exclude the site key from generic wp-admin/options.php saves (independent of how action is parsed, including stale All Settings forms) while leaving unrelated options and SiteKeyStore's direct SQL untouched.
+				// Always exclude the site key (case-insensitively to match MySQL wp_options collation) from generic wp-admin/options.php saves while leaving unrelated options and SiteKeyStore's direct SQL untouched.
 				add_filter(
 					'allowed_options',
 					static function ( mixed $allowed_options ): mixed {
@@ -168,7 +168,7 @@ final class BoosterServiceProvider {
 							$allowed_options[ $group ] = array_values(
 								array_filter(
 									$options,
-									static fn ( mixed $option ): bool => ! is_string( $option ) || SiteKeyStore::OPTION_NAME !== trim( $option )
+									static fn ( mixed $option ): bool => ! is_string( $option ) || 0 !== strcasecmp( trim( $option ), SiteKeyStore::OPTION_NAME )
 								)
 							);
 						}
@@ -178,14 +178,12 @@ final class BoosterServiceProvider {
 					PHP_INT_MAX
 				);
 				add_filter(
-					'pre_update_option_' . SiteKeyStore::OPTION_NAME,
-					static function ( mixed $value, mixed $old_value ): mixed {
-						unset( $value );
-
-						return $old_value;
-					},
+					'pre_update_option',
+					static fn ( mixed $value, mixed $option, mixed $old_value ): mixed => is_string( $option ) && 0 === strcasecmp( trim( $option ), SiteKeyStore::OPTION_NAME )
+						? $old_value
+						: $value,
 					PHP_INT_MAX,
-					2
+					3
 				);
 
 				// Upgrade any legacy plain-base64 site key to its serialized array form before All Settings queries wp_options.

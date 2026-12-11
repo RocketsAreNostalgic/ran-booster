@@ -6,7 +6,6 @@ namespace RAN\Tests\Logging;
 
 // Direct local filesystem operations inspect the bounded temporary capture under test.
 
-require_once __DIR__ . '/LoggingWordPressFunctions.php';
 
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;

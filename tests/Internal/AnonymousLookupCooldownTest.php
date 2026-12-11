@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Internal;
 
-require_once __DIR__ . '/AnonymousLookupCooldownWordPressFunctions.php';
-
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\CoversClass;

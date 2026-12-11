@@ -21,11 +21,10 @@ use RAN\WordPress\WordPressUpdaterLock;
 use ReflectionClass;
 use ReflectionProperty;
 
-require_once dirname( __DIR__ ) . '/Support/ProviderCredentialDispatcherWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/FeedbackWordPressFunctions.php';
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/PackageSourceGateWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class SettingsPageTest extends TestCase {
 
@@ -53,8 +52,7 @@ final class SettingsPageTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_general_response_refreshes_only_the_source_notice_from_fresh_policy(): void {
-		require_once dirname( __DIR__ ) . '/Support/BoosterNoticeScopeWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/SourceNoticePreferenceWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_notice_scope_screen'] = null; // admin_init runs before WordPress sets the current screen.
 		$GLOBALS['ran_booster_test_capabilities']   = array( 'manage_options' => true );
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled fresh-option boundary.
@@ -146,9 +144,7 @@ final class SettingsPageTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_general_response_source_notice_tracks_translated_settings_hook_prefix(): void {
-		require_once dirname( __DIR__ ) . '/Support/BoosterNoticeScopeWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/SourceNoticePreferenceWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/PluginPageHooknameWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 		$GLOBALS['ran_booster_test_plugin_page_hookname'] = static fn ( string $slug, string $parent_page ): string => 'ran-booster' === $parent_page ? 'propulseur_page_' . $slug : 'admin_page_' . $slug;
 		$GLOBALS['ran_booster_notice_scope_screen']       = null;
@@ -233,7 +229,7 @@ final class SettingsPageTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_turning_branch_sources_off_clears_cached_update_offers_and_logs_pause(): void {
-		require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$directory = sys_get_temp_dir() . '/ran-booster-settings-log-' . bin2hex( random_bytes( 8 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
 		self::assertTrue( mkdir( $directory, 0700 ) );
@@ -1134,7 +1130,7 @@ final class SettingsPageTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_no_js_numeric_post_rejection_renders_per_field_validity_indicators_and_autofocus(): void {
-		require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_general_preference_raw'] = 'a:0:{}';
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled option boundary for no-JS POST validation proof.
 		$GLOBALS['wpdb'] = new class() {

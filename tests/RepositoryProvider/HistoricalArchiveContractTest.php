@@ -15,7 +15,6 @@ use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\RepositoryReference;
 
-require_once __DIR__ . '/../Support/PackageOperationWordPressFunctions.php';
 
 final class HistoricalArchiveContractTest extends TestCase {
 	public function test_selected_commit_round_trips_without_changing_tracking_or_snapshot_branch(): void {

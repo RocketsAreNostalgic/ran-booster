@@ -4,9 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
-
 use DOMDocument;
 use DOMXPath;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -205,8 +202,7 @@ function wp_unslash( mixed $value ): mixed {
 	return is_string( $value ) ? stripslashes( $value ) : $value;
 }
 
-require_once $repo_root . '/tests/Support/PackageViewWordPressFunctions.php';
-require_once $repo_root . '/tests/Admin/AdminViewWordPressFunctions.php';
+require_once $repo_root . '/tests/Support/WordPressTestStubs.php';
 
 $GLOBALS['ran_booster_package_view_multisite']           = false;
 $GLOBALS['ran_booster_dashboard_test_multisite']         = false;

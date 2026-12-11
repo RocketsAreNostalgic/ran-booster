@@ -11,7 +11,6 @@ use PHPUnit\Framework\TestCase;
 use RAN\Logging\TemporaryDebugCapture;
 use RuntimeException;
 
-require_once __DIR__ . '/LoggingWordPressFunctions.php';
 
 #[CoversClass( TemporaryDebugCapture::class )]
 final class TemporaryDebugCaptureTest extends TestCase {
@@ -127,7 +126,7 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		$capture->start();
 
 		// 1. Concurrent sampled appends: exactly one winner, valid JSON, no .lock sidecar.
-		$sample_code = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Logging/LoggingWordPressFunctions.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2], static fn(): int => (int) $argv[3]); exit($capture->append("concurrent sample", 5) ? 0 : 1);';
+		$sample_code = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Support/WordPressTestStubs.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2], static fn(): int => (int) $argv[3]); exit($capture->append("concurrent sample", 5) ? 0 : 1);';
 		$processes   = array();
 		foreach ( range( 1, 4 ) as $unused ) {
 			$pipes = array();
@@ -147,7 +146,7 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		self::assertFileDoesNotExist( $this->capture_path . '.lock' );
 
 		// 2. Concurrent ordinary appends: all writers succeed without corrupting the JSON document.
-		$append_code = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Logging/LoggingWordPressFunctions.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2], static fn(): int => (int) $argv[3]); exit($capture->append("worker-" . $argv[4]) ? 0 : 1);';
+		$append_code = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Support/WordPressTestStubs.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2], static fn(): int => (int) $argv[3]); exit($capture->append("worker-" . $argv[4]) ? 0 : 1);';
 		$workers     = array();
 		foreach ( range( 1, 6 ) as $worker_id ) {
 			$pipes = array();
@@ -175,7 +174,7 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		$holder = fopen( $this->capture_path, 'r+b' );
 		self::assertIsResource( $holder );
 		self::assertTrue( flock( $holder, LOCK_EX ) );
-		$waiter_code = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Logging/LoggingWordPressFunctions.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2]); fwrite(STDOUT, "ready\n"); fflush(STDOUT); exit($capture->delete() ? 0 : 1);';
+		$waiter_code = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Support/WordPressTestStubs.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2]); fwrite(STDOUT, "ready\n"); fflush(STDOUT); exit($capture->delete() ? 0 : 1);';
 		$pipes       = array();
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Independent PHP worker exercises concurrent delete() against a held lock.
 		$waiter = proc_open(
@@ -207,7 +206,7 @@ final class TemporaryDebugCaptureTest extends TestCase {
 
 		// 2. Multi-process racing deletes: exactly one returns true, losers return false with no warnings or exceptions.
 		$capture->start();
-		$delete_code = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Logging/LoggingWordPressFunctions.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2]); exit($capture->delete() ? 0 : 1);';
+		$delete_code = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Support/WordPressTestStubs.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2]); exit($capture->delete() ? 0 : 1);';
 		$workers     = array();
 		foreach ( range( 1, 5 ) as $unused ) {
 			$worker_pipes = array();
@@ -252,7 +251,7 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		$holder = fopen( $this->capture_path, 'r+b' );
 		self::assertIsResource( $holder );
 		self::assertTrue( flock( $holder, LOCK_EX ) );
-		$delete_waiter = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Logging/LoggingWordPressFunctions.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2]); fwrite(STDOUT, "ready\n"); fflush(STDOUT); exit($capture->delete() ? 0 : 1);';
+		$delete_waiter = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Support/WordPressTestStubs.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2]); fwrite(STDOUT, "ready\n"); fflush(STDOUT); exit($capture->delete() ? 0 : 1);';
 		$pipes         = array();
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Independent worker exercises vanished-inode delete() race.
 		$waiter = proc_open(
@@ -292,7 +291,7 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		$holder = fopen( $this->capture_path, 'r+b' );
 		self::assertIsResource( $holder );
 		self::assertTrue( flock( $holder, LOCK_EX ) );
-		$stop_waiter = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Logging/LoggingWordPressFunctions.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2], static fn(): int => (int) $argv[3]); fwrite(STDOUT, "ready\n"); fflush(STDOUT); $s = $capture->stop(); fwrite(STDOUT, $s["state"] . "\n");';
+		$stop_waiter = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Support/WordPressTestStubs.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2], static fn(): int => (int) $argv[3]); fwrite(STDOUT, "ready\n"); fflush(STDOUT); $s = $capture->stop(); fwrite(STDOUT, $s["state"] . "\n");';
 		$pipes       = array();
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Independent worker exercises vanished-inode stop() race.
 		$waiter = proc_open(
@@ -328,7 +327,7 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		$holder = fopen( $this->capture_path, 'r+b' );
 		self::assertIsResource( $holder );
 		self::assertTrue( flock( $holder, LOCK_EX ) );
-		$start_waiter = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Logging/LoggingWordPressFunctions.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2], static fn(): int => (int) $argv[3]); fwrite(STDOUT, "ready\n"); fflush(STDOUT); $s = $capture->start(); fwrite(STDOUT, $s["state"] . "\n");';
+		$start_waiter = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Support/WordPressTestStubs.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2], static fn(): int => (int) $argv[3]); fwrite(STDOUT, "ready\n"); fflush(STDOUT); $s = $capture->start(); fwrite(STDOUT, $s["state"] . "\n");';
 		$pipes        = array();
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Independent worker exercises vanished-inode start() retry.
 		$waiter = proc_open(
@@ -372,7 +371,7 @@ final class TemporaryDebugCaptureTest extends TestCase {
 			self::assertIsResource( $holder );
 			self::assertTrue( flock( $holder, LOCK_EX ) );
 			$symlink_waiter = sprintf(
-				'require $argv[1]; require dirname($argv[1], 2) . "/tests/Logging/LoggingWordPressFunctions.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2], static fn(): int => (int) $argv[3]); fwrite(STDOUT, "ready\n"); fflush(STDOUT); try { $capture->%s(); exit(0); } catch (\RuntimeException $e) { fwrite(STDOUT, $e->getMessage()); exit(2); }',
+				'require $argv[1]; require dirname($argv[1], 2) . "/tests/Support/WordPressTestStubs.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2], static fn(): int => (int) $argv[3]); fwrite(STDOUT, "ready\n"); fflush(STDOUT); try { $capture->%s(); exit(0); } catch (\RuntimeException $e) { fwrite(STDOUT, $e->getMessage()); exit(2); }',
 				$method
 			);
 			$pipes          = array();
@@ -414,7 +413,7 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		$capture  = $this->capture();
 		$capture->start();
 
-		$stress_code = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Logging/LoggingWordPressFunctions.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2], static fn(): int => (int) $argv[3]); $id = (int) $argv[4]; for ($i = 0; $i < 40; ++$i) { $op = ($id + $i) % 5; if (0 === $op) { $capture->start(); } elseif (1 === $op) { $capture->delete(); } elseif (2 === $op) { $capture->append("stress-" . $id . "-" . $i); } elseif (3 === $op) { $capture->stop(); } else { $s = $capture->snapshot(); if (!in_array($s["state"], array("active", "retained", "inactive"), true)) { fwrite(STDERR, "unexpected-state:" . $s["state"] . "\n"); exit(3); } } } exit(0);';
+		$stress_code = 'require $argv[1]; require dirname($argv[1], 2) . "/tests/Support/WordPressTestStubs.php"; $capture = new \RAN\Logging\TemporaryDebugCapture($argv[2], static fn(): int => (int) $argv[3]); $id = (int) $argv[4]; for ($i = 0; $i < 40; ++$i) { $op = ($id + $i) % 5; if (0 === $op) { $capture->start(); } elseif (1 === $op) { $capture->delete(); } elseif (2 === $op) { $capture->append("stress-" . $id . "-" . $i); } elseif (3 === $op) { $capture->stop(); } else { $s = $capture->snapshot(); if (!in_array($s["state"], array("active", "retained", "inactive"), true)) { fwrite(STDERR, "unexpected-state:" . $s["state"] . "\n"); exit(3); } } } exit(0);';
 		$workers     = array();
 		foreach ( range( 1, 8 ) as $worker_id ) {
 			$pipes = array();

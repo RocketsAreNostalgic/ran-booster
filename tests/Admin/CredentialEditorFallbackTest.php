@@ -12,8 +12,6 @@ use RAN\Dashboard;
 use ReflectionClass;
 use ReflectionMethod;
 
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
 
 final class CredentialEditorFallbackTest extends TestCase {
 

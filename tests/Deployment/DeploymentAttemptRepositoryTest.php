@@ -24,7 +24,8 @@ use RAN\Storage\DatabaseLifecycleFailure;
 require_once __DIR__ . '/AttemptRepositoryDatabase.php';
 require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
 require_once __DIR__ . '/../Activity/ActivityConnection.php';
-require_once __DIR__ . '/../Logging/LoggingWordPressFunctions.php';
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class DeploymentAttemptRepositoryTest extends TestCase {
 	private AttemptRepositoryDatabase $database;

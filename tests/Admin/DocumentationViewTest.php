@@ -8,8 +8,6 @@ use PHPUnit\Framework\TestCase;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderMetadata;
 
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
-require_once __DIR__ . '/../Support/DocumentationHookWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/RAN/Admin/DocumentationHookRenderer.php';
 
 final class DocumentationViewTest extends TestCase {

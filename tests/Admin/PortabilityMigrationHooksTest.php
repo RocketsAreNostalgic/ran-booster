@@ -24,7 +24,7 @@ final class PortabilityMigrationHooksTest extends TestCase {
 		// Only this test's own process loads the doubles: the plugin API first, so the view dispatches through a WP_Hook as WordPress does.
 		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
 		require_once dirname( __DIR__ ) . '/Support/WPHTMLTagProcessor.php';
-		require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 	}
 
 	public function test_without_a_migrator_the_chooser_links_to_extensions_in_one_row_of_three(): void {

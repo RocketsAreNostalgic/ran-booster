@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
 require_once __DIR__ . '/ReleaseManagement/Support/ReleaseManagementWordPressFunctions.php';
 require_once __DIR__ . '/ReleaseManagement/Support/ReleaseManagementFixtures.php';
 
@@ -333,7 +332,7 @@ namespace {
 
 	require_once $repo_root . '/vendor/autoload.php';
 	require_once $repo_root . '/tests/Support/PackageSourceGateWordPressFunctions.php';
-	require_once $repo_root . '/tests/Support/PackageViewWordPressFunctions.php';
+	require_once $repo_root . '/tests/Support/WordPressTestStubs.php';
 
 	$make_projection = static function ( string $source ) use ( $identifier ): \RAN\Admin\PackageDisplayProjection {
 		return new class( $source, $identifier ) implements \RAN\Admin\PackageDisplayProjection {

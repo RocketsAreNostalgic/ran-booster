@@ -8,6 +8,7 @@ use PhpParser\Node;
 use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
+use PhpParser\NodeVisitor\ParentConnectingVisitor;
 use PhpParser\ParserFactory;
 
 require dirname( __DIR__ ) . '/vendor/autoload.php';
@@ -34,16 +35,147 @@ $ran_booster_analysis_status = ( static function (): int {
 	if ( ! in_array( $arguments, array( array(), array( '--list-batch' ) ), true ) || array() === $files ) {
 		return 2;
 	}
-	$parser     = ( new ParserFactory() )->createForNewestSupportedVersion();
-	$finder     = new NodeFinder();
-	$candidates = array_fill_keys( $profiles['phpstan-development.neon'] ?? array(), true );
-	$classes    = array();
-	foreach ( $files as $file ) {
+	$parser       = ( new ParserFactory() )->createForNewestSupportedVersion();
+	$finder       = new NodeFinder();
+	$candidates   = array_fill_keys( $profiles['phpstan-development.neon'] ?? array(), true );
+	$classes      = array();
+	$direct_nodes = static function ( array $stmts ): array {
+		$collected = array();
+		$walk      = static function ( Node $node ) use ( &$collected, &$walk ): void {
+			$collected[] = $node;
+			foreach ( $node->getSubNodeNames() as $sub_name ) {
+				$sub = $node->$sub_name;
+				if ( $sub instanceof Node ) {
+					if ( $sub instanceof Node\FunctionLike || $sub instanceof Node\Stmt\ClassLike ) {
+						if ( $sub instanceof Node\Expr\Closure ) {
+							foreach ( $sub->uses as $use ) {
+								$collected[] = $use;
+							}
+						}
+						continue;
+					}
+					$walk( $sub );
+				} elseif ( is_array( $sub ) ) {
+					foreach ( $sub as $item ) {
+						if ( ! $item instanceof Node ) {
+							continue;
+						}
+						if ( $item instanceof Node\FunctionLike || $item instanceof Node\Stmt\ClassLike ) {
+							if ( $item instanceof Node\Expr\Closure ) {
+								foreach ( $item->uses as $use ) {
+									$collected[] = $use;
+								}
+							}
+							continue;
+						}
+						$walk( $item );
+					}
+				}
+			}
+		};
+		foreach ( $stmts as $stmt ) {
+			if ( $stmt instanceof Node ) {
+				$walk( $stmt );
+			}
+		}
+		return $collected;
+	};
+	/**
+	 * Fail-closed check: return true ONLY when a dynamic FuncCall is provably a Closure invocation
+	 * that cannot resolve to define()/class_alias(). Every indirect, array-element, property, method,
+	 * callable-typed, or potentially mutated callable returns false so its file stays isolated.
+	 */
+	$is_safe_closure_call = static function ( Node\Expr\FuncCall $call ) use ( $direct_nodes ): bool {
+		if ( $call->name instanceof Node\Expr\Closure || $call->name instanceof Node\Expr\ArrowFunction ) {
+			return true;
+		}
+		if ( ! $call->name instanceof Node\Expr\Variable || ! is_string( $call->name->name ) ) {
+			return false;
+		}
+		$enclosing    = null;
+		$inside_class = false;
+		$parent       = $call->getAttribute( 'parent' );
+		while ( $parent instanceof Node ) {
+			if ( null === $enclosing && $parent instanceof Node\FunctionLike ) {
+				$enclosing = $parent;
+			}
+			if ( $parent instanceof Node\Stmt\ClassLike ) {
+				$inside_class = true;
+				break;
+			}
+			$parent = $parent->getAttribute( 'parent' );
+		}
+		if ( ! $inside_class || ! $enclosing instanceof Node\FunctionLike ) {
+			return false;
+		}
+		$body = $enclosing instanceof Node\Expr\ArrowFunction ? array( $enclosing->expr ) : $enclosing->getStmts();
+		if ( ! is_array( $body ) ) {
+			return false;
+		}
+		$target           = $call->name->name;
+		$is_any_param     = false;
+		$is_closure_param = false;
+		foreach ( $enclosing->getParams() as $param ) {
+			if ( $param->var instanceof Node\Expr\Variable && $param->var->name === $target ) {
+				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- PhpParser owns the Param::$byRef property.
+				if ( $param->byRef ) {
+					return false;
+				}
+				$is_any_param = true;
+				$type         = $param->type instanceof Node\NullableType ? $param->type->type : $param->type;
+				if ( $type instanceof Node\Name && 'closure' === strtolower( $type->toString() ) ) {
+					$is_closure_param = true;
+				}
+			}
+		}
+		if ( $is_any_param && ! $is_closure_param ) {
+			return false;
+		}
+		$closure_assigns = 0;
+		foreach ( $direct_nodes( $body ) as $node ) {
+			if ( $node instanceof Node\Expr\Include_ || $node instanceof Node\Expr\Eval_ ) {
+				return false;
+			}
+			if ( $node instanceof Node\Expr\FuncCall
+				&& $node->name instanceof Node\Name
+				&& 1 === preg_match( '/(?:^|\\\\)extract$/i', $node->name->toString() ) ) {
+				return false;
+			}
+			if ( $node instanceof Node\ClosureUse && $node->var->name === $target ) {
+				return false;
+			}
+			if ( ! $node instanceof Node\Expr\Variable ) {
+				continue;
+			}
+			if ( ! is_string( $node->name ) ) {
+				return false;
+			}
+			if ( $node->name !== $target ) {
+				continue;
+			}
+			// Positive allowlist: every occurrence of $target in the enclosing scope may ONLY invoke it or assign a closure literal.
+			// Any reference-bearing or aliasing context ([&$cb], AssignRef, Foreach_, Return_, Arg, Global_, Static_, Catch_, List_, etc.) fails closed.
+			$node_parent = $node->getAttribute( 'parent' );
+			if ( $node_parent instanceof Node\Expr\FuncCall && $node_parent->name === $node ) {
+				continue;
+			}
+			if ( $node_parent instanceof Node\Expr\Assign
+				&& $node_parent->var === $node
+				&& ! $is_closure_param
+				&& ( $node_parent->expr instanceof Node\Expr\Closure || $node_parent->expr instanceof Node\Expr\ArrowFunction ) ) {
+				++$closure_assigns;
+				continue;
+			}
+			return false;
+		}
+		return $is_closure_param || $closure_assigns > 0;
+	};
+	foreach ( $profiles['phpstan-development.neon'] ?? array() as $file ) {
 		// Parse declarations without loading executable fixture code or trusting an analysis result cache.
 		try {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read discovered maintained source only for the conservative execution partition.
 			$nodes     = $parser->parse( (string) file_get_contents( $file ) ) ?? array();
-			$traverser = new NodeTraverser( new NameResolver() );
+			$traverser = new NodeTraverser( new NameResolver(), new ParentConnectingVisitor() );
 			$nodes     = $traverser->traverse( $nodes );
 		} catch ( PhpParserError ) {
 			// Leave files with parse or name-resolution errors isolated so PHPStan reports the failure directly.
@@ -71,8 +203,12 @@ $ran_booster_analysis_status = ( static function (): int {
 					unset( $candidates[ $file ] );
 				}
 			} elseif ( $node instanceof Node\Expr\FuncCall ) {
-				// Aliases are resolved above. Dynamic calls retain their original isolated world.
-				if ( ! $node->name instanceof Node\Name || preg_match( '/(?:^|\\\\)(?:define|class_alias)$/i', $node->name->toString() ) ) {
+				// Aliases are resolved above. Defining calls and non-provably-closure dynamic calls retain their isolated world.
+				if ( $node->name instanceof Node\Name ) {
+					if ( preg_match( '/(?:^|\\\\)(?:define|class_alias)$/i', $node->name->toString() ) ) {
+						unset( $candidates[ $file ] );
+					}
+				} elseif ( ! $is_safe_closure_call( $node ) ) {
 					unset( $candidates[ $file ] );
 				}
 			} else {
@@ -90,9 +226,9 @@ $ran_booster_analysis_status = ( static function (): int {
 			}
 		}
 	}
-	$batch = array_keys( $candidates );
+	$batch = array_values( array_filter( $profiles['phpstan-development.neon'] ?? array(), static fn( string $file ): bool => isset( $candidates[ $file ] ) ) );
 	if ( array( '--list-batch' ) === $arguments ) {
-		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Emit the actual batch for independent coverage and isolation controls.
+		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Emit the actual development batch for independent coverage and isolation controls.
 		echo json_encode( $batch, JSON_THROW_ON_ERROR ) . "\n";
 		return 0;
 	}
@@ -113,9 +249,10 @@ $ran_booster_analysis_status = ( static function (): int {
 	}
 	$all = array();
 	foreach ( $profiles as $profile => $selected ) {
-		$groups = array_map( static fn( string $file ): array => array( $file ), array_values( array_diff( $selected, $batch ) ) );
-		if ( 'phpstan-development.neon' === $profile && array() !== $batch ) {
-			array_unshift( $groups, $batch );
+		$batched = 'phpstan-development.neon' === $profile ? $batch : array();
+		$groups  = array_map( static fn( string $file ): array => array( $file ), array_values( array_diff( $selected, $batched ) ) );
+		if ( array() !== $batched ) {
+			array_unshift( $groups, $batched );
 		}
 		foreach ( $groups as $group ) {
 			$all[] = array( $profile, $group );

@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace RAN\Tests\Deployment;
 
 require_once __DIR__ . '/DeploymentWorkerPhpFunctions.php';
-require_once dirname( __DIR__ ) . '/Logging/LoggingWordPressFunctions.php';
 require_once __DIR__ . '/WordPressWorkerWakeupCron.php';
-require_once __DIR__ . '/WordPressWorkerWakeupWordPressFunctions.php';
 require_once __DIR__ . '/AttemptRepositoryDatabase.php';
 require_once dirname( __DIR__ ) . '/Portability/WpPusherCoexistenceWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';

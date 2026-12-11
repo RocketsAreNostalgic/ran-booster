@@ -54,7 +54,7 @@ final class ModalLocalisationTest extends TestCase {
 		self::assertStringContainsString( 'id="ran-booster-access-modal-title" class="ran-booster-dialog__title">Ajouter un identifiant de depot</h2>', $html );
 		self::assertStringContainsString( 'id="ran-booster-webhook-modal-title" class="ran-booster-dialog__title">Ajouter un secret webhook</h2>', $html );
 		self::assertSame( 0, substr_count( $html, 'role="dialog"' ) );
-		self::assertSame( 3, substr_count( $html, 'data-dialog-footer' ) );
+		self::assertSame( 4, substr_count( $html, 'data-dialog-footer' ) );
 		self::assertStringContainsString( '>Etiquette (requis) <input id="ran-booster-access-label" type="text" name="ran_booster[label]"', $html );
 		self::assertStringContainsString( 'placeholder="p. ex. acces de deploiement"', $html );
 		self::assertStringContainsString( 'placeholder="p. ex. webhooks d’organisation"', $html );
@@ -81,14 +81,16 @@ final class ModalLocalisationTest extends TestCase {
 		self::assertStringContainsString( 'id="ran-booster-access-modal-title"', $html );
 		self::assertStringContainsString( 'data-delete-credential-label', $html );
 		self::assertStringContainsString( 'name="ran_booster[action]" value="save-access-profile"', $html );
+		self::assertStringContainsString( 'name="ran_booster[action]" value="swap-access-profile"', $html );
 		self::assertStringContainsString( 'name="ran_booster[action]" value="delete-access-profile"', $html );
 		self::assertStringContainsString( 'name="ran_booster[action]" value="save-webhook-profile"', $html );
-		self::assertSame( 3, substr_count( $html, 'name="_wpnonce" value="ran-booster-save-secrets"' ) );
+		self::assertSame( 4, substr_count( $html, 'name="_wpnonce" value="ran-booster-save-secrets"' ) );
 		self::assertStringContainsString( 'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:save-access-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"', $html );
+		self::assertStringContainsString( 'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:swap-access-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"', $html );
 		self::assertStringContainsString( 'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:delete-access-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"', $html );
 		self::assertStringContainsString( 'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:save-webhook-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"', $html );
-		self::assertSame( 3, substr_count( $html, 'hx-target="#ran-booster-provider-profile-region"' ) );
-		self::assertSame( 3, substr_count( $html, 'hx-sync="this:drop"' ) );
+		self::assertSame( 4, substr_count( $html, 'hx-target="#ran-booster-provider-profile-region"' ) );
+		self::assertSame( 4, substr_count( $html, 'hx-sync="this:drop"' ) );
 	}
 
 	private function render_modals(): string {

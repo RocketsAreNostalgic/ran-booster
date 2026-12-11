@@ -589,6 +589,7 @@
 						}
 						incomingRows.forEach(function (row) {
 							htmx.process?.(row);
+							window.ranBoosterRateLimit?.upgrade?.(row);
 						});
 						if (next) {
 							loadOlder.setAttribute(

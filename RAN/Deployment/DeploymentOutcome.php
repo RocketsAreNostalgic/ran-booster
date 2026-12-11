@@ -171,6 +171,10 @@ final readonly class DeploymentOutcome {
 	private function __construct( private string $code, private DeploymentState $state, private ?ProviderFailure $provider_failure = null ) {
 	}
 
+	public static function is_valid_code( string $code ): bool {
+		return isset( self::STATES[ $code ] );
+	}
+
 	public static function from_code( string $code ): self {
 		$state = self::STATES[ $code ] ?? null;
 		if ( null === $state ) {

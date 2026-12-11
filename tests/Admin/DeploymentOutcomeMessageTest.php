@@ -119,6 +119,58 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		self::assertStringNotContainsString( 'Authorization', $message );
 	}
 
+	public function test_rate_limit_retry_at_renders_time_only_while_future_and_preserves_plain_text_boundary(): void {
+		$now      = 1765480000;
+		$retry_at = $now + 600;
+		$facts    = array(
+			'deployment_attempt_id' => 17,
+			'deployment_source'     => 'manual',
+			'deployment_state'      => 'failed',
+			'deployment_outcome'    => 'provider_rate_limited',
+			'retry_at'              => $retry_at,
+		);
+		$encoded  = wp_json_encode( $facts );
+		$base     = 'The Git provider rate limit was reached. Wait for its quota to reset or use an authenticated credential.';
+
+		// Future retry_at: plain text stays plain text; HTML uses ProviderFailure::rate_limit_html() without double-escaping.
+		$plain = DeploymentOutcomeMessage::for_code( 'provider_rate_limited', $encoded, 'GitHub', $now );
+		self::assertSame( 'GitHub is limiting lookups from this site. Try again in about 10 minutes.', $plain );
+		self::assertStringNotContainsString( '<time', $plain );
+
+		$html = DeploymentOutcomeMessage::for_code_html( 'provider_rate_limited', $encoded, 'GitHub', $now );
+		self::assertSame(
+			'<time datetime="' . gmdate( 'Y-m-d\TH:i:s\Z', $retry_at ) . '" data-ran-booster-rate-limit="GitHub">GitHub is limiting lookups from this site. Try again in about 10 minutes.</time>',
+			$html
+		);
+		self::assertStringNotContainsString( '&lt;time', $html );
+
+		// Provider label HTML characters are escaped once, never injected raw.
+		$escaped_provider = DeploymentOutcomeMessage::for_code_html( 'provider_rate_limited', $encoded, 'Git"<script>', $now );
+		self::assertStringNotContainsString( '<script>', $escaped_provider );
+		self::assertStringContainsString( 'data-ran-booster-rate-limit="Git&quot;&lt;script&gt;"', $escaped_provider );
+
+		// Passed, beyond-24h, absent, invalid, or mismatched facts keep the unchanged base sentence with no <time>.
+		foreach ( array(
+			array( 'retry_at' => $now ),
+			array( 'retry_at' => $now - 60 ),
+			array( 'retry_at' => $now + 86401 ),
+			array( 'retry_at' => 'soon secret-canary' ),
+			array( 'deployment_state' => 'succeeded' ),
+			array( 'deployment_outcome' => 'provider_failed' ),
+		) as $override ) {
+			$case = wp_json_encode( array_replace( $facts, $override ) );
+			self::assertSame( $base, DeploymentOutcomeMessage::for_code( 'provider_rate_limited', $case, 'GitHub', $now ) );
+			self::assertSame( esc_html( $base ), DeploymentOutcomeMessage::for_code_html( 'provider_rate_limited', $case, 'GitHub', $now ) );
+		}
+		unset( $facts['retry_at'] );
+		self::assertSame( $base, DeploymentOutcomeMessage::for_code( 'provider_rate_limited', wp_json_encode( $facts ), 'GitHub', $now ) );
+		self::assertSame( esc_html( $base ), DeploymentOutcomeMessage::for_code_html( 'provider_rate_limited', wp_json_encode( $facts ), 'GitHub', $now ) );
+		self::assertSame(
+			DeploymentOutcomeMessage::for_code( 'provider_unavailable' ),
+			DeploymentOutcomeMessage::for_code( 'provider_unavailable', $encoded, 'GitHub', $now )
+		);
+	}
+
 	public function test_unknown_outcome_uses_safe_fallback_copy(): void {
 		self::assertSame(
 			'Booster recorded an unavailable deployment outcome. Verify the package state before retrying. If it repeats, turn on Troubleshooting logging and retry to capture the cause.',

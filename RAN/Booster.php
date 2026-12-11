@@ -1627,6 +1627,10 @@ class Booster {
 			\RAN\Admin\DeploymentAdminController::AJAX_ACTION,
 			\RAN\Admin\DeploymentAdminController::NONCE_ACTION
 		);
+		if ( $notice->shows_rate_limit_retry_time() ) {
+			$this->register_rate_limit_script();
+			wp_enqueue_script( 'ran-booster-rate-limit' );
+		}
 	}
 
 	/**

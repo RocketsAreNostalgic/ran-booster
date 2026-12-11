@@ -1455,10 +1455,95 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertStringNotContainsString( 'JSON_EXTRACT', $query );
 		self::assertStringEndsWith( 'ORDER BY activity.sort_at DESC,activity.id DESC LIMIT 101', $query );
 		$selected = explode( ' FROM ', $query )[0];
-		foreach ( array( '*', 'message', 'remediation', 'actor', 'adoption_token', 'facts', 'context' ) as $excluded ) {
+		self::assertStringContainsString( 'LEFT(facts,4096) AS facts', $selected );
+		self::assertStringContainsString( 'LEFT(provenance,16) AS provenance', $selected );
+		foreach ( array( '*', 'message', 'remediation', 'actor', 'adoption_token', 'context' ) as $excluded ) {
 			self::assertStringNotContainsString( $excluded, $selected );
 		}
 		self::assertSame( array(), $this->connection->inserted );
+	}
+
+	public function test_branch_cause_and_retry_at_facts_enforce_closed_validation_and_support_projection(): void {
+		$future = 1900000000;
+		self::assertTrue(
+			$this->store->complete(
+				1,
+				'failed',
+				'provider_rate_limited',
+				facts: array(
+					'branch_reason'    => 'cleanup_also_failed',
+					'replaced_outcome' => 'upgrader_failed',
+					'retry_at'         => $future,
+				)
+			)
+		);
+		$complete = end( $this->connection->prepared );
+		self::assertIsArray( $complete );
+		self::assertContains( '{"branch_reason":"cleanup_also_failed","replaced_outcome":"upgrader_failed","retry_at":1900000000}', $complete['args'] );
+
+		foreach ( array(
+			array( 'retry_at' => 0 ),
+			array( 'retry_at' => -10 ),
+			array( 'retry_at' => '1900000000' ),
+			array( 'retry_at' => 253402300800 ),
+			array( 'branch_reason' => 'not_a_real_reason' ),
+			array( 'branch_reason' => 'Authorization: Bearer secret-canary' ),
+			array( 'replaced_outcome' => 'not_a_real_outcome' ),
+			array( 'replaced_outcome' => 'https://token:secret@example.test' ),
+		) as $invalid ) {
+			self::assertFalse( $this->store->complete( 1, 'failed', 'provider_failed', facts: $invalid ) );
+		}
+
+		$this->connection->read_results = array(
+			array(
+				(object) array(
+					'id'           => 10,
+					'operation'    => 'update',
+					'subject_type' => 'plugin',
+					'provenance'   => 'core',
+					'status'       => 'failed',
+					'reason'       => 'archive_cleanup_failed',
+					'facts'        => '{"branch_reason":"cleanup_also_failed","deployment_outcome":"archive_cleanup_failed","deployment_state":"failed","replaced_outcome":"upgrader_failed"}',
+				),
+				(object) array(
+					'id'           => 11,
+					'operation'    => 'update',
+					'subject_type' => 'plugin',
+					'provenance'   => 'core',
+					'status'       => 'incomplete',
+					'stage'        => 'deployment.needs_attention',
+					'facts'        => '{"branch_reason":"adopt_failed","deployment_outcome":"persistence_uncertain","deployment_state":"needs_attention"}',
+				),
+				(object) array(
+					'id'           => 12,
+					'operation'    => 'update',
+					'subject_type' => 'plugin',
+					'provenance'   => 'provider',
+					'status'       => 'failed',
+					'reason'       => 'upgrader_failed',
+					'facts'        => '{"branch_reason":"core_wordpress_failed","deployment_state":"failed"}',
+				),
+				(object) array(
+					'id'           => 13,
+					'operation'    => 'update',
+					'subject_type' => 'plugin',
+					'provenance'   => 'core',
+					'status'       => 'failed',
+					'reason'       => 'upgrader_failed',
+					'facts'        => '{"branch_reason":"sentinel-free-text","replaced_outcome":"https://secret@example.test","deployment_state":"failed"}',
+				),
+			),
+		);
+		$snapshot                       = $this->store->support_snapshot();
+		self::assertTrue( $snapshot['available'] );
+		self::assertSame( 'upgrader_failed', $snapshot['records'][0]['cause'] ?? null );
+		self::assertSame( 'adopt_failed', $snapshot['records'][1]['cause'] ?? null );
+		self::assertArrayNotHasKey( 'cause', $snapshot['records'][2] );
+		self::assertArrayNotHasKey( 'cause', $snapshot['records'][3] );
+		foreach ( $snapshot['records'] as $projected ) {
+			self::assertArrayNotHasKey( 'facts', $projected );
+			self::assertArrayNotHasKey( 'provenance', $projected );
+		}
 	}
 
 	public function test_support_snapshot_distinguishes_empty_unavailable_and_malformed(): void {

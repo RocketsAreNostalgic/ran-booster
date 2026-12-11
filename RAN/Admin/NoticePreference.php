@@ -94,7 +94,7 @@ final class NoticePreference {
 		try {
 			global $wpdb;
 			$saved = $wpdb instanceof \wpdb
-				? $this->save_events_with_usermeta_cas( $wpdb, $user_id, $key, $events, $mode, $known, $acquired_at, $acquired_clock, $acquired_mono_ns )
+				? $this->save_events_with_usermeta_cas( $wpdb, $lock_option, $lease, $user_id, $key, $events, $mode, $known, $acquired_at, $acquired_clock, $acquired_mono_ns )
 				: $this->save_events_with_cas_lease( $lock_option, $lease, $user_id, $key, $events, $mode, $known, $acquired_at, $acquired_clock, $acquired_mono_ns );
 		} finally {
 			self::evict_user_meta_cache( $user_id );
@@ -110,8 +110,8 @@ final class NoticePreference {
 	 * @param array<string, string> $events Visible events to save.
 	 * @param array<string, string> $known  Current event identities.
 	 */
-	private function save_events_with_usermeta_cas( \wpdb $database, int $user_id, string $key, array $events, string $mode, array $known, int $acquired_at, int $acquired_clock, int $acquired_mono_ns ): bool {
-		if ( '' === $database->usermeta ) {
+	private function save_events_with_usermeta_cas( \wpdb $database, string $lock_option, string $lease, int $user_id, string $key, array $events, string $mode, array $known, int $acquired_at, int $acquired_clock, int $acquired_mono_ns ): bool {
+		if ( '' === $database->usermeta || '' === $database->options ) {
 			return false;
 		}
 		$select_sql = $database->prepare(
@@ -149,23 +149,29 @@ final class NoticePreference {
 
 		$write_sql = $has_row
 			? $database->prepare(
-				'UPDATE %i SET meta_value = %s WHERE umeta_id = %d AND user_id = %d AND CAST(meta_key AS BINARY) = CAST(%s AS BINARY) AND CAST(meta_value AS BINARY) = CAST(%s AS BINARY)',
+				'UPDATE %i SET meta_value = %s WHERE umeta_id = %d AND user_id = %d AND CAST(meta_key AS BINARY) = CAST(%s AS BINARY) AND CAST(meta_value AS BINARY) = CAST(%s AS BINARY) AND EXISTS (SELECT 1 FROM %i WHERE CAST(option_name AS BINARY) = CAST(%s AS BINARY) AND CAST(option_value AS BINARY) = CAST(%s AS BINARY))',
 				$database->usermeta,
 				$next_raw,
 				(int) $existing_row->umeta_id,
 				$user_id,
 				$key,
-				$existing_raw
+				$existing_raw,
+				$database->options,
+				$lock_option,
+				$lease
 			)
 			: $database->prepare(
-				'INSERT INTO %i (user_id, meta_key, meta_value) SELECT %d, %s, %s FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM %i WHERE user_id = %d AND CAST(meta_key AS BINARY) = CAST(%s AS BINARY))',
+				'INSERT INTO %i (user_id, meta_key, meta_value) SELECT %d, %s, %s FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM %i WHERE user_id = %d AND CAST(meta_key AS BINARY) = CAST(%s AS BINARY)) AND EXISTS (SELECT 1 FROM %i WHERE CAST(option_name AS BINARY) = CAST(%s AS BINARY) AND CAST(option_value AS BINARY) = CAST(%s AS BINARY))',
 				$database->usermeta,
 				$user_id,
 				$key,
 				$next_raw,
 				$database->usermeta,
 				$user_id,
-				$key
+				$key,
+				$database->options,
+				$lock_option,
+				$lease
 			);
 		if ( ! is_string( $write_sql ) ) {
 			return false;

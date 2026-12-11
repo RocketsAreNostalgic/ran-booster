@@ -726,9 +726,14 @@ final class CredentialExpiryReminderTest extends TestCase {
 						$this->before_write = null;
 						$callback();
 					}
-					$user_id = (int) ( $args[1] ?? 0 );
-					$key     = (string) ( $args[2] ?? '' );
-					$value   = (string) ( $args[3] ?? '' );
+					$user_id        = (int) ( $args[1] ?? 0 );
+					$key            = (string) ( $args[2] ?? '' );
+					$value          = (string) ( $args[3] ?? '' );
+					$lock_option    = (string) ( $args[8] ?? '' );
+					$expected_lease = (string) ( $args[9] ?? '' );
+					if ( ( $this->option_rows[ $lock_option ] ?? null ) !== $expected_lease ) {
+						return 0;
+					}
 					foreach ( $this->usermeta_rows as $row ) {
 						if ( $row['user_id'] === $user_id && $row['meta_key'] === $key ) {
 							return 0;
@@ -753,6 +758,11 @@ final class CredentialExpiryReminderTest extends TestCase {
 					$user_id        = (int) ( $args[3] ?? 0 );
 					$key            = (string) ( $args[4] ?? '' );
 					$expected_value = (string) ( $args[5] ?? '' );
+					$lock_option    = (string) ( $args[7] ?? '' );
+					$expected_lease = (string) ( $args[8] ?? '' );
+					if ( ( $this->option_rows[ $lock_option ] ?? null ) !== $expected_lease ) {
+						return 0;
+					}
 					foreach ( $this->usermeta_rows as $index => $row ) {
 						if ( $row['umeta_id'] === $umeta_id
 							&& $row['user_id'] === $user_id
@@ -811,11 +821,19 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assertCount( 2, $database->usermeta_rows );
 		self::assertSame( 'case-variant-untouched', $database->usermeta_rows[0]['meta_value'], 'CAST(meta_key AS BINARY) must not collide with case-variant meta keys.' );
 		self::assertSame( array(), $database->option_rows );
+		$lease_exists_predicate = 'AND EXISTS (SELECT 1 FROM %i WHERE CAST(option_name AS BINARY) = CAST(%s AS BINARY) AND CAST(option_value AS BINARY) = CAST(%s AS BINARY))';
+		$saw_insert_with_lease  = false;
 		foreach ( $database->queries as $sql ) {
 			self::assertStringNotContainsString( 'START TRANSACTION', $sql );
 			self::assertStringNotContainsString( 'information_schema', $sql );
+			self::assertStringNotContainsString( 'UNIX_TIMESTAMP', $sql );
 			self::assertDoesNotMatchRegularExpression( '/\bBINARY\s+meta_/i', $sql, 'Must use CAST(... AS BINARY) rather than deprecated bare BINARY.' );
+			if ( str_starts_with( $sql, 'INSERT INTO %i (user_id, meta_key, meta_value) SELECT' ) ) {
+				self::assertStringContainsString( $lease_exists_predicate, $sql );
+				$saw_insert_with_lease = true;
+			}
 		}
+		self::assertTrue( $saw_insert_with_lease );
 
 		// 2. Identical re-suppression short-circuits cleanly without issuing a redundant UPDATE (no 0-row matched-vs-changed false failure).
 		$database->clear_queries();
@@ -824,8 +842,18 @@ final class CredentialExpiryReminderTest extends TestCase {
 			self::assertStringNotContainsString( 'UPDATE %i SET meta_value', $sql );
 		}
 
-		// 3. Existing-row CAS UPDATE merges 'b' while preserving 'a' and leaves the case-variant row untouched.
+		// 3. Existing-row CAS UPDATE includes the lease-token EXISTS predicate, merges 'b' while preserving 'a', and leaves the case-variant row untouched.
+		$database->clear_queries();
 		self::assertTrue( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'b' => 'two' ), NoticePreference::MODE_DISMISS, $known ) );
+		$saw_update_with_lease = false;
+		foreach ( $database->queries as $sql ) {
+			self::assertStringNotContainsString( 'UNIX_TIMESTAMP', $sql );
+			if ( str_starts_with( $sql, 'UPDATE %i SET meta_value = %s WHERE umeta_id = %d' ) ) {
+				self::assertStringContainsString( $lease_exists_predicate, $sql );
+				$saw_update_with_lease = true;
+			}
+		}
+		self::assertTrue( $saw_update_with_lease );
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Inspect serialized usermeta payload written by SQL CAS.
 		$merged_meta = unserialize( $database->usermeta_rows[1]['meta_value'], array( 'allowed_classes' => false ) );
 		self::assertIsArray( $merged_meta );
@@ -864,8 +892,37 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assertSame( array( 'a', 'b' ), array_keys( $updated_meta['events'] ) );
 		self::assertSame( NoticePreference::MODE_DISMISS, $updated_meta['events']['a']['mode'] );
 
-		// 6. Explicit-$now caller stalling past 15s with NO replacement writer fails closed before writing and evicts user_meta cache in finally.
+		// 6. Overlapping READ COMMITTED missing-row and existing-row races: once a replacement writer replaces the lease token in wp_options (even before writing wp_usermeta), the stalled writer's INSERT and UPDATE both affect 0 rows and preserve the replacement lease.
+		$lock_option             = \RAN\Storage\AtomicStorage::NOTICE_LOCK_PREFIX . substr( hash( 'sha256', "wp_usermeta\0" . '17' . "\0" . CredentialExpiryNotice::USER_META_KEY ), 0, 32 );
+		$replacement_lease_token = ( $started_at + 31 ) . '|' . str_repeat( 'c', 32 );
+
 		$database->reset_usermeta();
+		$database->option_rows  = array();
+		$database->before_write = static function () use ( $database, $lock_option, $replacement_lease_token ): void {
+			// Replacement writer has reclaimed the unique wp_options lease row, while wp_usermeta is still empty.
+			$database->option_rows[ $lock_option ] = $replacement_lease_token;
+		};
+		self::assertFalse( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known, $started_at ) );
+		self::assertSame( array(), $database->usermeta_rows, 'Stalled INSERT must affect 0 rows when wp_options lease token no longer matches.' );
+		self::assertSame( array( $lock_option => $replacement_lease_token ), $database->option_rows );
+
+		$database->reset_usermeta();
+		$database->option_rows = array();
+		self::assertTrue( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known, $started_at ) );
+		$database->before_write = static function () use ( $database, $lock_option, $replacement_lease_token ): void {
+			// Replacement writer has reclaimed the unique wp_options lease row before modifying wp_usermeta.
+			$database->option_rows[ $lock_option ] = $replacement_lease_token;
+		};
+		self::assertFalse( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'b' => 'two' ), NoticePreference::MODE_DISMISS, $known, $started_at ) );
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Verify existing usermeta was untouched when lease token no longer matched.
+		$untouched_meta = unserialize( $database->usermeta_rows[0]['meta_value'], array( 'allowed_classes' => false ) );
+		self::assertIsArray( $untouched_meta );
+		self::assertSame( array( 'a' ), array_keys( $untouched_meta['events'] ) );
+		self::assertSame( array( $lock_option => $replacement_lease_token ), $database->option_rows );
+
+		// 7. Explicit-$now caller stalling past 15s with NO replacement writer fails closed before writing and evicts user_meta cache in finally.
+		$database->reset_usermeta();
+		$database->option_rows                        = array();
 		$GLOBALS['ran_booster_attempt_cache_deletes'] = array();
 		$explicit_now                                 = $this->now->getTimestamp();
 		$database->after_select                       = function (): void {

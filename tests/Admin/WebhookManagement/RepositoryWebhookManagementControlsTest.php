@@ -1079,7 +1079,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 			$manual_xpath->evaluate( 'count(//*[@data-ran-booster-repository-webhook-secret]//a[@data-modal="webhook" and @data-id="' . $owner_secret_id . '" and @data-label="Shared org hook" and @data-scope="owner" and @data-target="owner" and @data-webhook-in-use="1" and normalize-space(.)="Edit secret"])' )
 		);
 		self::assertStringContainsString(
-			'edit_webhook_secret=' . $owner_secret_id . '#ran-booster-webhook-editor',
+			$return_url . '&edit_webhook_secret=' . $owner_secret_id . '#ran-booster-webhook-editor',
 			(string) $manual_xpath->evaluate( 'string(//*[@data-ran-booster-repository-webhook-secret]//a[@data-modal="webhook"]/@href)' )
 		);
 		self::assertStringContainsString( 'Manage webhook secrets', $manual_html );
@@ -1145,5 +1145,25 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertStringContainsString( 'Shared org hook', $no_settings_html );
 		self::assertStringNotContainsString( 'Edit secret', $no_settings_html );
 		self::assertStringNotContainsString( 'Manage webhook secrets', $no_settings_html );
+
+		// 5. User with manage_options but without activate_plugins (CredentialAuthority::held() === false) sees no Edit secret trigger.
+		$previous_caps = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		try {
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options'   => true,
+				'activate_plugins' => false,
+			);
+			ob_start();
+			$controls->render_repository_webhook_setup( 'gh', '101', $return_url, true, 'owner/repo', array(), '', true );
+			$no_authority_html = (string) ob_get_clean();
+			self::assertStringContainsString( 'Shared org hook', $no_authority_html );
+			self::assertStringNotContainsString( 'Edit secret', $no_authority_html );
+		} finally {
+			if ( null === $previous_caps ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $previous_caps;
+			}
+		}
 	}
 }

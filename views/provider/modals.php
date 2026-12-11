@@ -6,6 +6,7 @@
  * @var array<string, mixed> $credential_form
  * @var string $credentials_url
  * @var string|null $secrets_url
+ * @var string|null $provider_return_url
  * @var bool $has_credential_settings
  * @var bool $has_webhook_settings
  * @var bool|null $webhook_at_capacity
@@ -50,7 +51,8 @@ $delete_replacement_options = isset( $delete_replacement_credentials ) && is_arr
 	? $delete_replacement_credentials
 	: array();
 
-$render_credential_modals = empty( $webhook_modal_only );
+$is_webhook_modal_only    = ! empty( $webhook_modal_only );
+$render_credential_modals = ! $is_webhook_modal_only;
 
 if ( $render_credential_modals && $has_credential_settings && ! $credentials_read_only ) {
 	$provider_trust_notice        = is_string( $provider['trust_notice'] ?? null ) ? $provider['trust_notice'] : '';
@@ -248,7 +250,7 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 	<?php
 }
 
-if ( $has_webhook_settings && ! $credentials_read_only ) {
+if ( $has_webhook_settings && ! $credentials_read_only && ( ! $is_webhook_modal_only || \RAN\Admin\CredentialAuthority::held() ) ) {
 	$configured_webhook_targets = array();
 	foreach ( $webhook_profiles as $webhook_profile ) {
 		$scope      = is_string( $webhook_profile['scope'] ?? null ) ? $webhook_profile['scope'] : '';
@@ -277,7 +279,7 @@ if ( $has_webhook_settings && ! $credentials_read_only ) {
 	$webhook_readiness    = isset( $webhook_assistance_readiness ) && is_array( $webhook_assistance_readiness ) ? $webhook_assistance_readiness : null;
 	$webhook_list_rows    = isset( $webhook_list ) && is_array( $webhook_list ) && is_array( $webhook_list['rows'] ?? null ) ? $webhook_list['rows'] : array();
 	if ( ! isset( $pending_webhook_failure ) ) {
-		$pending_webhook_failure = empty( $webhook_modal_only ) && '' !== $webhook_provider_code
+		$pending_webhook_failure = ! $is_webhook_modal_only && '' !== $webhook_provider_code
 			? \RAN\Admin\ProviderProfileAdminController::take_webhook_failure( $webhook_provider_code )
 			: null;
 	}
@@ -296,7 +298,10 @@ if ( $has_webhook_settings && ! $credentials_read_only ) {
 	$webhook_form_error    = '';
 	$webhook_field_errors  = array();
 	$webhook_at_limit      = isset( $webhook_at_capacity ) && true === $webhook_at_capacity;
-	$webhook_is_in_use     = static function ( array $profile ) use ( $webhook_readiness, $webhook_list_rows ): bool {
+	$webhook_is_in_use     = static function ( array $profile ) use ( $webhook_readiness, $webhook_list_rows, $is_webhook_modal_only ): bool {
+		if ( $is_webhook_modal_only ) {
+			return true;
+		}
 		if ( is_array( $profile['push_repositories'] ?? null ) ) {
 			return array() !== $profile['push_repositories'];
 		}
@@ -372,7 +377,7 @@ if ( $has_webhook_settings && ! $credentials_read_only ) {
 			$webhook_form_scope  = $matched_webhook['scope'];
 			$webhook_form_target = is_string( $matched_webhook['target'] ?? null ) ? $matched_webhook['target'] : '';
 		}
-	} elseif ( $requested_webhook_add && ! $webhook_at_limit && array() !== $webhook_offered_scopes ) {
+	} elseif ( ! $is_webhook_modal_only && $requested_webhook_add && ! $webhook_at_limit && array() !== $webhook_offered_scopes ) {
 		$webhook_form_open = true;
 	}
 	$webhook_managed_provider = ! empty( $provider['capabilities']['webhook_lifecycle'] );
@@ -409,9 +414,17 @@ if ( $has_webhook_settings && ! $credentials_read_only ) {
 	$webhook_normalized_target = strtolower( trim( $webhook_form_target, " \t\n\r\0\x0B/" ) );
 	$webhook_owner_matched     = false;
 	$webhook_repo_matched      = false;
-	$webhook_cancel_url        = isset( $secrets_url ) && is_string( $secrets_url ) && '' !== $secrets_url
-		? $secrets_url
-		: $credentials_url;
+	$webhook_cancel_url        = $is_webhook_modal_only && isset( $provider_return_url ) && is_string( $provider_return_url ) && '' !== $provider_return_url
+		? add_query_arg(
+			array(
+				'edit_webhook_secret' => false,
+				'add_webhook_secret'  => false,
+			),
+			$provider_return_url
+		)
+		: ( isset( $secrets_url ) && is_string( $secrets_url ) && '' !== $secrets_url
+			? $secrets_url
+			: $credentials_url );
 	?>
 	<div id="ran-booster-webhook-editor" class="ran-booster-credential-editor ran-booster-credential-dialog-host" data-credential-modal="webhook" data-webhook-draft="<?php echo $webhook_form_draft ? 'true' : 'false'; ?>" data-provider-label="<?php echo esc_attr( $provider['label'] ); ?>"<?php echo '' !== $webhook_form_id ? ' data-webhook-profile-id="' . esc_attr( $webhook_form_id ) . '"' : ''; ?><?php echo $webhook_form_open ? '' : ' hidden'; ?>>
 		<h2 id="ran-booster-webhook-modal-title" class="ran-booster-dialog__title"><?php echo esc_html( '' === $webhook_form_id ? __( 'Add webhook secret', 'ran-booster' ) : __( 'Edit webhook secret', 'ran-booster' ) ); ?></h2>
@@ -419,6 +432,7 @@ if ( $has_webhook_settings && ! $credentials_read_only ) {
 			<div id="ran-booster-webhook-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-fallback-error-id="ran-booster-webhook-editor-profile-error" data-ran-booster-admin-mutation-error role="alert" tabindex="-1"<?php echo $has_top_webhook_error ? '' : ' hidden'; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><?php echo esc_html( $has_top_webhook_error ? $webhook_form_error : '' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
 			<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-save-secrets' ); ?>
 			<input type="hidden" name="ran_booster[action]" value="save-webhook-profile">
+			<input type="hidden" name="ran_booster[form_source]" value="webhook_editor">
 			<input type="hidden" name="ran_booster[provider]" value="<?php echo esc_attr( $provider['code'] ); ?>">
 			<input type="hidden" name="ran_booster[id]" value="<?php echo esc_attr( $webhook_form_id ); ?>">
 			<div class="ran-booster-credential-modal__field">

@@ -987,4 +987,265 @@ final class ProviderModalValidationTest extends TestCase {
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-webhook-profile-error"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-manual-webhook-profile-error"])' ) );
 	}
+
+	public function test_repository_detail_unifies_secret_supports_manual_only_edit_preserves_editor_draft_and_enforces_authority(): void {
+		$set_pending = static function ( array $failure ): void {
+			$property = new \ReflectionProperty( \RAN\Admin\ProviderProfileAdminController::class, 'pending_webhook_failure' );
+			$property->setValue( null, array( 'gh' => $failure ) );
+		};
+		$render_repo = static function ( bool $managed_lifecycle = false ): string {
+			$provider                            = array(
+				'code'             => 'gh',
+				'label'            => 'GitHub',
+				'credential_kinds' => array(),
+				'webhook_scopes'   => array(
+					array(
+						'code'               => 'owner',
+						'label'              => 'Owner',
+						'requires_target'    => true,
+						'target_label'       => 'Owner',
+						'target_placeholder' => 'owner',
+						'description'        => '',
+					),
+					array(
+						'code'               => 'repository',
+						'label'              => 'Repository',
+						'requires_target'    => true,
+						'target_label'       => 'Repository',
+						'target_placeholder' => 'owner/repo',
+						'description'        => '',
+					),
+				),
+				'capabilities'     => array(
+					'credentials'       => false,
+					'webhooks'          => true,
+					'webhook_lifecycle' => $managed_lifecycle,
+				),
+			);
+			$provider_view                       = 'overview';
+			$provider_task                       = 'repositories';
+			$requested_repository_id             = '101';
+			$selected_repository_row             = array(
+				'repository'            => 'acme/plugin',
+				'repository_id'         => '101',
+				'source_key'            => 'branch',
+				'has_branch_consumer'   => true,
+				'local_secret_coverage' => 'repository',
+				'package_summaries'     => array(),
+				'details'               => array(),
+				'actions'               => array(),
+			);
+			$has_credential_settings             = false;
+			$has_webhook_settings                = true;
+			$provider_has_webhook_settings       = true;
+			$repository_inventory_available      = true;
+			$repository_integration_available    = true;
+			$storage_unavailable                 = false;
+			$storage_setup_on_save               = false;
+			$file_mods_disabled                  = false;
+			$webhook_profiles                    = array(
+				array(
+					'id'           => 'wh_repo_1',
+					'label'        => 'Repo hook',
+					'scope'        => 'repository',
+					'target'       => 'acme/plugin',
+					'authority_id' => '101',
+					'origin'       => 'manual',
+					'source'       => 'file',
+					'immutable'    => false,
+					'configured'   => true,
+					'editable'     => true,
+					'retired'      => false,
+				),
+				array(
+					'id'         => 'wh_owner_1',
+					'label'      => 'Shared org hook',
+					'scope'      => 'owner',
+					'target'     => 'acme',
+					'origin'     => 'manual',
+					'source'     => 'file',
+					'immutable'  => false,
+					'configured' => true,
+					'editable'   => true,
+					'retired'    => false,
+				),
+			);
+			$webhook_assistance_readiness        = array(
+				'site'         => array(
+					'status'       => 'ready',
+					'reason_codes' => array(),
+					'callback_url' => 'https://example.test/wp-json/ran-booster/v1/webhooks/gh',
+				),
+				'repositories' => array(
+					array(
+						'repository_id'           => '101',
+						'repository'              => 'acme/plugin',
+						'last_verified_secret_id' => 'wh_owner_1',
+						'created_secret_id'       => null,
+					),
+				),
+			);
+			$managed_repositories                = array(
+				'owners'       => array( 'acme' ),
+				'repositories' => array( array( 'target' => 'acme/plugin' ) ),
+			);
+			$webhook_assistance_provider_capable = true;
+			$webhook_assistance_site_ready       = true;
+			$credential_row_count                = 0;
+			$ready_webhook_profile_count         = 2;
+			$webhook_row_count                   = 2;
+			$webhook_secret_limit                = 16;
+			$webhook_at_capacity                 = false;
+			$webhook_over_limit                  = false;
+			$webhook_owner_scope                 = true;
+			$credential_scopes                   = array();
+			$credential_sort_urls                = array();
+			$package_type_labels                 = array();
+			$provider_mutation_fields            = array();
+			$task_request_urls                   = array();
+			$task_urls                           = array();
+			$webhook_sort_urls                   = array();
+			$credential_pagination               = array(
+				'item_count_label' => '0 items',
+				'page_label'       => 'Page 1 of 1',
+				'current'          => 1,
+				'pages'            => 1,
+				'per_page'         => 20,
+				'action_url'       => '',
+				'hidden_fields'    => array(),
+				'previous_url'     => '',
+				'next_url'         => '',
+			);
+			$provider_list_state                 = array(
+				'orderby'  => 'name',
+				'order'    => 'asc',
+				'per_page' => 20,
+				'kind'     => '',
+				'scope'    => '',
+				'status'   => '',
+				'search'   => '',
+			);
+			$webhook_pagination                  = $credential_pagination + array( 'page_size' => false );
+			$credential_list                     = array(
+				'rows'    => array(),
+				'total'   => 0,
+				'pages'   => 1,
+				'current' => 1,
+			);
+			$webhook_list                        = $credential_list;
+			$credential_summary                  = array(
+				'tone'        => 'neutral',
+				'status'      => '',
+				'heading'     => '',
+				'description' => '',
+			);
+			$webhook_summary                     = $credential_summary;
+			$webhook_setup                       = array( 'event' => 'Just the push event' );
+			$public_lookup_profile               = null;
+			$repository_table_rows               = array();
+			$webhook_site_reasons                = array();
+			$webhook_management                  = null;
+			$activity_url                        = 'https://example.test/activity';
+			$credential_management_description   = '';
+			$add_credential_url                  = 'https://example.test/add-cred';
+			$credential_form                     = array( 'open' => false );
+			$credentials_url                     = 'https://example.test/creds';
+			$credential_return_url               = null;
+			$provider_confirm_action             = null;
+			$delete_webhook_interaction_values   = '{}';
+			$empty_repository_description        = '';
+			$install_plugin_url                  = '';
+			$install_theme_url                   = '';
+			$manual_setup_description            = '';
+			$overview_url                        = 'https://example.test/overview';
+			$provider_instructions_label         = '';
+			$provider_list_action_url            = '';
+			$provider_return_url                 = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101';
+			$repository_list_url                 = 'https://example.test/repos';
+			$repository_row_count_label          = '';
+			$repository_webhook_description      = '';
+			$secret_management_description       = '';
+			$secrets_url                         = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=signing-secrets';
+			$webhook_endpoint                    = 'https://example.test/wp-json/ran-booster/v1/webhooks/gh';
+			$webhook_operations_url              = '';
+			$status_summary_renderer             = new \RAN\Admin\Component\AdminStatusSummaryRenderer();
+			$repository_detail_renderer          = new \RAN\Admin\Component\RepositoryDetailRenderer();
+			$repository_table_renderer           = new \RAN\Admin\Component\RepositoryTableRenderer();
+			$provider_management_table_renderer  = new \RAN\Admin\Component\ProviderManagementTableRenderer();
+
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/provider.php';
+			return (string) ob_get_clean();
+		};
+
+		$previous_caps = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		try {
+			// 1. Manual-only provider names the last-verified owner secret consistently in both card and sidebar, with no-JS Edit secret staying on the repository route.
+			$html = $render_repo( false );
+			$doc  = new \DOMDocument();
+			$doc->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+			$xpath = new \DOMXPath( $doc );
+
+			self::assertSame( 'Shared org hook', trim( (string) $xpath->evaluate( 'string(//*[@data-ran-booster-repository-webhook-secret]//strong)' ) ) );
+			self::assertStringContainsString( 'Owner · acme', (string) $xpath->evaluate( 'string(//*[@data-ran-booster-repository-webhook-secret])' ) );
+			self::assertStringContainsString( 'Shared org hook (Owner)', (string) $xpath->evaluate( 'string(//*[@data-ran-booster-repository-summary])' ) );
+			self::assertSame(
+				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101&edit_webhook_secret=wh_owner_1#ran-booster-webhook-editor',
+				(string) $xpath->evaluate( 'string(//*[@data-ran-booster-repository-webhook-secret]//a[@data-modal="webhook"]/@href)' )
+			);
+
+			// 2. A failed repository-route edit POST preserves the draft for #ran-booster-webhook-editor instead of being consumed by Manual setup, and Cancel stays on the repository route.
+			$_GET = array( 'edit_webhook_secret' => 'wh_owner_1' );
+			$set_pending(
+				array(
+					'id'           => 'wh_owner_1',
+					'label'        => '',
+					'scope'        => 'owner',
+					'target'       => 'acme',
+					'form_source'  => 'webhook_editor',
+					'error'        => 'Enter a label for this credential.',
+					'field_errors' => array(
+						'label' => 'Enter a label for this credential.',
+					),
+				)
+			);
+			$failed_html = $render_repo( false );
+			$failed_doc  = new \DOMDocument();
+			$failed_doc->loadHTML( '<?xml encoding="utf-8" ?>' . $failed_html, LIBXML_NOERROR | LIBXML_NOWARNING );
+			$failed_xpath = new \DOMXPath( $failed_doc );
+
+			self::assertSame( 0.0, $failed_xpath->evaluate( 'count(//*[@id="ran-booster-webhook-editor"][@hidden])' ) );
+			self::assertSame( 0.0, $failed_xpath->evaluate( 'count(//*[@id="ran-booster-webhook-label-error"][@hidden])' ) );
+			self::assertSame( 'Enter a label for this credential.', trim( (string) $failed_xpath->evaluate( 'string(//*[@id="ran-booster-webhook-label-error"])' ) ) );
+			self::assertSame( 0.0, $failed_xpath->evaluate( 'count(//*[@data-ran-booster-webhook-in-use-warning][@hidden])' ) );
+			self::assertSame( 1.0, $failed_xpath->evaluate( 'count(//*[@id="ran-booster-manual-webhook-secret-error"][@hidden])' ) );
+			self::assertSame(
+				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101',
+				(string) $failed_xpath->evaluate( 'string(//a[@data-webhook-cancel]/@href)' )
+			);
+
+			// 3. Without activate_plugins (CredentialAuthority::held() === false), both Edit secret and the shared editor mount are omitted.
+			$_GET                                     = array();
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options'   => true,
+				'activate_plugins' => false,
+			);
+			$unauth_html                              = $render_repo( false );
+			$unauth_doc                               = new \DOMDocument();
+			$unauth_doc->loadHTML( '<?xml encoding="utf-8" ?>' . $unauth_html, LIBXML_NOERROR | LIBXML_NOWARNING );
+			$unauth_xpath = new \DOMXPath( $unauth_doc );
+
+			self::assertSame( 'Shared org hook', trim( (string) $unauth_xpath->evaluate( 'string(//*[@data-ran-booster-repository-webhook-secret]//strong)' ) ) );
+			self::assertSame( 0.0, $unauth_xpath->evaluate( 'count(//*[@data-ran-booster-repository-webhook-secret]//a[@data-modal="webhook"])' ) );
+			self::assertSame( 0.0, $unauth_xpath->evaluate( 'count(//*[@id="ran-booster-webhook-editor"])' ) );
+		} finally {
+			$_GET = array();
+			\RAN\Admin\ProviderProfileAdminController::take_webhook_failure( 'gh' );
+			if ( null === $previous_caps ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $previous_caps;
+			}
+		}
+	}
 }

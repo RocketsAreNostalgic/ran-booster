@@ -110,6 +110,7 @@ $manual_provider_markup     = null !== $manual_webhooks_url
 					<div id="ran-booster-manual-webhook-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-fallback-error-id="ran-booster-manual-webhook-profile-error" data-ran-booster-admin-mutation-error role="alert" tabindex="-1" hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
 					<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-save-secrets' ); ?>
 					<input type="hidden" name="ran_booster[action]" value="save-webhook-profile">
+					<input type="hidden" name="ran_booster[form_source]" value="manual_setup">
 					<input type="hidden" name="ran_booster[provider]" value="<?php echo esc_attr( $manual_provider_code ); ?>">
 					<input type="hidden" name="ran_booster[id]" value="<?php echo esc_attr( $manual_default_id ); ?>" data-ran-booster-manual-secret-id>
 					<input type="hidden" name="ran_booster[label]" value="<?php echo esc_attr( $manual_default_label ); ?>" data-ran-booster-manual-secret-label>

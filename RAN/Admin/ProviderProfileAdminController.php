@@ -42,6 +42,7 @@ class ProviderProfileAdminController {
 	 *     label: string,
 	 *     scope: string,
 	 *     target: string,
+	 *     form_source?: string,
 	 *     error: string,
 	 *     field_errors: array<string, string>
 	 * }>
@@ -72,6 +73,7 @@ class ProviderProfileAdminController {
 	 *     label: string,
 	 *     scope: string,
 	 *     target: string,
+	 *     form_source?: string,
 	 *     error: string,
 	 *     field_errors: array<string, string>
 	 * }|null
@@ -1121,11 +1123,15 @@ class ProviderProfileAdminController {
 		if ( 'save-webhook-profile' === $action && ! $htmx_request && $provider instanceof ProviderCode ) {
 			$field = $this->failure_field( $exception );
 			if ( null !== $field ) {
+				$form_source                                       = 'manual_setup' === ( $submitted_request['form_source'] ?? null )
+					? 'manual_setup'
+					: 'webhook_editor';
 				self::$pending_webhook_failure[ $provider->value ] = array(
 					'id'           => $id ?? '',
 					'label'        => is_string( $submitted_request['label'] ?? null ) ? sanitize_text_field( wp_unslash( $submitted_request['label'] ) ) : '',
 					'scope'        => is_string( $submitted_request['scope'] ?? null ) ? sanitize_key( wp_unslash( $submitted_request['scope'] ) ) : '',
 					'target'       => is_string( $submitted_request['target'] ?? null ) ? sanitize_text_field( wp_unslash( $submitted_request['target'] ) ) : '',
+					'form_source'  => $form_source,
 					'error'        => $error,
 					'field_errors' => array( $field => $error ),
 				);

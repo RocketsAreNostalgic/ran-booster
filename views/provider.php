@@ -41,6 +41,7 @@
  * @var bool|null $storage_setup_on_save
  * @var bool|null $file_mods_disabled
  * @var list<array<string, mixed>>|null $webhook_profiles
+ * @var array<string, mixed>|null $webhook_assistance_readiness
  * @var bool $webhook_assistance_provider_capable
  * @var bool $webhook_assistance_site_ready
  * @var int $credential_row_count
@@ -544,27 +545,60 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			$selected_repo_locator = is_string( $selected_repository_row['repository'] ?? null ) ? $selected_repository_row['repository'] : '';
 			$selected_repo_id      = is_string( $selected_repository_row['repository_id'] ?? null ) ? $selected_repository_row['repository_id'] : '';
 			$webhook_scope_labels  = array();
+			$webhook_scope_codes   = array();
 			$has_repository_scope  = false;
 			foreach ( is_array( $provider['webhook_scopes'] ?? null ) ? $provider['webhook_scopes'] : array() as $scope_meta ) {
 				if ( is_array( $scope_meta ) && is_string( $scope_meta['code'] ?? null ) ) {
 					$webhook_scope_labels[ $scope_meta['code'] ] = is_string( $scope_meta['label'] ?? null ) ? $scope_meta['label'] : $scope_meta['code'];
+					$webhook_scope_codes[]                       = $scope_meta['code'];
 					if ( 'repository' === $scope_meta['code'] ) {
 						$has_repository_scope = true;
 					}
 				}
 			}
+			$repository_webhook_profiles = isset( $webhook_profiles ) && is_array( $webhook_profiles ) ? $webhook_profiles : array();
 			$matched_webhook_profiles    = \RAN\Admin\WebhookManagement\WebhookReadiness::applicable_webhook_profiles(
 				$selected_repo_id,
 				$selected_repo_locator,
-				isset( $webhook_profiles ) && is_array( $webhook_profiles ) ? $webhook_profiles : array(),
+				$repository_webhook_profiles,
 				$webhook_scope_labels
 			);
 			$manual_profiles             = $matched_webhook_profiles['profiles'];
 			$editable_repository_profile = $matched_webhook_profiles['replaceable_repository_profile'];
+			$preferred_secret_ids        = array();
+			if ( isset( $webhook_assistance_readiness ) && is_array( $webhook_assistance_readiness ) && is_array( $webhook_assistance_readiness['repositories'] ?? null ) ) {
+				$selected_repo_key = \RAN\Admin\WebhookManagement\WebhookReadiness::repository_key( $selected_repo_locator );
+				foreach ( $webhook_assistance_readiness['repositories'] as $readiness_repo ) {
+					if ( ! is_array( $readiness_repo ) ) {
+						continue;
+					}
+					$candidate_repo_id = is_string( $readiness_repo['repository_id'] ?? null ) ? $readiness_repo['repository_id'] : '';
+					$matches_readiness = ( '' !== $selected_repo_id && '' !== $candidate_repo_id && hash_equals( $selected_repo_id, $candidate_repo_id ) )
+						|| ( '' !== $selected_repo_key && \RAN\Admin\WebhookManagement\WebhookReadiness::repository_key( (string) ( $readiness_repo['repository'] ?? '' ) ) === $selected_repo_key );
+					if ( ! $matches_readiness ) {
+						continue;
+					}
+					foreach ( array( 'last_verified_secret_id', 'created_secret_id' ) as $secret_key ) {
+						if ( is_string( $readiness_repo[ $secret_key ] ?? null ) && '' !== $readiness_repo[ $secret_key ] ) {
+							$preferred_secret_ids[] = $readiness_repo[ $secret_key ];
+						}
+					}
+					break;
+				}
+			}
+			$active_repository_secret    = \RAN\Admin\WebhookManagement\WebhookReadiness::active_repository_webhook_secret(
+				$selected_repo_id,
+				$selected_repo_locator,
+				$repository_webhook_profiles,
+				$webhook_scope_labels,
+				$preferred_secret_ids,
+				array() !== $webhook_scope_codes ? $webhook_scope_codes : null
+			);
+			$credential_authority_held   = \RAN\Admin\CredentialAuthority::held();
 			$repository_editable_webhook = false;
-			if ( $has_webhook_settings && ! $credentials_read_only && array() !== $manual_profiles ) {
+			if ( $has_webhook_settings && ! $credentials_read_only && $credential_authority_held && array() !== $manual_profiles ) {
 				$applicable_webhook_ids = array_column( $manual_profiles, 'id' );
-				foreach ( isset( $webhook_profiles ) && is_array( $webhook_profiles ) ? $webhook_profiles : array() as $candidate_webhook ) {
+				foreach ( $repository_webhook_profiles as $candidate_webhook ) {
 					if ( ! is_array( $candidate_webhook ) ) {
 						continue;
 					}
@@ -580,7 +614,24 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 					}
 				}
 			}
-			$manual_webhooks_url = null;
+			$repository_edit_base_url      = add_query_arg(
+				array(
+					'edit_webhook_secret' => false,
+					'add_webhook_secret'  => false,
+				),
+				$provider_return_url
+			);
+			$active_repository_secret_view = is_array( $active_repository_secret ) && $has_branch_consumer
+				? array_merge(
+					$active_repository_secret,
+					array(
+						'can_edit'           => $active_repository_secret['can_edit'] && $has_webhook_settings && $credential_authority_held,
+						'file_mods_disabled' => $credentials_read_only,
+						'edit_url'           => add_query_arg( 'edit_webhook_secret', rawurlencode( $active_repository_secret['id'] ), $repository_edit_base_url ) . '#ran-booster-webhook-editor',
+					)
+				)
+				: null;
+			$manual_webhooks_url           = null;
 			if ( null !== $webhook_management && method_exists( $webhook_management, 'repository_webhooks_url' ) ) {
 				$manual_webhooks_url = $webhook_management->repository_webhooks_url( $provider['code'], $selected_repo_locator );
 			}
@@ -607,20 +658,33 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			} elseif ( null === $editable_repository_profile && ! $manual_has_repo_profile && $webhook_at_capacity ) {
 				$manual_save_disabled_reason = $webhook_capacity_note;
 			}
-			$can_save_manual_secret = $has_webhook_settings && $has_repository_scope && '' === $manual_save_disabled_reason && ( null !== $editable_repository_profile || ! $manual_has_repo_profile );
-			$manual_setup_html      = '';
+			$can_save_manual_secret        = $has_webhook_settings && $has_repository_scope && '' === $manual_save_disabled_reason && ( null !== $editable_repository_profile || ! $manual_has_repo_profile );
+			$manual_setup_html             = '';
+			$editor_pending_webhook_failed = null;
 			if ( ! empty( $provider['capabilities']['webhooks'] ) ) {
 				$manual_secret_error     = '';
 				$pending_webhook_failure = \RAN\Admin\ProviderProfileAdminController::take_webhook_failure( (string) $provider['code'] );
-				if ( is_array( $pending_webhook_failure )
-					&& is_string( $pending_webhook_failure['field_errors']['secret'] ?? null )
-					&& '' !== trim( $pending_webhook_failure['field_errors']['secret'] ) ) {
-					$pending_target = strtolower( trim( $pending_webhook_failure['target'], " \t\n\r\0\x0B/" ) );
-					$current_target = strtolower( trim( $selected_repo_locator, " \t\n\r\0\x0B/" ) );
-					$matches_repo   = ( is_array( $editable_repository_profile ) && '' !== $pending_webhook_failure['id'] && $pending_webhook_failure['id'] === $editable_repository_profile['id'] )
-						|| ( 'repository' === $pending_webhook_failure['scope'] && '' !== $current_target && $pending_target === $current_target );
-					if ( $matches_repo ) {
-						$manual_secret_error = trim( $pending_webhook_failure['field_errors']['secret'] );
+				// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only form routing between Manual setup and the shared secret editor.
+				$requested_edit_webhook = isset( $_GET['edit_webhook_secret'] ) && is_string( $_GET['edit_webhook_secret'] ) ? trim( wp_unslash( $_GET['edit_webhook_secret'] ) ) : '';
+				$manual_consumed_error  = false;
+				if ( is_array( $pending_webhook_failure ) ) {
+					$failure_source = is_string( $pending_webhook_failure['form_source'] ?? null ) ? $pending_webhook_failure['form_source'] : '';
+					$failure_fields = array_keys( $pending_webhook_failure['field_errors'] );
+					if ( 'webhook_editor' !== $failure_source
+						&& array( 'secret' ) === $failure_fields
+						&& '' !== trim( $pending_webhook_failure['field_errors']['secret'] )
+						&& ( 'manual_setup' === $failure_source || '' === $requested_edit_webhook ) ) {
+						$pending_target = strtolower( trim( $pending_webhook_failure['target'], " \t\n\r\0\x0B/" ) );
+						$current_target = strtolower( trim( $selected_repo_locator, " \t\n\r\0\x0B/" ) );
+						$matches_repo   = ( is_array( $editable_repository_profile ) && '' !== $pending_webhook_failure['id'] && $pending_webhook_failure['id'] === $editable_repository_profile['id'] )
+							|| ( 'repository' === $pending_webhook_failure['scope'] && '' !== $current_target && $pending_target === $current_target );
+						if ( $matches_repo ) {
+							$manual_secret_error   = trim( $pending_webhook_failure['field_errors']['secret'] );
+							$manual_consumed_error = true;
+						}
+					}
+					if ( ! $manual_consumed_error ) {
+						$editor_pending_webhook_failed = $pending_webhook_failure;
 					}
 				}
 				$manual_interaction_values = wp_json_encode(
@@ -652,8 +716,8 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			}
 			$summary_secret_label = $storage_unavailable
 				? __( 'Unavailable', 'ran-booster' )
-				: ( isset( $manual_profiles[0] )
-					? $manual_profiles[0]['label'] . ' (' . $manual_profiles[0]['scope_label'] . ')'
+				: ( is_array( $active_repository_secret )
+					? $active_repository_secret['label'] . ' (' . $active_repository_secret['scope_label'] . ')'
 					: '' );
 			$repository_detail_renderer->render(
 				$selected_repository_row,
@@ -676,9 +740,10 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 					}
 					: null,
 				array(
-					'webhook_secret_label' => $summary_secret_label,
-					'manual_setup_html'    => $manual_setup_html,
-					'webhooks_url'         => $manual_webhooks_url,
+					'webhook_secret_label'  => $summary_secret_label,
+					'active_webhook_secret' => $active_repository_secret_view,
+					'manual_setup_html'     => $manual_setup_html,
+					'webhooks_url'          => $manual_webhooks_url,
 				)
 			);
 			?>
@@ -1181,7 +1246,7 @@ if ( ! $is_repository_detail ) {
 	require __DIR__ . '/provider/modals.php';
 } elseif ( ! empty( $repository_editable_webhook ) ) {
 	$webhook_modal_only      = true;
-	$pending_webhook_failure = null;
+	$pending_webhook_failure = $editor_pending_webhook_failed ?? null;
 	require __DIR__ . '/provider/modals.php';
 }
 ?>

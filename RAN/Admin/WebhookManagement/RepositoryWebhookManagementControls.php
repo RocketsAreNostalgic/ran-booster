@@ -8,6 +8,7 @@ use RAN\Admin\AdminRoutes;
 use RAN\Admin\Component\NoticeIcon;
 use RAN\Admin\Component\RepositoryPublishing;
 use RAN\Admin\Component\StatusBadge;
+use RAN\Admin\CredentialAuthority;
 use RAN\Admin\Interaction\AdminInteractionFacade;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
@@ -295,7 +296,7 @@ final class RepositoryWebhookManagementControls {
 				$model['repository'],
 				$record,
 				$metadata,
-				(string) $model['secrets_url'],
+				(string) $model['return_url'],
 				$provider_has_webhook_settings
 			);
 			if ( is_array( $model['result'] ?? null ) && 'webhook_management_invalid_token' === ( $model['result']['key'] ?? null ) ) {
@@ -482,99 +483,61 @@ final class RepositoryWebhookManagementControls {
 		string $repository,
 		?array $record,
 		?ProviderMetadata $metadata,
-		string $secrets_url,
+		string $repository_return_url,
 		bool $has_webhook_settings
 	): ?array {
-		$locator = trim( $repository );
-		if ( '' === $locator ) {
-			return null;
-		}
 		try {
 			$profiles = $this->secrets->webhook_profiles( $provider_code );
 		} catch ( \Throwable ) {
 			return null;
 		}
 
-		$scope_labels = array();
-		$admin        = $metadata?->admin;
+		$scope_labels   = array();
+		$offered_scopes = null;
+		$admin          = $metadata?->admin;
 		if ( null !== $admin ) {
+			$offered_scopes = array();
 			foreach ( $admin->webhook_scopes as $scope_meta ) {
 				$scope_labels[ $scope_meta->code ] = $scope_meta->label;
+				$offered_scopes[]                  = $scope_meta->code;
 			}
 		}
 
-		$applicable = array();
-		foreach ( $profiles as $profile_key => $profile ) {
-			if ( ! is_array( $profile ) || empty( $profile['configured'] ) ) {
-				continue;
-			}
-			$id    = is_string( $profile['id'] ?? null ) && '' !== $profile['id']
-				? $profile['id']
-				: ( is_string( $profile_key ) ? $profile_key : '' );
-			$label = is_string( $profile['label'] ?? null ) ? trim( $profile['label'] ) : '';
-			$scope = is_string( $profile['scope'] ?? null ) ? $profile['scope'] : '';
-			if ( '' === $id || '' === $label || '' === $scope ) {
-				continue;
-			}
-			if ( null !== $admin && null === $admin->get_webhook_scope( $scope ) ) {
-				continue;
-			}
-			if ( ! WebhookReadiness::applies_to( $repository_id, $locator, $profile ) ) {
-				continue;
-			}
-			$applicable[ $id ] = array(
-				'id'        => $id,
-				'label'     => $label,
-				'scope'     => $scope,
-				'target'    => is_string( $profile['target'] ?? null ) ? trim( $profile['target'] ) : '',
-				'origin'    => is_string( $profile['origin'] ?? null ) ? $profile['origin'] : 'manual',
-				'source'    => is_string( $profile['source'] ?? null ) ? $profile['source'] : 'file',
-				'immutable' => ! empty( $profile['immutable'] ),
-				'rank'      => 'repository' === $scope ? 0 : 1,
-			);
-		}
-		if ( array() === $applicable ) {
+		$preferred_ids = array_values(
+			array_filter(
+				array(
+					is_array( $record ) ? $record['last_verified_secret_id'] : null,
+					is_array( $record ) ? $record['created_secret_id'] : null,
+				),
+				static fn ( ?string $candidate ): bool => null !== $candidate && '' !== $candidate
+			)
+		);
+		$selected      = WebhookReadiness::active_repository_webhook_secret(
+			$repository_id,
+			$repository,
+			$profiles,
+			$scope_labels,
+			$preferred_ids,
+			$offered_scopes
+		);
+		if ( null === $selected ) {
 			return null;
 		}
 
-		$selected      = null;
-		$preferred_ids = array_filter(
+		$edit_base_url = add_query_arg(
 			array(
-				is_array( $record ) ? $record['last_verified_secret_id'] : null,
-				is_array( $record ) ? $record['created_secret_id'] : null,
+				'edit_webhook_secret' => false,
+				'add_webhook_secret'  => false,
 			),
-			static fn ( ?string $candidate ): bool => null !== $candidate && '' !== $candidate
+			$repository_return_url
 		);
-		foreach ( $preferred_ids as $preferred_id ) {
-			if ( isset( $applicable[ $preferred_id ] ) ) {
-				$selected = $applicable[ $preferred_id ];
-				break;
-			}
-		}
-		if ( null === $selected ) {
-			$ranked = array_values( $applicable );
-			usort(
-				$ranked,
-				static fn ( array $left, array $right ): int => $left['rank'] <=> $right['rank']
-			);
-			$selected = $ranked[0];
-		}
 
-		$config_managed = 'constant' === $selected['source'] || $selected['immutable'];
-		$can_edit       = $has_webhook_settings
-			&& current_user_can( 'manage_options' )
-			&& ! $config_managed
-			&& 'manual' === $selected['origin'];
-
-		return array(
-			'id'             => $selected['id'],
-			'label'          => $selected['label'],
-			'scope'          => $selected['scope'],
-			'scope_label'    => $scope_labels[ $selected['scope'] ] ?? ucfirst( $selected['scope'] ),
-			'target'         => $selected['target'],
-			'can_edit'       => $can_edit,
-			'config_managed' => $config_managed,
-			'edit_url'       => add_query_arg( 'edit_webhook_secret', rawurlencode( $selected['id'] ), $secrets_url ) . '#ran-booster-webhook-editor',
+		return array_merge(
+			$selected,
+			array(
+				'can_edit' => $selected['can_edit'] && $has_webhook_settings && CredentialAuthority::held(),
+				'edit_url' => add_query_arg( 'edit_webhook_secret', rawurlencode( $selected['id'] ), $edit_base_url ) . '#ran-booster-webhook-editor',
+			)
 		);
 	}
 

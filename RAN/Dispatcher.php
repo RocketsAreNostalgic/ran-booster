@@ -25,6 +25,10 @@ use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Storage\CredentialUsageReader;
 use RAN\WordPress\WordPressUpdaterLock;
 
+/**
+ * Dispatches authenticated WordPress admin POST actions across Core settings,
+ * packages, provider profiles, and deployment operations.
+ */
 class Dispatcher {
 	private string $general_scope = 'all';
 	private int $general_status   = 200;

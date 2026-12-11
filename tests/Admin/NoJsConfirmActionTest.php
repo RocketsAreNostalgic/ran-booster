@@ -349,7 +349,11 @@ final class NoJsConfirmActionTest extends TestCase {
 		self::assertSame( ButtonClasses::primary(), $xpath->evaluate( 'string(//button[@data-ran-booster-confirm-submit]/@class)' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="cred_new"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="cred_old"])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="' . ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT . '"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@name="ran_booster[transfer_public_lookup]"][@type="checkbox"][@checked])' ) );
+
+		// Swap confirmation is unavailable when only 1 configured credential exists.
+		self::assertNull( $this->project_confirm_action( 'credentials', array( $rows[0] ) ) );
 
 		// Public-lookup-only swap (0 connected packages) omits :default and posts hidden transfer_public_lookup=1.
 		$rows[0]['usage'] = array(

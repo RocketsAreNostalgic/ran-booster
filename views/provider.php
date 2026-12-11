@@ -234,7 +234,7 @@ $render_credential_cell    = static function ( array $profile, string $column ) 
 		static fn ( array $candidate ): bool => ( $candidate['id'] ?? '' ) !== ( $profile['id'] ?? '' )
 	);
 	$can_swap_consumers   = $credential_authority_held && ! $credentials_read_only && $usage_available
-		&& ( $usage_total > 0 || ( $holds_public_lookup && $has_other_credential ) );
+		&& $has_other_credential && ( $usage_total > 0 || $holds_public_lookup );
 	$expiry_stage         = is_array( $profile['expiry_status'] ?? null ) && is_string( $profile['expiry_status']['stage'] ?? null )
 		? $profile['expiry_status']['stage']
 		: '';

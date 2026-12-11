@@ -2075,11 +2075,16 @@ final readonly class ProviderSettingsPresenter {
 				$form['require_secret'] = false;
 				return $form;
 			}
-			$row                  = $matches[0];
-			$form                 = array_merge( $form, array_intersect_key( $row, array_flip( array( 'id', 'label', 'kind', 'configuration', 'self_destruct' ) ) ) );
-			$form['open']         = true;
-			$form['provider_max'] = $row['provider_expires_on'];
-			$form['expires_on']   = ! empty( $row['self_destruct'] ) ? ( $row['destroy_on'] ?? '' ) : ( ! empty( $row['expiry']['manual_expires_on'] ) ? $row['expiry']['manual_expires_on'] : $row['provider_expires_on'] );
+			$row          = $matches[0];
+			$copy_keys    = $form['require_secret']
+				? array( 'id', 'label', 'kind', 'configuration' )
+				: array( 'id', 'label', 'kind', 'configuration', 'self_destruct' );
+			$form         = array_merge( $form, array_intersect_key( $row, array_flip( $copy_keys ) ) );
+			$form['open'] = true;
+			if ( ! $form['require_secret'] ) {
+				$form['provider_max'] = $row['provider_expires_on'];
+				$form['expires_on']   = ! empty( $row['self_destruct'] ) ? ( $row['destroy_on'] ?? '' ) : ( ! empty( $row['expiry']['manual_expires_on'] ) ? $row['expiry']['manual_expires_on'] : $row['provider_expires_on'] );
+			}
 		} else {
 			$form['require_secret'] = false;
 		}
@@ -2290,25 +2295,16 @@ final readonly class ProviderSettingsPresenter {
 			$in_use              = $usage_available && $usage_total > 0;
 			$holds_public_lookup = ! empty( $row['public_lookup_default'] );
 			$other_credentials   = $this->other_configured_credentials( $credential_rows, $id );
-			if ( $usage_available && ! $in_use && ! ( $holds_public_lookup && array() !== $other_credentials ) ) {
+			if ( array() === $other_credentials || ( $usage_available && ! $in_use && ! $holds_public_lookup ) ) {
 				return null;
 			}
-			$replacement_options = array();
-			if ( $in_use ) {
-				$replacement_options[] = array(
-					'id'    => ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT,
-					'label' => __( 'Default / public repository', 'ran-booster' ),
-				);
-				$replacement_options   = array_merge( $replacement_options, $other_credentials );
-			} elseif ( $holds_public_lookup ) {
-				$replacement_options = $other_credentials;
-			}
-			$field_errors      = null !== $pending && '' !== $provider_code
+			$replacement_options = $other_credentials;
+			$field_errors        = null !== $pending && '' !== $provider_code
 				? ProviderProfileAdminController::take_field_errors( $provider_code )
 				: array();
-			$replacement_error = $field_errors['replacement_id'] ?? '';
-			$transfer_error    = $field_errors['transfer_public_lookup'] ?? '';
-			$descriptions      = array(
+			$replacement_error   = $field_errors['replacement_id'] ?? '';
+			$transfer_error      = $field_errors['transfer_public_lookup'] ?? '';
+			$descriptions        = array(
 				$in_use
 					? sprintf(
 						/* translators: 1: credential label. */
@@ -2343,13 +2339,13 @@ final readonly class ProviderSettingsPresenter {
 				'ran_booster[confirmed]' => '1',
 			);
 			$transfer_control = null;
-			if ( $holds_public_lookup && array() !== $other_credentials ) {
+			if ( $holds_public_lookup ) {
 				if ( $in_use ) {
 					$transfer_control = array(
 						'label'   => __( 'Transfer default public repository lookup to the replacement credential', 'ran-booster' ),
 						'help'    => sprintf(
 							/* translators: 1: provider label. */
-							__( 'Applies when you choose another saved credential above. Uncheck to keep %1$s public lookup assigned to the current credential.', 'ran-booster' ),
+							__( 'Uncheck to keep %1$s public lookup assigned to the current credential.', 'ran-booster' ),
 							$provider_label
 						),
 						'checked' => true,
@@ -2374,7 +2370,7 @@ final readonly class ProviderSettingsPresenter {
 					? __( 'All connected packages will switch to this selection. The current credential will remain saved.', 'ran-booster' )
 					: __( 'Default public repository lookup will switch to this credential. The current credential will remain saved.', 'ran-booster' ),
 				'confirm_intent'      => 'primary',
-				'can_confirm'         => $usage_available && array() !== $replacement_options,
+				'can_confirm'         => $usage_available,
 				'confirm_label'       => __( 'Swap consumers', 'ran-booster' ),
 				'cancel_url'          => $credential_return_url,
 				'form_action'         => $credential_return_url,

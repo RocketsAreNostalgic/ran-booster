@@ -6,6 +6,7 @@
 	const webhookSecretToolResets = new WeakMap();
 	const manualSetupResets = new WeakMap();
 	const clipboardStates = new WeakMap();
+	const activeSwapDialogs = new WeakMap();
 	let activeManualSetupDialog = null;
 
 	function onDomReady(callback) {
@@ -803,7 +804,10 @@
 					visibility.hidden = input.value === '';
 					const expiryInput =
 						input.form?.elements['ran_booster[expires_on]'];
-					if (expiryInput) {
+					const isReplaceMode =
+						input.form?.elements['ran_booster[require_secret]']
+							?.value === '1';
+					if (expiryInput && !isReplaceMode) {
 						if (
 							input.dataset.saved === 'true' &&
 							input.value !== '' &&
@@ -1270,6 +1274,19 @@
 					setFieldError(control, message);
 				});
 				showValidationSummary(form, errorId, errors);
+				const errorNotice = form.querySelector?.('#' + errorId) || null;
+				const announcement =
+					errors.length > 1
+						? __(
+								'Review the highlighted fields before saving.',
+								'ran-booster'
+							)
+						: errors[0].message;
+				window.ranBoosterAnnounce?.(
+					announcement,
+					'assertive',
+					errorNotice
+				);
 				errors[0].control.focus?.();
 			},
 			true
@@ -1358,27 +1375,23 @@
 						id !== '' &&
 						button.getAttribute('data-require-secret') === '1';
 					const destination = button.href;
+					const identityChanged = () =>
+						form.elements['ran_booster[id]'].value !== id ||
+						(form.elements['ran_booster[require_secret]']?.value ===
+							'1') !==
+							requireSecret;
 					const switchIdentity = (
 						deferred = false,
 						confirmed = false
 					) => {
-						const currentRequireSecret =
-							form.elements['ran_booster[require_secret]']
-								?.value === '1';
 						if (
 							(deferred ||
 								confirmed ||
 								typeof window.ranBoosterOpenDialog ===
 									'function') &&
-							(form.elements['ran_booster[id]'].value !== id ||
-								currentRequireSecret !== requireSecret ||
-								(!dirty && editor.hidden))
+							(identityChanged() || (!dirty && editor.hidden))
 						) {
-							if (
-								form.elements['ran_booster[id]'].value !== id ||
-								currentRequireSecret !== requireSecret ||
-								id === ''
-							) {
+							if (identityChanged() || id === '') {
 								const error = form.querySelector(
 									'#ran-booster-access-profile-error'
 								);
@@ -1442,10 +1455,7 @@
 							window.location.assign(destination);
 						}
 					};
-					if (
-						dirty &&
-						form.elements['ran_booster[id]'].value !== id
-					) {
+					if (dirty && identityChanged()) {
 						if (confirmationPending) {
 							event.preventDefault();
 							return;
@@ -1938,7 +1948,6 @@
 		const transferInput = form.querySelector(
 			'[data-swap-credential-public-transfer-input]'
 		);
-		let dialog = null;
 
 		const syncSwapPublicLookupTransfer = () => {
 			const isPublicDefault = modal.dataset?.publicLookupDefault === '1';
@@ -1975,7 +1984,7 @@
 		};
 
 		const handleSwapSubmitOutcome = (event) => {
-			if (!dialog) {
+			if (!activeSwapDialogs.get(modal)) {
 				return;
 			}
 			const status = event.detail?.xhr?.status;
@@ -1998,7 +2007,15 @@
 				'#ran-booster-swap-access-profile-error'
 			);
 			if (region) {
+				const wasHidden = region.hidden;
 				region.hidden = false;
+				if (wasHidden) {
+					window.ranBoosterAnnounce?.(
+						region.textContent || '',
+						'assertive',
+						region
+					);
+				}
 				region.focus?.();
 			}
 		};
@@ -2015,9 +2032,7 @@
 				syncSwapPublicLookupTransfer
 			);
 			cancel?.addEventListener('click', () => {
-				if (dialog) {
-					dialog.close();
-				}
+				activeSwapDialogs.get(modal)?.close();
 			});
 			form.addEventListener('htmx:afterRequest', handleSwapSubmitOutcome);
 			form.addEventListener('htmx:sendError', handleSwapSubmitOutcome);
@@ -2060,8 +2075,9 @@
 							.querySelector('.ran-booster-dialog__title')
 							?.textContent?.trim() ||
 						__('Swap credential consumers', 'ran-booster');
+					let open = null;
 					try {
-						dialog = window.ranBoosterOpenDialog(button, form, {
+						open = window.ranBoosterOpenDialog(button, form, {
 							title,
 							footer,
 							initialFocus: () =>
@@ -2071,7 +2087,7 @@
 							disablePointerDismissal: true,
 							closeLabel: __('Close', 'ran-booster'),
 							onClose: () => {
-								dialog = null;
+								activeSwapDialogs.delete(modal);
 								form.reset();
 								clearAllFieldErrors(form);
 								clearFormSummaryError(
@@ -2081,9 +2097,10 @@
 							},
 						});
 					} catch {
-						dialog = null;
+						open = null;
 					}
-					if (dialog) {
+					if (open) {
+						activeSwapDialogs.set(modal, open);
 						event.preventDefault();
 					}
 				});
@@ -2417,7 +2434,7 @@
 					}
 					const excluded =
 						(sourceId !== '' && option.value === sourceId) ||
-						(!inUse && option.value === ':default');
+						option.value === ':default';
 					option.disabled = excluded;
 					option.hidden = excluded;
 					if (!excluded) {
@@ -2548,22 +2565,28 @@
 				button.getAttribute('data-kind') || kindSelect.options[0].value;
 			if (selfDestructInput) {
 				selfDestructInput.checked =
+					!requireSecret &&
 					button.getAttribute('data-self-destruct') === '1';
 			}
 			if (expiryInput) {
-				const providerExpiry =
-					button.getAttribute('data-provider-expires-on') || '';
+				const providerExpiry = requireSecret
+					? ''
+					: button.getAttribute('data-provider-expires-on') || '';
 				expiryInput.dataset.providerMax = providerExpiry;
 				expiryInput.max = providerExpiry;
-				expiryInput.value =
-					selfDestructInput && selfDestructInput.checked
-						? button.getAttribute('data-destroy-on') ||
-							button.getAttribute('data-expires-on') ||
-							providerExpiry ||
-							''
-						: button.getAttribute('data-expires-on') ||
-							providerExpiry ||
-							'';
+				let nextExpiry = '';
+				if (!requireSecret) {
+					nextExpiry =
+						selfDestructInput && selfDestructInput.checked
+							? button.getAttribute('data-destroy-on') ||
+								button.getAttribute('data-expires-on') ||
+								providerExpiry ||
+								''
+							: button.getAttribute('data-expires-on') ||
+								providerExpiry ||
+								'';
+				}
+				expiryInput.value = nextExpiry;
 				expiryInput.dataset.originalValue = expiryInput.value;
 				expiryInput.dataset.replacementStarted = 'false';
 			}

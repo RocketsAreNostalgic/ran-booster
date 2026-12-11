@@ -241,12 +241,33 @@ final class CredentialEditorFallbackTest extends TestCase {
 			$form = $this->project( $request );
 			self::assertTrue( $form['open'] );
 			self::assertTrue( $form['require_secret'] );
+			self::assertSame( '', $form['expires_on'] );
+			self::assertSame( '', $form['provider_max'] );
+			self::assertFalse( $form['self_destruct'] );
 			$xpath = $this->xpath( $this->render( $form ) );
 			self::assertSame( 'Replace repository credential', trim( (string) $xpath->evaluate( 'string(//*[@id="ran-booster-access-modal-title"])' ) ) );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@name="ran_booster[secret]"][@required][@autofocus])' ) );
 			self::assertSame( '1', $xpath->evaluate( 'string(//input[@name="ran_booster[require_secret]"]/@value)' ) );
+			self::assertSame( '', $xpath->evaluate( 'string(//input[@name="ran_booster[expires_on]"]/@value)' ) );
+			self::assertSame( '', $xpath->evaluate( 'string(//input[@name="ran_booster[expires_on]"]/@data-provider-max)' ) );
+			self::assertSame( 0.0, $xpath->evaluate( 'count(//input[@name="ran_booster[self_destruct]"][@checked])' ) );
 			self::assertSame( 'ran-booster-plugins-create', $xpath->evaluate( 'string(//input[@name="ran_booster[return_page]"]/@value)' ) );
 			self::assertSame( 'acme/private-plugin', $xpath->evaluate( 'string(//input[@name="ran_booster[return_repository]"]/@value)' ) );
+
+			// Native POST validation retry preserves any new expiry/removal date explicitly entered by the operator.
+			$retry_form = $this->project(
+				array(
+					'id'             => 'saved',
+					'open'           => true,
+					'draft'          => true,
+					'require_secret' => true,
+					'expires_on'     => '2028-06-30',
+					'self_destruct'  => true,
+				)
+			);
+			self::assertTrue( $retry_form['require_secret'] );
+			self::assertSame( '2028-06-30', $retry_form['expires_on'] );
+			self::assertTrue( $retry_form['self_destruct'] );
 
 			$_GET['return_page'] = 'ran-booster-untrusted';
 			$rejected            = $this->request( $dashboard );

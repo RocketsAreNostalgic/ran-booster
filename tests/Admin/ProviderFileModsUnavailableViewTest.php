@@ -261,7 +261,29 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertStringContainsString( 'ran_booster_confirm=swap-credential', (string) $xpath->evaluate( 'string(//a[contains(@class,"ran-booster-open-swap-credential-modal")]/@href)' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//a[contains(@class,"ran-booster-open-swap-credential-modal") and @data-id="healthy_cred"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-swap-access-modal"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@data-swap-credential-packages][@aria-labelledby="ran-booster-swap-credential-packages-title"])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//select[@id="ran-booster-swap-access-replacement"]/option[@value=":default"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-swap-access-profile-error"][@hidden][@tabindex="-1"][not(@role)])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-delete-access-transfer-public-lookup"])' ) );
+
+		// Standalone Swap consumers is omitted when only 1 configured credential exists even when in use.
+		$sole_html  = $this->render_provider(
+			'credentials',
+			array( $credentials[0] ),
+			array(),
+			adjust: static function ( array $data ): array {
+				$data['credential_profiles'][0]['usage'] = array(
+					'available' => true,
+					'total'     => 2,
+					'packages'  => array(),
+				);
+
+				return $data;
+			}
+		);
+		$sole_xpath = $this->xpath( $sole_html );
+		self::assertSame( 0.0, $sole_xpath->evaluate( 'count(//a[contains(@class,"ran-booster-open-swap-credential-modal")])' ) );
+		self::assertSame( 0.0, $sole_xpath->evaluate( 'count(//table//a[normalize-space(.)="Swap consumers"])' ) );
 
 		// Without CredentialAuthority (activate_plugins=false), Replace token, Swap consumers, and credential modals are omitted.
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'activate_plugins' => false );

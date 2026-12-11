@@ -48,26 +48,65 @@ final class GitHubSupplierNotice {
 		};
 	}
 
+	/**
+	 * One sentence naming a conflicted non-GitHub provider and its claimants, or null when no conflict exists.
+	 */
+	public function conflict_sentence( string $provider_code ): ?string {
+		$conflicts = $this->providers->conflicted_providers();
+		if ( ! array_key_exists( $provider_code, $conflicts ) ) {
+			return null;
+		}
+		$claimants = $conflicts[ $provider_code ];
+		if ( count( $claimants ) < 2 ) {
+			return sprintf(
+				/* translators: %s: provider code. */
+				__( 'Provider "%s" is unavailable because more than one plugin provides it.', 'ran-booster' ),
+				$provider_code
+			);
+		}
+		$names = implode( ', ', array_map( self::plugin_name( ... ), $claimants ) );
+		return sprintf(
+			/* translators: 1: provider code, 2: comma-separated plugin names. */
+			__( 'Provider "%1$s" is unavailable because more than one plugin provides it: %2$s.', 'ran-booster' ),
+			$provider_code,
+			$names
+		);
+	}
+
+	/**
+	 * Print GitHub supplier transition notices and active non-GitHub provider conflict notices on scoped admin screens.
+	 */
 	public function render(): void {
+		if ( ! current_user_can( 'manage_options' ) || ! current_user_can( 'activate_plugins' ) || ! BoosterNoticeScope::allows() ) {
+			return;
+		}
 		$supplier = $this->providers->github_supplier();
-		if ( null === $supplier || ! current_user_can( 'manage_options' ) || ! current_user_can( 'activate_plugins' ) || ! BoosterNoticeScope::allows() ) {
-			return;
+		if ( null !== $supplier ) {
+			$shown = get_option( self::OPTION, ProviderRegistry::GITHUB_BUNDLED );
+			if ( $shown !== $supplier ) {
+				$intent = in_array( $supplier, array( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT ), true ) ? 'warning' : 'info';
+				$this->print_notice( $intent, $this->sentence() ?? __( 'GitHub is provided by Booster again.', 'ran-booster' ) );
+				if ( ProviderRegistry::GITHUB_BUNDLED === $supplier ) {
+					delete_option( self::OPTION );
+				} else {
+					update_option( self::OPTION, $supplier, false );
+				}
+			}
 		}
-		$shown = get_option( self::OPTION, ProviderRegistry::GITHUB_BUNDLED );
-		if ( $shown === $supplier ) {
-			return;
+		foreach ( array_keys( $this->providers->conflicted_providers() ) as $provider_code ) {
+			$message = $this->conflict_sentence( $provider_code );
+			if ( null !== $message ) {
+				$this->print_notice( 'warning', $message );
+			}
 		}
-		$intent = in_array( $supplier, array( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT ), true ) ? 'warning' : 'info';
+	}
+
+	private function print_notice( string $intent, string $message ): void {
 		?>
 		<div class="notice notice-<?php echo esc_attr( $intent ); ?><?php echo BoosterNoticeScope::is_booster_screen() ? ' inline' : ''; ?> ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $intent ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $intent ); ?>" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-			<p><?php echo esc_html( $this->sentence() ?? __( 'GitHub is provided by Booster again.', 'ran-booster' ) ); ?></p>
+			<p><?php echo esc_html( $message ); ?></p>
 		</div><?php NoticeIcon::print_intent( $intent ); ?></div>
 		<?php
-		if ( ProviderRegistry::GITHUB_BUNDLED === $supplier ) {
-			delete_option( self::OPTION );
-		} else {
-			update_option( self::OPTION, $supplier, false );
-		}
 	}
 
 	/** The plugin's name from its header, or its directory name when that is unavailable. */

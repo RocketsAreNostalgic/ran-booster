@@ -2750,7 +2750,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 	}
 
 	public function test_selected_add_on_uses_the_registered_tab_and_safe_context(): void {
-		$registry = new AdminAddOnRegistry( array(), 7, 7 );
+		$registry = new AdminAddOnRegistry( 7 );
 		$registry->register(
 			new AdminAddOnTab(
 				'ran-booster-fixture',
@@ -3128,7 +3128,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 
 	#[DataProvider( 'unavailable_tab_requests' )]
 	public function test_a_present_unavailable_tab_is_a_closed_not_found_result( mixed $tab ): void {
-		$registry = new AdminAddOnRegistry( array(), 7, 7 );
+		$registry = new AdminAddOnRegistry( 7 );
 		$registry->seal();
 		$_GET['tab'] = $tab;
 
@@ -3222,7 +3222,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 	}
 
 	public function test_a_registered_add_on_tab_and_every_built_in_tab_still_resolve(): void {
-		$registry = new AdminAddOnRegistry( array(), 7, 7 );
+		$registry = new AdminAddOnRegistry( 7 );
 		$registry->register( new AdminAddOnTab( 'ran-booster-fixture', 'fixture', 'Fixture', static function (): void {}, 7, 7, 7, 7 ) );
 		$registry->seal();
 
@@ -3235,7 +3235,7 @@ final class DashboardIndexRoutingTest extends TestCase {
 	}
 
 	public function test_core_github_tab_wins_when_an_add_on_registers_gh(): void {
-		$registry = new AdminAddOnRegistry( array(), 7, 7 );
+		$registry = new AdminAddOnRegistry( 7 );
 		$registry->register(
 			new AdminAddOnTab(
 				'ran-booster-collision',

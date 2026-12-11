@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace RAN\Admin;
 
 use LogicException;
+use RAN\Logging\BoosterLogger;
+use Throwable;
 
 /**
  * One-request registry for trusted add-on dashboard tabs.
@@ -19,53 +21,100 @@ final class AdminAddOnRegistry {
 
 	private bool $sealed = false;
 
-	/** @var array<string, object> */
-	private array $facades;
-
-	/** @param array<string, object> $facades Core-owned allowlisted facade map. */
+	/**
+	 * Initialise an unsealed add-on tab registry bound to the published Add-on API version.
+	 *
+	 * @throws LogicException When the Add-on API version is not a positive integer.
+	 */
 	public function __construct(
-		array $facades = array(),
-		private int $core_api_version = 1,
 		private int $add_on_api_version = 1
 	) {
-		if ( $this->core_api_version < 1 || $this->add_on_api_version < 1 ) {
-			throw new LogicException( 'Add-on API versions must be positive integers.' );
+		if ( $this->add_on_api_version < 1 ) {
+			throw new LogicException( 'Add-on API version must be a positive integer.' );
 		}
-
-		foreach ( $facades as $name => $facade ) {
-			if ( ! is_string( $name )
-				|| 1 !== preg_match( '/^[a-z][a-z0-9_]{0,31}$/D', $name )
-				|| ! is_object( $facade ) ) {
-				throw new LogicException( 'Add-on facades must be named Core-owned objects.' );
-			}
-		}
-
-		$this->facades = $facades;
 	}
 
-	public function register( AdminAddOnTab $tab ): void {
+	/**
+	 * Admit one compatible add-on tab, failing closed with a bounded diagnostic on collisions or mismatches.
+	 *
+	 * @throws LogicException When called after the registry has been sealed.
+	 */
+	public function register( AdminAddOnTab $tab ): bool {
 		if ( $this->sealed ) {
 			throw new LogicException( 'Add-on tab registration is closed.' );
 		}
 
 		if ( isset( $this->tabs[ $tab->key() ] ) ) {
-			throw new LogicException( 'Add-on tab keys must be unique.' );
+			$this->log_refusal( 'duplicate_tab_key' );
+			return false;
 		}
 
 		if ( isset( $this->add_on_slugs[ $tab->add_on_slug() ] ) ) {
-			throw new LogicException( 'Each add-on may register only one tab.' );
+			$this->log_refusal( 'duplicate_add_on_slug' );
+			return false;
 		}
 
-		if ( null !== $tab->facade_name() && ! isset( $this->facades[ $tab->facade_name() ] ) ) {
-			throw new LogicException( 'Add-on tabs may request only approved facades.' );
+		if ( null !== $tab->facade_name() ) {
+			$this->log_refusal( 'unapproved_facade' );
+			return false;
 		}
 
-		if ( ! $tab->supports_api_versions( $this->core_api_version, $this->add_on_api_version ) ) {
-			throw new LogicException( 'Add-on tabs must support the published Booster API.' );
+		if ( ! $tab->supports_api_versions( $this->add_on_api_version, $this->add_on_api_version ) ) {
+			$this->log_refusal( 'incompatible_api_version' );
+			return false;
 		}
 
 		$this->tabs[ $tab->key() ]                 = $tab;
 		$this->add_on_slugs[ $tab->add_on_slug() ] = true;
+
+		return true;
+	}
+
+	/**
+	 * Wrap registered WordPress callbacks on the tab-registration hook so a throwing listener cannot abort sibling add-ons.
+	 */
+	public function isolate_hook( string $hook = 'ran_booster_register_admin_tabs' ): void {
+		$hook_object = $GLOBALS['wp_filter'][ $hook ] ?? null;
+		if ( ! $hook_object instanceof \WP_Hook
+			|| ! function_exists( 'remove_action' )
+			|| ! function_exists( 'add_action' ) ) {
+			return;
+		}
+
+		$snapshot = $hook_object->callbacks;
+		foreach ( $snapshot as $priority => $entries ) {
+			if ( ! is_int( $priority ) || ! is_array( $entries ) ) {
+				continue;
+			}
+			foreach ( $entries as $entry ) {
+				if ( ! is_array( $entry ) || ! is_callable( $entry['function'] ?? null ) ) {
+					continue;
+				}
+				$callback      = $entry['function'];
+				$accepted_args = is_int( $entry['accepted_args'] ?? null ) ? max( 0, $entry['accepted_args'] ) : 1;
+				remove_action( $hook, $callback, $priority );
+				add_action(
+					$hook,
+					static function ( mixed ...$args ) use ( $callback, $accepted_args ): void {
+						try {
+							$callback( ...array_slice( $args, 0, $accepted_args ) );
+						} catch ( Throwable $failure ) {
+							BoosterLogger::log_exception(
+								'add-on tab registration listener failed',
+								$failure,
+								array(
+									'source' => 'admin',
+									'step'   => 'add_on_tab_registration',
+									'event'  => 'ran_booster_register_admin_tabs',
+								)
+							);
+						}
+					},
+					$priority,
+					$accepted_args
+				);
+			}
+		}
 	}
 
 	public function seal(): void {
@@ -81,6 +130,11 @@ final class AdminAddOnRegistry {
 		return $this->tabs[ $key ] ?? null;
 	}
 
+	/**
+	 * Build an administrator-checked context for a tab admitted to this registry.
+	 *
+	 * @throws LogicException When the tab is not registered on this registry.
+	 */
 	public function context_for(
 		AdminAddOnTab $tab,
 		string $booster_url,
@@ -90,17 +144,23 @@ final class AdminAddOnRegistry {
 			throw new LogicException( 'Add-on context requires a registered tab.' );
 		}
 
-		$facades = null === $tab->facade_name()
-			? array()
-			: array( $tab->facade_name() => $this->facades[ $tab->facade_name() ] );
-
 		return AdminAddOnContext::for_current_administrator(
 			$tab->key(),
 			$booster_url,
 			$scope,
-			$this->core_api_version,
-			$this->add_on_api_version,
-			$facades
+			$this->add_on_api_version
+		);
+	}
+
+	private function log_refusal( string $outcome_code ): void {
+		BoosterLogger::log(
+			'add-on tab registration refused',
+			array(
+				'source'       => 'admin',
+				'step'         => 'add_on_tab_registration',
+				'event'        => 'ran_booster_register_admin_tabs',
+				'outcome_code' => $outcome_code,
+			)
 		);
 	}
 }

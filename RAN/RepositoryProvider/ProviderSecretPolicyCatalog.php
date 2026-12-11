@@ -47,6 +47,13 @@ final class ProviderSecretPolicyCatalog {
 		);
 	}
 
+	/**
+	 * Remove any registered secret policies for a provider excluded during registration.
+	 */
+	public function remove( ProviderCode $provider ): void {
+		unset( $this->policies[ $provider->value ] );
+	}
+
 
 	public function credential_policy( ProviderCode|string $provider ): ProviderCredentialPolicy {
 		$provider = $this->normalize_code( $provider );

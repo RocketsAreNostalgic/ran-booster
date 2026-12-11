@@ -75,7 +75,7 @@ final class ExternalFixtureTabAddOnPluginTest extends TestCase {
 
 	private function register(): AdminAddOnRegistry {
 		$this->run_hook( 'plugins_loaded' );
-		$registry = new AdminAddOnRegistry( array(), 7, 7 );
+		$registry = new AdminAddOnRegistry( 7 );
 		$this->run_hook( 'ran_booster_register_admin_tabs', $registry );
 		$registry->seal();
 

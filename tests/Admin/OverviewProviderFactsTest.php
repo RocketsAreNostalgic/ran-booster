@@ -113,4 +113,29 @@ final class OverviewProviderFactsTest extends TestCase {
 		self::assertSame( array( 'bb' ), array_keys( $facts( $bb_only() ) ) );
 		self::assertNull( $facts( $both() )['gh']['source_kind'] );
 	}
+
+	public function test_conflicted_non_github_provider_fact_reports_unavailable_without_hiding_other_providers(): void {
+		$secrets = $this->createMock( SecretsFile::class );
+		$secrets->expects( self::never() )->method( 'credentials_for' );
+
+		$registry = new ProviderRegistry();
+		$registry->register( new ExternalFixtureProvider( 'gl' ) );
+		$registry->register( new ExternalFixtureProvider( 'gl' ) );
+		$registry->register( new ExternalFixtureProvider( 'bb' ) );
+		$registry->seal();
+
+		$presenter = new ProviderSettingsPresenter( $registry, $secrets, new CredentialUsageReader(), github_supplier: new GitHubSupplierNotice( $registry ) );
+		$facts     = $presenter->overview_provider_facts();
+
+		self::assertTrue( $facts['bb']['admitted'] );
+		self::assertSame(
+			array(
+				'admitted'    => false,
+				'message'     => 'Provider "gl" is unavailable because more than one plugin provides it.',
+				'source_kind' => null,
+				'source_name' => null,
+			),
+			$facts['gl']
+		);
+	}
 }

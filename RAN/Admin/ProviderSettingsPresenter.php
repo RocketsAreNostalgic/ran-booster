@@ -268,6 +268,20 @@ final readonly class ProviderSettingsPresenter {
 				'source_name' => isset( $metadata['gh'] ) && ProviderRegistry::GITHUB_BUNDLED !== $supplier ? $this->github_supplier?->supplier_name() : null,
 			);
 		}
+		foreach ( array_keys( $this->providers->conflicted_providers() ) as $conflicted_code ) {
+			if ( ! isset( $facts[ $conflicted_code ] ) ) {
+				$facts[ $conflicted_code ] = array(
+					'admitted'    => false,
+					'message'     => $this->github_supplier?->conflict_sentence( $conflicted_code ) ?? sprintf(
+						/* translators: %s: provider code. */
+						__( 'Provider "%s" could not load.', 'ran-booster' ),
+						$conflicted_code
+					),
+					'source_kind' => null,
+					'source_name' => null,
+				);
+			}
+		}
 		return $facts;
 	}
 
@@ -405,6 +419,8 @@ final readonly class ProviderSettingsPresenter {
 			);
 			if ( 'gh' === $stored_provider && null !== $this->github_supplier?->sentence() ) {
 				$unavailable['unavailable_message'] = (string) $this->github_supplier->sentence();
+			} elseif ( null !== $this->github_supplier?->conflict_sentence( $stored_provider ) ) {
+				$unavailable['unavailable_message'] = (string) $this->github_supplier->conflict_sentence( $stored_provider );
 			}
 			$providers[] = $unavailable;
 		}

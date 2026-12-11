@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
+use RAN\Storage\AtomicStorage;
 use RuntimeException;
 
 /**
@@ -66,44 +67,12 @@ class PublicRepositoryLookupProfileStore {
 	}
 
 	protected function read_option( bool $fresh = false ): mixed {
-		if ( $fresh ) {
-			wp_cache_delete( self::OPTION_NAME, 'options' );
-			wp_cache_delete( 'alloptions', 'options' );
-			wp_cache_delete( 'notoptions', 'options' );
-		}
-		return get_option( self::OPTION_NAME, null );
+		return AtomicStorage::read_option( self::OPTION_NAME, $fresh );
 	}
 
 	/** @param array<string, mixed> $replacement Canonical option document. */
 	protected function write_option( mixed $expected, array $replacement ): bool {
-		global $wpdb;
-		try {
-			if ( null === $expected ) {
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- INSERT IGNORE admits only the first writer; never replace a concurrently created option.
-				$inserted = $wpdb->query(
-					$wpdb->prepare(
-						"INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'off')",
-						self::OPTION_NAME,
-						maybe_serialize( $replacement )
-					)
-				);
-				return 1 === $inserted && '' === trim( (string) $wpdb->last_error );
-			}
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Compare the exact option snapshot so concurrent entry updates cannot overwrite one another.
-			$updated = $wpdb->query(
-				$wpdb->prepare(
-					"UPDATE {$wpdb->options} SET option_value = %s, autoload = 'off' WHERE option_name = %s AND CAST(option_value AS BINARY) = CAST(%s AS BINARY)",
-					maybe_serialize( $replacement ),
-					self::OPTION_NAME,
-					maybe_serialize( $expected )
-				)
-			);
-			return 1 === $updated && '' === trim( (string) $wpdb->last_error );
-		} finally {
-			wp_cache_delete( self::OPTION_NAME, 'options' );
-			wp_cache_delete( 'alloptions', 'options' );
-			wp_cache_delete( 'notoptions', 'options' );
-		}
+		return AtomicStorage::compare_and_swap_option( self::OPTION_NAME, $expected, $replacement );
 	}
 
 	/**

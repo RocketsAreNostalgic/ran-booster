@@ -207,18 +207,8 @@ final class LocalDevelopmentNoticeSlotTest extends TestCase {
 		self::assertTrue( DevelopmentSafetyNoticeController::is_surface_dismissed( 17, DevelopmentSafetyNoticeController::SURFACE_INSTALL ) );
 		self::assertTrue( $core->should_show() );
 
-		// Concurrent dismissal of Onboarding while Install is already saved preserves both under lock.
-		$controller                       = new DevelopmentSafetyNoticeController();
-		$this->lock_database->before_lock = static function () use ( $controller ): void {
-			$_POST = array( 'state' => DevelopmentSafetyNoticeController::ONBOARDING_NOTICE_STATE );
-			$inner = $controller->handle();
-			self::assertIsArray( $inner );
-			self::assertTrue( $inner['success'] );
-		};
-		$_POST                            = array( 'state' => DevelopmentSafetyNoticeController::INSTALL_NOTICE_STATE );
-		$outer                            = $controller->handle();
-		self::assertIsArray( $outer );
-		self::assertTrue( $outer['success'] );
+		// Dismissing Onboarding while Install is already saved preserves both without MySQL advisory locks.
+		$this->dismiss( DevelopmentSafetyNoticeController::ONBOARDING_NOTICE_STATE );
 		self::assertTrue( DevelopmentSafetyNoticeController::is_surface_dismissed( 17, DevelopmentSafetyNoticeController::SURFACE_ONBOARDING ) );
 		self::assertTrue( DevelopmentSafetyNoticeController::is_surface_dismissed( 17, DevelopmentSafetyNoticeController::SURFACE_INSTALL ) );
 		self::assertTrue( $core->should_show() );

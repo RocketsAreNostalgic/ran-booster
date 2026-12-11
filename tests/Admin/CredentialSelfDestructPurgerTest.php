@@ -17,47 +17,48 @@ use RAN\Secrets\SecretsFile;
 final class CredentialSelfDestructPurgerTest extends TestCase {
 	use \RAN\Tests\Support\CapturesBoosterLog;
 
-	public function test_purger_uses_the_evidence_lock_without_an_outer_updater_lock(): void {
+	public function test_purger_invalidates_evidence_with_cas_without_advisory_locks_or_outer_updater_lock(): void {
 		$original = $GLOBALS['wpdb'] ?? null;
 		try {
 			$database = new class() {
 				public string $options = 'wp_options';
 				/** @var list<string> */
 				public array $queries = array();
-				public function prepare( string $query, string $name ): string {
-					return $query . $name;
+				public function prepare( string $query, mixed ...$args ): string {
+					unset( $args );
+					return $query;
 				}
-				public function get_var( string $query ): string {
+				public function query( string $query ): int {
 					$this->queries[] = $query;
-					return '1';
+					return 1;
 				}
 			};
-			foreach ( array( $database, null ) as $connection ) {
-				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Install or restore the isolated test-owned database connection for the real advisory lock.
-				$GLOBALS['wpdb']    = $connection;
-				$profiles           = new PurgerLookupProfiles();
-				$profiles->profiles = array( 'gh' => 'expired-profile' );
-				$evidence           = new class() extends RepositoryBranchCheckEvidenceStore {
-					/** @var array<string, mixed> */
-					public array $records = array();
-					protected function read_option(): array {
-						return $this->records;
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Verify the real evidence path issues zero GET_LOCK/RELEASE_LOCK calls.
+			$GLOBALS['wpdb']    = $database;
+			$profiles           = new PurgerLookupProfiles();
+			$profiles->profiles = array( 'gh' => 'expired-profile' );
+			$evidence           = new class() extends RepositoryBranchCheckEvidenceStore {
+				/** @var array<string, mixed> */
+				public array $records = array();
+				/** @return array<array-key, mixed> */
+				protected function read_option(): array {
+					return $this->records;
+				}
+				protected function write_option( mixed $expected, array $records ): bool {
+					if ( $expected !== $this->records ) {
+						return false;
 					}
-					protected function write_option( array $records ): bool {
-						$this->records = $records;
-						return true;
-					}
-				};
-				$purger             = new CredentialSelfDestructPurger( new PurgerSecretsFile( array( 'gh' => array( 'expired-profile' ) ) ), new PurgerObservations(), $profiles, $evidence );
-				$purger->purge();
-				self::assertNull( $profiles->get( 'gh' ) );
-				self::assertSame( null === $connection ? null : 2, $evidence->records['generation'] ?? null );
-			}
-			self::assertCount( 4, $database->queries );
-			self::assertStringStartsWith( 'SELECT GET_LOCK', $database->queries[0] );
-			self::assertStringStartsWith( 'SELECT RELEASE_LOCK', $database->queries[3] );
+					$this->records = $records;
+					return true;
+				}
+			};
+			$purger             = new CredentialSelfDestructPurger( new PurgerSecretsFile( array( 'gh' => array( 'expired-profile' ) ) ), new PurgerObservations(), $profiles, $evidence );
+			$purger->purge();
+			self::assertNull( $profiles->get( 'gh' ) );
+			self::assertSame( 2, $evidence->records['generation'] ?? null );
+			self::assertSame( array(), $database->queries, 'Purge evidence invalidation must never invoke GET_LOCK or RELEASE_LOCK.' );
 		} finally {
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Install or restore the isolated test-owned database connection for the real advisory lock.
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the isolated test-owned database connection.
 			$GLOBALS['wpdb'] = $original;
 		}
 	}

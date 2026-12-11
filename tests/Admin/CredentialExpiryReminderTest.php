@@ -512,27 +512,25 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assertTrue( ( new CredentialExpiryNotice( $reminders ) )->should_render() );
 	}
 
-	public function test_first_concurrent_event_saves_preserve_both_successful_acknowledgements(): void {
-		$preferences                      = new NoticePreference( fn (): DateTimeImmutable => $this->now );
-		$known                            = array(
-			'a' => 'one',
-			'b' => 'two',
-		);
-		$inner_success                    = false;
-		$this->lock_database->before_lock = function () use ( $preferences, $known, &$inner_success ): void {
-			$inner_success = $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, $known, NoticePreference::MODE_DISMISS, $known );
-		};
-		$outer_success                    = $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'b' => 'two' ), NoticePreference::MODE_DISMISS, $known );
-		self::assertTrue( $inner_success );
-		self::assertTrue( $outer_success );
-		self::assertSame( array( 'a', 'b' ), $preferences->suppressed_events( 17, CredentialExpiryNotice::USER_META_KEY, $known ) );
-	}
-
-	public function test_event_save_fails_closed_when_lock_is_contended(): void {
-		$this->lock_database->locked = true;
-		$preferences                 = new NoticePreference();
-		self::assertFalse( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS ) );
-		self::assertSame( array(), $GLOBALS['ran_booster_repository_admin_user_meta'] );
+	public function test_event_saves_use_standard_user_meta_without_mysql_advisory_locks(): void {
+		$original = $GLOBALS['wpdb'] ?? null;
+		try {
+			// Prove save_events() works cleanly on SQLite/non-GET_LOCK connections without advisory locks.
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Exercise NoticePreference without a MySQL GET_LOCK connection.
+			$GLOBALS['wpdb'] = null;
+			$preferences     = new NoticePreference( fn (): DateTimeImmutable => $this->now );
+			$known           = array(
+				'a' => 'one',
+				'b' => 'two',
+			);
+			self::assertTrue( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known ) );
+			self::assertTrue( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'b' => 'two' ), NoticePreference::MODE_DISMISS, $known ) );
+			self::assertSame( array( 'a', 'b' ), $preferences->suppressed_events( 17, CredentialExpiryNotice::USER_META_KEY, $known ) );
+			self::assertFalse( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'stale' ), NoticePreference::MODE_DISMISS, $known ) );
+		} finally {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the test database fixture.
+			$GLOBALS['wpdb'] = $original;
+		}
 	}
 
 	public function test_event_preferences_retain_other_current_dismissals(): void {

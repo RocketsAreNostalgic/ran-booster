@@ -832,7 +832,30 @@ function createHarness({
 		'data-label': 'Existing webhook',
 		'data-scope': 'owner',
 		'data-target': 'acme',
+		'data-webhook-in-use': '1',
 	});
+	const webhookUnusedEditTrigger = el('button', {
+		type: 'button',
+		class: 'ran-booster-open-credential-modal',
+		'data-modal': 'webhook',
+		'data-id': 'wh_unused',
+		'data-label': 'Unused webhook',
+		'data-scope': 'owner',
+		'data-target': 'acme',
+		'data-webhook-in-use': '0',
+	});
+	const webhookInUseWarning = el(
+		'div',
+		{
+			'data-ran-booster-webhook-in-use-warning': '',
+			hidden: true,
+		},
+		[
+			el('p', {
+				text: 'Repositories using this secret will need Set up to send the new value.',
+			}),
+		]
+	);
 	const webhookStorageSetupNote = storageSetupNote
 		? el('p', {
 				class: 'description',
@@ -969,6 +992,7 @@ function createHarness({
 					class: 'ran-booster-webhook-target-help',
 				}),
 			]),
+			webhookInUseWarning,
 			webhookSecretInput,
 			webhookGenerateButton,
 			webhookSecretError,
@@ -1003,6 +1027,7 @@ function createHarness({
 		deleteModal,
 		webhookTrigger,
 		webhookEditTrigger,
+		webhookUnusedEditTrigger,
 		webhookModal
 	);
 	doc.body.appendChild(region);
@@ -1054,6 +1079,8 @@ function createHarness({
 		deleteConfirm,
 		webhookTrigger,
 		webhookEditTrigger,
+		webhookUnusedEditTrigger,
+		webhookInUseWarning,
 		webhookStorageSetupNote,
 		webhookModal,
 		webhookForm,
@@ -1705,4 +1732,36 @@ test('Replace credential with require_secret=1 requires a non-blank secret befor
 	const ordinaryEditSubmit = new Event('submit', { cancelable: true });
 	h.accessForm.dispatchEvent(ordinaryEditSubmit);
 	assert.equal(ordinaryEditSubmit.defaultPrevented, false);
+});
+
+test('webhook edit dialog shows pre-save Set up warning for in-use secrets, hides for unused/add, and allows blank secret on edit', () => {
+	const h = createHarness({ withDialogRuntime: true });
+
+	// Editing an in-use secret opens the shared Dialog, shows the pre-save warning, and allows keeping the saved secret blank.
+	h.webhookEditTrigger.dispatchEvent(
+		new Event('click', { cancelable: true })
+	);
+	assert.equal(h.renderRecord.contentSlot.contains(h.webhookForm), true);
+	assert.equal(h.webhookInUseWarning.hidden, false);
+	assert.equal(h.webhookSecretInput.required, false);
+	assert.equal(h.webhookLabelInput.value, 'Existing webhook');
+
+	const blankEditSubmit = new Event('submit', { cancelable: true });
+	h.webhookForm.dispatchEvent(blankEditSubmit);
+	assert.equal(blankEditSubmit.defaultPrevented, false);
+
+	// Closing resets the warning to hidden.
+	h.webhookCancel.dispatchEvent(new Event('click', { cancelable: true }));
+	assert.equal(h.webhookInUseWarning.hidden, true);
+
+	// Editing an unused secret keeps the pre-save warning hidden.
+	h.webhookUnusedEditTrigger.dispatchEvent(
+		new Event('click', { cancelable: true })
+	);
+	assert.equal(h.webhookInUseWarning.hidden, true);
+	h.webhookCancel.dispatchEvent(new Event('click', { cancelable: true }));
+
+	// Adding a new secret keeps the pre-save warning hidden.
+	h.webhookTrigger.dispatchEvent(new Event('click', { cancelable: true }));
+	assert.equal(h.webhookInUseWarning.hidden, true);
 });

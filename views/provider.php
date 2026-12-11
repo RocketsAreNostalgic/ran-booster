@@ -343,7 +343,10 @@ $render_webhook_cell      = static function ( array $profile, string $column ) u
 		}
 		$usage       = is_array( $profile['usage'] ?? null ) ? $profile['usage'] : array();
 		$usage_total = ! empty( $usage['available'] ) ? (int) ( $usage['total'] ?? 0 ) : -1;
-		if ( 0 === $usage_total ) {
+		$is_not_used = array_key_exists( 'not_used', $profile )
+			? ! empty( $profile['not_used'] )
+			: 0 === $usage_total;
+		if ( $is_not_used ) {
 			\RAN\Admin\Component\StatusBadge::print_intent( __( 'Not used', 'ran-booster' ), 'none' );
 
 			return;
@@ -378,8 +381,9 @@ $render_webhook_cell      = static function ( array $profile, string $column ) u
 	}
 
 	if ( $can_edit_webhook ) {
+		$webhook_in_use = is_array( $profile['push_repositories'] ?? null ) && array() !== $profile['push_repositories'];
 		?>
-		<a href="<?php echo esc_url( add_query_arg( 'edit_webhook_secret', $profile['id'], $secrets_url ) . '#ran-booster-webhook-editor' ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) . ' ran-booster-open-credential-modal' ); ?>" data-modal="webhook" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-scope="<?php echo esc_attr( $profile['scope'] ); ?>" data-target="<?php echo esc_attr( $profile['target'] ); ?>"><?php esc_html_e( 'Edit', 'ran-booster' ); ?></a><?php } ?><form method="post" action="" class="ran-booster-inline-form" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-delete-webhook-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-vals="<?php echo esc_attr( $delete_webhook_interaction_values ); ?>">
+		<a href="<?php echo esc_url( add_query_arg( 'edit_webhook_secret', $profile['id'], $secrets_url ) . '#ran-booster-webhook-editor' ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) . ' ran-booster-open-credential-modal' ); ?>" data-modal="webhook" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-scope="<?php echo esc_attr( $profile['scope'] ); ?>" data-target="<?php echo esc_attr( $profile['target'] ); ?>" data-webhook-in-use="<?php echo $webhook_in_use ? '1' : '0'; ?>"><?php esc_html_e( 'Edit', 'ran-booster' ); ?></a><?php } ?><form method="post" action="" class="ran-booster-inline-form" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-delete-webhook-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-vals="<?php echo esc_attr( $delete_webhook_interaction_values ); ?>">
 	<?php
 	foreach ( $provider_mutation_fields as $name => $value ) {
 		?>
@@ -557,7 +561,26 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			);
 			$manual_profiles             = $matched_webhook_profiles['profiles'];
 			$editable_repository_profile = $matched_webhook_profiles['replaceable_repository_profile'];
-			$manual_webhooks_url         = null;
+			$repository_editable_webhook = false;
+			if ( $has_webhook_settings && ! $credentials_read_only && array() !== $manual_profiles ) {
+				$applicable_webhook_ids = array_column( $manual_profiles, 'id' );
+				foreach ( isset( $webhook_profiles ) && is_array( $webhook_profiles ) ? $webhook_profiles : array() as $candidate_webhook ) {
+					if ( ! is_array( $candidate_webhook ) ) {
+						continue;
+					}
+					$candidate_id     = is_string( $candidate_webhook['id'] ?? null ) ? $candidate_webhook['id'] : '';
+					$candidate_origin = is_string( $candidate_webhook['origin'] ?? null ) ? $candidate_webhook['origin'] : 'manual';
+					$candidate_source = is_string( $candidate_webhook['source'] ?? null ) ? $candidate_webhook['source'] : 'file';
+					$candidate_edit   = array_key_exists( 'editable', $candidate_webhook )
+						? ( ! empty( $candidate_webhook['editable'] ) && empty( $candidate_webhook['retired'] ) )
+						: ( empty( $candidate_webhook['immutable'] ) && 'file' === $candidate_source );
+					if ( '' !== $candidate_id && in_array( $candidate_id, $applicable_webhook_ids, true ) && $candidate_edit && 'manual' === $candidate_origin ) {
+						$repository_editable_webhook = true;
+						break;
+					}
+				}
+			}
+			$manual_webhooks_url = null;
 			if ( null !== $webhook_management && method_exists( $webhook_management, 'repository_webhooks_url' ) ) {
 				$manual_webhooks_url = $webhook_management->repository_webhooks_url( $provider['code'], $selected_repo_locator );
 			}
@@ -639,7 +662,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 				$webhook_assistance_site_ready,
 				$webhook_assistance_site_ready ? \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::receiver_ready_message() : implode( ' ', $webhook_site_reasons ),
 				null !== $webhook_management && $webhook_management->has_management_capability( $provider['code'] )
-					? static function () use ( $webhook_management, $provider, $requested_repository_id, $provider_return_url, $has_branch_consumer, $selected_repository_row, $manual_setup_html ): bool|string {
+					? static function () use ( $webhook_management, $provider, $requested_repository_id, $provider_return_url, $has_branch_consumer, $selected_repository_row, $manual_setup_html, $has_webhook_settings ): bool|string {
 						return $webhook_management->render_repository_webhook_setup(
 							$provider['code'],
 							$requested_repository_id,
@@ -647,7 +670,8 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 							$has_branch_consumer,
 							(string) ( $selected_repository_row['repository'] ?? '' ),
 							$selected_repository_row,
-							$manual_setup_html
+							$manual_setup_html,
+							$has_webhook_settings
 						) ?? true;
 					}
 					: null,
@@ -1129,7 +1153,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 				<?php
 				foreach ( $provider['webhook_scopes'] as $scope ) {
 					?>
-				<option value="<?php echo esc_attr( $scope['code'] ); ?>" <?php selected( $scope['code'], $provider_list_state['scope'] ); ?>><?php echo esc_html( $scope['label'] ); ?></option><?php } ?></select><label class="screen-reader-text" for="ran-booster-secret-status-filter"><?php esc_html_e( 'Filter by status', 'ran-booster' ); ?></label><select id="ran-booster-secret-status-filter" name="status"><option value=""><?php esc_html_e( 'All statuses', 'ran-booster' ); ?></option><option value="ready" <?php selected( 'ready', $provider_list_state['status'] ); ?>><?php esc_html_e( 'Ready locally', 'ran-booster' ); ?></option><option value="attention" <?php selected( 'attention', $provider_list_state['status'] ); ?>><?php esc_html_e( 'Needs attention', 'ran-booster' ); ?></option></select></div><div><label class="screen-reader-text" for="ran-booster-secret-search"><?php esc_html_e( 'Search webhook secrets', 'ran-booster' ); ?></label><input id="ran-booster-secret-search" type="search" name="s" value="<?php echo esc_attr( $provider_list_state['search'] ); ?>" placeholder="<?php esc_attr_e( 'Search secrets…', 'ran-booster' ); ?>"><button class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline' ) ); ?>" type="submit"><?php esc_html_e( 'Search', 'ran-booster' ); ?></button></div></form>
+				<option value="<?php echo esc_attr( $scope['code'] ); ?>" <?php selected( $scope['code'], $provider_list_state['scope'] ); ?>><?php echo esc_html( $scope['label'] ); ?></option><?php } ?></select><label class="screen-reader-text" for="ran-booster-secret-status-filter"><?php esc_html_e( 'Filter by status', 'ran-booster' ); ?></label><select id="ran-booster-secret-status-filter" name="status"><option value=""><?php esc_html_e( 'All statuses', 'ran-booster' ); ?></option><option value="ready" <?php selected( 'ready', $provider_list_state['status'] ); ?>><?php esc_html_e( 'Ready locally', 'ran-booster' ); ?></option><option value="attention" <?php selected( 'attention', $provider_list_state['status'] ); ?>><?php esc_html_e( 'Needs attention', 'ran-booster' ); ?></option><option value="not_used" <?php selected( 'not_used', $provider_list_state['status'] ); ?>><?php esc_html_e( 'Not used', 'ran-booster' ); ?></option></select></div><div><label class="screen-reader-text" for="ran-booster-secret-search"><?php esc_html_e( 'Search webhook secrets', 'ran-booster' ); ?></label><input id="ran-booster-secret-search" type="search" name="s" value="<?php echo esc_attr( $provider_list_state['search'] ); ?>" placeholder="<?php esc_attr_e( 'Search secrets…', 'ran-booster' ); ?>"><button class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline' ) ); ?>" type="submit"><?php esc_html_e( 'Search', 'ran-booster' ); ?></button></div></form>
 				<?php
 			};
 	?>
@@ -1154,6 +1178,10 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 
 <?php
 if ( ! $is_repository_detail ) {
+	require __DIR__ . '/provider/modals.php';
+} elseif ( ! empty( $repository_editable_webhook ) ) {
+	$webhook_modal_only      = true;
+	$pending_webhook_failure = null;
 	require __DIR__ . '/provider/modals.php';
 }
 ?>

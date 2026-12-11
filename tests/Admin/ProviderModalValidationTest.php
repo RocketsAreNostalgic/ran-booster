@@ -721,4 +721,270 @@ final class ProviderModalValidationTest extends TestCase {
 			$_GET = array();
 		}
 	}
+
+	public function test_webhook_editor_shows_pre_save_warning_only_when_editing_an_in_use_secret(): void {
+		$render = static function ( bool $managed ): string {
+			$has_credential_settings = false;
+			$has_webhook_settings    = true;
+			$provider                = array(
+				'code'             => 'gh',
+				'label'            => 'GitHub',
+				'credential_kinds' => array(),
+				'capabilities'     => array(
+					'webhooks'          => true,
+					'webhook_lifecycle' => $managed,
+				),
+				'webhook_scopes'   => array(
+					array(
+						'code'               => 'owner',
+						'label'              => 'Owner',
+						'requires_target'    => true,
+						'target_label'       => 'Owner',
+						'target_placeholder' => 'owner',
+						'description'        => '',
+					),
+				),
+			);
+			$webhook_profiles        = array(
+				array(
+					'id'                => 'wh_in_use',
+					'label'             => 'Used org hook',
+					'scope'             => 'owner',
+					'target'            => 'acme',
+					'origin'            => 'manual',
+					'source'            => 'file',
+					'immutable'         => false,
+					'configured'        => true,
+					'push_repositories' => array(
+						array(
+							'repository' => 'acme/plugin',
+							'url'        => 'https://example.test/repo',
+						),
+					),
+				),
+				array(
+					'id'                => 'wh_unused',
+					'label'             => 'Unused org hook',
+					'scope'             => 'owner',
+					'target'            => 'idle',
+					'origin'            => 'manual',
+					'source'            => 'file',
+					'immutable'         => false,
+					'configured'        => true,
+					'push_repositories' => array(),
+				),
+			);
+			$managed_repositories    = array(
+				'owners'       => array( 'acme', 'idle' ),
+				'repositories' => array(),
+			);
+			$credentials_url         = 'https://example.test/creds';
+			$secrets_url             = 'https://example.test/secrets';
+			$credential_form         = array();
+
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/provider/modals.php';
+			return (string) ob_get_clean();
+		};
+
+		try {
+			// Managed provider editing an in-use secret shows the Set up + by-hand warning and preserves blank-keeps-saved guidance.
+			$_GET = array( 'edit_webhook_secret' => 'wh_in_use' );
+			$doc  = new \DOMDocument();
+			$doc->loadHTML( $render( true ), LIBXML_NOERROR | LIBXML_NOWARNING );
+			$xpath = new \DOMXPath( $doc );
+			self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@data-ran-booster-webhook-in-use-warning][@hidden])' ) );
+			$warning = trim( (string) $xpath->evaluate( 'string(//*[@data-ran-booster-webhook-in-use-warning])' ) );
+			self::assertStringContainsString( 'Set up', $warning );
+			self::assertStringContainsString( 'by hand', $warning );
+			self::assertStringContainsString( 'Leave the secret field blank to keep the saved value.', $warning );
+
+			// Non-managed provider editing an in-use secret uses provider-update wording without Set up.
+			$manual_doc = new \DOMDocument();
+			$manual_doc->loadHTML( $render( false ), LIBXML_NOERROR | LIBXML_NOWARNING );
+			$manual_xpath   = new \DOMXPath( $manual_doc );
+			$manual_warning = trim( (string) $manual_xpath->evaluate( 'string(//*[@data-ran-booster-webhook-in-use-warning])' ) );
+			self::assertSame( 0.0, $manual_xpath->evaluate( 'count(//*[@data-ran-booster-webhook-in-use-warning][@hidden])' ) );
+			self::assertStringNotContainsString( 'Set up', $manual_warning );
+			self::assertStringContainsString( 'GitHub', $manual_warning );
+
+			// Unused edit and Add modes keep the warning hidden.
+			foreach ( array( array( 'edit_webhook_secret' => 'wh_unused' ), array( 'add_webhook_secret' => '1' ) ) as $query ) {
+				$_GET       = $query;
+				$hidden_doc = new \DOMDocument();
+				$hidden_doc->loadHTML( $render( true ), LIBXML_NOERROR | LIBXML_NOWARNING );
+				$hidden_xpath = new \DOMXPath( $hidden_doc );
+				self::assertSame( 1.0, $hidden_xpath->evaluate( 'count(//*[@data-ran-booster-webhook-in-use-warning][@hidden])' ) );
+			}
+		} finally {
+			$_GET = array();
+		}
+	}
+
+	public function test_repository_detail_mounts_webhook_editor_only_for_editable_manual_secret_without_duplicate_error_ids(): void {
+		$provider                            = array(
+			'code'             => 'gh',
+			'label'            => 'GitHub',
+			'credential_kinds' => array(
+				array(
+					'code'               => 'token',
+					'label'              => 'Token',
+					'secret_label'       => 'Token',
+					'secret_placeholder' => '',
+					'fields'             => array(),
+				),
+			),
+			'webhook_scopes'   => array(
+				array(
+					'code'               => 'repository',
+					'label'              => 'Repository',
+					'requires_target'    => true,
+					'target_label'       => 'Repository',
+					'target_placeholder' => 'owner/repo',
+					'description'        => '',
+				),
+			),
+			'capabilities'     => array(
+				'credentials'       => true,
+				'webhooks'          => true,
+				'webhook_lifecycle' => true,
+			),
+		);
+		$provider_view                       = 'overview';
+		$provider_task                       = 'repositories';
+		$requested_repository_id             = '101';
+		$selected_repository_row             = array(
+			'repository'            => 'acme/plugin',
+			'repository_id'         => '101',
+			'source_key'            => 'branch',
+			'has_branch_consumer'   => true,
+			'local_secret_coverage' => 'repository',
+			'package_summaries'     => array(),
+			'details'               => array(),
+			'actions'               => array(),
+		);
+		$has_credential_settings             = true;
+		$has_webhook_settings                = true;
+		$provider_has_webhook_settings       = true;
+		$repository_inventory_available      = true;
+		$repository_integration_available    = true;
+		$storage_unavailable                 = false;
+		$storage_setup_on_save               = false;
+		$file_mods_disabled                  = false;
+		$webhook_profiles                    = array(
+			array(
+				'id'           => 'wh_manual_repo',
+				'label'        => 'Manual repo hook',
+				'scope'        => 'repository',
+				'target'       => 'acme/plugin',
+				'authority_id' => '101',
+				'origin'       => 'manual',
+				'source'       => 'file',
+				'immutable'    => false,
+				'configured'   => true,
+				'editable'     => true,
+				'retired'      => false,
+			),
+		);
+		$managed_repositories                = array(
+			'owners'       => array( 'acme' ),
+			'repositories' => array( array( 'target' => 'acme/plugin' ) ),
+		);
+		$webhook_assistance_provider_capable = true;
+		$webhook_assistance_site_ready       = true;
+		$credential_row_count                = 0;
+		$ready_webhook_profile_count         = 1;
+		$webhook_row_count                   = 1;
+		$webhook_secret_limit                = 16;
+		$webhook_at_capacity                 = false;
+		$webhook_over_limit                  = false;
+		$webhook_owner_scope                 = false;
+		$credential_scopes                   = array();
+		$credential_sort_urls                = array();
+		$package_type_labels                 = array();
+		$provider_mutation_fields            = array();
+		$task_request_urls                   = array();
+		$task_urls                           = array();
+		$webhook_sort_urls                   = array();
+		$credential_pagination               = array(
+			'item_count_label' => '0 items',
+			'page_label'       => 'Page 1 of 1',
+			'current'          => 1,
+			'pages'            => 1,
+			'per_page'         => 20,
+			'action_url'       => '',
+			'hidden_fields'    => array(),
+			'previous_url'     => '',
+			'next_url'         => '',
+		);
+		$provider_list_state                 = array(
+			'orderby'  => 'name',
+			'order'    => 'asc',
+			'per_page' => 20,
+			'kind'     => '',
+			'scope'    => '',
+			'status'   => '',
+			'search'   => '',
+		);
+		$webhook_pagination                  = $credential_pagination + array( 'page_size' => false );
+		$credential_list                     = array(
+			'rows'    => array(),
+			'total'   => 0,
+			'pages'   => 1,
+			'current' => 1,
+		);
+		$webhook_list                        = $credential_list;
+		$credential_summary                  = array(
+			'tone'        => 'neutral',
+			'status'      => '',
+			'heading'     => '',
+			'description' => '',
+		);
+		$webhook_summary                     = $credential_summary;
+		$webhook_setup                       = array( 'event' => 'Just the push event' );
+		$public_lookup_profile               = null;
+		$repository_table_rows               = array();
+		$webhook_site_reasons                = array();
+		$webhook_management                  = null;
+		$activity_url                        = 'https://example.test/activity';
+		$credential_management_description   = '';
+		$add_credential_url                  = 'https://example.test/add-cred';
+		$credential_form                     = array( 'open' => false );
+		$credentials_url                     = 'https://example.test/creds';
+		$credential_return_url               = null;
+		$provider_confirm_action             = null;
+		$delete_webhook_interaction_values   = '{}';
+		$empty_repository_description        = '';
+		$install_plugin_url                  = '';
+		$install_theme_url                   = '';
+		$manual_setup_description            = '';
+		$overview_url                        = 'https://example.test/overview';
+		$provider_instructions_label         = '';
+		$provider_list_action_url            = '';
+		$provider_return_url                 = 'https://example.test/return';
+		$repository_list_url                 = 'https://example.test/repos';
+		$repository_row_count_label          = '';
+		$repository_webhook_description      = '';
+		$secret_management_description       = '';
+		$secrets_url                         = 'https://example.test/secrets';
+		$webhook_endpoint                    = 'https://example.test/wp-json/ran-booster/v1/webhooks/gh';
+		$webhook_operations_url              = '';
+		$status_summary_renderer             = new \RAN\Admin\Component\AdminStatusSummaryRenderer();
+		$repository_detail_renderer          = new \RAN\Admin\Component\RepositoryDetailRenderer();
+		$repository_table_renderer           = new \RAN\Admin\Component\RepositoryTableRenderer();
+		$provider_management_table_renderer  = new \RAN\Admin\Component\ProviderManagementTableRenderer();
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider.php';
+		$html = (string) ob_get_clean();
+
+		$doc = new \DOMDocument();
+		$doc->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $doc );
+
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-webhook-editor"][@hidden])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-webhook-profile-error"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-manual-webhook-profile-error"])' ) );
+	}
 }

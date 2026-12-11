@@ -709,6 +709,31 @@
 		}
 	}
 
+	/**
+	 * Keep the canonical `#ran-booster-webhook-profile-error` ID on the active
+	 * webhook secret form so HTMX `HX-Retarget` lands inside the open dialog or
+	 * submitting inline form without duplicate IDs in the document.
+	 *
+	 * @param {HTMLFormElement|null} form Active webhook-profile form.
+	 */
+	function claimWebhookProfileErrorTarget(form) {
+		const target = form?.querySelector?.(
+			'[data-ran-booster-admin-mutation-error]'
+		);
+		if (!target) {
+			return;
+		}
+		const previous = document.getElementById(
+			'ran-booster-webhook-profile-error'
+		);
+		if (previous && previous !== target) {
+			previous.id =
+				previous.dataset?.fallbackErrorId ||
+				'ran-booster-manual-webhook-profile-error';
+		}
+		target.id = 'ran-booster-webhook-profile-error';
+	}
+
 	function resetCredentialModal(modal) {
 		const form = modal.querySelector('form');
 		form?.reset();
@@ -717,6 +742,12 @@
 		}
 		if (form?.dataset) {
 			delete form.dataset.webhookProfileId;
+		}
+		const inUseWarning = modal.querySelector(
+			'[data-ran-booster-webhook-in-use-warning]'
+		);
+		if (inUseWarning) {
+			inUseWarning.hidden = true;
 		}
 		modal
 			.querySelectorAll?.('.ran-booster-webhook-scope option')
@@ -1873,6 +1904,7 @@
 			button.dataset.ranBoosterCredentialOpenBound = 'true';
 			button.addEventListener('click', (event) => {
 				event.preventDefault();
+				claimWebhookProfileErrorTarget(form);
 				clearAllFieldErrors(form);
 				clearFormSummaryError(
 					form,
@@ -2171,6 +2203,16 @@
 			scopeSelect.value = scope;
 			ensureWebhookTargetOption(modal, scope, target, profileId);
 			form.elements['ran_booster[target]'].value = target;
+			const inUseWarning = modal.querySelector(
+				'[data-ran-booster-webhook-in-use-warning]'
+			);
+			if (inUseWarning) {
+				inUseWarning.toggleAttribute(
+					'hidden',
+					!isEdit ||
+						button.getAttribute('data-webhook-in-use') !== '1'
+				);
+			}
 			updateWebhookFields(modal);
 		}
 	}
@@ -2605,6 +2647,7 @@
 				event.preventDefault();
 				return;
 			}
+			claimWebhookProfileErrorTarget(form);
 			clearManualErrors();
 			secretInput.value = secretInput.value.trim();
 			const secretValue = secretInput.value;
@@ -2695,6 +2738,10 @@
 						return;
 					}
 					const state = initManualSetupContent(content);
+					const manualForm = content.querySelector(
+						'[data-ran-booster-manual-secret-form]'
+					);
+					claimWebhookProfileErrorTarget(manualForm);
 					const footer = state?.footer || null;
 					state?.setDialogMode(true);
 					state?.reset(true);

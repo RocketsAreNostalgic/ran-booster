@@ -35,7 +35,7 @@ final class RepositoryWebhookManagementControls {
 	public function __construct(
 		WebhookReadiness $readiness,
 		WebhookStateStore $state,
-		SecretsFile $secrets,
+		private readonly SecretsFile $secrets,
 		private readonly AdminInteractionFacade $admin_interaction,
 		private readonly ProviderRegistry $providers,
 		private readonly string $plugin_path,
@@ -201,7 +201,8 @@ final class RepositoryWebhookManagementControls {
 	/**
 	 * Render the Push-to-Deploy card on its repository-owned page.
 	 *
-	 * @param array<array-key, mixed> $row Repository row; its package summaries decide whether Branch is in use.
+	 * @param array<array-key, mixed> $row                  Repository row; its package summaries decide whether Branch is in use.
+	 * @param bool|null               $has_webhook_settings Whether the provider exposes signing-secret settings; null infers from provider metadata.
 	 */
 	public function render_repository_webhook_setup(
 		string $provider_code,
@@ -210,7 +211,8 @@ final class RepositoryWebhookManagementControls {
 		bool $has_branch_consumer = true,
 		string $repository = '',
 		array $row = array(),
-		string $manual_setup_html = ''
+		string $manual_setup_html = '',
+		?bool $has_webhook_settings = null
 	): ?string {
 		$usage            = RepositoryPublishing::usage( $row );
 		$in_use           = is_array( $row['package_summaries'] ?? null ) && array() !== $row['package_summaries'] ? 0 < $usage['branch'] : $has_branch_consumer;
@@ -282,9 +284,20 @@ final class RepositoryWebhookManagementControls {
 			}
 		}
 
-		$credential_error = '';
+		$credential_error              = '';
+		$provider_has_webhook_settings = $this->provider_has_webhook_settings( $metadata, $has_webhook_settings );
 		if ( is_array( $model ) ) {
-			$model['webhooks_url'] = $this->repository_webhook_settings_url( $provider_code, $model['repository'] );
+			$model['webhooks_url']         = $this->repository_webhook_settings_url( $provider_code, $model['repository'] );
+			$model['has_webhook_settings'] = $provider_has_webhook_settings;
+			$model['active_secret']        = $this->active_repository_webhook_secret(
+				$provider_code,
+				$repository_id,
+				$model['repository'],
+				$record,
+				$metadata,
+				(string) $model['secrets_url'],
+				$provider_has_webhook_settings
+			);
 			if ( is_array( $model['result'] ?? null ) && 'webhook_management_invalid_token' === ( $model['result']['key'] ?? null ) ) {
 				$credential_error = $model['result']['message'];
 				$model['result']  = null;
@@ -430,6 +443,139 @@ final class RepositoryWebhookManagementControls {
 	 */
 	public function repository_webhooks_url( string $provider_code, ?string $repository ): ?string {
 		return $this->repository_webhook_settings_url( $provider_code, $repository );
+	}
+
+	/**
+	 * Determine whether the repository panel may link to signing-secret settings.
+	 */
+	private function provider_has_webhook_settings( ?ProviderMetadata $metadata, ?bool $has_webhook_settings ): bool {
+		if ( null !== $has_webhook_settings ) {
+			return $has_webhook_settings;
+		}
+		if ( $metadata instanceof ProviderMetadata && null !== $metadata->admin ) {
+			return array() !== $metadata->admin->webhook_scopes;
+		}
+
+		return true;
+	}
+
+	/**
+	 * Resolve display-safe identity metadata for the repository's active or
+	 * highest-ranked applicable saved webhook secret without reading secret
+	 * material or making any provider call.
+	 *
+	 * @param array{schema_version:int,last_verified_at:?string,last_verified_secret_id:?string,created_secret_id:?string,created_secret_revision:?int}|null $record
+	 * @return array{
+	 *     id: string,
+	 *     label: string,
+	 *     scope: string,
+	 *     scope_label: string,
+	 *     target: string,
+	 *     can_edit: bool,
+	 *     config_managed: bool,
+	 *     edit_url: string
+	 * }|null
+	 */
+	private function active_repository_webhook_secret(
+		string $provider_code,
+		string $repository_id,
+		string $repository,
+		?array $record,
+		?ProviderMetadata $metadata,
+		string $secrets_url,
+		bool $has_webhook_settings
+	): ?array {
+		$locator = trim( $repository );
+		if ( '' === $locator ) {
+			return null;
+		}
+		try {
+			$profiles = $this->secrets->webhook_profiles( $provider_code );
+		} catch ( \Throwable ) {
+			return null;
+		}
+
+		$scope_labels = array();
+		$admin        = $metadata?->admin;
+		if ( null !== $admin ) {
+			foreach ( $admin->webhook_scopes as $scope_meta ) {
+				$scope_labels[ $scope_meta->code ] = $scope_meta->label;
+			}
+		}
+
+		$applicable = array();
+		foreach ( $profiles as $profile_key => $profile ) {
+			if ( ! is_array( $profile ) || empty( $profile['configured'] ) ) {
+				continue;
+			}
+			$id    = is_string( $profile['id'] ?? null ) && '' !== $profile['id']
+				? $profile['id']
+				: ( is_string( $profile_key ) ? $profile_key : '' );
+			$label = is_string( $profile['label'] ?? null ) ? trim( $profile['label'] ) : '';
+			$scope = is_string( $profile['scope'] ?? null ) ? $profile['scope'] : '';
+			if ( '' === $id || '' === $label || '' === $scope ) {
+				continue;
+			}
+			if ( null !== $admin && null === $admin->get_webhook_scope( $scope ) ) {
+				continue;
+			}
+			if ( ! WebhookReadiness::applies_to( $repository_id, $locator, $profile ) ) {
+				continue;
+			}
+			$applicable[ $id ] = array(
+				'id'        => $id,
+				'label'     => $label,
+				'scope'     => $scope,
+				'target'    => is_string( $profile['target'] ?? null ) ? trim( $profile['target'] ) : '',
+				'origin'    => is_string( $profile['origin'] ?? null ) ? $profile['origin'] : 'manual',
+				'source'    => is_string( $profile['source'] ?? null ) ? $profile['source'] : 'file',
+				'immutable' => ! empty( $profile['immutable'] ),
+				'rank'      => 'repository' === $scope ? 0 : 1,
+			);
+		}
+		if ( array() === $applicable ) {
+			return null;
+		}
+
+		$selected      = null;
+		$preferred_ids = array_filter(
+			array(
+				is_array( $record ) ? $record['last_verified_secret_id'] : null,
+				is_array( $record ) ? $record['created_secret_id'] : null,
+			),
+			static fn ( ?string $candidate ): bool => null !== $candidate && '' !== $candidate
+		);
+		foreach ( $preferred_ids as $preferred_id ) {
+			if ( isset( $applicable[ $preferred_id ] ) ) {
+				$selected = $applicable[ $preferred_id ];
+				break;
+			}
+		}
+		if ( null === $selected ) {
+			$ranked = array_values( $applicable );
+			usort(
+				$ranked,
+				static fn ( array $left, array $right ): int => $left['rank'] <=> $right['rank']
+			);
+			$selected = $ranked[0];
+		}
+
+		$config_managed = 'constant' === $selected['source'] || $selected['immutable'];
+		$can_edit       = $has_webhook_settings
+			&& current_user_can( 'manage_options' )
+			&& ! $config_managed
+			&& 'manual' === $selected['origin'];
+
+		return array(
+			'id'             => $selected['id'],
+			'label'          => $selected['label'],
+			'scope'          => $selected['scope'],
+			'scope_label'    => $scope_labels[ $selected['scope'] ] ?? ucfirst( $selected['scope'] ),
+			'target'         => $selected['target'],
+			'can_edit'       => $can_edit,
+			'config_managed' => $config_managed,
+			'edit_url'       => add_query_arg( 'edit_webhook_secret', rawurlencode( $selected['id'] ), $secrets_url ) . '#ran-booster-webhook-editor',
+		);
 	}
 
 	private function repository_webhook_settings_url( string $provider_code, ?string $fallback_repository ): ?string {

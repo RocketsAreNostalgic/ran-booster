@@ -666,12 +666,171 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		);
 		self::assertStringNotContainsString( '3 packages', trim( (string) $xpath->evaluate( 'string(//tr[td/strong="Multi secret"]/td[@data-label="Used by"])' ) ) );
 
-		// Releases-only (0 Branch repositories, 2 packages): keeps existing count text cleanly.
+		// Releases-only (0 Branch repositories): marked "Not used" per #1508 using WebhookReadiness::covered_repositories().
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//tr[td/strong="Releases secret"]/td[@data-label="Used by"]//details)' ) );
 		self::assertSame(
-			'2 packages',
-			trim( (string) $xpath->evaluate( 'string(//tr[td/strong="Releases secret"]/td[@data-label="Used by"])' ) )
+			'Not used',
+			trim( (string) $xpath->evaluate( 'string(//tr[td/strong="Releases secret"]/td[@data-label="Used by"]/span[@data-ran-booster-badge and @data-ran-booster-badge-intent="none"])' ) )
 		);
+		self::assertSame(
+			'Not used',
+			trim( (string) $xpath->evaluate( 'string(//select[@id="ran-booster-secret-status-filter"]/option[@value="not_used"])' ) )
+		);
+	}
+
+	public function test_webhook_secrets_not_used_status_filter_uses_branch_coverage_and_preserves_unavailable_usage(): void {
+		$provider                                      = $this->provider();
+		$provider['capabilities']['webhook_lifecycle'] = false;
+		$provider['webhook_scopes'][]                  = array(
+			'code'               => 'owner',
+			'label'              => 'Owner',
+			'requires_target'    => true,
+			'target_label'       => 'Owner',
+			'target_placeholder' => 'owner',
+			'description'        => '',
+		);
+		$profiles                                      = array(
+			array(
+				'id'         => 'wh_zero',
+				'label'      => 'Zero secret',
+				'scope'      => 'repository',
+				'target'     => 'acme/unused',
+				'configured' => true,
+				'source'     => 'file',
+				'editable'   => true,
+				'usage'      => array(
+					'available'    => true,
+					'total'        => 0,
+					'repositories' => array(),
+				),
+			),
+			array(
+				'id'           => 'wh_one',
+				'label'        => 'Single secret',
+				'scope'        => 'repository',
+				'target'       => 'acme/solo-repo',
+				'authority_id' => '101',
+				'configured'   => true,
+				'source'       => 'file',
+				'editable'     => true,
+				'usage'        => array(
+					'available'    => true,
+					'total'        => 1,
+					'repositories' => array( array( 'target' => 'acme/solo-repo' ) ),
+				),
+			),
+			array(
+				'id'         => 'wh_releases',
+				'label'      => 'Releases secret',
+				'scope'      => 'repository',
+				'target'     => 'other/releases-only',
+				'configured' => true,
+				'source'     => 'file',
+				'editable'   => true,
+				'usage'      => array(
+					'available'    => true,
+					'total'        => 2,
+					'repositories' => array( array( 'target' => 'other/releases-only' ) ),
+				),
+			),
+		);
+		$readiness                                     = array(
+			'site'         => array(
+				'status'       => 'ready',
+				'reason_codes' => array(),
+				'callback_url' => 'https://example.test/wp-json/ran-booster/v1/webhooks/gh',
+			),
+			'repositories' => array(
+				array(
+					'provider_code'         => 'gh',
+					'repository'            => 'acme/solo-repo',
+					'repository_id'         => '101',
+					'local_secret_coverage' => 'repository',
+				),
+			),
+		);
+		$base_state                                    = array(
+			'search'   => '',
+			'kind'     => '',
+			'scope'    => '',
+			'status'   => 'not_used',
+			'orderby'  => 'name',
+			'order'    => 'asc',
+			'paged'    => 1,
+			'per_page' => 20,
+		);
+
+		$filtered_html = $this->render_provider_view(
+			array(
+				'provider_view'                => 'signing-secrets',
+				'provider'                     => $provider,
+				'webhook_profiles'             => $profiles,
+				'webhook_assistance_readiness' => $readiness,
+				'provider_list_state'          => $base_state,
+			)
+		);
+		$filtered_dom  = new \DOMDocument();
+		$previous      = libxml_use_internal_errors( true );
+		$filtered_dom->loadHTML( '<?xml encoding="utf-8" ?>' . $filtered_html );
+		libxml_clear_errors();
+		libxml_use_internal_errors( $previous );
+		$filtered_xpath = new \DOMXPath( $filtered_dom );
+
+		self::assertSame( 1.0, $filtered_xpath->evaluate( 'count(//select[@id="ran-booster-secret-status-filter"]/option[@value="not_used" and @selected])' ) );
+		self::assertSame( 1.0, $filtered_xpath->evaluate( 'count(//tr[td/strong="Zero secret"])' ) );
+		self::assertSame( 1.0, $filtered_xpath->evaluate( 'count(//tr[td/strong="Releases secret"])' ) );
+		self::assertSame( 0.0, $filtered_xpath->evaluate( 'count(//tr[td/strong="Single secret"])' ) );
+		self::assertStringContainsString( 'status=not_used', $filtered_html );
+
+		// Ready locally still includes configured secrets regardless of Branch coverage.
+		$ready_html = $this->render_provider_view(
+			array(
+				'provider_view'                => 'signing-secrets',
+				'provider'                     => $provider,
+				'webhook_profiles'             => $profiles,
+				'webhook_assistance_readiness' => $readiness,
+				'provider_list_state'          => array( 'status' => 'ready' ) + $base_state,
+			)
+		);
+		self::assertStringContainsString( 'Zero secret', $ready_html );
+		self::assertStringContainsString( 'Single secret', $ready_html );
+		self::assertStringContainsString( 'Releases secret', $ready_html );
+
+		// When managed package readiness is unavailable, secrets are never falsely marked Not used.
+		$unavailable_profiles = array(
+			array(
+				'id'         => 'wh_unknown',
+				'label'      => 'Unknown usage secret',
+				'scope'      => 'repository',
+				'target'     => 'acme/solo-repo',
+				'configured' => true,
+				'source'     => 'file',
+				'editable'   => true,
+				'usage'      => array(
+					'available'    => false,
+					'total'        => null,
+					'repositories' => array(),
+				),
+			),
+		);
+		$unavailable_html     = $this->render_provider_view(
+			array(
+				'provider_view'                => 'signing-secrets',
+				'provider'                     => $provider,
+				'webhook_profiles'             => $unavailable_profiles,
+				'webhook_assistance_readiness' => array(
+					'site'         => array(
+						'status'       => 'blocked',
+						'reason_codes' => array( 'managed_packages_unavailable' ),
+						'callback_url' => 'https://example.test/wp-json/ran-booster/v1/webhooks/gh',
+					),
+					'repositories' => array(),
+				),
+				'provider_list_state'          => $base_state,
+			)
+		);
+		self::assertStringNotContainsString( 'Unknown usage secret', $unavailable_html );
+		self::assertStringContainsString( 'No webhook secrets match the current filters.', $unavailable_html );
 	}
 
 	public function test_repository_access_summary_replaces_ready_rollup_with_expiry_alerts_and_affected_packages(): void {

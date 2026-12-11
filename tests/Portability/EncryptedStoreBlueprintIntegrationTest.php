@@ -34,6 +34,7 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RuntimeException;
 use ReflectionClass;
+use ZipArchive;
 use RAN\Tests\Secrets\InMemorySiteKeyStore;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 
@@ -620,6 +621,186 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 		self::assertSame( $token_b, $target_secrets->credential_material( 'gh', $ids[1] )['secret'] ?? null );
 		self::assertSame( $tag_a, $target_secrets->credential_material_tag( 'gh', $ids[0] ) );
 		self::assertSame( $tag_b, $target_secrets->credential_material_tag( 'gh', $ids[1] ) );
+	}
+
+	public function test_legacy_writer_v2_and_sealed_v3_archives_import_and_keep_secret_free_portable_ids(): void {
+		$codec           = new EncryptedSecretsEnvelopeCodec();
+		$target_policies = new ProviderSecretPolicyCatalog();
+		$target_policies->register( ProviderCode::parse( 'gh' ), new GitHubCredentialPolicy(), null );
+		$password = 'correct-horse-battery-staple';
+		$archive  = new BlueprintArchive();
+
+		// phpcs:ignore Generic.Strings.UnnecessaryStringConcat.Found -- Keep fixture tokens split so credential scanners do not treat them as live PATs.
+		$fine_token = 'github_pat_' . 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1111';
+		// phpcs:ignore Generic.Strings.UnnecessaryStringConcat.Found -- Keep fixture tokens split so credential scanners do not treat them as live PATs.
+		$fine_rotated = 'github_pat_' . 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2222';
+		// phpcs:ignore Generic.Strings.UnnecessaryStringConcat.Found -- Keep fixture tokens split so credential scanners do not treat them as live PATs.
+		$classic_token = 'ghp_' . 'cccccccccccccccccccccccccccccccccccc3333';
+		// phpcs:ignore Generic.Strings.UnnecessaryStringConcat.Found -- Keep fixture tokens split so credential scanners do not treat them as live PATs.
+		$lookup_token = 'ghp_' . 'dddddddddddddddddddddddddddddddddddd4444';
+		// phpcs:ignore Generic.Strings.UnnecessaryStringConcat.Found -- Keep fixture tokens split so credential scanners do not treat them as live PATs.
+		$lookup_rotated = 'ghp_' . 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee5555';
+
+		// 1. Old-writer V2 archive with two different GitHub credential profiles:
+		// Legacy `<=>` sorts label 'Alpha' (fine-grained, owner 'acme') before 'Zeta' (classic, owner ''),
+		// whereas new canonical JSON `strcmp()` sorts `{"owner":""}` before `{"owner":"acme"}`.
+		$v2_packages = array(
+			new BlueprintPackage( 'plugin', 'alpha/alpha.php', 'Alpha', 'gh', 'repo-a', 'acme/alpha', 'main', null ),
+			new BlueprintPackage( 'plugin', 'zeta/zeta.php', 'Zeta', 'gh', 'repo-z', 'acme/zeta', 'main', null ),
+		);
+		$alpha_cred  = new BlueprintCredential(
+			'gh',
+			'Alpha',
+			'fine-grained',
+			array( 'owner' => 'acme' ),
+			$fine_token,
+			array(
+				array(
+					'type'       => 'plugin',
+					'identifier' => 'alpha/alpha.php',
+				),
+			)
+		);
+		$zeta_cred   = new BlueprintCredential(
+			'gh',
+			'Zeta',
+			'classic',
+			array( 'owner' => '' ),
+			$classic_token,
+			array(
+				array(
+					'type'       => 'plugin',
+					'identifier' => 'zeta/zeta.php',
+				),
+			)
+		);
+		$v2_new_json = str_replace( '"version":3', '"version":2', ( new PackageBlueprint( $v2_packages, array( $alpha_cred, $zeta_cred ) ) )->canonical_json() );
+		$v2_decoded  = json_decode( $v2_new_json, true, flags: JSON_THROW_ON_ERROR );
+		self::assertSame( array( 'Zeta', 'Alpha' ), array_column( $v2_decoded['credentials'], 'label' ) );
+		$v2_decoded['credentials'] = array_reverse( $v2_decoded['credentials'] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Reproduces legacy writer V2 wire bytes.
+		$v2_legacy_json  = json_encode( $v2_decoded, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+		$v2_rotated_json = str_replace( $fine_token, $fine_rotated, $v2_legacy_json );
+
+		$v2_legacy_path  = $this->root . '/legacy-v2.zip';
+		$v2_rotated_path = $this->root . '/legacy-v2-rotated.zip';
+		$this->write_sealed_archive( $v2_legacy_path, $v2_legacy_json, $password );
+		$this->write_sealed_archive( $v2_rotated_path, $v2_rotated_json, $password );
+
+		$v2_read         = $archive->read_from( $v2_legacy_path, $password );
+		$v2_read_rotated = $archive->read_from( $v2_rotated_path, $password );
+		self::assertSame( $v2_read->artifact_identity(), $v2_read_rotated->artifact_identity() );
+
+		$v2_store_path = $this->root . '/target/legacy-v2-store.json';
+		$v2_fresh_path = $this->root . '/target/legacy-v2-fresh.json';
+		$v2_store      = new SecretsFile( $v2_store_path, array(), $target_policies, new InMemorySiteKeyStore( $v2_store_path ), $codec );
+		$v2_fresh      = new SecretsFile( $v2_fresh_path, array(), $target_policies, new InMemorySiteKeyStore( $v2_fresh_path ), $codec );
+		try {
+			$v2_ids         = $v2_store->import_credentials_if_absent( $v2_read, ...$v2_read->credentials );
+			$v2_rotated_ids = $v2_fresh->import_credentials_if_absent( $v2_read_rotated, ...$v2_read_rotated->credentials );
+			self::assertSame( $v2_ids, $v2_rotated_ids );
+
+			$tag_alpha = $v2_store->credential_material_tag( 'gh', $v2_ids[0] );
+			try {
+				$v2_store->import_credentials_if_absent( $v2_read_rotated, $v2_read_rotated->credentials[0] );
+				self::fail( 'Expected rotated secret in legacy V2 archive to fail closed on re-import.' );
+			} catch ( RuntimeException $exception ) {
+				self::assertSame( 'A portability credential conflicts with an existing target credential.', $exception->getMessage() );
+			}
+			self::assertSame( $fine_token, $v2_store->credential_material( 'gh', $v2_ids[0] )['secret'] ?? null );
+			self::assertSame( $tag_alpha, $v2_store->credential_material_tag( 'gh', $v2_ids[0] ) );
+		} finally {
+			InMemorySiteKeyStore::reset( $v2_store_path );
+			InMemorySiteKeyStore::reset( $v2_fresh_path );
+		}
+
+		// 2. Old-writer sealed V3 archive with one package credential and one public-lookup credential:
+		// Legacy `<=>` places 6-key 'Package token' before 7-key 'Lookup token', whereas new canonical JSON `strcmp()` reverses them.
+		$v3_package  = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repo-1', 'acme/example', 'main', null );
+		$v3_plain    = new BlueprintCredential(
+			'gh',
+			'Package token',
+			'classic',
+			array( 'owner' => '' ),
+			$classic_token,
+			array(
+				array(
+					'type'       => 'plugin',
+					'identifier' => 'example/example.php',
+				),
+			)
+		);
+		$v3_lookup   = new BlueprintCredential( 'gh', 'Lookup token', 'classic', array( 'owner' => '' ), $lookup_token, array(), true );
+		$v3_new_json = ( new PackageBlueprint( array( $v3_package ), array( $v3_lookup, $v3_plain ) ) )->canonical_json();
+		$v3_decoded  = json_decode( $v3_new_json, true, flags: JSON_THROW_ON_ERROR );
+		self::assertSame( array( 'Lookup token', 'Package token' ), array_column( $v3_decoded['credentials'], 'label' ) );
+		$v3_decoded['credentials'] = array_reverse( $v3_decoded['credentials'] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Reproduces legacy writer V3 wire bytes.
+		$v3_legacy_json  = json_encode( $v3_decoded, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+		$v3_rotated_json = str_replace( $lookup_token, $lookup_rotated, $v3_legacy_json );
+
+		$v3_legacy_path  = $this->root . '/legacy-v3.zip';
+		$v3_rotated_path = $this->root . '/legacy-v3-rotated.zip';
+		$this->write_sealed_archive( $v3_legacy_path, $v3_legacy_json, $password );
+		$this->write_sealed_archive( $v3_rotated_path, $v3_rotated_json, $password );
+
+		$v3_read         = $archive->read_from( $v3_legacy_path, $password );
+		$v3_read_rotated = $archive->read_from( $v3_rotated_path, $password );
+		self::assertSame( array( false, true ), array_map( static fn ( BlueprintCredential $credential ): bool => $credential->public_lookup, $v3_read->credentials ) );
+		self::assertSame( $v3_read->artifact_identity(), $v3_read_rotated->artifact_identity() );
+
+		$v3_store_path = $this->root . '/target/legacy-v3-store.json';
+		$v3_fresh_path = $this->root . '/target/legacy-v3-fresh.json';
+		$v3_store      = new SecretsFile( $v3_store_path, array(), $target_policies, new InMemorySiteKeyStore( $v3_store_path ), $codec );
+		$v3_fresh      = new SecretsFile( $v3_fresh_path, array(), $target_policies, new InMemorySiteKeyStore( $v3_fresh_path ), $codec );
+		try {
+			$v3_ids         = $v3_store->import_credentials_if_absent( $v3_read, ...$v3_read->credentials );
+			$v3_rotated_ids = $v3_fresh->import_credentials_if_absent( $v3_read_rotated, ...$v3_read_rotated->credentials );
+			self::assertSame( $v3_ids, $v3_rotated_ids );
+
+			$tag_lookup = $v3_store->credential_material_tag( 'gh', $v3_ids[1] );
+			try {
+				$v3_store->import_credentials_if_absent( $v3_read_rotated, $v3_read_rotated->credentials[1] );
+				self::fail( 'Expected rotated lookup secret in legacy sealed V3 archive to fail closed on re-import.' );
+			} catch ( RuntimeException $exception ) {
+				self::assertSame( 'A portability credential conflicts with an existing target credential.', $exception->getMessage() );
+			}
+			self::assertSame( $lookup_token, $v3_store->credential_material( 'gh', $v3_ids[1] )['secret'] ?? null );
+			self::assertSame( $tag_lookup, $v3_store->credential_material_tag( 'gh', $v3_ids[1] ) );
+		} finally {
+			InMemorySiteKeyStore::reset( $v3_store_path );
+			InMemorySiteKeyStore::reset( $v3_fresh_path );
+		}
+	}
+
+	private function write_sealed_archive( string $path, string $json, string $password ): void {
+		$salt   = random_bytes( SODIUM_CRYPTO_PWHASH_SALTBYTES );
+		$nonce  = random_bytes( SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_NPUBBYTES );
+		$header = array(
+			'format'   => BlueprintArchive::SEAL_FORMAT,
+			'version'  => BlueprintArchive::SEAL_VERSION,
+			'kdf'      => 'argon2id13',
+			'opslimit' => SODIUM_CRYPTO_PWHASH_OPSLIMIT_INTERACTIVE,
+			'memlimit' => SODIUM_CRYPTO_PWHASH_MEMLIMIT_INTERACTIVE,
+			'salt'     => sodium_bin2base64( $salt, SODIUM_BASE64_VARIANT_ORIGINAL ),
+			'nonce'    => sodium_bin2base64( $nonce, SODIUM_BASE64_VARIANT_ORIGINAL ),
+		);
+		$key    = sodium_crypto_pwhash(
+			SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_KEYBYTES,
+			$password,
+			$salt,
+			SODIUM_CRYPTO_PWHASH_OPSLIMIT_INTERACTIVE,
+			SODIUM_CRYPTO_PWHASH_MEMLIMIT_INTERACTIVE,
+			SODIUM_CRYPTO_PWHASH_ALG_ARGON2ID13
+		);
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Reproduces exact sealed archive header bytes.
+		$ciphertext           = sodium_crypto_aead_xchacha20poly1305_ietf_encrypt( $json, json_encode( $header, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES ), $nonce, $key );
+		$header['ciphertext'] = sodium_bin2base64( $ciphertext, SODIUM_BASE64_VARIANT_ORIGINAL );
+		$zip                  = new ZipArchive();
+		self::assertTrue( $zip->open( $path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Test-only sealed envelope JSON.
+		self::assertTrue( $zip->addFromString( BlueprintArchive::SEALED_ENTRY, json_encode( $header, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES ) ) );
+		self::assertTrue( $zip->close() );
 	}
 
 	private function exporter( SecretsFile $secrets ): ManagedPackageBlueprintExporter {

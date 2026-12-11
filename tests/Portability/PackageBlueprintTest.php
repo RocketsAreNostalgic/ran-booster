@@ -515,6 +515,54 @@ final class PackageBlueprintTest extends TestCase {
 		}
 	}
 
+	public function test_legacy_writer_v2_and_v3_credential_orders_still_import_with_identical_secret_free_identity(): void {
+		// 1. Legacy V2: two different credential profiles where old `<=>` ordered by `provider` (`bb` before `gh`)
+		// while new canonical JSON `strcmp()` orders by `configuration` (`{"owner":"acme"}` before `{"username":"alice"}`).
+		$v2_packages = array(
+			$this->package(),
+			new BlueprintPackage( 'theme', 'bb-theme', 'Bitbucket Theme', 'bb', '456', 'workspace/theme', 'main', null ),
+		);
+		$gh_cred     = new BlueprintCredential( 'gh', 'GitHub token', 'fine-grained', array( 'owner' => 'acme' ), 'gh-secret-one', array( $this->identity() ) );
+		$bb_cred     = new BlueprintCredential( 'bb', 'Bitbucket token', 'app-password', array( 'username' => 'alice' ), 'bb-secret-one', array( $this->identity( 'theme', 'bb-theme' ) ) );
+		$v2_new      = new PackageBlueprint( $v2_packages, array( $gh_cred, $bb_cred ) );
+		$v2_new_json = str_replace( '"version":3', '"version":2', $v2_new->canonical_json() );
+		$v2_decoded  = json_decode( $v2_new_json, true, flags: JSON_THROW_ON_ERROR );
+		self::assertSame( array( 'gh', 'bb' ), array_column( $v2_decoded['credentials'], 'provider' ) );
+		$v2_decoded['credentials'] = array_reverse( $v2_decoded['credentials'] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure canonical contract fixture reproducing legacy writer output.
+		$v2_legacy_json = json_encode( $v2_decoded, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+		self::assertNotSame( $v2_new_json, $v2_legacy_json );
+
+		$v2_read_legacy  = PackageBlueprint::from_json( $v2_legacy_json );
+		$v2_read_new     = PackageBlueprint::from_json( $v2_new_json );
+		$v2_read_rotated = PackageBlueprint::from_json( str_replace( 'gh-secret-one', 'gh-secret-rotated', $v2_legacy_json ) );
+
+		self::assertSame( array( 'bb', 'gh' ), array_column( $v2_read_legacy->credentials, 'provider' ) );
+		self::assertSame( $v2_read_new->artifact_identity(), $v2_read_legacy->artifact_identity() );
+		self::assertSame( $v2_read_legacy->artifact_identity(), $v2_read_rotated->artifact_identity() );
+
+		// 2. Legacy V3: one package credential (6 keys) and one lookup credential (7 keys) where old `<=>` ordered
+		// the 6-key record first (`[false, true]`), while new canonical JSON `strcmp()` orders `'Lookup token'` first (`[true, false]`).
+		$v3_plain    = new BlueprintCredential( 'gh', 'Package token', 'classic', array( 'owner' => '' ), 'package-secret-one', array( $this->identity() ) );
+		$v3_lookup   = new BlueprintCredential( 'gh', 'Lookup token', 'classic', array( 'owner' => '' ), 'lookup-secret-one', array(), true );
+		$v3_new      = new PackageBlueprint( array( $this->package() ), array( $v3_lookup, $v3_plain ) );
+		$v3_new_json = $v3_new->canonical_json();
+		$v3_decoded  = json_decode( $v3_new_json, true, flags: JSON_THROW_ON_ERROR );
+		self::assertSame( array( 'Lookup token', 'Package token' ), array_column( $v3_decoded['credentials'], 'label' ) );
+		$v3_decoded['credentials'] = array_reverse( $v3_decoded['credentials'] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure canonical contract fixture reproducing legacy writer output.
+		$v3_legacy_json = json_encode( $v3_decoded, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+		self::assertNotSame( $v3_new_json, $v3_legacy_json );
+
+		$v3_read_legacy  = PackageBlueprint::from_json( $v3_legacy_json );
+		$v3_read_new     = PackageBlueprint::from_json( $v3_new_json );
+		$v3_read_rotated = PackageBlueprint::from_json( str_replace( 'lookup-secret-one', 'lookup-secret-rotated', $v3_legacy_json ) );
+
+		self::assertSame( array( false, true ), array_map( static fn ( BlueprintCredential $credential ): bool => $credential->public_lookup, $v3_read_legacy->credentials ) );
+		self::assertSame( $v3_read_new->artifact_identity(), $v3_read_legacy->artifact_identity() );
+		self::assertSame( $v3_read_legacy->artifact_identity(), $v3_read_rotated->artifact_identity() );
+	}
+
 	public function test_artifact_identity_changes_for_every_non_secret_credential_metadata_field(): void {
 		$packages = array( $this->package(), $this->package( 'theme', 'example-theme', 'Example Theme' ) );
 		$base     = new PackageBlueprint(

@@ -33,15 +33,17 @@ final class PrivateLocationCandidateResolver {
 	/**
 	 * Suggest one randomized automatic secrets path after verifying HTTP DOCUMENT_ROOT context.
 	 *
-	 * @param array<array-key, mixed>|null $discarded Previous contents are discarded before candidate discovery.
+	 * @param array<array-key, mixed>|null $discarded        Previous contents are discarded before candidate discovery.
 	 * @param-out list<array{directory:string,code:string,reason:string,component:string|null}> $discarded
+	 * @param list<string>                 $extra_boundaries Additional canonical unsafe directories (for example relocated WP_PLUGIN_DIR).
 	 */
 	public function resolve(
 		string $wordpress_root,
 		string $content_dir,
 		string $plugin_dir,
 		?string $document_root = null,
-		?array &$discarded = null
+		?array &$discarded = null,
+		array $extra_boundaries = array()
 	): ?string {
 		$discarded     = array();
 		$document_root = $this->normalize_document_root( $document_root );
@@ -49,7 +51,7 @@ final class PrivateLocationCandidateResolver {
 			return null;
 		}
 
-		$boundaries = $this->unsafe_boundaries( $wordpress_root, $content_dir, $plugin_dir, $document_root );
+		$boundaries = $this->unsafe_boundaries( $wordpress_root, $content_dir, $plugin_dir, $document_root, $extra_boundaries );
 		if ( null === $boundaries ) {
 			return null;
 		}
@@ -82,18 +84,22 @@ final class PrivateLocationCandidateResolver {
 
 	/**
 	 * Compute the deterministic automatic .ran-booster parent directory for this site.
+	 *
+	 * @param list<string> $extra_boundaries Additional canonical unsafe directories (for example relocated WP_PLUGIN_DIR).
 	 */
 	public function automatic_storage_base(
 		string $wordpress_root,
 		string $content_dir,
 		string $plugin_dir,
-		?string $document_root = null
+		?string $document_root = null,
+		array $extra_boundaries = array()
 	): ?string {
 		$boundaries = $this->unsafe_boundaries(
 			$wordpress_root,
 			$content_dir,
 			$plugin_dir,
-			$this->normalize_document_root( $document_root )
+			$this->normalize_document_root( $document_root ),
+			$extra_boundaries
 		);
 		if ( null === $boundaries ) {
 			return null;
@@ -105,6 +111,8 @@ final class PrivateLocationCandidateResolver {
 
 	/**
 	 * Validate a configured automatic or operator secrets path without creating or modifying it.
+	 *
+	 * @param list<string> $extra_boundaries Additional canonical unsafe directories (for example relocated WP_PLUGIN_DIR).
 	 */
 	public function validate_configured(
 		string $candidate,
@@ -113,10 +121,11 @@ final class PrivateLocationCandidateResolver {
 		string $plugin_dir,
 		?string $document_root = null,
 		bool $operator_configured = false,
-		bool $verified_automatic = false
+		bool $verified_automatic = false,
+		array $extra_boundaries = array()
 	): bool {
 		$document_root = $this->normalize_document_root( $document_root );
-		$boundaries    = $this->unsafe_boundaries( $wordpress_root, $content_dir, $plugin_dir, $document_root );
+		$boundaries    = $this->unsafe_boundaries( $wordpress_root, $content_dir, $plugin_dir, $document_root, $extra_boundaries );
 		if ( null === $boundaries
 			|| ( ! $operator_configured && ! $this->automatic_context_allows( $candidate, $wordpress_root, $document_root, $verified_automatic ) )
 		) {
@@ -347,16 +356,18 @@ final class PrivateLocationCandidateResolver {
 	}
 
 	/**
+	 * @param list<string> $extra_boundaries
 	 * @return list<string>|null
 	 */
 	private function unsafe_boundaries(
 		string $wordpress_root,
 		string $content_dir,
 		string $plugin_dir,
-		?string $document_root
+		?string $document_root,
+		array $extra_boundaries = array()
 	): ?array {
 		$boundaries = array();
-		foreach ( array( $wordpress_root, $content_dir, $plugin_dir, $document_root ) as $path ) {
+		foreach ( array_merge( array( $wordpress_root, $content_dir, $plugin_dir, $document_root ), $extra_boundaries ) as $path ) {
 			if ( null === $path ) {
 				continue;
 			}

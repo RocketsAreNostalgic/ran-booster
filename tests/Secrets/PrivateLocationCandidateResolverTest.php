@@ -229,6 +229,15 @@ final class PrivateLocationCandidateResolverTest extends TestCase {
 		self::assertFalse( $resolver->validate_configured( $other_repo_candidate, $wordpress, $content, $plugin, null, false, true ) );
 		self::assertFalse( $resolver->validate_configured( $other_repo_candidate, $wordpress, $content, $plugin, null, true ) );
 
+		// A relocated WP_PLUGIN_DIR outside ABSPATH and WP_CONTENT_DIR rejects candidates inside it without DOCUMENT_ROOT.
+		$relocated_plugins = $site . '/custom-plugins';
+		$inside_plugins    = $relocated_plugins . '/.ran-booster/' . str_repeat( '9', 32 ) . '/ran-booster-store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create a relocated plugins directory outside ABSPATH and WP_CONTENT_DIR.
+		self::assertTrue( mkdir( dirname( $inside_plugins ), 0700, true ) );
+		self::assertFalse( $resolver->validate_configured( $inside_plugins, $wordpress, $content, $plugin, null, false, true, array( $relocated_plugins ) ) );
+		self::assertFalse( $resolver->validate_configured( $inside_plugins, $wordpress, $content, $plugin, null, true, false, array( $relocated_plugins ) ) );
+		self::assertTrue( $resolver->validate_configured( $valid, $wordpress, $content, $plugin, null, false, true, array( $relocated_plugins ) ) );
+
 		// Non-empty DOCUMENT_ROOT (HTTP) keeps strict containment and canonical-directory checks.
 		self::assertFalse( $resolver->validate_configured( $valid, $wordpress, $content, $plugin, $content, false, true ) );
 		self::assertFalse( $resolver->validate_configured( $valid, $wordpress, $content, $plugin, $site . '/missing-docroot', false, true ) );

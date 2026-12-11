@@ -689,6 +689,37 @@ final class SecretsStorageProvisionerTest extends TestCase {
 
 		$provisioner->configured = $this->wordpress_root . '/.ran-booster/0123456789abcdef/ran-booster-store.json';
 		self::assertSame( 'configured_path_unsafe', $provisioner->status()->code() );
+
+		// A relocated WP_PLUGIN_DIR outside ABSPATH and WP_CONTENT_DIR rejects candidates inside it when DOCUMENT_ROOT is unset.
+		$relocated_plugins = $this->root . '/shared-plugins';
+		$inside_plugins    = $relocated_plugins . '/.ran-booster/0123456789abcdef/ran-booster-store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create a relocated WP_PLUGIN_DIR outside ABSPATH and WP_CONTENT_DIR.
+		self::assertTrue( mkdir( dirname( $inside_plugins ), 0700, true ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Reset wp-config.php before writing Booster's owned definition for the relocated-plugin candidate.
+		self::assertNotFalse( file_put_contents( $this->config_path, "<?php\n/* That's all, stop editing! Happy publishing. */\n" ) );
+		( new WpConfigSecretsPathWriter() )->write( $this->config_path, $inside_plugins );
+		$provisioner->plugins_dir_override = $relocated_plugins;
+		$provisioner->configured           = $inside_plugins;
+		self::assertSame( 'configured_path_unsafe', $provisioner->status()->code() );
+
+		// A leftover automatic marker comment alongside a different active path must fail closed without DOCUMENT_ROOT.
+		$other_path = $this->root . '/private/.ran-booster/fedcba9876543210/ran-booster-store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create an eligible sibling directory that does not match the marker's owned path.
+		self::assertTrue( mkdir( dirname( $other_path ), 0700, true ) );
+		self::assertNotFalse(
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed a leftover automatic marker comment paired with a different path constant.
+			file_put_contents(
+				$this->config_path,
+				"<?php\n/* RAN Booster encrypted secrets storage. */\ndefine( 'RAN_BOOSTER_SECRETS_FILE', "
+				. sprintf( "'%s'", addcslashes( $other_path, "\\'" ) )
+				. " );\n"
+			)
+		);
+		$provisioner->plugins_dir_override = null;
+		$provisioner->configured           = $other_path;
+		$leftover_status                   = $provisioner->status();
+		self::assertSame( SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, $leftover_status->path_source() );
+		self::assertSame( 'configured_path_unsafe', $leftover_status->code() );
 	}
 
 	#[RunInSeparateProcess]
@@ -1758,6 +1789,7 @@ final class TestSecretsStorageProvisioner extends SecretsStorageProvisioner {
 	public bool $read_runtime_configuration          = false;
 	public bool $document_root_missing               = false;
 	public ?string $document_root_override           = null;
+	public ?string $plugins_dir_override             = null;
 	public bool $force_unsafe                        = false;
 	public bool $unsafe_after_probe                  = false;
 	public bool $recovery_authentication_fails       = false;
@@ -1896,6 +1928,11 @@ final class TestSecretsStorageProvisioner extends SecretsStorageProvisioner {
 
 	protected function plugin_directory(): string {
 		return $this->root . '/wp-content/plugins/ran-booster';
+	}
+
+	#[\Override]
+	protected function plugins_directory(): string {
+		return $this->plugins_dir_override ?? $this->root . '/wp-content/plugins';
 	}
 
 	#[\Override]

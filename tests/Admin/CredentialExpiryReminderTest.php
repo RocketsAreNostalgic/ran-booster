@@ -11,6 +11,8 @@ require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 use DateTimeImmutable;
 use DateTimeZone;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\CredentialExpiryNotice;
 use RAN\Admin\CredentialExpiryNoticeController;
@@ -558,6 +560,182 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assertSame( array(), $this->lock_database->rows );
 	}
 
+	public function test_expired_lease_writer_cannot_overwrite_replacement_dismissal(): void {
+		$preferences = new NoticePreference( fn (): DateTimeImmutable => $this->now );
+		$known       = array(
+			'a' => 'one',
+			'b' => 'two',
+		);
+
+		$replacement_success = false;
+		// Stall writer A right after reading empty user meta and immediately before writing.
+		$this->lock_database->before_update = function () use ( $preferences, $known, &$replacement_success ): void {
+			$this->now           = $this->now->modify( '+16 seconds' );
+			$replacement_success = $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'b' => 'two' ), NoticePreference::MODE_DISMISS, $known );
+		};
+
+		$stalled_success = $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known );
+
+		self::assertTrue( $replacement_success );
+		self::assertFalse( $stalled_success );
+		self::assertSame( array( 'b' ), $preferences->suppressed_events( 17, CredentialExpiryNotice::USER_META_KEY, $known ) );
+		self::assertSame( array(), $this->lock_database->rows, 'Neither writer may leave an orphaned lease row.' );
+	}
+
+	public function test_expired_lease_writer_preserves_active_replacement_lease_and_fails_closed_on_own_expiry(): void {
+		$preferences = new NoticePreference( fn (): DateTimeImmutable => $this->now );
+		$known       = array(
+			'a' => 'one',
+			'b' => 'two',
+		);
+		$lock_option = \RAN\Storage\AtomicStorage::NOTICE_LOCK_PREFIX . substr( hash( 'sha256', "wp_usermeta\0" . '17' . "\0" . CredentialExpiryNotice::USER_META_KEY ), 0, 32 );
+
+		// Part 1: Replacement writer still holds the reclaimed lease when the stalled writer resumes.
+		$active_replacement_lease           = ( $this->now->getTimestamp() + 31 ) . '|' . str_repeat( 'b', 32 );
+		$this->lock_database->before_update = function () use ( $lock_option, $active_replacement_lease ): void {
+			$this->lock_database->rows[ $lock_option ] = $active_replacement_lease;
+			update_user_meta(
+				17,
+				CredentialExpiryNotice::USER_META_KEY,
+				array(
+					'events' => array(
+						'b' => array(
+							'event' => 'two',
+							'mode'  => NoticePreference::MODE_DISMISS,
+						),
+					),
+				)
+			);
+		};
+
+		self::assertFalse( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known ) );
+		self::assertSame( array( 'b' ), $preferences->suppressed_events( 17, CredentialExpiryNotice::USER_META_KEY, $known ) );
+		self::assertSame(
+			array( $lock_option => $active_replacement_lease ),
+			$this->lock_database->rows,
+			'Stalled writer cleanup must not delete the active replacement lease.'
+		);
+
+		// Part 2: Stalled writer whose own lease expired without a replacement fails closed and cleans up its expired lease.
+		$this->lock_database->rows                         = array();
+		$GLOBALS['ran_booster_repository_admin_user_meta'] = array();
+		$this->lock_database->after_lock                   = function (): void {
+			$this->now = $this->now->modify( '+16 seconds' );
+		};
+
+		self::assertFalse( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known ) );
+		self::assertSame( array(), $preferences->suppressed_events( 17, CredentialExpiryNotice::USER_META_KEY, $known ) );
+		self::assertSame( array(), $this->lock_database->rows, 'Expired self-owned lease must still be released cleanly.' );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_wpdb_transactional_save_commits_atomically_and_aborts_when_lease_is_lost(): void {
+		require_once dirname( __DIR__ ) . '/Storage/DatabaseDropInWpdb.php';
+
+		$database = new class() extends \wpdb {
+			public string $options            = 'wp_options';
+			public string $usermeta           = 'wp_usermeta';
+			public string $last_error         = '';
+			public ?\Closure $before_tx_check = null;
+			/** @var array<string, string> */
+			public array $option_rows = array();
+			/** @var list<string> */
+			public array $queries = array();
+
+			/**
+			 * @param string $query
+			 * @param mixed  ...$args
+			 * @return string
+			 */
+			public function prepare( $query, ...$args ): string {
+				return (string) wp_json_encode( array( $query, array_values( $args ) ) );
+			}
+
+			/**
+			 * @param string $query
+			 * @return int|false
+			 */
+			public function query( $query ) {
+				if ( in_array( $query, array( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE', 'START TRANSACTION', 'COMMIT', 'ROLLBACK' ), true ) ) {
+					$this->queries[] = $query;
+					if ( 'START TRANSACTION' === $query && null !== $this->before_tx_check ) {
+						$callback              = $this->before_tx_check;
+						$this->before_tx_check = null;
+						$callback();
+					}
+
+					return 1;
+				}
+				$decoded = json_decode( $query, true );
+				if ( ! is_array( $decoded ) || ! is_string( $decoded[0] ?? null ) || ! is_array( $decoded[1] ?? null ) ) {
+					return false;
+				}
+				[$sql, $args]    = $decoded;
+				$this->queries[] = $sql;
+				if ( str_starts_with( $sql, 'INSERT IGNORE' ) ) {
+					$option = is_string( $args[1] ?? null ) ? $args[1] : '';
+					if ( isset( $this->option_rows[ $option ] ) ) {
+						return 0;
+					}
+					$this->option_rows[ $option ] = (string) ( $args[2] ?? '' );
+					return 1;
+				}
+				if ( str_starts_with( $sql, 'UPDATE' ) ) {
+					$option = is_string( $args[2] ?? null ) ? $args[2] : '';
+					if ( ( $this->option_rows[ $option ] ?? null ) !== (string) ( $args[3] ?? '' ) ) {
+						return 0;
+					}
+					$this->option_rows[ $option ] = (string) ( $args[1] ?? '' );
+					return 1;
+				}
+				if ( str_starts_with( $sql, 'DELETE' ) ) {
+					$option = is_string( $args[1] ?? null ) ? $args[1] : '';
+					if ( ( $this->option_rows[ $option ] ?? null ) !== (string) ( $args[2] ?? '' ) ) {
+						return 0;
+					}
+					unset( $this->option_rows[ $option ] );
+					return 1;
+				}
+
+				return 0;
+			}
+		};
+
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Exercise the real wpdb SERIALIZABLE transaction branch in an isolated process.
+		$GLOBALS['wpdb'] = $database;
+		$preferences     = new NoticePreference( fn (): DateTimeImmutable => $this->now );
+		$known           = array(
+			'a' => 'one',
+			'b' => 'two',
+		);
+
+		// Normal save commits user meta and lease release inside one SERIALIZABLE transaction.
+		self::assertTrue( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known ) );
+		self::assertSame( array( 'a' ), $preferences->suppressed_events( 17, CredentialExpiryNotice::USER_META_KEY, $known ) );
+		self::assertSame( array(), $database->option_rows );
+		self::assertContains( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE', $database->queries );
+		self::assertContains( 'COMMIT', $database->queries );
+
+		// When a stalled writer loses its lease before entering the transaction (even with explicit $now), transactional lease deletion fails and rolls back without overwriting the replacement dismissal.
+		$database->queries         = array();
+		$started_at                = $this->now->getTimestamp();
+		$replacement_success       = null;
+		$database->before_tx_check = function () use ( $database, $preferences, $known, $started_at, &$replacement_success ): void {
+			$database->option_rows = array();
+			$replacement_success   = $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'b' => 'two' ), NoticePreference::MODE_DISMISS, $known, $started_at + 16 );
+		};
+
+		$GLOBALS['ran_booster_repository_admin_user_meta'] = array();
+		$stalled_success                                   = $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known, $started_at );
+
+		self::assertTrue( $replacement_success );
+		self::assertFalse( $stalled_success );
+		self::assertSame( array( 'b' ), $preferences->suppressed_events( 17, CredentialExpiryNotice::USER_META_KEY, $known ) );
+		self::assertContains( 'ROLLBACK', $database->queries );
+		self::assertSame( array(), $database->option_rows );
+	}
+
 	public function test_event_preferences_retain_other_current_dismissals(): void {
 		$preferences = new NoticePreference( fn (): DateTimeImmutable => $this->now );
 		self::assertTrue( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, array( 'a' => 'one' ) ) );
@@ -979,10 +1157,12 @@ final class CredentialExpiryReminderTest extends TestCase {
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Bounded wp_options CAS lease test double beside CredentialExpiryReminderTest.
 final class ReminderLeaseDatabase {
-	public string $options        = 'wp_options';
-	public string $usermeta       = 'wp_usermeta';
-	public string $last_error     = '';
-	public ?\Closure $before_lock = null;
+	public string $options          = 'wp_options';
+	public string $usermeta         = 'wp_usermeta';
+	public string $last_error       = '';
+	public ?\Closure $before_lock   = null;
+	public ?\Closure $after_lock    = null;
+	public ?\Closure $before_update = null;
 	/** @var array<string, string> */
 	public array $rows = array();
 	/** @var list<string> */
@@ -1021,9 +1201,19 @@ final class ReminderLeaseDatabase {
 				return 0;
 			}
 			$this->rows[ $option ] = (string) ( $args[2] ?? '' );
+			if ( null !== $this->after_lock ) {
+				$callback         = $this->after_lock;
+				$this->after_lock = null;
+				$callback();
+			}
 			return 1;
 		}
 		if ( str_starts_with( $sql, 'UPDATE' ) ) {
+			if ( null !== $this->before_update ) {
+				$callback            = $this->before_update;
+				$this->before_update = null;
+				$callback();
+			}
 			$option = is_string( $args[2] ?? null ) ? $args[2] : '';
 			if ( ( $this->rows[ $option ] ?? null ) !== (string) ( $args[3] ?? '' ) ) {
 				return 0;

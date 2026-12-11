@@ -170,16 +170,29 @@ $ran_booster_analysis_status = ( static function (): int {
 		}
 		return $is_closure_param || $closure_assigns > 0;
 	};
-	foreach ( $profiles['phpstan-development.neon'] ?? array() as $file ) {
+	foreach ( $files as $file ) {
+		$is_candidate = isset( $candidates[ $file ] );
 		// Parse declarations without loading executable fixture code or trusting an analysis result cache.
 		try {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read discovered maintained source only for the conservative execution partition.
 			$nodes     = $parser->parse( (string) file_get_contents( $file ) ) ?? array();
-			$traverser = new NodeTraverser( new NameResolver(), new ParentConnectingVisitor() );
+			$visitors  = $is_candidate ? array( new NameResolver(), new ParentConnectingVisitor() ) : array( new NameResolver() );
+			$traverser = new NodeTraverser( ...$visitors );
 			$nodes     = $traverser->traverse( $nodes );
 		} catch ( PhpParserError ) {
 			// Leave files with parse or name-resolution errors isolated so PHPStan reports the failure directly.
 			unset( $candidates[ $file ] );
+			continue;
+		}
+		if ( ! $is_candidate ) {
+			// Record class-like declarations from integration fixtures so cross-profile name collisions stay isolated from the development batch.
+			foreach ( $finder->findInstanceOf( $nodes, Node\Stmt\ClassLike::class ) as $node ) {
+				if ( null === $node->name ) {
+					continue;
+				}
+				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- PhpParser owns the resolved namespacedName property.
+				$classes[ strtolower( (string) $node->namespacedName ) ][] = $file;
+			}
 			continue;
 		}
 		$named = false;

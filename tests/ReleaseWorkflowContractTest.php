@@ -118,6 +118,32 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		self::assertStringContainsString( "- php: '8.6'\n            advisory: true", $ceiling );
 		self::assertStringContainsString( "RAN_BOOSTER_TEST_WORDPRESS_VERSION: '7.2'", $ceiling );
 		self::assertStringContainsString( 'run: composer test', $ceiling );
+
+		// Archive install and runtime smoke proofs run before the unit suite so PHP 8.6 advisory runs surface WordPress 7.2 runtime evidence even when unit tests fail.
+		$download_pos = strpos( $ceiling, 'name: Download the verified runtime archive' );
+		$install_pos  = strpos( $ceiling, 'name: Install WordPress 7.2' );
+		$activate_pos = strpos( $ceiling, 'name: Install and activate runtime archive' );
+		$core_pos     = strpos( $ceiling, 'name: Prove WordPress core package execution' );
+		$cleanup_pos  = strpos( $ceiling, 'name: Remove disposable runtime workspace before unit suite' );
+		$unit_pos     = strpos( $ceiling, 'name: Run PHP unit and characterization suite' );
+		self::assertIsInt( $download_pos );
+		self::assertIsInt( $install_pos );
+		self::assertIsInt( $activate_pos );
+		self::assertIsInt( $core_pos );
+		self::assertIsInt( $cleanup_pos );
+		self::assertIsInt( $unit_pos );
+		self::assertLessThan( $install_pos, $download_pos );
+		self::assertLessThan( $activate_pos, $install_pos );
+		self::assertLessThan( $core_pos, $activate_pos );
+		self::assertLessThan( $cleanup_pos, $core_pos );
+		self::assertLessThan( $unit_pos, $cleanup_pos );
+		self::assertStringContainsString( 'id: composer-install', $ceiling );
+		self::assertStringContainsString( 'run: rm -rf build', $ceiling );
+		self::assertSame(
+			2,
+			substr_count( $ceiling, "if: \${{ !cancelled() && steps.composer-install.outcome == 'success' && (success() || matrix.advisory) }}" ),
+			'Disposable workspace cleanup and the unit suite must run after smoke proofs and report independently on advisory runs.'
+		);
 	}
 
 	public function test_terminal_quality_fans_in_full_and_candidate_product_evidence(): void {

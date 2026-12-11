@@ -8,7 +8,15 @@ use DateTimeImmutable;
 use DateTimeZone;
 use RAN\Storage\AtomicStorage;
 
-/** @internal Bounded per-user acknowledgement and event-snooze storage. */
+/**
+ * Bounded per-user acknowledgement and event-snooze storage.
+ *
+ * Multi-event saves serialize under a per-user/key wp_options CAS lease and
+ * verify lease ownership atomically with the user-meta write so an expired
+ * writer cannot overwrite a newer dismissal.
+ *
+ * @internal
+ */
 final class NoticePreference {
 
 	public const MODE_ACKNOWLEDGE = 'acknowledge';
@@ -67,6 +75,8 @@ final class NoticePreference {
 	}
 
 	/**
+	 * Persist event dismissals or snoozes under a per-user/key wp_options CAS lease.
+	 *
 	 * @param array<string, string>      $events Visible events to save.
 	 * @param array<string, string>|null $known  All current event identities.
 	 */
@@ -74,11 +84,11 @@ final class NoticePreference {
 		if ( array() === $events || ! in_array( $mode, array( self::MODE_DISMISS, self::MODE_SNOOZE ), true ) ) {
 			return false;
 		}
-		$now         = $now ?? ( $this->clock )()->getTimestamp();
+		$acquired_at = $now ?? ( $this->clock )()->getTimestamp();
 		$lock_option = self::lock_option_name( $user_id, $key );
 		$lease       = null;
 		for ( $attempt = 0; $attempt < self::LOCK_ATTEMPTS; ++$attempt ) {
-			$lease = AtomicStorage::acquire_option_lease( $lock_option, self::LOCK_TTL_SECONDS, $now );
+			$lease = AtomicStorage::acquire_option_lease( $lock_option, self::LOCK_TTL_SECONDS, $acquired_at );
 			if ( null !== $lease ) {
 				break;
 			}
@@ -90,11 +100,64 @@ final class NoticePreference {
 			return false;
 		}
 
-		try {
-			if ( function_exists( 'wp_cache_delete' ) ) {
-				wp_cache_delete( $user_id, 'user_meta' );
+		$known = $known ?? $events;
+
+		global $wpdb;
+		if ( $wpdb instanceof \wpdb ) {
+			$committed = false;
+			try {
+				$committed = AtomicStorage::serializable_transaction(
+					$wpdb,
+					function () use ( $lock_option, $lease, $user_id, $key, $events, $mode, $known, $acquired_at, $now ): bool {
+						if ( ( $now ?? ( $this->clock )()->getTimestamp() ) >= $acquired_at + self::LOCK_TTL_SECONDS ) {
+							return false;
+						}
+						// Atomically verify and exclusively lock our lease row inside the same SQL transaction as the user-meta write.
+						if ( ! AtomicStorage::release_option_lease( $lock_option, $lease ) ) {
+							return false;
+						}
+						self::evict_user_meta_cache( $user_id );
+
+						return $this->save_locked_events( $user_id, $key, $events, $mode, $known, $acquired_at );
+					},
+					static fn (): bool => false,
+					static fn (): bool => false,
+					static fn ( bool $saved ): bool => $saved
+				);
+
+				return $committed;
+			} finally {
+				if ( ! $committed ) {
+					self::evict_user_meta_cache( $user_id );
+					AtomicStorage::release_option_lease( $lock_option, $lease );
+				}
 			}
-			$saved = $this->save_locked_events( $user_id, $key, $events, $mode, $known ?? $events, $now );
+		}
+
+		$saved = false;
+		try {
+			self::evict_user_meta_cache( $user_id );
+			$saved = $this->save_locked_events(
+				$user_id,
+				$key,
+				$events,
+				$mode,
+				$known,
+				$acquired_at,
+				function () use ( $lock_option, &$lease, $acquired_at, $now ): bool {
+					$current_now = $now ?? ( $this->clock )()->getTimestamp();
+					if ( $current_now >= $acquired_at + self::LOCK_TTL_SECONDS ) {
+						return false;
+					}
+					$commit_lease = ( $current_now + self::LOCK_TTL_SECONDS ) . '|' . bin2hex( random_bytes( 16 ) );
+					if ( ! AtomicStorage::compare_and_swap_raw_option( $lock_option, $lease, $commit_lease, false ) ) {
+						return false;
+					}
+					$lease = $commit_lease;
+
+					return true;
+				}
+			);
 		} finally {
 			$released = AtomicStorage::release_option_lease( $lock_option, $lease );
 		}
@@ -102,11 +165,18 @@ final class NoticePreference {
 		return $saved && $released;
 	}
 
+	private static function evict_user_meta_cache( int $user_id ): void {
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $user_id, 'user_meta' );
+		}
+	}
+
 	/**
-	 * @param array<string, string> $events Visible event identities.
-	 * @param array<string, string> $known  Current event identities.
+	 * @param array<string, string>   $events           Visible events to save.
+	 * @param array<string, string>   $known            Current event identities.
+	 * @param (callable(): bool)|null $verify_ownership Optional CAS ownership re-check immediately before writing.
 	 */
-	private function save_locked_events( int $user_id, string $key, array $events, string $mode, array $known, int $now ): bool {
+	private function save_locked_events( int $user_id, string $key, array $events, string $mode, array $known, int $now, ?callable $verify_ownership = null ): bool {
 		$value  = get_user_meta( $user_id, $key, true );
 		$stored = array();
 		foreach ( $this->suppressed_events( $user_id, $key, $known, $now ) as $id ) {
@@ -125,6 +195,9 @@ final class NoticePreference {
 			if ( self::MODE_SNOOZE === $mode ) {
 				$stored[ $id ]['until'] = $now + self::SNOOZE_SECONDS;
 			}
+		}
+		if ( null !== $verify_ownership && ! $verify_ownership() ) {
+			return false;
 		}
 		update_user_meta( $user_id, $key, array( 'events' => $stored ) );
 

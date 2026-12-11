@@ -6,6 +6,7 @@ namespace RAN\RepositoryProvider;
 
 use InvalidArgumentException;
 
+/** Normalized inbound webhook outcome returned by a provider's WebhookNormalizer. */
 final readonly class WebhookEnvelope {
 
 	private const PROBE   = 'probe';
@@ -19,13 +20,20 @@ final readonly class WebhookEnvelope {
 		private string $type,
 		private array $events = array(),
 		private ?string $reason = null,
-		private ?string $repository_id = null
+		private ?string $repository_id = null,
+		private ?string $repository = null
 	) {
 	}
 
-	/** @param string|null $repository_id The repository the provider's probe payload names, if any. */
-	public static function probe( ?string $repository_id = null ): self {
-		return new self( self::PROBE, array(), null, null === $repository_id || '' === trim( $repository_id ) ? null : $repository_id );
+	/** Create a probe outcome carrying any repository ID and locator named by the provider's ping payload. */
+	public static function probe( ?string $repository_id = null, ?string $repository = null ): self {
+		return new self(
+			self::PROBE,
+			array(),
+			null,
+			null === $repository_id || '' === trim( $repository_id ) ? null : $repository_id,
+			null === $repository || '' === trim( $repository ) ? null : $repository
+		);
 	}
 
 	public static function ignored( ?string $reason = null ): self {
@@ -46,6 +54,10 @@ final readonly class WebhookEnvelope {
 
 	public function get_repository_id(): ?string {
 		return $this->repository_id;
+	}
+
+	public function get_repository(): ?string {
+		return $this->repository;
 	}
 
 	public function is_probe(): bool {

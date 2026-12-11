@@ -297,8 +297,21 @@ final class NormalizedValuesTest extends TestCase {
 	}
 
 	public function test_webhook_envelope_distinguishes_probe_and_ignored_requests(): void {
-		self::assertTrue( WebhookEnvelope::probe()->is_probe() );
-		self::assertSame( array(), WebhookEnvelope::probe()->get_events() );
+		$empty_probe = WebhookEnvelope::probe();
+		self::assertTrue( $empty_probe->is_probe() );
+		self::assertSame( array(), $empty_probe->get_events() );
+		self::assertNull( $empty_probe->get_repository_id() );
+		self::assertNull( $empty_probe->get_repository() );
+
+		$named_probe = WebhookEnvelope::probe( '4001', 'owner/example' );
+		self::assertTrue( $named_probe->is_probe() );
+		self::assertSame( '4001', $named_probe->get_repository_id() );
+		self::assertSame( 'owner/example', $named_probe->get_repository() );
+
+		$blank_probe = WebhookEnvelope::probe( '  ', "\t" );
+		self::assertNull( $blank_probe->get_repository_id() );
+		self::assertNull( $blank_probe->get_repository() );
+
 		self::assertTrue( WebhookEnvelope::ignored()->is_ignored() );
 		self::assertSame( array(), WebhookEnvelope::ignored()->get_events() );
 	}

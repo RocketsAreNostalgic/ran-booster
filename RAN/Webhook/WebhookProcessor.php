@@ -23,6 +23,7 @@ use RAN\RepositoryProvider\WebhookRequest;
 use RAN\Runtime\RuntimeSupport;
 use Throwable;
 
+/** Verifies, scope-authorizes, and admits signed provider webhooks and probe deliveries. */
 final readonly class WebhookProcessor {
 
 	public function __construct(
@@ -52,8 +53,19 @@ final readonly class WebhookProcessor {
 			}
 
 			if ( $envelope->is_probe() ) {
+				$repository_id   = $envelope->get_repository_id();
+				$repository      = $envelope->get_repository();
+				$authorizing_ids = array();
+				if ( null !== $repository_id || null !== $repository ) {
+					$authorizing_ids = null !== $repository_id && $policy->authorize_webhook( $verification, $repository_id, $repository ?? '' )
+						? $this->authorizing_secret_ids( $verification, $policy, $repository_id, $repository )
+						: array();
+					if ( array() === $authorizing_ids ) {
+						throw new WebhookRejected( 401, 'Webhook authentication failed.', 'scope_mismatch' );
+					}
+				}
 				BoosterLogger::capture_webhook( 'probe_verified' );
-				$this->mark_delivery_verified( $verification, $policy, $envelope->get_repository_id() );
+				$this->mark_delivery_verified( $verification, $repository_id, $authorizing_ids );
 
 				return $this->response( 200, 'Webhook verified.' );
 			}
@@ -72,7 +84,11 @@ final readonly class WebhookProcessor {
 				}
 			}
 			foreach ( $envelope->get_events() as $event ) {
-				$this->mark_delivery_verified( $verification, $policy, $event->provider_repository_id, $event->repository );
+				$this->mark_delivery_verified(
+					$verification,
+					$event->provider_repository_id,
+					$this->authorizing_secret_ids( $verification, $policy, $event->provider_repository_id, $event->repository )
+				);
 			}
 			$result = $this->coordinator->accept_webhook(
 				$envelope->get_events(),
@@ -120,24 +136,31 @@ final readonly class WebhookProcessor {
 
 	/**
 	 * Record a passive inbound verification timestamp and verifying secret ID
-	 * whenever Core cryptographically verifies a signed ping or push for this
-	 * repository (works identically for Booster-created and hand-made webhooks).
+	 * whenever Core cryptographically verifies and authorizes a signed ping or
+	 * push for this repository (works identically for Booster-created and
+	 * hand-made webhooks).
+	 *
+	 * @param list<string> $authorizing_secret_ids
 	 */
 	private function mark_delivery_verified(
 		SignedWebhookVerification $verification,
-		ProviderWebhookPolicy $policy,
 		?string $repository_id,
-		?string $repository = null
+		array $authorizing_secret_ids
 	): void {
-		if ( null === $this->webhook_state || null === $repository_id || '' === trim( $repository_id ) ) {
+		if ( null === $this->webhook_state
+			|| null === $repository_id
+			|| '' === trim( $repository_id )
+			|| array() === $authorizing_secret_ids
+		) {
 			return;
 		}
+		$verifying_secret_id = 1 === count( $authorizing_secret_ids ) ? $authorizing_secret_ids[0] : null;
 		try {
 			$write = $this->webhook_state->record_verified(
 				$verification->get_provider()->value,
 				$repository_id,
 				WebhookStateStore::now_utc(),
-				$this->verifying_secret_id( $verification, $policy, $repository_id, $repository )
+				$verifying_secret_id
 			);
 		} catch ( Throwable ) {
 			// Recording is best effort; the delivery response never depends on it.
@@ -153,33 +176,25 @@ final readonly class WebhookProcessor {
 	}
 
 	/**
-	 * Return the single saved secret ID that authorized this repository's delivery,
-	 * or null when multiple matching secrets share identical bytes and cover it.
+	 * Return every matched secret ID that individually authorizes this repository
+	 * delivery under the provider's webhook policy.
+	 *
+	 * @return list<string>
 	 */
-	private function verifying_secret_id(
+	private function authorizing_secret_ids(
 		SignedWebhookVerification $verification,
 		ProviderWebhookPolicy $policy,
 		string $repository_id,
 		?string $repository
-	): ?string {
+	): array {
 		$candidates = array();
 		foreach ( $verification->get_profiles() as $profile ) {
-			if ( null !== $repository ) {
-				if ( $policy->authorize_webhook( new SignedWebhookVerification( $verification->get_provider(), array( $profile ) ), $repository_id, $repository ) ) {
-					$candidates[] = $profile['id'];
-				}
-				continue;
+			if ( $policy->authorize_webhook( new SignedWebhookVerification( $verification->get_provider(), array( $profile ) ), $repository_id, $repository ?? '' ) ) {
+				$candidates[] = $profile['id'];
 			}
-			if ( 'repository' === $profile['scope']
-				&& '' !== $profile['authority_id']
-				&& ! hash_equals( $repository_id, $profile['authority_id'] )
-			) {
-				continue;
-			}
-			$candidates[] = $profile['id'];
 		}
 
-		return 1 === count( $candidates ) ? $candidates[0] : null;
+		return $candidates;
 	}
 
 	private function rejection_status( int $status ): int {

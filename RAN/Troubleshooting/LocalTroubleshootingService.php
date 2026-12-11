@@ -19,7 +19,7 @@ use Throwable;
  */
 class LocalTroubleshootingService {
 
-	private const MINIMUM_PHP_VERSION       = '8.2';
+	private const MINIMUM_PHP_VERSION       = '8.3';
 	private const MINIMUM_WORDPRESS_VERSION = '7.0';
 	private const MARKER_CONTENT            = "RAN Booster troubleshooting marker.\n";
 
@@ -136,7 +136,7 @@ class LocalTroubleshootingService {
 				ProviderDiagnosticResult::FAILED,
 				'local.runtime.unsupported',
 				'This site does not meet the supported WordPress and PHP runtime requirements.',
-				'Upgrade to WordPress 7.0 or newer and PHP 8.2 or newer, then run diagnostics again.'
+				'Upgrade to WordPress 7.0 or newer and PHP 8.3 or newer, then run diagnostics again.'
 			);
 		}
 

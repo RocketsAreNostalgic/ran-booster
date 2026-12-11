@@ -304,16 +304,16 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		self::assertCount( 5, $payload['results'] );
 	}
 
-	public function test_accepts_php_eight_two_and_rejects_older_php_versions(): void {
+	public function test_accepts_php_eight_three_and_rejects_older_php_versions(): void {
 		$service = $this->service();
 
 		self::assertSame( 'local.runtime.ready', $service->diagnose()['results'][0]->code );
 
-		$service->php_version = '8.1.99';
+		$service->php_version = '8.2.99';
 		$result               = $service->diagnose()['results'][0];
 
 		self::assertSame( 'local.runtime.unsupported', $result->code );
-		self::assertSame( 'Upgrade to WordPress 7.0 or newer and PHP 8.2 or newer, then run diagnostics again.', $result->remediation );
+		self::assertSame( 'Upgrade to WordPress 7.0 or newer and PHP 8.3 or newer, then run diagnostics again.', $result->remediation );
 	}
 
 	public function test_reports_disabled_file_modifications_before_marker_writes(): void {

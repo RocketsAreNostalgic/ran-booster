@@ -15,7 +15,6 @@ use RAN\Tests\Support\CredentialUsageDatabase;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 
 final class ProviderSettingsExpiryProjectionTest extends TestCase {
 

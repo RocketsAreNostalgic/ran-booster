@@ -33,8 +33,6 @@ use RAN\Tests\Secrets\SecretsFileTestFactory;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use ReflectionClass;
 
-require_once __DIR__ . '/../Support/PackageOperationGlobalWordPressFunctions.php';
-require_once __DIR__ . '/../Support/PackageOperationWordPressFunctions.php';
 require_once __DIR__ . '/../Support/InMemoryPublicRepositoryLookupProfileStore.php';
 
 /** Apply of one reviewed public lookup decision, apart from any package row. */

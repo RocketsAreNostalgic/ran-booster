@@ -4,15 +4,9 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-require_once dirname( __DIR__ ) . '/Support/ProviderCredentialDispatcherWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/WPError.php';
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/ProviderFailureWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/ProviderProfileAdminControllerWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once __DIR__ . '/DashboardRoutingWordPressFunctions.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -384,6 +378,7 @@ final class PackageFormValidationTest extends TestCase {
 		$dashboard->expects( self::never() )->method( 'post_package_operation' );
 
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$_POST['_wpnonce']          = wp_create_nonce( 'edit-' . $type );
 		$request                    = $this->edit_request(
 			$type,
 			array( 'branch' => 'ghp_' . str_repeat( 'a', 36 ) )

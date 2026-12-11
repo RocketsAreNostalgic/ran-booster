@@ -8,7 +8,8 @@ use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\PackagePagePresenter;
 
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class PackagePagePresenterTest extends TestCase {
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.

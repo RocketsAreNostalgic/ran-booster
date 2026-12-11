@@ -8,7 +8,8 @@ use PHPUnit\Framework\TestCase;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+
 
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState( false )]

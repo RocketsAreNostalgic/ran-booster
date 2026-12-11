@@ -21,11 +21,10 @@ use RAN\WordPress\WordPressUpdaterLock;
 use ReflectionClass;
 use ReflectionProperty;
 
-require_once dirname( __DIR__ ) . '/Support/ProviderCredentialDispatcherWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/FeedbackWordPressFunctions.php';
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/PackageSourceGateWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class SettingsPageTest extends TestCase {
 
@@ -53,8 +52,7 @@ final class SettingsPageTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_general_response_refreshes_only_the_source_notice_from_fresh_policy(): void {
-		require_once dirname( __DIR__ ) . '/Support/BoosterNoticeScopeWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/SourceNoticePreferenceWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_notice_scope_screen'] = null; // admin_init runs before WordPress sets the current screen.
 		$GLOBALS['ran_booster_test_capabilities']   = array( 'manage_options' => true );
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled fresh-option boundary.
@@ -146,9 +144,7 @@ final class SettingsPageTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_general_response_source_notice_tracks_translated_settings_hook_prefix(): void {
-		require_once dirname( __DIR__ ) . '/Support/BoosterNoticeScopeWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/SourceNoticePreferenceWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/PluginPageHooknameWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 		$GLOBALS['ran_booster_test_plugin_page_hookname'] = static fn ( string $slug, string $parent_page ): string => 'ran-booster' === $parent_page ? 'propulseur_page_' . $slug : 'admin_page_' . $slug;
 		$GLOBALS['ran_booster_notice_scope_screen']       = null;
@@ -233,7 +229,7 @@ final class SettingsPageTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_turning_branch_sources_off_clears_cached_update_offers_and_logs_pause(): void {
-		require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$directory = sys_get_temp_dir() . '/ran-booster-settings-log-' . bin2hex( random_bytes( 8 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
 		self::assertTrue( mkdir( $directory, 0700 ) );
@@ -1134,7 +1130,7 @@ final class SettingsPageTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_no_js_numeric_post_rejection_renders_per_field_validity_indicators_and_autofocus(): void {
-		require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_general_preference_raw'] = 'a:0:{}';
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled option boundary for no-JS POST validation proof.
 		$GLOBALS['wpdb'] = new class() {
@@ -1256,6 +1252,7 @@ final class SettingsPageTest extends TestCase {
 
 	public function test_enhanced_general_save_reports_only_full_success(): void {
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$_POST['_wpnonce']          = wp_create_nonce( 'ran-booster-save-general-settings' );
 		$_POST['ran_booster']       = array(
 			'action'      => 'save-general-settings',
 			'token'       => 'token',
@@ -1273,6 +1270,43 @@ final class SettingsPageTest extends TestCase {
 		}
 		unset( $_SERVER['HTTP_HX_REQUEST'] );
 		self::assertSame( array( 'ran-booster-save-general-settings', 'ran-booster-save-general-settings' ), $GLOBALS['ran_booster_test_nonce_checks'] );
+	}
+
+	public function test_enhanced_general_save_expired_nonce_and_capability_refusal(): void {
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$_POST['_wpnonce']          = 'expired-nonce';
+		$_POST['ran_booster']       = array(
+			'action'      => 'save-general-settings',
+			'scope'       => 'numeric',
+			'token'       => 'token',
+			'preferences' => array(),
+		);
+		$dashboard                  = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'post_save_general_settings' );
+		$dashboard->expects( self::once() )
+			->method( 'record_general_settings_failure' )
+			->with( 'numeric', 'Your session expired. Reload the page and try again.' );
+		try {
+			$this->dispatcher( $dashboard, true )->dispatch_post_requests();
+			self::fail( 'An expired HTMX general settings save must terminate with a failure fragment.' );
+		} catch ( SettingsEnhancedResponse $response ) {
+			self::assertFalse( $response->saved );
+		} finally {
+			unset( $_SERVER['HTTP_HX_REQUEST'] );
+		}
+		self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'] );
+
+		// Capability failure over HTMX keeps its permission denial and never claims an expired session.
+		$_SERVER['HTTP_HX_REQUEST']               = 'true';
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
+		try {
+			$this->dispatcher( $this->createStub( Dashboard::class ), true )->dispatch_post_requests();
+			self::fail( 'A capability failure must terminate before nonce verification.' );
+		} catch ( \RuntimeException $denied ) {
+			self::assertSame( 'You cannot perform this Settings action.', $denied->getMessage() );
+		} finally {
+			unset( $_SERVER['HTTP_HX_REQUEST'], $GLOBALS['ran_booster_test_capabilities'] );
+		}
 	}
 
 	/** @param list<\RAN\Plugin> $plugins */

@@ -852,14 +852,6 @@ final readonly class OnboardingPresenter {
 		return is_string( $format ) && '' !== trim( $format ) ? trim( $format ) : 'F j, Y';
 	}
 
-	private static function site_datetime_format(): string {
-		$date = self::site_date_format();
-		$time = get_option( 'time_format' );
-		$time = is_string( $time ) && '' !== trim( $time ) ? trim( $time ) : 'g:i a';
-
-		return $date . ' ' . $time;
-	}
-
 	/** @return array{display:?string,datetime:?string} */
 	private static function format_site_datetime( ?string $raw ): array {
 		if ( null === $raw ) {
@@ -875,30 +867,20 @@ final readonly class OnboardingPresenter {
 				'datetime' => null,
 			);
 		}
-		$utc  = new DateTimeZone( 'UTC' );
-		$date = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $trimmed, $utc );
-		if ( false === $date || $date->format( 'Y-m-d H:i:s' ) !== $trimmed ) {
-			if ( 1 === preg_match( '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})\z/', $trimmed ) ) {
-				try {
-					$date = new DateTimeImmutable( $trimmed, $utc );
-				} catch ( Throwable ) {
-					$date = false;
-				}
-			} else {
-				$date = false;
-			}
-		}
-		if ( ! $date instanceof DateTimeImmutable ) {
+		$timestamp = PackageStatusProjection::parse_utc_timestamp( $trimmed );
+		if ( null === $timestamp ) {
 			return array(
 				'display'  => $trimmed,
 				'datetime' => null,
 			);
 		}
-		$timestamp = $date->getTimestamp();
-		$formatted = wp_date( self::site_datetime_format(), $timestamp );
 
 		return array(
-			'display'  => is_string( $formatted ) && '' !== $formatted ? $formatted : $trimmed,
+			'display'  => PackageStatusProjection::format_site_datetime(
+				$timestamp,
+				static fn ( string $format, int $time ): string|false => wp_date( $format, $time ),
+				static fn ( string $option ): mixed => get_option( $option )
+			),
 			'datetime' => gmdate( 'Y-m-d\TH:i:s\Z', $timestamp ),
 		);
 	}

@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Run on a separate freshly provisioned disposable site, with the same safety checks.
 : "${RAN_NATIVE_RELEASE_INSTALL_PROOF_SITE:?Set the isolated disposable WordPress root}"
-: "${PHP_BIN:?Set the PHP 8.2 executable}"
+: "${PHP_BIN:?Set the PHP 8.3 executable}"
 wp_cli="${WP_CLI_BIN:-wp}"
 directory="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 log="$(mktemp)"

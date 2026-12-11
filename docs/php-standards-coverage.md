@@ -10,7 +10,7 @@ This source acceptance does not establish UI, manual or Migrator acceptance.
 ## Effective contract
 
 The locked `RANWordPressPlugin` ancestry is RAN syntax + WordPress-Extra +
-PHPCompatibilityWP. Core sets WordPress 7.0 and PHP 8.2+, established namespace
+PHPCompatibilityWP. Core sets WordPress 7.0 and PHP 8.3+, established namespace
 and hook prefixes, and its own runtime exceptions. It does not enable the whole
 WordPress-Docs standard. The original checkpoint retained PHPStan level 1;
 subsequent #127 tranches raised the floor to levels 5, 6, 7 and now 8.

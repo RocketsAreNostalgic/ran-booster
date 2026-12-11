@@ -15,7 +15,7 @@ final class BoosterNoticeScopeTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_current_screen_is_observed_fresh_and_malformed_ids_are_rejected(): void {
-		require_once dirname( __DIR__ ) . '/Support/BoosterNoticeScopeWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 		foreach ( array( null, 'plugins', array( 'id' => 'plugins' ), (object) array(), (object) array( 'id' => null ), (object) array( 'id' => 1 ), (object) array( 'id' => array( 'plugins' ) ) ) as $screen ) {
 			$GLOBALS['ran_booster_notice_scope_screen'] = $screen;
@@ -56,7 +56,7 @@ final class BoosterNoticeScopeTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_render_defers_only_booster_output_and_cleans_up_after_exceptions(): void {
-		require_once dirname( __DIR__ ) . '/Support/BoosterNoticeScopeWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_notice_scope_screen'] = (object) array( 'id' => 'plugins' );
 		ob_start();
 		BoosterNoticeScope::render(
@@ -100,8 +100,7 @@ final class BoosterNoticeScopeTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_submenu_scope_tracks_wordpress_translated_menu_hook_prefix_and_falls_back_when_unregistered(): void {
-		require_once dirname( __DIR__ ) . '/Support/BoosterNoticeScopeWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/PluginPageHooknameWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 		$GLOBALS['ran_booster_test_plugin_page_hookname'] = static fn ( string $slug, string $parent_page ): string => 'ran-booster' === $parent_page ? 'propulseur_page_' . $slug : 'admin_page_' . $slug;
 		self::assertSame( 'propulseur_page_ran-booster-plugins', AdminRoutes::submenu_hook( 'ran-booster-plugins' ) );

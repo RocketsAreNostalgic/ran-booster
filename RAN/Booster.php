@@ -453,7 +453,7 @@ class Booster {
 				'requirements'            => self::texts(
 					$translated,
 					static fn (): array => array(
-						__( 'WordPress 7.0 or later and PHP 8.2 or later.', 'ran-booster' ),
+						__( 'WordPress 7.0 or later and PHP 8.3 or later.', 'ran-booster' ),
 						__( 'Manual Bitbucket webhook setup for Push-to-Deploy.', 'ran-booster' ),
 					)
 				),
@@ -488,7 +488,7 @@ class Booster {
 				'requirements'         => self::texts(
 					$translated,
 					static fn (): array => array(
-						__( 'WordPress 7.0 or later and PHP 8.2 or later.', 'ran-booster' ),
+						__( 'WordPress 7.0 or later and PHP 8.3 or later.', 'ran-booster' ),
 						__( 'A single site with a supported WP Pusher installation that is inactive.', 'ran-booster' ),
 						__( 'Existing Booster credentials for private repositories; GitLab packages are not supported.', 'ran-booster' ),
 					)

@@ -6,8 +6,7 @@ namespace RAN\Tests\Admin;
 
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
-require_once __DIR__ . '/CredentialExpiryWordPressFunctions.php';
-require_once __DIR__ . '/CredentialExpiryGlobalWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 use DateTimeImmutable;
 use DateTimeZone;
@@ -36,6 +35,8 @@ use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 
 // Base64 mutation creates an authentication failure without exposing plaintext.
 
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class CredentialExpiryReminderTest extends TestCase {
 
@@ -229,7 +230,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_notice_and_summary_links_fall_back_to_overview_when_the_provider_tab_is_unavailable(): void {
-		require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$this->credential( 'overview_expiry', 'Overview credential' );
 		$this->provider_expiry( 'overview_expiry', $this->now->modify( '+2 days' ) );
 		$render = static function ( CredentialExpiryNotice $notice ): string {
@@ -253,7 +254,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_overview_reuses_the_expiry_notice_captured_for_this_request(): void {
-		require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$this->credential( 'overview_expiry', 'Overview credential' );
 		$this->provider_expiry( 'overview_expiry', $this->now->modify( '+2 days' ) );
 		$notice = new CredentialExpiryNotice( $this->reminders() );
@@ -478,7 +479,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 	private function set_notice_state( CredentialExpiryReminder $reminders, string $scope ): void {
 		$visible        = $reminders->visible( $reminders->affected(), 17, $scope, new NoticePreference() );
 		$_POST['scope'] = $scope;
-		$_POST['state'] = \RAN\Admin\wp_create_nonce( $reminders->state_action( $visible, $scope ) );
+		$_POST['state'] = \wp_create_nonce( $reminders->state_action( $visible, $scope ) );
 	}
 
 	public function test_stale_render_cannot_dismiss_a_new_event(): void {
@@ -732,7 +733,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 		$html = (string) ob_get_clean();
 		preg_match_all( '/<li>(.*?)<\/li>/s', $html, $matches );
 		self::assertCount( 3, $matches[1] );
-		self::assertStringContainsString( 'Immutable A (GitHub): Expired 2026-07-22.', $matches[1][0] );
+		self::assertStringContainsString( 'Immutable A (GitHub): Expired July 22, 2026.', $matches[1][0] );
 		self::assertStringContainsString( 'managed by deployment configuration', $matches[1][0] );
 		self::assertStringNotContainsString( 'replace_credential=', $matches[1][0] );
 		self::assertStringContainsString( 'Editable B (GitHub): Expires in 2 days.', $matches[1][1] );
@@ -914,6 +915,43 @@ final class CredentialExpiryReminderTest extends TestCase {
 		);
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Native filesystem calls exercise the encrypted sidecar fixture.
 		self::assertTrue( chmod( $this->path, 0600 ) );
+	}
+
+	public function test_expiry_badges_use_site_date_format_without_shifting_manual_calendar_dates(): void {
+		$previous_timezone                           = $GLOBALS['ran_booster_test_timezone'] ?? null;
+		$previous_options                            = $GLOBALS['ran_booster_storage_test_options'] ?? null;
+		$GLOBALS['ran_booster_test_timezone']        = new DateTimeZone( 'America/New_York' );
+		$GLOBALS['ran_booster_storage_test_options'] = array( 'date_format' => 'j M Y' );
+		try {
+			$this->credential( 'provider_expired', 'Provider expired' );
+			$this->credential( 'manual_expired', 'Manual expired' );
+			$this->credential( 'manual_future', 'Manual future' );
+			$this->observations->record_provider_expiry(
+				provider: 'gh',
+				profile_id: 'provider_expired',
+				report: CredentialExpiryReport::known( '2026-07-22T01:30:00Z' ),
+				checked_at: $this->now->format( 'Y-m-d\TH:i:s\Z' ),
+				material_tag: $this->secrets->credential_material_tag( 'gh', 'provider_expired' ) ?? self::UNSAVED_TAG
+			);
+			$this->observations->set_manual_expiry( provider: 'gh', profile_id: 'manual_expired', expires_on: '2026-07-22' );
+			$this->observations->set_manual_expiry( provider: 'gh', profile_id: 'manual_future', expires_on: '2026-10-05' );
+
+			$reminders = $this->reminders();
+			self::assertSame( 'Expired 21 Jul 2026', $reminders->status( 'gh', $this->profile( 'provider_expired' ) )['badge_label'] );
+			self::assertSame( 'Expired 22 Jul 2026', $reminders->status( 'gh', $this->profile( 'manual_expired' ) )['badge_label'] );
+			self::assertSame( 'Expires 5 Oct 2026', $reminders->status( 'gh', $this->profile( 'manual_future' ) )['badge_label'] );
+		} finally {
+			if ( null === $previous_timezone ) {
+				unset( $GLOBALS['ran_booster_test_timezone'] );
+			} else {
+				$GLOBALS['ran_booster_test_timezone'] = $previous_timezone;
+			}
+			if ( null === $previous_options ) {
+				unset( $GLOBALS['ran_booster_storage_test_options'] );
+			} else {
+				$GLOBALS['ran_booster_storage_test_options'] = $previous_options;
+			}
+		}
 	}
 
 	private function provider_expiry( string $id, DateTimeImmutable $expiry ): void {

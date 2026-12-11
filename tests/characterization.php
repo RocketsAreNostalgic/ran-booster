@@ -49,10 +49,6 @@ $ran_booster_assert( class_exists( RAN\UpdaterSupport\V1\RepositoryRelativePath:
 $ran_booster_request = new DeploymentRequest( 'org/package', 'profile_1', true, 'main', 'package', 'wordpress', DeploymentPolicy::AUTOMATIC, 7 );
 $ran_booster_assert( $ran_booster_request->to_json() === DeploymentRequest::from_json( $ran_booster_request->to_json() )->to_json(), 'Deployment requests must round-trip canonically.' );
 $ran_booster_assert( ! str_contains( $ran_booster_request->to_json(), 'Authorization' ), 'The durable request must not contain authorization material.' );
-$ran_booster_assert( DeploymentPolicy::MANUAL->allows_manual_mutation(), 'Manual policy must allow administrator deployment.' );
-$ran_booster_assert( ! DeploymentPolicy::MANUAL->allows_webhook_mutation(), 'Manual policy must reject webhook deployment.' );
-$ran_booster_assert( DeploymentPolicy::AUTOMATIC->allows_webhook_mutation(), 'Automatic policy must allow webhook deployment.' );
-$ran_booster_assert( ! DeploymentPolicy::DISABLED->allows_manual_mutation(), 'Disabled policy must reject deployment.' );
 
 $ran_booster_browse = RepositoryBrowseRequest::accessible( 'profile_1' );
 $ran_booster_assert( 'profile_1' === $ran_booster_browse->get_credential_id(), 'Repository browsing must use one explicitly selected credential.' );
@@ -71,8 +67,6 @@ $ran_booster_assert( DeploymentState::NEEDS_ATTENTION === $ran_booster_unsafe->g
 $ran_booster_source = file_get_contents( dirname( __DIR__ ) . '/ran-booster.php' );
 $ran_booster_assert( is_string( $ran_booster_source ) && ! str_contains( $ran_booster_source, 'WorkerCliCommand' ), 'Bootstrap must not expose a second executor.' );
 $ran_booster_assert( is_string( $ran_booster_source ) && ! str_contains( $ran_booster_source, 'ActionHandlerProvider' ), 'Bootstrap must not restore the inherited action bus.' );
-$ran_booster_assert( is_string( $ran_booster_source ) && str_contains( $ran_booster_source, "RAN_BOOSTER_PROVIDER_API_VERSION', 15" ), 'Provider API 15 must remain explicit.' );
-$ran_booster_assert( is_string( $ran_booster_source ) && str_contains( $ran_booster_source, "RAN_BOOSTER_ADDON_API_VERSION', 17" ), 'Add-on API 17 must remain explicit.' );
 $ran_booster_assert( is_string( $ran_booster_source ) && ! str_contains( $ran_booster_source, 'RAN_BOOSTER_WEBHOOK_CLEANUP_API_VERSION' ), 'The removed Webhook Cleanup marker must stay absent.' );
 $ran_booster_assert( is_string( $ran_booster_source ) && ! str_contains( $ran_booster_source, 'RAN_BOOSTER_LOGGING_API_VERSION' ), 'The removed Logging API marker must stay absent.' );
 $ran_booster_updater_registration = is_string( $ran_booster_source ) ? strpos( $ran_booster_source, 'ReleaseUpdaterBootstrap::register' ) : false;

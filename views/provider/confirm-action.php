@@ -7,7 +7,7 @@
  *     kind: string,
  *     heading: string,
  *     descriptions: list<string>,
- *     packages: list<array{type: string, identifier: string, installed: bool, edit_url: ?string}>,
+ *     packages: list<array{type: string, identifier: string, display_name?: string, installed: bool, edit_url: ?string}>,
  *     replacement_options?: list<array{id: string, label: string}>,
  *     replacement_error?: string,
  *     can_confirm: bool,
@@ -62,7 +62,9 @@ $replacement_describedby = '' !== $replacement_error
 					<?php foreach ( $confirm_action['packages'] as $package_usage ) { ?>
 						<li class="ran-booster-delete-credential-package-list__item">
 							<?php
-							$package_label = ( $package_type_labels[ $package_usage['type'] ] ?? ucfirst( $package_usage['type'] ) ) . ': ' . $package_usage['identifier'];
+							$package_label = is_string( $package_usage['display_name'] ?? null ) && '' !== trim( $package_usage['display_name'] )
+								? trim( $package_usage['display_name'] )
+								: $package_usage['identifier'];
 							if ( null !== $package_usage['edit_url'] ) {
 								?>
 								<a class="ran-booster-delete-credential-package-link" href="<?php echo esc_url( $package_usage['edit_url'] ); ?>"><?php echo esc_html( $package_label ); ?></a>

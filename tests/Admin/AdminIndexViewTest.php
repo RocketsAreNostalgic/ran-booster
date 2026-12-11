@@ -8,8 +8,6 @@ use PHPUnit\Framework\TestCase;
 use RAN\Admin\CoreSelfUpdateDevelopmentNotice;
 use RAN\WordPress\CoreSelfUpdatePolicy;
 
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/FeedbackWordPressFunctions.php';
 
 final class AdminIndexViewTest extends TestCase {
 

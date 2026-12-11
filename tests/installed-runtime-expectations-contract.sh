@@ -26,7 +26,7 @@ assert_guard() {
 	shift
 	env -u RAN_BOOSTER_TEST_PHP_VERSION -u RAN_BOOSTER_TEST_WORDPRESS_VERSION \
 		php_bin="$temporary_dir/php" wp_cli=wp wordpress="$temporary_dir" \
-		FAKE_PHP_VERSION=8.2 FAKE_WORDPRESS_VERSION=7.0 \
+		FAKE_PHP_VERSION=8.3 FAKE_WORDPRESS_VERSION=7.0 \
 		FAKE_PHP_STATUS=0 FAKE_WORDPRESS_STATUS=0 \
 		"$@" bash -eu "$temporary_dir/guard" > "$temporary_dir/output" 2>&1 || status=$?
 	if [[ "$status" != "$expected_status" ]]; then
@@ -42,6 +42,7 @@ for script in core-updater-proof core-package-executor-smoke native-updater-lock
 	sed -n '/^expected_php=/,/^fi$/p' "$source_script" > "$temporary_dir/guard"
 	test -s "$temporary_dir/guard"
 	assert_guard 0
+	assert_guard 2 FAKE_PHP_VERSION=8.2
 	assert_guard 2 FAKE_PHP_VERSION=8.5
 	assert_guard 0 RAN_BOOSTER_TEST_PHP_VERSION=8.5 FAKE_PHP_VERSION=8.5
 	assert_guard 2 RAN_BOOSTER_TEST_PHP_VERSION=8.5

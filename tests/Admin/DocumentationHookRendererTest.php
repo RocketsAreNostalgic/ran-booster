@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-require_once __DIR__ . '/../Support/DocumentationHookWordPressFunctions.php';
-require_once __DIR__ . '/../Logging/LoggingWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/RAN/Admin/DocumentationHookRenderer.php';
 
 use PHPUnit\Framework\TestCase;
@@ -14,6 +12,8 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use RAN\Admin\DocumentationHookRenderer;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderMetadata;
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class DocumentationHookRendererTest extends TestCase {
 

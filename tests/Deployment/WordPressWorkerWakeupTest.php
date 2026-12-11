@@ -5,9 +5,6 @@ declare(strict_types=1);
 namespace RAN\Tests\Deployment;
 
 require_once __DIR__ . '/WordPressWorkerWakeupCron.php';
-require_once __DIR__ . '/WordPressWorkerWakeupWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/ProviderCredentialDispatcherWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Logging/LoggingWordPressFunctions.php';
 
 use PHPUnit\Framework\TestCase;
 use RAN\Booster;

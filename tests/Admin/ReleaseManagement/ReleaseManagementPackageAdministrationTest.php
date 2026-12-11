@@ -442,7 +442,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 
 	#[DataProvider( 'diagnostic_failures' )]
 	public function test_a_diagnostic_failure_still_shows_its_message_and_help( string $code, string $message, string $action ): void {
-		require_once __DIR__ . '/../../Support/NoticeIconGlobalWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$display = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
 		ob_start();
 		$display->render_operation_notice( $code, false );
@@ -978,7 +978,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_managed_browser_uses_saved_identity_and_keeps_word_press_as_installer(): void {
 		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once __DIR__ . '/../../Support/PackageViewWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$tracking                       = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
 		$tracking->candidate_list       = new RepositoryReleaseCandidateList(
 			array(
@@ -1051,7 +1051,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_managed_browser_allows_older_releases_for_manual_packages_on_production_without_settings_link(): void {
 		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once __DIR__ . '/../../Support/PackageViewWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$render                                       = static function ( string $policy ): string {
 			$controls = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', deployment_policy: $policy ) ) );
@@ -1108,7 +1108,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$chosen = $result['data']['chosen_install'];
 		self::assertSame( str_repeat( 'a', 64 ), $chosen['artifact_sha256'] );
 		self::assertArrayHasKey( '_wpnonce', $chosen );
-		require_once __DIR__ . '/../../WordPress/ReadOnlyCheckWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_read_only_check'] = array(
 			'calls'  => array(),
 			'answer' => array(
@@ -1182,7 +1182,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_chosen_install_nonces_accept_both_valid_ticks_and_reject_invalid_nonces( int $tick ): void {
 		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once __DIR__ . '/../../WordPress/ReadOnlyCheckWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_release_management_test_nonce_age'] = $tick;
 		$tracking                       = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
 		$tracking->candidate_inspection = new ReleaseTrackingPreflight( ReleaseTrackingPreflight::READY, 'example-plugin', '1.0.0', release_tag: 'v1.0.0', release_identity: '42', artifact_identity: 'asset42', artifact_sha256: str_repeat( 'a', 64 ) );
@@ -1222,7 +1222,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_manual_package_can_install_an_older_stable_release_on_production(): void {
 		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once __DIR__ . '/../../WordPress/ReadOnlyCheckWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$tracking                                     = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', installed_version: '1.0.1' ) );
 		$tracking->candidate_inspection               = new ReleaseTrackingPreflight( ReleaseTrackingPreflight::READY, 'example-plugin', '1.0.0', release_tag: 'v1.0.0', release_identity: '42', artifact_identity: 'asset42', artifact_sha256: str_repeat( 'a', 64 ) );
@@ -1515,7 +1515,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_native_update_renders_an_authorized_target_and_nonce_without_picker_activity( string $type, string $identifier, string $route, string $nonce_action, array $required_capabilities ): void {
 		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once __DIR__ . '/../../Support/PackageViewWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$transient = 'plugin' === $type ? 'update_plugins' : 'update_themes';
 		$entry     = array(
 			$type         => $identifier,
@@ -1606,7 +1606,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_repository_block_suppresses_cached_offer_in_package_operations_and_release_track( string $type, string $identifier, string $failure_code, string $heading ): void {
 		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once __DIR__ . '/../../Support/PackageViewWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$transient = 'plugin' === $type ? 'update_plugins' : 'update_themes';
 		$entry     = array(
 			$type         => $identifier,
@@ -2776,6 +2776,49 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		}
 
 		self::assertStringStartsWith( 'https://example.test/wp-admin/', (string) $GLOBALS['ran_booster_release_management_test_redirect'] );
+	}
+
+	public function test_expired_admin_post_nonce_returns_htmx_session_expiry_after_capability_check(): void {
+		$controls            = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) ) );
+		$request             = $this->request( 'refresh' );
+		$request['_wpnonce'] = 'expired-nonce';
+
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		try {
+			// Capability refusal still wins over an expired nonce on HTMX requests.
+			$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array( 'update_plugins' );
+			$denied_url = $controls->process_admin_post_request( 'refresh', $request );
+			self::assertSame( 'forbidden', $this->query_of( $denied_url )['ran_booster_release_result'] ?? null );
+
+			// With capability held, an expired HTMX request emits the scoped 422 session-expiry notice.
+			$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array();
+			$captured = null;
+			\RAN\Admin\Component\NonceField::with_htmx_expired_responder(
+				static function ( string $message, ?string $region ) use ( &$captured ): never {
+					$captured = array( $message, $region );
+					throw new \RuntimeException( 'htmx-expired' );
+				},
+				static function () use ( $controls, $request ): void {
+					try {
+						$controls->process_admin_post_request( 'refresh', $request );
+						self::fail( 'Expected expired HTMX release admin-post nonce to trigger scoped refusal.' );
+					} catch ( \RuntimeException $exception ) {
+						self::assertSame( 'htmx-expired', $exception->getMessage() );
+					}
+				}
+			);
+			self::assertSame(
+				array( 'Your session expired. Reload the page and try again.', 'ran-booster-package-mutation-error' ),
+				$captured
+			);
+		} finally {
+			unset( $_SERVER['HTTP_HX_REQUEST'] );
+			$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array();
+		}
+
+		// Native non-HTMX submission retains its invalid_request redirect.
+		$native_url = $controls->process_admin_post_request( 'refresh', $request );
+		self::assertSame( 'invalid_request', $this->query_of( $native_url )['ran_booster_release_result'] ?? null );
 	}
 
 	public function test_invalid_nonce_revision_and_capability_fail_before_mutation(): void {
@@ -4145,7 +4188,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_a_later_failed_check_overrides_a_cached_update_offer(): void {
 		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once __DIR__ . '/../../Support/PackageViewWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_test_site_transients']['update_plugins'] = (object) array(
 			'response' => array(
 				'example/example.php' => (object) array(
@@ -4972,7 +5015,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_preview_track_switch_stays_available_on_production_without_site_gate(): void {
 		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once __DIR__ . '/../../Support/PackageViewWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 
 		$render = static function ( string $channel = 'stable' ): string {
@@ -5267,7 +5310,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_releases_changed_repository_disables_review_update_and_switch_to_branch_while_keeping_check_now_enabled(): void {
 		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once __DIR__ . '/../../Support/PackageViewWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_test_site_transients']['update_plugins'] = (object) array(
 			'response' => array(
 				'example/example.php' => (object) array(
@@ -5856,8 +5899,8 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_switch_to_manual_chosen_install_saves_policy_and_reports_outcomes_and_refusals( string $type, string $identifier ): void {
 		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once __DIR__ . '/../../WordPress/ReadOnlyCheckWordPressFunctions.php';
-		require_once __DIR__ . '/../../Support/PackageViewWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 
 		$success_answer = array(
 			'status'               => 'installed',

@@ -7,9 +7,7 @@ namespace RAN\Tests\Admin\ReleaseManagement;
 require_once __DIR__ . '/Support/ReleaseManagementWordPressFunctions.php';
 require_once __DIR__ . '/Support/ReleaseManagementFixtures.php';
 require_once __DIR__ . '/../../Deployment/PackageMutationGuardWordPressFunctions.php';
-require_once __DIR__ . '/../../Logging/LoggingWordPressFunctions.php';
 require_once __DIR__ . '/../../Settings/GeneralPreferenceStoreWordPressFunctions.php';
-require_once __DIR__ . '/../../Support/ProspectiveReleaseFacadeWordPressFunctions.php';
 require_once __DIR__ . '/../../Support/RepositoryAdminWordPressFunctions.php';
 
 use PHPUnit\Framework\Attributes\After;
@@ -1256,6 +1254,55 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 				}
 			}
 		}
+	}
+
+	public function test_expired_prospective_install_nonce_returns_htmx_session_expiry_after_capability_check(): void {
+		$prospective                                  = new ProspectiveReleaseFacadeDouble();
+		$controls                                     = ReleaseManagementFixture::controls( prospective: $prospective );
+		$request                                      = $this->request( 'install' );
+		$request['release_id']                        = '42';
+		$request['release_tag']                       = 'v1.2.3';
+		$request['release_fingerprint']               = 'fp-123';
+		$request['ran_booster_release_install_nonce'] = 'expired-nonce';
+
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		try {
+			// Capability refusal still wins over an expired nonce on HTMX requests.
+			$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array( 'install_plugins' );
+			$denied = $controls->process_prospective_request( 'install', $request );
+			self::assertFalse( $denied['successful'] );
+			self::assertSame( 'forbidden', $denied['code'] );
+
+			// With capability held, an expired HTMX install nonce emits the scoped session-expiry refusal.
+			$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array();
+			$captured = null;
+			\RAN\Admin\Component\NonceField::with_htmx_expired_responder(
+				static function ( string $message, ?string $region ) use ( &$captured ): never {
+					$captured = array( $message, $region );
+					throw new \RuntimeException( 'htmx-expired' );
+				},
+				static function () use ( $controls, $request ): void {
+					try {
+						$controls->process_prospective_request( 'install', $request );
+						self::fail( 'Expected expired HTMX install nonce to trigger scoped refusal.' );
+					} catch ( \RuntimeException $exception ) {
+						self::assertSame( 'htmx-expired', $exception->getMessage() );
+					}
+				}
+			);
+			self::assertSame(
+				array( 'Your session expired. Reload the page and try again.', 'ran-booster-package-mutation-error' ),
+				$captured
+			);
+		} finally {
+			unset( $_SERVER['HTTP_HX_REQUEST'] );
+			$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array();
+		}
+
+		// Non-HTMX submission retains the native invalid_request outcome.
+		$native = $controls->process_prospective_request( 'install', $request );
+		self::assertFalse( $native['successful'] );
+		self::assertSame( 'invalid_request', $native['code'] );
 	}
 
 	/** @return array<string, mixed> */

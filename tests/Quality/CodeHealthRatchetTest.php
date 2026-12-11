@@ -120,7 +120,6 @@ final class CodeHealthRatchetTest extends TestCase {
 		'tests/Admin/CredentialProfileInteractionDispatcherTest.php',
 		'tests/Admin/DocumentationViewTest.php',
 		'tests/Admin/ExtensionInstallerTest.php',
-		'tests/Admin/ExtensionsPageTest.php',
 		'tests/Admin/ExternalLinkMarkerTest.php',
 		'tests/Admin/Feedback/FeedbackFlashTest.php',
 		'tests/Admin/InstallSubfolderValidationTest.php',

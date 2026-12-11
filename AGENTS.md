@@ -160,6 +160,11 @@ unrelated work.
   `.agents/skills/domain-driven-design`, `.agents/skills/code-simplification`, and
   `.agents/skills/accessibility-engineering`; plus
   `ran-booster-workbench/.agents/skills/ran-booster-dex` and the shared RAN Release Please skill.
+  Required triggers: every PR review runs `.agents/skills/code-review/SKILL.md` +
+  `references/booster-code-smells.md`; any lane/PR touching `views/`, `assets/`, or rendered admin
+  UI runs `.agents/skills/accessibility-engineering/SKILL.md` (author + reviewer); any non-trivial
+  lane (`> ~100` changed lines or touching a `>500`-line file) runs a scoped
+  `.agents/skills/code-simplification/SKILL.md` pass on its diff before opening the PR.
 - **Blacksmith AI prohibition:** Blacksmith is approved only as GitHub Actions runner infrastructure
   where a workflow explicitly selects a Blacksmith runner. Never invoke, tag, enable, or use
   Blacksmith [code]smith, `@codesmith-bot`, Autofix, CI Tuning, Testbox agents, or any Blacksmith AI

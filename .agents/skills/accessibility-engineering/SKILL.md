@@ -41,10 +41,19 @@ Current upstream provenance:
 ### Phase 1: Automated Checks & Browser Smoke Test
 
 1. Run `pnpm check` (`pnpm test:assets` verifies static `@wordpress/ui` class composition, focus/dialog/announcement helpers, and design-token integrity) and any applicable `tests/browser/*.mjs` checks against a prepared disposable WordPress admin page.
-2. **When `#1046` Playwright + `axe-core` is available:** Run it with WCAG 2.2 AA tags against the rendered disposable admin page:
+2. **When the automated Playwright + `axe-core` harness is available (see Baseline):** Run it with WCAG 2.2 AA tags against the rendered disposable admin page:
    - Triage violations by impact: **Critical** (blocks AT completely, e.g., empty button), **Serious** (low contrast, missing label), **Moderate** (skipped heading level, redundant ARIA), **Minor**.
    - Inspect every flagged node in the rendered DOM to confirm it is a real defect rather than a WordPress Core chrome artifact outside Booster's boundary.
    - Treat a clean automated scan as a **smoke test only** — never as proof of WCAG 2.2 AA conformance.
+
+### Static / PR Source Audit
+
+When reviewing or authoring diffs touching `views/`, `assets/`, or rendered admin UI, inspect the source directly for these recurring Booster pitfalls before declaring the surface clean:
+
+- Cross-check `--ran-booster-*` custom properties across `assets/ran-booster/00-foundations.css`, `assets/ran-booster/25-admin-primitives.css`, and paired JS so referenced tokens exist and preserve contrast/fallback parity.
+- Audit dual-mode server-URL vs JS-opened modal forms for `required` and validation-attribute gaps so no-JS and enhanced modal paths enforce and announce validation consistently.
+- Reject combining `aria-pressed` with a dynamically swapping `aria-label` (toggle buttons must keep a stable accessible name while `aria-pressed` communicates state) and reject `role="alert"` / live regions that start `hidden` (keep the live container mounted and inject message text so assistive technology announces updates).
+- Verify `forced-colors: active` styling on `[aria-pressed="true"]` controls and progress/meter segments so active state and progress remain distinguishable without relying on background color alone.
 
 ### Phase 2: Manual Verification
 
@@ -75,7 +84,7 @@ Record the exact browser + AT pair tested. If screen-reader testing could not ru
 
 1. **Semantic HTML first:** Replace clickable `<div>`/`<span>` with `<button type="button">` (actions) or `<a href>` (navigation); use `<label for>`, `<fieldset>`/`<legend>`, `<dialog>`, `<details>`, and `<th scope="...">`. Never use `tabindex > 0`.
 2. **ARIA only as a bridge:** Add ARIA attributes (`aria-expanded`, `aria-controls`, `aria-describedby`, `aria-invalid`, `aria-live`, `aria-modal`, `aria-labelledby`) only when native HTML cannot express the state or relationship.
-3. **Verify the fix:** Re-run `pnpm check`, automated `axe-core` / `tests/browser/` checks, and the affected manual keyboard/visual/AT paths.
+3. **Verify the fix:** Re-run `pnpm check`, applicable `tests/browser/*.mjs` checks, automated Playwright / `axe-core` checks when available (see Baseline), and the affected manual keyboard/visual/AT paths.
 
 ## Quick Reference: ARIA Live Regions
 
@@ -109,7 +118,7 @@ Record the exact browser + AT pair tested. If screen-reader testing could not ru
 ## Verification Checklist
 
 - [ ] `pnpm check` passes (including `pnpm test:assets` static `@wordpress/ui` and design-token checks)
-- [ ] Tracked `tests/browser/*.mjs` checks ran where applicable; automated Playwright / `axe-core` audit passed with zero Critical or Serious violations once `#1046` is available (otherwise recorded as pending `#1046`)
+- [ ] Tracked `tests/browser/*.mjs` checks ran where applicable; automated Playwright / `axe-core` audit passed with zero Critical or Serious violations when available (otherwise recorded as unavailable per Baseline)
 - [ ] Keyboard navigation verified (`Tab`, `Shift+Tab`, `Enter`, `Space`, `Escape`, logical order, modal focus trapping, nonmodal popovers do not trap focus)
 - [ ] Focus visibility, contrast (`4.5:1` text / `3:1` large text & UI), `200%` text resize (`SC 1.4.4`), `320` CSS px reflow (`SC 1.4.10`), `forced-colors`, and `prefers-reduced-motion` verified
 - [ ] Targets satisfy WCAG 2.2 AA `SC 2.5.8` (`24×24` CSS px size or spacing / normative exception)

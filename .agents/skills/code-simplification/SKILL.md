@@ -62,6 +62,8 @@ Avoid over-simplification:
 - Do not inline a helper that gives a domain invariant a clear name.
 - Do not merge two unrelated flows into one branch-heavy method.
 - Do not strip defensive boundary checks (nonce, capability, `realpath` containment, escaping, strict comparisons) because they look repetitive.
+- Do not strip PHPStan Level 8 `object`-typed `$wpdb` or test-double seams that preserve arbitrary WordPress objects and magic accessors.
+- Do not strip `?.querySelector?.` (or similar optional chaining) required by `tests/assets/*.test.mjs` `vm` tests where lightweight DOM doubles omit full `Element` prototypes.
 - Do not optimize for raw line count at the expense of readability.
 
 ### 5. Scope to What Changed
@@ -126,9 +128,9 @@ Compare before and after honestly:
 
 ## Booster Stack Examples
 
-### PHP 8.2+ / WordPress (`RANWordPressPlugin` + PHPStan Level 8)
+### PHP 8.3+ / WordPress (`RANWordPressPlugin` + PHPStan Level 8)
 
-Target the repository's current `composer.json` PHP `8.2` floor (PHP `8.3` features such as typed class constants unlock once `#978` raises the floor).
+Target the repository's `composer.json` PHP `8.3` floor (typed class constants, `#[\Override]`, `json_validate()`, and PHP 8 `match`/union types are available where they improve clarity).
 
 ```php
 // SIMPLIFY: Nested ternary -> PHP 8 match expression
@@ -172,22 +174,30 @@ public function resolve_branch_label( ?array $record ): string {
 }
 ```
 
-### HTMX and Vanilla JavaScript
+### Vanilla JavaScript (Prettier-Compliant, Behavior-Preserving)
 
 ```js
-// SIMPLIFY: Imperative click/fetch/DOM-replace boilerplate -> declarative HTMX + small progressive listener
-// Before: manual fetch(), nonce header assembly, innerHTML swap, and duplicate busy-state toggling
-
-// After: let HTMX handle the request/swap from server-rendered attributes (hx-post, hx-target, hx-swap)
-// and keep JS limited to small delegated DOM enhancements that survive swaps:
-function initDisclosureFocus( root = document ) {
-	root.addEventListener( 'toggle', ( event ) => {
-		const target = event.target;
-		if ( ! ( target instanceof HTMLDetailsElement ) || ! target.open ) {
-			return;
+// SIMPLIFY: Deeply nested toggle handler -> early-return guard clauses (behavior preserved)
+// Before
+function focusDisclosureTarget(event) {
+	const target = event.target;
+	if (target && target.tagName === 'DETAILS') {
+		if (target.open) {
+			const autofocus = target.querySelector?.('[data-ran-autofocus]');
+			if (autofocus && typeof autofocus.focus === 'function') {
+				autofocus.focus();
+			}
 		}
-		target.querySelector( '[data-ran-autofocus]' )?.focus();
-	}, true );
+	}
+}
+
+// After
+function focusDisclosureTarget(event) {
+	const target = event.target;
+	if (!target || target.tagName !== 'DETAILS' || !target.open) {
+		return;
+	}
+	target.querySelector?.('[data-ran-autofocus]')?.focus?.();
 }
 ```
 

@@ -14,11 +14,15 @@ use RAN\Portability\BlueprintCredential;
 use RAN\Portability\BlueprintPackage;
 use RAN\Portability\PackageBlueprint;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
-use RAN\Secrets\SecretsFile;
 use RAN\Secrets\EncryptedSecretsEnvelopeCodec;
+use RAN\Secrets\PrivateLocationCandidateResolver;
+use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsRuntimeAvailability;
+use RAN\Secrets\SecretsStorageProvisioner;
+use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Secrets\SiteKeyStore;
+use RAN\Secrets\WpConfigSecretsPathWriter;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 
 final class SecretsFileRuntimeAvailabilityTest extends TestCase {
@@ -752,6 +756,109 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		unlink( $path . '.lock' );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
 		rmdir( $root );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_automatic_configured_store_reads_writes_and_deletes_when_document_root_is_unset(): void {
+		$suffix             = bin2hex( random_bytes( 6 ) );
+		$raw_root           = sys_get_temp_dir() . '/ran-booster-cli-store-' . $suffix;
+		$temporary_boundary = sys_get_temp_dir() . '/ran-booster-cli-temp-' . $suffix;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
+		self::assertTrue( mkdir( $raw_root, 0700 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
+		self::assertTrue( mkdir( $temporary_boundary, 0700 ) );
+		$root = realpath( $raw_root );
+		self::assertIsString( $root );
+
+		$site       = $root . '/home/site';
+		$wordpress  = $site . '/public_html/blog';
+		$content    = $wordpress . '/wp-content';
+		$private    = $site . '/.ran-booster/' . str_repeat( 'a', 32 );
+		$store_path = $private . '/ran-booster-store.json';
+		$wp_config  = $wordpress . '/wp-config.php';
+
+		try {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
+			self::assertTrue( mkdir( $content . '/plugins/ran-booster', 0700, true ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
+			self::assertTrue( mkdir( $private, 0700, true ) );
+			self::assertNotFalse(
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed the synthetic wp-config.php for automatic provenance verification.
+				file_put_contents( $wp_config, "<?php\n/* That's all, stop editing! Happy publishing. */\n" )
+			);
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set native POSIX permission bits required by the wp-config writer.
+			self::assertTrue( chmod( $wp_config, 0600 ) );
+			( new WpConfigSecretsPathWriter() )->write( $wp_config, $store_path );
+
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Model the WordPress runtime constants in this isolated process test.
+			define( 'ABSPATH', $wordpress . '/' );
+			define( 'WP_CONTENT_DIR', $content );
+			require $wp_config;
+			unset( $_SERVER['DOCUMENT_ROOT'] );
+			self::assertSame(
+				array(
+					'path'   => $store_path,
+					'source' => SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC,
+				),
+				( new SecretsStorageProvisioner() )->configuration_facts()
+			);
+
+			$secrets = new SecretsFile(
+				null,
+				array(),
+				ShippedSecretPolicyCatalog::create(),
+				SecretsFileTestFactory::key_store( $store_path ),
+				new EncryptedSecretsEnvelopeCodec(),
+				new PrivateLocationCandidateResolver( $temporary_boundary ),
+				new SecretsRuntimeAvailability( true, false )
+			);
+
+			$secrets->save_credential(
+				'gh',
+				'cli_profile',
+				array(
+					'label'         => 'CLI profile',
+					'kind'          => 'classic',
+					'configuration' => array(),
+				),
+				'cli-cron-secret-canary'
+			);
+			$material = $secrets->credential_material( 'gh', 'cli_profile' );
+			self::assertIsArray( $material );
+			self::assertSame( 'cli-cron-secret-canary', $material['secret'] ?? null );
+
+			$_SERVER['DOCUMENT_ROOT'] = '';
+			self::assertTrue( $secrets->has_healthy_managed_storage() );
+
+			unset( $_SERVER['DOCUMENT_ROOT'] );
+			$secrets->delete_managed_storage();
+			self::assertFileDoesNotExist( $store_path );
+			self::assertFileDoesNotExist( $store_path . '.lock' );
+		} finally {
+			InMemorySiteKeyStore::reset( $store_path );
+			$this->remove_tree( $root );
+			$this->remove_tree( $temporary_boundary );
+		}
+	}
+
+	private function remove_tree( string $path ): void {
+		if ( is_link( $path ) || is_file( $path ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
+			unlink( $path );
+			return;
+		}
+		if ( ! is_dir( $path ) ) {
+			return;
+		}
+		$entries = scandir( $path );
+		foreach ( false === $entries ? array() : $entries as $entry ) {
+			if ( '.' !== $entry && '..' !== $entry ) {
+				$this->remove_tree( $path . '/' . $entry );
+			}
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
+		rmdir( $path );
 	}
 
 	private function secrets( bool $sodium, bool $multisite ): SecretsFile {

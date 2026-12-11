@@ -39,7 +39,12 @@ final class PrivateLocationCandidateResolver {
 		?string $document_root = null,
 		?array &$discarded = null
 	): ?string {
-		$discarded  = array();
+		$discarded     = array();
+		$document_root = $this->normalize_document_root( $document_root );
+		if ( null === $document_root ) {
+			return null;
+		}
+
 		$boundaries = $this->unsafe_boundaries( $wordpress_root, $content_dir, $plugin_dir, $document_root );
 		if ( null === $boundaries ) {
 			return null;
@@ -80,7 +85,12 @@ final class PrivateLocationCandidateResolver {
 		string $plugin_dir,
 		?string $document_root = null
 	): ?string {
-		$boundaries = $this->unsafe_boundaries( $wordpress_root, $content_dir, $plugin_dir, $document_root );
+		$boundaries = $this->unsafe_boundaries(
+			$wordpress_root,
+			$content_dir,
+			$plugin_dir,
+			$this->normalize_document_root( $document_root )
+		);
 		if ( null === $boundaries ) {
 			return null;
 		}
@@ -100,7 +110,8 @@ final class PrivateLocationCandidateResolver {
 		?string $document_root = null,
 		bool $operator_configured = false
 	): bool {
-		$boundaries = $this->unsafe_boundaries( $wordpress_root, $content_dir, $plugin_dir, $document_root );
+		$document_root = $this->normalize_document_root( $document_root );
+		$boundaries    = $this->unsafe_boundaries( $wordpress_root, $content_dir, $plugin_dir, $document_root );
 		if ( null === $boundaries || ( ! $operator_configured && ! $this->automatic_context_allows( $candidate, $wordpress_root, $document_root ) ) ) {
 			return false;
 		}
@@ -273,14 +284,31 @@ final class PrivateLocationCandidateResolver {
 	/**
 	 * Server context describes this mapping. A possible wider named root is a
 	 * reason to decline automatic placement, never evidence against an operator path.
+	 *
+	 * Initial automatic provisioning requires an observed DOCUMENT_ROOT containing
+	 * WordPress; validating an already-configured path when DOCUMENT_ROOT is absent
+	 * (WP-CLI or system cron) still enforces named public web-root ancestors of
+	 * WordPress.
 	 */
-	private function automatic_context_allows( string $candidate, string $wordpress_root, ?string $document_root ): bool {
-		$root = null === $document_root ? null : $this->canonical_directory( $document_root );
-		if ( null === $root || ! $this->contains( $root, rtrim( $wordpress_root, '/' ) ) ) {
+	private function automatic_context_allows(
+		string $candidate,
+		string $wordpress_root,
+		?string $document_root
+	): bool {
+		$canonical_wordpress = $this->canonical_directory( $wordpress_root );
+		if ( null === $canonical_wordpress ) {
 			return false;
 		}
 
-		for ( $ancestor = dirname( $root ); '/' !== $ancestor; $ancestor = dirname( $ancestor ) ) {
+		$anchor = $canonical_wordpress;
+		if ( null !== $document_root ) {
+			$anchor = $this->canonical_directory( $document_root );
+			if ( null === $anchor || ! $this->contains( $anchor, $canonical_wordpress ) ) {
+				return false;
+			}
+		}
+
+		for ( $ancestor = dirname( $anchor ); '/' !== $ancestor; $ancestor = dirname( $ancestor ) ) {
 			if ( in_array( strtolower( basename( $ancestor ) ), self::PUBLIC_WEB_ROOT_BASENAMES, true )
 				&& $this->contains( $ancestor, $candidate )
 			) {
@@ -289,6 +317,10 @@ final class PrivateLocationCandidateResolver {
 		}
 
 		return true;
+	}
+
+	private function normalize_document_root( ?string $document_root ): ?string {
+		return is_string( $document_root ) && '' !== trim( $document_root ) ? $document_root : null;
 	}
 
 	/**

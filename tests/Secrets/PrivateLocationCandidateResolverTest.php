@@ -121,10 +121,69 @@ final class PrivateLocationCandidateResolverTest extends TestCase {
 		self::assertIsString( $candidate );
 		self::assertStringStartsWith( dirname( $public ) . '/.ran-booster/', $candidate );
 		self::assertTrue( $resolver->validate_configured( $candidate, $wordpress, $content, $plugin, $public ) );
-		self::assertFalse( $resolver->validate_configured( $candidate, $wordpress, $content, $plugin ) );
+		self::assertTrue( $resolver->validate_configured( $candidate, $wordpress, $content, $plugin ) );
+		self::assertTrue( $resolver->validate_configured( $candidate, $wordpress, $content, $plugin, '' ) );
+		self::assertFalse( $resolver->validate_configured( $candidate, $wordpress, $content, $plugin, $content ) );
+		self::assertFalse( $resolver->validate_configured( $public . '/.ran-booster/0123456789abcdef/ran-booster-store.json', $wordpress, $content, $plugin ) );
 		self::assertNull( $resolver->resolve( $wordpress, $content, $plugin ) );
+		self::assertNull( $resolver->resolve( $wordpress, $content, $plugin, '' ) );
+		self::assertNull( $resolver->resolve( $wordpress, $content, $plugin, '   ' ) );
 		self::assertNull( $resolver->resolve( $wordpress, $content, $plugin, $wordpress ) );
 		self::assertNull( $resolver->resolve( $wordpress, $content, $plugin, $content ) );
+	}
+
+	public function test_configured_automatic_path_validates_without_document_root_while_rejecting_unsafe_boundaries(): void {
+		$resolver  = new PrivateLocationCandidateResolver( $this->temporary_boundary );
+		$site      = $this->root . '/home/site';
+		$public    = $site . '/public_html';
+		$wordpress = $public . '/blog';
+		$content   = $wordpress . '/wp-content';
+		$plugin    = $content . '/plugins/ran-booster';
+		$private   = $site . '/.ran-booster/' . str_repeat( 'a', 32 );
+		$valid     = $private . '/ran-booster-store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
+		self::assertTrue( mkdir( $plugin, 0700, true ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
+		self::assertTrue( mkdir( $private, 0700, true ) );
+		self::assertTrue( symlink( $private, $site . '/private-link' ) );
+
+		// Already-configured automatic sibling validates under CLI/cron (null, empty, whitespace) and HTTP.
+		self::assertTrue( $resolver->validate_configured( $valid, $wordpress, $content, $plugin, null ) );
+		self::assertTrue( $resolver->validate_configured( $valid, $wordpress, $content, $plugin, '' ) );
+		self::assertTrue( $resolver->validate_configured( $valid, $wordpress, $content, $plugin, '   ' ) );
+		self::assertTrue( $resolver->validate_configured( $valid, $wordpress . '/', $content, $plugin, null ) );
+		self::assertTrue( $resolver->validate_configured( $valid, $wordpress, $content, $plugin, $public ) );
+
+		// Initial automatic provisioning still refuses without an observed DOCUMENT_ROOT.
+		self::assertNull( $resolver->resolve( $wordpress, $content, $plugin, null ) );
+		self::assertNull( $resolver->resolve( $wordpress, $content, $plugin, '' ) );
+		self::assertNull( $resolver->resolve( $wordpress, $content, $plugin, '   ' ) );
+
+		// Unsafe and public paths remain rejected when DOCUMENT_ROOT is absent or empty.
+		$unsafe_candidates = array(
+			$public . '/.ran-booster/' . str_repeat( 'b', 32 ) . '/ran-booster-store.json',
+			$wordpress . '/.ran-booster/' . str_repeat( 'c', 32 ) . '/ran-booster-store.json',
+			$content . '/ran-booster-store.json',
+			$plugin . '/ran-booster-store.json',
+			$this->temporary_boundary . '/ran-booster-store.json',
+			$site . '/.ran-booster/../.ran-booster/' . str_repeat( 'a', 32 ) . '/ran-booster-store.json',
+			$site . '/private-link/ran-booster-store.json',
+		);
+		foreach ( $unsafe_candidates as $unsafe_candidate ) {
+			self::assertFalse( $resolver->validate_configured( $unsafe_candidate, $wordpress, $content, $plugin, null ) );
+			self::assertFalse( $resolver->validate_configured( $unsafe_candidate, $wordpress, $content, $plugin, '' ) );
+		}
+
+		// Non-empty DOCUMENT_ROOT (HTTP) keeps strict containment and canonical-directory checks.
+		self::assertFalse( $resolver->validate_configured( $valid, $wordpress, $content, $plugin, $content ) );
+		self::assertFalse( $resolver->validate_configured( $valid, $wordpress, $content, $plugin, $site . '/missing-docroot' ) );
+		self::assertFalse( $resolver->validate_configured( $public . '/.ran-booster/0123456789abcdef/ran-booster-store.json', $wordpress, $content, $plugin, $public ) );
+
+		// A VCS working-copy ancestor covering the site still invalidates the automatic path without DOCUMENT_ROOT.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
+		self::assertTrue( mkdir( $site . '/.git', 0700 ) );
+		self::assertFalse( $resolver->validate_configured( $valid, $wordpress, $content, $plugin, null ) );
+		self::assertFalse( $resolver->validate_configured( $valid, $wordpress, $content, $plugin, '' ) );
 	}
 
 	public function test_rejects_the_old_basename_as_a_configured_path_before_creating_directories(): void {

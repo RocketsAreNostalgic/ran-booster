@@ -341,7 +341,7 @@ final class ExtensionsPageTest extends TestCase {
 		self::assertSame( 2, substr_count( $output, '>Requirements<' ) );
 		self::assertStringNotContainsString( 'Before you install', $output );
 		self::assertStringNotContainsString( 'compatible with this extension', $output );
-		self::assertSame( 2, substr_count( $output, 'WordPress 7.0 or later and PHP 8.2 or later.' ) );
+		self::assertSame( 2, substr_count( $output, 'WordPress 7.0 or later and PHP 8.3 or later.' ) );
 		self::assertSame( 1, substr_count( $output, '<section id="ran-booster-extension-details-ran-booster-bitbucket" class="ran-booster-extension-details-host" aria-labelledby="ran-booster-extension-details-ran-booster-bitbucket-title" data-ran-booster-dialog-sections="details" hidden>' ) );
 		self::assertSame( 2, substr_count( $output, 'data-ran-booster-dialog-sections="details" hidden>' ) );
 		self::assertSame( 2, substr_count( $output, 'class="ran-booster-extension-details__section" data-ran-booster-dialog-section-label="Details">' ) );
@@ -449,7 +449,7 @@ final class ExtensionsPageTest extends TestCase {
 
 		$GLOBALS['ran_booster_admin_test_translations']['ran-booster']['Adopted packages start with deployments disabled.'] = 'Les paquets adoptés démarrent avec les déploiements désactivés.';
 
-		$GLOBALS['ran_booster_admin_test_translations']['ran-booster']['WordPress 7.0 or later and PHP 8.2 or later.'] = 'WordPress 7.0 ou version ultérieure et PHP 8.2 ou version ultérieure.';
+		$GLOBALS['ran_booster_admin_test_translations']['ran-booster']['WordPress 7.0 or later and PHP 8.3 or later.'] = 'WordPress 7.0 ou version ultérieure et PHP 8.3 ou version ultérieure.';
 
 		$GLOBALS['ran_booster_admin_test_translations']['ran-booster']['Free'] = 'Gratuit';
 		$GLOBALS['ran_booster_admin_test_translations']['ran-booster']['Beta'] = 'Bêta & "test"';
@@ -460,7 +460,7 @@ final class ExtensionsPageTest extends TestCase {
 
 		self::assertStringContainsString( 'Déployez depuis les dépôts Bitbucket Cloud.', $output );
 		self::assertStringContainsString( 'Les paquets adoptés démarrent avec les déploiements désactivés.', $output );
-		self::assertStringContainsString( 'WordPress 7.0 ou version ultérieure et PHP 8.2 ou version ultérieure.', $output );
+		self::assertStringContainsString( 'WordPress 7.0 ou version ultérieure et PHP 8.3 ou version ultérieure.', $output );
 		self::assertSame( 2, substr_count( $output, '>Gratuit<' ) );
 		self::assert_badge( $output, 'Bêta & "test"', 'none', 2 );
 		self::assertStringContainsString( '>Bêta &amp; &quot;test&quot;</span>', $output );

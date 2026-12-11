@@ -312,7 +312,7 @@ final class DocumentationViewTest extends TestCase {
 			'This plugin currently supports single-site WordPress installations only. Multisite and network activation are not yet supported.',
 			'Use MySQL 8.0 or newer or MariaDB 10.11 or newer with InnoDB available. MySQL 8.4 LTS is recommended for production. SQLite, PostgreSQL and unverified database-translation drop-ins are not supported.',
 			'If an active site moves outside that database envelope, Booster leaves its stored data unchanged and pauses package storage, Transporter and deployments. Restore a supported database, then use read-only Troubleshooting to confirm compatibility. For planned moves, keep the normal site backup and a current Transporter Blueprint; Booster does not convert custom tables between database engines.',
-			'PHP 8.2 or newer is required, 8.4 LTS or newer recommended.',
+			'PHP 8.3 or newer is required, 8.4 LTS or newer recommended.',
 		);
 		foreach ( $prerequisites as $prerequisite ) {
 			self::assertStringContainsString( $prerequisite, $requirements_text );

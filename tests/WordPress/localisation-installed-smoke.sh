@@ -110,7 +110,7 @@ if [[ ${#json_fixtures[@]} -ne 7 ]]; then
 	echo 'The installed localisation proof requires seven source-hashed French Jed JSON fixtures.' >&2
 	exit 2
 fi
-expected_php="${RAN_BOOSTER_TEST_PHP_VERSION-8.2}"
+expected_php="${RAN_BOOSTER_TEST_PHP_VERSION-8.3}"
 if [[ ! "$expected_php" =~ ^[0-9]+\.[0-9]+$ ]] || ! actual_php="$("$php_bin" -r 'echo PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION;')" || [[ "$actual_php" != "$expected_php" ]]; then
 	echo "The installed localisation proof requires PHP $expected_php (major.minor)." >&2
 	exit 2

@@ -2203,7 +2203,7 @@ final class EditBoundaryPackage extends AbstractPackage {
 		return $package;
 	}
 
-	public function get_identifier(): mixed {
+	public function get_identifier(): string {
 		return $this->identifier;
 	}
 }

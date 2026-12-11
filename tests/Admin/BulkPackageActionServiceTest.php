@@ -1508,7 +1508,7 @@ final class BulkActionPackage extends AbstractPackage {
 		return dirname( $this->identifier );
 	}
 
-	public function get_identifier(): mixed {
+	public function get_identifier(): string {
 		return $this->identifier;
 	}
 }

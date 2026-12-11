@@ -709,7 +709,7 @@ final class DeploymentAdminPresenter {
 		}
 		$items = array();
 		foreach ( $packages as $package ) {
-			if ( ! $package instanceof Package || ! is_string( $package->get_identifier() ) ) {
+			if ( ! $package instanceof Package ) {
 				return $this->package_activity_result();
 			}
 			if ( PackageSource::RELEASE_ASSET === $package->get_source() && null === $this->activity_store ) {
@@ -827,8 +827,7 @@ final class DeploymentAdminPresenter {
 						continue;
 					}
 					$identifier = $package->get_identifier();
-					$identifier = is_string( $identifier ) ? $identifier : '';
-					$slug       = (string) $package->get_slug();
+					$slug       = $package->get_slug();
 					$name       = $package->get_display_name();
 					$provider   = $package->get_provider_code();
 					$url        = '' !== $identifier

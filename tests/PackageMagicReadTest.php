@@ -199,7 +199,7 @@ final class PackageMagicReadTest extends TestCase {
 			/** @var string */
 			protected $_identifier = 'raw-underscore-identifier'; // phpcs:ignore PSR2.Classes.PropertyDeclaration.Underscore -- Fixture proves existing underscore field fallback after getter migration.
 
-			public function get_identifier(): mixed {
+			public function get_identifier(): string {
 				return 'override-id';
 			}
 
@@ -248,7 +248,7 @@ final class PackageMagicReadTest extends TestCase {
 			/** @var string */
 			protected $version = 'private-backing-value';
 
-			public function get_identifier(): mixed {
+			public function get_identifier(): string {
 				return 'throwing-id';
 			}
 

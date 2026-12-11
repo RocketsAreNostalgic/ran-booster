@@ -35,7 +35,7 @@ final readonly class ManagedPluginFailureRows {
 		}
 
 		foreach ( $plugins as $plugin ) {
-			if ( ! $plugin instanceof Package || ! is_string( $plugin->get_identifier() ) || ! is_string( $plugin->get_slug() ) ) {
+			if ( ! $plugin instanceof Package ) {
 				continue;
 			}
 			$failure = $this->monitor->for_package( 'plugin', $plugin->get_slug() );
@@ -70,7 +70,7 @@ final readonly class ManagedPluginFailureRows {
 
 		$affected = array();
 		foreach ( $themes as $theme ) {
-			if ( ! $theme instanceof Package || ! is_string( $theme->get_identifier() ) || ! is_string( $theme->get_slug() ) ) {
+			if ( ! $theme instanceof Package ) {
 				continue;
 			}
 			$failure = $this->monitor->for_package( 'theme', $theme->get_slug() );

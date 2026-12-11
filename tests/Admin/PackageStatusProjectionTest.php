@@ -2074,8 +2074,12 @@ final class ProjectionFixturePlugin extends Plugin {
 		$this->unknown_privacy = $unknown_privacy;
 	}
 
-	public function get_private(): mixed {
-		return $this->unknown_privacy ? null : parent::get_private();
+	public function is_private(): ?bool {
+		return $this->unknown_privacy ? null : parent::is_private();
+	}
+
+	public function get_private(): ?bool {
+		return $this->is_private();
 	}
 }
 
@@ -2090,8 +2094,12 @@ final class ProjectionFixtureTheme extends Theme {
 		$this->unknown_privacy = $unknown_privacy;
 	}
 
-	public function get_private(): mixed {
-		return $this->unknown_privacy ? null : parent::get_private();
+	public function is_private(): ?bool {
+		return $this->unknown_privacy ? null : parent::is_private();
+	}
+
+	public function get_private(): ?bool {
+		return $this->is_private();
 	}
 }
 

@@ -671,7 +671,7 @@ final readonly class PortabilityApplicationService {
 
 				return TargetPackageAction::ADOPT === $reverified->action
 					&& is_bool( $private )
-					&& $private === (bool) $installed->is_private();
+					&& $private === $installed->is_private();
 			}
 		);
 	}
@@ -713,7 +713,7 @@ final readonly class PortabilityApplicationService {
 				|| PackageSource::RELEASE_ASSET !== $package->get_source()
 				|| ! $blueprint_package->same_management_as( BlueprintPackage::from_managed_package( $blueprint_package->type, $package, $stored ) )
 				|| ( $credential_id ?? '' ) !== $package->get_credential_id()
-				|| $repository_private !== (bool) $package->is_private()
+				|| $repository_private !== $package->is_private()
 				|| DeploymentPolicy::DISABLED !== $package->get_deployment_policy() );
 		}
 
@@ -722,7 +722,7 @@ final readonly class PortabilityApplicationService {
 			|| PackageSource::BRANCH !== $package->get_source()
 			|| ! $blueprint_package->same_management_as( BlueprintPackage::from_managed_package( $blueprint_package->type, $package ) )
 			|| ( $credential_id ?? '' ) !== $package->get_credential_id()
-			|| $repository_private !== (bool) $package->is_private()
+			|| $repository_private !== $package->is_private()
 			|| DeploymentPolicy::DISABLED !== $package->get_deployment_policy() );
 	}
 

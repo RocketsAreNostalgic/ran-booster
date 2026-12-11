@@ -5,6 +5,7 @@ namespace RAN; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonP
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use WP_Theme;
 
+/** Installed WordPress theme value object identified by its stylesheet folder name. */
 class Theme extends AbstractPackage {
 
 	/** @var string|null */
@@ -52,11 +53,11 @@ class Theme extends AbstractPackage {
 		return $theme;
 	}
 
-	public function get_identifier(): mixed {
-		return $this->stylesheet;
+	public function get_identifier(): string {
+		return $this->stylesheet ?? '';
 	}
 
 	protected function runtime_slug(): string {
-		return PackageDirectory::installed_slug( 'theme', (string) $this->get_identifier() );
+		return PackageDirectory::installed_slug( 'theme', $this->get_identifier() );
 	}
 }

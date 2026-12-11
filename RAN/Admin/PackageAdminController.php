@@ -2786,7 +2786,7 @@ final class PackageAdminController {
 			return null;
 		}
 		if ( $package instanceof Package
-			&& ( $package->is_private() || $package->get_provider_code() !== $provider_code ) ) {
+			&& ( false !== $package->is_private() || $package->get_provider_code() !== $provider_code ) ) {
 			return null;
 		}
 		$provider = $this->providers?->all()[ $provider_code ] ?? null;
@@ -2847,7 +2847,7 @@ final class PackageAdminController {
 	 */
 	private function success_redirect( PackageOperation $operation, Package|string $package, array $list_arguments, bool $install_another = false, bool $return_to_settings = false, ?string $result_operation = null, bool $check_branch = false, ?array $rate_limit = null, bool $check_release = false, ?array $readopt = null ): string {
 		$identifier = $package instanceof Package ? $package->get_identifier() : $package;
-		if ( ! is_string( $identifier ) || '' === $identifier ) {
+		if ( '' === $identifier ) {
 			throw new LogicException( 'The deployed package identity is unavailable.' );
 		}
 		$type               = $operation->package_type;

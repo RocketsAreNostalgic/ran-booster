@@ -461,7 +461,7 @@ final readonly class PackageOperationService {
 				: $this->themes->installed_theme_from_stylesheet( $operation->identifier ) );
 		PackageMutationGuard::assert_not_booster_plugin( $package );
 		$identifier = $package->get_identifier();
-		if ( is_string( $identifier ) && '' !== $identifier ) {
+		if ( '' !== $identifier ) {
 			$resolved_identifier = $identifier;
 		}
 		$folder = PackageDirectory::installed_slug( $operation->package_type, (string) $identifier );
@@ -484,7 +484,7 @@ final readonly class PackageOperationService {
 		}
 		$adoption->require_success();
 		$write_confirmed = true;
-		if ( ! is_string( $identifier ) || '' === $identifier ) {
+		if ( '' === $identifier ) {
 			throw new RuntimeException( 'The installed package identity is unavailable.' );
 		}
 
@@ -564,7 +564,7 @@ final readonly class PackageOperationService {
 
 	private function matching_existing_target( PackageOperation $operation, Package $requested ): ?Package {
 		$identifier = $requested->get_identifier();
-		if ( ! is_string( $identifier ) || '' === $identifier ) {
+		if ( '' === $identifier ) {
 			return null;
 		}
 		try {
@@ -1023,7 +1023,7 @@ final readonly class PackageOperationService {
 		}
 		$provider   = $package->get_provider_code() ?? $operation->provider_code;
 		$identifier = $package->get_identifier();
-		if ( ! is_string( $provider ) || '' === $provider || ! is_string( $identifier ) || '' === $identifier ) {
+		if ( ! is_string( $provider ) || '' === $provider || '' === $identifier ) {
 			return;
 		}
 		$token     = AdoptionIdentity::of( $package );

@@ -8,6 +8,8 @@ use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\Deployment\DeploymentPolicy;
 
 /**
+ * Shared base implementation for installed WordPress plugins and themes, with optional managed repository state.
+ *
  * @phpstan-consistent-constructor
  * @property-read ManagedRepository $repository Getter-backed repository read.
  * @property-read mixed $name Optional plugin/theme metadata, returned unchanged.
@@ -43,22 +45,24 @@ abstract class AbstractPackage implements Package {
 	public function get_display_name(): string {
 		$name = trim( (string) ( $this->name ?? '' ) );
 
-		return '' === $name ? (string) $this->get_identifier() : $name;
+		return '' === $name ? $this->get_identifier() : $name;
 	}
 
-	public function get_slug(): mixed {
+	public function get_slug(): string {
 		return PackageDirectory::installation_slug(
 			$this->runtime_slug(),
 			null
 		);
 	}
 
-	public function get_subdirectory(): mixed {
+	public function get_subdirectory(): ?string {
 		return $this->subdirectory;
 	}
 
 	public function has_subdirectory(): bool {
-		return ! ( is_null( $this->get_subdirectory() ) || $this->get_subdirectory() === '' );
+		$subdirectory = $this->get_subdirectory();
+
+		return null !== $subdirectory && '' !== $subdirectory;
 	}
 
 	public function set_subdirectory( mixed $subdirectory ): void {
@@ -95,12 +99,24 @@ abstract class AbstractPackage implements Package {
 		$this->repository = $repository;
 	}
 
-	/** Require hydration here; optional repository getters remain nullable. */
+	public function has_repository(): bool {
+		return $this->repository instanceof ManagedRepository;
+	}
+
+	public function find_repository(): ?ManagedRepository {
+		return $this->repository;
+	}
+
+	/**
+	 * Require hydration here; use has_repository() or find_repository() for installed-only packages.
+	 *
+	 * @throws \TypeError When no managed repository has been attached.
+	 */
 	public function get_repository(): ManagedRepository {
 		return $this->repository ?? throw new \TypeError( 'The package repository has not been hydrated.' );
 	}
 
-	public function get_branch(): mixed {
+	public function get_branch(): ?string {
 		return $this->repository?->branch;
 	}
 
@@ -124,11 +140,11 @@ abstract class AbstractPackage implements Package {
 		return $this->repository?->reference->provider_repository_id;
 	}
 
-	public function is_private(): mixed {
+	public function is_private(): ?bool {
 		return $this->repository?->reference->private;
 	}
 
-	public function get_private(): mixed {
+	public function get_private(): ?bool {
 		return $this->is_private();
 	}
 

@@ -19,6 +19,7 @@
  * @var array<string, mixed>|null $webhook_assistance_readiness
  * @var array{rows: list<array<string, mixed>>, total: int, pages: int, current: int}|null $webhook_list
  * @var bool|null $webhook_modal_only
+ * @var bool|null $manual_setup_has_failure
  * @var array{id: string, label: string, scope: string, target: string, error: string, field_errors: array<string, string>}|null $pending_webhook_failure
  */
 
@@ -345,6 +346,7 @@ if ( $has_webhook_settings && ! $credentials_read_only && ( ! $is_webhook_modal_
 
 		return null;
 	};
+	$skip_webhook_query    = ! empty( $manual_setup_has_failure );
 	if ( is_array( $pending_webhook_failure ) ) {
 		$webhook_form_draft   = true;
 		$webhook_form_error   = $pending_webhook_failure['error'];
@@ -367,7 +369,7 @@ if ( $has_webhook_settings && ! $credentials_read_only && ( ! $is_webhook_modal_
 				: $webhook_form_scope;
 			$webhook_form_target = $pending_webhook_failure['target'];
 		}
-	} elseif ( '' !== $requested_webhook_id ) {
+	} elseif ( ! $skip_webhook_query && '' !== $requested_webhook_id ) {
 		$matched_webhook = $find_editable_webhook( $requested_webhook_id );
 		if ( null !== $matched_webhook ) {
 			$webhook_form_open   = true;
@@ -377,7 +379,7 @@ if ( $has_webhook_settings && ! $credentials_read_only && ( ! $is_webhook_modal_
 			$webhook_form_scope  = $matched_webhook['scope'];
 			$webhook_form_target = is_string( $matched_webhook['target'] ?? null ) ? $matched_webhook['target'] : '';
 		}
-	} elseif ( ! $is_webhook_modal_only && $requested_webhook_add && ! $webhook_at_limit && array() !== $webhook_offered_scopes ) {
+	} elseif ( ! $skip_webhook_query && ! $is_webhook_modal_only && $requested_webhook_add && ! $webhook_at_limit && array() !== $webhook_offered_scopes ) {
 		$webhook_form_open = true;
 	}
 	$webhook_managed_provider = ! empty( $provider['capabilities']['webhook_lifecycle'] );

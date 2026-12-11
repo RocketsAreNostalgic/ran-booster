@@ -1224,8 +1224,8 @@ final class ProviderModalValidationTest extends TestCase {
 				(string) $failed_xpath->evaluate( 'string(//a[@data-webhook-cancel]/@href)' )
 			);
 
-			// 3. A manual_setup failure with a non-secret field error (for example a stale target after repository rename) stays in Manual setup and leaves #ran-booster-webhook-editor closed.
-			$_GET = array();
+			// 3. A manual_setup failure with a non-secret field error (for example a stale target after repository rename) stays in Manual setup and suppresses a stale edit_webhook_secret query param.
+			$_GET = array( 'edit_webhook_secret' => 'wh_owner_1' );
 			$set_pending(
 				array(
 					'id'           => 'wh_repo_1',
@@ -1249,6 +1249,37 @@ final class ProviderModalValidationTest extends TestCase {
 			self::assertSame(
 				'Choose a managed repository for this webhook secret.',
 				trim( (string) $manual_target_xpath->evaluate( 'string(//*[@id="ran-booster-manual-webhook-profile-error"])' ) )
+			);
+
+			// 3b. The non-editable Manual setup fallback still renders the alert with id="ran-booster-manual-webhook-profile-error".
+			$manual_setup = array(
+				'provider_code'         => 'gh',
+				'provider_label'        => 'GitHub',
+				'repository'            => 'acme/plugin',
+				'webhooks_url'          => 'https://github.com/acme/plugin/settings/hooks',
+				'payload_url'           => 'https://example.test/wp-json/ran-booster/v1/webhooks/gh',
+				'event'                 => 'Push events',
+				'profiles'              => array(),
+				'selected_profile_id'   => '',
+				'repository_profile'    => null,
+				'can_save_secret'       => false,
+				'save_disabled_reason'  => 'File changes are disabled.',
+				'storage_setup_on_save' => false,
+				'interaction_values'    => '{}',
+				'field_prefix'          => 'ran-booster-manual-webhook',
+				'form_error'            => 'Choose a managed repository for this webhook secret.',
+			);
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/provider/manual-setup.php';
+			$fallback_html = (string) ob_get_clean();
+			$fallback_doc  = new \DOMDocument();
+			$fallback_doc->loadHTML( '<?xml encoding="utf-8" ?>' . $fallback_html, LIBXML_NOERROR | LIBXML_NOWARNING );
+			$fallback_xpath = new \DOMXPath( $fallback_doc );
+
+			self::assertSame( 1.0, $fallback_xpath->evaluate( 'count(//*[@id="ran-booster-manual-webhook-profile-error"][@role="alert"][not(@hidden)])' ) );
+			self::assertSame(
+				'Choose a managed repository for this webhook secret.',
+				trim( (string) $fallback_xpath->evaluate( 'string(//*[@id="ran-booster-manual-webhook-profile-error"])' ) )
 			);
 
 			// 4. Without activate_plugins (CredentialAuthority::held() === false), both Edit secret and the shared editor mount are omitted.

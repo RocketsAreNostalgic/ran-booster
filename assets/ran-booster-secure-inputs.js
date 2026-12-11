@@ -2675,9 +2675,27 @@
 			}
 		});
 
+		const errorRegionText = String(
+			errorRegion?.querySelector?.('[data-ran-booster-ui-notice-primary]')
+				?.textContent ||
+				errorRegion?.textContent ||
+				''
+		).trim();
+		const hasServerManualError =
+			secretInput.getAttribute?.('aria-invalid') === 'true' ||
+			Boolean(errorRegion && !errorRegion.hidden && errorRegionText);
+		let pendingServerError = hasServerManualError;
+
 		const state = {
 			footer,
 			reset,
+			consumePendingServerError() {
+				if (!pendingServerError) {
+					return false;
+				}
+				pendingServerError = false;
+				return true;
+			},
 			setDialogMode(next) {
 				inDialog = Boolean(next);
 				if (footer) {
@@ -2693,10 +2711,6 @@
 		const isHiddenDialogSource = Boolean(
 			content.closest?.('[data-ran-booster-manual-setup-source]')
 		);
-		const hasServerManualError =
-			!isHiddenDialogSource &&
-			(secretInput.getAttribute?.('aria-invalid') === 'true' ||
-				Boolean(errorRegion && !errorRegion.hidden));
 		if (!hasServerManualError) {
 			reset(!isHiddenDialogSource);
 		}
@@ -2744,8 +2758,13 @@
 					);
 					claimWebhookProfileErrorTarget(manualForm);
 					const footer = state?.footer || null;
+					const preserveServerError = Boolean(
+						state?.consumePendingServerError?.()
+					);
 					state?.setDialogMode(true);
-					state?.reset(true);
+					if (!preserveServerError) {
+						state?.reset(true);
+					}
 					if (typeof window.ranBoosterOpenDialog === 'function') {
 						const handle = window.ranBoosterOpenDialog(
 							button,
@@ -2771,7 +2790,9 @@
 						}
 					}
 					state?.setDialogMode(false);
-					state?.reset(true);
+					if (!preserveServerError) {
+						state?.reset(true);
+					}
 					source.classList.toggle('hide-if-js');
 				});
 			}

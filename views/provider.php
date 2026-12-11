@@ -661,6 +661,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			$can_save_manual_secret        = $has_webhook_settings && $has_repository_scope && '' === $manual_save_disabled_reason && ( null !== $editable_repository_profile || ! $manual_has_repo_profile );
 			$manual_setup_html             = '';
 			$editor_pending_webhook_failed = null;
+			$manual_setup_has_failure      = false;
 			if ( ! empty( $provider['capabilities']['webhooks'] ) ) {
 				$manual_secret_error     = '';
 				$manual_form_error       = '';
@@ -703,7 +704,9 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 							$manual_consumed_error = true;
 						}
 					}
-					if ( ! $manual_consumed_error ) {
+					if ( $manual_consumed_error ) {
+						$manual_setup_has_failure = true;
+					} else {
 						$editor_pending_webhook_failed = $pending_webhook_failure;
 					}
 				}

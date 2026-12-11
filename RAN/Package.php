@@ -21,6 +21,11 @@ interface Package extends RepositoryPackageIdentity {
 
 	public function get_version(): string;
 
+	/**
+	 * Return the installed package folder slug derived from its WordPress identifier.
+	 *
+	 * @throws \InvalidArgumentException When the installed identifier is empty or uses an unsupported nested theme stylesheet (tracked under #1258).
+	 */
 	public function get_slug(): string;
 
 	public function get_subdirectory(): ?string;
@@ -38,9 +43,6 @@ interface Package extends RepositoryPackageIdentity {
 	public function set_source( PackageSource $source, int $revision ): void;
 
 	public function set_repository( ManagedRepository $repository ): void;
-
-	/** Whether a managed repository has been attached to this installed package. */
-	public function has_repository(): bool;
 
 	/** Return the attached managed repository, or null for an installed-only package. */
 	public function find_repository(): ?ManagedRepository;

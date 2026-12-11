@@ -57,6 +57,10 @@ class Theme extends AbstractPackage {
 		return $this->stylesheet ?? '';
 	}
 
+	/**
+	 * Installed WordPress stylesheet used by get_slug(); empty or nested stylesheets fail
+	 * slug validation with \InvalidArgumentException (nested theme stylesheets tracked under #1258).
+	 */
 	protected function runtime_slug(): string {
 		return PackageDirectory::installed_slug( 'theme', $this->get_identifier() );
 	}

@@ -103,7 +103,6 @@ final class QueuedAttemptClaimTest extends TestCase {
 		$plugin     = $this->createStub( \RAN\Plugin::class );
 		$plugin->method( 'get_identifier' )->willReturn( $identifier );
 		$plugin->method( 'get_slug' )->willReturn( 'first' );
-		$plugin->method( 'has_repository' )->willReturn( true );
 		$plugin->method( 'find_repository' )->willReturn( $repository );
 		$plugin->method( 'get_repository' )->willReturn( $repository );
 		$plugin->method( 'get_branch' )->willReturn( 'main' );

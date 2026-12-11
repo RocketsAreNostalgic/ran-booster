@@ -35,7 +35,6 @@ final class PackageReadContractTest extends TestCase {
 			'get_branch'       => array( 'string', true ),
 			'is_private'       => array( 'bool', true ),
 			'get_private'      => array( 'bool', true ),
-			'has_repository'   => array( 'bool', false ),
 			'find_repository'  => array( ManagedRepository::class, true ),
 			'get_repository'   => array( ManagedRepository::class, false ),
 		);
@@ -66,7 +65,6 @@ final class PackageReadContractTest extends TestCase {
 			self::assertNull( $package->get_provider_code(), $label );
 			self::assertNull( $package->get_provider_repository_id(), $label );
 			self::assertSame( '', $package->get_credential_id(), $label );
-			self::assertFalse( $package->has_repository(), $label );
 			self::assertNull( $package->find_repository(), $label );
 
 			$package->set_subdirectory( 'packages/app/' );
@@ -97,7 +95,6 @@ final class PackageReadContractTest extends TestCase {
 				$package->set_source( PackageSource::BRANCH, 4 );
 				$package->set_subdirectory( 'packages/pkg' );
 
-				self::assertTrue( $package->has_repository() );
 				self::assertSame( $repository, $package->find_repository() );
 				self::assertSame( $repository, $package->get_repository() );
 				self::assertSame( 'develop', $package->get_branch() );
@@ -242,6 +239,23 @@ final class PackageReadContractTest extends TestCase {
 			self::assertTrue( $readiness['requires_credential'] );
 			self::assertFalse( $readiness['credential_available'] );
 			self::assertSame( 'credential_unavailable', $readiness['blocking_reason'] );
+		}
+	}
+
+	public function test_get_slug_rejects_empty_identifiers_and_nested_theme_stylesheets(): void {
+		$cases = array(
+			'empty plugin identifier' => $this->installed_plugin( '' ),
+			'empty theme stylesheet'  => $this->installed_theme( '' ),
+			'nested theme stylesheet' => $this->installed_theme( 'nested/theme' ),
+		);
+
+		foreach ( $cases as $label => $package ) {
+			try {
+				$package->get_slug();
+				self::fail( 'Expected get_slug() to reject ' . $label );
+			} catch ( InvalidArgumentException $exception ) {
+				self::assertSame( 'The package subdirectory must be a normalized relative path.', $exception->getMessage(), $label );
+			}
 		}
 	}
 

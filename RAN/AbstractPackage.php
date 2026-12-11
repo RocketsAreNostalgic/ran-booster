@@ -48,6 +48,11 @@ abstract class AbstractPackage implements Package {
 		return '' === $name ? $this->get_identifier() : $name;
 	}
 
+	/**
+	 * Return the installed package folder slug derived from its WordPress identifier.
+	 *
+	 * @throws \InvalidArgumentException When the installed identifier is empty or uses an unsupported nested theme stylesheet (tracked under #1258).
+	 */
 	public function get_slug(): string {
 		return PackageDirectory::installation_slug(
 			$this->runtime_slug(),
@@ -99,16 +104,12 @@ abstract class AbstractPackage implements Package {
 		$this->repository = $repository;
 	}
 
-	public function has_repository(): bool {
-		return $this->repository instanceof ManagedRepository;
-	}
-
 	public function find_repository(): ?ManagedRepository {
 		return $this->repository;
 	}
 
 	/**
-	 * Require hydration here; use has_repository() or find_repository() for installed-only packages.
+	 * Require hydration here; use find_repository() for installed-only packages.
 	 *
 	 * @throws \TypeError When no managed repository has been attached.
 	 */

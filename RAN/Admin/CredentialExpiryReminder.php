@@ -85,12 +85,18 @@ final class CredentialExpiryReminder {
 		$expires   = new DateTimeImmutable( $effective, new DateTimeZone( 'UTC' ) );
 		$remaining = $expires->getTimestamp() - $now->getTimestamp();
 		$days      = $remaining <= 0 ? 0 : (int) ceil( $remaining / self::DAY_SECONDS );
-		$date      = $expires->format( 'Y-m-d' );
+		$raw_date  = 'manual' === $source && is_string( $observation['manual_expires_on'] ?? null )
+			? $observation['manual_expires_on']
+			: $effective;
+		$date      = PackageStatusProjection::format_site_date( $raw_date, true );
+		if ( '' === $date ) {
+			$date = $expires->format( 'Y-m-d' );
+		}
 
 		if ( $remaining <= 0 ) {
 			$stage      = 'expired';
 			$badge_tone = 'error';
-			/* translators: %s is the credential expiry date in YYYY-MM-DD format. */
+			/* translators: %s is the credential expiry date formatted in the site's date format. */
 			$badge_label = sprintf( __( 'Expired %s', 'ran-booster' ), $date );
 		} elseif ( $remaining <= self::URGENT_SECONDS ) {
 			$stage      = 'urgent';
@@ -105,7 +111,7 @@ final class CredentialExpiryReminder {
 		} else {
 			$stage      = 'future';
 			$badge_tone = 'neutral';
-			/* translators: %s is the credential expiry date in YYYY-MM-DD format. */
+			/* translators: %s is the credential expiry date formatted in the site's date format. */
 			$badge_label = sprintf( __( 'Expires %s', 'ran-booster' ), $date );
 		}
 

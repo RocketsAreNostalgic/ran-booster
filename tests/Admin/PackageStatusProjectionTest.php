@@ -2017,6 +2017,31 @@ final class PackageStatusProjectionTest extends TestCase {
 			}
 		}
 	}
+
+	public function test_parse_utc_timestamp_rejects_invalid_calendar_dates_control_bytes_and_out_of_range_values(): void {
+		$invalid_strings = array(
+			'2026-02-30T12:00:00Z',
+			'2026-02-30T12:00:00+02:00',
+			'2026-02-30 12:00:00',
+			"2026-11-21T16:33:07Z\0",
+			"2026-11-21\0T16:33:07Z",
+			'2026-11-21T16:33:07+15:00',
+			'2026-11-21T16:33:07+14:30',
+			'2026-11-21T16:33:07+02:60',
+			'9999-12-31T23:30:00-02:00',
+			'0001-01-01T00:30:00+02:00',
+		);
+		foreach ( $invalid_strings as $invalid ) {
+			self::assertNull( PackageStatusProjection::parse_utc_timestamp( $invalid ), 'Expected rejection for: ' . $invalid );
+			self::assertStringNotContainsString( '<time', PackageStatusProjection::site_time_html( $invalid ) );
+		}
+		self::assertNull( PackageStatusProjection::parse_utc_timestamp( 253402300800 ) );
+		self::assertNull( PackageStatusProjection::parse_utc_timestamp( -62135596801 ) );
+		self::assertSame(
+			'<span class="ran-time">2026-02-30T12:00:00+02:00</span>',
+			PackageStatusProjection::site_time_html( '2026-02-30T12:00:00+02:00', 'ran-time' )
+		);
+	}
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused test fixture beside its tests.

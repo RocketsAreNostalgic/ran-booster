@@ -1234,6 +1234,7 @@ final class PortabilityControllerTest extends TestCase {
 
 		self::assertFalse( $result['success'] );
 		self::assertSame( 403, $result['status'] );
+		self::assertSame( 'You do not have permission to manage Blueprints.', $result['data']['message'] );
 	}
 
 	public function test_preview_rejects_missing_uploads_without_using_portability_services(): void {
@@ -1252,6 +1253,7 @@ final class PortabilityControllerTest extends TestCase {
 
 		self::assertFalse( $result['success'] );
 		self::assertSame( 403, $result['status'] );
+		self::assertSame( 'Your session expired. Reload the page and try again.', $result['data']['message'] );
 	}
 
 	public function test_apply_rejects_unauthorised_requests_before_reading_an_upload(): void {
@@ -1261,6 +1263,17 @@ final class PortabilityControllerTest extends TestCase {
 
 		self::assertFalse( $result['success'] );
 		self::assertSame( 403, $result['status'] );
+		self::assertSame( 'You do not have permission to manage Blueprints.', $result['data']['message'] );
+	}
+
+	public function test_apply_rejects_an_invalid_nonce_with_session_expired_message(): void {
+		$GLOBALS['ran_booster_repository_admin_nonce_valid'] = false;
+
+		$result = $this->controller()->handle_apply();
+
+		self::assertFalse( $result['success'] );
+		self::assertSame( 403, $result['status'] );
+		self::assertSame( 'Your session expired. Reload the page and try again.', $result['data']['message'] );
 	}
 
 	public function test_apply_rejects_missing_upload_and_row_without_using_portability_services(): void {

@@ -1645,19 +1645,40 @@ final class PackageStatusProjection {
 
 	public static function parse_utc_timestamp( int|string|null $value ): ?int {
 		if ( is_int( $value ) ) {
-			return $value;
+			return ( $value >= -62135596800 && $value <= 253402300799 ) ? $value : null;
 		}
-		if ( null === $value || '' === trim( $value ) ) {
+		if ( null === $value || 1 === preg_match( '/[\x00-\x1F\x7F]/', $value ) ) {
 			return null;
 		}
-		$trimmed   = trim( $value );
+		$trimmed = trim( $value );
+		if ( '' === $trimmed ) {
+			return null;
+		}
 		$timestamp = RepositoryBranchCheckEvidenceStore::utc_timestamp( $trimmed );
 		if ( null === $timestamp ) {
-			$utc    = new DateTimeZone( 'UTC' );
-			$parsed = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $trimmed, $utc );
-			if ( $parsed instanceof DateTimeImmutable && $parsed->format( 'Y-m-d H:i:s' ) === $trimmed ) {
-				$timestamp = $parsed->getTimestamp();
-			} elseif ( 1 === preg_match( '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})\z/', $trimmed ) ) {
+			$utc = new DateTimeZone( 'UTC' );
+			if ( 1 === preg_match( '/\A(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})\z/', $trimmed, $parts ) ) {
+				if ( ! self::valid_calendar_time( (int) $parts[1], (int) $parts[2], (int) $parts[3], (int) $parts[4], (int) $parts[5], (int) $parts[6] ) ) {
+					return null;
+				}
+				$parsed = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $trimmed, $utc );
+				if ( $parsed instanceof DateTimeImmutable && $parsed->format( 'Y-m-d H:i:s' ) === $trimmed ) {
+					$timestamp = $parsed->getTimestamp();
+				}
+			} elseif ( 1 === preg_match( '/\A(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|([+-])(\d{2}):?(\d{2}))\z/', $trimmed, $parts ) ) {
+				if ( ! self::valid_calendar_time( (int) $parts[1], (int) $parts[2], (int) $parts[3], (int) $parts[4], (int) $parts[5], (int) $parts[6] ) ) {
+					return null;
+				}
+				if ( 'Z' !== $parts[7] ) {
+					if ( ! isset( $parts[9], $parts[10] ) ) {
+						return null;
+					}
+					$offset_hours   = (int) $parts[9];
+					$offset_minutes = (int) $parts[10];
+					if ( $offset_hours > 14 || $offset_minutes > 59 || ( 14 === $offset_hours && 0 !== $offset_minutes ) ) {
+						return null;
+					}
+				}
 				try {
 					$timestamp = ( new DateTimeImmutable( $trimmed, $utc ) )->getTimestamp();
 				} catch ( \Throwable ) {
@@ -1666,22 +1687,67 @@ final class PackageStatusProjection {
 			}
 		}
 
-		return $timestamp;
+		return ( null !== $timestamp && $timestamp >= -62135596800 && $timestamp <= 253402300799 )
+			? $timestamp
+			: null;
 	}
 
-	/** Format a stored UTC timestamp as a date-only string in the site's timezone and date format. */
-	private static function format_site_date( ?string $value ): string {
-		$timestamp = self::parse_utc_timestamp( $value );
-		if ( null === $timestamp ) {
+	private static function valid_calendar_time( int $year, int $month, int $day, int $hour, int $minute, int $second ): bool {
+		return $year >= 1
+			&& $year <= 9999
+			&& checkdate( $month, $day, $year )
+			&& $hour <= 23
+			&& $minute <= 59
+			&& $second <= 59;
+	}
+
+	/**
+	 * Format a stored UTC timestamp (in the site's timezone) or a date-only
+	 * `YYYY-MM-DD` calendar date (preserving calendar-date semantics without a
+	 * UTC-to-local day shift) using WordPress's configured `date_format`.
+	 */
+	public static function format_site_date( ?string $value, bool $preserve_unparseable = false ): string {
+		if ( null === $value ) {
 			return '';
 		}
-		$date_format = \get_option( 'date_format' );
+		if ( 1 === preg_match( '/[\x00-\x1F\x7F]/', $value ) ) {
+			return $preserve_unparseable ? trim( $value ) : '';
+		}
+		$trimmed = trim( $value );
+		if ( '' === $trimmed ) {
+			return '';
+		}
+		$date_format = function_exists( 'get_option' ) ? \get_option( 'date_format' ) : '';
 		$format      = is_string( $date_format ) && '' !== trim( $date_format )
 			? trim( $date_format )
-			: 'Y-m-d';
-		$formatted   = \wp_date( $format, $timestamp );
+			: 'F j, Y';
 
-		return is_string( $formatted ) ? trim( $formatted ) : '';
+		$timestamp = self::parse_utc_timestamp( $trimmed );
+		if ( null !== $timestamp ) {
+			if ( ! function_exists( 'wp_date' ) ) {
+				return gmdate( $format, $timestamp );
+			}
+			$formatted = \wp_date( $format, $timestamp );
+
+			return is_string( $formatted ) && '' !== trim( $formatted ) ? trim( $formatted ) : '';
+		}
+
+		if ( 1 === preg_match( '/\A(\d{4})-(\d{2})-(\d{2})\z/', $trimmed, $parts )
+			&& (int) $parts[1] >= 1
+			&& checkdate( (int) $parts[2], (int) $parts[3], (int) $parts[1] ) ) {
+			$utc  = new DateTimeZone( 'UTC' );
+			$date = DateTimeImmutable::createFromFormat( '!Y-m-d', $trimmed, $utc );
+			if ( $date instanceof DateTimeImmutable && $date->format( 'Y-m-d' ) === $trimmed ) {
+				if ( ! function_exists( 'wp_date' ) ) {
+					return $date->format( $format );
+				}
+				$formatted = \wp_date( $format, $date->getTimestamp(), $utc );
+
+				return is_string( $formatted ) && '' !== trim( $formatted ) ? trim( $formatted ) : $trimmed;
+			}
+		}
+
+		return $preserve_unparseable ? $trimmed : '';
 	}
 
 	/**

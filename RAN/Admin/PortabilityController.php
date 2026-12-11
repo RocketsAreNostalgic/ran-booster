@@ -50,8 +50,9 @@ final readonly class PortabilityController {
 	public function handle_export(): mixed {
 		RuntimeSupport::assert_managed_operations_allowed();
 
-		if ( ! $this->is_allowed( self::EXPORT_NONCE_ACTION ) ) {
-			return $this->export_failure( __( 'Your session expired. Reload the page and try again.', 'ran-booster' ), 403 );
+		$refusal = $this->request_refusal( self::EXPORT_NONCE_ACTION );
+		if ( null !== $refusal ) {
+			return $this->export_failure( $refusal, 403 );
 		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- isAllowed validates this purpose-specific nonce before reading input.
 		try {
@@ -529,8 +530,9 @@ final readonly class PortabilityController {
 	public function handle_preview(): mixed {
 		RuntimeSupport::assert_managed_operations_allowed();
 
-		if ( ! $this->is_allowed( self::PREVIEW_NONCE_ACTION ) ) {
-			return wp_send_json_error( array( 'message' => __( 'Your session expired. Reload the page and try again.', 'ran-booster' ) ), 403 );
+		$refusal = $this->request_refusal( self::PREVIEW_NONCE_ACTION );
+		if ( null !== $refusal ) {
+			return wp_send_json_error( array( 'message' => $refusal ), 403 );
 		}
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- isAllowed validates this purpose-specific nonce before reading the native upload.
@@ -570,8 +572,9 @@ final readonly class PortabilityController {
 
 	/** @return \Closure(): mixed The response to send once the apply's outcomes are announced. */
 	private function apply_response(): \Closure {
-		if ( ! $this->is_allowed( self::APPLY_NONCE_ACTION ) ) {
-			return fn (): mixed => wp_send_json_error( array( 'message' => __( 'Your session expired. Reload the page and try again.', 'ran-booster' ) ), 403 );
+		$refusal = $this->request_refusal( self::APPLY_NONCE_ACTION );
+		if ( null !== $refusal ) {
+			return fn (): mixed => wp_send_json_error( array( 'message' => $refusal ), 403 );
 		}
 
 		$upload = $this->uploaded_blueprint();
@@ -928,8 +931,15 @@ final readonly class PortabilityController {
 		return wp_send_json_error( array( 'message' => __( 'You cannot use or import repository credentials on this site. Choose another credential decision.', 'ran-booster' ) ), 403 );
 	}
 
-	private function is_allowed( string $nonce_action ): bool {
-		return current_user_can( 'manage_options' ) && check_ajax_referer( $nonce_action, 'nonce', false );
+	private function request_refusal( string $nonce_action ): ?string {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return __( 'You do not have permission to manage Blueprints.', 'ran-booster' );
+		}
+		if ( ! check_ajax_referer( $nonce_action, 'nonce', false ) ) {
+			return __( 'Your session expired. Reload the page and try again.', 'ran-booster' );
+		}
+
+		return null;
 	}
 
 	/** A step logs the failure, codes only; the session refusal, which any visitor can cause, passes none. */

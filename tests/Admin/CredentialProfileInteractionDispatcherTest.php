@@ -1005,7 +1005,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	/** @return array<string, array{CredentialValidationResult, string}> */
 	public static function accepted_checks(): array {
 		return array(
-			'known expiry'        => array( CredentialValidationResult::valid( CredentialExpiryReport::known( '2027-11-13T08:30:00Z' ) ), ' It expires on 2027-11-13.' ),
+			'known expiry'        => array( CredentialValidationResult::valid( CredentialExpiryReport::known( '2027-11-13T08:30:00Z' ) ), ' It expires on November 13, 2027.' ),
 			'unknown expiry'      => array( CredentialValidationResult::valid( CredentialExpiryReport::unknown() ), ' Fixture accepted it but did not report an expiry date.' ),
 			'expiry not reported' => array( CredentialValidationResult::valid(), ' Fixture accepted it but did not report an expiry date.' ),
 		);
@@ -1075,7 +1075,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$response = $this->dispatch_save( $expiry );
 
 		self::assertSame( 'success', $response->kind );
-		self::assertSame( 'Repository credential replaced. It expires on 2027-11-13.', $response->feedback_message );
+		self::assertSame( 'Repository credential replaced. It expires on November 13, 2027.', $response->feedback_message );
 		self::assertSame( array( 'lock', 'unlock', 'check' ), $events->getArrayCopy() );
 		self::assertCount( 1, $checked );
 		self::assertNotSame( $before_tag, $checked[0] );
@@ -1461,11 +1461,43 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$response = $this->dispatch_save( new InMemoryCredentialExpiryObservationStore() );
 
 		self::assertSame( 'success', $response->kind );
-		self::assertSame( 'Repository credential saved with automatic removal enabled. It expires on ' . $provider . '.', $response->feedback_message );
+		self::assertSame(
+			'Repository credential saved with automatic removal enabled. It expires on ' . \RAN\Admin\PackageStatusProjection::format_site_date( $provider . 'T00:00:00Z', true ) . '.',
+			$response->feedback_message
+		);
 		$saved = array_values( array_filter( $this->secrets->credential_profiles( 'fixture' ), static fn ( array $profile ): bool => 'Deployment access' === $profile['label'] ) );
 		self::assertCount( 1, $saved );
 		// The earlier provider expiry becomes the encrypted removal deadline.
 		self::assertSame( $provider, $this->secrets->credential_material( 'fixture', $saved[0]['id'] )['destroy_on'] ?? null );
+	}
+
+	public function test_credential_save_confirmation_formats_provider_expiry_in_site_timezone_and_date_format(): void {
+		$previous_timezone                           = $GLOBALS['ran_booster_test_timezone'] ?? null;
+		$previous_options                            = $GLOBALS['ran_booster_storage_test_options'] ?? null;
+		$GLOBALS['ran_booster_test_timezone']        = new \DateTimeZone( 'America/New_York' );
+		$GLOBALS['ran_booster_storage_test_options'] = array( 'date_format' => 'j M Y' );
+		try {
+			$this->use_checking_provider(
+				static fn (): CredentialValidationResult => CredentialValidationResult::valid( CredentialExpiryReport::known( '2027-11-13T01:30:00Z' ) )
+			);
+			$_GET['view']         = 'credentials';
+			$_POST['ran_booster'] = $this->new_access_request();
+
+			$response = $this->dispatch_save( new InMemoryCredentialExpiryObservationStore() );
+			self::assertSame( 'success', $response->kind );
+			self::assertSame( 'Repository credential saved. It expires on 12 Nov 2027.', $response->feedback_message );
+		} finally {
+			if ( null === $previous_timezone ) {
+				unset( $GLOBALS['ran_booster_test_timezone'] );
+			} else {
+				$GLOBALS['ran_booster_test_timezone'] = $previous_timezone;
+			}
+			if ( null === $previous_options ) {
+				unset( $GLOBALS['ran_booster_storage_test_options'] );
+			} else {
+				$GLOBALS['ran_booster_storage_test_options'] = $previous_options;
+			}
+		}
 	}
 
 	/**

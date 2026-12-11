@@ -332,8 +332,8 @@ class ProviderProfileAdminController {
 			if ( ! $result->is_valid() ) {
 				$check = (string) $result->get_display_message();
 			} elseif ( is_string( $expires_at ) ) {
-				/* translators: %s is the credential expiry date in YYYY-MM-DD format. */
-				$check = sprintf( __( 'It expires on %s.', 'ran-booster' ), substr( $expires_at, 0, 10 ) );
+				/* translators: %s is the credential expiry date formatted in the site's date format. */
+				$check = sprintf( __( 'It expires on %s.', 'ran-booster' ), PackageStatusProjection::format_site_date( $expires_at, true ) );
 			} else {
 				/* translators: %s is the Git provider name. */
 				$check = sprintf( __( '%s accepted it but did not report an expiry date.', 'ran-booster' ), $this->providers->get( $provider )->get_metadata()->label );

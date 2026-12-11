@@ -37,31 +37,46 @@ final class NonceField {
 	 * Non-HTMX requests return immediately so core's check_admin_referer()
 	 * preserves native no-JS behaviour.
 	 *
-	 * @param string                         $action          Expected nonce action.
-	 * @param string                         $query_arg       Request key carrying the nonce.
-	 * @param string|null                    $error_region_id Explicit error-region element id to retarget on expiry.
-	 * @param (callable(string): never)|null $on_expired      Optional custom HTMX expired-session responder.
+	 * @param string                                       $action          Expected nonce action.
+	 * @param string                                       $query_arg       Request key carrying the nonce.
+	 * @param string|null                                  $error_region_id Explicit error-region element id to retarget on expiry.
+	 * @param (callable(string): never)|null               $on_expired      Optional custom HTMX expired-session responder.
+	 * @param string|null                                  $nonce_value     Optional pre-extracted nonce value.
+	 * @param (callable(string, string): (int|false))|null $verify_nonce    Optional nonce verifier callback.
 	 */
 	public static function assert_htmx_nonce(
 		string $action,
 		string $query_arg = '_wpnonce',
 		?string $error_region_id = null,
-		?callable $on_expired = null
+		?callable $on_expired = null,
+		?string $nonce_value = null,
+		?callable $verify_nonce = null
 	): void {
 		$header = $_SERVER['HTTP_HX_REQUEST'] ?? null;
 		if ( ! is_string( $header ) || 'true' !== strtolower( trim( $header ) ) ) {
 			return;
 		}
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing -- Booster-side nonce check ahead of check_admin_referer().
-		$raw   = $_POST[ $query_arg ] ?? $_REQUEST[ $query_arg ] ?? null;
-		$nonce = is_string( $raw )
-			? ( function_exists( 'wp_unslash' ) ? (string) \wp_unslash( $raw ) : stripslashes( $raw ) )
-			: '';
-		if ( '' !== $nonce && function_exists( 'wp_verify_nonce' ) && false !== \wp_verify_nonce( $nonce, $action ) ) {
+		if ( null === $nonce_value ) {
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing -- Booster-side nonce check ahead of check_admin_referer().
+			$raw   = $_POST[ $query_arg ] ?? $_REQUEST[ $query_arg ] ?? null;
+			$nonce = is_string( $raw )
+				? ( function_exists( 'wp_unslash' ) ? (string) \wp_unslash( $raw ) : stripslashes( $raw ) )
+				: '';
+		} else {
+			$nonce = $nonce_value;
+		}
+		$verified = '' !== $nonce && (
+			null !== $verify_nonce
+				? false !== $verify_nonce( $nonce, $action )
+				: ( function_exists( 'wp_verify_nonce' ) && false !== \wp_verify_nonce( $nonce, $action ) )
+		);
+		if ( $verified ) {
 			return;
 		}
 
-		$message = __( 'Your session expired. Reload the page and try again.', 'ran-booster' );
+		$message = function_exists( '__' )
+			? __( 'Your session expired. Reload the page and try again.', 'ran-booster' )
+			: 'Your session expired. Reload the page and try again.';
 		if ( null !== $on_expired ) {
 			$on_expired( $message );
 		}

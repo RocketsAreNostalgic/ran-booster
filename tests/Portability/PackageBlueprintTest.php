@@ -561,6 +561,42 @@ final class PackageBlueprintTest extends TestCase {
 		self::assertSame( array( false, true ), array_map( static fn ( BlueprintCredential $credential ): bool => $credential->public_lookup, $v3_read_legacy->credentials ) );
 		self::assertSame( $v3_read_new->artifact_identity(), $v3_read_legacy->artifact_identity() );
 		self::assertSame( $v3_read_legacy->artifact_identity(), $v3_read_rotated->artifact_identity() );
+
+		// 3. Legacy V2 and V3: one credential bound to themes '1' and '01' in legacy `<=>` order (`['1', '01']`),
+		// whereas new `strcmp()` writes `['01', '1']`.
+		$numeric_packages = array(
+			$this->package( 'theme', '1', 'Theme One' ),
+			$this->package( 'theme', '01', 'Theme Zero One' ),
+		);
+		$numeric_cred     = new BlueprintCredential(
+			'gh',
+			'Shared theme token',
+			'classic',
+			array( 'owner' => '' ),
+			'numeric-secret-one',
+			array(
+				$this->identity( 'theme', '1' ),
+				$this->identity( 'theme', '01' ),
+			)
+		);
+		$numeric_v3_new   = ( new PackageBlueprint( $numeric_packages, array( $numeric_cred ) ) )->canonical_json();
+		foreach ( array( 2, 3 ) as $version ) {
+			$new_json = 2 === $version ? str_replace( '"version":3', '"version":2', $numeric_v3_new ) : $numeric_v3_new;
+			$decoded  = json_decode( $new_json, true, flags: JSON_THROW_ON_ERROR );
+			self::assertSame( array( '01', '1' ), array_column( $decoded['packages'], 'identifier' ), 'v' . $version );
+			self::assertSame( array( '01', '1' ), array_column( $decoded['credentials'][0]['packages'], 'identifier' ), 'v' . $version );
+			$decoded['packages']                   = array_reverse( $decoded['packages'] );
+			$decoded['credentials'][0]['packages'] = array_reverse( $decoded['credentials'][0]['packages'] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure canonical contract fixture reproducing legacy `<=>` theme-binding order.
+			$legacy_json  = json_encode( $decoded, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+			$read_new     = PackageBlueprint::from_json( $new_json );
+			$read_legacy  = PackageBlueprint::from_json( $legacy_json );
+			$read_rotated = PackageBlueprint::from_json( str_replace( 'numeric-secret-one', 'numeric-secret-rotated', $legacy_json ) );
+
+			self::assertSame( array( '1', '01' ), array_column( $read_legacy->credentials[0]->packages, 'identifier' ), 'v' . $version );
+			self::assertSame( $read_new->artifact_identity(), $read_legacy->artifact_identity(), 'v' . $version );
+			self::assertSame( $read_legacy->artifact_identity(), $read_rotated->artifact_identity(), 'v' . $version );
+		}
 	}
 
 	public function test_artifact_identity_changes_for_every_non_secret_credential_metadata_field(): void {

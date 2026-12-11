@@ -771,6 +771,84 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 			InMemorySiteKeyStore::reset( $v3_store_path );
 			InMemorySiteKeyStore::reset( $v3_fresh_path );
 		}
+
+		// 3. Old-writer V2 and sealed V3 archives with one credential bound to themes '1' and '01' in legacy `<=>` order (`['1', '01']`):
+		// Both must read cleanly and derive the exact same secret-free `artifact_identity()` and `portable_...` ID as new `strcmp()` exports.
+		$num_packages = array(
+			new BlueprintPackage( 'theme', '1', 'Theme One', 'gh', 'repo-1', 'acme/theme-1', 'main', null ),
+			new BlueprintPackage( 'theme', '01', 'Theme Zero One', 'gh', 'repo-01', 'acme/theme-01', 'main', null ),
+		);
+		$num_cred     = new BlueprintCredential(
+			'gh',
+			'Shared numeric theme token',
+			'classic',
+			array( 'owner' => '' ),
+			$classic_token,
+			array(
+				array(
+					'type'       => 'theme',
+					'identifier' => '1',
+				),
+				array(
+					'type'       => 'theme',
+					'identifier' => '01',
+				),
+			)
+		);
+		$num_v3_new   = ( new PackageBlueprint( $num_packages, array( $num_cred ) ) )->canonical_json();
+		foreach ( array( 2, 3 ) as $version ) {
+			$new_json = 2 === $version ? str_replace( '"version":3', '"version":2', $num_v3_new ) : $num_v3_new;
+			$decoded  = json_decode( $new_json, true, flags: JSON_THROW_ON_ERROR );
+			self::assertSame( array( '01', '1' ), array_column( $decoded['credentials'][0]['packages'], 'identifier' ), 'v' . $version );
+			$decoded['packages']                   = array_reverse( $decoded['packages'] );
+			$decoded['credentials'][0]['packages'] = array_reverse( $decoded['credentials'][0]['packages'] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Reproduces legacy `<=>` theme-binding wire bytes.
+			$legacy_json  = json_encode( $decoded, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+			$rotated_json = str_replace( $classic_token, $lookup_rotated, $legacy_json );
+
+			$legacy_archive  = $this->root . '/legacy-numeric-v' . $version . '.zip';
+			$new_archive     = $this->root . '/new-numeric-v' . $version . '.zip';
+			$rotated_archive = $this->root . '/rotated-numeric-v' . $version . '.zip';
+			$this->write_sealed_archive( $legacy_archive, $legacy_json, $password );
+			$this->write_sealed_archive( $new_archive, $new_json, $password );
+			$this->write_sealed_archive( $rotated_archive, $rotated_json, $password );
+
+			$read_legacy  = $archive->read_from( $legacy_archive, $password );
+			$read_new     = $archive->read_from( $new_archive, $password );
+			$read_rotated = $archive->read_from( $rotated_archive, $password );
+
+			self::assertSame( array( '1', '01' ), array_column( $read_legacy->credentials[0]->packages, 'identifier' ), 'v' . $version );
+			self::assertSame( $read_new->artifact_identity(), $read_legacy->artifact_identity(), 'v' . $version );
+			self::assertSame( $read_legacy->artifact_identity(), $read_rotated->artifact_identity(), 'v' . $version );
+
+			$store_path   = $this->root . '/target/legacy-numeric-v' . $version . '.json';
+			$new_path     = $this->root . '/target/new-numeric-v' . $version . '.json';
+			$rotated_path = $this->root . '/target/rotated-numeric-v' . $version . '.json';
+			$store        = new SecretsFile( $store_path, array(), $target_policies, new InMemorySiteKeyStore( $store_path ), $codec );
+			$new_store    = new SecretsFile( $new_path, array(), $target_policies, new InMemorySiteKeyStore( $new_path ), $codec );
+			$rot_store    = new SecretsFile( $rotated_path, array(), $target_policies, new InMemorySiteKeyStore( $rotated_path ), $codec );
+			try {
+				$legacy_ids  = $store->import_credentials_if_absent( $read_legacy, $read_legacy->credentials[0] );
+				$new_ids     = $new_store->import_credentials_if_absent( $read_new, $read_new->credentials[0] );
+				$rotated_ids = $rot_store->import_credentials_if_absent( $read_rotated, $read_rotated->credentials[0] );
+				self::assertSame( $new_ids, $legacy_ids, 'v' . $version );
+				self::assertSame( $legacy_ids, $rotated_ids, 'v' . $version );
+
+				$tag = $store->credential_material_tag( 'gh', $legacy_ids[0] );
+				try {
+					$store->import_credentials_if_absent( $read_rotated, $read_rotated->credentials[0] );
+					self::fail( 'Expected rotated secret in legacy numeric-theme archive to fail closed in v' . $version );
+				} catch ( RuntimeException $exception ) {
+					self::assertSame( 'A portability credential conflicts with an existing target credential.', $exception->getMessage() );
+				}
+				self::assertSame( $classic_token, $store->credential_material( 'gh', $legacy_ids[0] )['secret'] ?? null );
+				self::assertSame( $tag, $store->credential_material_tag( 'gh', $legacy_ids[0] ) );
+			} finally {
+				InMemorySiteKeyStore::reset( $store_path );
+				InMemorySiteKeyStore::reset( $new_path );
+				InMemorySiteKeyStore::reset( $rotated_path );
+			}
+		}
 	}
 
 	private function write_sealed_archive( string $path, string $json, string $password ): void {

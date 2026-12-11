@@ -166,9 +166,18 @@ final class PackageBlueprint {
 		$packages = $this->packages;
 		if ( $legacy_order && $include_secrets ) {
 			usort( $packages, static fn( BlueprintPackage $left, BlueprintPackage $right ): int => array( $left->type, $left->identifier ) <=> array( $right->type, $right->identifier ) );
-			$credentials = $this->credentials;
-			usort( $credentials, static fn( BlueprintCredential $left, BlueprintCredential $right ): int => $left->to_array() <=> $right->to_array() );
-			$credential_records = array_map( static fn( BlueprintCredential $credential ): array => $credential->to_array(), $credentials );
+			$credential_records = array_map(
+				static function ( BlueprintCredential $credential ): array {
+					$record   = $credential->to_array();
+					$bindings = $credential->packages;
+					usort( $bindings, static fn( array $left, array $right ): int => array( $left['type'], $left['identifier'] ) <=> array( $right['type'], $right['identifier'] ) );
+					$record['packages'] = $bindings;
+
+					return $record;
+				},
+				$this->credentials
+			);
+			usort( $credential_records, static fn( array $left, array $right ): int => $left <=> $right );
 		} else {
 			usort( $packages, static fn( BlueprintPackage $left, BlueprintPackage $right ): int => strcmp( $left->type . "\0" . $left->identifier, $right->type . "\0" . $right->identifier ) );
 			$encoded_credentials = array_map(

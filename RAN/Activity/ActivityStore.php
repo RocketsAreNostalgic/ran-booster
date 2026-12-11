@@ -16,6 +16,7 @@ use RAN\Storage\DatabaseLifecycleFailure;
 use RAN\Storage\DeploymentWriteConnection;
 use RAN\Storage\SchemaConnection;
 use RAN\UpdaterSupport\V1\FailureText;
+use Throwable;
 
 /**
  * Durable reporting; deployment writes join the journal's database transaction.
@@ -720,7 +721,22 @@ final class ActivityStore {
 		if ( ! has_action( 'ran_booster_activity_recorded' ) && ! has_action( 'all' ) ) {
 			return;
 		}
-		$row = $this->rows( $this->prepare( "SELECT correlation,operation,provider,subject_type,subject_identity,status,stage,reason,actor,started_at,completed_at,facts,provenance FROM {$this->table} WHERE $where", $value ) )[0] ?? null;
+		try {
+			$row = $this->rows( $this->prepare( "SELECT correlation,operation,provider,subject_type,subject_identity,status,stage,reason,actor,started_at,completed_at,facts,provenance FROM {$this->table} WHERE $where", $value ) )[0] ?? null;
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'An Activity action was not fired.',
+				$failure,
+				array_filter(
+					array(
+						'step'           => 'activity.recorded',
+						'event'          => 'unconfirmed',
+						'correlation_id' => is_string( $value ) ? $value : ( $this->begun[ $value ][1] ?? null ),
+					)
+				)
+			);
+			return;
+		}
 		if ( null === $row || array() !== array_diff_assoc( $written, $row ) ) {
 			BoosterLogger::log(
 				'An Activity action was not fired.',

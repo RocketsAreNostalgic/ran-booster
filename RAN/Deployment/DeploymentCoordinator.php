@@ -39,7 +39,7 @@ use Throwable;
 class DeploymentCoordinator {
 
 	/** Why a signed push matched no package: the closest candidate's first failing check, in check order. */
-	public const UNMATCHED_REASONS = array( 'no_candidate', 'release_source', 'policy_not_automatic', 'branch_mismatch', 'repository_id_mismatch', 'paused' );
+	public const UNMATCHED_REASONS = array( 'no_candidate', 'release_source', 'policy_not_automatic', 'branch_mismatch', 'repository_id_mismatch', 'paused', 'working_copy' );
 
 	/** Refused-delivery causes an operator can fix; any sender can cause the others, so they are never recorded. */
 	public const REJECTED_DELIVERY_REASONS = array( 'secret_store_unavailable', 'profile_invalid', 'profiles_over_limit', 'secret_invalid' );
@@ -70,7 +70,12 @@ class DeploymentCoordinator {
 		}
 	}
 
-	/** @return array{status: 'succeeded'|'failed', correlation_id: string, outcome_code: string, resolved_ref?: string} */
+	/**
+	 * Admit and execute one manual deployment synchronously, prompting the worker
+	 * afterward when a clean settlement may have unblocked queued work.
+	 *
+	 * @return array{status: 'succeeded'|'failed', correlation_id: string, outcome_code: string, resolved_ref?: string}
+	 */
 	public function execute_manual( PackageOperation $command ): array {
 		return $this->admit_and_run( $command, null, null );
 	}
@@ -198,6 +203,9 @@ class DeploymentCoordinator {
 		$this->last_manual_attempt_admitted = true;
 		$resolved_ref                       = null;
 		$outcome                            = $this->execute_running( $attempt, 'manual', $connect_ready, $resolved_ref );
+		if ( DeploymentState::NEEDS_ATTENTION !== $outcome->get_state() ) {
+			$this->request_worker();
+		}
 
 		$result = array(
 			'status'         => DeploymentState::SUCCEEDED === $outcome->get_state() ? 'succeeded' : 'failed',
@@ -575,6 +583,7 @@ class DeploymentCoordinator {
 						3 => (string) $package->get_branch() === $event->branch,
 						4 => null !== $package->get_provider_repository_id() && hash_equals( (string) $package->get_provider_repository_id(), $event->provider_repository_id ),
 						5 => $allowed,
+						6 => ! PackageMutationGuard::is_working_copy_identifier( $type, (string) $package->get_identifier() ),
 					),
 					true
 				);

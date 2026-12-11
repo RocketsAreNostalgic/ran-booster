@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Troubleshooting;
 
+use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
 use RAN\Secrets\PosixLockedFile;
 use RAN\Secrets\SecretsFile;
@@ -12,6 +13,9 @@ use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\Storage\Database;
 use RAN\Storage\DatabaseCompatibilityFailure;
 use RAN\Storage\DatabaseLifecycleFailure;
+use RAN\Storage\PackageModel;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeRepository;
 use Throwable;
 
 /**
@@ -84,6 +88,237 @@ class LocalTroubleshootingService {
 			),
 			'partial' => false,
 		);
+	}
+
+	/**
+	 * Read-only database status and ordered remediation steps for Troubleshooting → Installation.
+	 *
+	 * Never runs schema upgrades, reads WordPress options directly, or mutates storage.
+	 *
+	 * @return array{state:'ready'|'unsupported'|'schema_unavailable',schema_version:string,expected_schema_version:string,message:string,steps:list<string>}|null
+	 */
+	public function database_installation_status( ?string $recorded_schema_version = null ): ?array {
+		if ( null === $this->database ) {
+			return null;
+		}
+
+		$expected_schema = Database::$booster_db_version;
+		$schema_version  = null !== $recorded_schema_version && '' !== trim( $recorded_schema_version )
+			? trim( $recorded_schema_version )
+			: __( 'Unavailable', 'ran-booster' );
+
+		try {
+			$supported = $this->database->is_supported();
+		} catch ( Throwable ) {
+			$supported = false;
+		}
+		if ( ! $supported ) {
+			return array(
+				'state'                   => 'unsupported',
+				'schema_version'          => $schema_version,
+				'expected_schema_version' => $expected_schema,
+				'message'                 => __( 'Database operations are paused because this database does not meet Booster’s storage requirements. Existing data was left unchanged.', 'ran-booster' ),
+				'steps'                   => array(
+					__( 'Move or restore this site to MySQL 8.0 or newer or MariaDB 10.11 or newer with InnoDB available.', 'ran-booster' ),
+					__( 'Confirm no SQLite, PostgreSQL or unverified database-translation drop-in is active.', 'ran-booster' ),
+					__( 'Open Diagnostics in Troubleshooting and run a check to confirm Database storage passes.', 'ran-booster' ),
+				),
+			);
+		}
+
+		try {
+			$ready = $this->database->is_ready();
+		} catch ( Throwable ) {
+			$ready = false;
+		}
+		if ( ! $ready ) {
+			return array(
+				'state'                   => 'schema_unavailable',
+				'schema_version'          => $schema_version,
+				'expected_schema_version' => $expected_schema,
+				'message'                 => __( 'Database operations are paused because Booster’s tables or schema version are not ready. Existing data was left unchanged.', 'ran-booster' ),
+				'steps'                   => array(
+					__( 'Confirm the WordPress database user can create and read Booster’s tables and that InnoDB is enabled.', 'ran-booster' ),
+					__( 'Deactivate and reactivate Booster (or reload after repairing database access) so Booster can verify its tables.', 'ran-booster' ),
+					__( 'Open Diagnostics in Troubleshooting and run a check to confirm Database storage passes.', 'ran-booster' ),
+				),
+			);
+		}
+
+		return array(
+			'state'                   => 'ready',
+			'schema_version'          => $schema_version,
+			'expected_schema_version' => $expected_schema,
+			'message'                 => __( 'Booster database storage is ready.', 'ran-booster' ),
+			'steps'                   => array(),
+		);
+	}
+
+	/**
+	 * Read-only managed package inventory check for Troubleshooting → Installation.
+	 *
+	 * Uses bounded read-only snapshots and pure value-object validation without schema preparation or writes.
+	 *
+	 * @return array{state:'ready'|'incomplete'|'unavailable',plugins:?int,themes:?int,message:string,steps:list<string>}|null
+	 */
+	public function package_inventory_status(): ?array {
+		if ( null === $this->database ) {
+			return null;
+		}
+
+		try {
+			$database_ready = $this->database->is_supported() && $this->database->is_ready();
+		} catch ( Throwable ) {
+			$database_ready = false;
+		}
+		if ( ! $database_ready ) {
+			return array(
+				'state'   => 'unavailable',
+				'plugins' => null,
+				'themes'  => null,
+				'message' => __( 'Managed package inventory is unavailable while Booster database operations are paused.', 'ran-booster' ),
+				'steps'   => array(
+					__( 'Resolve the paused database condition above so Booster can read its package tables.', 'ran-booster' ),
+					__( 'Open Diagnostics in Troubleshooting and run a check to confirm Database storage passes.', 'ran-booster' ),
+					__( 'Open Managed plugins and Managed themes to confirm every managed package loads.', 'ran-booster' ),
+				),
+			);
+		}
+
+		$empty     = array(
+			'available' => false,
+			'records'   => array(),
+			'truncated' => false,
+		);
+		$snapshots = array(
+			'plugins' => $empty,
+			'themes'  => $empty,
+		);
+		if ( isset( $GLOBALS['wpdb'] )
+			&& is_object( $GLOBALS['wpdb'] )
+			&& method_exists( $GLOBALS['wpdb'], 'prepare' )
+			&& method_exists( $GLOBALS['wpdb'], 'get_results' )
+			&& function_exists( 'ran_booster_table_name' )
+		) {
+			foreach ( array(
+				'plugins' => new PluginRepository( $this->database ),
+				'themes'  => new ThemeRepository( $this->database ),
+			) as $key => $repository ) {
+				try {
+					$snapshots[ $key ] = $repository->support_snapshot( 100 );
+				} catch ( Throwable ) {
+					$snapshots[ $key ] = $empty;
+				}
+			}
+		}
+
+		$plugins = $snapshots['plugins'];
+		$themes  = $snapshots['themes'];
+
+		if ( ! $plugins['available'] || ! $themes['available'] ) {
+			return array(
+				'state'   => 'unavailable',
+				'plugins' => $plugins['available'] && ! $plugins['truncated'] ? count( $plugins['records'] ) : null,
+				'themes'  => $themes['available'] && ! $themes['truncated'] ? count( $themes['records'] ) : null,
+				'message' => __( 'Booster could not read the complete managed package inventory from its database table.', 'ran-booster' ),
+				'steps'   => array(
+					__( 'Open Managed plugins and Managed themes to identify which package list reports unreadable records.', 'ran-booster' ),
+					__( 'Open Diagnostics in Troubleshooting and run a check to verify Database storage and Deployment history.', 'ran-booster' ),
+					__( 'Verify Booster’s package table permissions and schema, then reload Troubleshooting.', 'ran-booster' ),
+				),
+			);
+		}
+
+		$invalid_count = 0;
+		foreach ( array_merge( $plugins['records'], $themes['records'] ) as $record ) {
+			if ( ! $this->is_valid_inventory_record( $record ) ) {
+				++$invalid_count;
+			}
+		}
+
+		if ( $invalid_count > 0 ) {
+			return array(
+				'state'   => 'incomplete',
+				'plugins' => $plugins['truncated'] ? null : count( $plugins['records'] ),
+				'themes'  => $themes['truncated'] ? null : count( $themes['records'] ),
+				'message' => sprintf(
+					/* translators: %d: number of saved managed package rows with invalid settings. */
+					_n(
+						'Managed package inventory is incomplete: %d saved package record has invalid settings.',
+						'Managed package inventory is incomplete: %d saved package records have invalid settings.',
+						$invalid_count,
+						'ran-booster'
+					),
+					$invalid_count
+				),
+				'steps'   => array(
+					__( 'Open Managed plugins and Managed themes to see which package list fails to load or reports invalid saved settings.', 'ran-booster' ),
+					__( 'Repair or remove the invalid package record in Booster’s package table, or re-adopt the package after verifying its provider and repository.', 'ran-booster' ),
+					__( 'Reload Troubleshooting to confirm Managed package inventory reports Available.', 'ran-booster' ),
+				),
+			);
+		}
+
+		if ( $plugins['truncated'] || $themes['truncated'] ) {
+			return array(
+				'state'   => 'incomplete',
+				'plugins' => $plugins['truncated'] ? null : count( $plugins['records'] ),
+				'themes'  => $themes['truncated'] ? null : count( $themes['records'] ),
+				'message' => __( 'Managed package inventory is incomplete in this read-only check because more than 100 package records exist in a table.', 'ran-booster' ),
+				'steps'   => array(
+					__( 'Open Managed plugins and Managed themes to inspect the full package lists.', 'ran-booster' ),
+					__( 'Open Diagnostics in Troubleshooting and run a check to confirm Database storage passes.', 'ran-booster' ),
+					__( 'Check Overview to confirm every managed plugin and theme hydrates cleanly.', 'ran-booster' ),
+				),
+			);
+		}
+
+		$plugin_count = count( $plugins['records'] );
+		$theme_count  = count( $themes['records'] );
+
+		return array(
+			'state'   => 'ready',
+			'plugins' => $plugin_count,
+			'themes'  => $theme_count,
+			'message' => sprintf(
+				/* translators: 1: recorded managed plugin count label, 2: recorded managed theme count label. */
+				__( 'Package records are readable (%1$s, %2$s).', 'ran-booster' ),
+				sprintf(
+					/* translators: %d: number of recorded managed plugins. */
+					_n( '%d managed plugin', '%d managed plugins', $plugin_count, 'ran-booster' ),
+					$plugin_count
+				),
+				sprintf(
+					/* translators: %d: number of recorded managed themes. */
+					_n( '%d managed theme', '%d managed themes', $theme_count, 'ran-booster' ),
+					$theme_count
+				)
+			),
+			'steps'   => array(),
+		);
+	}
+
+	/**
+	 * Validate one read-only snapshot row with the same value objects used during hydration.
+	 *
+	 * @param array<string, int|string|null> $record
+	 */
+	private function is_valid_inventory_record( array $record ): bool {
+		try {
+			new PackageModel(
+				array(
+					'package'           => $record['package'] ?? null,
+					'repository'        => $record['repository'] ?? null,
+					'deployment_policy' => $record['deployment_policy'] ?? null,
+					'source'            => $record['source'] ?? null,
+					'private'           => $record['private'] ?? null,
+				)
+			);
+			ProviderCode::parse( is_string( $record['provider'] ?? null ) ? $record['provider'] : '' );
+			return true;
+		} catch ( Throwable ) {
+			return false;
+		}
 	}
 
 	/**

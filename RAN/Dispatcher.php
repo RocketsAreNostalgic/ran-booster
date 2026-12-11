@@ -15,6 +15,7 @@ use RAN\Admin\PublicRepositoryLookupProfileStore;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\PackageMutationGuard;
+use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\RepositoryProvider\ProviderDiagnosticRequest;
 use RAN\RepositoryProvider\ProviderRegistry;
@@ -25,6 +26,10 @@ use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Storage\CredentialUsageReader;
 use RAN\WordPress\WordPressUpdaterLock;
 
+/**
+ * Dispatches authenticated WordPress admin POST actions across Core settings,
+ * packages, provider profiles, and deployment operations.
+ */
 class Dispatcher {
 	private string $general_scope = 'all';
 	private int $general_status   = 200;
@@ -170,6 +175,7 @@ class Dispatcher {
 
 			$credential_actions = array(
 				'save-access-profile',
+				'swap-access-profile',
 				'delete-access-profile',
 				'save-webhook-profile',
 				'delete-webhook-profile',
@@ -294,7 +300,7 @@ class Dispatcher {
 		if ( get_option( \RAN\Admin\OnboardingPresenter::PRESENTATION_OPTION, null ) !== $value ) {
 			wp_die( esc_html__( 'The Overview preference could not be saved. Try again.', 'ran-booster' ) );
 		}
-		$this->redirect_to( admin_url( 'admin.php?page=ran-booster&tab=overview' ) );
+		$this->redirect_to( $this->admin_base_url() . '?page=ran-booster&tab=overview' );
 	}
 
 	/** @param array<string, mixed> $request */
@@ -327,7 +333,7 @@ class Dispatcher {
 				)
 				: $this->secrets_storage->provision();
 		} catch ( \Throwable $failure ) {
-			\RAN\Logging\BoosterLogger::log_exception(
+			BoosterLogger::log_exception(
 				'secrets storage setup failed',
 				$failure,
 				array(
@@ -347,10 +353,7 @@ class Dispatcher {
 		}
 
 		if ( $result->requires_next_request_verification() ) {
-			$admin_url = is_multisite()
-				? network_admin_url( 'admin.php' )
-				: admin_url( 'admin.php' );
-			$this->redirect_to( $admin_url . '?page=ran-booster-settings#ran-booster-storage' );
+			$this->redirect_to( $this->admin_base_url() . '?page=ran-booster-settings#ran-booster-storage' );
 		}
 
 		// Keep a failed attempt local to this protected POST response. Paths and
@@ -392,7 +395,7 @@ class Dispatcher {
 				)
 				: $this->secrets_storage->adopt_recovery( $token );
 		} catch ( \Throwable $failure ) {
-			\RAN\Logging\BoosterLogger::log_exception(
+			BoosterLogger::log_exception(
 				'secrets storage recovery failed',
 				$failure,
 				array(
@@ -412,10 +415,7 @@ class Dispatcher {
 		}
 
 		if ( $result->requires_next_request_verification() ) {
-			$admin_url = is_multisite()
-				? network_admin_url( 'admin.php' )
-				: admin_url( 'admin.php' );
-			$this->redirect_to( $admin_url . '?page=ran-booster-settings#ran-booster-storage' );
+			$this->redirect_to( $this->admin_base_url() . '?page=ran-booster-settings#ran-booster-storage' );
 		}
 
 		$this->dashboard->set_secrets_storage_provisioning_result( $result );
@@ -455,7 +455,7 @@ class Dispatcher {
 				)
 				: $this->secrets_storage->reset_orphaned_storage( $confirmation );
 		} catch ( \Throwable $failure ) {
-			\RAN\Logging\BoosterLogger::log_exception(
+			BoosterLogger::log_exception(
 				'secrets storage reset failed',
 				$failure,
 				array(
@@ -475,10 +475,7 @@ class Dispatcher {
 		}
 
 		if ( 'storage_reset' === $result->code() ) {
-			$admin_url = is_multisite()
-				? network_admin_url( 'admin.php' )
-				: admin_url( 'admin.php' );
-			$this->redirect_to( $admin_url . '?page=ran-booster-settings#ran-booster-storage' );
+			$this->redirect_to( $this->admin_base_url() . '?page=ran-booster-settings#ran-booster-storage' );
 		}
 
 		$this->dashboard->set_secrets_storage_provisioning_result( $result );
@@ -533,7 +530,7 @@ class Dispatcher {
 				$this->respond_to_htmx_general_settings( $saved );
 			}
 			if ( $saved ) {
-				$this->redirect_to( admin_url( 'admin.php?page=ran-booster-settings&general_saved=1#ran-booster-general-heading' ) );
+				$this->redirect_to( $this->admin_base_url() . '?page=ran-booster-settings&general_saved=1#ran-booster-general-heading' );
 			}
 		}
 	}
@@ -557,7 +554,7 @@ class Dispatcher {
 		$this->dashboard->add_message(
 			new \WP_Error(
 				'ran_booster_storage_route_changed',
-				__( 'Storage controls have moved. Open Settings → Secure credential storage and submit a fresh form.', 'ran-booster' ) . ' <a href="' . esc_url( admin_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' ) ) . '">' . esc_html__( 'Open secure credential storage', 'ran-booster' ) . '</a>'
+				__( 'Storage controls have moved. Open Settings → Secure credential storage and submit a fresh form.', 'ran-booster' ) . ' <a href="' . esc_url( $this->admin_base_url() . '?page=ran-booster-settings#ran-booster-storage' ) . '">' . esc_html__( 'Open secure credential storage', 'ran-booster' ) . '</a>'
 			)
 		);
 		return false;
@@ -597,6 +594,17 @@ class Dispatcher {
 			};
 		} catch ( \Throwable $failure ) {
 			if ( $htmx_request ) {
+				BoosterLogger::log_exception(
+					'debug capture update failed',
+					$failure,
+					array(
+						'diagnostic_id' => 'ran_booster_debug_capture_unavailable',
+						'event'         => 'debug_capture_failed',
+						'operation'     => $operation,
+						'source'        => 'admin',
+						'step'          => 'debug_capture',
+					)
+				);
 				$this->respond_to_htmx_debug_capture(
 					null,
 					__( 'Booster could not update the temporary logging capture. No deployment was interrupted.', 'ran-booster' ),
@@ -626,10 +634,7 @@ class Dispatcher {
 			$this->respond_to_htmx_debug_capture( $message, null, 200 );
 		}
 
-		$admin_url = is_multisite()
-			? network_admin_url( 'admin.php' )
-			: admin_url( 'admin.php' );
-		$this->redirect_to( $admin_url . '?page=ran-booster&tab=troubleshooting&panel=logging' );
+		$this->redirect_to( $this->admin_base_url() . '?page=ran-booster&tab=troubleshooting&panel=logging' );
 	}
 
 	/** @param array<string,mixed> $request */
@@ -728,6 +733,10 @@ class Dispatcher {
 
 	protected function respond_to_htmx_expired_nonce( string $message, ?string $error_region_id = null ): never {
 		\RAN\Admin\Component\NonceField::respond_htmx_expired( $message, $error_region_id );
+	}
+
+	private function admin_base_url(): string {
+		return is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
 	}
 
 	private function is_htmx_request(): bool {

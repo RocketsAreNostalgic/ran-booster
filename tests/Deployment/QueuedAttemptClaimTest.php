@@ -15,10 +15,13 @@ use RAN\Deployment\DeploymentState;
 use RAN\Storage\Database;
 
 require_once __DIR__ . '/AttemptRepositoryDatabase.php';
+require_once __DIR__ . '/DeploymentCoordinatorWordPressFunctions.php';
 require_once __DIR__ . '/DeploymentWorkerPhpFunctions.php';
+require_once __DIR__ . '/WordPressWorkerWakeupCron.php';
 require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
-/** Claimed queued attempts that must finish before any package mutation. */
+/** Claimed queued attempts and synchronous manual wakeup handoffs. */
 final class QueuedAttemptClaimTest extends TestCase {
 
 	private AttemptRepositoryDatabase $database;
@@ -76,6 +79,116 @@ final class QueuedAttemptClaimTest extends TestCase {
 		$finished = $this->attempts->find_exact( $claimed->get_id() );
 		self::assertSame( DeploymentState::FAILED, $finished?->get_state() );
 		self::assertNull( $finished->safe_data()['mutation_started_at'] );
+	}
+
+	public function test_synchronous_manual_settlement_wakes_worker_for_webhook_queued_while_running(): void {
+		WordPressWorkerWakeupCron::reset();
+		$identifier                                = 'first/first.php';
+		$token                                     = 'gh:42:11111111-1111-4111-8111-111111111111';
+		$this->database->management[ $identifier ] = $token;
+		$this->database->management_rows[ $identifier ] = array(
+			'repository'             => 'owner/first',
+			'branch'                 => 'main',
+			'private'                => 0,
+			'credential_id'          => null,
+			'subdirectory'           => null,
+			'deployment_policy'      => 'automatic',
+			'source'                 => 'branch',
+			'source_revision'        => 1,
+			'provider'               => 'gh',
+			'provider_repository_id' => '42',
+		);
+
+		$plugin = $this->createStub( \RAN\Plugin::class );
+		$plugin->method( 'get_identifier' )->willReturn( $identifier );
+		$plugin->method( 'get_slug' )->willReturn( 'first' );
+		$plugin->method( 'get_repository' )->willReturn( new \RAN\ManagedRepository( 'gh', 'owner/first', '42', 'main' ) );
+		$plugin->method( 'get_branch' )->willReturn( 'main' );
+		$plugin->method( 'get_provider_code' )->willReturn( 'gh' );
+		$plugin->method( 'get_provider_repository_id' )->willReturn( '42' );
+		$plugin->method( 'get_private' )->willReturn( false );
+		$plugin->method( 'get_credential_id' )->willReturn( '' );
+		$plugin->method( 'get_subdirectory' )->willReturn( null );
+		$plugin->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::AUTOMATIC );
+		$plugin->method( 'get_source' )->willReturn( \RAN\PackageSource::BRANCH );
+		$plugin->method( 'get_source_revision' )->willReturn( 1 );
+		$plugin->method( 'get_adoption_token' )->willReturn( $token );
+		$plugins = $this->createStub( \RAN\Storage\PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $plugin );
+
+		$wakeup        = new \RAN\Deployment\WordPressWorkerWakeup( $this->attempts );
+		$queued_during = null;
+		$provider      = $this->createMock( \RAN\RepositoryProvider\RepositoryProvider::class );
+		$provider->method( 'get_metadata' )->willReturn( new \RAN\RepositoryProvider\ProviderMetadata( \RAN\RepositoryProvider\ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
+		$provider->method( 'get_provider_diagnostics' )->willReturn( $this->createStub( \RAN\RepositoryProvider\ProviderDiagnostics::class ) );
+		$provider->expects( self::once() )->method( 'prepare_archive' )->willReturnCallback(
+			function () use ( $identifier, $token, $wakeup, &$queued_during ): never {
+				// While the manual run is actively running, admit a webhook for the same package.
+				$queued_during = $this->attempts->admit_webhook_batch(
+					'gh',
+					'delivery-during-manual',
+					hash( 'sha256', 'delivery-during-manual' ),
+					array(
+						array(
+							'operation'               => 'update',
+							'package_type'            => 'plugin',
+							'provider_repository_id'  => '42',
+							'requested_ref'           => str_repeat( 'b', 40 ),
+							'package_source'          => 'branch',
+							'package_source_revision' => 1,
+							'request'                 => new DeploymentRequest( 'owner/first', null, false, 'main', 'first', null, DeploymentPolicy::AUTOMATIC, null, installed_identifier: $identifier, adoption_token: $token ),
+						),
+					)
+				)[0];
+				self::assertSame( 'not_required', $wakeup->request() );
+				self::assertSame( array(), WordPressWorkerWakeupCron::$events );
+
+				// Settle cleanly (non-needs_attention failure) so execute_manual() releases the running fence.
+				throw new \RuntimeException( 'temporary outage', 503 );
+			}
+		);
+
+		$coordinator = new \RAN\Deployment\DeploymentCoordinator(
+			$this->attempts,
+			$plugins,
+			$this->createStub( \RAN\Storage\ThemeRepository::class ),
+			new \RAN\RepositoryProvider\ProviderRegistry( array( $provider ) ),
+			$wakeup,
+			'/unreached-maintenance',
+			new \RAN\WordPress\WordPressUpdaterLock(),
+			source_guard: new \RAN\Storage\RepositorySourceGuard( $this->database, $this->createStub( Database::class ) )
+		);
+		$command     = \RAN\PackageOperation::from_input(
+			'update-plugin',
+			array(
+				'file'                            => $identifier,
+				'repository'                      => 'owner/first',
+				'expected_provider'               => 'gh',
+				'expected_repository'             => 'owner/first',
+				'expected_provider_repository_id' => '42',
+				'expected_branch'                 => 'main',
+				'expected_credential_id'          => '',
+				'expected_subdirectory'           => '',
+				'expected_private'                => '0',
+				'expected_package_slug'           => 'first',
+				'expected_deployment_policy'      => DeploymentPolicy::AUTOMATIC->value,
+				'expected_source'                 => \RAN\PackageSource::BRANCH->value,
+				'expected_adoption_token'         => $token,
+				'expected_source_revision'        => '1',
+			)
+		);
+
+		$result = $coordinator->execute_manual( $command );
+
+		self::assertSame( 'failed', $result['status'] );
+		self::assertSame( DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE, $result['outcome_code'] );
+		self::assertInstanceOf( DeploymentAttempt::class, $queued_during );
+		self::assertCount( 1, WordPressWorkerWakeupCron::$events );
+		self::assertSame( \RAN\Deployment\WordPressWorkerWakeup::HOOK, WordPressWorkerWakeupCron::$events[0]->hook );
+
+		$claimed = $this->attempts->claim_next();
+		self::assertNotNull( $claimed );
+		self::assertSame( $queued_during->get_id(), $claimed->get_id() );
 	}
 
 	private function queued_update(): DeploymentAttempt {

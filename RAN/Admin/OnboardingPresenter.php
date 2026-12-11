@@ -22,7 +22,7 @@ use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 use Throwable;
 
 /**
- * Builds Overview links from the allowlisted admin navigation.
+ * Builds the Onboarding panel and Overview dashboard payloads from allowlisted admin state.
  */
 final readonly class OnboardingPresenter {
 
@@ -150,15 +150,17 @@ final readonly class OnboardingPresenter {
 				$records        = array();
 				foreach ( $history['records'] as $record ) {
 					$operation       = is_string( $record['operation'] ?? null ) ? $record['operation'] : '';
+					$reason          = is_string( $record['reason'] ?? null ) ? $record['reason'] : null;
+					$status          = DeploymentOutcomeMessage::display_state( (string) ( $record['status'] ?? '' ), $reason );
 					$sort_at         = is_string( $record['sort_at'] ?? null ) ? $record['sort_at'] : '';
 					$formatted_time  = self::format_site_datetime( $sort_at );
 					$package_context = self::activity_package_context( $record, $package_lookup );
 					$records[]       = array(
 						'operation'       => $operation,
-						'operation_label' => self::operation_label( $operation ),
+						'operation_label' => self::activity_operation_label( $operation, $status, $reason ),
 						'package_name'    => $package_context['name'],
 						'package_url'     => $package_context['url'],
-						'status'          => DeploymentOutcomeMessage::display_state( (string) ( $record['status'] ?? '' ), is_string( $record['reason'] ?? null ) ? $record['reason'] : null ),
+						'status'          => $status,
 						'sort_at'         => $sort_at,
 						'time'            => $formatted_time['display'] ?? '',
 						'time_datetime'   => $formatted_time['datetime'],
@@ -723,6 +725,8 @@ final readonly class OnboardingPresenter {
 
 		return match ( $trimmed ) {
 			'install'             => __( 'Install', 'ran-booster' ),
+			'package.install'     => __( 'Install release', 'ran-booster' ),
+			'package.adopt'       => __( 'Adopt package', 'ran-booster' ),
 			'update',
 			'package.update'      => __( 'Update', 'ran-booster' ),
 			'deploy',
@@ -734,11 +738,12 @@ final readonly class OnboardingPresenter {
 			'diagnostics.run'     => __( 'Run diagnostics', 'ran-booster' ),
 			'addon.report'        => __( 'Add-on report', 'ran-booster' ),
 			'blueprint.export'    => __( 'Blueprint export', 'ran-booster' ),
+			'blueprint.apply'     => __( 'Blueprint apply', 'ran-booster' ),
 			'workflow.assessment' => __( 'Workflow assessment', 'ran-booster' ),
 			'webhook.upsert'      => __( 'Configure webhook', 'ran-booster' ),
 			'webhook.check'       => __( 'Check webhook', 'ran-booster' ),
 			'webhook.ping'        => __( 'Ping webhook', 'ran-booster' ),
-			'webhook.delete'      => __( 'Remove webhook', 'ran-booster' ),
+			'webhook.remove'      => __( 'Remove webhook', 'ran-booster' ),
 			'webhook.push'        => __( 'Webhook push', 'ran-booster' ),
 			'webhook.delivery'    => __( 'Webhook delivery', 'ran-booster' ),
 			default               => ucfirst( str_replace( array( '.', '_' ), ' ', $trimmed ) ),
@@ -800,8 +805,32 @@ final readonly class OnboardingPresenter {
 		);
 	}
 
+	/** Build a human-readable Recent Activity operation label, appending translated closed add-on failure reasons. */
+	private static function activity_operation_label( string $operation, string $status, ?string $reason ): string {
+		$label = self::operation_label( $operation );
+		if ( ActivityStore::ADDON_REPORT_PURPOSE === $operation && null !== $reason && in_array( $reason, ActivityStore::ADDON_REPORT_REASONS, true ) ) {
+			return sprintf(
+				/* translators: 1: activity name, 2: translated add-on failure reason. */
+				_x( '%1$s: %2$s', 'activity name and add-on failure reason', 'ran-booster' ),
+				$label,
+				DeploymentOutcomeMessage::for_activity( $status, $reason )
+			);
+		}
+
+		return $label;
+	}
+
+	/** Extract a validated add-on slug from bounded Activity facts JSON, failing closed to null. */
+	private static function validated_addon_slug( mixed $encoded_facts ): ?string {
+		$facts = is_string( $encoded_facts ) && strlen( $encoded_facts ) <= 4096 ? json_decode( $encoded_facts, true ) : null;
+
+		return is_array( $facts ) && is_string( $facts['addon_slug'] ?? null ) && ActivityStore::valid_addon_slug( $facts['addon_slug'] )
+			? $facts['addon_slug']
+			: null;
+	}
+
 	/**
-	 * Resolve a Recent Activity record's human-readable package name and edit URL, if it targets a package.
+	 * Resolve a Recent Activity record's human-readable package or add-on name and edit URL.
 	 *
 	 * @param array<string, mixed> $record
 	 * @param array{by_identity:array<string,array{name:string,url:?string}>,by_slug:array<string,array{name:string,url:?string}|null>} $lookup
@@ -810,6 +839,12 @@ final readonly class OnboardingPresenter {
 	private static function activity_package_context( array $record, array $lookup ): array {
 		$subject_type     = is_string( $record['subject_type'] ?? null ) ? $record['subject_type'] : '';
 		$subject_identity = is_string( $record['subject_identity'] ?? null ) ? trim( $record['subject_identity'] ) : '';
+		if ( 'site' === $subject_type && ActivityStore::ADDON_REPORT_PURPOSE === ( $record['operation'] ?? null ) ) {
+			return array(
+				'name' => self::validated_addon_slug( $record['facts'] ?? null ),
+				'url'  => null,
+			);
+		}
 		if ( ! in_array( $subject_type, array( 'plugin', 'theme' ), true ) || '' === $subject_identity ) {
 			return array(
 				'name' => null,

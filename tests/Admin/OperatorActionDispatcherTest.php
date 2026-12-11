@@ -37,6 +37,8 @@ require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState( false )]
 final class OperatorActionDispatcherTest extends TestCase {
+	use \RAN\Tests\Support\CapturesBoosterLog;
+
 	private OperatorDispatcherCoordinator $coordinator;
 	/** @var list<string> */
 	private array $capture_directories = array();
@@ -57,6 +59,7 @@ final class OperatorActionDispatcherTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
+		$this->stop_log_capture();
 		$_POST = array();
 		foreach ( $this->capture_directories as $directory ) {
 			foreach ( array( $directory . '/ran-booster-debug.php', $directory . '/ran-booster-debug.php.lock' ) as $path ) {
@@ -293,6 +296,73 @@ final class OperatorActionDispatcherTest extends TestCase {
 			self::assertStringNotContainsString( 'private-canary', $response->error );
 			self::assertSame( 500, $response->status );
 		}
+	}
+
+	public function test_htmx_debug_capture_failure_logs_exception_once_and_non_htmx_does_not_double_log(): void {
+		$capture = new TemporaryDebugCapture( '/missing/private-canary/secrets.json' );
+
+		$this->start_log_capture();
+		$dashboard = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'add_failure_message' );
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$_POST['_wpnonce']          = wp_create_nonce( 'ran-booster-manage-debug-capture' );
+		$_POST['ran_booster']       = array(
+			'action'    => 'manage-debug-capture',
+			'operation' => 'start',
+		);
+
+		try {
+			$this->htmx_dispatcher( $dashboard, $capture )->dispatch_post_requests();
+			self::fail( 'An HTMX capture failure must end after rendering its bounded region.' );
+		} catch ( HtmxDebugCaptureResponse $response ) {
+			self::assertSame( 500, $response->status );
+		}
+
+		$htmx_lines = $this->captured_log_lines();
+		$this->stop_log_capture();
+
+		self::assertCount( 1, $htmx_lines );
+		self::assertStringContainsString( '[ran-booster] debug capture update failed', $htmx_lines[0] );
+		self::assertStringContainsString( '"diagnostic_id":"ran_booster_debug_capture_unavailable"', $htmx_lines[0] );
+		self::assertStringContainsString( '"event":"debug_capture_failed"', $htmx_lines[0] );
+		self::assertStringContainsString( '"operation":"start"', $htmx_lines[0] );
+		self::assertStringContainsString( '"source":"admin"', $htmx_lines[0] );
+		self::assertStringContainsString( '"step":"debug_capture"', $htmx_lines[0] );
+		self::assertStringContainsString( '"exception_class":"RuntimeException"', $htmx_lines[0] );
+		self::assertStringContainsString( '"exception_code":"0"', $htmx_lines[0] );
+		self::assertStringNotContainsString( 'private-canary', $htmx_lines[0] );
+
+		unset( $_SERVER['HTTP_HX_REQUEST'] );
+		$this->start_log_capture();
+		$providers      = new ProviderRegistry();
+		$real_dashboard = new Dashboard(
+			$this->createStub( Database::class ),
+			$this->createStub( PluginRepository::class ),
+			$this->createStub( \RAN\Booster::class ),
+			$this->createStub( ThemeRepository::class ),
+			new \RAN\Admin\ProviderSettingsPresenter(
+				$providers,
+				new SecretsFile( null, array() ),
+				new \RAN\Storage\CredentialUsageReader()
+			),
+			new \RAN\Troubleshooting\TroubleshootingService(
+				$this->createStub( \RAN\Troubleshooting\LocalTroubleshootingService::class ),
+				$providers
+			)
+		);
+
+		$this->dispatcher( $real_dashboard, $capture )->dispatch_post_requests();
+
+		$non_htmx_lines = $this->captured_log_lines();
+		$this->stop_log_capture();
+
+		self::assertCount( 1, $non_htmx_lines, 'Non-HTMX failure must log once through Dashboard::add_failure_message() without double-logging.' );
+		self::assertStringContainsString( '[ran-booster] admin error notice emitted', $non_htmx_lines[0] );
+		self::assertStringContainsString( '"diagnostic_id":"ran_booster_debug_capture_unavailable"', $non_htmx_lines[0] );
+		self::assertStringContainsString( '"operation":"start"', $non_htmx_lines[0] );
+		self::assertStringContainsString( '"step":"debug_capture"', $non_htmx_lines[0] );
+		self::assertStringContainsString( '"exception_class":"RuntimeException"', $non_htmx_lines[0] );
+		self::assertStringNotContainsString( 'private-canary', $non_htmx_lines[0] );
 	}
 
 	public function test_htmx_diagnostics_refreshes_its_panel_and_only_toasts_an_all_pass_result(): void {

@@ -1,7 +1,7 @@
 <?php // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Included view bindings are supplied by the caller; declarations and hooks still require prefixes.
 
 /**
- * Shared server-rendered no-JS confirmation step for destructive provider actions.
+ * Shared server-rendered no-JS confirmation step for credential and webhook actions.
  *
  * @var array{
  *     kind: string,
@@ -10,6 +10,10 @@
  *     packages: list<array{type: string, identifier: string, display_name?: string, installed: bool, edit_url: ?string}>,
  *     replacement_options?: list<array{id: string, label: string}>,
  *     replacement_error?: string,
+ *     replacement_label?: string,
+ *     replacement_help?: string,
+ *     transfer_public_lookup?: array{label: string, help: string, checked: bool, error?: string},
+ *     confirm_intent?: 'danger'|'primary',
  *     can_confirm: bool,
  *     confirm_label: string,
  *     cancel_url: string,
@@ -30,6 +34,20 @@ if ( ! defined( 'WPINC' ) ) {
 $confirm_heading_id      = $is_repository_detail ? 'ran-booster-provider-heading' : 'ran-booster-confirm-action-heading';
 $replacement_options     = is_array( $confirm_action['replacement_options'] ?? null ) ? $confirm_action['replacement_options'] : array();
 $replacement_error       = is_string( $confirm_action['replacement_error'] ?? null ) ? $confirm_action['replacement_error'] : '';
+$replacement_label       = is_string( $confirm_action['replacement_label'] ?? null ) && '' !== $confirm_action['replacement_label']
+	? $confirm_action['replacement_label']
+	: __( 'Replacement credential (required)', 'ran-booster' );
+$replacement_help        = is_string( $confirm_action['replacement_help'] ?? null ) && '' !== $confirm_action['replacement_help']
+	? $confirm_action['replacement_help']
+	: __( 'All connected packages will switch to this selection before the deleted credential is removed.', 'ran-booster' );
+$transfer_public_lookup  = is_array( $confirm_action['transfer_public_lookup'] ?? null ) ? $confirm_action['transfer_public_lookup'] : null;
+$transfer_error          = is_array( $transfer_public_lookup ) && is_string( $transfer_public_lookup['error'] ?? null ) ? $transfer_public_lookup['error'] : '';
+$transfer_describedby    = '' !== $transfer_error
+	? 'ran-booster-confirm-action-transfer-error ran-booster-confirm-action-transfer-help'
+	: 'ran-booster-confirm-action-transfer-help';
+$confirm_button_classes  = 'primary' === ( $confirm_action['confirm_intent'] ?? 'danger' )
+	? \RAN\Admin\Component\ButtonClasses::primary()
+	: \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' );
 $replacement_describedby = '' !== $replacement_error
 	? 'ran-booster-confirm-action-replacement-error ran-booster-confirm-action-replacement-help'
 	: 'ran-booster-confirm-action-replacement-help';
@@ -80,8 +98,8 @@ $replacement_describedby = '' !== $replacement_error
 		if ( array() !== $replacement_options ) {
 			?>
 			<div class="ran-booster-credential-modal__field" data-ran-booster-confirm-replacement-field>
-				<label for="ran-booster-confirm-action-replacement"><?php esc_html_e( 'Replacement credential (required)', 'ran-booster' ); ?>
-					<select id="ran-booster-confirm-action-replacement" name="ran_booster[replacement_id]" aria-describedby="<?php echo esc_attr( $replacement_describedby ); ?>"<?php echo '' !== $replacement_error ? ' aria-invalid="true" autofocus' : ''; ?>>
+				<label for="ran-booster-confirm-action-replacement"><?php echo esc_html( $replacement_label ); ?>
+					<select id="ran-booster-confirm-action-replacement" name="ran_booster[replacement_id]" required aria-describedby="<?php echo esc_attr( $replacement_describedby ); ?>"<?php echo '' !== $replacement_error ? ' aria-invalid="true" autofocus' : ''; ?>>
 						<option value=""><?php esc_html_e( 'Choose a replacement', 'ran-booster' ); ?></option>
 						<?php foreach ( $replacement_options as $replacement_option ) { ?>
 							<option value="<?php echo esc_attr( $replacement_option['id'] ); ?>"><?php echo esc_html( $replacement_option['label'] ); ?></option>
@@ -89,12 +107,21 @@ $replacement_describedby = '' !== $replacement_error
 					</select>
 				</label>
 				<p id="ran-booster-confirm-action-replacement-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="replacement_id"<?php echo '' !== $replacement_error ? '' : ' hidden'; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php echo esc_html( $replacement_error ); ?></span></p>
-				<span id="ran-booster-confirm-action-replacement-help" class="description"><?php esc_html_e( 'All connected packages will switch to this selection before the deleted credential is removed.', 'ran-booster' ); ?></span>
+				<span id="ran-booster-confirm-action-replacement-help" class="description"><?php echo esc_html( $replacement_help ); ?></span>
+			</div>
+			<?php
+		}
+		if ( null !== $transfer_public_lookup ) {
+			?>
+			<div class="ran-booster-credential-modal__field" data-ran-booster-confirm-transfer-field>
+				<label><input id="ran-booster-confirm-action-transfer" type="checkbox" name="ran_booster[transfer_public_lookup]" value="1" <?php checked( ! empty( $transfer_public_lookup['checked'] ) ); ?> aria-describedby="<?php echo esc_attr( $transfer_describedby ); ?>"<?php echo '' !== $transfer_error ? ' aria-invalid="true"' . ( '' === $replacement_error ? ' autofocus' : '' ) : ''; ?>> <?php echo esc_html( $transfer_public_lookup['label'] ); ?></label>
+				<p id="ran-booster-confirm-action-transfer-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-field-error="transfer_public_lookup"<?php echo '' !== $transfer_error ? '' : ' hidden'; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span><?php echo esc_html( $transfer_error ); ?></span></p>
+				<span id="ran-booster-confirm-action-transfer-help" class="description"><?php echo esc_html( $transfer_public_lookup['help'] ); ?></span>
 			</div>
 		<?php } ?>
 		<div class="ran-booster-confirm-action__actions">
 			<a href="<?php echo esc_url( $confirm_action['cancel_url'] ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', false, true ) ); ?>" data-ran-booster-confirm-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></a>
-			<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) ); ?>" data-ran-booster-confirm-submit<?php disabled( ! $confirm_action['can_confirm'] ); ?>><?php echo esc_html( $confirm_action['confirm_label'] ); ?></button>
+			<button type="submit" class="<?php echo esc_attr( $confirm_button_classes ); ?>" data-ran-booster-confirm-submit<?php disabled( ! $confirm_action['can_confirm'] ); ?>><?php echo esc_html( $confirm_action['confirm_label'] ); ?></button>
 		</div>
 	</form>
 </section>

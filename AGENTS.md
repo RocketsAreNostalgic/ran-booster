@@ -103,13 +103,16 @@ unrelated work.
 
 - **Current-truth docs:** Edit docs in place to describe current truth; never append `#NNN` patch
   logs, lane assessments, or characterization dumps into `docs/`.
-- **Inline comments (applied as files are touched; no bulk cosmetic sweeps):**
+- **Inline comments (touched-file rule):** Whenever you touch a file, add missing file
+  preambles/docblocks on that file and any modified public/substantive symbols, and update stale
+  ones; no bulk cosmetic sweeps across untouched files.
   - **PHP (`RAN/`):** Crisp 1-sentence intent + invariant summary on public contracts
     (`RAN\RepositoryProvider\*`, `RAN\Extension\*`, `RAN\AddOn\*`, `AdminAddOnTab`) and substantive
-    orchestrators/services; `@param`/`@return` only when narrowing beyond native PHP 8.2 types
+    orchestrators/services; `@param`/`@return` only when narrowing beyond native PHP 8.3 types
     (PHPStan shapes/generics, keeping `ran/coding-standards` WPCS spacing — never restating
-    `string`/`bool`/`void`); explicit `@throws` on boundary methods callers catch; skip boilerplate
-    on tiny DTOs/enums/private helpers.
+    `string`/`bool`/`void`); explicit `@throws` on boundary methods callers catch; skip redundant
+    `@var`/`@inheritDoc` boilerplate where PHP 8.3 typed class constants or `#[Override]` already
+    carry the contract, and skip boilerplate on tiny DTOs/enums/private helpers.
   - **JS (`assets/*.js`, surviving post-HTMX modules only):** Brief module-header comment stating
     ownership and DOM/event contract, plus JSDoc on shared/exported helpers where parameter or
     payload shapes aren't obvious (skip boilerplate on inline handlers and retiring pre-HTMX state

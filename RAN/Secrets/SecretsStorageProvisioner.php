@@ -56,8 +56,14 @@ class SecretsStorageProvisioner {
 			);
 		}
 		if ( is_string( $configured ) ) {
-			$source       = $this->configured_path_source( $configured );
-			$path_is_safe = $this->validate_configured_candidate( $configured, SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL === $source );
+			$source             = $this->configured_path_source( $configured );
+			$verified_automatic = SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC === $source
+				&& $this->has_verified_automatic_definition( $configured );
+			$path_is_safe       = $this->validate_configured_candidate(
+				$configured,
+				SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL === $source,
+				$verified_automatic
+			);
 			if ( ! $path_is_safe ) {
 				return SecretsStorageProvisioningResult::storage_needs_attention(
 					$configured,
@@ -475,6 +481,22 @@ class SecretsStorageProvisioner {
 	}
 
 	/**
+	 * Report whether the selected wp-config.php contains Booster's exclusive unmodified
+	 * automatic definition for the configured path.
+	 *
+	 * @internal
+	 */
+	public function has_verified_automatic_definition( string $configured ): bool {
+		try {
+			$config = $this->loaded_wp_config_path( true );
+
+			return null !== $config && $this->writer->has_exclusive_owned_definition( $config, $configured );
+		} catch ( Throwable ) {
+			return false;
+		}
+	}
+
+	/**
 	 * @param list<array{directory:string,code:string,reason:string,component:string|null}>|null $discarded
 	 * @param-out list<array{directory:string,code:string,reason:string,component:string|null}> $discarded
 	 */
@@ -484,18 +506,28 @@ class SecretsStorageProvisioner {
 			$this->content_directory(),
 			$this->plugin_directory(),
 			$this->document_root(),
-			$discarded
+			$discarded,
+			$this->extra_unsafe_boundaries()
 		);
 	}
 
-	protected function validate_configured_candidate( string $candidate, bool $operator_configured = false ): bool {
+	/**
+	 * Validate a configured or newly provisioned secrets path against runtime boundaries.
+	 */
+	protected function validate_configured_candidate(
+		string $candidate,
+		bool $operator_configured = false,
+		bool $verified_automatic = false
+	): bool {
 		return $this->resolver->validate_configured(
 			$candidate,
 			$this->wordpress_root(),
 			$this->content_directory(),
 			$this->plugin_directory(),
 			$this->document_root(),
-			$operator_configured
+			$operator_configured,
+			$verified_automatic,
+			$this->extra_unsafe_boundaries()
 		);
 	}
 
@@ -561,6 +593,33 @@ class SecretsStorageProvisioner {
 		$path = realpath( dirname( __DIR__, 2 ) );
 
 		return false === $path ? dirname( __DIR__, 2 ) : $path;
+	}
+
+	/**
+	 * Return the canonical WordPress plugins root when defined as an existing directory.
+	 */
+	protected function plugins_directory(): ?string {
+		$plugins_dir = defined( 'WP_PLUGIN_DIR' ) && is_string( constant( 'WP_PLUGIN_DIR' ) )
+			? constant( 'WP_PLUGIN_DIR' )
+			: null;
+		if ( ! is_string( $plugins_dir ) || '' === trim( $plugins_dir ) ) {
+			return null;
+		}
+
+		$canonical = realpath( $plugins_dir );
+
+		return false !== $canonical && is_dir( $canonical ) ? $canonical : null;
+	}
+
+	/**
+	 * Return additional site-level unsafe boundary directories such as a relocated WP_PLUGIN_DIR.
+	 *
+	 * @return list<string>
+	 */
+	private function extra_unsafe_boundaries(): array {
+		$plugins_dir = $this->plugins_directory();
+
+		return null === $plugins_dir ? array() : array( $plugins_dir );
 	}
 
 	protected function document_root(): ?string {
@@ -741,7 +800,8 @@ class SecretsStorageProvisioner {
 			$this->wordpress_root(),
 			$this->content_directory(),
 			$this->plugin_directory(),
-			$this->document_root()
+			$this->document_root(),
+			$this->extra_unsafe_boundaries()
 		);
 	}
 
@@ -755,13 +815,7 @@ class SecretsStorageProvisioner {
 			return false;
 		}
 
-		try {
-			$config = $this->loaded_wp_config_path( true );
-
-			return null !== $config && $this->writer->has_exclusive_owned_definition( $config, $current );
-		} catch ( Throwable ) {
-			return false;
-		}
+		return $this->has_verified_automatic_definition( $current );
 	}
 
 	private function automatic_storage_base( string $current ): ?string {

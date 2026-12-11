@@ -86,6 +86,33 @@ final class PackageReinstallViewTest extends TestCase {
 		}
 	}
 
+	public function test_working_copy_disables_reinstall_and_points_to_shared_reason_line(): void {
+		$settings_url                      = 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=demo/demo.php';
+		$deployment_policy                 = 'manual';
+		$package_mutation_available        = true;
+		$provider_unavailable              = false;
+		$branch_repository_changed_blocked = false;
+		$package_working_copy              = true;
+		$working_copy_reason_id            = 'ran-booster-working-copy-reason';
+		$saved_branch_value                = 'main';
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/reinstall.php';
+		$html = (string) ob_get_clean();
+
+		$reason = \RAN\Admin\PackagePagePresenter::working_copy_disabled_reason();
+		$tag    = preg_match( '/<button\b[^>]*data-ran-booster-settings-reinstall[^>]*>/s', $html, $matches ) ? $matches[0] : '';
+		self::assertNotSame( '', $tag );
+		self::assertSame( 1, preg_match( '/\sdisabled(\s|>)/', $tag ) );
+		self::assertStringContainsString( 'aria-disabled="true"', $tag );
+		self::assertStringContainsString( 'aria-describedby="ran-booster-working-copy-reason"', $tag );
+		self::assertStringContainsString( 'data-ran-booster-working-copy="1"', $tag );
+		self::assertStringContainsString( 'data-ran-booster-reinstall-capable="0"', $tag );
+		self::assertStringContainsString( 'data-update-can-run="0"', $tag );
+		self::assertStringContainsString( 'title="' . $reason . '"', $tag );
+		self::assertStringContainsString( 'role="tooltip" hidden>' . $reason . '</span>', $html );
+	}
+
 	private static function render_reinstall(
 		string $url,
 		string $policy,

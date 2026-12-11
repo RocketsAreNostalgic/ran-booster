@@ -22,6 +22,7 @@ require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
 require_once __DIR__ . '/../Activity/ActivityConnection.php';
 
+/** Contracts for OnboardingPresenter Overview inventory, Recent Activity, and attention payloads. */
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState( false )]
 final class OverviewPresenterTest extends TestCase {
@@ -323,6 +324,10 @@ final class OverviewPresenterTest extends TestCase {
 			self::assertSame( 'Deploy', OnboardingPresenter::operation_label( 'branch.deploy' ) );
 			self::assertSame( 'Deploy', OnboardingPresenter::operation_label( 'webhook.deploy' ) );
 			self::assertSame( 'Update', OnboardingPresenter::operation_label( 'package.update' ) );
+			self::assertSame( 'Configure webhook', OnboardingPresenter::operation_label( 'webhook.upsert' ) );
+			self::assertSame( 'Check webhook', OnboardingPresenter::operation_label( 'webhook.check' ) );
+			self::assertSame( 'Ping webhook', OnboardingPresenter::operation_label( 'webhook.ping' ) );
+			self::assertSame( 'Remove webhook', OnboardingPresenter::operation_label( 'webhook.remove' ) );
 			self::assertSame( 'Custom sync step', OnboardingPresenter::operation_label( 'custom.sync_step' ) );
 		} finally {
 			unset(
@@ -332,6 +337,70 @@ final class OverviewPresenterTest extends TestCase {
 				$GLOBALS['ran_booster_package_view_multisite']
 			);
 		}
+	}
+
+	public function test_recent_activity_distinguishes_addon_failure_reports_and_fails_closed_on_invalid_fields(): void {
+		$connection                              = new ActivityConnection();
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$connection->read_results                = array(
+			array(
+				(object) array(
+					'operation'        => 'addon.report',
+					'subject_type'     => 'site',
+					'subject_identity' => 'site',
+					'status'           => 'failed',
+					'reason'           => 'addon.source_tables_missing',
+					'facts'            => '{"addon_slug":"wp-pusher-migrator","reason":"addon.source_tables_missing"}',
+					'sort_at'          => '2026-12-07 10:15:10',
+				),
+				(object) array(
+					'operation'        => 'addon.report',
+					'subject_type'     => 'site',
+					'subject_identity' => 'site',
+					'status'           => 'failed',
+					'reason'           => 'addon.source_read_failed',
+					'facts'            => '{"addon_slug":"wp-pusher-migrator","error_code":1146,"reason":"addon.source_read_failed"}',
+					'sort_at'          => '2026-12-07 10:15:42',
+				),
+				(object) array(
+					'operation'        => 'addon.report',
+					'subject_type'     => 'site',
+					'subject_identity' => 'site',
+					'status'           => 'failed',
+					'reason'           => 'addon.source_tables_missing',
+					'facts'            => '{"addon_slug":"other-first-party-addon","reason":"addon.source_tables_missing"}',
+					'sort_at'          => '2026-12-07 10:15:50',
+				),
+				(object) array(
+					'operation'        => 'addon.report',
+					'subject_type'     => 'site',
+					'subject_identity' => 'site',
+					'status'           => 'failed',
+					'reason'           => 'unrecognized_raw_reason',
+					'facts'            => '{"addon_slug":"Bad <Slug>"}',
+					'sort_at'          => '2026-12-07 10:15:55',
+				),
+			),
+		);
+
+		$records = $this->present( $this->plugins( array() ), $this->themes( array() ), new ActivityStore( $connection ) )['activity']['records'];
+
+		self::assertCount( 4, $records );
+		self::assertSame( 'wp-pusher-migrator', $records[0]['package_name'] );
+		self::assertNull( $records[0]['package_url'] );
+		self::assertSame( 'Add-on report: The add-on could not find the expected source plugin database tables.', $records[0]['operation_label'] );
+
+		self::assertSame( 'wp-pusher-migrator', $records[1]['package_name'] );
+		self::assertSame( 'Add-on report: The add-on encountered a database error while reading source plugin records.', $records[1]['operation_label'] );
+
+		self::assertSame( 'other-first-party-addon', $records[2]['package_name'] );
+		self::assertSame( 'Add-on report: The add-on could not find the expected source plugin database tables.', $records[2]['operation_label'] );
+
+		self::assertNotSame( $records[0]['operation_label'], $records[1]['operation_label'] );
+		self::assertNotSame( $records[0]['package_name'], $records[2]['package_name'] );
+
+		self::assertNull( $records[3]['package_name'] );
+		self::assertSame( 'Add-on report', $records[3]['operation_label'] );
 	}
 
 	public function test_recent_activity_shows_a_run_the_pause_refused_as_skipped(): void {
@@ -976,5 +1045,83 @@ final class OverviewPresenterTest extends TestCase {
 			);
 		}
 		return ( new OnboardingPresenter() )->build_overview( $tabs, '/install-plugin', '/install-theme', $plugins, $themes, $activity, array( 'ready' => true ), array(), $credentials, $paused_counts );
+	}
+
+	public function test_recent_activity_labels_adoption_release_install_and_blueprint_apply_with_package_context(): void {
+		self::assertSame( 'Adopt package', OnboardingPresenter::operation_label( 'package.adopt' ) );
+		self::assertSame( 'Install release', OnboardingPresenter::operation_label( 'package.install' ) );
+		self::assertSame( 'Blueprint apply', OnboardingPresenter::operation_label( 'blueprint.apply' ) );
+
+		$plugin                                  = Plugin::from_wp_array(
+			'alpha/alpha.php',
+			array(
+				'Name'        => 'Alpha Plugin',
+				'PluginURI'   => '',
+				'Version'     => '1.0.0',
+				'Description' => '',
+				'Author'      => '',
+				'AuthorURI'   => '',
+				'TextDomain'  => '',
+				'DomainPath'  => '',
+				'Network'     => false,
+				'Title'       => 'Alpha Plugin',
+				'AuthorName'  => '',
+			)
+		);
+		$connection                              = new ActivityConnection();
+		$connection->read_results                = array(
+			array(
+				(object) array(
+					'id'               => 3,
+					'operation'        => 'package.adopt',
+					'status'           => 'succeeded',
+					'reason'           => 'package_adopted',
+					'subject_type'     => 'plugin',
+					'subject_identity' => 'alpha/alpha.php',
+					'sort_at'          => '2026-12-11 14:00:00',
+					'facts'            => '{}',
+				),
+				(object) array(
+					'id'               => 2,
+					'operation'        => 'package.install',
+					'status'           => 'succeeded',
+					'reason'           => 'package_installed',
+					'subject_type'     => 'plugin',
+					'subject_identity' => 'alpha/alpha.php',
+					'sort_at'          => '2026-12-11 13:55:00',
+					'facts'            => '{}',
+				),
+				(object) array(
+					'id'               => 1,
+					'operation'        => 'blueprint.apply',
+					'status'           => 'incomplete',
+					'reason'           => '',
+					'subject_type'     => 'theme',
+					'subject_identity' => 'missing-theme',
+					'sort_at'          => '2026-12-11 13:50:00',
+					'facts'            => '{}',
+				),
+			),
+		);
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		try {
+			$overview = $this->present( $this->plugins( array( $plugin ) ), $this->themes( array() ), new ActivityStore( $connection ) );
+			self::assertTrue( $overview['activity']['available'] );
+			$records = $overview['activity']['records'];
+			self::assertCount( 3, $records );
+			self::assertSame( 'Adopt package', $records[0]['operation_label'] );
+			self::assertSame( 'Alpha Plugin', $records[0]['package_name'] );
+			self::assertNotNull( $records[0]['package_url'] );
+			self::assertSame( 'succeeded', $records[0]['status'] );
+			self::assertSame( '2026-12-11T14:00:00Z', $records[0]['time_datetime'] );
+			self::assertSame( 'Install release', $records[1]['operation_label'] );
+			self::assertSame( 'Alpha Plugin', $records[1]['package_name'] );
+			self::assertSame( 'Blueprint apply', $records[2]['operation_label'] );
+			self::assertSame( 'missing-theme', $records[2]['package_name'] );
+			self::assertNull( $records[2]['package_url'] );
+			self::assertSame( 'incomplete', $records[2]['status'] );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
 	}
 }

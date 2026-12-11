@@ -1199,7 +1199,7 @@ final readonly class PortabilityController {
 			$row['credential'] = array(
 				'choices'      => $this->credential_choices( $item->package->provider, $provider_list ),
 				'selected_id'  => $selected_credential_id,
-				'settings_url' => ProviderTabLinks::link( $this->links, admin_url( 'admin.php' ), $item->package->provider, '&view=credentials' ),
+				'settings_url' => ProviderTabLinks::link( $this->links, $this->admin_base_url(), $item->package->provider, '&view=credentials' ),
 			);
 		}
 
@@ -1353,7 +1353,7 @@ final readonly class PortabilityController {
 				'label'          => $credential->label,
 				'kind'           => $credential->kind,
 				'kind_label'     => is_string( $kind_labels[ $credential->kind ] ?? null ) ? $kind_labels[ $credential->kind ] : $credential->kind,
-				'settings_url'   => ProviderTabLinks::link( $this->links, admin_url( 'admin.php' ), $credential->provider, '&view=credentials' ),
+				'settings_url'   => ProviderTabLinks::link( $this->links, $this->admin_base_url(), $credential->provider, '&view=credentials' ),
 			);
 			if ( $credential->public_lookup ) {
 				// A dual-use credential also gets this card; its decision is separate from the package decision.
@@ -1432,5 +1432,9 @@ final readonly class PortabilityController {
 		}
 
 		return null;
+	}
+
+	private function admin_base_url(): string {
+		return is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
 	}
 }

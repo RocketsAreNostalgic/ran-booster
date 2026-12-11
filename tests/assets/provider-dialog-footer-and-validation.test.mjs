@@ -7,6 +7,10 @@ const dialogSource = fs.readFileSync(
 	new URL('../../assets/ran-booster-dialog.js', import.meta.url),
 	'utf8'
 );
+const announceSource = fs.readFileSync(
+	new URL('../../assets/ran-booster-announce.js', import.meta.url),
+	'utf8'
+);
 const secureInputsSource = fs.readFileSync(
 	new URL('../../assets/ran-booster-secure-inputs.js', import.meta.url),
 	'utf8'
@@ -366,6 +370,7 @@ function createHarness({
 	replacementOptions = [],
 	storageSetupNote = false,
 	manualServerError = '',
+	withManualSetup = false,
 } = {}) {
 	const doc = new EventTarget();
 	doc.readyState = 'complete';
@@ -633,6 +638,28 @@ function createHarness({
 		'data-id': 'cred_1',
 		'data-label': 'Existing key',
 		'data-kind': 'token',
+		'data-expires-on': '2026-05-01',
+		'data-provider-expires-on': '2026-06-01',
+		'data-self-destruct': '1',
+		'data-destroy-on': '2026-05-01',
+	});
+	const accessReplaceTrigger = el('a', {
+		href: 'https://example.test/wp-admin/admin.php?replace_credential=cred_1&require_secret=1',
+		class: 'ran-booster-open-credential-modal',
+		'data-modal': 'access',
+		'data-require-secret': '1',
+		'data-id': 'cred_1',
+		'data-label': 'Existing key',
+		'data-kind': 'token',
+		'data-expires-on': '2026-05-01',
+		'data-provider-expires-on': '2026-06-01',
+		'data-self-destruct': '1',
+		'data-destroy-on': '2026-05-01',
+	});
+	const accessRequireSecretInput = el('input', {
+		type: 'hidden',
+		name: 'ran_booster[require_secret]',
+		value: '',
 	});
 	const accessStorageSetupNote = storageSetupNote
 		? el('p', {
@@ -647,6 +674,7 @@ function createHarness({
 		[
 			accessError,
 			el('input', { type: 'hidden', name: 'ran_booster[id]', value: '' }),
+			accessRequireSecretInput,
 			accessLabelInput,
 			accessLabelError,
 			el('p', { 'data-credential-native-help': '' }),
@@ -702,6 +730,15 @@ function createHarness({
 		'data-usage-total': '2',
 		'data-usage-listed': '0',
 		'data-public-lookup-default': '0',
+	});
+	const deleteInUsePublicTrigger = el('a', {
+		href: 'https://example.test/confirm-delete-public',
+		class: 'ran-booster-open-delete-credential-modal',
+		'data-id': 'cred_2',
+		'data-label': 'In-use default key',
+		'data-usage-total': '2',
+		'data-usage-listed': '0',
+		'data-public-lookup-default': '1',
 	});
 	const deleteCancel = el('button', {
 		type: 'button',
@@ -765,6 +802,29 @@ function createHarness({
 			el('span', { id: 'ran-booster-delete-access-replacement-help' }),
 		]
 	);
+	const deletePublicTransferInput = el('input', {
+		id: 'ran-booster-delete-access-transfer-public-lookup',
+		type: 'checkbox',
+		name: 'ran_booster[transfer_public_lookup]',
+		value: '1',
+		checked: true,
+		disabled: true,
+		'data-delete-credential-public-transfer-input': '',
+	});
+	const deletePublicTransferField = el(
+		'div',
+		{
+			class: 'ran-booster-credential-modal__field',
+			'data-delete-credential-public-transfer': '',
+			hidden: true,
+		},
+		[deletePublicTransferInput]
+	);
+	const deletePublicDefaultMessage = el('p', {
+		'data-delete-credential-public-default': '',
+		text: 'This credential is the default for public repository lookup.',
+		hidden: true,
+	});
 	const deleteForm = el(
 		'form',
 		{ id: 'ran-booster-delete-access-profile-form', novalidate: '' },
@@ -786,11 +846,8 @@ function createHarness({
 				el('div', { 'data-delete-credential-package-list': '' }),
 			]),
 			deleteReplacementField,
-			el('p', {
-				'data-delete-credential-public-default': '',
-				text: 'This credential is the default for public repository lookup.',
-				hidden: true,
-			}),
+			deletePublicTransferField,
+			deletePublicDefaultMessage,
 			el(
 				'div',
 				{ id: 'ran-booster-delete-access-profile-error', hidden: true },
@@ -816,6 +873,153 @@ function createHarness({
 				text: 'Delete repository credential?',
 			}),
 			deleteForm,
+		]
+	);
+
+	// Swap consumers dialog
+	const swapTrigger = el('a', {
+		href: 'https://example.test/confirm-swap',
+		class: 'ran-booster-open-swap-credential-modal',
+		'data-id': 'cred_2',
+		'data-label': 'Expired key',
+		'data-usage-total': '2',
+		'data-usage-listed': '0',
+		'data-public-lookup-default': '1',
+	});
+	const swapPublicOnlyTrigger = el('a', {
+		href: 'https://example.test/confirm-swap-public',
+		class: 'ran-booster-open-swap-credential-modal',
+		'data-id': 'cred_2',
+		'data-label': 'Lookup key',
+		'data-usage-total': '0',
+		'data-usage-listed': '0',
+		'data-public-lookup-default': '1',
+	});
+	const swapCancel = el('button', {
+		type: 'button',
+		'data-swap-credential-cancel': '',
+		text: 'Cancel',
+	});
+	const swapConfirm = el('button', {
+		type: 'submit',
+		form: 'ran-booster-swap-access-profile-form',
+		'data-swap-credential-confirm': '',
+		text: 'Swap consumers',
+	});
+	const swapFooter = el(
+		'div',
+		{
+			class: 'ran-booster-credential-modal__actions',
+			'data-dialog-footer': '',
+		},
+		[swapCancel, swapConfirm]
+	);
+	const swapReplacementSelect = el(
+		'select',
+		{
+			id: 'ran-booster-swap-access-replacement',
+			name: 'ran_booster[replacement_id]',
+			'data-swap-credential-replacement': '',
+			'data-error-target': 'ran-booster-swap-access-replacement-error',
+			'aria-describedby': 'ran-booster-swap-access-replacement-help',
+		},
+		[
+			el('option', { value: '', text: 'Choose a replacement' }),
+			...replacementOptions.map((option) =>
+				el('option', { value: option.id, text: option.label })
+			),
+		]
+	);
+	const swapReplacementError = el(
+		'p',
+		{
+			id: 'ran-booster-swap-access-replacement-error',
+			class: 'ran-wp-ui-validity-indicator is-invalid',
+			hidden: true,
+		},
+		[el('span')]
+	);
+	const swapTransferInput = el('input', {
+		id: 'ran-booster-swap-access-transfer-public-lookup',
+		type: 'checkbox',
+		name: 'ran_booster[transfer_public_lookup]',
+		value: '1',
+		checked: true,
+		disabled: true,
+		'data-swap-credential-public-transfer-input': '',
+	});
+	const swapTransferField = el(
+		'div',
+		{
+			class: 'ran-booster-credential-modal__field',
+			'data-swap-credential-public-transfer': '',
+			hidden: true,
+		},
+		[swapTransferInput]
+	);
+	const swapPublicOnlyNote = el('p', {
+		'data-swap-credential-public-only': '',
+		hidden: true,
+	});
+	const swapError = el(
+		'div',
+		{
+			id: 'ran-booster-swap-access-profile-error',
+			tabindex: '-1',
+			hidden: true,
+		},
+		[
+			el('div', { 'data-ran-booster-ui-notice-content': '' }, [
+				el('p', { 'data-ran-booster-ui-notice-primary': '' }),
+			]),
+		]
+	);
+	const swapForm = el(
+		'form',
+		{ id: 'ran-booster-swap-access-profile-form', novalidate: '' },
+		[
+			el('input', { type: 'hidden', name: 'ran_booster[id]', value: '' }),
+			el('p', { id: 'ran-booster-swap-access-modal-description' }, [
+				el('strong', { 'data-swap-credential-label': '' }),
+			]),
+			el('p', { 'data-swap-credential-in-use': '', hidden: true }),
+			el(
+				'section',
+				{
+					'data-swap-credential-packages': '',
+					'aria-labelledby':
+						'ran-booster-swap-credential-packages-title',
+					hidden: true,
+				},
+				[el('div', { 'data-swap-credential-package-list': '' })]
+			),
+			swapReplacementSelect,
+			swapReplacementError,
+			el('span', {
+				id: 'ran-booster-swap-access-replacement-help',
+				'data-swap-credential-replacement-help': '',
+				'data-packages-message': 'Packages message',
+				'data-public-only-message': 'Public only message',
+			}),
+			swapTransferField,
+			swapPublicOnlyNote,
+			swapError,
+			swapFooter,
+		]
+	);
+	const swapModal = el(
+		'div',
+		{
+			id: 'ran-booster-swap-access-modal',
+			'data-credential-swap-modal': '',
+			hidden: true,
+		},
+		[
+			el('h2', {
+				class: 'ran-booster-dialog__title',
+				text: 'Swap credential consumers',
+			}),
+			swapForm,
 		]
 	);
 
@@ -866,7 +1070,12 @@ function createHarness({
 		: null;
 	const webhookError = el(
 		'div',
-		{ id: 'ran-booster-webhook-profile-error', hidden: true },
+		{
+			id: 'ran-booster-webhook-profile-error',
+			'data-ran-booster-admin-mutation-error': '',
+			tabindex: '-1',
+			hidden: true,
+		},
 		[
 			el('div', { 'data-ran-booster-ui-notice-content': '' }, [
 				el('p', { 'data-ran-booster-ui-notice-primary': '' }),
@@ -1024,7 +1233,9 @@ function createHarness({
 	let manualErrorPrimary = null;
 	let manualCloseButton = null;
 	let manualCancelButton = null;
-	if (manualServerError) {
+	let manualForm = null;
+	let manualSecretInput = null;
+	if (manualServerError || withManualSetup) {
 		manualOpenButton = el('button', {
 			type: 'button',
 			'data-ran-booster-manual-setup-open': '',
@@ -1038,11 +1249,10 @@ function createHarness({
 			'div',
 			{
 				id: 'ran-booster-manual-webhook-profile-error',
-				'data-fallback-error-id':
-					'ran-booster-manual-webhook-profile-error',
 				'data-ran-booster-admin-mutation-error': '',
-				role: 'alert',
-				hidden: false,
+				...(manualServerError ? { role: 'alert' } : {}),
+				tabindex: '-1',
+				hidden: !manualServerError,
 			},
 			[manualErrorPrimary]
 		);
@@ -1063,7 +1273,7 @@ function createHarness({
 				}),
 			]
 		);
-		const manualSecretInput = el('input', {
+		manualSecretInput = el('input', {
 			type: 'password',
 			name: 'ran_booster[secret]',
 			'data-webhook-secret-input': '',
@@ -1100,14 +1310,21 @@ function createHarness({
 				el('div', { 'data-ran-booster-manual-secret-actions': '' }),
 			]
 		);
-		const manualForm = el(
+		manualForm = el(
 			'form',
 			{
 				id: 'ran-booster-manual-webhook-secret-form',
 				'data-ran-booster-manual-secret-form': '',
+				'data-ran-booster-error-target':
+					'#ran-booster-manual-webhook-profile-error',
 			},
 			[
 				manualErrorRegion,
+				el('input', {
+					type: 'hidden',
+					name: 'ran_booster[form_source]',
+					value: 'manual_setup',
+				}),
 				el('input', {
 					type: 'hidden',
 					'data-ran-booster-manual-secret-id': '',
@@ -1172,10 +1389,15 @@ function createHarness({
 	region.append(
 		accessTrigger,
 		accessEditTrigger,
+		accessReplaceTrigger,
 		accessEditor,
 		deleteTrigger,
 		deleteBlockedTrigger,
+		deleteInUsePublicTrigger,
 		deleteModal,
+		swapTrigger,
+		swapPublicOnlyTrigger,
+		swapModal,
 		webhookTrigger,
 		webhookEditTrigger,
 		webhookUnusedEditTrigger,
@@ -1183,6 +1405,12 @@ function createHarness({
 	);
 	doc.body.appendChild(region);
 
+	const announcements = [];
+	window.wp.a11y = {
+		speak: (text, politeness) => {
+			announcements.push({ text, politeness });
+		},
+	};
 	const context = {
 		window,
 		document: doc,
@@ -1193,6 +1421,7 @@ function createHarness({
 		Event,
 		queueMicrotask,
 	};
+	vm.runInNewContext(announceSource, context);
 	if (withDialogRuntime) {
 		vm.runInNewContext(dialogSource, context);
 	}
@@ -1201,9 +1430,14 @@ function createHarness({
 	return {
 		doc,
 		window,
+		region,
+		el,
+		announcements,
 		renderRecord,
 		accessTrigger,
 		accessEditTrigger,
+		accessReplaceTrigger,
+		accessRequireSecretInput,
 		accessStorageSetupNote,
 		accessEditor,
 		accessForm,
@@ -1220,14 +1454,31 @@ function createHarness({
 		accessSecretError,
 		deleteTrigger,
 		deleteBlockedTrigger,
+		deleteInUsePublicTrigger,
 		deleteModal,
 		deleteForm,
 		deleteReplacementField,
 		deleteReplacementSelect,
 		deleteReplacementError,
+		deletePublicTransferField,
+		deletePublicTransferInput,
+		deletePublicDefaultMessage,
 		deleteFooter,
 		deleteCancel,
 		deleteConfirm,
+		swapTrigger,
+		swapPublicOnlyTrigger,
+		swapModal,
+		swapForm,
+		swapReplacementSelect,
+		swapReplacementError,
+		swapTransferField,
+		swapTransferInput,
+		swapPublicOnlyNote,
+		swapError,
+		swapFooter,
+		swapCancel,
+		swapConfirm,
 		webhookTrigger,
 		webhookEditTrigger,
 		webhookUnusedEditTrigger,
@@ -1247,6 +1498,8 @@ function createHarness({
 		webhookSecretError,
 		webhookGenerateButton,
 		manualOpenButton,
+		manualForm,
+		manualSecretInput,
 		manualErrorRegion,
 		manualErrorPrimary,
 		manualCloseButton,
@@ -1946,4 +2199,364 @@ test('manual setup dialog source preserves server-rendered alert through hydrati
 
 	h.manualOpenButton.dispatchEvent(new Event('click', { cancelable: true }));
 	assert.equal(h.manualErrorRegion.hidden, true);
+});
+
+test('inline Replace token trigger focuses secret, clears old expiry, prompts before discarding draft on mode switch, and resets cleanly back to Edit', () => {
+	const h = createHarness({ withDialogRuntime: true });
+
+	const replaceClick = new Event('click', { cancelable: true });
+	h.accessReplaceTrigger.dispatchEvent(replaceClick);
+	assert.equal(replaceClick.defaultPrevented, true);
+	assert.equal(h.accessRequireSecretInput.value, '1');
+	assert.equal(h.accessSecretInput.required, true);
+	assert.equal(
+		h.accessExpiryInput.value,
+		'',
+		'Replace token must start with blank expiry rather than carrying old expired date forward'
+	);
+	assert.equal(h.accessExpiryInput.max, '');
+	assert.equal(h.accessSelfDestruct.checked, false);
+	assert.equal(
+		h.renderRecord.lastTree.children[0].props.initialFocus(),
+		h.accessSecretInput
+	);
+	assert.equal(
+		h.accessEditor.querySelector('.ran-booster-dialog__title')?.textContent,
+		'Replace GitHub repository credential'
+	);
+
+	// Blank submit fails on the required secret field.
+	const blankSubmit = new Event('submit', { cancelable: true });
+	h.accessForm.dispatchEvent(blankSubmit);
+	assert.equal(blankSubmit.defaultPrevented, true);
+	assert.equal(h.accessSecretError.hidden, false);
+	assert.equal(h.doc.activeElement, h.accessSecretInput);
+
+	// Typing a new expiry and then typing a secret does not wipe the newly entered expiry.
+	h.accessExpiryInput.value = '2028-09-01';
+	h.accessExpiryInput.dispatchEvent(new Event('change', { bubbles: true }));
+	h.accessSecretInput.value = 'ghp_rotated_secret_value';
+	h.accessSecretInput.dispatchEvent(new Event('input', { bubbles: true }));
+	assert.equal(h.accessExpiryInput.value, '2028-09-01');
+
+	// Switching from Replace token to Edit on the same credential while dirty prompts before discarding draft.
+	const confirmCalls = [];
+	let onConfirmDiscard = null;
+	let onCancelDiscard = null;
+	h.window.ranBoosterOpenDialog.confirm = (
+		_trigger,
+		title,
+		_description,
+		onConfirm,
+		onCancel
+	) => {
+		confirmCalls.push(title);
+		onConfirmDiscard = onConfirm;
+		onCancelDiscard = onCancel;
+		return true;
+	};
+	h.accessCancel.dispatchEvent(new Event('click', { cancelable: true }));
+
+	const dirtySwitchToEdit = new Event('click', { cancelable: true });
+	h.accessEditTrigger.dispatchEvent(dirtySwitchToEdit);
+	assert.equal(dirtySwitchToEdit.defaultPrevented, true);
+	assert.equal(confirmCalls.length, 1);
+	assert.equal(
+		h.accessRequireSecretInput.value,
+		'1',
+		'Canceling mode switch preserves unsaved Replace token draft'
+	);
+	assert.equal(h.accessExpiryInput.value, '2028-09-01');
+	onCancelDiscard();
+	assert.equal(h.accessRequireSecretInput.value, '1');
+
+	// Confirming discard switches the same credential cleanly into ordinary Edit mode.
+	const confirmedSwitchToEdit = new Event('click', { cancelable: true });
+	h.accessEditTrigger.dispatchEvent(confirmedSwitchToEdit);
+	assert.equal(confirmCalls.length, 2);
+	onConfirmDiscard();
+	assert.equal(h.accessRequireSecretInput.value, '');
+	assert.equal(h.accessSecretInput.required, false);
+	assert.equal(h.accessSecretError.hidden, true);
+	assert.equal(h.accessExpiryInput.value, '2026-05-01');
+	assert.equal(h.accessSelfDestruct.checked, true);
+	assert.equal(
+		h.renderRecord.lastTree.children[0].props.initialFocus(),
+		h.accessLabelInput
+	);
+	assert.equal(
+		h.accessEditor.querySelector('.ran-booster-dialog__title')?.textContent,
+		'Edit GitHub repository credential'
+	);
+});
+
+test('in-use delete dialog toggles default public-lookup transfer checkbox when choosing a saved replacement', () => {
+	const h = createHarness({
+		withDialogRuntime: true,
+		replacementOptions: [
+			{ id: 'cred_2', label: 'In-use default key' },
+			{ id: 'cred_3', label: 'New key' },
+		],
+	});
+
+	h.deleteInUsePublicTrigger.dispatchEvent(
+		new Event('click', { cancelable: true })
+	);
+	assert.equal(h.deletePublicTransferField.hidden, true);
+	assert.equal(h.deletePublicTransferInput.disabled, true);
+	assert.equal(h.deletePublicDefaultMessage.hidden, false);
+
+	// Selecting another saved credential enables & checks transfer and hides the Anonymous fallback warning.
+	h.deleteReplacementSelect.value = 'cred_3';
+	h.deleteReplacementSelect.dispatchEvent(
+		new Event('change', { bubbles: true })
+	);
+	assert.equal(h.deletePublicTransferField.hidden, false);
+	assert.equal(h.deletePublicTransferInput.disabled, false);
+	assert.equal(h.deletePublicTransferInput.checked, true);
+	assert.equal(h.deletePublicDefaultMessage.hidden, true);
+
+	// Unchecking restores the Anonymous fallback warning.
+	h.deletePublicTransferInput.checked = false;
+	h.deletePublicTransferInput.dispatchEvent(
+		new Event('change', { bubbles: true })
+	);
+	assert.equal(h.deletePublicDefaultMessage.hidden, false);
+
+	// Switching to :default disables & hides transfer and keeps Anonymous warning visible.
+	h.deleteReplacementSelect.value = ':default';
+	h.deleteReplacementSelect.dispatchEvent(
+		new Event('change', { bubbles: true })
+	);
+	assert.equal(h.deletePublicTransferField.hidden, true);
+	assert.equal(h.deletePublicTransferInput.disabled, true);
+	assert.equal(h.deletePublicDefaultMessage.hidden, false);
+});
+
+test('Swap consumers dialog mounts in Dialog.Footer, validates target, announces via ranBoosterAnnounce without role=alert, and survives HTMX re-init', () => {
+	const h = createHarness({
+		withDialogRuntime: true,
+		replacementOptions: [
+			{ id: 'cred_2', label: 'Expired key' },
+			{ id: 'cred_3', label: 'Replacement key' },
+		],
+	});
+
+	assert.equal(
+		h.swapError.getAttribute('role'),
+		null,
+		'Hidden swap error region must not carry role="alert" so ranBoosterAnnounce does not skip it'
+	);
+	assert.equal(
+		Array.from(h.swapReplacementSelect.options).some(
+			(opt) => opt.value === ':default'
+		),
+		false,
+		'Standalone Swap must never offer :default'
+	);
+
+	const click = new Event('click', { cancelable: true });
+	h.swapTrigger.dispatchEvent(click);
+	assert.equal(click.defaultPrevented, true);
+	assert.equal(h.renderRecord.contentSlot.contains(h.swapForm), true);
+	assert.equal(h.renderRecord.footerSlot.contains(h.swapFooter), true);
+	assert.equal(
+		h.renderRecord.lastTree.children[0].props.initialFocus(),
+		h.swapReplacementSelect
+	);
+	assert.equal(h.swapReplacementSelect.options[1].disabled, true);
+	assert.equal(h.swapReplacementSelect.options[2].disabled, false);
+	assert.equal(h.swapTransferField.hidden, true);
+
+	// Submitting without choosing a target shows ValidityIndicator, focuses select, and speaks via ranBoosterAnnounce.
+	h.announcements.length = 0;
+	const missingSubmit = new Event('submit', { cancelable: true });
+	h.swapForm.dispatchEvent(missingSubmit);
+	assert.equal(missingSubmit.defaultPrevented, true);
+	assert.equal(h.swapReplacementError.hidden, false);
+	assert.equal(h.doc.activeElement, h.swapReplacementSelect);
+	assert.deepEqual(h.announcements, [
+		{
+			text: 'Choose a replacement credential before swapping.',
+			politeness: 'assertive',
+		},
+	]);
+
+	// Selecting another saved credential enables & checks default public-lookup transfer and clears validation error.
+	h.swapReplacementSelect.value = 'cred_3';
+	h.swapReplacementSelect.dispatchEvent(
+		new Event('change', { bubbles: true })
+	);
+	assert.equal(h.swapReplacementError.hidden, true);
+	assert.equal(h.swapTransferField.hidden, false);
+	assert.equal(h.swapTransferInput.disabled, false);
+	assert.equal(h.swapTransferInput.checked, true);
+
+	const validSubmit = new Event('submit', { cancelable: true });
+	h.swapForm.dispatchEvent(validSubmit);
+	assert.equal(validSubmit.defaultPrevented, false);
+
+	// HTMX 422 keeps the Swap dialog open, reveals & focuses #ran-booster-swap-access-profile-error, and announces assertively.
+	h.announcements.length = 0;
+	h.swapError.querySelector(
+		'[data-ran-booster-ui-notice-primary]'
+	).textContent = 'The chosen replacement credential is no longer available.';
+	const failedSwap = new Event('htmx:afterRequest', { bubbles: true });
+	failedSwap.detail = { successful: false, xhr: { status: 422 } };
+	h.swapForm.dispatchEvent(failedSwap);
+	assert.equal(h.swapError.hidden, false);
+	assert.equal(h.doc.activeElement, h.swapError);
+	assert.deepEqual(h.announcements, [
+		{
+			text: 'The chosen replacement credential is no longer available.',
+			politeness: 'assertive',
+		},
+	]);
+
+	h.swapCancel.dispatchEvent(new Event('click', { cancelable: true }));
+
+	// Public-lookup-only swap keeps transfer input enabled+checked and shows public-only note.
+	h.swapPublicOnlyTrigger.dispatchEvent(
+		new Event('click', { cancelable: true })
+	);
+	assert.equal(h.swapPublicOnlyNote.hidden, false);
+	assert.equal(h.swapTransferField.hidden, true);
+	assert.equal(h.swapTransferInput.disabled, false);
+	assert.equal(h.swapTransferInput.checked, true);
+	h.swapCancel.dispatchEvent(new Event('click', { cancelable: true }));
+
+	// HTMX re-init with a newly swapped trigger shares the WeakMap dialog ref with the original Cancel & error handlers.
+	const swappedButton = h.el('a', {
+		href: 'https://example.test/confirm-swap-after-htmx',
+		class: 'ran-booster-open-swap-credential-modal',
+		'data-id': 'cred_2',
+		'data-label': 'Swapped row key',
+		'data-usage-total': '1',
+		'data-usage-listed': '0',
+		'data-public-lookup-default': '0',
+	});
+	h.region.appendChild(swappedButton);
+	const readyEvent = new Event('ran-booster:provider-tasks-ready');
+	readyEvent.detail = { root: h.region };
+	h.doc.dispatchEvent(readyEvent);
+
+	const postSwapClick = new Event('click', { cancelable: true });
+	swappedButton.dispatchEvent(postSwapClick);
+	assert.equal(postSwapClick.defaultPrevented, true);
+	assert.equal(h.renderRecord.contentSlot.contains(h.swapForm), true);
+
+	h.swapError.hidden = true;
+	h.swapError.querySelector(
+		'[data-ran-booster-ui-notice-primary]'
+	).textContent = 'Swap failed after HTMX re-init.';
+	const postSwapFailure = new Event('htmx:afterRequest', { bubbles: true });
+	postSwapFailure.detail = { successful: false, xhr: { status: 422 } };
+	h.swapForm.dispatchEvent(postSwapFailure);
+	assert.equal(h.swapError.hidden, false);
+	assert.equal(h.doc.activeElement, h.swapError);
+
+	h.swapCancel.dispatchEvent(new Event('click', { cancelable: true }));
+	assert.equal(
+		h.swapModal.contains(h.swapForm),
+		true,
+		'Cancel bound before HTMX swap must still close dialogs opened by triggers bound after HTMX swap'
+	);
+});
+
+test('submitting Manual setup, closing it while pending, and opening Edit secret keeps distinct error IDs and never routes errors or focus into Edit secret', () => {
+	const h = createHarness({
+		withDialogRuntime: true,
+		withManualSetup: true,
+	});
+
+	// Both webhook error slots start hidden without role="alert" so ranBoosterAnnounce speaks assertively.
+	assert.equal(h.webhookError.id, 'ran-booster-webhook-profile-error');
+	assert.equal(h.webhookError.getAttribute('role'), null);
+	assert.equal(
+		h.manualErrorRegion.id,
+		'ran-booster-manual-webhook-profile-error'
+	);
+	assert.equal(h.manualErrorRegion.getAttribute('role'), null);
+
+	// 1. Open Manual setup and submit a valid secret replacement (HTMX request is now in flight).
+	h.manualOpenButton.dispatchEvent(new Event('click', { cancelable: true }));
+	h.manualSecretInput.value = 's'.repeat(48);
+	const manualSubmit = new Event('submit', { cancelable: true });
+	h.manualForm.dispatchEvent(manualSubmit);
+	assert.equal(manualSubmit.defaultPrevented, false);
+	assert.equal(
+		h.manualErrorRegion.id,
+		'ran-booster-manual-webhook-profile-error',
+		'Submitting Manual setup must never claim #ran-booster-webhook-profile-error'
+	);
+	assert.equal(h.webhookError.id, 'ran-booster-webhook-profile-error');
+
+	// 2. Close Manual setup while its HTMX request is pending, then open Edit secret.
+	const manualRoot = h.renderRecord.mountedRoots.at(-1);
+	manualRoot.lastRootProps.onOpenChange(false);
+
+	h.webhookEditTrigger.dispatchEvent(
+		new Event('click', { cancelable: true })
+	);
+	h.webhookLabelInput.focus();
+	assert.equal(h.doc.activeElement, h.webhookLabelInput);
+	assert.equal(
+		h.manualErrorRegion.id,
+		'ran-booster-manual-webhook-profile-error',
+		'Opening Edit secret must never mutate Manual setup error ID'
+	);
+	assert.equal(
+		h.webhookError.id,
+		'ran-booster-webhook-profile-error',
+		'Edit secret keeps its own stable error ID'
+	);
+
+	// 3. Manual setup's pending 422 response arrives via HX-Retarget: #ran-booster-manual-webhook-profile-error (outerHTML).
+	const swappedManualPrimary = h.el('p', {
+		'data-ran-booster-ui-notice-primary': '',
+		text: 'Manual setup refusal.',
+	});
+	const swappedManualError = h.el(
+		'div',
+		{
+			id: 'ran-booster-manual-webhook-profile-error',
+			'data-ran-booster-admin-mutation-error': '',
+			tabindex: '-1',
+			hidden: false,
+		},
+		[swappedManualPrimary]
+	);
+	const targetById = h.doc.getElementById(
+		'ran-booster-manual-webhook-profile-error'
+	);
+	assert.equal(targetById, h.manualErrorRegion);
+	targetById.replaceWith(swappedManualError);
+
+	// Edit secret's own error region stays hidden & empty, and focus remains in Edit secret.
+	assert.equal(h.webhookError.hidden, true);
+	assert.equal(
+		h.webhookError.querySelector('[data-ran-booster-ui-notice-primary]')
+			.textContent,
+		''
+	);
+	assert.equal(h.doc.activeElement, h.webhookLabelInput);
+
+	// Edit secret client-side validation announces via ranBoosterAnnounce without role="alert".
+	h.announcements.length = 0;
+	h.webhookLabelInput.value = '';
+	const invalidEditSubmit = new Event('submit', { cancelable: true });
+	h.webhookForm.dispatchEvent(invalidEditSubmit);
+	assert.equal(invalidEditSubmit.defaultPrevented, true);
+	assert.deepEqual(h.announcements, [
+		{
+			text: 'Enter a label for this credential.',
+			politeness: 'assertive',
+		},
+	]);
+
+	// 4. Reopening and closing Manual setup looks up and clears the swapped notice element cleanly.
+	h.webhookCancel.dispatchEvent(new Event('click', { cancelable: true }));
+	h.manualOpenButton.dispatchEvent(new Event('click', { cancelable: true }));
+	assert.equal(swappedManualError.hidden, true);
+	assert.equal(swappedManualPrimary.textContent, '');
 });

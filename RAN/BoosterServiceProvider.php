@@ -154,6 +154,38 @@ final class BoosterServiceProvider {
 		add_action(
 			'load-options.php',
 			static function (): void {
+				// Always exclude the site key (case-insensitively to match MySQL wp_options collation) from generic wp-admin/options.php saves while leaving unrelated options and SiteKeyStore's direct SQL untouched.
+				add_filter(
+					'allowed_options',
+					static function ( mixed $allowed_options ): mixed {
+						if ( ! is_array( $allowed_options ) ) {
+							return $allowed_options;
+						}
+						foreach ( $allowed_options as $group => $options ) {
+							if ( ! is_array( $options ) ) {
+								continue;
+							}
+							$allowed_options[ $group ] = array_values(
+								array_filter(
+									$options,
+									static fn ( mixed $option ): bool => ! is_string( $option ) || 0 !== strcasecmp( trim( $option ), SiteKeyStore::OPTION_NAME )
+								)
+							);
+						}
+
+						return $allowed_options;
+					},
+					PHP_INT_MAX
+				);
+				add_filter(
+					'pre_update_option',
+					static fn ( mixed $value, mixed $option, mixed $old_value ): mixed => is_string( $option ) && 0 === strcasecmp( trim( $option ), SiteKeyStore::OPTION_NAME )
+						? $old_value
+						: $value,
+					PHP_INT_MAX,
+					3
+				);
+
 				// Upgrade any legacy plain-base64 site key to its serialized array form before All Settings queries wp_options.
 				$upgraded = false;
 				try {
@@ -167,13 +199,16 @@ final class BoosterServiceProvider {
 					return;
 				}
 
-				$method = isset( $_SERVER['REQUEST_METHOD'] ) && is_string( $_SERVER['REQUEST_METHOD'] )
-					? strtoupper( $_SERVER['REQUEST_METHOD'] )
-					: 'GET';
-				// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only check distinguishes Settings API POST saves from the All Settings listing.
-				$is_settings_save = 'POST' === $method && isset( $_POST['action'] ) && 'update' === $_POST['action'];
-				if ( $is_settings_save ) {
-					return;
+				// Match wp-admin/options.php:26 action parsing when deciding whether to attach the All Settings listing fallback filter.
+				// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Read-only routing mirrors wp-admin/options.php before check_admin_referer() runs; compared only against the literal 'update'.
+				$raw_action = $_REQUEST['action'] ?? $_POST['action'] ?? '';
+				if ( is_string( $raw_action ) ) {
+					$action = function_exists( 'sanitize_text_field' )
+						? sanitize_text_field( $raw_action )
+						: trim( $raw_action );
+					if ( 'update' === $action ) {
+						return;
+					}
 				}
 
 				add_filter(

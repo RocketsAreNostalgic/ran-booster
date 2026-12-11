@@ -355,7 +355,6 @@ final class PackageStatusProjection {
 	 * The list's one Reinstall rule, shared by its rows and the progress poll that settles them.
 	 *
 	 * @param array<string, mixed>|null $provider The package's provider-list row; null when it is not registered.
-	 * @param DeploymentAttempt|null    $latest   The newest attempt for this package lifetime.
 	 * @return array{
 	 *   credential: array<string, mixed>|null,
 	 *   provider_can_deploy: bool,
@@ -367,16 +366,17 @@ final class PackageStatusProjection {
 	 *   settled_reason: string
 	 * }
 	 */
-	public static function reinstall_eligibility( Package $package, ?array $provider, ?DeploymentAttempt $latest ): array {
+	public static function reinstall_eligibility( Package $package, ?array $provider, ?DeploymentAttempt $latest, bool $working_copy = false ): array {
 		$readiness       = self::readiness( $package, $provider );
 		$policy_disabled = DeploymentPolicy::DISABLED === $package->get_deployment_policy();
-		$can_run         = $readiness['provider_can_deploy'] && $readiness['credential_available'] && ! $policy_disabled;
+		$can_run         = $readiness['provider_can_deploy'] && $readiness['credential_available'] && ! $policy_disabled && ! $working_copy;
 		$branch_attempt  = PackageSource::BRANCH === $package->get_source() ? $latest : null;
 		$in_progress     = in_array( $branch_attempt?->get_state(), array( DeploymentState::QUEUED, DeploymentState::RUNNING ), true );
 		$needs_attention = true === $branch_attempt?->requires_operator_resolution();
 
 		// The reason the button gives if it is disabled with no reinstall in progress.
 		$settled_reason = match ( true ) {
+			$working_copy                        => PackagePagePresenter::working_copy_disabled_reason(),
 			! $readiness['provider_available']   => __( 'Restore the Git provider before reinstalling.', 'ran-booster' ),
 			! $readiness['provider_can_deploy']  => __( 'This Git provider cannot deploy packages.', 'ran-booster' ),
 			! $readiness['credential_available'] => __( 'Restore the repository credential before reinstalling.', 'ran-booster' ),
@@ -851,7 +851,8 @@ final class PackageStatusProjection {
 		$reinstall              = self::reinstall_eligibility(
 			$package,
 			$package_provider,
-			$latest_attempt instanceof DeploymentAttempt ? $latest_attempt : null
+			$latest_attempt instanceof DeploymentAttempt ? $latest_attempt : null,
+			$package_is_working_copy
 		);
 		$configured_credential  = $readiness['credential'];
 		$provider_can_deploy    = $readiness['provider_can_deploy'];

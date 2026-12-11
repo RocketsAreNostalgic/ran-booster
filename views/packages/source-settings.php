@@ -203,6 +203,8 @@ $update_source_identifier       = isset( $identifier_value ) && is_string( $iden
 $update_source_revision         = isset( $package ) && $package instanceof \RAN\Package
 	? $package->get_source_revision()
 	: 0;
+$working_copy_blocked           = true === ( $package_working_copy ?? false );
+$working_copy_reason_id         = $working_copy_blocked ? 'ran-booster-working-copy-reason' : '';
 
 ob_start();
 if ( $update_source_show_branch_foot ) {
@@ -248,6 +250,9 @@ $update_source_footer_html = trim( (string) ob_get_clean() );
 			</span>
 		</summary>
 		<div data-ran-booster-ui-disclosure-content class="ran-booster-settings-section__body ran-booster-disclosure__body<?php echo '' !== $update_source_footer_html ? ' ran-booster-settings-section__body--footed' : ''; ?>">
+			<?php if ( $working_copy_blocked ) { ?>
+				<p id="<?php echo esc_attr( $working_copy_reason_id ); ?>" class="description ran-booster-working-copy-reason" data-ran-booster-working-copy-reason><?php echo esc_html( \RAN\Admin\PackagePagePresenter::working_copy_disabled_reason() ); ?></p>
+			<?php } ?>
 			<?php echo $package_advanced_body; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core and bounded registered add-ons rendered this body. ?>
 			<?php if ( '' !== $update_source_footer_html ) { ?>
 				<div class="ran-booster-card-footer ran-booster-update-source__footer" role="group" aria-label="<?php esc_attr_e( 'Update source actions', 'ran-booster' ); ?>" data-ran-booster-update-source-footer>

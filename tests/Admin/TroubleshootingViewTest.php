@@ -28,6 +28,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
+/** Contracts for Troubleshooting and Activity server-rendered admin views. */
 final class TroubleshootingViewTest extends TestCase {
 
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
@@ -1837,7 +1838,7 @@ final class TroubleshootingViewTest extends TestCase {
 
 		self::assertStringContainsString( '<td data-label="Activity">Blueprint export</td>', $html );
 		self::assertMatchesRegularExpression( '#<td class="ran-booster-attempt-row__package" data-label="Subject">\s*This site</td>#', $html );
-		self::assertStringContainsString( '<td class="ran-booster-attempt-row__source" data-label="Source">Booster</td>', $html );
+		self::assertStringContainsString( '<td class="ran-booster-attempt-row__source" data-label="Source">Booster Core</td>', $html );
 		self::assertStringContainsString( 'Blueprint exported.', $html );
 		foreach ( array(
 			'Plugins'     => '2',
@@ -1846,6 +1847,74 @@ final class TroubleshootingViewTest extends TestCase {
 		) as $label => $count ) {
 			self::assertMatchesRegularExpression( '#<dt>' . $label . '</dt>\s*<dd>' . $count . '</dd>#', $html );
 		}
+	}
+
+	public function test_activity_view_renders_adoption_release_install_and_blueprint_apply_labels_with_accessible_disclosures(): void {
+		$deployment_activity  = array(
+			'package_display_names' => array(
+				'plugin' => array(
+					'alpha/alpha.php' => 'Alpha Plugin',
+				),
+			),
+			'items'                 => array(
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '11',
+					'created_at'         => '2026-12-11 14:00:00',
+					'state'              => 'succeeded',
+					'provider_label'     => 'GitHub',
+					'package_type'       => 'plugin',
+					'subject_identity'   => 'alpha/alpha.php',
+					'provenance'         => 'core',
+					'operation'          => 'package.adopt',
+					'reason'             => 'package_adopted',
+					'message'            => 'Installed package adopted by Booster.',
+				),
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '12',
+					'created_at'         => '2026-12-11 14:01:00',
+					'state'              => 'succeeded',
+					'provider_label'     => 'GitHub',
+					'package_type'       => 'plugin',
+					'subject_identity'   => 'alpha/alpha.php',
+					'provenance'         => 'core',
+					'operation'          => 'package.install',
+					'reason'             => 'package_installed',
+					'message'            => 'Published release installed and managed by Booster.',
+				),
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '13',
+					'created_at'         => '2026-12-11 14:02:00',
+					'state'              => 'incomplete',
+					'provider_label'     => 'GitHub',
+					'package_type'       => 'theme',
+					'subject_identity'   => 'beta-theme',
+					'provenance'         => 'core',
+					'operation'          => 'blueprint.apply',
+					'stage'              => 'blueprint.verification_unconfirmed',
+					'reason'             => '',
+					'message'            => 'Booster could not confirm that the applied package matches the Blueprint.',
+				),
+			),
+		);
+		$troubleshooting_base = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( '<td data-label="Activity">Adopt package</td>', $html );
+		self::assertStringContainsString( '<td data-label="Activity">Install release</td>', $html );
+		self::assertStringContainsString( '<td data-label="Activity">Blueprint apply</td>', $html );
+		self::assertStringContainsString( 'Plugin: Alpha Plugin', $html );
+		self::assertStringContainsString( 'Theme: beta-theme', $html );
+		self::assertStringContainsString( '<dd>Recorded by Core</dd>', $html );
+		self::assertStringContainsString( '<dd>blueprint.verification_unconfirmed</dd>', $html );
+		self::assertStringContainsString( 'aria-label="View details: Plugin: Alpha Plugin, Adopt package,', $html );
+		self::assertStringContainsString( 'aria-label="View details: Plugin: Alpha Plugin, Install release,', $html );
+		self::assertStringContainsString( 'aria-label="View details: Theme: beta-theme, Blueprint apply,', $html );
 	}
 
 	/**
@@ -1975,6 +2044,92 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertSame( 'View details: GitHub, Diagnostics run, November 10, 2026 10:49 pm', $names[1] );
 		self::assertSame( 'View details: Plugin: example/example.php, Install, November 9, 2026 8:00 am', $names[2] );
 		self::assertSame( 3, substr_count( $html, '>View details</summary>' ) );
+	}
+
+	/**
+	 * Two different add-on failure reports recorded in the same minute must carry
+	 * their validated add-on identifier and translated failure reason in row
+	 * context and disclosure accessible names so screen-reader controls stay distinct.
+	 */
+	public function test_addon_failure_reports_in_same_minute_have_distinct_disclosure_accessible_names(): void {
+		$deployment_activity  = array(
+			'items' => array(
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '21',
+					'created_at'         => '2026-11-10 22:51:10',
+					'state'              => 'failed',
+					'package_type'       => 'site',
+					'subject_identity'   => 'site',
+					'operation'          => 'addon.report',
+					'reason'             => 'addon.source_tables_missing',
+					'facts'              => '{"addon_slug":"wp-pusher-migrator","reason":"addon.source_tables_missing"}',
+				),
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '22',
+					'created_at'         => '2026-11-10 22:51:42',
+					'state'              => 'failed',
+					'package_type'       => 'site',
+					'subject_identity'   => 'site',
+					'operation'          => 'addon.report',
+					'reason'             => 'addon.source_read_failed',
+					'facts'              => '{"addon_slug":"wp-pusher-migrator","error_code":1146,"reason":"addon.source_read_failed"}',
+				),
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '23',
+					'created_at'         => '2026-11-10 22:51:50',
+					'state'              => 'failed',
+					'package_type'       => 'site',
+					'subject_identity'   => 'site',
+					'operation'          => 'addon.report',
+					'reason'             => 'addon.source_tables_missing',
+					'facts'              => '{"addon_slug":"other-first-party-addon","reason":"addon.source_tables_missing"}',
+				),
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '24',
+					'created_at'         => '2026-11-10 22:51:55',
+					'state'              => 'failed',
+					'package_type'       => 'site',
+					'subject_identity'   => 'site',
+					'operation'          => 'addon.report',
+					'reason'             => 'unlisted_raw_reason',
+					'facts'              => '{"addon_slug":"Bad <Slug>"}',
+				),
+			),
+		);
+		$troubleshooting_base = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+		$html = (string) ob_get_clean();
+
+		$count = preg_match_all( '/<summary aria-label="([^"]*)">View details<\/summary>/', $html, $matches );
+		self::assertSame( 4, $count );
+		$names = $matches[1];
+		self::assertCount( 4, array_unique( $names ) );
+		self::assertSame(
+			'View details: Add-on: wp-pusher-migrator, Add-on report: The add-on could not find the expected source plugin database tables., November 10, 2026 10:51 pm',
+			$names[0]
+		);
+		self::assertSame(
+			'View details: Add-on: wp-pusher-migrator, Add-on report: The add-on encountered a database error while reading source plugin records., November 10, 2026 10:51 pm',
+			$names[1]
+		);
+		self::assertSame(
+			'View details: Add-on: other-first-party-addon, Add-on report: The add-on could not find the expected source plugin database tables., November 10, 2026 10:51 pm',
+			$names[2]
+		);
+		self::assertSame(
+			'View details: This site, Add-on report, November 10, 2026 10:51 pm',
+			$names[3]
+		);
+		self::assertStringContainsString( 'Add-on: wp-pusher-migrator', $html );
+		self::assertStringContainsString( 'Add-on: other-first-party-addon', $html );
+		self::assertStringNotContainsString( 'Bad &lt;Slug&gt;', $html );
+		self::assertStringNotContainsString( 'Bad <Slug>', $html );
 	}
 
 	public function test_activity_subjects_keep_provider_and_repository_records_distinct(): void {
@@ -4246,9 +4401,10 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'name="ran_booster[action]" value="delete-access-profile"', $html );
 		self::assertStringContainsString( 'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:save-access-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"', $html );
 		self::assertStringContainsString( 'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:delete-access-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"', $html );
-		self::assertSame( 2, substr_count( $html, 'hx-target="#ran-booster-provider-profile-region"' ) );
-		self::assertSame( 2, substr_count( $html, 'hx-select="#ran-booster-provider-profile-region"' ) );
+		self::assertSame( 3, substr_count( $html, 'hx-target="#ran-booster-provider-profile-region"' ) );
+		self::assertSame( 3, substr_count( $html, 'hx-select="#ran-booster-provider-profile-region"' ) );
 		self::assertStringContainsString( 'data-ran-booster-error-target="#ran-booster-access-profile-error"', $html );
+		self::assertStringContainsString( 'data-ran-booster-error-target="#ran-booster-swap-access-profile-error"', $html );
 		self::assertStringContainsString( 'data-ran-booster-error-target="#ran-booster-delete-access-profile-error"', $html );
 		self::assertStringContainsString( 'core:save-access-profile', html_entity_decode( $html, ENT_QUOTES, 'UTF-8' ) );
 		self::assertStringContainsString( 'data-delete-credential-confirm>Delete</button>', $html );
@@ -4943,9 +5099,115 @@ final class TroubleshootingViewTest extends TestCase {
 			$html = (string) ob_get_clean();
 
 			$this->assert_flat_profile_layout( $html );
-			self::assertStringContainsString( 'credentials' === $provider_view ? 'No credentials match the current filters.' : 'No webhook secrets match the current filters.', $html );
+			self::assertStringContainsString(
+				'credentials' === $provider_view
+					? 'No credentials are saved for this Git provider. An expired credential with automatic removal enabled is deleted automatically; use Add credential to save a replacement.'
+					: 'No webhook secrets are saved for this Git provider. Use Add webhook secret to save one.',
+				$html
+			);
+			self::assertStringNotContainsString( 'No credentials match the current filters.', $html );
+			self::assertStringNotContainsString( 'No webhook secrets match the current filters.', $html );
 			self::assertStringContainsString( 'credentials' === $provider_view ? '>Add credential</a>' : '>Add webhook secret</a>', $html );
+
+			$provider_list_state['search'] = 'missing-token';
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/provider.php';
+			$filtered_html = (string) ob_get_clean();
+			self::assertStringContainsString( 'credentials' === $provider_view ? 'No credentials match the current filters.' : 'No webhook secrets match the current filters.', $filtered_html );
+			unset( $provider_list_state );
 		}
+	}
+
+	public function test_signing_secrets_view_explains_unsupported_provider_with_docs_link(): void {
+		$provider_view                        = 'signing-secrets';
+		$provider                             = $this->provider_without_optional_settings();
+		$provider['label']                    = 'Example Git';
+		$provider['capabilities']['webhooks'] = false;
+		$credential_profiles                  = array();
+		$webhook_profiles                     = array();
+		$provider_view_data                   = $this->provider_view_data( get_defined_vars() );
+		$provider_view_data['provider_has_webhook_settings'] = false;
+		$provider_view_data['has_webhook_settings']          = false;
+		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output.
+		extract( $provider_view_data );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-ran-booster-webhook-settings-unsupported', $html );
+		self::assertStringContainsString( 'Example Git does not support webhook secrets in Booster.', $html );
+		self::assertStringContainsString( 'tab=documentation#ran-booster-push-to-deploy', $html );
+		self::assertStringContainsString( '>Read Push-to-Deploy documentation</a>', $html );
+
+		// A webhook-capable provider with unavailable storage shows only the storage-recovery notice, never unsupported.
+		$provider['label']                                   = 'GitHub';
+		$provider['capabilities']['webhooks']                = true;
+		$provider['webhook_scopes']                          = $this->webhook_scopes();
+		$secrets_storage_unavailable                         = true;
+		$provider_view_data                                  = $this->provider_view_data( get_defined_vars() );
+		$provider_view_data['storage_unavailable']           = true;
+		$provider_view_data['provider_has_webhook_settings'] = true;
+		$provider_view_data['has_webhook_settings']          = false;
+		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output.
+		extract( $provider_view_data );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider.php';
+		$storage_blocked_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-ran-booster-provider-storage-notice', $storage_blocked_html );
+		self::assertStringNotContainsString( 'data-ran-booster-webhook-settings-unsupported', $storage_blocked_html );
+		self::assertStringNotContainsString( 'does not support webhook secrets in Booster.', $storage_blocked_html );
+	}
+
+	public function test_installation_panel_opens_paused_database_and_unavailable_inventory_with_ordered_steps(): void {
+		$troubleshooting_panel = 'installation';
+		$troubleshooting       = array(
+			'environment'       => array(
+				'WordPress' => '7.0',
+				'PHP'       => '8.3',
+				'Database'  => '5.7.44',
+			),
+			'storage'           => array(
+				'state'   => 'healthy',
+				'message' => 'Storage is ready.',
+			),
+			'database'          => array(
+				'state'                   => 'unsupported',
+				'schema_version'          => '15.0',
+				'expected_schema_version' => '16.0',
+				'message'                 => 'Database operations are paused because this database does not meet Booster’s storage requirements. Existing data was left unchanged.',
+				'steps'                   => array(
+					'Move or restore this site to MySQL 8.0 or newer or MariaDB 10.11 or newer with InnoDB available.',
+					'Open Diagnostics in Troubleshooting and run a check to confirm Database storage passes.',
+				),
+			),
+			'package_inventory' => array(
+				'state'   => 'incomplete',
+				'plugins' => null,
+				'themes'  => 0,
+				'message' => 'Managed package inventory is incomplete: 1 saved package record has invalid settings.',
+				'steps'   => array(
+					'Open Managed plugins and Managed themes to see which package list fails to load or reports invalid saved settings.',
+					'Repair or remove the invalid package record in Booster’s package table, or re-adopt the package after verifying its provider and repository.',
+				),
+			),
+			'components'        => array(),
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/troubleshooting.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'id="ran-booster-installation-database"', $html );
+		self::assertStringContainsString( 'id="ran-booster-installation-package-inventory"', $html );
+		self::assertSame( 2, substr_count( $html, 'data-ran-booster-ui-disclosure-fallback open>' ) );
+		self::assertStringContainsString( 'Database operations are paused', $html );
+		self::assertStringContainsString( 'Move or restore this site to MySQL 8.0 or newer', $html );
+		self::assertStringContainsString( 'tab=documentation#ran-booster-requirements', $html );
+		self::assertStringContainsString( '>Incomplete</span>', $html );
+		self::assertStringContainsString( 'Managed package inventory is incomplete: 1 saved package record has invalid settings.', $html );
+		self::assertStringContainsString( 'page=ran-booster-plugins', $html );
+		self::assertStringContainsString( 'page=ran-booster-themes', $html );
+		self::assertStringContainsString( 'panel=diagnostics', $html );
 	}
 
 	private function assert_flat_profile_layout( string $html ): void {

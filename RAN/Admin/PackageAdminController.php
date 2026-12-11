@@ -810,6 +810,7 @@ final class PackageAdminController {
 					'release_source'         => __( 'published-release source', 'ran-booster' ),
 					'self_update'            => __( 'Booster self-update blocked', 'ran-booster' ),
 					'stale'                  => __( 'selection stale', 'ran-booster' ),
+					'working_copy'           => __( 'version-controlled working copy', 'ran-booster' ),
 				)
 			);
 			if ( 'unavailable' === $result->runner_status && $result->queued > 0 ) {

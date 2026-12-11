@@ -189,6 +189,7 @@ final readonly class BulkPackageResult {
 			'self_deactivation',
 			'self_update',
 			'stale',
+			'working_copy',
 		);
 	}
 

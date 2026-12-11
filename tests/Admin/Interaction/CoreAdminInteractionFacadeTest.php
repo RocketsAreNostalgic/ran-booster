@@ -7,7 +7,6 @@ namespace RAN\Tests\Admin\Interaction;
 use function RAN\Admin\Interaction\wp_make_link_relative;
 
 require_once __DIR__ . '/AdminInteractionWordPressFunctions.php';
-require_once dirname( __DIR__, 2 ) . '/Support/ProviderProfileAdminControllerWordPressFunctions.php';
 
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -26,6 +25,8 @@ use RAN\Admin\Interaction\SignedAdminInteractionFlow;
 use RAN\Admin\Interaction\SignedAdminInteractionRequest;
 use RAN\Admin\Interaction\TransporterRowAdminInteractionFacade;
 use RuntimeException;
+
+require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 
 #[CoversClass( AdminInteractionRequest::class )]
 #[CoversClass( AdminInteractionOutcome::class )]
@@ -656,9 +657,7 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_success_and_accepted_use_the_feedback_host_and_failures_and_fallback_stay_notices_on_booster_screens(): void {
-		require_once dirname( __DIR__, 2 ) . '/Support/BoosterNoticeScopeWordPressFunctions.php';
-		require_once dirname( __DIR__, 2 ) . '/Support/FeedbackWordPressFunctions.php';
-		require_once dirname( __DIR__, 2 ) . '/Support/NoticeIconGlobalWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_notice_scope_screen'] = (object) array( 'id' => 'toplevel_page_ran-booster' );
 		$request                                    = $this->request();
 		$render                                     = function ( AdminInteractionOutcome $outcome, bool $lose_row = false ): string {

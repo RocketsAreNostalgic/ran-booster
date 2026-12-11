@@ -10,8 +10,8 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\PackagePagePresenter;
 
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/FeedbackWordPressFunctions.php';
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class PackageIndexNoticePlacementTest extends TestCase {
 

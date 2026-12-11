@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Logging;
 
-require_once __DIR__ . '/LoggingWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/WPError.php';
 
 // Direct local filesystem operations inspect the bounded capture under test.

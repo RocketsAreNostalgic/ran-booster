@@ -13,8 +13,6 @@ require_once __DIR__ . '/DeploymentWorkerPhpFunctions.php';
 require_once __DIR__ . '/../Storage/StorageTestEnvironment.php';
 require_once __DIR__ . '/../RepositoryProvider/Support/RepositoryResolverWordPressFunctions.php';
 require_once __DIR__ . '/../RepositoryProvider/AuthenticatedPreparedArchiveWordPressFunctions.php';
-require_once __DIR__ . '/../Logging/LoggingWordPressFunctions.php';
-require_once __DIR__ . '/../Support/PackageOperationWordPressFunctions.php';
 require_once __DIR__ . '/DeploymentCoordinatorWordPressFunctions.php';
 require_once __DIR__ . '/../Support/PackageInstalledActionRecorder.php';
 
@@ -67,6 +65,8 @@ use RAN\Tests\RepositoryProvider\Support\RepositoryResolverSecretsStub;
 use RAN\Tests\Support\PackageInstalledActionRecorder as Recorder;
 use RAN\Tests\Support\RepositorySourceGuardDatabase;
 use ZipArchive;
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class AdmittedBranchHostAdapterParityTest extends TestCase {
 	private const MAXIMUM_ARTIFACT_BYTES = 1048576;

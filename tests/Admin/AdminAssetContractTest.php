@@ -2631,6 +2631,7 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-package-disclosure', $danger_zone );
 		self::assertSame( 2, substr_count( $danger_zone, 'data-ran-booster-package-mutation' ) );
 		self::assertSame( 2, substr_count( $danger_zone, 'data-ran-booster-native-submit' ) );
+		self::assertSame( 2, preg_match_all( '/<form\b[^>]*\bdata-ran-booster-submit-busy(?:\s|>)/', $danger_zone ) );
 		self::assertSame( 0, substr_count( $danger_zone, 'hx-target="#wpbody-content"' ) );
 		self::assertSame( 2, substr_count( $danger_zone, 'name="ran_booster[confirm_package_removal]" value="1" required' ) );
 		self::assertSame( 2, substr_count( $danger_zone, 'name="ran_booster[expected_source_revision]"' ) );

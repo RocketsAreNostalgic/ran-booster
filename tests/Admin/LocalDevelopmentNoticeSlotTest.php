@@ -15,11 +15,9 @@ use RAN\Uninstall\LocalDataRemover;
 use RAN\WordPress\CoreSelfUpdatePolicy;
 use ReflectionClassConstant;
 
-require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
-require_once __DIR__ . '/CredentialExpiryGlobalWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/FeedbackWordPressFunctions.php';
 
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState( false )]

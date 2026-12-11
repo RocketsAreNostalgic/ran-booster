@@ -70,8 +70,7 @@ function wp_unslash( mixed $value ): mixed {
 	return is_string( $value ) ? stripslashes( $value ) : $value;
 }
 
-require_once $repo_root . '/tests/Support/PackageViewWordPressFunctions.php';
-require_once $repo_root . '/tests/Admin/AdminViewWordPressFunctions.php';
+require_once $repo_root . '/tests/Support/WordPressTestStubs.php';
 
 $GLOBALS['ran_booster_package_view_multisite']           = false;
 $GLOBALS['ran_booster_dashboard_test_multisite']         = false;
@@ -585,8 +584,7 @@ function wp_die( string $message = '' ): never {
 	throw new RuntimeException( 'wp_die: ' . $message );
 }
 
-require_once $repo_root . '/tests/Support/PackageViewWordPressFunctions.php';
-require_once $repo_root . '/tests/Admin/AdminViewWordPressFunctions.php';
+require_once $repo_root . '/tests/Support/WordPressTestStubs.php';
 
 $GLOBALS['ran_booster_package_view_multisite']           = false;
 $GLOBALS['ran_booster_dashboard_test_multisite']         = false;

@@ -27,7 +27,8 @@ use RuntimeException;
 use RAN\Tests\RepositoryProvider\Support\EmptyAuthenticatedWebhookDeliveryEvidenceReader;
 use Throwable;
 
-require_once __DIR__ . '/../Logging/LoggingWordPressFunctions.php';
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class WebhookProcessorTest extends TestCase {
 

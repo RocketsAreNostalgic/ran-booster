@@ -55,10 +55,10 @@ use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use ReflectionClass;
 
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once __DIR__ . '/Interaction/AdminInteractionWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class ProviderFileModsUnavailableViewTest extends TestCase {
 

@@ -489,7 +489,7 @@ final class PackageBranchCheckFailureTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_package_branch_evidence_parses_utc_finished_at_accurately_under_non_utc_timezones( string $timezone ): void {
-		require_once __DIR__ . '/ConfigurableTimezoneWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 		$previous_timezone                       = date_default_timezone_get();
 		$GLOBALS['ran_booster_test_wp_timezone'] = $timezone;

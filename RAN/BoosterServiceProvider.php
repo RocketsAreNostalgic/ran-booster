@@ -422,7 +422,8 @@ final class BoosterServiceProvider {
 		$container->bind(
 			PortabilityFacade::class,
 			static fn ( CoreContainer $container ): PortabilityFacade => new NativePortabilityFacade(
-				$container->make( PortabilityApplicationService::class )
+				$container->make( PortabilityApplicationService::class ),
+				activity: $container->make( \RAN\Activity\ActivityStore::class )
 			)
 		);
 		$release_store = new ManagedReleaseStore( null, $database );

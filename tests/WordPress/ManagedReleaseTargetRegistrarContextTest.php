@@ -11,14 +11,22 @@ use PHPUnit\Framework\TestCase;
 use RAN\Booster;
 use RAN\BoosterServiceProvider;
 use RAN\Dashboard;
+use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Internal\CoreContainer;
 use RAN\ManagedRepository;
 use RAN\Package;
+use RAN\PackageOperation;
+use RAN\PackageOperationService;
+use RAN\PackageRemoval\PackageRemovalGateway;
+use RAN\PackageRemoval\PackageRemovalService;
 use RAN\PackageSource;
+use RAN\Plugin;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;
+use RAN\Storage\PackageMutationResult;
+use RAN\Storage\PackageStorageOperation;
 use RAN\Storage\PluginNotFound;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
@@ -706,6 +714,141 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		self::assertArrayNotHasKey( $identifier, $after_object_cache->response, 'Stale offer must be suppressed immediately after wp_cache_set recheck.' );
 		self::assertSame( 4, $inventory_reads );
 		self::assertSame( 4, $authority_reads );
+	}
+
+	public function test_link_only_adoption_invalidates_registrar_offer_cache_in_same_request(): void {
+		$this->load_runtime_shims( is_admin: true, doing_cron: false, doing_ajax: false );
+		// phpcs:ignore Squiz.PHP.Eval.Discouraged -- Isolated process supplies minimal translation shim for PackageMutationResult.
+		eval( 'function __( string $text, string $domain = "default" ): string { unset( $domain ); return $text; }' );
+
+		$identifier = 'linked-plugin/linked-plugin.php';
+		$installed  = Plugin::from_wp_array(
+			$identifier,
+			array(
+				'Name'        => 'Linked Plugin',
+				'PluginURI'   => '',
+				'Version'     => '1.0.0',
+				'Description' => '',
+				'Author'      => 'RAN',
+				'AuthorURI'   => '',
+				'TextDomain'  => 'linked-plugin',
+				'DomainPath'  => '',
+				'Network'     => false,
+				'Title'       => 'Linked Plugin',
+				'AuthorName'  => 'RAN',
+			)
+		);
+		/** @var array<string, Plugin> $managed */
+		$managed         = array();
+		$inventory_reads = 0;
+
+		$plugin_repo = $this->createStub( PluginRepository::class );
+		$plugin_repo->method( 'all_deployment_plugins' )->willReturnCallback(
+			static function ( ?PackageSource $source = null ) use ( &$managed, &$inventory_reads ): array {
+				if ( PackageSource::RELEASE_ASSET === $source ) {
+					return array();
+				}
+				++$inventory_reads;
+				return $managed;
+			}
+		);
+		$plugin_repo->method( 'installed_plugin_from_file' )->willReturn( $installed );
+		$plugin_repo->method( 'adopt' )->willReturnCallback(
+			static function ( Plugin $plugin ) use ( &$managed, $identifier ): PackageMutationResult {
+				$managed[ $identifier ] = $plugin;
+				return PackageMutationResult::changed( PackageStorageOperation::INSERT );
+			}
+		);
+		$plugin_repo->method( 'booster_plugin_from_file' )->willReturnCallback(
+			static function ( string $file ) use ( &$managed ): Plugin {
+				if ( isset( $managed[ $file ] ) ) {
+					return $managed[ $file ];
+				}
+				throw new PluginNotFound( 'Not found' );
+			}
+		);
+		$theme_repo = $this->createStub( ThemeRepository::class );
+		$theme_repo->method( 'all_deployment_themes' )->willReturn( array() );
+
+		$guard_db = new class() {
+			public string $last_error = '';
+			/** @return array<array-key, mixed> */
+			public function prepare( string $query, mixed ...$arguments ): array {
+				unset( $query );
+				return $arguments;
+			}
+			/**
+			 * @param array<array-key, mixed> $arguments
+			 * @return list<object>
+			 */
+			public function get_results( array $arguments ): array {
+				unset( $arguments );
+				return array();
+			}
+		};
+		$guard    = new RepositorySourceGuard( $guard_db, $this->createStub( Database::class ) );
+		$lock     = $this->createStub( WordPressUpdaterLock::class );
+		$lock->method( 'try_acquire_without_reclaim' )->willReturn( 'lock-token' );
+		$lock->method( 'release' )->willReturn( true );
+
+		$providers = new ProviderRegistry( array( new RuntimeReleaseProvider() ) );
+		$providers->seal();
+		$registrar = new ManagedReleaseTargetRegistrar(
+			$plugin_repo,
+			$theme_repo,
+			new RuntimeReleaseStore(),
+			$lock,
+			$providers,
+			$guard
+		);
+		$registrar->register();
+
+		// Prime the registrar offer cache while the plugin is still unmanaged.
+		$before = $registrar->suppress_unauthorized_plugin_offers(
+			(object) array( 'response' => array( $identifier => (object) array( 'new_version' => '2.0.0' ) ) )
+		);
+		self::assertArrayHasKey( $identifier, $before->response );
+		self::assertSame( 1, $inventory_reads );
+
+		// Link-only adoption via PackageOperationService::execute() must invalidate the cached inventory immediately.
+		$removals   = new PackageRemovalService(
+			$plugin_repo,
+			$theme_repo,
+			$this->createStub( PackageRemovalGateway::class ),
+			null,
+			$lock
+		);
+		$operations = new PackageOperationService(
+			$plugin_repo,
+			$theme_repo,
+			$this->createStub( DeploymentCoordinator::class ),
+			$removals,
+			$lock,
+			$guard
+		);
+		$operation  = PackageOperation::for_package_install(
+			'plugin',
+			'gh',
+			'owner/linked-plugin',
+			'main',
+			'100042',
+			'picker',
+			null,
+			false,
+			DeploymentPolicy::MANUAL,
+			'linked-plugin',
+			null,
+			true,
+			$identifier
+		);
+		$outcome    = $operations->execute( $operation );
+		self::assertSame( 'linked', $outcome['status'] );
+
+		$after = $registrar->suppress_unauthorized_plugin_offers(
+			(object) array( 'response' => array( $identifier => (object) array( 'new_version' => '2.0.0' ) ) )
+		);
+		self::assertArrayNotHasKey( $identifier, $after->response, 'Adopted branch plugin offer must be suppressed immediately after link-only adoption.' );
+		self::assertSame( 2, $inventory_reads );
 	}
 
 	/** @return array{hook:string,callback:callable,priority:int,acceptedArgs:int} */

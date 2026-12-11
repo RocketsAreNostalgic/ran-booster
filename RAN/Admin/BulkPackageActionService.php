@@ -22,6 +22,7 @@ use RAN\Storage\PluginNotFound;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeNotFound;
 use RAN\Storage\ThemeRepository;
+use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\ReleaseRecheck;
 use RAN\WordPress\WordPressUpdaterLock;
 use Throwable;
@@ -222,6 +223,9 @@ final readonly class BulkPackageActionService {
 		$result = 'plugin' === $action->package_type
 			? $this->plugins->set_plugin_deployment_policies( $snapshots, $policy )
 			: $this->themes->set_theme_deployment_policies( $snapshots, $policy );
+		if ( $result['changed'] > 0 ) {
+			ManagedReleaseTargetRegistrar::invalidate_cached_offers( $action->package_type );
+		}
 		if ( array() !== $resetting_identifiers && $result['changed'] > 0 ) {
 			if ( DeploymentPolicy::DISABLED === $policy ) {
 				ReleaseRecheck::evict( $action->package_type, ...$resetting_identifiers );

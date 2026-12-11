@@ -24,6 +24,7 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
 use RAN\UpdaterSupport\V1\PackageDirectory;
+use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Archive\ArchiveOffer;
 use RAN\WPBranchUpdater\V1\Archive\ArchiveValidator;
@@ -596,6 +597,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		$installed->set_deployment_policy( $request->deployment_policy );
 		$result = $installed instanceof \RAN\Plugin ? $this->plugins->adopt( $installed ) : $this->themes->adopt( $installed );
 		if ( $result->is_successful() ) {
+			ManagedReleaseTargetRegistrar::invalidate_cached_offers( $installed instanceof \RAN\Plugin ? 'plugin' : 'theme' );
 			return true;
 		}
 		return 'ran_booster_storage_adoption_conflict' === $result->get_diagnostic_id()

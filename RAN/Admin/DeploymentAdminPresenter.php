@@ -244,6 +244,14 @@ final class DeploymentAdminPresenter {
 					$base['source_reference'] = null !== $page && $page['available'] && 1 === count( $page['records'] ) ? $this->source_reference( $page['records'][0] ) : null;
 					$base['source_label']     = $this->provider_label( $data['provider'], $provider_labels );
 					$base['lock_owner']       = $this->attempt_lock_owner( $base['detail']->get_id() );
+				} else {
+					$retained = $this->retained_activity_detail( $attempt_id, $reference, $provider_labels );
+					if ( null !== $retained ) {
+						$base['detail_record']    = $retained['item'];
+						$base['outcome_facts']    = $retained['outcome_facts'];
+						$base['source_reference'] = $retained['source_reference'];
+						$base['source_label']     = $retained['source_label'];
+					}
 				}
 				if ( null !== $base['detail'] && 'restoration_uncertain' === $base['detail']->get_outcome()?->get_code() ) {
 					$data    = $base['detail']->safe_data();
@@ -260,6 +268,66 @@ final class DeploymentAdminPresenter {
 			return $base;
 		}
 		return $this->shared_history( $base, $provider_labels );
+	}
+
+	/**
+	 * Build a read-only detail projection from retained Activity when the attempt journal row has been pruned.
+	 *
+	 * @param array<string, string> $provider_labels
+	 * @return array{item: array<string, int|string|null>, outcome_facts: ?string, source_reference: ?string, source_label: string}|null
+	 */
+	private function retained_activity_detail( int $attempt_id, string $reference, array $provider_labels ): ?array {
+		try {
+			$page = $this->activity_store?->activity_history( array( 'correlation' => $reference ), limit: 2 );
+		} catch ( Throwable ) {
+			return null;
+		}
+		if ( null === $page || ! $page['available'] || 1 !== count( $page['records'] ) ) {
+			return null;
+		}
+		$record = $page['records'][0];
+		if ( ! is_string( $record['correlation'] ?? null ) || ! hash_equals( $record['correlation'], $reference ) ) {
+			return null;
+		}
+		$decoded = is_string( $record['facts'] ?? null ) ? json_decode( $record['facts'], true ) : null;
+		$facts   = is_array( $decoded ) ? $decoded : array();
+		if ( ( $facts['deployment_attempt_id'] ?? null ) !== $attempt_id ) {
+			return null;
+		}
+		$state       = in_array( $facts['deployment_state'] ?? null, array( 'queued', 'running', 'succeeded', 'failed', 'needs_attention' ), true ) ? (string) $facts['deployment_state'] : (string) ( $record['status'] ?? '' );
+		$outcome     = is_string( $facts['deployment_outcome'] ?? null ) && 1 === preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/', $facts['deployment_outcome'] ) ? $facts['deployment_outcome'] : ( is_string( $record['reason'] ?? null ) && '' !== $record['reason'] ? $record['reason'] : null );
+		$source      = in_array( $facts['deployment_source'] ?? null, array( 'manual', 'webhook' ), true ) ? (string) $facts['deployment_source'] : '';
+		$slug        = is_string( $facts['deployment_package_slug'] ?? null ) && '' !== $facts['deployment_package_slug'] && strlen( $facts['deployment_package_slug'] ) <= 191 && 1 === preg_match( '//u', $facts['deployment_package_slug'] ) && ! preg_match( '/[\x00-\x1F\x7F]/', $facts['deployment_package_slug'] ) ? $facts['deployment_package_slug'] : (string) ( $record['subject_identity'] ?? '' );
+		$requested   = is_string( $facts['deployment_requested_ref'] ?? null ) && strlen( $facts['deployment_requested_ref'] ) <= 255 && 1 === preg_match( '//u', $facts['deployment_requested_ref'] ) && ! preg_match( '/[\x00-\x1F\x7F]/', $facts['deployment_requested_ref'] ) ? $facts['deployment_requested_ref'] : '';
+		$resolved    = is_string( $facts['deployment_resolved_ref'] ?? null ) && strlen( $facts['deployment_resolved_ref'] ) <= 191 && 1 === preg_match( '//u', $facts['deployment_resolved_ref'] ) && ! preg_match( '/[\x00-\x1F\x7F]/', $facts['deployment_resolved_ref'] ) ? $facts['deployment_resolved_ref'] : null;
+		$mutation    = is_string( $facts['deployment_mutation_started_at'] ?? null ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $facts['deployment_mutation_started_at'] ) ? $facts['deployment_mutation_started_at'] : null;
+		$finished    = is_string( $facts['deployment_finished_at'] ?? null ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $facts['deployment_finished_at'] ) ? $facts['deployment_finished_at'] : ( is_string( $record['completed_at'] ?? null ) ? $record['completed_at'] : null );
+		$resolved_at = is_string( $facts['deployment_resolved_at'] ?? null ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $facts['deployment_resolved_at'] ) ? $facts['deployment_resolved_at'] : null;
+		$resolved_by = is_int( $facts['deployment_resolved_by'] ?? null ) && $facts['deployment_resolved_by'] > 0 ? $facts['deployment_resolved_by'] : null;
+		$provider    = (string) ( $record['provider'] ?? '' );
+
+		return array(
+			'item'             => array(
+				'id'                  => $attempt_id,
+				'correlation_id'      => $reference,
+				'state'               => DeploymentOutcomeMessage::display_state( $state, $outcome ),
+				'source'              => $source,
+				'delivery_id'         => null,
+				'package_type'        => (string) ( $record['subject_type'] ?? '' ),
+				'package_slug'        => $slug,
+				'provider'            => $provider,
+				'requested_ref'       => $requested,
+				'resolved_ref'        => $resolved,
+				'mutation_started_at' => $mutation,
+				'finished_at'         => $finished,
+				'outcome_code'        => $outcome,
+				'resolved_at'         => $resolved_at,
+				'resolved_by'         => $resolved_by,
+			),
+			'outcome_facts'    => 'policy_blocked' === $outcome ? $this->branch_facts( $record, $reference, $attempt_id ) : null,
+			'source_reference' => $this->source_reference( $record ),
+			'source_label'     => $this->provider_label( $provider, $provider_labels ),
+		);
 	}
 
 	/**

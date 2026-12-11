@@ -75,22 +75,28 @@ final class UnregisteredManagedPackageRecoveryTest extends TestCase {
 				'source'     => 'branch',
 			),
 			(object) array(
-				'package'    => $unregistered_id,
-				'repository' => 'org/broken',
-				'provider'   => 'gh',
-				'source'     => 'release_asset',
+				'package'        => $unregistered_id,
+				'repository'     => 'org/broken',
+				'provider'       => 'gh',
+				'source'         => 'release_asset',
+				'credential_id'  => 'cred_1',
+				'adoption_token' => 'adopt_v1_broken',
 			),
 			(object) array(
-				'package'    => $unregistered_id,
-				'repository' => 'org/broken-duplicate',
-				'provider'   => 'gh',
-				'source'     => 'release_asset',
+				'package'        => $unregistered_id,
+				'repository'     => 'org/broken-duplicate',
+				'provider'       => 'gh',
+				'source'         => 'release_asset',
+				'credential_id'  => 'cred_dup',
+				'adoption_token' => 'adopt_v1_dup',
 			),
 			(object) array(
-				'package'    => $second_id,
-				'repository' => 'team/deleted-bb',
-				'provider'   => 'bb',
-				'source'     => 'branch',
+				'package'        => $second_id,
+				'repository'     => 'team/deleted-bb',
+				'provider'       => 'bb',
+				'source'         => 'branch',
+				'credential_id'  => '',
+				'adoption_token' => 'adopt_v1_deleted',
 			),
 		) ) extends SchemaConnection {
 			public string $prefix   = 'wp_';
@@ -185,6 +191,25 @@ final class UnregisteredManagedPackageRecoveryTest extends TestCase {
 				),
 			),
 			$records
+		);
+		self::assertSame(
+			array(
+				array(
+					'identifier'     => $unregistered_id,
+					'slug'           => 'plugin' === $type ? 'broken-plugin' : 'broken-theme',
+					'provider'       => 'gh',
+					'credential_id'  => 'cred_1',
+					'adoption_token' => 'adopt_v1_broken',
+				),
+				array(
+					'identifier'     => $second_id,
+					'slug'           => 'plugin' === $type ? 'deleted-bb' : 'deleted-bb-theme',
+					'provider'       => 'bb',
+					'credential_id'  => null,
+					'adoption_token' => 'adopt_v1_deleted',
+				),
+			),
+			$repository->unavailable_managed_adoption_records()
 		);
 		self::assertSame( 0, $fake_wpdb->write_calls );
 	}

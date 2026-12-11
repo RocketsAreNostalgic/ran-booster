@@ -243,7 +243,14 @@ namespace RAN\Tests\Deployment {
 					if ( $activity['correlation'] !== $matches[2] || 'incomplete' !== $activity['status'] ) {
 						continue;
 					}
-					preg_match_all( "/([a-z_]+) = (?:'((?:\\\\.|[^'])*)'|(NULL)|([0-9]+))/", $matches[1], $assignments, PREG_SET_ORDER );
+					$set_sql = $matches[1];
+					if ( preg_match( "/,\s*sort_at = CASE WHEN deployment_state = 'queued' THEN '([^']+)' ELSE sort_at END/", $set_sql, $case_match ) === 1 ) {
+						if ( 'queued' === ( $activity['deployment_state'] ?? null ) ) {
+							$activity['sort_at'] = stripslashes( $case_match[1] );
+						}
+						$set_sql = (string) preg_replace( "/,\s*sort_at = CASE WHEN deployment_state = 'queued' THEN '[^']+' ELSE sort_at END/", '', $set_sql, 1 );
+					}
+					preg_match_all( "/([a-z_]+) = (?:'((?:\\\\.|[^'])*)'|(NULL)|([0-9]+))/", $set_sql, $assignments, PREG_SET_ORDER );
 					foreach ( $assignments as $assignment ) {
 						$activity[ $assignment[1] ] = '' !== ( $assignment[3] ?? '' )
 							? null

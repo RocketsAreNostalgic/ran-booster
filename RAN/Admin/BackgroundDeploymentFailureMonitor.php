@@ -20,7 +20,8 @@ use Throwable;
 final class BackgroundDeploymentFailureMonitor {
 
 	/** @var list<array<string, int|string|null>>|null */
-	private ?array $failures = null;
+	private ?array $failures  = null;
+	private bool $unavailable = false;
 
 	public function __construct(
 		private ActivityStore $activity,
@@ -28,6 +29,11 @@ final class BackgroundDeploymentFailureMonitor {
 		private ThemeRepository $themes,
 		private ProviderRegistry $providers
 	) {
+	}
+
+	/** Whether the most recent read could not establish Activity availability. */
+	public function unavailable(): bool {
+		return $this->unavailable;
 	}
 
 	/** @return list<array<string, int|string|null>> */
@@ -39,7 +45,8 @@ final class BackgroundDeploymentFailureMonitor {
 		try {
 			list( $managed, $read ) = $this->adopted_packages();
 			if ( array() === $read ) {
-				$this->failures = array();
+				$this->unavailable = false;
+				$this->failures    = array();
 
 				return $this->failures;
 			}
@@ -53,23 +60,34 @@ final class BackgroundDeploymentFailureMonitor {
 					'step'   => 'background_failure_status',
 				)
 			);
-			$this->failures = array();
+			$this->unavailable = true;
+			$this->failures    = array();
 
 			return $this->failures;
 		}
 
 		if ( ! $result['available'] ) {
-			$this->failures = array();
+			BoosterLogger::log(
+				'background deployment failure status unavailable',
+				array(
+					'source'       => 'admin',
+					'step'         => 'background_failure_status',
+					'outcome_code' => 'activity_unavailable',
+				)
+			);
+			$this->unavailable = true;
+			$this->failures    = array();
 
 			return $this->failures;
 		}
 
-		$ranked = array();
+		$this->unavailable = false;
+		$ranked            = array();
 		foreach ( $result['outcomes'] as $index => $outcome ) {
 			if ( ! isset( $managed[ $index ] ) ) {
 				continue;
 			}
-			$entry = $this->project_failure( $managed[ $index ]['type'], $managed[ $index ]['package'], $outcome );
+			$entry = $this->project_failure( $managed[ $index ], $outcome );
 			if ( null !== $entry ) {
 				$ranked[] = $entry;
 			}
@@ -87,37 +105,62 @@ final class BackgroundDeploymentFailureMonitor {
 
 	/**
 	 * @return array{
-	 *     0: list<array{type: 'plugin'|'theme', package: Package}>,
+	 *     0: list<array{type: 'plugin'|'theme', slug: string, provider: string, credential_id: ?string}>,
 	 *     1: list<array{subject_type: 'plugin'|'theme', subject_identity: string, adoption_token: string}>
 	 * }
 	 */
 	private function adopted_packages(): array {
 		$managed = array();
 		$read    = array();
+		$seen    = array();
+
 		foreach ( array(
-			'plugin' => $this->plugins->all_booster_plugins(),
-			'theme'  => $this->themes->all_booster_themes(),
-		) as $type => $packages ) {
-			if ( ! is_array( $packages ) ) {
-				continue;
+			'plugin' => array( $this->plugins->all_booster_plugins(), $this->plugins ),
+			'theme'  => array( $this->themes->all_booster_themes(), $this->themes ),
+		) as $type => list( $packages, $repository ) ) {
+			if ( is_array( $packages ) ) {
+				foreach ( $packages as $package ) {
+					if ( ! $package instanceof Package ) {
+						continue;
+					}
+					$token      = AdoptionIdentity::of( $package );
+					$identifier = $package->get_identifier();
+					if ( null === $token || ! is_string( $identifier ) ) {
+						continue;
+					}
+					$credential                         = trim( $package->get_credential_id() );
+					$seen[ $type . "\0" . $identifier ] = true;
+					$managed[]                          = array(
+						'type'          => $type,
+						'slug'          => (string) $package->get_slug(),
+						'provider'      => (string) $package->get_provider_code(),
+						'credential_id' => '' !== $credential ? $package->get_credential_id() : null,
+					);
+					$read[]                             = array(
+						'subject_type'     => $type,
+						'subject_identity' => $identifier,
+						'adoption_token'   => $token,
+					);
+				}
 			}
-			foreach ( $packages as $package ) {
-				if ( ! $package instanceof Package ) {
+
+			foreach ( $repository->unavailable_managed_adoption_records() as $record ) {
+				$identifier = $record['identifier'];
+				$key        = $type . "\0" . $identifier;
+				if ( isset( $seen[ $key ] ) || '' === trim( $record['adoption_token'] ) ) {
 					continue;
 				}
-				$token      = AdoptionIdentity::of( $package );
-				$identifier = $package->get_identifier();
-				if ( null === $token || ! is_string( $identifier ) ) {
-					continue;
-				}
-				$managed[] = array(
-					'type'    => $type,
-					'package' => $package,
+				$seen[ $key ] = true;
+				$managed[]    = array(
+					'type'          => $type,
+					'slug'          => $record['slug'],
+					'provider'      => $record['provider'],
+					'credential_id' => $record['credential_id'],
 				);
-				$read[]    = array(
+				$read[]       = array(
 					'subject_type'     => $type,
 					'subject_identity' => $identifier,
-					'adoption_token'   => $token,
+					'adoption_token'   => $record['adoption_token'],
 				);
 			}
 		}
@@ -126,10 +169,11 @@ final class BackgroundDeploymentFailureMonitor {
 	}
 
 	/**
+	 * @param array{type: 'plugin'|'theme', slug: string, provider: string, credential_id: ?string} $target
 	 * @param array{state: 'needs_review'|'failed'|'clear', record: array<string, int|string|null>|null} $outcome
 	 * @return array{sort_at: string, failure: array<string, int|string|null>}|null
 	 */
-	private function project_failure( string $type, Package $package, array $outcome ): ?array {
+	private function project_failure( array $target, array $outcome ): ?array {
 		$record = $outcome['record'];
 		if ( 'clear' === $outcome['state'] || null === $record ) {
 			return null;
@@ -160,22 +204,21 @@ final class BackgroundDeploymentFailureMonitor {
 
 		$package_slug = is_string( $facts['deployment_package_slug'] ?? null ) && '' !== $facts['deployment_package_slug']
 			? $facts['deployment_package_slug']
-			: (string) $package->get_slug();
+			: $target['slug'];
 		$provider     = is_string( $record['provider'] ?? null ) && '' !== $record['provider']
 			? $record['provider']
-			: (string) $package->get_provider_code();
-		$credential   = trim( $package->get_credential_id() );
+			: $target['provider'];
 
 		return array(
 			'sort_at' => is_string( $record['sort_at'] ?? null ) ? $record['sort_at'] : '',
 			'failure' => array(
 				'attempt_id'     => $attempt_id,
 				'correlation_id' => $correlation,
-				'package_type'   => $type,
+				'package_type'   => $target['type'],
 				'package_slug'   => $package_slug,
 				'provider'       => $provider,
 				'provider_label' => $this->provider_label( $provider ),
-				'credential_id'  => ! $is_stuck && '' !== $credential ? $package->get_credential_id() : null,
+				'credential_id'  => ! $is_stuck ? $target['credential_id'] : null,
 				'state'          => $state,
 				'outcome_code'   => $outcome_code,
 			),

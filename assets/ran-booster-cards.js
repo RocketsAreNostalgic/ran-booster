@@ -1,3 +1,4 @@
+// Mounts @wordpress/ui Switch, Disclosure, and Notice hosts; static Cards/Badges stay unmounted.
 (function () {
 	'use strict';
 
@@ -5,9 +6,6 @@
 		return;
 	}
 	window.ranBoosterCardsInitialized = true;
-
-	// Page Cards and Badges are static markup drawn with the public
-	// components' own CSS (ran-booster-wp-ui-static.css) and are never mounted.
 	// Scripts that change a Badge status in place go through this one helper.
 	const badgeIntents = ['none', 'stable', 'medium', 'high', 'informational'];
 	window.ranBoosterBadge = {

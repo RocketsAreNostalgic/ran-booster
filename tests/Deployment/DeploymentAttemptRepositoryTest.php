@@ -2704,7 +2704,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 
 			$activity_row = $this->database->activity_rows[1] ?? null;
 			self::assertIsArray( $activity_row );
-			self::assertSame( $activity_row['started_at'], $activity_row['sort_at'] );
+			self::assertGreaterThanOrEqual( (string) $activity_row['started_at'], (string) $activity_row['sort_at'] );
 			self::assertSame( '2026-03-08 02:33:00', $activity_row['deployment_resolved_at'] );
 			$facts = json_decode( (string) $activity_row['facts'], true );
 			self::assertIsArray( $facts );
@@ -2715,6 +2715,45 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			// phpcs:ignore WordPress.DateTime.RestrictedFunctions.timezone_change_date_default_timezone_set -- Restores the timezone after this isolation test.
 			date_default_timezone_set( $previous_timezone );
 		}
+	}
+
+	public function test_delayed_claim_updates_activity_sort_at_once_without_moving_started_at(): void {
+		$repo = new DeploymentAttemptRepository(
+			$this->database,
+			'wp_ran_booster_deployment_attempts',
+			database_lifecycle: $this->database_lifecycle,
+			activity: new ActivityStore( $this->database, 'wp_ran_booster_activity' )
+		);
+
+		$queued = $repo->admit_webhook_batch(
+			'gh',
+			'delivery-delayed-claim',
+			hash( 'sha256', 'delivery-delayed-claim' ),
+			array( $this->target( 'delayed-claim' ) )
+		)[0];
+		self::assertSame( 'queued', $this->database->activity_rows[0]['deployment_state'] );
+
+		// Simulate a 39-minute WP-Cron queue delay before the worker claims the row.
+		$this->database->activity_rows[0]['started_at'] = '2026-07-23 10:00:00';
+		$this->database->activity_rows[0]['sort_at']    = '2026-07-23 10:00:00';
+
+		$before_claim = gmdate( 'Y-m-d H:i:s' );
+		$claimed      = $repo->claim_next();
+		$after_claim  = gmdate( 'Y-m-d H:i:s' );
+
+		self::assertInstanceOf( DeploymentAttempt::class, $claimed );
+		self::assertSame( $queued->get_id(), $claimed->get_id() );
+		self::assertSame( 'running', $this->database->activity_rows[0]['deployment_state'] );
+		self::assertSame( '2026-07-23 10:00:00', $this->database->activity_rows[0]['started_at'] );
+		$claimed_sort_at = (string) $this->database->activity_rows[0]['sort_at'];
+		self::assertGreaterThanOrEqual( $before_claim, $claimed_sort_at );
+		self::assertLessThanOrEqual( $after_claim, $claimed_sort_at );
+
+		// Subsequent progress while already running must preserve the running-claim timestamp.
+		$this->database->activity_rows[0]['sort_at'] = '2026-07-23 10:39:00';
+		$repo->mark_mutation_started( $claimed->get_id(), new DateTimeImmutable( '2026-07-23 10:40:00 UTC' ) );
+		self::assertSame( '2026-07-23 10:00:00', $this->database->activity_rows[0]['started_at'] );
+		self::assertSame( '2026-07-23 10:39:00', $this->database->activity_rows[0]['sort_at'] );
 	}
 
 	private function assert_commit_checked(): void {

@@ -372,6 +372,11 @@ final class ThemeScreensParityTest extends TestCase {
 			public function all_booster_themes(): array {
 				return array( (string) $this->theme->get_identifier() => $this->theme );
 			}
+
+			/** @return list<array{identifier:string,slug:string,provider:string,credential_id:?string,adoption_token:string}> */
+			public function unavailable_managed_adoption_records(): array {
+				return array();
+			}
 		};
 
 		$GLOBALS['ran_booster_repository_admin_allowed']      = true;

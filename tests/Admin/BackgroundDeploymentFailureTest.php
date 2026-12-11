@@ -36,11 +36,17 @@ use RAN\Tests\Activity\ActivityConnection;
 use RAN\Theme;
 
 final class BackgroundDeploymentFailureTest extends TestCase {
+	use \RAN\Tests\Support\CapturesBoosterLog;
+
 	private ActivityConnection $activity_db;
 	/** @var array<string, Plugin> */
 	private array $managed_plugins = array();
 	/** @var array<string, Theme> */
 	private array $managed_themes = array();
+	/** @var list<array{identifier:string,slug:string,provider:string,credential_id:?string,adoption_token:string}> */
+	private array $unavailable_plugins = array();
+	/** @var list<array{identifier:string,slug:string,provider:string,credential_id:?string,adoption_token:string}> */
+	private array $unavailable_themes = array();
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
@@ -49,6 +55,8 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		$this->activity_db                       = new ActivityConnection();
 		$this->managed_plugins                   = array();
 		$this->managed_themes                    = array();
+		$this->unavailable_plugins               = array();
+		$this->unavailable_themes                = array();
 		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 
 		$GLOBALS['ran_booster_repository_admin_allowed']               = true;
@@ -77,6 +85,7 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
+		$this->stop_log_capture();
 		unset(
 			$GLOBALS['ran_booster_package_mutation_guard_file_mods'],
 			$GLOBALS['ran_booster_package_mutation_guard_contexts'],
@@ -458,6 +467,100 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		}
 	}
 
+	public function test_monitor_and_notice_include_unavailable_managed_packages_missing_from_disk(): void {
+		$token                           = AdoptionIdentity::create( 'gh', 'R_missing' );
+		$this->unavailable_plugins       = array(
+			array(
+				'identifier'     => 'missing-plugin/missing-plugin.php',
+				'slug'           => 'missing-plugin',
+				'provider'       => 'gh',
+				'credential_id'  => 'profile_missing',
+				'adoption_token' => $token,
+			),
+		);
+		$this->activity_db->read_results = array(
+			array(
+				(object) array(
+					'id'               => 12,
+					'correlation'      => substr( hash( 'sha256', 'missing-disk' ), 0, 32 ),
+					'sort_at'          => '2026-07-23 12:12:30',
+					'started_at'       => '2026-07-23 12:12:00',
+					'completed_at'     => '2026-07-23 12:12:30',
+					'provider'         => 'gh',
+					'subject_type'     => 'plugin',
+					'subject_identity' => 'missing-plugin/missing-plugin.php',
+					'adoption_token'   => $token,
+					'context'          => '',
+					'context_key'      => hash( 'sha256', "plugin\0missing-plugin/missing-plugin.php\0{$token}\0" ),
+					'operation'        => 'update',
+					'purpose'          => null,
+					'provenance'       => 'core',
+					'actor'            => 0,
+					'status'           => 'incomplete',
+					'stage'            => 'deployment.needs_attention',
+					'reason'           => DeploymentOutcome::CODE_RESTORATION_UNCERTAIN,
+					'message'          => '',
+					'remediation'      => '',
+					'facts'            => (string) \RAN\Admin\wp_json_encode(
+						array(
+							'deployment_attempt_id'   => 12,
+							'deployment_package_slug' => 'missing-plugin',
+							'deployment_source'       => 'webhook',
+							'deployment_state'        => 'needs_attention',
+							'deployment_outcome'      => DeploymentOutcome::CODE_RESTORATION_UNCERTAIN,
+							'deployment_resolved_at'  => null,
+						)
+					),
+					'effect'           => 'none',
+				),
+			),
+		);
+
+		$monitor  = $this->monitor();
+		$failures = $monitor->failures();
+
+		self::assertFalse( $monitor->unavailable() );
+		self::assertCount( 1, $failures );
+		self::assertSame( 'missing-plugin', $failures[0]['package_slug'] );
+		self::assertSame( 'needs_attention', $failures[0]['state'] );
+		self::assertSame( 'profile_missing', $failures[0]['credential_id'] );
+
+		$presenter = new DeploymentAdminPresenter( $monitor );
+		self::assertTrue( $presenter->should_render() );
+		ob_start();
+		$presenter->render();
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'RAN Booster update failed', $html );
+		self::assertStringContainsString( 'missing-plugin', $html );
+		self::assertStringContainsString( 'Review deployment', $html );
+	}
+
+	public function test_monitor_preserves_unavailable_activity_signal_and_logs_bounded_diagnostic(): void {
+		$plugin                          = $this->plugin( 'example' );
+		$this->managed_plugins           = array( (string) $plugin->get_identifier() => $plugin );
+		$this->activity_db->read_results = array( array() );
+
+		$verified_empty = $this->monitor();
+		self::assertSame( array(), $verified_empty->failures() );
+		self::assertFalse( $verified_empty->unavailable() );
+
+		$this->start_log_capture();
+		$this->activity_db->read_results = array( false );
+		$unavailable                     = $this->monitor();
+
+		self::assertSame( array(), $unavailable->failures() );
+		self::assertTrue( $unavailable->unavailable() );
+		self::assertNull( $unavailable->fingerprint() );
+		self::assertSame( array(), $unavailable->failures(), 'Cached unavailable status must not re-log in the same request.' );
+
+		$lines = $this->captured_log_lines();
+		self::assertCount( 1, $lines );
+		self::assertStringContainsString( 'background deployment failure status unavailable', $lines[0] );
+		self::assertStringContainsString( '"step":"background_failure_status"', $lines[0] );
+		self::assertStringContainsString( '"outcome_code":"activity_unavailable"', $lines[0] );
+	}
+
 	private function monitor(): BackgroundDeploymentFailureMonitor {
 		return new BackgroundDeploymentFailureMonitor(
 			new ActivityStore( $this->activity_db ),
@@ -468,29 +571,47 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 	}
 
 	private function plugin_repository(): PluginRepository {
-		$plugins = $this->managed_plugins;
-		return new class( $plugins ) extends PluginRepository {
-			/** @param array<string, Plugin> $plugins */
-			public function __construct( private array $plugins ) {
+		$plugins     = $this->managed_plugins;
+		$unavailable = $this->unavailable_plugins;
+		return new class( $plugins, $unavailable ) extends PluginRepository {
+			/**
+			 * @param array<string, Plugin> $plugins
+			 * @param list<array{identifier:string,slug:string,provider:string,credential_id:?string,adoption_token:string}> $unavailable
+			 */
+			public function __construct( private array $plugins, private array $unavailable ) {
 			}
 
 			/** @return array<string, Plugin> */
 			public function all_booster_plugins(): array {
 				return $this->plugins;
 			}
+
+			/** @return list<array{identifier:string,slug:string,provider:string,credential_id:?string,adoption_token:string}> */
+			public function unavailable_managed_adoption_records(): array {
+				return $this->unavailable;
+			}
 		};
 	}
 
 	private function theme_repository(): ThemeRepository {
-		$themes = $this->managed_themes;
-		return new class( $themes ) extends ThemeRepository {
-			/** @param array<string, Theme> $themes */
-			public function __construct( private array $themes ) {
+		$themes      = $this->managed_themes;
+		$unavailable = $this->unavailable_themes;
+		return new class( $themes, $unavailable ) extends ThemeRepository {
+			/**
+			 * @param array<string, Theme> $themes
+			 * @param list<array{identifier:string,slug:string,provider:string,credential_id:?string,adoption_token:string}> $unavailable
+			 */
+			public function __construct( private array $themes, private array $unavailable ) {
 			}
 
 			/** @return array<string, Theme> */
 			public function all_booster_themes(): array {
 				return $this->themes;
+			}
+
+			/** @return list<array{identifier:string,slug:string,provider:string,credential_id:?string,adoption_token:string}> */
+			public function unavailable_managed_adoption_records(): array {
+				return $this->unavailable;
 			}
 		};
 	}

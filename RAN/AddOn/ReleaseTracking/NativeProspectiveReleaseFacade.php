@@ -922,10 +922,14 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		bool $confirm_older = false,
 		bool $confirm_replace = false
 	): ProspectiveReleaseResult {
-		$adopted_package = null;
-		$result          = $this->install_exact( $type, $descriptor, $release, $channel, $expected_identifier, $initial_policy, $one_shot_inspection, $expected_release_id, $tag, $connect, $confirm_older, $confirm_replace, $adopted_package );
-		$data            = $result->data();
-		$this->record_install_activity( $type, $descriptor, $release, $expected_identifier, $result, $adopted_package );
+		$adopted_package      = null;
+		$validated_identifier = null;
+		$lock_released        = true;
+		$result               = $this->install_exact( $type, $descriptor, $release, $channel, $expected_identifier, $initial_policy, $one_shot_inspection, $expected_release_id, $tag, $connect, $confirm_older, $confirm_replace, $adopted_package, $validated_identifier, $lock_released );
+		$data                 = $result->data();
+		if ( $lock_released ) {
+			$this->record_install_activity( $type, $descriptor, $validated_identifier, $expected_identifier, $result, $adopted_package );
+		}
 		// Success means the release is installed, adopted and cleaned up, and the updater lock is released.
 		if ( $result->successful() && in_array( $result->code(), array( 'installed', 'connected' ), true ) && is_string( $data['identifier'] ?? null ) ) {
 			PackageInstalledAction::announce( $type, $data['identifier'], 'releases', 'manual', is_string( $data['version'] ?? null ) ? $data['version'] : null, null, release_tag: $tag );
@@ -956,6 +960,15 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				: 'theme' === $type && 'style.css' === $main_file );
 	}
 
+	private function valid_package_identifier( string $type, string $identifier ): bool {
+		if ( 'plugin' === $type ) {
+			$parts = explode( '/', $identifier );
+			return 2 === count( $parts ) && $this->valid_package_identity( 'plugin', $parts[0], $parts[1] );
+		}
+
+		return 'theme' === $type && $this->valid_package_identity( 'theme', $identifier, 'style.css' );
+	}
+
 	private function install_exact(
 		string $type,
 		RepositoryDescriptor $descriptor,
@@ -969,12 +982,16 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		bool $connect = false,
 		bool $confirm_older = false,
 		bool $confirm_replace = false,
-		?Package &$adopted_package = null
+		?Package &$adopted_package = null,
+		?string &$validated_identifier = null,
+		bool &$lock_released = true
 	): ProspectiveReleaseResult {
-		$artifact            = null;
-		$lock_token          = null;
-		$outcome             = ProspectiveReleaseResult::failure( 'install_failed' );
-		$finalization_failed = false;
+		$artifact             = null;
+		$lock_token           = null;
+		$outcome              = ProspectiveReleaseResult::failure( 'install_failed' );
+		$finalization_failed  = false;
+		$validated_identifier = null;
+		$lock_released        = true;
 
 		try {
 			$identifier    = $release->identifier( $type );
@@ -1011,7 +1028,8 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 					$outcome = $this->refused( $type, 'package_identity_mismatch' );
 					break;
 				}
-				$availability = $this->release_source_available( $type, $identifier, $repository );
+				$validated_identifier = $identifier;
+				$availability         = $this->release_source_available( $type, $identifier, $repository );
 				if ( true !== $availability ) {
 					$outcome = $this->refused( $type, false === $availability ? 'release_repository_conflict' : 'release_unavailable' );
 					break;
@@ -1023,7 +1041,8 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				);
 				$user_id       = ( $this->current_user_id )();
 
-				$lock_token = $this->updater_lock->acquire();
+				$lock_token    = $this->updater_lock->acquire();
+				$lock_released = false;
 				if ( $connect ) {
 					$outcome = $this->connect_under_lock(
 						$type,
@@ -1169,7 +1188,9 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 
 			if ( null !== $lock_token ) {
 				try {
-					if ( ! $this->updater_lock->release( $lock_token ) ) {
+					if ( $this->updater_lock->release( $lock_token ) ) {
+						$lock_released = true;
+					} else {
 						$finalization_failed = true;
 						BoosterLogger::log(
 							'prospective release updater lock release failed',
@@ -1844,13 +1865,13 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	}
 
 	/**
-	 * Record finalized prospective release install or link-only connect Activity after
-	 * artifact cleanup and updater lock release. Reporting errors never alter the result.
+	 * Record finalized prospective release install or link-only connect Activity once
+	 * updater lock release is confirmed. Uses only Core-validated identities.
 	 */
 	private function record_install_activity(
 		string $type,
 		RepositoryDescriptor $descriptor,
-		RepositoryReleaseArtifact $release,
+		?string $validated_identifier,
 		?string $expected_identifier,
 		ProspectiveReleaseResult $result,
 		?Package $adopted_package = null
@@ -1859,22 +1880,20 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		if ( null === $store ) {
 			return;
 		}
-		$data       = $result->data();
-		$identifier = is_string( $data['identifier'] ?? null ) && '' !== $data['identifier']
-			? $data['identifier']
-			: $expected_identifier;
-		if ( null === $identifier || '' === $identifier ) {
-			try {
-				$identifier = $release->identifier( $type );
-			} catch ( Throwable ) {
-				$identifier = null;
+		$identifier = is_string( $validated_identifier ) && '' !== $validated_identifier
+			? $validated_identifier
+			: ( is_string( $expected_identifier ) && $this->valid_package_identifier( $type, $expected_identifier )
+				? $expected_identifier
+				: null );
+		if ( ! $result->successful() ) {
+			if ( null !== $identifier ) {
+				$this->record_target_install_activity( $type, $descriptor->provider->value, $identifier, $result, $store );
+			} else {
+				$this->record_target_install_activity( 'provider', $descriptor->provider->value, $descriptor->provider->value, $result, $store );
 			}
-		}
-		if ( ! is_string( $identifier ) || '' === $identifier ) {
 			return;
 		}
-		if ( ! $result->successful() ) {
-			$this->record_target_install_activity( $type, $descriptor->provider->value, $identifier, $result, $store );
+		if ( null === $identifier ) {
 			return;
 		}
 		$code = $result->code();
@@ -1910,6 +1929,10 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		$code = $result->code();
 		if ( DeploymentOutcome::CODE_SOURCE_PAUSED === $code ) {
 			return;
+		}
+		if ( in_array( $type, array( 'plugin', 'theme' ), true ) && ! $this->valid_package_identifier( $type, $identifier ) ) {
+			$type       = 'provider';
+			$identifier = $provider;
 		}
 		if ( in_array( $code, array( 'installed_but_unmanaged', 'management_state_uncertain', 'installation_cleanup_failed' ), true ) ) {
 			$message = match ( $code ) {
@@ -1960,10 +1983,16 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	): void {
 		try {
 			ProviderCode::parse( $provider );
-			$actor = max( 0, ( $this->current_user_id )() );
-			$id    = $store->begin(
+			$actor           = max( 0, ( $this->current_user_id )() );
+			$package_subject = in_array( $type, array( 'plugin', 'theme' ), true );
+			$id              = $store->begin(
 				$provider,
-				new ActivityRequest( $operation, $reference, $type, $identifier ),
+				new ActivityRequest(
+					$operation,
+					$reference,
+					$package_subject ? $type : null,
+					$package_subject ? $identifier : null
+				),
 				array(
 					'subject_type'     => $type,
 					'subject_identity' => $identifier,

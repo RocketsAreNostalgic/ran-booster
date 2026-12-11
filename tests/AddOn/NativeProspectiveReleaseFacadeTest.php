@@ -3569,6 +3569,114 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		}
 	}
 
+	public function test_prospective_release_activity_never_persists_rejected_identity_and_requires_confirmed_lock_release(): void {
+		$lock                                    = new ProspectiveUpdaterLock();
+		$inner                                   = new \RAN\Tests\Activity\ActivityConnection();
+		$lock_released_at_insert                 = array();
+		$connection                              = new class( $inner, $lock, $lock_released_at_insert ) extends \RAN\Storage\SchemaConnection implements \RAN\Storage\DeploymentWriteConnection {
+			/** @param list<bool> $lock_released_at_insert */
+			public function __construct(
+				private \RAN\Tests\Activity\ActivityConnection $inner,
+				private ProspectiveUpdaterLock $lock,
+				public array &$lock_released_at_insert
+			) {
+			}
+
+			public function prepare( string $query, mixed ...$arguments ): mixed {
+				return $this->inner->prepare( $query, ...$arguments );
+			}
+
+			public function get_results( string $query ): mixed {
+				return $this->inner->get_results( $query );
+			}
+
+			public function get_var( string $query ): mixed {
+				return $this->inner->get_var( $query );
+			}
+
+			public function get_charset_collate(): string {
+				return $this->inner->get_charset_collate();
+			}
+
+			public function esc_like( string $value ): string {
+				return $this->inner->esc_like( $value );
+			}
+
+			public function get_row( string $query ): mixed {
+				return $this->inner->get_row( $query );
+			}
+
+			public function query( string $query ): int|bool {
+				return $this->inner->query( $query );
+			}
+
+			/** @param array<string, mixed> $data */
+			public function insert( string $table, array $data ): mixed {
+				$this->lock_released_at_insert[] = null === $this->lock->current_token() && $this->lock->acquire_calls === $this->lock->release_calls;
+				return $this->inner->insert( $table, $data );
+			}
+		};
+		$activity                                = new ActivityStore( $connection );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		try {
+			// 1. Faulty provider returning a credentialed URL as artifact identity must NEVER reach retained Activity.
+			$secret_url = 'https://user:ghp_secret1234567890abcdef1234567890abcd@evil.test/pkg.zip';
+			$this->set_ready_release();
+			self::assertNotNull( $this->acquisition );
+			$this->acquisition->identifier_override = $secret_url;
+			$facade                                 = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), updater_lock: $lock, activity: $activity );
+			$rejected                               = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			self::assertFalse( $rejected->successful() );
+			self::assertSame( 'package_identity_mismatch', $rejected->code() );
+			self::assertCount( 1, $inner->inserted );
+			self::assertSame( 'provider', $inner->inserted[0]['subject_type'] );
+			self::assertSame( 'gh', $inner->inserted[0]['subject_identity'] );
+			$serialized = wp_json_encode( array( $inner->inserted, $inner->prepared ) );
+			self::assertIsString( $serialized );
+			self::assertStringNotContainsString( 'ghp_secret', $serialized );
+			self::assertStringNotContainsString( 'evil.test', $serialized );
+
+			// 2. Confirmed install writes Activity strictly AFTER updater lock release.
+			$this->set_ready_release();
+			$ok = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			self::assertTrue( $ok->successful() );
+			self::assertCount( 2, $inner->inserted );
+			self::assertSame( array( true, true ), $connection->lock_released_at_insert );
+
+			// 3. Failed (false) and throwing updater lock release MUST suppress Activity writes.
+			$lock->release_result = false;
+			$this->set_ready_release();
+			$lock_false = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			self::assertSame( 'installation_cleanup_failed', $lock_false->code() );
+			self::assertCount( 2, $inner->inserted, 'False lock release must suppress Activity write.' );
+
+			$lock->release_result   = true;
+			$lock->throw_on_release = true;
+			$this->set_ready_release();
+			$lock_throw = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			self::assertSame( 'installation_cleanup_failed', $lock_throw->code() );
+			self::assertCount( 2, $inner->inserted, 'Throwing lock release must suppress Activity write.' );
+
+			// 4. Artifact cleanup failure WITH confirmed lock release still records release_install.unconfirmed.
+			$lock->throw_on_release      = false;
+			$existing_plugins            = new ProspectivePluginRepository();
+			$existing_plugins->installed = true;
+			$cleanup_facade              = $this->facade( $existing_plugins, new ProspectiveExecutor(), updater_lock: $lock, activity: $activity );
+			$this->set_ready_release();
+			self::assertNotNull( $this->acquisition );
+			$this->acquisition->discard_result = false;
+			$cleanup_failed                    = $cleanup_facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			self::assertSame( 'installation_cleanup_failed', $cleanup_failed->code() );
+			self::assertCount( 3, $inner->inserted );
+			self::assertSame( array( true, true, true ), $connection->lock_released_at_insert );
+			$progress = array_values( array_filter( $inner->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET stage = %s' ) ) );
+			self::assertCount( 1, $progress );
+			self::assertSame( 'release_install.unconfirmed', $progress[0]['args'][0] );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
+	}
+
 	private function source_guard(): RepositorySourceGuard {
 		$this->source_guard_database ??= new ProspectiveSourceGuardDatabase();
 

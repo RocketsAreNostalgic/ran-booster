@@ -19,11 +19,14 @@ use RAN\ManagedRepository;
 use RAN\PackageSource;
 use RAN\Plugin;
 use RAN\PackageOperationService;
+use RAN\PackageRemoval\PackageRemovalGateway;
 use RAN\PackageRemoval\PackageRemovalService;
+use RAN\Portability\BlueprintCredentialAction;
 use RAN\Portability\BlueprintPackage;
 use RAN\Portability\BlueprintCredential;
 use RAN\Portability\BlueprintRepositoryVerifier;
 use RAN\Portability\BlueprintReviewer;
+use RAN\Portability\LocalSecretStoreUnavailable;
 use RAN\Portability\PackageBlueprint;
 use RAN\Portability\PortabilityApplicationService;
 use RAN\Portability\TargetPackageAction;
@@ -1804,11 +1807,12 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			$lock->method( 'try_acquire_without_reclaim' )->willReturn( 'lock-token' );
 			$lock->method( 'release' )->willReturn( true );
 			$guard      = new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) );
+			$themes     = $this->createStub( ThemeRepository::class );
 			$operations = new PackageOperationService(
 				$plugins,
-				$this->createStub( ThemeRepository::class ),
+				$themes,
 				$this->createStub( DeploymentCoordinator::class ),
-				( new ReflectionClass( PackageRemovalService::class ) )->newInstanceWithoutConstructor(),
+				new PackageRemovalService( $plugins, $themes, $this->createStub( PackageRemovalGateway::class ), null, $lock ),
 				$lock,
 				$guard,
 				$activity
@@ -1929,6 +1933,210 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			self::assertSame( 'blueprint.apply', $connection->inserted[4]['operation'] );
 			$completions = array_values( array_filter( $connection->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET status = %s' ) ) );
 			self::assertSame( array( 'rejected', 'review_changed' ), array( $completions[3]['args'][0], $completions[3]['args'][1] ) );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
+	}
+
+	public function test_transporter_apply_records_post_install_reread_throws_storage_failures_pre_recorder_refusals_and_credential_only_failures(): void {
+		$connection                              = new \RAN\Tests\Activity\ActivityConnection();
+		$activity                                = new ActivityStore( $connection );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		try {
+			$provider = $this->provider();
+			$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
+			$blueprint = new PackageBlueprint( array( $this->package( 'example/example.php' ) ) );
+
+			// 1. Initial storage exception: authorized caller records blueprint.apply/apply_failed; unauthorized ($can_install=false) writes ZERO rows.
+			$failing_plugins = $this->createStub( PluginRepository::class );
+			$failing_plugins->method( 'is_installed' )->willThrowException( PackageStorageFailure::write_failed() );
+			$storage_service = $this->service( $failing_plugins, $this->createStub( ThemeRepository::class ), $provider, activity: $activity );
+
+			$unauthorized_threw = false;
+			try {
+				$storage_service->apply( $blueprint, 0, 'adopt', array(), null, true, false, null );
+			} catch ( PackageStorageFailure ) {
+				$unauthorized_threw = true;
+			}
+			self::assertTrue( $unauthorized_threw );
+			self::assertCount( 0, $connection->inserted );
+
+			$authorized_threw = false;
+			try {
+				$storage_service->apply( $blueprint, 0, 'adopt', array(), null, true, true, null );
+			} catch ( PackageStorageFailure ) {
+				$authorized_threw = true;
+			}
+			self::assertTrue( $authorized_threw );
+			self::assertCount( 1, $connection->inserted );
+			self::assertSame( 'blueprint.apply', $connection->inserted[0]['operation'] );
+
+			// 2. Post-release-install reread throw records blueprint.verification_unconfirmed while preserving the lower package.install row.
+			$release_plugin = Plugin::from_wp_array(
+				'example/example.php',
+				array(
+					'Name'        => 'Example',
+					'PluginURI'   => '',
+					'Version'     => '1.2.3',
+					'Description' => '',
+					'Author'      => '',
+					'AuthorURI'   => '',
+					'TextDomain'  => '',
+					'DomainPath'  => '',
+					'Network'     => false,
+					'Title'       => 'Example',
+					'AuthorName'  => '',
+				)
+			);
+			$state          = new class() {
+				public bool $installed = false;
+				public bool $managed   = false;
+			};
+			$reread_plugins = $this->createStub( PluginRepository::class );
+			$reread_plugins->method( 'is_installed' )->willReturnCallback( static fn (): bool => $state->installed );
+			$reread_plugins->method( 'has_management_record' )->willReturnCallback( static fn (): bool => $state->managed );
+			$reread_plugins->method( 'installed_plugin_from_file' )->willReturn( $release_plugin );
+			$reread_plugins->method( 'booster_plugin_from_file' )->willThrowException( new RuntimeException( 'post-install reread failed' ) );
+			$reread_plugins->method( 'adopt_release' )->willReturnCallback(
+				static function () use ( $state ): PackageMutationResult {
+					$state->managed = true;
+					return PackageMutationResult::changed( PackageStorageOperation::INSERT );
+				}
+			);
+			$release_provider = $this->release_provider();
+			$release_provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
+			$release_provider->method( 'list_release_candidates' )->willReturn( $this->candidate_list() );
+			$release_provider->method( 'inspect_release' )->willReturn( $this->release_inspection_object() );
+			$release_provider->method( 'acquire_release' )->willReturnCallback( fn (): RepositoryReleaseArtifact => $this->release_artifact( 'example', 'example.php', '1.2.3' ) );
+			$executor = $this->createStub( WordPressCorePackageExecutor::class );
+			$executor->method( 'install_plugin' )->willReturnCallback(
+				static function () use ( $state ): CorePackageExecutionResult {
+					$state->installed = true;
+					return CorePackageExecutionResult::succeeded();
+				}
+			);
+			$config        = new ManagedReleaseConfiguration( 'example', 'example.php' );
+			$release_store = $this->createStub( ManagedReleaseStore::class );
+			$release_store->method( 'configuration' )->willReturn( $config );
+			$facade         = $this->prospective_facade( $release_provider, $reread_plugins, executor: $executor, activity: $activity );
+			$release_pkg    = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', '', null, $config );
+			$reread_service = $this->service( $reread_plugins, $this->createStub( ThemeRepository::class ), $release_provider, prospective: $facade, store: $release_store, activity: $activity );
+
+			$reread_threw = false;
+			try {
+				$reread_service->apply( new PackageBlueprint( array( $release_pkg ) ), 0, 'install', array(), null, false, true, null, $this->release_review() );
+			} catch ( RuntimeException ) {
+				$reread_threw = true;
+			}
+			self::assertTrue( $reread_threw );
+			self::assertCount( 3, $connection->inserted );
+			self::assertSame( 'package.install', $connection->inserted[1]['operation'] );
+			self::assertSame( 'blueprint.apply', $connection->inserted[2]['operation'] );
+			$progress = array_values( array_filter( $connection->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET stage = %s' ) ) );
+			self::assertCount( 1, $progress );
+			self::assertSame( 'blueprint.verification_unconfirmed', $progress[0]['args'][0] );
+
+			// 3. Pre-recorder adoption refusal (WP Pusher coexistence via real PackageOperationService) records blueprint.apply/apply_rejected.
+			$adopt_plugins = $this->createStub( PluginRepository::class );
+			$adopt_plugins->method( 'is_installed' )->willReturn( true );
+			$adopt_plugins->method( 'has_management_record' )->willReturn( false );
+			$adopt_themes                                    = $this->createStub( ThemeRepository::class );
+			$adopt_lock                                      = $this->createStub( WordPressUpdaterLock::class );
+			$refusing_ops                                    = new PackageOperationService(
+				$adopt_plugins,
+				$adopt_themes,
+				$this->createStub( DeploymentCoordinator::class ),
+				new PackageRemovalService( $adopt_plugins, $adopt_themes, $this->createStub( PackageRemovalGateway::class ), null, $adopt_lock ),
+				$adopt_lock,
+				new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) ),
+				$activity
+			);
+			$refusal_service                                 = $this->service( $adopt_plugins, $adopt_themes, $provider, $refusing_ops, activity: $activity );
+			$GLOBALS['ran_booster_wp_pusher_active_plugins'] = array( \RAN\Portability\WpPusherCoexistencePolicy::WP_PUSHER_PLUGIN );
+			$refused_threw                                   = false;
+			try {
+				$refusal_service->apply( $blueprint, 0, 'adopt', array(), null, true, true, null );
+			} catch ( RuntimeException ) {
+				$refused_threw = true;
+			} finally {
+				$GLOBALS['ran_booster_wp_pusher_active_plugins'] = array();
+			}
+			self::assertTrue( $refused_threw );
+			self::assertCount( 4, $connection->inserted );
+			self::assertSame( 'blueprint.apply', $connection->inserted[3]['operation'] );
+
+			// 4. Failed credential-only import with $can_install = false (authorized by separate credential authority) records blueprint.apply/credential_store_unavailable.
+			$managed_plugin = Plugin::from_wp_array(
+				'example/example.php',
+				array(
+					'Name'        => 'Example',
+					'PluginURI'   => '',
+					'Version'     => '1.0.0',
+					'Description' => '',
+					'Author'      => '',
+					'AuthorURI'   => '',
+					'TextDomain'  => '',
+					'DomainPath'  => '',
+					'Network'     => false,
+					'Title'       => 'Example',
+					'AuthorName'  => '',
+				)
+			);
+			$managed_plugin->set_repository( new ManagedRepository( 'gh', 'owner/repository', 'repository-id', 'main', true ) );
+			$managed_plugins = $this->createStub( PluginRepository::class );
+			$managed_plugins->method( 'is_installed' )->willReturn( true );
+			$managed_plugins->method( 'has_management_record' )->willReturn( true );
+			$managed_plugins->method( 'booster_plugin_from_file' )->willReturn( $managed_plugin );
+			$credential_blueprint = new PackageBlueprint(
+				array( $this->package( 'example/example.php' ) ),
+				array(
+					new BlueprintCredential(
+						'gh',
+						'Team Token',
+						'token',
+						array(),
+						'test-secret-value',
+						array(
+							array(
+								'type'       => 'plugin',
+								'identifier' => 'example/example.php',
+							),
+						)
+					),
+				)
+			);
+			$unready_secrets      = new SecretsFile( null, array(), new ProviderSecretPolicyCatalog() );
+			$cred_service         = $this->service( $managed_plugins, $this->createStub( ThemeRepository::class ), $provider, secrets: $unready_secrets, activity: $activity );
+			$cred_threw           = false;
+			try {
+				$cred_service->apply(
+					$credential_blueprint,
+					0,
+					'managed',
+					array(
+						0 => array(
+							'action'    => BlueprintCredentialAction::IMPORT,
+							'target_id' => null,
+						),
+					),
+					null,
+					false,
+					false,
+					null
+				);
+			} catch ( LocalSecretStoreUnavailable ) {
+				$cred_threw = true;
+			}
+			self::assertTrue( $cred_threw );
+			self::assertCount( 5, $connection->inserted );
+			self::assertSame( 'blueprint.apply', $connection->inserted[4]['operation'] );
+
+			$completions = array_values( array_filter( $connection->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET status = %s' ) ) );
+			self::assertCount( 4, $completions );
+			self::assertSame( array( 'failed', 'apply_failed' ), array( $completions[0]['args'][0], $completions[0]['args'][1] ) );
+			self::assertSame( array( 'succeeded', 'package_installed' ), array( $completions[1]['args'][0], $completions[1]['args'][1] ) );
+			self::assertSame( array( 'rejected', 'apply_rejected' ), array( $completions[2]['args'][0], $completions[2]['args'][1] ) );
+			self::assertSame( array( 'failed', 'credential_store_unavailable' ), array( $completions[3]['args'][0], $completions[3]['args'][1] ) );
 		} finally {
 			unset( $GLOBALS['ran_booster_activity_options'] );
 		}

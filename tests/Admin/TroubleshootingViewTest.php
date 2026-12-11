@@ -1838,7 +1838,7 @@ final class TroubleshootingViewTest extends TestCase {
 
 		self::assertStringContainsString( '<td data-label="Activity">Blueprint export</td>', $html );
 		self::assertMatchesRegularExpression( '#<td class="ran-booster-attempt-row__package" data-label="Subject">\s*This site</td>#', $html );
-		self::assertStringContainsString( '<td class="ran-booster-attempt-row__source" data-label="Source">Booster</td>', $html );
+		self::assertStringContainsString( '<td class="ran-booster-attempt-row__source" data-label="Source">Booster Core</td>', $html );
 		self::assertStringContainsString( 'Blueprint exported.', $html );
 		foreach ( array(
 			'Plugins'     => '2',

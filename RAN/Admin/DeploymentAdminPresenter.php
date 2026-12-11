@@ -19,7 +19,9 @@ use Throwable;
 final class DeploymentAdminPresenter {
 
 	public const USER_META_KEY = '_ran_booster_background_failure_notice_fingerprint';
-	private bool $rendered     = false;
+	/** Filter token for Core site-level system activity; colon syntax cannot collide with any ProviderCode. */
+	public const CORE_SYSTEM_PROVIDER_FILTER = 'system:core';
+	private bool $rendered                   = false;
 
 	public function __construct(
 		private ?BackgroundDeploymentFailureMonitor $monitor = null,
@@ -390,10 +392,21 @@ final class DeploymentAdminPresenter {
 			}
 		}
 		$provider_options = array();
-		foreach ( array_filter( $providers, static fn ( array $choice ): bool => '' !== $choice['provider'] ) as $provider ) {
+		$has_core_system  = false;
+		foreach ( $providers as $choice ) {
+			if ( '' === $choice['provider'] ) {
+				$has_core_system = true;
+				continue;
+			}
 			$provider_options[] = array(
-				'value' => $provider['provider'],
-				'label' => $this->provider_label( $provider['provider'], $provider_labels ),
+				'value' => $choice['provider'],
+				'label' => $this->provider_label( $choice['provider'], $provider_labels ),
+			);
+		}
+		if ( $has_core_system ) {
+			$provider_options[] = array(
+				'value' => self::CORE_SYSTEM_PROVIDER_FILTER,
+				'label' => __( 'Booster Core (system activity)', 'ran-booster' ),
 			);
 		}
 		$package_options = array();
@@ -410,20 +423,33 @@ final class DeploymentAdminPresenter {
 				'label'            => sprintf( '%1$s · %2$s: %3$s', $this->provider_label( $package['provider'], $provider_labels ), 'theme' === $package['subject_type'] ? __( 'Theme', 'ran-booster' ) : __( 'Plugin', 'ran-booster' ), $package_labels[ $package['provider'] . "\0" . $package['subject_type'] . "\0" . $package['subject_identity'] ] ?? $package['subject_identity'] ),
 			);
 		}
-		$provider = $this->activity_filter_value( 'activity_provider' );
+		$provider                 = $this->activity_filter_value( 'activity_provider' );
+		$selected_provider_value  = null;
+		$selected_provider_filter = null;
 		if ( $this->query_has_key( 'activity_provider' ) && null === $provider && '' !== $this->query_value( 'activity_provider' ) ) {
 			$notice = __( 'That Git provider filter was cleared.', 'ran-booster' );
-		} elseif ( null !== $provider && ! in_array( $provider, array_column( $providers, 'provider' ), true ) ) {
-			$provider = null;
-			$notice   = __( 'That Git provider is no longer available in retained activity.', 'ran-booster' );
+		} elseif ( self::CORE_SYSTEM_PROVIDER_FILTER === $provider ) {
+			if ( $has_core_system ) {
+				$selected_provider_value  = self::CORE_SYSTEM_PROVIDER_FILTER;
+				$selected_provider_filter = '';
+			} else {
+				$notice = __( 'That Git provider is no longer available in retained activity.', 'ran-booster' );
+			}
+		} elseif ( null !== $provider ) {
+			if ( in_array( $provider, array_column( $providers, 'provider' ), true ) ) {
+				$selected_provider_value  = $provider;
+				$selected_provider_filter = $provider;
+			} else {
+				$notice = __( 'That Git provider is no longer available in retained activity.', 'ran-booster' );
+			}
 		}
-		$visible_packages = null === $provider
+		$visible_packages = null === $selected_provider_filter
 			? $package_options
-			: array_values( array_filter( $package_options, static fn ( array $option ): bool => $provider === $option['provider'] ) );
+			: array_values( array_filter( $package_options, static fn ( array $option ): bool => $selected_provider_filter === $option['provider'] ) );
 		$has_non_package  = count(
 			array_filter(
 				$providers,
-				static fn ( array $choice ): bool => ( null === $provider || $provider === $choice['provider'] ) && $choice['has_non_package']
+				static fn ( array $choice ): bool => ( null === $selected_provider_filter || $selected_provider_filter === $choice['provider'] ) && $choice['has_non_package']
 			)
 		) > 0;
 		if ( $has_non_package ) {
@@ -456,15 +482,15 @@ final class DeploymentAdminPresenter {
 			}
 			if ( null === $selected_package ) {
 				$notice = __( 'That Activity subject is no longer available in retained activity.', 'ran-booster' );
-			} elseif ( null !== $provider && $provider !== $selected_package['provider'] ) {
+			} elseif ( null !== $selected_provider_filter && $selected_provider_filter !== $selected_package['provider'] ) {
 				$selected_package = null;
 				$notice           = __( 'The Activity subject filter was cleared because it does not match the selected Git provider.', 'ran-booster' );
 			}
 		}
 		$reset_cursor = null !== $notice;
 		$filters      = array();
-		if ( null !== $provider ) {
-			$filters['provider'] = $provider;
+		if ( null !== $selected_provider_filter ) {
+			$filters['provider'] = $selected_provider_filter;
 		}
 		if ( $selected_non_package ) {
 			$filters['non_package'] = '1';
@@ -480,7 +506,7 @@ final class DeploymentAdminPresenter {
 				'packages'  => $visible_packages,
 			),
 			'state'        => array(
-				'provider' => $provider ?? '',
+				'provider' => $selected_provider_value ?? '',
 				'package'  => $selected_non_package ? 'non-package' : ( $selected_package['value'] ?? '' ),
 			),
 			'notice'       => $notice,

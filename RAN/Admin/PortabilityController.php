@@ -24,7 +24,7 @@ use RAN\UpdaterSupport\V1\PackageDirectory;
 use Throwable;
 
 /**
- * Narrow administrator boundary for live portability export and review.
+ * Narrow administrator boundary for live portability export, review and apply.
  *
  * @phpstan-import-type PackageProviderChoice from ProviderSettingsPresenter
  */
@@ -564,10 +564,70 @@ final readonly class PortabilityController {
 	public function handle_apply(): mixed {
 		RuntimeSupport::assert_managed_operations_allowed();
 		// The JSON response ends the request, so it is sent only after ran_booster_activity_recorded listeners have
-		// run, outside the per-package and request failure conversion below.
-		$respond = \RAN\Activity\ActivityStore::announce_after( fn (): \Closure => $this->apply_response() );
+		// run, outside the per-package and request failure conversion below. Deferred readback failures must never
+		// prevent sending the settled JSON response; listener exceptions still propagate per the action contract.
+		/** @var (\Closure(): mixed)|null $settled */
+		$settled = null;
+		try {
+			$respond = \RAN\Activity\ActivityStore::announce_after(
+				function () use ( &$settled ): \Closure {
+					$settled = $this->apply_response();
+					return $settled;
+				}
+			);
+		} catch ( Throwable $failure ) {
+			if ( null === $settled || self::is_activity_listener_exception( $failure ) ) {
+				throw $failure;
+			}
+			$this->log_apply_announcement_failure( $failure );
+			$this->drain_apply_announcements();
+			$respond = $settled;
+		}
 
 		return $respond();
+	}
+
+	private function drain_apply_announcements(): void {
+		while ( true ) {
+			try {
+				\RAN\Activity\ActivityStore::announce_held();
+				return;
+			} catch ( Throwable $failure ) {
+				if ( self::is_activity_listener_exception( $failure ) ) {
+					throw $failure;
+				}
+				$this->log_apply_announcement_failure( $failure );
+			}
+		}
+	}
+
+	private function log_apply_announcement_failure( Throwable $failure ): void {
+		BoosterLogger::log_exception(
+			'Blueprint apply Activity announcement failed.',
+			$failure,
+			array(
+				'operation' => 'portability_apply',
+				'step'      => 'activity_announcement',
+			)
+		);
+	}
+
+	private static function is_activity_listener_exception( Throwable $failure ): bool {
+		$trace = $failure->getTrace();
+		foreach ( $trace as $index => $frame ) {
+			if ( isset( $frame['class'] ) ) {
+				continue;
+			}
+			if ( ! in_array( $frame['function'], array( 'do_action', 'RAN\\Activity\\do_action' ), true ) ) {
+				continue;
+			}
+			$caller = $trace[ $index + 1 ] ?? array();
+			if ( \RAN\Activity\ActivityStore::class === ( $caller['class'] ?? null ) && 'fire' === ( $caller['function'] ?? null ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/** @return \Closure(): mixed The response to send once the apply's outcomes are announced. */

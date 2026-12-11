@@ -3166,7 +3166,53 @@ final class PackageOperationServiceTest extends TestCase {
 	}
 
 	public function test_shared_adoption_records_already_managed_rejection_unconfirmed_and_isolates_store_failure(): void {
-		$connection                              = new \RAN\Tests\Activity\ActivityConnection();
+		$lock                                    = new OperationUpdaterLock();
+		$inner                                   = new \RAN\Tests\Activity\ActivityConnection();
+		$lock_released_at_insert                 = array();
+		$connection                              = new class( $inner, $lock, $lock_released_at_insert ) extends \RAN\Storage\SchemaConnection implements \RAN\Storage\DeploymentWriteConnection {
+			/** @param list<bool> $lock_released_at_insert */
+			public function __construct(
+				private \RAN\Tests\Activity\ActivityConnection $inner,
+				private OperationUpdaterLock $lock,
+				public array &$lock_released_at_insert
+			) {
+			}
+
+			public function prepare( string $query, mixed ...$arguments ): mixed {
+				return $this->inner->prepare( $query, ...$arguments );
+			}
+
+			public function get_results( string $query ): mixed {
+				return $this->inner->get_results( $query );
+			}
+
+			public function get_var( string $query ): mixed {
+				return $this->inner->get_var( $query );
+			}
+
+			public function get_charset_collate(): string {
+				return $this->inner->get_charset_collate();
+			}
+
+			public function esc_like( string $value ): string {
+				return $this->inner->esc_like( $value );
+			}
+
+			public function get_row( string $query ): mixed {
+				return $this->inner->get_row( $query );
+			}
+
+			public function query( string $query ): int|bool {
+				return $this->inner->query( $query );
+			}
+
+			/** @param array<string, mixed> $data */
+			public function insert( string $table, array $data ): mixed {
+				$counts                          = array_count_values( $this->lock->events );
+				$this->lock_released_at_insert[] = ( $counts['acquire'] ?? 0 ) === ( $counts['release:fixture-lock'] ?? 0 );
+				return $this->inner->insert( $table, $data );
+			}
+		};
 		$activity                                = new ActivityStore( $connection );
 		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		try {
@@ -3174,7 +3220,6 @@ final class PackageOperationServiceTest extends TestCase {
 			$plugins                  = new OperationPluginRepository( $plugin );
 			$plugins->adoption_result = PackageMutationResult::conflict( PackageStorageOperation::INSERT, 'ran_booster_storage_adoption_conflict', 'Already managed.' );
 			$themes                   = new OperationThemeRepository( new OperationTheme( 'example' ) );
-			$lock                     = new OperationUpdaterLock();
 			$guard                    = new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) );
 			$service                  = new PackageOperationService(
 				$plugins,
@@ -3198,23 +3243,46 @@ final class PackageOperationServiceTest extends TestCase {
 			}
 			self::assertTrue( $caught );
 
+			// Lock release failure MUST suppress Activity recording (never write while the updater lock may still be held).
 			$plugins->adoption_result = null;
 			$lock->releasable         = false;
-			$uncertain                = $service->adopt_release( $operation, new ManagedReleaseConfiguration( 'example', 'example.php' ), static fn (): bool => true );
-			self::assertSame( 'uncertain', $uncertain['status'] );
+			$branch_lock_failed       = false;
+			try {
+				$service->execute( $operation );
+			} catch ( \RuntimeException ) {
+				$branch_lock_failed = true;
+			}
+			self::assertTrue( $branch_lock_failed );
+			self::assertCount( 2, $inner->inserted, 'Branch adoption must not write Activity when updater lock release fails.' );
 
-			$lock->releasable        = true;
-			$connection->fail_insert = true;
+			$uncertain = $service->adopt_release( $operation, new ManagedReleaseConfiguration( 'example', 'example.php' ), static fn (): bool => true );
+			self::assertSame( 'uncertain', $uncertain['status'] );
+			self::assertCount( 2, $inner->inserted, 'Release adoption must not write Activity when updater lock release fails.' );
+
+			// Post-write readback failure AFTER confirmed lock release records adoption.unconfirmed.
+			$lock->releasable   = true;
+			$plugins->unmanaged = true;
+			$post_write_failed  = false;
+			try {
+				$service->adopt_release( $operation, new ManagedReleaseConfiguration( 'example', 'example.php' ), static fn (): bool => true );
+			} catch ( PluginNotFound ) {
+				$post_write_failed = true;
+			}
+			self::assertTrue( $post_write_failed );
+
+			$plugins->unmanaged = false;
+			$inner->fail_insert = true;
 			self::assertSame( 'linked', $service->execute( $operation )['status'] );
 
-			self::assertCount( 3, $connection->inserted );
-			$completions = array_values( array_filter( $connection->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET status = %s' ) ) );
+			self::assertCount( 3, $inner->inserted );
+			self::assertSame( array( true, true, true ), array_slice( $lock_released_at_insert, 0, 3 ), 'Updater lock must be released before any Activity write runs.' );
+			$completions = array_values( array_filter( $inner->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET status = %s' ) ) );
 			self::assertSame( array( 'skipped', 'package_already_managed' ), array( $completions[0]['args'][0], $completions[0]['args'][1] ) );
 			self::assertSame( array( 'rejected', 'package_folder_mismatch' ), array( $completions[1]['args'][0], $completions[1]['args'][1] ) );
-			$progress = array_values( array_filter( $connection->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET stage = %s' ) ) );
+			$progress = array_values( array_filter( $inner->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET stage = %s' ) ) );
 			self::assertCount( 1, $progress );
 			self::assertSame( 'adoption.unconfirmed', $progress[0]['args'][0] );
-			self::assertNull( $connection->inserted[2]['adoption_token'] );
+			self::assertNull( $inner->inserted[2]['adoption_token'] );
 		} finally {
 			unset( $GLOBALS['ran_booster_activity_options'] );
 		}

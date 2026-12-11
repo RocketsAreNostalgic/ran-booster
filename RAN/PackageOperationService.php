@@ -35,7 +35,7 @@ use RAN\WordPress\ReleaseRecheck;
 use RuntimeException;
 
 /**
- * Executes the four explicit administrator package operations.
+ * Executes explicit package install, adoption, connect, edit, and removal operations.
  */
 final readonly class PackageOperationService {
 
@@ -122,15 +122,19 @@ final readonly class PackageOperationService {
 	private function execute_link_installed( PackageOperation $operation ): array {
 		$write_attempted     = false;
 		$write_confirmed     = false;
+		$lock_release_failed = false;
 		$resolved_identifier = $operation->identifier;
 		try {
 			$result = $this->run_with_updater_lock(
 				function () use ( $operation, &$write_attempted, &$write_confirmed, &$resolved_identifier ): array {
 					return $this->link_installed( $operation, $write_attempted, $write_confirmed, $resolved_identifier );
-				}
+				},
+				$lock_release_failed
 			);
 		} catch ( \Throwable $failure ) {
-			$this->record_adoption_failure( $operation, $resolved_identifier ?? $operation->identifier ?? $operation->package_slug, $failure, $write_attempted, $write_confirmed );
+			if ( ! $lock_release_failed ) {
+				$this->record_adoption_failure( $operation, $resolved_identifier ?? $operation->identifier ?? $operation->package_slug, $failure, $write_attempted, $write_confirmed );
+			}
 			throw $failure;
 		}
 
@@ -144,16 +148,20 @@ final readonly class PackageOperationService {
 	 * @return array{status: string, package: Package}
 	 */
 	private function execute_link_working_copy( PackageOperation $operation, string $identifier, \Closure $ready ): array {
-		$write_attempted = false;
-		$write_confirmed = false;
+		$write_attempted     = false;
+		$write_confirmed     = false;
+		$lock_release_failed = false;
 		try {
 			$result = $this->run_with_updater_lock(
 				function () use ( $operation, $identifier, $ready, &$write_attempted, &$write_confirmed ): array {
 					return $this->link_working_copy( $operation, $identifier, $ready, $write_attempted, $write_confirmed );
-				}
+				},
+				$lock_release_failed
 			);
 		} catch ( \Throwable $failure ) {
-			$this->record_adoption_failure( $operation, $identifier, $failure, $write_attempted, $write_confirmed );
+			if ( ! $lock_release_failed ) {
+				$this->record_adoption_failure( $operation, $identifier, $failure, $write_attempted, $write_confirmed );
+			}
 			throw $failure;
 		}
 
@@ -280,7 +288,7 @@ final readonly class PackageOperationService {
 				throw new RuntimeException( 'The package operation lock could not be released.' );
 			}
 		} catch ( \Throwable $release_failure ) {
-			$this->record_adoption_unconfirmed( $operation, $operation->identifier );
+			// Skip Activity recording when updater lock release cannot be confirmed.
 			return $this->uncertain_release_adoption( $operation, $release_failure );
 		}
 		if ( $failure instanceof \Throwable ) {
@@ -949,7 +957,8 @@ final readonly class PackageOperationService {
 	 * @param callable(): TResult $operation
 	 * @return TResult
 	 */
-	private function run_with_updater_lock( callable $operation ): array {
+	private function run_with_updater_lock( callable $operation, bool &$lock_release_failed = false ): array {
+		$lock_release_failed = false;
 		try {
 			$token = $this->updater_lock->try_acquire_without_reclaim();
 		} catch ( \Throwable $failure ) {
@@ -966,10 +975,12 @@ final readonly class PackageOperationService {
 			try {
 				$released = $this->updater_lock->release( $token );
 			} catch ( \Throwable $failure ) {
+				$lock_release_failed = true;
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal lock failures are not rendered; retain the original failure chain.
 				throw new RuntimeException( 'The package operation lock could not be released.', 0, $failure );
 			}
 			if ( ! $released ) {
+				$lock_release_failed = true;
 				throw new RuntimeException( 'The package operation lock could not be released.' );
 			}
 		}

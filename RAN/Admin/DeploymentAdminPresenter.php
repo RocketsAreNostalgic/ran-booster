@@ -56,7 +56,7 @@ final class DeploymentAdminPresenter {
 		$primary        = $failures[0];
 		$count          = count( $failures );
 		$summary        = sprintf(
-			/* translators: %d is the number of managed packages with a current background deployment failure. */
+			/* translators: %d is the number of managed packages with a current update failure or stuck run. */
 			_n( '%d managed package needs attention.', '%d managed packages need attention.', $count, 'ran-booster' ),
 			$count
 		);

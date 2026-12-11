@@ -21,6 +21,7 @@ class BackgroundDeploymentFailureEmail implements DeploymentFailureNotifier {
 	) {
 	}
 
+	#[\Override]
 	public function notify( DeploymentAttempt $attempt ): bool {
 		if ( ! ( $this->preferences ?? new GeneralPreferenceStore() )->deployment_failure_emails() ) {
 			return false;

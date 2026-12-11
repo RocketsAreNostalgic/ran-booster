@@ -988,8 +988,9 @@ final class ActivityStore {
 
 	/**
 	 * The one reading of each managed package's update state for its current adoption: an unresolved
-	 * deployment needs review; otherwise the newest decisive outcome by completion time decides failed or clear.
-	 * Unavailable storage is never an all-clear.
+	 * deployment or a running deployment older than STUCK_RUNNING_SECONDS needs review; otherwise the
+	 * newest decisive outcome by completion time decides failed or clear. Unavailable storage is never
+	 * an all-clear.
 	 *
 	 * @param list<array{subject_type:string,subject_identity:string,adoption_token:string}> $packages
 	 * @return array{available:bool,outcomes:list<array{state:'needs_review'|'failed'|'clear',record:?Record}>}
@@ -1018,8 +1019,8 @@ final class ActivityStore {
 				'record' => null,
 			);
 		}
-		$scope = array() === $keys ? '0 = 1' : $this->prepare( 'context_key IN (' . implode( ',', array_fill( 0, count( $keys ), '%s' ) ) . ')', ...$keys );
 		$stuck = $this->prepare( 'started_at <= %s', gmdate( 'Y-m-d H:i:s', time() - self::STUCK_RUNNING_SECONDS ) );
+		$scope = array() === $keys ? '0 = 1' : $this->prepare( 'context_key IN (' . implode( ',', array_fill( 0, count( $keys ), '%s' ) ) . ')', ...$keys );
 		$rows  = ! $this->available() || null === $scope || null === $stuck
 			? null
 			: $this->rows( "SELECT * FROM {$this->table} WHERE id IN (" . $this->decisive_ids_sql( $scope ) . ") OR ($scope AND purpose IS NULL AND deployment_attempt_id IS NOT NULL AND deployment_state = 'needs_attention' AND deployment_resolved_at IS NULL) OR ($scope AND purpose IS NULL AND deployment_attempt_id IS NOT NULL AND deployment_state = 'running' AND deployment_resolved_at IS NULL AND completed_at IS NULL AND $stuck) ORDER BY id DESC" );

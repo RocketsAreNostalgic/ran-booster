@@ -1,3 +1,7 @@
+/**
+ * HTMX mutation request lifecycle, scoped swap tracking, busy-state, and feedback coordination.
+ * Owns `[data-ran-booster-enhanced-mutation]` forms and `[data-ran-booster-general-form]` swap targets.
+ */
 (function () {
 	'use strict';
 

@@ -1310,6 +1310,27 @@ final class SettingsPageTest extends TestCase {
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form . '/fieldset/label[@id="ran-booster-deployment-failure-emails-label" and @for="ran-booster-deployment-failure-emails" and .="Deployment failure email notifications"]/following-sibling::div[1]/span[@data-ran-booster-ui-switch="general-preference"]/label[@data-ran-booster-ui-switch-fallback]/input[@id="ran-booster-deployment-failure-emails" and @type="checkbox" and @role="switch" and @name="ran_booster[preferences][deployment_failure_emails]" and @value="1" and @checked and not(@disabled) and @aria-describedby="ran-booster-deployment-failure-emails-help"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form . '//button[@id="ran-booster-save-deployment_failure_emails" and @type="submit" and @data-ran-booster-toggle-save and not(@disabled)])' ) );
 		self::assertSame( 'On', trim( (string) $xpath->evaluate( 'string(' . $form . '//span[@data-ran-booster-toggle-status])' ) ) );
+
+		// Dispatcher accepts the deployment_failure_emails scope with manage_options + nonce verification.
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$_POST['_wpnonce']          = wp_create_nonce( 'ran-booster-save-general-settings' );
+		$_POST['ran_booster']       = array(
+			'action'      => 'save-general-settings',
+			'scope'       => 'deployment_failure_emails',
+			'token'       => 'email-token',
+			'preferences' => array( 'deployment_failure_emails' => '0' ),
+		);
+		$dashboard                  = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::once() )->method( 'post_save_general_settings' )->willReturn( true );
+		try {
+			$this->dispatcher( $dashboard, true )->dispatch_post_requests();
+			self::fail( 'Enhanced response must terminate the request.' );
+		} catch ( SettingsEnhancedResponse $response ) {
+			self::assertTrue( $response->saved );
+		} finally {
+			unset( $_SERVER['HTTP_HX_REQUEST'], $_POST['_wpnonce'] );
+		}
+		self::assertSame( array( 'ran-booster-save-general-settings' ), $GLOBALS['ran_booster_test_nonce_checks'] );
 	}
 
 	public function test_enhanced_general_save_reports_only_full_success(): void {

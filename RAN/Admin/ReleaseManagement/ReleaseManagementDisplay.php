@@ -1,4 +1,9 @@
 <?php
+/**
+ * Admin presentation and notice rendering for published release management surfaces.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 

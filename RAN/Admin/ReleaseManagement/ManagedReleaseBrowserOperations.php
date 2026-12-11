@@ -1,4 +1,9 @@
 <?php
+/**
+ * Revision-bound managed release browser discovery, inspection, and chosen-install operations.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 

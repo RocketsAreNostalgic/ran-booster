@@ -1,4 +1,9 @@
 <?php
+/**
+ * Admin request controllers and nonce boundaries for published release management.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 

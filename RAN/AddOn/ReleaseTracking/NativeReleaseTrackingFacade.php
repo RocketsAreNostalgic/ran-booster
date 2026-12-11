@@ -1,4 +1,9 @@
 <?php
+/**
+ * Administrator facade over Core-owned release tracking state and transitions.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -880,6 +885,12 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 	}
 
 
+	/**
+	 * Switch a release-managed package between Stable and Preview tracks under the updater lock.
+	 *
+	 * Fails closed with management_state_uncertain whenever the updater lock cannot be released,
+	 * even if the storage change committed, so callers never treat an occupied lock as clean success.
+	 */
 	public function change_channel(
 		string $type,
 		string $identifier,
@@ -988,6 +999,9 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 	/**
 	 * Save only the package deployment policy as Manual under the updater lock,
 	 * then register its native target for the chosen-release install in this request.
+	 *
+	 * Fails closed with management_state_uncertain and skips native Manual target registration
+	 * whenever the updater lock cannot be released.
 	 *
 	 * @internal Used only by the confirmed Set-to-Manual-and-install path (#1427).
 	 */

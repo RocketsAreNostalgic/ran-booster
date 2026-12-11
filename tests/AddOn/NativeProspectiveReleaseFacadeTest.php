@@ -2013,6 +2013,68 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		}
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_real_production_destination_probe_fails_closed_when_plugin_root_is_unreadable_with_partial_directory(): void {
+		$plugin_root = sys_get_temp_dir() . '/ran-booster-prospective-unreadable-' . bin2hex( random_bytes( 6 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable plugin root owned by this isolated test.
+		self::assertTrue( mkdir( $plugin_root, 0700, true ) );
+		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
+			define( 'WP_PLUGIN_DIR', $plugin_root );
+		}
+
+		$partial_dir = $plugin_root . '/example';
+		try {
+			$plugins                  = new ProspectivePluginRepository();
+			$executor                 = new ProspectiveExecutor();
+			$executor->mark_installed = false;
+			$executor->result         = CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_FAILED, 'copy_failed' );
+			$locked_root              = false;
+			$executor->on_install     = static function () use ( $plugin_root, $partial_dir, &$locked_root ): void {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Simulate headerless partial target directory left behind by a failed install.
+				mkdir( $partial_dir, 0700, true );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Simulate an unreadable/unsearchable plugin root after install failure.
+				$locked_root = chmod( $plugin_root, 0000 );
+			};
+			$facade                   = $this->facade( $plugins, $executor, use_default_destination_probe: true );
+			$this->set_ready_release();
+
+			$result = $facade->install(
+				'plugin',
+				$this->repository_request(),
+				'42',
+				'v1.2.3',
+				self::FINGERPRINT,
+				'stable',
+				'valid-nonce'
+			);
+
+			self::assertTrue( $locked_root );
+			if ( is_readable( $plugin_root ) ) {
+				self::markTestSkipped( 'chmod 0000 remains readable under the current user (e.g. root).' );
+			}
+			self::assertFalse( $result->successful() );
+			self::assertSame( 'management_state_uncertain', $result->code() );
+			self::assertSame( array( 'identifier' => 'example/example.php' ), $result->data() );
+			self::assertSame( 0, $plugins->adoption_calls );
+			$lines = $this->captured_log_lines();
+			self::assertCount( 1, $lines );
+			self::assertStringContainsString( '"outcome_code":"management_state_uncertain"', $lines[0] );
+			self::assertStringContainsString( '"event":"destination_check_failed"', $lines[0] );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore permissions before removing the disposable plugin root.
+			chmod( $plugin_root, 0700 );
+			if ( is_dir( $partial_dir ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable partial target directory.
+				rmdir( $partial_dir );
+			}
+			if ( is_dir( $plugin_root ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable plugin root.
+				rmdir( $plugin_root );
+			}
+		}
+	}
+
 	public function test_unreadable_installed_target_reports_bounded_uncertainty(): void {
 		$plugins                              = new ProspectivePluginRepository();
 		$plugins->installed_package_available = false;
@@ -2645,7 +2707,8 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		?\Closure $connect_facts = null,
 		?\Closure $update_record = null,
 		?string $maintenance_path = null,
-		?ActivityStore $activity = null
+		?ActivityStore $activity = null,
+		bool $use_default_destination_probe = false
 	): NativeProspectiveReleaseFacade {
 		$providers         = null === $provider
 			? array( new ProspectiveRepositoryProvider() )
@@ -2668,7 +2731,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			static fn (): int => $user_id,
 			$source_guard,
 			$attempt_check ? ( $unresolved_attempt ?? static fn (): bool => false ) : null,
-			$destination_exists ?? static fn (): bool => false,
+			$use_default_destination_probe ? null : ( $destination_exists ?? static fn (): bool => false ),
 			$connect_facts,
 			$update_record,
 			$maintenance_path,

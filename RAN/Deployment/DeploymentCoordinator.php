@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Deployment;
 
+use InvalidArgumentException;
 use RAN\Activity\ActivityStore;
 use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\AdoptionIdentity;
@@ -19,8 +20,10 @@ use RAN\RepositoryProvider\UnknownProvider;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\Runtime\RuntimeSupport;
 use RAN\Storage\PackageStorageFailure;
+use RAN\Storage\PluginNotFound;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
+use RAN\Storage\ThemeNotFound;
 use RAN\Storage\ThemeRepository;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -141,6 +144,7 @@ class DeploymentCoordinator {
 				$command->subdirectory,
 				$command->deployment_policy,
 				$user_id > 0 ? $user_id : null,
+				$this->resolve_artifact_limit(),
 				selected_commit: $command->selected_commit,
 				expected_identifier: null === $connect_identifier ? $command->expected_identifier : null,
 				connect_identifier: $connect_identifier
@@ -158,7 +162,12 @@ class DeploymentCoordinator {
 		} elseif ( 'update' === $command->operation ) {
 			$type       = $command->package_type;
 			$identifier = $command->identifier ?? throw new RuntimeException( 'The package identity is unavailable.' );
-			$package    = $this->package_from_identifier( $type, $identifier );
+			try {
+				$package = $this->package_from_identifier( $type, $identifier );
+			} catch ( PluginNotFound | ThemeNotFound ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
+				throw new DeploymentCheckFailure( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, 'The managed package is no longer available.' );
+			}
 			$this->assert_submitted_snapshot( $command, $package );
 			$this->assert_branch_source( $package );
 			if ( ! $package->get_deployment_policy()->allows_manual_mutation() ) {
@@ -548,7 +557,7 @@ class DeploymentCoordinator {
 			is_string( $package->get_subdirectory() ) ? $package->get_subdirectory() : null,
 			$package->get_deployment_policy(),
 			$user_id,
-			PackageArtifactLimit::resolve(),
+			$this->resolve_artifact_limit(),
 			(string) $package->get_identifier(),
 			AdoptionIdentity::of( $package ) ?? throw new RuntimeException( 'The adoption identity is unavailable.' ),
 			selected_commit: $selected_commit,
@@ -599,6 +608,18 @@ class DeploymentCoordinator {
 			}
 		}
 		return array( $matches, self::UNMATCHED_REASONS[ $closest ] );
+	}
+
+	private function resolve_artifact_limit(): int {
+		try {
+			return PackageArtifactLimit::resolve();
+		} catch ( InvalidArgumentException $failure ) {
+			if ( defined( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES' ) ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
+				throw new DeploymentCheckFailure( DeploymentOutcome::CODE_ARCHIVE_LIMIT_INVALID, 'The configured archive download limit is invalid.' );
+			}
+			throw $failure;
+		}
 	}
 
 	private function assert_provider_registered( string $provider_code ): void {

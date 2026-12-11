@@ -2663,7 +2663,7 @@ final class PackageOperationServiceTest extends TestCase {
 
 	/** @return iterable<string, array{string}> */
 	public static function check_refusal_codes(): iterable {
-		foreach ( array( 'deployment_file_mods_disabled', 'policy_blocked', 'deployment_snapshot_changed', 'deployment_release_source_blocked', 'provider_unregistered' ) as $code ) {
+		foreach ( array( 'deployment_file_mods_disabled', 'policy_blocked', 'deployment_snapshot_changed', 'deployment_release_source_blocked', 'provider_unregistered', 'archive_limit_invalid' ) as $code ) {
 			yield $code => array( $code );
 		}
 	}

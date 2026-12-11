@@ -1217,9 +1217,20 @@ final class DeploymentAttemptRepository {
 		if ( 'install' === $operation && ( null !== $request->adoption_token || null !== $request->installed_identifier ) ) {
 			throw DeploymentStorageFailure::invalid_record();
 		}
+		if ( 'update' === $operation && ( null === $request->adoption_token || null === $request->installed_identifier
+			|| ! AdoptionIdentity::matches( $request->adoption_token, $provider, $repository_id ) ) ) {
+			throw DeploymentStorageFailure::inconsistent();
+		}
 		if ( ! $this->adoption_matches( $operation, $type, $provider, $repository_id, $request, $source, $revision ) ) {
-			// An install fails here only when a managed row has its folder; admission names that cause, later re-checks stay generic.
-			throw $admitting && 'install' === $operation ? DeploymentStorageFailure::folder_managed() : DeploymentStorageFailure::inconsistent();
+			if ( $admitting && 'install' === $operation ) {
+				// An install fails here only when a managed row has its folder; admission names that cause, later re-checks stay generic.
+				throw DeploymentStorageFailure::folder_managed();
+			}
+			if ( $admitting && 'update' === $operation ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
+				throw new DeploymentCheckFailure( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, 'The managed package changed before the deployment was admitted.' );
+			}
+			throw DeploymentStorageFailure::inconsistent();
 		}
 	}
 
@@ -1264,6 +1275,9 @@ final class DeploymentAttemptRepository {
 			'source'                 => $source,
 			'source_revision'        => $revision,
 		);
+		if ( count( $rows ) > 1 ) {
+			throw DeploymentStorageFailure::inconsistent();
+		}
 		if ( 1 !== count( $rows ) ) {
 			return false;
 		}

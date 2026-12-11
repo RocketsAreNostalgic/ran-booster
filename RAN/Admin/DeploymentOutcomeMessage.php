@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN\Admin;
 
 use RAN\Deployment\DeploymentOutcome;
+use RAN\RepositoryProvider\ProviderFailure;
 
 /** Administrator-facing copy for the closed deployment outcome set. */
 final class DeploymentOutcomeMessage {
@@ -30,6 +31,7 @@ final class DeploymentOutcomeMessage {
 			'webhook.unmatched.branch_mismatch' => __( 'Push received; the package follows another branch.', 'ran-booster' ),
 			'webhook.unmatched.repository_id_mismatch' => __( 'Push received; the repository ID does not match the package\'s.', 'ran-booster' ),
 			'webhook.unmatched.paused' => __( 'Push received; updates are paused by a site setting.', 'ran-booster' ),
+			'webhook.unmatched.working_copy' => __( 'Push received; the package is a version-controlled working copy.', 'ran-booster' ),
 			'webhook.rejected.secret_store_unavailable' => __( 'Delivery refused; Booster could not read its webhook secrets.', 'ran-booster' ),
 			'webhook.rejected.profile_invalid', 'webhook.rejected.secret_invalid' => __( 'Delivery refused; a saved webhook secret is not valid. Save it again.', 'ran-booster' ),
 			'webhook.rejected.profiles_over_limit' => __( 'Delivery refused; this Git provider has more webhook secrets than its limit. Remove secrets or raise RAN_BOOSTER_MAX_WEBHOOK_SECRETS.', 'ran-booster' ),
@@ -39,6 +41,9 @@ final class DeploymentOutcomeMessage {
 			return $unmatched . ' ' . __( 'Repeats within an hour are not listed; turn on debug logging to see them.', 'ran-booster' );
 		}
 		return match ( $reason ) {
+			'addon.source_tables_missing' => __( 'The add-on could not find the expected source plugin database tables.', 'ran-booster' ),
+			'addon.source_schema_unsupported' => __( 'The installed source plugin schema or API version is not supported by this add-on.', 'ran-booster' ),
+			'addon.source_read_failed' => __( 'The add-on encountered a database error while reading source plugin records.', 'ran-booster' ),
 			'blueprint.exported' => __( 'Blueprint exported.', 'ran-booster' ),
 			'diagnostics.partial' => __( 'Diagnostics returned a partial report.', 'ran-booster' ),
 			'diagnostics.passed' => __( 'Diagnostics passed.', 'ran-booster' ),
@@ -59,7 +64,7 @@ final class DeploymentOutcomeMessage {
 			'permission_denied', 'access_denied' => self::for_code( 'provider_access_denied' ),
 			'repository_not_found_or_no_access', 'not_found_or_no_access' => self::for_code( 'provider_repository_missing' ),
 			'repository_identity_changed', 'repository_changed' => self::for_code( 'provider_repository_changed' ),
-			'provider_unreachable' => __( 'The Git provider could not be reached during the branch check. Try again later.', 'ran-booster' ),
+			'provider_unreachable' => __( 'The Git provider could not be reached during the branch check. Check outbound HTTPS access, WP_HTTP_BLOCK_EXTERNAL and host firewall rules, then run the check again.', 'ran-booster' ),
 			'unable_to_check' => __( 'The branch check could not complete. Review the package settings and try again.', 'ran-booster' ),
 			'provider_unavailable' => self::for_code( 'provider_unavailable' ),
 			'verified' => __( 'Repository branch and archive verified.', 'ran-booster' ),
@@ -93,6 +98,8 @@ final class DeploymentOutcomeMessage {
 		}
 		$details = array();
 		foreach ( array(
+			'addon_slug'                => array( __( 'Add-on', 'ran-booster' ), 'addon_slug' ),
+			'error_code'                => array( __( 'Error code', 'ran-booster' ), 'error_code' ),
 			'plugin_count'              => array( __( 'Plugins', 'ran-booster' ), 'export_count' ),
 			'theme_count'               => array( __( 'Themes', 'ran-booster' ), 'export_count' ),
 			'credential_count'          => array( __( 'Credentials', 'ran-booster' ), 'export_count' ),
@@ -112,16 +119,20 @@ final class DeploymentOutcomeMessage {
 			$date  = 'date' === $allowed && is_string( $value ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/', $value ) ? \DateTimeImmutable::createFromFormat( '!Y-m-d\TH:i:s\Z', $value ) : false;
 			if ( ( 'count' === $allowed && is_int( $value ) && $value >= 0 && $value <= 8 )
 				|| ( 'export_count' === $allowed && is_int( $value ) && $value >= 0 && $value <= 999999 )
+				|| ( 'addon_slug' === $allowed && is_string( $value ) && \RAN\Activity\ActivityStore::valid_addon_slug( $value ) )
+				|| ( 'error_code' === $allowed && is_int( $value ) && $value >= 0 && $value <= 999999 )
 				|| ( 'date' === $allowed && is_string( $value ) && $date instanceof \DateTimeImmutable && $date->format( 'Y-m-d\TH:i:s\Z' ) === $value && 'known' === ( $facts['expiry_state'] ?? null ) )
 				|| ( 'code' === $allowed && is_string( $value ) && 1 === preg_match( '/\A[a-z0-9][a-z0-9_.-]{0,95}\z/', $value ) )
 				|| ( is_array( $allowed ) && is_string( $value ) && in_array( $value, $allowed, true ) ) ) {
-				$details[ $label ] = 'export_count' === $allowed ? self::export_list( (int) $value, $facts[ 'exported_' . str_replace( '_count', 's', $key ) ] ?? null ) : match ( $value ) {
-					'unknown' => __( 'Unknown', 'ran-booster' ), 'known' => __( 'Known', 'ran-booster' ), 'not_reported' => __( 'Not reported', 'ran-booster' ),
-					'succeeded' => __( 'Completed', 'ran-booster' ), 'failed' => __( 'Failed', 'ran-booster' ), 'partial' => __( 'Partially completed', 'ran-booster' ), 'ambiguous' => __( 'Outcome uncertain', 'ran-booster' ),
-					'configured_pending_delivery' => __( 'Configured; delivery not yet verified', 'ran-booster' ), 'verified' => __( 'Verified', 'ran-booster' ), 'unverified' => __( 'Not verified', 'ran-booster' ), 'absent' => __( 'Absent', 'ran-booster' ),
-					'confirmed' => __( 'Confirmed', 'ran-booster' ), 'unconfirmed', 'not_confirmed' => __( 'Not confirmed', 'ran-booster' ),
-					default => (string) $value,
-				};
+				$details[ $label ] = 'export_count' === $allowed
+					? self::export_list( (int) $value, $facts[ 'exported_' . str_replace( '_count', 's', $key ) ] ?? null )
+					: ( ! is_array( $allowed ) ? (string) $value : match ( $value ) {
+						'unknown' => __( 'Unknown', 'ran-booster' ), 'known' => __( 'Known', 'ran-booster' ), 'not_reported' => __( 'Not reported', 'ran-booster' ),
+						'succeeded' => __( 'Completed', 'ran-booster' ), 'failed' => __( 'Failed', 'ran-booster' ), 'partial' => __( 'Partially completed', 'ran-booster' ), 'ambiguous' => __( 'Outcome uncertain', 'ran-booster' ),
+						'configured_pending_delivery' => __( 'Configured; delivery not yet verified', 'ran-booster' ), 'verified' => __( 'Verified', 'ran-booster' ), 'unverified' => __( 'Not verified', 'ran-booster' ), 'absent' => __( 'Absent', 'ran-booster' ),
+						'confirmed' => __( 'Confirmed', 'ran-booster' ), 'unconfirmed', 'not_confirmed' => __( 'Not confirmed', 'ran-booster' ),
+						default => (string) $value,
+					} );
 			}
 		}
 		return $details;
@@ -145,7 +156,38 @@ final class DeploymentOutcomeMessage {
 		return sprintf( __( '%1$d (%2$s)', 'ran-booster' ), $count, $text );
 	}
 
-	public static function for_code( string $code, mixed $encoded_facts = null ): string {
+	/**
+	 * Usable future rate-limit facts for a rate-limited deployment outcome, or null once passed or absent (#853).
+	 *
+	 * @return array{provider:string,retry_at:int}|null
+	 */
+	public static function rate_limit_facts( string $code, mixed $encoded_facts, string $provider_label = '', ?int $now = null ): ?array {
+		if ( DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED !== $code ) {
+			return null;
+		}
+		$facts = is_string( $encoded_facts ) && strlen( $encoded_facts ) <= 4096 ? json_decode( $encoded_facts, true ) : null;
+		if ( ! is_array( $facts )
+			|| 'failed' !== ( $facts['deployment_state'] ?? null )
+			|| DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED !== ( $facts['deployment_outcome'] ?? null ) ) {
+			return null;
+		}
+		$retry_at = $facts['retry_at'] ?? null;
+		$now    ??= time();
+		if ( ! is_int( $retry_at ) || $retry_at <= $now || $retry_at > $now + 86400 ) {
+			return null;
+		}
+
+		return array(
+			'provider' => $provider_label,
+			'retry_at' => $retry_at,
+		);
+	}
+
+	public static function for_code( string $code, mixed $encoded_facts = null, string $provider_label = '', ?int $now = null ): string {
+		$rate_limit = self::rate_limit_facts( $code, $encoded_facts, $provider_label, $now );
+		if ( null !== $rate_limit ) {
+			return ProviderFailure::rate_limit_message( $rate_limit, $now );
+		}
 		$facts = is_string( $encoded_facts ) && strlen( $encoded_facts ) <= 4096 ? json_decode( $encoded_facts, true ) : null;
 		if ( 'policy_blocked' === $code && is_array( $facts )
 			&& 'target_is_working_copy' === ( $facts['branch_refusal'] ?? null )
@@ -167,7 +209,11 @@ final class DeploymentOutcomeMessage {
 			),
 			'provider_request_invalid'       => __( 'The repository or credential configuration is invalid. Review the managed package settings.', 'ran-booster' ),
 			'provider_credential_rejected'   => __( 'The Git provider rejected the selected credential. Replace or update it.', 'ran-booster' ),
-			'provider_credential_unavailable' => __( 'Booster could not read the saved credential.', 'ran-booster' ),
+			'provider_credential_unavailable' => sprintf(
+				/* translators: %s: the Secure credential storage section in Booster Settings. */
+				__( 'Booster could not read the saved credential. Check %s, confirm the credential is still saved, then retry.', 'ran-booster' ),
+				self::credential_storage_label()
+			),
 			'provider_access_denied'         => __( 'The Git provider denied access. Check the credential permissions and repository access.', 'ran-booster' ),
 			'provider_repository_missing'    => __( 'The Git provider could not find the repository or revision. Check that it exists and that the selected credential can access it.', 'ran-booster' ),
 			'provider_reference_unavailable' => __( 'The requested repository revision is no longer available. Review the configured branch or reference.', 'ran-booster' ),
@@ -175,7 +221,7 @@ final class DeploymentOutcomeMessage {
 			'provider_redirected'            => __( 'The branch lookup was redirected. The branch may have been renamed or the repository moved. Check the current name on the provider.', 'ran-booster' ),
 			'provider_rate_limited'          => __( 'The Git provider rate limit was reached. Wait for its quota to reset or use an authenticated credential.', 'ran-booster' ),
 			'provider_selection_changed'     => __( 'The GitHub implementation changed after this deployment was requested. Review the current Git provider and submit a new deployment.', 'ran-booster' ),
-			'provider_unavailable'           => __( 'The Git provider could not be reached or returned an invalid response. Try again later.', 'ran-booster' ),
+			'provider_unavailable'           => __( 'The Git provider could not be reached or returned an invalid response. Check outbound HTTPS access, WP_HTTP_BLOCK_EXTERNAL and host firewall rules, confirm the provider is reachable, then retry.', 'ran-booster' ),
 			'provider_unregistered'          => __( 'The saved Git provider is not active on this site. Activate the provider add-on and try again.', 'ran-booster' ),
 			'archive_compressed_too_large'   => sprintf(
 				/* translators: %s: the Download limits control in Booster Settings. */
@@ -344,24 +390,33 @@ final class DeploymentOutcomeMessage {
 	}
 
 	/**
-	 * The same copy as for_code() as escaped HTML, with a control's phrase linked to it: Troubleshooting logging, or Download limits in Booster Settings.
+	 * The same copy as for_code() as escaped HTML, linking Troubleshooting logging, Download limits, or Secure credential storage in Settings.
 	 *
 	 * Only HTML surfaces call this. Plain-text surfaces keep for_code(), and a reader who cannot open the control gets the phrase unlinked.
 	 */
-	public static function for_code_html( string $code, mixed $encoded_facts = null ): string {
-		$text = esc_html( self::for_code( $code, $encoded_facts ) );
+	public static function for_code_html( string $code, mixed $encoded_facts = null, string $provider_label = '', ?int $now = null ): string {
+		$rate_limit = self::rate_limit_facts( $code, $encoded_facts, $provider_label, $now );
+		if ( null !== $rate_limit ) {
+			return ProviderFailure::rate_limit_html( $rate_limit, $now );
+		}
+		$text = esc_html( self::for_code( $code, $encoded_facts, $provider_label, $now ) );
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return $text;
 		}
 		$admin_url = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
 		foreach ( array(
-			self::logging_label()         => '?page=ran-booster&tab=troubleshooting&panel=logging',
-			self::download_limits_label() => '?page=ran-booster-settings#ran-booster-general-numeric',
+			self::logging_label()            => '?page=ran-booster&tab=troubleshooting&panel=logging',
+			self::download_limits_label()    => '?page=ran-booster-settings#ran-booster-general-numeric',
+			self::credential_storage_label() => '?page=ran-booster-settings#ran-booster-storage',
 		) as $label => $query ) {
 			$text = str_replace( esc_html( $label ), '<a href="' . esc_url( $admin_url . $query ) . '">' . esc_html( $label ) . '</a>', $text );
 		}
 
 		return $text;
+	}
+
+	private static function credential_storage_label(): string {
+		return __( 'Secure credential storage in Settings', 'ran-booster' );
 	}
 
 	private static function download_limits_label(): string {

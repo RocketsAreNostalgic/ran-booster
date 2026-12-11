@@ -9,7 +9,8 @@ use RAN\Admin\DeploymentOutcomeMessage;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentState;
 
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class DeploymentOutcomeMessageTest extends TestCase {
 
@@ -66,7 +67,11 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		self::assertSame( DeploymentOutcomeMessage::for_code( 'provider_access_denied' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'permission_denied' ) );
 		self::assertSame( DeploymentOutcomeMessage::for_code( 'provider_repository_missing' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'repository_not_found_or_no_access' ) );
 		self::assertSame( DeploymentOutcomeMessage::for_code( 'provider_repository_changed' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'repository_identity_changed' ) );
-		self::assertSame( 'The Git provider could not be reached during the branch check. Try again later.', DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unreachable' ) );
+		self::assertSame(
+			'The Git provider could not be reached during the branch check. Check outbound HTTPS access, WP_HTTP_BLOCK_EXTERNAL and host firewall rules, then run the check again.',
+			DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unreachable' )
+		);
+		self::assertStringNotContainsString( 'Try again later', DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unreachable' ) );
 		self::assertNotSame( DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unavailable' ), DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unreachable' ) );
 	}
 
@@ -79,7 +84,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			self::assertStringEndsWith( $note, $copy, $reason );
 			$sentences[] = $copy;
 		}
-		self::assertCount( 6, array_unique( $sentences ) );
+		self::assertCount( 7, array_unique( $sentences ) );
 		self::assertStringNotContainsString( $note, DeploymentOutcomeMessage::for_activity( 'skipped', 'policy_disabled' ) );
 	}
 
@@ -114,6 +119,58 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		self::assertStringNotContainsString( 'Authorization', $message );
 	}
 
+	public function test_rate_limit_retry_at_renders_time_only_while_future_and_preserves_plain_text_boundary(): void {
+		$now      = 1765480000;
+		$retry_at = $now + 600;
+		$facts    = array(
+			'deployment_attempt_id' => 17,
+			'deployment_source'     => 'manual',
+			'deployment_state'      => 'failed',
+			'deployment_outcome'    => 'provider_rate_limited',
+			'retry_at'              => $retry_at,
+		);
+		$encoded  = wp_json_encode( $facts );
+		$base     = 'The Git provider rate limit was reached. Wait for its quota to reset or use an authenticated credential.';
+
+		// Future retry_at: plain text stays plain text; HTML uses ProviderFailure::rate_limit_html() without double-escaping.
+		$plain = DeploymentOutcomeMessage::for_code( 'provider_rate_limited', $encoded, 'GitHub', $now );
+		self::assertSame( 'GitHub is limiting lookups from this site. Try again in about 10 minutes.', $plain );
+		self::assertStringNotContainsString( '<time', $plain );
+
+		$html = DeploymentOutcomeMessage::for_code_html( 'provider_rate_limited', $encoded, 'GitHub', $now );
+		self::assertSame(
+			'<time datetime="' . gmdate( 'Y-m-d\TH:i:s\Z', $retry_at ) . '" data-ran-booster-rate-limit="GitHub">GitHub is limiting lookups from this site. Try again in about 10 minutes.</time>',
+			$html
+		);
+		self::assertStringNotContainsString( '&lt;time', $html );
+
+		// Provider label HTML characters are escaped once, never injected raw.
+		$escaped_provider = DeploymentOutcomeMessage::for_code_html( 'provider_rate_limited', $encoded, 'Git"<script>', $now );
+		self::assertStringNotContainsString( '<script>', $escaped_provider );
+		self::assertStringContainsString( 'data-ran-booster-rate-limit="Git&quot;&lt;script&gt;"', $escaped_provider );
+
+		// Passed, beyond-24h, absent, invalid, or mismatched facts keep the unchanged base sentence with no <time>.
+		foreach ( array(
+			array( 'retry_at' => $now ),
+			array( 'retry_at' => $now - 60 ),
+			array( 'retry_at' => $now + 86401 ),
+			array( 'retry_at' => 'soon secret-canary' ),
+			array( 'deployment_state' => 'succeeded' ),
+			array( 'deployment_outcome' => 'provider_failed' ),
+		) as $override ) {
+			$case = wp_json_encode( array_replace( $facts, $override ) );
+			self::assertSame( $base, DeploymentOutcomeMessage::for_code( 'provider_rate_limited', $case, 'GitHub', $now ) );
+			self::assertSame( esc_html( $base ), DeploymentOutcomeMessage::for_code_html( 'provider_rate_limited', $case, 'GitHub', $now ) );
+		}
+		unset( $facts['retry_at'] );
+		self::assertSame( $base, DeploymentOutcomeMessage::for_code( 'provider_rate_limited', wp_json_encode( $facts ), 'GitHub', $now ) );
+		self::assertSame( esc_html( $base ), DeploymentOutcomeMessage::for_code_html( 'provider_rate_limited', wp_json_encode( $facts ), 'GitHub', $now ) );
+		self::assertSame(
+			DeploymentOutcomeMessage::for_code( 'provider_unavailable' ),
+			DeploymentOutcomeMessage::for_code( 'provider_unavailable', $encoded, 'GitHub', $now )
+		);
+	}
+
 	public function test_unknown_outcome_uses_safe_fallback_copy(): void {
 		self::assertSame(
 			'Booster recorded an unavailable deployment outcome. Verify the package state before retrying. If it repeats, turn on Troubleshooting logging and retry to capture the cause.',
@@ -126,7 +183,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			'provider_failed'                   => 'Check the repository and credential settings',
 			'provider_request_invalid'          => 'Review the managed package settings',
 			'provider_credential_rejected'      => 'Replace or update it',
-			'provider_credential_unavailable'   => 'could not read the saved credential',
+			'provider_credential_unavailable'   => 'Secure credential storage in Settings',
 			'provider_access_denied'            => 'Check the credential permissions',
 			'provider_repository_missing'       => 'Check that it exists',
 			'provider_reference_unavailable'    => 'Review the configured branch or reference',
@@ -134,7 +191,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			'provider_redirected'               => 'Check the current name on the provider',
 			'provider_rate_limited'             => 'Wait for its quota to reset',
 			'provider_selection_changed'        => 'submit a new deployment',
-			'provider_unavailable'              => 'Try again later',
+			'provider_unavailable'              => 'Check outbound HTTPS access, WP_HTTP_BLOCK_EXTERNAL and host firewall rules',
 			'provider_unregistered'             => 'Activate the provider add-on',
 			'archive_compressed_too_large'      => 'Reduce the repository size',
 			'archive_expanded_too_large'        => 'Reduce the repository contents',
@@ -256,6 +313,11 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			self::assertStringContainsString( 'review <a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-numeric">Download limits in Booster Settings</a>;', $html, $code );
 			self::assertStringNotContainsString( '<a ', DeploymentOutcomeMessage::for_code( $code ) );
 		}
+		$storage_html = DeploymentOutcomeMessage::for_code_html( 'provider_credential_unavailable' );
+		self::assertSame( 1, substr_count( $storage_html, '<a ' ) );
+		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">Secure credential storage in Settings</a>', $storage_html );
+		self::assertStringNotContainsString( '<a ', DeploymentOutcomeMessage::for_code( 'provider_credential_unavailable' ) );
+		self::assertStringNotContainsString( 'Try again later', DeploymentOutcomeMessage::for_code( 'provider_unavailable' ) );
 
 		$capabilities = $GLOBALS['ran_booster_test_capabilities'] ?? null;
 
@@ -391,6 +453,40 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		self::assertSame(
 			'This branch holds a plugin, not a theme. Check the branch and subdirectory settings.',
 			DeploymentOutcomeMessage::for_package_type_mismatch( 'theme', null )
+		);
+	}
+
+	public function test_addon_failure_reasons_use_core_owned_copy_and_bounded_facts(): void {
+		self::assertSame(
+			'The add-on could not find the expected source plugin database tables.',
+			DeploymentOutcomeMessage::for_activity( 'failed', 'addon.source_tables_missing' )
+		);
+		self::assertSame(
+			'The installed source plugin schema or API version is not supported by this add-on.',
+			DeploymentOutcomeMessage::for_activity( 'failed', 'addon.source_schema_unsupported' )
+		);
+		self::assertSame(
+			'The add-on encountered a database error while reading source plugin records.',
+			DeploymentOutcomeMessage::for_activity( 'failed', 'addon.source_read_failed' )
+		);
+		self::assertSame(
+			array(
+				'Add-on'     => 'wp-pusher-migrator',
+				'Error code' => '1146',
+			),
+			DeploymentOutcomeMessage::activity_facts( '{"addon_slug":"wp-pusher-migrator","error_code":1146,"reason":"addon.source_read_failed"}' )
+		);
+		self::assertSame(
+			array( 'Add-on' => 'unknown' ),
+			DeploymentOutcomeMessage::activity_facts( '{"addon_slug":"unknown"}' )
+		);
+		self::assertSame(
+			array(),
+			DeploymentOutcomeMessage::activity_facts( '{"addon_slug":"Bad Slug","error_code":"SELECT * FROM wp_users"}' )
+		);
+		self::assertSame(
+			array(),
+			DeploymentOutcomeMessage::activity_facts( '{"addon_slug":"ghp-0123456789abcdef","error_code":-1}' )
 		);
 	}
 }

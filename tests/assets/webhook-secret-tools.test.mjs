@@ -329,6 +329,11 @@ test('visibility and modal reset restore the masked empty state', async () => {
 		assert.equal(state.secret.type, 'text');
 		assert.equal(state.visibility.getAttribute('aria-pressed'), 'true');
 		assert.equal(
+			state.visibility.getAttribute('aria-label'),
+			'Show secret'
+		);
+		assert.equal(state.visibility.getAttribute('title'), 'Hide secret');
+		assert.equal(
 			state.visibilityIcon.classList.contains('dashicons-hidden'),
 			true
 		);

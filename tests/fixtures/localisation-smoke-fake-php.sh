@@ -4,7 +4,7 @@ set -euo pipefail
 
 arguments="$*"
 if [[ "${1:-}" == '-r' ]]; then
-	echo '8.2'
+	echo '8.3'
 	exit 0
 fi
 if [[ "$arguments" == *'plugin_file = WP_PLUGIN_DIR'* ]]; then

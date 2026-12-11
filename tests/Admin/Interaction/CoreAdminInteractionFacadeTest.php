@@ -7,7 +7,6 @@ namespace RAN\Tests\Admin\Interaction;
 use function RAN\Admin\Interaction\wp_make_link_relative;
 
 require_once __DIR__ . '/AdminInteractionWordPressFunctions.php';
-require_once dirname( __DIR__, 2 ) . '/Support/ProviderProfileAdminControllerWordPressFunctions.php';
 
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -26,6 +25,8 @@ use RAN\Admin\Interaction\SignedAdminInteractionFlow;
 use RAN\Admin\Interaction\SignedAdminInteractionRequest;
 use RAN\Admin\Interaction\TransporterRowAdminInteractionFacade;
 use RuntimeException;
+
+require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 
 #[CoversClass( AdminInteractionRequest::class )]
 #[CoversClass( AdminInteractionOutcome::class )]
@@ -656,9 +657,7 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_success_and_accepted_use_the_feedback_host_and_failures_and_fallback_stay_notices_on_booster_screens(): void {
-		require_once dirname( __DIR__, 2 ) . '/Support/BoosterNoticeScopeWordPressFunctions.php';
-		require_once dirname( __DIR__, 2 ) . '/Support/FeedbackWordPressFunctions.php';
-		require_once dirname( __DIR__, 2 ) . '/Support/NoticeIconGlobalWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_notice_scope_screen'] = (object) array( 'id' => 'toplevel_page_ran-booster' );
 		$request                                    = $this->request();
 		$render                                     = function ( AdminInteractionOutcome $outcome, bool $lose_row = false ): string {
@@ -1078,6 +1077,35 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 
 	private function canonical_url(): string {
 		return 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101#ran-booster-repository-webhook-management-operation-heading';
+	}
+
+	public function test_save_webhook_profile_accepts_distinct_manual_setup_error_region_and_rejects_arbitrary_regions(): void {
+		$facade  = $this->facade();
+		$request = $facade->provider_profile_request(
+			'save-webhook-profile',
+			'fixture',
+			array(),
+			ProviderProfileAdminController::MANUAL_WEBHOOK_ERROR_REGION
+		);
+
+		self::assertSame( ProviderProfileAdminController::MANUAL_WEBHOOK_ERROR_REGION, $request->error_region_id );
+
+		// Non-HTMX signed redirect with manual-setup error region verifies cleanly on landing.
+		$this->capture_termination(
+			static fn () => $facade->respond_to_provider_profile_validation_failure(
+				$request,
+				'Choose a managed repository for this webhook secret.'
+			)
+		);
+		self::assertCount( 1, $this->redirects );
+		$this->load_query_from_url( $this->redirects[0] );
+		$GLOBALS['ran_booster_interaction_test_actions'] = array();
+		$facade->prepare_pending_feedback();
+		self::assertCount( 1, $GLOBALS['ran_booster_interaction_test_actions'] );
+
+		// Arbitrary or cross-action error regions are rejected.
+		$this->expectException( InvalidArgumentException::class );
+		$facade->provider_profile_request( 'save-access-profile', 'fixture', array(), ProviderProfileAdminController::MANUAL_WEBHOOK_ERROR_REGION );
 	}
 
 	private function transporter_request(): AdminInteractionRequest {

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin;
 
 require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
-require_once __DIR__ . '/../Support/ProviderFailureWordPressFunctions.php';
 
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\RepositoryPickerController;
@@ -398,7 +397,6 @@ final class RepositoryPickerControllerTest extends TestCase {
 	}
 
 	public function test_an_anonymous_public_rate_limit_pauses_anonymous_browsing_and_carries_its_facts(): void {
-		require_once __DIR__ . '/../Internal/AnonymousLookupCooldownWordPressFunctions.php';
 		$GLOBALS['ran_booster_cooldown_transients'] = array();
 		try {
 			$provider   = new class() implements RepositoryProvider, RepositoryBrowser {

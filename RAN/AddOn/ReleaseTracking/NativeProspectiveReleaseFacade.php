@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace RAN\AddOn\ReleaseTracking;
 
 use InvalidArgumentException;
+use RAN\Activity\ActivityRequest;
+use RAN\Activity\ActivityStore;
 use RAN\Admin\CredentialAuthority;
 use RAN\Admin\PackageAdminController;
 use RAN\Admin\PackageConnectionEligibility;
 use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\PreparedArtifact;
@@ -22,6 +25,7 @@ use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\Plugin;
+use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryReference;
@@ -147,7 +151,9 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		?callable $unresolved_attempt = null,
 		?callable $destination_exists = null,
 		?callable $connect_facts = null,
-		?callable $update_record = null
+		?callable $update_record = null,
+		private ?string $maintenance_path = null,
+		private ?ActivityStore $activity = null
 	) {
 		$this->candidate_reader = new ProspectiveReleaseCandidateReader( $repositories, $providers );
 
@@ -601,11 +607,17 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		string $channel,
 		string $nonce,
 		?string $expected_identifier = null,
-		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL
+		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL,
+		?string $expected_artifact_identity = null,
+		?string $expected_artifact_sha256 = null
 	): ProspectiveReleaseResult {
 		$refusal = $this->admit( 'install_one_shot', $type, $channel, PackageRepositoryRequestResolver::chooses_credential( $repository_request, null ), $nonce, $release_id, $tag, null, $expected_identifier, $initial_policy );
 		if ( null !== $refusal ) {
 			return $refusal;
+		}
+		if ( ( null !== $expected_artifact_identity && '' !== $expected_artifact_identity && 1 !== preg_match( '/\A[^\x00-\x1F\x7F]{1,191}\z/D', $expected_artifact_identity ) )
+			|| ( null !== $expected_artifact_sha256 && '' !== $expected_artifact_sha256 && 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $expected_artifact_sha256 ) ) ) {
+			return $this->refused( $type, 'release_invalid' );
 		}
 		$acquirer = $this->admit_one_shot_install_provider( $repository_request['provider'] ?? null );
 		if ( $acquirer instanceof ProspectiveReleaseResult ) {
@@ -618,7 +630,18 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			return ProspectiveReleaseResult::failure( 'install_failed' );
 		}
 
-		return $this->run_install_one_shot( $acquirer, $type, $decoded, $release_id, $tag, $channel, $expected_identifier, $initial_policy );
+		return $this->run_install_one_shot(
+			$acquirer,
+			$type,
+			$decoded,
+			$release_id,
+			$tag,
+			$channel,
+			$expected_identifier,
+			$initial_policy,
+			$expected_artifact_identity,
+			$expected_artifact_sha256
+		);
 	}
 
 	/**
@@ -641,6 +664,9 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	): ProspectiveReleaseResult {
 		$descriptor = $this->resolve_install_descriptor( $type, $target, $connect, $expected_identifier, $initial_policy, $confirm_replace );
 		if ( $descriptor instanceof ProspectiveReleaseResult ) {
+			if ( null !== $expected_identifier ) {
+				$this->record_target_install_activity( $type, $target['provider'], $expected_identifier, $descriptor );
+			}
 			return $descriptor;
 		}
 
@@ -654,7 +680,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				$channel
 			);
 		} catch ( RepositoryReleaseAcquisitionRejected $rejection ) {
-			return $this->refused(
+			$refusal = $this->refused(
 				$type,
 				match ( $rejection->reason ) {
 					RepositoryReleaseAcquisitionRejected::CLEANUP_FAILED => 'installation_cleanup_failed',
@@ -662,6 +688,10 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 					default => 'release_invalid',
 				}
 			);
+			if ( null !== $expected_identifier ) {
+				$this->record_target_install_activity( $type, $descriptor->provider->value, $expected_identifier, $refusal );
+			}
+			return $refusal;
 		} catch ( Throwable $failure ) {
 			BoosterLogger::log_provider_failure(
 				'release acquisition failed',
@@ -671,7 +701,11 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 					'provider'  => $target['provider'],
 				)
 			);
-			return ProspectiveReleaseResult::failure( 'unable_to_check' );
+			$result = ProspectiveReleaseResult::failure( 'unable_to_check' );
+			if ( null !== $expected_identifier ) {
+				$this->record_target_install_activity( $type, $descriptor->provider->value, $expected_identifier, $result );
+			}
+			return $result;
 		}
 
 		return $this->finish_install( $type, $descriptor, $release, $tag, $channel, $expected_identifier, $initial_policy, connect: $connect, confirm_older: $confirm_older, confirm_replace: $confirm_replace );
@@ -689,10 +723,15 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		string $tag,
 		string $channel,
 		?string $expected_identifier,
-		DeploymentPolicy $initial_policy
+		DeploymentPolicy $initial_policy,
+		?string $expected_artifact_identity = null,
+		?string $expected_artifact_sha256 = null
 	): ProspectiveReleaseResult {
 		$descriptor = $this->resolve_install_descriptor( $type, $target );
 		if ( $descriptor instanceof ProspectiveReleaseResult ) {
+			if ( null !== $expected_identifier ) {
+				$this->record_target_install_activity( $type, $target['provider'], $expected_identifier, $descriptor );
+			}
 			return $descriptor;
 		}
 		$repository_reference = RepositoryReference::from_descriptor( $descriptor );
@@ -706,7 +745,11 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				$channel
 			);
 		} catch ( RepositoryReleaseAcquisitionRejected $rejection ) {
-			return $this->one_shot_acquisition_rejected( $type, $target['provider'], $repository_reference, $release_id, $tag, $channel, $rejection );
+			$refusal = $this->one_shot_acquisition_rejected( $type, $target['provider'], $repository_reference, $release_id, $tag, $channel, $rejection );
+			if ( null !== $expected_identifier ) {
+				$this->record_target_install_activity( $type, $descriptor->provider->value, $expected_identifier, $refusal );
+			}
+			return $refusal;
 		} catch ( Throwable $failure ) {
 			BoosterLogger::log_provider_failure(
 				'release acquisition failed',
@@ -716,7 +759,42 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 					'provider'  => $target['provider'],
 				)
 			);
-			return ProspectiveReleaseResult::failure( 'unable_to_check' );
+			$result = ProspectiveReleaseResult::failure( 'unable_to_check' );
+			if ( null !== $expected_identifier ) {
+				$this->record_target_install_activity( $type, $descriptor->provider->value, $expected_identifier, $result );
+			}
+			return $result;
+		}
+
+		$artifact_identity_mismatch = null !== $expected_artifact_identity
+			&& '' !== $expected_artifact_identity
+			&& ! hash_equals( $expected_artifact_identity, $acquired->inspection->artifact_identity );
+		$artifact_sha256_mismatch   = null !== $expected_artifact_sha256
+			&& '' !== $expected_artifact_sha256
+			&& ! hash_equals( $expected_artifact_sha256, $acquired->inspection->artifact_sha256 );
+		if ( $artifact_identity_mismatch || $artifact_sha256_mismatch ) {
+			try {
+				$discarded = $acquired->artifact->discard();
+			} catch ( Throwable ) {
+				$discarded = false;
+			}
+			if ( ! $discarded ) {
+				BoosterLogger::log(
+					'prospective release artifact cleanup failed',
+					array( 'step' => 'prospective_release_cleanup' )
+				);
+				$refusal = $this->refused( $type, 'installation_cleanup_failed' );
+				if ( null !== $expected_identifier ) {
+					$this->record_target_install_activity( $type, $descriptor->provider->value, $expected_identifier, $refusal );
+				}
+				return $refusal;
+			}
+
+			$refusal = $this->refused( $type, 'release_changed' );
+			if ( null !== $expected_identifier ) {
+				$this->record_target_install_activity( $type, $descriptor->provider->value, $expected_identifier, $refusal );
+			}
+			return $refusal;
 		}
 
 		return $this->finish_install( $type, $descriptor, $acquired->artifact, $tag, $channel, $expected_identifier, $initial_policy, $acquired->inspection, $release_id );
@@ -742,23 +820,14 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				if ( $this->has_management_record( $type, $expected_identifier ) ) {
 					return $this->refused( $type, 'package_already_exists' );
 				}
-				if ( ! $this->is_installed( $type, $expected_identifier ) ) {
-					return $this->refused( $type, 'connect_ineligible' );
-				}
-				$facts = $this->connect_facts( $type, $expected_identifier, false );
+				$facts = $this->is_installed( $type, $expected_identifier ) ? $this->connect_facts( $type, $expected_identifier, false ) : null;
 				if ( null === $facts ) {
 					return $this->refused( $type, 'connect_ineligible' );
 				}
-				$working_copy = $facts['working_copy'];
-				if ( $working_copy ) {
-					if ( DeploymentPolicy::DISABLED !== $initial_policy ) {
-						return $this->refused( $type, 'working_copy_policy_required' );
-					}
-				} else {
-					PackageMutationGuard::assert_filesystem_mutation_allowed();
-					if ( ! $confirm_replace ) {
-						return $this->refused( $type, 'connect_not_confirmed' );
-					}
+				$working_copy   = $facts['working_copy'];
+				$policy_refusal = $this->connect_policy_refusal( $type, $working_copy, $initial_policy, $confirm_replace );
+				if ( null !== $policy_refusal ) {
+					return $policy_refusal;
 				}
 			} else {
 				PackageMutationGuard::assert_filesystem_mutation_allowed();
@@ -825,7 +894,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		}
 
 		if ( 'package_header_missing' === $detail ) {
-			$inspector = $this->release_inspector( $provider );
+			$inspector = $this->provider_capability( $provider, RepositoryReleaseInspector::class );
 			if ( null !== $inspector && $this->holds_other_type( $inspector, $type, $reference, $release_id, $tag, $channel ) ) {
 				$detail = 'package_type_mismatch';
 			}
@@ -853,8 +922,14 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		bool $confirm_older = false,
 		bool $confirm_replace = false
 	): ProspectiveReleaseResult {
-		$result = $this->install_exact( $type, $descriptor, $release, $channel, $expected_identifier, $initial_policy, $one_shot_inspection, $expected_release_id, $tag, $connect, $confirm_older, $confirm_replace );
-		$data   = $result->data();
+		$adopted_package      = null;
+		$validated_identifier = null;
+		$lock_released        = true;
+		$result               = $this->install_exact( $type, $descriptor, $release, $channel, $expected_identifier, $initial_policy, $one_shot_inspection, $expected_release_id, $tag, $connect, $confirm_older, $confirm_replace, $adopted_package, $validated_identifier, $lock_released );
+		$data                 = $result->data();
+		if ( $lock_released ) {
+			$this->record_install_activity( $type, $descriptor, $validated_identifier, $expected_identifier, $result, $adopted_package );
+		}
 		// Success means the release is installed, adopted and cleaned up, and the updater lock is released.
 		if ( $result->successful() && in_array( $result->code(), array( 'installed', 'connected' ), true ) && is_string( $data['identifier'] ?? null ) ) {
 			PackageInstalledAction::announce( $type, $data['identifier'], 'releases', 'manual', is_string( $data['version'] ?? null ) ? $data['version'] : null, null, release_tag: $tag );
@@ -885,6 +960,15 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				: 'theme' === $type && 'style.css' === $main_file );
 	}
 
+	private function valid_package_identifier( string $type, string $identifier ): bool {
+		if ( 'plugin' === $type ) {
+			$parts = explode( '/', $identifier );
+			return 2 === count( $parts ) && $this->valid_package_identity( 'plugin', $parts[0], $parts[1] );
+		}
+
+		return 'theme' === $type && $this->valid_package_identity( 'theme', $identifier, 'style.css' );
+	}
+
 	private function install_exact(
 		string $type,
 		RepositoryDescriptor $descriptor,
@@ -897,12 +981,17 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		?string $expected_tag = null,
 		bool $connect = false,
 		bool $confirm_older = false,
-		bool $confirm_replace = false
+		bool $confirm_replace = false,
+		?Package &$adopted_package = null,
+		?string &$validated_identifier = null,
+		bool &$lock_released = true
 	): ProspectiveReleaseResult {
-		$artifact            = null;
-		$lock_token          = null;
-		$outcome             = ProspectiveReleaseResult::failure( 'install_failed' );
-		$finalization_failed = false;
+		$artifact             = null;
+		$lock_token           = null;
+		$outcome              = ProspectiveReleaseResult::failure( 'install_failed' );
+		$finalization_failed  = false;
+		$validated_identifier = null;
+		$lock_released        = true;
 
 		try {
 			$identifier    = $release->identifier( $type );
@@ -939,7 +1028,8 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 					$outcome = $this->refused( $type, 'package_identity_mismatch' );
 					break;
 				}
-				$availability = $this->release_source_available( $type, $identifier, $repository );
+				$validated_identifier = $identifier;
+				$availability         = $this->release_source_available( $type, $identifier, $repository );
 				if ( true !== $availability ) {
 					$outcome = $this->refused( $type, false === $availability ? 'release_repository_conflict' : 'release_unavailable' );
 					break;
@@ -951,7 +1041,8 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				);
 				$user_id       = ( $this->current_user_id )();
 
-				$lock_token = $this->updater_lock->acquire();
+				$lock_token    = $this->updater_lock->acquire();
+				$lock_released = false;
 				if ( $connect ) {
 					$outcome = $this->connect_under_lock(
 						$type,
@@ -967,121 +1058,101 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 						$confirm_older,
 						$confirm_replace,
 						$lock_token,
-						$artifact
+						$artifact,
+						$adopted_package
 					);
 					break;
 				}
-				$availability = $this->release_source_available( $type, $identifier, $repository );
-				if ( true !== $availability ) {
-					$outcome = $this->refused( $type, false === $availability ? 'release_repository_conflict' : 'release_unavailable' );
+				$refusal = $this->install_admission_check( $type, $identifier, $package_root, $repository );
+				if ( null !== $refusal ) {
+					$outcome = $refusal;
 					break;
 				}
-				$was_active = $this->is_active( $type, $identifier );
-				if ( $this->is_installed( $type, $identifier )
-					|| $this->has_management_record( $type, $identifier )
-					|| $was_active ) {
-					$outcome = $this->refused( $type, 'package_already_exists' );
-				} else {
-					$refusal = $this->install_refusal( $type, $identifier, $package_root );
-					if ( null !== $refusal ) {
-						$outcome = $refusal;
-						break;
-					}
-					PackageMutationGuard::assert_filesystem_mutation_allowed();
-					$artifact = ReleaseArtifactCustodian::claim( $release->handoff_to_core() );
-					// Handoff is foreign code: repeat admission after custody with only captured scalars.
-					if ( $lock_token !== $this->updater_lock->current_token() ) {
-						throw new \RuntimeException( 'The prospective release updater lock changed.' );
-					}
-					PackageMutationGuard::assert_filesystem_mutation_allowed();
-					$availability = $this->release_source_available( $type, $identifier, $repository );
-					if ( true !== $availability ) {
-						$outcome = $this->refused( $type, false === $availability ? 'release_repository_conflict' : 'release_unavailable' );
-						break;
-					}
-					if ( $this->is_installed( $type, $identifier ) || $this->has_management_record( $type, $identifier ) || $this->is_active( $type, $identifier ) ) {
-						$outcome = $this->refused( $type, 'package_already_exists' );
-						break;
-					}
-					// Read again after foreign handoff code, including the saved preference, so a pause saved since the first check is honoured.
-					$refusal = $this->install_refusal( $type, $identifier, $package_root );
-					if ( null !== $refusal ) {
-						$outcome = $refusal;
-						break;
-					}
-					try {
-						$result = 'plugin' === $type
-							? $this->executor->install_plugin( $artifact, $package_root, null )
-							: $this->executor->install_theme( $artifact, $package_root, null );
-					} finally {
-						// Also after a throw, so later reads in this request, such as a Blueprint's next item, see the disk.
-						$this->clean_package_cache( $type );
-					}
-					$exists               = $this->installed_state_or_null( $type, $identifier );
-					$package              = true === $exists ? $this->installed_package_or_null( $type, $identifier ) : null;
-					$is_active            = $this->active_state_or_null( $type, $identifier );
-					$activation_unchanged = null !== $is_active && $was_active === $is_active;
-					if ( null === $exists || ( true === $exists && null === $package ) ) {
-						$outcome = ProspectiveReleaseResult::failure(
-							'management_state_uncertain',
-							array( 'identifier' => $identifier )
-						);
-					} elseif ( null !== $package ) {
-						$actual_version = $package->get_version();
-						if ( ! $result->is_successful()
-							|| ! hash_equals( $version, $actual_version )
-							|| ! $activation_unchanged ) {
-							$outcome = $this->installed_but_unmanaged( $identifier, $actual_version );
-						} else {
-							$package->set_repository( $repository );
-							$package->set_subdirectory( null );
-							$package->set_deployment_policy( $initial_policy );
-							$package->set_source( PackageSource::RELEASE_ASSET, 1 );
-							$adoption       = $this->adopt_release(
-								$type,
-								$package,
-								$configuration,
-								$user_id
-							);
-							$installed_data = array(
-								'identifier' => $identifier,
-								'version'    => $version,
-							);
-							if ( null !== $one_shot_inspection ) {
-								$installed_data['fingerprint'] = $one_shot_inspection->fingerprint;
-							}
-							$outcome = $adoption
-								? ProspectiveReleaseResult::success( 'installed', $installed_data )
-								: $this->installed_but_unmanaged( $identifier, $actual_version );
-						}
-					} elseif ( ! $activation_unchanged ) {
-						$outcome = ProspectiveReleaseResult::failure(
-							'management_state_uncertain',
-							array( 'identifier' => $identifier )
-						);
-					} elseif ( ! $result->is_successful() ) {
-						$failure_code = $result->get_failure()->value ?? 'wordpress_failed';
-						BoosterLogger::log(
-							'prospective release install failed',
-							array_filter(
-								array(
-									'step'         => 'prospective_release_install',
-									'operation'    => $type,
-									'outcome_code' => $failure_code,
-									'event'        => $result->get_detail(),
-								)
-							)
-						);
-						$outcome = ProspectiveReleaseResult::failure( $failure_code );
+				$artifact = ReleaseArtifactCustodian::claim( $release->handoff_to_core() );
+				// Handoff is foreign code: repeat admission after custody with only captured scalars.
+				if ( $lock_token !== $this->updater_lock->current_token() ) {
+					throw new \RuntimeException( 'The prospective release updater lock changed.' );
+				}
+				$refusal = $this->install_admission_check( $type, $identifier, $package_root, $repository );
+				if ( null !== $refusal ) {
+					$outcome = $refusal;
+					break;
+				}
+				try {
+					$result = 'plugin' === $type
+						? $this->executor->install_plugin( $artifact, $package_root, null )
+						: $this->executor->install_theme( $artifact, $package_root, null );
+				} finally {
+					// Also after a throw, so later reads in this request, such as a Blueprint's next item, see the disk.
+					$this->clean_package_cache( $type );
+				}
+				$exists               = $this->installed_state_or_null( $type, $identifier );
+				$package              = true === $exists ? $this->installed_package_or_null( $type, $identifier ) : null;
+				$is_active            = $this->active_state_or_null( $type, $identifier );
+				$activation_unchanged = false === $is_active;
+				if ( null === $exists || ( true === $exists && null === $package ) ) {
+					$outcome = ProspectiveReleaseResult::failure(
+						'management_state_uncertain',
+						array( 'identifier' => $identifier )
+					);
+				} elseif ( null !== $package ) {
+					$actual_version = $package->get_version();
+					if ( ! $result->is_successful()
+						|| ! hash_equals( $version, $actual_version )
+						|| ! $activation_unchanged ) {
+						$outcome = $this->installed_but_unmanaged( $identifier, $actual_version );
 					} else {
-						$outcome = ProspectiveReleaseResult::failure(
-							'management_state_uncertain',
-							array(
-								'identifier' => $identifier,
-								'version'    => $version,
-							)
+						$package->set_repository( $repository );
+						$package->set_subdirectory( null );
+						$package->set_deployment_policy( $initial_policy );
+						$package->set_source( PackageSource::RELEASE_ASSET, 1 );
+						$adoption = $this->adopt_release(
+							$type,
+							$package,
+							$configuration,
+							$user_id
 						);
+						if ( $adoption ) {
+							$adopted_package = $package;
+						}
+						$installed_data = array(
+							'identifier' => $identifier,
+							'version'    => $version,
+						);
+						if ( null !== $one_shot_inspection ) {
+							$installed_data['fingerprint'] = $one_shot_inspection->fingerprint;
+						}
+						$outcome = $adoption
+							? ProspectiveReleaseResult::success( 'installed', $installed_data )
+							: $this->installed_but_unmanaged( $identifier, $actual_version );
 					}
+				} elseif ( ! $activation_unchanged ) {
+					$outcome = ProspectiveReleaseResult::failure(
+						'management_state_uncertain',
+						array( 'identifier' => $identifier )
+					);
+				} elseif ( ! $result->is_successful() ) {
+					$failure_code = $result->get_failure()->value ?? 'wordpress_failed';
+					BoosterLogger::log(
+						'prospective release install failed',
+						array_filter(
+							array(
+								'step'         => 'prospective_release_install',
+								'operation'    => $type,
+								'outcome_code' => $failure_code,
+								'event'        => $result->get_detail(),
+							)
+						)
+					);
+					$outcome = ProspectiveReleaseResult::failure( $failure_code );
+				} else {
+					$outcome = ProspectiveReleaseResult::failure(
+						'management_state_uncertain',
+						array(
+							'identifier' => $identifier,
+							'version'    => $version,
+						)
+					);
 				}
 			} while ( false );
 		} catch ( ReleaseArtifactCleanupFailure $failure ) {
@@ -1117,7 +1188,9 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 
 			if ( null !== $lock_token ) {
 				try {
-					if ( ! $this->updater_lock->release( $lock_token ) ) {
+					if ( $this->updater_lock->release( $lock_token ) ) {
+						$lock_released = true;
+					} else {
 						$finalization_failed = true;
 						BoosterLogger::log(
 							'prospective release updater lock release failed',
@@ -1145,17 +1218,35 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		return $outcome;
 	}
 
+	private function install_admission_check( string $type, string $identifier, string $package_root, ManagedRepository $repository ): ?ProspectiveReleaseResult {
+		$availability = $this->release_source_available( $type, $identifier, $repository );
+		if ( true !== $availability ) {
+			return $this->refused( $type, false === $availability ? 'release_repository_conflict' : 'release_unavailable' );
+		}
+		if ( $this->is_installed( $type, $identifier ) || $this->has_management_record( $type, $identifier ) || $this->is_active( $type, $identifier ) ) {
+			return $this->refused( $type, 'package_already_exists' );
+		}
+		$refusal = $this->install_refusal( $type, $identifier, $package_root );
+		if ( null !== $refusal ) {
+			return $refusal;
+		}
+		PackageMutationGuard::assert_filesystem_mutation_allowed();
+
+		return null;
+	}
+
 	/** The local refusals Branch install shares; null when none applies. */
-	private function install_refusal( string $type, string $identifier, string $package_root ): ?ProspectiveReleaseResult {
-		$refusal = match ( true ) {
-			PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, fresh: true ) => array( DeploymentOutcome::CODE_SOURCE_PAUSED, 'source_paused' ),
-			PackageMutationGuard::is_booster_folder( $type, $package_root ) => array( 'package_already_exists', 'self_update_blocked' ),
-			( $this->destination_exists )( $type, $package_root ) => array( 'package_already_exists', 'destination_exists' ),
-			( $this->unresolved_attempt )( $type, $identifier ) => array( 'operation_in_progress', 'unresolved_deployment' ),
+	private function install_refusal( string $type, string $identifier, string $package_root, bool $check_destination = true, bool $check_maintenance = true ): ?ProspectiveReleaseResult {
+		$blocker = PackageMutationGuard::pre_install_blocker( $type, $package_root, PackageSource::RELEASE_ASSET, $identifier, check_destination: $check_destination, destination_exists: $this->destination_exists, unresolved_attempt: $this->unresolved_attempt, check_maintenance: $check_maintenance, maintenance_path: $this->maintenance_path );
+
+		return match ( $blocker ) {
+			'source_paused' => $this->refused( $type, DeploymentOutcome::CODE_SOURCE_PAUSED, 'source_paused' ),
+			'self_update_blocked' => $this->refused( $type, 'package_already_exists', 'self_update_blocked' ),
+			'destination_exists' => $this->refused( $type, 'package_already_exists', 'destination_exists' ),
+			'unresolved_attempt' => $this->refused( $type, 'operation_in_progress', 'unresolved_deployment' ),
+			'maintenance_active' => $this->refused( $type, 'operation_in_progress', 'maintenance_active' ),
 			default => null,
 		};
-
-		return null === $refusal ? null : $this->refused( $type, $refusal[0], $refusal[1] );
 	}
 
 	/**
@@ -1264,43 +1355,18 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	}
 
 	private function prospective_release_source_available( string $type, RepositoryDescriptor $repository ): ?bool {
-		try {
-			$assessment = $this->source_guard->assess(
-				$repository->provider->value,
-				$repository->provider_repository_id,
-				'plugin' === $type ? 1 : 2,
-				'__ran_booster_prospective_release__',
-				PackageSource::RELEASE_ASSET
-			);
-
-			// A retry's package identifier is not trusted until the archive is
-			// verified. Permit that read for a sole same-type Release record;
-			// installExact must match its identifier before any filesystem work.
-			if ( $assessment['allowed'] || (
-				1 === $assessment['relationship_count']
-				&& 1 === $assessment['release_count']
-				&& ( 'plugin' === $type ? 1 : 2 ) === $assessment['owner_type']
-			) ) {
-				return true;
-			}
-
-			return 'repository_source_unavailable' === $assessment['code'] ? null : false;
-		} catch ( Throwable ) {
-			return null;
-		}
+		return $this->assess_release_source( $type, $repository->provider->value, $repository->provider_repository_id, '__ran_booster_prospective_release__', true );
 	}
 
 	private function release_source_available( string $type, string $identifier, ManagedRepository $repository ): ?bool {
-		try {
-			$assessment = $this->source_guard->assess(
-				$repository->provider->value,
-				$repository->reference->provider_repository_id,
-				'plugin' === $type ? 1 : 2,
-				$identifier,
-				PackageSource::RELEASE_ASSET
-			);
+		return $this->assess_release_source( $type, $repository->provider->value, $repository->reference->provider_repository_id, $identifier, false );
+	}
 
-			if ( $assessment['allowed'] ) {
+	private function assess_release_source( string $type, string $provider, string $repository_id, string $identifier, bool $allow_sole_same_type ): ?bool {
+		try {
+			$owner_type = 'plugin' === $type ? 1 : 2;
+			$assessment = $this->source_guard->assess( $provider, $repository_id, $owner_type, $identifier, PackageSource::RELEASE_ASSET );
+			if ( $assessment['allowed'] || ( $allow_sole_same_type && 1 === $assessment['relationship_count'] && 1 === $assessment['release_count'] && $owner_type === $assessment['owner_type'] ) ) {
 				return true;
 			}
 
@@ -1410,19 +1476,9 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			if ( DeploymentPolicy::DISABLED !== $initial_policy ) {
 				return ProspectiveReleaseResult::failure( 'working_copy_policy_required' );
 			}
-			$expected_uri  = rtrim( trim( $metadata->expected_update_uri( $reference ) ), '/' );
-			$installed_uri = rtrim( trim( $facts['update_uri'] ), '/' );
-			if ( '' === $installed_uri ) {
-				return ProspectiveReleaseResult::failure(
-					'release_invalid',
-					array( 'rejection_reason' => 'installed_update_uri_missing' )
-				);
-			}
-			if ( '' === $expected_uri || ! hash_equals( $expected_uri, $installed_uri ) ) {
-				return ProspectiveReleaseResult::failure(
-					'release_invalid',
-					array( 'rejection_reason' => 'installed_update_uri_mismatch' )
-				);
+			$uri_reason = self::working_copy_update_uri_reason( $metadata, $reference, $facts['update_uri'] );
+			if ( null !== $uri_reason ) {
+				return ProspectiveReleaseResult::failure( 'release_invalid', array( 'rejection_reason' => $uri_reason ) );
 			}
 		}
 
@@ -1449,7 +1505,8 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		bool $confirm_older,
 		bool $confirm_replace,
 		string $lock_token,
-		?PreparedArtifact &$artifact
+		?PreparedArtifact &$artifact,
+		?Package &$adopted_package = null
 	): ProspectiveReleaseResult {
 		if ( $lock_token !== $this->updater_lock->current_token() ) {
 			throw new \RuntimeException( 'The prospective release updater lock changed.' );
@@ -1483,6 +1540,9 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			$package->set_deployment_policy( DeploymentPolicy::DISABLED );
 			$package->set_source( PackageSource::RELEASE_ASSET, 1 );
 			$adopted = $this->adopt_release( $type, $package, $configuration, $user_id );
+			if ( $adopted ) {
+				$adopted_package = $package;
+			}
 			BoosterLogger::log(
 				'release_adoption',
 				array(
@@ -1570,6 +1630,9 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		$package->set_deployment_policy( $initial_policy );
 		$package->set_source( PackageSource::RELEASE_ASSET, 1 );
 		$adopted = $this->adopt_release( $type, $package, $configuration, $user_id );
+		if ( $adopted ) {
+			$adopted_package = $package;
+		}
 
 		return $adopted
 			? ProspectiveReleaseResult::success(
@@ -1597,11 +1660,9 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		bool $confirm_replace,
 		?bool $expected_working_copy
 	): array|ProspectiveReleaseResult {
-		if ( PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, fresh: true ) ) {
-			return $this->refused( $type, DeploymentOutcome::CODE_SOURCE_PAUSED, 'source_paused' );
-		}
-		if ( PackageMutationGuard::is_booster_folder( $type, $package_root ) ) {
-			return $this->refused( $type, 'package_already_exists', 'self_update_blocked' );
+		$refusal = $this->install_refusal( $type, $identifier, $package_root, check_destination: false, check_maintenance: false );
+		if ( null !== $refusal ) {
+			return $refusal;
 		}
 		if ( $this->has_management_record( $type, $identifier ) ) {
 			return $this->refused( $type, 'package_already_exists', 'already_managed' );
@@ -1613,9 +1674,6 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		if ( true !== $availability ) {
 			return $this->refused( $type, false === $availability ? 'release_repository_conflict' : 'release_unavailable' );
 		}
-		if ( ( $this->unresolved_attempt )( $type, $identifier ) ) {
-			return $this->refused( $type, 'operation_in_progress', 'unresolved_deployment' );
-		}
 		$facts = $this->connect_facts( $type, $identifier, true );
 		if ( null === $facts || ! $this->connect_eligibility_matches_descriptor( $type, $identifier, $facts, $descriptor ) ) {
 			return $this->refused( $type, 'connect_ineligible', 'ineligible' );
@@ -1623,19 +1681,18 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		if ( null !== $expected_working_copy && $facts['working_copy'] !== $expected_working_copy ) {
 			return $this->refused( $type, 'connect_ineligible', 'working_copy_changed' );
 		}
+		$policy_refusal = $this->connect_policy_refusal( $type, $facts['working_copy'], $initial_policy, $confirm_replace );
+		if ( null !== $policy_refusal ) {
+			return $policy_refusal;
+		}
 		if ( $facts['working_copy'] ) {
-			PackageMutationGuard::assert_package_mutation_allowed();
-			if ( DeploymentPolicy::DISABLED !== $initial_policy ) {
-				return $this->refused( $type, 'working_copy_policy_required' );
-			}
 			$uri_refusal = $this->working_copy_update_uri_refusal( $type, $descriptor, RepositoryReference::from_descriptor( $descriptor ), $facts );
 			if ( null !== $uri_refusal ) {
 				return $uri_refusal;
 			}
 		} else {
-			PackageMutationGuard::assert_filesystem_mutation_allowed();
-			if ( ! $confirm_replace ) {
-				return $this->refused( $type, 'connect_not_confirmed' );
+			if ( PackageMutationGuard::maintenance_active( $this->maintenance_path ) ) {
+				return $this->refused( $type, 'operation_in_progress', 'maintenance_active' );
 			}
 			if ( $this->requires_older_consent( $version, $facts['version'] ) && ! $confirm_older ) {
 				return $this->refused( $type, 'connect_release_older', 'downgrade_blocked' );
@@ -1648,29 +1705,36 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		);
 	}
 
-	/**
-	 * @param array{update_uri: string, version: ?string, working_copy: bool} $facts
-	 */
-	private function working_copy_update_uri_refusal(
-		string $type,
-		RepositoryDescriptor $descriptor,
-		RepositoryReference $reference,
-		array $facts
-	): ?ProspectiveReleaseResult {
-		$metadata = $this->release_metadata( $descriptor->provider->value );
+	private function connect_policy_refusal( string $type, bool $working_copy, DeploymentPolicy $initial_policy, bool $confirm_replace ): ?ProspectiveReleaseResult {
+		if ( $working_copy ) {
+			PackageMutationGuard::assert_package_mutation_allowed();
+
+			return DeploymentPolicy::DISABLED !== $initial_policy ? $this->refused( $type, 'working_copy_policy_required' ) : null;
+		}
+		PackageMutationGuard::assert_filesystem_mutation_allowed();
+
+		return ! $confirm_replace ? $this->refused( $type, 'connect_not_confirmed' ) : null;
+	}
+
+	/** @param array{update_uri: string, version: ?string, working_copy: bool} $facts */
+	private function working_copy_update_uri_refusal( string $type, RepositoryDescriptor $descriptor, RepositoryReference $reference, array $facts ): ?ProspectiveReleaseResult {
+		$metadata = $this->provider_capability( $descriptor->provider->value, RepositoryReleaseMetadata::class );
 		if ( null === $metadata ) {
 			return $this->refused( $type, 'unsupported_provider' );
 		}
+		$reason = self::working_copy_update_uri_reason( $metadata, $reference, $facts['update_uri'] );
+
+		return null === $reason ? null : $this->refused( $type, 'release_invalid', $reason, array( 'rejection_reason' => $reason ) );
+	}
+
+	private static function working_copy_update_uri_reason( RepositoryReleaseMetadata $metadata, RepositoryReference $reference, string $installed_update_uri ): ?string {
 		$expected_uri  = rtrim( trim( $metadata->expected_update_uri( $reference ) ), '/' );
-		$installed_uri = rtrim( trim( $facts['update_uri'] ), '/' );
+		$installed_uri = rtrim( trim( $installed_update_uri ), '/' );
 		if ( '' === $installed_uri ) {
-			return $this->refused( $type, 'release_invalid', 'installed_update_uri_missing', array( 'rejection_reason' => 'installed_update_uri_missing' ) );
-		}
-		if ( '' === $expected_uri || ! hash_equals( $expected_uri, $installed_uri ) ) {
-			return $this->refused( $type, 'release_invalid', 'installed_update_uri_mismatch', array( 'rejection_reason' => 'installed_update_uri_mismatch' ) );
+			return 'installed_update_uri_missing';
 		}
 
-		return null;
+		return '' === $expected_uri || ! hash_equals( $expected_uri, $installed_uri ) ? 'installed_update_uri_mismatch' : null;
 	}
 
 	/**
@@ -1728,87 +1792,50 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		return ! in_array( $relationship, array( ReleaseVersion::RELATIONSHIP_NEWER, ReleaseVersion::RELATIONSHIP_SAME ), true );
 	}
 
-	private function release_metadata( string $provider ): ?RepositoryReleaseMetadata {
-		try {
-			$capability = $this->providers->require_capability( $provider, RepositoryReleaseMetadata::class );
-		} catch ( Throwable ) {
-			return null;
-		}
-
-		return $capability instanceof RepositoryReleaseMetadata ? $capability : null;
-	}
-
 	private function admit_install_provider( mixed $provider ): RepositoryReleaseAcquirer|ProspectiveReleaseResult {
-		$paused = $this->paused_refusal();
-		if ( null !== $paused ) {
-			return $paused;
-		}
-		$acquirer = is_string( $provider ) ? $this->release_acquirer( $provider ) : null;
-
-		return $acquirer ?? ProspectiveReleaseResult::failure( 'unsupported_provider' );
+		return $this->paused_refusal()
+			?? ( is_string( $provider ) ? $this->provider_capability( $provider, RepositoryReleaseAcquirer::class ) : null )
+			?? ProspectiveReleaseResult::failure( 'unsupported_provider' );
 	}
 
 	private function admit_one_shot_install_provider( mixed $provider ): RepositoryReleaseOneShotAcquirer|ProspectiveReleaseResult {
-		$paused = $this->paused_refusal();
-		if ( null !== $paused ) {
-			return $paused;
-		}
-		$acquirer = is_string( $provider ) ? $this->release_one_shot_acquirer( $provider ) : null;
-
-		return $acquirer ?? ProspectiveReleaseResult::failure( 'unsupported_provider' );
-	}
-
-	private function release_acquirer( string $provider ): ?RepositoryReleaseAcquirer {
-		try {
-			$capability = $this->providers->require_capability( $provider, RepositoryReleaseAcquirer::class );
-		} catch ( Throwable ) {
-			return null;
-		}
-
-		return $capability instanceof RepositoryReleaseAcquirer ? $capability : null;
+		return $this->paused_refusal()
+			?? ( is_string( $provider ) ? $this->release_one_shot_acquirer( $provider ) : null )
+			?? ProspectiveReleaseResult::failure( 'unsupported_provider' );
 	}
 
 	private function release_one_shot_acquirer( string $provider ): ?RepositoryReleaseOneShotAcquirer {
-		if ( ! $this->candidate_reader->supports_provider_code( $provider ) ) {
-			return null;
-		}
-		try {
-			$capability = $this->providers->require_capability( $provider, RepositoryReleaseOneShotAcquirer::class );
-		} catch ( Throwable ) {
-			return null;
-		}
-
-		return $capability instanceof RepositoryReleaseOneShotAcquirer ? $capability : null;
+		return $this->candidate_reader->supports_provider_code( $provider )
+			? $this->provider_capability( $provider, RepositoryReleaseOneShotAcquirer::class )
+			: null;
 	}
 
-	private function release_inspector( string $provider ): ?RepositoryReleaseInspector {
-		try {
-			$capability = $this->providers->require_capability( $provider, RepositoryReleaseInspector::class );
-		} catch ( Throwable ) {
-			return null;
-		}
-
-		return $capability instanceof RepositoryReleaseInspector ? $capability : null;
-	}
-
-	/**
-	 * @return array{inspector: RepositoryReleaseInspector, metadata: RepositoryReleaseMetadata}|null
-	 */
+	/** @return array{inspector: RepositoryReleaseInspector, metadata: RepositoryReleaseMetadata}|null */
 	private function release_inspection_capabilities( string $provider ): ?array {
-		try {
-			$inspector = $this->providers->require_capability( $provider, RepositoryReleaseInspector::class );
-			$metadata  = $this->providers->require_capability( $provider, RepositoryReleaseMetadata::class );
-		} catch ( Throwable ) {
-			return null;
-		}
+		$inspector = $this->provider_capability( $provider, RepositoryReleaseInspector::class );
+		$metadata  = null !== $inspector ? $this->provider_capability( $provider, RepositoryReleaseMetadata::class ) : null;
 
-		return $inspector instanceof RepositoryReleaseInspector
-			&& $metadata instanceof RepositoryReleaseMetadata
+		return null !== $inspector && null !== $metadata
 			? array(
 				'inspector' => $inspector,
 				'metadata'  => $metadata,
 			)
 			: null;
+	}
+
+	/**
+	 * @template T of object
+	 * @param class-string<T> $capability
+	 * @return T|null
+	 */
+	private function provider_capability( string $provider, string $capability ): ?object {
+		try {
+			$instance = $this->providers->require_capability( $provider, $capability );
+		} catch ( Throwable ) {
+			return null;
+		}
+
+		return $instance instanceof $capability ? $instance : null;
 	}
 
 	private function assert_install_intent( string $type, ?string $identifier ): void {
@@ -1835,5 +1862,161 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 
 	private function valid_channel( string $channel ): bool {
 		return in_array( $channel, array( 'stable', 'prerelease' ), true );
+	}
+
+	/**
+	 * Record finalized prospective release install or link-only connect Activity once
+	 * updater lock release is confirmed. Uses only Core-validated identities.
+	 */
+	private function record_install_activity(
+		string $type,
+		RepositoryDescriptor $descriptor,
+		?string $validated_identifier,
+		?string $expected_identifier,
+		ProspectiveReleaseResult $result,
+		?Package $adopted_package = null
+	): void {
+		$store = $this->available_activity_store();
+		if ( null === $store ) {
+			return;
+		}
+		$identifier = is_string( $validated_identifier ) && '' !== $validated_identifier
+			? $validated_identifier
+			: ( is_string( $expected_identifier ) && $this->valid_package_identifier( $type, $expected_identifier )
+				? $expected_identifier
+				: null );
+		if ( ! $result->successful() ) {
+			if ( null !== $identifier ) {
+				$this->record_target_install_activity( $type, $descriptor->provider->value, $identifier, $result, $store );
+			} else {
+				$this->record_target_install_activity( 'provider', $descriptor->provider->value, $descriptor->provider->value, $result, $store );
+			}
+			return;
+		}
+		if ( null === $identifier ) {
+			return;
+		}
+		$code = $result->code();
+		if ( ! in_array( $code, array( 'installed', 'connected', 'connected_unchanged' ), true ) ) {
+			return;
+		}
+		$link_only = 'connected_unchanged' === $code;
+		$operation = $link_only ? 'package.adopt' : 'package.install';
+		$reason    = $link_only ? 'package_adopted' : 'package_installed';
+		$message   = $link_only
+			? __( 'Installed package adopted for published releases.', 'ran-booster' )
+			: __( 'Published release installed and managed by Booster.', 'ran-booster' );
+		$token     = null !== $adopted_package ? AdoptionIdentity::of( $adopted_package ) : null;
+		$reference = null;
+		if ( null !== $token && AdoptionIdentity::matches( $token, $descriptor->provider->value, $descriptor->provider_repository_id ) ) {
+			try {
+				$reference = RepositoryReference::from_descriptor( $descriptor );
+			} catch ( Throwable ) {
+				$token = null;
+			}
+		} else {
+			$token = null;
+		}
+
+		$this->write_install_activity( $store, $descriptor->provider->value, $operation, $type, $identifier, $token, $reference, 'succeeded', $reason, $message );
+	}
+
+	private function record_target_install_activity( string $type, string $provider, string $identifier, ProspectiveReleaseResult $result, ?ActivityStore $store = null ): void {
+		$store ??= $this->available_activity_store();
+		if ( null === $store ) {
+			return;
+		}
+		$code = $result->code();
+		if ( DeploymentOutcome::CODE_SOURCE_PAUSED === $code ) {
+			return;
+		}
+		if ( in_array( $type, array( 'plugin', 'theme' ), true ) && ! $this->valid_package_identifier( $type, $identifier ) ) {
+			$type       = 'provider';
+			$identifier = $provider;
+		}
+		if ( in_array( $code, array( 'installed_but_unmanaged', 'management_state_uncertain', 'installation_cleanup_failed' ), true ) ) {
+			$message = match ( $code ) {
+				'installed_but_unmanaged' => __( 'Release files may have been installed, but Booster management was not established.', 'ran-booster' ),
+				'installation_cleanup_failed' => __( 'Booster could not confirm cleanup after installing the published release.', 'ran-booster' ),
+				default => __( 'Booster could not confirm the published release management state.', 'ran-booster' ),
+			};
+			$this->write_install_activity( $store, $provider, 'package.install', $type, $identifier, null, null, null, 'release_install.unconfirmed', $message );
+			return;
+		}
+		$classification = match ( $code ) {
+			'package_already_exists' => array( 'rejected', 'package_already_exists', __( 'The target package already exists and could not be installed.', 'ran-booster' ) ),
+			'release_repository_conflict' => array( 'rejected', 'release_repository_conflict', __( 'This repository conflicts with another managed package source.', 'ran-booster' ) ),
+			'release_invalid' => array( 'rejected', 'release_invalid', __( 'The selected release candidate is not valid for installation.', 'ran-booster' ) ),
+			'release_changed' => array( 'rejected', 'release_changed', __( 'The selected release changed before installation.', 'ran-booster' ) ),
+			'package_identity_mismatch' => array( 'rejected', DeploymentOutcome::CODE_PACKAGE_IDENTITY_MISMATCH, __( 'The release package identity did not match the expected target.', 'ran-booster' ) ),
+			'connect_ineligible', 'working_copy_policy_required', 'confirm_older_required', 'confirm_replace_required', 'forbidden' => array( 'rejected', 'install_rejected', __( 'The published release installation was rejected.', 'ran-booster' ) ),
+			'operation_in_progress' => array( 'failed', 'operation_in_progress', __( 'Another package operation is in progress.', 'ran-booster' ) ),
+			'release_unavailable' => array( 'failed', 'release_unavailable', __( 'The published release source is unavailable.', 'ran-booster' ) ),
+			'unable_to_check' => array( 'failed', 'unable_to_check', __( 'Booster could not acquire the published release from the Git provider.', 'ran-booster' ) ),
+			'wordpress_failed' => array( 'failed', DeploymentOutcome::CODE_UPGRADER_FAILED, __( 'WordPress could not install the published release.', 'ran-booster' ) ),
+			default => array( 'failed', 'install_failed', __( 'Published release installation failed.', 'ran-booster' ) ),
+		};
+
+		$this->write_install_activity( $store, $provider, 'package.install', $type, $identifier, null, null, $classification[0], $classification[1], $classification[2] );
+	}
+
+	private function available_activity_store(): ?ActivityStore {
+		try {
+			$store = $this->activity ?? new ActivityStore();
+			return $store->available() ? $store : null;
+		} catch ( Throwable ) {
+			return null;
+		}
+	}
+
+	private function write_install_activity(
+		ActivityStore $store,
+		string $provider,
+		string $operation,
+		string $type,
+		string $identifier,
+		?string $adoption_token,
+		?RepositoryReference $reference,
+		?string $status,
+		string $code,
+		string $message
+	): void {
+		try {
+			ProviderCode::parse( $provider );
+			$actor           = max( 0, ( $this->current_user_id )() );
+			$package_subject = in_array( $type, array( 'plugin', 'theme' ), true );
+			$id              = $store->begin(
+				$provider,
+				new ActivityRequest(
+					$operation,
+					$reference,
+					$package_subject ? $type : null,
+					$package_subject ? $identifier : null
+				),
+				array(
+					'subject_type'     => $type,
+					'subject_identity' => $identifier,
+					'adoption_token'   => $adoption_token,
+					'context'          => '',
+					'purpose'          => null,
+					'provenance'       => 'core',
+					'actor'            => $actor,
+				)
+			);
+			if ( null === $status ) {
+				$store->progress( $id, $code, $message );
+			} else {
+				$store->complete( $id, $status, $code, $message );
+			}
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'Prospective release Activity not recorded.',
+				$failure,
+				array(
+					'operation' => $operation,
+					'step'      => 'activity',
+				)
+			);
+		}
 	}
 }

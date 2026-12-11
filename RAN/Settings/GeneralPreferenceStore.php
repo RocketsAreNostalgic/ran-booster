@@ -14,10 +14,11 @@ final class GeneralPreferenceStore {
 	private const BYTES_PER_MIB = 1024 * 1024;
 
 	private const SCOPES = array(
-		'hide_github'           => array( 'hide_github' ),
-		'self_update_discovery' => array( 'self_update_discovery' ),
-		'numeric'               => array( 'history_rows', 'history_days', 'max_download_bytes' ),
-		'branch_sources'        => array( 'branch_sources' ),
+		'hide_github'               => array( 'hide_github' ),
+		'self_update_discovery'     => array( 'self_update_discovery' ),
+		'numeric'                   => array( 'history_rows', 'history_days', 'max_download_bytes' ),
+		'branch_sources'            => array( 'branch_sources' ),
+		'deployment_failure_emails' => array( 'deployment_failure_emails' ),
 	);
 
 	/**
@@ -25,15 +26,17 @@ final class GeneralPreferenceStore {
 	 * saved only on its own, never by an all-fields save. A document without its counter is still
 	 * valid: the counter starts at zero.
 	 */
-	private const LATER_SCOPES = array( 'branch_sources' );
+	private const LATER_SCOPES         = array( 'branch_sources', 'deployment_failure_emails' );
+	private const ADDRESS_BOUND_SCOPES = array( 'branch_sources' );
 
 	private const DEFAULTS = array(
-		'hide_github'           => false,
-		'self_update_discovery' => true,
-		'history_rows'          => 2000,
-		'history_days'          => 30,
-		'max_download_bytes'    => PackageArtifactLimit::DEFAULT_MAXIMUM_ARTIFACT_BYTES,
-		'branch_sources'        => false,
+		'hide_github'               => false,
+		'self_update_discovery'     => true,
+		'history_rows'              => 2000,
+		'history_days'              => 30,
+		'max_download_bytes'        => PackageArtifactLimit::DEFAULT_MAXIMUM_ARTIFACT_BYTES,
+		'branch_sources'            => false,
+		'deployment_failure_emails' => true,
 	);
 
 	/** @return array{exists:bool,token:string,malformed:bool} */
@@ -145,6 +148,12 @@ final class GeneralPreferenceStore {
 		return is_bool( $value ) ? $value : null;
 	}
 
+	/** Whether deployment failure email notifications are enabled (On by default). */
+	public function deployment_failure_emails( bool $fresh = false ): bool {
+		$value = $this->saved_value( 'deployment_failure_emails', $fresh );
+		return is_bool( $value ) ? $value : true;
+	}
+
 	/**
 	 * The management lock wrapper runs before the option lock. Its callback must run
 	 * under the existing GitHub package range lock. The eligibility callback is a
@@ -228,7 +237,7 @@ final class GeneralPreferenceStore {
 				$replacement[ $key ] = $value;
 			}
 		}
-		foreach ( array_intersect( self::LATER_SCOPES, array_keys( $values ) ) as $key ) {
+		foreach ( array_intersect( self::ADDRESS_BOUND_SCOPES, array_keys( $values ) ) as $key ) {
 			unset( $replacement[ $key . '_address' ] );
 			if ( true === $values[ $key ] ) {
 				$address = self::site_address();
@@ -306,7 +315,7 @@ final class GeneralPreferenceStore {
 		$parsed = array();
 		foreach ( $editable as $key ) {
 			$value = $submitted[ $key ];
-			if ( in_array( $key, array( 'hide_github', 'self_update_discovery', 'branch_sources' ), true ) ) {
+			if ( in_array( $key, array( 'hide_github', 'self_update_discovery', 'branch_sources', 'deployment_failure_emails' ), true ) ) {
 				if ( ! is_string( $value ) || ! in_array( $value, array( '0', '1' ), true ) ) {
 					return null;
 				}
@@ -378,12 +387,13 @@ final class GeneralPreferenceStore {
 	 */
 	private function project( array $document ): array {
 		return array(
-			'hide_github'           => $this->github_hide_projection( $document ),
-			'self_update_discovery' => $this->self_update_projection( $document ),
-			'history_rows'          => $this->integer_projection( $document, 'history_rows', 'RAN_BOOSTER_HISTORY_ROWS', 200, 100000 ),
-			'history_days'          => $this->integer_projection( $document, 'history_days', 'RAN_BOOSTER_HISTORY_DAYS', 1, 365 ),
-			'max_download_bytes'    => $this->integer_projection( $document, 'max_download_bytes', 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', PackageArtifactLimit::MINIMUM_ARTIFACT_BYTES, PackageArtifactLimit::MAXIMUM_ARTIFACT_BYTES ),
-			'branch_sources'        => $this->source_override_projection( $document, 'branch_sources' ),
+			'hide_github'               => $this->github_hide_projection( $document ),
+			'self_update_discovery'     => $this->self_update_projection( $document ),
+			'history_rows'              => $this->integer_projection( $document, 'history_rows', 'RAN_BOOSTER_HISTORY_ROWS', 200, 100000 ),
+			'history_days'              => $this->integer_projection( $document, 'history_days', 'RAN_BOOSTER_HISTORY_DAYS', 1, 365 ),
+			'max_download_bytes'        => $this->integer_projection( $document, 'max_download_bytes', 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', PackageArtifactLimit::MINIMUM_ARTIFACT_BYTES, PackageArtifactLimit::MAXIMUM_ARTIFACT_BYTES ),
+			'branch_sources'            => $this->source_override_projection( $document, 'branch_sources' ),
+			'deployment_failure_emails' => $this->boolean_projection( $document, 'deployment_failure_emails' ),
 		);
 	}
 
@@ -562,6 +572,7 @@ final class GeneralPreferenceStore {
 			'hide_github' => false,
 			'self_update_discovery' => true,
 			'branch_sources' => false,
+			'deployment_failure_emails' => true,
 			default => throw new \LogicException( 'Unknown boolean preference.' ),
 		};
 	}

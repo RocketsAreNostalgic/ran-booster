@@ -14,8 +14,7 @@ final class ExternalFixtureTabAddOnPluginTest extends TestCase {
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override requires this method name.
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
-		require_once __DIR__ . '/../Support/ExternalFixtureAddOnWordPressFunctions.php';
-		require_once __DIR__ . '/../Support/ExternalFixtureTabAddOnWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 	}
 
 	#[RunInSeparateProcess]

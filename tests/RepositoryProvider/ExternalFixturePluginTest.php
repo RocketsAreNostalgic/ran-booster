@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\RepositoryProvider;
 
-require_once __DIR__ . '/../Support/ExternalFixturePluginWordPressFunctions.php';
 require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
 
 	// Direct temporary sidecar operations prove the external credential boundary.
@@ -39,6 +38,8 @@ use RAN\Tests\Secrets\SecretsFileTestFactory;
 use RAN\Storage\CredentialUsageReader;
 use RAN\Tests\Support\CredentialUsageDatabase;
 	use RAN_Booster_FixtureProvider\Provider;
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class ExternalFixturePluginTest extends TestCase {
 

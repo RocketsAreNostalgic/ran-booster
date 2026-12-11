@@ -12,7 +12,8 @@
  * @var array<string, mixed> $credential_form
  * @var string $credentials_url
  * @var string|null $credential_return_url
- * @var array{kind: string, heading: string, descriptions: list<string>, packages: list<array{type: string, identifier: string, installed: bool, edit_url: ?string}>, replacement_options?: list<array{id: string, label: string}>, replacement_error?: string, can_confirm: bool, confirm_label: string, cancel_url: string, form_action: string, nonce_action: ?string, hidden_fields: array<string, string>}|null $provider_confirm_action
+ * @var array{kind: string, heading: string, descriptions: list<string>, packages: list<array{type: string, identifier: string, display_name?: string, installed: bool, edit_url: ?string}>, replacement_options?: list<array{id: string, label: string}>, replacement_error?: string, replacement_label?: string, replacement_help?: string, transfer_public_lookup?: array{label: string, help: string, checked: bool, error?: string}, confirm_intent?: 'danger'|'primary', can_confirm: bool, confirm_label: string, cancel_url: string, form_action: string, nonce_action: ?string, hidden_fields: array<string, string>}|null $provider_confirm_action
+ * @var list<array{id: string, label: string}>|null $delete_replacement_credentials
  * @var string $delete_webhook_interaction_values
  * @var string $empty_repository_description
  * @var string $install_plugin_url
@@ -41,6 +42,7 @@
  * @var bool|null $storage_setup_on_save
  * @var bool|null $file_mods_disabled
  * @var list<array<string, mixed>>|null $webhook_profiles
+ * @var array<string, mixed>|null $webhook_assistance_readiness
  * @var bool $webhook_assistance_provider_capable
  * @var bool $webhook_assistance_site_ready
  * @var int $credential_row_count
@@ -88,6 +90,10 @@ if ( ! defined( 'WPINC' ) ) {
 }
 
 $credentials_read_only          = isset( $file_mods_disabled ) && true === $file_mods_disabled;
+$credential_authority_held      = \RAN\Admin\CredentialAuthority::held();
+$credential_replacement_options = isset( $delete_replacement_credentials ) && is_array( $delete_replacement_credentials )
+	? $delete_replacement_credentials
+	: array();
 $file_mods_notice_id            = 'ran-booster-provider-file-mods-notice';
 $provider_trust_notice          = is_string( $provider['trust_notice'] ?? null ) ? $provider['trust_notice'] : '';
 $webhook_can_add                = $has_webhook_settings && array() !== $provider['webhook_scopes'];
@@ -142,7 +148,7 @@ $render_repository_locator = static function ( string $locator ): void {
 $credential_delete_base    = isset( $credential_return_url ) && is_string( $credential_return_url ) && '' !== $credential_return_url
 	? $credential_return_url
 	: $credentials_url;
-$render_credential_cell    = static function ( array $profile, string $column ) use ( $package_type_labels, $provider, $credentials_url, $credential_delete_base, $provider_mutation_fields, $credential_feedback_for, $credentials_read_only, $file_mods_notice_id, $render_credential_package_item ): void {
+$render_credential_cell    = static function ( array $profile, string $column ) use ( $provider, $credentials_url, $credential_delete_base, $provider_mutation_fields, $credential_feedback_for, $credentials_read_only, $credential_authority_held, $credential_replacement_options, $file_mods_notice_id, $render_credential_package_item ): void {
 	if ( 'name' === $column ) {
 		$is_config_managed = 'constant' === ( $profile['source'] ?? null ) || empty( $profile['editable'] );
 		?>
@@ -219,8 +225,61 @@ $render_credential_cell    = static function ( array $profile, string $column ) 
 		return;
 	}
 
-	$usage             = $profile['usage'];
-	$usage_template_id = 'ran-booster-delete-credential-usage-' . (string) $profile['profile_index'];
+	$usage                = $profile['usage'];
+	$usage_available      = ! empty( $usage['available'] );
+	$usage_total          = $usage_available ? (int) ( $usage['total'] ?? 0 ) : 0;
+	$holds_public_lookup  = ! empty( $profile['public_lookup_default'] );
+	$has_other_credential = array() !== array_filter(
+		$credential_replacement_options,
+		static fn ( array $candidate ): bool => ( $candidate['id'] ?? '' ) !== ( $profile['id'] ?? '' )
+	);
+	$can_swap_consumers   = $credential_authority_held && ! $credentials_read_only && $usage_available
+		&& $has_other_credential && ( $usage_total > 0 || $holds_public_lookup );
+	$expiry_stage         = is_array( $profile['expiry_status'] ?? null ) && is_string( $profile['expiry_status']['stage'] ?? null )
+		? $profile['expiry_status']['stage']
+		: '';
+	$can_replace_token    = $credential_authority_held && ! $credentials_read_only && ! empty( $profile['editable'] )
+		&& in_array( $expiry_stage, array( 'expired', 'urgent', 'warning' ), true );
+	$usage_template_id    = 'ran-booster-delete-credential-usage-' . (string) $profile['profile_index'];
+	$render_usage_list    = static function () use ( $usage, $usage_template_id ): void {
+		?>
+		<template id="<?php echo esc_attr( $usage_template_id ); ?>">
+			<ul class="ran-booster-delete-credential-package-list">
+				<?php foreach ( $usage['packages'] as $package_usage ) { ?>
+					<?php
+					$package_label = is_string( $package_usage['display_name'] ?? null ) && '' !== trim( $package_usage['display_name'] )
+						? trim( $package_usage['display_name'] )
+						: $package_usage['identifier'];
+					?>
+					<li class="ran-booster-delete-credential-package-list__item">
+						<?php if ( null !== $package_usage['edit_url'] ) { ?>
+							<a class="ran-booster-delete-credential-package-link" href="<?php echo esc_url( $package_usage['edit_url'] ); ?>"><?php echo esc_html( $package_label ); ?></a>
+						<?php } else { ?>
+							<span class="ran-booster-delete-credential-package-link ran-booster-delete-credential-package-link--unavailable"><?php echo esc_html( $package_label ); ?><?php echo empty( $package_usage['installed'] ) ? ' ' . esc_html__( '(not installed)', 'ran-booster' ) : ''; ?></span>
+						<?php } ?>
+					</li>
+				<?php } ?>
+			</ul>
+		</template>
+		<?php
+	};
+	$swap_credential_url = add_query_arg(
+		array(
+			'ran_booster_confirm' => 'swap-credential',
+			'confirm_id'          => $profile['id'],
+		),
+		$credential_delete_base
+	);
+	$render_swap_link    = static function () use ( $profile, $swap_credential_url, $usage_total, $usage_template_id, $holds_public_lookup ): void {
+		?>
+		<a href="<?php echo esc_url( $swap_credential_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) . ' ran-booster-open-swap-credential-modal' ); ?>" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-usage-total="<?php echo esc_attr( (string) $usage_total ); ?>" data-usage-listed="<?php echo esc_attr( (string) $profile['usage_listed'] ); ?>" data-usage-template="<?php echo esc_attr( $usage_template_id ); ?>" data-public-lookup-default="<?php echo $holds_public_lookup ? '1' : '0'; ?>"><?php esc_html_e( 'Swap consumers', 'ran-booster' ); ?></a>
+		<?php
+	};
+	$render_access_link  = static function ( string $url, string $label, bool $require_secret ) use ( $profile ): void {
+		?>
+		<a href="<?php echo esc_url( $url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) . ' ran-booster-open-credential-modal' ); ?>" data-modal="access"<?php echo $require_secret ? ' data-require-secret="1"' : ''; ?> data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-kind="<?php echo esc_attr( $profile['kind'] ); ?>" data-configuration="<?php echo esc_attr( $profile['configuration_json'] ); ?>" data-expires-on="<?php echo esc_attr( $profile['expiry']['manual_expires_on'] ?? '' ); ?>" data-provider-expires-on="<?php echo esc_attr( $profile['provider_expires_on'] ); ?>" data-self-destruct="<?php echo ! empty( $profile['self_destruct'] ) ? '1' : '0'; ?>" data-destroy-on="<?php echo esc_attr( $profile['destroy_on'] ?? '' ); ?>"><?php echo esc_html( $label ); ?></a>
+		<?php
+	};
 	if ( $profile['configured'] && $provider['capabilities']['credentials'] ) {
 		?>
 		<form method="post" action="" class="ran-booster-inline-form" data-ran-booster-enhanced-mutation data-ran-booster-credential-validation data-ran-booster-error-target="#ran-booster-credential-validation-error-<?php echo esc_attr( $profile['id'] ); ?>" hx-post="" hx-target="#ran-booster-credential-validation-error-<?php echo esc_attr( $profile['id'] ); ?>" hx-swap="outerHTML" hx-sync="this:drop">
@@ -231,6 +290,10 @@ $render_credential_cell    = static function ( array $profile, string $column ) 
 		<?php
 	}
 	if ( ! $profile['editable'] ) {
+		if ( $can_swap_consumers ) {
+			$render_swap_link();
+			$render_usage_list();
+		}
 		?>
 		<span class="description"><?php esc_html_e( 'Managed by deployment configuration', 'ran-booster' ); ?></span>
 		<?php
@@ -242,6 +305,9 @@ $render_credential_cell    = static function ( array $profile, string $column ) 
 		<?php
 		return;
 	}
+	if ( ! $credential_authority_held ) {
+		return;
+	}
 	$delete_credential_url = add_query_arg(
 		array(
 			'ran_booster_confirm' => 'delete-credential',
@@ -249,27 +315,35 @@ $render_credential_cell    = static function ( array $profile, string $column ) 
 		),
 		$credential_delete_base
 	);
+	if ( $can_replace_token ) {
+		$render_access_link(
+			add_query_arg(
+				array(
+					'replace_credential' => $profile['id'],
+					'require_secret'     => '1',
+				),
+				$credentials_url
+			) . '#ran-booster-credential-editor',
+			__( 'Replace token', 'ran-booster' ),
+			true
+		);
+	}
+	$render_access_link(
+		add_query_arg( 'replace_credential', $profile['id'], $credentials_url ) . '#ran-booster-credential-editor',
+		__( 'Edit', 'ran-booster' ),
+		false
+	);
+	if ( $can_swap_consumers ) {
+		$render_swap_link();
+	}
 	?>
-	<a href="<?php echo esc_url( add_query_arg( 'replace_credential', $profile['id'], $credentials_url ) . '#ran-booster-credential-editor' ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' ran-booster-open-credential-modal' ); ?>" data-modal="access" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-kind="<?php echo esc_attr( $profile['kind'] ); ?>" data-configuration="<?php echo esc_attr( $profile['configuration_json'] ); ?>" data-expires-on="<?php echo esc_attr( $profile['expiry']['manual_expires_on'] ?? '' ); ?>" data-provider-expires-on="<?php echo esc_attr( $profile['provider_expires_on'] ); ?>" data-self-destruct="<?php echo ! empty( $profile['self_destruct'] ) ? '1' : '0'; ?>" data-destroy-on="<?php echo esc_attr( $profile['destroy_on'] ?? '' ); ?>"><?php esc_html_e( 'Edit', 'ran-booster' ); ?></a>
-	<?php if ( $usage['available'] ) { ?>
-		<a href="<?php echo esc_url( $delete_credential_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid', false, true ) . ' ran-booster-open-delete-credential-modal' ); ?>" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-usage-total="<?php echo esc_attr( (string) $usage['total'] ); ?>" data-usage-listed="<?php echo esc_attr( (string) $profile['usage_listed'] ); ?>" data-usage-template="<?php echo esc_attr( $usage_template_id ); ?>" data-public-lookup-default="<?php echo ! empty( $profile['public_lookup_default'] ) ? '1' : '0'; ?>"><?php esc_html_e( 'Delete', 'ran-booster' ); ?></a>
+	<?php if ( $usage_available ) { ?>
+		<a href="<?php echo esc_url( $delete_credential_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid', false, true ) . ' ran-booster-open-delete-credential-modal' ); ?>" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-usage-total="<?php echo esc_attr( (string) $usage['total'] ); ?>" data-usage-listed="<?php echo esc_attr( (string) $profile['usage_listed'] ); ?>" data-usage-template="<?php echo esc_attr( $usage_template_id ); ?>" data-public-lookup-default="<?php echo $holds_public_lookup ? '1' : '0'; ?>"><?php esc_html_e( 'Delete', 'ran-booster' ); ?></a>
 	<?php } else { ?>
-		<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) . ' ran-booster-open-delete-credential-modal' ); ?>" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-usage-total="" data-usage-listed="<?php echo esc_attr( (string) $profile['usage_listed'] ); ?>" data-usage-template="<?php echo esc_attr( $usage_template_id ); ?>" data-public-lookup-default="<?php echo ! empty( $profile['public_lookup_default'] ) ? '1' : '0'; ?>" aria-haspopup="dialog" aria-controls="ran-booster-delete-access-modal" <?php disabled( true ); ?>><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button>
+		<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) . ' ran-booster-open-delete-credential-modal' ); ?>" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-usage-total="" data-usage-listed="<?php echo esc_attr( (string) $profile['usage_listed'] ); ?>" data-usage-template="<?php echo esc_attr( $usage_template_id ); ?>" data-public-lookup-default="<?php echo $holds_public_lookup ? '1' : '0'; ?>" aria-haspopup="dialog" aria-controls="ran-booster-delete-access-modal" <?php disabled( true ); ?>><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button>
 	<?php } ?>
-	<template id="<?php echo esc_attr( $usage_template_id ); ?>">
-		<ul class="ran-booster-delete-credential-package-list">
-			<?php foreach ( $usage['packages'] as $package_usage ) { ?>
-				<li class="ran-booster-delete-credential-package-list__item">
-					<?php if ( null !== $package_usage['edit_url'] ) { ?>
-						<a class="ran-booster-delete-credential-package-link" href="<?php echo esc_url( $package_usage['edit_url'] ); ?>"><?php echo esc_html( $package_type_labels[ $package_usage['type'] ] . ': ' . $package_usage['identifier'] ); ?></a>
-					<?php } else { ?>
-						<span class="ran-booster-delete-credential-package-link ran-booster-delete-credential-package-link--unavailable"><?php echo esc_html( $package_type_labels[ $package_usage['type'] ] . ': ' . $package_usage['identifier'] ); ?><?php echo empty( $package_usage['installed'] ) ? ' ' . esc_html__( '(not installed)', 'ran-booster' ) : ''; ?></span>
-					<?php } ?>
-				</li>
-			<?php } ?>
-		</ul>
-	</template>
 	<?php
+	$render_usage_list();
 };
 /*
  * Branch repositories a webhook secret may sign for: a link to the
@@ -343,7 +417,10 @@ $render_webhook_cell      = static function ( array $profile, string $column ) u
 		}
 		$usage       = is_array( $profile['usage'] ?? null ) ? $profile['usage'] : array();
 		$usage_total = ! empty( $usage['available'] ) ? (int) ( $usage['total'] ?? 0 ) : -1;
-		if ( 0 === $usage_total ) {
+		$is_not_used = array_key_exists( 'not_used', $profile )
+			? ! empty( $profile['not_used'] )
+			: 0 === $usage_total;
+		if ( $is_not_used ) {
 			\RAN\Admin\Component\StatusBadge::print_intent( __( 'Not used', 'ran-booster' ), 'none' );
 
 			return;
@@ -378,8 +455,9 @@ $render_webhook_cell      = static function ( array $profile, string $column ) u
 	}
 
 	if ( $can_edit_webhook ) {
+		$webhook_in_use = is_array( $profile['push_repositories'] ?? null ) && array() !== $profile['push_repositories'];
 		?>
-		<a href="<?php echo esc_url( add_query_arg( 'edit_webhook_secret', $profile['id'], $secrets_url ) . '#ran-booster-webhook-editor' ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) . ' ran-booster-open-credential-modal' ); ?>" data-modal="webhook" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-scope="<?php echo esc_attr( $profile['scope'] ); ?>" data-target="<?php echo esc_attr( $profile['target'] ); ?>"><?php esc_html_e( 'Edit', 'ran-booster' ); ?></a><?php } ?><form method="post" action="" class="ran-booster-inline-form" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-delete-webhook-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-vals="<?php echo esc_attr( $delete_webhook_interaction_values ); ?>">
+		<a href="<?php echo esc_url( add_query_arg( 'edit_webhook_secret', $profile['id'], $secrets_url ) . '#ran-booster-webhook-editor' ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) . ' ran-booster-open-credential-modal' ); ?>" data-modal="webhook" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-scope="<?php echo esc_attr( $profile['scope'] ); ?>" data-target="<?php echo esc_attr( $profile['target'] ); ?>" data-webhook-in-use="<?php echo $webhook_in_use ? '1' : '0'; ?>"><?php esc_html_e( 'Edit', 'ran-booster' ); ?></a><?php } ?><form method="post" action="" class="ran-booster-inline-form" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-delete-webhook-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-vals="<?php echo esc_attr( $delete_webhook_interaction_values ); ?>">
 	<?php
 	foreach ( $provider_mutation_fields as $name => $value ) {
 		?>
@@ -456,7 +534,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 				<p id="ran-booster-webhook-capacity-note" class="ran-booster-page-heading__description"><?php echo esc_html( $webhook_capacity_note ); ?></p>
 			<?php } ?>
 		</div>
-		<?php if ( 'credentials' === $provider_view && $has_credential_settings ) { ?>
+		<?php if ( 'credentials' === $provider_view && $has_credential_settings && $credential_authority_held ) { ?>
 			<?php if ( $credentials_read_only ) { ?>
 				<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Add credential', 'ran-booster' ); ?></button>
 			<?php } else { ?>
@@ -540,24 +618,93 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			$selected_repo_locator = is_string( $selected_repository_row['repository'] ?? null ) ? $selected_repository_row['repository'] : '';
 			$selected_repo_id      = is_string( $selected_repository_row['repository_id'] ?? null ) ? $selected_repository_row['repository_id'] : '';
 			$webhook_scope_labels  = array();
+			$webhook_scope_codes   = array();
 			$has_repository_scope  = false;
 			foreach ( is_array( $provider['webhook_scopes'] ?? null ) ? $provider['webhook_scopes'] : array() as $scope_meta ) {
 				if ( is_array( $scope_meta ) && is_string( $scope_meta['code'] ?? null ) ) {
 					$webhook_scope_labels[ $scope_meta['code'] ] = is_string( $scope_meta['label'] ?? null ) ? $scope_meta['label'] : $scope_meta['code'];
+					$webhook_scope_codes[]                       = $scope_meta['code'];
 					if ( 'repository' === $scope_meta['code'] ) {
 						$has_repository_scope = true;
 					}
 				}
 			}
+			$repository_webhook_profiles = isset( $webhook_profiles ) && is_array( $webhook_profiles ) ? $webhook_profiles : array();
 			$matched_webhook_profiles    = \RAN\Admin\WebhookManagement\WebhookReadiness::applicable_webhook_profiles(
 				$selected_repo_id,
 				$selected_repo_locator,
-				isset( $webhook_profiles ) && is_array( $webhook_profiles ) ? $webhook_profiles : array(),
+				$repository_webhook_profiles,
 				$webhook_scope_labels
 			);
 			$manual_profiles             = $matched_webhook_profiles['profiles'];
 			$editable_repository_profile = $matched_webhook_profiles['replaceable_repository_profile'];
-			$manual_webhooks_url         = null;
+			$preferred_secret_ids        = array();
+			if ( isset( $webhook_assistance_readiness ) && is_array( $webhook_assistance_readiness ) && is_array( $webhook_assistance_readiness['repositories'] ?? null ) ) {
+				$selected_repo_key = \RAN\Admin\WebhookManagement\WebhookReadiness::repository_key( $selected_repo_locator );
+				foreach ( $webhook_assistance_readiness['repositories'] as $readiness_repo ) {
+					if ( ! is_array( $readiness_repo ) ) {
+						continue;
+					}
+					$candidate_repo_id = is_string( $readiness_repo['repository_id'] ?? null ) ? $readiness_repo['repository_id'] : '';
+					$matches_readiness = ( '' !== $selected_repo_id && '' !== $candidate_repo_id && hash_equals( $selected_repo_id, $candidate_repo_id ) )
+						|| ( '' !== $selected_repo_key && \RAN\Admin\WebhookManagement\WebhookReadiness::repository_key( (string) ( $readiness_repo['repository'] ?? '' ) ) === $selected_repo_key );
+					if ( ! $matches_readiness ) {
+						continue;
+					}
+					foreach ( array( 'last_verified_secret_id', 'created_secret_id' ) as $secret_key ) {
+						if ( is_string( $readiness_repo[ $secret_key ] ?? null ) && '' !== $readiness_repo[ $secret_key ] ) {
+							$preferred_secret_ids[] = $readiness_repo[ $secret_key ];
+						}
+					}
+					break;
+				}
+			}
+			$active_repository_secret    = \RAN\Admin\WebhookManagement\WebhookReadiness::active_repository_webhook_secret(
+				$selected_repo_id,
+				$selected_repo_locator,
+				$repository_webhook_profiles,
+				$webhook_scope_labels,
+				$preferred_secret_ids,
+				array() !== $webhook_scope_codes ? $webhook_scope_codes : null
+			);
+			$credential_authority_held   = \RAN\Admin\CredentialAuthority::held();
+			$repository_editable_webhook = false;
+			if ( $has_webhook_settings && ! $credentials_read_only && $credential_authority_held && array() !== $manual_profiles ) {
+				$applicable_webhook_ids = array_column( $manual_profiles, 'id' );
+				foreach ( $repository_webhook_profiles as $candidate_webhook ) {
+					if ( ! is_array( $candidate_webhook ) ) {
+						continue;
+					}
+					$candidate_id     = is_string( $candidate_webhook['id'] ?? null ) ? $candidate_webhook['id'] : '';
+					$candidate_origin = is_string( $candidate_webhook['origin'] ?? null ) ? $candidate_webhook['origin'] : 'manual';
+					$candidate_source = is_string( $candidate_webhook['source'] ?? null ) ? $candidate_webhook['source'] : 'file';
+					$candidate_edit   = array_key_exists( 'editable', $candidate_webhook )
+						? ( ! empty( $candidate_webhook['editable'] ) && empty( $candidate_webhook['retired'] ) )
+						: ( empty( $candidate_webhook['immutable'] ) && 'file' === $candidate_source );
+					if ( '' !== $candidate_id && in_array( $candidate_id, $applicable_webhook_ids, true ) && $candidate_edit && 'manual' === $candidate_origin ) {
+						$repository_editable_webhook = true;
+						break;
+					}
+				}
+			}
+			$repository_edit_base_url      = add_query_arg(
+				array(
+					'edit_webhook_secret' => false,
+					'add_webhook_secret'  => false,
+				),
+				$provider_return_url
+			);
+			$active_repository_secret_view = is_array( $active_repository_secret ) && $has_branch_consumer
+				? array_merge(
+					$active_repository_secret,
+					array(
+						'can_edit'           => $active_repository_secret['can_edit'] && $has_webhook_settings && $credential_authority_held,
+						'file_mods_disabled' => $credentials_read_only,
+						'edit_url'           => add_query_arg( 'edit_webhook_secret', rawurlencode( $active_repository_secret['id'] ), $repository_edit_base_url ) . '#ran-booster-webhook-editor',
+					)
+				)
+				: null;
+			$manual_webhooks_url           = null;
 			if ( null !== $webhook_management && method_exists( $webhook_management, 'repository_webhooks_url' ) ) {
 				$manual_webhooks_url = $webhook_management->repository_webhooks_url( $provider['code'], $selected_repo_locator );
 			}
@@ -584,20 +731,56 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			} elseif ( null === $editable_repository_profile && ! $manual_has_repo_profile && $webhook_at_capacity ) {
 				$manual_save_disabled_reason = $webhook_capacity_note;
 			}
-			$can_save_manual_secret = $has_webhook_settings && $has_repository_scope && '' === $manual_save_disabled_reason && ( null !== $editable_repository_profile || ! $manual_has_repo_profile );
-			$manual_setup_html      = '';
+			$can_save_manual_secret        = $has_webhook_settings && $has_repository_scope && '' === $manual_save_disabled_reason && ( null !== $editable_repository_profile || ! $manual_has_repo_profile );
+			$manual_setup_html             = '';
+			$editor_pending_webhook_failed = null;
+			$manual_setup_has_failure      = false;
 			if ( ! empty( $provider['capabilities']['webhooks'] ) ) {
 				$manual_secret_error     = '';
+				$manual_form_error       = '';
 				$pending_webhook_failure = \RAN\Admin\ProviderProfileAdminController::take_webhook_failure( (string) $provider['code'] );
-				if ( is_array( $pending_webhook_failure )
-					&& is_string( $pending_webhook_failure['field_errors']['secret'] ?? null )
-					&& '' !== trim( $pending_webhook_failure['field_errors']['secret'] ) ) {
-					$pending_target = strtolower( trim( $pending_webhook_failure['target'], " \t\n\r\0\x0B/" ) );
-					$current_target = strtolower( trim( $selected_repo_locator, " \t\n\r\0\x0B/" ) );
-					$matches_repo   = ( is_array( $editable_repository_profile ) && '' !== $pending_webhook_failure['id'] && $pending_webhook_failure['id'] === $editable_repository_profile['id'] )
-						|| ( 'repository' === $pending_webhook_failure['scope'] && '' !== $current_target && $pending_target === $current_target );
-					if ( $matches_repo ) {
-						$manual_secret_error = trim( $pending_webhook_failure['field_errors']['secret'] );
+				// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only form routing between Manual setup and the shared secret editor.
+				$requested_edit_webhook = isset( $_GET['edit_webhook_secret'] ) && is_string( $_GET['edit_webhook_secret'] ) ? trim( wp_unslash( $_GET['edit_webhook_secret'] ) ) : '';
+				$manual_consumed_error  = false;
+				if ( is_array( $pending_webhook_failure ) ) {
+					$failure_source = is_string( $pending_webhook_failure['form_source'] ?? null ) ? $pending_webhook_failure['form_source'] : '';
+					$failure_fields = array_keys( $pending_webhook_failure['field_errors'] );
+					if ( 'manual_setup' === $failure_source ) {
+						$manual_other_errors = array();
+						foreach ( $pending_webhook_failure['field_errors'] as $field_key => $field_message ) {
+							$trimmed_message = trim( $field_message );
+							if ( '' === $trimmed_message ) {
+								continue;
+							}
+							if ( 'secret' === $field_key ) {
+								$manual_secret_error = $trimmed_message;
+							} else {
+								$manual_other_errors[] = $trimmed_message;
+							}
+						}
+						if ( array() !== $manual_other_errors ) {
+							$manual_form_error = implode( ' ', $manual_other_errors );
+						} elseif ( '' === $manual_secret_error && '' !== trim( $pending_webhook_failure['error'] ) ) {
+							$manual_form_error = trim( $pending_webhook_failure['error'] );
+						}
+						$manual_consumed_error = true;
+					} elseif ( 'webhook_editor' !== $failure_source
+						&& array( 'secret' ) === $failure_fields
+						&& '' !== trim( $pending_webhook_failure['field_errors']['secret'] )
+						&& '' === $requested_edit_webhook ) {
+						$pending_target = strtolower( trim( $pending_webhook_failure['target'], " \t\n\r\0\x0B/" ) );
+						$current_target = strtolower( trim( $selected_repo_locator, " \t\n\r\0\x0B/" ) );
+						$matches_repo   = ( is_array( $editable_repository_profile ) && '' !== $pending_webhook_failure['id'] && $pending_webhook_failure['id'] === $editable_repository_profile['id'] )
+							|| ( 'repository' === $pending_webhook_failure['scope'] && '' !== $current_target && $pending_target === $current_target );
+						if ( $matches_repo ) {
+							$manual_secret_error   = trim( $pending_webhook_failure['field_errors']['secret'] );
+							$manual_consumed_error = true;
+						}
+					}
+					if ( $manual_consumed_error ) {
+						$manual_setup_has_failure = true;
+					} else {
+						$editor_pending_webhook_failed = $pending_webhook_failure;
 					}
 				}
 				$manual_interaction_values = wp_json_encode(
@@ -622,6 +805,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 					'interaction_values'    => is_string( $manual_interaction_values ) ? $manual_interaction_values : '{}',
 					'field_prefix'          => 'ran-booster-manual-webhook',
 					'secret_error'          => $manual_secret_error,
+					'form_error'            => $manual_form_error,
 				);
 				ob_start();
 				require __DIR__ . '/provider/manual-setup.php';
@@ -629,8 +813,8 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			}
 			$summary_secret_label = $storage_unavailable
 				? __( 'Unavailable', 'ran-booster' )
-				: ( isset( $manual_profiles[0] )
-					? $manual_profiles[0]['label'] . ' (' . $manual_profiles[0]['scope_label'] . ')'
+				: ( is_array( $active_repository_secret )
+					? $active_repository_secret['label'] . ' (' . $active_repository_secret['scope_label'] . ')'
 					: '' );
 			$repository_detail_renderer->render(
 				$selected_repository_row,
@@ -639,7 +823,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 				$webhook_assistance_site_ready,
 				$webhook_assistance_site_ready ? \RAN\Admin\WebhookManagement\Display\WebhookDisplayModel::receiver_ready_message() : implode( ' ', $webhook_site_reasons ),
 				null !== $webhook_management && $webhook_management->has_management_capability( $provider['code'] )
-					? static function () use ( $webhook_management, $provider, $requested_repository_id, $provider_return_url, $has_branch_consumer, $selected_repository_row, $manual_setup_html ): bool|string {
+					? static function () use ( $webhook_management, $provider, $requested_repository_id, $provider_return_url, $has_branch_consumer, $selected_repository_row, $manual_setup_html, $has_webhook_settings ): bool|string {
 						return $webhook_management->render_repository_webhook_setup(
 							$provider['code'],
 							$requested_repository_id,
@@ -647,14 +831,16 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 							$has_branch_consumer,
 							(string) ( $selected_repository_row['repository'] ?? '' ),
 							$selected_repository_row,
-							$manual_setup_html
+							$manual_setup_html,
+							$has_webhook_settings
 						) ?? true;
 					}
 					: null,
 				array(
-					'webhook_secret_label' => $summary_secret_label,
-					'manual_setup_html'    => $manual_setup_html,
-					'webhooks_url'         => $manual_webhooks_url,
+					'webhook_secret_label'  => $summary_secret_label,
+					'active_webhook_secret' => $active_repository_secret_view,
+					'manual_setup_html'     => $manual_setup_html,
+					'webhooks_url'          => $manual_webhooks_url,
 				)
 			);
 			?>
@@ -674,8 +860,8 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 					$credential_summary['tone'],
 					$credential_summary['heading'],
 					$credential_summary['description'],
-					static function () use ( $credential_row_count, $credentials_url, $add_credential_url, $has_credential_settings, $storage_unavailable, $credentials_read_only, $file_mods_notice_id ): void {
-						if ( 0 === $credential_row_count && $has_credential_settings ) {
+					static function () use ( $credential_row_count, $credentials_url, $add_credential_url, $has_credential_settings, $credential_authority_held, $storage_unavailable, $credentials_read_only, $file_mods_notice_id ): void {
+						if ( 0 === $credential_row_count && $has_credential_settings && $credential_authority_held ) {
 							if ( $credentials_read_only ) {
 								?>
 								<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Add credential', 'ran-booster' ); ?></button>
@@ -1107,10 +1293,16 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			};
 	?>
 			<?php
+				$credential_filters_active = '' !== (string) ( $provider_list_state['kind'] ?? '' )
+					|| '' !== (string) ( $provider_list_state['scope'] ?? '' )
+					|| '' !== (string) ( $provider_list_state['search'] ?? '' );
+				$credential_empty_message  = $credential_filters_active
+					? __( 'No credentials match the current filters.', 'ran-booster' )
+					: __( 'No credentials are saved for this Git provider. An expired credential with automatic removal enabled is deleted automatically; use Add credential to save a replacement.', 'ran-booster' );
 				$provider_management_table_renderer->render(
 					\RAN\Admin\Component\ProviderManagementTableRenderer::ACCESS,
 					$credential_list['rows'],
-					__( 'No credentials match the current filters.', 'ran-booster' ),
+					$credential_empty_message,
 					$render_credential_cell,
 					$credential_sort_urls,
 					$credential_pagination,
@@ -1129,15 +1321,21 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 				<?php
 				foreach ( $provider['webhook_scopes'] as $scope ) {
 					?>
-				<option value="<?php echo esc_attr( $scope['code'] ); ?>" <?php selected( $scope['code'], $provider_list_state['scope'] ); ?>><?php echo esc_html( $scope['label'] ); ?></option><?php } ?></select><label class="screen-reader-text" for="ran-booster-secret-status-filter"><?php esc_html_e( 'Filter by status', 'ran-booster' ); ?></label><select id="ran-booster-secret-status-filter" name="status"><option value=""><?php esc_html_e( 'All statuses', 'ran-booster' ); ?></option><option value="ready" <?php selected( 'ready', $provider_list_state['status'] ); ?>><?php esc_html_e( 'Ready locally', 'ran-booster' ); ?></option><option value="attention" <?php selected( 'attention', $provider_list_state['status'] ); ?>><?php esc_html_e( 'Needs attention', 'ran-booster' ); ?></option></select></div><div><label class="screen-reader-text" for="ran-booster-secret-search"><?php esc_html_e( 'Search webhook secrets', 'ran-booster' ); ?></label><input id="ran-booster-secret-search" type="search" name="s" value="<?php echo esc_attr( $provider_list_state['search'] ); ?>" placeholder="<?php esc_attr_e( 'Search secrets…', 'ran-booster' ); ?>"><button class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline' ) ); ?>" type="submit"><?php esc_html_e( 'Search', 'ran-booster' ); ?></button></div></form>
+				<option value="<?php echo esc_attr( $scope['code'] ); ?>" <?php selected( $scope['code'], $provider_list_state['scope'] ); ?>><?php echo esc_html( $scope['label'] ); ?></option><?php } ?></select><label class="screen-reader-text" for="ran-booster-secret-status-filter"><?php esc_html_e( 'Filter by status', 'ran-booster' ); ?></label><select id="ran-booster-secret-status-filter" name="status"><option value=""><?php esc_html_e( 'All statuses', 'ran-booster' ); ?></option><option value="ready" <?php selected( 'ready', $provider_list_state['status'] ); ?>><?php esc_html_e( 'Ready locally', 'ran-booster' ); ?></option><option value="attention" <?php selected( 'attention', $provider_list_state['status'] ); ?>><?php esc_html_e( 'Needs attention', 'ran-booster' ); ?></option><option value="not_used" <?php selected( 'not_used', $provider_list_state['status'] ); ?>><?php esc_html_e( 'Not used', 'ran-booster' ); ?></option></select></div><div><label class="screen-reader-text" for="ran-booster-secret-search"><?php esc_html_e( 'Search webhook secrets', 'ran-booster' ); ?></label><input id="ran-booster-secret-search" type="search" name="s" value="<?php echo esc_attr( $provider_list_state['search'] ); ?>" placeholder="<?php esc_attr_e( 'Search secrets…', 'ran-booster' ); ?>"><button class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline' ) ); ?>" type="submit"><?php esc_html_e( 'Search', 'ran-booster' ); ?></button></div></form>
 				<?php
 			};
 	?>
 			<?php
+			$webhook_filters_active = '' !== (string) ( $provider_list_state['scope'] ?? '' )
+				|| '' !== (string) ( $provider_list_state['status'] ?? '' )
+				|| '' !== (string) ( $provider_list_state['search'] ?? '' );
+			$webhook_empty_message  = $webhook_filters_active
+				? __( 'No webhook secrets match the current filters.', 'ran-booster' )
+				: __( 'No webhook secrets are saved for this Git provider. Use Add webhook secret to save one.', 'ran-booster' );
 			$provider_management_table_renderer->render(
 				\RAN\Admin\Component\ProviderManagementTableRenderer::WEBHOOK,
 				$webhook_list['rows'],
-				__( 'No webhook secrets match the current filters.', 'ran-booster' ),
+				$webhook_empty_message,
 				$render_webhook_cell,
 				$webhook_sort_urls,
 				$webhook_pagination,
@@ -1145,6 +1343,29 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 				$render_secret_toolbar
 			);
 			?>
+		<?php } elseif ( ! $provider_has_webhook_settings ) { ?>
+			<?php
+			$provider_docs_url = ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) )
+				. '?page=ran-booster&tab=documentation#ran-booster-push-to-deploy';
+			?>
+			<div class="notice notice-info inline ran-booster-provider__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-webhook-settings-unsupported data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info">
+				<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+					<p>
+						<?php
+						echo wp_kses_post(
+							sprintf(
+								/* translators: 1: Git provider name, 2: opening link tag to Push-to-Deploy documentation, 3: closing link tag. */
+								esc_html__( '%1$s does not support webhook secrets in Booster. %2$sRead Push-to-Deploy documentation%3$s.', 'ran-booster' ),
+								esc_html( (string) $provider['label'] ),
+								'<a href="' . esc_url( $provider_docs_url ) . '">',
+								'</a>'
+							)
+						);
+						?>
+					</p>
+				</div>
+				<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?>
+			</div>
 		<?php } ?>
 	<?php } ?>
 <?php if ( $provider_is_card ) { ?>
@@ -1154,6 +1375,10 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 
 <?php
 if ( ! $is_repository_detail ) {
+	require __DIR__ . '/provider/modals.php';
+} elseif ( ! empty( $repository_editable_webhook ) ) {
+	$webhook_modal_only      = true;
+	$pending_webhook_failure = $editor_pending_webhook_failed ?? null;
 	require __DIR__ . '/provider/modals.php';
 }
 ?>

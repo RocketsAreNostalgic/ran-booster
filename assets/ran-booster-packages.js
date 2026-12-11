@@ -1497,6 +1497,9 @@
 						if (
 							reinstall.getAttribute(
 								'data-ran-booster-repository-changed'
+							) === '1' ||
+							reinstall.getAttribute(
+								'data-ran-booster-working-copy'
 							) === '1'
 						) {
 							reinstall.disabled = true;

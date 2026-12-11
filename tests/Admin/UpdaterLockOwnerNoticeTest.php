@@ -14,7 +14,6 @@ use RAN\WordPress\WordPressUpdaterLock;
 use RuntimeException;
 
 require_once dirname( __DIR__ ) . '/Support/WPError.php';
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
 
 final class UpdaterLockOwnerNoticeTest extends TestCase {

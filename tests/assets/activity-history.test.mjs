@@ -295,6 +295,14 @@ test('Load older appends the next 25 Activity rows without replacing open detail
 		[successfulResponse(), successfulResponse()],
 		[firstPage, finalPage]
 	);
+	const upgradedRows = [];
+	fixture.window.ranBoosterRateLimit = {
+		upgrade(row) {
+			upgradedRows.push(
+				row.getAttribute('data-ran-booster-activity-row')
+			);
+		},
+	};
 	initialize(fixture);
 	const firstRow = fixture.initial.list.children[0];
 	fixture.initial.loadOlder.ownerDocument.activeElement =
@@ -354,6 +362,10 @@ test('Load older appends the next 25 Activity rows without replacing open detail
 	assert.equal(fixture.requests[0].method, 'GET');
 	assert.equal(fixture.requests[0].context.source, fixture.initial.loadOlder);
 	assert.equal(fixture.requests[0].context.target, fixture.initial.root);
+	assert.deepEqual(
+		upgradedRows,
+		Array.from({ length: 30 }, (_, index) => String(index + 26))
+	);
 });
 
 test('Load older ignores a duplicate activation and a late page after live filters changed', async () => {

@@ -26,8 +26,10 @@ require_once __DIR__ . '/DiagnosticRunMemory.php';
 require_once __DIR__ . '/DiagnosticRunFixture.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Logging/LoggingWordPressFunctions.php';
 
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+
+/** Contracts for bounded SupportReport JSON projection and privacy redaction. */
 final class SupportReportTest extends TestCase {
 	public function test_listing_context_and_source_codes_are_omitted_even_when_they_are_valid_display_values(): void {
 		$this->environment();
@@ -636,6 +638,183 @@ final class SupportReportTest extends TestCase {
 		self::assertStringNotContainsString( 'Private Plugin Name', $text );
 	}
 
+	public function test_addon_report_site_rows_project_only_closed_reasons_without_facts(): void {
+		$this->environment();
+		$connection                              = new ActivityConnection();
+		$connection->read_results                = array(
+			array(
+				(object) array(
+					'id'               => '6',
+					'subject_type'     => 'site',
+					'subject_identity' => 'site',
+					'provider'         => '',
+					'operation'        => 'addon.report',
+					'status'           => 'failed',
+					'reason'           => 'addon.source_read_failed',
+					'facts'            => '{"addon_slug":"wp-pusher-migrator","error_code":1146,"reason":"addon.source_read_failed"}',
+				),
+				(object) array(
+					'id'               => '7',
+					'subject_type'     => 'site',
+					'subject_identity' => 'site',
+					'provider'         => '',
+					'operation'        => 'addon.report',
+					'status'           => 'failed',
+					'reason'           => 'unlisted_free_text',
+					'facts'            => '{}',
+				),
+			),
+		);
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$text                                    = ( new SupportReport( new InstallationFacts( new ProviderRegistry() ), activity: new ActivityStore( $connection ) ) )->generate( array() )['text'];
+		$records                                 = json_decode( $text, true, 512, JSON_THROW_ON_ERROR )['sections']['activity']['data']['records'];
+		self::assertSame( array( 'Site', 'None', 'addon.report', 'failed', 'addon.source_read_failed' ), array( $records[0]['subject'], $records[0]['provider'], $records[0]['operation'], $records[0]['status'], $records[0]['reason'] ) );
+		self::assertSame( array( 'Site', 'None', 'addon.report', 'failed', 'Unknown' ), array( $records[1]['subject'], $records[1]['provider'], $records[1]['operation'], $records[1]['status'], $records[1]['reason'] ) );
+		self::assertArrayNotHasKey( 'facts', $records[0] );
+		self::assertStringNotContainsString( 'unlisted_free_text', $text );
+	}
+
+	public function test_live_webhook_operations_and_closed_core_activity_reasons_are_projected(): void {
+		$this->environment();
+		$live_webhook_ops   = array( 'webhook.upsert', 'webhook.check', 'webhook.remove', 'webhook.ping' );
+		$retired_ops        = array( 'webhook.install', 'webhook.update', 'webhook.delete', 'webhook.reconcile' );
+		$credential_reasons = array(
+			'credential.valid',
+			'credential.invalid',
+			'credential.unavailable',
+			'credential.rate_limited',
+			'credential.invalid_response',
+			'credential.validation_failed',
+		);
+		$branch_reasons     = array(
+			'verified',
+			'subdirectory_unavailable',
+			'subdirectory_unverified',
+			'unable_to_check',
+			'provider_unavailable',
+			'ref_not_found',
+			'redirect_blocked',
+			'credential_rejected',
+			'credential_expired',
+			'credential_store_unavailable',
+			'permission_denied',
+			'repository_not_found_or_no_access',
+			'repository_identity_changed',
+			'rate_limited',
+			'provider_unreachable',
+		);
+		$release_reasons    = array(
+			'update_available',
+			'newer_release_observed',
+			'no_candidates',
+			'no_newer_candidate',
+			'candidate_rejected',
+			'candidate_not_eligible',
+			'policy_disabled',
+			'policy_forced_off',
+			'discovery_not_admitted',
+			'unexpected_failure',
+			'runtime_busy',
+			'runtime_identity_invalid',
+			'filesystem_unavailable',
+			'offer_token_unavailable',
+			'release_list_failed',
+			'candidate_invalid',
+			'candidate_inspection_failed',
+			'candidate_descriptor_mismatch',
+			'candidate_validation_failed',
+			'repository_identity_changed',
+			'rate_limited',
+		);
+
+		$rows = array();
+		$id   = 1;
+		foreach ( $live_webhook_ops as $op ) {
+			$rows[] = (object) array(
+				'id'               => (string) $id++,
+				'subject_type'     => 'repository',
+				'subject_identity' => 'gh:101',
+				'provider'         => 'gh',
+				'operation'        => $op,
+				'status'           => 'succeeded',
+				'reason'           => 'webhook.operation_succeeded',
+			);
+		}
+		foreach ( $retired_ops as $op ) {
+			$rows[] = (object) array(
+				'id'               => (string) $id++,
+				'subject_type'     => 'repository',
+				'subject_identity' => 'gh:101',
+				'provider'         => 'gh',
+				'operation'        => $op,
+				'status'           => 'succeeded',
+				'reason'           => 'webhook.operation_succeeded',
+			);
+		}
+		foreach ( $credential_reasons as $reason ) {
+			$rows[] = (object) array(
+				'id'               => (string) $id++,
+				'subject_type'     => 'provider',
+				'subject_identity' => 'gh',
+				'provider'         => 'gh',
+				'operation'        => 'credential.validate',
+				'status'           => 'credential.valid' === $reason ? 'succeeded' : 'failed',
+				'reason'           => $reason,
+			);
+		}
+		foreach ( $branch_reasons as $reason ) {
+			$rows[] = (object) array(
+				'id'               => (string) $id++,
+				'subject_type'     => 'plugin',
+				'subject_identity' => 'demo/demo.php',
+				'provider'         => 'gh',
+				'operation'        => 'branch.check',
+				'status'           => 'verified' === $reason ? 'succeeded' : 'failed',
+				'reason'           => $reason,
+			);
+		}
+		foreach ( $release_reasons as $reason ) {
+			$rows[] = (object) array(
+				'id'               => (string) $id++,
+				'subject_type'     => 'plugin',
+				'subject_identity' => 'demo/demo.php',
+				'provider'         => 'gh',
+				'operation'        => 'release.check',
+				'status'           => 'failed',
+				'reason'           => $reason,
+			);
+		}
+		$rows[] = (object) array(
+			'id'               => (string) $id++,
+			'subject_type'     => 'plugin',
+			'subject_identity' => 'demo/demo.php',
+			'provider'         => 'gh',
+			'operation'        => 'branch.check',
+			'status'           => 'failed',
+			'reason'           => 'private_unbounded_canary_reason',
+		);
+
+		$connection                              = new ActivityConnection();
+		$connection->read_results                = array( $rows );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$text                                    = ( new SupportReport( new InstallationFacts( new ProviderRegistry() ), activity: new ActivityStore( $connection ) ) )->generate( array() )['text'];
+		$records                                 = json_decode( $text, true, 512, JSON_THROW_ON_ERROR )['sections']['activity']['data']['records'];
+
+		$offset = 0;
+		self::assertSame( $live_webhook_ops, array_column( array_slice( $records, $offset, count( $live_webhook_ops ) ), 'operation' ) );
+		$offset += count( $live_webhook_ops );
+		self::assertSame( array_fill( 0, count( $retired_ops ), 'Unknown' ), array_column( array_slice( $records, $offset, count( $retired_ops ) ), 'operation' ) );
+		$offset += count( $retired_ops );
+		self::assertSame( $credential_reasons, array_column( array_slice( $records, $offset, count( $credential_reasons ) ), 'reason' ) );
+		$offset += count( $credential_reasons );
+		self::assertSame( $branch_reasons, array_column( array_slice( $records, $offset, count( $branch_reasons ) ), 'reason' ) );
+		$offset += count( $branch_reasons );
+		self::assertSame( $release_reasons, array_column( array_slice( $records, $offset, count( $release_reasons ) ), 'reason' ) );
+		$offset += count( $release_reasons );
+		self::assertSame( 'Unknown', $records[ $offset ]['reason'] );
+		self::assertStringNotContainsString( 'private_unbounded_canary_reason', $text );
+	}
+
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_recorded_core_provenance_and_known_updater_code_are_exported_without_discovery(): void {
@@ -717,6 +896,157 @@ final class SupportReportTest extends TestCase {
 		self::assertNull( $data['plugin']['included'] );
 		self::assertSame( 'Included', $data['theme']['state'] );
 		self::assertSame( 0, $data['theme']['included'] );
+	}
+
+	public function test_adoption_release_install_and_blueprint_apply_activity_codes_export_verbatim_without_unknown(): void {
+		$this->environment();
+		$cases = array(
+			array( 'package.adopt', 'succeeded', '', 'package_adopted' ),
+			array( 'package.adopt', 'skipped', '', 'package_already_managed' ),
+			array( 'package.adopt', 'rejected', '', 'package_already_exists' ),
+			array( 'package.adopt', 'rejected', '', 'package_folder_mismatch' ),
+			array( 'package.adopt', 'rejected', '', 'package_not_found' ),
+			array( 'package.adopt', 'failed', '', 'adoption_failed' ),
+			array( 'package.adopt', 'incomplete', 'adoption.unconfirmed', '' ),
+			array( 'package.install', 'succeeded', '', 'package_installed' ),
+			array( 'package.install', 'rejected', '', 'release_invalid' ),
+			array( 'package.install', 'rejected', '', 'release_changed' ),
+			array( 'package.install', 'failed', '', 'release_unavailable' ),
+			array( 'package.install', 'rejected', '', 'release_repository_conflict' ),
+			array( 'package.install', 'failed', '', 'operation_in_progress' ),
+			array( 'package.install', 'rejected', '', 'install_rejected' ),
+			array( 'package.install', 'failed', '', 'install_failed' ),
+			array( 'package.install', 'incomplete', 'release_install.unconfirmed', '' ),
+			array( 'blueprint.apply', 'failed', '', 'credential_import_failed' ),
+			array( 'blueprint.apply', 'rejected', '', 'repository_unverified' ),
+			array( 'blueprint.apply', 'failed', '', 'release_install_unavailable' ),
+			array( 'blueprint.apply', 'failed', '', 'release_adoption_unavailable' ),
+			array( 'blueprint.apply', 'rejected', '', 'unsupported_provider' ),
+			array( 'blueprint.apply', 'rejected', '', 'review_changed' ),
+			array( 'blueprint.apply', 'rejected', '', 'apply_rejected' ),
+			array( 'blueprint.apply', 'failed', '', 'apply_failed' ),
+			array( 'blueprint.apply', 'incomplete', 'blueprint.verification_unconfirmed', '' ),
+		);
+		$rows  = array();
+		foreach ( $cases as $index => list( $operation, $status, $stage, $reason ) ) {
+			$rows[] = (object) array(
+				'id'               => (string) ( $index + 1 ),
+				'correlation'      => str_pad( dechex( $index + 1 ), 32, 'a', STR_PAD_LEFT ),
+				'started_at'       => '2026-12-11 14:00:00',
+				'completed_at'     => 'incomplete' === $status ? null : '2026-12-11 14:00:01',
+				'provider'         => 'gh',
+				'subject_type'     => 'plugin',
+				'subject_identity' => 'example/example.php',
+				'operation'        => $operation,
+				'status'           => $status,
+				'stage'            => $stage,
+				'reason'           => $reason,
+				'effect'           => 'none',
+			);
+		}
+		$connection                              = new ActivityConnection();
+		$connection->read_results                = array( $rows );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		try {
+			$report  = new SupportReport( new InstallationFacts( new ProviderRegistry() ), activity: new ActivityStore( $connection ), themes: $this->empty_themes() );
+			$decoded = json_decode( $report->generate( array() )['text'], true, 512, JSON_THROW_ON_ERROR );
+			$records = $decoded['sections']['activity']['data']['records'];
+			self::assertCount( count( $cases ), $records );
+			foreach ( $cases as $index => list( $operation, $status, $stage, $reason ) ) {
+				self::assertSame( $operation, $records[ $index ]['operation'] );
+				self::assertSame( $status, $records[ $index ]['status'] );
+				if ( '' !== $stage ) {
+					self::assertSame( $stage, $records[ $index ]['stage'] );
+				}
+				if ( '' !== $reason ) {
+					self::assertSame( $reason, $records[ $index ]['reason'] );
+				}
+			}
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
+	}
+
+	public function test_activity_records_export_closed_branch_cause_and_omit_untrusted_or_absent_values(): void {
+		$this->environment();
+		$connection                              = new ActivityConnection();
+		$connection->read_results                = array(
+			array(
+				(object) array(
+					'id'           => '10',
+					'operation'    => 'update',
+					'subject_type' => 'plugin',
+					'provenance'   => 'core',
+					'status'       => 'failed',
+					'reason'       => 'upgrader_failed',
+					'facts'        => '{"branch_reason":"core_wordpress_failed","deployment_outcome":"upgrader_failed","deployment_state":"failed","detail":"Authorization: Bearer secret-canary"}',
+				),
+				(object) array(
+					'id'           => '11',
+					'operation'    => 'update',
+					'subject_type' => 'plugin',
+					'provenance'   => 'core',
+					'status'       => 'failed',
+					'reason'       => 'archive_cleanup_failed',
+					'facts'        => '{"branch_reason":"cleanup_also_failed","deployment_outcome":"archive_cleanup_failed","deployment_state":"failed","replaced_outcome":"upgrader_failed"}',
+				),
+				(object) array(
+					'id'           => '12',
+					'operation'    => 'install',
+					'subject_type' => 'theme',
+					'provenance'   => 'core',
+					'status'       => 'incomplete',
+					'stage'        => 'deployment.needs_attention',
+					'facts'        => '{"branch_reason":"adopt_failed","deployment_outcome":"persistence_uncertain","deployment_state":"needs_attention"}',
+				),
+				(object) array(
+					'id'           => '13',
+					'operation'    => 'update',
+					'subject_type' => 'plugin',
+					'provenance'   => 'core',
+					'status'       => 'succeeded',
+					'reason'       => 'deployed',
+					'facts'        => '{"branch_reason":"adopt_failed","deployment_outcome":"deployed","deployment_state":"succeeded"}',
+				),
+				(object) array(
+					'id'           => '14',
+					'operation'    => 'update',
+					'subject_type' => 'plugin',
+					'provenance'   => 'provider',
+					'status'       => 'failed',
+					'reason'       => 'upgrader_failed',
+					'facts'        => '{"branch_reason":"core_wordpress_failed","deployment_state":"failed"}',
+				),
+				(object) array(
+					'id'           => '15',
+					'operation'    => 'update',
+					'subject_type' => 'plugin',
+					'provenance'   => 'core',
+					'status'       => 'failed',
+					'reason'       => 'upgrader_failed',
+					'facts'        => '{"branch_reason":"https://user:pass@private.example/canary","replaced_outcome":"free text secret-canary","deployment_state":"failed"}',
+				),
+			),
+		);
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		try {
+			$text    = ( new SupportReport( new InstallationFacts( new ProviderRegistry() ), activity: new ActivityStore( $connection ) ) )->generate( array() )['text'];
+			$records = json_decode( $text, true, 512, JSON_THROW_ON_ERROR )['sections']['activity']['data']['records'];
+			self::assertSame( 'core_wordpress_failed', $records[0]['cause'] ?? null );
+			self::assertSame( 'upgrader_failed', $records[1]['cause'] ?? null );
+			self::assertSame( 'adopt_failed', $records[2]['cause'] ?? null );
+			self::assertArrayNotHasKey( 'cause', $records[3] );
+			self::assertArrayNotHasKey( 'cause', $records[4] );
+			self::assertArrayNotHasKey( 'cause', $records[5] );
+			foreach ( $records as $record ) {
+				self::assertArrayNotHasKey( 'facts', $record );
+			}
+			self::assertStringNotContainsString( 'canary', $text );
+			self::assertStringNotContainsString( 'Authorization', $text );
+			self::assertStringNotContainsString( 'private.example', $text );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
 	}
 
 	private function environment(): void {

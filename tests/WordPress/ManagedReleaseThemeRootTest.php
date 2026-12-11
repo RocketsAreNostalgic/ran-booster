@@ -57,4 +57,82 @@ final class ManagedReleaseThemeRootTest extends TestCase {
 
 		self::assertSame( 'https://updates.example.test/registered', ( new ReflectionMethod( $facade, 'update_uri' ) )->invoke( $facade, 'theme', 'registered' ) );
 	}
+
+	public function test_working_copy_auto_update_filter_blocks_registered_working_copy_only(): void {
+		$theme = new class() extends \RAN\Theme {
+			public function __construct() {
+				$this->stylesheet = 'registered';
+				$this->name       = 'Registered';
+				$this->version    = '1.0.0';
+			}
+		};
+		$theme->set_repository( new \RAN\ManagedRepository( 'gh', 'owner/registered', 'R_registered', 'main' ) );
+		$theme->set_source( \RAN\PackageSource::RELEASE_ASSET, 1 );
+		$theme->set_deployment_policy( \RAN\Deployment\DeploymentPolicy::AUTOMATIC );
+		$theme->set_adoption_token( 'gh:R_registered:11111111-1111-4111-8111-111111111111' );
+
+		$plugins = $this->createStub( \RAN\Storage\PluginRepository::class );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( array() );
+		$themes = $this->createStub( \RAN\Storage\ThemeRepository::class );
+		$themes->method( 'all_deployment_themes' )->willReturn( array( 'registered' => $theme ) );
+		$store = $this->createStub( \RAN\WordPress\ManagedReleaseStore::class );
+		$store->method( 'configuration' )->willReturn( new ManagedReleaseConfiguration( 'registered', 'style.css' ) );
+		$database      = new class() {
+			public string $last_error = '';
+			/** @return array<array-key, mixed> */
+			public function prepare( string $query, mixed ...$arguments ): array {
+				unset( $query );
+
+				return $arguments;
+			}
+			/**
+			 * @param array<array-key, mixed> $arguments
+			 * @return list<object>
+			 */
+			public function get_results( array $arguments ): array {
+				unset( $arguments );
+
+				return array();
+			}
+		};
+		$source_guard  = new \RAN\Storage\RepositorySourceGuard( $database, $this->createStub( \RAN\Storage\Database::class ) );
+		$native_target = $this->createStub( \RAN\RepositoryProvider\RepositoryReleaseNativeTarget::class );
+		$native_target->method( 'register' )->willReturn( true );
+		$provider = $this->createStubForIntersectionOfInterfaces(
+			array(
+				\RAN\RepositoryProvider\RepositoryProvider::class,
+				\RAN\RepositoryProvider\RepositoryReleaseNativeTargets::class,
+			)
+		);
+		self::assertInstanceOf( \RAN\RepositoryProvider\RepositoryProvider::class, $provider );
+		$provider->method( 'get_metadata' )->willReturn( new \RAN\RepositoryProvider\ProviderMetadata( \RAN\RepositoryProvider\ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
+		$provider->method( 'create_native_target' )->willReturn( $native_target );
+		$providers = new \RAN\RepositoryProvider\ProviderRegistry( array( $provider ) );
+		$providers->seal();
+
+		$registrar = new ManagedReleaseTargetRegistrar(
+			$plugins,
+			$themes,
+			$store,
+			$this->createStub( \RAN\WordPress\WordPressUpdaterLock::class ),
+			$providers,
+			$source_guard
+		);
+		$registrar->register();
+		self::assertNotNull( $registrar->target( 'theme', 'registered' ) );
+
+		$managed_item   = (object) array( 'theme' => 'registered' );
+		$unmanaged_item = (object) array( 'theme' => 'other-theme' );
+
+		self::assertTrue( $registrar->block_working_copy_theme_auto_update( true, $managed_item ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable .git marker to verify working-copy auto-update block.
+		mkdir( $this->base . '/secondary/registered/.git', 0700 );
+		try {
+			self::assertFalse( $registrar->block_working_copy_theme_auto_update( true, $managed_item ) );
+			self::assertTrue( $registrar->block_working_copy_theme_auto_update( true, $unmanaged_item ) );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable .git marker after assertion.
+			rmdir( $this->base . '/secondary/registered/.git' );
+		}
+	}
 }

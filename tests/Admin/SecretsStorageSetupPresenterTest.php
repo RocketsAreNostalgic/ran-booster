@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-require_once __DIR__ . '/CredentialExpiryWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Secrets/SecretsStorageWordPressFunctions.php';
 
@@ -459,5 +458,35 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 			"define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/srv/o\\'reilly\\\\vault/.ran-booster/abcdef0123456789' );",
 			$tricky_adopt['recovery']['config_alternatives']['define'] ?? null
 		);
+	}
+
+	public function test_presenter_refuses_reset_projection_for_manual_and_unknown_path_sources(): void {
+		foreach ( array( SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL, SecretsStorageProvisioningResult::PATH_SOURCE_UNKNOWN ) as $source ) {
+			foreach ( array( true, false ) as $file_mods_allowed ) {
+				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $file_mods_allowed;
+				$payload = ( new SecretsStorageSetupPresenter() )->build(
+					SecretsStorageProvisioningResult::storage_needs_attention(
+						'/private/custom/ran-booster-store.json',
+						$source,
+						'storage_file_missing'
+					),
+					'/admin',
+					'',
+					true,
+					array(
+						'state'          => 'reset_available',
+						'message'        => 'Reset is blocked for custom paths.',
+						'candidate_path' => null,
+						'token'          => null,
+						'confirmation'   => SecretsStorageProvisioner::RESET_CONFIRMATION,
+					)
+				);
+
+				self::assertNotNull( $payload['recovery'] );
+				self::assertSame( 'blocked', $payload['recovery']['state'] );
+				self::assertFalse( $payload['recovery']['can_reset'] );
+				self::assertNull( $payload['recovery']['reset_confirmation'] );
+			}
+		}
 	}
 }

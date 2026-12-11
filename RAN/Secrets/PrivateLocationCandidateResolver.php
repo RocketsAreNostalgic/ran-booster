@@ -9,16 +9,18 @@ use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 // Candidate discovery must inspect native paths rather than a WordPress transport.
 
 /**
- * Suggests one site-specific secrets path outside known public/VCS boundaries.
+ * Suggests and validates site-specific secrets paths outside known public and VCS boundaries.
  */
 final class PrivateLocationCandidateResolver {
 
-	/** @var list<string> */
-	private const PUBLIC_WEB_ROOT_BASENAMES = array(
+	private const array PUBLIC_WEB_ROOT_BASENAMES = array(
 		'public_html',
 		'htdocs',
 		'www',
 		'httpdocs',
+		'public',
+		'web',
+		'html',
 	);
 
 	private string $temporary_root;
@@ -29,23 +31,33 @@ final class PrivateLocationCandidateResolver {
 	}
 
 	/**
-	 * @param array<array-key, mixed>|null $discarded Previous contents are discarded before candidate discovery.
+	 * Suggest one randomized automatic secrets path after verifying HTTP DOCUMENT_ROOT context.
+	 *
+	 * @param array<array-key, mixed>|null $discarded        Previous contents are discarded before candidate discovery.
 	 * @param-out list<array{directory:string,code:string,reason:string,component:string|null}> $discarded
+	 * @param list<string>                 $extra_boundaries Additional canonical unsafe directories (for example relocated WP_PLUGIN_DIR).
 	 */
 	public function resolve(
 		string $wordpress_root,
 		string $content_dir,
 		string $plugin_dir,
 		?string $document_root = null,
-		?array &$discarded = null
+		?array &$discarded = null,
+		array $extra_boundaries = array()
 	): ?string {
-		$discarded  = array();
-		$boundaries = $this->unsafe_boundaries( $wordpress_root, $content_dir, $plugin_dir, $document_root );
-		if ( null === $boundaries ) {
+		$discarded     = array();
+		$document_root = $this->normalize_document_root( $document_root );
+		if ( null === $document_root ) {
 			return null;
 		}
 
-		$private_base = $this->automatic_private_base( $boundaries );
+		$primary = $this->boundary_roots( array( $wordpress_root, $content_dir, $plugin_dir, $document_root ) );
+		$extra   = $this->boundary_roots( $extra_boundaries );
+		if ( null === $primary || null === $extra ) {
+			return null;
+		}
+
+		$private_base = $this->automatic_private_base( $primary );
 		if ( null === $private_base ) {
 			return null;
 		}
@@ -56,7 +68,8 @@ final class PrivateLocationCandidateResolver {
 			return null;
 		}
 
-		$failure = $this->configured_path_failure( $candidate, $boundaries, $private_base );
+		$boundaries = array_values( array_unique( array_merge( $primary, $extra ) ) );
+		$failure    = $this->configured_path_failure( $candidate, $boundaries, $private_base );
 		if ( null !== $failure ) {
 			$discarded[] = array(
 				'directory' => dirname( $candidate ),
@@ -72,7 +85,48 @@ final class PrivateLocationCandidateResolver {
 	}
 
 	/**
-	 * Validate an operator-configured location without creating or modifying it.
+	 * Compute the deterministic automatic .ran-booster parent directory for this site.
+	 *
+	 * @param list<string> $extra_boundaries Additional canonical unsafe directories (for example relocated WP_PLUGIN_DIR).
+	 */
+	public function automatic_storage_base(
+		string $wordpress_root,
+		string $content_dir,
+		string $plugin_dir,
+		?string $document_root = null,
+		array $extra_boundaries = array()
+	): ?string {
+		$primary = $this->boundary_roots(
+			array(
+				$wordpress_root,
+				$content_dir,
+				$plugin_dir,
+				$this->normalize_document_root( $document_root ),
+			)
+		);
+		$extra   = $this->boundary_roots( $extra_boundaries );
+		if ( null === $primary || null === $extra ) {
+			return null;
+		}
+		$private_base = $this->automatic_private_base( $primary );
+		if ( null === $private_base ) {
+			return null;
+		}
+
+		$base = $private_base . '/.ran-booster';
+		foreach ( $extra as $boundary ) {
+			if ( $this->contains( $boundary, $base ) ) {
+				return null;
+			}
+		}
+
+		return $base;
+	}
+
+	/**
+	 * Validate a configured automatic or operator secrets path without creating or modifying it.
+	 *
+	 * @param list<string> $extra_boundaries Additional canonical unsafe directories (for example relocated WP_PLUGIN_DIR).
 	 */
 	public function validate_configured(
 		string $candidate,
@@ -80,10 +134,17 @@ final class PrivateLocationCandidateResolver {
 		string $content_dir,
 		string $plugin_dir,
 		?string $document_root = null,
-		bool $operator_configured = false
+		bool $operator_configured = false,
+		bool $verified_automatic = false,
+		array $extra_boundaries = array()
 	): bool {
-		$boundaries = $this->unsafe_boundaries( $wordpress_root, $content_dir, $plugin_dir, $document_root );
-		if ( null === $boundaries || ( ! $operator_configured && ! $this->automatic_context_allows( $candidate, $wordpress_root, $document_root ) ) ) {
+		$document_root = $this->normalize_document_root( $document_root );
+		$boundaries    = $this->boundary_roots(
+			array_merge( array( $wordpress_root, $content_dir, $plugin_dir, $document_root ), $extra_boundaries )
+		);
+		if ( null === $boundaries
+			|| ( ! $operator_configured && ! $this->automatic_context_allows( $candidate, $wordpress_root, $document_root, $verified_automatic ) )
+		) {
 			return false;
 		}
 
@@ -106,6 +167,11 @@ final class PrivateLocationCandidateResolver {
 		foreach ( $boundaries as $boundary ) {
 			if ( $this->contains( $boundary, $candidate ) ) {
 				return $this->failure( 'inside_unsafe_boundary', 'The candidate is inside a public web or version-control directory.', $boundary );
+			}
+		}
+		for ( $ancestor = dirname( $candidate ); '/' !== $ancestor; $ancestor = dirname( $ancestor ) ) {
+			if ( TargetWorkingCopy::is_working_copy( $ancestor ) ) {
+				return $this->failure( 'inside_unsafe_boundary', 'The candidate is inside a public web or version-control directory.', $ancestor );
 			}
 		}
 		if ( null !== $private_base && ( ! is_dir( $private_base ) || is_link( $private_base ) ) ) {
@@ -255,14 +321,39 @@ final class PrivateLocationCandidateResolver {
 	/**
 	 * Server context describes this mapping. A possible wider named root is a
 	 * reason to decline automatic placement, never evidence against an operator path.
+	 *
+	 * HTTP requests strictly require an observed canonical DOCUMENT_ROOT containing
+	 * WordPress. Initial provisioning and unverified or unknown provenance always
+	 * require DOCUMENT_ROOT; verified automatic paths under CLI/cron (where PHP has
+	 * no DOCUMENT_ROOT) anchor named public web-root checks to the canonical
+	 * WordPress root while continuing to enforce ABSPATH, WP_CONTENT_DIR, plugin
+	 * directory, VCS roots (WordPress and candidate ancestors), temporary storage,
+	 * symlinks, permissions, and ownership without adding persistent state.
 	 */
-	private function automatic_context_allows( string $candidate, string $wordpress_root, ?string $document_root ): bool {
-		$root = null === $document_root ? null : $this->canonical_directory( $document_root );
-		if ( null === $root || ! $this->contains( $root, rtrim( $wordpress_root, '/' ) ) ) {
+	private function automatic_context_allows(
+		string $candidate,
+		string $wordpress_root,
+		?string $document_root,
+		bool $allow_missing_document_root = false
+	): bool {
+		$canonical_wordpress = $this->canonical_directory( $wordpress_root );
+		if ( null === $canonical_wordpress ) {
 			return false;
 		}
 
-		for ( $ancestor = dirname( $root ); '/' !== $ancestor; $ancestor = dirname( $ancestor ) ) {
+		if ( null === $document_root ) {
+			if ( ! $allow_missing_document_root ) {
+				return false;
+			}
+			$anchor = $canonical_wordpress;
+		} else {
+			$anchor = $this->canonical_directory( $document_root );
+			if ( null === $anchor || ! $this->contains( $anchor, $canonical_wordpress ) ) {
+				return false;
+			}
+		}
+
+		for ( $ancestor = dirname( $anchor ); '/' !== $ancestor; $ancestor = dirname( $ancestor ) ) {
 			if ( in_array( strtolower( basename( $ancestor ) ), self::PUBLIC_WEB_ROOT_BASENAMES, true )
 				&& $this->contains( $ancestor, $candidate )
 			) {
@@ -274,16 +365,21 @@ final class PrivateLocationCandidateResolver {
 	}
 
 	/**
+	 * Normalize an absent or whitespace-only DOCUMENT_ROOT value to null.
+	 */
+	private function normalize_document_root( ?string $document_root ): ?string {
+		return is_string( $document_root ) && '' !== trim( $document_root ) ? $document_root : null;
+	}
+
+	/**
+	 * Resolve canonical unsafe boundaries and their VCS working-copy ancestors.
+	 *
+	 * @param list<?string> $paths
 	 * @return list<string>|null
 	 */
-	private function unsafe_boundaries(
-		string $wordpress_root,
-		string $content_dir,
-		string $plugin_dir,
-		?string $document_root
-	): ?array {
+	private function boundary_roots( array $paths ): ?array {
 		$boundaries = array();
-		foreach ( array( $wordpress_root, $content_dir, $plugin_dir, $document_root ) as $path ) {
+		foreach ( $paths as $path ) {
 			if ( null === $path ) {
 				continue;
 			}

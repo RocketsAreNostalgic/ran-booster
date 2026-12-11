@@ -13,7 +13,8 @@ use RAN\Storage\CredentialUsageReader;
 use RAN\Tests\Admin\Support\GitHubSupplierState;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
 
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class OverviewProviderFactsTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]

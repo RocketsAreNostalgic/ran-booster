@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Deployment;
 
+use InvalidArgumentException;
 use RAN\Activity\ActivityStore;
 use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\AdoptionIdentity;
@@ -15,11 +16,14 @@ use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\PushEvent;
+use RAN\RepositoryProvider\UnknownProvider;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\Runtime\RuntimeSupport;
 use RAN\Storage\PackageStorageFailure;
+use RAN\Storage\PluginNotFound;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
+use RAN\Storage\ThemeNotFound;
 use RAN\Storage\ThemeRepository;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -35,7 +39,7 @@ use Throwable;
 class DeploymentCoordinator {
 
 	/** Why a signed push matched no package: the closest candidate's first failing check, in check order. */
-	public const UNMATCHED_REASONS = array( 'no_candidate', 'release_source', 'policy_not_automatic', 'branch_mismatch', 'repository_id_mismatch', 'paused' );
+	public const UNMATCHED_REASONS = array( 'no_candidate', 'release_source', 'policy_not_automatic', 'branch_mismatch', 'repository_id_mismatch', 'paused', 'working_copy' );
 
 	/** Refused-delivery causes an operator can fix; any sender can cause the others, so they are never recorded. */
 	public const REJECTED_DELIVERY_REASONS = array( 'secret_store_unavailable', 'profile_invalid', 'profiles_over_limit', 'secret_invalid' );
@@ -66,7 +70,12 @@ class DeploymentCoordinator {
 		}
 	}
 
-	/** @return array{status: 'succeeded'|'failed', correlation_id: string, outcome_code: string, resolved_ref?: string} */
+	/**
+	 * Admit and execute one manual deployment synchronously, prompting the worker
+	 * afterward when a clean settlement may have unblocked queued work.
+	 *
+	 * @return array{status: 'succeeded'|'failed', correlation_id: string, outcome_code: string, resolved_ref?: string}
+	 */
 	public function execute_manual( PackageOperation $command ): array {
 		return $this->admit_and_run( $command, null, null );
 	}
@@ -129,7 +138,7 @@ class DeploymentCoordinator {
 			}
 			PackageSourceGate::assert_allowed( PackageSource::BRANCH );
 			$this->source_guard->assert_allowed( $command->provider_code, $provider_id, 'plugin' === $type ? 1 : 2, $connect_identifier ?? $command->identifier ?? $command->package_slug, PackageSource::BRANCH );
-			$this->providers->get( ProviderCode::parse( $command->provider_code ) );
+			$this->assert_provider_registered( $command->provider_code );
 			// Connect replaces the installed folder, whatever the repository is named; the attempt records its exact identity.
 			$request = new DeploymentRequest(
 				$command->repository,
@@ -140,6 +149,7 @@ class DeploymentCoordinator {
 				$command->subdirectory,
 				$command->deployment_policy,
 				$user_id > 0 ? $user_id : null,
+				$this->resolve_artifact_limit(),
 				selected_commit: $command->selected_commit,
 				expected_identifier: null === $connect_identifier ? $command->expected_identifier : null,
 				connect_identifier: $connect_identifier
@@ -157,8 +167,16 @@ class DeploymentCoordinator {
 		} elseif ( 'update' === $command->operation ) {
 			$type       = $command->package_type;
 			$identifier = $command->identifier ?? throw new RuntimeException( 'The package identity is unavailable.' );
-			$package    = $this->package_from_identifier( $type, $identifier );
-			$this->assert_submitted_snapshot( $command, $package );
+			try {
+				$package = $this->package_from_identifier( $type, $identifier );
+			} catch ( PluginNotFound | ThemeNotFound ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
+				throw new DeploymentCheckFailure( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, 'The managed package is no longer available.' );
+			}
+			if ( ! PackageSnapshotMatcher::matches_operation( $command, $package ) ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
+				throw new DeploymentCheckFailure( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, 'The managed package changed after this form was opened.' );
+			}
 			$this->assert_branch_source( $package );
 			if ( ! $package->get_deployment_policy()->allows_manual_mutation() ) {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
@@ -185,6 +203,9 @@ class DeploymentCoordinator {
 		$this->last_manual_attempt_admitted = true;
 		$resolved_ref                       = null;
 		$outcome                            = $this->execute_running( $attempt, 'manual', $connect_ready, $resolved_ref );
+		if ( DeploymentState::NEEDS_ATTENTION !== $outcome->get_state() ) {
+			$this->request_worker();
+		}
 
 		$result = array(
 			'status'         => DeploymentState::SUCCEEDED === $outcome->get_state() ? 'succeeded' : 'failed',
@@ -214,29 +235,6 @@ class DeploymentCoordinator {
 			'busy'          => count( $admission['busy'] ),
 			'runner_status' => $queued > 0 ? $this->request_worker() : 'not_required',
 		);
-	}
-
-	private function assert_submitted_snapshot( PackageOperation $command, Package $package ): void {
-		if ( ! $command->has_expected_package() ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
-			throw new DeploymentCheckFailure( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, 'The managed package changed after this form was opened.' );
-		}
-		$expected = $command->expected_package;
-		if ( null === AdoptionIdentity::of( $package ) || AdoptionIdentity::of( $package ) !== $expected['adoption_token']
-			|| $package->get_provider_code() !== $expected['provider']
-			|| ! hash_equals( (string) $package->get_provider_repository_id(), (string) $expected['provider_repository_id'] )
-			|| ! hash_equals( (string) $package->get_repository(), (string) $expected['repository'] )
-			|| ! hash_equals( (string) $package->get_branch(), (string) $expected['branch'] )
-			|| ! hash_equals( $package->get_credential_id(), (string) $expected['credential_id'] )
-			|| ! hash_equals( (string) $package->get_subdirectory(), (string) $expected['subdirectory'] )
-			|| (bool) $package->get_private() !== $expected['private']
-			|| ! hash_equals( (string) $package->get_slug(), (string) $expected['package_slug'] )
-			|| $package->get_deployment_policy() !== $expected['deployment_policy']
-			|| $package->get_source() !== $expected['source']
-			|| $package->get_source_revision() !== $expected['source_revision'] ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
-			throw new DeploymentCheckFailure( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, 'The managed package changed after this form was opened.' );
-		}
 	}
 
 	/**
@@ -327,16 +325,17 @@ class DeploymentCoordinator {
 			throw DeploymentStorageFailure::inconsistent();
 		}
 
-		$installed = null;
+		$installed  = null;
+		$unattended = 'reinstall' === $trigger || 'webhook' === $attempt->safe_data()['source'];
 		// The finished log and failure notification come before any ran_booster_activity_recorded listener.
 		$outcome = ActivityStore::announce_after(
-			function () use ( $attempt, &$installed, $connect_ready, &$resolved_ref ): DeploymentOutcome {
+			function () use ( $attempt, &$installed, $connect_ready, &$resolved_ref, $unattended ): DeploymentOutcome {
 				try {
-					return $this->run_attempt( $attempt, $installed, $connect_ready, $resolved_ref );
+					return $this->run_attempt( $attempt, $installed, $connect_ready, $resolved_ref, $unattended );
 				} catch ( Throwable $failure ) {
 					$installed    = null;
 					$resolved_ref = null;
-					return $this->settle_after_throw( $attempt, $failure );
+					return $this->settle_after_throw( $attempt, $failure, $unattended );
 				}
 			}
 		);
@@ -363,7 +362,7 @@ class DeploymentCoordinator {
 	 * confirmed-stopped transition applies. A row already terminal keeps the
 	 * original failure; an unwritable row stays running and is reported as such.
 	 */
-	private function settle_after_throw( DeploymentAttempt $attempt, Throwable $failure ): DeploymentOutcome {
+	private function settle_after_throw( DeploymentAttempt $attempt, Throwable $failure, bool $unattended = false ): DeploymentOutcome {
 		$context = $attempt->log_context() + array(
 			'correlation_id' => $attempt->get_correlation_id(),
 			'step'           => 'execute_running',
@@ -394,7 +393,7 @@ class DeploymentCoordinator {
 			throw $failure;
 		}
 
-		return $this->finished_outcome( $settled );
+		return $this->finished_outcome( $settled, $unattended );
 	}
 
 	/**
@@ -403,7 +402,7 @@ class DeploymentCoordinator {
 	 * @param array{identifier:string,version:string,previous_version:?string,commit:?string}|null $installed Set after a deployed outcome.
 	 * @param (\Closure(Package): bool)|null $connect_ready
 	 */
-	private function run_attempt( DeploymentAttempt $attempt, ?array &$installed, ?\Closure $connect_ready = null, ?string &$resolved_ref = null ): DeploymentOutcome {
+	private function run_attempt( DeploymentAttempt $attempt, ?array &$installed, ?\Closure $connect_ready = null, ?string &$resolved_ref = null, bool $unattended = false ): DeploymentOutcome {
 		$context = $attempt->log_context();
 		BoosterLogger::log( 'deployment execution started', $context + array( 'step' => 'execute_running' ) );
 		$host = new AdmittedBranchHostAdapter(
@@ -423,7 +422,7 @@ class DeploymentCoordinator {
 			$declaration = $host->declaration();
 		} catch ( AdmittedBranchStageFailure $failure ) {
 			$host->finish( $failure->outcome_code );
-			return $this->finished_outcome( $host->terminal_attempt() );
+			return $this->finished_outcome( $host->terminal_attempt(), $unattended );
 		}
 
 		$updater      = BranchUpdater::for_admitted_attempt( $declaration, $host, $host, $host, $host, $host );
@@ -445,7 +444,7 @@ class DeploymentCoordinator {
 			);
 		$code         = $deployment->deploy();
 		$terminal     = $host->terminal_attempt();
-		$outcome      = $this->finished_outcome( $terminal );
+		$outcome      = $this->finished_outcome( $terminal, $unattended );
 		$terminal_ref = $terminal->safe_data()['resolved_ref'];
 		$resolved_ref = is_string( $terminal_ref ) && '' !== $terminal_ref ? $terminal_ref : null;
 		if ( ! hash_equals( $code, $outcome->get_code() ) ) {
@@ -458,7 +457,7 @@ class DeploymentCoordinator {
 		return $outcome;
 	}
 
-	private function finished_outcome( DeploymentAttempt $finished ): DeploymentOutcome {
+	private function finished_outcome( DeploymentAttempt $finished, bool $unattended = false ): DeploymentOutcome {
 		if ( ! $finished->get_state()->is_terminal() ) {
 			throw DeploymentStorageFailure::inconsistent();
 		}
@@ -472,7 +471,7 @@ class DeploymentCoordinator {
 		);
 		$data = $finished->safe_data();
 		if ( null !== $this->failure_notifier
-			&& 'webhook' === $data['source']
+			&& ( $unattended || 'webhook' === $data['source'] )
 			&& in_array( $finished->get_state(), array( DeploymentState::FAILED, DeploymentState::NEEDS_ATTENTION ), true )
 		) {
 			try {
@@ -537,7 +536,7 @@ class DeploymentCoordinator {
 		if ( null === $provider || null === $package->get_provider_repository_id() ) {
 			throw new RuntimeException( 'The managed package provider identity is incomplete.' );
 		}
-		$this->providers->get( ProviderCode::parse( $provider ) );
+		$this->assert_provider_registered( $provider );
 		return new DeploymentRequest(
 			(string) $package->get_repository(),
 			'' === $package->get_credential_id() ? null : $package->get_credential_id(),
@@ -547,7 +546,7 @@ class DeploymentCoordinator {
 			is_string( $package->get_subdirectory() ) ? $package->get_subdirectory() : null,
 			$package->get_deployment_policy(),
 			$user_id,
-			PackageArtifactLimit::resolve(),
+			$this->resolve_artifact_limit(),
 			(string) $package->get_identifier(),
 			AdoptionIdentity::of( $package ) ?? throw new RuntimeException( 'The adoption identity is unavailable.' ),
 			selected_commit: $selected_commit,
@@ -584,6 +583,7 @@ class DeploymentCoordinator {
 						3 => (string) $package->get_branch() === $event->branch,
 						4 => null !== $package->get_provider_repository_id() && hash_equals( (string) $package->get_provider_repository_id(), $event->provider_repository_id ),
 						5 => $allowed,
+						6 => ! PackageMutationGuard::is_working_copy_identifier( $type, (string) $package->get_identifier() ),
 					),
 					true
 				);
@@ -598,6 +598,27 @@ class DeploymentCoordinator {
 			}
 		}
 		return array( $matches, self::UNMATCHED_REASONS[ $closest ] );
+	}
+
+	private function resolve_artifact_limit(): int {
+		try {
+			return PackageArtifactLimit::resolve();
+		} catch ( InvalidArgumentException $failure ) {
+			if ( defined( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES' ) ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
+				throw new DeploymentCheckFailure( DeploymentOutcome::CODE_ARCHIVE_LIMIT_INVALID, 'The configured archive download limit is invalid.' );
+			}
+			throw $failure;
+		}
+	}
+
+	private function assert_provider_registered( string $provider_code ): void {
+		try {
+			$this->providers->get( ProviderCode::parse( $provider_code ) );
+		} catch ( UnknownProvider ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
+			throw new DeploymentCheckFailure( DeploymentOutcome::CODE_PROVIDER_UNREGISTERED, 'The saved Git provider is not active on this site.' );
+		}
 	}
 
 	private function assert_branch_source( Package $package ): void {

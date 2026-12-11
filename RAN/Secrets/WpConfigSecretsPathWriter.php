@@ -106,6 +106,28 @@ class WpConfigSecretsPathWriter {
 	}
 
 	/**
+	 * Report whether wp-config.php contains solely the exact unmodified Booster definition for this path.
+	 */
+	public function has_exclusive_owned_definition( string $config_path, string $sidecar_path ): bool {
+		$this->assert_absolute_safe_path( $config_path, 'config_path_invalid' );
+		$this->assert_absolute_safe_path( $sidecar_path, 'sidecar_path_invalid' );
+		if ( $config_path === $sidecar_path ) {
+			return false;
+		}
+
+		$config    = $this->inspect_config_path( $config_path, require_writable: false, require_owner: false );
+		$candidate = $this->build_removal_candidate( $config['contents'], $sidecar_path );
+		if ( null === $candidate ) {
+			return false;
+		}
+
+		$this->validate_candidate( $config['contents'] );
+		$this->validate_removal_candidate( $candidate, $sidecar_path );
+
+		return true;
+	}
+
+	/**
 	 * Inspect the selected config without granting edit or removal authority.
 	 *
 	 * @internal

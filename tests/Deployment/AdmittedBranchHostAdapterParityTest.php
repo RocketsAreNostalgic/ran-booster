@@ -13,8 +13,6 @@ require_once __DIR__ . '/DeploymentWorkerPhpFunctions.php';
 require_once __DIR__ . '/../Storage/StorageTestEnvironment.php';
 require_once __DIR__ . '/../RepositoryProvider/Support/RepositoryResolverWordPressFunctions.php';
 require_once __DIR__ . '/../RepositoryProvider/AuthenticatedPreparedArchiveWordPressFunctions.php';
-require_once __DIR__ . '/../Logging/LoggingWordPressFunctions.php';
-require_once __DIR__ . '/../Support/PackageOperationWordPressFunctions.php';
 require_once __DIR__ . '/DeploymentCoordinatorWordPressFunctions.php';
 require_once __DIR__ . '/../Support/PackageInstalledActionRecorder.php';
 
@@ -67,6 +65,8 @@ use RAN\Tests\RepositoryProvider\Support\RepositoryResolverSecretsStub;
 use RAN\Tests\Support\PackageInstalledActionRecorder as Recorder;
 use RAN\Tests\Support\RepositorySourceGuardDatabase;
 use ZipArchive;
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class AdmittedBranchHostAdapterParityTest extends TestCase {
 	private const MAXIMUM_ARTIFACT_BYTES = 1048576;
@@ -1757,6 +1757,58 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		self::assertSame( 'needs_attention', $notifier->stored_states[0] );
 	}
 
+	public function test_unattended_cron_bulk_failure_notifies_but_interactive_manual_reinstall_does_not(): void {
+		$this->enable_activity();
+		$provider                  = new ParityRepositoryProvider( new ParityProviderArchive( str_repeat( 'a', 40 ) ) );
+		$provider->prepare_failure = new RuntimeException( 'upstream outage', 502 );
+		$notifier                  = new ParityFailureNotifier( $this->database );
+		$coordinator               = $this->coordinator( $provider, $notifier );
+
+		// Queued bulk reinstall executed via cron (execute_claimed) notifies on failure.
+		$bulk_outcome = $coordinator->execute_claimed( $this->running_update() );
+		self::assertSame( DeploymentState::FAILED, $bulk_outcome->get_state() );
+		self::assertCount( 1, $notifier->attempts );
+		self::assertSame( 'manual', $notifier->attempts[0]->safe_data()['source'] );
+
+		// Single interactive manual reinstall (execute_manual) does not invoke the failure email notifier.
+		$token = 'gh:R_example:11111111-1111-4111-8111-111111111111';
+		$this->database->management['example/example.php']      = $token;
+		$this->database->management_rows['example/example.php'] = array(
+			'provider'               => 'gh',
+			'provider_repository_id' => 'R_example',
+			'repository'             => 'owner/example',
+			'branch'                 => 'main',
+			'private'                => 0,
+			'credential_id'          => null,
+			'subdirectory'           => null,
+			'deployment_policy'      => DeploymentPolicy::AUTOMATIC->value,
+			'source'                 => 'branch',
+			'source_revision'        => 1,
+		);
+		$command = \RAN\PackageOperation::from_input(
+			'update-plugin',
+			array(
+				'file'                            => 'example/example.php',
+				'repository'                      => 'owner/example',
+				'expected_provider'               => 'gh',
+				'expected_provider_repository_id' => 'R_example',
+				'expected_repository'             => 'owner/example',
+				'expected_branch'                 => 'main',
+				'expected_credential_id'          => '',
+				'expected_subdirectory'           => '',
+				'expected_private'                => false,
+				'expected_package_slug'           => 'example',
+				'expected_deployment_policy'      => 'automatic',
+				'expected_source'                 => 'branch',
+				'expected_source_revision'        => '1',
+				'expected_adoption_token'         => $token,
+			)
+		);
+		$manual  = $coordinator->execute_manual( $command );
+		self::assertSame( 'failed', $manual['status'] );
+		self::assertCount( 1, $notifier->attempts, 'Single interactive manual Reinstall must not trigger failure emails.' );
+	}
+
 	public function test_reconcile_review_and_activity_failure_share_transaction(): void {
 		$this->enable_activity();
 		$attempt = $this->running_update();
@@ -2152,12 +2204,13 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		return $deployment->deploy();
 	}
 
-	private function enable_activity(): void {
+	private function enable_activity( ?DateTimeImmutable $now = null ): void {
 		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
+		$clock_time                              = $now ?? new DateTimeImmutable( '2026-09-14 00:00:00 UTC' );
 		$this->attempts                          = new DeploymentAttemptRepository(
 			$this->database,
 			'wp_ran_booster_deployment_attempts',
-			static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-09-14 00:00:00 UTC' ),
+			static fn (): DateTimeImmutable => $clock_time,
 			fn ( int $length ): string => str_repeat( chr( $this->random_byte++ ), $length ),
 			$this->createStub( Database::class ),
 			activity: new \RAN\Activity\ActivityStore( $this->database, 'wp_ran_booster_activity' )
@@ -2243,6 +2296,429 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 	public static function cleanup_failure_cases(): iterable {
 		yield 'normal cleanup' => array( false );
 		yield 'cleanup failure' => array( true );
+	}
+
+	public function test_archive_download_rate_limit_attaches_retry_at_in_logs_and_activity_without_leaking_headers(): void {
+		$this->enable_activity();
+		$fixed_now = new DateTimeImmutable( '2026-09-14 00:00:00 UTC' );
+
+		$cases = array(
+			'429 Retry-After seconds'   => array(
+				array(
+					'response' => array( 'code' => 429 ),
+					'headers'  => array(
+						'retry-after'   => '120',
+						'authorization' => 'Bearer secret-token-canary',
+					),
+				),
+				$fixed_now->getTimestamp() + 120,
+				'"retry_after":120',
+			),
+			'403 x-ratelimit-reset'     => array(
+				array(
+					'response' => array( 'code' => 403 ),
+					'headers'  => array(
+						'x-ratelimit-remaining' => '0',
+						'x-ratelimit-reset'     => (string) ( $fixed_now->getTimestamp() + 900 ),
+					),
+				),
+				$fixed_now->getTimestamp() + 900,
+				'"http_status":403',
+			),
+			'403 HTTP-date Retry-After' => array(
+				array(
+					'response' => array( 'code' => 403 ),
+					'headers'  => array(
+						'retry-after' => gmdate( 'D, d M Y H:i:s', $fixed_now->getTimestamp() + 300 ) . ' GMT',
+					),
+				),
+				$fixed_now->getTimestamp() + 300,
+				'"http_status":403',
+			),
+			'429 without delay headers' => array(
+				array(
+					'response' => array( 'code' => 429 ),
+					'headers'  => array(),
+				),
+				null,
+				'"http_status":429',
+			),
+		);
+
+		foreach ( $cases as $label => [ $response, $expected_retry_at, $expected_log_fragment ] ) {
+			$this->database->rows                           = array();
+			$this->database->activity_rows                  = array();
+			$archive                                        = new ParityProviderArchive( str_repeat( 'a', 40 ) );
+			$GLOBALS['ran_booster_admitted_http_responses'] = array( $response );
+			$this->download_fixture( 'example' );
+			$attempt = $this->running_update();
+			$outcome = null;
+			$lines   = $this->captured_logs(
+				function () use ( $archive, $attempt, &$outcome ): void {
+					$outcome = $this->coordinator( new ParityRepositoryProvider( $archive ) )->execute_claimed( $attempt );
+				}
+			);
+			self::assertInstanceOf( DeploymentOutcome::class, $outcome, $label );
+			self::assertSame( DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED, $outcome->get_code(), $label );
+			$facts = $this->activity_facts();
+			self::assertSame( $expected_retry_at, $facts['retry_at'] ?? null, $label );
+			self::assertStringContainsString( '"reason":"rate_limited"', $lines, $label );
+			self::assertStringContainsString( $expected_log_fragment, $lines, $label );
+			self::assertStringNotContainsString( 'secret-token-canary', $lines, $label );
+			self::assertStringNotContainsString( 'secret-token-canary', (string) $this->database->activity_rows[0]['facts'], $label );
+		}
+	}
+
+	public function test_finish_with_reason_preserves_provider_failure_and_stores_closed_cause_without_detail(): void {
+		$this->enable_activity();
+		$fixed_now = new DateTimeImmutable( '2026-09-14 00:00:00 UTC' );
+
+		// 1. Carried ProviderFailure (source_code + retry_at) survives finish_with_reason when outcome matches.
+		$provider                  = new ParityRepositoryProvider( null );
+		$provider->prepare_failure = new \RAN\RepositoryProvider\ProviderRequestFailed(
+			new \RAN\RepositoryProvider\ProviderFailure( 'rate_limited', http_status: 429, retry_after: 600, source_code: 'api.secondary_limit' )
+		);
+		$adapter                   = $this->adapter( $this->running_update(), $provider );
+		try {
+			$adapter->prepare( $adapter->declaration(), $this->update_baseline() );
+			self::fail( 'Expected staged rate limit failure.' );
+		} catch ( AdmittedBranchStageFailure $failure ) {
+			self::assertSame( DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED, $failure->outcome_code );
+		}
+		$adapter->finish_with_reason(
+			DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED,
+			new \RAN\WPBranchUpdater\V1\Runtime\AdmittedFailureReason(
+				\RAN\WPBranchUpdater\V1\Runtime\FailureReason::CLEANUP_ALSO_FAILED,
+				'detail_canary_value',
+				null,
+				true
+			)
+		);
+		$facts = $this->activity_facts();
+		self::assertSame( 'api.secondary_limit', $facts['source_code'] ?? null );
+		self::assertSame( $fixed_now->getTimestamp() + 600, $facts['retry_at'] ?? null );
+		self::assertSame( 'cleanup_also_failed', $facts['branch_reason'] ?? null );
+		self::assertArrayNotHasKey( 'replaced_outcome', $facts );
+		self::assertStringNotContainsString( 'detail_canary_value', (string) $this->database->activity_rows[0]['facts'] );
+
+		// 2. Cleanup-replaced outcome stores closed replaced_outcome + branch_reason and never detail.
+		$this->database->rows          = array();
+		$this->database->activity_rows = array();
+		$adapter                       = $this->adapter( $this->running_update(), new ParityRepositoryProvider( null ) );
+		$adapter->finish_with_reason(
+			DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED,
+			new \RAN\WPBranchUpdater\V1\Runtime\AdmittedFailureReason(
+				\RAN\WPBranchUpdater\V1\Runtime\FailureReason::CORE_WORDPRESS_FAILED,
+				'secret_detail_canary',
+				DeploymentOutcome::CODE_UPGRADER_FAILED,
+				true
+			)
+		);
+		$facts = $this->activity_facts();
+		self::assertSame( 'core_wordpress_failed', $facts['branch_reason'] ?? null );
+		self::assertSame( DeploymentOutcome::CODE_UPGRADER_FAILED, $facts['replaced_outcome'] ?? null );
+		self::assertStringNotContainsString( 'secret_detail_canary', (string) $this->database->activity_rows[0]['facts'] );
+
+		// 3. Needs-attention outcome stores closed branch_reason via progress_by_correlation.
+		$this->database->rows          = array();
+		$this->database->activity_rows = array();
+		$adapter                       = $this->adapter( $this->running_update(), new ParityRepositoryProvider( null ) );
+		$adapter->finish_with_reason(
+			DeploymentOutcome::CODE_PERSISTENCE_UNCERTAIN,
+			new \RAN\WPBranchUpdater\V1\Runtime\AdmittedFailureReason(
+				\RAN\WPBranchUpdater\V1\Runtime\FailureReason::ADOPT_FAILED,
+				'needs_attention_detail_canary'
+			)
+		);
+		$facts = $this->activity_facts();
+		self::assertSame( 'adopt_failed', $facts['branch_reason'] ?? null );
+		self::assertStringNotContainsString( 'needs_attention_detail_canary', (string) $this->database->activity_rows[0]['facts'] );
+
+		// 4. Succeeded outcome never stores cause facts.
+		$this->database->rows          = array();
+		$this->database->activity_rows = array();
+		$adapter                       = $this->adapter( $this->running_update(), new ParityRepositoryProvider( null ) );
+		$adapter->finish_with_reason(
+			DeploymentOutcome::CODE_DEPLOYED,
+			new \RAN\WPBranchUpdater\V1\Runtime\AdmittedFailureReason(
+				\RAN\WPBranchUpdater\V1\Runtime\FailureReason::ADOPT_FAILED,
+				'success_detail_canary',
+				DeploymentOutcome::CODE_UPGRADER_FAILED,
+				true
+			)
+		);
+		$facts = $this->activity_facts();
+		self::assertArrayNotHasKey( 'branch_reason', $facts );
+		self::assertArrayNotHasKey( 'replaced_outcome', $facts );
+		self::assertArrayNotHasKey( 'retry_at', $facts );
+	}
+
+	public function test_resolve_needs_attention_preserves_branch_cause_in_activity_and_support_report(): void {
+		$this->enable_activity();
+
+		// 1. Needs-attention attempt with a closed updater reason survives operator resolution ("Allow retry").
+		$running = $this->running_update();
+		$adapter = $this->adapter( $running, new ParityRepositoryProvider( null ) );
+		$adapter->finish_with_reason(
+			DeploymentOutcome::CODE_PERSISTENCE_UNCERTAIN,
+			new \RAN\WPBranchUpdater\V1\Runtime\AdmittedFailureReason(
+				\RAN\WPBranchUpdater\V1\Runtime\FailureReason::ADOPT_FAILED,
+				'resolve_detail_canary'
+			)
+		);
+		$finished = $adapter->terminal_attempt();
+		$resolved = $this->attempts->resolve_needs_attention( $finished->get_id(), $finished->get_correlation_id(), 7 );
+		self::assertFalse( $resolved->requires_operator_resolution() );
+
+		$facts = $this->activity_facts();
+		self::assertSame( 'adopt_failed', $facts['branch_reason'] ?? null );
+		self::assertSame( '7', (string) ( $facts['deployment_resolved_by'] ?? '' ) );
+		self::assertNotEmpty( $facts['deployment_resolved_at'] ?? null );
+		self::assertStringNotContainsString( 'resolve_detail_canary', (string) $this->database->activity_rows[0]['facts'] );
+
+		$cause = \RAN\Activity\ActivityStore::branch_cause( $this->database->activity_rows[0] );
+		self::assertSame(
+			array(
+				'kind' => 'code',
+				'code' => 'adopt_failed',
+			),
+			$cause
+		);
+
+		$report = $this->support_report_snapshot();
+		self::assertSame( 'adopt_failed', $report['sections']['activity']['data']['records'][0]['cause'] ?? null );
+
+		// 2. Needs-attention attempt with a cleanup-replaced outcome also preserves both facts on resolve.
+		$this->database->rows          = array();
+		$this->database->activity_rows = array();
+		$running                       = $this->running_update();
+		$adapter                       = $this->adapter( $running, new ParityRepositoryProvider( null ) );
+		$adapter->finish_with_reason(
+			DeploymentOutcome::CODE_PERSISTENCE_UNCERTAIN,
+			new \RAN\WPBranchUpdater\V1\Runtime\AdmittedFailureReason(
+				\RAN\WPBranchUpdater\V1\Runtime\FailureReason::CLEANUP_ALSO_FAILED,
+				null,
+				DeploymentOutcome::CODE_UPGRADER_FAILED,
+				true
+			)
+		);
+		$finished = $adapter->terminal_attempt();
+		$this->attempts->resolve_needs_attention( $finished->get_id(), $finished->get_correlation_id(), 7 );
+		$facts = $this->activity_facts();
+		self::assertSame( 'cleanup_also_failed', $facts['branch_reason'] ?? null );
+		self::assertSame( DeploymentOutcome::CODE_UPGRADER_FAILED, $facts['replaced_outcome'] ?? null );
+
+		$report = $this->support_report_snapshot();
+		self::assertSame( DeploymentOutcome::CODE_UPGRADER_FAILED, $report['sections']['activity']['data']['records'][0]['cause'] ?? null );
+	}
+
+	public function test_archive_download_rate_limit_parses_requests_headers_leading_zeros_duplicates_and_elapsed_reset(): void {
+		$this->enable_activity();
+		$fixed_now      = new DateTimeImmutable( '2026-09-14 00:00:00 UTC' );
+		$future_reset   = $fixed_now->getTimestamp() + 900;
+		$elapsed_reset  = $fixed_now->getTimestamp() - 600;
+		$future_date_ts = $fixed_now->getTimestamp() + 420;
+		$future_date    = gmdate( 'D, d M Y H:i:s', $future_date_ts ) . ' GMT';
+
+		$requests_headers = static function ( array $map ): object {
+			return new class( $map ) implements \ArrayAccess {
+				/** @var array<string, list<string>> */
+				private array $values = array();
+
+				/** @param array<string, list<string>> $map */
+				public function __construct( array $map ) {
+					foreach ( $map as $key => $list ) {
+						$this->values[ strtolower( $key ) ] = $list;
+					}
+				}
+
+				/** @return list<string>|null */
+				// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- Matches WpOrg\Requests\Utility\CaseInsensitiveDictionary::getValues().
+				public function getValues( string $key ): ?array {
+					return $this->values[ strtolower( $key ) ] ?? null;
+				}
+
+				// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHP ArrayAccess interface method name.
+				public function offsetExists( mixed $offset ): bool {
+					return is_string( $offset ) && isset( $this->values[ strtolower( $offset ) ] );
+				}
+
+				// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHP ArrayAccess interface method name.
+				public function offsetGet( mixed $offset ): mixed {
+					if ( ! is_string( $offset ) || ! isset( $this->values[ strtolower( $offset ) ] ) ) {
+						return null;
+					}
+					return implode( ',', $this->values[ strtolower( $offset ) ] );
+				}
+
+				// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHP ArrayAccess interface method name.
+				public function offsetSet( mixed $offset, mixed $value ): void {
+					unset( $offset, $value );
+				}
+
+				// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHP ArrayAccess interface method name.
+				public function offsetUnset( mixed $offset ): void {
+					unset( $offset );
+				}
+			};
+		};
+
+		$cases = array(
+			'leading-zero Retry-After'                   => array(
+				array(
+					'response' => array( 'code' => 429 ),
+					'headers'  => $requests_headers( array( 'Retry-After' => array( '00120' ) ) ),
+				),
+				$fixed_now->getTimestamp() + 120,
+			),
+			'duplicate Retry-After via Requests'         => array(
+				array(
+					'response' => array( 'code' => 429 ),
+					'headers'  => $requests_headers( array( 'Retry-After' => array( '120', '120' ) ) ),
+				),
+				$fixed_now->getTimestamp() + 120,
+			),
+			'comma-joined duplicate Retry-After'         => array(
+				array(
+					'response' => array( 'code' => 429 ),
+					'headers'  => array( 'retry-after' => '120, 120' ),
+				),
+				$fixed_now->getTimestamp() + 120,
+			),
+			'duplicate X-RateLimit-Reset and Remaining'  => array(
+				array(
+					'response' => array( 'code' => 403 ),
+					'headers'  => $requests_headers(
+						array(
+							'X-RateLimit-Remaining' => array( '0', '0' ),
+							'X-RateLimit-Reset'     => array( (string) $future_reset, (string) $future_reset ),
+						)
+					),
+				),
+				$future_reset,
+			),
+			'elapsed reset with future HTTP-date'        => array(
+				array(
+					'response' => array( 'code' => 429 ),
+					'headers'  => $requests_headers(
+						array(
+							'X-RateLimit-Reset' => array( (string) $elapsed_reset ),
+							'Retry-After'       => array( $future_date, $future_date ),
+						)
+					),
+				),
+				$future_date_ts,
+			),
+			'elapsed reset with comma-joined HTTP-dates' => array(
+				array(
+					'response' => array( 'code' => 429 ),
+					'headers'  => array(
+						'x-ratelimit-reset' => (string) $elapsed_reset,
+						'retry-after'       => $future_date . ', ' . $future_date,
+					),
+				),
+				$future_date_ts,
+			),
+		);
+
+		foreach ( $cases as $label => [ $response, $expected_retry_at ] ) {
+			$this->database->rows                           = array();
+			$this->database->activity_rows                  = array();
+			$archive                                        = new ParityProviderArchive( str_repeat( 'a', 40 ) );
+			$GLOBALS['ran_booster_admitted_http_responses'] = array( $response );
+			$this->download_fixture( 'example' );
+			$attempt = $this->running_update();
+			$outcome = $this->coordinator( new ParityRepositoryProvider( $archive ) )->execute_claimed( $attempt );
+			self::assertSame( DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED, $outcome->get_code(), $label );
+			$facts = $this->activity_facts();
+			self::assertSame( $expected_retry_at, $facts['retry_at'] ?? null, $label );
+		}
+
+		// Also verify real wall-clock window: elapsed X-RateLimit-Reset does not suppress a valid future HTTP-date.
+		$wall_now         = time();
+		$wall_future_ts   = $wall_now + 600;
+		$wall_future_date = gmdate( 'D, d M Y H:i:s', $wall_future_ts ) . ' GMT';
+		$this->enable_activity( new DateTimeImmutable( '@' . $wall_now ) );
+		$this->database->rows                           = array();
+		$this->database->activity_rows                  = array();
+		$archive                                        = new ParityProviderArchive( str_repeat( 'a', 40 ) );
+		$GLOBALS['ran_booster_admitted_http_responses'] = array(
+			array(
+				'response' => array( 'code' => 429 ),
+				'headers'  => $requests_headers(
+					array(
+						'X-RateLimit-Reset' => array( (string) ( $wall_now - 120 ) ),
+						'Retry-After'       => array( $wall_future_date ),
+					)
+				),
+			),
+		);
+		$this->download_fixture( 'example' );
+		$attempt = $this->running_update();
+		$outcome = $this->coordinator( new ParityRepositoryProvider( $archive ) )->execute_claimed( $attempt );
+		self::assertSame( DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED, $outcome->get_code() );
+		self::assertSame( $wall_future_ts, $this->activity_facts()['retry_at'] ?? null );
+	}
+
+	public function test_live_cleanup_failure_after_archive_rate_limit_records_displaced_outcome_and_renders_cause(): void {
+		$this->enable_activity();
+		$archive                                        = new ParityProviderArchive( str_repeat( 'a', 40 ) );
+		$archive->on_cleanup                            = static function (): void {
+			throw new RuntimeException( 'cleanup failed: secret-token-canary' );
+		};
+		$GLOBALS['ran_booster_admitted_http_responses'] = array(
+			array(
+				'response' => array( 'code' => 429 ),
+				'headers'  => array(
+					'retry-after'   => '120',
+					'authorization' => 'Bearer secret-header-canary',
+				),
+			),
+		);
+		$this->download_fixture( 'example' );
+		$attempt = $this->running_update();
+		$outcome = $this->coordinator( new ParityRepositoryProvider( $archive ) )->execute_claimed( $attempt );
+
+		self::assertSame( DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED, $outcome->get_code() );
+		$facts = $this->activity_facts();
+		self::assertSame( 'cleanup_also_failed', $facts['branch_reason'] ?? null );
+		self::assertSame( DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED, $facts['replaced_outcome'] ?? null );
+		self::assertArrayNotHasKey( 'retry_at', $facts );
+		self::assertArrayNotHasKey( 'source_code', $facts );
+		self::assertStringNotContainsString( 'secret-token-canary', (string) $this->database->activity_rows[0]['facts'] );
+		self::assertStringNotContainsString( 'secret-header-canary', (string) $this->database->activity_rows[0]['facts'] );
+
+		$cause = \RAN\Activity\ActivityStore::branch_cause( $this->database->activity_rows[0] );
+		self::assertSame(
+			array(
+				'kind' => 'outcome',
+				'code' => DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED,
+			),
+			$cause
+		);
+		self::assertSame(
+			\RAN\Admin\DeploymentOutcomeMessage::for_code_html( DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED ),
+			\RAN\Admin\DeploymentOutcomeMessage::for_code_html( $cause['code'] )
+		);
+		self::assertStringContainsString( 'rate limit', \RAN\Admin\DeploymentOutcomeMessage::for_code_html( $cause['code'] ) );
+
+		$report = $this->support_report_snapshot();
+		self::assertSame( DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED, $report['sections']['activity']['data']['records'][0]['reason'] ?? null );
+		self::assertSame( DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED, $report['sections']['activity']['data']['records'][0]['cause'] ?? null );
+	}
+
+	/** @return array<string, mixed> */
+	private function support_report_snapshot(): array {
+		$report  = new \RAN\Troubleshooting\SupportReport(
+			new \RAN\Troubleshooting\InstallationFacts( new ProviderRegistry( array() ) ),
+			activity: new \RAN\Activity\ActivityStore( $this->database, 'wp_ran_booster_activity' ),
+			plugins: $this->plugins,
+			themes: $this->themes
+		);
+		$decoded = json_decode( $report->generate( array() )['text'], true );
+		self::assertIsArray( $decoded );
+
+		return $decoded;
 	}
 
 	/** @return array<string,mixed> */

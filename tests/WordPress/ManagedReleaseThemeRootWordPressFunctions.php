@@ -18,6 +18,12 @@ if ( ! function_exists( 'trailingslashit' ) ) {
 	}
 }
 
+if ( ! function_exists( 'ran_booster_table_name' ) ) {
+	function ran_booster_table_name(): string {
+		return 'wp_ran_booster_packages';
+	}
+}
+
 if ( ! function_exists( 'get_file_data' ) ) {
 	/**
 	 * Reads the requested headers the way WordPress does for a short file.

@@ -13,7 +13,7 @@ namespace {
 }
 
 // phpcs:ignore Universal.Namespaces.OneDeclarationPerFile.MultipleFound, Universal.Namespaces.DisallowCurlyBraceSyntax.Forbidden -- Namespaced option boundary prevents interference with unrelated WordPress fixtures.
-namespace RAN\Admin {
+namespace RAN\Storage {
 	function get_option( string $name, mixed $fallback = false ): mixed {
 		return $GLOBALS['ran_booster_branch_cache'][ $name ] ??= $GLOBALS['ran_booster_branch_database'][ $name ] ?? $fallback;
 	}

@@ -12,6 +12,9 @@ require_once __DIR__ . '/fixtures/shared-host-functions.php';
 use PHPUnit\Framework\TestCase;
 use RAN\Secrets\PrivateLocationCandidateResolver;
 
+/**
+ * Verifies shared-host ancestor ownership and HTTP/CLI parity for private secrets paths.
+ */
 final class PrivateLocationCandidateResolverSharedHostTest extends TestCase {
 
 	private string $root;
@@ -165,6 +168,55 @@ final class PrivateLocationCandidateResolverSharedHostTest extends TestCase {
 
 		self::assertFalse( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, $doc_root, true ) );
 		self::assertFalse( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, null, true ) );
+	}
+
+	public function test_automatic_configured_path_is_deterministic_between_http_and_cli(): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Model a shared-host /home ancestor with mode 0775 owned by the host control plane.
+		self::assertTrue( chmod( $this->root, 0775 ) );
+		$groups = posix_getgroups();
+		self::assertIsArray( $groups );
+		$GLOBALS['ran_booster_shared_host_stat'] = array(
+			'path' => $this->root,
+			'uid'  => posix_geteuid() + 10000,
+			'gid'  => max( array_merge( $groups, array( posix_getegid() ) ) ) + 10000,
+		);
+
+		$doc_root  = $this->root . '/account/public_html';
+		$wordpress = $doc_root . '/blog';
+		$content   = $wordpress . '/wp-content';
+		$plugin    = $content . '/plugins/ran-booster';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create subdirectory WordPress install under public_html.
+		self::assertTrue( mkdir( $plugin, 0700, true ) );
+
+		$resolver      = new PrivateLocationCandidateResolver( $this->temporary_boundary );
+		$sidecar       = $this->root . '/account/.ran-booster/' . str_repeat( 'a', 32 ) . '/ran-booster-store.json';
+		$public_inside = $doc_root . '/.ran-booster/' . str_repeat( 'b', 32 ) . '/ran-booster-store.json';
+
+		// HTTP (DOCUMENT_ROOT present) and WP-CLI/cron (DOCUMENT_ROOT unset/empty) agree for verified automatic paths.
+		self::assertTrue( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, $doc_root, false, true ) );
+		self::assertTrue( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, null, false, true ) );
+		self::assertTrue( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, '', false, true ) );
+		self::assertFalse( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, null ) );
+
+		// A path inside public_html remains rejected even when DOCUMENT_ROOT is absent.
+		self::assertFalse( $resolver->validate_configured( $public_inside, $wordpress, $content, $plugin, $doc_root, false, true ) );
+		self::assertFalse( $resolver->validate_configured( $public_inside, $wordpress, $content, $plugin, null, false, true ) );
+
+		// When the 0775 ancestor belongs to PHP's effective group, both HTTP and CLI reject it.
+		$effective_group                             = posix_getegid();
+		$GLOBALS['ran_booster_shared_host_stat']     = array(
+			'path' => $this->root,
+			'uid'  => posix_geteuid() + 10000,
+			'gid'  => $effective_group,
+		);
+		$GLOBALS['ran_booster_shared_host_identity'] = array(
+			'uid'    => posix_geteuid(),
+			'gid'    => $effective_group,
+			'groups' => array(),
+		);
+
+		self::assertFalse( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, $doc_root, false, true ) );
+		self::assertFalse( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, null, false, true ) );
 	}
 
 		/** @param list<array{directory:string,code:string,reason:string,component:string|null}> $discarded */

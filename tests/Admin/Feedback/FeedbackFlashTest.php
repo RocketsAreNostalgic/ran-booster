@@ -7,7 +7,6 @@ namespace RAN\Tests\Admin\Feedback;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Feedback\FeedbackFlash;
 
-require_once dirname( __DIR__, 2 ) . '/Support/FeedbackWordPressFunctions.php';
 
 final class FeedbackFlashTest extends TestCase {
 

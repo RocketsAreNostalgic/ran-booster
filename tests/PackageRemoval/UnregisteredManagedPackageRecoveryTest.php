@@ -22,7 +22,6 @@ use RAN\Tests\Deployment\AttemptRepositoryDatabase;
 use RAN\WordPress\WordPressUpdaterLock;
 
 require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
-require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 
 /**
@@ -66,9 +65,12 @@ final class UnregisteredManagedPackageRecoveryTest extends TestCase {
 
 	#[DataProvider( 'package_type_provider' )]
 	public function test_unavailable_managed_records_returns_only_unregistered_rows_across_providers_and_sources( string $type, string $unregistered_id, int $package_type ): void {
-		$healthy_id = 'plugin' === $type ? 'healthy-plugin/healthy-plugin.php' : 'healthy-theme';
-		$second_id  = 'plugin' === $type ? 'deleted-bb/deleted-bb.php' : 'deleted-bb-theme';
-		$fake_wpdb  = new class( array(
+		$healthy_id      = 'plugin' === $type ? 'healthy-plugin/healthy-plugin.php' : 'healthy-theme';
+		$second_id       = 'plugin' === $type ? 'deleted-bb/deleted-bb.php' : 'deleted-bb-theme';
+		$broken_token    = \RAN\AdoptionIdentity::create( 'gh', 'R_broken' );
+		$duplicate_token = \RAN\AdoptionIdentity::create( 'gh', 'R_broken_dup' );
+		$deleted_token   = \RAN\AdoptionIdentity::create( 'bb', 'R_deleted' );
+		$fake_wpdb       = new class( array(
 			(object) array(
 				'package'    => $healthy_id,
 				'repository' => 'org/healthy',
@@ -76,22 +78,28 @@ final class UnregisteredManagedPackageRecoveryTest extends TestCase {
 				'source'     => 'branch',
 			),
 			(object) array(
-				'package'    => $unregistered_id,
-				'repository' => 'org/broken',
-				'provider'   => 'gh',
-				'source'     => 'release_asset',
+				'package'        => $unregistered_id,
+				'repository'     => 'org/broken',
+				'provider'       => 'gh',
+				'source'         => 'release_asset',
+				'credential_id'  => 'cred_1',
+				'adoption_token' => $broken_token,
 			),
 			(object) array(
-				'package'    => $unregistered_id,
-				'repository' => 'org/broken-duplicate',
-				'provider'   => 'gh',
-				'source'     => 'release_asset',
+				'package'        => $unregistered_id,
+				'repository'     => 'org/broken-duplicate',
+				'provider'       => 'gh',
+				'source'         => 'release_asset',
+				'credential_id'  => 'cred_dup',
+				'adoption_token' => $duplicate_token,
 			),
 			(object) array(
-				'package'    => $second_id,
-				'repository' => 'team/deleted-bb',
-				'provider'   => 'bb',
-				'source'     => 'branch',
+				'package'        => $second_id,
+				'repository'     => 'team/deleted-bb',
+				'provider'       => 'bb',
+				'source'         => 'branch',
+				'credential_id'  => '',
+				'adoption_token' => $deleted_token,
 			),
 		) ) extends SchemaConnection {
 			public string $prefix   = 'wp_';
@@ -186,6 +194,25 @@ final class UnregisteredManagedPackageRecoveryTest extends TestCase {
 				),
 			),
 			$records
+		);
+		self::assertSame(
+			array(
+				array(
+					'identifier'     => $unregistered_id,
+					'slug'           => 'plugin' === $type ? 'broken-plugin' : 'broken-theme',
+					'provider'       => 'gh',
+					'credential_id'  => 'cred_1',
+					'adoption_token' => $broken_token,
+				),
+				array(
+					'identifier'     => $second_id,
+					'slug'           => 'plugin' === $type ? 'deleted-bb' : 'deleted-bb-theme',
+					'provider'       => 'bb',
+					'credential_id'  => null,
+					'adoption_token' => $deleted_token,
+				),
+			),
+			$repository->unavailable_managed_adoption_records()
 		);
 		self::assertSame( 0, $fake_wpdb->write_calls );
 	}

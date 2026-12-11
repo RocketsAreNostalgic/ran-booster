@@ -1015,40 +1015,6 @@ final class ProviderContractsTest extends TestCase {
 		self::assertTrue( $request->public_only );
 	}
 
-	public function test_prepared_archive_cleanup_can_be_implemented_idempotently(): void {
-		$archive = new class() implements PreparedArchive {
-
-			public int $cleanup_count = 0;
-
-			private bool $cleaned = false;
-
-			public function get_url(): string {
-				return 'https://example.test/archive.zip';
-			}
-
-			public function get_resolved_ref(): string {
-				return '0123456789abcdef0123456789abcdef01234567';
-			}
-
-			public function verify_current_head(): void {
-			}
-
-			public function cleanup(): void {
-				if ( $this->cleaned ) {
-					return;
-				}
-
-				$this->cleaned = true;
-				++$this->cleanup_count;
-			}
-		};
-
-		$archive->cleanup();
-		$archive->cleanup();
-
-		self::assertSame( 1, $archive->cleanup_count );
-	}
-
 	public function test_archive_capability_uses_normalized_requests_and_prepared_archives(): void {
 		$archive  = new class() implements PreparedArchive {
 

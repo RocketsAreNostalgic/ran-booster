@@ -4,10 +4,8 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/WPError.php';
-require_once dirname( __DIR__ ) . '/Internal/AnonymousLookupCooldownWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/WordPress/RuntimeReleaseProvider.php';
 require_once dirname( __DIR__ ) . '/WordPress/RuntimeReleaseStore.php';
 require_once dirname( __DIR__ ) . '/WordPress/RuntimeUpdaterFacade.php';
@@ -49,6 +47,8 @@ use RAN\WordPress\WordPressUpdaterLock;
 use ReflectionMethod;
 use RuntimeException;
 use Throwable;
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 	private const PLUGIN_ID = 'example/example.php';
@@ -385,7 +385,7 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 		require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 		require_once dirname( __DIR__ ) . '/Storage/StorageTestEnvironment.php';
 		require_once dirname( __DIR__ ) . '/WordPress/ManagedReleaseRuntimeWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/WordPress/ManagedReleaseActivityWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_storage_test_options'] = array();
 	}
 

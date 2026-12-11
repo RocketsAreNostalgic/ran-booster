@@ -898,6 +898,13 @@ class Dashboard {
 		return $html;
 	}
 
+	/** Record a save-level refusal for a scoped General Settings HTMX response without mutating stored preferences. */
+	public function record_general_settings_failure( string $scope, string $message ): void {
+		$this->general_failed_scope     = $scope;
+		$this->general_save_level_error = true;
+		$this->general_feedback         = $message;
+	}
+
 	/** @return array<string,mixed> */
 	private function general_settings_data(): array {
 		$preferences = $this->general_preferences ?? new \RAN\Settings\GeneralPreferenceStore();
@@ -992,7 +999,7 @@ class Dashboard {
 		$scope                          = $request['scope'] ?? 'all';
 		$this->general_failed_scope     = is_string( $scope ) ? $scope : 'all';
 		$this->general_save_level_error = false;
-		if ( ! is_array( $values ) || ! is_string( $token ) || ! is_string( $scope ) || ! in_array( $scope, array( 'all', 'hide_github', 'self_update_discovery', 'numeric', 'branch_sources' ), true ) || null === $this->github_visibility ) {
+		if ( ! is_array( $values ) || ! is_string( $token ) || ! is_string( $scope ) || ! in_array( $scope, array( 'all', 'hide_github', 'self_update_discovery', 'numeric', 'branch_sources', 'deployment_failure_emails' ), true ) || null === $this->github_visibility ) {
 			$this->general_save_level_error = true;
 			$this->general_feedback         = __( 'Settings could not be saved. Reload the page and try again.', 'ran-booster' );
 			$this->log_general_save( 'save_settings', 'invalid_request' );

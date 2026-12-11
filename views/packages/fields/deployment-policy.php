@@ -31,7 +31,7 @@ $operation_notice_html                 = isset( $package_operation_notice_html )
 	? $package_operation_notice_html
 	: '';
 $branch_policy_description             = __( 'Manual waits for an administrator. Automatic deploys on push.', 'ran-booster' );
-$show_development_safety_notice        = ! empty( $development_environment_detected );
+$show_development_safety_notice        = ! empty( $development_environment_detected ) && true !== ( $package_working_copy ?? false );
 $hide_development_safety_notice        = \RAN\Deployment\DeploymentPolicy::DISABLED->value === $deployment_policy;
 $hide_release_immutability_warning     = \RAN\Deployment\DeploymentPolicy::AUTOMATIC->value !== $deployment_policy;
 $release_immutability_warning_id       = 'ran-booster-release-not-immutable-warning';
@@ -92,6 +92,22 @@ $render_release_immutability_warning = static function () use ( $resolved_releas
 		</div>
 		<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>
 			<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="<?php echo esc_url( $resolved_release_immutability_warning['docs_url'] ); ?>" target="_blank" rel="noopener noreferrer"><?php echo esc_html( $resolved_release_immutability_warning['docs_label'] ); ?> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></a>
+		</div>
+		<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
+	</div>
+		<?php
+	}
+};
+
+$render_create_release_immutability_warning = static function () use ( $resolved_release_immutability_warning, $release_immutability_warning_id, $policy_source_toggle ): void {
+	if ( null === $resolved_release_immutability_warning && $policy_source_toggle ) {
+		?>
+	<div id="<?php echo esc_attr( $release_immutability_warning_id ); ?>" class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning" data-ran-booster-create-release-not-immutable-warning hidden>
+		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+			<p data-ran-booster-create-release-not-immutable-message></p>
+		</div>
+		<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>
+			<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="<?php echo esc_url( \RAN\Admin\PackageStatusProjection::IMMUTABLE_RELEASES_DOCS_URL ); ?>" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'Immutable releases documentation', 'ran-booster' ); ?> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></a>
 		</div>
 		<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
 	</div>
@@ -176,6 +192,7 @@ $render_policy_description = static function () use ( $operation_layout, $policy
 		<?php $render_release_immutability_warning(); ?>
 		<?php echo $operation_notice_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Captured from escaped package templates in the including view. ?>
 		<?php $render_development_safety_notice(); ?>
+		<?php $render_create_release_immutability_warning(); ?>
 	</div>
 <?php } else { ?>
 	<?php if ( $package_field_grid ) { ?>

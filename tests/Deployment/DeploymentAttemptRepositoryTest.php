@@ -10,6 +10,7 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Deployment\DeploymentAttempt;
 use RAN\Deployment\DeploymentAttemptRepository;
+use RAN\Deployment\DeploymentCheckFailure;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentRequest;
@@ -23,8 +24,10 @@ use RAN\Storage\DatabaseLifecycleFailure;
 require_once __DIR__ . '/AttemptRepositoryDatabase.php';
 require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
 require_once __DIR__ . '/../Activity/ActivityConnection.php';
-require_once __DIR__ . '/../Logging/LoggingWordPressFunctions.php';
 
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+
+/** Contract, transaction, and hard-stop fence tests for deployment-attempt persistence. */
 final class DeploymentAttemptRepositoryTest extends TestCase {
 	private AttemptRepositoryDatabase $database;
 	private DeploymentAttemptRepository $repository;
@@ -298,7 +301,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			self::assertSame( array( 'skipped', 'webhook.unmatched.' . $reason ), array_slice( $complete['args'], 0, 2 ), $reason );
 			$keys[ $reason ] = $row['context_key'];
 		}
-		self::assertCount( 6, array_unique( $keys ) );
+		self::assertCount( 7, array_unique( $keys ) );
 
 		// A second push in the same hour finds the first entry's skip in its context and is dropped.
 		$hours                    = array( gmdate( 'YmdH' ) );
@@ -316,10 +319,10 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$repeat  = $connection->inserted[ count( $connection->inserted ) - 1 ];
 		self::assertContains( $repeat['context_key'], array_map( static fn ( string $hour ): string => hash( 'sha256', "repository\0owner/example\0\0" . hash( 'sha256', "R_example\0branch_mismatch\0" . $hour ) ), $hours ) );
 		self::assertStringStartsWith( 'DELETE FROM', $connection->queries[ count( $connection->queries ) - 1 ] );
-		self::assertCount( 7, $connection->inserted );
+		self::assertCount( 8, $connection->inserted );
 
 		$repository->record_unmatched_push( 'gh', 'owner/example', 'R_example', 'not_a_reason' );
-		self::assertCount( 7, $connection->inserted );
+		self::assertCount( 8, $connection->inserted );
 	}
 
 	public function test_an_operator_fixable_delivery_refusal_is_recorded_once_per_provider_reason_and_hour(): void {
@@ -752,7 +755,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		}
 		self::assertSame( 7, min( $ids ) );
 		self::assertStringContainsString(
-			"SELECT id FROM `wp_ran_booster_deployment_attempts` WHERE (state IN ('succeeded','failed') OR (state = 'needs_attention' AND resolved_at IS NOT NULL AND resolved_by IS NOT NULL)) ORDER BY created_at, id LIMIT 6 FOR UPDATE",
+			"SELECT id FROM `wp_ran_booster_deployment_attempts` USE INDEX (PRIMARY) WHERE (state IN ('succeeded','failed') OR (state = 'needs_attention' AND resolved_at IS NOT NULL AND resolved_by IS NOT NULL)) ORDER BY created_at, id LIMIT 6 FOR UPDATE",
 			implode( "\n", $this->database->queries )
 		);
 	}
@@ -919,7 +922,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 
 		self::assertSame( array(), $result );
 		self::assertCount( 200, $this->database->rows );
-		self::assertStringNotContainsString( 'COUNT(*) AS total', implode( "\n", $this->database->queries ) );
+		self::assertStringNotContainsString( 'USE INDEX (PRIMARY)', implode( "\n", $this->database->queries ) );
 		self::assertStringNotContainsString( 'DELETE FROM', implode( "\n", $this->database->queries ) );
 	}
 
@@ -947,7 +950,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	public function test_delete_and_commit_failures_restore_pruned_rows(): void {
 		foreach ( array( 'delete', 'commit' ) as $failure ) {
 			$this->database   = new AttemptRepositoryDatabase();
-			$this->repository = $this->repository_with_maximum();
+			$this->repository = $this->repository_with_maximum( 200 );
 			$this->seed_attempts( array_fill( 0, 200, DeploymentState::SUCCEEDED->value ) );
 			$before = $this->database->rows;
 
@@ -1186,7 +1189,8 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		self::assertSame( array(), $result['admitted'] );
 		self::assertCount( 1, $result['busy'] );
 		self::assertSame( DeploymentState::NEEDS_ATTENTION->value, $result['busy'][0]['state'] );
-		self::assertStringNotContainsString( 'COUNT(*) AS total', implode( "\n", $this->database->queries ) );
+		self::assertStringNotContainsString( 'USE INDEX (PRIMARY)', implode( "\n", $this->database->queries ) );
+		self::assertStringNotContainsString( 'DELETE FROM', implode( "\n", $this->database->queries ) );
 	}
 
 	public function test_exact_batch_reads_only_requested_attempts_in_one_query(): void {
@@ -1553,6 +1557,608 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		self::assertSame( DeploymentState::RUNNING, $second->get_state() );
 	}
 
+	public function test_unresolved_needs_attention_skips_incoming_webhooks_with_replay_safe_acknowledgement(): void {
+		$initial = $this->webhook( 'alpha', 'delivery-alpha-1' );
+		$running = $this->repository->claim_next();
+		self::assertNotNull( $running );
+		$attention = $this->repository->finish( $running->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_RESTORATION_UNCERTAIN ) );
+		self::assertSame( DeploymentState::NEEDS_ATTENTION, $attention->get_state() );
+
+		// Single-target delivery for a package in unresolved needs_attention is skipped and acknowledged.
+		$skipped_digest = hash( 'sha256', 'delivery-alpha-2' );
+		self::assertSame(
+			array(),
+			$this->repository->admit_webhook_batch( 'gh', 'delivery-alpha-2', $skipped_digest, array( $this->target( 'alpha' ) ) )
+		);
+		self::assertNull( $this->repository->earliest_queued_at() );
+		self::assertNull( $this->repository->claim_next() );
+
+		// A half-resolved row (missing resolved_by) must continue to fail closed at admission.
+		$this->database->rows[0]['resolved_at'] = '2026-07-19 00:05:00';
+		self::assertSame(
+			array(),
+			$this->repository->admit_webhook_batch( 'gh', 'delivery-alpha-half', hash( 'sha256', 'delivery-alpha-half' ), array( $this->target( 'alpha' ) ) )
+		);
+		$this->database->rows[0]['resolved_at'] = null;
+
+		// Mixed-target delivery skips the blocked package while queueing the healthy sibling.
+		$mixed_digest = hash( 'sha256', 'delivery-mixed-1' );
+		$mixed        = $this->repository->admit_webhook_batch(
+			'gh',
+			'delivery-mixed-1',
+			$mixed_digest,
+			array( $this->target( 'alpha' ), $this->target( 'beta' ) )
+		);
+		self::assertCount( 1, $mixed );
+		self::assertSame( 'beta', $mixed[0]->safe_data()['package_slug'] );
+
+		// Resolving needs_attention must NOT retroactively admit replayed deliveries, but allows fresh pushes.
+		$this->repository->resolve_needs_attention( $attention->get_id(), $attention->get_correlation_id(), 7 );
+		self::assertSame(
+			array(),
+			$this->repository->admit_webhook_batch( 'gh', 'delivery-alpha-2', $skipped_digest, array( $this->target( 'alpha' ) ) )
+		);
+		$replayed_mixed = $this->repository->admit_webhook_batch(
+			'gh',
+			'delivery-mixed-1',
+			$mixed_digest,
+			array( $this->target( 'alpha' ), $this->target( 'beta' ) )
+		);
+		self::assertCount( 1, $replayed_mixed );
+		self::assertSame( $mixed[0]->get_id(), $replayed_mixed[0]->get_id() );
+
+		$fresh = $this->webhook( 'alpha', 'delivery-alpha-fresh' );
+		self::assertSame( DeploymentState::QUEUED, $fresh->get_state() );
+		self::assertNotSame( $initial->get_id(), $fresh->get_id() );
+		$claimed_beta  = $this->repository->claim_next();
+		$claimed_fresh = $this->repository->claim_next();
+		self::assertSame( $mixed[0]->get_id(), $claimed_beta?->get_id() );
+		self::assertSame( $fresh->get_id(), $claimed_fresh?->get_id() );
+	}
+
+	public function test_needs_attention_transition_drains_preexisting_queued_webhooks_for_same_package(): void {
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$this->repository                        = new DeploymentAttemptRepository(
+			$this->database,
+			'wp_ran_booster_deployment_attempts',
+			static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-07-19 00:00:00 UTC' ),
+			function ( int $length ): string {
+				return str_repeat( chr( $this->random_byte++ ), $length );
+			},
+			$this->database_lifecycle,
+			configured_max_attempt_rows: 200,
+			activity: new ActivityStore( $this->database, 'wp_ran_booster_activity' )
+		);
+
+		$first  = $this->webhook( 'alpha', 'delivery-alpha-1' );
+		$second = $this->webhook( 'alpha', 'delivery-alpha-2' );
+		$other  = $this->webhook( 'beta', 'delivery-beta-1' );
+
+		$running = $this->repository->claim_next();
+		self::assertSame( $first->get_id(), $running?->get_id() );
+
+		// Entering needs_attention via finish() drains same-package queued rows without touching other packages.
+		$attention = $this->repository->finish( $first->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_RESTORATION_UNCERTAIN ) );
+		self::assertSame( DeploymentState::NEEDS_ATTENTION, $attention->get_state() );
+
+		$drained = $this->repository->find_exact( $second->get_id() );
+		self::assertSame( DeploymentState::FAILED, $drained?->get_state() );
+		self::assertSame( DeploymentOutcome::CODE_STALE_EVENT, $drained->get_outcome()?->get_code() );
+		self::assertSame( DeploymentState::QUEUED, $this->repository->find_exact( $other->get_id() )?->get_state() );
+		self::assertSame( 'failed', $this->database->activity_rows[1]['status'] );
+		self::assertSame( DeploymentOutcome::CODE_STALE_EVENT, $this->database->activity_rows[1]['reason'] );
+
+		// Even after Allow retry, the drained webhook is never replayed.
+		$this->repository->resolve_needs_attention( $attention->get_id(), $attention->get_correlation_id(), 7 );
+		$claimed = $this->repository->claim_next();
+		self::assertSame( $other->get_id(), $claimed?->get_id() );
+		self::assertNull( $this->repository->claim_next() );
+	}
+
+	public function test_post_fence_reconciliation_drains_preexisting_queued_webhooks(): void {
+		$first  = $this->webhook( 'gamma', 'delivery-gamma-1' );
+		$second = $this->webhook( 'gamma', 'delivery-gamma-2' );
+		self::assertSame( $first->get_id(), $this->repository->claim_next()?->get_id() );
+		$this->repository->mark_mutation_started( $first->get_id() );
+		$interrupted = $this->repository->reconcile_confirmed_stopped( $first->get_id() );
+		self::assertSame( DeploymentState::NEEDS_ATTENTION, $interrupted->get_state() );
+
+		$drained = $this->repository->find_exact( $second->get_id() );
+		self::assertNotNull( $drained );
+		self::assertSame( DeploymentState::FAILED, $drained->get_state() );
+		self::assertSame( DeploymentOutcome::CODE_STALE_EVENT, $drained->get_outcome()?->get_code() );
+	}
+
+	public function test_resolve_needs_attention_defensively_drains_pre_upgrade_queued_rows(): void {
+		$first = $this->webhook( 'legacy', 'delivery-legacy-1' );
+		self::assertSame( $first->get_id(), $this->repository->claim_next()?->get_id() );
+		$attention = $this->repository->finish( $first->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_INTERRUPTED ) );
+
+		// Simulate a pre-upgrade site that already had a queued row sitting behind unresolved needs_attention.
+		$legacy_queued                   = $this->database->rows[0];
+		$legacy_queued['id']             = 2;
+		$legacy_queued['correlation_id'] = str_repeat( 'c', 32 );
+		$legacy_queued['delivery_id']    = 'delivery-legacy-stale';
+		$legacy_queued['state']          = DeploymentState::QUEUED->value;
+		$legacy_queued['outcome_code']   = null;
+		$legacy_queued['finished_at']    = null;
+		$this->database->rows[]          = $legacy_queued;
+
+		// Defense-in-depth fences keep the legacy row blocked before Allow retry.
+		self::assertNull( $this->repository->earliest_queued_at() );
+		self::assertNull( $this->repository->claim_next() );
+
+		// Allow retry defensively drains the legacy queued row so it can never replay later.
+		$this->repository->resolve_needs_attention( $attention->get_id(), $attention->get_correlation_id(), 7 );
+		$drained = $this->repository->find_exact( 2 );
+		self::assertSame( DeploymentState::FAILED, $drained?->get_state() );
+		self::assertSame( DeploymentOutcome::CODE_STALE_EVENT, $drained->get_outcome()?->get_code() );
+		self::assertNull( $this->repository->earliest_queued_at() );
+		self::assertNull( $this->repository->claim_next() );
+	}
+
+	public function test_package_history_locks_use_universal_ascending_order_before_row_locks(): void {
+		$assert_ascending_package_locks = static function ( array $queries, string $operation ): void {
+			$package_lock_index = null;
+			$row_lock_index     = null;
+			foreach ( $queries as $index => $query ) {
+				self::assertStringNotContainsString(
+					'ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE',
+					$query,
+					$operation . ' must never scan package_history descending under FOR UPDATE.'
+				);
+				if ( str_contains( $query, 'package_type =' )
+					&& str_contains( $query, 'package_slug =' )
+					&& str_contains( $query, 'FOR UPDATE' ) ) {
+					self::assertStringContainsString(
+						'ORDER BY created_at ASC, id ASC FOR UPDATE',
+						$query,
+						$operation . ' must lock package_history in ascending order.'
+					);
+					self::assertStringNotContainsString(
+						'state',
+						$query,
+						$operation . ' must omit state predicates on package_history FOR UPDATE so MySQL never selects the queue index.'
+					);
+					$package_lock_index ??= $index;
+				}
+				if ( ( str_contains( $query, 'WHERE id = ' ) && str_contains( $query, 'FOR UPDATE' ) )
+					|| str_starts_with( $query, 'UPDATE `wp_ran_booster_deployment_attempts`' ) ) {
+					$row_lock_index ??= $index;
+				}
+			}
+			self::assertNotNull( $package_lock_index, $operation . ' must acquire an ascending package_history lock.' );
+			if ( null !== $row_lock_index ) {
+				self::assertLessThan(
+					$row_lock_index,
+					$package_lock_index,
+					$operation . ' must lock package_history before locking or updating an individual attempt row.'
+				);
+			}
+		};
+
+		// 1. Manual admission locks package_history ascending without state predicates.
+		$this->database->queries = array();
+		$manual                  = $this->manual( 'lock-order-manual' );
+		$assert_ascending_package_locks( $this->database->queries, 'admit_and_claim_manual' );
+		$this->repository->finish( $manual->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+
+		// 2. Webhook admission locks package_history ascending without state predicates.
+		$this->database->queries = array();
+		$first                   = $this->webhook( 'lock-order', 'delivery-lock-1' );
+		$assert_ascending_package_locks( $this->database->queries, 'admit_webhook_batch' );
+
+		// 3. Claiming locks package_history ascending strictly before updating the queued row.
+		$this->database->queries = array();
+		$claimed                 = $this->repository->claim_next();
+		self::assertSame( $first->get_id(), $claimed?->get_id() );
+		$assert_ascending_package_locks( $this->database->queries, 'claim_next' );
+
+		// 4. Finishing into needs_attention locks package_history ascending under READ COMMITTED before updating or draining.
+		$queued_behind           = $this->webhook( 'lock-order', 'delivery-lock-2' );
+		$this->database->queries = array();
+		$attention               = $this->repository->finish( $first->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_RESTORATION_UNCERTAIN ) );
+		self::assertContains( 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED', $this->database->queries );
+		$assert_ascending_package_locks( $this->database->queries, 'finish(needs_attention)' );
+		self::assertSame( DeploymentState::FAILED, $this->repository->find_exact( $queued_behind->get_id() )?->get_state() );
+
+		// 5. Resolving needs_attention locks package_history ascending under READ COMMITTED before updating the incident row.
+		$this->database->queries = array();
+		$this->repository->resolve_needs_attention( $attention->get_id(), $attention->get_correlation_id(), 7 );
+		self::assertContains( 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED', $this->database->queries );
+		$assert_ascending_package_locks( $this->database->queries, 'resolve_needs_attention' );
+
+		// 6. Reconciling a stopped running attempt locks package_history ascending under READ COMMITTED before updating,
+		// including when a queued row exists with an earlier id than the incident row.
+		$older_queued   = $this->webhook( 'lock-order-reconcile', 'delivery-reconcile-1' );
+		$later_incident = $this->webhook( 'lock-order-reconcile', 'delivery-reconcile-2' );
+		// Simulate the later row running while the older row remains queued (queued.id < incident.id).
+		$last_index = array_key_last( $this->database->rows );
+		self::assertNotNull( $last_index );
+		$this->database->rows[ $last_index ]['state']               = DeploymentState::RUNNING->value;
+		$this->database->rows[ $last_index ]['mutation_started_at'] = '2026-07-19 00:00:00';
+		$this->database->queries                                    = array();
+		$reconciled = $this->repository->reconcile_confirmed_stopped( $later_incident->get_id() );
+		self::assertContains( 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED', $this->database->queries );
+		$assert_ascending_package_locks( $this->database->queries, 'reconcile_confirmed_stopped' );
+		self::assertSame( DeploymentState::NEEDS_ATTENTION, $reconciled->get_state() );
+		$drained_older = $this->repository->find_exact( $older_queued->get_id() );
+		self::assertNotNull( $drained_older );
+		self::assertSame( DeploymentState::FAILED, $drained_older->get_state() );
+		self::assertSame( DeploymentOutcome::CODE_STALE_EVENT, $drained_older->get_outcome()?->get_code() );
+
+		// 7. Missing package hints fail closed before starting a transaction or mutating storage.
+		foreach ( array(
+			fn () => $this->repository->finish( 999999, DeploymentOutcome::from_code( DeploymentOutcome::CODE_INTERRUPTED ) ),
+			fn () => $this->repository->reconcile_confirmed_stopped( 999999 ),
+			fn () => $this->repository->resolve_needs_attention( 999999, str_repeat( 'a', 32 ), 7 ),
+		) as $missing_call ) {
+			$this->database->queries = array();
+			try {
+				$missing_call();
+				self::fail( 'Missing attempt must fail closed before mutating.' );
+			} catch ( DeploymentStorageFailure ) {
+				self::assertNotContains( 'START TRANSACTION', $this->database->queries );
+			}
+		}
+
+		// 8. A package-key mismatch after package_key_hint() fails closed BEFORE any UPDATE runs.
+		$raced_running                = $this->manual( 'lock-order-mismatch' );
+		$this->database->queries      = array();
+		$this->database->before_query = function ( string $query ): void {
+			if ( 'START TRANSACTION' === $query ) {
+				$this->database->before_query = null;
+				$last                         = array_key_last( $this->database->rows );
+				$this->database->rows[ (int) $last ]['package_slug'] = 'mutated-slug';
+			}
+		};
+		try {
+			$this->repository->finish( $raced_running->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_INTERRUPTED ) );
+			self::fail( 'A package-key mismatch inside the lock slice must fail closed before writing.' );
+		} catch ( DeploymentStorageFailure ) {
+			$updates = array_filter( $this->database->queries, static fn ( string $q ): bool => str_starts_with( $q, 'UPDATE `wp_ran_booster_deployment_attempts`' ) );
+			self::assertSame( array(), $updates );
+		} finally {
+			$this->database->before_query = null;
+		}
+	}
+
+	public function test_capacity_reservation_locks_package_history_before_primary_pruning_without_queue_scans(): void {
+		$this->seed_attempts( array_fill( 0, 202, DeploymentState::SUCCEEDED->value ) );
+		// Make the first two rows aged while keeping 200 fresh rows so both aged and overflow pruning run.
+		$this->database->rows[0]['created_at'] = '2026-06-01 00:00:00';
+		$this->database->rows[1]['created_at'] = '2026-06-01 00:00:01';
+		$this->database->queries               = array();
+
+		$attempt = $this->webhook( 'cross-pkg-b', 'delivery-cross-pkg-b' );
+
+		self::assertSame( DeploymentState::QUEUED, $attempt->get_state() );
+		self::assertCount( 200, $this->database->rows );
+		self::assertNotContains( 1, array_column( $this->database->rows, 'id' ) );
+		self::assertNotContains( 2, array_column( $this->database->rows, 'id' ) );
+		self::assertNotContains( 3, array_column( $this->database->rows, 'id' ) );
+		self::assertContains( 4, array_column( $this->database->rows, 'id' ) );
+
+		$count_index    = null;
+		$delivery_index = null;
+		$history_index  = null;
+		$aged_index     = null;
+		$over_index     = null;
+		$delete_count   = 0;
+		foreach ( $this->database->queries as $index => $query ) {
+			if ( str_contains( $query, "SELECT COUNT(*) AS total FROM `wp_ran_booster_deployment_attempts` FORCE INDEX (package_history) WHERE package_type >= '' FOR UPDATE" ) ) {
+				$count_index = $index;
+			}
+			if ( str_contains( $query, "WHERE provider = 'gh' AND delivery_id = 'delivery-cross-pkg-b' ORDER BY package_type, package_slug FOR UPDATE" ) ) {
+				$delivery_index = $index;
+			}
+			if ( str_contains( $query, "WHERE package_type = 'plugin' AND package_slug = 'cross-pkg-b' ORDER BY created_at ASC, id ASC FOR UPDATE" ) ) {
+				$history_index = $index;
+			}
+			if ( str_contains( $query, 'SELECT id FROM `wp_ran_booster_deployment_attempts` USE INDEX (PRIMARY)' ) && str_contains( $query, 'AND created_at <' ) ) {
+				$aged_index = $index;
+			}
+			if ( str_contains( $query, 'SELECT id FROM `wp_ran_booster_deployment_attempts` USE INDEX (PRIMARY)' ) && str_contains( $query, 'LIMIT 1 FOR UPDATE' ) ) {
+				$over_index = $index;
+			}
+			if ( str_starts_with( $query, 'DELETE FROM `wp_ran_booster_deployment_attempts`' ) ) {
+				++$delete_count;
+				self::assertStringContainsString( 'WHERE id IN (', $query );
+				self::assertStringNotContainsString( 'ORDER BY created_at', $query );
+			}
+		}
+
+		self::assertNotNull( $count_index );
+		self::assertNotNull( $delivery_index );
+		self::assertNotNull( $history_index );
+		self::assertNotNull( $aged_index );
+		self::assertNotNull( $over_index );
+		self::assertLessThan( $delivery_index, $count_index );
+		self::assertLessThan( $history_index, $delivery_index );
+		self::assertLessThan( $aged_index, $history_index );
+		self::assertLessThan( $over_index, $aged_index );
+		self::assertSame( 2, $delete_count );
+
+		// Manual single and batch admissions also acquire the table-wide package_history lock before per-package scans.
+		/** @param list<string> $queries */
+		$assert_manual_lock_order = static function ( array $queries, string $label ): void {
+			$m_count   = null;
+			$m_history = null;
+			$m_prune   = null;
+			foreach ( $queries as $index => $query ) {
+				if ( str_contains( $query, "SELECT COUNT(*) AS total FROM `wp_ran_booster_deployment_attempts` FORCE INDEX (package_history) WHERE package_type >= '' FOR UPDATE" ) ) {
+					$m_count = $index;
+				}
+				if ( str_contains( $query, 'ORDER BY created_at ASC, id ASC FOR UPDATE' ) ) {
+					$m_history = $index;
+				}
+				if ( str_contains( $query, 'SELECT id FROM `wp_ran_booster_deployment_attempts` USE INDEX (PRIMARY)' ) && null === $m_prune ) {
+					$m_prune = $index;
+				}
+			}
+			self::assertNotNull( $m_count, $label );
+			self::assertNotNull( $m_history, $label );
+			self::assertNotNull( $m_prune, $label );
+			self::assertLessThan( $m_history, $m_count, $label );
+			self::assertLessThan( $m_prune, $m_history, $label );
+		};
+
+		$this->database->queries = array();
+		$this->manual( 'manual-lock-order' );
+		$assert_manual_lock_order( $this->database->queries, 'manual_single' );
+
+		$this->database->queries = array();
+		$this->repository->admit_manual_batch( array( $this->manual_target( 'batch-lock-order' ) ) );
+		$assert_manual_lock_order( $this->database->queries, 'manual_batch' );
+	}
+
+	public function test_transaction_retries_pre_commit_innodb_deadlocks_without_retrying_commit_or_other_failures(): void {
+		// 1. Pre-commit wpdb-style 1213 deadlock on insert retries cleanly and succeeds on attempt 3 without double-logging.
+		$directory = sys_get_temp_dir() . '/ran-deadlock-log-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$capture = new \RAN\Logging\TemporaryDebugCapture( $directory . '/secrets.json', static fn (): int => time() );
+		$capture->start();
+		\RAN\Logging\BoosterLogger::configure_capture( $capture );
+		try {
+			$this->database->deadlock_inserts_remaining = 2;
+			$this->database->queries                    = array();
+
+			$attempt = $this->webhook( 'deadlock-retry', 'delivery-deadlock-retry' );
+
+			self::assertSame( DeploymentState::QUEUED, $attempt->get_state() );
+			self::assertCount( 1, $this->database->rows );
+			self::assertSame( 3, count( array_keys( $this->database->queries, 'START TRANSACTION', true ) ) );
+			self::assertSame( 2, count( array_keys( $this->database->queries, 'ROLLBACK', true ) ) );
+			self::assertSame( 1, count( array_keys( $this->database->queries, 'COMMIT', true ) ) );
+			self::assertCount( 1, $capture->snapshot()['entries'] );
+		} finally {
+			\RAN\Logging\BoosterLogger::configure_capture( null );
+			foreach ( array( '/ran-booster-debug.php', '/ran-booster-debug.php.lock' ) as $file ) {
+				if ( is_file( $directory . $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+					unlink( $directory . $file );
+				}
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+			rmdir( $directory );
+		}
+
+		// 2. Pre-commit thrown SQLSTATE 40001 / 1213 Throwable on UPDATE retries cleanly and succeeds on attempt 2.
+		$this->database->queries             = array();
+		$this->database->fail_query_contains = 'UPDATE `wp_ran_booster_deployment_attempts`';
+		$this->database->query_failure       = new \RuntimeException( 'SQLSTATE[40001]: Serialization failure: 1213 Deadlock found when trying to get lock', 40001 );
+		$claimed                             = $this->repository->claim_next();
+		self::assertNotNull( $claimed );
+		self::assertSame( DeploymentState::RUNNING, $claimed->get_state() );
+		self::assertSame( 2, count( array_keys( $this->database->queries, 'START TRANSACTION', true ) ) );
+		self::assertSame( 1, count( array_keys( $this->database->queries, 'ROLLBACK', true ) ) );
+		self::assertSame( 1, count( array_keys( $this->database->queries, 'COMMIT', true ) ) );
+
+		// 3. Exhausting all 4 pre-commit deadlock attempts fails closed.
+		$this->database->queries                    = array();
+		$this->database->deadlock_inserts_remaining = 4;
+		try {
+			$this->webhook( 'deadlock-exhausted', 'delivery-deadlock-exhausted' );
+			self::fail( 'Exhausted deadlock retries must fail closed.' );
+		} catch ( DeploymentStorageFailure $failure ) {
+			self::assertSame( DeploymentStorageFailure::unavailable()->getMessage(), $failure->getMessage() );
+			self::assertSame( 4, count( array_keys( $this->database->queries, 'START TRANSACTION', true ) ) );
+			self::assertSame( 4, count( array_keys( $this->database->queries, 'ROLLBACK', true ) ) );
+		}
+
+		// 4. Failures on COMMIT are NEVER retried even if last_error contains deadlock text.
+		$this->database->queries      = array();
+		$this->database->fail_commit  = true;
+		$this->database->before_query = function ( string $query ): void {
+			if ( 'COMMIT' === $query ) {
+				$this->database->last_error = 'Deadlock found when trying to get lock; try restarting transaction';
+			}
+		};
+		try {
+			$this->webhook( 'commit-no-retry', 'delivery-commit-no-retry' );
+			self::fail( 'Commit failures must never retry.' );
+		} catch ( DeploymentStorageFailure $failure ) {
+			self::assertSame( DeploymentStorageFailure::transaction_commit_failed()->getMessage(), $failure->getMessage() );
+			self::assertSame( 1, count( array_keys( $this->database->queries, 'START TRANSACTION', true ) ) );
+			self::assertSame( 1, count( array_keys( $this->database->queries, 'COMMIT', true ) ) );
+		} finally {
+			$this->database->fail_commit  = false;
+			$this->database->before_query = null;
+			$this->database->last_error   = '';
+		}
+
+		// 5. Non-deadlock persistence failures (including duplicate-key errors containing '1213') fail on attempt 1 without retrying.
+		$this->database->queries     = array();
+		$this->database->fail_insert = true;
+		$this->database->last_error  = "Duplicate entry 'delivery-1213' for key 'delivery'";
+		try {
+			$this->webhook( 'non-deadlock', 'delivery-1213' );
+			self::fail( 'Non-deadlock insert failure must not retry.' );
+		} catch ( DeploymentStorageFailure ) {
+			self::assertSame( 1, count( array_keys( $this->database->queries, 'START TRANSACTION', true ) ) );
+		} finally {
+			$this->database->fail_insert = false;
+			$this->database->last_error  = '';
+		}
+		$queued_for_dup = $this->webhook( 'dup-1213', 'delivery-1213-queued' );
+		self::assertSame( DeploymentState::QUEUED, $queued_for_dup->get_state() );
+		$this->database->queries             = array();
+		$this->database->fail_query_contains = 'UPDATE `wp_ran_booster_deployment_attempts`';
+		$this->database->query_failure       = new \RuntimeException( "Duplicate entry 'delivery-1213' for key 'delivery'" );
+		try {
+			$this->repository->claim_next();
+			self::fail( 'Duplicate-key error mentioning 1213 must not retry.' );
+		} catch ( \RuntimeException $exception ) {
+			self::assertStringContainsString( 'delivery-1213', $exception->getMessage() );
+			self::assertSame( 1, count( array_keys( $this->database->queries, 'START TRANSACTION', true ) ) );
+		} finally {
+			$this->database->fail_query_contains = null;
+			$this->database->query_failure       = null;
+		}
+	}
+
+	public function test_all_blocked_fresh_webhook_reserves_one_acknowledgement_row_while_replay_never_prunes(): void {
+		$this->seed_attempts( array_fill( 0, 199, DeploymentState::SUCCEEDED->value ) );
+		$running = $this->manual( 'blocked-cap' );
+		$this->repository->finish( $running->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_INTERRUPTED ) );
+		self::assertCount( 200, $this->database->rows );
+
+		// Fresh all-blocked webhook inserts 1 DELIVERY_ACK_TYPE row (pruning 1 terminal row) and queues 0 attempts.
+		$digest                  = hash( 'sha256', 'delivery-all-blocked-cap' );
+		$this->database->queries = array();
+		$first                   = $this->repository->admit_webhook_batch(
+			'gh',
+			'delivery-all-blocked-cap',
+			$digest,
+			array( $this->target( 'blocked-cap' ) )
+		);
+		self::assertSame( array(), $first );
+		self::assertCount( 200, $this->database->rows );
+		self::assertNotContains( 1, array_column( $this->database->rows, 'id' ) );
+		self::assertStringContainsString( 'DELETE FROM `wp_ran_booster_deployment_attempts` WHERE id IN (1)', implode( "\n", $this->database->queries ) );
+		$last_key = array_key_last( $this->database->rows );
+		self::assertNotNull( $last_key );
+		self::assertSame( 'delivery', $this->database->rows[ $last_key ]['package_type'] );
+
+		// Replace remaining terminal rows with protected queued rows; replay still succeeds with 0 pruning or exhaustion.
+		foreach ( $this->database->rows as &$row ) {
+			if ( 'succeeded' === $row['state'] && 'delivery' !== $row['package_type'] ) {
+				$row['state'] = 'queued';
+			}
+		}
+		unset( $row );
+		$this->database->queries = array();
+		$replay                  = $this->repository->admit_webhook_batch(
+			'gh',
+			'delivery-all-blocked-cap',
+			$digest,
+			array( $this->target( 'blocked-cap' ) )
+		);
+		self::assertSame( array(), $replay );
+		self::assertCount( 200, $this->database->rows );
+		self::assertStringNotContainsString( 'USE INDEX (PRIMARY)', implode( "\n", $this->database->queries ) );
+		self::assertStringNotContainsString( 'DELETE FROM', implode( "\n", $this->database->queries ) );
+	}
+
+	public function test_rapid_same_package_webhooks_run_sequentially_and_never_concurrently(): void {
+		$first  = $this->webhook( 'alpha', 'delivery-alpha-1' );
+		$second = $this->webhook( 'alpha', 'delivery-alpha-2' );
+
+		$claimed_first = $this->repository->claim_next();
+		self::assertNotNull( $claimed_first );
+		self::assertSame( $first->get_id(), $claimed_first->get_id() );
+		self::assertSame( DeploymentState::RUNNING, $claimed_first->get_state() );
+
+		// While the first attempt is running, the second stays queued and does not prompt cron.
+		self::assertNull( $this->repository->earliest_queued_at() );
+		self::assertNull( $this->repository->claim_next() );
+		self::assertSame( DeploymentState::QUEUED, $this->repository->find_exact( $second->get_id() )?->get_state() );
+
+		// Once the first finishes cleanly, the second becomes eligible and claimable.
+		$this->repository->finish( $claimed_first->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+		self::assertNotNull( $this->repository->earliest_queued_at() );
+
+		$claimed_second = $this->repository->claim_next();
+		self::assertNotNull( $claimed_second );
+		self::assertSame( $second->get_id(), $claimed_second->get_id() );
+		self::assertSame( DeploymentState::RUNNING, $claimed_second->get_state() );
+	}
+
+	public function test_concurrent_claim_transaction_rechecks_running_fence_after_hint_read(): void {
+		$first  = $this->webhook( 'alpha', 'delivery-alpha-1' );
+		$second = $this->webhook( 'alpha', 'delivery-alpha-2' );
+		$other  = $this->webhook( 'beta', 'delivery-beta-1' );
+
+		// Simulate another worker claiming $first after this worker already read its unlocked hints.
+		$raced                        = false;
+		$this->database->before_query = function ( string $query ) use ( &$raced ): void {
+			if ( ! $raced && 'START TRANSACTION' === $query ) {
+				$raced                            = true;
+				$this->database->rows[0]['state'] = DeploymentState::RUNNING->value;
+			}
+		};
+
+		try {
+			$claimed = $this->repository->claim_next();
+		} finally {
+			$this->database->before_query = null;
+		}
+
+		self::assertTrue( $raced );
+		self::assertNotNull( $claimed );
+		self::assertSame( $other->get_id(), $claimed->get_id() );
+		self::assertSame( DeploymentState::RUNNING, $this->repository->find_exact( $first->get_id() )?->get_state() );
+		self::assertSame( DeploymentState::QUEUED, $this->repository->find_exact( $second->get_id() )?->get_state() );
+		self::assertContains( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE', $this->database->queries );
+	}
+
+	public function test_blocked_package_does_not_starve_other_packages_or_other_package_types(): void {
+		$clock            = new DateTimeImmutable( '2026-07-19 00:00:00 UTC' );
+		$this->repository = new DeploymentAttemptRepository(
+			$this->database,
+			'wp_ran_booster_deployment_attempts',
+			static function () use ( &$clock ): DateTimeImmutable {
+				return $clock;
+			},
+			function ( int $length ): string {
+				return str_repeat( chr( $this->random_byte++ ), $length );
+			},
+			$this->database_lifecycle,
+			configured_max_attempt_rows: 200
+		);
+
+		$running = $this->webhook( 'shared', 'delivery-shared-1' );
+		self::assertNotNull( $this->repository->claim_next() );
+
+		$clock                = new DateTimeImmutable( '2026-07-19 00:01:00 UTC' );
+		$blocked_plugin_queue = $this->webhook( 'shared', 'delivery-shared-2' );
+
+		$clock                = new DateTimeImmutable( '2026-07-19 00:02:00 UTC' );
+		$unblocked_theme      = $this->webhook( 'shared', 'delivery-shared-theme', 'theme' );
+		$clock                = new DateTimeImmutable( '2026-07-19 00:03:00 UTC' );
+		$unblocked_other_plug = $this->webhook( 'other', 'delivery-other-1' );
+
+		// earliest_queued_at skips the plugin row blocked by running (00:01:00) and picks the unblocked theme (00:02:00).
+		self::assertSame( '2026-07-19 00:02:00', $this->repository->earliest_queued_at()?->format( 'Y-m-d H:i:s' ) );
+
+		$claimed_theme = $this->repository->claim_next();
+		self::assertNotNull( $claimed_theme );
+		self::assertSame( $unblocked_theme->get_id(), $claimed_theme->get_id() );
+
+		// With the theme now running and the plugin still running, the other plugin is next.
+		self::assertSame( '2026-07-19 00:03:00', $this->repository->earliest_queued_at()?->format( 'Y-m-d H:i:s' ) );
+		$claimed_other = $this->repository->claim_next();
+		self::assertNotNull( $claimed_other );
+		self::assertSame( $unblocked_other_plug->get_id(), $claimed_other->get_id() );
+
+		// Only the blocked plugin row remains queued, so neither wakeup nor claim proceeds.
+		self::assertNull( $this->repository->earliest_queued_at() );
+		self::assertNull( $this->repository->claim_next() );
+		self::assertSame( DeploymentState::QUEUED, $this->repository->find_exact( $blocked_plugin_queue->get_id() )?->get_state() );
+		self::assertSame( DeploymentState::RUNNING, $this->repository->find_exact( $running->get_id() )?->get_state() );
+	}
+
 	public function test_claim_transition_failure_rolls_back_its_state_change(): void {
 		$this->webhook( 'example' );
 		$this->database->zero_query_contains = 'UPDATE `wp_ran_booster_deployment_attempts`';
@@ -1902,7 +2508,13 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 					default => $this->repository->admit_webhook_batch( 'gh', 'delayed', str_repeat( 'd', 64 ), array( $webhook ) ),
 				};
 				self::fail( 'An old lifetime was admitted.' );
+			} catch ( DeploymentCheckFailure $failure ) {
+				self::assertSame( 'manual', $path );
+				self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $failure->outcome_code );
+				self::assertSame( array(), $this->database->rows );
+				self::assertContains( 'ROLLBACK', $this->database->queries );
 			} catch ( DeploymentStorageFailure ) {
+				self::assertNotSame( 'manual', $path );
 				self::assertSame( array(), $this->database->rows );
 				self::assertContains( 'ROLLBACK', $this->database->queries );
 			}
@@ -2092,7 +2704,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 
 			$activity_row = $this->database->activity_rows[1] ?? null;
 			self::assertIsArray( $activity_row );
-			self::assertSame( $activity_row['started_at'], $activity_row['sort_at'] );
+			self::assertGreaterThanOrEqual( (string) $activity_row['started_at'], (string) $activity_row['sort_at'] );
 			self::assertSame( '2026-03-08 02:33:00', $activity_row['deployment_resolved_at'] );
 			$facts = json_decode( (string) $activity_row['facts'], true );
 			self::assertIsArray( $facts );
@@ -2103,6 +2715,45 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			// phpcs:ignore WordPress.DateTime.RestrictedFunctions.timezone_change_date_default_timezone_set -- Restores the timezone after this isolation test.
 			date_default_timezone_set( $previous_timezone );
 		}
+	}
+
+	public function test_delayed_claim_updates_activity_sort_at_once_without_moving_started_at(): void {
+		$repo = new DeploymentAttemptRepository(
+			$this->database,
+			'wp_ran_booster_deployment_attempts',
+			database_lifecycle: $this->database_lifecycle,
+			activity: new ActivityStore( $this->database, 'wp_ran_booster_activity' )
+		);
+
+		$queued = $repo->admit_webhook_batch(
+			'gh',
+			'delivery-delayed-claim',
+			hash( 'sha256', 'delivery-delayed-claim' ),
+			array( $this->target( 'delayed-claim' ) )
+		)[0];
+		self::assertSame( 'queued', $this->database->activity_rows[0]['deployment_state'] );
+
+		// Simulate a 39-minute WP-Cron queue delay before the worker claims the row.
+		$this->database->activity_rows[0]['started_at'] = '2026-07-23 10:00:00';
+		$this->database->activity_rows[0]['sort_at']    = '2026-07-23 10:00:00';
+
+		$before_claim = gmdate( 'Y-m-d H:i:s' );
+		$claimed      = $repo->claim_next();
+		$after_claim  = gmdate( 'Y-m-d H:i:s' );
+
+		self::assertInstanceOf( DeploymentAttempt::class, $claimed );
+		self::assertSame( $queued->get_id(), $claimed->get_id() );
+		self::assertSame( 'running', $this->database->activity_rows[0]['deployment_state'] );
+		self::assertSame( '2026-07-23 10:00:00', $this->database->activity_rows[0]['started_at'] );
+		$claimed_sort_at = (string) $this->database->activity_rows[0]['sort_at'];
+		self::assertGreaterThanOrEqual( $before_claim, $claimed_sort_at );
+		self::assertLessThanOrEqual( $after_claim, $claimed_sort_at );
+
+		// Subsequent progress while already running must preserve the running-claim timestamp.
+		$this->database->activity_rows[0]['sort_at'] = '2026-07-23 10:39:00';
+		$repo->mark_mutation_started( $claimed->get_id(), new DateTimeImmutable( '2026-07-23 10:40:00 UTC' ) );
+		self::assertSame( '2026-07-23 10:00:00', $this->database->activity_rows[0]['started_at'] );
+		self::assertSame( '2026-07-23 10:39:00', $this->database->activity_rows[0]['sort_at'] );
 	}
 
 	private function assert_commit_checked(): void {
@@ -2116,12 +2767,13 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		return $this->repository->admit_and_claim_manual( 'install', 'plugin', 'gh', 'R_' . $slug, $this->request( $slug, false ), 'main', 'branch', 0 );
 	}
 
-	private function webhook( string $slug ): DeploymentAttempt {
+	private function webhook( string $slug, ?string $delivery_id = null, string $type = 'plugin' ): DeploymentAttempt {
+		$delivery = $delivery_id ?? 'delivery-' . $slug;
 		return $this->repository->admit_webhook_batch(
 			'gh',
-			'delivery-' . $slug,
-			hash( 'sha256', 'delivery-' . $slug ),
-			array( $this->target( $slug ) )
+			$delivery,
+			hash( 'sha256', $delivery ),
+			array( $this->target( $slug, $type ) )
 		)[0];
 	}
 

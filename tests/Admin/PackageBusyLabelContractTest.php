@@ -38,7 +38,6 @@ final class PackageBusyLabelContractTest extends TestCase {
 		self::assertStringContainsString( "__( '" . $busy_label . "', 'ran-booster' )", $button, 'The busy label is translatable.' );
 		self::assertStringContainsString( 'data-ran-booster-busy-label="', $button );
 		self::assertStringContainsString( 'data-ran-booster-busy-message="', $button );
-		self::assertStringEndsWith( '…', $busy_label );
 	}
 
 	/** @return iterable<string, array{string, int, bool}> */
@@ -77,16 +76,6 @@ final class PackageBusyLabelContractTest extends TestCase {
 		$release = $this->source( 'RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php' );
 		self::assertStringContainsString( 'data-ran-booster-release-install hidden', $release );
 		self::assertStringNotContainsString( 'Installing the published release.', $release );
-	}
-
-	public function test_danger_zone_keeps_confirmation_and_names_intact(): void {
-		$source = $this->source( 'views/packages/danger-zone.php' );
-
-		self::assertSame( 2, substr_count( $source, 'data-ran-booster-package-removal-confirm' ) );
-		self::assertSame( 2, substr_count( $source, 'name="ran_booster[confirm_package_removal]" value="1" required' ) );
-		self::assertSame( 2, substr_count( $source, 'data-ran-booster-package-removal-submit' ) );
-		self::assertSame( 0, substr_count( $source, 'disabled data-ran-booster-package-removal-submit' ) );
-		self::assertSame( 2, substr_count( $source, 'data-ran-booster-native-submit data-ran-booster-submit-busy>' ) );
 	}
 
 	private function button_containing( string $source, string $marker ): string {

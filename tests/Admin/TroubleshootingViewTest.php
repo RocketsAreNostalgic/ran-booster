@@ -14,7 +14,6 @@ use RAN\Admin\ProviderRepositoryRowsNormalizer;
 use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Deployment\DeploymentAttempt;
 
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once __DIR__ . '/WebhookManagement/Display/WebhookDisplayModelWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
@@ -27,6 +26,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 	define( 'ABSPATH', dirname( __DIR__ ) . '/fixtures/wordpress/' );
 }
 
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+
+/** Contracts for Troubleshooting and Activity server-rendered admin views. */
 final class TroubleshootingViewTest extends TestCase {
 
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
@@ -1700,6 +1702,212 @@ final class TroubleshootingViewTest extends TestCase {
 		}
 	}
 
+	public function test_activity_list_detail_and_notice_render_retry_at_and_bounded_cause_safely(): void {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Preserve the isolated request fixture.
+		$previous_get                            = $_GET;
+		$had_options                             = array_key_exists( 'ran_booster_activity_options', $GLOBALS );
+		$previous_options                        = $GLOBALS['ran_booster_activity_options'] ?? null;
+		$db                                      = new \RAN\Tests\Activity\ActivityConnection();
+		$journal                                 = new \RAN\Tests\Deployment\AttemptRepositoryDatabase();
+		$attempts                                = new \RAN\Deployment\DeploymentAttemptRepository( $journal, 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->createStub( \RAN\Storage\Database::class ) );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
+		$presenter                               = new \RAN\Admin\DeploymentAdminPresenter( attempts: $attempts, activity_store: new \RAN\Activity\ActivityStore( $db ) );
+		$troubleshooting_base                    = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
+		$future                                  = time() + 600;
+		$past                                    = time() - 600;
+		$base_record                             = array(
+			'id'               => 1,
+			'correlation'      => str_repeat( 'a', 32 ),
+			'provenance'       => 'core',
+			'operation'        => 'update',
+			'subject_type'     => 'plugin',
+			'subject_identity' => 'example/main.php',
+			'adoption_token'   => 'gh:R_example:00000000-0000-4000-8000-000000000001',
+			'status'           => 'failed',
+			'reason'           => 'provider_rate_limited',
+			'sort_at'          => '2026-12-11 19:00:00',
+			'provider'         => 'gh',
+		);
+		$base_facts                              = array(
+			'deployment_attempt_id'          => 17,
+			'deployment_package_slug'        => 'example',
+			'deployment_source'              => 'manual',
+			'deployment_state'               => 'failed',
+			'deployment_outcome'             => 'provider_rate_limited',
+			'deployment_mutation_started_at' => null,
+		);
+
+		try {
+			// 1. Future retry_at renders <time data-ran-booster-rate-limit="GitHub"> in list, detail, retained detail, and failure notice.
+			$journal->rows       = array( self::attempt_row( 'provider_rate_limited' ) );
+			$rate_limit_record   = array_replace( $base_record, array( 'facts' => wp_json_encode( $base_facts + array( 'retry_at' => $future ) ) ) );
+			$_GET                = array();
+			$db->read_results    = array( array(), array(), array( $rate_limit_record ) );
+			$deployment_activity = $presenter->activity();
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+			$index = (string) ob_get_clean();
+
+			$_GET                = array(
+				'attempt'   => '17',
+				'reference' => str_repeat( 'a', 32 ),
+			);
+			$db->read_results    = array( array( $rate_limit_record ) );
+			$deployment_activity = $presenter->activity();
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/detail.php';
+			$detail = (string) ob_get_clean();
+
+			// Pruned attempt row falls back to retained detail and preserves <time> rendering.
+			$journal->rows       = array();
+			$db->read_results    = array( array( $rate_limit_record ) );
+			$deployment_activity = $presenter->activity();
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/detail.php';
+			$retained_detail = (string) ob_get_clean();
+
+			$db->read_results = array( array( $rate_limit_record ) );
+			$notice           = $presenter->deployment_failure( 'provider_rate_limited', str_repeat( 'a', 32 ), 'update-plugin' );
+			self::assertIsArray( $notice );
+			$expected_time_tag = '<time datetime="' . gmdate( 'Y-m-d\TH:i:s\Z', $future ) . '" data-ran-booster-rate-limit="GitHub">';
+			foreach ( array( $index, $detail, $retained_detail, $notice['message']['message'] ) as $html ) {
+				self::assertStringContainsString( $expected_time_tag, $html );
+				self::assertStringNotContainsString( '&lt;time', $html );
+				self::assertStringNotContainsString( '<dt>Cause</dt>', $html );
+			}
+
+			// 2. Passed retry_at cleanly omits <time> and restores the unchanged base sentence.
+			$journal->rows       = array( self::attempt_row( 'provider_rate_limited' ) );
+			$past_record         = array_replace( $base_record, array( 'facts' => wp_json_encode( $base_facts + array( 'retry_at' => $past ) ) ) );
+			$_GET                = array();
+			$db->read_results    = array( array(), array(), array( $past_record ) );
+			$deployment_activity = $presenter->activity();
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+			$past_index = (string) ob_get_clean();
+			self::assertStringContainsString( 'The Git provider rate limit was reached.', $past_index );
+			self::assertStringNotContainsString( 'data-ran-booster-rate-limit', $past_index );
+
+			// 3. Closed updater branch_reason renders as a <code> Cause row in list and detail; notice keeps the outcome sentence.
+			$journal->rows       = array( self::attempt_row( 'upgrader_failed' ) );
+			$reason_record       = array_replace(
+				$base_record,
+				array(
+					'reason' => 'upgrader_failed',
+					'facts'  => wp_json_encode(
+						array_replace(
+							$base_facts,
+							array(
+								'deployment_outcome' => 'upgrader_failed',
+								'branch_reason'      => 'core_wordpress_failed',
+							)
+						)
+					),
+				)
+			);
+			$_GET                = array();
+			$db->read_results    = array( array(), array(), array( $reason_record ) );
+			$deployment_activity = $presenter->activity();
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+			$reason_index = (string) ob_get_clean();
+
+			$_GET                = array(
+				'attempt'   => '17',
+				'reference' => str_repeat( 'a', 32 ),
+			);
+			$db->read_results    = array( array( $reason_record ) );
+			$deployment_activity = $presenter->activity();
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/detail.php';
+			$reason_detail = (string) ob_get_clean();
+			foreach ( array( $reason_index, $reason_detail ) as $html ) {
+				self::assertSame( 1, substr_count( $html, '<dt>Cause</dt><dd><code>core_wordpress_failed</code></dd>' ) );
+			}
+			$db->read_results = array( array( $reason_record ) );
+			$reason_notice    = $presenter->deployment_failure( 'upgrader_failed', str_repeat( 'a', 32 ), 'update-plugin' );
+			self::assertIsArray( $reason_notice );
+			self::assertStringContainsString( 'WordPress could not complete the package update', $reason_notice['message']['message'] );
+			self::assertStringNotContainsString( 'core_wordpress_failed', $reason_notice['message']['message'] );
+
+			// 4. Cleanup-replaced outcome renders the real outcome's existing sentence as Cause in list and detail.
+			$journal->rows       = array( self::attempt_row( 'archive_cleanup_failed' ) );
+			$replaced_record     = array_replace(
+				$base_record,
+				array(
+					'reason' => 'archive_cleanup_failed',
+					'facts'  => wp_json_encode(
+						array_replace(
+							$base_facts,
+							array(
+								'deployment_outcome' => 'archive_cleanup_failed',
+								'branch_reason'      => 'cleanup_also_failed',
+								'replaced_outcome'   => 'upgrader_failed',
+							)
+						)
+					),
+				)
+			);
+			$_GET                = array();
+			$db->read_results    = array( array(), array(), array( $replaced_record ) );
+			$deployment_activity = $presenter->activity();
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+			$replaced_index = (string) ob_get_clean();
+
+			$_GET                = array(
+				'attempt'   => '17',
+				'reference' => str_repeat( 'a', 32 ),
+			);
+			$db->read_results    = array( array( $replaced_record ) );
+			$deployment_activity = $presenter->activity();
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/detail.php';
+			$replaced_detail = (string) ob_get_clean();
+			foreach ( array( $replaced_index, $replaced_detail ) as $html ) {
+				self::assertStringContainsString( '<dt>Cause</dt><dd>WordPress could not complete the package update', $html );
+				self::assertStringNotContainsString( '<code>cleanup_also_failed</code>', $html );
+			}
+
+			// 5. Untrusted/sentinel cause or non-core provenance omits the Cause row and leaks nothing.
+			foreach ( array(
+				array(
+					'provenance' => 'provider',
+					'facts'      => wp_json_encode( array_replace( $base_facts, array( 'branch_reason' => 'core_wordpress_failed' ) ) ),
+				),
+				array(
+					'provenance' => 'core',
+					'facts'      => wp_json_encode(
+						array_replace(
+							$base_facts,
+							array(
+								'branch_reason'    => '<script>sentinel-canary</script>',
+								'replaced_outcome' => 'Authorization: Bearer secret-canary',
+							)
+						)
+					),
+				),
+			) as $untrusted ) {
+				$bad_record          = array_replace( $reason_record, $untrusted );
+				$_GET                = array();
+				$db->read_results    = array( array(), array(), array( $bad_record ) );
+				$deployment_activity = $presenter->activity();
+				ob_start();
+				require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+				$bad_html = (string) ob_get_clean();
+				self::assertStringNotContainsString( '<dt>Cause</dt>', $bad_html );
+				self::assertStringNotContainsString( 'canary', $bad_html );
+			}
+		} finally {
+			$_GET = $previous_get;
+			if ( $had_options ) {
+				$GLOBALS['ran_booster_activity_options'] = $previous_options;
+			} else {
+				unset( $GLOBALS['ran_booster_activity_options'] );
+			}
+		}
+	}
+
 	public function test_deployment_activity_shows_the_recorded_failure_reason(): void {
 		$attempt             = DeploymentAttempt::from_database(
 			array(
@@ -1836,7 +2044,7 @@ final class TroubleshootingViewTest extends TestCase {
 
 		self::assertStringContainsString( '<td data-label="Activity">Blueprint export</td>', $html );
 		self::assertMatchesRegularExpression( '#<td class="ran-booster-attempt-row__package" data-label="Subject">\s*This site</td>#', $html );
-		self::assertStringContainsString( '<td class="ran-booster-attempt-row__source" data-label="Source">Booster</td>', $html );
+		self::assertStringContainsString( '<td class="ran-booster-attempt-row__source" data-label="Source">Booster Core</td>', $html );
 		self::assertStringContainsString( 'Blueprint exported.', $html );
 		foreach ( array(
 			'Plugins'     => '2',
@@ -1845,6 +2053,74 @@ final class TroubleshootingViewTest extends TestCase {
 		) as $label => $count ) {
 			self::assertMatchesRegularExpression( '#<dt>' . $label . '</dt>\s*<dd>' . $count . '</dd>#', $html );
 		}
+	}
+
+	public function test_activity_view_renders_adoption_release_install_and_blueprint_apply_labels_with_accessible_disclosures(): void {
+		$deployment_activity  = array(
+			'package_display_names' => array(
+				'plugin' => array(
+					'alpha/alpha.php' => 'Alpha Plugin',
+				),
+			),
+			'items'                 => array(
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '11',
+					'created_at'         => '2026-12-11 14:00:00',
+					'state'              => 'succeeded',
+					'provider_label'     => 'GitHub',
+					'package_type'       => 'plugin',
+					'subject_identity'   => 'alpha/alpha.php',
+					'provenance'         => 'core',
+					'operation'          => 'package.adopt',
+					'reason'             => 'package_adopted',
+					'message'            => 'Installed package adopted by Booster.',
+				),
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '12',
+					'created_at'         => '2026-12-11 14:01:00',
+					'state'              => 'succeeded',
+					'provider_label'     => 'GitHub',
+					'package_type'       => 'plugin',
+					'subject_identity'   => 'alpha/alpha.php',
+					'provenance'         => 'core',
+					'operation'          => 'package.install',
+					'reason'             => 'package_installed',
+					'message'            => 'Published release installed and managed by Booster.',
+				),
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '13',
+					'created_at'         => '2026-12-11 14:02:00',
+					'state'              => 'incomplete',
+					'provider_label'     => 'GitHub',
+					'package_type'       => 'theme',
+					'subject_identity'   => 'beta-theme',
+					'provenance'         => 'core',
+					'operation'          => 'blueprint.apply',
+					'stage'              => 'blueprint.verification_unconfirmed',
+					'reason'             => '',
+					'message'            => 'Booster could not confirm that the applied package matches the Blueprint.',
+				),
+			),
+		);
+		$troubleshooting_base = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( '<td data-label="Activity">Adopt package</td>', $html );
+		self::assertStringContainsString( '<td data-label="Activity">Install release</td>', $html );
+		self::assertStringContainsString( '<td data-label="Activity">Blueprint apply</td>', $html );
+		self::assertStringContainsString( 'Plugin: Alpha Plugin', $html );
+		self::assertStringContainsString( 'Theme: beta-theme', $html );
+		self::assertStringContainsString( '<dd>Recorded by Core</dd>', $html );
+		self::assertStringContainsString( '<dd>blueprint.verification_unconfirmed</dd>', $html );
+		self::assertStringContainsString( 'aria-label="View details: Plugin: Alpha Plugin, Adopt package,', $html );
+		self::assertStringContainsString( 'aria-label="View details: Plugin: Alpha Plugin, Install release,', $html );
+		self::assertStringContainsString( 'aria-label="View details: Theme: beta-theme, Blueprint apply,', $html );
 	}
 
 	/**
@@ -1970,10 +2246,96 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertSame( 3, $count );
 		$names = $matches[1];
 		self::assertCount( 3, array_unique( $names ) );
-		self::assertSame( 'View details: GitHub, Diagnostics run, 2026-11-10 22:51:20', $names[0] );
-		self::assertSame( 'View details: GitHub, Diagnostics run, 2026-11-10 22:49:02', $names[1] );
-		self::assertSame( 'View details: Plugin: example/example.php, Install, 2026-11-09 08:00:00', $names[2] );
+		self::assertSame( 'View details: GitHub, Diagnostics run, November 10, 2026 10:51 pm', $names[0] );
+		self::assertSame( 'View details: GitHub, Diagnostics run, November 10, 2026 10:49 pm', $names[1] );
+		self::assertSame( 'View details: Plugin: example/example.php, Install, November 9, 2026 8:00 am', $names[2] );
 		self::assertSame( 3, substr_count( $html, '>View details</summary>' ) );
+	}
+
+	/**
+	 * Two different add-on failure reports recorded in the same minute must carry
+	 * their validated add-on identifier and translated failure reason in row
+	 * context and disclosure accessible names so screen-reader controls stay distinct.
+	 */
+	public function test_addon_failure_reports_in_same_minute_have_distinct_disclosure_accessible_names(): void {
+		$deployment_activity  = array(
+			'items' => array(
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '21',
+					'created_at'         => '2026-11-10 22:51:10',
+					'state'              => 'failed',
+					'package_type'       => 'site',
+					'subject_identity'   => 'site',
+					'operation'          => 'addon.report',
+					'reason'             => 'addon.source_tables_missing',
+					'facts'              => '{"addon_slug":"wp-pusher-migrator","reason":"addon.source_tables_missing"}',
+				),
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '22',
+					'created_at'         => '2026-11-10 22:51:42',
+					'state'              => 'failed',
+					'package_type'       => 'site',
+					'subject_identity'   => 'site',
+					'operation'          => 'addon.report',
+					'reason'             => 'addon.source_read_failed',
+					'facts'              => '{"addon_slug":"wp-pusher-migrator","error_code":1146,"reason":"addon.source_read_failed"}',
+				),
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '23',
+					'created_at'         => '2026-11-10 22:51:50',
+					'state'              => 'failed',
+					'package_type'       => 'site',
+					'subject_identity'   => 'site',
+					'operation'          => 'addon.report',
+					'reason'             => 'addon.source_tables_missing',
+					'facts'              => '{"addon_slug":"other-first-party-addon","reason":"addon.source_tables_missing"}',
+				),
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '24',
+					'created_at'         => '2026-11-10 22:51:55',
+					'state'              => 'failed',
+					'package_type'       => 'site',
+					'subject_identity'   => 'site',
+					'operation'          => 'addon.report',
+					'reason'             => 'unlisted_raw_reason',
+					'facts'              => '{"addon_slug":"Bad <Slug>"}',
+				),
+			),
+		);
+		$troubleshooting_base = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+		$html = (string) ob_get_clean();
+
+		$count = preg_match_all( '/<summary aria-label="([^"]*)">View details<\/summary>/', $html, $matches );
+		self::assertSame( 4, $count );
+		$names = $matches[1];
+		self::assertCount( 4, array_unique( $names ) );
+		self::assertSame(
+			'View details: Add-on: wp-pusher-migrator, Add-on report: The add-on could not find the expected source plugin database tables., November 10, 2026 10:51 pm',
+			$names[0]
+		);
+		self::assertSame(
+			'View details: Add-on: wp-pusher-migrator, Add-on report: The add-on encountered a database error while reading source plugin records., November 10, 2026 10:51 pm',
+			$names[1]
+		);
+		self::assertSame(
+			'View details: Add-on: other-first-party-addon, Add-on report: The add-on could not find the expected source plugin database tables., November 10, 2026 10:51 pm',
+			$names[2]
+		);
+		self::assertSame(
+			'View details: This site, Add-on report, November 10, 2026 10:51 pm',
+			$names[3]
+		);
+		self::assertStringContainsString( 'Add-on: wp-pusher-migrator', $html );
+		self::assertStringContainsString( 'Add-on: other-first-party-addon', $html );
+		self::assertStringNotContainsString( 'Bad &lt;Slug&gt;', $html );
+		self::assertStringNotContainsString( 'Bad <Slug>', $html );
 	}
 
 	public function test_activity_subjects_keep_provider_and_repository_records_distinct(): void {
@@ -2078,7 +2440,7 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=ran-booster-github-example%2Fran-booster-github-example.php">Plugin: RAN Booster GitHub Example</a>', $html );
 		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-themes&amp;package=example-theme">Theme: Example Theme</a>', $html );
 		self::assertMatchesRegularExpression( '#<td class="ran-booster-attempt-row__package" data-label="Subject">\s*Plugin: deleted-plugin/deleted-plugin\.php\s*</td>#', $html );
-		self::assertStringContainsString( 'aria-label="View details: Plugin: RAN Booster GitHub Example, Release check, 2026-11-11 08:00:00"', $html );
+		self::assertStringContainsString( 'aria-label="View details: Plugin: RAN Booster GitHub Example, Release check, November 11, 2026 8:00 am"', $html );
 	}
 
 	public function test_activity_pagination_encodes_selected_package_json_before_escaping_urls(): void {
@@ -4184,19 +4546,28 @@ final class TroubleshootingViewTest extends TestCase {
 				'public_lookup_default' => true,
 				'usage'                 => array(
 					'available' => true,
-					'total'     => 2,
+					'total'     => 3,
 					'packages'  => array(
 						array(
-							'type'       => 'plugin',
-							'identifier' => 'example/example.php',
-							'installed'  => true,
-							'edit_url'   => 'admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
+							'type'         => 'plugin',
+							'identifier'   => 'example/example.php',
+							'display_name' => 'Example Plugin',
+							'installed'    => true,
+							'edit_url'     => 'admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
 						),
 						array(
-							'type'       => 'theme',
-							'identifier' => 'missing-theme',
-							'installed'  => false,
-							'edit_url'   => null,
+							'type'         => 'theme',
+							'identifier'   => 'example-theme',
+							'display_name' => 'Example Theme',
+							'installed'    => true,
+							'edit_url'     => 'admin.php?page=ran-booster-themes&package=example-theme',
+						),
+						array(
+							'type'         => 'theme',
+							'identifier'   => 'missing-theme',
+							'display_name' => 'missing-theme',
+							'installed'    => false,
+							'edit_url'     => null,
 						),
 					),
 				),
@@ -4214,7 +4585,7 @@ final class TroubleshootingViewTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertStringContainsString( '<details class="ran-booster-usage-disclosure">', $html );
-		self::assertStringContainsString( '<summary>2 packages</summary>', $html );
+		self::assertStringContainsString( '<summary>3 packages</summary>', $html );
 		self::assertStringNotContainsString( 'Back to Fixture overview', $html );
 		$this->assert_flat_profile_layout( $html );
 		self::assertStringContainsString( 'id="ran-booster-provider-profile-region"', $html );
@@ -4224,11 +4595,11 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'hx-target="#ran-booster-credential-validation-error-profile_one"', $html );
 		self::assertStringContainsString( 'id="ran-booster-credential-validation-error-profile_one"', $html );
 		self::assertStringContainsString( 'page=ran-booster-plugins&amp;package=example%2Fexample.php', $html );
-		self::assertStringContainsString( 'Theme: missing-theme', $html );
+		self::assertStringContainsString( 'page=ran-booster-themes&amp;package=example-theme', $html );
 		self::assertStringContainsString( '(not installed)', $html );
 		self::assertStringContainsString( 'ran-booster-open-delete-credential-modal', $html );
-		self::assertStringContainsString( 'data-usage-total="2"', $html );
-		self::assertStringContainsString( 'data-usage-listed="2"', $html );
+		self::assertStringContainsString( 'data-usage-total="3"', $html );
+		self::assertStringContainsString( 'data-usage-listed="3"', $html );
 		self::assertStringContainsString( 'data-usage-template="ran-booster-delete-credential-usage-0"', $html );
 		self::assertStringContainsString( 'data-public-lookup-default="1"', $html );
 		self::assertStringContainsString( 'data-credential-delete-modal', $html );
@@ -4236,9 +4607,10 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'name="ran_booster[action]" value="delete-access-profile"', $html );
 		self::assertStringContainsString( 'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:save-access-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"', $html );
 		self::assertStringContainsString( 'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:delete-access-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"', $html );
-		self::assertSame( 2, substr_count( $html, 'hx-target="#ran-booster-provider-profile-region"' ) );
-		self::assertSame( 2, substr_count( $html, 'hx-select="#ran-booster-provider-profile-region"' ) );
+		self::assertSame( 3, substr_count( $html, 'hx-target="#ran-booster-provider-profile-region"' ) );
+		self::assertSame( 3, substr_count( $html, 'hx-select="#ran-booster-provider-profile-region"' ) );
 		self::assertStringContainsString( 'data-ran-booster-error-target="#ran-booster-access-profile-error"', $html );
+		self::assertStringContainsString( 'data-ran-booster-error-target="#ran-booster-swap-access-profile-error"', $html );
 		self::assertStringContainsString( 'data-ran-booster-error-target="#ran-booster-delete-access-profile-error"', $html );
 		self::assertStringContainsString( 'core:save-access-profile', html_entity_decode( $html, ENT_QUOTES, 'UTF-8' ) );
 		self::assertStringContainsString( 'data-delete-credential-confirm>Delete</button>', $html );
@@ -4246,13 +4618,19 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'Connected packages', $html );
 		self::assertStringContainsString( 'ran-booster-delete-credential-package-list', $html );
 		self::assertMatchesRegularExpression(
-			'/<template id="ran-booster-delete-credential-usage-0">[\s\S]+<a class="ran-booster-delete-credential-package-link" href="admin\.php\?page=ran-booster-plugins&amp;package=example%2Fexample\.php">Plugin: example\/example\.php<\/a>/',
+			'/<template id="ran-booster-delete-credential-usage-0">[\s\S]+<a class="ran-booster-delete-credential-package-link" href="admin\.php\?page=ran-booster-plugins&amp;package=example%2Fexample\.php">Example Plugin<\/a>/',
 			$html
 		);
 		self::assertMatchesRegularExpression(
-			'/<template id="ran-booster-delete-credential-usage-0">[\s\S]+ran-booster-delete-credential-package-link--unavailable[\s\S]+Theme: missing-theme[\s\S]+\(not installed\)/',
+			'/<template id="ran-booster-delete-credential-usage-0">[\s\S]+<a class="ran-booster-delete-credential-package-link" href="admin\.php\?page=ran-booster-themes&amp;package=example-theme">Example Theme<\/a>/',
 			$html
 		);
+		self::assertMatchesRegularExpression(
+			'/<template id="ran-booster-delete-credential-usage-0">[\s\S]+ran-booster-delete-credential-package-link--unavailable">missing-theme \(not installed\)<\/span>/',
+			$html
+		);
+		self::assertStringNotContainsString( 'Plugin: example/example.php', $html );
+		self::assertStringNotContainsString( 'Theme: missing-theme', $html );
 		self::assertStringNotContainsString( 'Before deleting a credential', $html );
 		self::assertStringNotContainsString( 'Return here and delete the credential after its usage reaches zero.', $html );
 	}
@@ -4927,8 +5305,229 @@ final class TroubleshootingViewTest extends TestCase {
 			$html = (string) ob_get_clean();
 
 			$this->assert_flat_profile_layout( $html );
-			self::assertStringContainsString( 'credentials' === $provider_view ? 'No credentials match the current filters.' : 'No webhook secrets match the current filters.', $html );
+			self::assertStringContainsString(
+				'credentials' === $provider_view
+					? 'No credentials are saved for this Git provider. An expired credential with automatic removal enabled is deleted automatically; use Add credential to save a replacement.'
+					: 'No webhook secrets are saved for this Git provider. Use Add webhook secret to save one.',
+				$html
+			);
+			self::assertStringNotContainsString( 'No credentials match the current filters.', $html );
+			self::assertStringNotContainsString( 'No webhook secrets match the current filters.', $html );
 			self::assertStringContainsString( 'credentials' === $provider_view ? '>Add credential</a>' : '>Add webhook secret</a>', $html );
+
+			$provider_list_state['search'] = 'missing-token';
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/provider.php';
+			$filtered_html = (string) ob_get_clean();
+			self::assertStringContainsString( 'credentials' === $provider_view ? 'No credentials match the current filters.' : 'No webhook secrets match the current filters.', $filtered_html );
+			unset( $provider_list_state );
+		}
+	}
+
+	public function test_signing_secrets_view_explains_unsupported_provider_with_docs_link(): void {
+		$provider_view                        = 'signing-secrets';
+		$provider                             = $this->provider_without_optional_settings();
+		$provider['label']                    = 'Example Git';
+		$provider['capabilities']['webhooks'] = false;
+		$credential_profiles                  = array();
+		$webhook_profiles                     = array();
+		$provider_view_data                   = $this->provider_view_data( get_defined_vars() );
+		$provider_view_data['provider_has_webhook_settings'] = false;
+		$provider_view_data['has_webhook_settings']          = false;
+		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output.
+		extract( $provider_view_data );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-ran-booster-webhook-settings-unsupported', $html );
+		self::assertStringContainsString( 'Example Git does not support webhook secrets in Booster.', $html );
+		self::assertStringContainsString( 'tab=documentation#ran-booster-push-to-deploy', $html );
+		self::assertStringContainsString( '>Read Push-to-Deploy documentation</a>', $html );
+
+		// A webhook-capable provider with unavailable storage shows only the storage-recovery notice, never unsupported.
+		$provider['label']                                   = 'GitHub';
+		$provider['capabilities']['webhooks']                = true;
+		$provider['webhook_scopes']                          = $this->webhook_scopes();
+		$secrets_storage_unavailable                         = true;
+		$provider_view_data                                  = $this->provider_view_data( get_defined_vars() );
+		$provider_view_data['storage_unavailable']           = true;
+		$provider_view_data['provider_has_webhook_settings'] = true;
+		$provider_view_data['has_webhook_settings']          = false;
+		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output.
+		extract( $provider_view_data );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider.php';
+		$storage_blocked_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-ran-booster-provider-storage-notice', $storage_blocked_html );
+		self::assertStringNotContainsString( 'data-ran-booster-webhook-settings-unsupported', $storage_blocked_html );
+		self::assertStringNotContainsString( 'does not support webhook secrets in Booster.', $storage_blocked_html );
+	}
+
+	public function test_installation_panel_opens_paused_database_and_unavailable_inventory_with_ordered_steps(): void {
+		$troubleshooting_panel = 'installation';
+		$troubleshooting       = array(
+			'environment'       => array(
+				'WordPress' => '7.0',
+				'PHP'       => '8.3',
+				'Database'  => '5.7.44',
+			),
+			'storage'           => array(
+				'state'   => 'healthy',
+				'message' => 'Storage is ready.',
+			),
+			'database'          => array(
+				'state'                   => 'unsupported',
+				'schema_version'          => '15.0',
+				'expected_schema_version' => '16.0',
+				'message'                 => 'Database operations are paused because this database does not meet Booster’s storage requirements. Existing data was left unchanged.',
+				'steps'                   => array(
+					'Move or restore this site to MySQL 8.0 or newer or MariaDB 10.11 or newer with InnoDB available.',
+					'Open Diagnostics in Troubleshooting and run a check to confirm Database storage passes.',
+				),
+			),
+			'package_inventory' => array(
+				'state'   => 'incomplete',
+				'plugins' => null,
+				'themes'  => 0,
+				'message' => 'Managed package inventory is incomplete: 1 saved package record has invalid settings.',
+				'steps'   => array(
+					'Open Managed plugins and Managed themes to see which package list fails to load or reports invalid saved settings.',
+					'Repair or remove the invalid package record in Booster’s package table, or re-adopt the package after verifying its provider and repository.',
+				),
+			),
+			'components'        => array(),
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/troubleshooting.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'id="ran-booster-installation-database"', $html );
+		self::assertStringContainsString( 'id="ran-booster-installation-package-inventory"', $html );
+		self::assertSame( 2, substr_count( $html, 'data-ran-booster-ui-disclosure-fallback open>' ) );
+		self::assertStringContainsString( 'Database operations are paused', $html );
+		self::assertStringContainsString( 'Move or restore this site to MySQL 8.0 or newer', $html );
+		self::assertStringContainsString( 'tab=documentation#ran-booster-requirements', $html );
+		self::assertStringContainsString( '>Incomplete</span>', $html );
+		self::assertStringContainsString( 'Managed package inventory is incomplete: 1 saved package record has invalid settings.', $html );
+		self::assertStringContainsString( 'page=ran-booster-plugins', $html );
+		self::assertStringContainsString( 'page=ran-booster-themes', $html );
+		self::assertStringContainsString( 'panel=diagnostics', $html );
+	}
+
+	public function test_activity_detail_renders_retained_activity_after_attempt_journal_pruning(): void {
+		require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
+		require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Preserve the isolated request fixture.
+		$previous_get         = $_GET;
+		$previous_options     = $GLOBALS['ran_booster_activity_options'] ?? null;
+		$reference            = str_repeat( 'c', 32 );
+		$journal              = new \RAN\Tests\Deployment\AttemptRepositoryDatabase();
+		$attempts             = new \RAN\Deployment\DeploymentAttemptRepository( $journal, 'wp_ran_booster_deployment_attempts' );
+		$db                   = new \RAN\Tests\Activity\ActivityConnection();
+		$presenter            = new \RAN\Admin\DeploymentAdminPresenter( attempts: $attempts, activity_store: new \RAN\Activity\ActivityStore( $db ) );
+		$retained_record      = (object) array(
+			'id'               => 51,
+			'correlation'      => $reference,
+			'sort_at'          => '2026-09-01 10:00:05',
+			'started_at'       => '2026-09-01 10:00:00',
+			'completed_at'     => '2026-09-01 10:00:05',
+			'provider'         => 'gh',
+			'subject_type'     => 'plugin',
+			'subject_identity' => 'pruned-plugin/pruned-plugin.php',
+			'adoption_token'   => 'gh:R_pruned:00000000-0000-4000-8000-000000000001',
+			'context'          => '',
+			'context_key'      => hash( 'sha256', "plugin\0pruned-plugin/pruned-plugin.php\0gh:R_pruned:00000000-0000-4000-8000-000000000001\0" ),
+			'operation'        => 'update',
+			'purpose'          => null,
+			'provenance'       => 'core',
+			'actor'            => 0,
+			'status'           => 'failed',
+			'stage'            => 'completed',
+			'reason'           => 'provider_credential_rejected',
+			'message'          => '',
+			'remediation'      => '',
+			'facts'            => (string) wp_json_encode(
+				array(
+					'deployment_attempt_id'          => 88,
+					'deployment_package_slug'        => 'pruned-plugin',
+					'deployment_source'              => 'webhook',
+					'deployment_state'               => 'failed',
+					'deployment_requested_ref'       => 'main',
+					'deployment_resolved_ref'        => 'deadbeef',
+					'deployment_mutation_started_at' => null,
+					'deployment_finished_at'         => '2026-09-01 10:00:05',
+					'deployment_outcome'             => 'provider_credential_rejected',
+					'deployment_resolved_at'         => null,
+					'deployment_resolved_by'         => null,
+				)
+			),
+			'effect'           => 'none',
+		);
+		$troubleshooting_base = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
+
+		try {
+			$GLOBALS['ran_booster_activity_options'] = array(
+				\RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION,
+			);
+			$_GET                                    = array(
+				'attempt'   => '88',
+				'reference' => $reference,
+			);
+			$db->read_results                        = array( array( $retained_record ) );
+			$deployment_activity                     = $presenter->activity();
+
+			self::assertSame( 'detail', $deployment_activity['mode'] );
+			self::assertNull( $deployment_activity['detail'] ?? null );
+			self::assertIsArray( $deployment_activity['detail_record'] ?? null );
+			self::assertSame( 'pruned-plugin', $deployment_activity['detail_record']['package_slug'] );
+
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/detail.php';
+			$html = (string) ob_get_clean();
+
+			self::assertStringNotContainsString( 'That deployment record was not found.', $html );
+			self::assertStringContainsString( 'The Git provider rejected the selected credential. Replace or update it.', $html );
+			self::assertStringContainsString( 'pruned-plugin', $html );
+			self::assertStringContainsString( $reference, $html );
+			self::assertStringContainsString( 'Repository webhook', $html );
+			self::assertStringContainsString( '<code>deadbeef</code>', $html );
+			self::assertStringNotContainsString( 'ran-booster-resolve-needs-attention', $html );
+			self::assertStringNotContainsString( 'ran-booster-reconcile-deployment-worker', $html );
+
+			// A mismatched attempt ID must not disclose the retained Activity record.
+			$_GET                = array(
+				'attempt'   => '89',
+				'reference' => $reference,
+			);
+			$db->read_results    = array( array( $retained_record ) );
+			$deployment_activity = $presenter->activity();
+			self::assertArrayNotHasKey( 'detail_record', $deployment_activity );
+			self::assertFalse( $deployment_activity['unavailable'] );
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/detail.php';
+			self::assertStringContainsString( 'That deployment record was not found.', (string) ob_get_clean() );
+
+			// When the journal row is absent and Activity is unavailable, report unavailability rather than not found.
+			$_GET                = array(
+				'attempt'   => '88',
+				'reference' => $reference,
+			);
+			$db->read_results    = array( false );
+			$deployment_activity = $presenter->activity();
+			self::assertTrue( $deployment_activity['unavailable'] );
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/detail.php';
+			self::assertStringContainsString( 'Deployment activity is temporarily unavailable.', (string) ob_get_clean() );
+		} finally {
+			$_GET = $previous_get;
+			if ( null === $previous_options ) {
+				unset( $GLOBALS['ran_booster_activity_options'] );
+			} else {
+				$GLOBALS['ran_booster_activity_options'] = $previous_options;
+			}
 		}
 	}
 

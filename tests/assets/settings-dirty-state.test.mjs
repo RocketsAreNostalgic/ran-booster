@@ -1787,6 +1787,7 @@ test('startup keeps held General controls stable until activation completes', ()
 		'hide_github',
 		'self_update_discovery',
 		'branch_sources',
+		'deployment_failure_emails',
 	]) {
 		for (const target of [
 			'track',

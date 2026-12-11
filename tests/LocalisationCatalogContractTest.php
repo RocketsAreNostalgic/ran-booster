@@ -53,7 +53,7 @@ final class LocalisationCatalogContractTest extends TestCase {
 		$workflow = file_get_contents( dirname( __DIR__ ) . '/.github/workflows/quality.yml' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local catalogue contract.
 		$readme   = file_get_contents( dirname( __DIR__ ) . '/README.md' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local catalogue contract.
 		self::assertIsString( $workflow );
-		self::assertSame( 4, substr_count( $workflow, 'tools: composer:v2, wp-cli:2.12.0' ) );
+		self::assertSame( 5, substr_count( $workflow, 'tools: composer:v2, wp-cli:2.12.0' ) );
 		self::assertIsString( $readme );
 		self::assertStringContainsString( 'WP-CLI 2.12.0', $readme );
 	}

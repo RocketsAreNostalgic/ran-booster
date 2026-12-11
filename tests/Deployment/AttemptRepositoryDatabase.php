@@ -34,6 +34,7 @@ namespace {
 // phpcs:ignore Universal.Namespaces.OneDeclarationPerFile.MultipleFound, Universal.Namespaces.DisallowCurlyBraceSyntax.Forbidden -- The global WordPress doubles and namespaced database fake are loaded together by this fixture.
 namespace RAN\Tests\Deployment {
 
+	/** In-memory transactional double for deployment-attempt and management storage queries. */
 	// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed -- The fixture pairs WordPress function doubles with its database class for one isolated test environment.
 	final class AttemptRepositoryDatabase extends \RAN\Storage\SchemaConnection implements \RAN\Storage\DeploymentWriteConnection {
 
@@ -92,6 +93,7 @@ namespace RAN\Tests\Deployment {
 		public ?int $abort_authority_read          = null;
 		public int $authority_reads                = 0;
 		public bool $deadlock_next_management_lock = false;
+		public int $deadlock_inserts_remaining     = 0;
 		public int $automatic_rollbacks            = 0;
 		public bool $fail_commit                   = false;
 		public bool $fail_rollback                 = false;
@@ -142,6 +144,13 @@ namespace RAN\Tests\Deployment {
 				return 1;
 			}
 			++$this->insert_calls;
+			if ( $this->deadlock_inserts_remaining > 0 ) {
+				--$this->deadlock_inserts_remaining;
+				$this->rollback_snapshot();
+				++$this->automatic_rollbacks;
+				$this->last_error = 'Deadlock found when trying to get lock; try restarting transaction';
+				return false;
+			}
 			if ( $this->fail_insert || $this->insert_calls === $this->fail_insert_number ) {
 				return false;
 			}
@@ -234,7 +243,14 @@ namespace RAN\Tests\Deployment {
 					if ( $activity['correlation'] !== $matches[2] || 'incomplete' !== $activity['status'] ) {
 						continue;
 					}
-					preg_match_all( "/([a-z_]+) = (?:'((?:\\\\.|[^'])*)'|(NULL)|([0-9]+))/", $matches[1], $assignments, PREG_SET_ORDER );
+					$set_sql = $matches[1];
+					if ( preg_match( "/,\s*sort_at = CASE WHEN deployment_state = 'queued' THEN '([^']+)' ELSE sort_at END/", $set_sql, $case_match ) === 1 ) {
+						if ( 'queued' === ( $activity['deployment_state'] ?? null ) ) {
+							$activity['sort_at'] = stripslashes( $case_match[1] );
+						}
+						$set_sql = (string) preg_replace( "/,\s*sort_at = CASE WHEN deployment_state = 'queued' THEN '[^']+' ELSE sort_at END/", '', $set_sql, 1 );
+					}
+					preg_match_all( "/([a-z_]+) = (?:'((?:\\\\.|[^'])*)'|(NULL)|([0-9]+))/", $set_sql, $assignments, PREG_SET_ORDER );
 					foreach ( $assignments as $assignment ) {
 						$activity[ $assignment[1] ] = '' !== ( $assignment[3] ?? '' )
 							? null
@@ -315,19 +331,6 @@ namespace RAN\Tests\Deployment {
 				unset( $row );
 
 				return 0;
-			}
-			if ( preg_match( "/^DELETE FROM `[^`]+` WHERE \\(state IN \\('succeeded','failed'\\) OR \\(state = 'needs_attention' AND resolved_at IS NOT NULL AND resolved_by IS NOT NULL\\)\\) AND created_at < '([^']+)' ORDER BY created_at, id LIMIT 100$/", $query, $matches ) === 1 ) {
-				$cutoff = stripslashes( $matches[1] );
-				$aged   = array_filter(
-					$this->rows,
-					static fn ( array $row ): bool => $row['created_at'] < $cutoff
-						&& ( in_array( $row['state'], array( 'succeeded', 'failed' ), true )
-							|| ( 'needs_attention' === $row['state'] && null !== ( $row['resolved_at'] ?? null ) && null !== ( $row['resolved_by'] ?? null ) ) )
-				);
-				usort( $aged, static fn ( array $a, array $b ): int => array( $a['created_at'], $a['id'] ) <=> array( $b['created_at'], $b['id'] ) );
-				$ids        = array_column( array_slice( $aged, 0, 100 ), 'id' );
-				$this->rows = array_values( array_filter( $this->rows, static fn ( array $row ): bool => ! in_array( $row['id'], $ids, true ) ) );
-				return count( $ids );
 			}
 			if ( preg_match( "/^DELETE FROM `[^`]+` WHERE id IN \\(([\\d, ]+)\\) AND \\(state IN \\('succeeded','failed'\\) OR \\(state = 'needs_attention' AND resolved_at IS NOT NULL AND resolved_by IS NOT NULL\\)\\)$/", $query, $matches ) === 1 ) {
 				$ids     = array_map( 'intval', explode( ',', $matches[1] ) );
@@ -471,6 +474,18 @@ namespace RAN\Tests\Deployment {
 			}
 			if ( preg_match( "/^SELECT id FROM wp_ran_booster_activity WHERE correlation = '([a-f0-9]{32})'$/", $query, $match ) === 1 ) {
 				return array_map( static fn ( array $row ): object => (object) array( 'id' => $row['id'] ), array_values( array_filter( $this->activity_rows, static fn ( array $row ): bool => $row['correlation'] === $match[1] ) ) );
+			}
+			if ( preg_match( "/^SELECT LEFT\\(facts,4096\\) AS facts FROM wp_ran_booster_activity WHERE correlation = '([a-f0-9]{32})' AND status = 'incomplete' LIMIT 1$/", $query, $match ) === 1 ) {
+				$matching = array_values(
+					array_filter(
+						$this->activity_rows,
+						static fn ( array $row ): bool => $row['correlation'] === $match[1] && 'incomplete' === $row['status']
+					)
+				);
+				return array() === $matching ? array() : array( (object) array( 'facts' => substr( (string) ( $matching[0]['facts'] ?? '' ), 0, 4096 ) ) );
+			}
+			if ( str_contains( $query, 'FROM wp_ran_booster_activity AS activity WHERE' ) && str_contains( $query, 'ORDER BY activity.sort_at DESC,activity.id DESC LIMIT 101' ) ) {
+				return array_map( static fn ( array $row ): object => (object) $row, array_reverse( $this->activity_rows ) );
 			}
 			if ( 'SELECT id FROM wp_ran_booster_activity WHERE id = 0' === $query ) {
 				return array();
@@ -638,8 +653,32 @@ namespace RAN\Tests\Deployment {
 				return array_map( static fn ( array $row ): object => (object) $row, $rows );
 			}
 			if ( str_contains( $query, "WHERE provider = 'gh' AND (state = 'running' OR (state = 'needs_attention' AND (resolved_at IS NULL OR resolved_by IS NULL)))" ) ) {
-				$blocked = array_filter( $this->rows, static fn ( array $row ): bool => 'gh' === $row['provider'] && ( 'running' === $row['state'] || ( 'needs_attention' === $row['state'] && ( null === ( $row['resolved_at'] ?? null ) || null === ( $row['resolved_by'] ?? null ) ) ) ) );
+				$blocked = array_filter( $this->rows, static fn ( array $row ): bool => 'gh' === $row['provider'] && self::is_blocking_attempt( $row ) );
 				return array_map( static fn ( array $row ): object => (object) array( 'id' => $row['id'] ), array_slice( array_values( $blocked ), 0, 1 ) );
+			}
+			if ( str_contains( $query, "WHERE queued.state = 'queued'" )
+				&& str_contains( $query, 'AND NOT EXISTS' )
+				&& str_contains( $query, 'blocker.package_type = queued.package_type' )
+				&& str_contains( $query, 'blocker.package_slug = queued.package_slug' ) ) {
+				$blocked = array();
+				foreach ( $this->rows as $row ) {
+					if ( self::is_blocking_attempt( $row ) ) {
+						$blocked[ $row['package_type'] . "\0" . $row['package_slug'] ] = true;
+					}
+				}
+				$rows = array_values(
+					array_filter(
+						$this->rows,
+						static fn ( array $row ): bool => 'queued' === $row['state']
+							&& ! isset( $blocked[ $row['package_type'] . "\0" . $row['package_slug'] ] )
+					)
+				);
+				usort( $rows, static fn ( array $a, array $b ): int => array( $a['created_at'], $a['id'] ) <=> array( $b['created_at'], $b['id'] ) );
+				if ( preg_match( '/LIMIT (\d+)/', $query, $matches ) === 1 ) {
+					$rows = array_slice( $rows, 0, (int) $matches[1] );
+				}
+
+				return array_map( static fn ( array $row ): object => (object) $row, $rows );
 			}
 			$rows = $this->rows;
 			if ( preg_match( "/correlation_id = '([^']+)'/", $query, $matches ) === 1 ) {
@@ -664,6 +703,11 @@ namespace RAN\Tests\Deployment {
 			}
 			if ( str_contains( $query, "state = 'queued'" ) ) {
 				$rows = array_filter( $rows, static fn ( array $row ): bool => 'queued' === $row['state'] );
+			}
+			if ( str_contains( $query, "state = 'running' OR (state = 'needs_attention' AND (resolved_at IS NULL OR resolved_by IS NULL))" ) ) {
+				$rows = array_filter( $rows, self::is_blocking_attempt( ... ) );
+			} elseif ( str_contains( $query, "state = 'needs_attention' AND (resolved_at IS NULL OR resolved_by IS NULL)" ) ) {
+				$rows = array_filter( $rows, self::is_unresolved_needs_attention( ... ) );
 			}
 			if ( str_contains( $query, "state IN ('queued','running')" ) ) {
 				$rows = array_filter(
@@ -699,10 +743,14 @@ namespace RAN\Tests\Deployment {
 						&& stripslashes( $matches[2] ) === $row['package_slug']
 				);
 			}
+			if ( preg_match( "/created_at < '([^']+)'/", $query, $matches ) === 1 ) {
+				$cutoff = stripslashes( $matches[1] );
+				$rows   = array_filter( $rows, static fn ( array $row ): bool => $row['created_at'] < $cutoff );
+			}
 			if ( preg_match( '/id < (\d+)/', $query, $matches ) === 1 ) {
 				$rows = array_filter( $rows, static fn ( array $row ): bool => (int) $row['id'] < (int) $matches[1] );
 			}
-			if ( str_contains( $query, 'ORDER BY created_at, id' ) ) {
+			if ( str_contains( $query, 'ORDER BY created_at, id' ) || str_contains( $query, 'ORDER BY created_at ASC, id ASC' ) ) {
 				usort( $rows, static fn ( array $a, array $b ): int => array( $a['created_at'], $a['id'] ) <=> array( $b['created_at'], $b['id'] ) );
 			} elseif ( str_contains( $query, 'ORDER BY created_at DESC, id DESC' ) ) {
 				usort( $rows, static fn ( array $a, array $b ): int => array( $b['created_at'], $b['id'] ) <=> array( $a['created_at'], $a['id'] ) );
@@ -718,6 +766,17 @@ namespace RAN\Tests\Deployment {
 			}
 
 			return array_map( static fn ( array $row ): object => (object) $row, array_values( $rows ) );
+		}
+
+		/** @param array<string, mixed> $row */
+		private static function is_blocking_attempt( array $row ): bool {
+			return 'running' === $row['state'] || self::is_unresolved_needs_attention( $row );
+		}
+
+		/** @param array<string, mixed> $row */
+		private static function is_unresolved_needs_attention( array $row ): bool {
+			return 'needs_attention' === $row['state']
+				&& ( null === ( $row['resolved_at'] ?? null ) || null === ( $row['resolved_by'] ?? null ) );
 		}
 	}
 }

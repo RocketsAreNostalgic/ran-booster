@@ -73,24 +73,30 @@ final class GitHubSupplierNotice {
 		);
 	}
 
+	/** Whether this request will render a supplier-change or provider-conflict notice, without consuming the one-shot option. */
+	public function should_render(): bool {
+		if ( ! $this->can_render() ) {
+			return false;
+		}
+
+		return null !== $this->pending_supplier() || array() !== $this->providers->conflicted_providers();
+	}
+
 	/**
 	 * Print GitHub supplier transition notices and active non-GitHub provider conflict notices on scoped admin screens.
 	 */
 	public function render(): void {
-		if ( ! current_user_can( 'manage_options' ) || ! current_user_can( 'activate_plugins' ) || ! BoosterNoticeScope::allows() ) {
+		if ( ! $this->can_render() ) {
 			return;
 		}
-		$supplier = $this->providers->github_supplier();
+		$supplier = $this->pending_supplier();
 		if ( null !== $supplier ) {
-			$shown = get_option( self::OPTION, ProviderRegistry::GITHUB_BUNDLED );
-			if ( $shown !== $supplier ) {
-				$intent = in_array( $supplier, array( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT ), true ) ? 'warning' : 'info';
-				$this->print_notice( $intent, $this->sentence() ?? __( 'GitHub is provided by Booster again.', 'ran-booster' ) );
-				if ( ProviderRegistry::GITHUB_BUNDLED === $supplier ) {
-					delete_option( self::OPTION );
-				} else {
-					update_option( self::OPTION, $supplier, false );
-				}
+			$intent = in_array( $supplier, array( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT ), true ) ? 'warning' : 'info';
+			$this->print_notice( $intent, $this->sentence() ?? __( 'GitHub is provided by Booster again.', 'ran-booster' ) );
+			if ( ProviderRegistry::GITHUB_BUNDLED === $supplier ) {
+				delete_option( self::OPTION );
+			} else {
+				update_option( self::OPTION, $supplier, false );
 			}
 		}
 		foreach ( array_keys( $this->providers->conflicted_providers() ) as $provider_code ) {
@@ -107,6 +113,24 @@ final class GitHubSupplierNotice {
 			<p><?php echo esc_html( $message ); ?></p>
 		</div><?php NoticeIcon::print_intent( $intent ); ?></div>
 		<?php
+	}
+
+	private function can_render(): bool {
+		return ! ( function_exists( 'is_network_admin' ) && is_network_admin() )
+			&& current_user_can( 'manage_options' )
+			&& current_user_can( 'activate_plugins' )
+			&& BoosterNoticeScope::allows();
+	}
+
+	/** Return the supplier awaiting display on this request without mutating option state. */
+	private function pending_supplier(): ?string {
+		$supplier = $this->providers->github_supplier();
+		if ( null === $supplier ) {
+			return null;
+		}
+		$shown = get_option( self::OPTION, ProviderRegistry::GITHUB_BUNDLED );
+
+		return $shown === $supplier ? null : $supplier;
 	}
 
 	/** The plugin's name from its header, or its directory name when that is unavailable. */

@@ -20,6 +20,7 @@ use RAN\Storage\DeploymentWriteConnection;
 use RAN\Storage\DatabaseCompatibilityFailure;
 use RAN\Storage\DatabaseLifecycleFailure;
 use RAN\UpdaterSupport\V1\PackageDirectory;
+use RAN\WPBranchUpdater\V1\Runtime\AdmittedFailureReason;
 use Throwable;
 
 /**
@@ -33,10 +34,13 @@ final class DeploymentAttemptRepository {
 	public const DEFAULT_MAX_ATTEMPT_ROWS = 2000;
 	public const MAX_ATTEMPT_ROWS         = 100000;
 
-	private const MAX_HISTORY         = 100;
-	private const MAX_MANUAL_TARGETS  = 20;
-	private const MAX_WEBHOOK_TARGETS = 64;
-	private const DELIVERY_ACK_TYPE   = 'delivery';
+	private const MAX_HISTORY              = 100;
+	private const MAX_MANUAL_TARGETS       = 20;
+	private const MAX_WEBHOOK_TARGETS      = 64;
+	private const DELIVERY_ACK_TYPE        = 'delivery';
+	private const ISOLATION_SERIALIZABLE   = 'SERIALIZABLE';
+	private const ISOLATION_READ_COMMITTED = 'READ COMMITTED';
+	private const DEADLOCK_RETRY_LIMIT     = 4;
 
 	/** @var callable(): DateTimeImmutable */
 	private $clock;
@@ -85,16 +89,17 @@ final class DeploymentAttemptRepository {
 		$this->assert_safe_text( $requested_ref, 255 );
 		$this->assert_package_source( $package_source, $package_source_revision );
 
-		return $this->transaction(
+		$running = $this->transaction(
 			function () use ( $operation, $package_type, $provider, $provider_repository_id, $request, $requested_ref, $package_source, $package_source_revision ): DeploymentAttempt {
 				$this->lock_adoption( $operation, $package_type, $provider, $provider_repository_id, $request, $package_source, $package_source_revision, true );
-				$active = $this->active_package_attempt( $package_type, $request->package_slug );
+				$current_rows = $this->lock_attempt_capacity();
+				$active       = $this->active_package_attempt( $package_type, $request->package_slug );
 				if ( null !== $active ) {
 					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The failure stores a validated, whitelisted attempt projection; it does not render output.
 					throw DeploymentStorageFailure::contention( $active->safe_data() );
 				}
 
-				$this->reserve_capacity( 1 );
+				$this->prune_attempt_capacity( $current_rows, 1 );
 				$data          = $this->row_data(
 					'manual',
 					$operation,
@@ -111,12 +116,15 @@ final class DeploymentAttemptRepository {
 				$data['state'] = DeploymentState::RUNNING->value;
 				$running       = $this->insert_and_read( $data );
 				$this->record_activity_start( $running, 'deployment.running' );
-				BoosterLogger::log( 'attempt admitted (manual)', $running->log_context() + array( 'transition' => 'new->running' ) );
 
 				return $running;
 			},
-			true
+			self::ISOLATION_SERIALIZABLE,
+			retry_deadlock: true
 		);
+		BoosterLogger::log( 'attempt admitted (manual)', $running->log_context() + array( 'transition' => 'new->running' ) );
+
+		return $running;
 	}
 
 	/**
@@ -163,8 +171,9 @@ final class DeploymentAttemptRepository {
 				foreach ( $normalized as $target ) {
 					$this->lock_adoption( 'update', $target['package_type'], $target['provider'], $target['provider_repository_id'], $target['request'], $target['package_source'], $target['package_source_revision'] );
 				}
-				$admitted = array();
-				$busy     = array();
+				$current_rows = $this->lock_attempt_capacity();
+				$admitted     = array();
+				$busy         = array();
 
 				foreach ( $normalized as $target ) {
 					$request = $target['request'];
@@ -177,7 +186,7 @@ final class DeploymentAttemptRepository {
 					$admitted[] = $target;
 				}
 
-				$this->reserve_capacity( count( $admitted ) );
+				$this->prune_attempt_capacity( $current_rows, count( $admitted ) );
 				$attempts = array();
 				foreach ( $admitted as $target ) {
 					$request    = $target['request'];
@@ -204,7 +213,8 @@ final class DeploymentAttemptRepository {
 					'busy'     => $busy,
 				);
 			},
-			true
+			self::ISOLATION_SERIALIZABLE,
+			retry_deadlock: true
 		);
 
 		foreach ( $result['admitted'] as $attempt ) {
@@ -215,8 +225,17 @@ final class DeploymentAttemptRepository {
 	}
 
 	/**
+	 * Admit one authenticated webhook delivery atomically under SERIALIZABLE isolation.
+	 *
+	 * Skips targets halted in unresolved needs_attention while still queueing targets
+	 * behind a running attempt for sequential execution. Replays insert zero rows and
+	 * never prune or exhaust capacity; a fresh delivery whose targets are empty or all
+	 * skipped inserts one DELIVERY_ACK_TYPE row (reserving capacity for that single row)
+	 * so later replays remain idempotent even after operator resolution.
+	 *
 	 * @param list<array{operation: string, package_type: string, provider_repository_id: string, requested_ref: string, package_source: string, package_source_revision: int, request: DeploymentRequest}> $targets
 	 * @return list<DeploymentAttempt>
+	 * @throws DeploymentStorageFailure When input validation, delivery integrity, capacity, or storage fails.
 	 */
 	public function admit_webhook_batch( string $provider, string $delivery_id, string $delivery_digest, array $targets ): array {
 		RuntimeSupport::assert_managed_operations_allowed();
@@ -254,19 +273,20 @@ final class DeploymentAttemptRepository {
 		}
 		uasort( $normalized, static fn ( array $a, array $b ): int => array( $a['package_type'], $a['request']->installed_identifier ) <=> array( $b['package_type'], $b['request']->installed_identifier ) );
 
-		return $this->transaction(
+		$result = $this->transaction(
 			function () use ( $provider, $delivery_id, $delivery_digest, $normalized ): array {
 				foreach ( $normalized as $target ) {
 					$this->lock_adoption( $target['operation'], $target['package_type'], $provider, $target['provider_repository_id'], $target['request'], $target['package_source'], $target['package_source_revision'] );
 				}
-				$query    = $this->prepare(
+				$current_rows = $this->lock_attempt_capacity();
+				$query        = $this->prepare(
 					'SELECT * FROM %i WHERE provider = %s AND delivery_id = %s ORDER BY package_type, package_slug FOR UPDATE',
 					$this->table_name,
 					$provider,
 					$delivery_id
 				);
-				$rows     = $this->read_rows( $query );
-				$existing = array();
+				$rows         = $this->read_rows( $query );
+				$existing     = array();
 				foreach ( $rows as $row ) {
 					if ( ! hash_equals( $delivery_digest, (string) ( $row->delivery_digest ?? '' ) ) ) {
 						throw DeploymentStorageFailure::delivery_conflict();
@@ -281,18 +301,52 @@ final class DeploymentAttemptRepository {
 					$existing[ $key ] = $attempt;
 				}
 				if ( array() !== $rows ) {
-					return array_values( $existing );
+					return array(
+						'attempts' => array_values( $existing ),
+						'skipped'  => array(),
+						'replayed' => true,
+					);
 				}
-				if ( array() === $normalized ) {
-					$this->reserve_capacity( 1 );
+
+				$locked_keys = array_values( $normalized );
+				usort(
+					$locked_keys,
+					static fn ( array $a, array $b ): int => array( $a['package_type'], $a['request']->package_slug ) <=> array( $b['package_type'], $b['request']->package_slug )
+				);
+				$blocked_packages = array();
+				foreach ( $locked_keys as $target ) {
+					$history = $this->lock_package_history( $target['package_type'], $target['request']->package_slug );
+					foreach ( $history as $history_row ) {
+						if ( self::row_is_unresolved_needs_attention( $history_row ) ) {
+							$blocked_packages[ $target['package_type'] . "\0" . $target['request']->package_slug ] = true;
+							break;
+						}
+					}
+				}
+
+				$admissible = array();
+				$skipped    = array();
+				foreach ( $normalized as $key => $target ) {
+					if ( isset( $blocked_packages[ $key ] ) ) {
+						$skipped[] = $target;
+						continue;
+					}
+					$admissible[] = $target;
+				}
+				if ( array() === $admissible ) {
+					$this->prune_attempt_capacity( $current_rows, 1 );
 					$this->insert_delivery_acknowledgement( $provider, $delivery_id, $delivery_digest );
 
-					return array();
+					return array(
+						'attempts' => array(),
+						'skipped'  => $skipped,
+						'replayed' => false,
+					);
 				}
 
-				$this->reserve_capacity( count( $normalized ) );
+				$this->prune_attempt_capacity( $current_rows, count( $admissible ) );
 				$attempts = array();
-				foreach ( $normalized as $target ) {
+				foreach ( $admissible as $target ) {
 					$attempts[] = $this->insert_and_read(
 						$this->row_data(
 							'webhook',
@@ -310,20 +364,67 @@ final class DeploymentAttemptRepository {
 					);
 					$this->record_activity_start( $attempts[ array_key_last( $attempts ) ], 'deployment.queued' );
 				}
-				foreach ( $attempts as $attempt ) {
-					BoosterLogger::log( 'attempt queued (webhook)', $attempt->log_context() + array( 'transition' => 'new->queued' ) );
-				}
 
-				return $attempts;
+				return array(
+					'attempts' => $attempts,
+					'skipped'  => $skipped,
+					'replayed' => false,
+				);
 			},
-			true
+			self::ISOLATION_SERIALIZABLE,
+			retry_deadlock: true
 		);
+
+		if ( ! $result['replayed'] ) {
+			foreach ( $result['attempts'] as $attempt ) {
+				BoosterLogger::log( 'attempt queued (webhook)', $attempt->log_context() + array( 'transition' => 'new->queued' ) );
+			}
+			foreach ( $result['skipped'] as $target ) {
+				BoosterLogger::log(
+					'webhook target skipped (unresolved needs_attention)',
+					array(
+						'operation'               => $target['operation'],
+						'package_slug'            => $target['request']->package_slug,
+						'package_source'          => $target['package_source'],
+						'package_source_revision' => $target['package_source_revision'],
+						'package_type'            => $target['package_type'],
+						'provider'                => $provider,
+						'reason'                  => 'unresolved_needs_attention',
+						'source'                  => 'webhook',
+					)
+				);
+			}
+		}
+
+		return $result['attempts'];
 	}
+	/**
+	 * Claim the oldest eligible queued attempt atomically under SERIALIZABLE isolation.
+	 *
+	 * Skips packages that already have a running or unresolved needs_attention attempt
+	 * without starving queued work for other packages.
+	 */
 	public function claim_next(): ?DeploymentAttempt {
 		RuntimeSupport::assert_managed_operations_allowed();
 		$this->require_storage_support();
 		$this->write_connection();
-		$hints = $this->read_rows( $this->prepare( "SELECT * FROM %i WHERE state = 'queued' ORDER BY created_at, id", $this->table_name ) );
+		$hints = $this->read_rows(
+			$this->prepare(
+				"SELECT queued.*
+				FROM %i AS queued
+				WHERE queued.state = 'queued'
+					AND NOT EXISTS (
+						SELECT 1
+						FROM %i AS blocker
+						WHERE blocker.package_type = queued.package_type
+							AND blocker.package_slug = queued.package_slug
+							AND (blocker.state = 'running' OR (blocker.state = 'needs_attention' AND (blocker.resolved_at IS NULL OR blocker.resolved_by IS NULL)))
+					)
+				ORDER BY queued.created_at, queued.id",
+				$this->table_name,
+				$this->table_name
+			)
+		);
 		foreach ( $hints as $hint ) {
 			$queued  = DeploymentAttempt::from_database( $hint );
 			$claimed = $this->transaction(
@@ -337,7 +438,20 @@ final class DeploymentAttemptRepository {
 							throw $failure;
 						}
 					}
-					$row     = $this->locked_attempt_row( $queued->get_id() );
+					$history = $this->lock_package_history( $data['package_type'], $data['package_slug'] );
+					foreach ( $history as $history_row ) {
+						if ( self::row_blocks_claim( $history_row ) ) {
+							return null;
+						}
+					}
+					$row     = $this->require_locked_history_row(
+						$history,
+						$queued->get_id(),
+						array(
+							'package_type' => $data['package_type'],
+							'package_slug' => $data['package_slug'],
+						)
+					);
 					$current = DeploymentAttempt::from_database( $row );
 					if ( DeploymentState::QUEUED !== $current->get_state() ) {
 						return null;
@@ -346,9 +460,12 @@ final class DeploymentAttemptRepository {
 						throw DeploymentStorageFailure::inconsistent();
 					}
 					return $this->claim_locked_row( array( $row ) );
-				}
+				},
+				self::ISOLATION_SERIALIZABLE,
+				retry_deadlock: true
 			);
 			if ( null !== $claimed ) {
+				BoosterLogger::log( 'attempt claimed from queue', $claimed->log_context() + array( 'transition' => 'queued->running' ) );
 				return $claimed;
 			}
 		}
@@ -386,12 +503,33 @@ final class DeploymentAttemptRepository {
 			}
 		);
 	}
-	public function finish( int $attempt_id, DeploymentOutcome $outcome, ?DateTimeInterface $at = null, ?DeploymentAttempt $working_copy_observation = null ): DeploymentAttempt {
+	/**
+	 * Transition one running attempt to its terminal outcome, draining any queued
+	 * attempts for the same package when the outcome requires operator attention.
+	 */
+	public function finish( int $attempt_id, DeploymentOutcome $outcome, ?DateTimeInterface $at = null, ?DeploymentAttempt $working_copy_observation = null, ?AdmittedFailureReason $failure_reason = null ): DeploymentAttempt {
 		RuntimeSupport::assert_managed_operations_allowed();
 		$id           = $this->positive_id( $attempt_id );
 		$working_copy = false;
-		$attempt      = $this->transaction(
-			function () use ( $id, $outcome, $at, $working_copy_observation, &$working_copy ): DeploymentAttempt {
+		$drained      = array();
+		$package_hint = null;
+		if ( DeploymentState::NEEDS_ATTENTION === $outcome->get_state() ) {
+			$this->require_storage_support();
+			$this->write_connection();
+			$package_hint = $this->package_key_hint( $id );
+			if ( null === $package_hint ) {
+				throw DeploymentStorageFailure::unavailable();
+			}
+		}
+		$attempt = $this->transaction(
+			function () use ( $id, $outcome, $at, $working_copy_observation, $failure_reason, $package_hint, &$working_copy, &$drained ): DeploymentAttempt {
+				$working_copy = false;
+				$drained      = array();
+				$history      = null;
+				if ( null !== $package_hint ) {
+					$history = $this->lock_package_history( $package_hint['package_type'], $package_hint['package_slug'] );
+					$this->require_locked_history_row( $history, $id, $package_hint );
+				}
 				if ( null !== $working_copy_observation && $id === $working_copy_observation->get_id()
 					&& DeploymentOutcome::CODE_POLICY_BLOCKED === $outcome->get_code() ) {
 					// Optional refinement must not continue after an authority read aborts the transaction.
@@ -403,10 +541,11 @@ final class DeploymentAttemptRepository {
 					$working_copy = $working_copy && $locked->safe_data() === $observed
 						&& $locked->get_request()->to_json() === $working_copy_observation->get_request()->to_json();
 				}
-				$data = array(
+				$finished_at = $at ?? $this->now();
+				$data        = array(
 					'state'        => $outcome->get_state()->value,
 					'outcome_code' => $outcome->get_code(),
-					'finished_at'  => $this->time_string( $at ?? $this->now() ),
+					'finished_at'  => $this->time_string( $finished_at ),
 				);
 				if ( 1 !== $this->write_connection()->query( $this->update_query( $id, DeploymentState::RUNNING, $data ) ) ) {
 					throw DeploymentStorageFailure::unavailable();
@@ -423,9 +562,14 @@ final class DeploymentAttemptRepository {
 						)
 					) === $working_copy_observation->safe_data()
 					&& $attempt->get_request()->to_json() === $working_copy_observation->get_request()->to_json();
-				$this->record_activity_outcome( $attempt, $outcome, working_copy: $working_copy, source_code: DeploymentState::FAILED === $outcome->get_state() ? $outcome->get_provider_failure()?->source_code : null );
+				$extra_facts  = $this->terminal_failure_facts( $outcome, $finished_at, $working_copy, $failure_reason );
+				$this->record_activity_outcome( $attempt, $outcome, extra_facts: $extra_facts );
+				if ( null !== $history ) {
+					$drained = $this->drain_queued_history_rows( $history, $id, $data['finished_at'] );
+				}
 				return $attempt;
-			}
+			},
+			null !== $package_hint ? self::ISOLATION_READ_COMMITTED : null
 		);
 		BoosterLogger::log(
 			'attempt finished',
@@ -434,6 +578,7 @@ final class DeploymentAttemptRepository {
 				'outcome_code' => $outcome->get_code(),
 			) + ( $working_copy ? array( 'branch_refusal' => 'target_is_working_copy' ) : array() )
 		);
+		$this->log_drained_attempts( $drained );
 		return $attempt;
 	}
 	public function find_exact( int $attempt_id ): ?DeploymentAttempt {
@@ -483,8 +628,27 @@ final class DeploymentAttemptRepository {
 
 		return $found;
 	}
+	/**
+	 * Return the earliest UTC creation time among queued attempts not blocked by a
+	 * running or unresolved needs_attention attempt for the same package.
+	 */
 	public function earliest_queued_at(): ?DateTimeImmutable {
-		$query = $this->prepare( "SELECT created_at FROM %i WHERE state = 'queued' ORDER BY created_at, id LIMIT 1", $this->table_name );
+		$query = $this->prepare(
+			"SELECT queued.created_at
+			FROM %i AS queued
+			WHERE queued.state = 'queued'
+				AND NOT EXISTS (
+					SELECT 1
+					FROM %i AS blocker
+					WHERE blocker.package_type = queued.package_type
+						AND blocker.package_slug = queued.package_slug
+						AND (blocker.state = 'running' OR (blocker.state = 'needs_attention' AND (blocker.resolved_at IS NULL OR blocker.resolved_by IS NULL)))
+				)
+			ORDER BY queued.created_at, queued.id
+			LIMIT 1",
+			$this->table_name,
+			$this->table_name
+		);
 		$rows  = $this->read_rows( $query );
 		if ( array() === $rows ) {
 			return null;
@@ -780,15 +944,26 @@ final class DeploymentAttemptRepository {
 	}
 
 	/**
-	 * Reconcile after an administrator confirms the stop or the owning runner throws.
+	 * Reconcile after an administrator confirms the stop or the owning runner throws,
+	 * draining queued attempts for the same package when post-fence uncertainty requires attention.
 	 */
 	public function reconcile_confirmed_stopped( int $attempt_id, ?DateTimeInterface $at = null, bool $runner_throw = false ): DeploymentAttempt {
 		RuntimeSupport::assert_managed_operations_allowed();
 		$id = $this->positive_id( $attempt_id );
+		$this->require_storage_support();
+		$this->write_connection();
+		$package_hint = $this->package_key_hint( $id );
+		if ( null === $package_hint ) {
+			throw DeploymentStorageFailure::inconsistent();
+		}
+		$drained = array();
+		$outcome = null;
 
-		return $this->transaction(
-			function () use ( $id, $at, $runner_throw ): DeploymentAttempt {
-				$stored  = DeploymentAttempt::from_database( $this->locked_attempt_row( $id ) );
+		$attempt = $this->transaction(
+			function () use ( $id, $at, $runner_throw, $package_hint, &$drained, &$outcome ): DeploymentAttempt {
+				$drained = array();
+				$history = $this->lock_package_history( $package_hint['package_type'], $package_hint['package_slug'] );
+				$stored  = DeploymentAttempt::from_database( $this->require_locked_history_row( $history, $id, $package_hint ) );
 				$outcome = $stored->outcome_for_confirmed_stop();
 				$data    = array(
 					'state'        => $outcome->get_state()->value,
@@ -801,17 +976,31 @@ final class DeploymentAttemptRepository {
 				$attempt = $this->require_exact( $id );
 				$this->assert_attempt_data( $attempt, $data );
 				$this->record_activity_outcome( $attempt, $outcome, $runner_throw );
-				BoosterLogger::log(
-					'attempt reconciled as stopped',
-					$attempt->log_context() + array(
-						'transition'   => 'running->' . $outcome->get_state()->value,
-						'outcome_code' => $outcome->get_code(),
-					)
-				);
+				if ( DeploymentState::NEEDS_ATTENTION === $outcome->get_state() ) {
+					$drained = $this->drain_queued_history_rows( $history, $id, $data['finished_at'] );
+				}
 				return $attempt;
-			}
+			},
+			self::ISOLATION_READ_COMMITTED
 		);
+		if ( null !== $outcome ) {
+			BoosterLogger::log(
+				'attempt reconciled as stopped',
+				$attempt->log_context() + array(
+					'transition'   => 'running->' . $outcome->get_state()->value,
+					'outcome_code' => $outcome->get_code(),
+				)
+			);
+		}
+		$this->log_drained_attempts( $drained );
+
+		return $attempt;
 	}
+
+	/**
+	 * Record operator resolution for one needs_attention attempt and defensively drain
+	 * any pre-existing queued attempts for that package so Allow retry starts clean.
+	 */
 	public function resolve_needs_attention(
 		int $attempt_id,
 		string $correlation_id,
@@ -822,11 +1011,20 @@ final class DeploymentAttemptRepository {
 		$id = $this->positive_id( $attempt_id );
 		$this->assert_hex( $correlation_id, 32 );
 		$user_id = $this->positive_id( $resolved_by );
+		$this->require_storage_support();
+		$this->write_connection();
+		$package_hint = $this->package_key_hint( $id );
+		if ( null === $package_hint ) {
+			throw DeploymentStorageFailure::inconsistent();
+		}
+		$drained = array();
 
-		return $this->transaction(
-			function () use ( $id, $correlation_id, $user_id, $at ): DeploymentAttempt {
-				$row    = $this->locked_attempt_row( $id, $correlation_id );
-				$stored = DeploymentAttempt::from_database( $row );
+		$attempt = $this->transaction(
+			function () use ( $id, $correlation_id, $user_id, $at, $package_hint, &$drained ): DeploymentAttempt {
+				$drained = array();
+				$history = $this->lock_package_history( $package_hint['package_type'], $package_hint['package_slug'] );
+				$row     = $this->require_locked_history_row( $history, $id, $package_hint, $correlation_id );
+				$stored  = DeploymentAttempt::from_database( $row );
 				if ( ! $stored->requires_operator_resolution() ) {
 					throw DeploymentStorageFailure::inconsistent();
 				}
@@ -843,17 +1041,22 @@ final class DeploymentAttemptRepository {
 					throw DeploymentStorageFailure::inconsistent();
 				}
 				$this->require_activity_progress( $attempt, 'deployment.operator_reviewed' );
-				BoosterLogger::log(
-					'attempt operator resolution recorded',
-					$attempt->log_context() + array(
-						'resolved_by' => $user_id,
-						'transition'  => 'needs_attention->resolved',
-					)
-				);
+				$drained = $this->drain_queued_history_rows( $history, $id, $data['resolved_at'] );
 
 				return $attempt;
-			}
+			},
+			self::ISOLATION_READ_COMMITTED
 		);
+		BoosterLogger::log(
+			'attempt operator resolution recorded',
+			$attempt->log_context() + array(
+				'resolved_by' => $user_id,
+				'transition'  => 'needs_attention->resolved',
+			)
+		);
+		$this->log_drained_attempts( $drained );
+
+		return $attempt;
 	}
 
 	/** @param list<object> $rows */
@@ -874,7 +1077,6 @@ final class DeploymentAttemptRepository {
 			throw DeploymentStorageFailure::inconsistent();
 		}
 		$this->require_activity_progress( $running, 'deployment.running' );
-		BoosterLogger::log( 'attempt claimed from queue', $running->log_context() + array( 'transition' => 'queued->running' ) );
 
 		return $running;
 	}
@@ -964,25 +1166,64 @@ final class DeploymentAttemptRepository {
 		}
 	}
 
-	private function require_activity_progress( DeploymentAttempt $attempt, string $stage, bool $runner_throw = false ): void {
+	/**
+	 * Closed failure facts persisted alongside one failed or needs_attention deployment.
+	 * Updater free-text detail is deliberately excluded (#853, #854).
+	 *
+	 * @return array<string, int|string>
+	 */
+	private function terminal_failure_facts( DeploymentOutcome $outcome, DateTimeInterface $finished_at, bool $working_copy, ?AdmittedFailureReason $failure_reason ): array {
+		if ( DeploymentState::SUCCEEDED === $outcome->get_state() ) {
+			return array();
+		}
+		$facts = array();
+		if ( $working_copy ) {
+			$facts['branch_refusal'] = 'target_is_working_copy';
+		}
+		if ( DeploymentState::FAILED === $outcome->get_state() ) {
+			$provider_failure = $outcome->get_provider_failure();
+			if ( null !== $provider_failure?->source_code ) {
+				$facts['source_code'] = $provider_failure->source_code;
+			}
+			if ( DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED === $outcome->get_code() ) {
+				$retry_at = $provider_failure?->rate_limit( '', $finished_at->getTimestamp() )['retry_at'] ?? null;
+				if ( is_int( $retry_at ) && $retry_at > 0 ) {
+					$facts['retry_at'] = $retry_at;
+				}
+			}
+		}
+		if ( null !== $failure_reason ) {
+			$facts['branch_reason'] = $failure_reason->reason->value;
+			$primary                = $failure_reason->primary_outcome;
+			if ( null !== $primary && $primary !== $outcome->get_code() && DeploymentOutcome::is_valid_code( $primary ) ) {
+				$facts['replaced_outcome'] = $primary;
+			}
+		}
+
+		return $facts;
+	}
+
+	/** @param array<string, scalar|null> $extra_facts */
+	private function require_activity_progress( DeploymentAttempt $attempt, string $stage, bool $runner_throw = false, array $extra_facts = array() ): void {
 		if ( null !== $this->activity ) {
 			$correlation = $attempt->get_correlation_id();
-			if ( ! $this->activity->progress_by_correlation( $correlation, $stage, '', $this->activity_facts( $attempt, $runner_throw ) ) ) {
+			if ( ! $this->activity->progress_by_correlation( $correlation, $stage, '', $this->activity_facts( $attempt, $runner_throw ) + $extra_facts ) ) {
 				throw DeploymentStorageFailure::unavailable();
 			}
 		}
 	}
 
-	private function record_activity_outcome( DeploymentAttempt $attempt, DeploymentOutcome $outcome, bool $runner_throw = false, bool $working_copy = false, ?string $source_code = null ): void {
+	/** @param array<string, scalar|null> $extra_facts */
+	private function record_activity_outcome( DeploymentAttempt $attempt, DeploymentOutcome $outcome, bool $runner_throw = false, array $extra_facts = array() ): void {
 		if ( null === $this->activity ) {
 			return;
 		}
 		if ( DeploymentState::NEEDS_ATTENTION === $outcome->get_state() ) {
-			$this->require_activity_progress( $attempt, 'deployment.needs_attention', $runner_throw );
+			$this->require_activity_progress( $attempt, 'deployment.needs_attention', $runner_throw, $extra_facts );
 			return;
 		}
 		$status = DeploymentState::SUCCEEDED === $outcome->get_state() ? 'succeeded' : 'failed';
-		if ( ! $this->activity->complete_by_correlation( $attempt->get_correlation_id(), $status, $outcome->get_code(), $outcome->get_code(), facts: $this->activity_facts( $attempt, $runner_throw ) + ( $working_copy ? array( 'branch_refusal' => 'target_is_working_copy' ) : array() ) + ( null !== $source_code ? array( 'source_code' => $source_code ) : array() ) ) ) {
+		if ( ! $this->activity->complete_by_correlation( $attempt->get_correlation_id(), $status, $outcome->get_code(), $outcome->get_code(), facts: $this->activity_facts( $attempt, $runner_throw ) + $extra_facts ) ) {
 			throw DeploymentStorageFailure::unavailable();
 		}
 	}
@@ -1217,9 +1458,20 @@ final class DeploymentAttemptRepository {
 		if ( 'install' === $operation && ( null !== $request->adoption_token || null !== $request->installed_identifier ) ) {
 			throw DeploymentStorageFailure::invalid_record();
 		}
+		if ( 'update' === $operation && ( null === $request->adoption_token || null === $request->installed_identifier
+			|| ! AdoptionIdentity::matches( $request->adoption_token, $provider, $repository_id ) ) ) {
+			throw DeploymentStorageFailure::inconsistent();
+		}
 		if ( ! $this->adoption_matches( $operation, $type, $provider, $repository_id, $request, $source, $revision ) ) {
-			// An install fails here only when a managed row has its folder; admission names that cause, later re-checks stay generic.
-			throw $admitting && 'install' === $operation ? DeploymentStorageFailure::folder_managed() : DeploymentStorageFailure::inconsistent();
+			if ( $admitting && 'install' === $operation ) {
+				// An install fails here only when a managed row has its folder; admission names that cause, later re-checks stay generic.
+				throw DeploymentStorageFailure::folder_managed();
+			}
+			if ( $admitting && 'update' === $operation ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
+				throw new DeploymentCheckFailure( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, 'The managed package changed before the deployment was admitted.' );
+			}
+			throw DeploymentStorageFailure::inconsistent();
 		}
 	}
 
@@ -1241,7 +1493,7 @@ final class DeploymentAttemptRepository {
 			|| ! AdoptionIdentity::matches( $request->adoption_token, $provider, $repository_id ) ) {
 			return false;
 		}
-		$rows     = $this->read_rows(
+		$rows = $this->read_rows(
 			$this->prepare(
 				'SELECT * FROM %i WHERE package_type = %d AND package = %s AND CAST(package AS BINARY) = CAST(%s AS BINARY) LIMIT 2 FOR UPDATE',
 				ran_booster_table_name(),
@@ -1250,70 +1502,178 @@ final class DeploymentAttemptRepository {
 				$request->installed_identifier
 			)
 		);
-		$expected = array(
-			'package'                => $request->installed_identifier,
-			'adoption_token'         => $request->adoption_token,
-			'provider'               => $provider,
-			'provider_repository_id' => $repository_id,
-			'repository'             => $request->repository,
-			'branch'                 => $request->configured_branch,
-			'private'                => (int) $request->is_private,
-			'credential_id'          => $request->credential_id,
-			'subdirectory'           => $request->subdirectory,
-			'deployment_policy'      => $request->deployment_policy->value,
-			'source'                 => $source,
-			'source_revision'        => $revision,
-		);
-		if ( 1 !== count( $rows ) ) {
-			return false;
-		}
-		foreach ( $expected as $column => $value ) {
-			if ( ! property_exists( $rows[0], $column ) || ! $this->same_stored_value( $rows[0]->{$column}, $value ) ) {
-				return false;
-			}
-		}
-		return true;
-	}
-
-	private function active_package_attempt( string $package_type, string $package_slug ): ?DeploymentAttempt {
-		// Exception: package_slug = %s takes the table collation's case rule (WordPress's default ignores case) and keeps the
-		// package_history index for this FOR UPDATE lock; LOWER(package_slug) would scan and lock the whole history.
-		$query = $this->prepare(
-			"SELECT * FROM %i WHERE package_type = %s AND package_slug = %s AND (state IN ('queued','running') OR (state = 'needs_attention' AND resolved_at IS NULL AND resolved_by IS NULL)) ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE",
-			$this->table_name,
-			$package_type,
-			$package_slug
-		);
-		$rows  = $this->read_rows( $query );
 		if ( count( $rows ) > 1 ) {
 			throw DeploymentStorageFailure::inconsistent();
 		}
 
-		return isset( $rows[0] ) ? DeploymentAttempt::from_database( $rows[0] ) : null;
+		return 1 === count( $rows )
+			&& PackageSnapshotMatcher::matches_database_row( $rows[0], $provider, $repository_id, $request, $source, $revision );
 	}
 
-	private function reserve_capacity( int $incoming_rows ): void {
-		if ( 0 === $incoming_rows ) {
-			return;
-		}
-		if ( $incoming_rows < 0 || $incoming_rows > self::MAX_WEBHOOK_TARGETS ) {
-			throw DeploymentStorageFailure::invalid_record();
-		}
-		$policy = ActivityStore::retention_policy( $this->configured_max_attempt_rows );
-		$aged   = $this->write_connection()->query(
-			$this->prepare(
-				"DELETE FROM %i WHERE (state IN ('succeeded','failed') OR (state = 'needs_attention' AND resolved_at IS NOT NULL AND resolved_by IS NOT NULL)) AND created_at < %s ORDER BY created_at, id LIMIT 100",
-				$this->table_name,
-				$this->time_string( $this->now()->sub( new \DateInterval( 'P' . $policy['maximum_days'] . 'D' ) ) )
-			)
-		);
-		if ( ! is_int( $aged ) || $aged < 0 || $aged > 100 ) {
-			throw DeploymentStorageFailure::unavailable();
+	private function active_package_attempt( string $package_type, string $package_slug ): ?DeploymentAttempt {
+		foreach ( $this->lock_package_history( $package_type, $package_slug ) as $row ) {
+			if ( self::row_blocks_manual_admission( $row ) ) {
+				return DeploymentAttempt::from_database( $row );
+			}
 		}
 
+		return null;
+	}
+
+	/**
+	 * Read the immutable package key of an attempt before entering a locking transaction.
+	 *
+	 * @return array{package_type: string, package_slug: string}|null
+	 */
+	private function package_key_hint( int $attempt_id ): ?array {
+		$rows = $this->read_rows(
+			$this->prepare( 'SELECT package_type, package_slug FROM %i WHERE id = %d LIMIT 2', $this->table_name, $attempt_id )
+		);
+		if ( count( $rows ) > 1 ) {
+			throw DeploymentStorageFailure::inconsistent();
+		}
+		if ( array() === $rows ) {
+			return null;
+		}
+		$package_type = $rows[0]->package_type ?? null;
+		$package_slug = $rows[0]->package_slug ?? null;
+		if ( ! is_string( $package_type ) || ! is_string( $package_slug ) ) {
+			throw DeploymentStorageFailure::inconsistent();
+		}
+
+		return array(
+			'package_type' => $package_type,
+			'package_slug' => $package_slug,
+		);
+	}
+
+	/**
+	 * Acquire exclusive locks across one package's history via package_history in ascending order.
+	 *
+	 * Intentionally omits any state predicate so MySQL 8.0/8.4 and MariaDB 10.11 never switch to the
+	 * queue index and deadlock concurrent package-scoped transactions.
+	 *
+	 * @return list<object>
+	 */
+	private function lock_package_history( string $package_type, string $package_slug ): array {
+		// Exception: package_slug = %s follows the table collation and keeps the package_history index for this FOR UPDATE lock.
+		return $this->read_rows(
+			$this->prepare(
+				'SELECT * FROM %i WHERE package_type = %s AND package_slug = %s ORDER BY created_at ASC, id ASC FOR UPDATE',
+				$this->table_name,
+				$package_type,
+				$package_slug
+			)
+		);
+	}
+
+	/**
+	 * Locate and verify one locked attempt row inside its package-history lock slice.
+	 *
+	 * @param list<object>                                      $history
+	 * @param array{package_type: string, package_slug: string} $expected_package
+	 */
+	private function require_locked_history_row(
+		array $history,
+		int $attempt_id,
+		array $expected_package,
+		?string $correlation_id = null
+	): object {
+		$matched = array();
+		foreach ( $history as $row ) {
+			if ( ! is_numeric( $row->id ?? null ) || (int) $row->id !== $attempt_id ) {
+				continue;
+			}
+			if ( ( $row->package_type ?? null ) !== $expected_package['package_type']
+				|| ( $row->package_slug ?? null ) !== $expected_package['package_slug'] ) {
+				throw DeploymentStorageFailure::inconsistent();
+			}
+			if ( null !== $correlation_id
+				&& ( ! is_string( $row->correlation_id ?? null ) || ! hash_equals( $correlation_id, $row->correlation_id ) ) ) {
+				throw DeploymentStorageFailure::inconsistent();
+			}
+			$matched[] = $row;
+		}
+		if ( 1 !== count( $matched ) ) {
+			throw DeploymentStorageFailure::inconsistent();
+		}
+
+		return $matched[0];
+	}
+
+	private static function row_is_unresolved_needs_attention( object $row ): bool {
+		return DeploymentState::NEEDS_ATTENTION->value === ( $row->state ?? null )
+			&& ( null === ( $row->resolved_at ?? null ) || null === ( $row->resolved_by ?? null ) );
+	}
+
+	private static function row_blocks_claim( object $row ): bool {
+		return DeploymentState::RUNNING->value === ( $row->state ?? null )
+			|| self::row_is_unresolved_needs_attention( $row );
+	}
+
+	private static function row_blocks_manual_admission( object $row ): bool {
+		return DeploymentState::QUEUED->value === ( $row->state ?? null )
+			|| self::row_blocks_claim( $row );
+	}
+
+	/**
+	 * Drain already-locked queued attempts from one package history slice to a stale-event failure.
+	 *
+	 * @param list<object> $history
+	 * @return list<DeploymentAttempt>
+	 */
+	private function drain_queued_history_rows( array $history, int $exclude_attempt_id, string $finished_at ): array {
+		$outcome = DeploymentOutcome::from_code( DeploymentOutcome::CODE_STALE_EVENT );
+		$data    = array(
+			'state'        => $outcome->get_state()->value,
+			'outcome_code' => $outcome->get_code(),
+			'finished_at'  => $finished_at,
+		);
+		$drained = array();
+		foreach ( $history as $row ) {
+			if ( DeploymentState::QUEUED->value !== ( $row->state ?? null ) ) {
+				continue;
+			}
+			$queued = DeploymentAttempt::from_database( $row );
+			if ( $queued->get_id() === $exclude_attempt_id ) {
+				continue;
+			}
+			if ( 1 !== $this->write_connection()->query( $this->update_query( $queued->get_id(), DeploymentState::QUEUED, $data ) ) ) {
+				throw DeploymentStorageFailure::unavailable();
+			}
+			$failed = $this->require_exact( $queued->get_id() );
+			$this->assert_attempt_data( $failed, $data );
+			$this->record_activity_outcome( $failed, $outcome );
+			$drained[] = $failed;
+		}
+
+		return $drained;
+	}
+
+	/** @param list<DeploymentAttempt> $drained */
+	private function log_drained_attempts( array $drained ): void {
+		foreach ( $drained as $stale ) {
+			BoosterLogger::log(
+				'queued attempt drained (needs_attention)',
+				$stale->log_context() + array(
+					'transition'   => 'queued->failed',
+					'outcome_code' => DeploymentOutcome::CODE_STALE_EVENT,
+				)
+			);
+		}
+	}
+
+	/**
+	 * Acquire table-wide package_history-to-PRIMARY locks before delivery or per-package scans.
+	 *
+	 * Serializing admissions through this single package_history scan prevents AB-BA deadlocks
+	 * between concurrent admissions for different packages and between admissions and incident
+	 * transitions without touching the queue index.
+	 */
+	private function lock_attempt_capacity(): int {
 		$count_rows = $this->read_rows(
 			$this->prepare(
-				'SELECT COUNT(*) AS total FROM %i FOR UPDATE',
+				"SELECT COUNT(*) AS total FROM %i FORCE INDEX (package_history) WHERE package_type >= '' FOR UPDATE",
 				$this->table_name
 			)
 		);
@@ -1325,6 +1685,38 @@ final class DeploymentAttemptRepository {
 			throw DeploymentStorageFailure::inconsistent();
 		}
 
+		return $current_rows;
+	}
+
+	/**
+	 * Prune aged and overflow terminal rows and enforce row capacity after replay and fence checks.
+	 */
+	private function prune_attempt_capacity( int $current_rows, int $incoming_rows ): void {
+		if ( 0 === $incoming_rows ) {
+			return;
+		}
+		if ( $incoming_rows < 0 || $incoming_rows > self::MAX_WEBHOOK_TARGETS ) {
+			throw DeploymentStorageFailure::invalid_record();
+		}
+		$policy          = ActivityStore::retention_policy( $this->configured_max_attempt_rows );
+		$aged_candidates = $this->read_rows(
+			$this->prepare(
+				"SELECT id FROM %i USE INDEX (PRIMARY) WHERE (state IN ('succeeded','failed') OR (state = 'needs_attention' AND resolved_at IS NOT NULL AND resolved_by IS NOT NULL)) AND created_at < %s ORDER BY created_at, id LIMIT 100 FOR UPDATE",
+				$this->table_name,
+				$this->time_string( $this->now()->sub( new \DateInterval( 'P' . $policy['maximum_days'] . 'D' ) ) )
+			)
+		);
+		if ( count( $aged_candidates ) > 100 ) {
+			throw DeploymentStorageFailure::unavailable();
+		}
+		if ( array() !== $aged_candidates ) {
+			$this->delete_prunable_candidates( $aged_candidates );
+			$current_rows -= count( $aged_candidates );
+			if ( $current_rows < 0 ) {
+				throw DeploymentStorageFailure::inconsistent();
+			}
+		}
+
 		$maximum_rows = $this->retention_configuration_status()['maximum_rows'];
 		$prune_rows   = max( 0, $current_rows + $incoming_rows - $maximum_rows );
 		if ( 0 === $prune_rows ) {
@@ -1333,7 +1725,7 @@ final class DeploymentAttemptRepository {
 
 		$candidates = $this->read_rows(
 			$this->prepare(
-				"SELECT id FROM %i WHERE (state IN ('succeeded','failed') OR (state = 'needs_attention' AND resolved_at IS NOT NULL AND resolved_by IS NOT NULL)) ORDER BY created_at, id LIMIT %d FOR UPDATE",
+				"SELECT id FROM %i USE INDEX (PRIMARY) WHERE (state IN ('succeeded','failed') OR (state = 'needs_attention' AND resolved_at IS NOT NULL AND resolved_by IS NOT NULL)) ORDER BY created_at, id LIMIT %d FOR UPDATE",
 				$this->table_name,
 				$prune_rows
 			)
@@ -1342,6 +1734,15 @@ final class DeploymentAttemptRepository {
 			throw DeploymentStorageFailure::capacity_exhausted();
 		}
 
+		$this->delete_prunable_candidates( $candidates );
+	}
+
+	/**
+	 * Delete validated prunable attempt rows by primary key after locking package_history.
+	 *
+	 * @param list<object> $candidates
+	 */
+	private function delete_prunable_candidates( array $candidates ): void {
 		$ids = array();
 		foreach ( $candidates as $candidate ) {
 			$id = is_numeric( $candidate->id ?? null ) ? (int) $candidate->id : 0;
@@ -1361,61 +1762,144 @@ final class DeploymentAttemptRepository {
 	}
 
 	/**
+	 * Execute one session-checked transaction with bounded retry on pre-commit InnoDB 1213 deadlocks.
+	 *
+	 * Never retries after COMMIT is attempted or on non-deadlock persistence or domain failures.
+	 *
 	 * @template TResult
 	 * @param callable(): TResult $operation
 	 * @return TResult
 	 */
-	private function transaction( callable $operation, bool $serializable = false ): mixed {
+	private function transaction( callable $operation, ?string $isolation = null, bool $retry_deadlock = false ): mixed {
 		$this->require_storage_support();
-		$database = $this->write_connection();
-		// wpdb can reconnect and replay statements. Only the session that starts this transaction has its marker.
-		$marker = bin2hex( random_bytes( 16 ) );
-		$set    = $database->prepare( 'SET @ran_booster_deployment_session = %s', $marker );
-		$check  = $database->prepare( 'SELECT 1 WHERE @ran_booster_deployment_session = %s', $marker );
-		if ( false === $database->query( $set ) ) {
-			throw DeploymentStorageFailure::unavailable();
-		}
-		if ( $serializable && false === $database->query( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' ) ) {
-			throw DeploymentStorageFailure::unavailable();
-		}
-		if ( false === $database->query( 'START TRANSACTION' ) ) {
-			throw DeploymentStorageFailure::unavailable();
-		}
-		try {
-			try {
-				$session_ready = 1 === $database->query( $check );
-			} catch ( Throwable ) {
-				$session_ready = false;
-			}
-			if ( ! $session_ready ) {
+		$database     = $this->write_connection();
+		$max_attempts = $retry_deadlock ? self::DEADLOCK_RETRY_LIMIT : 1;
+		for ( $attempt_number = 1; $attempt_number <= $max_attempts; ++$attempt_number ) {
+			$this->clear_database_error( $database );
+			// wpdb can reconnect and replay statements. Only the session that starts this transaction has its marker.
+			$marker = bin2hex( random_bytes( 16 ) );
+			$set    = $database->prepare( 'SET @ran_booster_deployment_session = %s', $marker );
+			$check  = $database->prepare( 'SELECT 1 WHERE @ran_booster_deployment_session = %s', $marker );
+			if ( false === $database->query( $set ) ) {
 				throw DeploymentStorageFailure::unavailable();
 			}
-			$result = $operation();
-			if ( false === $database->query( 'COMMIT' ) ) {
+			if ( self::ISOLATION_SERIALIZABLE === $isolation && false === $database->query( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' ) ) {
+				throw DeploymentStorageFailure::unavailable();
+			}
+			if ( self::ISOLATION_READ_COMMITTED === $isolation && false === $database->query( 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED' ) ) {
+				throw DeploymentStorageFailure::unavailable();
+			}
+			if ( false === $database->query( 'START TRANSACTION' ) ) {
+				throw DeploymentStorageFailure::unavailable();
+			}
+			$commit_attempted = false;
+			try {
+				try {
+					$session_ready = 1 === $database->query( $check );
+				} catch ( Throwable ) {
+					$session_ready = false;
+				}
+				if ( ! $session_ready ) {
+					throw DeploymentStorageFailure::unavailable();
+				}
+				$result           = $operation();
+				$commit_attempted = true;
+				if ( false === $database->query( 'COMMIT' ) ) {
+					throw DeploymentStorageFailure::transaction_commit_failed();
+				}
+			} catch ( Throwable $exception ) {
+				$retryable_deadlock = $retry_deadlock
+					&& ! $commit_attempted
+					&& $attempt_number < $max_attempts
+					&& $this->is_retryable_deadlock( $exception, $database );
+				$this->activity?->settle_transaction( false );
+				try {
+					if ( false === $database->query( 'ROLLBACK' ) ) {
+						$retryable_deadlock = false;
+					}
+				} catch ( Throwable ) {
+					$retryable_deadlock = false;
+				}
+				if ( $retryable_deadlock ) {
+					usleep( random_int( 5000, 20000 ) );
+					continue;
+				}
+				throw $exception;
+			}
+
+			// COMMIT has returned. A failed check leaves the outcome uncertain even if the writes are already durable.
+			try {
+				$confirmed = 1 === $database->query( $check );
+			} catch ( Throwable ) {
+				$confirmed = false;
+			}
+			// Only a verified COMMIT announces the Activity outcomes this transaction stored.
+			$this->activity?->settle_transaction( $confirmed );
+			if ( ! $confirmed ) {
 				throw DeploymentStorageFailure::transaction_commit_failed();
 			}
-		} catch ( Throwable $exception ) {
-			$this->activity?->settle_transaction( false );
-			try {
-				$database->query( 'ROLLBACK' );
-			} catch ( Throwable ) {
-				unset( $database );
-			}
-			throw $exception;
+			return $result;
 		}
 
-		// COMMIT has returned. A failed check leaves the outcome uncertain even if the writes are already durable.
-		try {
-			$confirmed = 1 === $database->query( $check );
-		} catch ( Throwable ) {
-			$confirmed = false;
+		throw DeploymentStorageFailure::unavailable();
+	}
+
+	private function is_retryable_deadlock( Throwable $exception, \wpdb|DeploymentWriteConnection $database ): bool {
+		if ( $exception instanceof DeploymentStorageFailure ) {
+			if ( 0 !== $exception->getCode()
+				|| DeploymentStorageFailure::unavailable()->getMessage() !== $exception->getMessage() ) {
+				return false;
+			}
+
+			return self::is_deadlock_text( $this->read_database_error( $database ) );
 		}
-		// Only a verified COMMIT announces the Activity outcomes this transaction stored.
-		$this->activity?->settle_transaction( $confirmed );
-		if ( ! $confirmed ) {
-			throw DeploymentStorageFailure::transaction_commit_failed();
+		if ( $exception instanceof DeploymentCheckFailure
+			|| $exception instanceof DatabaseCompatibilityFailure
+			|| $exception instanceof DatabaseLifecycleFailure ) {
+			return false;
 		}
-		return $result;
+		if ( $exception instanceof \PDOException ) {
+			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Native PHP PDOException::$errorInfo property.
+			$error_info = $exception->errorInfo;
+			if ( is_array( $error_info ) ) {
+				$sqlstate    = $error_info[0] ?? null;
+				$driver_code = $error_info[1] ?? null;
+				if ( '40001' === $sqlstate || ( is_numeric( $driver_code ) && 1213 === (int) $driver_code ) ) {
+					return true;
+				}
+			}
+		}
+		$code = $exception->getCode();
+
+		return 1213 === $code
+			|| '40001' === $code
+			|| self::is_deadlock_text( $exception->getMessage() )
+			|| self::is_deadlock_text( $this->read_database_error( $database ) );
+	}
+
+	private static function is_deadlock_text( string $text ): bool {
+		return '' !== $text
+			&& ( false !== stripos( $text, 'deadlock found when trying to get lock' )
+				|| false !== stripos( $text, 'sqlstate[40001]' ) );
+	}
+
+	private function clear_database_error( object $database ): void {
+		if ( property_exists( $database, 'last_error' ) ) {
+			$database->last_error = '';
+		} elseif ( method_exists( $database, '__set' ) && is_callable( array( $database, '__set' ) ) ) {
+			$database->__set( 'last_error', '' );
+		}
+	}
+
+	private function read_database_error( object $database ): string {
+		if ( property_exists( $database, 'last_error' ) ) {
+			return (string) $database->last_error;
+		}
+		if ( method_exists( $database, '__get' ) && is_callable( array( $database, '__get' ) ) ) {
+			return (string) $database->__get( 'last_error' );
+		}
+
+		return '';
 	}
 
 	/** @param array<string, int|string|null> $expected */

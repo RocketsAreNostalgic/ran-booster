@@ -6,19 +6,22 @@ namespace RAN\Tests\AddOn;
 
 	require_once __DIR__ . '/../Support/WPError.php';
 	require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
-	require_once __DIR__ . '/../Support/PackageOperationGlobalWordPressFunctions.php';
+	require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 	require_once __DIR__ . '/../Deployment/PackageMutationGuardWordPressFunctions.php';
-	require_once __DIR__ . '/../Logging/LoggingWordPressFunctions.php';
+	require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 	require_once __DIR__ . '/../Portability/WpPusherCoexistenceWordPressFunctions.php';
-	require_once __DIR__ . '/../Support/ProspectiveReleaseFacadeWordPressFunctions.php';
+	require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 	require_once __DIR__ . '/../Settings/GeneralPreferenceStoreWordPressFunctions.php';
 	require_once __DIR__ . '/../fixtures/ran-booster-release-capability-provider/src/Providers.php';
 	require_once __DIR__ . '/../Support/PackageInstalledActionRecorder.php';
+	require_once __DIR__ . '/../Activity/ActivityConnection.php';
+	require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
 
 	use PHPUnit\Framework\Attributes\DataProvider;
 	use PHPUnit\Framework\Attributes\PreserveGlobalState;
 	use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 	use PHPUnit\Framework\TestCase;
+	use RAN\Activity\ActivityStore;
 	use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 	use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
 	use RAN\Admin\PackageRepositoryRequestResolver;
@@ -658,20 +661,28 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			array(
 				'candidates'       => array(
 					array(
-						'release_id'           => '52',
-						'tag'                  => 'v2.0.0-beta.2',
-						'version'              => '2.0.0-beta.2',
-						'prerelease'           => true,
-						'published_at'         => '2026-07-28T08:00:00Z',
-						'expected_asset_names' => array( 'example-2.0.0-beta.2.zip' ),
+						'release_id'            => '52',
+						'tag'                   => 'v2.0.0-beta.2',
+						'version'               => '2.0.0-beta.2',
+						'prerelease'            => true,
+						'published_at'          => '2026-07-28T08:00:00Z',
+						'expected_asset_names'  => array( 'example-2.0.0-beta.2.zip' ),
+						'artifact_identity'     => '',
+						'artifact_sha256'       => '',
+						'publication_immutable' => null,
+						'provenance_verified'   => null,
 					),
 					array(
-						'release_id'           => '42',
-						'tag'                  => 'v1.2.3',
-						'version'              => '1.2.3',
-						'prerelease'           => false,
-						'published_at'         => '2026-07-27T08:00:00Z',
-						'expected_asset_names' => array( 'example-1.2.3.zip' ),
+						'release_id'            => '42',
+						'tag'                   => 'v1.2.3',
+						'version'               => '1.2.3',
+						'prerelease'            => false,
+						'published_at'          => '2026-07-27T08:00:00Z',
+						'expected_asset_names'  => array( 'example-1.2.3.zip' ),
+						'artifact_identity'     => '',
+						'artifact_sha256'       => '',
+						'publication_immutable' => null,
+						'provenance_verified'   => null,
 					),
 				),
 				'channel'          => 'prerelease',
@@ -802,7 +813,6 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 	}
 
 	public function test_an_anonymous_rate_limit_with_a_retry_time_pauses_the_next_anonymous_listing(): void {
-		require_once __DIR__ . '/../Internal/AnonymousLookupCooldownWordPressFunctions.php';
 		$GLOBALS['ran_booster_cooldown_transients'] = array();
 		try {
 			$provider = new ProspectiveRepositoryProvider( candidate_list: new RepositoryReleaseReadUnavailable( 'listing-failure', 0, null, new ProviderFailure( 'rate_limited', 429, 3540 ) ) );
@@ -835,7 +845,6 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 	}
 
 	public function test_a_rate_limited_anonymous_repository_resolution_names_the_provider_and_pauses_lookups(): void {
-		require_once __DIR__ . '/../Internal/AnonymousLookupCooldownWordPressFunctions.php';
 		$GLOBALS['ran_booster_cooldown_transients'] = array();
 		try {
 			$provider = new ProspectiveRepositoryProvider( resolve_failure: new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 3540 ) ) );
@@ -2395,6 +2404,46 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		self::assertSame( 1, $lock->release_calls );
 	}
 
+	public function test_active_maintenance_refuses_prospective_install_before_and_during_handoff(): void {
+		foreach ( array( false, true ) as $during_handoff ) {
+			$maintenance = sys_get_temp_dir() . '/ran-booster-prospective-maint-' . bin2hex( random_bytes( 6 ) );
+			if ( ! $during_handoff ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable maintenance fixture owned by this test.
+				file_put_contents( $maintenance, '<?php $upgrading = time();' );
+			}
+			try {
+				$plugins  = new ProspectivePluginRepository();
+				$executor = new ProspectiveExecutor();
+				$lock     = new ProspectiveUpdaterLock();
+				$facade   = $this->facade( $plugins, $executor, updater_lock: $lock, maintenance_path: $maintenance );
+				$this->set_ready_release();
+				self::assertNotNull( $this->acquisition );
+				if ( $during_handoff ) {
+					$this->acquisition->on_handoff = static function () use ( $maintenance ): void {
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Simulate a maintenance file created during foreign handoff.
+						file_put_contents( $maintenance, '<?php $upgrading = time();' );
+					};
+				}
+
+				$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+
+				self::assertFalse( $result->successful() );
+				self::assertSame( 'operation_in_progress', $result->code() );
+				self::assertSame( $during_handoff ? 1 : 0, $this->acquisition->handoff_calls );
+				self::assertSame( 0, $executor->install_calls );
+				self::assertSame( 0, $plugins->adoption_calls );
+				self::assertSame( 1, $lock->release_calls );
+				self::assertFileDoesNotExist( (string) $this->artifact_path );
+				self::assertContains( '[ran-booster] prospective release install refused {"step":"prospective_release_admission","operation":"plugin","outcome_code":"operation_in_progress","event":"maintenance_active"}', $this->captured_log_lines() );
+			} finally {
+				if ( file_exists( $maintenance ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the disposable maintenance fixture owned by this test.
+					unlink( $maintenance );
+				}
+			}
+		}
+	}
+
 	/** A partial write that ends in a throw still clears the cache, so the rest of the request reads the disk. */
 	public function test_the_package_cache_is_cleared_when_the_executor_throws(): void {
 		$plugins              = new ProspectivePluginRepository();
@@ -2516,7 +2565,9 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		?\Closure $destination_exists = null,
 		bool $attempt_check = true,
 		?\Closure $connect_facts = null,
-		?\Closure $update_record = null
+		?\Closure $update_record = null,
+		?string $maintenance_path = null,
+		?ActivityStore $activity = null
 	): NativeProspectiveReleaseFacade {
 		$providers         = null === $provider
 			? array( new ProspectiveRepositoryProvider() )
@@ -2541,7 +2592,9 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			$attempt_check ? ( $unresolved_attempt ?? static fn (): bool => false ) : null,
 			$destination_exists ?? static fn (): bool => false,
 			$connect_facts,
-			$update_record
+			$update_record,
+			$maintenance_path,
+			$activity
 		);
 	}
 
@@ -3434,6 +3487,194 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		self::assertSame( PackageSource::RELEASE_ASSET, $plugins->adopted_package->get_source() );
 		self::assertSame( 1, $plugins->adopted_package->get_source_revision() );
 		self::assertCount( 0, Recorder::fired(), 'Working-copy link-only must not fire PackageInstalledAction.' );
+	}
+
+	public function test_prospective_release_install_records_one_package_aware_activity_row_and_classifies_failures(): void {
+		$connection                              = new \RAN\Tests\Activity\ActivityConnection();
+		$activity                                = new ActivityStore( $connection );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		try {
+			// 1. Fresh install succeeds: one package.install row, zero duplicate adoption rows.
+			$plugins  = new ProspectivePluginRepository();
+			$executor = new ProspectiveExecutor();
+			$facade   = $this->facade( $plugins, $executor, activity: $activity );
+			$this->set_ready_release();
+			$installed = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			self::assertTrue( $installed->successful() );
+			self::assertSame( 'installed', $installed->code() );
+
+			// 2. Installed-but-unmanaged records unconfirmed incomplete stage.
+			$partial_plugins                  = new ProspectivePluginRepository();
+			$partial_plugins->adoption_result = PackageMutationResult::failed( PackageStorageOperation::INSERT, 'ran_booster_storage_write_failed', 'Write failed.' );
+			$partial_facade                   = $this->facade( $partial_plugins, new ProspectiveExecutor(), activity: $activity );
+			$this->set_ready_release();
+			$partial = $partial_facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			self::assertSame( 'installed_but_unmanaged', $partial->code() );
+
+			// 3. WordPress install failure records failed/upgrader_failed.
+			$failed_executor                 = new ProspectiveExecutor();
+			$failed_executor->mark_installed = false;
+			$failed_executor->result         = CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_FAILED );
+			$failed_facade                   = $this->facade( new ProspectivePluginRepository(), $failed_executor, activity: $activity );
+			$this->set_ready_release();
+			$failed = $failed_facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			self::assertSame( 'wordpress_failed', $failed->code() );
+
+			// 4. Existing target refusal records rejected/package_already_exists.
+			$existing_plugins            = new ProspectivePluginRepository();
+			$existing_plugins->installed = true;
+			$existing_facade             = $this->facade( $existing_plugins, new ProspectiveExecutor(), activity: $activity );
+			$this->set_ready_release();
+			$refused = $existing_facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			self::assertSame( 'package_already_exists', $refused->code() );
+
+			// 5. Working-copy connect (link-only) records package.adopt / package_adopted.
+			$wc_plugins            = new ProspectivePluginRepository();
+			$wc_plugins->installed = true;
+			$wc_facade             = $this->facade(
+				$wc_plugins,
+				new ProspectiveExecutor(),
+				connect_facts: static fn (): array => array(
+					'update_uri'   => 'https://github.com/owner/example',
+					'version'      => '2.0.0',
+					'working_copy' => true,
+				),
+				activity: $activity
+			);
+			$this->set_ready_release( 'example.php', 'example', '1.2.3' );
+			$connected_wc = $wc_facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce', 'example/example.php', DeploymentPolicy::DISABLED, true, false, false );
+			self::assertSame( 'connected_unchanged', $connected_wc->code() );
+
+			self::assertCount( 5, $connection->inserted );
+			self::assertSame(
+				array( 'package.install', 'package.install', 'package.install', 'package.install', 'package.adopt' ),
+				array_column( $connection->inserted, 'operation' )
+			);
+			self::assertSame( array_fill( 0, 5, 'plugin' ), array_column( $connection->inserted, 'subject_type' ) );
+			self::assertSame( array_fill( 0, 5, 'example/example.php' ), array_column( $connection->inserted, 'subject_identity' ) );
+			self::assertSame( array_fill( 0, 5, 'core' ), array_column( $connection->inserted, 'provenance' ) );
+
+			$completions = array_values( array_filter( $connection->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET status = %s' ) ) );
+			self::assertCount( 4, $completions );
+			self::assertSame( array( 'succeeded', 'package_installed' ), array( $completions[0]['args'][0], $completions[0]['args'][1] ) );
+			self::assertSame( array( 'failed', 'upgrader_failed' ), array( $completions[1]['args'][0], $completions[1]['args'][1] ) );
+			self::assertSame( array( 'rejected', 'package_already_exists' ), array( $completions[2]['args'][0], $completions[2]['args'][1] ) );
+			self::assertSame( array( 'succeeded', 'package_adopted' ), array( $completions[3]['args'][0], $completions[3]['args'][1] ) );
+
+			$progress = array_values( array_filter( $connection->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET stage = %s' ) ) );
+			self::assertCount( 1, $progress );
+			self::assertSame( 'release_install.unconfirmed', $progress[0]['args'][0] );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
+	}
+
+	public function test_prospective_release_activity_never_persists_rejected_identity_and_requires_confirmed_lock_release(): void {
+		$lock                                    = new ProspectiveUpdaterLock();
+		$inner                                   = new \RAN\Tests\Activity\ActivityConnection();
+		$lock_released_at_insert                 = array();
+		$connection                              = new class( $inner, $lock, $lock_released_at_insert ) extends \RAN\Storage\SchemaConnection implements \RAN\Storage\DeploymentWriteConnection {
+			/** @param list<bool> $lock_released_at_insert */
+			public function __construct(
+				private \RAN\Tests\Activity\ActivityConnection $inner,
+				private ProspectiveUpdaterLock $lock,
+				public array &$lock_released_at_insert
+			) {
+			}
+
+			public function prepare( string $query, mixed ...$arguments ): mixed {
+				return $this->inner->prepare( $query, ...$arguments );
+			}
+
+			public function get_results( string $query ): mixed {
+				return $this->inner->get_results( $query );
+			}
+
+			public function get_var( string $query ): mixed {
+				return $this->inner->get_var( $query );
+			}
+
+			public function get_charset_collate(): string {
+				return $this->inner->get_charset_collate();
+			}
+
+			public function esc_like( string $value ): string {
+				return $this->inner->esc_like( $value );
+			}
+
+			public function get_row( string $query ): mixed {
+				return $this->inner->get_row( $query );
+			}
+
+			public function query( string $query ): int|bool {
+				return $this->inner->query( $query );
+			}
+
+			/** @param array<string, mixed> $data */
+			public function insert( string $table, array $data ): mixed {
+				$this->lock_released_at_insert[] = null === $this->lock->current_token() && $this->lock->acquire_calls === $this->lock->release_calls;
+				return $this->inner->insert( $table, $data );
+			}
+		};
+		$activity                                = new ActivityStore( $connection );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		try {
+			// 1. Faulty provider returning a credentialed URL as artifact identity must NEVER reach retained Activity.
+			$secret_url = 'https://user:ghp_secret1234567890abcdef1234567890abcd@evil.test/pkg.zip';
+			$this->set_ready_release();
+			self::assertNotNull( $this->acquisition );
+			$this->acquisition->identifier_override = $secret_url;
+			$facade                                 = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), updater_lock: $lock, activity: $activity );
+			$rejected                               = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			self::assertFalse( $rejected->successful() );
+			self::assertSame( 'package_identity_mismatch', $rejected->code() );
+			self::assertCount( 1, $inner->inserted );
+			self::assertSame( 'provider', $inner->inserted[0]['subject_type'] );
+			self::assertSame( 'gh', $inner->inserted[0]['subject_identity'] );
+			$serialized = wp_json_encode( array( $inner->inserted, $inner->prepared ) );
+			self::assertIsString( $serialized );
+			self::assertStringNotContainsString( 'ghp_secret', $serialized );
+			self::assertStringNotContainsString( 'evil.test', $serialized );
+
+			// 2. Confirmed install writes Activity strictly AFTER updater lock release.
+			$this->set_ready_release();
+			$ok = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			self::assertTrue( $ok->successful() );
+			self::assertCount( 2, $inner->inserted );
+			self::assertSame( array( true, true ), $connection->lock_released_at_insert );
+
+			// 3. Failed (false) and throwing updater lock release MUST suppress Activity writes.
+			$lock->release_result = false;
+			$this->set_ready_release();
+			$lock_false = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			self::assertSame( 'installation_cleanup_failed', $lock_false->code() );
+			self::assertCount( 2, $inner->inserted, 'False lock release must suppress Activity write.' );
+
+			$lock->release_result   = true;
+			$lock->throw_on_release = true;
+			$this->set_ready_release();
+			$lock_throw = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			self::assertSame( 'installation_cleanup_failed', $lock_throw->code() );
+			self::assertCount( 2, $inner->inserted, 'Throwing lock release must suppress Activity write.' );
+
+			// 4. Artifact cleanup failure WITH confirmed lock release still records release_install.unconfirmed.
+			$lock->throw_on_release      = false;
+			$existing_plugins            = new ProspectivePluginRepository();
+			$existing_plugins->installed = true;
+			$cleanup_facade              = $this->facade( $existing_plugins, new ProspectiveExecutor(), updater_lock: $lock, activity: $activity );
+			$this->set_ready_release();
+			self::assertNotNull( $this->acquisition );
+			$this->acquisition->discard_result = false;
+			$cleanup_failed                    = $cleanup_facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+			self::assertSame( 'installation_cleanup_failed', $cleanup_failed->code() );
+			self::assertCount( 3, $inner->inserted );
+			self::assertSame( array( true, true, true ), $connection->lock_released_at_insert );
+			$progress = array_values( array_filter( $inner->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET stage = %s' ) ) );
+			self::assertCount( 1, $progress );
+			self::assertSame( 'release_install.unconfirmed', $progress[0]['args'][0] );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
 	}
 
 	private function source_guard(): RepositorySourceGuard {

@@ -4,26 +4,26 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "bc2ee6ea5bd86a8f9fef46f6df2a15d9",
+    "content-hash": "97f5e2912eee7909e4e485aacd4ded07",
     "packages": [
         {
             "name": "ran/booster-github-provider",
-            "version": "v1.0.0-beta.32",
+            "version": "v1.0.0-beta.33",
             "source": {
                 "type": "git",
                 "url": "https://github.com/RocketsAreNostalgic/ran-booster-github-provider.git",
-                "reference": "d93ae0f1affa15353f10809d8a1b9a7761625f7c"
+                "reference": "8eee1166b43fea6f60201fc3bd625fa1f041f74b"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-booster-github-provider/zipball/d93ae0f1affa15353f10809d8a1b9a7761625f7c",
-                "reference": "d93ae0f1affa15353f10809d8a1b9a7761625f7c",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-booster-github-provider/zipball/8eee1166b43fea6f60201fc3bd625fa1f041f74b",
+                "reference": "8eee1166b43fea6f60201fc3bd625fa1f041f74b",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.2",
-                "ran/updater-support": "^1.0.0-beta.4",
-                "ran/wp-release-updater": "~1.0.0-beta.12"
+                "ran/updater-support": "^1.0.0-beta.12",
+                "ran/wp-release-updater": "^1.0.0-beta.27"
             },
             "require-dev": {
                 "php-stubs/wordpress-stubs": "7.0.*",
@@ -110,7 +110,7 @@
                 "security": "https://github.com/RocketsAreNostalgic/ran-booster-github-provider/security/advisories/new",
                 "source": "https://github.com/RocketsAreNostalgic/ran-booster-github-provider"
             },
-            "time": "2026-11-29T16:45:22+00:00"
+            "time": "2026-12-11T02:41:23+00:00"
         },
         {
             "name": "ran/updater-support",
@@ -3204,13 +3204,13 @@
     "prefer-stable": true,
     "prefer-lowest": false,
     "platform": {
-        "php": "^8.2",
+        "php": "^8.3",
         "ext-sodium": "*",
         "ext-zip": "*"
     },
     "platform-dev": {},
     "platform-overrides": {
-        "php": "8.2.0"
+        "php": "8.3.0"
     },
     "plugin-api-version": "2.9.0"
 }

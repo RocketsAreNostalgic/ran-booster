@@ -51,6 +51,7 @@ use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsRuntimeAvailability;
 use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageUnavailable;
+use RAN\Secrets\SiteKeyStore;
 use RAN\Portability\BlueprintArchive;
 use RAN\Portability\PortabilityApplicationService;
 use RAN\PackageRemoval\PackageRemovalGateway;
@@ -147,6 +148,94 @@ final class BoosterServiceProvider {
 						array( 'step' => 'secrets_sidecar_validation' )
 					);
 				}
+			}
+		);
+
+		add_action(
+			'load-options.php',
+			static function (): void {
+				// Always exclude the site key (case-insensitively to match MySQL wp_options collation) from generic wp-admin/options.php saves while leaving unrelated options and SiteKeyStore's direct SQL untouched.
+				add_filter(
+					'allowed_options',
+					static function ( mixed $allowed_options ): mixed {
+						if ( ! is_array( $allowed_options ) ) {
+							return $allowed_options;
+						}
+						foreach ( $allowed_options as $group => $options ) {
+							if ( ! is_array( $options ) ) {
+								continue;
+							}
+							$allowed_options[ $group ] = array_values(
+								array_filter(
+									$options,
+									static fn ( mixed $option ): bool => ! is_string( $option ) || 0 !== strcasecmp( trim( $option ), SiteKeyStore::OPTION_NAME )
+								)
+							);
+						}
+
+						return $allowed_options;
+					},
+					PHP_INT_MAX
+				);
+				add_filter(
+					'pre_update_option',
+					static fn ( mixed $value, mixed $option, mixed $old_value ): mixed => is_string( $option ) && 0 === strcasecmp( trim( $option ), SiteKeyStore::OPTION_NAME )
+						? $old_value
+						: $value,
+					PHP_INT_MAX,
+					3
+				);
+
+				// Upgrade any legacy plain-base64 site key to its serialized array form before All Settings queries wp_options.
+				$upgraded = false;
+				try {
+					( new SiteKeyStore() )->load( true );
+					$upgraded = true;
+				} catch ( \Throwable ) {
+					// Fail closed on All Settings GET listings without disrupting Settings API POST saves.
+					$upgraded = false;
+				}
+				if ( $upgraded ) {
+					return;
+				}
+
+				// Match wp-admin/options.php:26 action parsing when deciding whether to attach the All Settings listing fallback filter.
+				// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Read-only routing mirrors wp-admin/options.php before check_admin_referer() runs; compared only against the literal 'update'.
+				$raw_action = $_REQUEST['action'] ?? $_POST['action'] ?? '';
+				if ( is_string( $raw_action ) ) {
+					$action = function_exists( 'sanitize_text_field' )
+						? sanitize_text_field( $raw_action )
+						: trim( $raw_action );
+					if ( 'update' === $action ) {
+						return;
+					}
+				}
+
+				add_filter(
+					'query',
+					static function ( mixed $query ): mixed {
+						global $wpdb;
+
+						if ( ! is_string( $query )
+							|| ! is_object( $wpdb )
+							|| ! isset( $wpdb->options )
+							|| ! is_string( $wpdb->options )
+							|| '' === $wpdb->options
+						) {
+							return $query;
+						}
+
+						$listing = 'SELECT * FROM ' . $wpdb->options . ' ORDER BY option_name';
+						$trimmed = trim( $query );
+						if ( $listing !== $trimmed ) {
+							return $query;
+						}
+
+						return 'SELECT * FROM ' . $wpdb->options
+							. " WHERE option_name <> '" . SiteKeyStore::OPTION_NAME . "'"
+							. ' ORDER BY option_name';
+					}
+				);
 			}
 		);
 
@@ -265,11 +354,13 @@ final class BoosterServiceProvider {
 		$container->bind( CredentialExpiryNotice::class, new CredentialExpiryNotice( $expiry_reminders, $provider_tab_links ) );
 		$container->bind( CredentialExpiryNoticeController::class, new CredentialExpiryNoticeController( $expiry_reminders ) );
 		$background_failure_monitor = new BackgroundDeploymentFailureMonitor(
-			$container->make( DeploymentAttemptRepository::class ),
+			$activity,
+			$container->make( PluginRepository::class ),
+			$container->make( ThemeRepository::class ),
 			$container->make( ProviderRegistry::class )
 		);
 		$container->bind( BackgroundDeploymentFailureMonitor::class, $background_failure_monitor );
-		$container->bind( BackgroundDeploymentFailureEmail::class, new BackgroundDeploymentFailureEmail() );
+		$container->bind( BackgroundDeploymentFailureEmail::class, new BackgroundDeploymentFailureEmail( $preferences ) );
 		$container->bind(
 			ManagedPluginFailureRows::class,
 			new ManagedPluginFailureRows(
@@ -368,7 +459,8 @@ final class BoosterServiceProvider {
 		$container->bind(
 			PortabilityFacade::class,
 			static fn ( CoreContainer $container ): PortabilityFacade => new NativePortabilityFacade(
-				$container->make( PortabilityApplicationService::class )
+				$container->make( PortabilityApplicationService::class ),
+				activity: $container->make( \RAN\Activity\ActivityStore::class )
 			)
 		);
 		$release_store = new ManagedReleaseStore( null, $database );

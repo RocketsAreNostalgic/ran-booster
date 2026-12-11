@@ -158,6 +158,8 @@ if ( 'actions' === $panel_part ) {
 }
 
 $selected_profile         = is_string( $model['webhook_profile_id'] ?? null ) ? $model['webhook_profile_id'] : '';
+$has_webhook_settings     = ! array_key_exists( 'has_webhook_settings', $model ) || true === $model['has_webhook_settings'];
+$active_secret            = is_array( $model['active_secret'] ?? null ) ? $model['active_secret'] : null;
 $has_credential_error     = '' !== $credential_error;
 $credential_error_message = __( 'Select one saved credential, then try again.', 'ran-booster' );
 $credential_describedby   = $has_credential_error
@@ -192,6 +194,30 @@ $selected_credential_id   = $has_credential_error ? '' : ( $model['management_cr
 
 				<div class="ran-booster-repository-webhook-management__field ran-booster-repository-webhook-management__field--wide">
 					<label class="ran-booster-public-lookup-profile__label" for="repository-webhook-management-webhook-profile"><?php esc_html_e( 'Webhook secret', 'ran-booster' ); ?></label>
+					<?php if ( is_array( $active_secret ) ) : ?>
+						<?php
+						$active_secret_scope  = is_string( $active_secret['scope_label'] ?? null ) ? $active_secret['scope_label'] : '';
+						$active_secret_target = is_string( $active_secret['target'] ?? null ) ? $active_secret['target'] : '';
+						$active_secret_detail = '' !== $active_secret_target
+							? $active_secret_scope . ' · ' . $active_secret_target
+							: $active_secret_scope;
+						?>
+						<div class="ran-booster-repository-webhook-management__secret-identity" data-ran-booster-repository-webhook-secret>
+							<span class="ran-booster-repository-webhook-management__secret-meta">
+								<strong><?php echo esc_html( (string) ( $active_secret['label'] ?? '' ) ); ?></strong>
+								<span class="description"><?php echo esc_html( $active_secret_detail ); ?></span>
+							</span>
+							<?php if ( ! empty( $active_secret['can_edit'] ) ) : ?>
+								<?php if ( $file_mods_disabled ) : ?>
+									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true"><?php esc_html_e( 'Edit secret', 'ran-booster' ); ?></button>
+								<?php else : ?>
+									<a href="<?php echo esc_url( (string) ( $active_secret['edit_url'] ?? '' ) ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) . ' ran-booster-open-credential-modal' ); ?>" data-modal="webhook" data-id="<?php echo esc_attr( (string) ( $active_secret['id'] ?? '' ) ); ?>" data-label="<?php echo esc_attr( (string) ( $active_secret['label'] ?? '' ) ); ?>" data-scope="<?php echo esc_attr( (string) ( $active_secret['scope'] ?? '' ) ); ?>" data-target="<?php echo esc_attr( $active_secret_target ); ?>" data-webhook-in-use="1"><?php esc_html_e( 'Edit secret', 'ran-booster' ); ?></a>
+								<?php endif; ?>
+							<?php elseif ( ! empty( $active_secret['config_managed'] ) ) : ?>
+								<span class="description"><?php esc_html_e( 'Managed by deployment configuration', 'ran-booster' ); ?></span>
+							<?php endif; ?>
+						</div>
+					<?php endif; ?>
 					<div class="ran-booster-repository-webhook-management__select-action">
 						<select id="repository-webhook-management-webhook-profile" name="webhook_profile_id" aria-describedby="repository-webhook-management-webhook-profile-hint"<?php disabled( $profile_disabled || $site_blocked ); ?>>
 							<option value=""<?php selected( $selected_profile, '' ); ?>><?php echo esc_html( $model['webhook_profile_placeholder'] ); ?></option>
@@ -200,7 +226,9 @@ $selected_credential_id   = $has_credential_error ? '' : ( $model['management_cr
 								<option value="<?php echo esc_attr( $choice['id'] ); ?>"<?php selected( $selected_profile, $choice['id'] ); ?>><?php echo esc_html( $choice['label'] . ' (' . $choice['scope'] . ')' ); ?></option>
 							<?php endforeach; ?>
 						</select>
-						<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $model['secrets_url'] ); ?>"><?php esc_html_e( 'Manage webhook secrets', 'ran-booster' ); ?></a>
+						<?php if ( $has_webhook_settings ) : ?>
+							<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) ); ?>" href="<?php echo esc_url( $model['secrets_url'] ); ?>"><?php esc_html_e( 'Manage webhook secrets', 'ran-booster' ); ?></a>
+						<?php endif; ?>
 					</div>
 					<span class="description" id="repository-webhook-management-webhook-profile-hint"><?php esc_html_e( 'Choose an applicable saved webhook secret, or create one only for this repository.', 'ran-booster' ); ?></span>
 				</div>

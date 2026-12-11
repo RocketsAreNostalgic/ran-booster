@@ -1263,6 +1263,18 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertStringContainsString( "reason NOT IN ('lock_unavailable','policy_blocked','provider_rate_limited','provider_selection_changed','source_paused','stale_event')", $query );
 		self::assertStringContainsString( "status = 'succeeded' AND reason = 'deployed'", $query );
 		self::assertStringContainsString( 'completed_at IS NOT NULL', $query );
+		self::assertSame( 1800, ActivityStore::STUCK_RUNNING_SECONDS );
+		self::assertStringContainsString( "deployment_state = 'running' AND deployment_resolved_at IS NULL AND completed_at IS NULL AND sort_at <=", $query );
+
+		$this->connection->read_results = array(
+			array(
+				$row( 2, 'incomplete', '{"deployment_state":"running","deployment_resolved_at":null}' ),
+				$row( 2, 'succeeded', '{"deployment_state":"succeeded"}' ),
+			),
+		);
+		$stuck                          = $this->store->decisive_update_outcomes( $packages );
+		self::assertTrue( $stuck['available'] );
+		self::assertSame( 'needs_review', $stuck['outcomes'][2]['state'] );
 
 		$this->connection->read_results = array( false );
 		self::assertFalse( $this->store->decisive_update_outcomes( $packages )['available'] );
@@ -1271,6 +1283,55 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		$GLOBALS['ran_booster_activity_options'] = array();
 		self::assertFalse( $this->store->decisive_update_outcomes( $packages )['available'] );
 		self::assertCount( $queries, $this->connection->queries );
+	}
+
+	public function test_stuck_running_threshold_measures_from_running_claim_not_queue_admission(): void {
+		$correlation = str_repeat( 'c', 32 );
+
+		$this->connection->queries  = array();
+		$this->connection->prepared = array();
+		self::assertTrue(
+			$this->store->progress_by_correlation(
+				$correlation,
+				'deployment.running',
+				facts: array(
+					'deployment_attempt_id' => 7,
+					'deployment_state'      => 'running',
+				)
+			)
+		);
+		$running_sql = (string) end( $this->connection->queries );
+		$case_pos    = strpos( $running_sql, "sort_at = CASE WHEN deployment_state = 'queued' THEN %s ELSE sort_at END" );
+		$state_pos   = strpos( $running_sql, 'deployment_state = %s' );
+		self::assertIsInt( $case_pos );
+		self::assertIsInt( $state_pos );
+		self::assertLessThan( $state_pos, $case_pos, 'sort_at CASE WHEN must evaluate before deployment_state is overwritten.' );
+
+		$this->connection->queries = array();
+		self::assertTrue(
+			$this->store->progress_by_correlation(
+				$correlation,
+				'deployment.queued',
+				facts: array(
+					'deployment_attempt_id' => 7,
+					'deployment_state'      => 'queued',
+				)
+			)
+		);
+		self::assertStringNotContainsString( 'sort_at = CASE WHEN', (string) end( $this->connection->queries ) );
+
+		// Queued at 10:00 and claimed at 10:39: sort_at is 10:39, so at 10:40 it is NOT stuck, and at 11:10 it IS stuck.
+		$queued_at        = strtotime( '2026-12-11 10:00:00 UTC' );
+		$claimed_at       = strtotime( '2026-12-11 10:39:00 UTC' );
+		$one_minute_later = strtotime( '2026-12-11 10:40:00 UTC' );
+		$past_threshold   = strtotime( '2026-12-11 11:10:00 UTC' );
+		self::assertIsInt( $queued_at );
+		self::assertIsInt( $claimed_at );
+		self::assertIsInt( $one_minute_later );
+		self::assertIsInt( $past_threshold );
+		self::assertLessThanOrEqual( $one_minute_later - ActivityStore::STUCK_RUNNING_SECONDS, $queued_at );
+		self::assertGreaterThan( $one_minute_later - ActivityStore::STUCK_RUNNING_SECONDS, $claimed_at );
+		self::assertLessThanOrEqual( $past_threshold - ActivityStore::STUCK_RUNNING_SECONDS, $claimed_at );
 	}
 
 	public function test_prune_keeps_the_deciding_deployment_of_a_current_adoption(): void {
@@ -1394,10 +1455,95 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertStringNotContainsString( 'JSON_EXTRACT', $query );
 		self::assertStringEndsWith( 'ORDER BY activity.sort_at DESC,activity.id DESC LIMIT 101', $query );
 		$selected = explode( ' FROM ', $query )[0];
-		foreach ( array( '*', 'message', 'remediation', 'actor', 'adoption_token', 'facts', 'context' ) as $excluded ) {
+		self::assertStringContainsString( 'LEFT(facts,4096) AS facts', $selected );
+		self::assertStringContainsString( 'LEFT(provenance,16) AS provenance', $selected );
+		foreach ( array( '*', 'message', 'remediation', 'actor', 'adoption_token', 'context' ) as $excluded ) {
 			self::assertStringNotContainsString( $excluded, $selected );
 		}
 		self::assertSame( array(), $this->connection->inserted );
+	}
+
+	public function test_branch_cause_and_retry_at_facts_enforce_closed_validation_and_support_projection(): void {
+		$future = 1900000000;
+		self::assertTrue(
+			$this->store->complete(
+				1,
+				'failed',
+				'provider_rate_limited',
+				facts: array(
+					'branch_reason'    => 'cleanup_also_failed',
+					'replaced_outcome' => 'upgrader_failed',
+					'retry_at'         => $future,
+				)
+			)
+		);
+		$complete = end( $this->connection->prepared );
+		self::assertIsArray( $complete );
+		self::assertContains( '{"branch_reason":"cleanup_also_failed","replaced_outcome":"upgrader_failed","retry_at":1900000000}', $complete['args'] );
+
+		foreach ( array(
+			array( 'retry_at' => 0 ),
+			array( 'retry_at' => -10 ),
+			array( 'retry_at' => '1900000000' ),
+			array( 'retry_at' => 253402300800 ),
+			array( 'branch_reason' => 'not_a_real_reason' ),
+			array( 'branch_reason' => 'Authorization: Bearer secret-canary' ),
+			array( 'replaced_outcome' => 'not_a_real_outcome' ),
+			array( 'replaced_outcome' => 'https://token:secret@example.test' ),
+		) as $invalid ) {
+			self::assertFalse( $this->store->complete( 1, 'failed', 'provider_failed', facts: $invalid ) );
+		}
+
+		$this->connection->read_results = array(
+			array(
+				(object) array(
+					'id'           => 10,
+					'operation'    => 'update',
+					'subject_type' => 'plugin',
+					'provenance'   => 'core',
+					'status'       => 'failed',
+					'reason'       => 'archive_cleanup_failed',
+					'facts'        => '{"branch_reason":"cleanup_also_failed","deployment_outcome":"archive_cleanup_failed","deployment_state":"failed","replaced_outcome":"upgrader_failed"}',
+				),
+				(object) array(
+					'id'           => 11,
+					'operation'    => 'update',
+					'subject_type' => 'plugin',
+					'provenance'   => 'core',
+					'status'       => 'incomplete',
+					'stage'        => 'deployment.needs_attention',
+					'facts'        => '{"branch_reason":"adopt_failed","deployment_outcome":"persistence_uncertain","deployment_state":"needs_attention"}',
+				),
+				(object) array(
+					'id'           => 12,
+					'operation'    => 'update',
+					'subject_type' => 'plugin',
+					'provenance'   => 'provider',
+					'status'       => 'failed',
+					'reason'       => 'upgrader_failed',
+					'facts'        => '{"branch_reason":"core_wordpress_failed","deployment_state":"failed"}',
+				),
+				(object) array(
+					'id'           => 13,
+					'operation'    => 'update',
+					'subject_type' => 'plugin',
+					'provenance'   => 'core',
+					'status'       => 'failed',
+					'reason'       => 'upgrader_failed',
+					'facts'        => '{"branch_reason":"sentinel-free-text","replaced_outcome":"https://secret@example.test","deployment_state":"failed"}',
+				),
+			),
+		);
+		$snapshot                       = $this->store->support_snapshot();
+		self::assertTrue( $snapshot['available'] );
+		self::assertSame( 'upgrader_failed', $snapshot['records'][0]['cause'] ?? null );
+		self::assertSame( 'adopt_failed', $snapshot['records'][1]['cause'] ?? null );
+		self::assertArrayNotHasKey( 'cause', $snapshot['records'][2] );
+		self::assertArrayNotHasKey( 'cause', $snapshot['records'][3] );
+		foreach ( $snapshot['records'] as $projected ) {
+			self::assertArrayNotHasKey( 'facts', $projected );
+			self::assertArrayNotHasKey( 'provenance', $projected );
+		}
 	}
 
 	public function test_support_snapshot_distinguishes_empty_unavailable_and_malformed(): void {
@@ -1661,5 +1807,63 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 			// phpcs:ignore WordPress.DateTime.RestrictedFunctions.timezone_change_date_default_timezone_set -- Restores the timezone after this isolation test.
 			date_default_timezone_set( $previous_timezone );
 		}
+	}
+
+	public function test_operator_review_progress_preserves_validated_terminal_cause_facts_and_fails_closed_on_read_error(): void {
+		$correlation                    = str_repeat( 'e', 32 );
+		$this->connection->read_results = array(
+			array(),
+			array(
+				array(
+					'facts' => (string) wp_json_encode(
+						array(
+							'branch_reason'    => 'adopt_failed',
+							'replaced_outcome' => 'provider_rate_limited',
+							'retry_at'         => 1800000000,
+							'untrusted_key'    => 'secret-canary',
+						)
+					),
+				),
+			),
+		);
+
+		self::assertTrue(
+			$this->store->progress_by_correlation(
+				$correlation,
+				'deployment.operator_reviewed',
+				facts: array(
+					'deployment_attempt_id'  => 42,
+					'deployment_state'       => 'needs_attention',
+					'deployment_resolved_at' => '2026-11-18 10:00:00',
+					'deployment_resolved_by' => 7,
+				)
+			)
+		);
+		$update = end( $this->connection->prepared );
+		self::assertIsArray( $update );
+		$written_facts = json_decode( (string) $update['args'][2], true );
+		self::assertIsArray( $written_facts );
+		self::assertSame( 'adopt_failed', $written_facts['branch_reason'] ?? null );
+		self::assertSame( 'provider_rate_limited', $written_facts['replaced_outcome'] ?? null );
+		self::assertSame( 1800000000, $written_facts['retry_at'] ?? null );
+		self::assertArrayNotHasKey( 'untrusted_key', $written_facts );
+
+		// Database read failure fails closed instead of silently dropping recorded causes.
+		$this->connection->read_results = array(
+			array(),
+			false,
+		);
+		self::assertFalse(
+			$this->store->progress_by_correlation(
+				$correlation,
+				'deployment.operator_reviewed',
+				facts: array(
+					'deployment_attempt_id'  => 42,
+					'deployment_state'       => 'needs_attention',
+					'deployment_resolved_at' => '2026-11-18 10:05:00',
+					'deployment_resolved_by' => 7,
+				)
+			)
+		);
 	}
 }

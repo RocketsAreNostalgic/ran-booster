@@ -48,6 +48,15 @@ abstract class PortabilityFacade {
 		string $nonce
 	): PortabilityApplyResult;
 
+	/**
+	 * Report a closed first-party add-on failure to Activity and Booster's logger.
+	 * Only null or an integer error code in 0..999999 is accepted; any other value fails closed.
+	 */
+	public function report_failure( string $addon_slug, string $reason, mixed $error_code = null ): bool {
+		unset( $addon_slug, $reason, $error_code );
+		return false;
+	}
+
 	private function candidate_digest( PortabilityCandidate $candidate ): string {
 		try {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure canonical contract with exceptions enabled.

@@ -1252,7 +1252,7 @@ final class DeploymentAttemptRepository {
 			|| ! AdoptionIdentity::matches( $request->adoption_token, $provider, $repository_id ) ) {
 			return false;
 		}
-		$rows     = $this->read_rows(
+		$rows = $this->read_rows(
 			$this->prepare(
 				'SELECT * FROM %i WHERE package_type = %d AND package = %s AND CAST(package AS BINARY) = CAST(%s AS BINARY) LIMIT 2 FOR UPDATE',
 				ran_booster_table_name(),
@@ -1261,32 +1261,12 @@ final class DeploymentAttemptRepository {
 				$request->installed_identifier
 			)
 		);
-		$expected = array(
-			'package'                => $request->installed_identifier,
-			'adoption_token'         => $request->adoption_token,
-			'provider'               => $provider,
-			'provider_repository_id' => $repository_id,
-			'repository'             => $request->repository,
-			'branch'                 => $request->configured_branch,
-			'private'                => (int) $request->is_private,
-			'credential_id'          => $request->credential_id,
-			'subdirectory'           => $request->subdirectory,
-			'deployment_policy'      => $request->deployment_policy->value,
-			'source'                 => $source,
-			'source_revision'        => $revision,
-		);
 		if ( count( $rows ) > 1 ) {
 			throw DeploymentStorageFailure::inconsistent();
 		}
-		if ( 1 !== count( $rows ) ) {
-			return false;
-		}
-		foreach ( $expected as $column => $value ) {
-			if ( ! property_exists( $rows[0], $column ) || ! $this->same_stored_value( $rows[0]->{$column}, $value ) ) {
-				return false;
-			}
-		}
-		return true;
+
+		return 1 === count( $rows )
+			&& PackageSnapshotMatcher::matches_database_row( $rows[0], $provider, $repository_id, $request, $source, $revision );
 	}
 
 	private function active_package_attempt( string $package_type, string $package_slug ): ?DeploymentAttempt {

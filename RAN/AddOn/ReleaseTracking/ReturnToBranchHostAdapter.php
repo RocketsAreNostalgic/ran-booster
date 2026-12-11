@@ -9,7 +9,6 @@ use RAN\Deployment\AdmittedBranchHostAdapter;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\PackageMutationGuard;
-use RAN\Deployment\PackageSourceGate;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\Plugin;
@@ -143,7 +142,7 @@ final class ReturnToBranchHostAdapter implements AdmittedAttemptJournal, Admitte
 	}
 
 	public function maintenance_active(): bool {
-		return file_exists( $this->maintenance_path );
+		return PackageMutationGuard::maintenance_active( $this->maintenance_path );
 	}
 
 	public function recheck_managed( BranchDeploymentDeclaration $deployment ): void {
@@ -214,13 +213,23 @@ final class ReturnToBranchHostAdapter implements AdmittedAttemptJournal, Admitte
 		}
 	}
 
+	/** @internal Map a shared pre-install blocker to its Return-to-Branch closed outcome code. */
+	public static function blocker_code( string $blocker ): string {
+		return match ( $blocker ) {
+			'source_paused' => DeploymentOutcome::CODE_SOURCE_PAUSED,
+			'file_mods_disabled' => 'policy_forced_off',
+			'self_update_blocked' => 'forbidden',
+			'maintenance_active' => DeploymentOutcome::CODE_DEPLOYMENT_MAINTENANCE_ACTIVE,
+			default => 'operation_in_progress',
+		};
+	}
+
 	private function assert_invariants( bool $check_installed_version = true ): void {
-		$code = match ( true ) {
+		$blocker = PackageMutationGuard::pre_install_blocker( $this->type, (string) $this->snapshot->get_slug(), PackageSource::BRANCH, $this->identifier, check_file_mods: true, unresolved_attempt: $this->registrar->has_unresolved_attempt( ... ) );
+		$code    = match ( true ) {
 			$this->updater_lock->current_token() !== $this->lock_token => DeploymentOutcome::CODE_LOCK_UNAVAILABLE,
-			PackageMutationGuard::file_mods_disabled() => 'policy_forced_off',
-			PackageSourceGate::pauses( PackageSource::BRANCH, fresh: true ) => DeploymentOutcome::CODE_SOURCE_PAUSED,
 			null !== $this->registrar->target( $this->type, $this->identifier ) => 'branch_switch_unavailable',
-			$this->registrar->has_unresolved_attempt( $this->type, $this->identifier ) => 'operation_in_progress',
+			null !== $blocker => self::blocker_code( $blocker ),
 			default => '',
 		};
 		if ( '' !== $code ) {
@@ -233,7 +242,7 @@ final class ReturnToBranchHostAdapter implements AdmittedAttemptJournal, Admitte
 		}
 		$live_code = match ( true ) {
 			DeploymentPolicy::DISABLED === $live->get_deployment_policy() => 'policy_disabled',
-			PackageMutationGuard::is_booster_folder( $this->type, (string) $live->get_slug() ) || PackageMutationGuard::is_booster_plugin_file( $this->identifier ) => 'forbidden',
+			PackageMutationGuard::is_booster_folder( $this->type, (string) $live->get_slug() ) => 'forbidden',
 			! $this->snapshot_matches( $live ) => 'source_changed',
 			$check_installed_version && ! hash_equals( $this->confirmed['installed_version'], $live->get_version() ) => 'branch_selection_changed',
 			default => '',

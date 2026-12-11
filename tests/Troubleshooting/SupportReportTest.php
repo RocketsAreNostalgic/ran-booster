@@ -637,6 +637,42 @@ final class SupportReportTest extends TestCase {
 		self::assertStringNotContainsString( 'Private Plugin Name', $text );
 	}
 
+	public function test_addon_report_site_rows_project_only_closed_reasons_without_facts(): void {
+		$this->environment();
+		$connection                              = new ActivityConnection();
+		$connection->read_results                = array(
+			array(
+				(object) array(
+					'id'               => '6',
+					'subject_type'     => 'site',
+					'subject_identity' => 'site',
+					'provider'         => '',
+					'operation'        => 'addon.report',
+					'status'           => 'failed',
+					'reason'           => 'addon.source_read_failed',
+					'facts'            => '{"addon_slug":"wp-pusher-migrator","error_code":1146,"reason":"addon.source_read_failed"}',
+				),
+				(object) array(
+					'id'               => '7',
+					'subject_type'     => 'site',
+					'subject_identity' => 'site',
+					'provider'         => '',
+					'operation'        => 'addon.report',
+					'status'           => 'failed',
+					'reason'           => 'unlisted_free_text',
+					'facts'            => '{}',
+				),
+			),
+		);
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$text                                    = ( new SupportReport( new InstallationFacts( new ProviderRegistry() ), activity: new ActivityStore( $connection ) ) )->generate( array() )['text'];
+		$records                                 = json_decode( $text, true, 512, JSON_THROW_ON_ERROR )['sections']['activity']['data']['records'];
+		self::assertSame( array( 'Site', 'None', 'addon.report', 'failed', 'addon.source_read_failed' ), array( $records[0]['subject'], $records[0]['provider'], $records[0]['operation'], $records[0]['status'], $records[0]['reason'] ) );
+		self::assertSame( array( 'Site', 'None', 'addon.report', 'failed', 'Unknown' ), array( $records[1]['subject'], $records[1]['provider'], $records[1]['operation'], $records[1]['status'], $records[1]['reason'] ) );
+		self::assertArrayNotHasKey( 'facts', $records[0] );
+		self::assertStringNotContainsString( 'unlisted_free_text', $text );
+	}
+
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_recorded_core_provenance_and_known_updater_code_are_exported_without_discovery(): void {

@@ -1,4 +1,13 @@
 <?php
+/**
+ * Pathless PHPStan level-8 runner for maintained scripts/ and tests/ PHP.
+ *
+ * Batches compatible RAN\Tests classes under phpstan-development.neon while
+ * keeping phpstan-integration.neon fixtures (tests/WordPress, tests/fixtures,
+ * tests/Integration) and any files with foreign, duplicate (including
+ * cross-profile), or defining declarations individually analyzed in isolated
+ * symbol worlds.
+ */
 
 declare(strict_types=1);
 

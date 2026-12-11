@@ -31,3 +31,16 @@ if ( ! function_exists( __NAMESPACE__ . '\\trailingslashit' ) ) {
 		return rtrim( $value, '/\\' ) . '/';
 	}
 }
+
+if ( ! function_exists( __NAMESPACE__ . '\\fopen' ) ) {
+	/** @return resource|false */
+	function fopen( string $filename, string $mode ) {
+		$hook = $GLOBALS['ran_booster_paths_before_fopen'] ?? null;
+		if ( is_callable( $hook ) ) {
+			$hook( $filename, $mode );
+		}
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Bounded test double delegates to native fopen().
+		return \fopen( $filename, $mode );
+	}
+}

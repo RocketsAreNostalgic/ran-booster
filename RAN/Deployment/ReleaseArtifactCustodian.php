@@ -121,6 +121,10 @@ final class ReleaseArtifactCustodian {
 			}
 			$input_closed = false;
 
+			if ( ! self::is_real_directory( $directory ) ) {
+				throw new RuntimeException();
+			}
+
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Exclusive creation prevents overwriting an existing path.
 			$output = fopen( $path, 'x+b' );
 			if ( false === $output ) {

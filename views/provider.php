@@ -134,6 +134,55 @@ $render_credential_package_item = static function ( array $package_usage ): void
 	<span><?php echo esc_html( $display_name ); ?><?php echo empty( $package_usage['installed'] ) ? ' ' . esc_html__( '(not installed)', 'ran-booster' ) : ''; ?></span>
 	<?php
 };
+/*
+ * Append package type and identifier only when two or more confirmation items
+ * share the same case- and whitespace-normalized display name in the list.
+ *
+ * @param array<int|string, mixed> $packages
+ * @return array<int|string, string>
+ */
+$confirm_package_labels    = static function ( array $packages ) use ( $package_type_labels ): array {
+	$labels = array();
+	$keys   = array();
+	$counts = array();
+	foreach ( $packages as $index => $package_usage ) {
+		if ( ! is_array( $package_usage ) ) {
+			continue;
+		}
+		$identifier       = is_string( $package_usage['identifier'] ?? null ) ? $package_usage['identifier'] : '';
+		$label            = is_string( $package_usage['display_name'] ?? null ) && '' !== trim( $package_usage['display_name'] )
+			? trim( $package_usage['display_name'] )
+			: $identifier;
+		$collapsed        = preg_replace( '/\s+/u', ' ', trim( $label ) );
+		$key              = is_string( $collapsed ) ? $collapsed : trim( $label );
+		$key              = function_exists( 'mb_strtolower' ) ? mb_strtolower( $key, 'UTF-8' ) : strtolower( $key );
+		$labels[ $index ] = $label;
+		$keys[ $index ]   = $key;
+		$counts[ $key ]   = ( $counts[ $key ] ?? 0 ) + 1;
+	}
+	foreach ( $packages as $index => $package_usage ) {
+		if ( ! is_array( $package_usage ) || ! isset( $keys[ $index ], $labels[ $index ] ) ) {
+			continue;
+		}
+		$identifier = is_string( $package_usage['identifier'] ?? null ) ? $package_usage['identifier'] : '';
+		if ( 1 >= $counts[ $keys[ $index ] ] || '' === $identifier ) {
+			continue;
+		}
+		$type             = is_string( $package_usage['type'] ?? null ) ? trim( $package_usage['type'] ) : '';
+		$type_label       = $package_type_labels[ $type ] ?? ucfirst( $type );
+		$labels[ $index ] = '' !== $type_label
+			? sprintf(
+				/* translators: 1: package display name, 2: package type label (e.g. Plugin or Theme), 3: package identifier. */
+				__( '%1$s (%2$s: %3$s)', 'ran-booster' ),
+				$labels[ $index ],
+				$type_label,
+				$identifier
+			)
+			: $labels[ $index ] . ' (' . $identifier . ')';
+	}
+
+	return $labels;
+};
 $render_repository_locator = static function ( string $locator ): void {
 	$parts = explode( '/', $locator );
 	$last  = count( $parts ) - 1;
@@ -148,7 +197,7 @@ $render_repository_locator = static function ( string $locator ): void {
 $credential_delete_base    = isset( $credential_return_url ) && is_string( $credential_return_url ) && '' !== $credential_return_url
 	? $credential_return_url
 	: $credentials_url;
-$render_credential_cell    = static function ( array $profile, string $column ) use ( $provider, $credentials_url, $credential_delete_base, $provider_mutation_fields, $credential_feedback_for, $credentials_read_only, $credential_authority_held, $credential_replacement_options, $file_mods_notice_id, $render_credential_package_item ): void {
+$render_credential_cell    = static function ( array $profile, string $column ) use ( $provider, $credentials_url, $credential_delete_base, $provider_mutation_fields, $credential_feedback_for, $credentials_read_only, $credential_authority_held, $credential_replacement_options, $file_mods_notice_id, $render_credential_package_item, $confirm_package_labels ): void {
 	if ( 'name' === $column ) {
 		$is_config_managed = 'constant' === ( $profile['source'] ?? null ) || empty( $profile['editable'] );
 		?>
@@ -241,16 +290,13 @@ $render_credential_cell    = static function ( array $profile, string $column ) 
 	$can_replace_token    = $credential_authority_held && ! $credentials_read_only && ! empty( $profile['editable'] )
 		&& in_array( $expiry_stage, array( 'expired', 'urgent', 'warning' ), true );
 	$usage_template_id    = 'ran-booster-delete-credential-usage-' . (string) $profile['profile_index'];
-	$render_usage_list    = static function () use ( $usage, $usage_template_id ): void {
+	$render_usage_list    = static function () use ( $usage, $usage_template_id, $confirm_package_labels ): void {
+		$package_labels = $confirm_package_labels( $usage['packages'] );
 		?>
 		<template id="<?php echo esc_attr( $usage_template_id ); ?>">
 			<ul class="ran-booster-delete-credential-package-list">
-				<?php foreach ( $usage['packages'] as $package_usage ) { ?>
-					<?php
-					$package_label = is_string( $package_usage['display_name'] ?? null ) && '' !== trim( $package_usage['display_name'] )
-						? trim( $package_usage['display_name'] )
-						: $package_usage['identifier'];
-					?>
+				<?php foreach ( $usage['packages'] as $package_index => $package_usage ) { ?>
+					<?php $package_label = $package_labels[ $package_index ] ?? $package_usage['identifier']; ?>
 					<li class="ran-booster-delete-credential-package-list__item">
 						<?php if ( null !== $package_usage['edit_url'] ) { ?>
 							<a class="ran-booster-delete-credential-package-link" href="<?php echo esc_url( $package_usage['edit_url'] ); ?>"><?php echo esc_html( $package_label ); ?></a>

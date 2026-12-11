@@ -367,6 +367,9 @@ class SiteKeyStore {
 		$previous_suppression = null !== $suppress_errors ? (bool) $suppress_errors( true ) : null;
 		$before_queries       = get_object_vars( $wpdb )['queries'] ?? null;
 		$queries_before       = is_array( $before_queries ) ? count( $before_queries ) : 0;
+		$ezsql_errors_before  = isset( $GLOBALS['EZSQL_ERROR'] ) && is_array( $GLOBALS['EZSQL_ERROR'] )
+			? count( $GLOBALS['EZSQL_ERROR'] )
+			: 0;
 
 		try {
 			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Direct SQL keeps the site key out of persistent object caches and distinguishes read failure from absence.
@@ -390,11 +393,18 @@ class SiteKeyStore {
 			if ( array_key_exists( 'last_error', $vars ) ) {
 				$wpdb->last_error = '';
 			}
+			if ( array_key_exists( 'func_call', $vars ) ) {
+				$wpdb->func_call = '';
+			}
 			if ( array_key_exists( 'last_result', $vars ) && is_array( $vars['last_result'] ) ) {
 				$wpdb->last_result = array();
 			}
 			if ( array_key_exists( 'queries', $vars ) && is_array( $vars['queries'] ) && count( $vars['queries'] ) > $queries_before ) {
 				$wpdb->queries = array_slice( $wpdb->queries, 0, $queries_before );
+			}
+			if ( isset( $GLOBALS['EZSQL_ERROR'] ) && is_array( $GLOBALS['EZSQL_ERROR'] ) && count( $GLOBALS['EZSQL_ERROR'] ) > $ezsql_errors_before ) {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Truncate only entries appended to $EZSQL_ERROR by this site-key query so key-bearing SQL never persists in diagnostics.
+				$GLOBALS['EZSQL_ERROR'] = array_slice( $GLOBALS['EZSQL_ERROR'], 0, $ezsql_errors_before );
 			}
 			if ( null !== $previous_suppression && null !== $suppress_errors ) {
 				$suppress_errors( $previous_suppression );

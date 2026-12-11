@@ -386,10 +386,16 @@ final class SiteKeyStoreTest extends TestCase {
 	public function test_direct_wpdb_queries_suppress_error_printing_and_scrub_savequeries_and_buffers_on_success_and_throw(): void {
 		$database                    = new SyntheticOptionsDatabase();
 		$preexisting_query           = array( 'SELECT 1', 0.001, 'unrelated', 0.0, array() );
+		$preexisting_ezsql           = array(
+			'query'     => 'SELECT 1',
+			'error_str' => 'unrelated error',
+		);
 		$database->queries           = array( $preexisting_query );
 		$database->errors_suppressed = false;
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Exercise real SiteKeyStore SQL hygiene against a focused wpdb double.
 		$GLOBALS['wpdb'] = $database;
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound, WordPress.WP.GlobalVariablesOverride.Prohibited -- Verify $EZSQL_ERROR scrubbing preserves unrelated entries.
+		$GLOBALS['EZSQL_ERROR'] = array( $preexisting_ezsql );
 
 		$store   = new SiteKeyStore();
 		$created = $store->load_or_create();
@@ -397,28 +403,34 @@ final class SiteKeyStoreTest extends TestCase {
 		$encoded = base64_encode( $created['key'] );
 
 		self::assertSame( array( $preexisting_query ), $database->queries );
+		self::assertSame( array( $preexisting_ezsql ), $GLOBALS['EZSQL_ERROR'] );
 		self::assertSame( '', $database->last_query );
+		self::assertSame( '', $database->func_call );
 		self::assertSame( array(), $database->last_result );
 		self::assertSame( '', $database->last_error );
 		self::assertSame( array(), $database->printed_errors );
 		self::assertFalse( $database->errors_suppressed );
 
-		// DB write error must never print SQL containing the key or leave it in SAVEQUERIES.
+		// DB write error must never print SQL containing the key or leave it in SAVEQUERIES, func_call, or $EZSQL_ERROR.
 		$database->fail_write_error = 'Duplicate or deadlocked key query';
 		try {
 			$store->delete_exact( $created['key'] );
 			self::fail( 'A failing exact delete must throw.' );
 		} catch ( RuntimeException ) {
 			self::assertSame( array( $preexisting_query ), $database->queries );
+			self::assertSame( array( $preexisting_ezsql ), $GLOBALS['EZSQL_ERROR'] );
 			self::assertSame( '', $database->last_query );
+			self::assertSame( '', $database->func_call );
 			self::assertSame( '', $database->last_error );
 			self::assertSame( array(), $database->printed_errors );
 			self::assertFalse( $database->errors_suppressed );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Inspect serialized fixture diagnostics for key leakage.
 			self::assertStringNotContainsString( $encoded, (string) json_encode( $database->queries ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Inspect serialized fixture diagnostics for key leakage.
+			self::assertStringNotContainsString( $encoded, (string) json_encode( $GLOBALS['EZSQL_ERROR'] ) );
 		}
 
-		// A thrown query exception must still scrub SAVEQUERIES, last_query, last_result, and restore suppress_errors.
+		// A thrown query exception must still scrub SAVEQUERIES, $EZSQL_ERROR, func_call, last_query, last_result, and restore suppress_errors.
 		$database->throw_next_query = true;
 		try {
 			$store->delete_exact( $created['key'] );
@@ -426,13 +438,17 @@ final class SiteKeyStoreTest extends TestCase {
 		} catch ( RuntimeException $exception ) {
 			self::assertSame( 'Synthetic driver failure.', $exception->getMessage() );
 			self::assertSame( array( $preexisting_query ), $database->queries );
+			self::assertSame( array( $preexisting_ezsql ), $GLOBALS['EZSQL_ERROR'] );
 			self::assertSame( '', $database->last_query );
+			self::assertSame( '', $database->func_call );
 			self::assertSame( array(), $database->last_result );
 			self::assertSame( '', $database->last_error );
 			self::assertSame( array(), $database->printed_errors );
 			self::assertFalse( $database->errors_suppressed );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Inspect serialized fixture diagnostics for key leakage.
 			self::assertStringNotContainsString( $encoded, (string) json_encode( $database->queries ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Inspect serialized fixture diagnostics for key leakage.
+			self::assertStringNotContainsString( $encoded, (string) json_encode( $GLOBALS['EZSQL_ERROR'] ) );
 		}
 	}
 
@@ -488,8 +504,8 @@ final class SiteKeyStoreTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_load_options_hook_upgrades_legacy_plain_key_before_all_settings_renders_and_fails_safely(): void {
-		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
+	public function test_load_options_hook_upgrades_legacy_plain_key_before_all_settings_renders_and_fails_closed_on_get_listing(): void {
+		require_once dirname( __DIR__ ) . '/Support/BootstrapRuntimeWordPressFunctions.php';
 		if ( ! defined( 'ABSPATH' ) ) {
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Provide isolated ABSPATH for BoosterServiceProvider registration.
 			define( 'ABSPATH', dirname( __DIR__ ) . '/fixtures/wordpress/' );
@@ -508,11 +524,19 @@ final class SiteKeyStoreTest extends TestCase {
 		$runtime   = new \RAN\Booster( $container );
 		( new \RAN\BoosterServiceProvider() )->register( $container, $runtime, new \stdClass(), 'ran-booster/ran-booster.php' );
 
-		self::assertIsArray( $GLOBALS['wp_filter'] ?? null );
-		self::assertArrayHasKey( 'load-options.php', $GLOBALS['wp_filter'] );
+		$load_callbacks = array_values(
+			array_filter(
+				$GLOBALS['ran_booster_bootstrap_actions'],
+				static fn ( array $entry ): bool => 'load-options.php' === $entry['hook']
+			)
+		);
+		self::assertCount( 1, $load_callbacks );
 
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound, WordPress.NamingConventions.ValidHookName.UseUnderscores -- Invoke WordPress's actual All Settings load hook.
-		do_action( 'load-options.php' );
+		// 1. Healthy DB: upgrades legacy plain-base64 key before All Settings queries wp_options, with no query filter added.
+		$_SERVER['REQUEST_METHOD']                = 'GET';
+		$_POST                                    = array();
+		$GLOBALS['ran_booster_bootstrap_filters'] = array();
+		( $load_callbacks[0]['callback'] )();
 
 		$upgraded = $database->current_row();
 		self::assertIsArray( $upgraded );
@@ -520,12 +544,43 @@ final class SiteKeyStoreTest extends TestCase {
 		self::assertSame( 'off', $upgraded['autoload'] );
 		self::assertSame( array(), $database->queries );
 		self::assertSame( '', $database->last_query );
+		self::assertSame( array(), $GLOBALS['ran_booster_bootstrap_filters'] );
 
-		// A transient DB read failure on load-options.php must never break WordPress Settings or alter the row.
-		$database->fail_next_read = true;
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound, WordPress.NamingConventions.ValidHookName.UseUnderscores -- Invoke WordPress's actual All Settings load hook under read failure.
-		do_action( 'load-options.php' );
-		self::assertSame( $upgraded, $database->current_row() );
+		// 2. Failed upgrade on GET wp-admin/options.php: registers a targeted query filter hiding only ran_booster_secrets_key_v1 from the All Settings listing.
+		$database->row                            = array(
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Model a legacy key whose upgrade fails during GET wp-admin/options.php.
+			'option_value' => base64_encode( self::KEY ),
+			'autoload'     => 'off',
+		);
+		$database->fail_write_error               = 'Read-only replica';
+		$GLOBALS['ran_booster_bootstrap_filters'] = array();
+		( $load_callbacks[0]['callback'] )();
+
+		$query_filters = array_values(
+			array_filter(
+				$GLOBALS['ran_booster_bootstrap_filters'],
+				static fn ( array $entry ): bool => 'query' === $entry['hook']
+			)
+		);
+		self::assertCount( 1, $query_filters );
+		$filter = $query_filters[0]['callback'];
+		self::assertSame(
+			"SELECT * FROM wp_options WHERE option_name <> 'ran_booster_secrets_key_v1' ORDER BY option_name",
+			$filter( 'SELECT * FROM wp_options ORDER BY option_name' )
+		);
+		self::assertSame(
+			'SELECT option_value FROM wp_options WHERE option_name = \'blogname\'',
+			$filter( 'SELECT option_value FROM wp_options WHERE option_name = \'blogname\'' )
+		);
+
+		// 3. Failed upgrade on POST Settings API submission (action=update): must not register the All Settings listing filter.
+		$_SERVER['REQUEST_METHOD']                = 'POST';
+		$_POST                                    = array( 'action' => 'update' );
+		$database->fail_next_read                 = true;
+		$GLOBALS['ran_booster_bootstrap_filters'] = array();
+		( $load_callbacks[0]['callback'] )();
+
+		self::assertSame( array(), $GLOBALS['ran_booster_bootstrap_filters'] );
 	}
 
 	#[RunInSeparateProcess]
@@ -785,6 +840,7 @@ final class SyntheticOptionsDatabase {
 	public ?array $row        = null;
 	public string $last_error = '';
 	public string $last_query = '';
+	public string $func_call  = '';
 	/** @var list<object> */
 	public array $last_result = array();
 	/** @var list<array{0: string, 1: float, 2: string, 3: float, 4: array<mixed>}> */
@@ -821,12 +877,20 @@ final class SyntheticOptionsDatabase {
 
 	public function query( string $query ): int|false {
 		$this->last_query  = $query;
+		$this->func_call   = '$db->query("' . $query . '")';
 		$this->last_error  = '';
 		$this->last_result = array();
 		$this->queries[]   = array( $query, 0.001, 'SiteKeyStore', 0.0, array() );
 
 		if ( $this->throw_next_query ) {
 			$this->throw_next_query = false;
+			if ( is_array( $GLOBALS['EZSQL_ERROR'] ?? null ) ) {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Simulate WordPress recording failing SQL into $EZSQL_ERROR before returning.
+				$GLOBALS['EZSQL_ERROR'][] = array(
+					'query'     => $query,
+					'error_str' => 'Synthetic driver failure.',
+				);
+			}
 			throw new RuntimeException( 'Synthetic driver failure.' );
 		}
 
@@ -859,6 +923,13 @@ final class SyntheticOptionsDatabase {
 		if ( null !== $this->fail_write_error ) {
 			$this->last_error       = $this->fail_write_error;
 			$this->fail_write_error = null;
+			if ( is_array( $GLOBALS['EZSQL_ERROR'] ?? null ) ) {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Simulate WordPress appending SQL errors to $EZSQL_ERROR before suppression check.
+				$GLOBALS['EZSQL_ERROR'][] = array(
+					'query'     => $query,
+					'error_str' => $this->last_error,
+				);
+			}
 			if ( ! $this->errors_suppressed ) {
 				$this->printed_errors[] = $this->last_error . ': ' . $query;
 			}

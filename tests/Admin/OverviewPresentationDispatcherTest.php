@@ -48,7 +48,7 @@ final class OverviewPresentationDispatcherTest extends TestCase {
 	protected function tearDown(): void {
 		$_POST = array();
 		$_GET  = array();
-		unset( $_SERVER['REQUEST_METHOD'], $GLOBALS['ran_booster_storage_test_options'], $GLOBALS['ran_booster_test_capability_checks'], $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_test_nonce_checks'], $GLOBALS['ran_booster_test_nonce_valid'], $GLOBALS['ran_booster_storage_test_option_apply_write'], $GLOBALS['ran_booster_storage_test_option_write_result'] );
+		unset( $_SERVER['REQUEST_METHOD'], $GLOBALS['ran_booster_storage_test_options'], $GLOBALS['ran_booster_test_capability_checks'], $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_test_nonce_checks'], $GLOBALS['ran_booster_test_nonce_valid'], $GLOBALS['ran_booster_storage_test_option_apply_write'], $GLOBALS['ran_booster_storage_test_option_write_result'], $GLOBALS['ran_booster_package_view_multisite'] );
 	}
 
 	public function test_get_does_not_mutate(): void {
@@ -141,6 +141,21 @@ final class OverviewPresentationDispatcherTest extends TestCase {
 			self::assertSame( 'The Overview preference could not be saved. Try again.', $exception->getMessage() );
 		}
 		self::assertArrayNotHasKey( OnboardingPresenter::PRESENTATION_OPTION, $GLOBALS['ran_booster_storage_test_options'] );
+	}
+
+	public function test_redirect_uses_network_admin_url_on_multisite_and_admin_url_on_single_site(): void {
+		foreach ( array(
+			false => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=overview',
+			true  => 'https://example.test/wp-admin/network/admin.php?page=ran-booster&tab=overview',
+		) as $is_multisite => $expected_url ) {
+			$GLOBALS['ran_booster_package_view_multisite'] = (bool) $is_multisite;
+			try {
+				$this->dispatch();
+				self::fail( 'A successful preference change must redirect.' );
+			} catch ( OverviewPresentationRedirect $redirect ) {
+				self::assertSame( $expected_url, $redirect->url );
+			}
+		}
 	}
 
 	private function dispatch( ?Dashboard $dashboard = null ): void {

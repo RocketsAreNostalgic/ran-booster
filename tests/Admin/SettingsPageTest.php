@@ -1272,6 +1272,36 @@ final class SettingsPageTest extends TestCase {
 		self::assertSame( array( 'ran-booster-save-general-settings', 'ran-booster-save-general-settings' ), $GLOBALS['ran_booster_test_nonce_checks'] );
 	}
 
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_native_general_save_redirect_uses_network_admin_url_on_multisite_and_admin_url_on_single_site(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+
+		$_POST['ran_booster'] = array(
+			'action'      => 'save-general-settings',
+			'token'       => 'token',
+			'preferences' => array(),
+		);
+		try {
+			foreach ( array(
+				false => 'https://example.test/wp-admin/admin.php?page=ran-booster-settings&general_saved=1#ran-booster-general-heading',
+				true  => 'https://example.test/wp-admin/network/admin.php?page=ran-booster-settings&general_saved=1#ran-booster-general-heading',
+			) as $is_multisite => $expected_url ) {
+				$GLOBALS['ran_booster_package_view_multisite'] = (bool) $is_multisite;
+				$dashboard                                     = $this->createMock( Dashboard::class );
+				$dashboard->expects( self::once() )->method( 'post_save_general_settings' )->willReturn( true );
+				try {
+					$this->dispatcher( $dashboard, true )->dispatch_post_requests();
+					self::fail( 'A saved native General Settings POST must redirect.' );
+				} catch ( SettingsRedirectResponse $redirect ) {
+					self::assertSame( $expected_url, $redirect->url );
+				}
+			}
+		} finally {
+			unset( $GLOBALS['ran_booster_package_view_multisite'] );
+		}
+	}
+
 	public function test_enhanced_general_save_expired_nonce_and_capability_refusal(): void {
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
 		$_POST['_wpnonce']          = 'expired-nonce';
@@ -1409,6 +1439,10 @@ final class SettingsPageStorageProvisioner extends SecretsStorageProvisioner {
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Local dispatcher response spy.
 final class SettingsEnhancedDispatcher extends Dispatcher {
+	protected function redirect_to( string $url ): never {
+		throw new SettingsRedirectResponse( $url );
+	}
+
 	protected function respond_to_htmx_general_settings( bool $saved ): never {
 		throw new SettingsEnhancedResponse( $saved );
 	}
@@ -1418,5 +1452,12 @@ final class SettingsEnhancedDispatcher extends Dispatcher {
 final class SettingsEnhancedResponse extends \RuntimeException {
 	public function __construct( public readonly bool $saved ) {
 		parent::__construct();
+	}
+}
+
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Local redirect sentinel.
+final class SettingsRedirectResponse extends \RuntimeException {
+	public function __construct( public readonly string $url ) {
+		parent::__construct( 'Redirected.' );
 	}
 }

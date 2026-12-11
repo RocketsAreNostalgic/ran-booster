@@ -1070,6 +1070,124 @@ final class PortabilityControllerTest extends TestCase {
 		}
 	}
 
+	public function test_preview_credential_settings_urls_use_network_admin_url_on_multisite_and_admin_url_on_single_site(): void {
+		$profiles = array(
+			'saved_one' => array(
+				'id'            => 'saved_one',
+				'label'         => 'Saved credential',
+				'kind'          => 'pat',
+				'configuration' => array(),
+				'source'        => 'file',
+				'configured'    => true,
+			),
+		);
+		$secrets  = $this->createStub( SecretsFile::class );
+		$secrets->method( 'credential_profiles' )->willReturn( $profiles );
+		$secrets->method( 'credential_material' )->willReturn(
+			array(
+				'id'       => 'saved_one',
+				'provider' => 'gh',
+				'kind'     => 'pat',
+				'secret'   => 'sentinel-portability-token',
+			)
+		);
+		$provider_store = $this->createStub( \RAN\RepositoryProvider\ProviderCredentialStore::class );
+		$provider_store->method( 'credential_material' )->willReturn(
+			array(
+				'kind'   => 'pat',
+				'secret' => 'sentinel-portability-token',
+			)
+		);
+		$provider = new TemporaryCredentialProvider( $provider_store, 404, 'repository-id', true );
+		$registry = new ProviderRegistry( array( $provider ), new ProviderSecretPolicyCatalog() );
+		$settings = new ProviderSettingsPresenter(
+			$registry,
+			$secrets,
+			new \RAN\Storage\CredentialUsageReader( new \RAN\Tests\Support\CredentialUsageDatabase(), 'wp_ran_booster_packages' ),
+			new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore(),
+			new \RAN\Tests\Support\InMemoryCredentialExpiryObservationStore()
+		);
+		$plugins  = $this->createStub( PluginRepository::class );
+		$plugins->method( 'is_installed' )->willReturn( false );
+		$plugins->method( 'has_management_record' )->willReturn( false );
+		$themes      = $this->createStub( ThemeRepository::class );
+		$lock        = $this->createStub( WordPressUpdaterLock::class );
+		$operations  = new PackageOperationService(
+			$plugins,
+			$themes,
+			$this->createStub( \RAN\Deployment\DeploymentCoordinator::class ),
+			new \RAN\PackageRemoval\PackageRemovalService(
+				$plugins,
+				$themes,
+				$this->createStub( \RAN\PackageRemoval\PackageRemovalGateway::class ),
+				null,
+				$lock
+			),
+			$lock
+		);
+		$application = new PortabilityApplicationService(
+			new BlueprintReviewer( $plugins, $themes ),
+			new BlueprintRepositoryVerifier( $registry, $secrets ),
+			$operations,
+			$secrets
+		);
+		$controller  = new PortabilityController(
+			new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets ),
+			new BlueprintArchive(),
+			$application,
+			$settings
+		);
+		$blueprint   = new PackageBlueprint(
+			array(
+				$this->blueprint_package( 'plugin', 'selected/selected.php', 'gh' ),
+				$this->blueprint_package( 'plugin', 'imported/imported.php', 'gh' ),
+			),
+			array(
+				new BlueprintCredential(
+					'gh',
+					'Imported',
+					'pat',
+					array(),
+					'sentinel-portability-token',
+					array(
+						array(
+							'type'       => 'plugin',
+							'identifier' => 'imported/imported.php',
+						),
+					)
+				),
+			)
+		);
+		$password    = 'correct-horse-battery-staple';
+		$file        = $this->blueprint_archive( $blueprint, $password );
+		$this->set_uploaded_blueprint( $file );
+		$_POST['password']           = $password;
+		$_POST['target_credentials'] = array( '0' => 'saved_one' );
+
+		try {
+			foreach ( array(
+				false => array(
+					'expected'   => 'https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials',
+					'unexpected' => 'https://example.test/wp-admin/network/admin.php',
+				),
+				true  => array(
+					'expected'   => 'https://example.test/wp-admin/network/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials',
+					'unexpected' => 'https://example.test/wp-admin/admin.php',
+				),
+			) as $is_multisite => $urls ) {
+				$GLOBALS['ran_booster_package_view_multisite'] = (bool) $is_multisite;
+				$result                                        = $controller->handle_preview();
+				self::assertTrue( $result['success'] );
+				self::assertSame( 2, substr_count( $result['data']['html'], 'href="' . $urls['expected'] . '"' ) );
+				self::assertStringNotContainsString( 'href="' . $urls['unexpected'], $result['data']['html'] );
+			}
+		} finally {
+			unset( $GLOBALS['ran_booster_package_view_multisite'] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test temporary file is outside WordPress media handling.
+			unlink( $file );
+		}
+	}
+
 
 	public function test_review_reuses_display_choices_across_rows_and_refreshes_on_the_next_review(): void {
 		$profiles        = array(

@@ -11,14 +11,107 @@ use RAN\Deployment\DeploymentOutcome;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use Throwable;
 
 /** One fixed export boundary; captured text has no persistence or transmission path. */
 final class SupportReport {
 
-	public const MAX_BYTES   = 1048576;
-	private const OPERATIONS = array( 'install', 'update', 'diagnostics.run', 'credential.validate', 'blueprint.export', 'branch.check', 'release.check', 'workflow.assessment', 'webhook.install', 'webhook.update', 'webhook.delete', 'webhook.reconcile', 'deployment.manual', 'deployment.webhook', 'deployment.batch', 'webhook.push', 'webhook.delivery' );
-	private const PARTIAL    = array( 'local_incomplete', 'deadline_exhausted', 'remote_calls_exhausted', 'provider_unavailable', 'provider_results_invalid', 'result_limit_exhausted' );
+	public const MAX_BYTES = 1048576;
+
+	/** Closed Core-owned Activity operation codes exported verbatim; all others project as 'Unknown'. */
+	private const array OPERATIONS = array( 'install', 'update', 'package.adopt', 'package.install', 'diagnostics.run', 'credential.validate', 'blueprint.export', 'blueprint.apply', 'addon.report', 'branch.check', 'release.check', 'workflow.assessment', 'webhook.upsert', 'webhook.check', 'webhook.remove', 'webhook.ping', 'deployment.manual', 'deployment.webhook', 'deployment.batch', 'webhook.push', 'webhook.delivery' );
+
+	/** Closed Core-owned Activity stage codes exported verbatim; all others project as 'Unknown'. */
+	private const array STAGES = array(
+		'deployment.queued',
+		'deployment.running',
+		'deployment.reference_resolved',
+		'deployment.mutating',
+		'deployment.needs_attention',
+		'deployment.operator_reviewed',
+		'adoption.unconfirmed',
+		'release_install.unconfirmed',
+		'blueprint.verification_unconfirmed',
+	);
+
+	/** Closed Core-owned Activity reason codes for blueprint, package adoption/release install, diagnostics, webhooks, credentials, branch checks, and release checks. */
+	private const array ACTIVITY_REASONS = array(
+		'blueprint.exported',
+		'package_adopted',
+		'package_already_managed',
+		'package_already_exists',
+		'package_folder_mismatch',
+		'package_not_found',
+		'adoption_failed',
+		'package_installed',
+		'release_invalid',
+		'release_changed',
+		'release_unavailable',
+		'release_repository_conflict',
+		'operation_in_progress',
+		'install_rejected',
+		'install_failed',
+		'credential_import_failed',
+		'repository_unverified',
+		'release_install_unavailable',
+		'release_adoption_unavailable',
+		'unsupported_provider',
+		'review_changed',
+		'apply_rejected',
+		'apply_failed',
+		'diagnostics.passed',
+		'diagnostics.failed',
+		'diagnostics.partial',
+		'diagnostics.warning',
+		'diagnostics.not_configured',
+		'webhook.operation_succeeded',
+		'webhook.operation_failed',
+		'webhook.remote_unconfirmed',
+		'webhook.local_persistence_conflict',
+		'webhook.local_persistence_unconfirmed',
+		'credential.valid',
+		'credential.invalid',
+		'credential.unavailable',
+		'credential.rate_limited',
+		'credential.invalid_response',
+		'credential.validation_failed',
+		'verified',
+		'subdirectory_unavailable',
+		'subdirectory_unverified',
+		'unable_to_check',
+		'ref_not_found',
+		'redirect_blocked',
+		'credential_rejected',
+		'credential_expired',
+		'credential_store_unavailable',
+		'permission_denied',
+		'repository_not_found_or_no_access',
+		'repository_identity_changed',
+		'rate_limited',
+		'provider_unreachable',
+		'update_available',
+		'newer_release_observed',
+		'no_candidates',
+		'no_newer_candidate',
+		'candidate_rejected',
+		'candidate_not_eligible',
+		'policy_disabled',
+		'policy_forced_off',
+		'discovery_not_admitted',
+		'unexpected_failure',
+		'runtime_busy',
+		'runtime_identity_invalid',
+		'filesystem_unavailable',
+		'offer_token_unavailable',
+		'release_list_failed',
+		'candidate_invalid',
+		'candidate_inspection_failed',
+		'candidate_descriptor_mismatch',
+		'candidate_validation_failed',
+	);
+
+	private const PARTIAL = array( 'local_incomplete', 'deadline_exhausted', 'remote_calls_exhausted', 'provider_unavailable', 'provider_results_invalid', 'result_limit_exhausted' );
 	/** Fixed codes emitted by Booster's native targets and the GitHub provider: 'github_updater_' plus the release updater's inactive codes, its bare failure codes, and Booster's own. */
 	private const UPDATER_CODES = array(
 		'native_discovery_disabled',
@@ -421,7 +514,7 @@ final class SupportReport {
 		$policy  = ActivityStore::retention_policy();
 		$records = array();
 		foreach ( $snapshot['records'] as $row ) {
-			$records[] = array(
+			$entry = array(
 				'id'           => self::positive( $row['id'] ?? null ),
 				'started_at'   => self::timestamp( $row['started_at'] ?? null ),
 				'completed_at' => self::timestamp( $row['completed_at'] ?? null ),
@@ -436,10 +529,15 @@ final class SupportReport {
 				},
 				'operation'    => self::choice( $row['operation'] ?? null, self::OPERATIONS ),
 				'status'       => self::choice( $row['status'] ?? null, array( 'incomplete', 'queued', 'running', 'succeeded', 'failed', 'needs_attention', 'rejected', 'skipped', 'resolved' ) ),
-				'stage'        => self::choice( $row['stage'] ?? null, array( 'deployment.queued', 'deployment.running', 'deployment.reference_resolved', 'deployment.mutating', 'deployment.needs_attention', 'deployment.operator_reviewed' ) ),
+				'stage'        => self::choice( $row['stage'] ?? null, self::STAGES ),
 				'effect'       => self::choice( $row['effect'] ?? null, array( 'none', 'established', 'invalidated' ) ),
 				'reason'       => self::reason( $row['reason'] ?? null ),
 			);
+			$cause = self::activity_cause( $row['cause'] ?? null );
+			if ( null !== $cause && in_array( $entry['status'], array( 'failed', 'incomplete', 'needs_attention' ), true ) ) {
+				$entry['cause'] = $cause;
+			}
+			$records[] = $entry;
 		}
 		return array(
 			$snapshot['truncated'] ? 'Truncated' : 'Included',
@@ -616,11 +714,17 @@ final class SupportReport {
 		return is_string( $value ) && preg_match( '/\A[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}Z?\z/', $value ) === 1 ? $value . ( str_ends_with( $value, 'Z' ) ? '' : ' UTC' ) : 'Unknown';
 	}
 
+	/** Project only closed Core-owned branch causes (updater reason or replaced outcome); reject untrusted values (#854). */
+	private static function activity_cause( mixed $value ): ?string {
+		return is_string( $value ) && ( null !== FailureReason::tryFrom( $value ) || DeploymentOutcome::is_valid_code( $value ) ) ? $value : null;
+	}
+
+	/** Project only closed Core-owned Activity reason codes; fail closed to 'Unknown'. */
 	private static function reason( mixed $value ): string {
 		$codes     = array_values( array_filter( ( new \ReflectionClass( DeploymentOutcome::class ) )->getConstants(), 'is_string' ) );
 		$unmatched = array_map( static fn ( string $code ): string => 'webhook.unmatched.' . $code, DeploymentCoordinator::UNMATCHED_REASONS );
 		$rejected  = array_map( static fn ( string $code ): string => 'webhook.rejected.' . $code, DeploymentCoordinator::REJECTED_DELIVERY_REASONS );
-		return self::choice( $value, array_merge( $codes, $unmatched, $rejected, array( 'blueprint.exported', 'diagnostics.passed', 'diagnostics.failed', 'diagnostics.partial', 'diagnostics.warning', 'diagnostics.not_configured', 'webhook.operation_succeeded', 'webhook.operation_failed', 'webhook.remote_unconfirmed', 'webhook.local_persistence_conflict', 'webhook.local_persistence_unconfirmed' ) ) );
+		return self::choice( $value, array_merge( $codes, $unmatched, $rejected, ActivityStore::ADDON_REPORT_REASONS, self::ACTIVITY_REASONS ) );
 	}
 
 	private function now(): float {

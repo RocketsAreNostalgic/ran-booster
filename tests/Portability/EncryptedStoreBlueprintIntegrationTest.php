@@ -34,7 +34,6 @@ use ReflectionClass;
 use RAN\Tests\Secrets\InMemorySiteKeyStore;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 
-require_once __DIR__ . '/../Support/PackageOperationGlobalWordPressFunctions.php';
 
 final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 	// phpcs:ignore Generic.Strings.UnnecessaryStringConcat.Found -- Keep the fixture token split so credential scanners do not treat it as a live PAT.

@@ -8,6 +8,7 @@ use Closure;
 use InvalidArgumentException;
 use RAN\AdoptionIdentity;
 use RAN\Deployment\CredentialShapedRef;
+use RAN\Deployment\DeploymentOutcome;
 use RAN\Logging\BoosterLogger;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
@@ -16,6 +17,8 @@ use RAN\Storage\DatabaseLifecycleFailure;
 use RAN\Storage\DeploymentWriteConnection;
 use RAN\Storage\SchemaConnection;
 use RAN\UpdaterSupport\V1\FailureText;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
+use Throwable;
 
 /**
  * Durable reporting; deployment writes join the journal's database transaction.
@@ -29,13 +32,18 @@ final class ActivityStore {
 	public const TABLE_SUFFIX   = 'ran_booster_activity';
 	/** Seconds before a repeated background skip of the same kind is recorded again. */
 	public const SKIPPED_HEARTBEAT = 86400;
+	/** Seconds before an unfinished running deployment reads as needing review (#849). */
+	public const STUCK_RUNNING_SECONDS = 1800;
 	/** Credentials embedded in a URL, or a credential word followed by a value: refused in any stored text fact. */
 	public const SECRET_SHAPE = CredentialShapedRef::SECRET_SHAPE;
 	/** A vendor token prefix, a Bitbucket token prefix or a run of 32 or more hex digits: refused in each stored name. */
-	public const TOKEN_SHAPE = '/(?<![a-z0-9])(?:' . BoosterLogger::TOKEN_PREFIXES . ')|AT(?:BB|CTT3|ATT3)|[0-9A-Fa-f]{32,}/';
-	private const PURPOSES   = array( 'branch.check', 'release.check', 'workflow.assessment' );
+	public const TOKEN_SHAPE          = '/(?<![a-z0-9])(?:' . BoosterLogger::TOKEN_PREFIXES . ')|AT(?:BB|CTT3|ATT3)|[0-9A-Fa-f]{32,}/';
+	public const ADDON_REPORT_PURPOSE = 'addon.report';
+	/** Closed first-party add-on failure reason codes (#867). */
+	public const ADDON_REPORT_REASONS = array( 'addon.source_tables_missing', 'addon.source_schema_unsupported', 'addon.source_read_failed' );
+	private const PURPOSES            = array( 'branch.check', 'release.check', 'workflow.assessment', self::ADDON_REPORT_PURPOSE );
 	/** Failed deployment reasons that neither show nor clear a failed update. */
-	private const UPDATE_REFUSALS    = array( 'lock_unavailable', 'policy_blocked', 'provider_rate_limited', 'provider_selection_changed', 'source_paused', 'stale_event' );
+	public const UPDATE_REFUSALS     = array( 'lock_unavailable', 'policy_blocked', 'provider_rate_limited', 'provider_selection_changed', 'source_paused', 'stale_event' );
 	private const DEPLOYMENT_STATES  = array( 'queued', 'running', 'succeeded', 'failed', 'needs_attention' );
 	private const BASE_COLUMNS       = array( 'id', 'correlation', 'sort_at', 'started_at', 'completed_at', 'provider', 'subject_type', 'subject_identity', 'adoption_token', 'context', 'context_key', 'operation', 'purpose', 'provenance', 'actor', 'status', 'stage', 'reason', 'message', 'remediation', 'facts', 'effect' );
 	private const PROJECTION_COLUMNS = array(
@@ -188,7 +196,10 @@ final class ActivityStore {
 		foreach ( $fields as $field => $bytes ) {
 			$columns[] = "LEFT($field,$bytes) AS $field";
 		}
-		$records = $this->rows( 'SELECT ' . implode( ',', $columns ) . " FROM {$this->table} AS activity WHERE " . implode( ' AND ', $where ) . ' ORDER BY activity.sort_at DESC,activity.id DESC LIMIT 101' );
+		// Read bounded provenance and facts only to extract a closed branch cause; neither raw field leaves this method.
+		$columns[] = 'LEFT(provenance,16) AS provenance';
+		$columns[] = 'LEFT(facts,4096) AS facts';
+		$records   = $this->rows( 'SELECT ' . implode( ',', $columns ) . " FROM {$this->table} AS activity WHERE " . implode( ' AND ', $where ) . ' ORDER BY activity.sort_at DESC,activity.id DESC LIMIT 101' );
 		if ( null === $records ) {
 			return $unavailable;
 		}
@@ -200,6 +211,10 @@ final class ActivityStore {
 					$row[ $field ] = substr( $value, 0, $fields[ $field ] );
 				}
 			}
+			$cause = self::branch_cause( $record );
+			if ( null !== $cause ) {
+				$row['cause'] = $cause['code'];
+			}
 			$projected[] = $row;
 		}
 		return array(
@@ -207,6 +222,47 @@ final class ActivityStore {
 			'records'   => $projected,
 			'truncated' => count( $records ) > 100,
 		);
+	}
+
+	/**
+	 * Extract the closed branch-deployment cause (replaced outcome or updater reason) from one Core Activity record (#854).
+	 *
+	 * @param array<string, mixed> $record
+	 * @return array{kind: 'outcome'|'code', code: string}|null
+	 */
+	public static function branch_cause( array $record, ?string $outcome = null ): ?array {
+		if ( 'core' !== ( $record['provenance'] ?? null )
+			|| ! in_array( $record['operation'] ?? null, array( 'install', 'update' ), true )
+			|| ! in_array( $record['subject_type'] ?? null, array( 'plugin', 'theme' ), true ) ) {
+			return null;
+		}
+		$facts = is_string( $record['facts'] ?? null ) && strlen( $record['facts'] ) <= 4096 ? json_decode( $record['facts'], true ) : null;
+		if ( ! is_array( $facts ) ) {
+			return null;
+		}
+		$status = $record['status'] ?? null;
+		$state  = $facts['deployment_state'] ?? null;
+		if ( ! ( ( 'failed' === $status && ( null === $state || 'failed' === $state ) )
+			|| ( 'incomplete' === $status && 'needs_attention' === $state ) ) ) {
+			return null;
+		}
+		$recorded_outcome = $outcome ?? ( is_string( $facts['deployment_outcome'] ?? null ) ? $facts['deployment_outcome'] : ( is_string( $record['reason'] ?? null ) ? $record['reason'] : null ) );
+		$replaced         = $facts['replaced_outcome'] ?? null;
+		if ( is_string( $replaced ) && $replaced !== $recorded_outcome && DeploymentOutcome::is_valid_code( $replaced ) ) {
+			return array(
+				'kind' => 'outcome',
+				'code' => $replaced,
+			);
+		}
+		$reason = $facts['branch_reason'] ?? null;
+		if ( is_string( $reason ) && null !== FailureReason::tryFrom( $reason ) ) {
+			return array(
+				'kind' => 'code',
+				'code' => $reason,
+			);
+		}
+
+		return null;
 	}
 
 	/** @return array{valid:bool,maximum_rows:int,maximum_days:int,source:'configured'|'default'} */
@@ -224,6 +280,59 @@ final class ActivityStore {
 			'maximum_rows' => $valid_rows ? $rows : 2000,
 			'maximum_days' => $valid_days ? $days : 30,
 			'source'       => $configured ? 'configured' : 'default',
+		);
+	}
+
+	public static function valid_addon_slug( string $slug ): bool {
+		return 1 === preg_match( '/\A[a-z][a-z0-9-]{0,63}\z/', $slug ) && FailureText::identifier( $slug ) === $slug;
+	}
+
+	/**
+	 * Record a closed first-party add-on failure in Activity and the bounded debug log (#867).
+	 * Only null or an integer error code in 0..999999 is accepted; any other value fails closed.
+	 */
+	public function record_addon_failure( string $addon_slug, string $reason, mixed $error_code = null, int $actor = 0 ): bool {
+		if ( ! self::valid_addon_slug( $addon_slug ) || ! in_array( $reason, self::ADDON_REPORT_REASONS, true ) || $actor < 0
+			|| ( null !== $error_code && ( ! is_int( $error_code ) || $error_code < 0 || $error_code > 999999 ) ) ) {
+			return false;
+		}
+		$facts = array_filter(
+			array(
+				'addon_slug' => $addon_slug,
+				'reason'     => $reason,
+				'error_code' => $error_code,
+			),
+			static fn ( string|int|null $value ): bool => null !== $value
+		);
+		$log   = array_filter(
+			array(
+				'operation'      => self::ADDON_REPORT_PURPOSE,
+				'source'         => $addon_slug,
+				'outcome_code'   => $reason,
+				'exception_code' => null === $error_code ? null : (string) $error_code,
+			),
+			static fn ( ?string $value ): bool => null !== $value
+		);
+		return self::announce_after(
+			function () use ( $addon_slug, $reason, $actor, $facts, $log ): bool {
+				$id       = $this->begin(
+					'',
+					new ActivityRequest( self::ADDON_REPORT_PURPOSE ),
+					array(
+						'subject_type'     => 'site',
+						'subject_identity' => 'site',
+						'adoption_token'   => null,
+						// Bound per-add-on-and-reason writes to one row per hour via discard_repeated_skip().
+						'context'          => hash( 'sha256', $addon_slug . "\0" . $reason . "\0" . gmdate( 'YmdH' ) ),
+						'purpose'          => self::ADDON_REPORT_PURPOSE,
+						'provenance'       => 'core',
+						'actor'            => $actor,
+					)
+				);
+				$recorded = null !== $id && ! $this->discard_repeated_skip( $id, $reason, 'failed' ) && $this->complete( $id, 'failed', $reason, facts: $facts );
+				BoosterLogger::log( 'Add-on failure reported.', $log );
+				return $recorded;
+			}
 		);
 	}
 
@@ -332,17 +441,34 @@ final class ActivityStore {
 		if ( ! $this->transactional_storage() ) {
 			return $this->unrecorded( 'progress', 'unavailable', correlation: $correlation );
 		}
+		if ( 'deployment.operator_reviewed' === $code ) {
+			$preserved = $this->preserved_terminal_facts( $correlation );
+			if ( null === $preserved ) {
+				return $this->unrecorded( 'progress', 'failed', correlation: $correlation );
+			}
+			if ( array() !== $preserved ) {
+				$facts  += $preserved;
+				$encoded = $this->encode_facts( $facts );
+			}
+		}
 		// A deployment needing attention has finished; record that once, on the clock complete() uses. Only the
 		// write that sets the time changed a row without one, so a repeat, even within that second, is told apart.
+		// A queued deployment transitioning to running stamps sort_at once so stuck-run age excludes queue wait.
 		[ $projection_sql, $projection_args ] = $this->projection_assignments( $facts );
 		$now                                  = gmdate( 'Y-m-d H:i:s' );
-		$set                                  = "UPDATE {$this->table} SET stage = %s, message = %s, facts = %s";
+		$is_running                           = 'running' === ( $facts['deployment_state'] ?? null );
+		$set                                  = $is_running
+			? "UPDATE {$this->table} SET stage = %s, message = %s, facts = %s, sort_at = CASE WHEN deployment_state = 'queued' THEN %s ELSE sort_at END"
+			: "UPDATE {$this->table} SET stage = %s, message = %s, facts = %s";
+		$base_args                            = $is_running
+			? array( $code, $message, $encoded, $now )
+			: array( $code, $message, $encoded );
 		$where                                = "WHERE correlation = %s AND status = 'incomplete'";
 		$finished                             = 'needs_attention' === ( $facts['deployment_state'] ?? null )
-			? $this->query( $this->prepare( "$set, completed_at = %s, $projection_sql $where AND completed_at IS NULL", ...array_merge( array( $code, $message, $encoded, $now ), $projection_args, array( $correlation ) ) ) )
+			? $this->query( $this->prepare( "$set, completed_at = %s, $projection_sql $where AND completed_at IS NULL", ...array_merge( $base_args, array( $now ), $projection_args, array( $correlation ) ) ) )
 			: 0;
 		$result                               = 0 === $finished
-			? $this->query( $this->prepare( "$set, $projection_sql $where", ...array_merge( array( $code, $message, $encoded ), $projection_args, array( $correlation ) ) ) )
+			? $this->query( $this->prepare( "$set, $projection_sql $where", ...array_merge( $base_args, $projection_args, array( $correlation ) ) ) )
 			: $finished;
 		// This stage is the stored outcome of a deployment, whose row stays incomplete; only its first write announces.
 		if ( 1 === $finished && 'deployment.needs_attention' === $code ) {
@@ -358,6 +484,40 @@ final class ActivityStore {
 			);
 		}
 		return false === $result ? $this->unrecorded( 'progress', 'failed', correlation: $correlation ) : 1 === $result;
+	}
+
+	/**
+	 * Read validated closed terminal cause/retry facts from the current incomplete row so operator review preserves them (#854).
+	 *
+	 * @return array<string, int|string>|null Null on database read failure.
+	 */
+	private function preserved_terminal_facts( string $correlation ): ?array {
+		$rows = $this->rows(
+			$this->prepare(
+				"SELECT LEFT(facts,4096) AS facts FROM {$this->table} WHERE correlation = %s AND status = 'incomplete' LIMIT 1",
+				$correlation
+			)
+		);
+		if ( null === $rows ) {
+			return null;
+		}
+		$raw      = $rows[0]['facts'] ?? null;
+		$existing = is_string( $raw ) && strlen( $raw ) <= 4096 ? json_decode( $raw, true ) : null;
+		if ( ! is_array( $existing ) ) {
+			return array();
+		}
+		$preserved = array();
+		if ( is_string( $existing['branch_reason'] ?? null ) && null !== FailureReason::tryFrom( $existing['branch_reason'] ) ) {
+			$preserved['branch_reason'] = $existing['branch_reason'];
+		}
+		if ( is_string( $existing['replaced_outcome'] ?? null ) && DeploymentOutcome::is_valid_code( $existing['replaced_outcome'] ) ) {
+			$preserved['replaced_outcome'] = $existing['replaced_outcome'];
+		}
+		if ( is_int( $existing['retry_at'] ?? null ) && $existing['retry_at'] > 0 && $existing['retry_at'] <= 253402300799 ) {
+			$preserved['retry_at'] = $existing['retry_at'];
+		}
+
+		return $preserved;
 	}
 
 	/** @param array<string, scalar|null> $facts Core-normalized observation fields, never arbitrary provider payloads. */
@@ -662,7 +822,22 @@ final class ActivityStore {
 		if ( ! has_action( 'ran_booster_activity_recorded' ) && ! has_action( 'all' ) ) {
 			return;
 		}
-		$row = $this->rows( $this->prepare( "SELECT correlation,operation,provider,subject_type,subject_identity,status,stage,reason,actor,started_at,completed_at,facts,provenance FROM {$this->table} WHERE $where", $value ) )[0] ?? null;
+		try {
+			$row = $this->rows( $this->prepare( "SELECT correlation,operation,provider,subject_type,subject_identity,status,stage,reason,actor,started_at,completed_at,facts,provenance FROM {$this->table} WHERE $where", $value ) )[0] ?? null;
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'An Activity action was not fired.',
+				$failure,
+				array_filter(
+					array(
+						'step'           => 'activity.recorded',
+						'event'          => 'unconfirmed',
+						'correlation_id' => is_string( $value ) ? $value : ( $this->begun[ $value ][1] ?? null ),
+					)
+				)
+			);
+			return;
+		}
 		if ( null === $row || array() !== array_diff_assoc( $written, $row ) ) {
 			BoosterLogger::log(
 				'An Activity action was not fired.',
@@ -854,7 +1029,7 @@ final class ActivityStore {
 			'latest'      => null,
 			'observation' => null,
 		);
-		if ( ! $this->available() || ! in_array( $purpose, self::PURPOSES, true ) ) {
+		if ( ! $this->available() || self::ADDON_REPORT_PURPOSE === $purpose || ! in_array( $purpose, self::PURPOSES, true ) ) {
 			return $unavailable;
 		}
 		try {
@@ -897,7 +1072,7 @@ final class ActivityStore {
 			'available' => false,
 			'record'    => null,
 		);
-		if ( ! $this->available() || ! in_array( $purpose, self::PURPOSES, true ) ) {
+		if ( ! $this->available() || self::ADDON_REPORT_PURPOSE === $purpose || ! in_array( $purpose, self::PURPOSES, true ) ) {
 			return $unavailable;
 		}
 		$where = $this->prepare( 'CAST(subject_type AS BINARY) = CAST(%s AS BINARY) AND subject_identity = %s AND adoption_token = %s AND CAST(purpose AS BINARY) = CAST(%s AS BINARY)', $subject_type, $subject_identity, $adoption_token, $purpose );
@@ -954,7 +1129,7 @@ final class ActivityStore {
 		$keys      = array();
 		$summaries = array();
 		foreach ( $targets as $index => $target ) {
-			if ( ! in_array( $target['purpose'], self::PURPOSES, true ) ) {
+			if ( self::ADDON_REPORT_PURPOSE === $target['purpose'] || ! in_array( $target['purpose'], self::PURPOSES, true ) ) {
 				return $unavailable;
 			}
 			try {
@@ -1065,7 +1240,7 @@ final class ActivityStore {
 			return $unavailable;
 		}
 		foreach ( $targets as $target ) {
-			if ( ! in_array( $target['purpose'], self::PURPOSES, true ) ) {
+			if ( self::ADDON_REPORT_PURPOSE === $target['purpose'] || ! in_array( $target['purpose'], self::PURPOSES, true ) ) {
 				return $unavailable;
 			}
 		}
@@ -1112,8 +1287,9 @@ final class ActivityStore {
 
 	/**
 	 * The one reading of each managed package's update state for its current adoption: an unresolved
-	 * deployment needs review; otherwise the newest decisive outcome by completion time decides failed or clear.
-	 * Unavailable storage is never an all-clear.
+	 * deployment or a running deployment older than STUCK_RUNNING_SECONDS needs review; otherwise the
+	 * newest decisive outcome by completion time decides failed or clear. Unavailable storage is never
+	 * an all-clear.
 	 *
 	 * @param list<array{subject_type:string,subject_identity:string,adoption_token:string}> $packages
 	 * @return array{available:bool,outcomes:list<array{state:'needs_review'|'failed'|'clear',record:?Record}>}
@@ -1142,8 +1318,11 @@ final class ActivityStore {
 				'record' => null,
 			);
 		}
+		$stuck = $this->prepare( 'sort_at <= %s', gmdate( 'Y-m-d H:i:s', time() - self::STUCK_RUNNING_SECONDS ) );
 		$scope = array() === $keys ? '0 = 1' : $this->prepare( 'context_key IN (' . implode( ',', array_fill( 0, count( $keys ), '%s' ) ) . ')', ...$keys );
-		$rows  = ! $this->available() || null === $scope ? null : $this->rows( "SELECT * FROM {$this->table} WHERE id IN (" . $this->decisive_ids_sql( $scope ) . ") OR ($scope AND purpose IS NULL AND deployment_attempt_id IS NOT NULL AND deployment_state = 'needs_attention' AND deployment_resolved_at IS NULL) ORDER BY id DESC" );
+		$rows  = ! $this->available() || null === $scope || null === $stuck
+			? null
+			: $this->rows( "SELECT * FROM {$this->table} WHERE id IN (" . $this->decisive_ids_sql( $scope ) . ") OR ($scope AND purpose IS NULL AND deployment_attempt_id IS NOT NULL AND deployment_state = 'needs_attention' AND deployment_resolved_at IS NULL) OR ($scope AND purpose IS NULL AND deployment_attempt_id IS NOT NULL AND deployment_state = 'running' AND deployment_resolved_at IS NULL AND completed_at IS NULL AND $stuck) ORDER BY id DESC" );
 		if ( null === $rows ) {
 			return $unavailable;
 		}
@@ -1413,7 +1592,8 @@ final class ActivityStore {
 			|| strlen( $capture['context'] ) > 2048
 			|| ! in_array( $capture['provenance'], array( 'core', 'provider' ), true )
 			|| ( null !== $capture['purpose'] && ! in_array( $capture['purpose'], self::PURPOSES, true ) )
-			|| ( null !== $capture['purpose'] && null === $capture['adoption_token'] )
+			|| ( self::ADDON_REPORT_PURPOSE === $capture['purpose'] && ( 'site' !== $capture['subject_type'] || null !== $capture['adoption_token'] ) )
+			|| ( null !== $capture['purpose'] && self::ADDON_REPORT_PURPOSE !== $capture['purpose'] && null === $capture['adoption_token'] )
 			|| ( $capture['actor'] ?? 0 ) < 0 ) {
 			throw new InvalidArgumentException( 'Invalid activity context.' );
 		}
@@ -1461,7 +1641,13 @@ final class ActivityStore {
 				'deployment_resolved_by' => null === $value || ( is_int( $value ) && $value > 0 ),
 				'deployment_settled_by' => 'runner_throw' === $value,
 				'branch_refusal' => 'target_is_working_copy' === $value,
+				'branch_reason' => is_string( $value ) && null !== FailureReason::tryFrom( $value ),
+				'replaced_outcome' => is_string( $value ) && DeploymentOutcome::is_valid_code( $value ),
+				'retry_at' => is_int( $value ) && $value > 0 && $value <= 253402300799,
 				'deployment_outcome' => null === $value || ( is_string( $value ) && 1 === preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/', $value ) ),
+				'addon_slug' => is_string( $value ) && self::valid_addon_slug( $value ),
+				'reason' => is_string( $value ) && in_array( $value, self::ADDON_REPORT_REASONS, true ),
+				'error_code' => is_int( $value ) && $value >= 0 && $value <= 999999,
 				default => null,
 			};
 			if ( null !== $valid ) {

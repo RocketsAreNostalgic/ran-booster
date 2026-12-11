@@ -9,7 +9,7 @@ use PHPUnit\Framework\TestCase;
 use RAN\Storage\ThemeNotFound;
 use RAN\Storage\ThemeRepository;
 
-require_once __DIR__ . '/../Support/ThemeRepositoryWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Support/WpThemeStub.php';
 
 final class ThemeRepositoryTest extends TestCase {
 

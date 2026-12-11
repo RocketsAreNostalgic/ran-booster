@@ -17,7 +17,6 @@ use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentLockStorageFailure;
 use RuntimeException;
 
 require_once __DIR__ . '/../Deployment/AttemptRepositoryDatabase.php';
-require_once __DIR__ . '/../Logging/LoggingWordPressFunctions.php';
 
 final class WordPressUpdaterLockTest extends TestCase {
 	private const OWNER = 'ran_booster_updater_lock_owner';

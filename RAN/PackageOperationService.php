@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace RAN; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedNamespaceFound -- Core owns the established three-character RAN namespace; WPCS requires four characters.
 
+use RAN\Activity\ActivityRequest;
+use RAN\Activity\ActivityStore;
 use RAN\Deployment\CredentialShapedRef;
 use RAN\Deployment\DeploymentCheckFailure;
 use RAN\Deployment\DeploymentCoordinator;
@@ -12,11 +14,15 @@ use RAN\Deployment\DeploymentState;
 use RAN\Deployment\DeploymentStorageFailure;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\PackageMutationGuard;
+use RAN\Deployment\PackageSnapshotMatcher;
 use RAN\Deployment\PackageSourceGate;
 use RAN\Logging\BoosterLogger;
 use RAN\PackageRemoval\PackageRemovalService;
+use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\RepositoryReference;
 use RAN\Storage\PackageMutationResult;
 use RAN\Storage\PackageMutationStatus;
+use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PluginNotFound;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
@@ -30,7 +36,7 @@ use RAN\WordPress\ReleaseRecheck;
 use RuntimeException;
 
 /**
- * Executes the four explicit administrator package operations.
+ * Executes explicit package install, adoption, connect, edit, and removal operations.
  */
 final readonly class PackageOperationService {
 
@@ -42,7 +48,8 @@ final readonly class PackageOperationService {
 		private DeploymentCoordinator $deployments,
 		private PackageRemovalService $removals,
 		private WordPressUpdaterLock $updater_lock,
-		?RepositorySourceGuard $source_guard = null
+		?RepositorySourceGuard $source_guard = null,
+		private ?ActivityStore $activity = null
 	) {
 
 		$this->source_guard = $source_guard ?? new RepositorySourceGuard();
@@ -62,9 +69,7 @@ final readonly class PackageOperationService {
 
 		return match ( $operation->operation ) {
 
-			'install'                         => $this->run_with_updater_lock(
-				fn (): array => $this->link_installed( $operation )
-			),
+			'install'                         => $this->execute_link_installed( $operation ),
 
 			'edit'                            => $this->execute_edit( $operation ),
 			'unlink', 'unlink-and-delete'     => $this->remove( $operation ),
@@ -89,10 +94,17 @@ final readonly class PackageOperationService {
 		}
 		$existing = $this->connected_answer( $operation, $identifier );
 		if ( null !== $existing ) {
+			if ( $operation->link_only ) {
+				if ( 'already-managed' === $existing['status'] ) {
+					$this->record_adoption_outcome( $operation, $existing['package'], 'skipped', 'package_already_managed', __( 'Installed package is already managed by Booster.', 'ran-booster' ) );
+				} else {
+					$this->record_adoption_target_outcome( $operation, $identifier, 'rejected', 'package_already_exists', __( 'Another managed package already uses this installed folder.', 'ran-booster' ) );
+				}
+			}
 			return $existing;
 		}
 		if ( $operation->link_only ) {
-			return $this->run_with_updater_lock( fn (): array => $this->link_working_copy( $operation, $identifier, $ready ) );
+			return $this->execute_link_working_copy( $operation, $identifier, $ready );
 		}
 		try {
 			return $this->deploy( $operation, connect_identifier: $identifier, connect_ready: $ready );
@@ -105,6 +117,58 @@ final readonly class PackageOperationService {
 				) )
 				: throw $failure;
 		}
+	}
+
+	/** @return array{status: string, package: Package} */
+	private function execute_link_installed( PackageOperation $operation ): array {
+		$write_attempted     = false;
+		$write_confirmed     = false;
+		$lock_release_failed = false;
+		$resolved_identifier = $operation->identifier;
+		try {
+			$result = $this->run_with_updater_lock(
+				function () use ( $operation, &$write_attempted, &$write_confirmed, &$resolved_identifier ): array {
+					return $this->link_installed( $operation, $write_attempted, $write_confirmed, $resolved_identifier );
+				},
+				$lock_release_failed
+			);
+		} catch ( \Throwable $failure ) {
+			if ( ! $lock_release_failed ) {
+				$this->record_adoption_failure( $operation, $resolved_identifier ?? $operation->identifier ?? $operation->package_slug, $failure, $write_attempted, $write_confirmed );
+			}
+			throw $failure;
+		}
+
+		$this->record_link_result( $operation, $result );
+
+		return $result;
+	}
+
+	/**
+	 * @param \Closure(Package): bool $ready
+	 * @return array{status: string, package: Package}
+	 */
+	private function execute_link_working_copy( PackageOperation $operation, string $identifier, \Closure $ready ): array {
+		$write_attempted     = false;
+		$write_confirmed     = false;
+		$lock_release_failed = false;
+		try {
+			$result = $this->run_with_updater_lock(
+				function () use ( $operation, $identifier, $ready, &$write_attempted, &$write_confirmed ): array {
+					return $this->link_working_copy( $operation, $identifier, $ready, $write_attempted, $write_confirmed );
+				},
+				$lock_release_failed
+			);
+		} catch ( \Throwable $failure ) {
+			if ( ! $lock_release_failed ) {
+				$this->record_adoption_failure( $operation, $identifier, $failure, $write_attempted, $write_confirmed );
+			}
+			throw $failure;
+		}
+
+		$this->record_link_result( $operation, $result );
+
+		return $result;
 	}
 
 	/**
@@ -143,15 +207,13 @@ final readonly class PackageOperationService {
 	 * @param \Closure(Package): bool $ready
 	 * @return array{status: string, package: Package}
 	 */
-	private function link_working_copy( PackageOperation $operation, string $identifier, \Closure $ready ): array {
+	private function link_working_copy( PackageOperation $operation, string $identifier, \Closure $ready, bool &$write_attempted = false, bool &$write_confirmed = false ): array {
 		// Paused branch sources refuse Connect as they refuse Install, working copies included (#888).
 		PackageSourceGate::assert_allowed( PackageSource::BRANCH );
 		$package = 'plugin' === $operation->package_type
 			? $this->plugins->installed_plugin_from_file( $identifier )
 			: $this->themes->installed_theme_from_stylesheet( $identifier );
-		if ( $package instanceof Plugin && str_contains( (string) $package->get_identifier(), '/' ) && PackageMutationGuard::is_booster_folder( 'plugin', PackageDirectory::installed_slug( 'plugin', (string) $package->get_identifier() ) ) ) {
-			PackageMutationGuard::assert_plugin_file_allowed( PackageMutationGuard::BOOSTER_PLUGIN_FILE );
-		}
+		PackageMutationGuard::assert_not_booster_plugin( $package );
 		$folder = 'plugin' === $operation->package_type
 			? rtrim( WP_PLUGIN_DIR, '/\\' ) . '/' . PackageDirectory::installed_slug( 'plugin', $identifier )
 			: rtrim( (string) get_theme_root( $identifier ), '/\\' ) . '/' . $identifier;
@@ -163,7 +225,8 @@ final readonly class PackageOperationService {
 		}
 		$this->apply_repository( $package, $operation );
 		$this->source_guard->assert_allowed( (string) $package->get_provider_code(), (string) $package->get_provider_repository_id(), 'plugin' === $operation->package_type ? 1 : 2, $identifier, PackageSource::BRANCH );
-		$adoption = $this->adopt( $operation->package_type, $package );
+		$write_attempted = true;
+		$adoption        = $this->adopt( $operation->package_type, $package );
 		if ( 'ran_booster_storage_adoption_conflict' === $adoption->get_diagnostic_id() ) {
 			$existing = $this->matching_existing_target( $operation, $package );
 			if ( $existing instanceof Package ) {
@@ -174,6 +237,7 @@ final readonly class PackageOperationService {
 			}
 		}
 		$adoption->require_success();
+		$write_confirmed = true;
 
 		return array(
 			'status'  => 'linked',
@@ -204,9 +268,11 @@ final readonly class PackageOperationService {
 		try {
 			$token = $this->updater_lock->try_acquire_without_reclaim();
 		} catch ( \Throwable ) {
+			$this->record_adoption_target_outcome( $operation, $operation->identifier, 'failed', DeploymentOutcome::CODE_LOCK_UNAVAILABLE, __( 'Another package operation is in progress.', 'ran-booster' ) );
 			throw new RuntimeException( 'Another package operation is in progress.' );
 		}
 		if ( null === $token ) {
+			$this->record_adoption_target_outcome( $operation, $operation->identifier, 'failed', DeploymentOutcome::CODE_LOCK_UNAVAILABLE, __( 'Another package operation is in progress.', 'ran-booster' ) );
 			throw new RuntimeException( 'Another package operation is in progress.' );
 		}
 		$write_attempted = false;
@@ -223,18 +289,23 @@ final readonly class PackageOperationService {
 				throw new RuntimeException( 'The package operation lock could not be released.' );
 			}
 		} catch ( \Throwable $release_failure ) {
+			// Skip Activity recording when updater lock release cannot be confirmed.
 			return $this->uncertain_release_adoption( $operation, $release_failure );
 		}
 		if ( $failure instanceof \Throwable ) {
 			if ( $write_attempted ) {
+				$this->record_adoption_unconfirmed( $operation, $operation->identifier );
 				return $this->uncertain_release_adoption( $operation, $failure );
 			}
 
+			$this->record_adoption_failure( $operation, $operation->identifier, $failure, false, false );
 			throw $failure;
 		}
 		if ( ! is_array( $result ) || ! isset( $result['package'] ) || ! $result['package'] instanceof Package ) {
 			throw new RuntimeException( 'The release adoption result is invalid.' );
 		}
+
+		$this->record_adoption_outcome( $operation, $result['package'], 'succeeded', 'package_adopted', __( 'Installed package adopted for published releases.', 'ran-booster' ) );
 
 		return $result;
 	}
@@ -382,24 +453,27 @@ final readonly class PackageOperationService {
 	}
 
 	/** @return array{status: string, package: Package} */
-	private function link_installed( PackageOperation $operation ): array {
+	private function link_installed( PackageOperation $operation, bool &$write_attempted = false, bool &$write_confirmed = false, ?string &$resolved_identifier = null ): array {
 		$slug    = $operation->package_slug ?? throw new RuntimeException( 'The package slug is unavailable.' );
 		$package = null === $operation->identifier
 			? $this->installed_by_name( $operation->package_type, $slug )
 			: ( 'plugin' === $operation->package_type
 				? $this->plugins->installed_plugin_from_file( $operation->identifier )
 				: $this->themes->installed_theme_from_stylesheet( $operation->identifier ) );
-		if ( $package instanceof Plugin && str_contains( (string) $package->get_identifier(), '/' ) && PackageMutationGuard::is_booster_folder( 'plugin', PackageDirectory::installed_slug( 'plugin', (string) $package->get_identifier() ) ) ) {
-			PackageMutationGuard::assert_plugin_file_allowed( PackageMutationGuard::BOOSTER_PLUGIN_FILE );
+		PackageMutationGuard::assert_not_booster_plugin( $package );
+		$identifier = $package->get_identifier();
+		if ( is_string( $identifier ) && '' !== $identifier ) {
+			$resolved_identifier = $identifier;
 		}
-		$folder = PackageDirectory::installed_slug( $operation->package_type, (string) $package->get_identifier() );
+		$folder = PackageDirectory::installed_slug( $operation->package_type, (string) $identifier );
 		if ( ! PackageDirectory::installed_folder_matches( $folder, $slug ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; the controller escapes each value when it builds the message.
 			throw new PackageFolderMismatch( $folder, $operation->subdirectory ?? (string) $operation->repository, $slug );
 		}
 		$this->apply_repository( $package, $operation );
-		$this->source_guard->assert_allowed( (string) $package->get_provider_code(), (string) $package->get_provider_repository_id(), 'plugin' === $operation->package_type ? 1 : 2, (string) $package->get_identifier(), PackageSource::BRANCH );
-		$adoption = $this->adopt( $operation->package_type, $package );
+		$this->source_guard->assert_allowed( (string) $package->get_provider_code(), (string) $package->get_provider_repository_id(), 'plugin' === $operation->package_type ? 1 : 2, (string) $identifier, PackageSource::BRANCH );
+		$write_attempted = true;
+		$adoption        = $this->adopt( $operation->package_type, $package );
 		if ( 'ran_booster_storage_adoption_conflict' === $adoption->get_diagnostic_id() ) {
 			$existing = $this->matching_existing_target( $operation, $package );
 			if ( $existing instanceof Package ) {
@@ -410,7 +484,7 @@ final readonly class PackageOperationService {
 			}
 		}
 		$adoption->require_success();
-		$identifier = $package->get_identifier();
+		$write_confirmed = true;
 		if ( ! is_string( $identifier ) || '' === $identifier ) {
 			throw new RuntimeException( 'The installed package identity is unavailable.' );
 		}
@@ -430,9 +504,7 @@ final readonly class PackageOperationService {
 		$package    = 'plugin' === $operation->package_type
 			? $this->plugins->installed_plugin_from_file( $identifier )
 			: $this->themes->installed_theme_from_stylesheet( $identifier );
-		if ( $package instanceof Plugin && str_contains( (string) $package->get_identifier(), '/' ) && PackageMutationGuard::is_booster_folder( 'plugin', PackageDirectory::installed_slug( 'plugin', (string) $package->get_identifier() ) ) ) {
-			PackageMutationGuard::assert_plugin_file_allowed( PackageMutationGuard::BOOSTER_PLUGIN_FILE );
-		}
+		PackageMutationGuard::assert_not_booster_plugin( $package );
 		$this->apply_repository( $package, $operation );
 		$package->set_subdirectory( null );
 		$package->set_source( PackageSource::RELEASE_ASSET, 1 );
@@ -610,7 +682,7 @@ final readonly class PackageOperationService {
 	private function edit( PackageOperation $operation, ?array &$committed_edit = null ): array {
 		$identifier = $operation->identifier ?? throw new RuntimeException( 'The package identity is unavailable.' );
 		$existing   = $this->find( $operation->package_type, $identifier );
-		if ( ! $this->matches_expected_package( $operation, $existing ) ) {
+		if ( ! PackageSnapshotMatcher::matches_operation( $operation, $existing ) ) {
 			return array(
 				'status'  => 'conflict',
 				'package' => $existing,
@@ -884,33 +956,13 @@ final readonly class PackageOperationService {
 		);
 	}
 
-	private function matches_expected_package( PackageOperation $operation, Package $package ): bool {
-		if ( ! $operation->has_expected_package() ) {
-			return false;
-		}
-		$expected = $operation->expected_package;
-
-		return null !== AdoptionIdentity::of( $package )
-			&& AdoptionIdentity::of( $package ) === $expected['adoption_token']
-			&& $package->get_provider_code() === $expected['provider']
-			&& hash_equals( (string) $package->get_provider_repository_id(), (string) $expected['provider_repository_id'] )
-			&& hash_equals( (string) $package->get_repository(), (string) $expected['repository'] )
-			&& hash_equals( (string) $package->get_branch(), (string) $expected['branch'] )
-			&& hash_equals( $package->get_credential_id(), (string) $expected['credential_id'] )
-			&& hash_equals( (string) $package->get_subdirectory(), (string) $expected['subdirectory'] )
-			&& (bool) $package->get_private() === $expected['private']
-			&& hash_equals( (string) $package->get_slug(), (string) $expected['package_slug'] )
-			&& $package->get_deployment_policy() === $expected['deployment_policy']
-			&& $package->get_source() === $expected['source']
-			&& $package->get_source_revision() === $expected['source_revision'];
-	}
-
 	/**
 	 * @template TResult of array<string, mixed>
 	 * @param callable(): TResult $operation
 	 * @return TResult
 	 */
-	private function run_with_updater_lock( callable $operation ): array {
+	private function run_with_updater_lock( callable $operation, bool &$lock_release_failed = false ): array {
+		$lock_release_failed = false;
 		try {
 			$token = $this->updater_lock->try_acquire_without_reclaim();
 		} catch ( \Throwable $failure ) {
@@ -927,10 +979,12 @@ final readonly class PackageOperationService {
 			try {
 				$released = $this->updater_lock->release( $token );
 			} catch ( \Throwable $failure ) {
+				$lock_release_failed = true;
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal lock failures are not rendered; retain the original failure chain.
 				throw new RuntimeException( 'The package operation lock could not be released.', 0, $failure );
 			}
 			if ( ! $released ) {
+				$lock_release_failed = true;
 				throw new RuntimeException( 'The package operation lock could not be released.' );
 			}
 		}
@@ -961,5 +1015,177 @@ final readonly class PackageOperationService {
 		}
 
 		return $result;
+	}
+
+	/** @param array{status: string, package: Package} $result */
+	private function record_link_result( PackageOperation $operation, array $result ): void {
+		if ( 'linked' === $result['status'] ) {
+			$this->record_adoption_outcome( $operation, $result['package'], 'succeeded', 'package_adopted', __( 'Installed package adopted by Booster.', 'ran-booster' ) );
+		} elseif ( 'already-managed' === $result['status'] ) {
+			$this->record_adoption_outcome( $operation, $result['package'], 'skipped', 'package_already_managed', __( 'Installed package is already managed by Booster.', 'ran-booster' ) );
+		}
+	}
+
+	private function record_adoption_outcome( PackageOperation $operation, Package $package, string $status, string $reason, string $message ): void {
+		$store = $this->available_activity_store();
+		if ( null === $store ) {
+			return;
+		}
+		$provider   = $package->get_provider_code() ?? $operation->provider_code;
+		$identifier = $package->get_identifier();
+		if ( ! is_string( $provider ) || '' === $provider || ! is_string( $identifier ) || '' === $identifier ) {
+			return;
+		}
+		$token     = AdoptionIdentity::of( $package );
+		$reference = null;
+		if ( null !== $token ) {
+			$locator       = (string) $package->get_repository();
+			$repository_id = $package->get_provider_repository_id();
+			if ( '' !== $locator && is_string( $repository_id ) && '' !== $repository_id && AdoptionIdentity::matches( $token, $provider, $repository_id ) ) {
+				$credential_id = $package->get_credential_id();
+				try {
+					$reference = new RepositoryReference( $locator, $repository_id, (bool) $package->is_private(), '' === $credential_id ? null : $credential_id );
+				} catch ( \Throwable ) {
+					$token = null;
+				}
+			} else {
+				$token = null;
+			}
+		}
+
+		$this->write_adoption_activity( $store, $provider, $operation->package_type, $identifier, $token, $reference, $status, $reason, $message );
+	}
+
+	private function record_adoption_failure(
+		PackageOperation $operation,
+		?string $identifier,
+		\Throwable $failure,
+		bool $write_attempted,
+		bool $write_confirmed
+	): void {
+		if ( $write_confirmed
+			|| ( $failure instanceof PackageStorageFailure && $failure->is_recovery_required() )
+			|| ( $write_attempted && ! $failure instanceof PackageStorageFailure ) ) {
+			$this->record_adoption_unconfirmed( $operation, $identifier );
+			return;
+		}
+		if ( $failure instanceof PackageFolderMismatch ) {
+			$this->record_adoption_target_outcome( $operation, $identifier, 'rejected', 'package_folder_mismatch', __( 'The installed package folder does not match the selected repository.', 'ran-booster' ) );
+			return;
+		}
+		if ( $failure instanceof PluginNotFound || $failure instanceof ThemeNotFound ) {
+			$this->record_adoption_target_outcome( $operation, $identifier, 'rejected', 'package_not_found', __( 'The installed package could not be found on this site.', 'ran-booster' ) );
+			return;
+		}
+		if ( $failure instanceof DeploymentCheckFailure ) {
+			$paused = DeploymentOutcome::CODE_SOURCE_PAUSED === $failure->outcome_code;
+			$this->record_adoption_target_outcome(
+				$operation,
+				$identifier,
+				$paused ? 'skipped' : 'rejected',
+				$failure->outcome_code,
+				$paused ? __( 'Updates are paused by a site setting.', 'ran-booster' ) : __( 'Package adoption was rejected.', 'ran-booster' )
+			);
+			return;
+		}
+		if ( $failure instanceof PackageStorageFailure ) {
+			$diagnostic = $failure->get_diagnostic_id();
+			if ( 'ran_booster_repository_source_conflict' === $diagnostic ) {
+				$this->record_adoption_target_outcome( $operation, $identifier, 'rejected', DeploymentOutcome::CODE_REPOSITORY_SOURCE_CONFLICT, __( 'This repository conflicts with another managed package source.', 'ran-booster' ) );
+				return;
+			}
+			if ( 'ran_booster_storage_adoption_conflict' === $diagnostic ) {
+				$this->record_adoption_target_outcome( $operation, $identifier, 'rejected', 'package_already_exists', __( 'Another managed package already uses this installed folder.', 'ran-booster' ) );
+				return;
+			}
+			$this->record_adoption_target_outcome( $operation, $identifier, 'failed', 'adoption_failed', __( 'Booster could not save the package management record.', 'ran-booster' ) );
+			return;
+		}
+		$this->record_adoption_target_outcome( $operation, $identifier, 'failed', 'adoption_failed', __( 'Package adoption failed.', 'ran-booster' ) );
+	}
+
+	private function record_adoption_unconfirmed( PackageOperation $operation, ?string $identifier ): void {
+		$store    = $this->available_activity_store();
+		$provider = $operation->provider_code;
+		if ( null === $store || ! is_string( $provider ) || '' === $provider || ! is_string( $identifier ) || '' === $identifier ) {
+			return;
+		}
+		$this->write_adoption_activity(
+			$store,
+			$provider,
+			$operation->package_type,
+			$identifier,
+			null,
+			null,
+			null,
+			'adoption.unconfirmed',
+			__( 'Package adoption could not be confirmed after writing management state.', 'ran-booster' )
+		);
+	}
+
+	private function record_adoption_target_outcome( PackageOperation $operation, ?string $identifier, string $status, string $reason, string $message ): void {
+		$store    = $this->available_activity_store();
+		$provider = $operation->provider_code;
+		if ( null === $store || ! is_string( $provider ) || '' === $provider || ! is_string( $identifier ) || '' === $identifier ) {
+			return;
+		}
+		$this->write_adoption_activity( $store, $provider, $operation->package_type, $identifier, null, null, $status, $reason, $message );
+	}
+
+	private function available_activity_store(): ?ActivityStore {
+		try {
+			$store = $this->activity ?? new ActivityStore();
+			return $store->available() ? $store : null;
+		} catch ( \Throwable ) {
+			return null;
+		}
+	}
+
+	/**
+	 * Optional Activity recording for shared adoption outcomes. Failures are isolated
+	 * so reporting never alters the operation result or original exception.
+	 */
+	private function write_adoption_activity(
+		ActivityStore $store,
+		string $provider,
+		string $type,
+		string $identifier,
+		?string $adoption_token,
+		?RepositoryReference $reference,
+		?string $status,
+		string $code,
+		string $message
+	): void {
+		try {
+			ProviderCode::parse( $provider );
+			$actor = function_exists( 'get_current_user_id' ) ? max( 0, (int) get_current_user_id() ) : 0;
+			$id    = $store->begin(
+				$provider,
+				new ActivityRequest( 'package.adopt', $reference, $type, $identifier ),
+				array(
+					'subject_type'     => $type,
+					'subject_identity' => $identifier,
+					'adoption_token'   => $adoption_token,
+					'context'          => '',
+					'purpose'          => null,
+					'provenance'       => 'core',
+					'actor'            => $actor,
+				)
+			);
+			if ( null === $status ) {
+				$store->progress( $id, $code, $message );
+			} else {
+				$store->complete( $id, $status, $code, $message );
+			}
+		} catch ( \Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'Package adoption Activity not recorded.',
+				$failure,
+				array(
+					'operation' => 'package.adopt',
+					'step'      => 'activity',
+				)
+			);
+		}
 	}
 }

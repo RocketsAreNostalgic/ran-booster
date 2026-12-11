@@ -26,7 +26,8 @@ use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class OverviewWebhookAttentionTest extends TestCase {
 	public function test_automatic_branch_repository_without_signing_secret_raises_critical_attention(): void {
@@ -169,11 +170,10 @@ final class OverviewWebhookAttentionTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_bootstrap_container_resolves_dashboard_with_webhook_readiness_for_overview(): void {
 		require_once __DIR__ . '/DevelopmentEnvironmentDetectorWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/FeedbackWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		require_once __DIR__ . '/DashboardRoutingWordPressFunctions.php';
 		require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/TroubleshootingGetWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/ExternalFixturePluginWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		if ( ! defined( 'ABSPATH' ) ) {
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress ABSPATH constant in isolated bootstrap test.
 			define( 'ABSPATH', dirname( __DIR__ ) . '/fixtures/wordpress/' );
@@ -196,7 +196,7 @@ final class OverviewWebhookAttentionTest extends TestCase {
 		$secrets_path = sys_get_temp_dir() . '/ran-booster-overview-bootstrap-' . bin2hex( random_bytes( 8 ) ) . '.php';
 		try {
 			( new BoosterServiceProvider(
-				static fn ( ProviderSecretPolicyCatalog $policies ): SecretsFile => new SecretsFile( $secrets_path, array(), $policies )
+				static fn ( ProviderSecretPolicyCatalog $policies ): SecretsFile => new SecretsFile( $secrets_path, array(), $policies, new \RAN\Tests\Secrets\InMemorySiteKeyStore( $secrets_path ) )
 			) )->register( $container, $booster, ( require dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/bootstrap.php' ), $GLOBALS['wpdb']->basename );
 			$container->bind( Booster::class, $booster );
 			$container->bind( Database::class, $database );

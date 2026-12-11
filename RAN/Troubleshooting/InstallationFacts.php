@@ -128,7 +128,7 @@ final class InstallationFacts {
 
 	private function is_runtime_supported(): bool {
 		global $wp_version;
-		return RuntimeSupport::current()->allows_managed_operations() && version_compare( PHP_VERSION, '8.2', '>=' ) && is_string( $wp_version ?? null ) && version_compare( $wp_version, '7.0', '>=' );
+		return RuntimeSupport::current()->allows_managed_operations() && version_compare( PHP_VERSION, '8.3', '>=' ) && is_string( $wp_version ?? null ) && version_compare( $wp_version, '7.0', '>=' );
 	}
 
 	public function components_truncated(): bool {

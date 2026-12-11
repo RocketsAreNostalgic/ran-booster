@@ -632,12 +632,22 @@ final class EncryptedSecretsStore {
 		}
 	}
 
+	/**
+	 * Check whether the configured secrets path passes private-location policy for its provenance.
+	 */
 	private function configured_location_is_private(): bool {
-		$wordpress_root = defined( 'ABSPATH' ) && is_string( constant( 'ABSPATH' ) ) ? ABSPATH : '';
-		$content_dir    = defined( 'WP_CONTENT_DIR' ) && is_string( constant( 'WP_CONTENT_DIR' ) ) ? WP_CONTENT_DIR : '';
-		$plugin_dir     = realpath( dirname( __DIR__, 2 ) );
-		$document_root  = $_SERVER['DOCUMENT_ROOT'] ?? null;
-		$facts          = ( new SecretsStorageProvisioner() )->configuration_facts();
+		$wordpress_root     = defined( 'ABSPATH' ) && is_string( constant( 'ABSPATH' ) ) ? ABSPATH : '';
+		$content_dir        = defined( 'WP_CONTENT_DIR' ) && is_string( constant( 'WP_CONTENT_DIR' ) ) ? WP_CONTENT_DIR : '';
+		$plugins_dir        = defined( 'WP_PLUGIN_DIR' ) && is_string( constant( 'WP_PLUGIN_DIR' ) ) ? constant( 'WP_PLUGIN_DIR' ) : null;
+		$plugins_real       = is_string( $plugins_dir ) && '' !== trim( $plugins_dir ) ? realpath( $plugins_dir ) : false;
+		$extra_boundaries   = false !== $plugins_real && is_dir( $plugins_real ) ? array( $plugins_real ) : array();
+		$plugin_dir         = realpath( dirname( __DIR__, 2 ) );
+		$document_root      = $_SERVER['DOCUMENT_ROOT'] ?? null;
+		$provisioner        = new SecretsStorageProvisioner();
+		$facts              = $provisioner->configuration_facts();
+		$source             = null !== $facts && $facts['path'] === $this->path ? $facts['source'] : null;
+		$verified_automatic = SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC === $source
+			&& $provisioner->has_verified_automatic_definition( (string) $this->path );
 
 		return false !== $plugin_dir
 			&& $this->location_resolver->validate_configured(
@@ -646,7 +656,9 @@ final class EncryptedSecretsStore {
 				$content_dir,
 				$plugin_dir,
 				is_string( $document_root ) && '' !== trim( $document_root ) ? $document_root : null,
-				null !== $facts && $facts['path'] === $this->path && SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL === $facts['source']
+				SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL === $source,
+				$verified_automatic,
+				$extra_boundaries
 			);
 	}
 

@@ -65,11 +65,11 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		self::assertStringContainsString( 'run: pnpm check', $workflow );
 		self::assertStringContainsString( 'fromJSON(needs.runtime-archive.outputs.wordpress-matrix)', $workflow );
 		self::assertSame( 1, substr_count( $workflow, 'bash scripts/build-release.sh' ) );
-		// Plugin Check runs once, on WordPress 7.0.3 and PHP 8.2, outside the slower critical database jobs.
+		// Plugin Check runs once, on WordPress 7.2 and PHP 8.3, outside the slower critical database jobs.
 		self::assertSame( 1, substr_count( $workflow, '"plugin_check":true' ) );
-		self::assertStringContainsString( '{"wordpress":"7.0.3","database":"MySQL 8.0 floor","database_image":"mysql:8.0","suite":"floor","plugin_check":true}', $workflow ); // phpcs:ignore WordPress.WP.CapitalPDangit.MisspelledInText -- JSON matrix key is lowercase.
-		// Repository, development analysis, candidate readback and WordPress each verify the archive's exact source SHA.
-		self::assertSame( 4, substr_count( $workflow, 'name: Verify exact source checkout' ) );
+		self::assertStringContainsString( '{"wordpress":"7.2","database":"MySQL 8.0 floor","database_image":"mysql:8.0","suite":"floor","plugin_check":true}', $workflow ); // phpcs:ignore WordPress.WP.CapitalPDangit.MisspelledInText -- JSON matrix key is lowercase.
+		// Repository, development analysis, candidate readback, WordPress and PHP ceiling each verify the archive's exact source SHA.
+		self::assertSame( 5, substr_count( $workflow, 'name: Verify exact source checkout' ) );
 	}
 
 	public function test_analysis_split_uses_read_only_full_lane_exact_source_and_four_workers(): void {
@@ -94,7 +94,7 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		self::assertStringNotContainsString( 'cache', $development );
 		self::assertStringNotContainsString( 'pnpm', $development );
 		self::assertStringNotContainsString( 'setup-node', $development );
-		self::assertStringContainsString( "php-version: '8.2'", $development );
+		self::assertStringContainsString( "php-version: '8.3'", $development );
 		self::assertStringContainsString( 'tools: composer:v2', $development );
 		self::assertStringContainsString( 'composer install --no-interaction --prefer-dist --no-progress', $development );
 		self::assertStringContainsString( 'RAN_SOURCE_COMMIT: ${{ needs.runtime-archive.outputs.source-commit }}', $development );
@@ -108,6 +108,16 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		self::assertStringContainsString( 'run: composer analyze:development', $development );
 		self::assertStringContainsString( 'run: composer check:repository', $jobs['repository-quality'] );
 		self::assertStringContainsString( 'run: pnpm check', $jobs['repository-quality'] );
+
+		self::assertSame( 1, preg_match( '/^  php-ceiling:\n(?:(?!^  [a-z]).)*/ms', $workflow, $ceiling_match ) );
+		$ceiling = $ceiling_match[0] ?? '';
+		self::assertStringContainsString( 'needs: runtime-archive', $ceiling );
+		self::assertStringContainsString( "if: \${{ needs.runtime-archive.outputs.lane == 'full' }}", $ceiling );
+		self::assertStringContainsString( 'continue-on-error: ${{ matrix.advisory }}', $ceiling );
+		self::assertStringContainsString( "- php: '8.5'\n            advisory: false", $ceiling );
+		self::assertStringContainsString( "- php: '8.6'\n            advisory: true", $ceiling );
+		self::assertStringContainsString( "RAN_BOOSTER_TEST_WORDPRESS_VERSION: '7.2'", $ceiling );
+		self::assertStringContainsString( 'run: composer test', $ceiling );
 	}
 
 	public function test_terminal_quality_fans_in_full_and_candidate_product_evidence(): void {
@@ -121,10 +131,13 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		self::assertStringContainsString( '- development-analysis', $workflow );
 		self::assertStringContainsString( '- wordpress-release-candidate', $workflow );
 		self::assertStringContainsString( '- wordpress', $workflow ); // phpcs:ignore WordPress.WP.CapitalPDangit.MisspelledInText -- YAML job key is lowercase.
+		self::assertStringContainsString( '- php-ceiling', $workflow );
 		self::assertStringContainsString( 'test "$WORDPRESS_RESULT" = success', $workflow );
+		self::assertStringContainsString( 'test "$PHP_CEILING_RESULT" = success', $workflow );
 		self::assertStringContainsString( 'test "$RELEASE_CANDIDATE_RESULT" = success', $workflow );
 		self::assertStringContainsString( "name: Quality\n    if: \${{ !cancelled() }}", $workflow );
 		self::assertStringContainsString( 'DEVELOPMENT_ANALYSIS_RESULT: ${{ needs.development-analysis.result }}', $workflow );
+		self::assertStringContainsString( 'PHP_CEILING_RESULT: ${{ needs.php-ceiling.result }}', $workflow );
 	}
 
 	public function test_terminal_quality_rejects_missing_or_failed_evidence(): void {
@@ -138,10 +151,10 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		self::assertIsString( $script );
 
 		$valid_lanes = array(
-			'full'              => array( 'success', 'success', 'success', 'skipped', 'success' ),
-			'release-candidate' => array( 'success', 'skipped', 'skipped', 'success', 'skipped' ),
+			'full'              => array( 'success', 'success', 'success', 'skipped', 'success', 'success' ),
+			'release-candidate' => array( 'success', 'skipped', 'skipped', 'success', 'skipped', 'skipped' ),
 		);
-		$keys        = array( 'RUNTIME_ARCHIVE_RESULT', 'REPOSITORY_QUALITY_RESULT', 'DEVELOPMENT_ANALYSIS_RESULT', 'RELEASE_CANDIDATE_RESULT', 'WORDPRESS_RESULT' );
+		$keys        = array( 'RUNTIME_ARCHIVE_RESULT', 'REPOSITORY_QUALITY_RESULT', 'DEVELOPMENT_ANALYSIS_RESULT', 'RELEASE_CANDIDATE_RESULT', 'WORDPRESS_RESULT', 'PHP_CEILING_RESULT' );
 		$cases       = array();
 		foreach ( $valid_lanes as $lane => $valid_results ) {
 			$cases[] = array( $lane, $valid_results, true );

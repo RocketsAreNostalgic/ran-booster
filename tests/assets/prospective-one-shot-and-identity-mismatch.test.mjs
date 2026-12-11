@@ -353,7 +353,9 @@ function buildCreateSubmitHarness({
 		const request = (operation, extra) => inspectCall(operation, extra);
 		const openConnectReleaseDialog = (submitter, opts) =>
 			onConnectDialog(submitter, opts);
+		${declaration('policySelectField')}
 		${declaration('selectedDeploymentPolicy')}
+		${declaration('syncReleaseImmutabilityWarning')}
 		${declaration('oneShotInstallNonce')}
 		${declaration('setReleaseInstallBlocked')}
 		${declaration('chooseBranch')}
@@ -366,6 +368,13 @@ function buildCreateSubmitHarness({
 			inspectAndInstallRelease,
 			oneShotInstallNonce,
 			selectedDeploymentPolicy,
+			syncReleaseImmutabilityWarning,
+			setSelectedRelease: (next) => {
+				selectedRelease = next;
+			},
+			setReleaseSelected: (next) => {
+				releaseSelected = Boolean(next);
+			},
 			chooseBranch,
 			handlePageShow,
 			requestSequence: () => requestSequence,
@@ -939,4 +948,172 @@ test('Review release keeps failing closed with the generic failure message on un
 			'Booster could not check the selected release. Use Check now and try again.'
 		)
 	);
+});
+
+test('one-shot install forwards listed artifact identity, sha256, and listing proof and clears them on restore', async () => {
+	const sha = 'a'.repeat(64);
+	const proof = 'f'.repeat(64);
+	const env = buildCreateSubmitHarness({
+		provider: 'acme',
+		policy: 'manual',
+		connecting: false,
+	});
+	env.harness.setSelectedRelease({
+		id: '42',
+		tag: 'v1.2.3',
+		version: '1.2.3',
+		channel: 'stable',
+		artifactIdentity: '55',
+		artifactSha256: sha,
+		listingProof: proof,
+		publicationImmutable: false,
+		provenanceVerified: null,
+	});
+
+	await env.harness.inspectAndInstallRelease({
+		preventDefault() {},
+		submitter: env.submitButton,
+	});
+
+	assert.equal(env.submissions.length, 1);
+	assert.deepEqual(env.submissions[0].injected, [
+		{ name: 'release_artifact_identity', value: '55' },
+		{ name: 'release_artifact_sha256', value: sha },
+		{ name: 'release_listing_proof', value: proof },
+		{ name: 'ran_booster_release_install_mode', value: 'one_shot' },
+	]);
+	env.formListeners.get('htmx:afterRequest')?.();
+	assert.equal(env.appendedInputs.length, 0);
+});
+
+test('install screen toggles non-immutable warning for mutable Releases + Automatic candidates', () => {
+	const policyAttrs = new Map([
+		['aria-describedby', 'ran-booster-deployment-policy-description'],
+	]);
+	const policySelect = {
+		value: 'automatic',
+		getAttribute: (name) =>
+			policyAttrs.has(name) ? policyAttrs.get(name) : null,
+		setAttribute: (name, value) => policyAttrs.set(name, String(value)),
+		removeAttribute: (name) => policyAttrs.delete(name),
+	};
+	const warningMessage = { textContent: '' };
+	const warning = {
+		id: 'ran-booster-release-not-immutable-warning',
+		hidden: true,
+		querySelector: (selector) =>
+			selector ===
+			'[data-ran-booster-create-release-not-immutable-message]'
+				? warningMessage
+				: null,
+	};
+	const form = {
+		querySelector: (selector) => {
+			if (
+				selector ===
+				'[data-ran-booster-create-release-not-immutable-warning]'
+			) {
+				return warning;
+			}
+			if (selector.includes('deployment_policy')) {
+				return policySelect;
+			}
+			return null;
+		},
+		elements: { namedItem: () => null },
+	};
+	const factory = new Function(
+		'env',
+		`
+		const { form, wp } = env;
+		let releaseSelected = true;
+		let selectedRelease = null;
+		${declaration('policySelectField')}
+		${declaration('selectedDeploymentPolicy')}
+		${declaration('syncReleaseImmutabilityWarning')}
+		return {
+			syncReleaseImmutabilityWarning,
+			setSelectedRelease: (next) => { selectedRelease = next; },
+			setReleaseSelected: (next) => { releaseSelected = Boolean(next); },
+		};
+		`
+	);
+	const harness = factory({
+		form,
+		wp: {
+			i18n: {
+				__: (text) => text,
+				sprintf: (template, arg) => template.replace('%s', String(arg)),
+			},
+		},
+	});
+
+	// Mutable GitHub listing (publicationImmutable: false, provenanceVerified: null) warns under Automatic.
+	harness.setSelectedRelease({
+		id: '42',
+		tag: 'v1.2.3',
+		version: '1.2.3',
+		publicationImmutable: false,
+		provenanceVerified: null,
+	});
+	harness.syncReleaseImmutabilityWarning();
+	assert.equal(warning.hidden, false);
+	assert.equal(
+		warningMessage.textContent,
+		"Automatic won't install 1.2.3: the release isn't immutable."
+	);
+	assert.equal(
+		policyAttrs.get('aria-describedby'),
+		'ran-booster-deployment-policy-description ran-booster-release-not-immutable-warning'
+	);
+
+	// Immutable listing (publicationImmutable: true, provenanceVerified: null) does not falsely warn.
+	harness.setSelectedRelease({
+		id: '43',
+		tag: 'v1.2.4',
+		version: '1.2.4',
+		publicationImmutable: true,
+		provenanceVerified: null,
+	});
+	harness.syncReleaseImmutabilityWarning();
+	assert.equal(warning.hidden, true);
+	assert.equal(
+		policyAttrs.get('aria-describedby'),
+		'ran-booster-deployment-policy-description'
+	);
+
+	// Immutable but unattested (publicationImmutable: true, provenanceVerified: false) emits accurate provenance wording.
+	harness.setSelectedRelease({
+		id: '44',
+		tag: 'v1.2.5',
+		version: '1.2.5',
+		publicationImmutable: true,
+		provenanceVerified: false,
+	});
+	harness.syncReleaseImmutabilityWarning();
+	assert.equal(warning.hidden, false);
+	assert.equal(
+		warningMessage.textContent,
+		"Automatic won't install 1.2.5: the release provenance isn't verified."
+	);
+
+	// Switching back to mutable warns, then switching policy to manual or source to branch hides it.
+	harness.setSelectedRelease({
+		id: '42',
+		tag: 'v1.2.3',
+		version: '1.2.3',
+		publicationImmutable: false,
+		provenanceVerified: null,
+	});
+	harness.syncReleaseImmutabilityWarning();
+	assert.equal(warning.hidden, false);
+
+	policySelect.value = 'manual';
+	harness.syncReleaseImmutabilityWarning();
+	assert.equal(warning.hidden, true);
+
+	policySelect.value = 'automatic';
+	harness.setReleaseSelected(false);
+	harness.syncReleaseImmutabilityWarning();
+	assert.equal(warning.hidden, true);
 });

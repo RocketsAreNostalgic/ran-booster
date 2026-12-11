@@ -136,6 +136,47 @@ abstract class AbstractPackageRepository {
 		return array_values( $records );
 	}
 
+	/**
+	 * Return persisted managed-package identities whose WordPress target is absent or unreadable,
+	 * including their adoption token and credential profile so failure notices still surface.
+	 *
+	 * @return list<array{identifier:string,slug:string,provider:string,credential_id:?string,adoption_token:string}>
+	 */
+	public function unavailable_managed_adoption_records(): array {
+		$rows    = $this->package_rows();
+		$records = array();
+
+		foreach ( $rows as $row ) {
+			$identifier = $this->string_from_row( $row, 'package' );
+			if ( '' === trim( $identifier ) || isset( $records[ $identifier ] ) || $this->package_exists( $identifier ) ) {
+				continue;
+			}
+			$token = $this->string_from_row( $row, 'adoption_token' );
+			if ( '' === trim( $token ) ) {
+				continue;
+			}
+			try {
+				AdoptionIdentity::parse( $token );
+			} catch ( InvalidArgumentException ) {
+				continue;
+			}
+			$credential             = trim( $this->string_from_row( $row, 'credential_id' ) );
+			$slug                   = PackageDirectory::installed_slug(
+				1 === $this->package_type() ? 'plugin' : 'theme',
+				$identifier
+			);
+			$records[ $identifier ] = array(
+				'identifier'     => $identifier,
+				'slug'           => $slug,
+				'provider'       => $this->string_from_row( $row, 'provider' ),
+				'credential_id'  => '' !== $credential ? $credential : null,
+				'adoption_token' => $token,
+			);
+		}
+
+		return array_values( $records );
+	}
+
 	/** @return array{id:string,package:string,type:int,adoption_token:string,source:string,digest:string} */
 	public function recovery_record( string $identifier ): array {
 		$storage = $this->require_recovery_storage();
@@ -222,41 +263,43 @@ abstract class AbstractPackageRepository {
 			return $this->failure_result( PackageStorageFailure::transaction_unavailable() );
 		}
 		$read = static fn ( string $sql ): array|int|bool => $execute( $sql, true );
-		if ( ! $this->recovery_context_matches( $storage, $read ) || false === $execute( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' ) ) {
+		if ( ! $this->recovery_context_matches( $storage, $read ) ) {
 			return $this->failure_result( PackageStorageFailure::transaction_unavailable() );
 		}
-		$committed = false;
-		try {
-			if ( false === $execute( 'START TRANSACTION' ) || ! $this->recovery_context_matches( $storage, $read ) ) {
-				return $this->failure_result( PackageStorageFailure::transaction_unavailable() );
-			}
-			$snapshot = $this->recovery_snapshot( $identifier, $this->recovery_package_rows( $identifier, $wpdb, $database, $table, $read, true ) );
-			if ( $snapshot['adoption_token'] !== $expected_token || ! hash_equals( $snapshot['digest'], $expected_record_digest ) ) {
-				return $this->delete_conflict_result();
-			}
-			// A guard can lose the transaction without replacing the database session.
-			if ( false === $execute( 'SAVEPOINT ran_booster_recovery_guard' ) ) {
-				return $this->failure_result( PackageStorageFailure::transaction_unavailable() );
-			}
-			$guard();
-			if ( ! $this->recovery_context_matches( $storage, $read ) || false === $execute( 'RELEASE SAVEPOINT ran_booster_recovery_guard' ) ) {
-				return $this->delete_conflict_result();
-			}
-			$query = $wpdb->prepare( 'DELETE FROM %i.%i WHERE id = %s AND package_type = %d AND package = %s AND CAST(package AS BINARY) = CAST(%s AS BINARY) AND CAST(adoption_token AS BINARY) = CAST(%s AS BINARY)', $database, $table, $snapshot['id'], $this->package_type(), $identifier, $identifier, $expected_token );
-			if ( 1 !== $execute( $query ) ) {
-				return $this->delete_failure_result();
-			}
-			$verified = $this->verify_package_deletion( $identifier, $wpdb, $database, $table, $read );
-			if ( ! $verified->is_successful() || false === $execute( 'COMMIT' ) ) {
-				return $this->post_write_verification_failure( PackageStorageOperation::DELETE );
-			}
-			$committed = true;
-			return $verified;
-		} finally {
-			if ( ! $committed ) {
-				$execute( 'ROLLBACK' );
-			}
-		}
+
+		return AtomicStorage::serializable_transaction(
+			$wpdb,
+			function () use ( $storage, $wpdb, $database, $table, $execute, $read, $identifier, $expected_token, $expected_record_digest, $guard ): PackageMutationResult {
+				if ( ! $this->recovery_context_matches( $storage, $read ) ) {
+					return $this->failure_result( PackageStorageFailure::transaction_unavailable() );
+				}
+				$snapshot = $this->recovery_snapshot( $identifier, $this->recovery_package_rows( $identifier, $wpdb, $database, $table, $read, true ) );
+				if ( $snapshot['adoption_token'] !== $expected_token || ! hash_equals( $snapshot['digest'], $expected_record_digest ) ) {
+					return $this->delete_conflict_result();
+				}
+				// A guard can lose the transaction without replacing the database session.
+				if ( false === $execute( 'SAVEPOINT ran_booster_recovery_guard' ) ) {
+					return $this->failure_result( PackageStorageFailure::transaction_unavailable() );
+				}
+				$guard();
+				if ( ! $this->recovery_context_matches( $storage, $read ) || false === $execute( 'RELEASE SAVEPOINT ran_booster_recovery_guard' ) ) {
+					return $this->delete_conflict_result();
+				}
+				$query = $wpdb->prepare( 'DELETE FROM %i.%i WHERE id = %s AND package_type = %d AND package = %s AND CAST(package AS BINARY) = CAST(%s AS BINARY) AND CAST(adoption_token AS BINARY) = CAST(%s AS BINARY)', $database, $table, $snapshot['id'], $this->package_type(), $identifier, $identifier, $expected_token );
+				if ( 1 !== $execute( $query ) ) {
+					return $this->delete_failure_result();
+				}
+				$verified = $this->verify_package_deletion( $identifier, $wpdb, $database, $table, $read );
+
+				return $verified->is_successful()
+					? $verified
+					: $this->post_write_verification_failure( PackageStorageOperation::DELETE );
+			},
+			fn (): PackageMutationResult => $this->failure_result( PackageStorageFailure::transaction_unavailable() ),
+			fn (): PackageMutationResult => $this->post_write_verification_failure( PackageStorageOperation::DELETE ),
+			static fn ( PackageMutationResult $result ): bool => $result->is_successful(),
+			execute: $execute
+		);
 	}
 
 	/**
@@ -431,44 +474,35 @@ abstract class AbstractPackageRepository {
 			'deployment_policy' => DeploymentPolicy::DISABLED->value,
 			'source_revision'   => $revision + 1,
 		);
-		if ( false === $wpdb->query( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' ) || false === $wpdb->query( 'START TRANSACTION' ) ) {
-			return $this->failure_result( PackageStorageFailure::transaction_unavailable() );
-		}
-		try {
-			$rows = $this->locked_package_rows( (string) $model->package );
-			if ( 1 !== count( $rows ) || ( $rows[0]->package ?? null ) !== $model->package || $this->row_adoption_token( $rows[0] ) !== $token ) {
-				$wpdb->query( 'ROLLBACK' );
-				return $this->source_conflict_result();
-			}
-			$result = $wpdb->update(
-				ran_booster_table_name(),
-				$data,
-				array(
-					'package'           => $model->package,
-					'package_type'      => $this->package_type(),
-					'source'            => $package->get_source()->value,
-					'source_revision'   => $revision,
-					'deployment_policy' => $package->get_deployment_policy()->value,
-					'adoption_token'    => $token,
-				)
-			);
 
-			$verified = $this->verify_package_mutation(
-				(string) $model->package,
-				$data,
-				$result,
-				PackageStorageOperation::UPDATE
-			);
+		return $this->mutation_transaction(
+			function () use ( $wpdb, $model, $data, $package, $revision, $token ): PackageMutationResult {
+				$rows = $this->locked_package_rows( (string) $model->package );
+				if ( 1 !== count( $rows ) || ( $rows[0]->package ?? null ) !== $model->package || $this->row_adoption_token( $rows[0] ) !== $token ) {
+					return $this->source_conflict_result();
+				}
+				$result = $wpdb->update(
+					ran_booster_table_name(),
+					$data,
+					array(
+						'package'           => $model->package,
+						'package_type'      => $this->package_type(),
+						'source'            => $package->get_source()->value,
+						'source_revision'   => $revision,
+						'deployment_policy' => $package->get_deployment_policy()->value,
+						'adoption_token'    => $token,
+					)
+				);
 
-			if ( ! $verified->is_successful() || false === $wpdb->query( 'COMMIT' ) ) {
-				$wpdb->query( 'ROLLBACK' );
-				return $verified->is_successful() ? $this->post_write_verification_failure( PackageStorageOperation::UPDATE ) : $verified;
-			}
-			return $verified;
-		} catch ( Throwable $failure ) {
-			$wpdb->query( 'ROLLBACK' );
-			throw $failure;
-		}
+				return $this->verify_package_mutation(
+					(string) $model->package,
+					$data,
+					$result,
+					PackageStorageOperation::UPDATE
+				);
+			},
+			PackageStorageOperation::UPDATE
+		);
 	}
 
 	/**
@@ -564,49 +598,36 @@ abstract class AbstractPackageRepository {
 			// records may use either NULL or an empty string for the repository root.
 			$where['subdirectory'] = $this->value_from_row( $rows[0], 'subdirectory' );
 		}
-		if ( false === $wpdb->query( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' )
-			|| false === $wpdb->query( 'START TRANSACTION' ) ) {
-			return $this->failure_result( PackageStorageFailure::transaction_unavailable() );
-		}
-		try {
-			$rows  = $this->locked_package_rows( $model->package );
-			$token = $input['expected_adoption_token'] ?? null;
-			if ( 1 !== count( $rows ) || ! is_string( $token ) || $this->row_adoption_token( $rows[0] ) !== $token
-				|| ( $rows[0]->package ?? null ) !== $model->package || ! AdoptionIdentity::matches( $token, $model->provider, $model->provider_repository_id ) ) {
-				$wpdb->query( 'ROLLBACK' );
-				return $this->source_conflict_result();
-			}
-			$where['adoption_token'] = $token;
-			$assessment              = ( new RepositorySourceGuard( $wpdb, $this->database_lifecycle ) )->assess(
-				$model->provider,
-				$model->provider_repository_id,
-				$this->package_type(),
-				$model->package,
-				PackageSource::from( $expected_source->source ),
-				true
-			);
-			if ( ! $assessment['allowed'] ) {
-				$wpdb->query( 'ROLLBACK' );
-				return $this->repository_source_result( $assessment, PackageStorageOperation::UPDATE );
-			}
-			$result   = $wpdb->update( ran_booster_table_name(), $data, $where );
-			$verified = $this->verify_package_mutation( $model->package, $data, $result, PackageStorageOperation::UPDATE );
-			if ( ! $verified->is_successful() ) {
-				$wpdb->query( 'ROLLBACK' );
-				return $verified;
-			}
-			$this->clear_confirmed_github_hide_request( $model->provider );
-			if ( false === $wpdb->query( 'COMMIT' ) ) {
-				$wpdb->query( 'ROLLBACK' );
-				return $this->post_write_verification_failure( PackageStorageOperation::UPDATE );
-			}
-			$this->clear_github_visibility_cache( $model->provider );
 
-			return $verified;
-		} catch ( Throwable $exception ) {
-			$wpdb->query( 'ROLLBACK' );
+		try {
+			$verified = $this->mutation_transaction(
+				function () use ( $wpdb, $model, $input, $expected_source, $data, $where ): PackageMutationResult {
+					$rows  = $this->locked_package_rows( $model->package );
+					$token = $input['expected_adoption_token'] ?? null;
+					if ( 1 !== count( $rows ) || ! is_string( $token ) || $this->row_adoption_token( $rows[0] ) !== $token
+						|| ( $rows[0]->package ?? null ) !== $model->package || ! AdoptionIdentity::matches( $token, $model->provider, $model->provider_repository_id ) ) {
+						return $this->source_conflict_result();
+					}
+					$where['adoption_token'] = $token;
+					$rejected                = $this->reject_repository_source( $model->provider, $model->provider_repository_id, $model->package, PackageSource::from( $expected_source->source ), PackageStorageOperation::UPDATE );
+					if ( null !== $rejected ) {
+						return $rejected;
+					}
+					$result = $wpdb->update( ran_booster_table_name(), $data, $where );
+
+					return $this->verify_package_mutation( $model->package, $data, $result, PackageStorageOperation::UPDATE );
+				},
+				PackageStorageOperation::UPDATE
+			);
+		} catch ( Throwable ) {
 			return $this->failure_result( PackageStorageFailure::query_failed() );
 		}
+
+		if ( $verified->is_successful() ) {
+			$this->complete_post_commit_preferences( $model->provider, false );
+		}
+
+		return $verified;
 	}
 
 	/**
@@ -651,66 +672,63 @@ abstract class AbstractPackageRepository {
 		}
 		ksort( $normalized, SORT_STRING );
 
-		if ( false === $wpdb->query( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' )
-			|| false === $wpdb->query( 'START TRANSACTION' ) ) {
-			throw PackageStorageFailure::transaction_unavailable();
-		}
+		return AtomicStorage::serializable_transaction(
+			$wpdb,
+			function () use ( $wpdb, $normalized, $policy ): array {
+				$changed = 0;
+				foreach ( $normalized as $identifier => $snapshot ) {
+					$rows = $this->locked_package_rows( $identifier );
+					if ( 1 !== count( $rows ) || $this->row_adoption_token( $rows[0] ) !== $snapshot['adoption_token'] || ! $this->row_matches( $rows[0], $snapshot ) ) {
+						throw PackageStorageFailure::duplicate_package_rows();
+					}
+					try {
+						$subdirectory = PackageDirectory::normalize( $rows[0]->subdirectory ?? null );
+					} catch ( InvalidArgumentException ) {
+						throw PackageStorageFailure::write_failed();
+					}
+					if ( PackageSource::RELEASE_ASSET->value === ( $rows[0]->source ?? null )
+						&& null !== $subdirectory ) {
+						throw PackageStorageFailure::write_failed();
+					}
 
-		try {
-			$changed = 0;
-			foreach ( $normalized as $identifier => $snapshot ) {
-				$rows = $this->locked_package_rows( $identifier );
-				if ( 1 !== count( $rows ) || $this->row_adoption_token( $rows[0] ) !== $snapshot['adoption_token'] || ! $this->row_matches( $rows[0], $snapshot ) ) {
-					throw PackageStorageFailure::duplicate_package_rows();
-				}
-				try {
-					$subdirectory = PackageDirectory::normalize( $rows[0]->subdirectory ?? null );
-				} catch ( InvalidArgumentException ) {
-					throw PackageStorageFailure::write_failed();
-				}
-				if ( PackageSource::RELEASE_ASSET->value === ( $rows[0]->source ?? null )
-					&& null !== $subdirectory ) {
-					throw PackageStorageFailure::write_failed();
+					if ( (string) ( $rows[0]->deployment_policy ?? '' ) === $policy->value ) {
+						continue;
+					}
+
+					$result = $wpdb->update(
+						ran_booster_table_name(),
+						array( 'deployment_policy' => $policy->value ),
+						array(
+							'package'      => $identifier,
+							'package_type' => $this->package_type(),
+						)
+					);
+					if ( 1 !== $result ) {
+						throw PackageStorageFailure::write_failed();
+					}
+					++$changed;
 				}
 
-				if ( (string) ( $rows[0]->deployment_policy ?? '' ) === $policy->value ) {
-					continue;
+				foreach ( array_keys( $normalized ) as $identifier ) {
+					$rows = $this->locked_package_rows( $identifier );
+					if ( 1 !== count( $rows ) || (string) ( $rows[0]->deployment_policy ?? '' ) !== $policy->value ) {
+						$failure = PackageStorageFailure::after_write_could_not_be_verified( PackageStorageOperation::UPDATE );
+						throw $failure;
+					}
 				}
 
-				$result = $wpdb->update(
-					ran_booster_table_name(),
-					array( 'deployment_policy' => $policy->value ),
-					array(
-						'package'      => $identifier,
-						'package_type' => $this->package_type(),
-					)
+				return array(
+					'selected'  => count( $normalized ),
+					'changed'   => $changed,
+					'unchanged' => count( $normalized ) - $changed,
 				);
-				if ( 1 !== $result ) {
-					throw PackageStorageFailure::write_failed();
-				}
-				++$changed;
+			},
+			static fn (): never => throw PackageStorageFailure::transaction_unavailable(),
+			static function (): never {
+				$failure = PackageStorageFailure::after_write_could_not_be_verified( PackageStorageOperation::UPDATE );
+				throw $failure;
 			}
-
-			foreach ( array_keys( $normalized ) as $identifier ) {
-				$rows = $this->locked_package_rows( $identifier );
-				if ( 1 !== count( $rows ) || (string) ( $rows[0]->deployment_policy ?? '' ) !== $policy->value ) {
-					throw PackageStorageFailure::after_write_could_not_be_verified( PackageStorageOperation::UPDATE );
-				}
-			}
-
-			if ( false === $wpdb->query( 'COMMIT' ) ) {
-				throw PackageStorageFailure::after_write_could_not_be_verified( PackageStorageOperation::UPDATE );
-			}
-
-			return array(
-				'selected'  => count( $normalized ),
-				'changed'   => $changed,
-				'unchanged' => count( $normalized ) - $changed,
-			);
-		} catch ( Throwable $exception ) {
-			$wpdb->query( 'ROLLBACK' );
-			throw $exception;
-		}
+		);
 	}
 
 	/**
@@ -747,93 +765,76 @@ abstract class AbstractPackageRepository {
 		} catch ( InvalidArgumentException ) {
 			return $this->invalid_package_identity_result( PackageStorageOperation::INSERT );
 		}
-		$table_name = ran_booster_table_name();
-		$where      = array(
+		$table_name    = ran_booster_table_name();
+		$where         = array(
 			'package'      => $model->package,
 			'package_type' => $this->package_type(),
 		);
-		if ( false === $wpdb->query( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' )
-			|| false === $wpdb->query( 'START TRANSACTION' ) ) {
-			return $this->failure_result( PackageStorageFailure::transaction_unavailable() );
-		}
+		$adopted_token = null;
+
 		try {
-			$assessment = ( new RepositorySourceGuard( $wpdb, $this->database_lifecycle ) )->assess(
-				$model->provider,
-				$model->provider_repository_id,
-				$this->package_type(),
-				$model->package,
-				$package->get_source(),
-				true
+			$verified = $this->mutation_transaction(
+				function () use ( $wpdb, $package, $model, $data, $table_name, $where, &$adopted_token ): PackageMutationResult {
+					$rejected = $this->reject_repository_source( $model->provider, $model->provider_repository_id, $model->package, $package->get_source(), PackageStorageOperation::INSERT );
+					if ( null !== $rejected ) {
+						return $rejected;
+					}
+					$existing_rows = $this->locked_package_rows( $model->package );
+					if ( count( $existing_rows ) > 1 ) {
+						return PackageMutationResult::conflict( PackageStorageOperation::QUERY, 'ran_booster_storage_duplicate_package', __( 'Booster found conflicting package management records. No package changes were made.', 'ran-booster' ) );
+					}
+					if ( array() !== $existing_rows ) {
+						$token = $this->row_adoption_token( $existing_rows[0] );
+						if ( AdoptionIdentity::of( $package ) !== $token || ( $existing_rows[0]->package ?? null ) !== $model->package || ! AdoptionIdentity::matches( $token, $model->provider, $model->provider_repository_id ) ) {
+							return $this->source_conflict_result();
+						}
+						$where['adoption_token'] = $token;
+						$stored_source           = $this->source_model_from_row( $existing_rows[0] );
+						if ( PackageSource::BRANCH->value !== $stored_source->source || PackageSource::BRANCH !== $package->get_source() || $stored_source->source_revision !== $package->get_source_revision() || PHP_INT_MAX === $stored_source->source_revision ) {
+							return $this->source_conflict_result();
+						}
+						$data['source']           = PackageSource::BRANCH->value;
+						$data['source_revision']  = $stored_source->source_revision + 1;
+						$where['source']          = PackageSource::BRANCH->value;
+						$where['source_revision'] = $stored_source->source_revision;
+						$result                   = $wpdb->update( $table_name, $data, $where );
+
+						return $this->verify_package_mutation( $model->package, $data, $result, PackageStorageOperation::UPDATE );
+					}
+					if ( null !== AdoptionIdentity::of( $package ) ) {
+						return $this->adoption_conflict();
+					}
+					$adopted_token          = AdoptionIdentity::create( $model->provider, $model->provider_repository_id );
+					$data['adoption_token'] = $adopted_token;
+					$insert_data            = array_merge(
+						array(
+							'package'      => $model->package,
+							'package_type' => $this->package_type(),
+						),
+						$data
+					);
+					$result                 = $wpdb->insert( $table_name, $insert_data );
+
+					return $this->verify_package_mutation( $model->package, $insert_data, $result, PackageStorageOperation::INSERT );
+				}
 			);
-			if ( ! $assessment['allowed'] ) {
-				$wpdb->query( 'ROLLBACK' );
-				return $this->repository_source_result( $assessment, PackageStorageOperation::INSERT );
-			}
-			$existing_rows = $this->locked_package_rows( $model->package );
-			if ( count( $existing_rows ) > 1 ) {
-				$wpdb->query( 'ROLLBACK' );
-				return PackageMutationResult::conflict( PackageStorageOperation::QUERY, 'ran_booster_storage_duplicate_package', __( 'Booster found conflicting package management records. No package changes were made.', 'ran-booster' ) );
-			}
-			if ( array() !== $existing_rows ) {
-				$token = $this->row_adoption_token( $existing_rows[0] );
-				if ( AdoptionIdentity::of( $package ) !== $token || ( $existing_rows[0]->package ?? null ) !== $model->package || ! AdoptionIdentity::matches( $token, $model->provider, $model->provider_repository_id ) ) {
-					$wpdb->query( 'ROLLBACK' );
-					return $this->source_conflict_result();
-				}
-				$where['adoption_token'] = $token;
-				$stored_source           = $this->source_model_from_row( $existing_rows[0] );
-				if ( PackageSource::BRANCH->value !== $stored_source->source || PackageSource::BRANCH !== $package->get_source() || $stored_source->source_revision !== $package->get_source_revision() || PHP_INT_MAX === $stored_source->source_revision ) {
-					$wpdb->query( 'ROLLBACK' );
-					return $this->source_conflict_result();
-				}
-				$data['source']           = PackageSource::BRANCH->value;
-				$data['source_revision']  = $stored_source->source_revision + 1;
-				$where['source']          = PackageSource::BRANCH->value;
-				$where['source_revision'] = $stored_source->source_revision;
-				$result                   = $wpdb->update( $table_name, $data, $where );
-				$verified                 = $this->verify_package_mutation( $model->package, $data, $result, PackageStorageOperation::UPDATE );
-			} else {
-				if ( null !== AdoptionIdentity::of( $package ) ) {
-					$wpdb->query( 'ROLLBACK' );
-					return $this->adoption_conflict();
-				}
-				$data['adoption_token'] = AdoptionIdentity::create( $model->provider, $model->provider_repository_id );
-				$insert_data            = array_merge(
-					array(
-						'package'      => $model->package,
-						'package_type' => $this->package_type(),
-					),
-					$data
-				);
-				$result                 = $wpdb->insert( $table_name, $insert_data );
-				$verified               = $this->verify_package_mutation( $model->package, $insert_data, $result, PackageStorageOperation::INSERT );
-			}
-			if ( ! $verified->is_successful() ) {
-				$wpdb->query( 'ROLLBACK' );
-				return $verified;
-			}
-			$this->clear_confirmed_github_hide_request( $model->provider );
-			if ( false === $wpdb->query( 'COMMIT' ) ) {
-				$wpdb->query( 'ROLLBACK' );
-				return $this->post_write_verification_failure( $verified->get_operation() );
-			}
-			$this->clear_github_visibility_cache( $model->provider );
-			$this->complete_automatic_presentation();
-			if ( $package instanceof AbstractPackage && is_string( $data['adoption_token'] ?? null ) ) {
-				$package->set_adoption_token( $data['adoption_token'] );
-			}
-			return $verified;
 		} catch ( Throwable ) {
-			$wpdb->query( 'ROLLBACK' );
 			return $this->failure_result( PackageStorageFailure::query_failed() );
 		}
+
+		if ( $verified->is_successful() ) {
+			$this->complete_post_commit_preferences( $model->provider, true );
+			if ( $package instanceof AbstractPackage && is_string( $adopted_token ) ) {
+				$package->set_adoption_token( $adopted_token );
+			}
+		}
+
+		return $verified;
 	}
 
 	/** Store an installed package only when no management row exists yet. */
 	protected function adopt_package( Package $package ): PackageMutationResult {
 		RuntimeSupport::assert_managed_operations_allowed();
-
-		global $wpdb;
 
 		$this->require_storage_support( PackageStorageOperation::INSERT );
 		if ( PackageSource::BRANCH !== $package->get_source()
@@ -841,86 +842,12 @@ abstract class AbstractPackageRepository {
 			return $this->source_conflict_result();
 		}
 
-		try {
-			[$model, $data] = $this->package_record( $package );
-		} catch ( InvalidArgumentException ) {
-			return $this->invalid_package_identity_result( PackageStorageOperation::INSERT );
-		}
-		if ( false === $wpdb->query( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' )
-			|| false === $wpdb->query( 'START TRANSACTION' ) ) {
-			return $this->failure_result( PackageStorageFailure::transaction_unavailable() );
-		}
-		try {
-			$assessment = ( new RepositorySourceGuard( $wpdb, $this->database_lifecycle ) )->assess(
-				$model->provider,
-				$model->provider_repository_id,
-				$this->package_type(),
-				$model->package,
-				PackageSource::BRANCH,
-				true
-			);
-			if ( ! $assessment['allowed'] ) {
-				$wpdb->query( 'ROLLBACK' );
-				return $this->repository_source_result( $assessment, PackageStorageOperation::INSERT );
-			}
-			try {
-				if ( $this->has_colliding_managed_row( (string) $model->package, $this->locked_type_package_rows() ) ) {
-					$wpdb->query( 'ROLLBACK' );
-					return $this->adoption_conflict();
-				}
-			} catch ( PackageStorageFailure $failure ) {
-				$wpdb->query( 'ROLLBACK' );
-				return $this->failure_result( $failure );
-			}
-
-			if ( null !== AdoptionIdentity::of( $package ) ) {
-				$wpdb->query( 'ROLLBACK' );
-				return $this->adoption_conflict();
-			}
-			$data['adoption_token'] = AdoptionIdentity::create( $model->provider, $model->provider_repository_id );
-			$insert_data            = array_merge(
-				array(
-					'package'      => $model->package,
-					'package_type' => $this->package_type(),
-				),
-				$data
-			);
-			$result                 = $wpdb->insert( ran_booster_table_name(), $insert_data );
-			if ( false === $result || 0 === $result ) {
-				$wpdb->query( 'ROLLBACK' );
-				try {
-					if ( $this->has_colliding_managed_row( (string) $model->package, $this->package_rows() ) ) {
-						return $this->adoption_conflict();
-					}
-				} catch ( PackageStorageFailure ) {
-					return $this->post_write_verification_failure( PackageStorageOperation::INSERT );
-				}
-				return PackageMutationResult::failed(
-					PackageStorageOperation::INSERT,
-					'ran_booster_storage_write_failed',
-					__( 'Booster could not save the package management record. No success was reported.', 'ran-booster' )
-				);
-			}
-			$verified = $this->verify_package_mutation( $model->package, $insert_data, $result, PackageStorageOperation::INSERT );
-			if ( ! $verified->is_successful() ) {
-				$wpdb->query( 'ROLLBACK' );
-				return $verified;
-			}
-			$this->clear_confirmed_github_hide_request( $model->provider );
-			if ( false === $wpdb->query( 'COMMIT' ) ) {
-				$wpdb->query( 'ROLLBACK' );
-				return $this->post_write_verification_failure( PackageStorageOperation::INSERT );
-			}
-			$this->clear_github_visibility_cache( $model->provider );
-			$this->complete_automatic_presentation();
-			if ( $package instanceof AbstractPackage && is_string( $data['adoption_token'] ?? null ) ) {
-				$package->set_adoption_token( $data['adoption_token'] );
-			}
-			return $verified;
-		} catch ( Throwable $exception ) {
-			$wpdb->query( 'ROLLBACK' );
-			throw $exception;
-		}
+		return $this->adopt_new_package(
+			$package,
+			PackageSource::BRANCH,
+			array(),
+			__( 'Booster could not save the package management record. No success was reported.', 'ran-booster' )
+		);
 	}
 
 	/**
@@ -932,8 +859,6 @@ abstract class AbstractPackageRepository {
 		int $user_id
 	): PackageMutationResult {
 		RuntimeSupport::assert_managed_operations_allowed();
-
-		global $wpdb;
 
 		$this->require_storage_support( PackageStorageOperation::INSERT );
 
@@ -949,127 +874,148 @@ abstract class AbstractPackageRepository {
 			return $this->source_conflict_result();
 		}
 
+		return $this->adopt_new_package(
+			$package,
+			PackageSource::RELEASE_ASSET,
+			array(
+				'source_previous'       => null,
+				'source_changed_at'     => current_time( 'mysql', true ),
+				'source_changed_by'     => $user_id > 0 ? $user_id : null,
+				'release_configuration' => $configuration->to_json(),
+			),
+			__( 'Booster could not save the release management record. The installed package state is uncertain.', 'ran-booster' )
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $extra_columns Additional columns written with initial release adoption.
+	 */
+	private function adopt_new_package(
+		Package $package,
+		PackageSource $source,
+		array $extra_columns,
+		string $write_failed_message
+	): PackageMutationResult {
+		global $wpdb;
+
 		try {
 			[$model, $data] = $this->package_record( $package );
 		} catch ( InvalidArgumentException ) {
 			return $this->invalid_package_identity_result( PackageStorageOperation::INSERT );
 		}
-		if ( false === $wpdb->query( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' )
-			|| false === $wpdb->query( 'START TRANSACTION' ) ) {
-			return $this->failure_result( PackageStorageFailure::transaction_unavailable() );
-		}
-		try {
-			$assessment = ( new RepositorySourceGuard( $wpdb, $this->database_lifecycle ) )->assess(
-				$model->provider,
-				$model->provider_repository_id,
-				$this->package_type(),
-				$model->package,
-				PackageSource::RELEASE_ASSET,
-				true
-			);
-			if ( ! $assessment['allowed'] ) {
-				$wpdb->query( 'ROLLBACK' );
-				return $this->repository_source_result( $assessment, PackageStorageOperation::INSERT );
-			}
-			try {
-				if ( $this->has_colliding_managed_row( (string) $model->package, $this->locked_type_package_rows() ) ) {
-					$wpdb->query( 'ROLLBACK' );
-					return $this->adoption_conflict();
-				}
-			} catch ( PackageStorageFailure $failure ) {
-				$wpdb->query( 'ROLLBACK' );
-				return $this->failure_result( $failure );
-			}
 
-			if ( null !== AdoptionIdentity::of( $package ) ) {
-				$wpdb->query( 'ROLLBACK' );
-				return $this->adoption_conflict();
-			}
-			$data['adoption_token'] = AdoptionIdentity::create( $model->provider, $model->provider_repository_id );
-			$insert_data            = array_merge(
-				array(
-					'package'               => $model->package,
-					'package_type'          => $this->package_type(),
-					'source_previous'       => null,
-					'source_changed_at'     => current_time( 'mysql', true ),
-					'source_changed_by'     => $user_id > 0 ? $user_id : null,
-					'release_configuration' => $configuration->to_json(),
-				),
-				$data
-			);
-			$result                 = $wpdb->insert( ran_booster_table_name(), $insert_data );
-			if ( false === $result || 0 === $result ) {
-				$wpdb->query( 'ROLLBACK' );
+		$insert_failed = false;
+		$adopted_token = null;
+		$verified      = $this->mutation_transaction(
+			function () use ( $wpdb, $package, $model, $data, $source, $extra_columns, $write_failed_message, &$insert_failed, &$adopted_token ): PackageMutationResult {
+				$rejected = $this->reject_repository_source( $model->provider, $model->provider_repository_id, $model->package, $source, PackageStorageOperation::INSERT );
+				if ( null !== $rejected ) {
+					return $rejected;
+				}
 				try {
-					if ( $this->has_colliding_managed_row( (string) $model->package, $this->package_rows() ) ) {
+					if ( $this->has_colliding_managed_row( (string) $model->package, $this->locked_type_package_rows() ) ) {
 						return $this->adoption_conflict();
 					}
-				} catch ( PackageStorageFailure ) {
-					return $this->post_write_verification_failure( PackageStorageOperation::INSERT );
+				} catch ( PackageStorageFailure $failure ) {
+					return $this->failure_result( $failure );
 				}
 
-				return PackageMutationResult::failed(
-					PackageStorageOperation::INSERT,
-					'ran_booster_storage_write_failed',
-					__( 'Booster could not save the release management record. The installed package state is uncertain.', 'ran-booster' )
+				if ( null !== AdoptionIdentity::of( $package ) ) {
+					return $this->adoption_conflict();
+				}
+				$adopted_token          = AdoptionIdentity::create( $model->provider, $model->provider_repository_id );
+				$data['adoption_token'] = $adopted_token;
+				$insert_data            = array_merge(
+					array(
+						'package'      => $model->package,
+						'package_type' => $this->package_type(),
+					),
+					$extra_columns,
+					$data
 				);
-			}
+				$result                 = $wpdb->insert( ran_booster_table_name(), $insert_data );
+				if ( false === $result || 0 === $result ) {
+					$insert_failed = true;
 
-			$verified = $this->verify_package_mutation( $model->package, $insert_data, $result, PackageStorageOperation::INSERT );
-			if ( ! $verified->is_successful() ) {
-				$wpdb->query( 'ROLLBACK' );
-				return $verified;
-			}
-			$this->clear_confirmed_github_hide_request( $model->provider );
-			if ( false === $wpdb->query( 'COMMIT' ) ) {
-				$wpdb->query( 'ROLLBACK' );
+					return PackageMutationResult::failed(
+						PackageStorageOperation::INSERT,
+						'ran_booster_storage_write_failed',
+						$write_failed_message
+					);
+				}
+
+				return $this->verify_package_mutation( $model->package, $insert_data, $result, PackageStorageOperation::INSERT );
+			},
+			PackageStorageOperation::INSERT
+		);
+
+		// Re-read outside the rolled-back SERIALIZABLE transaction so concurrently committed rows are visible.
+		if ( $insert_failed ) {
+			try {
+				if ( $this->has_colliding_managed_row( (string) $model->package, $this->package_rows() ) ) {
+					return $this->adoption_conflict();
+				}
+			} catch ( PackageStorageFailure ) {
 				return $this->post_write_verification_failure( PackageStorageOperation::INSERT );
 			}
-			$this->clear_github_visibility_cache( $model->provider );
-			$this->complete_automatic_presentation();
-			if ( $package instanceof AbstractPackage && is_string( $data['adoption_token'] ?? null ) ) {
-				$package->set_adoption_token( $data['adoption_token'] );
-			}
-			return $verified;
-		} catch ( Throwable $exception ) {
-			$wpdb->query( 'ROLLBACK' );
-			throw $exception;
-		}
-	}
 
-	private function complete_automatic_presentation(): void {
-		global $wpdb;
-		try {
-			$query = $wpdb->prepare( 'UPDATE %i SET option_value = %s WHERE option_name = %s AND CAST(option_value AS BINARY) = CAST(%s AS BINARY)', $wpdb->options, 'dashboard', \RAN\Admin\OnboardingPresenter::PRESENTATION_OPTION, 'automatic' );
-			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- All values and the options table are prepared above.
-			if ( 1 === $wpdb->query( $query ) ) {
-				wp_cache_delete( \RAN\Admin\OnboardingPresenter::PRESENTATION_OPTION, 'options' );
-				wp_cache_delete( 'alloptions', 'options' );
-				wp_cache_delete( 'notoptions', 'options' );
-			}
-		} catch ( Throwable ) {
-			// The optional preference cannot change the already committed package result.
-			return;
+			return $verified;
 		}
+
+		if ( $verified->is_successful() ) {
+			$this->complete_post_commit_preferences( $model->provider, true );
+			if ( $package instanceof AbstractPackage && is_string( $adopted_token ) ) {
+				$package->set_adoption_token( $adopted_token );
+			}
+		}
+
+		return $verified;
 	}
 
 	/**
-	 * The fixed visibility preference is cleared only by a verified GitHub
-	 * management write in this still-open transaction.
+	 * @param callable(): PackageMutationResult $operation
 	 */
-	private function clear_confirmed_github_hide_request( string $provider ): void {
-		if ( 'gh' === $provider && ! ( new GeneralPreferenceStore() )->clear_confirmed_github_hide_request() ) {
-			throw new \RuntimeException( 'GitHub visibility preference could not be cleared.' );
-		}
+	private function mutation_transaction( callable $operation, ?PackageStorageOperation $commit_operation = null ): PackageMutationResult {
+		global $wpdb;
+
+		return AtomicStorage::serializable_transaction(
+			$wpdb,
+			$operation,
+			fn (): PackageMutationResult => $this->failure_result( PackageStorageFailure::transaction_unavailable() ),
+			fn ( PackageMutationResult $result ): PackageMutationResult => $this->post_write_verification_failure( $commit_operation ?? $result->get_operation() ),
+			static fn ( PackageMutationResult $result ): bool => $result->is_successful()
+		);
 	}
 
-	private function clear_github_visibility_cache( string $provider ): void {
-		if ( 'gh' !== $provider || ! function_exists( 'wp_cache_delete' ) ) {
-			return;
+	/**
+	 * Best-effort post-commit admin UI preference updates (hide_github and overview presentation).
+	 * Failures here never roll back an already committed package mutation.
+	 */
+	private function complete_post_commit_preferences( string $provider, bool $complete_presentation ): void {
+		if ( 'gh' === $provider ) {
+			try {
+				if ( ( new GeneralPreferenceStore() )->clear_confirmed_github_hide_request() ) {
+					AtomicStorage::invalidate_option_cache( GeneralPreferenceStore::OPTION_NAME );
+				}
+			} catch ( Throwable $exception ) {
+				// Best-effort UI preference cannot undo a committed package write.
+				unset( $exception );
+			}
 		}
-		wp_cache_delete( GeneralPreferenceStore::OPTION_NAME, 'options' );
-		wp_cache_delete( 'alloptions', 'options' );
-		wp_cache_delete( 'notoptions', 'options' );
+
+		if ( $complete_presentation ) {
+			try {
+				AtomicStorage::compare_and_swap_raw_option(
+					\RAN\Admin\OnboardingPresenter::PRESENTATION_OPTION,
+					'automatic',
+					'dashboard',
+					false
+				);
+			} catch ( Throwable ) {
+				// Best-effort UI preference cannot undo a committed package write.
+				return;
+			}
+		}
 	}
 
 	/** @return array{0: PackageModel<array{package: mixed}>&object{provider: non-empty-string, provider_repository_id: non-empty-string}, 1: array<string, mixed>} */
@@ -1117,6 +1063,26 @@ abstract class AbstractPackageRepository {
 			'ran_booster_storage_adoption_conflict',
 			__( 'Booster found existing package management data. No package changes were made.', 'ran-booster' )
 		);
+	}
+
+	private function reject_repository_source(
+		string $provider,
+		string $repository_id,
+		string $package,
+		PackageSource $source,
+		PackageStorageOperation $operation
+	): ?PackageMutationResult {
+		global $wpdb;
+		$assessment = ( new RepositorySourceGuard( $wpdb, $this->database_lifecycle ) )->assess(
+			$provider,
+			$repository_id,
+			$this->package_type(),
+			$package,
+			$source,
+			true
+		);
+
+		return $assessment['allowed'] ? null : $this->repository_source_result( $assessment, $operation );
 	}
 
 	/**

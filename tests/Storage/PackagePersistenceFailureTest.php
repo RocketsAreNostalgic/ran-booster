@@ -819,21 +819,29 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		}
 	}
 
-	public function test_failed_hide_preference_clear_rolls_back_the_confirmed_github_management_record(): void {
+	public function test_failed_hide_preference_clear_does_not_roll_back_committed_github_management_record(): void {
 		global $wpdb;
 
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- The wpdb double needs a serialized precondition for the rollback assertion.
-		$wpdb->general_settings_value      = serialize( array( 'hide_github' => true ) );
-		$wpdb->fail_general_settings_write = true;
-		try {
-			$this->storage()->adopt_for_test( $this->package() );
-			self::fail( 'A failed visibility clear must reject the management write.' );
-		} catch ( RuntimeException $failure ) {
-			self::assertSame( 'GitHub visibility preference could not be cleared.', $failure->getMessage() );
+		foreach ( array( 'store', 'adopt', 'release_adopt' ) as $path ) {
+			$wpdb->rows = array();
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Fixture owns the exact serialized option precondition.
+			$wpdb->general_settings_value      = serialize( array( 'hide_github' => true ) );
+			$wpdb->fail_general_settings_write = true;
+			$result                            = match ( $path ) {
+				'store' => $this->storage()->store_for_test( $this->package() ),
+				'adopt' => $this->storage()->adopt_for_test( $this->package() ),
+				'release_adopt' => $this->storage()->adopt_release_for_test(
+					$this->release_package(),
+					new ManagedReleaseConfiguration( 'example', 'example.php' )
+				),
+			};
+
+			self::assertTrue( $result->is_successful(), $path );
+			self::assertCount( 1, $wpdb->rows, $path );
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Verify the failed best-effort preference write left the option untouched without rolling back the committed row.
+			self::assertSame( serialize( array( 'hide_github' => true ) ), $wpdb->general_settings_value, $path );
 		}
-		self::assertSame( array(), $wpdb->rows );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Assert rollback preserves the precise serialized fixture document.
-		self::assertSame( serialize( array( 'hide_github' => true ) ), $wpdb->general_settings_value );
+		$wpdb->fail_general_settings_write = false;
 	}
 
 	public function test_confirmed_github_management_evicts_repopulated_precommit_cache_only_after_commit(): void {

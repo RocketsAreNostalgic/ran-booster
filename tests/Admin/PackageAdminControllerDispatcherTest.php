@@ -4,18 +4,13 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-require_once dirname( __DIR__ ) . '/Support/ProviderCredentialDispatcherWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/WPError.php';
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/ProviderFailureWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/ProviderProfileAdminControllerWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once __DIR__ . '/DashboardRoutingWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/InMemoryPublicRepositoryLookupProfileStore.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -48,6 +43,8 @@ use RAN\WordPress\WordPressUpdaterLock;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use WP_Error;
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class PackageAdminControllerDispatcherTest extends TestCase {
 
@@ -2041,6 +2038,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 
 		$previous_server = $_SERVER;
 		try {
+			$_POST['_wpnonce']          = wp_create_nonce( 'edit-plugin' );
 			$_POST['ran_booster']       = $this->unchanged_edit_request();
 			$_SERVER['REQUEST_METHOD']  = 'POST';
 			$_SERVER['HTTP_HX_REQUEST'] = 'true';
@@ -2098,6 +2096,66 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		} finally {
 			unset( $_POST['ran_booster'] );
 			$_SERVER = $previous_server;
+		}
+	}
+
+	public function test_htmx_package_mutation_expired_nonce_names_expired_session_while_capability_failure_keeps_denial(): void {
+		$controller = new PackageAdminController();
+		$dashboard  = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'post_package_operation' );
+
+		$previous_server = $_SERVER;
+		try {
+			$_SERVER['REQUEST_METHOD']                = 'POST';
+			$_SERVER['HTTP_HX_REQUEST']               = 'true';
+			$_POST['_wpnonce']                        = 'expired-nonce';
+			$GLOBALS['ran_booster_test_nonce_checks'] = array();
+			$GLOBALS['ran_booster_test_capabilities'] = array();
+
+			$captured = null;
+			try {
+				\RAN\Admin\Component\NonceField::with_htmx_expired_responder(
+					static function ( string $message, ?string $region ) use ( &$captured ): never {
+						$captured = array( $message, $region );
+						throw new \RuntimeException( 'PACKAGE_EXPIRED_INTERCEPTED' );
+					},
+					fn (): bool|string => $controller->manage( $dashboard, 'edit-plugin', $this->unchanged_edit_request(), true )
+				);
+				self::fail( 'An expired HTMX package mutation must terminate via the shared expired-session responder.' );
+			} catch ( \RuntimeException $intercepted ) {
+				self::assertSame( 'PACKAGE_EXPIRED_INTERCEPTED', $intercepted->getMessage() );
+			}
+			self::assertSame(
+				array( 'Your session expired. Reload the page and try again.', 'ran-booster-package-mutation-error' ),
+				$captured
+			);
+			self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'] );
+
+			// Without JavaScript (no HTTP_HX_REQUEST), check_admin_referer() preserves native behaviour.
+			unset( $_SERVER['HTTP_HX_REQUEST'] );
+			$GLOBALS['ran_booster_test_nonce_valid'] = false;
+			try {
+				$controller->manage( $dashboard, 'edit-plugin', $this->unchanged_edit_request(), true );
+				self::fail( 'A non-HTMX invalid nonce must still fail in check_admin_referer().' );
+			} catch ( \RuntimeException $native_failure ) {
+				self::assertSame( 'Invalid nonce.', $native_failure->getMessage() );
+			}
+			self::assertSame( array( 'edit-plugin' ), $GLOBALS['ran_booster_test_nonce_checks'] );
+
+			// A capability failure over HTMX keeps its permission denial and never shows the expired-session message.
+			$_SERVER['HTTP_HX_REQUEST']               = 'true';
+			$GLOBALS['ran_booster_test_nonce_valid']  = true;
+			$GLOBALS['ran_booster_test_capabilities'] = array( 'update_plugins' => false );
+			try {
+				$controller->manage( $dashboard, 'edit-plugin', $this->unchanged_edit_request(), true );
+				self::fail( 'A capability failure must terminate before nonce verification.' );
+			} catch ( \RuntimeException $denied ) {
+				self::assertSame( 'You do not have sufficient permissions to access this page.', $denied->getMessage() );
+			}
+		} finally {
+			$_SERVER = $previous_server;
+			unset( $_POST['_wpnonce'], $GLOBALS['ran_booster_test_capabilities'] );
+			$GLOBALS['ran_booster_test_nonce_valid'] = true;
 		}
 	}
 

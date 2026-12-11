@@ -401,8 +401,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		self::assertSame( '1.0.0-beta.51', $facts->core()['installed_version'] );
 		self::assertSame( array(), $GLOBALS['ran_booster_support_header_reads'] );
 
-		require_once dirname( __DIR__ ) . '/Admin/AdminViewWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/FeedbackWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_admin_view_year']           = '2026';
 		$GLOBALS['ran_booster_admin_view_plugin_headers'] = array(
 			'author'     => 'Disk Fallback Author',

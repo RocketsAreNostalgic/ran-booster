@@ -326,12 +326,14 @@ final class ReleaseManagementControls {
 
 	public function render_update_source_actions( string $current_source, string $selected_source, string $type = '', string $identifier = '', int $revision = 0 ): void {
 		if ( 'release_asset' === $current_source && 'release_asset' === $selected_source ) {
-			$status             = $revision > 0 ? $this->request_boundary( fn () => $this->tracking->status( $type, $identifier, $revision ), null ) : null;
-			$repository_state   = $this->request_repository_state( $type, $identifier, $revision );
-			$changed_blocked    = (bool) ( $repository_state['blocked'] ?? false );
-			$changed_notice_id  = $changed_blocked ? ( $repository_state['notice_id'] ?? '' ) : '';
-			$updates_forced_off = $this->updates_forced_off_for_display();
-			$nonce_actions      = null === $status ? array() : array(
+			$status                 = $revision > 0 ? $this->request_boundary( fn () => $this->tracking->status( $type, $identifier, $revision ), null ) : null;
+			$repository_state       = $this->request_repository_state( $type, $identifier, $revision );
+			$changed_blocked        = (bool) ( $repository_state['blocked'] ?? false );
+			$changed_notice_id      = $changed_blocked ? ( $repository_state['notice_id'] ?? '' ) : '';
+			$working_copy_blocked   = '' !== $type && '' !== $identifier && PackageMutationGuard::is_working_copy_identifier( $type, $identifier );
+			$working_copy_notice_id = $working_copy_blocked ? 'ran-booster-working-copy-reason' : '';
+			$updates_forced_off     = $this->updates_forced_off_for_display();
+			$nonce_actions          = null === $status ? array() : array(
 				'list_candidates'   => $this->request_boundary(
 					fn (): string => $this->tracking->nonce_action( 'list_candidates', $status->type(), $status->identifier(), $status->source_revision(), $status->channel() ),
 					''
@@ -341,7 +343,7 @@ final class ReleaseManagementControls {
 					''
 				),
 			);
-			$review_available   = ! $changed_blocked && ReleaseManagementDisplay::managed_browser_enabled( $status, $nonce_actions );
+			$review_available       = ! $changed_blocked && ! $working_copy_blocked && ReleaseManagementDisplay::managed_browser_enabled( $status, $nonce_actions );
 			$this->request_boundary(
 				fn () => $this->display->render_update_source_actions(
 					$status,
@@ -349,7 +351,9 @@ final class ReleaseManagementControls {
 					$review_available,
 					'' !== $type ? $type : 'plugin',
 					$changed_blocked,
-					$changed_notice_id
+					$changed_notice_id,
+					$working_copy_blocked,
+					$working_copy_notice_id
 				),
 				null
 			);
@@ -649,7 +653,13 @@ final class ReleaseManagementControls {
 					);
 			}
 		}
-		$this->request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $package, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, null, $return_notice_html, $return_lookup, $return_branch_input, $repository_state, $kept_switch_check, $switch_releases_open, $return_branch_list_available, $return_branch_list ), null );
+		$working_copy_blocked   = 'edit' === $mode
+			&& null !== $package
+			&& is_callable( array( $package, 'identifier' ) )
+			&& is_string( $package->identifier() )
+			&& PackageMutationGuard::is_working_copy_identifier( $type, $package->identifier() );
+		$working_copy_notice_id = $working_copy_blocked ? 'ran-booster-working-copy-reason' : '';
+		$this->request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $package, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, null, $return_notice_html, $return_lookup, $return_branch_input, $repository_state, $kept_switch_check, $switch_releases_open, $return_branch_list_available, $return_branch_list, $working_copy_blocked, $working_copy_notice_id ), null );
 		if ( $release_pane ) {
 			?>
 			</div>
@@ -1351,6 +1361,15 @@ final class ReleaseManagementControls {
 							$this->package_outcome( $type, $identifier, 'service_unavailable', false )
 						);
 					}
+				} else {
+					\RAN\Admin\Component\NonceField::assert_htmx_nonce(
+						$nonce_action,
+						'_wpnonce',
+						'ran-booster-package-mutation-error',
+						null,
+						$nonce,
+						static fn (): false => false
+					);
 				}
 			}
 		}
@@ -2335,6 +2354,16 @@ final class ReleaseManagementControls {
 			return $this->prospective_outcome( $type, 'service_unavailable' );
 		}
 		if ( '' === $nonce || false === wp_verify_nonce( $nonce, $nonce_action ) ) {
+			if ( $is_install ) {
+				\RAN\Admin\Component\NonceField::assert_htmx_nonce(
+					$nonce_action,
+					$nonce_field,
+					'ran-booster-package-mutation-error',
+					null,
+					$nonce,
+					static fn (): false => false
+				);
+			}
 			return $fallback;
 		}
 
@@ -2353,6 +2382,19 @@ final class ReleaseManagementControls {
 			? wp_unslash( $request['release_id'] ) : '';
 		$tag             = is_string( $request['release_tag'] ?? null ) ? wp_unslash( $request['release_tag'] ) : '';
 		$fingerprint     = 'install_one_shot' === $operation ? '' : ( is_string( $request['release_fingerprint'] ?? null ) ? wp_unslash( $request['release_fingerprint'] ) : '' );
+		$artifact_id     = '';
+		$artifact_sha256 = '';
+		$listing_proof   = '';
+		if ( 'install_one_shot' === $operation ) {
+			if ( ( array_key_exists( 'release_artifact_identity', $request ) && ! is_string( $request['release_artifact_identity'] ) )
+				|| ( array_key_exists( 'release_artifact_sha256', $request ) && ! is_string( $request['release_artifact_sha256'] ) )
+				|| ( array_key_exists( 'release_listing_proof', $request ) && ! is_string( $request['release_listing_proof'] ) ) ) {
+				return $fallback;
+			}
+			$artifact_id     = is_string( $request['release_artifact_identity'] ?? null ) ? wp_unslash( $request['release_artifact_identity'] ) : '';
+			$artifact_sha256 = is_string( $request['release_artifact_sha256'] ?? null ) ? wp_unslash( $request['release_artifact_sha256'] ) : '';
+			$listing_proof   = is_string( $request['release_listing_proof'] ?? null ) ? wp_unslash( $request['release_listing_proof'] ) : '';
+		}
 		$channel         = array_key_exists( 'release_channel', $request ) ? $this->release_channel_from( $request ) : 'stable';
 		$confirm_older   = null !== $connect && is_scalar( $repository['confirm_older'] ?? null ) && '1' === (string) $repository['confirm_older'];
 		$confirm_replace = null === $connect || ( is_scalar( $repository['confirm_replace'] ?? null ) && '1' === (string) $repository['confirm_replace'] );
@@ -2362,7 +2404,7 @@ final class ReleaseManagementControls {
 		}
 
 		$outcome         = $this->request_boundary(
-			fn (): array => 'list_candidates' === $operation ? $this->prospective_operations->list_candidates( $type, $repository, $channel ) : $this->prospective_operations->execute( $operation, $type, $repository, $release_id, $tag, $fingerprint, $channel, $nonce, $initial_policy, $connect, $confirm_older, $confirm_replace ),
+			fn (): array => 'list_candidates' === $operation ? $this->prospective_operations->list_candidates( $type, $repository, $channel ) : $this->prospective_operations->execute( $operation, $type, $repository, $release_id, $tag, $fingerprint, $channel, $nonce, $initial_policy, $connect, $confirm_older, $confirm_replace, $artifact_id, $artifact_sha256, $listing_proof ),
 			$this->prospective_outcome( $type, 'service_unavailable' )
 		);
 		$outcome['data'] = $this->lookup_data( $outcome['code'], $outcome['data'] );

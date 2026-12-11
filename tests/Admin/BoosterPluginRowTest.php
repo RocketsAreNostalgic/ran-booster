@@ -338,6 +338,24 @@ final class BoosterPluginRowTest extends TestCase {
 		return new Booster( $container );
 	}
 
+	public function test_plugin_row_hook_doubles_leave_uninitialized_observer_globals_absent(): void {
+		unset(
+			$GLOBALS['ran_booster_plugin_row_hooks'],
+			$GLOBALS['ran_booster_get_test_actions'],
+			$GLOBALS['ran_booster_plugin_row_capability_checks']
+		);
+
+		$action = static function (): void {};
+		$filter = static fn ( mixed $value ): mixed => $value;
+		\RAN\add_action( 'admin_init', $action );
+		\RAN\add_filter( 'plugin_action_links', $filter );
+		\RAN\current_user_can( 'manage_options' );
+
+		self::assertArrayNotHasKey( 'ran_booster_plugin_row_hooks', $GLOBALS );
+		self::assertArrayNotHasKey( 'ran_booster_get_test_actions', $GLOBALS );
+		self::assertArrayNotHasKey( 'ran_booster_plugin_row_capability_checks', $GLOBALS );
+	}
+
 	/** @return array{hook: string, callback: callable, priority: int, accepted_args: int} */
 	private function hook( string $name ): array {
 		$hook = $this->hook_or_null( $name );

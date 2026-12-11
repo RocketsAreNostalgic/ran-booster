@@ -471,6 +471,7 @@ final class WebhookReadiness {
 			$record                  = null !== $repository_id ? ( $states[ WebhookStateStore::key( $provider, $repository_id ) ] ?? null ) : null;
 			$last_verified_at        = is_array( $record ) ? $record['last_verified_at'] : null;
 			$last_verified_secret_id = is_array( $record ) ? $record['last_verified_secret_id'] : null;
+			$created_secret_id       = is_array( $record ) ? $record['created_secret_id'] : null;
 			$readiness[]             = array(
 				'provider_code'           => $provider,
 				'repository_id'           => $repository_id,
@@ -488,6 +489,7 @@ final class WebhookReadiness {
 				'local_secret_coverage'   => $coverage,
 				'last_verified_at'        => $last_verified_at,
 				'last_verified_secret_id' => $last_verified_secret_id,
+				'created_secret_id'       => $created_secret_id,
 				'verified'                => self::is_repository_verified( $coverage, $last_verified_at ),
 				'eligible'                => $eligible,
 			);
@@ -966,6 +968,111 @@ final class WebhookReadiness {
 				$applicable
 			),
 			'replaceable_repository_profile' => $replaceable,
+		);
+	}
+
+	/**
+	 * Resolve display-safe identity metadata for a repository's active or
+	 * highest-ranked applicable saved webhook secret without reading secret
+	 * material or making any provider call.
+	 *
+	 * Prefers the first matching ID in `$preferred_secret_ids` (for example
+	 * `last_verified_secret_id`, then `created_secret_id`), falling back to
+	 * scope rank (repository before owner).
+	 *
+	 * @param array<array-key, mixed> $profiles             Saved webhook profiles for the provider.
+	 * @param array<string, string>   $scope_labels         Display labels keyed by scope code.
+	 * @param list<string>            $preferred_secret_ids Ordered secret IDs to prefer when applicable.
+	 * @param list<string>|null       $offered_scopes       Supported scope codes; null allows any non-retired scope.
+	 * @return array{
+	 *     id: string,
+	 *     label: string,
+	 *     scope: string,
+	 *     scope_label: string,
+	 *     target: string,
+	 *     can_edit: bool,
+	 *     config_managed: bool
+	 * }|null
+	 */
+	public static function active_repository_webhook_secret(
+		string $repository_id,
+		string $repository,
+		array $profiles,
+		array $scope_labels = array(),
+		array $preferred_secret_ids = array(),
+		?array $offered_scopes = null
+	): ?array {
+		$locator = trim( $repository );
+		if ( '' === $locator ) {
+			return null;
+		}
+
+		$applicable = array();
+		foreach ( $profiles as $profile_key => $profile ) {
+			if ( ! is_array( $profile ) || empty( $profile['configured'] ) || ! empty( $profile['retired'] ) ) {
+				continue;
+			}
+			$id    = is_string( $profile['id'] ?? null ) && '' !== $profile['id']
+				? $profile['id']
+				: ( is_string( $profile_key ) ? $profile_key : '' );
+			$label = is_string( $profile['label'] ?? null ) ? trim( $profile['label'] ) : '';
+			$scope = is_string( $profile['scope'] ?? null ) ? $profile['scope'] : '';
+			if ( '' === $id || '' === $label || '' === $scope ) {
+				continue;
+			}
+			if ( null !== $offered_scopes && ! in_array( $scope, $offered_scopes, true ) ) {
+				continue;
+			}
+			if ( ! self::applies_to( $repository_id, $locator, $profile ) ) {
+				continue;
+			}
+			$source         = is_string( $profile['source'] ?? null ) ? $profile['source'] : 'file';
+			$origin         = is_string( $profile['origin'] ?? null ) ? $profile['origin'] : 'manual';
+			$immutable      = ! empty( $profile['immutable'] );
+			$config_managed = 'constant' === $source || $immutable;
+			$editable       = array_key_exists( 'editable', $profile )
+				? ! empty( $profile['editable'] )
+				: ! $config_managed;
+
+			$applicable[ $id ] = array(
+				'id'             => $id,
+				'label'          => $label,
+				'scope'          => $scope,
+				'scope_label'    => $scope_labels[ $scope ] ?? ucfirst( $scope ),
+				'target'         => is_string( $profile['target'] ?? null ) ? trim( $profile['target'] ) : '',
+				'can_edit'       => $editable && ! $config_managed && 'manual' === $origin,
+				'config_managed' => $config_managed,
+				'rank'           => 'repository' === $scope ? 0 : 1,
+			);
+		}
+		if ( array() === $applicable ) {
+			return null;
+		}
+
+		$selected = null;
+		foreach ( $preferred_secret_ids as $preferred_id ) {
+			if ( '' !== $preferred_id && isset( $applicable[ $preferred_id ] ) ) {
+				$selected = $applicable[ $preferred_id ];
+				break;
+			}
+		}
+		if ( null === $selected ) {
+			$ranked = array_values( $applicable );
+			usort(
+				$ranked,
+				static fn ( array $left, array $right ): int => $left['rank'] <=> $right['rank']
+			);
+			$selected = $ranked[0];
+		}
+
+		return array(
+			'id'             => $selected['id'],
+			'label'          => $selected['label'],
+			'scope'          => $selected['scope'],
+			'scope_label'    => $selected['scope_label'],
+			'target'         => $selected['target'],
+			'can_edit'       => $selected['can_edit'],
+			'config_managed' => $selected['config_managed'],
 		);
 	}
 

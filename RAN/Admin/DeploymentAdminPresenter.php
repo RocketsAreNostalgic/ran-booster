@@ -7,11 +7,12 @@ namespace RAN\Admin;
 use RAN\Admin\Component\ButtonClasses;
 use RAN\Admin\Component\NoticeIcon;
 use RAN\Deployment\{DeploymentAttempt, DeploymentAttemptRepository, DeploymentOutcome, DeploymentStorageFailure, PackageMutationGuard};
-use RAN\RepositoryProvider\ProviderFailure;
+use RAN\RepositoryProvider\{InvalidProviderCode, ProviderCode, ProviderFailure};
 use RAN\Logging\BoosterLogger;
 use RAN\Activity\ActivityStore;
 use RAN\{Package, PackageSource};
 use RAN\Storage\{PluginRepository, ThemeRepository};
+use RAN\UpdaterSupport\V1\PluginFileIdentifier;
 use RAN\WordPress\WordPressUpdaterLock;
 use Throwable;
 
@@ -19,7 +20,11 @@ use Throwable;
 final class DeploymentAdminPresenter {
 
 	public const USER_META_KEY = '_ran_booster_background_failure_notice_fingerprint';
-	private bool $rendered     = false;
+	/** Filter token for Core site-level system activity; colon syntax cannot collide with any ProviderCode. */
+	public const CORE_SYSTEM_PROVIDER_FILTER = 'system:core';
+	/** Failed branch outcomes whose copy refines from retained Core Activity facts (#853, #854). */
+	private const REFINED_OUTCOMES = array( DeploymentOutcome::CODE_POLICY_BLOCKED, DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED );
+	private bool $rendered         = false;
 
 	public function __construct(
 		private ?BackgroundDeploymentFailureMonitor $monitor = null,
@@ -42,6 +47,19 @@ final class DeploymentAdminPresenter {
 			&& ! hash_equals( $fingerprint, (string) get_user_meta( $user_id, self::USER_META_KEY, true ) );
 	}
 
+	/** Whether the rendered background failure notice includes a live rate-limit retry time needing the `<time>` upgrade script (#853). */
+	public function shows_rate_limit_retry_time(): bool {
+		$primary = $this->monitor?->failures()[0] ?? null;
+		if ( null === $primary || 'running' === $primary['state'] || DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED !== $primary['outcome_code'] ) {
+			return false;
+		}
+
+		return null !== DeploymentOutcomeMessage::rate_limit_facts(
+			DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED,
+			$this->retained_branch_facts( (string) $primary['correlation_id'], (int) $primary['attempt_id'] )
+		);
+	}
+
 	public function render(): void {
 		if ( $this->rendered || ! $this->should_render() ) {
 			return;
@@ -53,16 +71,19 @@ final class DeploymentAdminPresenter {
 		$primary        = $failures[0];
 		$count          = count( $failures );
 		$summary        = sprintf(
-			/* translators: %d is the number of managed packages with a current background deployment failure. */
+			/* translators: %d is the number of managed packages with a current update failure or stuck run. */
 			_n( '%d managed package needs attention.', '%d managed packages need attention.', $count, 'ran-booster' ),
 			$count
 		);
 		$show_credential = is_string( $primary['credential_id'] ) && '' !== $primary['credential_id'] && ! PackageMutationGuard::file_mods_disabled();
+		$detail_html     = 'running' === $primary['state']
+			? esc_html__( 'Still running. Review it in Activity.', 'ran-booster' )
+			: DeploymentOutcomeMessage::for_code_html( (string) $primary['outcome_code'], $this->retained_branch_facts( (string) $primary['correlation_id'], (int) $primary['attempt_id'] ), (string) $primary['provider_label'] );
 		?>
 		<div class="notice notice-error is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-background-failure-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global" data-ran-booster-notice-preference="failure" data-ran-booster-notice-state="<?php echo esc_attr( $state ); ?>">
-			<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'Booster automatic deployment failed', 'ran-booster' ); ?></div>
+			<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'RAN Booster update failed', 'ran-booster' ); ?></div>
 			<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-				<p><?php echo esc_html( $summary ); ?> <?php echo esc_html( (string) $primary['package_slug'] . ' (' . (string) $primary['provider_label'] . '): ' ); ?><?php echo wp_kses_post( DeploymentOutcomeMessage::for_code_html( (string) $primary['outcome_code'], $this->retained_branch_facts( (string) $primary['correlation_id'], (int) $primary['attempt_id'] ) ) ); ?></p>
+				<p><?php echo esc_html( $summary ); ?> <?php echo esc_html( (string) $primary['package_slug'] . ' (' . (string) $primary['provider_label'] . '): ' ); ?><?php echo wp_kses_post( $detail_html ); ?></p>
 			</div>
 			<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>
 				<a class="<?php echo esc_attr( ButtonClasses::for( 'neutral', 'solid', true, true ) . ' ran-wp-ui-notice__action-button' ); ?>" href="<?php echo esc_url( $this->activity_url( $primary ) ); ?>"><?php esc_html_e( 'Review deployment', 'ran-booster' ); ?></a>
@@ -86,15 +107,17 @@ final class DeploymentAdminPresenter {
 			return null;
 		}
 		status_header( 400 );
+		$provider_label = '';
+		$facts          = null === $explanation_html ? $this->retained_branch_facts( $reference, operation: $operation, provider_label: $provider_label ) : null;
 		/* translators: 1: safe deployment result, 2: random reference, 3: activity page URL. */
-		$message = sprintf( __( '%1$s Reference: <code>%2$s</code>. <a href="%3$s">View deployment activity</a>.', 'ran-booster' ), $explanation_html ?? DeploymentOutcomeMessage::for_code_html( $outcome_code, $this->retained_branch_facts( $reference, operation: $operation ) ), $reference, admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=activity' ) );
+		$message = sprintf( __( '%1$s Reference: <code>%2$s</code>. <a href="%3$s">View deployment activity</a>.', 'ran-booster' ), $explanation_html ?? DeploymentOutcomeMessage::for_code_html( $outcome_code, $facts, $provider_label ), $reference, admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=activity' ) );
 
 		return $this->outcome( 'error', 'ran_booster_deployment_failed', $message, $reference, $operation, $outcome_code );
 	}
 
 	/** @param array<string,mixed>|null $record Already-read Activity row.
 	 * @param array<string,mixed>|null $attempt_data Already-read attempt. */
-	private function retained_branch_facts( string $correlation, ?int $attempt_id = null, ?string $operation = null, ?array $record = null, ?array $attempt_data = null ): ?string {
+	private function retained_branch_facts( string $correlation, ?int $attempt_id = null, ?string $operation = null, ?array $record = null, ?array $attempt_data = null, string &$provider_label = '' ): ?string {
 		try {
 			if ( null === $record ) {
 				$page = $this->activity_store?->activity_history( array( 'correlation' => $correlation ), limit: 2 );
@@ -110,12 +133,15 @@ final class DeploymentAdminPresenter {
 			}
 			if ( null !== $attempt_id ) {
 				$data = $attempt_data ?? $this->attempts?->find_exact( $attempt_id )?->safe_data();
-				if ( null === $data || $data['correlation_id'] !== $correlation || 'failed' !== $data['state'] || 'policy_blocked' !== $data['outcome_code']
+				if ( null === $data || $data['correlation_id'] !== $correlation || 'failed' !== $data['state']
+					|| ! in_array( $data['outcome_code'], self::REFINED_OUTCOMES, true )
+					|| ( $record['reason'] ?? null ) !== $data['outcome_code']
 					|| null !== $data['mutation_started_at'] || 'branch' !== $data['package_source'] || ( $record['operation'] ?? null ) !== $data['operation']
 					|| ( $record['subject_type'] ?? null ) !== $data['package_type'] || ( $facts['deployment_source'] ?? null ) !== $data['source'] ) {
 					return null;
 				}
 			}
+			$provider_label = $this->provider_label( (string) ( $record['provider'] ?? '' ), array() );
 			return $encoded;
 		} catch ( Throwable ) {
 			return null; // Missing or unreadable retained evidence keeps the generic explanation.
@@ -128,7 +154,7 @@ final class DeploymentAdminPresenter {
 		$facts   = is_string( $encoded ) && strlen( $encoded ) <= 4096 ? json_decode( $encoded, true ) : null;
 		return 'core' === ( $record['provenance'] ?? null ) && in_array( $record['operation'] ?? null, array( 'install', 'update' ), true )
 			&& in_array( $record['subject_type'] ?? null, array( 'plugin', 'theme' ), true )
-			&& 'failed' === ( $record['status'] ?? null ) && 'policy_blocked' === ( $record['reason'] ?? null )
+			&& 'failed' === ( $record['status'] ?? null ) && in_array( $record['reason'] ?? null, self::REFINED_OUTCOMES, true )
 			&& 1 === preg_match( '/\A[a-f0-9]{32}\z/', $correlation ) && ( $record['correlation'] ?? null ) === $correlation
 			&& is_array( $facts ) && is_int( $facts['deployment_attempt_id'] ?? null ) && $facts['deployment_attempt_id'] > 0
 			&& ( null === $attempt_id || $facts['deployment_attempt_id'] === $attempt_id ) ? $encoded : null;
@@ -234,10 +260,23 @@ final class DeploymentAdminPresenter {
 						$page = null;
 					}
 					$data                     = $base['detail']->safe_data();
-					$base['outcome_facts']    = null !== $page && $page['available'] && 1 === count( $page['records'] ) && 'policy_blocked' === $data['outcome_code'] ? $this->retained_branch_facts( $reference, $attempt_id, record: $page['records'][0], attempt_data: $data ) : null;
-					$base['source_reference'] = null !== $page && $page['available'] && 1 === count( $page['records'] ) ? $this->source_reference( $page['records'][0] ) : null;
+					$activity_record          = null !== $page && $page['available'] && 1 === count( $page['records'] ) ? $page['records'][0] : null;
+					$base['outcome_facts']    = null !== $activity_record && in_array( $data['outcome_code'], self::REFINED_OUTCOMES, true ) ? $this->retained_branch_facts( $reference, $attempt_id, record: $activity_record, attempt_data: $data ) : null;
+					$base['cause']            = null !== $activity_record ? ActivityStore::branch_cause( $activity_record, $data['outcome_code'] ) : null;
+					$base['source_reference'] = null !== $activity_record ? $this->source_reference( $activity_record ) : null;
 					$base['source_label']     = $this->provider_label( $data['provider'], $provider_labels );
 					$base['lock_owner']       = $this->attempt_lock_owner( $base['detail']->get_id() );
+				} else {
+					$retained = $this->retained_activity_detail( $attempt_id, $reference, $provider_labels );
+					if ( true === ( $retained['unavailable'] ?? false ) ) {
+						$base['unavailable'] = true;
+					} elseif ( is_array( $retained ) && isset( $retained['item'] ) ) {
+						$base['detail_record']    = $retained['item'];
+						$base['outcome_facts']    = $retained['outcome_facts'];
+						$base['cause']            = $retained['cause'];
+						$base['source_reference'] = $retained['source_reference'];
+						$base['source_label']     = $retained['source_label'];
+					}
 				}
 				if ( null !== $base['detail'] && 'restoration_uncertain' === $base['detail']->get_outcome()?->get_code() ) {
 					$data    = $base['detail']->safe_data();
@@ -254,6 +293,74 @@ final class DeploymentAdminPresenter {
 			return $base;
 		}
 		return $this->shared_history( $base, $provider_labels );
+	}
+
+	/**
+	 * Build a read-only detail projection from retained Activity when the attempt journal row has been pruned.
+	 *
+	 * @param array<string, string> $provider_labels
+	 * @return array{unavailable: true}|array{item: array<string, int|string|null>, outcome_facts: ?string, cause: array{kind: 'outcome'|'code', code: string}|null, source_reference: ?string, source_label: string}|null
+	 */
+	private function retained_activity_detail( int $attempt_id, string $reference, array $provider_labels ): ?array {
+		if ( null === $this->activity_store ) {
+			return null;
+		}
+		try {
+			$page = $this->activity_store->activity_history( array( 'correlation' => $reference ), limit: 2 );
+		} catch ( Throwable $failure ) {
+			$this->log_read_failure( 'deployment activity detail unavailable', $failure, 'deployment_activity_detail' );
+			return array( 'unavailable' => true );
+		}
+		if ( ! $page['available'] ) {
+			return array( 'unavailable' => true );
+		}
+		if ( 1 !== count( $page['records'] ) ) {
+			return null;
+		}
+		$record = $page['records'][0];
+		if ( ! is_string( $record['correlation'] ?? null ) || ! hash_equals( $record['correlation'], $reference ) ) {
+			return null;
+		}
+		$decoded = is_string( $record['facts'] ?? null ) ? json_decode( $record['facts'], true ) : null;
+		$facts   = is_array( $decoded ) ? $decoded : array();
+		if ( ( $facts['deployment_attempt_id'] ?? null ) !== $attempt_id ) {
+			return null;
+		}
+		$state       = in_array( $facts['deployment_state'] ?? null, array( 'queued', 'running', 'succeeded', 'failed', 'needs_attention' ), true ) ? (string) $facts['deployment_state'] : (string) ( $record['status'] ?? '' );
+		$outcome     = is_string( $facts['deployment_outcome'] ?? null ) && 1 === preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/', $facts['deployment_outcome'] ) ? $facts['deployment_outcome'] : ( is_string( $record['reason'] ?? null ) && '' !== $record['reason'] ? $record['reason'] : null );
+		$source      = in_array( $facts['deployment_source'] ?? null, array( 'manual', 'webhook' ), true ) ? (string) $facts['deployment_source'] : '';
+		$slug        = is_string( $facts['deployment_package_slug'] ?? null ) && '' !== $facts['deployment_package_slug'] && strlen( $facts['deployment_package_slug'] ) <= 191 && 1 === preg_match( '//u', $facts['deployment_package_slug'] ) && ! preg_match( '/[\x00-\x1F\x7F]/', $facts['deployment_package_slug'] ) ? $facts['deployment_package_slug'] : (string) ( $record['subject_identity'] ?? '' );
+		$requested   = is_string( $facts['deployment_requested_ref'] ?? null ) && strlen( $facts['deployment_requested_ref'] ) <= 255 && 1 === preg_match( '//u', $facts['deployment_requested_ref'] ) && ! preg_match( '/[\x00-\x1F\x7F]/', $facts['deployment_requested_ref'] ) ? $facts['deployment_requested_ref'] : '';
+		$resolved    = is_string( $facts['deployment_resolved_ref'] ?? null ) && strlen( $facts['deployment_resolved_ref'] ) <= 191 && 1 === preg_match( '//u', $facts['deployment_resolved_ref'] ) && ! preg_match( '/[\x00-\x1F\x7F]/', $facts['deployment_resolved_ref'] ) ? $facts['deployment_resolved_ref'] : null;
+		$mutation    = is_string( $facts['deployment_mutation_started_at'] ?? null ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $facts['deployment_mutation_started_at'] ) ? $facts['deployment_mutation_started_at'] : null;
+		$finished    = is_string( $facts['deployment_finished_at'] ?? null ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $facts['deployment_finished_at'] ) ? $facts['deployment_finished_at'] : ( is_string( $record['completed_at'] ?? null ) ? $record['completed_at'] : null );
+		$resolved_at = is_string( $facts['deployment_resolved_at'] ?? null ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/', $facts['deployment_resolved_at'] ) ? $facts['deployment_resolved_at'] : null;
+		$resolved_by = is_int( $facts['deployment_resolved_by'] ?? null ) && $facts['deployment_resolved_by'] > 0 ? $facts['deployment_resolved_by'] : null;
+		$provider    = (string) ( $record['provider'] ?? '' );
+
+		return array(
+			'item'             => array(
+				'id'                  => $attempt_id,
+				'correlation_id'      => $reference,
+				'state'               => DeploymentOutcomeMessage::display_state( $state, $outcome ),
+				'source'              => $source,
+				'delivery_id'         => null,
+				'package_type'        => (string) ( $record['subject_type'] ?? '' ),
+				'package_slug'        => $slug,
+				'provider'            => $provider,
+				'requested_ref'       => $requested,
+				'resolved_ref'        => $resolved,
+				'mutation_started_at' => $mutation,
+				'finished_at'         => $finished,
+				'outcome_code'        => $outcome,
+				'resolved_at'         => $resolved_at,
+				'resolved_by'         => $resolved_by,
+			),
+			'outcome_facts'    => in_array( $outcome, self::REFINED_OUTCOMES, true ) ? $this->branch_facts( $record, $reference, $attempt_id ) : null,
+			'cause'            => ActivityStore::branch_cause( $record, $outcome ),
+			'source_reference' => $this->source_reference( $record ),
+			'source_label'     => $this->provider_label( $provider, $provider_labels ),
+		);
 	}
 
 	/**
@@ -354,6 +461,7 @@ final class DeploymentAdminPresenter {
 						'finished_at'         => $finished,
 						'outcome_code'        => $outcome,
 						'outcome_facts'       => $this->branch_facts( $record, (string) $record['correlation'], $attempt_id ),
+						'cause'               => ActivityStore::branch_cause( $record, is_string( $outcome ) ? $outcome : null ),
 						'resolved_at'         => $resolved_at,
 						'resolved_by'         => $resolved_by,
 						'provider_label'      => $this->provider_label( (string) ( $record['provider'] ?? '' ), $provider_labels ),
@@ -390,10 +498,21 @@ final class DeploymentAdminPresenter {
 			}
 		}
 		$provider_options = array();
-		foreach ( array_filter( $providers, static fn ( array $choice ): bool => '' !== $choice['provider'] ) as $provider ) {
+		$has_core_system  = false;
+		foreach ( $providers as $choice ) {
+			if ( '' === $choice['provider'] ) {
+				$has_core_system = true;
+				continue;
+			}
 			$provider_options[] = array(
-				'value' => $provider['provider'],
-				'label' => $this->provider_label( $provider['provider'], $provider_labels ),
+				'value' => $choice['provider'],
+				'label' => $this->provider_label( $choice['provider'], $provider_labels ),
+			);
+		}
+		if ( $has_core_system ) {
+			$provider_options[] = array(
+				'value' => self::CORE_SYSTEM_PROVIDER_FILTER,
+				'label' => __( 'Booster Core (system activity)', 'ran-booster' ),
 			);
 		}
 		$package_options = array();
@@ -410,20 +529,33 @@ final class DeploymentAdminPresenter {
 				'label'            => sprintf( '%1$s · %2$s: %3$s', $this->provider_label( $package['provider'], $provider_labels ), 'theme' === $package['subject_type'] ? __( 'Theme', 'ran-booster' ) : __( 'Plugin', 'ran-booster' ), $package_labels[ $package['provider'] . "\0" . $package['subject_type'] . "\0" . $package['subject_identity'] ] ?? $package['subject_identity'] ),
 			);
 		}
-		$provider = $this->activity_filter_value( 'activity_provider' );
+		$provider                 = $this->activity_filter_value( 'activity_provider' );
+		$selected_provider_value  = null;
+		$selected_provider_filter = null;
 		if ( $this->query_has_key( 'activity_provider' ) && null === $provider && '' !== $this->query_value( 'activity_provider' ) ) {
 			$notice = __( 'That Git provider filter was cleared.', 'ran-booster' );
-		} elseif ( null !== $provider && ! in_array( $provider, array_column( $providers, 'provider' ), true ) ) {
-			$provider = null;
-			$notice   = __( 'That Git provider is no longer available in retained activity.', 'ran-booster' );
+		} elseif ( self::CORE_SYSTEM_PROVIDER_FILTER === $provider ) {
+			if ( $has_core_system ) {
+				$selected_provider_value  = self::CORE_SYSTEM_PROVIDER_FILTER;
+				$selected_provider_filter = '';
+			} else {
+				$notice = __( 'That Git provider is no longer available in retained activity.', 'ran-booster' );
+			}
+		} elseif ( null !== $provider ) {
+			if ( in_array( $provider, array_column( $providers, 'provider' ), true ) ) {
+				$selected_provider_value  = $provider;
+				$selected_provider_filter = $provider;
+			} else {
+				$notice = __( 'That Git provider is no longer available in retained activity.', 'ran-booster' );
+			}
 		}
-		$visible_packages = null === $provider
+		$visible_packages = null === $selected_provider_filter
 			? $package_options
-			: array_values( array_filter( $package_options, static fn ( array $option ): bool => $provider === $option['provider'] ) );
+			: array_values( array_filter( $package_options, static fn ( array $option ): bool => $selected_provider_filter === $option['provider'] ) );
 		$has_non_package  = count(
 			array_filter(
 				$providers,
-				static fn ( array $choice ): bool => ( null === $provider || $provider === $choice['provider'] ) && $choice['has_non_package']
+				static fn ( array $choice ): bool => ( null === $selected_provider_filter || $selected_provider_filter === $choice['provider'] ) && $choice['has_non_package']
 			)
 		) > 0;
 		if ( $has_non_package ) {
@@ -455,16 +587,33 @@ final class DeploymentAdminPresenter {
 				}
 			}
 			if ( null === $selected_package ) {
-				$notice = __( 'That Activity subject is no longer available in retained activity.', 'ran-booster' );
-			} elseif ( null !== $provider && $provider !== $selected_package['provider'] ) {
+				$requested_package = $this->requested_empty_package_option( $decoded, $provider_labels, $package_labels );
+				if ( null === $requested_package ) {
+					$notice = __( 'That Activity subject is no longer available in retained activity.', 'ran-booster' );
+				} elseif ( null !== $selected_provider_filter && $selected_provider_filter !== $requested_package['provider'] ) {
+					$notice = __( 'The Activity subject filter was cleared because it does not match the selected Git provider.', 'ran-booster' );
+				} else {
+					$selected_package   = array(
+						'value'            => $requested_package['value'],
+						'provider'         => $requested_package['provider'],
+						'subject_type'     => $requested_package['subject_type'],
+						'subject_identity' => $requested_package['subject_identity'],
+						'label'            => $requested_package['label'],
+					);
+					$visible_packages[] = $selected_package;
+					$notice             = $requested_package['managed']
+						? __( 'No activity has been recorded for this package yet. Run a check or deployment from its settings page, or clear filters to view other activity.', 'ran-booster' )
+						: __( 'No retained activity was found for that Activity subject. Clear filters to view other recorded activity.', 'ran-booster' );
+				}
+			} elseif ( null !== $selected_provider_filter && $selected_provider_filter !== $selected_package['provider'] ) {
 				$selected_package = null;
 				$notice           = __( 'The Activity subject filter was cleared because it does not match the selected Git provider.', 'ran-booster' );
 			}
 		}
 		$reset_cursor = null !== $notice;
 		$filters      = array();
-		if ( null !== $provider ) {
-			$filters['provider'] = $provider;
+		if ( null !== $selected_provider_filter ) {
+			$filters['provider'] = $selected_provider_filter;
 		}
 		if ( $selected_non_package ) {
 			$filters['non_package'] = '1';
@@ -480,11 +629,65 @@ final class DeploymentAdminPresenter {
 				'packages'  => $visible_packages,
 			),
 			'state'        => array(
-				'provider' => $provider ?? '',
+				'provider' => $selected_provider_value ?? '',
 				'package'  => $selected_non_package ? 'non-package' : ( $selected_package['value'] ?? '' ),
 			),
 			'notice'       => $notice,
 			'reset_cursor' => $reset_cursor,
+		);
+	}
+
+	/**
+	 * Keep a valid package subject filter pinned when that package has no retained rows, so Activity shows an empty state instead of another package's rows.
+	 *
+	 * @param array<string, string> $provider_labels
+	 * @param array<string, string> $package_labels
+	 * @return array{value:string,provider:string,subject_type:string,subject_identity:string,label:string,managed:bool}|null
+	 */
+	private function requested_empty_package_option( mixed $decoded, array $provider_labels, array $package_labels ): ?array {
+		if ( ! is_array( $decoded ) || ! array_is_list( $decoded ) || 3 !== count( $decoded ) ) {
+			return null;
+		}
+		[$subject_provider, $subject_type, $subject_identity] = $decoded;
+		if ( ! is_string( $subject_provider ) ) {
+			return null;
+		}
+		try {
+			$subject_provider = ProviderCode::parse( $subject_provider )->value;
+		} catch ( InvalidProviderCode ) {
+			return null;
+		}
+		if ( ! is_string( $subject_type ) || ! in_array( $subject_type, array( 'plugin', 'theme' ), true ) ) {
+			return null;
+		}
+		$max_identity_bytes = 'plugin' === $subject_type ? 255 : 191;
+		$valid_identity     = is_string( $subject_identity )
+			&& '' !== $subject_identity
+			&& strlen( $subject_identity ) <= $max_identity_bytes
+			&& ( 'plugin' === $subject_type
+				? PluginFileIdentifier::is_valid( $subject_identity )
+				: 1 === preg_match( '/\A[a-zA-Z0-9][a-zA-Z0-9_.-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9_.-]*)*\z/D', $subject_identity ) );
+		if ( ! $valid_identity ) {
+			return null;
+		}
+		$value = wp_json_encode( array( $subject_provider, $subject_type, $subject_identity ) );
+		if ( ! is_string( $value ) ) {
+			return null;
+		}
+		$label_key = $subject_provider . "\0" . $subject_type . "\0" . $subject_identity;
+
+		return array(
+			'value'            => $value,
+			'provider'         => $subject_provider,
+			'subject_type'     => $subject_type,
+			'subject_identity' => $subject_identity,
+			'label'            => sprintf(
+				'%1$s · %2$s: %3$s',
+				$this->provider_label( $subject_provider, $provider_labels ),
+				'theme' === $subject_type ? __( 'Theme', 'ran-booster' ) : __( 'Plugin', 'ran-booster' ),
+				$package_labels[ $label_key ] ?? $subject_identity
+			),
+			'managed'          => isset( $package_labels[ $label_key ] ),
 		);
 	}
 

@@ -33,8 +33,8 @@ require_once ABSPATH . 'wp-admin/includes/theme.php';
 require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
 require_once ABSPATH . 'wp-admin/includes/class-wp-automatic-updater.php';
 
-if ( wp_doing_cron() || PHP_VERSION_ID < 80200 || version_compare( get_bloginfo( 'version' ), '7.0', '<' ) ) { // @phpstan-ignore smaller.alwaysFalse (Installed proof must refuse unsupported host PHP before mutating its disposable site; analyzer PHP range cannot prove the external host.)
-	throw new RuntimeException( 'The core executor smoke test requires WordPress 7, PHP 8.2 and non-cron request semantics.' );
+if ( wp_doing_cron() || PHP_VERSION_ID < 80300 || version_compare( get_bloginfo( 'version' ), '7.0', '<' ) ) { // @phpstan-ignore smaller.alwaysFalse (Installed proof must refuse unsupported host PHP before mutating its disposable site; analyzer PHP range cannot prove the external host.)
+	throw new RuntimeException( 'The core executor smoke test requires WordPress 7, PHP 8.3 and non-cron request semantics.' );
 }
 
 final class RAN_Booster_CorePackageExecutorSmoke {
@@ -548,10 +548,10 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 		$root      = $aligned_root ? $slug : 'repository-' . $marker;
 		$directory = $root . ( null === $subdirectory ? '' : '/' . $subdirectory );
 		if ( 'plugin' === $kind ) {
-			$zip->addFromString( $directory . '/' . $slug . '.php', "<?php\n/*\nPlugin Name: Executor {$slug}\nVersion: {$version}\nRequires PHP: 8.2\n*/\n" );
+			$zip->addFromString( $directory . '/' . $slug . '.php', "<?php\n/*\nPlugin Name: Executor {$slug}\nVersion: {$version}\nRequires PHP: 8.3\n*/\n" );
 		} else {
 			$template = null === $parent_slug ? '' : "Template: {$parent_slug}\n";
-			$zip->addFromString( $directory . '/style.css', "/*\nTheme Name: Executor {$slug}\nVersion: {$version}\n{$template}Requires PHP: 8.2\n*/\n" );
+			$zip->addFromString( $directory . '/style.css', "/*\nTheme Name: Executor {$slug}\nVersion: {$version}\n{$template}Requires PHP: 8.3\n*/\n" );
 			$zip->addFromString( $directory . '/index.php', "<?php\n" );
 		}
 		$zip->addFromString( $directory . '/ran-booster-executor.txt', $marker . "\n" );

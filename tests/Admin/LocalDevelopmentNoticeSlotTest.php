@@ -11,29 +11,26 @@ use PHPUnit\Framework\TestCase;
 use RAN\Admin\CoreSelfUpdateDevelopmentNotice;
 use RAN\Admin\DevelopmentSafetyNoticeController;
 use RAN\Admin\PackagePagePresenter;
-use RAN\Tests\Support\NoticePreferenceLockDatabase;
 use RAN\Uninstall\LocalDataRemover;
 use RAN\WordPress\CoreSelfUpdatePolicy;
 use ReflectionClassConstant;
 
-require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
-require_once __DIR__ . '/CredentialExpiryGlobalWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/FeedbackWordPressFunctions.php';
 
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState( false )]
 final class LocalDevelopmentNoticeSlotTest extends TestCase {
 
 	private mixed $previous_wpdb = null;
-	private NoticePreferenceLockDatabase $lock_database;
+	private LocalNoticeLeaseDatabase $lock_database;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
 		$this->previous_wpdb = $GLOBALS['wpdb'] ?? null;
-		$this->lock_database = new NoticePreferenceLockDatabase();
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Install the isolated advisory-lock database double for this test.
+		$this->lock_database = new LocalNoticeLeaseDatabase();
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Install the isolated wp_options CAS lease database double for this test.
 		$GLOBALS['wpdb'] = $this->lock_database;
 
 		$_POST = array();
@@ -68,7 +65,7 @@ final class LocalDevelopmentNoticeSlotTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-notice-state="local-development-onboarding-v1"', $onboarding_html );
 		self::assertStringNotContainsString( 'Local development detected', $onboarding_html );
 		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Nice, looks like you’re building the next big thing.</div>', $onboarding_html );
-		self::assertStringContainsString( '<p>This is a local site, so Push-to-Deploy from your Git provider can’t reach it. Manual installs and release updates still work. Be sure to turn updates off for anything you’re editing, so Booster doesn’t overwrite your changes.</p>', $onboarding_html );
+		self::assertStringContainsString( '<p>This is a local site, so Push-to-Deploy from your Git provider can’t reach it. Manual installs and release updates still work. Booster never overwrites a folder under version control. Set Updates to Disabled for other packages you edit.</p>', $onboarding_html );
 		self::assertMatchesRegularExpression( '~<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>\s*<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="https://example\.test/wp-admin/admin\.php\?page=ran-booster&amp;tab=documentation#ran-booster-file-protection">Learn about local development</a>\s*</div>~', $onboarding_html );
 		self::assertStringNotContainsString( '<p><strong>Nice, looks like you’re building the next big thing.</strong>', $onboarding_html );
 		self::assertStringContainsString( 'class="notice-dismiss" hidden style="display:none"', $onboarding_html );
@@ -112,7 +109,7 @@ final class LocalDevelopmentNoticeSlotTest extends TestCase {
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-development-safety' ) );
 		self::assertStringContainsString( 'data-ran-booster-notice-state="local-development-install-v1"', $html );
 		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Local development detected</div>', $html );
-		self::assertStringContainsString( '<p>Booster can still download and replace managed plugins and themes on this site. Disable updates for packages you’re editing.</p>', $html );
+		self::assertStringContainsString( '<p>Booster never overwrites a folder under version control. Set Updates to Disabled for other packages you edit.</p>', $html );
 		self::assertMatchesRegularExpression( '~<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>\s*<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="https://example\.test/wp-admin/admin\.php\?page=ran-booster&amp;tab=documentation#ran-booster-file-protection">Learn about local development</a>\s*</div>~', $html );
 		self::assertStringNotContainsString( '<p><strong>Local development detected</strong></p>', $html );
 		self::assertStringNotContainsString( 'ran-booster-standalone-link-row', $html );
@@ -207,7 +204,7 @@ final class LocalDevelopmentNoticeSlotTest extends TestCase {
 		self::assertTrue( DevelopmentSafetyNoticeController::is_surface_dismissed( 17, DevelopmentSafetyNoticeController::SURFACE_INSTALL ) );
 		self::assertTrue( $core->should_show() );
 
-		// Concurrent dismissal of Onboarding while Install is already saved preserves both under lock.
+		// Concurrent dismissal of Onboarding while Install is already saved preserves both under CAS lease.
 		$controller                       = new DevelopmentSafetyNoticeController();
 		$this->lock_database->before_lock = static function () use ( $controller ): void {
 			$_POST = array( 'state' => DevelopmentSafetyNoticeController::ONBOARDING_NOTICE_STATE );
@@ -222,6 +219,7 @@ final class LocalDevelopmentNoticeSlotTest extends TestCase {
 		self::assertTrue( DevelopmentSafetyNoticeController::is_surface_dismissed( 17, DevelopmentSafetyNoticeController::SURFACE_ONBOARDING ) );
 		self::assertTrue( DevelopmentSafetyNoticeController::is_surface_dismissed( 17, DevelopmentSafetyNoticeController::SURFACE_INSTALL ) );
 		self::assertTrue( $core->should_show() );
+		self::assertSame( array(), $this->lock_database->rows );
 
 		// Dismissing Core self-update uses its own key and leaves a fresh user's local-dev surfaces visible.
 		$GLOBALS['ran_booster_repository_admin_user_meta'] = array();
@@ -304,5 +302,66 @@ final class LocalDevelopmentNoticeSlotTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
 
 		return (string) ob_get_clean();
+	}
+}
+
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Bounded wp_options CAS lease test double beside LocalDevelopmentNoticeSlotTest.
+final class LocalNoticeLeaseDatabase {
+	public string $options        = 'wp_options';
+	public string $usermeta       = 'wp_usermeta';
+	public string $last_error     = '';
+	public ?\Closure $before_lock = null;
+	/** @var array<string, string> */
+	public array $rows = array();
+
+	/** @return array{string, list<mixed>} */
+	public function prepare( string $query, mixed ...$args ): array {
+		return array( $query, array_values( $args ) );
+	}
+
+	/**
+	 * @param array{string, list<mixed>} $prepared
+	 * @return array{option_value: string}|null
+	 */
+	public function get_row( array $prepared, string $output = 'OBJECT' ): ?array {
+		unset( $output );
+		$option = is_string( $prepared[1][1] ?? null ) ? $prepared[1][1] : '';
+
+		return array_key_exists( $option, $this->rows ) ? array( 'option_value' => $this->rows[ $option ] ) : null;
+	}
+
+	/** @param array{string, list<mixed>} $prepared */
+	public function query( array $prepared ): int {
+		[$sql, $args] = $prepared;
+		if ( str_starts_with( $sql, 'INSERT IGNORE' ) ) {
+			if ( null !== $this->before_lock ) {
+				$callback          = $this->before_lock;
+				$this->before_lock = null;
+				$callback();
+			}
+			$option = is_string( $args[1] ?? null ) ? $args[1] : '';
+			if ( isset( $this->rows[ $option ] ) ) {
+				return 0;
+			}
+			$this->rows[ $option ] = (string) ( $args[2] ?? '' );
+			return 1;
+		}
+		if ( str_starts_with( $sql, 'UPDATE' ) ) {
+			$option = is_string( $args[2] ?? null ) ? $args[2] : '';
+			if ( ( $this->rows[ $option ] ?? null ) !== (string) ( $args[3] ?? '' ) ) {
+				return 0;
+			}
+			$this->rows[ $option ] = (string) ( $args[1] ?? '' );
+			return 1;
+		}
+		if ( str_starts_with( $sql, 'DELETE' ) ) {
+			$option = is_string( $args[1] ?? null ) ? $args[1] : '';
+			if ( ( $this->rows[ $option ] ?? null ) !== (string) ( $args[2] ?? '' ) ) {
+				return 0;
+			}
+			unset( $this->rows[ $option ] );
+			return 1;
+		}
+		return 0;
 	}
 }

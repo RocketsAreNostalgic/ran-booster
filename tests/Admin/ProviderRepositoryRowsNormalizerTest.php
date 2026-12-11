@@ -4,9 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
-require_once __DIR__ . '/../Support/PackageViewWordPressFunctions.php';
-require_once __DIR__ . '/../Support/DocumentationHookWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/RAN/Admin/Component/AdminActionNormalizer.php';
 require_once dirname( __DIR__, 2 ) . '/RAN/Admin/ProviderRepositoryRowsNormalizer.php';
 
@@ -25,6 +22,8 @@ use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.

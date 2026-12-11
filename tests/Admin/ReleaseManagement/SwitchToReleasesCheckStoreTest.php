@@ -245,29 +245,50 @@ final class SwitchToReleasesCheckStoreTest extends TestCase {
 		self::assertSame( 'Checked release v1.4.0', SwitchToReleasesCheckStore::format_release_line( $record ) );
 	}
 
-	public function test_native_advisory_lock_rejects_sql_failures_and_always_releases(): void {
+	public function test_native_cas_persists_without_advisory_locks_and_retries_contention(): void {
 		$original = $GLOBALS['wpdb'] ?? null;
 		try {
 			$database = new class() {
 				public string $options    = 'wp_options';
 				public string $last_error = '';
-				/** @var list<array{string, string}> */
-				public array $queries      = array();
-				public mixed $result       = '1';
-				public bool $release_fails = false;
-				/** @return array{string, string} */
-				public function prepare( string $query, string $name ): array {
-					return array( $query, $name );
+				public ?string $stored    = null;
+				/** @var list<string> */
+				public array $queries    = array();
+				public bool $fail_writes = false;
+
+				/** @return array{string, list<mixed>} */
+				public function prepare( string $query, mixed ...$args ): array {
+					return array( $query, array_values( $args ) );
 				}
-				/** @param array{string, string} $query */
-				public function get_var( array $query ): mixed {
-					$this->queries[] = $query;
-					return $this->release_fails && str_contains( $query[0], 'RELEASE_LOCK' ) ? null : $this->result;
+
+				/** @param array{string, list<mixed>} $prepared */
+				public function query( array $prepared ): int|false {
+					[$sql, $args]    = $prepared;
+					$this->queries[] = $sql;
+					if ( $this->fail_writes ) {
+						$this->last_error = 'SQL failure';
+						return false;
+					}
+					if ( str_starts_with( $sql, 'INSERT IGNORE' ) ) {
+						if ( null !== $this->stored ) {
+							return 0;
+						}
+						$this->stored = is_string( $args[2] ?? null ) ? $args[2] : null;
+						return 1;
+					}
+					if ( str_starts_with( $sql, 'UPDATE' ) ) {
+						if ( ( $args[3] ?? null ) !== $this->stored ) {
+							return 0;
+						}
+						$this->stored = is_string( $args[1] ?? null ) ? $args[1] : null;
+						return 1;
+					}
+					return 0;
 				}
 			};
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated test database double.
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated SQLite-compatible database double without GET_LOCK.
 			$GLOBALS['wpdb'] = $database;
-			$store           = new NativeSwitchCheckOptionStore();
+			$store           = new NativeSwitchCheckOptionStore( $database );
 			$package         = new SwitchCheckTestPackage( new ManagedRepository( 'gh', 'owner/example', '42', 'main' ) );
 			$payload         = array(
 				'checked_at' => 1796212800,
@@ -275,19 +296,23 @@ final class SwitchToReleasesCheckStoreTest extends TestCase {
 				'gates'      => self::sample_gates( 8 ),
 			);
 			$store->record( 'plugin', $package, null, $payload );
-			self::assertCount( 1, $store->records['records'] );
-			self::assertSame( 'SELECT GET_LOCK(%s, 5)', $database->queries[0][0] );
-			self::assertSame( 'SELECT RELEASE_LOCK(%s)', $database->queries[1][0] );
-			self::assertSame( $database->queries[0][1], $database->queries[1][1] );
-
-			$database->result = '0';
-			try {
-				$store->clear( 'plugin', $package );
-				self::fail( 'Lock acquisition failure must throw.' );
-			} catch ( RuntimeException $failure ) {
-				self::assertSame( 'Booster could not coordinate switch-to-releases check evidence.', $failure->getMessage() );
+			self::assertNotNull( $store->find( 'plugin', $package, null ) );
+			$store->clear( 'plugin', $package );
+			self::assertNull( $store->find( 'plugin', $package, null ) );
+			self::assertStringContainsString( "INSERT IGNORE INTO %i (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $database->queries[0] );
+			self::assertStringContainsString( "UPDATE %i SET option_value = %s, autoload = 'no' WHERE option_name = %s AND CAST(option_value AS BINARY) = CAST(%s AS BINARY)", $database->queries[1] );
+			foreach ( $database->queries as $sql ) {
+				self::assertStringNotContainsString( 'GET_LOCK', $sql );
+				self::assertStringNotContainsString( 'RELEASE_LOCK', $sql );
 			}
-			self::assertCount( 1, $store->records['records'] );
+
+			$database->fail_writes = true;
+			try {
+				$store->record( 'plugin', $package, null, $payload );
+				self::fail( 'Exhausted CAS failure must throw.' );
+			} catch ( RuntimeException $failure ) {
+				self::assertSame( 'Booster could not save switch-to-releases check evidence.', $failure->getMessage() );
+			}
 		} finally {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore isolated test database double.
 			$GLOBALS['wpdb'] = $original;
@@ -319,20 +344,16 @@ final class InMemoryBranchEvidenceForSwitchTest extends RepositoryBranchCheckEvi
 	/** @var array<string, mixed> */
 	public array $records = array();
 
+	/** @return array<array-key, mixed> */
 	protected function read_option(): array {
 		return $this->records;
 	}
 
-	protected function write_option( array $records ): bool {
+	protected function write_option( mixed $expected, array $records ): bool {
+		if ( $expected !== $this->records ) {
+			return false;
+		}
 		$this->records = $records;
-		return true;
-	}
-
-	protected function acquire_mutation_lock(): bool {
-		return true;
-	}
-
-	protected function release_mutation_lock(): bool {
 		return true;
 	}
 }
@@ -344,38 +365,32 @@ final class InMemorySwitchToReleasesCheckStore extends SwitchToReleasesCheckStor
 	public int $read_option_calls  = 0;
 	public int $write_option_calls = 0;
 
+	/** @return array<array-key, mixed> */
 	protected function read_option(): array {
 		++$this->read_option_calls;
 		return $this->records;
 	}
 
-	protected function write_option( array $records ): bool {
+	protected function write_option( mixed $expected, array $records ): bool {
 		++$this->write_option_calls;
+		if ( $expected !== $this->records ) {
+			return false;
+		}
 		$this->records = $records;
-		return true;
-	}
-
-	protected function acquire_mutation_lock(): bool {
-		return true;
-	}
-
-	protected function release_mutation_lock(): bool {
 		return true;
 	}
 }
 
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Explicit option seam retains the real structural database lock methods.
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Explicit option seam exercises the real wp_options CAS write path.
 final class NativeSwitchCheckOptionStore extends SwitchToReleasesCheckStore {
-	/** @var array<string, mixed> */
-	public array $records = array();
-
-	protected function read_option(): array {
-		return $this->records;
+	public function __construct( private readonly object $database ) {
+		parent::__construct();
 	}
 
-	protected function write_option( array $records ): bool {
-		$this->records = $records;
-		return true;
+	protected function read_option(): mixed {
+		$raw = property_exists( $this->database, 'stored' ) ? $this->database->stored : null;
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Decodes only this fixture-owned stored snapshot.
+		return is_string( $raw ) ? unserialize( $raw, array( 'allowed_classes' => false ) ) : null;
 	}
 }
 

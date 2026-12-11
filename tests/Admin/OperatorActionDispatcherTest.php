@@ -4,10 +4,8 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-require_once dirname( __DIR__ ) . '/Support/ProviderCredentialDispatcherWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/WPError.php';
 require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 
 use PHPUnit\Framework\TestCase;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -34,28 +32,34 @@ use RAN\Storage\ThemeRepository;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
 
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState( false )]
 final class OperatorActionDispatcherTest extends TestCase {
+	use \RAN\Tests\Support\CapturesBoosterLog;
+
 	private OperatorDispatcherCoordinator $coordinator;
 	/** @var list<string> */
 	private array $capture_directories = array();
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
-		require_once dirname( __DIR__ ) . '/Support/ProviderProfileAdminControllerWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$_GET                      = array();
 		$_POST                     = array();
 		$_SERVER['REQUEST_METHOD'] = 'POST';
-		$GLOBALS['ran_booster_test_capability_checks'] = array();
-		$GLOBALS['ran_booster_test_nonce_checks']      = array();
-		$GLOBALS['ran_booster_test_capabilities']      = array();
-		$GLOBALS['ran_booster_test_nonce_valid']       = true;
-		$this->coordinator                             = new OperatorDispatcherCoordinator();
+		$GLOBALS['ran_booster_test_capability_checks']    = array();
+		$GLOBALS['ran_booster_test_nonce_checks']         = array();
+		$GLOBALS['ran_booster_test_capabilities']         = array();
+		$GLOBALS['ran_booster_test_nonce_valid']          = true;
+		$GLOBALS['ran_booster_package_operation_user_id'] = 7;
+		$this->coordinator                                = new OperatorDispatcherCoordinator();
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
+		$this->stop_log_capture();
 		$_POST = array();
 		foreach ( $this->capture_directories as $directory ) {
 			foreach ( array( $directory . '/ran-booster-debug.php', $directory . '/ran-booster-debug.php.lock' ) as $path ) {
@@ -231,6 +235,7 @@ final class OperatorActionDispatcherTest extends TestCase {
 		$dashboard = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::never() )->method( 'add_failure_message' );
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$_POST['_wpnonce']          = wp_create_nonce( 'ran-booster-manage-debug-capture' );
 		$_POST['ran_booster']       = array(
 			'action'    => 'manage-debug-capture',
 			'operation' => 'start',
@@ -254,6 +259,7 @@ final class OperatorActionDispatcherTest extends TestCase {
 		$dashboard = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::never() )->method( 'add_failure_message' );
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$_POST['_wpnonce']          = wp_create_nonce( 'ran-booster-manage-debug-capture' );
 		$_POST['ran_booster']       = array(
 			'action'    => 'manage-debug-capture',
 			'operation' => 'stop',
@@ -275,6 +281,7 @@ final class OperatorActionDispatcherTest extends TestCase {
 		$dashboard = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::never() )->method( 'add_failure_message' );
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$_POST['_wpnonce']          = wp_create_nonce( 'ran-booster-manage-debug-capture' );
 		$_POST['ran_booster']       = array(
 			'action'    => 'manage-debug-capture',
 			'operation' => 'start',
@@ -291,6 +298,73 @@ final class OperatorActionDispatcherTest extends TestCase {
 		}
 	}
 
+	public function test_htmx_debug_capture_failure_logs_exception_once_and_non_htmx_does_not_double_log(): void {
+		$capture = new TemporaryDebugCapture( '/missing/private-canary/secrets.json' );
+
+		$this->start_log_capture();
+		$dashboard = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'add_failure_message' );
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$_POST['_wpnonce']          = wp_create_nonce( 'ran-booster-manage-debug-capture' );
+		$_POST['ran_booster']       = array(
+			'action'    => 'manage-debug-capture',
+			'operation' => 'start',
+		);
+
+		try {
+			$this->htmx_dispatcher( $dashboard, $capture )->dispatch_post_requests();
+			self::fail( 'An HTMX capture failure must end after rendering its bounded region.' );
+		} catch ( HtmxDebugCaptureResponse $response ) {
+			self::assertSame( 500, $response->status );
+		}
+
+		$htmx_lines = $this->captured_log_lines();
+		$this->stop_log_capture();
+
+		self::assertCount( 1, $htmx_lines );
+		self::assertStringContainsString( '[ran-booster] debug capture update failed', $htmx_lines[0] );
+		self::assertStringContainsString( '"diagnostic_id":"ran_booster_debug_capture_unavailable"', $htmx_lines[0] );
+		self::assertStringContainsString( '"event":"debug_capture_failed"', $htmx_lines[0] );
+		self::assertStringContainsString( '"operation":"start"', $htmx_lines[0] );
+		self::assertStringContainsString( '"source":"admin"', $htmx_lines[0] );
+		self::assertStringContainsString( '"step":"debug_capture"', $htmx_lines[0] );
+		self::assertStringContainsString( '"exception_class":"RuntimeException"', $htmx_lines[0] );
+		self::assertStringContainsString( '"exception_code":"0"', $htmx_lines[0] );
+		self::assertStringNotContainsString( 'private-canary', $htmx_lines[0] );
+
+		unset( $_SERVER['HTTP_HX_REQUEST'] );
+		$this->start_log_capture();
+		$providers      = new ProviderRegistry();
+		$real_dashboard = new Dashboard(
+			$this->createStub( Database::class ),
+			$this->createStub( PluginRepository::class ),
+			$this->createStub( \RAN\Booster::class ),
+			$this->createStub( ThemeRepository::class ),
+			new \RAN\Admin\ProviderSettingsPresenter(
+				$providers,
+				new SecretsFile( null, array() ),
+				new \RAN\Storage\CredentialUsageReader()
+			),
+			new \RAN\Troubleshooting\TroubleshootingService(
+				$this->createStub( \RAN\Troubleshooting\LocalTroubleshootingService::class ),
+				$providers
+			)
+		);
+
+		$this->dispatcher( $real_dashboard, $capture )->dispatch_post_requests();
+
+		$non_htmx_lines = $this->captured_log_lines();
+		$this->stop_log_capture();
+
+		self::assertCount( 1, $non_htmx_lines, 'Non-HTMX failure must log once through Dashboard::add_failure_message() without double-logging.' );
+		self::assertStringContainsString( '[ran-booster] admin error notice emitted', $non_htmx_lines[0] );
+		self::assertStringContainsString( '"diagnostic_id":"ran_booster_debug_capture_unavailable"', $non_htmx_lines[0] );
+		self::assertStringContainsString( '"operation":"start"', $non_htmx_lines[0] );
+		self::assertStringContainsString( '"step":"debug_capture"', $non_htmx_lines[0] );
+		self::assertStringContainsString( '"exception_class":"RuntimeException"', $non_htmx_lines[0] );
+		self::assertStringNotContainsString( 'private-canary', $non_htmx_lines[0] );
+	}
+
 	public function test_htmx_diagnostics_refreshes_its_panel_and_only_toasts_an_all_pass_result(): void {
 		$dashboard = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::once() )
@@ -304,6 +378,7 @@ final class OperatorActionDispatcherTest extends TestCase {
 			);
 		$dashboard->expects( self::once() )->method( 'troubleshooting_succeeded' )->willReturn( true );
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$_POST['_wpnonce']          = wp_create_nonce( 'ran-booster-run-troubleshooting' );
 		$_POST['ran_booster']       = array(
 			'action'   => 'run-troubleshooting',
 			'provider' => 'gh',
@@ -330,6 +405,7 @@ final class OperatorActionDispatcherTest extends TestCase {
 			);
 		$dashboard->expects( self::once() )->method( 'troubleshooting_succeeded' )->willReturn( false );
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$_POST['_wpnonce']          = wp_create_nonce( 'ran-booster-run-troubleshooting' );
 		$_POST['ran_booster']       = array(
 			'action'   => 'run-troubleshooting',
 			'provider' => 'gh',
@@ -340,6 +416,105 @@ final class OperatorActionDispatcherTest extends TestCase {
 			self::fail( 'An HTMX diagnostics response must end after rendering its bounded region.' );
 		} catch ( HtmxDiagnosticsResponse $response ) {
 			self::assertFalse( $response->succeeded );
+		}
+	}
+
+	public function test_htmx_expired_nonce_and_capability_refusal_for_dispatcher_and_deployment_actions(): void {
+		// Direct check of the shared HTMX expired-nonce responder format read by ran-booster-enhanced-mutations.js.
+		$status  = null;
+		$headers = array();
+		$markup  = '';
+		ob_start();
+		try {
+			\RAN\Admin\Component\NonceField::respond_htmx_expired(
+				'Your session expired. Reload the page and try again.',
+				'ran-booster-debug-capture-error',
+				static function ( int $code ) use ( &$status ): void {
+					$status = $code;
+				},
+				static function ( string $name, string $value ) use ( &$headers ): void {
+					$headers[ $name ] = $value;
+				},
+				static function (): never {
+					throw new \RuntimeException( 'EXPIRED_SENT' );
+				}
+			);
+		} catch ( \RuntimeException $sent ) {
+			self::assertSame( 'EXPIRED_SENT', $sent->getMessage() );
+		} finally {
+			$markup = (string) ob_get_clean();
+		}
+		self::assertSame( 422, $status );
+		self::assertSame(
+			array(
+				'HX-Retarget' => '#ran-booster-debug-capture-error',
+				'HX-Reselect' => 'unset',
+				'HX-Reswap'   => 'outerHTML',
+			),
+			$headers
+		);
+		self::assertStringContainsString( 'id="ran-booster-debug-capture-error"', $markup );
+		self::assertStringContainsString( 'data-ran-booster-admin-mutation-error', $markup );
+		self::assertStringContainsString( '<p data-ran-booster-ui-notice-primary>Your session expired. Reload the page and try again.</p>', $markup );
+
+		// Expired nonce over HTMX across Dispatcher (debug capture, troubleshooting) and DeploymentAdminController.
+		foreach ( array(
+			array(
+				'request' => array(
+					'action'    => 'manage-debug-capture',
+					'operation' => 'start',
+				),
+				'region'  => 'ran-booster-debug-capture-error',
+			),
+			array(
+				'request' => array(
+					'action'   => 'run-troubleshooting',
+					'provider' => 'gh',
+				),
+				'region'  => 'ran-booster-troubleshooting-diagnostics-error',
+			),
+			array(
+				'request' => array(
+					'action' => 'request-deployment-runner',
+				),
+				'region'  => 'ran-booster-package-mutation-error',
+			),
+		) as $case ) {
+			$_SERVER['HTTP_HX_REQUEST']               = 'true';
+			$_POST['_wpnonce']                        = 'expired-nonce';
+			$_POST['ran_booster']                     = $case['request'];
+			$GLOBALS['ran_booster_test_capabilities'] = array();
+			$GLOBALS['ran_booster_test_nonce_checks'] = array();
+			$captured                                 = null;
+			try {
+				\RAN\Admin\Component\NonceField::with_htmx_expired_responder(
+					static function ( string $message, ?string $region ) use ( &$captured ): never {
+						$captured = array( $message, $region );
+						throw new \RuntimeException( 'EXPIRED_INTERCEPTED' );
+					},
+					function (): void {
+						$this->dispatcher( $this->createStub( Dashboard::class ), $this->capture() )->dispatch_post_requests();
+					}
+				);
+				self::fail( 'An expired HTMX nonce must terminate via the shared expired-session responder.' );
+			} catch ( \RuntimeException $intercepted ) {
+				self::assertSame( 'EXPIRED_INTERCEPTED', $intercepted->getMessage() );
+			}
+			self::assertSame(
+				array( 'Your session expired. Reload the page and try again.', $case['region'] ),
+				$captured
+			);
+			self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'] );
+
+			// Capability failure over HTMX keeps its permission denial and never shows the expired-session message.
+			$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
+			try {
+				$this->dispatcher( $this->createStub( Dashboard::class ), $this->capture() )->dispatch_post_requests();
+				self::fail( 'A capability failure must terminate before nonce verification.' );
+			} catch ( \RuntimeException $denied ) {
+				self::assertStringNotContainsString( 'Your session expired', $denied->getMessage() );
+				self::assertStringContainsString( 'do not have sufficient permissions', $denied->getMessage() );
+			}
 		}
 	}
 

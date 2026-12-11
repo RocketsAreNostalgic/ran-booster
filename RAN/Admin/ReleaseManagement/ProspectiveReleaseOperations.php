@@ -97,6 +97,22 @@ final class ProspectiveReleaseOperations {
 			return $outcome( $result->code(), false, $facts );
 		}
 		if ( $result->successful() && 'release_candidates_available' === $result->code() && isset( $data['candidates'] ) && count( $data['candidates'] ) > 0 && count( $data['candidates'] ) <= 8 && ( ! isset( $data['channel'] ) || hash_equals( $channel, (string) $data['channel'] ) ) ) {
+			foreach ( $data['candidates'] as $index => $candidate ) {
+				$proof = $this->listing_proof(
+					$type,
+					$repository,
+					$channel,
+					$candidate['release_id'],
+					$candidate['tag'],
+					$candidate['artifact_identity'] ?? '',
+					$candidate['artifact_sha256'] ?? ''
+				);
+				if ( '' === $proof ) {
+					return $outcome( 'operation_failed', false );
+				}
+				$data['candidates'][ $index ]['listing_proof'] = $proof;
+			}
+
 			return $outcome( 'release_candidates_available', true, $data );
 		}
 		return $outcome( 'operation_failed', false );
@@ -118,7 +134,10 @@ final class ProspectiveReleaseOperations {
 		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL,
 		?string $connect_identifier = null,
 		bool $confirm_older = false,
-		bool $confirm_replace = false
+		bool $confirm_replace = false,
+		string $expected_artifact_identity = '',
+		string $expected_artifact_sha256 = '',
+		string $listing_proof = ''
 	): array {
 		$outcome = static fn ( string $code, bool $successful, array $data = array() ): array => array(
 			'type'       => in_array( $type, array( 'plugin', 'theme' ), true ) ? $type : 'plugin',
@@ -141,15 +160,45 @@ final class ProspectiveReleaseOperations {
 			|| ! $this->valid_release_tag( $tag )
 			|| ( 'install' === $operation && ! $this->valid_fingerprint( $fingerprint ) )
 			|| ( 'install_one_shot' === $operation && null !== $connect_identifier )
+			|| ( 'install_one_shot' !== $operation && ( '' !== $expected_artifact_identity || '' !== $expected_artifact_sha256 || '' !== $listing_proof ) )
+			|| ( '' !== $expected_artifact_identity && ! $this->valid_artifact_identity( $expected_artifact_identity ) )
+			|| ( '' !== $expected_artifact_sha256 && ! $this->valid_artifact_sha256( $expected_artifact_sha256 ) )
 			|| ( null !== $connect_identifier && ! PackageConnectionEligibility::is_supported_identifier( $type, $connect_identifier ) ) ) {
 			return $outcome( 'invalid_request', false );
 		}
 
 		if ( 'install_one_shot' === $operation ) {
-			if ( ! $this->prospective instanceof NativeProspectiveReleaseFacade ) {
+			if ( ! $this->prospective instanceof NativeProspectiveReleaseFacade
+				|| ! in_array( $repository['provider'], $this->prospective->one_shot_provider_codes( $type ), true ) ) {
 				return $outcome( 'unsupported_provider', false );
 			}
-			$result = $this->prospective->install_one_shot( $type, $repository, $release_id, $tag, $channel, $nonce, null, $initial_policy );
+			$expected_proof = $this->listing_proof(
+				$type,
+				$repository,
+				$channel,
+				$release_id,
+				$tag,
+				$expected_artifact_identity,
+				$expected_artifact_sha256
+			);
+			if ( '' === $listing_proof
+				|| strlen( $listing_proof ) > 128
+				|| '' === $expected_proof
+				|| ! hash_equals( $expected_proof, $listing_proof ) ) {
+				return $outcome( 'invalid_request', false );
+			}
+			$result = $this->prospective->install_one_shot(
+				$type,
+				$repository,
+				$release_id,
+				$tag,
+				$channel,
+				$nonce,
+				null,
+				$initial_policy,
+				'' === $expected_artifact_identity ? null : $expected_artifact_identity,
+				'' === $expected_artifact_sha256 ? null : $expected_artifact_sha256
+			);
 		} elseif ( null !== $connect_identifier ) {
 			if ( ! $this->prospective instanceof NativeProspectiveReleaseFacade ) {
 				return $outcome( 'unsupported_provider', false );
@@ -200,8 +249,44 @@ final class ProspectiveReleaseOperations {
 	}
 
 	/**
+	 * Stateless HMAC binding a listed candidate's identity and artifact evidence to the current user (#1434).
+	 *
+	 * @param array<string, string> $repository
+	 */
+	private function listing_proof(
+		string $type,
+		array $repository,
+		string $channel,
+		string $release_id,
+		string $tag,
+		string $artifact_identity,
+		string $artifact_sha256
+	): string {
+		$payload = wp_json_encode(
+			array(
+				'v1',
+				get_current_user_id(),
+				$type,
+				$repository['provider'] ?? '',
+				strtolower( trim( wp_unslash( $repository['repository'] ?? '' ) ) ),
+				trim( wp_unslash( $repository['provider_repository_id'] ?? '' ) ),
+				$channel,
+				$release_id,
+				$tag,
+				$artifact_identity,
+				$artifact_sha256,
+			)
+		);
+		if ( ! is_string( $payload ) ) {
+			return '';
+		}
+
+		return wp_hash( 'ran_booster_prospective_listing_proof|' . $payload, 'nonce' );
+	}
+
+	/**
 	 * @param array<mixed> $data
-	 * @return array{candidates?:list<array{release_id:string,tag:string,version:string,prerelease:bool,published_at:string,expected_asset_names:list<string>}>,channel?:string,search_exhausted?:?bool,diagnostics?:array{scanned_count:int,dropped_count:int,drops:list<array{reason:string,tag:?string}>,truncated:bool}|null}
+	 * @return array{candidates?:list<array{release_id:string,tag:string,version:string,prerelease:bool,published_at:string,expected_asset_names:list<string>,artifact_identity?:string,artifact_sha256?:string,publication_immutable?:?bool,provenance_verified?:?bool}>,channel?:string,search_exhausted?:?bool,diagnostics?:array{scanned_count:int,dropped_count:int,drops:list<array{reason:string,tag:?string}>,truncated:bool}|null}
 	 */
 	private function normalize_candidate_list_data( array $data ): array {
 		$raw_candidates = is_array( $data['candidates'] ?? null ) ? $data['candidates'] : null;
@@ -213,12 +298,20 @@ final class ProspectiveReleaseOperations {
 			if ( ! is_array( $raw_candidate ) ) {
 				return array();
 			}
-			$release_id = $raw_candidate['release_id'] ?? null;
-			$tag        = $raw_candidate['tag'] ?? null;
-			$version    = $raw_candidate['version'] ?? null;
-			$preview    = $raw_candidate['prerelease'] ?? null;
-			$published  = $raw_candidate['published_at'] ?? null;
-			$assets     = $raw_candidate['expected_asset_names'] ?? null;
+			$release_id            = $raw_candidate['release_id'] ?? null;
+			$tag                   = $raw_candidate['tag'] ?? null;
+			$version               = $raw_candidate['version'] ?? null;
+			$preview               = $raw_candidate['prerelease'] ?? null;
+			$published             = $raw_candidate['published_at'] ?? null;
+			$assets                = $raw_candidate['expected_asset_names'] ?? null;
+			$has_artifact_identity = array_key_exists( 'artifact_identity', $raw_candidate );
+			$has_artifact_sha256   = array_key_exists( 'artifact_sha256', $raw_candidate );
+			$has_immutable         = array_key_exists( 'publication_immutable', $raw_candidate );
+			$has_provenance        = array_key_exists( 'provenance_verified', $raw_candidate );
+			$artifact_identity     = $has_artifact_identity ? $raw_candidate['artifact_identity'] : '';
+			$artifact_sha256       = $has_artifact_sha256 ? $raw_candidate['artifact_sha256'] : '';
+			$publication_immutable = $has_immutable ? $raw_candidate['publication_immutable'] : null;
+			$provenance_verified   = $has_provenance ? $raw_candidate['provenance_verified'] : null;
 			if ( ! $this->valid_release_id( $release_id )
 				|| ! $this->valid_release_tag( $tag )
 				|| ! $this->valid_version( $version )
@@ -227,7 +320,13 @@ final class ProspectiveReleaseOperations {
 				|| strlen( $published ) > 40
 				|| 1 !== preg_match( '/\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.+-]{5,30}Z?\z/D', $published )
 				|| ! is_array( $assets )
-				|| count( $assets ) > 8 ) {
+				|| count( $assets ) > 8
+				|| ! is_string( $artifact_identity )
+				|| ( '' !== $artifact_identity && ! $this->valid_artifact_identity( $artifact_identity ) )
+				|| ! is_string( $artifact_sha256 )
+				|| ( '' !== $artifact_sha256 && ! $this->valid_artifact_sha256( $artifact_sha256 ) )
+				|| ( null !== $publication_immutable && ! is_bool( $publication_immutable ) )
+				|| ( null !== $provenance_verified && ! is_bool( $provenance_verified ) ) ) {
 				return array();
 			}
 			$asset_names = array();
@@ -238,7 +337,7 @@ final class ProspectiveReleaseOperations {
 				}
 				$asset_names[] = $asset_name;
 			}
-			$candidates[] = array(
+			$normalized = array(
 				'release_id'           => $release_id,
 				'tag'                  => $tag,
 				'version'              => $version,
@@ -246,6 +345,19 @@ final class ProspectiveReleaseOperations {
 				'published_at'         => $published,
 				'expected_asset_names' => $asset_names,
 			);
+			if ( $has_artifact_identity ) {
+				$normalized['artifact_identity'] = $artifact_identity;
+			}
+			if ( $has_artifact_sha256 ) {
+				$normalized['artifact_sha256'] = $artifact_sha256;
+			}
+			if ( $has_immutable ) {
+				$normalized['publication_immutable'] = $publication_immutable;
+			}
+			if ( $has_provenance ) {
+				$normalized['provenance_verified'] = $provenance_verified;
+			}
+			$candidates[] = $normalized;
 		}
 		$safe = array(
 			'candidates'       => $candidates,
@@ -452,6 +564,15 @@ final class ProspectiveReleaseOperations {
 
 	private function valid_fingerprint( mixed $fingerprint ): bool {
 		return is_string( $fingerprint ) && 1 === preg_match( '/\Av2:[a-f0-9]{64}\z/D', $fingerprint );
+	}
+
+	private function valid_artifact_identity( mixed $artifact_identity ): bool {
+		return is_string( $artifact_identity )
+			&& 1 === preg_match( '/\A[^\x00-\x1F\x7F]{1,191}\z/D', $artifact_identity );
+	}
+
+	private function valid_artifact_sha256( mixed $artifact_sha256 ): bool {
+		return is_string( $artifact_sha256 ) && 1 === preg_match( '/\A[a-f0-9]{64}\z/D', $artifact_sha256 );
 	}
 
 	private function valid_version( mixed $version ): bool {

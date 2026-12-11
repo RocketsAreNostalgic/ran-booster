@@ -25,7 +25,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_recheck_and_switch_preflight_leave_an_absent_release_runtime_unloaded(): void {
-		require_once dirname( __DIR__, 2 ) . '/Support/PackageViewWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		self::assertFalse( class_exists( ReleaseVersion::class, false ) );
 		$requests = array();
 		$observer = static function ( string $class_name ) use ( &$requests ): void {

@@ -28,7 +28,6 @@ use RAN\Webhook\SignedWebhookVerifier;
 use RAN\Webhook\WebhookProcessor;
 use ReflectionClass;
 
-require_once __DIR__ . '/../Logging/LoggingWordPressFunctions.php';
 
 /** Which signed pushes match a package, and the reason recorded when none does. */
 final class UnmatchedPushTest extends TestCase {
@@ -93,6 +92,36 @@ final class UnmatchedPushTest extends TestCase {
 			unset( $GLOBALS['ran_booster_test_environment_type'], $GLOBALS['ran_booster_test_home_url'] );
 		}
 		self::assertSame( 1, $this->match( array( $matching ), $event )[0], 'The same push deploys on a development site.' );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_a_push_for_a_working_copy_is_unmatched_without_admitting_an_attempt(): void {
+		$root = sys_get_temp_dir() . '/ran-booster-push-wc-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable working-copy plugin directory.
+		mkdir( $root . '/working/.git', 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable clean plugin directory.
+		mkdir( $root . '/clean', 0700, true );
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated process defines WP_PLUGIN_DIR for working-copy push test.
+		define( 'WP_PLUGIN_DIR', $root );
+
+		try {
+			$event   = new PushEvent( ProviderCode::parse( 'gh' ), 'owner/example', 'R_example', 'main', str_repeat( 'a', 40 ), 'delivery-wc' );
+			$working = $this->package( 'working/working.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main' ) );
+			$clean   = $this->package( 'clean/clean.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main' ) );
+
+			self::assertSame( array( 0, 'working_copy' ), $this->match( array( $working ), $event ) );
+			self::assertSame( 1, $this->match( array( $clean ), $event )[0] );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable working-copy fixture directories.
+			rmdir( $root . '/working/.git' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable working-copy fixture directories.
+			rmdir( $root . '/working' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable clean fixture directory.
+			rmdir( $root . '/clean' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable plugin root.
+			rmdir( $root );
+		}
 	}
 
 	public function test_tag_pushes_branch_deletions_and_other_events_never_reach_admission(): void {

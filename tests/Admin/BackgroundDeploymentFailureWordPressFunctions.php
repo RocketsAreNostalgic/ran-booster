@@ -69,3 +69,7 @@ function add_action( string $hook, callable $callback, int $priority = 10, int $
 
 	return true;
 }
+
+function wp_doing_cron(): bool {
+	return (bool) ( $GLOBALS['ran_booster_background_failure_doing_cron'] ?? false );
+}

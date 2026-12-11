@@ -67,11 +67,12 @@ $value               = static function ( string $key ) use ( $general_attempted,
 	return is_string( $attempted ) ? $attempted : (string) $field( $key )['value'];
 };
 $group_titles        = array(
-	'hide_github'           => __( 'Appearance', 'ran-booster' ),
-	'self_update_discovery' => __( 'Core updates', 'ran-booster' ),
-	'branch_sources'        => __( 'Branch sources', 'ran-booster' ),
-	'history'               => __( 'History', 'ran-booster' ),
-	'download'              => __( 'Download limits', 'ran-booster' ),
+	'hide_github'               => __( 'Appearance', 'ran-booster' ),
+	'self_update_discovery'     => __( 'Core updates', 'ran-booster' ),
+	'branch_sources'            => __( 'Branch sources', 'ran-booster' ),
+	'deployment_failure_emails' => __( 'Notifications', 'ran-booster' ),
+	'history'                   => __( 'History', 'ran-booster' ),
+	'download'                  => __( 'Download limits', 'ran-booster' ),
 );
 $source_labels       = array(
 	'default' => __( 'Booster default', 'ran-booster' ),
@@ -140,8 +141,8 @@ $update_reasons         = array(
 $installed_version      = is_string( $core_update_status['installed_version'] ?? null ) ? $core_update_status['installed_version'] : null;
 $offered_version        = is_string( $core_update_status['offered_version'] ?? null ) ? $core_update_status['offered_version'] : null;
 $success_at             = $core_update_status['last_successful_check'] ?? null;
-$success_label          = is_int( $success_at ) ? wp_date( 'Y-m-d H:i:s T', $success_at ) : false;
-$success_label          = is_string( $success_label ) ? $success_label : __( 'Unknown', 'ran-booster' );
+$success_html           = is_int( $success_at ) ? \RAN\Admin\PackageStatusProjection::site_time_html( $success_at ) : '';
+$success_html           = '' !== $success_html ? $success_html : esc_html__( 'Unknown', 'ran-booster' );
 $general_save_succeeded = $general_save_succeeded ?? null;
 $general_failed_scope   = $general_failed_scope ?? null;
 $general_scope          = $general_scope ?? 'all';
@@ -174,6 +175,7 @@ $open_scope = static function ( string $scope ) use ( $general_tokens, $general_
 		'hide_github' => array( 'hide_github' => array( 'ran-booster-hide-github-error', __( 'Hide GitHub UI', 'ran-booster' ) ) ),
 		'self_update_discovery' => array( 'self_update_discovery' => array( 'ran-booster-self-update-discovery-error', __( 'Check for Core updates', 'ran-booster' ) ) ),
 		'branch_sources' => array( 'branch_sources' => array( 'ran-booster-branch-sources-error', __( 'Allow branch sources', 'ran-booster' ) ) ),
+		'deployment_failure_emails' => array( 'deployment_failure_emails' => array( 'ran-booster-deployment-failure-emails-error', __( 'Deployment failure email notifications', 'ran-booster' ) ) ),
 		default => array(),
 	};
 	$numeric_error_items       = array();
@@ -343,7 +345,7 @@ $open_scope = static function ( string $scope ) use ( $general_tokens, $general_
 				<?php if ( is_int( $success_at ) || is_string( $core_update_status['last_check_code'] ?? null ) ) { ?>
 					<dl class="ran-booster-settings__update-facts ran-booster-settings__update-facts--detail">
 						<?php if ( is_int( $success_at ) ) { ?>
-							<div><dt><?php esc_html_e( 'Last successful check', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( $success_label ); ?></code></dd></div>
+							<div><dt><?php esc_html_e( 'Last successful check', 'ran-booster' ); ?></dt><dd><?php echo $success_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() or esc_html__() escapes every value. ?></dd></div>
 						<?php } ?>
 						<?php if ( is_string( $core_update_status['last_check_code'] ?? null ) ) { ?>
 							<div><dt><?php esc_html_e( 'Check diagnostic code', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( $core_update_status['last_check_code'] ); ?></code></dd></div>
@@ -427,12 +429,43 @@ foreach ( $source_scopes as $source_scope => list( $source_label, $source_develo
 	</form></div>
 	<?php
 }
+if ( 'all' === $general_scope || 'deployment_failure_emails' === $general_scope ) {
+	$failure_emails = $field( 'deployment_failure_emails' );
+	$open_scope( 'deployment_failure_emails' );
+	?>
+	<fieldset class="ran-booster-settings__group">
+		<legend><?php echo esc_html( $group_titles['deployment_failure_emails'] ); ?></legend>
+	<?php
+	if ( ! $failure_emails['locked'] ) {
+		?>
+		<input type="hidden" name="ran_booster[preferences][deployment_failure_emails]" value="0"><?php } ?>
+		<label id="ran-booster-deployment-failure-emails-label" class="ran-booster-settings__switch-label" for="ran-booster-deployment-failure-emails"><?php esc_html_e( 'Deployment failure email notifications', 'ran-booster' ); ?></label>
+		<div class="ran-booster-settings__switch-row"><span data-ran-booster-ui-switch="general-preference"><label class="ran-booster-settings__switch" data-ran-booster-ui-switch-fallback for="ran-booster-deployment-failure-emails"><input id="ran-booster-deployment-failure-emails" type="checkbox" role="switch" aria-labelledby="ran-booster-deployment-failure-emails-label" aria-describedby="ran-booster-deployment-failure-emails-help<?php echo null === $field_error( 'deployment_failure_emails' ) ? '' : ' ran-booster-deployment-failure-emails-error'; ?>" name="ran_booster[preferences][deployment_failure_emails]" value="1"<?php checked( '1', $general_attempted['deployment_failure_emails'] ?? ( $failure_emails['value'] ? '1' : '0' ) ); ?><?php disabled( $failure_emails['locked'] ); ?><?php echo null === $field_error( 'deployment_failure_emails' ) ? '' : ' aria-invalid="true"'; ?>><span class="ran-booster-settings__switch-control" aria-hidden="true"></span></label><span data-ran-booster-ui-switch-mount></span></span>
+		<?php
+		\RAN\Admin\Component\StatusBadge::print_intent(
+			$failure_emails['value'] ? __( 'On', 'ran-booster' ) : __( 'Off', 'ran-booster' ),
+			$failure_emails['value'] ? 'stable' : 'none',
+			array(
+				'data-ran-booster-toggle-status' => '',
+				'role'                           => 'status',
+			)
+		);
+		?>
+		</div>
+		<p id="ran-booster-deployment-failure-emails-help" class="description"><?php esc_html_e( 'Email the site administrator when an unattended webhook or bulk update fails. Admin notices remain active.', 'ran-booster' ); ?></p>
+	</fieldset>
+	<div class="ran-booster-settings__toggle-actions">
+		<button id="ran-booster-save-deployment_failure_emails" type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-toggle-save<?php disabled( $failure_emails['locked'] ); ?>><?php esc_html_e( 'Save setting', 'ran-booster' ); ?></button>
+	</div>
+	</form></div>
+	<?php
+}
 if ( 'all' === $general_scope ) {
 	$card_body        = (string) ob_get_clean();
 	$card_id          = 'ran-booster-general-heading';
 	$card_modifier    = 'ran-booster-settings__preferences';
 	$card_title       = esc_html__( 'General preferences', 'ran-booster' );
-	$card_description = esc_html( implode( ' · ', array( $group_titles['hide_github'], $group_titles['self_update_discovery'], $group_titles['branch_sources'] ) ) );
+	$card_description = esc_html( implode( ' · ', array( $group_titles['hide_github'], $group_titles['self_update_discovery'], $group_titles['branch_sources'], $group_titles['deployment_failure_emails'] ) ) );
 	$card_badge       = '';
 	$card_label       = __( 'General preferences', 'ran-booster' );
 	$card_open        = true;

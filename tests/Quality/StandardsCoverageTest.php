@@ -522,7 +522,7 @@ final class StandardsCoverageTest extends TestCase {
 			$configs[] = $config->getAttribute( 'name' ) . ':' . $config->getAttribute( 'value' );
 		}
 		sort( $configs );
-		return array( 'minimum_wp_version:7.0', 'testVersion:8.2-' ) !== $configs;
+		return array( 'minimum_wp_version:7.0', 'testVersion:8.3-' ) !== $configs;
 	}
 
 	private function has_generated_binding_collision( string $path ): bool {

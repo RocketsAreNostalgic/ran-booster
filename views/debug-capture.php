@@ -66,13 +66,13 @@ $status_classes       = array(
 	'malformed'   => 'error',
 );
 
-$deadline_text = '';
+$deadline_html = '';
 if ( 'active' === $capture_state && '' !== $capture_until ) {
-	/* translators: %s: UTC capture end time. */
-	$deadline_text = sprintf( __( 'until %s.', 'ran-booster' ), $capture_until );
+	/* translators: %s: formatted capture end time. */
+	$deadline_html = sprintf( esc_html__( 'until %s.', 'ran-booster' ), \RAN\Admin\PackageStatusProjection::site_time_html( $capture_until ) );
 } elseif ( 'retained' === $capture_state && '' !== $delete_after ) {
-	/* translators: %s: UTC automatic deletion time. */
-	$deadline_text = sprintf( __( 'retained until %s.', 'ran-booster' ), $delete_after );
+	/* translators: %s: formatted automatic deletion time. */
+	$deadline_html = sprintf( esc_html__( 'retained until %s.', 'ran-booster' ), \RAN\Admin\PackageStatusProjection::site_time_html( $delete_after ) );
 }
 
 ?>
@@ -80,8 +80,8 @@ if ( 'active' === $capture_state && '' !== $capture_until ) {
 	<div class="ran-booster-debug-capture__header">
 		<h3 id="ran-booster-debug-capture-heading" class="ran-booster-section__title"><?php esc_html_e( 'Logging', 'ran-booster' ); ?></h3>
 		<?php echo \RAN\Admin\Component\StatusBadge::markup( $status_labels[ $capture_state ], $status_classes[ $capture_state ] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
-		<?php if ( '' !== $deadline_text ) { ?>
-			<span class="ran-booster-debug-capture__deadline description"><?php echo esc_html( $deadline_text ); ?></span>
+		<?php if ( '' !== $deadline_html ) { ?>
+			<span class="ran-booster-debug-capture__deadline description"><?php echo $deadline_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Built from esc_html__() and PackageStatusProjection::site_time_html(). ?></span>
 		<?php } ?>
 	</div>
 	<div id="ran-booster-debug-capture-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error role="alert" tabindex="-1" <?php echo null === $debug_capture_error ? 'hidden' : ''; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><?php echo null === $debug_capture_error ? '' : esc_html( $debug_capture_error ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>

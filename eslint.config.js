@@ -13,6 +13,18 @@ export default [
 				jQuery: "readonly",
 			},
 		},
+		rules: {
+			"max-lines": [
+				"warn",
+				{
+					max: 500,
+					skipBlankLines: true,
+					skipComments: true,
+				},
+			],
+			complexity: [ "warn", 15 ],
+			"max-depth": [ "warn", 4 ],
+		},
 		settings: {
 			react: {
 				version: "999.999.999",

@@ -1,3 +1,7 @@
+/**
+ * General Settings form state, switch submission sequencing, and card disclosure reveal.
+ * Owns `[data-ran-booster-settings-scope]` forms and coordinates with HTMX swap events.
+ */
 (() => {
 	if (window.ranBoosterSettingsInitialized) {
 		return;
@@ -16,6 +20,7 @@
 					'hide_github',
 					'self_update_discovery',
 					'branch_sources',
+					'deployment_failure_emails',
 				].includes(form.dataset.ranBoosterSettingsScope) &&
 				(form.matches(':active') || form.querySelector(':active'))
 		);

@@ -23,6 +23,7 @@ use RAN\PackageOperationService;
 use RAN\PackageRepositoryChangeRejected;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\{GitReferenceSyntax, InvalidProviderCode, ProviderFailure, ProviderRegistry, RepositoryBranchListResult, RepositoryLocator, RepositoryPathInspector, RepositoryReference, UnknownProvider, UnsupportedProviderCapability};
+use RAN\Runtime\UnsupportedRuntimeException;
 use RAN\Storage\{PackageStorageFailure, PluginRepository, ThemeRepository};
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\UpdaterSupport\V1\TargetWorkingCopy;
@@ -78,6 +79,14 @@ final class PackageAdminController {
 	) {
 	}
 
+	private function assert_htmx_nonce( string $action, string $query_arg = '_wpnonce' ): void {
+		\RAN\Admin\Component\NonceField::assert_htmx_nonce(
+			$action,
+			$query_arg,
+			'ran-booster-package-mutation-error'
+		);
+	}
+
 	/** @param array<string, mixed> $request */
 
 	public function manage( Dashboard $dashboard, string $action, array $request, bool $post_request ): bool|string {
@@ -106,6 +115,7 @@ final class PackageAdminController {
 			}
 		}
 
+		$this->assert_htmx_nonce( $action );
 		check_admin_referer( $action );
 		if ( in_array( $action, array( 'install-plugin', 'install-theme' ), true ) ) {
 			$package_type = 'install-plugin' === $action ? 'plugin' : 'theme';
@@ -135,7 +145,9 @@ final class PackageAdminController {
 		$reinstall = in_array( $action, array( 'edit-plugin', 'edit-theme' ), true )
 			&& $this->enabled( $request, 'reinstall_after_save' );
 		if ( $reinstall ) {
-			check_admin_referer( str_replace( 'edit-', 'update-', $action ), '_ran_booster_reinstall_nonce' );
+			$reinstall_action = str_replace( 'edit-', 'update-', $action );
+			$this->assert_htmx_nonce( $reinstall_action, '_ran_booster_reinstall_nonce' );
+			check_admin_referer( $reinstall_action, '_ran_booster_reinstall_nonce' );
 		}
 		try {
 			PackageMutationGuard::assert_admin_action_allowed( $action, $request );
@@ -240,11 +252,16 @@ final class PackageAdminController {
 				}
 				$installed_digest = wp_unslash( $request['installed_digest'] );
 			}
-			check_admin_referer(
-				$unregistered
-					? self::unregistered_recovery_action( $type, $fields['identifier'], $fields['adoption_token'], $fields['digest'] )
-					: self::recovery_action( $type, $fields['identifier'], $fields['adoption_token'], $fields['digest'], $installed_digest )
-			);
+			$recovery_nonce_action = $unregistered
+				? self::unregistered_recovery_action( $type, $fields['identifier'], $fields['adoption_token'], $fields['digest'] )
+				: self::recovery_action( $type, $fields['identifier'], $fields['adoption_token'], $fields['digest'], $installed_digest );
+		} catch ( Throwable $failure ) {
+			$dashboard->add_failure_message( new WP_Error( 'ran_booster_recovery_failed', __( 'Booster could not confirm safe management removal. Refresh this page and review the current management and operation state before trying again.', 'ran-booster' ), self::failure_feedback( $action ) ), $failure, array( 'step' => 'package_recovery' ) );
+			return false;
+		}
+		$this->assert_htmx_nonce( $recovery_nonce_action );
+		try {
+			check_admin_referer( $recovery_nonce_action );
 			if ( '1' !== ( $request['confirm_package_removal'] ?? null ) ) {
 				throw new InvalidArgumentException( 'Confirm that Booster should stop managing this exact package.' );
 			}
@@ -311,6 +328,7 @@ final class PackageAdminController {
 		if ( ! current_user_can( $capability ) ) {
 			wp_die( esc_html__( 'You do not have sufficient permissions to manage these packages.', 'ran-booster' ) );
 		}
+		$this->assert_htmx_nonce( $action );
 		check_admin_referer( $action );
 		$selected = is_array( $request['identifiers'] ?? null )
 			? min( count( $request['identifiers'] ), BulkPackageAction::MAX_IDENTIFIERS )
@@ -421,6 +439,8 @@ final class PackageAdminController {
 			return false;
 		} catch ( PackageFolderMismatch $failure ) {
 			return $this->folder_mismatch( $action, $failure, $add_context_message );
+		} catch ( UnsupportedRuntimeException ) {
+			return $this->coded_refusal( $action, DeploymentOutcome::CODE_DEPLOYMENT_MULTISITE_UNSUPPORTED, $add_context_message );
 		} catch ( DeploymentCheckFailure $failure ) {
 			// Refused before admission with a closed code whose copy exists; nothing was recorded.
 			return $this->coded_refusal( $action, $failure->outcome_code, $add_context_message );
@@ -790,6 +810,7 @@ final class PackageAdminController {
 					'release_source'         => __( 'published-release source', 'ran-booster' ),
 					'self_update'            => __( 'Booster self-update blocked', 'ran-booster' ),
 					'stale'                  => __( 'selection stale', 'ran-booster' ),
+					'working_copy'           => __( 'version-controlled working copy', 'ran-booster' ),
 				)
 			);
 			if ( 'unavailable' === $result->runner_status && $result->queued > 0 ) {

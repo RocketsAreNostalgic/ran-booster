@@ -708,11 +708,9 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			|| null === $package ) {
 			return ReleaseTrackingResult::failed( 'forbidden', 'Release tracking could not be enabled.' );
 		}
-		if ( PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, fresh: true ) ) {
-			return self::source_paused();
-		}
-		if ( PackageMutationGuard::file_mods_disabled() ) {
-			return ReleaseTrackingResult::failed( 'policy_forced_off', 'Updates are turned off by this site configuration.' );
+		$early_blocker = PackageMutationGuard::pre_install_blocker( $type, '', PackageSource::RELEASE_ASSET, check_file_mods: true );
+		if ( null !== $early_blocker ) {
+			return $this->enable_blocker_result( $early_blocker );
 		}
 		if ( DeploymentPolicy::DISABLED === $package->get_deployment_policy() ) {
 			return ReleaseTrackingResult::failed( 'policy_disabled', 'Updates are disabled for this package.' );
@@ -752,8 +750,9 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			if ( isset( $confirmed_release['installed_version'] ) && $confirmed_release['installed_version'] !== $live->get_version() ) {
 				return ReleaseTrackingResult::failed( 'release_selection_changed', 'The installed version changed.' );
 			}
-			if ( $this->registrar->has_unresolved_attempt( $type, $identifier ) ) {
-				return ReleaseTrackingResult::failed( 'operation_in_progress', 'Another deployment is still running or needs attention.' );
+			$blocker = PackageMutationGuard::pre_install_blocker( $type, $package_root, PackageSource::RELEASE_ASSET, $identifier, check_file_mods: true, unresolved_attempt: $this->registrar->has_unresolved_attempt( ... ), check_maintenance: true, maintenance_path: $this->maintenance_path );
+			if ( null !== $blocker ) {
+				return $this->enable_blocker_result( $blocker );
 			}
 			if ( ! $this->registrar->admit_switch( $type, $live, $configuration, function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0, $confirmed_release['installed_version'] ?? '' ) ) {
 				return ReleaseTrackingResult::failed( 'release_unavailable', 'Release tracking could not be enabled.' );
@@ -794,6 +793,10 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 				if ( $allow_older && ( ! hash_equals( $confirmed_older_release_identity, $confirmed_release['identity'] )
 					|| ! hash_equals( $confirmed_older_release_tag, $confirmed_release['tag'] ) ) ) {
 					return ReleaseTrackingResult::failed( 'release_older', 'The eligible release changed after older-release confirmation.' );
+				}
+				// Recheck right before WP_Upgrader enters its own maintenance mode for active plugins/themes.
+				if ( PackageMutationGuard::maintenance_active( $this->maintenance_path ) ) {
+					return $this->enable_blocker_result( 'maintenance_active' );
 				}
 				try {
 					$installed = ( $this->switch_install )( $type, $identifier, $confirmed_release['identity'], $confirmed_release['tag'], $allow_older, $confirmed_release['version'], $confirmed_release['confirmation'] ?? null );
@@ -846,6 +849,14 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		} catch ( Throwable ) {
 			return ReleaseTrackingResult::failed( 'release_unavailable', 'Release tracking could not be enabled.' );
 		}
+	}
+
+	private function enable_blocker_result( string $blocker ): ReleaseTrackingResult {
+		return match ( $blocker ) {
+			'self_update_blocked' => ReleaseTrackingResult::failed( 'forbidden', 'Release tracking could not be enabled.' ),
+			'maintenance_active' => ReleaseTrackingResult::failed( 'operation_in_progress', 'A WordPress maintenance file is present.' ),
+			default => $this->return_failure_result( ReturnToBranchHostAdapter::blocker_code( $blocker ) ),
+		};
 	}
 
 	private function schedule_native_recheck( string $type, string $identifier ): void {
@@ -2025,34 +2036,28 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 	}
 
 	private function return_preflight_blocker( string $type, string $identifier, int $expected_source_revision, Package $package ): string {
-		$slug  = (string) $package->get_slug();
-		$basic = match ( true ) {
-			PackageSource::RELEASE_ASSET !== $package->get_source() || $expected_source_revision !== $package->get_source_revision() => 'source_changed',
-			PackageSourceGate::pauses( PackageSource::BRANCH, fresh: true ) => DeploymentOutcome::CODE_SOURCE_PAUSED,
-			PackageMutationGuard::file_mods_disabled() => 'policy_forced_off',
-			DeploymentPolicy::DISABLED === $package->get_deployment_policy() => 'policy_disabled',
-			PackageMutationGuard::is_booster_folder( $type, $slug ) || PackageMutationGuard::is_booster_plugin_file( $identifier ) => 'forbidden',
-			! PackageDirectory::is_valid_name( $slug ) => 'invalid_request',
-			'plugin' === $type && ! str_contains( $identifier, '/' ) => DeploymentOutcome::CODE_PACKAGE_SINGLE_FILE_UNSUPPORTED,
-			default => '',
-		};
-		if ( '' !== $basic ) {
-			return $basic;
+		$slug = (string) $package->get_slug();
+		if ( PackageSource::RELEASE_ASSET !== $package->get_source() || $expected_source_revision !== $package->get_source_revision() ) {
+			return 'source_changed';
 		}
 		try {
-			if ( $this->registrar->has_unresolved_attempt( $type, $identifier ) ) {
-				return 'operation_in_progress';
+			$blocker = PackageMutationGuard::pre_install_blocker( $type, $slug, PackageSource::BRANCH, $identifier, check_file_mods: true, unresolved_attempt: $this->registrar->has_unresolved_attempt( ... ), check_maintenance: true, maintenance_path: $this->maintenance_path );
+			if ( null !== $blocker ) {
+				return ReturnToBranchHostAdapter::blocker_code( $blocker );
 			}
-			if ( $this->updater_lock->is_occupied() ) {
-				return DeploymentOutcome::CODE_LOCK_UNAVAILABLE;
-			}
+			$locked = $this->updater_lock->is_occupied();
 		} catch ( Throwable ) {
 			return 'branch_switch_unavailable';
 		}
 
-		return '' === (string) $package->get_provider_repository_id() || ! $this->has_v2_branch_provider( $package )
-			? 'provider_unavailable'
-			: '';
+		return match ( true ) {
+			DeploymentPolicy::DISABLED === $package->get_deployment_policy() => 'policy_disabled',
+			! PackageDirectory::is_valid_name( $slug ) => 'invalid_request',
+			'plugin' === $type && ! str_contains( $identifier, '/' ) => DeploymentOutcome::CODE_PACKAGE_SINGLE_FILE_UNSUPPORTED,
+			$locked => DeploymentOutcome::CODE_LOCK_UNAVAILABLE,
+			'' === (string) $package->get_provider_repository_id() || ! $this->has_v2_branch_provider( $package ) => 'provider_unavailable',
+			default => '',
+		};
 	}
 
 	/** @return array{successful:false,code:string} */
@@ -2353,6 +2358,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			'policy_forced_off' => 'Updates are turned off by this site configuration.',
 			'policy_disabled' => 'Updates are disabled for this package.',
 			DeploymentOutcome::CODE_LOCK_UNAVAILABLE => 'The WordPress package updater lock is occupied.',
+			DeploymentOutcome::CODE_DEPLOYMENT_MAINTENANCE_ACTIVE => 'A WordPress maintenance file is present.',
 			DeploymentOutcome::CODE_DOWNGRADE_BLOCKED => 'The branch build is older than the installed version.',
 			'management_state_uncertain' => 'Booster could not confirm the final installation or management state.',
 			'operation_in_progress' => 'Another deployment is still running or needs attention.',

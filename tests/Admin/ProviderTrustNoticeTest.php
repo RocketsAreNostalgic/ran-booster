@@ -23,7 +23,8 @@ use RAN\Storage\CredentialUsageReader;
 use RAN\Tests\Admin\Support\GitHubSupplierState;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
 
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class ProviderTrustNoticeTest extends TestCase {
 	public function test_provider_trust_notice_omits_bundled_github_and_names_non_bundled_suppliers(): void {

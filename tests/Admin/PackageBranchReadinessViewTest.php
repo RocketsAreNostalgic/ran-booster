@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
 require_once __DIR__ . '/WebhookManagement/Display/WebhookDisplayModelWordPressFunctions.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -1255,7 +1254,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 			'unable_to_check'          => 'Booster could not access the saved repository and branch. Check the branch name and repository access, then try again.',
 			'credential_rejected'      => 'The Git provider rejected the selected credential. Replace or update it.',
 			'credential_expired'       => 'The selected credential has expired. Replace or update it.',
-			'credential_unavailable'   => 'Booster could not read the saved credential.',
+			'credential_unavailable'   => 'Booster could not read the saved credential. Check Secure credential storage in Settings, confirm the credential is still saved, then retry.',
 			'access_denied'            => 'The Git provider denied access. Check the credential permissions and repository access.',
 			'not_found_or_no_access'   => 'The repository was not found, or the selected credential cannot access it. Check that it exists and that the selected credential can access it.',
 			'repository_changed'       => 'The repository changed identity. Review the package source.',
@@ -1717,7 +1716,10 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		$older_check = (string) ob_get_clean();
 
 		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-warning">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Saved repository<\/strong>/s', $older_check );
-		self::assertStringContainsString( 'Last update attempt: 2026-10-25 01:15:00.', $older_check );
+		self::assertStringContainsString(
+			'Last update attempt: ' . \RAN\Admin\PackageStatusProjection::format_site_datetime( '2026-10-25 01:15:00' ) . '.',
+			$older_check
+		);
 	}
 
 	public function test_anonymous_public_not_found_avoids_naming_a_selected_credential_and_invalid_checked_at_is_omitted(): void {

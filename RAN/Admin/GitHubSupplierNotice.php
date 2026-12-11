@@ -48,13 +48,15 @@ final class GitHubSupplierNotice {
 		};
 	}
 
+	/** Whether this request will render a supplier-change notice, without consuming the one-shot option. */
+	public function should_render(): bool {
+		return null !== $this->pending_supplier();
+	}
+
+	/** Render the one-shot supplier-change notice when eligible and persist the shown supplier. */
 	public function render(): void {
-		$supplier = $this->providers->github_supplier();
-		if ( null === $supplier || ! current_user_can( 'manage_options' ) || ! current_user_can( 'activate_plugins' ) || ! BoosterNoticeScope::allows() ) {
-			return;
-		}
-		$shown = get_option( self::OPTION, ProviderRegistry::GITHUB_BUNDLED );
-		if ( $shown === $supplier ) {
+		$supplier = $this->pending_supplier();
+		if ( null === $supplier ) {
 			return;
 		}
 		$intent = in_array( $supplier, array( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT ), true ) ? 'warning' : 'info';
@@ -68,6 +70,17 @@ final class GitHubSupplierNotice {
 		} else {
 			update_option( self::OPTION, $supplier, false );
 		}
+	}
+
+	/** Return the supplier awaiting display on this request without mutating option state. */
+	private function pending_supplier(): ?string {
+		$supplier = $this->providers->github_supplier();
+		if ( null === $supplier || ( function_exists( 'is_network_admin' ) && is_network_admin() ) || ! current_user_can( 'manage_options' ) || ! current_user_can( 'activate_plugins' ) || ! BoosterNoticeScope::allows() ) {
+			return null;
+		}
+		$shown = get_option( self::OPTION, ProviderRegistry::GITHUB_BUNDLED );
+
+		return $shown === $supplier ? null : $supplier;
 	}
 
 	/** The plugin's name from its header, or its directory name when that is unavailable. */

@@ -6,6 +6,7 @@
  * @var array<string, mixed> $credential_form
  * @var string $credentials_url
  * @var string|null $secrets_url
+ * @var string|null $provider_return_url
  * @var bool $has_credential_settings
  * @var bool $has_webhook_settings
  * @var bool|null $webhook_at_capacity
@@ -14,6 +15,12 @@
  * @var list<array{id: string, label: string}>|null $delete_replacement_credentials
  * @var array<string, mixed> $provider
  * @var list<array<string, mixed>> $webhook_profiles
+ * @var array<string, mixed>|null $managed_repositories
+ * @var array<string, mixed>|null $webhook_assistance_readiness
+ * @var array{rows: list<array<string, mixed>>, total: int, pages: int, current: int}|null $webhook_list
+ * @var bool|null $webhook_modal_only
+ * @var bool|null $manual_setup_has_failure
+ * @var array{id: string, label: string, scope: string, target: string, error: string, field_errors: array<string, string>}|null $pending_webhook_failure
  */
 
 // If this file is called directly, abort.
@@ -45,7 +52,10 @@ $delete_replacement_options = isset( $delete_replacement_credentials ) && is_arr
 	? $delete_replacement_credentials
 	: array();
 
-if ( $has_credential_settings && ! $credentials_read_only ) {
+$is_webhook_modal_only    = ! empty( $webhook_modal_only );
+$render_credential_modals = ! $is_webhook_modal_only;
+
+if ( $render_credential_modals && $has_credential_settings && ! $credentials_read_only && \RAN\Admin\CredentialAuthority::held() ) {
 	$provider_trust_notice        = is_string( $provider['trust_notice'] ?? null ) ? $provider['trust_notice'] : '';
 	$credential_field_errors      = is_array( $credential_form['field_errors'] ?? null ) ? $credential_form['field_errors'] : array();
 	$has_top_credential_error     = isset( $credential_form_error ) && '' !== $credential_form_error
@@ -99,11 +109,24 @@ if ( $has_credential_settings && ! $credentials_read_only ) {
 			'You are about to delete %1$s from this site. This removes its saved secret and cannot be undone.',
 			'ran-booster'
 		);
+	$swap_credential_description =
+		/* translators: 1: credential label. */
+		__(
+			'Swap connected packages from %1$s to another credential. The existing credential stays saved so you can verify access before removing it.',
+			'ran-booster'
+		);
+	$access_modal_title      = '' === $credential_form['id']
+		? __( 'Add repository credential', 'ran-booster' )
+		: ( $access_require_secret
+			? __( 'Replace repository credential', 'ran-booster' )
+			: __( 'Edit repository credential', 'ran-booster' ) );
+	$access_secret_autofocus = 'secret' === $credential_first_error_field
+		|| ( '' === $credential_first_error_field && $access_require_secret );
 	?>
 	<div id="ran-booster-credential-editor" class="ran-booster-credential-editor" data-credential-draft="<?php echo ! empty( $credential_form['draft'] ) ? 'true' : 'false'; ?>" data-credential-modal="access" hx-history="false" data-provider-label="<?php echo esc_attr( $provider['label'] ); ?>" <?php echo $credential_form['open'] ? '' : 'hidden'; ?>>
 		<div>
 			<div class="ran-booster-dialog__header">
-				<h2 id="ran-booster-access-modal-title" class="ran-booster-dialog__title"><?php echo esc_html( '' === $credential_form['id'] ? __( 'Add repository credential', 'ran-booster' ) : __( 'Edit repository credential', 'ran-booster' ) ); ?></h2>
+				<h2 id="ran-booster-access-modal-title" class="ran-booster-dialog__title"><?php echo esc_html( $access_modal_title ); ?></h2>
 			</div>
 			<form id="ran-booster-access-profile-form" method="post" action="#ran-booster-credential-editor" class="ran-booster-credential-modal__form" autocomplete="off" novalidate hx-history="false"<?php echo $has_top_credential_error ? ' aria-describedby="ran-booster-access-profile-error"' : ''; ?> data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-access-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-request='{"timeout":30000}' hx-vals="<?php echo esc_attr( $provider_profile_interaction_values( 'save-access-profile' ) ); ?>">
 				<div id="ran-booster-access-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error role="alert" tabindex="-1"<?php echo $has_top_credential_error ? '' : ' hidden'; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><?php echo esc_html( $has_top_credential_error ? $credential_form_error : '' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
@@ -185,7 +208,7 @@ if ( $has_credential_settings && ! $credentials_read_only ) {
 				<div class="ran-booster-credential-modal__field" data-access-secret-tools>
 					<label for="ran-booster-access-secret"><span class="ran-booster-secret-label"><?php esc_html_e( 'Credential secret', 'ran-booster' ); ?></span></label>
 					<span class="wp-pwd ran-booster-secret-field">
-						<input id="ran-booster-access-secret" type="password" name="ran_booster[secret]" class="ran-booster-secret-input" data-saved="<?php echo '' === $credential_form['id'] ? 'false' : 'true'; ?>" <?php echo '' === $credential_form['id'] || $access_require_secret ? 'required' : ''; ?> autocomplete="off" autocapitalize="none" spellcheck="false" data-error-target="ran-booster-access-secret-error" aria-describedby="<?php echo esc_attr( $access_secret_describedby ); ?>"<?php echo '' !== $access_secret_error ? ' aria-invalid="true"' : ''; ?><?php echo 'secret' === $credential_first_error_field ? ' autofocus' : ''; ?>>
+						<input id="ran-booster-access-secret" type="password" name="ran_booster[secret]" class="ran-booster-secret-input" data-saved="<?php echo '' === $credential_form['id'] ? 'false' : 'true'; ?>" <?php echo '' === $credential_form['id'] || $access_require_secret ? 'required' : ''; ?> autocomplete="off" autocapitalize="none" spellcheck="false" data-error-target="ran-booster-access-secret-error" aria-describedby="<?php echo esc_attr( $access_secret_describedby ); ?>"<?php echo '' !== $access_secret_error ? ' aria-invalid="true"' : ''; ?><?php echo $access_secret_autofocus ? ' autofocus' : ''; ?>>
 						<button type="button" class="wp-hide-pw ran-booster-portability__password-visibility" data-access-secret-visibility data-show-label="<?php esc_attr_e( 'Show credential secret', 'ran-booster' ); ?>" data-hide-label="<?php esc_attr_e( 'Hide credential secret', 'ran-booster' ); ?>" aria-controls="ran-booster-access-secret" aria-label="<?php esc_attr_e( 'Show credential secret', 'ran-booster' ); ?>" aria-pressed="false" title="<?php esc_attr_e( 'Show credential secret', 'ran-booster' ); ?>" hidden disabled><span class="dashicons dashicons-visibility" data-access-secret-visibility-icon aria-hidden="true"></span></button>
 					</span>
 					<?php $render_validity_indicator( 'ran-booster-access-secret-error', 'secret', $access_secret_error ); ?>
@@ -230,6 +253,10 @@ if ( $has_credential_settings && ! $credentials_read_only ) {
 				<?php $render_validity_indicator( 'ran-booster-delete-access-replacement-error', 'replacement_id' ); ?>
 				<span id="ran-booster-delete-access-replacement-help" class="description"><?php esc_html_e( 'All connected packages will switch to this selection before the deleted credential is removed.', 'ran-booster' ); ?></span>
 			</div>
+			<div class="ran-booster-credential-modal__field" data-delete-credential-public-transfer hidden>
+				<label><input id="ran-booster-delete-access-transfer-public-lookup" type="checkbox" name="ran_booster[transfer_public_lookup]" value="1" checked disabled aria-describedby="ran-booster-delete-access-transfer-public-lookup-help" data-delete-credential-public-transfer-input> <?php esc_html_e( 'Transfer default public repository lookup to the replacement credential', 'ran-booster' ); ?></label>
+				<span id="ran-booster-delete-access-transfer-public-lookup-help" class="description"><?php echo esc_html( sprintf( /* translators: 1: provider label. */ __( 'Uncheck to return %1$s public lookup to Anonymous instead.', 'ran-booster' ), $provider['label'] ) ); ?></span>
+			</div>
 			<p data-delete-credential-public-default hidden><?php echo esc_html( sprintf( /* translators: 1: provider label. */ __( 'This credential is the default for public repository lookup. Deleting it returns %1$s public lookup to Anonymous and the Git provider’s public API limits.', 'ran-booster' ), $provider['label'] ) ); ?></p>
 			<div id="ran-booster-delete-access-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error role="alert" tabindex="-1" hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
 			<div class="ran-booster-credential-modal__actions" data-dialog-footer>
@@ -238,10 +265,49 @@ if ( $has_credential_settings && ! $credentials_read_only ) {
 			</div>
 		</form>
 	</div>
+
+	<div id="ran-booster-swap-access-modal" class="ran-booster-credential-dialog-host" data-credential-swap-modal hidden>
+		<h2 id="ran-booster-swap-access-modal-title" class="ran-booster-dialog__title"><?php esc_html_e( 'Swap credential consumers', 'ran-booster' ); ?></h2>
+		<form id="ran-booster-swap-access-profile-form" method="post" action="" class="ran-booster-credential-modal__form" novalidate aria-describedby="ran-booster-swap-access-modal-description" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-swap-access-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-vals="<?php echo esc_attr( $provider_profile_interaction_values( 'swap-access-profile' ) ); ?>">
+			<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-save-secrets' ); ?>
+			<input type="hidden" name="ran_booster[action]" value="swap-access-profile">
+			<input type="hidden" name="ran_booster[provider]" value="<?php echo esc_attr( $provider['code'] ); ?>">
+			<input type="hidden" name="ran_booster[id]" value="">
+			<input type="hidden" name="ran_booster[confirmed]" value="1">
+			<p id="ran-booster-swap-access-modal-description"><?php printf( esc_html( $swap_credential_description ), '<strong data-swap-credential-label></strong>' ); ?></p>
+			<p data-swap-credential-in-use hidden></p>
+			<section class="ran-booster-delete-credential-packages" data-swap-credential-packages aria-labelledby="ran-booster-swap-credential-packages-title" hidden>
+				<p id="ran-booster-swap-credential-packages-title" class="ran-booster-delete-credential-packages__title"><strong><?php esc_html_e( 'Connected packages', 'ran-booster' ); ?></strong></p>
+				<div data-swap-credential-package-list></div>
+			</section>
+			<div class="ran-booster-credential-modal__field" data-swap-credential-replacement-field>
+				<label for="ran-booster-swap-access-replacement"><?php esc_html_e( 'Target credential (required)', 'ran-booster' ); ?>
+					<select id="ran-booster-swap-access-replacement" name="ran_booster[replacement_id]" data-swap-credential-replacement data-error-target="ran-booster-swap-access-replacement-error" aria-describedby="ran-booster-swap-access-replacement-help" required>
+						<option value=""><?php esc_html_e( 'Choose a replacement', 'ran-booster' ); ?></option>
+						<?php foreach ( $delete_replacement_options as $replacement_option ) { ?>
+							<option value="<?php echo esc_attr( $replacement_option['id'] ); ?>"><?php echo esc_html( $replacement_option['label'] ); ?></option>
+						<?php } ?>
+					</select>
+				</label>
+				<?php $render_validity_indicator( 'ran-booster-swap-access-replacement-error', 'replacement_id' ); ?>
+				<span id="ran-booster-swap-access-replacement-help" class="description" data-swap-credential-replacement-help data-packages-message="<?php esc_attr_e( 'All connected packages will switch to this selection. The current credential will remain saved.', 'ran-booster' ); ?>" data-public-only-message="<?php esc_attr_e( 'Default public repository lookup will switch to this credential. The current credential will remain saved.', 'ran-booster' ); ?>"><?php esc_html_e( 'All connected packages will switch to this selection. The current credential will remain saved.', 'ran-booster' ); ?></span>
+			</div>
+			<div class="ran-booster-credential-modal__field" data-swap-credential-public-transfer hidden>
+				<label><input id="ran-booster-swap-access-transfer-public-lookup" type="checkbox" name="ran_booster[transfer_public_lookup]" value="1" checked disabled aria-describedby="ran-booster-swap-access-transfer-public-lookup-help" data-swap-credential-public-transfer-input> <?php esc_html_e( 'Transfer default public repository lookup to the replacement credential', 'ran-booster' ); ?></label>
+				<span id="ran-booster-swap-access-transfer-public-lookup-help" class="description"><?php echo esc_html( sprintf( /* translators: 1: provider label. */ __( 'Uncheck to keep %1$s public lookup assigned to the current credential.', 'ran-booster' ), $provider['label'] ) ); ?></span>
+			</div>
+			<p data-swap-credential-public-only hidden><?php echo esc_html( sprintf( /* translators: 1: provider label. */ __( 'This credential is currently the default for %1$s public repository lookup. Choosing another saved credential transfers that default without removing this credential.', 'ran-booster' ), $provider['label'] ) ); ?></p>
+			<div id="ran-booster-swap-access-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error tabindex="-1" hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+			<div class="ran-booster-credential-modal__actions" data-dialog-footer>
+				<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline' ) ); ?>" data-swap-credential-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
+				<button type="submit" form="ran-booster-swap-access-profile-form" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-swap-credential-confirm><?php esc_html_e( 'Swap consumers', 'ran-booster' ); ?></button>
+			</div>
+		</form>
+	</div>
 	<?php
 }
 
-if ( $has_webhook_settings && ! $credentials_read_only ) {
+if ( $has_webhook_settings && ! $credentials_read_only && ( ! $is_webhook_modal_only || \RAN\Admin\CredentialAuthority::held() ) ) {
 	$configured_webhook_targets = array();
 	foreach ( $webhook_profiles as $webhook_profile ) {
 		$scope      = is_string( $webhook_profile['scope'] ?? null ) ? $webhook_profile['scope'] : '';
@@ -266,9 +332,14 @@ if ( $has_webhook_settings && ! $credentials_read_only ) {
 			}
 		}
 	}
-	$pending_webhook_failure = '' !== $webhook_provider_code
-		? \RAN\Admin\ProviderProfileAdminController::take_webhook_failure( $webhook_provider_code )
-		: null;
+	$managed_repositories = isset( $managed_repositories ) && is_array( $managed_repositories ) ? $managed_repositories : array();
+	$webhook_readiness    = isset( $webhook_assistance_readiness ) && is_array( $webhook_assistance_readiness ) ? $webhook_assistance_readiness : null;
+	$webhook_list_rows    = isset( $webhook_list ) && is_array( $webhook_list ) && is_array( $webhook_list['rows'] ?? null ) ? $webhook_list['rows'] : array();
+	if ( ! isset( $pending_webhook_failure ) ) {
+		$pending_webhook_failure = ! $is_webhook_modal_only && '' !== $webhook_provider_code
+			? \RAN\Admin\ProviderProfileAdminController::take_webhook_failure( $webhook_provider_code )
+			: null;
+	}
 	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only form selection; saving still requires the existing capability and nonce checks.
 	$requested_webhook_add = '1' === ( $_GET['add_webhook_secret'] ?? null );
 	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only form selection; saving still requires the existing capability and nonce checks.
@@ -276,6 +347,7 @@ if ( $has_webhook_settings && ! $credentials_read_only ) {
 	$requested_webhook_id  = 1 === preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/D', $raw_edit_webhook_id ) ? $raw_edit_webhook_id : '';
 	$webhook_form_open     = false;
 	$webhook_form_draft    = false;
+	$webhook_form_in_use   = false;
 	$webhook_form_id       = '';
 	$webhook_form_label    = '';
 	$webhook_form_scope    = $webhook_offered_scopes[0] ?? '';
@@ -283,6 +355,31 @@ if ( $has_webhook_settings && ! $credentials_read_only ) {
 	$webhook_form_error    = '';
 	$webhook_field_errors  = array();
 	$webhook_at_limit      = isset( $webhook_at_capacity ) && true === $webhook_at_capacity;
+	$webhook_is_in_use     = static function ( array $profile ) use ( $webhook_readiness, $webhook_list_rows, $is_webhook_modal_only ): bool {
+		if ( $is_webhook_modal_only ) {
+			return true;
+		}
+		if ( is_array( $profile['push_repositories'] ?? null ) ) {
+			return array() !== $profile['push_repositories'];
+		}
+		$profile_id = is_string( $profile['id'] ?? null ) ? $profile['id'] : '';
+		if ( '' !== $profile_id ) {
+			foreach ( $webhook_list_rows as $listed_row ) {
+				if ( is_array( $listed_row ) && ( $listed_row['id'] ?? null ) === $profile_id && is_array( $listed_row['push_repositories'] ?? null ) ) {
+					return array() !== $listed_row['push_repositories'];
+				}
+			}
+		}
+		if ( is_array( $webhook_readiness['repositories'] ?? null ) ) {
+			return array() !== \RAN\Admin\WebhookManagement\WebhookReadiness::covered_repositories(
+				$webhook_readiness['repositories'],
+				$profile
+			);
+		}
+		$usage = is_array( $profile['usage'] ?? null ) ? $profile['usage'] : array();
+
+		return ! empty( $usage['available'] ) && 0 < (int) ( $usage['total'] ?? 0 );
+	};
 	$find_editable_webhook = static function ( string $candidate_id ) use ( $webhook_profiles, $webhook_offered_scopes ): ?array {
 		if ( '' === $candidate_id ) {
 			return null;
@@ -305,6 +402,7 @@ if ( $has_webhook_settings && ! $credentials_read_only ) {
 
 		return null;
 	};
+	$skip_webhook_query    = ! empty( $manual_setup_has_failure );
 	if ( is_array( $pending_webhook_failure ) ) {
 		$webhook_form_draft   = true;
 		$webhook_form_error   = $pending_webhook_failure['error'];
@@ -313,6 +411,7 @@ if ( $has_webhook_settings && ! $credentials_read_only ) {
 			$matched_webhook = $find_editable_webhook( $pending_webhook_failure['id'] );
 			if ( null !== $matched_webhook ) {
 				$webhook_form_open   = true;
+				$webhook_form_in_use = $webhook_is_in_use( $matched_webhook );
 				$webhook_form_id     = (string) $matched_webhook['id'];
 				$webhook_form_label  = $pending_webhook_failure['label'];
 				$webhook_form_scope  = $matched_webhook['scope'];
@@ -326,18 +425,32 @@ if ( $has_webhook_settings && ! $credentials_read_only ) {
 				: $webhook_form_scope;
 			$webhook_form_target = $pending_webhook_failure['target'];
 		}
-	} elseif ( '' !== $requested_webhook_id ) {
+	} elseif ( ! $skip_webhook_query && '' !== $requested_webhook_id ) {
 		$matched_webhook = $find_editable_webhook( $requested_webhook_id );
 		if ( null !== $matched_webhook ) {
 			$webhook_form_open   = true;
+			$webhook_form_in_use = $webhook_is_in_use( $matched_webhook );
 			$webhook_form_id     = (string) $matched_webhook['id'];
 			$webhook_form_label  = is_string( $matched_webhook['label'] ?? null ) ? $matched_webhook['label'] : '';
 			$webhook_form_scope  = $matched_webhook['scope'];
 			$webhook_form_target = is_string( $matched_webhook['target'] ?? null ) ? $matched_webhook['target'] : '';
 		}
-	} elseif ( $requested_webhook_add && ! $webhook_at_limit && array() !== $webhook_offered_scopes ) {
+	} elseif ( ! $skip_webhook_query && ! $is_webhook_modal_only && $requested_webhook_add && ! $webhook_at_limit && array() !== $webhook_offered_scopes ) {
 		$webhook_form_open = true;
 	}
+	$webhook_managed_provider = ! empty( $provider['capabilities']['webhook_lifecycle'] );
+	$webhook_provider_label   = is_string( $provider['label'] ?? null ) && '' !== $provider['label'] ? $provider['label'] : __( 'the Git provider', 'ran-booster' );
+	$webhook_in_use_warning   = $webhook_managed_provider
+		? sprintf(
+			/* translators: %s: Git provider name. */
+			__( 'Repositories using this secret will need Set up to send the new value, or an updated webhook secret on %s if set up by hand. Leave the secret field blank to keep the saved value.', 'ran-booster' ),
+			$webhook_provider_label
+		)
+		: sprintf(
+			/* translators: %s: Git provider name. */
+			__( 'Repositories using this secret will need the new value updated on %s. Leave the secret field blank to keep the saved value.', 'ran-booster' ),
+			$webhook_provider_label
+		);
 	$has_top_webhook_error     = '' !== $webhook_form_error
 		&& ( 1 !== count( $webhook_field_errors ) || reset( $webhook_field_errors ) !== $webhook_form_error );
 	$webhook_first_error_field = '' !== (string) array_key_first( $webhook_field_errors )
@@ -350,6 +463,7 @@ if ( $has_webhook_settings && ! $credentials_read_only ) {
 	$webhook_active_scope      = $webhook_scopes_by_code[ $webhook_form_scope ] ?? null;
 	$webhook_show_target       = $webhook_form_open
 		&& ( '' !== $webhook_form_id ? ! empty( $webhook_active_scope['requires_target'] ) : $webhook_any_target );
+	$webhook_target_required   = $webhook_show_target && ! empty( $webhook_active_scope['requires_target'] );
 	$webhook_target_help       = $webhook_show_target && is_string( $webhook_active_scope['description'] ?? null )
 		? $webhook_active_scope['description']
 		: '';
@@ -359,16 +473,25 @@ if ( $has_webhook_settings && ! $credentials_read_only ) {
 	$webhook_normalized_target = strtolower( trim( $webhook_form_target, " \t\n\r\0\x0B/" ) );
 	$webhook_owner_matched     = false;
 	$webhook_repo_matched      = false;
-	$webhook_cancel_url        = isset( $secrets_url ) && is_string( $secrets_url ) && '' !== $secrets_url
-		? $secrets_url
-		: $credentials_url;
+	$webhook_cancel_url        = $is_webhook_modal_only && isset( $provider_return_url ) && is_string( $provider_return_url ) && '' !== $provider_return_url
+		? add_query_arg(
+			array(
+				'edit_webhook_secret' => false,
+				'add_webhook_secret'  => false,
+			),
+			$provider_return_url
+		)
+		: ( isset( $secrets_url ) && is_string( $secrets_url ) && '' !== $secrets_url
+			? $secrets_url
+			: $credentials_url );
 	?>
 	<div id="ran-booster-webhook-editor" class="ran-booster-credential-editor ran-booster-credential-dialog-host" data-credential-modal="webhook" data-webhook-draft="<?php echo $webhook_form_draft ? 'true' : 'false'; ?>" data-provider-label="<?php echo esc_attr( $provider['label'] ); ?>"<?php echo '' !== $webhook_form_id ? ' data-webhook-profile-id="' . esc_attr( $webhook_form_id ) . '"' : ''; ?><?php echo $webhook_form_open ? '' : ' hidden'; ?>>
 		<h2 id="ran-booster-webhook-modal-title" class="ran-booster-dialog__title"><?php echo esc_html( '' === $webhook_form_id ? __( 'Add webhook secret', 'ran-booster' ) : __( 'Edit webhook secret', 'ran-booster' ) ); ?></h2>
 		<form id="ran-booster-webhook-profile-form" method="post" action="#ran-booster-webhook-editor" class="ran-booster-credential-modal__form" autocomplete="off" novalidate<?php echo $has_top_webhook_error ? ' aria-describedby="ran-booster-webhook-profile-error"' : ''; ?> data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-webhook-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-request='{"timeout":30000}' hx-vals="<?php echo esc_attr( $provider_profile_interaction_values( 'save-webhook-profile' ) ); ?>">
-			<div id="ran-booster-webhook-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error role="alert" tabindex="-1"<?php echo $has_top_webhook_error ? '' : ' hidden'; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><?php echo esc_html( $has_top_webhook_error ? $webhook_form_error : '' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+			<div id="ran-booster-webhook-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error tabindex="-1"<?php echo $has_top_webhook_error ? ' role="alert"' : ' hidden'; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><?php echo esc_html( $has_top_webhook_error ? $webhook_form_error : '' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
 			<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-save-secrets' ); ?>
 			<input type="hidden" name="ran_booster[action]" value="save-webhook-profile">
+			<input type="hidden" name="ran_booster[form_source]" value="webhook_editor">
 			<input type="hidden" name="ran_booster[provider]" value="<?php echo esc_attr( $provider['code'] ); ?>">
 			<input type="hidden" name="ran_booster[id]" value="<?php echo esc_attr( $webhook_form_id ); ?>">
 			<div class="ran-booster-credential-modal__field">
@@ -385,7 +508,7 @@ if ( $has_webhook_settings && ! $credentials_read_only ) {
 			</div>
 			<div class="ran-booster-credential-modal__field ran-booster-webhook-target-field"<?php echo $webhook_show_target ? '' : ' hidden'; ?>>
 				<label><span class="ran-booster-webhook-target-label"><?php esc_html_e( 'Target (required)', 'ran-booster' ); ?></span>
-					<select id="ran-booster-webhook-target" name="ran_booster[target]" class="regular-text" data-webhook-target data-error-target="ran-booster-webhook-target-error" aria-describedby="<?php echo esc_attr( $webhook_target_described ); ?>"<?php echo '' !== $webhook_target_error ? ' aria-invalid="true"' : ''; ?><?php echo 'target' === $webhook_first_error_field ? ' autofocus' : ''; ?>>
+					<select id="ran-booster-webhook-target" name="ran_booster[target]" class="regular-text" data-webhook-target data-error-target="ran-booster-webhook-target-error" aria-describedby="<?php echo esc_attr( $webhook_target_described ); ?>"<?php echo $webhook_target_required ? ' required' : ''; ?><?php echo '' !== $webhook_target_error ? ' aria-invalid="true"' : ''; ?><?php echo 'target' === $webhook_first_error_field ? ' autofocus' : ''; ?>>
 						<optgroup label="<?php esc_attr_e( 'Managed owners', 'ran-booster' ); ?>" data-webhook-target-options="owner">
 							<option value="" disabled<?php echo '' === $webhook_normalized_target ? ' selected' : ''; ?>><?php echo esc_html( empty( $managed_repositories['owners'] ) ? __( 'No managed owners available', 'ran-booster' ) : __( 'Choose a managed owner', 'ran-booster' ) ); ?></option>
 							<?php
@@ -432,6 +555,14 @@ if ( $has_webhook_settings && ! $credentials_read_only ) {
 				<?php $render_validity_indicator( 'ran-booster-webhook-target-error', 'target', $webhook_target_error ); ?>
 				<span id="ran-booster-webhook-target-help" class="description ran-booster-webhook-target-help"><?php echo esc_html( $webhook_target_help ); ?></span>
 			</div>
+			<?php if ( array() !== $webhook_profiles ) { ?>
+			<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-webhook-in-use-warning data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"<?php echo $webhook_form_in_use ? '' : ' hidden'; ?>>
+				<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+					<p><?php echo esc_html( $webhook_in_use_warning ); ?></p>
+				</div>
+				<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
+			</div>
+			<?php } ?>
 			<div class="ran-booster-credential-modal__field ran-booster-portability__password-primary" data-webhook-secret-tools data-copy-value-tools>
 				<label for="ran-booster-webhook-secret"><?php esc_html_e( 'Webhook secret', 'ran-booster' ); ?></label>
 				<?php
@@ -448,8 +579,11 @@ if ( $has_webhook_settings && ! $credentials_read_only ) {
 				ob_start();
 				require __DIR__ . '/secret-field.php';
 				$webhook_secret_field_html = (string) ob_get_clean();
-				if ( '' !== $webhook_secret_error ) {
-					$webhook_secret_extra      = ' aria-invalid="true"' . ( 'secret' === $webhook_first_error_field ? ' autofocus' : '' );
+				$webhook_secret_extra      = ( '' === $webhook_form_id ? ' required' : '' )
+					. ( '' !== $webhook_secret_error
+						? ' aria-invalid="true"' . ( 'secret' === $webhook_first_error_field ? ' autofocus' : '' )
+						: '' );
+				if ( '' !== $webhook_secret_extra ) {
 					$webhook_secret_field_html = (string) preg_replace(
 						'/<input\b([^>]*)>/',
 						'<input$1' . $webhook_secret_extra . '>',
@@ -457,7 +591,7 @@ if ( $has_webhook_settings && ! $credentials_read_only ) {
 						1
 					);
 				}
-				echo $webhook_secret_field_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Rendered and escaped by secret-field.php; only static ARIA/focus attributes are appended on server-side error.
+				echo $webhook_secret_field_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Rendered and escaped by secret-field.php; only static required/ARIA/focus attributes are appended.
 				?>
 				<?php $render_validity_indicator( 'ran-booster-webhook-secret-error', 'secret', $webhook_secret_error ); ?>
 				<span id="ran-booster-webhook-secret-guidance" class="description ran-booster-secret-help ran-booster-portability__password-guidance"><strong><?php esc_html_e( 'Copy the secret before saving.', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Paste the same value into the Git provider webhook. Booster will not reveal a saved secret again, and saving it here does not create or verify the remote webhook. On edit, leave the field unchanged to retain the saved secret.', 'ran-booster' ); ?></span>

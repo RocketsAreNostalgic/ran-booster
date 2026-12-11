@@ -442,7 +442,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 
 	#[DataProvider( 'diagnostic_failures' )]
 	public function test_a_diagnostic_failure_still_shows_its_message_and_help( string $code, string $message, string $action ): void {
-		require_once __DIR__ . '/../../Support/NoticeIconGlobalWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$display = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
 		ob_start();
 		$display->render_operation_notice( $code, false );
@@ -978,7 +978,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_managed_browser_uses_saved_identity_and_keeps_word_press_as_installer(): void {
 		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once __DIR__ . '/../../Support/PackageViewWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$tracking                       = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
 		$tracking->candidate_list       = new RepositoryReleaseCandidateList(
 			array(
@@ -1051,7 +1051,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_managed_browser_allows_older_releases_for_manual_packages_on_production_without_settings_link(): void {
 		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once __DIR__ . '/../../Support/PackageViewWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$render                                       = static function ( string $policy ): string {
 			$controls = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', deployment_policy: $policy ) ) );
@@ -1108,7 +1108,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$chosen = $result['data']['chosen_install'];
 		self::assertSame( str_repeat( 'a', 64 ), $chosen['artifact_sha256'] );
 		self::assertArrayHasKey( '_wpnonce', $chosen );
-		require_once __DIR__ . '/../../WordPress/ReadOnlyCheckWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_read_only_check'] = array(
 			'calls'  => array(),
 			'answer' => array(
@@ -1182,7 +1182,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_chosen_install_nonces_accept_both_valid_ticks_and_reject_invalid_nonces( int $tick ): void {
 		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once __DIR__ . '/../../WordPress/ReadOnlyCheckWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_release_management_test_nonce_age'] = $tick;
 		$tracking                       = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
 		$tracking->candidate_inspection = new ReleaseTrackingPreflight( ReleaseTrackingPreflight::READY, 'example-plugin', '1.0.0', release_tag: 'v1.0.0', release_identity: '42', artifact_identity: 'asset42', artifact_sha256: str_repeat( 'a', 64 ) );
@@ -1222,7 +1222,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_manual_package_can_install_an_older_stable_release_on_production(): void {
 		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once __DIR__ . '/../../WordPress/ReadOnlyCheckWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$tracking                                     = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', installed_version: '1.0.1' ) );
 		$tracking->candidate_inspection               = new ReleaseTrackingPreflight( ReleaseTrackingPreflight::READY, 'example-plugin', '1.0.0', release_tag: 'v1.0.0', release_identity: '42', artifact_identity: 'asset42', artifact_sha256: str_repeat( 'a', 64 ) );
@@ -1515,7 +1515,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_native_update_renders_an_authorized_target_and_nonce_without_picker_activity( string $type, string $identifier, string $route, string $nonce_action, array $required_capabilities ): void {
 		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once __DIR__ . '/../../Support/PackageViewWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$transient = 'plugin' === $type ? 'update_plugins' : 'update_themes';
 		$entry     = array(
 			$type         => $identifier,
@@ -1606,7 +1606,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_repository_block_suppresses_cached_offer_in_package_operations_and_release_track( string $type, string $identifier, string $failure_code, string $heading ): void {
 		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once __DIR__ . '/../../Support/PackageViewWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$transient = 'plugin' === $type ? 'update_plugins' : 'update_themes';
 		$entry     = array(
 			$type         => $identifier,
@@ -2522,7 +2522,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	}
 
 	#[DataProvider( 'unpaired_installed_failures' )]
-	public function test_an_installed_failure_the_eligibility_check_does_not_state_keeps_the_generic_sentence( string $eligibility_code, string $failure_code ): void {
+	public function test_an_installed_failure_the_eligibility_check_does_not_state_uses_its_actionable_bucket( string $eligibility_code, string $failure_code, string $expected_sentence, string $expected_docs_anchor ): void {
 		$generic = 'Published release status needs attention.';
 		$package = new PackageProjection( 'release_asset' );
 		$status  = ReleaseManagementFixture::status( 'release_asset', eligibility_code: $eligibility_code, failure_code: $failure_code );
@@ -2532,18 +2532,112 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$rows = ( new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay() )->present_management( array( $package->identifier() => array() ), 'plugin', array( $package ), array( $package->identifier() => $status ) );
 
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-release-status-notice' ) );
-		self::assertStringContainsString( $generic, $html );
+		self::assertStringContainsString( $expected_sentence, $html );
+		self::assertStringNotContainsString( $generic, $html );
 		self::assertStringContainsString( 'Why this happened and how to fix it', $html );
-		self::assertSame( $generic, $rows[ $package->identifier() ]['status'] );
+		self::assertStringContainsString( 'tab=documentation#' . $expected_docs_anchor, $html );
+		self::assertSame( $expected_sentence, $rows[ $package->identifier() ]['status'] );
 	}
 
-	/** @return array<string,array{string,string}> */
+	/** @return array<string,array{string,string,string,string}> */
 	public static function unpaired_installed_failures(): array {
 		return array(
-			'eligible package'          => array( 'eligible', 'github_updater_installed_header_missing' ),
-			'unreadable installed file' => array( 'missing_update_uri', 'github_updater_installed_file_unreadable' ),
-			'other eligibility code'    => array( 'mismatched_update_uri', 'github_updater_installed_header_missing' ),
+			'eligible package'          => array( 'eligible', 'github_updater_installed_header_missing', 'The installed plugin or theme is missing a required header (such as Version or Update URI).', 'ran-booster-release-requirements' ),
+			'unreadable installed file' => array( 'missing_update_uri', 'github_updater_installed_file_unreadable', 'The installed package files or folder layout do not meet WordPress release-update requirements.', 'ran-booster-package-requirements' ),
+			'other eligibility code'    => array( 'mismatched_update_uri', 'github_updater_installed_header_missing', 'The installed plugin or theme is missing a required header (such as Version or Update URI).', 'ran-booster-release-requirements' ),
 		);
+	}
+
+	public function test_release_managed_package_shows_exact_update_uri_header_line_for_missing_or_mismatched_header(): void {
+		foreach ( array(
+			'plugin' => 'main plugin file header',
+			'theme'  => 'style.css in the theme header',
+		) as $type => $file_hint ) {
+			$package = new PackageProjection( 'release_asset', $type );
+			$status  = ReleaseManagementFixture::status( 'release_asset', eligibility_code: 'missing_update_uri', failure_code: 'github_updater_installed_header_missing' );
+			ob_start();
+			( new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay() )->render_settings( $package, $status, $package->settings_url() );
+			$html = (string) ob_get_clean();
+
+			self::assertStringContainsString( 'Add this exact header, deploy the corrected package, then check again:', $html, $type );
+			self::assertStringContainsString( $file_hint, $html, $type );
+			self::assertStringContainsString( 'Update URI: https://github.com/example/example', $html, $type );
+			self::assertStringContainsString( 'Copy Update URI header', $html, $type );
+
+			// When Update URI is valid (eligible) and Version or another header is missing, do not show the Update URI copy box.
+			$missing_version_status = ReleaseManagementFixture::status( 'release_asset', eligibility_code: 'eligible', failure_code: 'github_updater_installed_header_missing' );
+			ob_start();
+			( new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay() )->render_settings( $package, $missing_version_status, $package->settings_url() );
+			$missing_version_html = (string) ob_get_clean();
+
+			self::assertStringNotContainsString( 'Copy Update URI header', $missing_version_html, $type );
+			self::assertStringNotContainsString( 'ran-booster-release-remediation', $missing_version_html, $type );
+			self::assertStringContainsString( 'missing a required header (such as Version or Update URI)', $missing_version_html, $type );
+			self::assertStringContainsString( 'Version and Update URI header', $missing_version_html, $type );
+		}
+	}
+
+	public function test_every_github_updater_code_maps_to_an_actionable_bucket_with_docs_link(): void {
+		$generic = 'Published release status needs attention.';
+		$codes   = array(
+			'github_updater_declaration_invalid'           => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_provider_code_invalid'         => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_repository_locator_invalid'    => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_repository_identity_invalid'   => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_release_channel_invalid'       => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_update_policy_invalid'         => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_credential_resolver_invalid'   => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_maximum_artifact_bytes_invalid' => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_installed_file_invalid'        => array( 'ran-booster-package-requirements', 'logging' ),
+			'github_updater_installed_file_missing'        => array( 'ran-booster-package-requirements', 'logging' ),
+			'github_updater_installed_file_unreadable'     => array( 'ran-booster-package-requirements', 'logging' ),
+			'github_updater_installed_file_not_regular'    => array( 'ran-booster-package-requirements', 'logging' ),
+			'github_updater_installed_file_symlink'        => array( 'ran-booster-package-requirements', 'logging' ),
+			'github_updater_installed_file_outside_root'   => array( 'ran-booster-package-requirements', 'logging' ),
+			'github_updater_installed_file_root_ambiguous' => array( 'ran-booster-package-requirements', 'logging' ),
+			'github_updater_installed_file_changed'        => array( 'ran-booster-package-requirements', 'logging' ),
+			'github_updater_plugin_root_level_unsupported' => array( 'ran-booster-package-requirements', 'logging' ),
+			'github_updater_theme_header_file_invalid'     => array( 'ran-booster-package-requirements', 'logging' ),
+			'github_updater_theme_nested_identity_unsupported' => array( 'ran-booster-package-requirements', 'logging' ),
+			'github_updater_installed_header_missing'      => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_installed_header_ambiguous'    => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_installed_header_invalid'      => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_installed_update_uri_mismatch' => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_installed_requirement_incompatible' => array( 'ran-booster-requirements', 'installation' ),
+			'github_updater_unsupported_provider'          => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_target_declaration_conflict'   => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_target_composition_failed'     => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_activation_boundary_missed'    => array( 'ran-booster-release-runtime', 'installation' ),
+			'github_updater_runtime_environment_invalid'   => array( 'ran-booster-release-runtime', 'installation' ),
+			'github_updater_runtime_selection_inactive'    => array( 'ran-booster-release-runtime', 'installation' ),
+			'github_updater_runtime_load_failed'           => array( 'ran-booster-release-runtime', 'installation' ),
+			'github_updater_runtime_handoff_invalid'       => array( 'ran-booster-release-runtime', 'installation' ),
+			'github_updater_protocol_conflict_inactive'    => array( 'ran-booster-release-runtime', 'installation' ),
+			'github_updater_status_unavailable'            => array( 'ran-booster-release-runtime', 'installation' ),
+			'github_updater_release_incompatible'          => array( 'ran-booster-release-requirements', 'logging' ),
+		);
+
+		$display = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
+		$package = new PackageProjection( 'release_asset' );
+		$unique  = array();
+		foreach ( $codes as $code => [$anchor, $panel] ) {
+			$status = ReleaseManagementFixture::status( 'release_asset', eligibility_code: 'eligible', failure_code: $code );
+			ob_start();
+			$display->render_settings( $package, $status, $package->settings_url() );
+			$html = (string) ob_get_clean();
+			$rows = $display->present_management( array( $package->identifier() => array() ), 'plugin', array( $package ), array( $package->identifier() => $status ) );
+
+			self::assertNotSame( $generic, $rows[ $package->identifier() ]['status'], $code );
+			self::assertStringNotContainsString( $generic, $html, $code );
+			self::assertStringNotContainsString( 'Ask the site administrator', $html, $code );
+			self::assertStringContainsString( 'tab=documentation#' . $anchor, $html, $code );
+			self::assertStringContainsString( 'tab=troubleshooting&amp;panel=' . $panel, $html, $code );
+			self::assertStringContainsString( '<code>' . $code . '</code>', $html, $code );
+			$unique[ $rows[ $package->identifier() ]['status'] ] = true;
+		}
+		// 9 distinct short messages across the 8 buckets (header bucket distinguishes missing required headers vs mismatched Update URI).
+		self::assertGreaterThanOrEqual( 6, count( $unique ) );
+		self::assertLessThanOrEqual( 9, count( $unique ) );
 	}
 
 	public function test_manual_and_automatic_packages_keep_the_up_to_date_wording(): void {
@@ -2776,6 +2870,49 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		}
 
 		self::assertStringStartsWith( 'https://example.test/wp-admin/', (string) $GLOBALS['ran_booster_release_management_test_redirect'] );
+	}
+
+	public function test_expired_admin_post_nonce_returns_htmx_session_expiry_after_capability_check(): void {
+		$controls            = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) ) );
+		$request             = $this->request( 'refresh' );
+		$request['_wpnonce'] = 'expired-nonce';
+
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		try {
+			// Capability refusal still wins over an expired nonce on HTMX requests.
+			$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array( 'update_plugins' );
+			$denied_url = $controls->process_admin_post_request( 'refresh', $request );
+			self::assertSame( 'forbidden', $this->query_of( $denied_url )['ran_booster_release_result'] ?? null );
+
+			// With capability held, an expired HTMX request emits the scoped 422 session-expiry notice.
+			$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array();
+			$captured = null;
+			\RAN\Admin\Component\NonceField::with_htmx_expired_responder(
+				static function ( string $message, ?string $region ) use ( &$captured ): never {
+					$captured = array( $message, $region );
+					throw new \RuntimeException( 'htmx-expired' );
+				},
+				static function () use ( $controls, $request ): void {
+					try {
+						$controls->process_admin_post_request( 'refresh', $request );
+						self::fail( 'Expected expired HTMX release admin-post nonce to trigger scoped refusal.' );
+					} catch ( \RuntimeException $exception ) {
+						self::assertSame( 'htmx-expired', $exception->getMessage() );
+					}
+				}
+			);
+			self::assertSame(
+				array( 'Your session expired. Reload the page and try again.', 'ran-booster-package-mutation-error' ),
+				$captured
+			);
+		} finally {
+			unset( $_SERVER['HTTP_HX_REQUEST'] );
+			$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array();
+		}
+
+		// Native non-HTMX submission retains its invalid_request redirect.
+		$native_url = $controls->process_admin_post_request( 'refresh', $request );
+		self::assertSame( 'invalid_request', $this->query_of( $native_url )['ran_booster_release_result'] ?? null );
 	}
 
 	public function test_invalid_nonce_revision_and_capability_fail_before_mutation(): void {
@@ -4145,7 +4282,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_a_later_failed_check_overrides_a_cached_update_offer(): void {
 		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once __DIR__ . '/../../Support/PackageViewWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_test_site_transients']['update_plugins'] = (object) array(
 			'response' => array(
 				'example/example.php' => (object) array(
@@ -4972,7 +5109,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_preview_track_switch_stays_available_on_production_without_site_gate(): void {
 		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once __DIR__ . '/../../Support/PackageViewWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 
 		$render = static function ( string $channel = 'stable' ): string {
@@ -5267,7 +5404,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_releases_changed_repository_disables_review_update_and_switch_to_branch_while_keeping_check_now_enabled(): void {
 		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once __DIR__ . '/../../Support/PackageViewWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_test_site_transients']['update_plugins'] = (object) array(
 			'response' => array(
 				'example/example.php' => (object) array(
@@ -5856,8 +5993,8 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_switch_to_manual_chosen_install_saves_policy_and_reports_outcomes_and_refusals( string $type, string $identifier ): void {
 		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once __DIR__ . '/../../WordPress/ReadOnlyCheckWordPressFunctions.php';
-		require_once __DIR__ . '/../../Support/PackageViewWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 
 		$success_answer = array(
 			'status'               => 'installed',
@@ -6185,5 +6322,73 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			$candidates
 		);
 		self::assertStringNotContainsString( 'Older releases need Updates set to Manual.', (string) ob_get_clean() );
+	}
+
+	public function test_working_copy_disables_review_and_switches_while_keeping_check_now_enabled(): void {
+		$display  = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
+		$reason   = \RAN\Admin\PackagePagePresenter::working_copy_disabled_reason();
+		$notice   = 'ran-booster-working-copy-reason';
+		$rel_pkg  = new PackageProjection( 'release_asset', 'plugin' );
+		$rel_stat = ReleaseManagementFixture::status( 'release_asset', 'plugin', deployment_policy: 'manual', installed_version: '1.0.0' );
+		$nonces   = array(
+			'change_channel'    => 'change-channel-nonce',
+			'refresh'           => 'refresh-nonce',
+			'return_to_branch'  => 'return-branch-nonce',
+			'return_preflight'  => 'return-preflight-nonce',
+			'list_candidates'   => 'list-nonce',
+			'inspect_candidate' => 'inspect-nonce',
+			'enable'            => 'enable-nonce',
+		);
+
+		ob_start();
+		$display->render_settings(
+			$rel_pkg,
+			$rel_stat,
+			$rel_pkg->settings_url(),
+			'stable',
+			$nonces,
+			working_copy_blocked: true,
+			working_copy_notice_id: $notice
+		);
+		$rel_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-ran-booster-working-copy-switch="branch"', $rel_html );
+		self::assertMatchesRegularExpression( '/<button\s+type="button"\s+id="ran-booster-switch-to-branch"\s+class="ran-booster-switch-disclosure__disabled-trigger"\s+disabled="disabled"\s+aria-disabled="true"\s+aria-describedby="' . preg_quote( $notice, '/' ) . '"\s+title="' . preg_quote( $reason, '/' ) . '"\s+data-ran-booster-working-copy="1"/s', $rel_html );
+		self::assertStringNotContainsString( 'data-ran-booster-ui-disclosure="package-switch-to-branch"', $rel_html );
+		self::assertStringNotContainsString( '<details id="ran-booster-switch-to-branch"', $rel_html );
+		self::assertStringNotContainsString( 'data-ran-booster-use-branch', $rel_html );
+		self::assertMatchesRegularExpression( '/<button type="submit" id="ran-booster-release-readiness-check"[^>]*aria-disabled="false"/', $rel_html );
+		self::assertDoesNotMatchRegularExpression( '/<button type="submit" id="ran-booster-release-readiness-check"[^>]*\sdisabled(?:=|\s|>)/', $rel_html );
+
+		ob_start();
+		$display->render_update_source_actions( $rel_stat, false, true, 'plugin', false, '', true, $notice );
+		$footer_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'disabled="disabled"', $footer_html );
+		self::assertStringContainsString( 'data-ran-booster-working-copy="1"', $footer_html );
+		self::assertStringContainsString( 'aria-describedby="' . $notice . '"', $footer_html );
+		self::assertStringContainsString( 'title="' . $reason . '"', $footer_html );
+		self::assertStringContainsString( 'data-ran-booster-review-available="0"', $footer_html );
+
+		$branch_pkg  = new PackageProjection( 'branch', 'plugin' );
+		$branch_stat = ReleaseManagementFixture::status( 'branch', 'plugin', deployment_policy: 'manual', installed_version: '1.0.0' );
+		ob_start();
+		$display->render_settings(
+			$branch_pkg,
+			$branch_stat,
+			$branch_pkg->settings_url(),
+			'stable',
+			$nonces,
+			working_copy_blocked: true,
+			working_copy_notice_id: $notice
+		);
+		$branch_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-ran-booster-working-copy-switch="releases"', $branch_html );
+		self::assertMatchesRegularExpression( '/<button\s+type="button"\s+id="ran-booster-switch-to-releases"\s+class="ran-booster-switch-disclosure__disabled-trigger"\s+disabled="disabled"\s+aria-disabled="true"\s+aria-describedby="' . preg_quote( $notice, '/' ) . '"\s+title="' . preg_quote( $reason, '/' ) . '"\s+data-ran-booster-working-copy="1"/s', $branch_html );
+		self::assertStringNotContainsString( 'data-ran-booster-ui-disclosure="package-switch-to-releases"', $branch_html );
+		self::assertStringNotContainsString( '<details id="ran-booster-switch-to-releases"', $branch_html );
+		self::assertStringNotContainsString( '<summary', $branch_html );
+		self::assertStringNotContainsString( 'data-ran-booster-use-releases', $branch_html );
 	}
 }

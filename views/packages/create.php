@@ -297,7 +297,7 @@ $managed_package_url        = '' === $managed_package_identifier
 			<div class="notice notice-info inline is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-development-safety data-ran-booster-notice-state="<?php echo esc_attr( \RAN\Admin\DevelopmentSafetyNoticeController::INSTALL_NOTICE_STATE ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info">
 				<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'Local development detected', 'ran-booster' ); ?></div>
 				<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-					<p><?php esc_html_e( 'Booster can still download and replace managed plugins and themes on this site. Disable updates for packages you’re editing.', 'ran-booster' ); ?></p>
+					<p><?php esc_html_e( 'Booster never overwrites a folder under version control. Set Updates to Disabled for other packages you edit.', 'ran-booster' ); ?></p>
 				</div>
 				<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>
 					<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="<?php echo esc_url( $admin_url . '?page=ran-booster&tab=documentation#ran-booster-file-protection' ); ?>"><?php esc_html_e( 'Learn about local development', 'ran-booster' ); ?></a>

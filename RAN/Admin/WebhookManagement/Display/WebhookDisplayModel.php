@@ -185,24 +185,13 @@ final class WebhookDisplayModel {
 		if ( ! $has_wp_date || ! $has_get_option ) {
 			return $iso;
 		}
-		try {
-			$timestamp = ( new \DateTimeImmutable( $trimmed, new \DateTimeZone( 'UTC' ) ) )->getTimestamp();
-		} catch ( \Throwable ) {
-			return $iso;
-		}
-		$date_format = get_option( 'date_format' );
-		$time_format = get_option( 'time_format' );
-		$format      = trim(
-			( is_string( $date_format ) ? trim( $date_format ) : '' )
-			. ' '
-			. ( is_string( $time_format ) ? trim( $time_format ) : '' )
-		);
-		if ( '' === $format ) {
-			return $iso;
-		}
-		$formatted = wp_date( $format, $timestamp );
 
-		return is_string( $formatted ) && '' !== $formatted ? $formatted : $iso;
+		return \RAN\Admin\PackageStatusProjection::format_site_datetime(
+			$trimmed,
+			static fn ( string $format, int $timestamp ): string|false => wp_date( $format, $timestamp ),
+			static fn ( string $option ): mixed => get_option( $option ),
+			false
+		);
 	}
 
 	/** Shared muted state line for a Releases-only repository with no webhook or secret to clean up. */
@@ -229,6 +218,29 @@ final class WebhookDisplayModel {
 		}
 
 		return __( 'No signed delivery recorded yet. Set up or Validate to test delivery.', 'ran-booster' );
+	}
+
+	/** Shared escaped delivery-state HTML for the Push-to-Deploy card with `<time datetime>` around the timestamp. */
+	public static function state_line_html( bool $has_branch_consumer, ?string $verified_at ): string {
+		if ( null !== $verified_at ) {
+			$has_wp_date    = function_exists( __NAMESPACE__ . '\\wp_date' ) || function_exists( 'wp_date' );
+			$has_get_option = function_exists( __NAMESPACE__ . '\\get_option' ) || function_exists( 'get_option' );
+			$time_html      = \RAN\Admin\PackageStatusProjection::site_time_html(
+				$verified_at,
+				'',
+				$has_wp_date ? static fn ( string $format, int $timestamp ): string|false => wp_date( $format, $timestamp ) : null,
+				$has_get_option ? static fn ( string $option ): mixed => get_option( $option ) : null,
+				false
+			);
+
+			return sprintf(
+				/* translators: %s: formatted date and time of the most recent verified signed webhook delivery. */
+				esc_html__( 'Signed delivery received; last verified on %s.', 'ran-booster' ),
+				$time_html
+			);
+		}
+
+		return esc_html( self::state_line( $has_branch_consumer, null ) );
 	}
 
 	/**

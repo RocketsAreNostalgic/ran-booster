@@ -10,7 +10,6 @@ use RAN\Logging\TemporaryDebugCapture;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\Troubleshooting\SupportReport;
 
-require_once __DIR__ . '/LoggingWordPressFunctions.php';
 
 final class FailureSinkPrivacyTest extends TestCase {
 	public function test_real_capture_and_support_projection_keep_their_distinct_boundaries(): void {

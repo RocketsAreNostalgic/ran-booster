@@ -14,119 +14,104 @@ require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
 
 final class RepositoryBranchCheckEvidenceStoreTest extends TestCase {
 
-	public function test_native_mutation_lock_preserves_structural_connections_and_sql_failures(): void {
+	public function test_native_cas_persists_without_advisory_locks_and_rejects_unusable_or_failing_databases(): void {
 		$original = $GLOBALS['wpdb'] ?? null;
 		try {
 			$database = new class() {
 				public string $options    = 'wp_options';
 				public string $last_error = '';
-				/** @var list<array{string, string}> */
-				public array $queries      = array();
-				public mixed $result       = '1';
-				public bool $release_fails = false;
-				/** @return array{string, string} */
-				public function prepare( string $query, string $name ): array {
-					return array( $query, $name );
+				public ?string $stored    = null;
+				/** @var list<string> */
+				public array $queries    = array();
+				public bool $fail_writes = false;
+
+				/** @return array{string, list<mixed>} */
+				public function prepare( string $query, mixed ...$args ): array {
+					return array( $query, array_values( $args ) );
 				}
-				/** @param array{string, string} $query */
-				public function get_var( array $query ): mixed {
-					$this->queries[] = $query;
-					return $this->release_fails && str_contains( $query[0], 'RELEASE_LOCK' ) ? null : $this->result;
+
+				/** @param array{string, list<mixed>} $prepared */
+				public function query( array $prepared ): int|false {
+					[$sql, $args]    = $prepared;
+					$this->queries[] = $sql;
+					if ( $this->fail_writes ) {
+						$this->last_error = 'SQL failure';
+						return false;
+					}
+					if ( str_starts_with( $sql, 'INSERT IGNORE' ) ) {
+						if ( null !== $this->stored ) {
+							return 0;
+						}
+						$this->stored = is_string( $args[2] ?? null ) ? $args[2] : null;
+						return 1;
+					}
+					if ( str_starts_with( $sql, 'UPDATE' ) ) {
+						if ( ( $args[3] ?? null ) !== $this->stored ) {
+							return 0;
+						}
+						$this->stored = is_string( $args[1] ?? null ) ? $args[1] : null;
+						return 1;
+					}
+					return 0;
 				}
 			};
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Install or restore the isolated test-owned database connection for the real advisory lock.
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated SQLite-compatible database double without GET_LOCK.
 			$GLOBALS['wpdb'] = $database;
-			$store           = new NativeBranchEvidenceOptionStore();
+			$store           = new NativeBranchEvidenceOptionStore( $database );
 			$store->bump_provider_generation( 'gh' );
-			self::assertSame( 1, $store->records['generation'] );
-			self::assertSame( 'SELECT GET_LOCK(%s, 5)', $database->queries[0][0] );
-			self::assertSame( 'SELECT RELEASE_LOCK(%s)', $database->queries[1][0] );
-			self::assertSame( $database->queries[0][1], $database->queries[1][1] );
-			foreach ( array( null, '0', '1' ) as $result ) {
-				$database->result     = $result;
-				$database->last_error = '1' === $result ? 'SQL failure' : '';
-				try {
-					$store->bump_provider_generation( 'gh' );
-					self::fail( 'A failed SQL acquisition must not mutate evidence.' );
-				} catch ( \RuntimeException $failure ) {
-					self::assertSame( 'Booster could not coordinate repository branch check evidence.', $failure->getMessage() );
-				}
-				self::assertSame( 1, $store->records['generation'] );
-				self::assertFalse( $store->release_for_test() );
+			self::assertSame( 1, $store->current_generation() );
+			$store->bump_profile_generation( 'gh', 'profile-a' );
+			self::assertSame( 2, $store->current_generation() );
+			self::assertStringContainsString( "INSERT IGNORE INTO %i (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $database->queries[0] );
+			self::assertStringContainsString( "UPDATE %i SET option_value = %s, autoload = 'no' WHERE option_name = %s AND CAST(option_value AS BINARY) = CAST(%s AS BINARY)", $database->queries[1] );
+			foreach ( $database->queries as $sql ) {
+				self::assertStringNotContainsString( 'GET_LOCK', $sql );
+				self::assertStringNotContainsString( 'RELEASE_LOCK', $sql );
 			}
-			$database->result        = '1';
-			$database->last_error    = '';
-			$database->release_fails = true;
+
+			$database->fail_writes = true;
 			try {
 				$store->bump_provider_generation( 'gh' );
-				self::fail( 'Failed release must not claim successful coordination.' );
+				self::fail( 'Failed CAS writes must throw after exhausting retries.' );
 			} catch ( \RuntimeException $failure ) {
-				self::assertSame( 'Booster could not release the repository branch check evidence lock.', $failure->getMessage() );
+				self::assertSame( 'Booster could not save repository branch check evidence.', $failure->getMessage() );
 			}
-			self::assertSame( 2, $store->records['generation'] );
-		} finally {
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Install or restore the isolated test-owned database connection for the real advisory lock.
-			$GLOBALS['wpdb'] = $original;
-		}
-	}
 
-	public function test_unusable_database_never_claims_acquisition_or_release(): void {
-		$original = $GLOBALS['wpdb'] ?? null;
-		try {
-			foreach ( array( null, new \stdClass(), new class() { public function prepare(): void {} } ) as $database ) {
-				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Install or restore the isolated test-owned database connection for the real advisory lock.
-				$GLOBALS['wpdb'] = $database;
-				$store           = new NativeBranchEvidenceOptionStore();
-				self::assertFalse( $store->release_for_test() );
+			foreach ( array( null, new \stdClass(), new class() { public function prepare(): void {} } ) as $broken ) {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Verify unusable database connections fail closed.
+				$GLOBALS['wpdb'] = $broken;
 				try {
 					$store->bump_profile_generation( 'gh', 'profile-a' );
-					self::fail( 'Missing host locking cannot report successful mutation.' );
+					self::fail( 'Unusable database must not report successful mutation.' );
 				} catch ( \RuntimeException $failure ) {
-					self::assertSame( 'Booster could not coordinate repository branch check evidence.', $failure->getMessage() );
+					self::assertSame( 'Booster could not save repository branch check evidence.', $failure->getMessage() );
 				}
-				self::assertSame( array(), $store->records );
 			}
 		} finally {
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Install or restore the isolated test-owned database connection for the real advisory lock.
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore test database connection.
 			$GLOBALS['wpdb'] = $original;
 		}
 	}
 
-	public function test_failed_write_uses_readback_and_always_releases_the_lock(): void {
-		$released = 0;
-		$store    = new class( $released ) extends RepositoryBranchCheckEvidenceStore {
-			/** @var array<string, mixed> */
-			public array $records      = array();
-			public bool $write_matches = false;
-			public function __construct( public int &$released ) {}
-			protected function read_option(): array {
-				return $this->records;
-			}
-			protected function write_option( array $records ): bool {
-				if ( $this->write_matches ) {
-					$this->records = $records;
-				}
-				return false;
-			}
-			protected function acquire_mutation_lock(): bool {
-				return true;
-			}
-			protected function release_mutation_lock(): bool {
-				++$this->released;
-				return true;
-			}
+	public function test_cas_retries_on_contention_and_throws_when_retries_are_exhausted(): void {
+		$store               = new InMemoryRepositoryBranchCheckEvidenceStore();
+		$store->before_write = static function () use ( $store ): void {
+			$store->records = array(
+				'records'    => array(),
+				'generation' => 5,
+			);
 		};
+		$store->bump_provider_generation( 'gh' );
+		self::assertSame( 6, $store->records['generation'] );
+
+		$store->fail_writes = true;
 		try {
 			$store->bump_provider_generation( 'gh' );
-			self::fail( 'Different readback must reject a failed write.' );
+			self::fail( 'Exhausted CAS retries must throw.' );
 		} catch ( \RuntimeException $failure ) {
 			self::assertSame( 'Booster could not save repository branch check evidence.', $failure->getMessage() );
 		}
-		self::assertSame( 1, $released );
-		$store->write_matches = true;
-		$store->bump_provider_generation( 'gh' );
-		self::assertSame( 1, $store->records['generation'] );
-		self::assertSame( 2, $released );
+		self::assertSame( 6, $store->records['generation'] );
 	}
 
 	public function test_verified_evidence_is_returned_only_for_the_exact_current_target_and_profile_generation(): void {
@@ -404,45 +389,17 @@ final class RepositoryBranchCheckEvidenceStoreTest extends TestCase {
 		self::assertArrayNotHasKey( 'provider_generations', $store->records );
 	}
 
-	public function test_mutation_lock_prevents_astale_record_from_undoing_aqueued_generation_bump(): void {
-		$locked  = false;
-		$queued  = false;
-		$store   = null;
-		$acquire = static function () use ( &$locked, &$queued ): bool {
-			if ( $locked ) {
-				$queued = true;
-				return false;
-			}
-			$locked = true;
-
-			return true;
-		};
-		$release = static function () use ( &$locked, &$queued, &$store ): bool {
-			$locked = false;
-			// @phpstan-ignore instanceof.alwaysFalse, booleanAnd.alwaysFalse (This by-reference callback executes after the store is assigned below.)
-			if ( $queued && $store instanceof InMemoryRepositoryBranchCheckEvidenceStore ) {
-				$queued = false;
-				$store->bump_profile_generation( 'gh', 'profile-a' );
-			}
-
-			return true;
-		};
-		$store   = new InMemoryRepositoryBranchCheckEvidenceStore( $acquire, $release );
+	public function test_cas_prevents_a_stale_record_from_undoing_a_concurrent_generation_bump(): void {
+		$store   = new InMemoryRepositoryBranchCheckEvidenceStore();
 		$package = new BranchEvidencePackage( new ManagedRepository( 'gh', 'owner/example', '42', 'main' ) );
 		$profile = $store->profile_fingerprint_for( $package, 'profile-a' );
 		$store->begin_check( 'plugin', $package, 'profile-a' );
 		$store->after_read = static function () use ( $store ): void {
-			try {
-				$store->bump_profile_generation( 'gh', 'profile-a' );
-			} catch ( \RuntimeException $failure ) {
-				self::assertSame( 'Booster could not coordinate repository branch check evidence.', $failure->getMessage() );
-			}
+			$store->bump_profile_generation( 'gh', 'profile-a' );
 		};
 
 		$store->record( 'plugin', $package, 'profile-a', 'verified', $profile );
 
-		self::assertFalse( $locked );
-		self::assertFalse( $queued );
 		self::assertSame( 1, $store->records['generation'] );
 		self::assertNull( $store->find( 'plugin', $package, 'profile-a' ) );
 	}
@@ -472,11 +429,8 @@ final class RepositoryBranchCheckEvidenceStoreTest extends TestCase {
 		require_once __DIR__ . '/BranchEvidenceCacheWordPressFunctions.php';
 		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$store                                   = new class(new \RAN\Activity\ActivityStore( new \RAN\Tests\Support\BranchActivityConnection(), 'test_activity' )) extends RepositoryBranchCheckEvidenceStore {
-			protected function acquire_mutation_lock(): bool {
-				return true; }
-			protected function release_mutation_lock(): bool {
-				return true; }
-			protected function write_option( array $records ): bool {
+			protected function write_option( mixed $expected, array $records ): bool {
+				unset( $expected );
 				$GLOBALS['ran_booster_branch_database'][ self::OPTION_NAME ] = $records;
 				return true;
 			}
@@ -501,25 +455,21 @@ final class RepositoryBranchCheckEvidenceStoreTest extends TestCase {
 		self::assertNull( $store->find( 'plugin', $package, 'profile-a' ) );
 	}
 
-	public function test_option_lock_release_failure_reports_failure_after_the_durable_write(): void {
-		$release = true;
-		$store   = new InMemoryRepositoryBranchCheckEvidenceStore(
-			release_mutation_lock: static function () use ( &$release ): bool {
-				return $release;
-			}
-		);
+	public function test_cas_retry_resets_last_recorded_checked_at_when_concurrent_check_supersedes_nonce(): void {
+		$store   = new InMemoryRepositoryBranchCheckEvidenceStore();
 		$package = new BranchEvidencePackage( new ManagedRepository( 'gh', 'owner/example', '42', 'main' ) );
 		$store->begin_check( 'plugin', $package, 'profile-a' );
-		$release = false;
-		try {
-			$store->record( 'plugin', $package, 'profile-a', 'verified' );
-			self::fail( 'The failed lock release must be reported.' );
-		} catch ( \RuntimeException $failure ) {
-			self::assertSame( 'Booster could not release the repository branch check evidence lock.', $failure->getMessage() );
-		}
-		// The existing option mutation contract cannot roll back a completed write.
-		self::assertNotNull( $store->find( 'plugin', $package, 'profile-a' ) );
-		self::assertSame( 'incomplete', $store->database->records[1]['status'] );
+		$store->before_write = static function () use ( $store ): void {
+			$records = is_array( $store->records['records'] ?? null ) ? $store->records['records'] : array();
+			$key     = array_key_first( $records );
+			if ( null !== $key ) {
+				$records[ $key ]           = array( 'nonce' => str_repeat( 'c', 32 ) );
+				$store->records['records'] = $records;
+			}
+		};
+		$store->record( 'plugin', $package, 'profile-a', 'verified' );
+		self::assertNull( $store->last_recorded_checked_at() );
+		self::assertNull( $store->find( 'plugin', $package, 'profile-a' ) );
 	}
 
 	public function test_completion_requires_a_pre_work_capture(): void {
@@ -564,19 +514,17 @@ final class InMemoryRepositoryBranchCheckEvidenceStore extends RepositoryBranchC
 	/** @var array<string, mixed> */
 	public array $records = array();
 	public \RAN\Tests\Support\BranchActivityConnection $database;
-	public ?\Closure $after_read = null;
-	private \Closure $acquire_mutation_lock_callback;
-	private \Closure $release_mutation_lock_callback;
+	public ?\Closure $after_read   = null;
+	public ?\Closure $before_write = null;
+	public bool $fail_writes       = false;
 
-	/** @param callable(): bool|null $acquire_mutation_lock @param callable(): bool|null $release_mutation_lock */
-	public function __construct( ?callable $acquire_mutation_lock = null, ?callable $release_mutation_lock = null ) {
+	public function __construct() {
 		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		$this->database                          = new \RAN\Tests\Support\BranchActivityConnection();
 		parent::__construct( new \RAN\Activity\ActivityStore( $this->database, 'test_activity' ) );
-		$this->acquire_mutation_lock_callback = \Closure::fromCallable( $acquire_mutation_lock ?? static fn (): bool => true );
-		$this->release_mutation_lock_callback = \Closure::fromCallable( $release_mutation_lock ?? static fn (): bool => true );
 	}
 
+	/** @return array<array-key, mixed> */
 	protected function read_option(): array {
 		$records = $this->records;
 		if ( null !== $this->after_read ) {
@@ -588,17 +536,17 @@ final class InMemoryRepositoryBranchCheckEvidenceStore extends RepositoryBranchC
 		return $records;
 	}
 
-	protected function write_option( array $records ): bool {
+	protected function write_option( mixed $expected, array $records ): bool {
+		if ( null !== $this->before_write ) {
+			$callback           = $this->before_write;
+			$this->before_write = null;
+			$callback();
+		}
+		if ( $this->fail_writes || $expected !== $this->records ) {
+			return false;
+		}
 		$this->records = $records;
 		return true;
-	}
-
-	protected function acquire_mutation_lock(): bool {
-		return ( $this->acquire_mutation_lock_callback )();
-	}
-
-	protected function release_mutation_lock(): bool {
-		return ( $this->release_mutation_lock_callback )();
 	}
 }
 
@@ -620,18 +568,15 @@ final class BranchEvidencePackage extends AbstractPackage {
 	}
 }
 
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Explicit option seam retains the real structural database lock methods.
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Explicit option seam exercises the real wp_options CAS write path.
 final class NativeBranchEvidenceOptionStore extends RepositoryBranchCheckEvidenceStore {
-	/** @var array<string, mixed> */
-	public array $records = array();
-	protected function read_option(): array {
-		return $this->records;
+	public function __construct( private readonly object $database ) {
+		parent::__construct();
 	}
-	protected function write_option( array $records ): bool {
-		$this->records = $records;
-		return true;
-	}
-	public function release_for_test(): bool {
-		return $this->release_mutation_lock();
+
+	protected function read_option(): mixed {
+		$raw = property_exists( $this->database, 'stored' ) ? $this->database->stored : null;
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Decodes only this fixture-owned stored snapshot.
+		return is_string( $raw ) ? unserialize( $raw, array( 'allowed_classes' => false ) ) : null;
 	}
 }

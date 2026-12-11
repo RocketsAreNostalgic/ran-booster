@@ -68,6 +68,12 @@ final class ManagedReleaseTargetRegistrar {
 	/** @var array<string, string> Request-local lock token for an admitted Release-to-Branch return, never stored. */
 	private array $returning = array();
 
+	/** @var array<string, int> Request-local invalidation counter per package type so out-of-band mutations drop cached offer state immediately. */
+	private static array $offer_cache_versions = array();
+
+	/** @var array<string, int> Last observed invalidation counter per package type for this registrar instance. */
+	private array $offer_cache_seen = array();
+
 	/** @var array<string, list<Package>> Request-local deployment inventory cache for read-time offer suppression. */
 	private array $offer_packages = array();
 
@@ -1390,6 +1396,14 @@ final class ManagedReleaseTargetRegistrar {
 		return true === $this->status( $type, $identifier )?->active;
 	}
 
+	/** @internal Invalidate cached read-time offer suppression state after a committed package or transient mutation. */
+	public static function invalidate_cached_offers( string $type ): void {
+		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
+			return;
+		}
+		self::$offer_cache_versions[ $type ] = ( self::$offer_cache_versions[ $type ] ?? 0 ) + 1;
+	}
+
 	private function invalidate_offer_cache( ?string $type = null, ?string $identifier = null ): void {
 		if ( null === $type ) {
 			$this->offer_packages  = array();
@@ -1409,9 +1423,21 @@ final class ManagedReleaseTargetRegistrar {
 		}
 	}
 
+	/**
+	 * Remove unauthorized managed offers from one filtered update transient.
+	 *
+	 * Empty responses return immediately before loading deployment inventory.
+	 * Cached inventory and authority snapshots stay request-local and are dropped
+	 * on registrar mutations, committed release rechecks, and transient writes.
+	 */
 	private function suppress_unauthorized_offers( string $type, mixed $transient ): mixed {
 		if ( ! is_object( $transient ) || ! isset( $transient->response ) || ! is_array( $transient->response ) || array() === $transient->response ) {
 			return $transient;
+		}
+		$version = self::$offer_cache_versions[ $type ] ?? 0;
+		if ( ( $this->offer_cache_seen[ $type ] ?? -1 ) !== $version ) {
+			$this->invalidate_offer_cache( $type );
+			$this->offer_cache_seen[ $type ] = $version;
 		}
 		if ( ! array_key_exists( $type, $this->offer_packages ) ) {
 			try {

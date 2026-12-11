@@ -149,4 +149,35 @@ final class BoosterServiceCallbackTest extends TestCase {
 			$hooks
 		);
 	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_wp_cli_registers_lazy_admin_menu_and_enqueue_hooks_without_eager_resolution(): void {
+		require dirname( __DIR__ ) . '/Support/BootstrapRuntimeWordPressFunctions.php';
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WP-CLI's own runtime constant.
+		define( 'WP_CLI', true );
+		// phpcs:ignore Squiz.PHP.Eval.Discouraged -- Isolated process supplies exact non-admin WP-CLI predicates.
+		eval( 'function is_admin(): bool { return false; } function wp_doing_ajax(): bool { return false; }' );
+
+		$container = new CoreContainer();
+		$forbidden = static fn (): never => throw new RuntimeException( 'WP-CLI init() must not eagerly resolve Dashboard or hooked controllers.' );
+		foreach ( array(
+			\RAN\Dashboard::class,
+			\RAN\Dispatcher::class,
+			CredentialSelfDestructPurger::class,
+			\RAN\Admin\PackageAdminController::class,
+			\RAN\Admin\DeploymentAdminPresenter::class,
+		) as $admin_service ) {
+			$container->bind( $admin_service, $forbidden );
+		}
+
+		$GLOBALS['ran_booster_bootstrap_multisite'] = false;
+		( new Booster( $container ) )->init();
+
+		$hooks = array_column( $GLOBALS['ran_booster_bootstrap_actions'], 'hook' );
+		self::assertContains( 'admin_menu', $hooks );
+		self::assertContains( 'admin_enqueue_scripts', $hooks );
+		self::assertContains( 'admin_init', $hooks );
+		self::assertContains( 'rest_api_init', $hooks );
+	}
 }

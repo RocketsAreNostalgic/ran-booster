@@ -40,7 +40,9 @@ final class ReleaseRecheck {
 	}
 
 	private static function update_transient( string $package_type, bool $schedule_recheck, string ...$identifiers ): void {
-		$transient_name = 'plugin' === $package_type ? 'update_plugins' : 'update_themes';
+		$normalized_type = 'plugin' === $package_type ? 'plugin' : 'theme';
+		ManagedReleaseTargetRegistrar::invalidate_cached_offers( $normalized_type );
+		$transient_name = 'plugin' === $normalized_type ? 'update_plugins' : 'update_themes';
 		$targets        = array_values( array_unique( array_filter( $identifiers, static fn ( string $id ): bool => '' !== $id ) ) );
 		if ( array() === $targets ) {
 			self::delete_transient( $transient_name );

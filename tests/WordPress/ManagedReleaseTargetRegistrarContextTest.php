@@ -575,6 +575,139 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		self::assertSame( 3, $plugin_reads );
 	}
 
+	public function test_release_recheck_invalidates_offer_cache_for_both_raw_site_option_and_object_cache_paths(): void {
+		$this->load_runtime_shims( is_admin: true, doing_cron: false, doing_ajax: false );
+		$GLOBALS['ran_booster_recheck_ext_cache'] = false;
+		$GLOBALS['ran_booster_recheck_writes']    = array();
+		$GLOBALS['ran_booster_recheck_raw']       = (object) array(
+			'last_checked' => 1700000000,
+			'response'     => array(
+				'plugin-1/plugin-1.php' => (object) array( 'new_version' => '2.0.0' ),
+			),
+		);
+		// phpcs:ignore Squiz.PHP.Eval.Discouraged -- Isolated process supplies exact raw site-option and external object-cache shims for ReleaseRecheck.
+		eval(
+			'function wp_using_ext_object_cache(): bool { return true === ( $GLOBALS["ran_booster_recheck_ext_cache"] ?? false ); }'
+			. 'function get_site_option( string $option, mixed $default_value = false ): mixed { unset( $option, $default_value ); return $GLOBALS["ran_booster_recheck_raw"]; }'
+			. 'function update_site_option( string $option, mixed $value ): bool { $GLOBALS["ran_booster_recheck_writes"][] = "site_option:" . $option; $GLOBALS["ran_booster_recheck_raw"] = $value; return true; }'
+			. 'function wp_cache_get( string $key, string $group = "" ): mixed { unset( $key, $group ); return $GLOBALS["ran_booster_recheck_raw"]; }'
+			. 'function wp_cache_set( string $key, mixed $value, string $group = "", int $expire = 0 ): bool { unset( $expire ); $GLOBALS["ran_booster_recheck_writes"][] = "cache:" . $group . ":" . $key; $GLOBALS["ran_booster_recheck_raw"] = $value; return true; }'
+		);
+
+		$identifier      = 'plugin-1/plugin-1.php';
+		$active_package  = $this->stub_package( $identifier, 'plugin-1', '100001', 1, PackageSource::RELEASE_ASSET );
+		$changed_package = $this->createStub( \RAN\AbstractPackage::class );
+		$changed_package->method( 'get_adoption_token' )->willReturn( 'gh:100001:11111111-1111-4111-8111-000000000001' );
+		$changed_package->method( 'get_identifier' )->willReturn( $identifier );
+		$changed_package->method( 'get_slug' )->willReturn( 'plugin-1' );
+		$changed_package->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::MANUAL );
+		$changed_package->method( 'get_source' )->willReturn( PackageSource::RELEASE_ASSET );
+		$changed_package->method( 'get_source_revision' )->willReturn( 2 );
+		$changed_package->method( 'get_provider_code' )->willReturn( 'gh' );
+		$changed_package->method( 'get_repository' )->willReturn( new ManagedRepository( 'gh', 'owner/plugin-1', '100001', 'main' ) );
+		$changed_package->method( 'get_provider_repository_id' )->willReturn( '100001' );
+		$changed_package->method( 'get_credential_id' )->willReturn( '' );
+		$changed_package->method( 'get_private' )->willReturn( false );
+		$changed_package->method( 'get_version' )->willReturn( '1.0.0' );
+		$changed_package->method( 'get_subdirectory' )->willReturn( null );
+
+		$live            = $active_package;
+		$inventory_reads = 0;
+		$authority_reads = 0;
+		$plugin_repo     = $this->createStub( PluginRepository::class );
+		$plugin_repo->method( 'all_deployment_plugins' )->willReturnCallback(
+			static function ( ?PackageSource $source = null ) use ( &$live, &$inventory_reads, $identifier ): array {
+				if ( PackageSource::RELEASE_ASSET !== $source ) {
+					++$inventory_reads;
+				}
+				return array( $identifier => $live );
+			}
+		);
+		$plugin_repo->method( 'booster_plugin_from_file' )->willReturnCallback(
+			static function () use ( &$live, &$authority_reads ): Package {
+				++$authority_reads;
+				return $live;
+			}
+		);
+		$theme_repo = $this->createStub( ThemeRepository::class );
+		$theme_repo->method( 'all_deployment_themes' )->willReturn( array() );
+
+		$store     = new RuntimeReleaseStore(
+			array( "plugin\0" . $identifier => new ManagedReleaseConfiguration( 'plugin-1', 'plugin-1.php' ) )
+		);
+		$providers = new ProviderRegistry( array( new RuntimeReleaseProvider() ) );
+		$providers->seal();
+		$guard_db  = new class( $identifier ) {
+			public string $last_error = '';
+			public function __construct( private string $identifier ) {}
+			/** @return array<array-key, mixed> */
+			public function prepare( string $query, mixed ...$arguments ): array {
+				unset( $query );
+				return $arguments;
+			}
+			/**
+			 * @param array<array-key, mixed> $arguments
+			 * @return list<object>
+			 */
+			public function get_results( array $arguments ): array {
+				unset( $arguments );
+				return array(
+					(object) array(
+						'type'                   => '1',
+						'package'                => $this->identifier,
+						'source'                 => PackageSource::RELEASE_ASSET->value,
+						'provider'               => 'gh',
+						'provider_repository_id' => '100001',
+					),
+				);
+			}
+		};
+		$registrar = new ManagedReleaseTargetRegistrar(
+			$plugin_repo,
+			$theme_repo,
+			$store,
+			$this->createStub( WordPressUpdaterLock::class ),
+			$providers,
+			new RepositorySourceGuard( $guard_db, $this->createStub( Database::class ) )
+		);
+		$registrar->register();
+
+		// Prime the offer cache with the authorized offer.
+		$allowed = $registrar->suppress_unauthorized_plugin_offers( (object) array( 'response' => array( $identifier => (object) array( 'new_version' => '2.0.0' ) ) ) );
+		self::assertArrayHasKey( $identifier, $allowed->response );
+		self::assertSame( 1, $inventory_reads );
+		self::assertSame( 1, $authority_reads );
+
+		// 1) Release track changes and ReleaseRecheck writes via raw update_site_option() (no set_site_transient hook).
+		$live = $changed_package;
+		\RAN\WordPress\ReleaseRecheck::request( 'plugin', $identifier );
+		$after_site_option = $registrar->suppress_unauthorized_plugin_offers( (object) array( 'response' => array( $identifier => (object) array( 'new_version' => '2.0.0' ) ) ) );
+		self::assertContains( 'site_option:_site_transient_update_plugins', $GLOBALS['ran_booster_recheck_writes'] );
+		self::assertArrayNotHasKey( $identifier, $after_site_option->response, 'Stale offer must be suppressed immediately after raw update_site_option recheck.' );
+		self::assertSame( 2, $inventory_reads );
+		self::assertSame( 2, $authority_reads );
+
+		// Re-prime cache with the authorized package, then test the external object-cache (wp_cache_set) path.
+		$live = $active_package;
+		\RAN\WordPress\ReleaseRecheck::evict( 'plugin', $identifier );
+		$reallowed = $registrar->suppress_unauthorized_plugin_offers( (object) array( 'response' => array( $identifier => (object) array( 'new_version' => '2.0.0' ) ) ) );
+		self::assertArrayHasKey( $identifier, $reallowed->response );
+
+		// 2) Release track changes and ReleaseRecheck writes via wp_cache_set() (zero WordPress hooks fired).
+		$GLOBALS['ran_booster_recheck_ext_cache'] = true;
+		$GLOBALS['ran_booster_recheck_raw']       = (object) array(
+			'last_checked' => 1700000001,
+			'response'     => array( $identifier => (object) array( 'new_version' => '2.0.0' ) ),
+		);
+		$live                                     = $changed_package;
+		\RAN\WordPress\ReleaseRecheck::request( 'plugin', $identifier );
+		$after_object_cache = $registrar->suppress_unauthorized_plugin_offers( (object) array( 'response' => array( $identifier => (object) array( 'new_version' => '2.0.0' ) ) ) );
+		self::assertContains( 'cache:site-transient:update_plugins', $GLOBALS['ran_booster_recheck_writes'] );
+		self::assertArrayNotHasKey( $identifier, $after_object_cache->response, 'Stale offer must be suppressed immediately after wp_cache_set recheck.' );
+		self::assertSame( 4, $inventory_reads );
+		self::assertSame( 4, $authority_reads );
+	}
+
 	/** @return array{hook:string,callback:callable,priority:int,acceptedArgs:int} */
 	private function hook_entry( string $hook, int $priority ): array {
 		$matches = array_values(

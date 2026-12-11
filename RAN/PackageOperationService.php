@@ -670,6 +670,7 @@ final readonly class PackageOperationService {
 			? $this->plugins->edit_plugin( $identifier, $this->edit_input( $operation, $repository, $existing, $release_managed ) )
 			: $this->themes->edit_theme( $identifier, $this->edit_input( $operation, $repository, $existing, $release_managed ) );
 		$result->require_success();
+		\RAN\WordPress\ManagedReleaseTargetRegistrar::invalidate_cached_offers( $operation->package_type );
 		if ( null !== $restore_input ) {
 			$restore_input['expected_source_revision'] = $existing->get_source_revision() + 1;
 			$committed_edit                            = array(
@@ -757,6 +758,7 @@ final readonly class PackageOperationService {
 				return array();
 			}
 			$result->require_success();
+			\RAN\WordPress\ManagedReleaseTargetRegistrar::invalidate_cached_offers( $operation->package_type );
 			$restore_outcome = 'restored';
 			return array();
 		};

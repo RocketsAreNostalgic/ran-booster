@@ -76,7 +76,7 @@ class Booster {
 
 	/** @return void */
 	public function init() {
-		$is_admin_request = ! function_exists( 'is_admin' ) || is_admin() || ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() );
+		$is_admin_request = ! function_exists( 'is_admin' ) || is_admin() || ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() ) || ( defined( 'WP_CLI' ) && WP_CLI );
 
 		if ( $is_admin_request ) {
 			add_action( 'admin_init', $this->service_callback( \RAN\Admin\CredentialSelfDestructPurger::class, 'purge' ), 1 );

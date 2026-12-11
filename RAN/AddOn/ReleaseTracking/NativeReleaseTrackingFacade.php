@@ -913,6 +913,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 						$token
 					);
 					if ( $changed ) {
+						ManagedReleaseTargetRegistrar::invalidate_cached_offers( $type );
 						try {
 							( $this->invalidate_native )( $type, $identifier );
 						// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed channel change is authoritative; cache cleanup is best effort.

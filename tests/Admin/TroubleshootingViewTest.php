@@ -5299,9 +5299,22 @@ final class TroubleshootingViewTest extends TestCase {
 			$db->read_results    = array( array( $retained_record ) );
 			$deployment_activity = $presenter->activity();
 			self::assertArrayNotHasKey( 'detail_record', $deployment_activity );
+			self::assertFalse( $deployment_activity['unavailable'] );
 			ob_start();
 			require dirname( __DIR__, 2 ) . '/views/attempts/detail.php';
 			self::assertStringContainsString( 'That deployment record was not found.', (string) ob_get_clean() );
+
+			// When the journal row is absent and Activity is unavailable, report unavailability rather than not found.
+			$_GET                = array(
+				'attempt'   => '88',
+				'reference' => $reference,
+			);
+			$db->read_results    = array( false );
+			$deployment_activity = $presenter->activity();
+			self::assertTrue( $deployment_activity['unavailable'] );
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/detail.php';
+			self::assertStringContainsString( 'Deployment activity is temporarily unavailable.', (string) ob_get_clean() );
 		} finally {
 			$_GET = $previous_get;
 			if ( null === $previous_options ) {

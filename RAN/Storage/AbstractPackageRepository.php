@@ -155,6 +155,11 @@ abstract class AbstractPackageRepository {
 			if ( '' === trim( $token ) ) {
 				continue;
 			}
+			try {
+				AdoptionIdentity::parse( $token );
+			} catch ( InvalidArgumentException ) {
+				continue;
+			}
 			$credential             = trim( $this->string_from_row( $row, 'credential_id' ) );
 			$slug                   = PackageDirectory::installed_slug(
 				1 === $this->package_type() ? 'plugin' : 'theme',

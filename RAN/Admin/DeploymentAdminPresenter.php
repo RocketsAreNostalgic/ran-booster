@@ -246,7 +246,9 @@ final class DeploymentAdminPresenter {
 					$base['lock_owner']       = $this->attempt_lock_owner( $base['detail']->get_id() );
 				} else {
 					$retained = $this->retained_activity_detail( $attempt_id, $reference, $provider_labels );
-					if ( null !== $retained ) {
+					if ( true === ( $retained['unavailable'] ?? false ) ) {
+						$base['unavailable'] = true;
+					} elseif ( is_array( $retained ) && isset( $retained['item'] ) ) {
 						$base['detail_record']    = $retained['item'];
 						$base['outcome_facts']    = $retained['outcome_facts'];
 						$base['source_reference'] = $retained['source_reference'];
@@ -274,15 +276,22 @@ final class DeploymentAdminPresenter {
 	 * Build a read-only detail projection from retained Activity when the attempt journal row has been pruned.
 	 *
 	 * @param array<string, string> $provider_labels
-	 * @return array{item: array<string, int|string|null>, outcome_facts: ?string, source_reference: ?string, source_label: string}|null
+	 * @return array{unavailable: true}|array{item: array<string, int|string|null>, outcome_facts: ?string, source_reference: ?string, source_label: string}|null
 	 */
 	private function retained_activity_detail( int $attempt_id, string $reference, array $provider_labels ): ?array {
-		try {
-			$page = $this->activity_store?->activity_history( array( 'correlation' => $reference ), limit: 2 );
-		} catch ( Throwable ) {
+		if ( null === $this->activity_store ) {
 			return null;
 		}
-		if ( null === $page || ! $page['available'] || 1 !== count( $page['records'] ) ) {
+		try {
+			$page = $this->activity_store->activity_history( array( 'correlation' => $reference ), limit: 2 );
+		} catch ( Throwable $failure ) {
+			$this->log_read_failure( 'deployment activity detail unavailable', $failure, 'deployment_activity_detail' );
+			return array( 'unavailable' => true );
+		}
+		if ( ! $page['available'] ) {
+			return array( 'unavailable' => true );
+		}
+		if ( 1 !== count( $page['records'] ) ) {
 			return null;
 		}
 		$record = $page['records'][0];

@@ -1032,21 +1032,25 @@ class Booster {
 		if ( ! $activity->available() ) {
 			return;
 		}
-		$plugins = $this->service( \RAN\Storage\PluginRepository::class )->all_deployment_plugins();
-		$themes  = $this->service( \RAN\Storage\ThemeRepository::class )->all_deployment_themes();
+		$plugin_repo = $this->service( \RAN\Storage\PluginRepository::class );
+		$theme_repo  = $this->service( \RAN\Storage\ThemeRepository::class );
+		$plugins     = $plugin_repo->all_deployment_plugins();
+		$themes      = $theme_repo->all_deployment_themes();
 		if ( ! is_array( $plugins ) || ! is_array( $themes ) ) {
 			return;
 		}
 		$contexts = array();
 		$evidence = null;
+		$seen     = array();
 		foreach ( array(
-			'plugin' => $plugins,
-			'theme'  => $themes,
-		) as $type => $packages ) {
+			'plugin' => array( $plugins, $plugin_repo ),
+			'theme'  => array( $themes, $theme_repo ),
+		) as $type => list( $packages, $repository ) ) {
 			foreach ( $packages as $package ) {
 				if ( ! $package instanceof Package || null === AdoptionIdentity::of( $package ) ) {
 					return;
 				}
+				$seen[ $type . "\0" . (string) $package->get_identifier() ] = true;
 				$evidence ??= $this->service( \RAN\Admin\RepositoryBranchCheckEvidenceStore::class );
 				foreach ( array( 'branch.check', 'release.check', 'workflow.assessment' ) as $purpose ) {
 					$contexts[] = $evidence->activity_context( $type, $package, $purpose );
@@ -1058,6 +1062,23 @@ class Booster {
 						'context' => '',
 						'purpose' => null,
 					)
+				);
+			}
+			foreach ( $repository->unavailable_managed_adoption_records() as $record ) {
+				$key = $type . "\0" . $record['identifier'];
+				if ( isset( $seen[ $key ] ) ) {
+					continue;
+				}
+				$seen[ $key ] = true;
+				// Retain the deciding deployment outcome for managed targets missing or unreadable on disk.
+				$contexts[] = array(
+					'subject_type'     => $type,
+					'subject_identity' => $record['identifier'],
+					'adoption_token'   => $record['adoption_token'],
+					'context'          => '',
+					'purpose'          => null,
+					'provenance'       => 'core',
+					'actor'            => 0,
 				);
 			}
 		}

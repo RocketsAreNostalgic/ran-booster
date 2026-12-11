@@ -1,0 +1,121 @@
+name: Provision disposable WordPress site
+description: >-
+  Download and install a pinned WordPress version against a running MySQL or
+  MariaDB instance, optionally disable WP-Cron, install and activate a verified
+  RAN Booster release ZIP, and mark the site as disposable.
+
+inputs:
+  wordpress-version:
+    description: Exact WordPress version to download and verify (e.g. 7.0, 7.0.3, 7.2).
+    required: false
+    default: '7.2'
+  php-version:
+    description: Optional expected PHP major.minor version (e.g. 8.3, 8.5, 8.6).
+    required: false
+    default: ''
+  wordpress-path:
+    description: Target directory for the WordPress installation.
+    required: false
+    default: 'build/wordpress'
+  db-name:
+    description: Database name.
+    required: false
+    default: 'wordpress_test'
+  db-user:
+    description: Database user.
+    required: false
+    default: 'root'
+  db-pass:
+    description: Database password.
+    required: false
+    default: 'root'
+  db-host:
+    description: Database host (host:port or localhost:/path/to/socket).
+    required: false
+    default: '127.0.0.1:3306'
+  site-url:
+    description: WordPress site URL.
+    required: false
+    default: 'http://localhost'
+  site-title:
+    description: WordPress site title.
+    required: false
+    default: 'RAN Booster CI'
+  admin-user:
+    description: WordPress administrator username.
+    required: false
+    default: 'admin'
+  admin-password:
+    description: WordPress administrator password.
+    required: false
+    default: 'admin'
+  admin-email:
+    description: WordPress administrator email.
+    required: false
+    default: 'admin@example.com'
+  plugin-zip:
+    description: Optional path to a verified RAN Booster release ZIP to install.
+    required: false
+    default: ''
+  activate-plugin:
+    description: Activate the installed plugin ZIP (true or false).
+    required: false
+    default: 'true'
+  plugin-slug:
+    description: Plugin slug verified after activation.
+    required: false
+    default: 'ran-booster'
+  disable-wp-cron:
+    description: Set DISABLE_WP_CRON=true in wp-config.php (true or false).
+    required: false
+    default: 'false'
+  mark-disposable:
+    description: Verify boundaries and write the disposable test-site marker (true or false).
+    required: false
+    default: 'false'
+  wp-cli-memory-limit:
+    description: PHP memory_limit passed when invoking WP-CLI.
+    required: false
+    default: '512M'
+
+outputs:
+  wordpress-path:
+    description: Resolved realpath of the provisioned WordPress directory.
+    value: ${{ steps.provision.outputs.wordpress-path }}
+  site-url:
+    description: Provisioned WordPress site URL.
+    value: ${{ steps.provision.outputs.site-url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Provision WordPress
+      id: provision
+      shell: bash
+      env:
+        RAN_PROVISION_WP_VERSION: ${{ inputs.wordpress-version }}
+        RAN_PROVISION_PHP_VERSION: ${{ inputs.php-version }}
+        RAN_PROVISION_WP_PATH: ${{ inputs.wordpress-path }}
+        RAN_PROVISION_DB_NAME: ${{ inputs.db-name }}
+        RAN_PROVISION_DB_USER: ${{ inputs.db-user }}
+        RAN_PROVISION_DB_PASS: ${{ inputs.db-pass }}
+        RAN_PROVISION_DB_HOST: ${{ inputs.db-host }}
+        RAN_PROVISION_SITE_URL: ${{ inputs.site-url }}
+        RAN_PROVISION_SITE_TITLE: ${{ inputs.site-title }}
+        RAN_PROVISION_ADMIN_USER: ${{ inputs.admin-user }}
+        RAN_PROVISION_ADMIN_PASSWORD: ${{ inputs.admin-password }}
+        RAN_PROVISION_ADMIN_EMAIL: ${{ inputs.admin-email }}
+        RAN_PROVISION_PLUGIN_ZIP: ${{ inputs.plugin-zip }}
+        RAN_PROVISION_ACTIVATE_PLUGIN: ${{ inputs.activate-plugin }}
+        RAN_PROVISION_PLUGIN_SLUG: ${{ inputs.plugin-slug }}
+        RAN_PROVISION_DISABLE_WP_CRON: ${{ inputs.disable-wp-cron }}
+        RAN_PROVISION_MARK_DISPOSABLE: ${{ inputs.mark-disposable }}
+        RAN_PROVISION_WP_CLI_MEMORY_LIMIT: ${{ inputs.wp-cli-memory-limit }}
+      run: |
+        set -euo pipefail
+        bash "${GITHUB_ACTION_PATH}/../../../scripts/ci/provision-wordpress.sh"
+        resolved_path="$(cd "$RAN_PROVISION_WP_PATH" && pwd -P)"
+        {
+          printf 'wordpress-path=%s\n' "$resolved_path"
+          printf 'site-url=%s\n' "$RAN_PROVISION_SITE_URL"
+        } >> "$GITHUB_OUTPUT"

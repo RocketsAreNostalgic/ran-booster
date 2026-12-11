@@ -1,0 +1,280 @@
+<?php
+/**
+ * WordPress MU-plugin that routes provider HTTP requests to the local E2E stub,
+ * fails closed on unhandled outbound HTTP, and captures pre_wp_mail deliveries.
+ *
+ * Configuration is supplied via wp-config.php constants or environment variables:
+ * - RAN_E2E_STUB_URL: Loopback base URL for the local provider stub server.
+ * - RAN_E2E_INTERCEPT_LOG: Path to JSONL log of intercepted and blocked calls.
+ * - RAN_E2E_MAIL_LOG: Path to JSONL log of captured wp_mail payloads.
+ *
+ * @package RAN\Tests\E2E\Support
+ */
+
+declare(strict_types=1);
+
+namespace RAN\Tests\E2E\Support;
+
+use SplFileObject;
+use WP_Error;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	return;
+}
+
+( static function (): void {
+	$read_config = static function ( string $name ): string {
+		if ( defined( $name ) ) {
+			$constant = constant( $name );
+			if ( is_string( $constant ) && '' !== $constant ) {
+				return $constant;
+			}
+		}
+		$env = getenv( $name );
+		return is_string( $env ) ? $env : '';
+	};
+
+	$append_jsonl = static function ( string $path, array $entry ): void {
+		if ( '' === $path ) {
+			return;
+		}
+		$encoded = wp_json_encode( $entry );
+		if ( ! is_string( $encoded ) ) {
+			return;
+		}
+		$file = new SplFileObject( $path, 'ab' );
+		if ( $file->flock( LOCK_EX ) ) {
+			try {
+				$file->fwrite( $encoded . "\n" );
+				$file->fflush();
+			} finally {
+				$file->flock( LOCK_UN );
+			}
+		}
+	};
+
+	$parse_url_parts = static function ( string $url ): array {
+		if ( '' === $url ) {
+			return array(
+				'scheme' => '',
+				'host'   => '',
+				'port'   => 0,
+				'path'   => '/',
+				'query'  => '',
+			);
+		}
+		$parsed = wp_parse_url( $url );
+		if ( ! is_array( $parsed ) ) {
+			return array(
+				'scheme' => '',
+				'host'   => '',
+				'port'   => 0,
+				'path'   => '/',
+				'query'  => '',
+			);
+		}
+		$scheme = is_string( $parsed['scheme'] ?? null ) ? strtolower( $parsed['scheme'] ) : '';
+		$host   = is_string( $parsed['host'] ?? null ) ? strtolower( $parsed['host'] ) : '';
+		$port   = is_int( $parsed['port'] ?? null )
+			? $parsed['port']
+			: ( 'https' === $scheme ? 443 : 80 );
+		$path   = is_string( $parsed['path'] ?? null ) && '' !== $parsed['path'] ? $parsed['path'] : '/';
+		$query  = is_string( $parsed['query'] ?? null ) ? $parsed['query'] : '';
+		return array(
+			'scheme' => $scheme,
+			'host'   => $host,
+			'port'   => $port,
+			'path'   => $path,
+			'query'  => $query,
+		);
+	};
+
+	$stub_url      = rtrim( $read_config( 'RAN_E2E_STUB_URL' ), '/' );
+	$intercept_log = $read_config( 'RAN_E2E_INTERCEPT_LOG' );
+	$mail_log      = $read_config( 'RAN_E2E_MAIL_LOG' );
+
+	$stub_parts = $parse_url_parts( $stub_url );
+	$stub_host  = $stub_parts['host'];
+	$stub_port  = $stub_parts['port'];
+
+	$site_url   = (string) get_option( 'siteurl', '' );
+	$site_parts = $parse_url_parts( $site_url );
+	$site_host  = $site_parts['host'];
+	$site_port  = $site_parts['port'];
+
+	$provider_hosts = array(
+		'api.github.com',
+		'github.com',
+		'codeload.github.com',
+		'objects.githubusercontent.com',
+		'api.bitbucket.org',
+		'bitbucket.org',
+	);
+
+	add_filter(
+		'http_request_host_is_external',
+		static function ( bool $external, string $host, string $url ) use ( $stub_host, $stub_port, $parse_url_parts ): bool {
+			if ( '' === $stub_host ) {
+				return $external;
+			}
+			$parts = $parse_url_parts( $url );
+			if ( strtolower( $host ) === $stub_host && $parts['port'] === $stub_port ) {
+				return true;
+			}
+			return $external;
+		},
+		10,
+		3
+	);
+
+	add_filter(
+		'pre_http_request',
+		static function (
+			mixed $pre,
+			array $parsed_args,
+			string $url
+		) use (
+			$stub_url,
+			$stub_host,
+			$stub_port,
+			$site_host,
+			$site_port,
+			$provider_hosts,
+			$intercept_log,
+			$append_jsonl,
+			$parse_url_parts
+		): mixed {
+			if ( false !== $pre ) {
+				return $pre;
+			}
+
+			$parts  = $parse_url_parts( $url );
+			$host   = $parts['host'];
+			$port   = $parts['port'];
+			$path   = $parts['path'];
+			$query  = $parts['query'];
+			$method = is_string( $parsed_args['method'] ?? null ) ? strtoupper( $parsed_args['method'] ) : 'GET';
+
+			$headers         = is_array( $parsed_args['headers'] ?? null ) ? $parsed_args['headers'] : array();
+			$has_auth_header = false;
+			foreach ( $headers as $header_name => $header_value ) {
+				if ( is_string( $header_name ) && 'authorization' === strtolower( $header_name ) && is_scalar( $header_value ) && '' !== trim( (string) $header_value ) ) {
+					$has_auth_header = true;
+					break;
+				}
+			}
+
+			if ( '' !== $stub_host && strtolower( $stub_host ) === $host && $stub_port === $port ) {
+				return false;
+			}
+
+			if ( '' !== $site_host && strtolower( $site_host ) === $host && $site_port === $port ) {
+				return false;
+			}
+
+			if ( in_array( $host, array( 'api.wordpress.org', 'wordpress.org', 'planet.wordpress.org' ), true ) ) {
+				$append_jsonl(
+					$intercept_log,
+					array(
+						'timestamp'       => time(),
+						'kind'            => 'wp_org_stubbed',
+						'method'          => $method,
+						'host'            => $host,
+						'path'            => $path,
+						'has_auth_header' => false,
+					)
+				);
+				$content_type = 'application/json; charset=utf-8';
+				$body         = '{}';
+				if ( 'api.wordpress.org' !== $host ) {
+					$content_type = 'application/rss+xml; charset=utf-8';
+					$body         = '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel></channel></rss>';
+				} elseif ( 1 === preg_match( '#\A/(plugins|themes)/update-check/1\.1/\z#', $path, $match ) ) {
+					$encoded = wp_json_encode(
+						array(
+							$match[1]      => array(),
+							'translations' => array(),
+							'no_update'    => array(),
+						)
+					);
+					$body    = is_string( $encoded ) ? $encoded : '{}';
+				} elseif ( str_starts_with( $path, '/core/version-check/' ) ) {
+					$encoded = wp_json_encode( array( 'offers' => array() ) );
+					$body    = is_string( $encoded ) ? $encoded : '{}';
+				}
+				return array(
+					'body'     => $body,
+					'headers'  => array( 'content-type' => $content_type ),
+					'response' => array(
+						'code'    => 200,
+						'message' => 'OK',
+					),
+					'cookies'  => array(),
+					'filename' => $parsed_args['filename'] ?? null,
+				);
+			}
+
+			if ( '' !== $stub_url && in_array( $host, $provider_hosts, true ) ) {
+				$append_jsonl(
+					$intercept_log,
+					array(
+						'timestamp'       => time(),
+						'kind'            => 'intercepted',
+						'method'          => $method,
+						'host'            => $host,
+						'path'            => $path,
+						'has_auth_header' => $has_auth_header,
+					)
+				);
+				$forward_url                        = $stub_url . $path . ( '' !== $query ? '?' . $query : '' );
+				$forward_args                       = $parsed_args;
+				$forward_args['reject_unsafe_urls'] = false;
+				$forward_args['sslverify']          = false;
+				return wp_remote_request( $forward_url, $forward_args );
+			}
+
+			$append_jsonl(
+				$intercept_log,
+				array(
+					'timestamp'       => time(),
+					'kind'            => 'blocked_outbound',
+					'method'          => $method,
+					'host'            => $host,
+					'path'            => $path,
+					'has_auth_header' => $has_auth_header,
+				)
+			);
+
+			return new WP_Error(
+				'ran_e2e_outbound_blocked',
+				'Outbound HTTP is disabled during E2E tests.'
+			);
+		},
+		PHP_INT_MIN,
+		3
+	);
+
+	add_filter(
+		'pre_wp_mail',
+		static function ( mixed $pre, array $atts ) use ( $mail_log, $append_jsonl ): mixed {
+			if ( null !== $pre ) {
+				return $pre;
+			}
+			$to      = $atts['to'] ?? '';
+			$subject = is_string( $atts['subject'] ?? null ) ? $atts['subject'] : '';
+			$message = is_string( $atts['message'] ?? null ) ? $atts['message'] : '';
+			$append_jsonl(
+				$mail_log,
+				array(
+					'timestamp' => time(),
+					'to'        => is_array( $to ) ? array_values( array_map( 'strval', $to ) ) : (string) $to,
+					'subject'   => $subject,
+					'message'   => $message,
+				)
+			);
+			return true;
+		},
+		10,
+		2
+	);
+} )();

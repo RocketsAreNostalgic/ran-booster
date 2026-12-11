@@ -85,7 +85,7 @@ $ran_booster_analysis_status = ( static function (): int {
 	 * that cannot resolve to define()/class_alias(). Every indirect, array-element, property, method,
 	 * callable-typed, or potentially mutated callable returns false so its file stays isolated.
 	 */
-	$is_safe_closure_call = static function ( Node\Expr\FuncCall $call ) use ( $finder, $direct_nodes ): bool {
+	$is_safe_closure_call = static function ( Node\Expr\FuncCall $call ) use ( $direct_nodes ): bool {
 		if ( $call->name instanceof Node\Expr\Closure || $call->name instanceof Node\Expr\ArrowFunction ) {
 			return true;
 		}
@@ -133,70 +133,37 @@ $ran_booster_analysis_status = ( static function (): int {
 		}
 		$closure_assigns = 0;
 		foreach ( $direct_nodes( $body ) as $node ) {
-			if ( $node instanceof Node\Expr\Variable && ! is_string( $node->name ) ) {
-				return false;
-			}
 			if ( $node instanceof Node\Expr\FuncCall
 				&& $node->name instanceof Node\Name
 				&& 1 === preg_match( '/(?:^|\\\\)extract$/i', $node->name->toString() ) ) {
 				return false;
 			}
-			if ( $node instanceof Node\Stmt\Global_ ) {
-				foreach ( $node->vars as $var ) {
-					if ( $var instanceof Node\Expr\Variable && $var->name === $target ) {
-						return false;
-					}
-				}
-			}
-			if ( $node instanceof Node\Stmt\Static_ ) {
-				foreach ( $node->vars as $var ) {
-					if ( $var->var->name === $target ) {
-						return false;
-					}
-				}
-			}
-			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- PhpParser owns the ClosureUse::$byRef property.
-			if ( $node instanceof Node\ClosureUse && $node->byRef && $node->var->name === $target ) {
+			if ( $node instanceof Node\ClosureUse && $node->var->name === $target ) {
 				return false;
 			}
-			if ( $node instanceof Node\Expr\AssignRef ) {
-				if ( ( $node->var instanceof Node\Expr\Variable && $node->var->name === $target )
-					|| ( $node->expr instanceof Node\Expr\Variable && $node->expr->name === $target ) ) {
-					return false;
-				}
+			if ( ! $node instanceof Node\Expr\Variable ) {
+				continue;
 			}
-			if ( $node instanceof Node\Expr\AssignOp && $node->var instanceof Node\Expr\Variable && $node->var->name === $target ) {
+			if ( ! is_string( $node->name ) ) {
 				return false;
 			}
-			if ( $node instanceof Node\Stmt\Foreach_ ) {
-				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- PhpParser owns the Foreach_::$keyVar and $valueVar properties.
-				foreach ( $finder->findInstanceOf( array_filter( array( $node->keyVar, $node->valueVar ) ), Node\Expr\Variable::class ) as $var ) {
-					if ( $var->name === $target ) {
-						return false;
-					}
-				}
+			if ( $node->name !== $target ) {
+				continue;
 			}
-			if ( $node instanceof Node\Arg && $node->value instanceof Node\Expr\Variable && $node->value->name === $target ) {
-				return false;
+			// Positive allowlist: every occurrence of $target in the enclosing scope may ONLY invoke it or assign a closure literal.
+			// Any reference-bearing or aliasing context ([&$cb], AssignRef, Foreach_, Return_, Arg, Global_, Static_, Catch_, List_, etc.) fails closed.
+			$node_parent = $node->getAttribute( 'parent' );
+			if ( $node_parent instanceof Node\Expr\FuncCall && $node_parent->name === $node ) {
+				continue;
 			}
-			if ( $node instanceof Node\Expr\Assign ) {
-				if ( $node->var instanceof Node\Expr\Variable && $node->var->name === $target ) {
-					if ( $is_closure_param ) {
-						return false;
-					}
-					if ( $node->expr instanceof Node\Expr\Closure || $node->expr instanceof Node\Expr\ArrowFunction ) {
-						++$closure_assigns;
-					} else {
-						return false;
-					}
-				} elseif ( $node->var instanceof Node\Expr\List_ || $node->var instanceof Node\Expr\Array_ ) {
-					foreach ( $finder->findInstanceOf( $node->var, Node\Expr\Variable::class ) as $var ) {
-						if ( $var->name === $target ) {
-							return false;
-						}
-					}
-				}
+			if ( $node_parent instanceof Node\Expr\Assign
+				&& $node_parent->var === $node
+				&& ! $is_closure_param
+				&& ( $node_parent->expr instanceof Node\Expr\Closure || $node_parent->expr instanceof Node\Expr\ArrowFunction ) ) {
+				++$closure_assigns;
+				continue;
 			}
+			return false;
 		}
 		return $is_closure_param || $closure_assigns > 0;
 	};

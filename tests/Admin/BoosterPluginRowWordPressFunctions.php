@@ -6,12 +6,14 @@ namespace RAN; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonP
 
 if ( ! function_exists( __NAMESPACE__ . '\\add_action' ) ) {
 	function add_action( string $hook, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
-		$GLOBALS['ran_booster_plugin_row_hooks'][] = array(
-			'hook'          => $hook,
-			'callback'      => $callback,
-			'priority'      => $priority,
-			'accepted_args' => $accepted_args,
-		);
+		if ( is_array( $GLOBALS['ran_booster_plugin_row_hooks'] ?? null ) ) {
+			$GLOBALS['ran_booster_plugin_row_hooks'][] = array(
+				'hook'          => $hook,
+				'callback'      => $callback,
+				'priority'      => $priority,
+				'accepted_args' => $accepted_args,
+			);
+		}
 		if ( is_array( $GLOBALS['ran_booster_get_test_actions'] ?? null ) ) {
 			$GLOBALS['ran_booster_get_test_actions'][ $hook ][] = $callback;
 		}
@@ -22,12 +24,14 @@ if ( ! function_exists( __NAMESPACE__ . '\\add_action' ) ) {
 
 if ( ! function_exists( __NAMESPACE__ . '\\add_filter' ) ) {
 	function add_filter( string $hook, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
-		$GLOBALS['ran_booster_plugin_row_hooks'][] = array(
-			'hook'          => $hook,
-			'callback'      => $callback,
-			'priority'      => $priority,
-			'accepted_args' => $accepted_args,
-		);
+		if ( is_array( $GLOBALS['ran_booster_plugin_row_hooks'] ?? null ) ) {
+			$GLOBALS['ran_booster_plugin_row_hooks'][] = array(
+				'hook'          => $hook,
+				'callback'      => $callback,
+				'priority'      => $priority,
+				'accepted_args' => $accepted_args,
+			);
+		}
 
 		return true;
 	}
@@ -35,7 +39,9 @@ if ( ! function_exists( __NAMESPACE__ . '\\add_filter' ) ) {
 
 if ( ! function_exists( __NAMESPACE__ . '\\current_user_can' ) ) {
 	function current_user_can( string $capability ): bool {
-		$GLOBALS['ran_booster_plugin_row_capability_checks'][] = $capability;
+		if ( is_array( $GLOBALS['ran_booster_plugin_row_capability_checks'] ?? null ) ) {
+			$GLOBALS['ran_booster_plugin_row_capability_checks'][] = $capability;
+		}
 		if ( array_key_exists( 'ran_booster_plugin_row_capabilities', $GLOBALS ) ) {
 			return true === ( $GLOBALS['ran_booster_plugin_row_capabilities'][ $capability ] ?? false );
 		}

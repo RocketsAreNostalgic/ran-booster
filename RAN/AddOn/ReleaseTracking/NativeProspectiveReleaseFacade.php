@@ -1292,43 +1292,18 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	}
 
 	private function prospective_release_source_available( string $type, RepositoryDescriptor $repository ): ?bool {
-		try {
-			$assessment = $this->source_guard->assess(
-				$repository->provider->value,
-				$repository->provider_repository_id,
-				'plugin' === $type ? 1 : 2,
-				'__ran_booster_prospective_release__',
-				PackageSource::RELEASE_ASSET
-			);
-
-			// A retry's package identifier is not trusted until the archive is
-			// verified. Permit that read for a sole same-type Release record;
-			// installExact must match its identifier before any filesystem work.
-			if ( $assessment['allowed'] || (
-				1 === $assessment['relationship_count']
-				&& 1 === $assessment['release_count']
-				&& ( 'plugin' === $type ? 1 : 2 ) === $assessment['owner_type']
-			) ) {
-				return true;
-			}
-
-			return 'repository_source_unavailable' === $assessment['code'] ? null : false;
-		} catch ( Throwable ) {
-			return null;
-		}
+		return $this->assess_release_source( $type, $repository->provider->value, $repository->provider_repository_id, '__ran_booster_prospective_release__', true );
 	}
 
 	private function release_source_available( string $type, string $identifier, ManagedRepository $repository ): ?bool {
-		try {
-			$assessment = $this->source_guard->assess(
-				$repository->provider->value,
-				$repository->reference->provider_repository_id,
-				'plugin' === $type ? 1 : 2,
-				$identifier,
-				PackageSource::RELEASE_ASSET
-			);
+		return $this->assess_release_source( $type, $repository->provider->value, $repository->reference->provider_repository_id, $identifier, false );
+	}
 
-			if ( $assessment['allowed'] ) {
+	private function assess_release_source( string $type, string $provider, string $repository_id, string $identifier, bool $allow_sole_same_type ): ?bool {
+		try {
+			$owner_type = 'plugin' === $type ? 1 : 2;
+			$assessment = $this->source_guard->assess( $provider, $repository_id, $owner_type, $identifier, PackageSource::RELEASE_ASSET );
+			if ( $assessment['allowed'] || ( $allow_sole_same_type && 1 === $assessment['relationship_count'] && 1 === $assessment['release_count'] && $owner_type === $assessment['owner_type'] ) ) {
 				return true;
 			}
 

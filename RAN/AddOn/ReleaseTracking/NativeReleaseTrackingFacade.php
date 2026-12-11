@@ -754,11 +754,12 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			if ( null !== $blocker ) {
 				return $this->enable_blocker_result( $blocker );
 			}
-			if ( ! $this->registrar->admit_switch( $type, $live, $configuration, function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0, $confirmed_release['installed_version'] ?? '' ) ) {
+			if ( ! $this->registrar->admit_switch( $type, $live, $configuration, function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0, $confirmed_release['installed_version'] ?? '', $this->maintenance_path ) ) {
 				return ReleaseTrackingResult::failed( 'release_unavailable', 'Release tracking could not be enabled.' );
 			}
 
-			$installed = 'unsupported';
+			$installed      = 'unsupported';
+			$switch_refusal = null;
 			try {
 				// Existing facade callers can still ask Core to select a release. A Core
 				// form already supplies the release the operator chose.
@@ -803,6 +804,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			} finally {
 				if ( 'installed' !== $installed ) {
 					if ( 'uncertain' !== $installed ) {
+						$switch_refusal = $this->registrar->switch_refused_reason( $type, $identifier );
 						$this->registrar->withdraw_switch( $type, $identifier );
 					}
 					if ( in_array( $installed, array( 'failed', 'uncertain' ), true ) ) {
@@ -810,24 +812,26 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 					}
 				}
 			}
-			$code = match ( $installed ) {
-				'installed' => 'release_enabled',
-				'failed' => 'wordpress_failed',
-				'refused' => 'switch_refused',
-				'uncertain' => 'management_state_uncertain',
-				'unsupported', 'runtime_busy', 'filesystem_unavailable', 'discovery_not_admitted', 'offer_token_unavailable', 'runtime_liveness_lost' => 'service_unavailable',
-				'release_older' => 'release_older',
-				'confirmation_changed', 'candidate_descriptor_mismatch' => 'release_selection_changed',
-				'policy_disabled' => 'policy_disabled',
-				'policy_forced_off' => 'policy_forced_off',
-				default => 'release_unavailable',
-			};
+			$code = 'maintenance_active' === $switch_refusal
+				? 'operation_in_progress'
+				: match ( $installed ) {
+					'installed' => 'release_enabled',
+					'failed' => 'wordpress_failed',
+					'refused' => 'switch_refused',
+					'uncertain' => 'management_state_uncertain',
+					'unsupported', 'runtime_busy', 'filesystem_unavailable', 'discovery_not_admitted', 'offer_token_unavailable', 'runtime_liveness_lost' => 'service_unavailable',
+					'release_older' => 'release_older',
+					'confirmation_changed', 'candidate_descriptor_mismatch' => 'release_selection_changed',
+					'policy_disabled' => 'policy_disabled',
+					'policy_forced_off' => 'policy_forced_off',
+					default => 'release_unavailable',
+				};
 			BoosterLogger::log(
 				'release switch',
 				array(
 					'event'        => 'release_switch',
 					'outcome_code' => $code,
-					'reason'       => $installed,
+					'reason'       => 'maintenance_active' === $switch_refusal ? 'maintenance_active' : $installed,
 				)
 			);
 
@@ -841,7 +845,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 
 			return 'release_enabled' === $code
 				? ReleaseTrackingResult::succeeded( $code, 'Release tracking enabled' )
-				: ReleaseTrackingResult::failed( $code, 'Release tracking could not be enabled.' );
+				: ReleaseTrackingResult::failed( $code, 'maintenance_active' === $switch_refusal ? 'A WordPress maintenance file is present.' : 'Release tracking could not be enabled.' );
 		} catch ( Throwable ) {
 			return ReleaseTrackingResult::failed( 'release_unavailable', 'Release tracking could not be enabled.' );
 		}

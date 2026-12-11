@@ -7650,6 +7650,74 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			unlink( $maintenance );
 		}
 	}
+
+	public function test_switch_rechecks_maintenance_after_staging_refuses_with_operation_in_progress_and_releases_lock(): void {
+		$maintenance = sys_get_temp_dir() . '/ran-booster-switch-late-maint-' . bin2hex( random_bytes( 6 ) );
+		try {
+			$package = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH );
+			$plugins = $this->createStub( PluginRepository::class );
+			$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+			$themes      = $this->createStub( ThemeRepository::class );
+			$store       = new RuntimeReleaseStore();
+			$lock        = new RuntimeUpdaterLock();
+			$providers   = $this->release_metadata_registry();
+			$registrar   = $this->registrar( $plugins, $themes, $store, $lock, $providers );
+			$begin_error = null;
+			$facade      = $this->facade(
+				$plugins,
+				$themes,
+				$store,
+				$registrar,
+				$lock,
+				$providers,
+				static fn (): bool => true,
+				static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
+				metadata_eligible: static fn (): bool => true,
+				switch_install: static function () use ( $registrar, $maintenance, &$begin_error ): string {
+					$upgrader = new \stdClass();
+					self::assertFalse( $registrar->authorize_native_download( false, 'package.zip', $upgrader, self::NATIVE_EXTRA ) );
+					self::assertFalse( $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ) );
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Simulate a maintenance file appearing after staging verification.
+					file_put_contents( $maintenance, '<?php $upgrading = time();' );
+					try {
+						$registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN );
+					} catch ( \RuntimeException $failure ) {
+						$begin_error = $failure->getMessage();
+					}
+					$registrar->complete_native_mutation( $upgrader, self::NATIVE_EXTRA );
+
+					return 'refused';
+				},
+				maintenance_path: $maintenance
+			);
+			$nonce       = $facade->nonce_action( 'enable', 'plugin', self::NATIVE_PLUGIN, 1 );
+			$result      = $facade->enable(
+				'plugin',
+				self::NATIVE_PLUGIN,
+				1,
+				'stable',
+				$nonce,
+				confirmed_release: array(
+					'identity' => 'rel-1',
+					'tag'      => 'v1.5.0',
+					'version'  => '1.5.0',
+				)
+			);
+
+			self::assertSame( 'A WordPress maintenance file is present.', $begin_error );
+			self::assertFalse( $result->successful() );
+			self::assertSame( 'operation_in_progress', $result->code() );
+			self::assertSame( 1, $lock->acquires );
+			self::assertSame( array( '1700000002' ), $lock->releases );
+			self::assertSame( array(), $store->transitions );
+			self::assertFalse( $registrar->admit_switch( 'plugin', $package, new ManagedReleaseConfiguration( 'example', 'example.php' ), 7, maintenance_path: $maintenance ) );
+		} finally {
+			if ( file_exists( $maintenance ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the disposable maintenance fixture owned by this test.
+				unlink( $maintenance );
+			}
+		}
+	}
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This exact fixture spy remains beside the contract it exercises; its existing class identity and load order are intentional.

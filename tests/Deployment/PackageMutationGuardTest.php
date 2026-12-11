@@ -242,8 +242,9 @@ final class PackageMutationGuardTest extends TestCase {
 	}
 
 	public function test_package_snapshot_matcher_matches_and_rejects_every_field_across_all_three_shapes(): void {
-		$token   = 'gh:42:11111111-1111-4111-8111-111111111111';
-		$package = Plugin::from_wp_array(
+		$token     = 'gh:42:11111111-1111-4111-8111-111111111111';
+		$alt_token = 'gh:42:22222222-2222-4222-8222-222222222222';
+		$package   = Plugin::from_wp_array(
 			'example/example.php',
 			array(
 				'Name'        => 'Example',
@@ -265,33 +266,31 @@ final class PackageMutationGuardTest extends TestCase {
 		$package->set_source( PackageSource::BRANCH, 3 );
 		$package->set_adoption_token( $token );
 
-		$operation = PackageOperation::from_input(
-			'update-plugin',
-			array(
-				'file'                            => 'example/example.php',
-				'repository'                      => 'owner/example',
-				'expected_provider'               => 'gh',
-				'expected_provider_repository_id' => '42',
-				'expected_repository'             => 'owner/example',
-				'expected_branch'                 => 'main',
-				'expected_credential_id'          => 'cred-1',
-				'expected_subdirectory'           => 'plugins/example',
-				'expected_private'                => '1',
-				'expected_package_slug'           => 'example',
-				'expected_deployment_policy'      => 'manual',
-				'expected_source'                 => 'branch',
-				'expected_adoption_token'         => $token,
-				'expected_source_revision'        => '3',
-			)
+		$operation_input = array(
+			'file'                            => 'example/example.php',
+			'repository'                      => 'owner/example',
+			'expected_provider'               => 'gh',
+			'expected_provider_repository_id' => '42',
+			'expected_repository'             => 'owner/example',
+			'expected_branch'                 => 'main',
+			'expected_credential_id'          => 'cred-1',
+			'expected_subdirectory'           => 'plugins/example',
+			'expected_private'                => '1',
+			'expected_package_slug'           => 'example',
+			'expected_deployment_policy'      => 'manual',
+			'expected_source'                 => 'branch',
+			'expected_adoption_token'         => $token,
+			'expected_source_revision'        => '3',
 		);
-		$request   = new DeploymentRequest( 'owner/example', 'cred-1', true, 'main', 'example', 'plugins/example', DeploymentPolicy::MANUAL, 7, 1048576, 'example/example.php', $token );
-		$data      = array(
+		$operation       = PackageOperation::from_input( 'update-plugin', $operation_input );
+		$request         = new DeploymentRequest( 'owner/example', 'cred-1', true, 'main', 'example', 'plugins/example', DeploymentPolicy::MANUAL, 7, 1048576, 'example/example.php', $token );
+		$data            = array(
 			'provider'                => 'gh',
 			'provider_repository_id'  => '42',
 			'package_source'          => 'branch',
 			'package_source_revision' => 3,
 		);
-		$row       = (object) array(
+		$row             = (object) array(
 			'package'                => 'example/example.php',
 			'adoption_token'         => $token,
 			'provider'               => 'gh',
@@ -310,11 +309,62 @@ final class PackageMutationGuardTest extends TestCase {
 		self::assertTrue( PackageSnapshotMatcher::matches_attempt( $package, $data, $request ) );
 		self::assertTrue( PackageSnapshotMatcher::matches_database_row( $row, 'gh', '42', $request, 'branch', 3 ) );
 
-		$mutated_row                  = clone $row;
-		$mutated_row->source_revision = '4';
-		self::assertFalse( PackageSnapshotMatcher::matches_database_row( $mutated_row, 'gh', '42', $request, 'branch', 3 ) );
-		self::assertFalse( PackageSnapshotMatcher::matches_attempt( $package, array( 'package_source_revision' => 4 ) + $data, $request ) );
-		$package->set_source( PackageSource::BRANCH, 4 );
-		self::assertFalse( PackageSnapshotMatcher::matches_operation( $operation, $package ) );
+		$operation_mutations = array(
+			'expected_provider'               => 'bb',
+			'expected_provider_repository_id' => '99',
+			'expected_repository'             => 'owner/other',
+			'expected_branch'                 => 'develop',
+			'expected_credential_id'          => 'cred-2',
+			'expected_subdirectory'           => 'plugins/other',
+			'expected_private'                => '0',
+			'expected_package_slug'           => 'other',
+			'expected_deployment_policy'      => 'automatic',
+			'expected_source'                 => 'release_asset',
+			'expected_adoption_token'         => $alt_token,
+			'expected_source_revision'        => '4',
+		);
+		foreach ( $operation_mutations as $field => $mutated_value ) {
+			$mutated_operation = PackageOperation::from_input( 'update-plugin', array( $field => $mutated_value ) + $operation_input );
+			self::assertFalse( PackageSnapshotMatcher::matches_operation( $mutated_operation, $package ), 'operation field ' . $field );
+		}
+
+		$attempt_mutations = array(
+			'installed_identifier'    => array( $data, new DeploymentRequest( 'owner/example', 'cred-1', true, 'main', 'example', 'plugins/example', DeploymentPolicy::MANUAL, 7, 1048576, 'example/other.php', $token ) ),
+			'adoption_token'          => array( $data, new DeploymentRequest( 'owner/example', 'cred-1', true, 'main', 'example', 'plugins/example', DeploymentPolicy::MANUAL, 7, 1048576, 'example/example.php', $alt_token ) ),
+			'provider'                => array( array( 'provider' => 'bb' ) + $data, $request ),
+			'provider_repository_id'  => array( array( 'provider_repository_id' => '99' ) + $data, $request ),
+			'repository'              => array( $data, new DeploymentRequest( 'owner/other', 'cred-1', true, 'main', 'example', 'plugins/example', DeploymentPolicy::MANUAL, 7, 1048576, 'example/example.php', $token ) ),
+			'branch'                  => array( $data, new DeploymentRequest( 'owner/example', 'cred-1', true, 'develop', 'example', 'plugins/example', DeploymentPolicy::MANUAL, 7, 1048576, 'example/example.php', $token ) ),
+			'credential_id'           => array( $data, new DeploymentRequest( 'owner/example', 'cred-2', true, 'main', 'example', 'plugins/example', DeploymentPolicy::MANUAL, 7, 1048576, 'example/example.php', $token ) ),
+			'subdirectory'            => array( $data, new DeploymentRequest( 'owner/example', 'cred-1', true, 'main', 'example', 'plugins/other', DeploymentPolicy::MANUAL, 7, 1048576, 'example/example.php', $token ) ),
+			'private'                 => array( $data, new DeploymentRequest( 'owner/example', 'cred-1', false, 'main', 'example', 'plugins/example', DeploymentPolicy::MANUAL, 7, 1048576, 'example/example.php', $token ) ),
+			'package_slug'            => array( $data, new DeploymentRequest( 'owner/example', 'cred-1', true, 'main', 'other', 'plugins/example', DeploymentPolicy::MANUAL, 7, 1048576, 'example/example.php', $token ) ),
+			'deployment_policy'       => array( $data, new DeploymentRequest( 'owner/example', 'cred-1', true, 'main', 'example', 'plugins/example', DeploymentPolicy::AUTOMATIC, 7, 1048576, 'example/example.php', $token ) ),
+			'package_source'          => array( array( 'package_source' => 'release_asset' ) + $data, $request ),
+			'package_source_revision' => array( array( 'package_source_revision' => 4 ) + $data, $request ),
+		);
+		foreach ( $attempt_mutations as $field => list( $mutated_data, $mutated_request ) ) {
+			self::assertFalse( PackageSnapshotMatcher::matches_attempt( $package, $mutated_data, $mutated_request ), 'attempt field ' . $field );
+		}
+
+		$row_mutations = array(
+			'package'                => 'example/other.php',
+			'adoption_token'         => $alt_token,
+			'provider'               => 'bb',
+			'provider_repository_id' => '99',
+			'repository'             => 'owner/other',
+			'branch'                 => 'develop',
+			'private'                => '0',
+			'credential_id'          => 'cred-2',
+			'subdirectory'           => 'plugins/other',
+			'deployment_policy'      => 'automatic',
+			'source'                 => 'release_asset',
+			'source_revision'        => '4',
+		);
+		foreach ( $row_mutations as $column => $mutated_value ) {
+			$mutated_row            = clone $row;
+			$mutated_row->{$column} = $mutated_value;
+			self::assertFalse( PackageSnapshotMatcher::matches_database_row( $mutated_row, 'gh', '42', $request, 'branch', 3 ), 'row column ' . $column );
+		}
 	}
 }

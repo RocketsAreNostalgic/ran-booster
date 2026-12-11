@@ -62,7 +62,7 @@ final class ManagedReleaseTargetRegistrar {
 	/** @var array<string, array{status: string, reason: string}> Last observed check result by target key. */
 	private array $check_outcomes = array();
 
-	/** @var array<string, array{configuration: ManagedReleaseConfiguration, revision: int, token: string, user: int, installed_version?:string}> This request's Branch-to-release switch, never stored. */
+	/** @var array<string, array{configuration: ManagedReleaseConfiguration, revision: int, token: string, user: int, installed_version?:string, maintenance_path?: ?string, refused_reason?: string}> This request's Branch-to-release switch, never stored. */
 	private array $switches = array();
 
 	/** @var array<string, string> Request-local lock token for an admitted Release-to-Branch return, never stored. */
@@ -353,7 +353,7 @@ final class ManagedReleaseTargetRegistrar {
 	 * Admit one Branch package's switch to releases for this request only. Its source changes when
 	 * the native install completes, in the transaction that ends the install's custody.
 	 */
-	public function admit_switch( string $type, Package $package, ManagedReleaseConfiguration $configuration, int $user_id, string $installed_version = '' ): bool {
+	public function admit_switch( string $type, Package $package, ManagedReleaseConfiguration $configuration, int $user_id, string $installed_version = '', ?string $maintenance_path = null ): bool {
 		$identifier = (string) $package->get_identifier();
 		$key        = self::key( $type, $identifier );
 		$token      = \RAN\AdoptionIdentity::of( $package );
@@ -365,7 +365,8 @@ final class ManagedReleaseTargetRegistrar {
 			return false;
 		}
 		try {
-			if ( $this->attempts?->has_unresolved_target_attempt( $type, $identifier, directory_scope: true ) ) {
+			if ( $this->attempts?->has_unresolved_target_attempt( $type, $identifier, directory_scope: true )
+				|| PackageMutationGuard::maintenance_active( $maintenance_path ) ) {
 				return false;
 			}
 			$this->switches[ $key ] = array(
@@ -374,6 +375,7 @@ final class ManagedReleaseTargetRegistrar {
 				'token'             => $token,
 				'user'              => $user_id,
 				'installed_version' => $installed_version,
+				'maintenance_path'  => $maintenance_path,
 			);
 			$this->targets[ $key ]  = $this->register_package( $type, $package, $configuration );
 			if ( $this->native_target_is_active( $type, $identifier ) ) {
@@ -390,6 +392,11 @@ final class ManagedReleaseTargetRegistrar {
 	/** The target stays registered, so a later download in this request is refused. */
 	public function withdraw_switch( string $type, string $identifier ): void {
 		unset( $this->switches[ self::key( $type, $identifier ) ] );
+	}
+
+	/** @internal Local guard refusal recorded at the switch's native mutation boundary, if any. */
+	public function switch_refused_reason( string $type, string $identifier ): ?string {
+		return $this->switches[ self::key( $type, $identifier ) ]['refused_reason'] ?? null;
 	}
 
 	/** Register one already-release-managed package after its policy was saved to Manual in this request. */
@@ -666,6 +673,7 @@ final class ManagedReleaseTargetRegistrar {
 					throw new \RuntimeException( 'The release switch no longer owns the updater lock.' );
 				}
 				// Re-read the header from disk under the updater lock before WordPress can replace files.
+				$this->assert_switch_not_in_maintenance( $key );
 				$switch = $this->switches[ $key ] ?? null;
 				if ( '' !== ( $switch['installed_version'] ?? '' ) ) {
 					$path = $this->metadata_path( $target['type'], $switch['configuration'], $target['identifier'] );
@@ -734,6 +742,7 @@ final class ManagedReleaseTargetRegistrar {
 		if ( isset( $this->switches[ $key ] ) && true === $this->attempts?->has_unresolved_target_attempt( $type, $identity, true ) ) {
 			throw new \RuntimeException( 'A deployment attempt still owns the switched package.' );
 		}
+		$this->assert_switch_not_in_maintenance( $key );
 		// The authority reads above can run foreign code; admit only the lock this update staged.
 		if ( $pending['lock'] !== $this->updater_lock->current_token() ) {
 			throw new \RuntimeException( 'GitHub native lock ownership changed before mutation.' );
@@ -742,6 +751,13 @@ final class ManagedReleaseTargetRegistrar {
 		$this->native_updates[ $key ]['native_owner'] = $owner;
 
 		return $owner;
+	}
+
+	private function assert_switch_not_in_maintenance( string $key ): void {
+		if ( isset( $this->switches[ $key ] ) && PackageMutationGuard::maintenance_active( $this->switches[ $key ]['maintenance_path'] ?? null ) ) {
+			$this->switches[ $key ]['refused_reason'] = 'maintenance_active';
+			throw new \RuntimeException( 'A WordPress maintenance file is present.' );
+		}
 	}
 
 	/** Private updater completion, never the public WordPress diagnostic event. */

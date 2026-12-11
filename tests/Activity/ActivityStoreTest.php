@@ -1808,4 +1808,62 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 			date_default_timezone_set( $previous_timezone );
 		}
 	}
+
+	public function test_operator_review_progress_preserves_validated_terminal_cause_facts_and_fails_closed_on_read_error(): void {
+		$correlation                    = str_repeat( 'e', 32 );
+		$this->connection->read_results = array(
+			array(),
+			array(
+				array(
+					'facts' => (string) wp_json_encode(
+						array(
+							'branch_reason'    => 'adopt_failed',
+							'replaced_outcome' => 'provider_rate_limited',
+							'retry_at'         => 1800000000,
+							'untrusted_key'    => 'secret-canary',
+						)
+					),
+				),
+			),
+		);
+
+		self::assertTrue(
+			$this->store->progress_by_correlation(
+				$correlation,
+				'deployment.operator_reviewed',
+				facts: array(
+					'deployment_attempt_id'  => 42,
+					'deployment_state'       => 'needs_attention',
+					'deployment_resolved_at' => '2026-11-18 10:00:00',
+					'deployment_resolved_by' => 7,
+				)
+			)
+		);
+		$update = end( $this->connection->prepared );
+		self::assertIsArray( $update );
+		$written_facts = json_decode( (string) $update['args'][2], true );
+		self::assertIsArray( $written_facts );
+		self::assertSame( 'adopt_failed', $written_facts['branch_reason'] ?? null );
+		self::assertSame( 'provider_rate_limited', $written_facts['replaced_outcome'] ?? null );
+		self::assertSame( 1800000000, $written_facts['retry_at'] ?? null );
+		self::assertArrayNotHasKey( 'untrusted_key', $written_facts );
+
+		// Database read failure fails closed instead of silently dropping recorded causes.
+		$this->connection->read_results = array(
+			array(),
+			false,
+		);
+		self::assertFalse(
+			$this->store->progress_by_correlation(
+				$correlation,
+				'deployment.operator_reviewed',
+				facts: array(
+					'deployment_attempt_id'  => 42,
+					'deployment_state'       => 'needs_attention',
+					'deployment_resolved_at' => '2026-11-18 10:05:00',
+					'deployment_resolved_by' => 7,
+				)
+			)
+		);
+	}
 }

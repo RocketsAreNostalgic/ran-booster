@@ -441,6 +441,16 @@ final class ActivityStore {
 		if ( ! $this->transactional_storage() ) {
 			return $this->unrecorded( 'progress', 'unavailable', correlation: $correlation );
 		}
+		if ( 'deployment.operator_reviewed' === $code ) {
+			$preserved = $this->preserved_terminal_facts( $correlation );
+			if ( null === $preserved ) {
+				return $this->unrecorded( 'progress', 'failed', correlation: $correlation );
+			}
+			if ( array() !== $preserved ) {
+				$facts  += $preserved;
+				$encoded = $this->encode_facts( $facts );
+			}
+		}
 		// A deployment needing attention has finished; record that once, on the clock complete() uses. Only the
 		// write that sets the time changed a row without one, so a repeat, even within that second, is told apart.
 		// A queued deployment transitioning to running stamps sort_at once so stuck-run age excludes queue wait.
@@ -474,6 +484,40 @@ final class ActivityStore {
 			);
 		}
 		return false === $result ? $this->unrecorded( 'progress', 'failed', correlation: $correlation ) : 1 === $result;
+	}
+
+	/**
+	 * Read validated closed terminal cause/retry facts from the current incomplete row so operator review preserves them (#854).
+	 *
+	 * @return array<string, int|string>|null Null on database read failure.
+	 */
+	private function preserved_terminal_facts( string $correlation ): ?array {
+		$rows = $this->rows(
+			$this->prepare(
+				"SELECT LEFT(facts,4096) AS facts FROM {$this->table} WHERE correlation = %s AND status = 'incomplete' LIMIT 1",
+				$correlation
+			)
+		);
+		if ( null === $rows ) {
+			return null;
+		}
+		$raw      = $rows[0]['facts'] ?? null;
+		$existing = is_string( $raw ) && strlen( $raw ) <= 4096 ? json_decode( $raw, true ) : null;
+		if ( ! is_array( $existing ) ) {
+			return array();
+		}
+		$preserved = array();
+		if ( is_string( $existing['branch_reason'] ?? null ) && null !== FailureReason::tryFrom( $existing['branch_reason'] ) ) {
+			$preserved['branch_reason'] = $existing['branch_reason'];
+		}
+		if ( is_string( $existing['replaced_outcome'] ?? null ) && DeploymentOutcome::is_valid_code( $existing['replaced_outcome'] ) ) {
+			$preserved['replaced_outcome'] = $existing['replaced_outcome'];
+		}
+		if ( is_int( $existing['retry_at'] ?? null ) && $existing['retry_at'] > 0 && $existing['retry_at'] <= 253402300799 ) {
+			$preserved['retry_at'] = $existing['retry_at'];
+		}
+
+		return $preserved;
 	}
 
 	/** @param array<string, scalar|null> $facts Core-normalized observation fields, never arbitrary provider payloads. */

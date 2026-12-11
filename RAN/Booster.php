@@ -1610,7 +1610,8 @@ class Booster {
 	}
 
 	/**
-	 * Load the small dismissal asset only when a background failure is visible.
+	 * Load the dismissal asset when a background failure notice is visible, plus
+	 * the shared rate-limit `<time>` script when the notice shows a live retry time.
 	 *
 	 * @param mixed $hook Unused screen identifier supplied by WordPress.
 	 */

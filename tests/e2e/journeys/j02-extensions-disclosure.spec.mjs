@@ -4,7 +4,9 @@
  * Verifies:
  * - Human click-path navigation (WP admin sidebar -> Booster Extensions & Settings).
  * - Desktop (1280x800) and mobile (390x844) geometry checks: zero horizontal
- *   overflow and title/icon/action non-overlap on Extensions cards.
+ *   overflow and title/icon/action non-overlap on Extensions cards scoped
+ *   semantically by heading (no private data-* attributes).
+ * - Required Install action presence on the compatible Bitbucket Cloud card.
  * - Mounted disclosure keyboard interaction (Settings) and Details dialog
  *   keyboard dismissal + focus return on Extensions.
  * - forcedColors: 'active' + reducedMotion: 'reduce' rendering and scoped Axe scans.
@@ -29,17 +31,28 @@ import {
 	trackBrowserErrors,
 } from '../helpers/session.mjs';
 
+const EXTENSION_CARDS = [
+	{ name: 'Bitbucket Cloud', expectInstallButton: true },
+	{ name: 'WP Pusher Migrator', expectInstallButton: false },
+];
+
 async function assertExtensionsCardGeometry(page, viewportLabel) {
 	await assertNoHorizontalOverflow(page, `J02 Extensions (${viewportLabel})`);
 
-	for (const extensionName of ['Bitbucket Cloud', 'WP Pusher Migrator']) {
+	for (const {
+		name: extensionName,
+		expectInstallButton,
+	} of EXTENSION_CARDS) {
 		const heading = page.getByRole('heading', {
 			name: extensionName,
 			level: 3,
 		});
 		await expect(heading).toBeVisible();
 
-		const card = heading.locator('xpath=ancestor::*[@data-extension][1]');
+		// Scope the full card (top + footer) via semantic descendants without private attributes.
+		const card = heading
+			.locator('xpath=ancestor::div[.//ul and .//p and .//img][1]')
+			.locator('..');
 		await expect(card).toBeVisible();
 
 		const icon = card.locator('img').first();
@@ -48,9 +61,6 @@ async function assertExtensionsCardGeometry(page, viewportLabel) {
 				name: `More details about ${extensionName}`,
 			})
 			.last();
-		const installButton = card.getByRole('button', {
-			name: `Install ${extensionName}`,
-		});
 
 		await expect(icon).toBeVisible();
 		await expect(moreDetailsLink).toBeVisible();
@@ -66,17 +76,35 @@ async function assertExtensionsCardGeometry(page, viewportLabel) {
 			`${extensionName} details link (${viewportLabel})`
 		);
 		await assertNoElementOverlap(
+			heading,
+			icon,
+			`${extensionName} title vs icon (${viewportLabel})`
+		);
+		await assertNoElementOverlap(
+			heading,
+			moreDetailsLink,
+			`${extensionName} title vs More details link (${viewportLabel})`
+		);
+		await assertNoElementOverlap(
 			icon,
 			moreDetailsLink,
 			`${extensionName} icon vs More details link (${viewportLabel})`
 		);
 
-		if ((await installButton.count()) > 0) {
+		if (expectInstallButton) {
+			const installButton = card.getByRole('button', {
+				name: `Install ${extensionName}`,
+			});
 			await expect(installButton).toBeVisible();
 			await assertInsideContainer(
 				installButton,
 				card,
 				`${extensionName} install button (${viewportLabel})`
+			);
+			await assertNoElementOverlap(
+				heading,
+				installButton,
+				`${extensionName} title vs Install button (${viewportLabel})`
 			);
 			await assertNoElementOverlap(
 				icon,
@@ -88,6 +116,10 @@ async function assertExtensionsCardGeometry(page, viewportLabel) {
 				moreDetailsLink,
 				`${extensionName} Install button vs More details link (${viewportLabel})`
 			);
+		} else {
+			await expect(
+				card.getByText(/requires a different version of Booster/i)
+			).toBeVisible();
 		}
 	}
 }
@@ -145,23 +177,33 @@ test.describe('J02: Extensions Disclosure, Dialog & Geometry', () => {
 			media: 'default',
 		});
 
-		// Single-Escape dismissal check (records live #1743 status if 2x Escape is needed on base).
+		// Single-Escape dismissal contract: only allow 2nd Escape on the known
+		// pre-#1743 1.0.0-beta.53 base (and never when RAN_E2E_STRICT_SINGLE_ESCAPE=1).
+		const isKnownPre1743Base =
+			process.env.RAN_E2E_STRICT_SINGLE_ESCAPE !== '1' &&
+			(await page
+				.getByText('Booster 1.0.0-beta.53')
+				.first()
+				.isVisible()
+				.catch(() => false));
+
 		await page.keyboard.press('Escape');
-		const closedOnFirstEscape = await dialog
-			.waitFor({ state: 'hidden', timeout: 1000 })
-			.then(() => true)
-			.catch(() => false);
-		if (!closedOnFirstEscape) {
-			// Known pre-fix #1743 behavior on base commit before PR #1765 merges.
-			process.stdout.write(
-				'[ran-e2e][J02] Extensions Details dialog required 2nd Escape (pre-#1743 base behavior).\n'
-			);
-			await page.keyboard.press('Escape');
+		if (isKnownPre1743Base) {
+			const closedOnFirstEscape = await dialog
+				.waitFor({ state: 'hidden', timeout: 1000 })
+				.then(() => true)
+				.catch(() => false);
+			if (!closedOnFirstEscape) {
+				process.stdout.write(
+					'[ran-e2e][J02] Observed pre-#1743 2x-Escape on 1.0.0-beta.53 baseline.\n'
+				);
+				await page.keyboard.press('Escape');
+			}
 		}
 		await expect(dialog).toBeHidden();
 		await expect(detailsTrigger).toBeFocused();
 
-		// Verify forced-colors + reduced-motion rendering on Extensions + open dialog.
+		// Verify forced-colors + reduced-motion rendering on Extensions.
 		await page.emulateMedia({
 			forcedColors: 'active',
 			reducedMotion: 'reduce',

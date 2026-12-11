@@ -3,12 +3,15 @@
  *
  * Verifies:
  * - Human click-path navigation (WP admin sidebar -> Booster Plugins -> Edit).
- * - Invalid-branch lookup error feedback + scoped Axe scan on error state.
- * - Keyboard opening of Switch to releases (Enter / Shift+Tab), readiness check
- *   against deterministic loopback provider stub, and full release switch.
- * - Post-reload UI persistence + 1 durable WP-CLI readback (DB row + disk ZIP).
+ * - Invalid-branch validation error message text + aria-invalid + scoped Axe scan
+ *   with zero console errors.
+ * - Keyboard opening of Switch to releases (Enter / Shift+Tab), visible 8-of-8
+ *   readiness check outcomes against deterministic loopback provider stub, and
+ *   full release switch to 2.0.0.
+ * - Post-reload Releases UI state + 1 durable WP-CLI readback (DB row + disk ZIP).
  * - #1537 .git working-copy block preventing source switching.
- * - Zero blocked outbound HTTP calls and zero console/page errors.
+ * - Positive HTTP interceptor heartbeat, zero blocked outbound HTTP calls,
+ *   sanitized stub journal contract, and zero console/page errors.
  */
 
 import { expect, test } from '@playwright/test';
@@ -38,6 +41,42 @@ const WORKING_COPY_NAME = 'E2E J01 Working Copy';
 const WORKING_COPY_REPO = `e2e-fixtures/${WORKING_COPY_SLUG}`;
 const WORKING_COPY_REPO_ID = '903102';
 
+const DISPOSABLE_GUARD_PHP = `
+	$site_root   = realpath( ABSPATH );
+	$plugin_root = realpath( WP_PLUGIN_DIR );
+	$marker      = false !== $site_root ? $site_root . '/.ran-booster-disposable-test-site' : '';
+	if ( false === $site_root || false === $plugin_root || is_link( WP_PLUGIN_DIR )
+		|| $plugin_root !== $site_root . '/wp-content/plugins'
+		|| '' === $marker || ! is_file( $marker ) || is_link( $marker )
+		|| 'RAN Booster disposable test site' !== trim( (string) file_get_contents( $marker ) ) ) {
+		throw new RuntimeException( 'Refusing to modify plugin fixtures outside a verified disposable site.' );
+	}
+	$remove_fixture_dir = static function ( string $slug ) use ( $plugin_root ): void {
+		if ( 1 !== preg_match( '/\\Ae2e-j01-[a-z0-9-]+\\z/', $slug ) ) {
+			throw new RuntimeException( 'Refusing to delete non-fixture plugin slug: ' . $slug );
+		}
+		$dir = $plugin_root . '/' . $slug;
+		if ( ! file_exists( $dir ) && ! is_link( $dir ) ) {
+			return;
+		}
+		if ( is_link( $dir ) ) {
+			throw new RuntimeException( 'Refusing to delete symlinked fixture path: ' . $dir );
+		}
+		$real_dir = realpath( $dir );
+		if ( false === $real_dir || ! str_starts_with( $real_dir, $plugin_root . DIRECTORY_SEPARATOR ) ) {
+			throw new RuntimeException( 'Fixture path escaped verified WP_PLUGIN_DIR.' );
+		}
+		$it = new RecursiveIteratorIterator(
+			new RecursiveDirectoryIterator( $real_dir, FilesystemIterator::SKIP_DOTS ),
+			RecursiveIteratorIterator::CHILD_FIRST
+		);
+		foreach ( $it as $entry ) {
+			$entry->isDir() && ! $entry->isLink() ? rmdir( $entry->getPathname() ) : unlink( $entry->getPathname() );
+		}
+		rmdir( $real_dir );
+	};
+`;
+
 function seedFixtures() {
 	const runtime = readRuntimeState();
 	const releaseZipPath = path.join(
@@ -55,6 +94,7 @@ function seedFixtures() {
 
 	wpEval(
 		`
+		${DISPOSABLE_GUARD_PHP}
 		global $wpdb;
 		$table = ran_booster_table_name();
 		$fixtures = array(
@@ -77,17 +117,8 @@ function seedFixtures() {
 		foreach ( $fixtures as $fixture ) {
 			$slug = (string) $fixture['slug'];
 			$plugin_file = $slug . '/' . $slug . '.php';
-			$dir = WP_PLUGIN_DIR . '/' . $slug;
-			if ( is_dir( $dir ) ) {
-				$it = new RecursiveIteratorIterator(
-					new RecursiveDirectoryIterator( $dir, FilesystemIterator::SKIP_DOTS ),
-					RecursiveIteratorIterator::CHILD_FIRST
-				);
-				foreach ( $it as $entry ) {
-					$entry->isDir() ? rmdir( $entry->getPathname() ) : unlink( $entry->getPathname() );
-				}
-				rmdir( $dir );
-			}
+			$remove_fixture_dir( $slug );
+			$dir = $plugin_root . '/' . $slug;
 			wp_mkdir_p( $dir );
 			$php_open = chr( 60 ) . '?php';
 			$header = $php_open . "\\n/*\\nPlugin Name: " . $fixture['name']
@@ -244,6 +275,7 @@ function seedFixtures() {
 function cleanupFixtures() {
 	wpEval(
 		`
+		${DISPOSABLE_GUARD_PHP}
 		global $wpdb;
 		$table = ran_booster_table_name();
 		foreach ( array( getenv( 'E2E_SWITCH_SLUG' ), getenv( 'E2E_WC_SLUG' ) ) as $slug ) {
@@ -251,17 +283,7 @@ function cleanupFixtures() {
 				continue;
 			}
 			$wpdb->delete( $table, array( 'package' => $slug . '/' . $slug . '.php' ) );
-			$dir = WP_PLUGIN_DIR . '/' . $slug;
-			if ( is_dir( $dir ) ) {
-				$it = new RecursiveIteratorIterator(
-					new RecursiveDirectoryIterator( $dir, FilesystemIterator::SKIP_DOTS ),
-					RecursiveIteratorIterator::CHILD_FIRST
-				);
-				foreach ( $it as $entry ) {
-					$entry->isDir() ? rmdir( $entry->getPathname() ) : unlink( $entry->getPathname() );
-				}
-				rmdir( $dir );
-			}
+			$remove_fixture_dir( $slug );
 		}
 		wp_clean_plugins_cache( true );
 		`,
@@ -310,7 +332,7 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 			media: 'reduced-motion',
 		});
 
-		// Exercise invalid-branch lookup error feedback before switching.
+		// Exercise invalid-branch validation error message with zero console errors.
 		const branchDisclosure = page
 			.getByRole('button', { name: /Branch deployment settings/i })
 			.or(
@@ -323,17 +345,18 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 
 		const branchInput = page.getByLabel('Repository branch');
 		await expect(branchInput).toBeVisible();
-		await branchInput.fill('nonexistent-e2e-branch');
-		// Intentional invalid-branch lookup returns HTTP 404 from admin-ajax.php.
-		errors.expectHttpErrorStatus(404);
-		await page.getByRole('button', { name: 'Look up' }).click();
+		await branchInput.fill('bad..branch');
+		await page
+			.getByRole('button', { name: 'Save plugin settings' })
+			.click();
 
+		await expect(branchInput).toHaveAttribute('aria-invalid', 'true');
 		await expect(
-			page.locator('[data-ran-booster-branch-lookup-status]')
+			page.getByText('Enter a valid branch name.').first()
 		).toBeVisible();
 		await scanBoosterAccessibility(page, {
 			journey: 'J01',
-			state: 'invalid-branch-lookup-error',
+			state: 'invalid-branch-validation-error',
 			media: 'reduced-motion',
 		});
 
@@ -373,17 +396,17 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 			media: 'reduced-motion',
 		});
 
-		// Run readiness check against our deterministic loopback stub.
+		// Run readiness check against our deterministic loopback stub and assert visible gate outcome.
 		const useReleasesButton = page.getByRole('button', {
 			name: 'Use releases',
 		});
 		await checkButton.click();
+		await expect(page.getByText(/8 of 8 ready/i).first()).toBeVisible({
+			timeout: 15_000,
+		});
 		await expect(useReleasesButton).toHaveAttribute(
 			'aria-disabled',
-			'false',
-			{
-				timeout: 15_000,
-			}
+			'false'
 		);
 
 		// Select the newer 2.0.0 release from the Release picker when offered.
@@ -438,9 +461,16 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 				.first()
 		).toBeVisible({ timeout: 20_000 });
 
-		// Reload and confirm UI persistence on Releases.
+		// Reload and confirm visible post-switch Releases UI state persists.
 		await page.reload({ waitUntil: 'domcontentloaded' });
+		await expect(
+			page
+				.getByRole('button', { name: /Switch to branch/i })
+				.or(page.locator('summary', { hasText: 'Switch to branch' }))
+				.first()
+		).toBeVisible();
 		await expect(page.getByText(/Releases/).first()).toBeVisible();
+		await expect(page.getByText(/2\.0\.0/).first()).toBeVisible();
 		await scanBoosterAccessibility(page, {
 			journey: 'J01',
 			state: 'post-switch-releases-reloaded',
@@ -499,7 +529,10 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 		const logs = assertZeroBlockedOutbound();
 		expect(logs.stub.length).toBeGreaterThan(0);
 		for (const entry of logs.stub) {
+			expect(typeof entry.endpoint).toBe('string');
+			expect(typeof entry.fixture).toBe('string');
 			expect(typeof entry.has_auth_header).toBe('boolean');
+			expect(entry).not.toHaveProperty('path');
 			expect(entry).not.toHaveProperty('authorization');
 		}
 		errors.assertClean();

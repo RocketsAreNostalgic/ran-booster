@@ -28,7 +28,8 @@ export default defineConfig({
 	globalTeardown: './tests/e2e/helpers/global-teardown.mjs',
 	use: {
 		viewport: { width: 1280, height: 800 },
-		trace: 'retain-on-failure',
+		// Never persist raw Playwright traces containing auth cookies, nonces, or headers.
+		trace: 'off',
 		screenshot: 'only-on-failure',
 		video: 'off',
 	},

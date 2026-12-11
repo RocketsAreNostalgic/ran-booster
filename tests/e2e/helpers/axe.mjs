@@ -109,8 +109,13 @@ function appendAxeReport(entry) {
 function sanitizeUrl(rawUrl) {
 	try {
 		const parsed = new URL(rawUrl);
-		return `${parsed.pathname}${parsed.search}`;
+		const paramNames = Array.from(
+			new Set(parsed.searchParams.keys())
+		).sort();
+		return paramNames.length > 0
+			? `${parsed.pathname}?${paramNames.join('&')}`
+			: parsed.pathname;
 	} catch {
-		return rawUrl;
+		return rawUrl.split(/[?#]/, 1)[0];
 	}
 }

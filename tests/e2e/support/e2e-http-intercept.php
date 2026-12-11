@@ -1,12 +1,14 @@
 <?php
 /**
  * WordPress MU-plugin that routes provider HTTP requests to the local E2E stub,
- * fails closed on unhandled outbound HTTP, and captures pre_wp_mail deliveries.
+ * fails closed on unhandled outbound HTTP, proves activation via a monotonic
+ * heartbeat counter, and captures sanitized pre_wp_mail metadata.
  *
  * Configuration is supplied via wp-config.php constants or environment variables:
  * - RAN_E2E_STUB_URL: Loopback base URL for the local provider stub server.
  * - RAN_E2E_INTERCEPT_LOG: Path to JSONL log of intercepted and blocked calls.
- * - RAN_E2E_MAIL_LOG: Path to JSONL log of captured wp_mail payloads.
+ * - RAN_E2E_MAIL_LOG: Path to JSONL log of sanitized wp_mail metadata.
+ * - RAN_E2E_HEARTBEAT_FILE: Path to monotonic MU-plugin boot counter file.
  *
  * @package RAN\Tests\E2E\Support
  */
@@ -53,6 +55,29 @@ if ( ! defined( 'ABSPATH' ) ) {
 		}
 	};
 
+	$increment_heartbeat = static function ( string $path ): void {
+		if ( '' === $path ) {
+			return;
+		}
+		$file = new SplFileObject( $path, 'c+b' );
+		if ( $file->flock( LOCK_EX ) ) {
+			try {
+				$raw   = '';
+				$chunk = $file->fread( 64 );
+				if ( is_string( $chunk ) ) {
+					$raw = trim( $chunk );
+				}
+				$count = ctype_digit( $raw ) ? (int) $raw : 0;
+				$file->ftruncate( 0 );
+				$file->rewind();
+				$file->fwrite( (string) ( $count + 1 ) . "\n" );
+				$file->fflush();
+			} finally {
+				$file->flock( LOCK_UN );
+			}
+		}
+	};
+
 	$parse_url_parts = static function ( string $url ): array {
 		if ( '' === $url ) {
 			return array(
@@ -89,18 +114,24 @@ if ( ! defined( 'ABSPATH' ) ) {
 		);
 	};
 
-	$stub_url      = rtrim( $read_config( 'RAN_E2E_STUB_URL' ), '/' );
-	$intercept_log = $read_config( 'RAN_E2E_INTERCEPT_LOG' );
-	$mail_log      = $read_config( 'RAN_E2E_MAIL_LOG' );
+	$is_loopback_host = static fn ( string $host ): bool => in_array( $host, array( '127.0.0.1', 'localhost', '::1' ), true );
+
+	$stub_url       = rtrim( $read_config( 'RAN_E2E_STUB_URL' ), '/' );
+	$intercept_log  = $read_config( 'RAN_E2E_INTERCEPT_LOG' );
+	$mail_log       = $read_config( 'RAN_E2E_MAIL_LOG' );
+	$heartbeat_file = $read_config( 'RAN_E2E_HEARTBEAT_FILE' );
+
+	// Prove positively on every WordPress boot that the fail-closed MU-plugin ran.
+	$increment_heartbeat( $heartbeat_file );
 
 	$stub_parts = $parse_url_parts( $stub_url );
-	$stub_host  = $stub_parts['host'];
-	$stub_port  = $stub_parts['port'];
+	$stub_host  = $is_loopback_host( $stub_parts['host'] ) ? $stub_parts['host'] : '';
+	$stub_port  = '' !== $stub_host ? $stub_parts['port'] : 0;
 
 	$site_url   = (string) get_option( 'siteurl', '' );
 	$site_parts = $parse_url_parts( $site_url );
-	$site_host  = $site_parts['host'];
-	$site_port  = $site_parts['port'];
+	$site_host  = $is_loopback_host( $site_parts['host'] ) ? $site_parts['host'] : '';
+	$site_port  = '' !== $site_host ? $site_parts['port'] : 0;
 
 	$provider_hosts = array(
 		'api.github.com',
@@ -164,11 +195,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 				}
 			}
 
-			if ( '' !== $stub_host && strtolower( $stub_host ) === $host && $stub_port === $port ) {
+			// Allow native transport strictly to the verified loopback stub or site endpoint.
+			if ( '' !== $stub_host && $stub_host === $host && $stub_port === $port ) {
 				return false;
 			}
 
-			if ( '' !== $site_host && strtolower( $site_host ) === $host && $site_port === $port ) {
+			if ( '' !== $site_host && $site_host === $host && $site_port === $port ) {
 				return false;
 			}
 
@@ -180,7 +212,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 						'kind'            => 'wp_org_stubbed',
 						'method'          => $method,
 						'host'            => $host,
-						'path'            => $path,
 						'has_auth_header' => false,
 					)
 				);
@@ -214,7 +245,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 				);
 			}
 
-			if ( '' !== $stub_url && in_array( $host, $provider_hosts, true ) ) {
+			if ( '' !== $stub_host && in_array( $host, $provider_hosts, true ) ) {
 				$append_jsonl(
 					$intercept_log,
 					array(
@@ -222,12 +253,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 						'kind'            => 'intercepted',
 						'method'          => $method,
 						'host'            => $host,
-						'path'            => $path,
 						'has_auth_header' => $has_auth_header,
 					)
 				);
 				$forward_url                        = $stub_url . $path . ( '' !== $query ? '?' . $query : '' );
 				$forward_args                       = $parsed_args;
+				$forward_args['redirection']        = 0;
 				$forward_args['reject_unsafe_urls'] = false;
 				$forward_args['sslverify']          = false;
 				return wp_remote_request( $forward_url, $forward_args );
@@ -240,7 +271,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 					'kind'            => 'blocked_outbound',
 					'method'          => $method,
 					'host'            => $host,
-					'path'            => $path,
 					'has_auth_header' => $has_auth_header,
 				)
 			);
@@ -260,16 +290,18 @@ if ( ! defined( 'ABSPATH' ) ) {
 			if ( null !== $pre ) {
 				return $pre;
 			}
-			$to      = $atts['to'] ?? '';
-			$subject = is_string( $atts['subject'] ?? null ) ? $atts['subject'] : '';
-			$message = is_string( $atts['message'] ?? null ) ? $atts['message'] : '';
+			$to       = $atts['to'] ?? array();
+			$to_count = is_array( $to ) ? count( $to ) : ( is_string( $to ) && '' !== trim( $to ) ? 1 : 0 );
+			$subject  = is_string( $atts['subject'] ?? null ) ? substr( trim( $atts['subject'] ), 0, 200 ) : '';
+			$message  = is_string( $atts['message'] ?? null ) ? $atts['message'] : '';
 			$append_jsonl(
 				$mail_log,
 				array(
-					'timestamp' => time(),
-					'to'        => is_array( $to ) ? array_values( array_map( 'strval', $to ) ) : (string) $to,
-					'subject'   => $subject,
-					'message'   => $message,
+					'timestamp'   => time(),
+					'to_count'    => $to_count,
+					'subject'     => $subject,
+					'has_body'    => '' !== trim( $message ),
+					'body_length' => strlen( $message ),
 				)
 			);
 			return true;

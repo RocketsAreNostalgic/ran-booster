@@ -2,15 +2,21 @@
  * Disposable WordPress, MySQL, and loopback server lifecycle for Playwright E2E.
  *
  * Encapsulates all verified #1046 harness requirements:
- * 1. Isolated process-group spawning and -PGID teardown with port-release checks.
+ * 1. Isolated process-group spawning with error-listener attachment, -PGID
+ *    teardown, exit confirmation (including socket-only mysqld), and TCP port
+ *    release verification.
  * 2. Explicit PHP 8.3/8.4 selection and 512M memory_limit for WP-CLI invocations.
  * 3. Relative Unix socket (--socket=./mysql.sock) and MYSQLD_BIN override on macOS.
- * 4. Loopback wp-router.php (204 /favicon.ico + clean permalinks) and provider stub.
- * 5. Both existing-site reuse (RAN_E2E_BASE_URL + RAN_E2E_WP_PATH) and full
- *    self-bootstrap from the repository's verified release ZIP.
+ * 4. Loopback wp-router.php (204 /favicon.ico + clean permalinks), provider stub,
+ *    and fail-closed MU-plugin with monotonic heartbeat counter.
+ * 5. Both verified existing-site reuse (with full wp-config.php + MU-plugin
+ *    restore on teardown/failure) and self-bootstrap from the repository's
+ *    verified release ZIP without overwriting or deleting pre-existing build/.
+ * 6. Zero credentials persisted into runtime-state.json or artifact files.
  */
 
 import { execFileSync, spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -191,34 +197,58 @@ export async function allocatePort() {
 
 /**
  * Spawn a child process in its own process group so teardown can signal -PGID.
+ * Attaches an error handler before resolving on 'spawn' so missing binaries
+ * reject cleanly without an unhandled Node error event.
  *
  * @param {string}   command Executable path.
  * @param {string[]} args    Command arguments.
  * @param {Object}   options Spawn options (cwd, env, logFile).
- * @return {{ pid: number }} Spawned process handle.
+ * @return {Promise<{ pid: number }>} Spawned process handle.
  */
-export function spawnProcessGroup(command, args, options = {}) {
+export async function spawnProcessGroup(command, args, options = {}) {
 	const logFd = options.logFile
 		? fs.openSync(options.logFile, 'a')
 		: 'ignore';
-	const child = spawn(command, args, {
-		cwd: options.cwd || REPO_ROOT,
-		env: { ...process.env, ...(options.env || {}) },
-		detached: true,
-		stdio: ['ignore', logFd, logFd],
-	});
-	child.unref();
-	if (typeof logFd === 'number') {
-		fs.closeSync(logFd);
+	try {
+		return await new Promise((resolve, reject) => {
+			const child = spawn(command, args, {
+				cwd: options.cwd || REPO_ROOT,
+				env: { ...process.env, ...(options.env || {}) },
+				detached: true,
+				stdio: ['ignore', logFd, logFd],
+			});
+			const onError = (error) => {
+				reject(
+					new Error(
+						`Failed to spawn process group for ${command}: ${error.message}`
+					)
+				);
+			};
+			child.once('error', onError);
+			child.once('spawn', () => {
+				child.off('error', onError);
+				child.unref();
+				if (!child.pid) {
+					reject(
+						new Error(
+							`Spawned process for ${command} did not report a PID.`
+						)
+					);
+					return;
+				}
+				resolve({ pid: child.pid });
+			});
+		});
+	} finally {
+		if (typeof logFd === 'number') {
+			fs.closeSync(logFd);
+		}
 	}
-	if (!child.pid) {
-		throw new Error(`Failed to spawn process group for ${command}.`);
-	}
-	return { pid: child.pid };
 }
 
 /**
- * Terminate an entire process group (-PGID) and verify optional port release.
+ * Terminate an entire process group (-PGID) and verify both process-group exit
+ * (including socket-only daemons such as mysqld) and optional TCP port release.
  *
  * @param {number} pid    Process group leader PID.
  * @param {number} [port] Optional TCP port to confirm closed.
@@ -229,14 +259,23 @@ export async function killProcessGroup(pid, port = 0) {
 		return;
 	}
 	signalGroup(pid, 'SIGTERM');
-	const exited = await waitForCondition(
+	let exited = await waitForCondition(
 		() => !isProcessGroupAlive(pid),
 		5000,
 		100
 	);
 	if (!exited) {
 		signalGroup(pid, 'SIGKILL');
-		await waitForCondition(() => !isProcessGroupAlive(pid), 3000, 100);
+		exited = await waitForCondition(
+			() => !isProcessGroupAlive(pid),
+			3000,
+			100
+		);
+	}
+	if (!exited) {
+		throw new Error(
+			`Process group ${pid} remained alive after SIGTERM and SIGKILL.`
+		);
 	}
 	if (port > 0) {
 		const released = await waitForCondition(
@@ -255,7 +294,7 @@ export async function killProcessGroup(pid, port = 0) {
 /**
  * Bootstrap the full disposable E2E runtime (or attach to a verified existing site).
  *
- * @return {Promise<Object>} Persisted runtime state.
+ * @return {Promise<Object>} Persisted non-sensitive runtime state.
  */
 export async function bootstrapE2eEnvironment() {
 	const startedAt = Date.now();
@@ -277,6 +316,7 @@ export async function bootstrapE2eEnvironment() {
 	const stubLogPath = path.join(logsDir, 'stub.jsonl');
 	const interceptLogPath = path.join(logsDir, 'intercept.jsonl');
 	const mailLogPath = path.join(logsDir, 'mail.jsonl');
+	const heartbeatFilePath = path.join(logsDir, 'intercept-heartbeat.txt');
 	const fixturesDir = path.join(scratchDir, 'fixtures');
 	fs.mkdirSync(fixturesDir, { recursive: true });
 	fs.writeFileSync(
@@ -287,14 +327,16 @@ export async function bootstrapE2eEnvironment() {
 	fs.writeFileSync(stubLogPath, '', 'utf8');
 	fs.writeFileSync(interceptLogPath, '', 'utf8');
 	fs.writeFileSync(mailLogPath, '', 'utf8');
+	fs.writeFileSync(heartbeatFilePath, '0\n', 'utf8');
 
 	const processes = [];
 	const timings = {};
+	let existingRestore = null;
 
 	try {
 		const stubPort = await allocatePort();
 		const stubUrl = `http://127.0.0.1:${stubPort}`;
-		const stubProc = spawnProcessGroup(
+		const stubProc = await spawnProcessGroup(
 			phpBin,
 			[
 				'-S',
@@ -403,11 +445,12 @@ export async function bootstrapE2eEnvironment() {
 				stubUrl,
 				interceptLogPath,
 				mailLogPath,
+				heartbeatFilePath,
 			});
 			timings.provisionWpMs = Date.now() - wpStart;
 
 			const serverStart = Date.now();
-			const wpProc = spawnProcessGroup(
+			const wpProc = await spawnProcessGroup(
 				phpBin,
 				[
 					'-d',
@@ -426,6 +469,7 @@ export async function bootstrapE2eEnvironment() {
 						RAN_E2E_STUB_URL: stubUrl,
 						RAN_E2E_INTERCEPT_LOG: interceptLogPath,
 						RAN_E2E_MAIL_LOG: mailLogPath,
+						RAN_E2E_HEARTBEAT_FILE: heartbeatFilePath,
 					},
 				}
 			);
@@ -437,7 +481,14 @@ export async function bootstrapE2eEnvironment() {
 			await waitForHttpReady(`${baseUrl}/wp-login.php`, 15_000);
 			timings.wpServerMs = Date.now() - serverStart;
 		} else {
-			assertDisposableSiteMarker(wpPath);
+			verifyExistingDisposableSite(
+				existingWpPath,
+				wpPath,
+				baseUrl,
+				phpBin,
+				wpCliBin
+			);
+			existingRestore = snapshotExistingSiteState(wpPath, scratchDir);
 			const muDir = path.join(wpPath, 'wp-content/mu-plugins');
 			fs.mkdirSync(muDir, { recursive: true });
 			fs.copyFileSync(
@@ -453,19 +504,19 @@ export async function bootstrapE2eEnvironment() {
 				stubUrl,
 				interceptLogPath,
 				mailLogPath,
+				heartbeatFilePath,
 			});
 		}
 
 		timings.totalBootstrapMs = Date.now() - startedAt;
 
+		// Credentials stay strictly in process env, never written to runtime-state.json.
 		const state = {
 			mode,
 			baseUrl,
 			wpPath,
 			phpBin,
 			wpCliBin,
-			adminUser,
-			adminPassword,
 			scratchDir,
 			fixturesDir,
 			artifactsDir: DEFAULT_ARTIFACTS_DIR,
@@ -474,24 +525,49 @@ export async function bootstrapE2eEnvironment() {
 			stubLogPath,
 			interceptLogPath,
 			mailLogPath,
+			heartbeatFilePath,
+			existingRestore,
 			processes,
 			timings,
 		};
 		fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), 'utf8');
 		return state;
 	} catch (error) {
-		for (const proc of processes.reverse()) {
-			await killProcessGroup(proc.pid, proc.port).catch(() => {});
+		const cleanupErrors = [];
+		if (existingRestore) {
+			try {
+				restoreExistingSiteState(existingRestore);
+			} catch (restoreError) {
+				cleanupErrors.push(restoreError);
+			}
 		}
-		fs.rmSync(scratchDir, { recursive: true, force: true });
+		for (const proc of [...processes].reverse()) {
+			try {
+				await killProcessGroup(proc.pid, proc.port || 0);
+			} catch (killError) {
+				cleanupErrors.push(killError);
+			}
+		}
+		try {
+			fs.rmSync(scratchDir, { recursive: true, force: true });
+		} catch (rmError) {
+			cleanupErrors.push(rmError);
+		}
+		if (cleanupErrors.length > 0) {
+			throw new AggregateError(
+				[error, ...cleanupErrors],
+				`E2E bootstrap failed (${error.message}) with ${cleanupErrors.length} cleanup error(s).`
+			);
+		}
 		throw error;
 	}
 }
 
 /**
- * Tear down every spawned process group, verify port release, and clean scratch.
+ * Tear down every spawned process group, restore any existing-site edits,
+ * verify port release, and clean scratch state.
  *
- * @return {Promise<void>}
+ * @return {Promise<void>} Resolves once all processes stop and state cleans up.
  */
 export async function teardownE2eEnvironment() {
 	if (!fs.existsSync(STATE_FILE)) {
@@ -499,6 +575,14 @@ export async function teardownE2eEnvironment() {
 	}
 	const state = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
 	const errors = [];
+
+	if (state.existingRestore) {
+		try {
+			restoreExistingSiteState(state.existingRestore);
+		} catch (error) {
+			errors.push(error);
+		}
+	}
 
 	for (const proc of [...(state.processes || [])].reverse()) {
 		try {
@@ -509,12 +593,26 @@ export async function teardownE2eEnvironment() {
 	}
 
 	if (state.scratchDir && fs.existsSync(state.scratchDir)) {
-		fs.rmSync(state.scratchDir, { recursive: true, force: true });
+		try {
+			fs.rmSync(state.scratchDir, { recursive: true, force: true });
+		} catch (error) {
+			errors.push(error);
+		}
 	}
-	fs.rmSync(STATE_FILE, { force: true });
+	try {
+		fs.rmSync(STATE_FILE, { force: true });
+	} catch (error) {
+		errors.push(error);
+	}
 
-	if (errors.length > 0) {
+	if (errors.length === 1) {
 		throw errors[0];
+	}
+	if (errors.length > 1) {
+		throw new AggregateError(
+			errors,
+			`E2E teardown encountered ${errors.length} errors.`
+		);
 	}
 }
 
@@ -531,7 +629,7 @@ async function startLocalMysql({ scratchDir, logsDir, phpBin, processes }) {
 		}
 	);
 	const mysqldLogPath = path.join(logsDir, 'mysqld.log');
-	const mysqldProc = spawnProcessGroup(
+	const mysqldProc = await spawnProcessGroup(
 		mysqldBin,
 		[
 			'--no-defaults',
@@ -592,7 +690,14 @@ async function startLocalMysql({ scratchDir, logsDir, phpBin, processes }) {
 
 function configureInterceptConstants(
 	wpPath,
-	{ phpBin, wpCliBin, stubUrl, interceptLogPath, mailLogPath }
+	{
+		phpBin,
+		wpCliBin,
+		stubUrl,
+		interceptLogPath,
+		mailLogPath,
+		heartbeatFilePath,
+	}
 ) {
 	runWpCli(wpPath, ['config', 'set', 'RAN_E2E_STUB_URL', stubUrl], {
 		phpBin,
@@ -607,8 +712,20 @@ function configureInterceptConstants(
 		phpBin,
 		wpCliBin,
 	});
+	runWpCli(
+		wpPath,
+		['config', 'set', 'RAN_E2E_HEARTBEAT_FILE', heartbeatFilePath],
+		{ phpBin, wpCliBin }
+	);
 }
 
+/**
+ * Acquire a verified release ZIP without ever clobbering or deleting a
+ * pre-existing repository build/ directory.
+ *
+ * @param {string} scratchDir Owned scratch directory for the copied ZIP.
+ * @return {string} Path to the verified release ZIP.
+ */
 function acquireReleaseZip(scratchDir) {
 	if (process.env.RAN_E2E_PLUGIN_ZIP) {
 		const explicitZip = path.resolve(process.env.RAN_E2E_PLUGIN_ZIP);
@@ -619,7 +736,10 @@ function acquireReleaseZip(scratchDir) {
 	}
 
 	const buildDir = path.join(REPO_ROOT, 'build');
-	const hadBuildDir = fs.existsSync(buildDir);
+	const stashDir = path.join(
+		REPO_ROOT,
+		`.build-e2e-stash-${crypto.randomBytes(6).toString('hex')}`
+	);
 	const manifest = JSON.parse(
 		fs.readFileSync(
 			path.join(REPO_ROOT, '.release-please-manifest.json'),
@@ -628,24 +748,31 @@ function acquireReleaseZip(scratchDir) {
 	);
 	const version = manifest['.'];
 	const builtZip = path.join(buildDir, `ran-booster-${version}.zip`);
-	const builtSha = `${builtZip}.sha256`;
-
-	execFileSync('bash', [path.join(REPO_ROOT, 'scripts/build-release.sh')], {
-		cwd: REPO_ROOT,
-		stdio: 'pipe',
-	});
-
 	const copiedZip = path.join(scratchDir, `ran-booster-${version}.zip`);
-	fs.copyFileSync(builtZip, copiedZip);
 
-	if (!hadBuildDir) {
-		fs.rmSync(buildDir, { recursive: true, force: true });
-	} else {
-		fs.rmSync(builtZip, { force: true });
-		fs.rmSync(builtSha, { force: true });
+	let stashedExisting = false;
+	if (fs.existsSync(buildDir)) {
+		fs.renameSync(buildDir, stashDir);
+		stashedExisting = true;
 	}
 
-	return copiedZip;
+	try {
+		execFileSync(
+			'bash',
+			[path.join(REPO_ROOT, 'scripts/build-release.sh')],
+			{
+				cwd: REPO_ROOT,
+				stdio: 'pipe',
+			}
+		);
+		fs.copyFileSync(builtZip, copiedZip);
+		return copiedZip;
+	} finally {
+		fs.rmSync(buildDir, { recursive: true, force: true });
+		if (stashedExisting && fs.existsSync(stashDir)) {
+			fs.renameSync(stashDir, buildDir);
+		}
+	}
 }
 
 async function ensureMysqlDatabaseReady(phpBin, socketPath, dbName) {
@@ -677,14 +804,25 @@ async function ensureMysqlDatabaseReady(phpBin, socketPath, dbName) {
 	}
 }
 
-function assertDisposableSiteMarker(wpPath) {
-	const markerPath = path.join(wpPath, DISPOSABLE_MARKER);
+function verifyExistingDisposableSite(
+	rawWpPath,
+	realWpPath,
+	expectedUrl,
+	phpBin,
+	wpCliBin
+) {
+	if (fs.lstatSync(rawWpPath).isSymbolicLink()) {
+		throw new Error(
+			`Refusing to mutate symlinked WordPress root: ${rawWpPath}`
+		);
+	}
+	const markerPath = path.join(realWpPath, DISPOSABLE_MARKER);
 	if (
 		!fs.existsSync(markerPath) ||
 		fs.lstatSync(markerPath).isSymbolicLink()
 	) {
 		throw new Error(
-			`Refusing to mutate non-disposable site without ${DISPOSABLE_MARKER}: ${wpPath}`
+			`Refusing to mutate non-disposable site without ${DISPOSABLE_MARKER}: ${realWpPath}`
 		);
 	}
 	const content = fs.readFileSync(markerPath, 'utf8').trim();
@@ -692,6 +830,91 @@ function assertDisposableSiteMarker(wpPath) {
 		throw new Error(
 			`Invalid disposable site marker content in ${markerPath}.`
 		);
+	}
+	runWpCli(
+		realWpPath,
+		[
+			'eval',
+			`
+			$site = getenv( 'RAN_E2E_EXPECTED_SITE' );
+			$url  = rtrim( (string) getenv( 'RAN_E2E_EXPECTED_URL' ), '/' );
+			if ( ! is_string( $site ) || '' === $site
+				|| realpath( ABSPATH ) !== $site
+				|| is_link( WP_CONTENT_DIR )
+				|| is_link( WP_PLUGIN_DIR )
+				|| realpath( WP_CONTENT_DIR ) !== $site . '/wp-content'
+				|| realpath( WP_PLUGIN_DIR ) !== $site . '/wp-content/plugins'
+				|| rtrim( (string) get_option( 'siteurl' ), '/' ) !== $url
+				|| rtrim( (string) get_option( 'home' ), '/' ) !== $url ) {
+				throw new RuntimeException( 'Existing disposable site boundaries do not match expected root or URL.' );
+			}
+			`,
+		],
+		{
+			phpBin,
+			wpCliBin,
+			env: {
+				RAN_E2E_EXPECTED_SITE: realWpPath,
+				RAN_E2E_EXPECTED_URL: expectedUrl,
+			},
+		}
+	);
+}
+
+function snapshotExistingSiteState(wpPath, scratchDir) {
+	const wpConfigPath = path.join(wpPath, 'wp-config.php');
+	const wpConfigBackupPath = path.join(scratchDir, 'wp-config.backup.php');
+	const muDir = path.join(wpPath, 'wp-content/mu-plugins');
+	const muPluginPath = path.join(muDir, 'e2e-http-intercept.php');
+	const muPluginBackupPath = path.join(
+		scratchDir,
+		'e2e-http-intercept.backup.php'
+	);
+
+	if (!fs.existsSync(wpConfigPath)) {
+		throw new Error(`Expected wp-config.php in existing site: ${wpPath}`);
+	}
+	fs.copyFileSync(wpConfigPath, wpConfigBackupPath);
+
+	const muDirExisted = fs.existsSync(muDir);
+	const muPluginExisted = fs.existsSync(muPluginPath);
+	if (muPluginExisted) {
+		fs.copyFileSync(muPluginPath, muPluginBackupPath);
+	}
+
+	return {
+		wpConfigPath,
+		wpConfigBackupPath,
+		muDir,
+		muDirExisted,
+		muPluginPath,
+		muPluginExisted,
+		muPluginBackupPath,
+	};
+}
+
+function restoreExistingSiteState(snapshot) {
+	if (
+		snapshot.wpConfigBackupPath &&
+		fs.existsSync(snapshot.wpConfigBackupPath)
+	) {
+		fs.copyFileSync(snapshot.wpConfigBackupPath, snapshot.wpConfigPath);
+	}
+	if (snapshot.muPluginExisted) {
+		if (
+			snapshot.muPluginBackupPath &&
+			fs.existsSync(snapshot.muPluginBackupPath)
+		) {
+			fs.copyFileSync(snapshot.muPluginBackupPath, snapshot.muPluginPath);
+		}
+	} else if (fs.existsSync(snapshot.muPluginPath)) {
+		fs.rmSync(snapshot.muPluginPath, { force: true });
+	}
+	if (!snapshot.muDirExisted && fs.existsSync(snapshot.muDir)) {
+		const remaining = fs.readdirSync(snapshot.muDir);
+		if (remaining.length === 0) {
+			fs.rmdirSync(snapshot.muDir);
+		}
 	}
 }
 

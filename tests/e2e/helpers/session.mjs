@@ -8,51 +8,28 @@ import fs from 'node:fs';
 import { readRuntimeState, runWpCli } from './wp-env.mjs';
 
 /**
- * Attach pageerror and console error listeners that fail fast on runtime bugs.
- *
- * Callers testing intentional 4xx/5xx error paths (such as an invalid branch
- * lookup returning HTTP 404 from admin-ajax.php) can register an expected
- * status via `expectHttpErrorStatus(404)` so Chromium's network resource error
- * for that exact intentional probe is accounted for while all other console
- * errors still fail.
+ * Attach strict pageerror and console error listeners that fail on any runtime
+ * or network console error.
  *
  * @param {import('@playwright/test').Page} page Active Playwright page.
- * @return {{ pageErrors: string[], consoleErrors: string[], expectHttpErrorStatus: (status: number) => void, assertClean: () => void }} Browser error tracker handle.
+ * @return {{ pageErrors: string[], consoleErrors: string[], assertClean: () => void }} Browser error tracker handle.
  */
 export function trackBrowserErrors(page) {
 	const pageErrors = [];
 	const consoleErrors = [];
-	const expectedStatuses = new Map();
 
 	page.on('pageerror', (error) => {
 		pageErrors.push(error.message || String(error));
 	});
 	page.on('console', (message) => {
-		if (message.type() !== 'error') {
-			return;
+		if (message.type() === 'error') {
+			consoleErrors.push(message.text());
 		}
-		const text = message.text();
-		const statusMatch = text.match(/responded with a status of (\d{3})/);
-		if (statusMatch) {
-			const code = Number(statusMatch[1]);
-			const remaining = expectedStatuses.get(code) || 0;
-			if (remaining > 0) {
-				expectedStatuses.set(code, remaining - 1);
-				return;
-			}
-		}
-		consoleErrors.push(text);
 	});
 
 	return {
 		pageErrors,
 		consoleErrors,
-		expectHttpErrorStatus(status) {
-			expectedStatuses.set(
-				status,
-				(expectedStatuses.get(status) || 0) + 1
-			);
-		},
 		assertClean() {
 			expect(
 				pageErrors,
@@ -68,13 +45,17 @@ export function trackBrowserErrors(page) {
 
 /**
  * Authenticate into WordPress admin through the real login form using semantic
- * locators only.
+ * locators only. Credentials are read strictly from process environment
+ * variables (never persisted into runtime-state.json).
  *
  * @param {import('@playwright/test').Page} page Active Playwright page.
- * @return {Promise<void>}
+ * @return {Promise<void>} Resolves once the WordPress admin sidebar is visible.
  */
 export async function loginAsAdmin(page) {
-	const { baseUrl, adminUser, adminPassword } = readRuntimeState();
+	const { baseUrl } = readRuntimeState();
+	const adminUser = process.env.RAN_E2E_ADMIN_USER || 'admin';
+	const adminPassword = process.env.RAN_E2E_ADMIN_PASSWORD || 'admin';
+
 	await page.goto(`${baseUrl}/wp-login.php`, {
 		waitUntil: 'domcontentloaded',
 	});
@@ -142,13 +123,16 @@ export async function navigateToBoosterSection(page, sectionName) {
 }
 
 /**
- * Reset the stub, intercept, and mail JSONL journals ahead of a journey.
+ * Reset the stub, intercept, mail, and MU-plugin heartbeat journals ahead of a
+ * journey so each test observes positive interceptor execution for itself.
  */
 export function resetE2eLogs() {
-	const { stubLogPath, interceptLogPath, mailLogPath } = readRuntimeState();
+	const { stubLogPath, interceptLogPath, mailLogPath, heartbeatFilePath } =
+		readRuntimeState();
 	fs.writeFileSync(stubLogPath, '', 'utf8');
 	fs.writeFileSync(interceptLogPath, '', 'utf8');
 	fs.writeFileSync(mailLogPath, '', 'utf8');
+	fs.writeFileSync(heartbeatFilePath, '0\n', 'utf8');
 }
 
 /**
@@ -165,28 +149,45 @@ export function writeStubManifest(manifest) {
 }
 
 /**
- * Read parsed JSONL entries from stub, intercept, and mail logs.
+ * Read parsed JSONL entries from stub, intercept, and mail logs alongside the
+ * positive MU-plugin heartbeat count.
  *
- * @return {{ stub: Object[], intercept: Object[], blockedOutbound: Object[], mail: Object[] }} Parsed E2E network and mail journals.
+ * @return {{ stub: Object[], intercept: Object[], blockedOutbound: Object[], mail: Object[], heartbeatCount: number }} Parsed E2E network, mail, and heartbeat state.
  */
 export function readE2eLogs() {
-	const { stubLogPath, interceptLogPath, mailLogPath } = readRuntimeState();
-	const stub = parseJsonl(stubLogPath);
-	const intercept = parseJsonl(interceptLogPath);
+	const { stubLogPath, interceptLogPath, mailLogPath, heartbeatFilePath } =
+		readRuntimeState();
+	const stub = parseRequiredJsonl(stubLogPath, 'stub');
+	const intercept = parseRequiredJsonl(interceptLogPath, 'intercept');
 	const blockedOutbound = intercept.filter(
 		(entry) => entry.kind === 'blocked_outbound'
 	);
-	const mail = parseJsonl(mailLogPath);
-	return { stub, intercept, blockedOutbound, mail };
+	const mail = parseRequiredJsonl(mailLogPath, 'mail');
+
+	expect(
+		fs.existsSync(heartbeatFilePath),
+		`E2E HTTP interceptor heartbeat file is missing: ${heartbeatFilePath}`
+	).toBe(true);
+	const heartbeatRaw = fs.readFileSync(heartbeatFilePath, 'utf8').trim();
+	const heartbeatCount = /^\d+$/.test(heartbeatRaw)
+		? Number.parseInt(heartbeatRaw, 10)
+		: 0;
+
+	return { stub, intercept, blockedOutbound, mail, heartbeatCount };
 }
 
 /**
- * Assert that zero unhandled outbound HTTP calls escaped or were blocked.
+ * Assert that the fail-closed HTTP interceptor actually ran during the journey
+ * (heartbeat > 0 and journal files exist) and zero outbound calls were blocked.
  *
- * @return {{ stub: Object[], intercept: Object[], blockedOutbound: Object[], mail: Object[] }} Verified E2E network and mail journals.
+ * @return {{ stub: Object[], intercept: Object[], blockedOutbound: Object[], mail: Object[], heartbeatCount: number }} Verified E2E network and mail journals.
  */
 export function assertZeroBlockedOutbound() {
 	const logs = readE2eLogs();
+	expect(
+		logs.heartbeatCount,
+		'Expected the fail-closed E2E HTTP interceptor MU-plugin to boot at least once during the journey.'
+	).toBeGreaterThan(0);
 	expect(
 		logs.blockedOutbound,
 		`Blocked outbound HTTP requests detected: ${JSON.stringify(logs.blockedOutbound)}`
@@ -210,10 +211,11 @@ export function wpEval(phpCode, envOverrides = {}) {
 	});
 }
 
-function parseJsonl(filePath) {
-	if (!filePath || !fs.existsSync(filePath)) {
-		return [];
-	}
+function parseRequiredJsonl(filePath, label) {
+	expect(
+		Boolean(filePath && fs.existsSync(filePath)),
+		`Expected E2E ${label} journal file to exist: ${filePath}`
+	).toBe(true);
 	return fs
 		.readFileSync(filePath, 'utf8')
 		.split('\n')

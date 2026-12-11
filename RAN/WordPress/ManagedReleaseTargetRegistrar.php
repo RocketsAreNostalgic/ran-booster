@@ -68,6 +68,12 @@ final class ManagedReleaseTargetRegistrar {
 	/** @var array<string, string> Request-local lock token for an admitted Release-to-Branch return, never stored. */
 	private array $returning = array();
 
+	/** @var array<string, list<Package>> Request-local deployment inventory cache for read-time offer suppression. */
+	private array $offer_packages = array();
+
+	/** @var array<string, array{release: bool, authority: array<string, int|string>|null}> Request-local authority snapshot cache for read-time offer suppression. */
+	private array $offer_snapshots = array();
+
 	/** @var array<string,callable():bool> Active, request-local consent checks for chosen release installs. */
 	private static array $chosen_guards = array();
 
@@ -163,7 +169,15 @@ final class ManagedReleaseTargetRegistrar {
 						return $value;
 					}
 				);
-				add_action( "set_site_transient_{$transient}", static fn () => self::announce_update_checks( $transient ), PHP_INT_MAX, 0 );
+				add_action(
+					"set_site_transient_{$transient}",
+					function () use ( $transient ): void {
+						$this->invalidate_offer_cache( 'update_plugins' === $transient ? 'plugin' : 'theme' );
+						self::announce_update_checks( $transient );
+					},
+					PHP_INT_MAX,
+					0
+				);
 			}
 			add_action( 'shutdown', array( \RAN\Activity\ActivityStore::class, 'announce_at_shutdown' ), PHP_INT_MAX, 0 );
 			if ( $attach_deferred_hooks ) {
@@ -376,12 +390,14 @@ final class ManagedReleaseTargetRegistrar {
 				'installed_version' => $installed_version,
 			);
 			$this->targets[ $key ]  = $this->register_package( $type, $package, $configuration );
+			$this->invalidate_offer_cache( $type, $identifier );
 			if ( $this->native_target_is_active( $type, $identifier ) ) {
 				return true;
 			}
 			$this->withdraw_switch( $type, $identifier );
 		} catch ( Throwable ) {
 			unset( $this->switches[ $key ], $this->targets[ $key ], $this->registered_authorities[ $key ] );
+			$this->invalidate_offer_cache( $type, $identifier );
 		}
 
 		return false;
@@ -390,6 +406,7 @@ final class ManagedReleaseTargetRegistrar {
 	/** The target stays registered, so a later download in this request is refused. */
 	public function withdraw_switch( string $type, string $identifier ): void {
 		unset( $this->switches[ self::key( $type, $identifier ) ] );
+		$this->invalidate_offer_cache( $type, $identifier );
 	}
 
 	/** Register one already-release-managed package after its policy was saved to Manual in this request. */
@@ -423,12 +440,14 @@ final class ManagedReleaseTargetRegistrar {
 				return false;
 			}
 			$this->targets[ $key ] = $this->register_package( $type, $package );
+			$this->invalidate_offer_cache( $type, $identifier );
 			if ( $this->native_target_is_active( $type, $identifier ) ) {
 				return true;
 			}
 			unset( $this->targets[ $key ], $this->registered_authorities[ $key ] );
 		} catch ( Throwable ) {
 			unset( $this->targets[ $key ], $this->registered_authorities[ $key ] );
+			$this->invalidate_offer_cache( $type, $identifier );
 		}
 
 		return false;
@@ -460,6 +479,7 @@ final class ManagedReleaseTargetRegistrar {
 			return false;
 		}
 		$this->returning[ $key ] = $lock_token;
+		$this->invalidate_offer_cache( $type, $identifier );
 
 		return true;
 	}
@@ -467,6 +487,7 @@ final class ManagedReleaseTargetRegistrar {
 	/** Remove request-local Release-to-Branch return admission. */
 	public function withdraw_return_to_branch( string $type, string $identifier ): void {
 		unset( $this->returning[ self::key( $type, $identifier ) ] );
+		$this->invalidate_offer_cache( $type, $identifier );
 	}
 
 	private function is_admitted_return_to_branch( string $key ): bool {
@@ -608,6 +629,8 @@ final class ManagedReleaseTargetRegistrar {
 				0
 			);
 		}
+
+		$this->invalidate_offer_cache( $target['type'], $target['identifier'] );
 
 		return $reply;
 	}
@@ -792,6 +815,7 @@ final class ManagedReleaseTargetRegistrar {
 			}
 		} finally {
 			unset( $this->native_updates[ $key ], $this->switches[ $key ] );
+			$this->invalidate_offer_cache( $type, $identity );
 			if ( null !== $switch ) {
 				BoosterLogger::log(
 					'release switch completed',
@@ -829,6 +853,7 @@ final class ManagedReleaseTargetRegistrar {
 		if ( null === $pending ) {
 			return;
 		}
+		$this->invalidate_offer_cache( $pending['target']['type'], $pending['target']['identifier'] );
 		$failed = ( $upgrader->skin->result ?? null ) instanceof \WP_Error
 			|| ( $upgrader->result ?? null ) instanceof \WP_Error;
 		// GitHub completes only through its private finalization, and this path never commits a switch.
@@ -1365,38 +1390,63 @@ final class ManagedReleaseTargetRegistrar {
 		return true === $this->status( $type, $identifier )?->active;
 	}
 
+	private function invalidate_offer_cache( ?string $type = null, ?string $identifier = null ): void {
+		if ( null === $type ) {
+			$this->offer_packages  = array();
+			$this->offer_snapshots = array();
+			return;
+		}
+		unset( $this->offer_packages[ $type ] );
+		if ( null !== $identifier ) {
+			unset( $this->offer_snapshots[ self::key( $type, $identifier ) ] );
+			return;
+		}
+		$prefix = $type . "\0";
+		foreach ( array_keys( $this->offer_snapshots ) as $key ) {
+			if ( str_starts_with( $key, $prefix ) ) {
+				unset( $this->offer_snapshots[ $key ] );
+			}
+		}
+	}
+
 	private function suppress_unauthorized_offers( string $type, mixed $transient ): mixed {
-		if ( ! is_object( $transient ) || ! isset( $transient->response ) || ! is_array( $transient->response ) ) {
+		if ( ! is_object( $transient ) || ! isset( $transient->response ) || ! is_array( $transient->response ) || array() === $transient->response ) {
 			return $transient;
 		}
-		try {
-			$packages = 'plugin' === $type
-				? $this->plugins->all_deployment_plugins()
-				: $this->themes->all_deployment_themes();
-		} catch ( Throwable ) {
-			$prefix = $type . "\0";
-			$keys   = array_unique(
-				array_merge(
-					array_keys( $this->registered_authorities ),
-					array_keys( $this->targets ),
-					array_keys( $this->failures )
-				)
-			);
-			foreach ( $keys as $key ) {
-				if ( str_starts_with( $key, $prefix ) ) {
-					$identifier = substr( $key, strlen( $prefix ) );
-					if ( '*' !== $identifier ) {
-						unset( $transient->response[ $identifier ] );
+		if ( ! array_key_exists( $type, $this->offer_packages ) ) {
+			try {
+				$raw_packages = 'plugin' === $type
+					? $this->plugins->all_deployment_plugins()
+					: $this->themes->all_deployment_themes();
+			} catch ( Throwable ) {
+				$prefix = $type . "\0";
+				$keys   = array_unique(
+					array_merge(
+						array_keys( $this->registered_authorities ),
+						array_keys( $this->targets ),
+						array_keys( $this->failures )
+					)
+				);
+				foreach ( $keys as $key ) {
+					if ( str_starts_with( $key, $prefix ) ) {
+						$identifier = substr( $key, strlen( $prefix ) );
+						if ( '*' !== $identifier ) {
+							unset( $transient->response[ $identifier ] );
+						}
 					}
 				}
-			}
 
-			return $transient;
-		}
-		foreach ( $packages as $package ) {
-			if ( ! $package instanceof Package ) {
-				continue;
+				return $transient;
 			}
+			$packages = array();
+			foreach ( $raw_packages as $package ) {
+				if ( $package instanceof Package ) {
+					$packages[] = $package;
+				}
+			}
+			$this->offer_packages[ $type ] = $packages;
+		}
+		foreach ( $this->offer_packages[ $type ] as $package ) {
 			$identifier = (string) $package->get_identifier();
 			// Removing this offer is the loop's only effect, so a package without one needs no authority read.
 			if ( ! array_key_exists( $identifier, $transient->response ) ) {
@@ -1408,13 +1458,23 @@ final class ManagedReleaseTargetRegistrar {
 
 				continue;
 			}
-			try {
-				$snapshot = $this->native_authority_snapshot( $type, $identifier );
+			if ( array_key_exists( $key, $this->offer_snapshots ) ) {
+				$snapshot = $this->offer_snapshots[ $key ];
 				$current  = $snapshot['authority'];
-			} catch ( Throwable ) {
-				$current = null;
+			} else {
+				try {
+					$snapshot                      = $this->native_authority_snapshot( $type, $identifier );
+					$current                       = $snapshot['authority'];
+					$this->offer_snapshots[ $key ] = $snapshot;
+				} catch ( Throwable ) {
+					$snapshot = array(
+						'release'   => false,
+						'authority' => null,
+					);
+					$current  = null;
+				}
 			}
-			if ( ! ( $snapshot['release'] ?? false )
+			if ( ! $snapshot['release']
 				|| null === $current
 				|| ( $this->registered_authorities[ $key ] ?? null ) !== $current
 				|| ! $this->native_target_is_active( $type, $identifier ) ) {

@@ -26,7 +26,7 @@ final class BoosterServiceCallbackTest extends TestCase {
 	#[DataProvider( 'invalid_services' )]
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_invalid_service_fails_before_registering_a_hook( string $scenario ): void {
+	public function test_invalid_service_fails_lazily_when_its_hook_fires( string $scenario ): void {
 		require dirname( __DIR__ ) . '/Support/BootstrapRuntimeWordPressFunctions.php';
 		$service = match ( $scenario ) {
 			'null' => null,
@@ -36,15 +36,27 @@ final class BoosterServiceCallbackTest extends TestCase {
 				protected function purge(): void {}
 			},
 		};
-		$container = new CoreContainer();
-		$container->bind( CredentialSelfDestructPurger::class, static fn (): mixed => $service );
+		$resolutions = 0;
+		$container   = new CoreContainer();
+		$container->bind(
+			CredentialSelfDestructPurger::class,
+			static function () use ( $service, &$resolutions ): mixed {
+				++$resolutions;
+				return $service;
+			}
+		);
+		( new Booster( $container ) )->init();
+		self::assertSame( 0, $resolutions, 'init() must not eagerly resolve hooked services.' );
+		$registered = $GLOBALS['ran_booster_bootstrap_actions'][0];
+		self::assertSame( 'admin_init', $registered['hook'] );
+		self::assertSame( 1, $registered['priority'] );
 		try {
-			( new Booster( $container ) )->init();
-			self::fail( 'An invalid service callback was registered.' );
+			( $registered['callback'] )();
+			self::fail( 'An invalid service callback was invoked.' );
 		} catch ( LogicException $exception ) {
 			self::assertSame( 'Core service does not provide a callable hook.', $exception->getMessage() );
 		}
-		self::assertSame( array(), $GLOBALS['ran_booster_bootstrap_actions'] );
+		self::assertSame( 1, $resolutions );
 	}
 
 	/** @return iterable<string, array{bool}> */
@@ -56,7 +68,7 @@ final class BoosterServiceCallbackTest extends TestCase {
 	#[DataProvider( 'callable_services' )]
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_callable_duck_service_retains_identity_and_single_resolution( bool $magic ): void {
+	public function test_callable_duck_service_resolves_lazily_once_and_retains_identity( bool $magic ): void {
 		require dirname( __DIR__ ) . '/Support/BootstrapRuntimeWordPressFunctions.php';
 		$service     = $magic ? new class() {
 			public int $calls = 0;
@@ -81,22 +93,60 @@ final class BoosterServiceCallbackTest extends TestCase {
 				return $service;
 			}
 		);
-		$stop = new RuntimeException( 'Stop after the first service callback.' );
-		$container->bind( 'RAN\Dispatcher', static fn (): never => throw $stop );
-		try {
-			( new Booster( $container ) )->init();
-			self::fail( 'The sentinel factory should stop initialization.' );
-		} catch ( RuntimeException $exception ) {
-			self::assertSame( $stop, $exception );
-		}
-		self::assertSame( 1, $resolutions );
+		$dispatcher_resolutions = 0;
+		$container->bind(
+			'RAN\Dispatcher',
+			static function () use ( &$dispatcher_resolutions ): never {
+				++$dispatcher_resolutions;
+				throw new RuntimeException( 'Dispatcher must not resolve during init().' );
+			}
+		);
+		( new Booster( $container ) )->init();
+		self::assertSame( 0, $resolutions );
+		self::assertSame( 0, $dispatcher_resolutions );
 		$registered = $GLOBALS['ran_booster_bootstrap_actions'][0];
-		self::assertSame( array( $service, 'purge' ), $registered['callback'] );
 		self::assertSame( 'admin_init', $registered['hook'] );
 		self::assertSame( 1, $registered['priority'] );
 		self::assertSame( 1, $registered['acceptedArgs'] );
 		self::assertIsCallable( $registered['callback'] );
 		( $registered['callback'] )();
-		self::assertSame( 1, $service->calls );
+		( $registered['callback'] )();
+		self::assertSame( 1, $resolutions );
+		self::assertSame( 2, $service->calls );
+		self::assertSame( 0, $dispatcher_resolutions );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_frontend_request_skips_admin_hooks_and_preserves_webhook_and_cron_hooks(): void {
+		require dirname( __DIR__ ) . '/Support/BootstrapRuntimeWordPressFunctions.php';
+		// phpcs:ignore Squiz.PHP.Eval.Discouraged -- Isolated process supplies exact front-end WordPress context predicates.
+		eval( 'function is_admin(): bool { return false; } function wp_doing_ajax(): bool { return false; }' );
+
+		$container = new CoreContainer();
+		$forbidden = static fn (): never => throw new RuntimeException( 'Admin service must not resolve on a front-end request.' );
+		foreach ( array(
+			\RAN\Dashboard::class,
+			\RAN\Dispatcher::class,
+			CredentialSelfDestructPurger::class,
+			\RAN\Admin\PackageAdminController::class,
+			\RAN\Admin\DeploymentAdminPresenter::class,
+			\RAN\Admin\ManagedPluginFailureRows::class,
+		) as $admin_service ) {
+			$container->bind( $admin_service, $forbidden );
+		}
+
+		( new Booster( $container ) )->init();
+
+		$hooks = array_column( $GLOBALS['ran_booster_bootstrap_actions'], 'hook' );
+		self::assertSame(
+			array(
+				'wp_scheduled_delete',
+				'activate_plugin',
+				'rest_api_init',
+				\RAN\Deployment\WordPressWorkerWakeup::HOOK,
+			),
+			$hooks
+		);
 	}
 }

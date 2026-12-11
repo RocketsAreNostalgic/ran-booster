@@ -65,7 +65,8 @@ class Dispatcher {
 		?SecretsStorageProvisioner $secrets_storage = null,
 		?DeploymentAttemptRepository $deployment_attempts = null,
 		?ProviderProfileAdminController $provider_profile_interaction = null,
-		?\RAN\Activity\ActivityStore $activity = null
+		?\RAN\Activity\ActivityStore $activity = null,
+		?DeploymentAdminController $deployment_admin = null
 	) {
 		$this->dashboard = $dashboard;
 
@@ -86,7 +87,7 @@ class Dispatcher {
 			$expiry_observations ?? new CredentialExpiryObservationStore(),
 			activity: $activity
 		);
-		$this->deployment_admin  = new DeploymentAdminController(
+		$this->deployment_admin  = $deployment_admin ?? new DeploymentAdminController(
 			$dashboard,
 			$deployment_coordinator,
 			$deployment_attempts,

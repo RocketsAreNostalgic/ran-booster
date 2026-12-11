@@ -501,10 +501,11 @@ final class DeploymentAdminPresenter {
 	 * @return array{items: array<array-key, array{latest: \RAN\Deployment\DeploymentAttempt|null, last_successful: \RAN\Deployment\DeploymentAttempt|null, check?: array{available: bool, latest: array<string, int|string|null>|null, observation: array<string, int|string|null>|null, earlier?: mixed, earlier_observation?: mixed}}>, unavailable: bool}
 	 */
 	public function package_activity( array $packages, string $type ): array {
-		if ( null === $this->attempts || count( $packages ) > 50 ) {
+		if ( null === $this->attempts ) {
 			return $this->package_activity_result();
 		}
-		$items = array();
+		$attempt_targets = array();
+		$eligible        = array();
 		foreach ( $packages as $package ) {
 			if ( ! $package instanceof Package || ! is_string( $package->get_identifier() ) ) {
 				return $this->package_activity_result();
@@ -512,39 +513,121 @@ final class DeploymentAdminPresenter {
 			if ( PackageSource::RELEASE_ASSET === $package->get_source() && null === $this->activity_store ) {
 				continue;
 			}
-			try {
-				$items[ $package->get_identifier() ] = $this->attempts->package_activity_summary( $type, (string) $package->get_slug(), \RAN\AdoptionIdentity::of( $package ) );
-				if ( null !== $this->activity_store ) {
-					$purpose                                      = PackageSource::RELEASE_ASSET === $package->get_source() ? 'release.check' : 'branch.check';
-					$capture                                      = ( new RepositoryBranchCheckEvidenceStore() )->activity_context( $type, $package, $purpose );
-					$items[ $package->get_identifier() ]['check'] = null === $capture['adoption_token']
-						? array(
+			$identifier                     = $package->get_identifier();
+			$attempt_targets[ $identifier ] = array(
+				'slug'           => (string) $package->get_slug(),
+				'adoption_token' => \RAN\AdoptionIdentity::of( $package ),
+			);
+			$eligible[ $identifier ]        = $package;
+		}
+
+		try {
+			$summaries = $this->attempts->package_activity_summaries( $type, $attempt_targets );
+			/** @var array<array-key, array{available: bool, latest: array<string, int|string|null>|null, observation: array<string, int|string|null>|null, earlier?: mixed, earlier_observation?: mixed}> $checks */
+			$checks = array();
+			if ( null !== $this->activity_store && array() !== $eligible ) {
+				$evidence         = new RepositoryBranchCheckEvidenceStore();
+				$summary_ids      = array();
+				$summary_targets  = array();
+				$summary_packages = array();
+				foreach ( $eligible as $identifier => $package ) {
+					$purpose = PackageSource::RELEASE_ASSET === $package->get_source() ? 'release.check' : 'branch.check';
+					$capture = $evidence->activity_context( $type, $package, $purpose );
+					if ( null === $capture['adoption_token'] ) {
+						$checks[ $identifier ] = array(
 							'available'   => true,
 							'latest'      => null,
 							'observation' => null,
-						)
-						: $this->activity_store->summary( $type, $capture['subject_identity'], $capture['adoption_token'], $capture['context'], $purpose );
-					if ( null !== $capture['adoption_token'] && PackageSource::RELEASE_ASSET === $package->get_source() && \RAN\Deployment\DeploymentPolicy::DISABLED === $package->get_deployment_policy() && true === $items[ $package->get_identifier() ]['check']['available'] && null === $items[ $package->get_identifier() ]['check']['observation'] ) {
-						// A settings save starts a new context, so a disabled release package looks across revisions for its last established result.
-						$established = $this->activity_store->latest_for_adoption( $type, $capture['subject_identity'], $capture['adoption_token'], $purpose, true );
-						if ( true === $established['available'] ) {
-							$items[ $package->get_identifier() ]['check']['earlier_observation'] = $established['record'];
+						);
+						continue;
+					}
+					$summary_ids[]      = $identifier;
+					$summary_packages[] = $package;
+					$summary_targets[]  = array(
+						'subject_type'     => $type,
+						'subject_identity' => $capture['subject_identity'],
+						'adoption_token'   => $capture['adoption_token'],
+						'context'          => $capture['context'],
+						'purpose'          => $purpose,
+					);
+				}
+				if ( array() !== $summary_targets ) {
+					$batched             = $this->activity_store->summaries( $summary_targets );
+					$established_ids     = array();
+					$established_targets = array();
+					$earlier_ids         = array();
+					$earlier_targets     = array();
+					foreach ( $summary_ids as $index => $identifier ) {
+						$check                 = $batched['summaries'][ $index ];
+						$checks[ $identifier ] = $check;
+						if ( true !== $check['available'] ) {
+							continue;
+						}
+						$package = $summary_packages[ $index ];
+						$target  = $summary_targets[ $index ];
+						if ( PackageSource::RELEASE_ASSET === $package->get_source() && \RAN\Deployment\DeploymentPolicy::DISABLED === $package->get_deployment_policy() && null === $check['observation'] ) {
+							// A settings save starts a new context, so a disabled release package looks across revisions for its last established result.
+							$established_ids[]     = $identifier;
+							$established_targets[] = array(
+								'subject_type'     => $target['subject_type'],
+								'subject_identity' => $target['subject_identity'],
+								'adoption_token'   => $target['adoption_token'],
+								'purpose'          => $target['purpose'],
+							);
+						}
+						if ( null === $check['latest'] ) {
+							$earlier_ids[]     = $identifier;
+							$earlier_targets[] = array(
+								'subject_type'     => $target['subject_type'],
+								'subject_identity' => $target['subject_identity'],
+								'adoption_token'   => $target['adoption_token'],
+								'purpose'          => $target['purpose'],
+							);
 						}
 					}
-					if ( null !== $capture['adoption_token'] && true === $items[ $package->get_identifier() ]['check']['available'] && null === $items[ $package->get_identifier() ]['check']['latest'] ) {
-						$earlier = $this->activity_store->latest_for_adoption( $type, $capture['subject_identity'], $capture['adoption_token'], $purpose );
-						if ( true === $earlier['available'] ) {
-							$items[ $package->get_identifier() ]['check']['earlier'] = $earlier['record'];
-						} else {
-							// A failed fallback read is not an empty history.
-							$items[ $package->get_identifier() ]['check']['available'] = false;
+					if ( array() !== $established_targets ) {
+						$established = $this->activity_store->latest_for_adoptions( $established_targets, true );
+						if ( true === $established['available'] ) {
+							foreach ( $established_ids as $index => $identifier ) {
+								if ( isset( $checks[ $identifier ] ) ) {
+									$checks[ $identifier ] = $checks[ $identifier ] + array( 'earlier_observation' => $established['records'][ $index ] );
+								}
+							}
+						}
+					}
+					if ( array() !== $earlier_targets ) {
+						$earlier = $this->activity_store->latest_for_adoptions( $earlier_targets );
+						foreach ( $earlier_ids as $index => $identifier ) {
+							if ( ! isset( $checks[ $identifier ] ) ) {
+								continue;
+							}
+							if ( true === $earlier['available'] ) {
+								$checks[ $identifier ] = $checks[ $identifier ] + array( 'earlier' => $earlier['records'][ $index ] );
+							} else {
+								// A failed fallback read is not an empty history.
+								$checks[ $identifier ] = array(
+									'available'   => false,
+									'latest'      => $checks[ $identifier ]['latest'],
+									'observation' => $checks[ $identifier ]['observation'],
+								) + $checks[ $identifier ];
+							}
 						}
 					}
 				}
-			} catch ( Throwable $failure ) {
-				$this->log_read_failure( 'package deployment activity unavailable', $failure, 'package_activity_summary', 'read-' . $type . '-package-activity' );
-				return $this->package_activity_result();
 			}
+			$items = array();
+			foreach ( $summaries as $identifier => $summary ) {
+				$items[ $identifier ] = isset( $checks[ $identifier ] )
+					? array(
+						'latest'          => $summary['latest'],
+						'last_successful' => $summary['last_successful'],
+						'check'           => $checks[ $identifier ],
+					)
+					: $summary;
+			}
+		} catch ( Throwable $failure ) {
+			$this->log_read_failure( 'package deployment activity unavailable', $failure, 'package_activity_summary', 'read-' . $type . '-package-activity' );
+			return $this->package_activity_result();
 		}
 
 		return $this->package_activity_result( $items, false );

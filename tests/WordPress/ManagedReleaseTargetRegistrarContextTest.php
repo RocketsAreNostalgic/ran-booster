@@ -435,6 +435,146 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		self::assertSame( '9.9.9-disk', $version_method->invoke( $dashboard ) );
 	}
 
+	public function test_suppress_unauthorized_offers_skips_empty_responses_caches_reads_and_refreshes_on_mutation(): void {
+		$this->load_runtime_shims( is_admin: true, doing_cron: false, doing_ajax: false );
+
+		$plugin_reads    = 0;
+		$theme_reads     = 0;
+		$authority_reads = 0;
+		/** @var bool $fail_inventory */
+		$fail_inventory = false;
+		$branch_plugin  = $this->stub_package( 'branch-plugin/branch-plugin.php', 'branch-plugin', '300001', 1, PackageSource::BRANCH );
+		$stale_release  = $this->stub_package( 'stale-plugin/stale-plugin.php', 'stale-plugin', '300002', 2, PackageSource::RELEASE_ASSET );
+		$plugins_map    = array(
+			'branch-plugin/branch-plugin.php' => $branch_plugin,
+			'stale-plugin/stale-plugin.php'   => $stale_release,
+		);
+
+		$plugin_repo = $this->createStub( PluginRepository::class );
+		$plugin_repo->method( 'all_deployment_plugins' )->willReturnCallback(
+			static function ( ?PackageSource $source = null ) use ( &$plugin_reads, &$fail_inventory, $plugins_map, $stale_release ): array {
+				if ( PackageSource::RELEASE_ASSET === $source ) {
+					return array( 'stale-plugin/stale-plugin.php' => $stale_release );
+				}
+				++$plugin_reads;
+				if ( $fail_inventory ) {
+					throw new \RuntimeException( 'inventory read failed' );
+				}
+				return $plugins_map;
+			}
+		);
+		$plugin_repo->method( 'booster_plugin_from_file' )->willReturnCallback(
+			static function ( string $identifier ) use ( &$authority_reads, $plugins_map ): Package {
+				++$authority_reads;
+				if ( isset( $plugins_map[ $identifier ] ) ) {
+					return $plugins_map[ $identifier ];
+				}
+				throw new PluginNotFound( 'Not found' );
+			}
+		);
+		$theme_repo = $this->createStub( ThemeRepository::class );
+		$theme_repo->method( 'all_deployment_themes' )->willReturnCallback(
+			static function ( ?PackageSource $source = null ) use ( &$theme_reads ): array {
+				if ( PackageSource::RELEASE_ASSET === $source ) {
+					return array();
+				}
+				++$theme_reads;
+				return array();
+			}
+		);
+
+		$store     = new RuntimeReleaseStore();
+		$providers = new ProviderRegistry( array( new RuntimeReleaseProvider() ) );
+		$providers->seal();
+		$guard_db  = new class() {
+			public string $last_error = '';
+			/** @return array<array-key, mixed> */
+			public function prepare( string $query, mixed ...$arguments ): array {
+				unset( $query );
+				return $arguments;
+			}
+			/**
+			 * @param array<array-key, mixed> $arguments
+			 * @return list<object>
+			 */
+			public function get_results( array $arguments ): array {
+				unset( $arguments );
+				return array();
+			}
+		};
+		$registrar = new ManagedReleaseTargetRegistrar(
+			$plugin_repo,
+			$theme_repo,
+			$store,
+			$this->createStub( WordPressUpdaterLock::class ),
+			$providers,
+			new RepositorySourceGuard( $guard_db, $this->createStub( Database::class ) )
+		);
+		$registrar->register();
+
+		// Empty plugin and theme responses must perform zero inventory reads.
+		$registrar->suppress_unauthorized_plugin_offers( (object) array( 'response' => array() ) );
+		$registrar->suppress_unauthorized_theme_offers( (object) array( 'response' => array() ) );
+		self::assertSame( 0, $plugin_reads );
+		self::assertSame( 0, $theme_reads );
+		self::assertSame( 0, $authority_reads );
+
+		// Unmanaged offer reads inventory once across repeated calls and performs zero authority reads.
+		$unmanaged_first  = $registrar->suppress_unauthorized_plugin_offers( (object) array( 'response' => array( 'unmanaged/other.php' => (object) array() ) ) );
+		$unmanaged_second = $registrar->suppress_unauthorized_plugin_offers( (object) array( 'response' => array( 'unmanaged/other.php' => (object) array() ) ) );
+		self::assertArrayHasKey( 'unmanaged/other.php', $unmanaged_first->response );
+		self::assertArrayHasKey( 'unmanaged/other.php', $unmanaged_second->response );
+		self::assertSame( 1, $plugin_reads );
+		self::assertSame( 0, $authority_reads );
+
+		// Stale managed release offer and branch offer are suppressed and memoized across repeated calls.
+		$mixed_first  = $registrar->suppress_unauthorized_plugin_offers(
+			(object) array(
+				'response' => array(
+					'branch-plugin/branch-plugin.php' => (object) array(),
+					'stale-plugin/stale-plugin.php'   => (object) array(),
+					'unmanaged/other.php'             => (object) array(),
+				),
+			)
+		);
+		$mixed_second = $registrar->suppress_unauthorized_plugin_offers(
+			(object) array(
+				'response' => array(
+					'branch-plugin/branch-plugin.php' => (object) array(),
+					'stale-plugin/stale-plugin.php'   => (object) array(),
+					'unmanaged/other.php'             => (object) array(),
+				),
+			)
+		);
+		self::assertArrayNotHasKey( 'branch-plugin/branch-plugin.php', $mixed_first->response );
+		self::assertArrayNotHasKey( 'stale-plugin/stale-plugin.php', $mixed_first->response );
+		self::assertArrayHasKey( 'unmanaged/other.php', $mixed_first->response );
+		self::assertArrayNotHasKey( 'branch-plugin/branch-plugin.php', $mixed_second->response );
+		self::assertArrayNotHasKey( 'stale-plugin/stale-plugin.php', $mixed_second->response );
+		self::assertSame( 1, $plugin_reads );
+		self::assertSame( 1, $authority_reads );
+
+		// Registrar state mutation invalidates the cached offer inventory and authority snapshot.
+		$registrar->withdraw_switch( 'plugin', 'stale-plugin/stale-plugin.php' );
+		$fail_inventory = true;
+		$failed_read    = $registrar->suppress_unauthorized_plugin_offers(
+			(object) array(
+				'response' => array(
+					'stale-plugin/stale-plugin.php' => (object) array(),
+					'unmanaged/other.php'           => (object) array(),
+				),
+			)
+		);
+		self::assertSame( 2, $plugin_reads );
+		self::assertArrayNotHasKey( 'stale-plugin/stale-plugin.php', $failed_read->response );
+		self::assertArrayHasKey( 'unmanaged/other.php', $failed_read->response );
+
+		// Failed inventory read is never cached; recovery reads fresh state on the next call.
+		$fail_inventory = false;
+		$registrar->suppress_unauthorized_plugin_offers( (object) array( 'response' => array( 'unmanaged/other.php' => (object) array() ) ) );
+		self::assertSame( 3, $plugin_reads );
+	}
+
 	/** @return array{hook:string,callback:callable,priority:int,acceptedArgs:int} */
 	private function hook_entry( string $hook, int $priority ): array {
 		$matches = array_values(

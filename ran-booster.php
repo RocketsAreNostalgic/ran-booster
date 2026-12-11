@@ -273,15 +273,18 @@ $ran_booster_core_development_notice->register();
 
 			$portability       = $ran_booster_container->make( PortabilityFacade::class );
 			$admin_interaction = $ran_booster_container->make( AdminInteractionFacade::class );
-			add_action(
-				'plugins_loaded',
-				static function () use ( $ran_booster_container ): void {
-					// Provider release controls remain available even when native updater activation fails.
-					$ran_booster_container->make( ReleaseManagementControls::class )->register();
-				},
-				PHP_INT_MAX
-			);
-			$ran_booster_container->make( RepositoryWebhookManagementControls::class )->register();
+			$is_admin_request  = ! function_exists( 'is_admin' ) || is_admin() || ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() );
+			if ( $is_admin_request ) {
+				add_action(
+					'plugins_loaded',
+					static function () use ( $ran_booster_container ): void {
+						// Provider release controls remain available even when native updater activation fails.
+						$ran_booster_container->make( ReleaseManagementControls::class )->register();
+					},
+					PHP_INT_MAX
+				);
+				$ran_booster_container->make( RepositoryWebhookManagementControls::class )->register();
+			}
 			$add_on_registry = new AdminAddOnRegistry(
 				array(),
 				RAN_BOOSTER_ADDON_API_VERSION,
@@ -319,11 +322,41 @@ $ran_booster_core_development_notice->register();
 				);
 			}
 
-			$ran_booster_dashboard = $ran_booster_container->make( Dashboard::class );
-			if ( $ran_booster_dashboard instanceof Dashboard ) {
-				$ran_booster_dashboard->set_plugin_headers( $ran_booster_headers );
-			}
-			$ran_booster_container->bind( Dashboard::class, $ran_booster_dashboard );
+			$ran_booster_dashboard_factory = static function ( CoreContainer $container ) use ( $ran_booster_headers, $ran_booster_runtime ): Dashboard {
+				$dashboard = new Dashboard(
+					$container->make( Database::class ),
+					$container->make( \RAN\Storage\PluginRepository::class ),
+					$ran_booster_runtime,
+					$container->make( \RAN\Storage\ThemeRepository::class ),
+					$container->make( \RAN\Admin\ProviderSettingsPresenter::class ),
+					$container->make( \RAN\Troubleshooting\TroubleshootingService::class ),
+					$container->make( \RAN\Admin\AdminTabRegistry::class ),
+					$container->make( \RAN\Admin\ProviderDocumentationPresenter::class ),
+					$container->make( \RAN\PackageOperationService::class ),
+					$container->make( \RAN\Deployment\DeploymentAttemptRepository::class ),
+					$container->make( \RAN\Logging\TemporaryDebugCapture::class ),
+					$container->make( \RAN\Secrets\SecretsStorageProvisioner::class ),
+					$container->make( AdminAddOnRegistry::class ),
+					$container->make( RepositoryWebhookManagementControls::class ),
+					$container->make( CoreSelfUpdateDevelopmentNotice::class ),
+					$container->make( \RAN\PackageRemoval\PackageRemovalService::class ),
+					$container->make( \RAN\Activity\ActivityStore::class ),
+					$container->make( \RAN\Settings\GeneralPreferenceStore::class ),
+					$container->make( \RAN\Admin\GitHubVisibility::class ),
+					$container->make( CoreSelfUpdateStatus::class ),
+					$container->make( \RAN\Admin\CredentialExpiryNotice::class ),
+					$container->make( ProviderRegistry::class ),
+					$container->make( \RAN\Admin\WebhookManagement\WebhookReadiness::class ),
+					$container->make( ReleaseManagementControls::class ),
+					$container->make( \RAN\Admin\RepositoryPickerController::class ),
+					$container->make( \RAN\Admin\DeploymentAdminPresenter::class ),
+					$container->make( \RAN\Admin\PackageAdminController::class )
+				);
+				$dashboard->set_plugin_headers( $ran_booster_headers );
+
+				return $dashboard;
+			};
+			$ran_booster_container->bind( Dashboard::class, $ran_booster_dashboard_factory, true );
 			$ran_booster_runtime->init();
 		},
 		100

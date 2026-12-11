@@ -701,6 +701,124 @@ final class DeploymentAttemptRepository {
 	}
 
 	/**
+	 * Read the newest attempt and newest successful attempt for a batch of packages.
+	 *
+	 * Chunks requests in groups of 50 so package overview screens stay bounded to one
+	 * SQL query per chunk regardless of how many packages are managed.
+	 *
+	 * @param array<array-key, array{slug: string, adoption_token: ?string}> $targets
+	 * @return array<array-key, array{latest: DeploymentAttempt|null, last_successful: DeploymentAttempt|null}>
+	 */
+	public function package_activity_summaries( string $package_type, array $targets ): array {
+		$this->assert_package_type( $package_type );
+		$summaries = array();
+		/** @var array<string, array{slug: string, token: string, identifiers: list<array-key>}> $pairs */
+		$pairs = array();
+		foreach ( $targets as $identifier => $target ) {
+			$summaries[ $identifier ] = array(
+				'latest'          => null,
+				'last_successful' => null,
+			);
+			$token                    = $target['adoption_token'];
+			if ( null === $token ) {
+				continue;
+			}
+			AdoptionIdentity::parse( $token );
+			$this->assert_package_slug( $target['slug'] );
+			$pair_key = $target['slug'] . "\0" . $token;
+			if ( ! isset( $pairs[ $pair_key ] ) ) {
+				$pairs[ $pair_key ] = array(
+					'slug'        => $target['slug'],
+					'token'       => $token,
+					'identifiers' => array(),
+				);
+			}
+			$pairs[ $pair_key ]['identifiers'][] = $identifier;
+		}
+		if ( array() === $pairs ) {
+			return $summaries;
+		}
+		if ( 1 === count( $pairs ) ) {
+			$only    = reset( $pairs );
+			$summary = $this->package_activity_summary( $package_type, $only['slug'], $only['token'] );
+			foreach ( $only['identifiers'] as $identifier ) {
+				$summaries[ $identifier ] = $summary;
+			}
+
+			return $summaries;
+		}
+
+		foreach ( array_chunk( array_values( $pairs ), 50 ) as $chunk ) {
+			$cases     = array();
+			$case_args = array();
+			$slug_set  = array();
+			$chunk_map = array();
+			$by_pair   = array();
+			foreach ( $chunk as $index => $pair ) {
+				$cases[]                   = 'WHEN package_slug = %s AND LOCATE(CAST(%s AS BINARY), CAST(request_json AS BINARY)) > 0 THEN %d';
+				$case_args[]               = $pair['slug'];
+				$case_args[]               = '"adoption_token":"' . $pair['token'] . '"';
+				$case_args[]               = $index;
+				$slug_set[ $pair['slug'] ] = true;
+				$pair_key                  = $pair['slug'] . "\0" . $pair['token'];
+				$chunk_map[ $pair_key ]    = $pair['identifiers'];
+				$by_pair[ $pair_key ]      = array(
+					'latest'          => null,
+					'last_successful' => null,
+				);
+			}
+			$slugs             = array_keys( $slug_set );
+			$slug_placeholders = implode( ', ', array_fill( 0, count( $slugs ), '%s' ) );
+			$case_sql          = implode( ' ', $cases );
+			$query             = $this->prepare(
+				"SELECT * FROM %i AS attempts
+				WHERE attempts.id IN (
+					SELECT id FROM (
+						SELECT id,
+							ROW_NUMBER() OVER (PARTITION BY target_idx ORDER BY id DESC) AS latest_rn,
+							CASE WHEN state = %s THEN ROW_NUMBER() OVER (PARTITION BY target_idx, state ORDER BY id DESC) ELSE 0 END AS success_rn
+						FROM (
+							SELECT id, state,
+								CASE $case_sql END AS target_idx
+							FROM %i
+							WHERE package_type = %s AND package_slug IN ($slug_placeholders)
+						) AS scoped
+						WHERE target_idx IS NOT NULL
+					) AS ranked
+					WHERE latest_rn = 1 OR success_rn = 1
+				)
+				ORDER BY attempts.id DESC", // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Placeholders are generated from the validated target batch.
+				$this->table_name,
+				DeploymentState::SUCCEEDED->value,
+				...$case_args,
+				...array( $this->table_name, $package_type ),
+				...$slugs
+			);
+			$attempts          = array_map( array( DeploymentAttempt::class, 'from_database' ), $this->read_rows( $query ) );
+			foreach ( $attempts as $attempt ) {
+				$request  = $attempt->get_request();
+				$pair_key = $request->package_slug . "\0" . (string) $request->adoption_token;
+				if ( null === $request->adoption_token || ! isset( $chunk_map[ $pair_key ] ) ) {
+					throw DeploymentStorageFailure::inconsistent();
+				}
+				if ( null === $by_pair[ $pair_key ]['latest'] ) {
+					$by_pair[ $pair_key ]['latest'] = $attempt;
+				}
+				if ( null === $by_pair[ $pair_key ]['last_successful'] && DeploymentState::SUCCEEDED === $attempt->get_state() ) {
+					$by_pair[ $pair_key ]['last_successful'] = $attempt;
+				}
+			}
+			foreach ( $chunk_map as $pair_key => $identifiers ) {
+				foreach ( $identifiers as $identifier ) {
+					$summaries[ $identifier ] = $by_pair[ $pair_key ];
+				}
+			}
+		}
+
+		return $summaries;
+	}
+
+	/**
 	 * Recent terminal attempts for one managed package adoption, ordered by completion chronology.
 	 *
 	 * @param list<string>|null $outcome_codes Optional closed outcome-code allowlist applied before LIMIT.

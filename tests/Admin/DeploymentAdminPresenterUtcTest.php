@@ -88,4 +88,117 @@ final class DeploymentAdminPresenterUtcTest extends TestCase {
 			date_default_timezone_set( $previous_timezone );
 		}
 	}
+
+	public function test_package_activity_batches_queries_across_multiple_packages_and_past_fifty(): void {
+		$packages        = array();
+		$attempt_db      = new AttemptRepositoryDatabase();
+		$activity_conn   = new ActivityConnection();
+		$evidence        = new \RAN\Admin\RepositoryBranchCheckEvidenceStore();
+		$chunk1_latest   = array();
+		$chunk1_observed = array();
+		$chunk1_estab    = array();
+		$chunk1_earlier  = array();
+		$chunk2_latest   = array();
+		$chunk2_observed = array();
+		$chunk2_estab    = array();
+		$chunk2_earlier  = array();
+
+		for ( $index = 1; $index <= 55; ++$index ) {
+			$slug       = 'pkg-' . $index;
+			$identifier = $slug . '/' . $slug . '.php';
+			$repo_id    = (string) ( 5000 + $index );
+			$token      = sprintf( 'gh:%s:11111111-1111-4111-8111-%012d', $repo_id, $index );
+			$is_release = 0 === $index % 5;
+			$plugin     = \RAN\Plugin::from_wp_array(
+				$identifier,
+				array(
+					'Name'        => 'Package ' . $index,
+					'PluginURI'   => '',
+					'Version'     => '1.0.0',
+					'Description' => '',
+					'Author'      => '',
+					'AuthorURI'   => '',
+					'TextDomain'  => '',
+					'DomainPath'  => '',
+					'Network'     => false,
+					'Title'       => 'Package ' . $index,
+					'AuthorName'  => '',
+				)
+			);
+			$plugin->set_repository( new \RAN\ManagedRepository( 'gh', 'owner/' . $slug, $repo_id, 'main' ) );
+			$plugin->set_adoption_token( $token );
+			$plugin->set_source( $is_release ? \RAN\PackageSource::RELEASE_ASSET : \RAN\PackageSource::BRANCH, 1 );
+			$plugin->set_deployment_policy( $is_release ? \RAN\Deployment\DeploymentPolicy::DISABLED : \RAN\Deployment\DeploymentPolicy::MANUAL );
+			$packages[] = $plugin;
+
+			$purpose = $is_release ? 'release.check' : 'branch.check';
+			$capture = $evidence->activity_context( 'plugin', $plugin, $purpose );
+			$ctx_key = hash( 'sha256', 'plugin' . "\0" . $capture['subject_identity'] . "\0" . (string) $capture['adoption_token'] . "\0" . $capture['context'] );
+			if ( 1 === $index ) {
+				$chunk1_latest[] = (object) array(
+					'id'               => '101',
+					'context_key'      => $ctx_key,
+					'subject_type'     => 'plugin',
+					'subject_identity' => $capture['subject_identity'],
+					'adoption_token'   => $capture['adoption_token'],
+					'context'          => $capture['context'],
+					'purpose'          => $purpose,
+					'status'           => 'succeeded',
+					'sort_at'          => '2026-08-01 10:00:00',
+				);
+			}
+			if ( 5 === $index ) {
+				$chunk1_estab[] = (object) array(
+					'id'               => '105',
+					'subject_type'     => 'plugin',
+					'subject_identity' => $capture['subject_identity'],
+					'adoption_token'   => $capture['adoption_token'],
+					'purpose'          => $purpose,
+					'status'           => 'succeeded',
+					'sort_at'          => '2026-08-01 11:00:00',
+				);
+			}
+			if ( 55 === $index ) {
+				$chunk2_earlier[] = (object) array(
+					'id'               => '155',
+					'subject_type'     => 'plugin',
+					'subject_identity' => $capture['subject_identity'],
+					'adoption_token'   => $capture['adoption_token'],
+					'purpose'          => $purpose,
+					'status'           => 'succeeded',
+					'sort_at'          => '2026-08-01 12:00:00',
+				);
+			}
+		}
+
+		// Two summary chunks (50 + 5), one established fallback chunk (11 disabled releases), two earlier fallback chunks (50 + 4).
+		$activity_conn->read_results = array(
+			$chunk1_latest,
+			$chunk1_observed,
+			$chunk2_latest,
+			$chunk2_observed,
+			$chunk1_estab,
+			$chunk1_earlier,
+			$chunk2_earlier,
+		);
+		$attempts                    = new DeploymentAttemptRepository(
+			$attempt_db,
+			'wp_ran_booster_deployment_attempts',
+			database_lifecycle: $this->createStub( Database::class )
+		);
+		$presenter                   = new DeploymentAdminPresenter(
+			attempts: $attempts,
+			activity_store: new ActivityStore( $activity_conn )
+		);
+
+		$result = $presenter->package_activity( $packages, 'plugin' );
+
+		self::assertFalse( $result['unavailable'] );
+		self::assertCount( 55, $result['items'] );
+		self::assertCount( 2, $attempt_db->queries, '55 packages must batch into 2 attempt queries (50 + 5), not 55.' );
+		self::assertCount( 7, $activity_conn->queries, '55 packages must batch check reads into 7 queries total, not 220.' );
+		self::assertSame( '2026-08-01 10:00:00', $result['items']['pkg-1/pkg-1.php']['check']['latest']['sort_at'] ?? null );
+		self::assertSame( '2026-08-01 11:00:00', $result['items']['pkg-5/pkg-5.php']['check']['earlier_observation']['sort_at'] ?? null );
+		self::assertSame( '2026-08-01 12:00:00', $result['items']['pkg-55/pkg-55.php']['check']['earlier']['sort_at'] ?? null );
+	}
 }

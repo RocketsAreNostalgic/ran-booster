@@ -2108,7 +2108,7 @@ final readonly class ProviderSettingsPresenter {
 	 *     kind: string,
 	 *     heading: string,
 	 *     descriptions: list<string>,
-	 *     packages: list<array{type: string, identifier: string, installed: bool, edit_url: ?string}>,
+	 *     packages: list<array{type: string, identifier: string, display_name: string, installed: bool, edit_url: ?string}>,
 	 *     replacement_options?: list<array{id: string, label: string}>,
 	 *     replacement_error?: string,
 	 *     can_confirm: bool,
@@ -2229,11 +2229,15 @@ final readonly class ProviderSettingsPresenter {
 					if ( ! is_array( $package ) || ! is_string( $package['identifier'] ?? null ) ) {
 						continue;
 					}
-					$packages[] = array(
-						'type'       => is_string( $package['type'] ?? null ) ? $package['type'] : 'plugin',
-						'identifier' => $package['identifier'],
-						'installed'  => ! empty( $package['installed'] ),
-						'edit_url'   => is_string( $package['edit_url'] ?? null ) ? $package['edit_url'] : null,
+					$display_name = is_string( $package['display_name'] ?? null ) && '' !== trim( $package['display_name'] )
+						? trim( $package['display_name'] )
+						: $package['identifier'];
+					$packages[]   = array(
+						'type'         => is_string( $package['type'] ?? null ) ? $package['type'] : 'plugin',
+						'identifier'   => $package['identifier'],
+						'display_name' => $display_name,
+						'installed'    => ! empty( $package['installed'] ),
+						'edit_url'     => is_string( $package['edit_url'] ?? null ) ? $package['edit_url'] : null,
 					);
 				}
 			}

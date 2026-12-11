@@ -1351,6 +1351,15 @@ final class ReleaseManagementControls {
 							$this->package_outcome( $type, $identifier, 'service_unavailable', false )
 						);
 					}
+				} else {
+					\RAN\Admin\Component\NonceField::assert_htmx_nonce(
+						$nonce_action,
+						'_wpnonce',
+						'ran-booster-package-mutation-error',
+						null,
+						$nonce,
+						static fn (): false => false
+					);
 				}
 			}
 		}
@@ -2335,6 +2344,16 @@ final class ReleaseManagementControls {
 			return $this->prospective_outcome( $type, 'service_unavailable' );
 		}
 		if ( '' === $nonce || false === wp_verify_nonce( $nonce, $nonce_action ) ) {
+			if ( $is_install ) {
+				\RAN\Admin\Component\NonceField::assert_htmx_nonce(
+					$nonce_action,
+					$nonce_field,
+					'ran-booster-package-mutation-error',
+					null,
+					$nonce,
+					static fn (): false => false
+				);
+			}
 			return $fallback;
 		}
 

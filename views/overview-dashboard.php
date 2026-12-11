@@ -66,10 +66,9 @@ if ( 'activity' === $dashboard_section ) {
 					<?php
 					foreach ( array_slice( $activity['records'], 0, 5 ) as $record ) {
 						$state              = is_string( $record['status'] ?? null ) ? $record['status'] : '';
-						$activity_time      = is_string( $record['time'] ?? null ) && '' !== $record['time']
-							? $record['time']
-							: ( is_string( $record['sort_at'] ?? null ) ? $record['sort_at'] : '' );
+						$activity_time      = is_string( $record['time'] ?? null ) && '' !== $record['time'] ? $record['time'] : '';
 						$activity_datetime  = is_string( $record['time_datetime'] ?? null ) && '' !== $record['time_datetime'] ? $record['time_datetime'] : '';
+						$activity_raw_sort  = is_string( $record['sort_at'] ?? null ) ? $record['sort_at'] : '';
 						$activity_pkg_name  = is_string( $record['package_name'] ?? null ) && '' !== $record['package_name'] ? $record['package_name'] : '';
 						$activity_pkg_url   = is_string( $record['package_url'] ?? null ) && '' !== $record['package_url'] ? $record['package_url'] : '';
 						$activity_operation = is_string( $record['operation_label'] ?? null ) && '' !== $record['operation_label']
@@ -84,6 +83,8 @@ if ( 'activity' === $dashboard_section ) {
 									<?php } else { ?>
 										<span class="ran-booster-overview-activity__time"><?php echo esc_html( $activity_time ); ?></span>
 									<?php } ?>
+								<?php } elseif ( '' !== $activity_raw_sort ) { ?>
+									<?php echo \RAN\Admin\PackageStatusProjection::site_time_html( $activity_raw_sort, 'ran-booster-overview-activity__time' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?>
 								<?php } ?>
 								<?php echo \RAN\Admin\Component\StatusBadge::markup( $state_labels[ $state ] ?? __( 'Unknown', 'ran-booster' ), $state_tones[ $state ] ?? 'neutral' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?>
 							</div>

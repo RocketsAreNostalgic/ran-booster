@@ -226,7 +226,7 @@ final class RepositoryDetailRenderer {
 					<div id="ran-booster-repository-webhook-site-notice" class="notice notice-info inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-repository-webhook-site-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo wp_kses_post( $site_notice ); ?></p></div><?php NoticeIcon::print_intent( 'info' ); ?></div>
 					<?php $this->render_active_webhook_secret( $active_webhook_secret ); ?>
 				<?php } else { ?>
-					<p class="ran-booster-repository-webhook-state" data-ran-booster-repository-webhook-state><?php echo esc_html( WebhookDisplayModel::state_line( $has_branch_consumer, $verified_at ) ); ?></p>
+					<p class="ran-booster-repository-webhook-state" data-ran-booster-repository-webhook-state><?php echo wp_kses( WebhookDisplayModel::state_line_html( $has_branch_consumer, $verified_at ), array( 'time' => array( 'datetime' => true ) ) ); ?></p>
 					<?php $this->render_active_webhook_secret( $active_webhook_secret ); ?>
 					<?php if ( '' !== trim( $manual_setup_html ) ) { ?>
 						<div class="ran-booster-manual-setup ran-booster-manual-setup--inline" data-ran-booster-manual-setup-inline>

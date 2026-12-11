@@ -2778,6 +2778,49 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringStartsWith( 'https://example.test/wp-admin/', (string) $GLOBALS['ran_booster_release_management_test_redirect'] );
 	}
 
+	public function test_expired_admin_post_nonce_returns_htmx_session_expiry_after_capability_check(): void {
+		$controls            = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) ) );
+		$request             = $this->request( 'refresh' );
+		$request['_wpnonce'] = 'expired-nonce';
+
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		try {
+			// Capability refusal still wins over an expired nonce on HTMX requests.
+			$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array( 'update_plugins' );
+			$denied_url = $controls->process_admin_post_request( 'refresh', $request );
+			self::assertSame( 'forbidden', $this->query_of( $denied_url )['ran_booster_release_result'] ?? null );
+
+			// With capability held, an expired HTMX request emits the scoped 422 session-expiry notice.
+			$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array();
+			$captured = null;
+			\RAN\Admin\Component\NonceField::with_htmx_expired_responder(
+				static function ( string $message, ?string $region ) use ( &$captured ): never {
+					$captured = array( $message, $region );
+					throw new \RuntimeException( 'htmx-expired' );
+				},
+				static function () use ( $controls, $request ): void {
+					try {
+						$controls->process_admin_post_request( 'refresh', $request );
+						self::fail( 'Expected expired HTMX release admin-post nonce to trigger scoped refusal.' );
+					} catch ( \RuntimeException $exception ) {
+						self::assertSame( 'htmx-expired', $exception->getMessage() );
+					}
+				}
+			);
+			self::assertSame(
+				array( 'Your session expired. Reload the page and try again.', 'ran-booster-package-mutation-error' ),
+				$captured
+			);
+		} finally {
+			unset( $_SERVER['HTTP_HX_REQUEST'] );
+			$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array();
+		}
+
+		// Native non-HTMX submission retains its invalid_request redirect.
+		$native_url = $controls->process_admin_post_request( 'refresh', $request );
+		self::assertSame( 'invalid_request', $this->query_of( $native_url )['ran_booster_release_result'] ?? null );
+	}
+
 	public function test_invalid_nonce_revision_and_capability_fail_before_mutation(): void {
 		$tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
 		$controls = ReleaseManagementFixture::controls( $tracking );

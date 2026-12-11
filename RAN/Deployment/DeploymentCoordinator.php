@@ -15,6 +15,7 @@ use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\PushEvent;
+use RAN\RepositoryProvider\UnknownProvider;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\Runtime\RuntimeSupport;
 use RAN\Storage\PackageStorageFailure;
@@ -129,7 +130,7 @@ class DeploymentCoordinator {
 			}
 			PackageSourceGate::assert_allowed( PackageSource::BRANCH );
 			$this->source_guard->assert_allowed( $command->provider_code, $provider_id, 'plugin' === $type ? 1 : 2, $connect_identifier ?? $command->identifier ?? $command->package_slug, PackageSource::BRANCH );
-			$this->providers->get( ProviderCode::parse( $command->provider_code ) );
+			$this->assert_provider_registered( $command->provider_code );
 			// Connect replaces the installed folder, whatever the repository is named; the attempt records its exact identity.
 			$request = new DeploymentRequest(
 				$command->repository,
@@ -537,7 +538,7 @@ class DeploymentCoordinator {
 		if ( null === $provider || null === $package->get_provider_repository_id() ) {
 			throw new RuntimeException( 'The managed package provider identity is incomplete.' );
 		}
-		$this->providers->get( ProviderCode::parse( $provider ) );
+		$this->assert_provider_registered( $provider );
 		return new DeploymentRequest(
 			(string) $package->get_repository(),
 			'' === $package->get_credential_id() ? null : $package->get_credential_id(),
@@ -598,6 +599,15 @@ class DeploymentCoordinator {
 			}
 		}
 		return array( $matches, self::UNMATCHED_REASONS[ $closest ] );
+	}
+
+	private function assert_provider_registered( string $provider_code ): void {
+		try {
+			$this->providers->get( ProviderCode::parse( $provider_code ) );
+		} catch ( UnknownProvider ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
+			throw new DeploymentCheckFailure( DeploymentOutcome::CODE_PROVIDER_UNREGISTERED, 'The saved Git provider is not active on this site.' );
+		}
 	}
 
 	private function assert_branch_source( Package $package ): void {

@@ -123,6 +123,8 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 		yield 'stale form' => array( 'stale', DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED );
 		yield 'package disabled for deployments' => array( 'disabled', DeploymentOutcome::CODE_POLICY_BLOCKED );
 		yield 'release-managed package' => array( 'release', DeploymentOutcome::CODE_DEPLOYMENT_RELEASE_SOURCE_BLOCKED );
+		yield 'file modifications disabled' => array( 'file_mods', DeploymentOutcome::CODE_DEPLOYMENT_FILE_MODS_DISABLED );
+		yield 'unregistered provider' => array( 'provider_unregistered', DeploymentOutcome::CODE_PROVIDER_UNREGISTERED );
 	}
 
 	#[DataProvider( 'manual_update_refusals' )]
@@ -136,18 +138,38 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 		} elseif ( 'release' === $scenario ) {
 			$package->set_source( PackageSource::RELEASE_ASSET, 1 );
 			$expected = array( 'expected_source' => 'release_asset' );
+		} elseif ( 'file_mods' === $scenario ) {
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+		} elseif ( 'provider_unregistered' === $scenario ) {
+			$this->providers = new ProviderRegistry();
 		}
 		$command = $this->update_command( 'plugin', $package, $expected );
 		if ( 'stale' === $scenario ) {
 			$package->set_deployment_policy( DeploymentPolicy::MANUAL );
 		}
 
+		$coordinator = $this->coordinator( $this->createMock( WordPressCorePackageExecutor::class ) );
 		try {
-			$this->coordinator( $this->createMock( WordPressCorePackageExecutor::class ) )->execute_manual( $command );
+			$coordinator->execute_manual( $command );
 			self::fail( $scenario );
 		} catch ( DeploymentCheckFailure $failure ) {
 			self::assertSame( $code, $failure->outcome_code, $scenario );
 		}
+		self::assertFalse( $coordinator->last_manual_attempt_admitted() );
+		self::assertSame( array(), $this->database->rows, 'Nothing is admitted or recorded.' );
+	}
+
+	public function test_a_manual_install_refused_for_an_unregistered_provider_carries_its_closed_code(): void {
+		$this->providers = new ProviderRegistry();
+		$coordinator     = $this->coordinator( $this->createMock( WordPressCorePackageExecutor::class ) );
+
+		try {
+			$coordinator->execute_manual( PackageOperation::from_input( 'install-plugin', $this->install_input() ) );
+			self::fail( 'An unregistered provider must refuse a manual install before admission.' );
+		} catch ( DeploymentCheckFailure $failure ) {
+			self::assertSame( DeploymentOutcome::CODE_PROVIDER_UNREGISTERED, $failure->outcome_code );
+		}
+		self::assertFalse( $coordinator->last_manual_attempt_admitted() );
 		self::assertSame( array(), $this->database->rows, 'Nothing is admitted or recorded.' );
 	}
 

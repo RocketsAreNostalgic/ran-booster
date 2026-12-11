@@ -1,60 +1,66 @@
 # RAN Booster documentation
 
-This directory is the canonical home for durable Booster documentation and
-sanitized Booster-specific evidence.
+This directory is the canonical home for current-truth RAN Booster contracts,
+decision registers, and operator/extension references. Edit documents in place
+to reflect current behavior; do not append `#NNN` patch logs, lane assessments,
+or characterization dumps.
 
-## Operator journeys
+## Active operator & integration guides
 
-- [Archived Release Deployments replacement path](package-update-orchestration.md#archived-release-deployments-add-on):
-  current Core controls, retired public contracts and retained-installation custody.
-- [Choose GitHub support](github-provider-replacement.md): review a replacement,
-  approve compatible credential access, resolve paused states and return to bundled.
-- [Transporter dashboard walkthrough](operator-journeys.md): select/export,
-  optional protected credential transfer, destination review, apply and recovery.
-- [Migrate retained WP Pusher packages](operator-journeys.md#migrate-retained-wp-pusher-packages):
-  prerequisites, adoption, exact source-row cleanup and operator-owned uninstall,
-  with links to the maintained Migrator guide.
-- [Transporter Blueprint reference](portability-briefcase.md): detailed format,
-  credential choices, comparison and supported-operation boundaries.
+- [Package update orchestration](package-update-orchestration.md): Branch vs.
+  Releases workflows, release readiness gates, switching, and
+  [archived Release Deployments replacement](package-update-orchestration.md#archived-release-deployments-add-on).
+- [Deployment execution](deployment-execution.md) and
+  [Deployment activity reporting](deployment-activity-reporting.md): webhook
+  intake, worker execution, recovery, and Activity evidence.
+- [Core self-updates](core-self-updates.md): how Booster updates itself.
+- [Settings](settings.md) and
+  [Troubleshooting & support contract](troubleshooting-support-contract.md):
+  general preferences, credential storage, diagnostics, and support reports.
+- [Transporter dashboard walkthrough](operator-journeys.md) and
+  [Transporter Blueprint reference](portability-briefcase.md): export,
+  protected credential transfer, apply, recovery, and
+  [WP Pusher migration](operator-journeys.md#migrate-retained-wp-pusher-packages).
+- [Choose GitHub support](github-provider-replacement.md): reviewing a
+  replacement GitHub provider and returning to bundled support.
+- [Translating RAN Booster](translating.md): creating, building, testing, and
+  submitting PHP and JavaScript translations.
 
-The Core journeys describe published
-[v1.0.0-beta.37](https://github.com/RocketsAreNostalgic/ran-booster/releases/tag/v1.0.0-beta.37).
-Core beta.36's bundled-only GitHub behavior is retained as historical context.
-Published [Migrator v0.1.0-beta.11](https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/tag/v0.1.0-beta.11)
-requires Portability API 4 and Admin Interaction API 3 and has automated
-released-host certification against immutable Core beta.37. Publication and
-certification do not establish a fresh installed migration or manual acceptance.
-Check the guides' status notices and prerequisites before migration.
-Verified exact export, selected existing-target/release-source Blueprint execution,
-reconciliation, Abilities and whole-site V3 remain outside this delivery.
+## Active architecture contracts & decision registers
 
-## Technical references
+- [Domain boundaries, developer glossary and capability checklist](domain-boundaries-and-glossary.md):
+  Booster's five bounded contexts, developer vocabulary, Branch vs. Releases
+  adoption matrix, and the three-scenario capability-planning checklist.
+- [Package update orchestration decision register](package-update-orchestration-decision-register.md)
+  and [Portability decision register](portability-decision-register.md):
+  rejected/deferred designs and named reconsideration triggers.
+- [Provider extension contract](provider-extension-contract.md),
+  [Custom Git vendors](custom-git-vendors.md), and
+  [Portability API](portability-api.md): public extension and provider seams.
+- [Provider-owned repository-webhook fitness](characterization/provider-owned-repository-webhook-fitness.md):
+  stateless webhook-management invariants, call/byte/timeout ceilings, and
+  rejected shapes (retained until the 1.0 docs consolidation).
+- [Administration composition contract](admin-composition-contract.md),
+  [Enhanced admin interactions](enhanced-admin-interactions.md),
+  [Feedback policy](feedback-policy.md), and
+  [Notice placement](notice-placement.md): Admin Shell continuity, component
+  package rules, action placement, and feedback semantics.
+- [Runtime dependency packaging policy](runtime-packaging-policy.md),
+  [Installed package folder identity](installed-package-folder-identity.md),
+  [PHP standards coverage](php-standards-coverage.md), and
+  [CI architecture](ci-architecture.md): build, packaging, analysis, and CI
+  boundaries.
+- [Multisite groundwork](multisite-groundwork.md): single-site quarantine
+  boundaries and deferred one-network design constraints.
 
-- [Domain boundaries, developer glossary and capability checklist](domain-boundaries-and-glossary.md)
-  records Booster's five bounded contexts, developer terminology, Branch vs.
-  Releases adoption matrix and the three-scenario capability-planning checklist.
-- [Administration composition contract](admin-composition-contract.md) covers
-  Admin Shell continuity, page-local navigation, supported extension surfaces
-  and [action placement](admin-composition-contract.md#action-placement).
-- [Feedback policy](feedback-policy.md) sets where action results appear: busy
-  state, snackbar success, persistent inline failure, and the producer inventory.
-- [Translating RAN Booster](translating.md) explains how to create, build, test,
-  and submit PHP and JavaScript translations.
-- [Runtime dependency packaging policy](runtime-packaging-policy.md) records the
-  authority split between the Composer lock, Booster's shipped package-surface
-  policy, and the release builder/verifier.
-- [Multisite quarantine evidence](evidence/multisite-quarantine-2026-07-28/README.md)
-  is retained proof output, not a restore fixture.
-- [Multisite groundwork](multisite-groundwork.md) records the initial one-network
-  planning target, ownership and authority boundaries, deferred implementation
-  sequence, and qualification required before changing single-site admission;
-  its current-source baseline includes the existing Settings and Overview homes.
-- [Core V3 C2-C3 operator-journey map](characterization/core-v3-c2-c3-operator-journey-map.md)
-  freezes the post-C1 request, operation, readback and page boundaries and the
-  only bounded follow-up packets currently proposed for the two admin hotspots.
-- [Provider registration and coexistence](provider-registration-and-coexistence.md)
-  preserves the historical Provider API 15/beta.36 released baseline; use the
-  replacement operator guide above for beta.37's selection flow.
+## Upcoming 1.0 documentation restructuring
 
-Core architecture, release, portability, and security contracts remain in the
-named documents beside this index.
+Ahead of `1.0.0-rc.1` (tracked in
+[#1714](https://github.com/RocketsAreNostalgic/ran-booster/issues/1714)),
+this flat directory will be reorganized by audience into `docs/guide/` (site
+operators), `docs/extensions/` (provider and add-on authors), and
+`docs/architecture/` (contributors and decision registers), retiring
+overlapping pre-1.0 baselines (`provider-registration-and-coexistence.md`,
+`canonical-secret-policy-characterization.md`,
+`secret-boundary-characterization.md`, and remaining `implementation/` and
+`characterization/` holdovers).

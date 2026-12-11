@@ -55,8 +55,8 @@ The relevant implementations are [bootstrap package naming](../ran-booster.php),
 [GitHub supply](../RAN/RepositoryProvider/ProviderRegistry.php),
 [key storage](../RAN/Secrets/SiteKeyStore.php),
 [secrets custody](../RAN/Secrets/SecretsFile.php),
-[webhook installation storage](../RAN/Admin/WebhookManagement/Installation/WordPressInstallationStore.php),
-[endpoint composition](../RAN/AddOn/WebhookAssistance/AssistedWebhookFacade.php),
+[webhook verification state](../RAN/Admin/WebhookManagement/WebhookStateStore.php),
+[webhook operation coordination](../RAN/Admin/WebhookManagement/Operation/WebhookOperationCoordinator.php),
 [worker wakeup](../RAN/Deployment/WordPressWorkerWakeup.php),
 [notice preferences](../RAN/Admin/NoticePreference.php), and
 [cleanup](../RAN/Uninstall/LocalDataRemover.php).
@@ -69,7 +69,8 @@ reset configuration. These homes describe the existing single-site interface;
 they do not determine a future network-admin routing or authorization contract.
 General Settings constants can override saved values, and protected storage
 actions retain their separate capabilities and nonces. See
-[Settings](settings.md), the [Overview contract](implementation/overview-568-contract.md)
+[Settings](settings.md), the
+[Administration composition contract](admin-composition-contract.md),
 and [Troubleshooting](troubleshooting-support-contract.md) for their current boundaries.
 
 ## Actor and operation authority
@@ -138,9 +139,9 @@ Run these cases rather than replacing them with source-text checks. This Core
 groundwork adds no duplicate tests or runtime guards. Branch #107 owns the
 missing real default-adapter refusal-before-mutation proof. Release #145 reuses
 its existing main/subsite, fence, runtime-selection and completion tests and adds
-only missing host-context composition coverage. Historical
-[quarantine evidence](evidence/multisite-quarantine-2026-07-28/README.md) is not a
-fixture to restore or fresh acceptance of the current tuple.
+only missing host-context composition coverage. Historical multisite
+quarantine evidence (preserved in Git history) is not a fixture to restore
+or fresh acceptance of the current tuple.
 
 ## Delivery order and deferred owners
 

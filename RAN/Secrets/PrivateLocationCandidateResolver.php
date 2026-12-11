@@ -51,12 +51,13 @@ final class PrivateLocationCandidateResolver {
 			return null;
 		}
 
-		$boundaries = $this->unsafe_boundaries( $wordpress_root, $content_dir, $plugin_dir, $document_root, $extra_boundaries );
-		if ( null === $boundaries ) {
+		$primary = $this->boundary_roots( array( $wordpress_root, $content_dir, $plugin_dir, $document_root ) );
+		$extra   = $this->boundary_roots( $extra_boundaries );
+		if ( null === $primary || null === $extra ) {
 			return null;
 		}
 
-		$private_base = $this->automatic_private_base( $boundaries );
+		$private_base = $this->automatic_private_base( $primary );
 		if ( null === $private_base ) {
 			return null;
 		}
@@ -67,7 +68,8 @@ final class PrivateLocationCandidateResolver {
 			return null;
 		}
 
-		$failure = $this->configured_path_failure( $candidate, $boundaries, $private_base );
+		$boundaries = array_values( array_unique( array_merge( $primary, $extra ) ) );
+		$failure    = $this->configured_path_failure( $candidate, $boundaries, $private_base );
 		if ( null !== $failure ) {
 			$discarded[] = array(
 				'directory' => dirname( $candidate ),
@@ -94,19 +96,31 @@ final class PrivateLocationCandidateResolver {
 		?string $document_root = null,
 		array $extra_boundaries = array()
 	): ?string {
-		$boundaries = $this->unsafe_boundaries(
-			$wordpress_root,
-			$content_dir,
-			$plugin_dir,
-			$this->normalize_document_root( $document_root ),
-			$extra_boundaries
+		$primary = $this->boundary_roots(
+			array(
+				$wordpress_root,
+				$content_dir,
+				$plugin_dir,
+				$this->normalize_document_root( $document_root ),
+			)
 		);
-		if ( null === $boundaries ) {
+		$extra   = $this->boundary_roots( $extra_boundaries );
+		if ( null === $primary || null === $extra ) {
 			return null;
 		}
-		$private_base = $this->automatic_private_base( $boundaries );
+		$private_base = $this->automatic_private_base( $primary );
+		if ( null === $private_base ) {
+			return null;
+		}
 
-		return null === $private_base ? null : $private_base . '/.ran-booster';
+		$base = $private_base . '/.ran-booster';
+		foreach ( $extra as $boundary ) {
+			if ( $this->contains( $boundary, $base ) ) {
+				return null;
+			}
+		}
+
+		return $base;
 	}
 
 	/**
@@ -125,7 +139,9 @@ final class PrivateLocationCandidateResolver {
 		array $extra_boundaries = array()
 	): bool {
 		$document_root = $this->normalize_document_root( $document_root );
-		$boundaries    = $this->unsafe_boundaries( $wordpress_root, $content_dir, $plugin_dir, $document_root, $extra_boundaries );
+		$boundaries    = $this->boundary_roots(
+			array_merge( array( $wordpress_root, $content_dir, $plugin_dir, $document_root ), $extra_boundaries )
+		);
 		if ( null === $boundaries
 			|| ( ! $operator_configured && ! $this->automatic_context_allows( $candidate, $wordpress_root, $document_root, $verified_automatic ) )
 		) {
@@ -356,18 +372,14 @@ final class PrivateLocationCandidateResolver {
 	}
 
 	/**
-	 * @param list<string> $extra_boundaries
+	 * Resolve canonical unsafe boundaries and their VCS working-copy ancestors.
+	 *
+	 * @param list<?string> $paths
 	 * @return list<string>|null
 	 */
-	private function unsafe_boundaries(
-		string $wordpress_root,
-		string $content_dir,
-		string $plugin_dir,
-		?string $document_root,
-		array $extra_boundaries = array()
-	): ?array {
+	private function boundary_roots( array $paths ): ?array {
 		$boundaries = array();
-		foreach ( array_merge( array( $wordpress_root, $content_dir, $plugin_dir, $document_root ), $extra_boundaries ) as $path ) {
+		foreach ( $paths as $path ) {
 			if ( null === $path ) {
 				continue;
 			}

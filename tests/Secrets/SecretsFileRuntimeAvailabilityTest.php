@@ -774,16 +774,21 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		$root = realpath( $raw_root );
 		self::assertIsString( $root );
 
-		$site       = $root . '/home/site';
-		$wordpress  = $site . '/public_html/blog';
-		$content    = $wordpress . '/wp-content';
-		$private    = $site . '/.ran-booster/' . str_repeat( 'a', 32 );
-		$store_path = $private . '/ran-booster-store.json';
-		$wp_config  = $wordpress . '/wp-config.php';
+		$site         = $root . '/home/site';
+		$wordpress    = $site . '/public_html/blog';
+		$content      = $wordpress . '/wp-content';
+		$real_plugins = $site . '/real-plugins';
+		$plugins_link = $site . '/plugins-link';
+		$private      = $site . '/.ran-booster/' . str_repeat( 'a', 32 );
+		$store_path   = $private . '/ran-booster-store.json';
+		$wp_config    = $wordpress . '/wp-config.php';
 
 		try {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
 			self::assertTrue( mkdir( $content . '/plugins/ran-booster', 0700, true ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the canonical target directory for a symlinked WP_PLUGIN_DIR.
+			self::assertTrue( mkdir( $real_plugins, 0700, true ) );
+			self::assertTrue( symlink( $real_plugins, $plugins_link ) );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
 			self::assertTrue( mkdir( $private, 0700, true ) );
 			self::assertNotFalse(
@@ -797,6 +802,7 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Model the WordPress runtime constants in this isolated process test.
 			define( 'ABSPATH', $wordpress . '/' );
 			define( 'WP_CONTENT_DIR', $content );
+			define( 'WP_PLUGIN_DIR', $plugins_link );
 			require $wp_config;
 			unset( $_SERVER['DOCUMENT_ROOT'] );
 			self::assertSame(

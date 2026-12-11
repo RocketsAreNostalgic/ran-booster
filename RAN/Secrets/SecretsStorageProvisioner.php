@@ -596,16 +596,19 @@ class SecretsStorageProvisioner {
 	}
 
 	/**
-	 * Return the configured WordPress plugins root when defined as an existing directory.
+	 * Return the canonical WordPress plugins root when defined as an existing directory.
 	 */
 	protected function plugins_directory(): ?string {
 		$plugins_dir = defined( 'WP_PLUGIN_DIR' ) && is_string( constant( 'WP_PLUGIN_DIR' ) )
 			? constant( 'WP_PLUGIN_DIR' )
 			: null;
+		if ( ! is_string( $plugins_dir ) || '' === trim( $plugins_dir ) ) {
+			return null;
+		}
 
-		return is_string( $plugins_dir ) && '' !== trim( $plugins_dir ) && is_dir( $plugins_dir )
-			? $plugins_dir
-			: null;
+		$canonical = realpath( $plugins_dir );
+
+		return false !== $canonical && is_dir( $canonical ) ? $canonical : null;
 	}
 
 	/**

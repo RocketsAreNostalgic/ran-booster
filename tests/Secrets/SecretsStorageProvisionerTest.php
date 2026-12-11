@@ -724,6 +724,39 @@ final class SecretsStorageProvisionerTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
+	public function test_symlinked_wp_plugin_dir_resolves_canonical_boundary_without_breaking_healthy_storage(): void {
+		$real_plugins = $this->root . '/real-plugins';
+		$plugins_link = $this->root . '/plugins-link';
+		$inside_real  = $real_plugins . '/.ran-booster/0123456789abcdef/ran-booster-store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the canonical target directory for a symlinked WP_PLUGIN_DIR.
+		self::assertTrue( mkdir( dirname( $inside_real ), 0700, true ) );
+		self::assertTrue( symlink( $real_plugins, $plugins_link ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the healthy automatic storage leaf directory outside WP_PLUGIN_DIR.
+		self::assertTrue( mkdir( dirname( $this->candidate ), 0700, true ) );
+		( new WpConfigSecretsPathWriter() )->write( $this->config_path, $this->candidate );
+
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Model a symlinked WordPress WP_PLUGIN_DIR in this isolated process test.
+		define( 'WP_PLUGIN_DIR', $plugins_link );
+
+		$provisioner                             = $this->provisioner();
+		$provisioner->use_real_plugins_directory = true;
+		$provisioner->configured                 = $this->candidate;
+		$provisioner->document_root_missing      = true;
+
+		$status = $provisioner->status();
+		self::assertSame( SecretsStorageProvisioningResult::PATH_CONFIGURED, $status->status() );
+		self::assertSame( SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, $status->path_source() );
+
+		// A candidate inside the symlinked WP_PLUGIN_DIR's canonical target must still be rejected.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Reset wp-config.php before writing an owned definition for the canonical-target candidate.
+		self::assertNotFalse( file_put_contents( $this->config_path, "<?php\n/* That's all, stop editing! Happy publishing. */\n" ) );
+		( new WpConfigSecretsPathWriter() )->write( $this->config_path, $inside_real );
+		$provisioner->configured = $inside_real;
+		self::assertSame( 'configured_path_unsafe', $provisioner->status()->code() );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_safe_deploy_owned_operator_config_works_without_a_document_root(): void {
 		require __DIR__ . '/fixtures/shared-host-functions.php';
 		$manual = $this->root . '/deployed-private';
@@ -1790,6 +1823,7 @@ final class TestSecretsStorageProvisioner extends SecretsStorageProvisioner {
 	public bool $document_root_missing               = false;
 	public ?string $document_root_override           = null;
 	public ?string $plugins_dir_override             = null;
+	public bool $use_real_plugins_directory          = false;
 	public bool $force_unsafe                        = false;
 	public bool $unsafe_after_probe                  = false;
 	public bool $recovery_authentication_fails       = false;
@@ -1931,7 +1965,11 @@ final class TestSecretsStorageProvisioner extends SecretsStorageProvisioner {
 	}
 
 	#[\Override]
-	protected function plugins_directory(): string {
+	protected function plugins_directory(): ?string {
+		if ( $this->use_real_plugins_directory ) {
+			return parent::plugins_directory();
+		}
+
 		return $this->plugins_dir_override ?? $this->root . '/wp-content/plugins';
 	}
 

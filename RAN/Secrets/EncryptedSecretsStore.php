@@ -639,7 +639,8 @@ final class EncryptedSecretsStore {
 		$wordpress_root     = defined( 'ABSPATH' ) && is_string( constant( 'ABSPATH' ) ) ? ABSPATH : '';
 		$content_dir        = defined( 'WP_CONTENT_DIR' ) && is_string( constant( 'WP_CONTENT_DIR' ) ) ? WP_CONTENT_DIR : '';
 		$plugins_dir        = defined( 'WP_PLUGIN_DIR' ) && is_string( constant( 'WP_PLUGIN_DIR' ) ) ? constant( 'WP_PLUGIN_DIR' ) : null;
-		$extra_boundaries   = is_string( $plugins_dir ) && '' !== trim( $plugins_dir ) && is_dir( $plugins_dir ) ? array( $plugins_dir ) : array();
+		$plugins_real       = is_string( $plugins_dir ) && '' !== trim( $plugins_dir ) ? realpath( $plugins_dir ) : false;
+		$extra_boundaries   = false !== $plugins_real && is_dir( $plugins_real ) ? array( $plugins_real ) : array();
 		$plugin_dir         = realpath( dirname( __DIR__, 2 ) );
 		$document_root      = $_SERVER['DOCUMENT_ROOT'] ?? null;
 		$provisioner        = new SecretsStorageProvisioner();

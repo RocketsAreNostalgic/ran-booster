@@ -24,6 +24,8 @@ use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Logging\BoosterLogger;
+use RAN\Logging\TemporaryDebugCapture;
 use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\PackageSource;
@@ -327,8 +329,170 @@ final class ReturnToBranchExecutionTest extends TestCase {
 				)
 			);
 
-			self::assertSame( 'branch_restored', $result->code(), $case );
+			self::assertFalse( $result->successful(), $case );
+			self::assertSame( 'management_state_uncertain', $result->code(), $case );
 			self::assertSame( array(), Recorder::fired(), $case . ': the action fires only once the lock is released.' );
+		}
+	}
+
+	public function test_return_to_branch_fails_closed_when_lock_release_fails_after_early_refusal_and_logs_secret_free_exceptions(): void {
+		$secret      = 'ghp_returnsecretcanary12345678901234567890';
+		$capture_dir = sys_get_temp_dir() . '/ran-booster-return-log-' . bin2hex( random_bytes( 6 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $capture_dir, 0700, true ) );
+		$capture = new TemporaryDebugCapture( $capture_dir . '/capture.json' );
+		$capture->start();
+		BoosterLogger::configure_capture( $capture );
+		try {
+			// 1. Early failure under the lock still fails closed to management_state_uncertain when lock release fails.
+			$GLOBALS['ran_booster_admitted_download_fixture'] = $this->plugin_zip( 'example', 'example.php', '1.3.0' );
+			$GLOBALS['ran_booster_admitted_http_responses']   = array( 200 );
+			$stuck_lock                                       = new class() extends WordPressUpdaterLock {
+				public function release( string $token ): bool {
+					parent::release( $token );
+					return false;
+				}
+			};
+			$refused_exec                                     = new class() extends WordPressCorePackageExecutor {
+				public function update_plugin( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory, string $plugin_file ): CorePackageExecutionResult {
+					unset( $artifact, $package_slug, $subdirectory, $plugin_file );
+					return CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_REFUSED, 'fs_unavailable' );
+				}
+			};
+			$stuck_facade                                     = $this->build_facade(
+				$this->package( 'plugin', 'example/example.php', 'example', '1.0.0', branch: 'main' ),
+				$this->archive_provider( resolved_commit: self::COMMIT_A ),
+				new RuntimeReleaseStore(),
+				$refused_exec,
+				lock: $stuck_lock
+			);
+			$stuck_result                                     = $stuck_facade->return_to_branch(
+				'plugin',
+				'example/example.php',
+				1,
+				'nonce',
+				array(
+					'branch'            => 'main',
+					'commit'            => self::COMMIT_A,
+					'branch_version'    => '1.3.0',
+					'installed_version' => '1.0.0',
+					'allow_older'       => false,
+				)
+			);
+			self::assertFalse( $stuck_result->successful() );
+			self::assertSame( 'management_state_uncertain', $stuck_result->code() );
+
+			// 2. Storage transition throw after deploy logs secret-free exception metadata.
+			$GLOBALS['ran_booster_admitted_download_fixture'] = $this->plugin_zip( 'example', 'example.php', '1.3.0' );
+			$GLOBALS['ran_booster_admitted_http_responses']   = array( 200 );
+			$failing_store                                    = new RuntimeReleaseStore();
+			$failing_store->transition_failure                = new RuntimeException( 'db failed with ' . $secret );
+			$transition_facade                                = $this->build_facade(
+				$this->package( 'plugin', 'example/example.php', 'example', '1.0.0', branch: 'main' ),
+				$this->archive_provider( resolved_commit: self::COMMIT_A ),
+				$failing_store,
+				$this->succeeding_executor()
+			);
+			$transition_result                                = $transition_facade->return_to_branch(
+				'plugin',
+				'example/example.php',
+				1,
+				'nonce',
+				array(
+					'branch'            => 'main',
+					'commit'            => self::COMMIT_A,
+					'branch_version'    => '1.3.0',
+					'installed_version' => '1.0.0',
+					'allow_older'       => false,
+				)
+			);
+			self::assertFalse( $transition_result->successful() );
+			self::assertSame( 'management_state_uncertain', $transition_result->code() );
+
+			// 3. Outer return_to_branch catch logs secret-free exception metadata when lock liveness read throws.
+			$throwing_lock   = new class( $secret ) extends WordPressUpdaterLock {
+				public function __construct( private string $secret ) {}
+
+				public function current_token(): ?string {
+					throw new RuntimeException( 'lock token read threw ' . $this->secret );
+				}
+			};
+			$throwing_facade = $this->build_facade(
+				$this->package( 'plugin', 'example/example.php', 'example', '1.0.0', branch: 'main' ),
+				$this->archive_provider( resolved_commit: self::COMMIT_A ),
+				new RuntimeReleaseStore(),
+				$this->succeeding_executor(),
+				lock: $throwing_lock
+			);
+			$outer_result    = $throwing_facade->return_to_branch(
+				'plugin',
+				'example/example.php',
+				1,
+				'nonce',
+				array(
+					'branch'            => 'main',
+					'commit'            => self::COMMIT_A,
+					'branch_version'    => '1.3.0',
+					'installed_version' => '1.0.0',
+					'allow_older'       => false,
+				)
+			);
+			self::assertFalse( $outer_result->successful() );
+			self::assertSame( 'branch_switch_unavailable', $outer_result->code() );
+
+			// 4. Re-thrown BranchDeploymentLockStorageFailure inside execute_confirmed_return() logs step=return_to_branch_deploy secret-free.
+			$GLOBALS['ran_booster_admitted_download_fixture'] = $this->plugin_zip( 'example', 'example.php', '1.3.0' );
+			$GLOBALS['ran_booster_admitted_http_responses']   = array( 200 );
+			$deploy_throw_lock                                = new class() extends WordPressUpdaterLock {
+				private int $reads = 0;
+
+				public function current_token(): ?string {
+					++$this->reads;
+					if ( $this->reads >= 4 ) {
+						return 'stolen-token';
+					}
+
+					return parent::current_token();
+				}
+			};
+			$deploy_facade                                    = $this->build_facade(
+				$this->package( 'plugin', 'example/example.php', 'example', '1.0.0', branch: 'main' ),
+				$this->archive_provider( resolved_commit: self::COMMIT_A ),
+				new RuntimeReleaseStore(),
+				$this->succeeding_executor(),
+				lock: $deploy_throw_lock
+			);
+			$deploy_result                                    = $deploy_facade->return_to_branch(
+				'plugin',
+				'example/example.php',
+				1,
+				'nonce',
+				array(
+					'branch'            => 'main',
+					'commit'            => self::COMMIT_A,
+					'branch_version'    => '1.3.0',
+					'installed_version' => '1.0.0',
+					'allow_older'       => false,
+				)
+			);
+			self::assertFalse( $deploy_result->successful() );
+			self::assertSame( 'branch_switch_unavailable', $deploy_result->code() );
+
+			$logged = implode( "\n", array_column( $capture->snapshot()['entries'], 'line' ) );
+			self::assertStringContainsString( '"step":"return_to_branch_transition"', $logged );
+			self::assertStringContainsString( '"step":"return_to_branch"', $logged );
+			self::assertStringContainsString( '"step":"return_to_branch_deploy"', $logged );
+			self::assertStringContainsString( '"exception_class":"RuntimeException"', $logged );
+			self::assertStringContainsString( 'BranchDeploymentLockStorageFailure', $logged );
+			self::assertStringNotContainsString( $secret, $logged );
+		} finally {
+			BoosterLogger::configure_capture( null );
+			foreach ( (array) glob( $capture_dir . '/*' ) as $path ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+				unlink( (string) $path );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+			rmdir( $capture_dir );
 		}
 	}
 

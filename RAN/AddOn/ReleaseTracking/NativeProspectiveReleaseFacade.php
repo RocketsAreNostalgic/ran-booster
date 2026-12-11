@@ -44,6 +44,7 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
 use RAN\Theme;
+use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -1132,19 +1133,32 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 						array( 'identifier' => $identifier )
 					);
 				} elseif ( ! $result->is_successful() ) {
-					$failure_code = $result->get_failure()->value ?? 'wordpress_failed';
+					$failure             = $result->get_failure();
+					$failure_code        = $failure->value ?? 'wordpress_failed';
+					$destination_remains = $this->destination_exists_or_null( $type, $package_root );
+					$uncertain_event     = match ( true ) {
+						CorePackageExecutionFailure::WORDPRESS_UNCERTAIN === $failure => 'wordpress_uncertain',
+						true === $destination_remains                                 => 'destination_exists',
+						null === $destination_remains                                 => 'destination_check_failed',
+						default                                                       => null,
+					};
 					BoosterLogger::log(
 						'prospective release install failed',
 						array_filter(
 							array(
 								'step'         => 'prospective_release_install',
 								'operation'    => $type,
-								'outcome_code' => $failure_code,
-								'event'        => $result->get_detail(),
+								'outcome_code' => null !== $uncertain_event ? 'management_state_uncertain' : $failure_code,
+								'event'        => $uncertain_event ?? $result->get_detail(),
 							)
 						)
 					);
-					$outcome = ProspectiveReleaseResult::failure( $failure_code );
+					$outcome = null !== $uncertain_event
+						? ProspectiveReleaseResult::failure(
+							'management_state_uncertain',
+							array( 'identifier' => $identifier )
+						)
+						: ProspectiveReleaseResult::failure( $failure_code );
 				} else {
 					$outcome = ProspectiveReleaseResult::failure(
 						'management_state_uncertain',
@@ -1299,6 +1313,14 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	private function installed_state_or_null( string $type, string $identifier ): ?bool {
 		try {
 			return $this->is_installed( $type, $identifier );
+		} catch ( Throwable ) {
+			return null;
+		}
+	}
+
+	private function destination_exists_or_null( string $type, string $package_root ): ?bool {
+		try {
+			return ( $this->destination_exists )( $type, $package_root );
 		} catch ( Throwable ) {
 			return null;
 		}

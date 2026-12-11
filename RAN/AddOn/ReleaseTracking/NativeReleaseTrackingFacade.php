@@ -800,7 +800,15 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 				}
 				try {
 					$installed = ( $this->switch_install )( $type, $identifier, $confirmed_release['identity'], $confirmed_release['tag'], $allow_older, $confirmed_release['version'], $confirmed_release['confirmation'] ?? null );
-				} catch ( Throwable ) {
+				} catch ( Throwable $failure ) {
+					BoosterLogger::log_exception(
+						'Release switch installation failed unexpectedly.',
+						$failure,
+						array(
+							'operation' => $type,
+							'step'      => 'release_switch_install',
+						)
+					);
 					// Pending native completion owns any recovery after an interrupted upgrade.
 					$installed = 'uncertain';
 				}
@@ -846,7 +854,15 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			return 'release_enabled' === $code
 				? ReleaseTrackingResult::succeeded( $code, 'Release tracking enabled' )
 				: ReleaseTrackingResult::failed( $code, 'Release tracking could not be enabled.' );
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'Release switch failed unexpectedly.',
+				$failure,
+				array(
+					'operation' => $type,
+					'step'      => 'release_switch',
+				)
+			);
 			return ReleaseTrackingResult::failed( 'release_unavailable', 'Release tracking could not be enabled.' );
 		}
 	}
@@ -937,6 +953,12 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			if ( $changed instanceof ManagedReleaseSubdirectoryNotSupported ) {
 				return $this->subdirectory_not_supported();
 			}
+			if ( 'management_state_uncertain' === $changed ) {
+				return ReleaseTrackingResult::failed(
+					'management_state_uncertain',
+					'Booster could not confirm the final installation or management state.'
+				);
+			}
 			if ( ! is_bool( $changed ) ) {
 				return ReleaseTrackingResult::failed( 'release_unavailable', 'The release track could not be changed.' );
 			}
@@ -950,7 +972,15 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 					'Release track changed. The installed package was not changed.'
 				)
 				: ReleaseTrackingResult::failed( 'source_changed', self::SOURCE_CHANGED_MESSAGE );
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'Release track change failed unexpectedly.',
+				$failure,
+				array(
+					'operation' => $type,
+					'step'      => 'release_change_channel',
+				)
+			);
 			return ReleaseTrackingResult::failed( 'release_unavailable', 'The release track could not be changed.' );
 		}
 	}
@@ -1026,11 +1056,13 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			}
 		);
 
-		$result = DeploymentOutcome::CODE_LOCK_UNAVAILABLE === $locked
-			? 'lock_unavailable'
-			: ( true === $locked
-				? $outcome
-				: ( in_array( $outcome, array( 'source_changed', 'ineligible', 'blocked' ), true ) ? $outcome : 'failed' ) );
+		$result = match ( true ) {
+			DeploymentOutcome::CODE_LOCK_UNAVAILABLE === $locked => 'lock_unavailable',
+			'management_state_uncertain' === $locked             => 'management_state_uncertain',
+			true === $locked                                     => $outcome,
+			in_array( $outcome, array( 'source_changed', 'ineligible', 'blocked' ), true ) => $outcome,
+			default                                              => 'failed',
+		};
 
 		if ( in_array( $result, array( 'changed', 'unchanged' ), true ) ) {
 			if ( ! $this->registrar->register_manual_target( $type, $identifier ) ) {
@@ -1161,7 +1193,15 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			}
 
 			return ReleaseTrackingResult::succeeded( 'release_refreshed', 'Published release information was refreshed.' );
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'Release refresh failed unexpectedly.',
+				$failure,
+				array(
+					'operation' => $type,
+					'step'      => 'release_refresh',
+				)
+			);
 			return ReleaseTrackingResult::failed( 'refresh_failed', 'Published release information could not be refreshed.' );
 		}
 	}
@@ -1632,7 +1672,15 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 					'failure_detail'  => $preflight->detail_text(),
 				)
 			);
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'Release switch readiness check failed unexpectedly.',
+				$failure,
+				array(
+					'operation' => $type,
+					'step'      => 'release_switch_check',
+				)
+			);
 			return array_merge(
 				$base,
 				array(
@@ -1931,7 +1979,15 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 
 		try {
 			$lock_token = $this->updater_lock->try_acquire_without_reclaim( 'return_to_branch' );
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'Return-to-branch updater lock acquisition failed.',
+				$failure,
+				array(
+					'operation' => $type,
+					'step'      => 'return_to_branch_lock_acquire',
+				)
+			);
 			return $this->return_failure_result( 'branch_switch_unavailable' );
 		}
 		if ( null === $lock_token ) {
@@ -1941,42 +1997,64 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		$deployed     = false;
 		$transitioned = false;
 		$released     = false;
+		$failure_code = null;
 		try {
-			if ( $this->updater_lock->current_token() !== $lock_token || ! $this->registrar->admit_return_to_branch( $type, $identifier, $lock_token ) ) {
-				return $this->return_failure_result( 'branch_switch_unavailable' );
-			}
+			do {
+				if ( $this->updater_lock->current_token() !== $lock_token || ! $this->registrar->admit_return_to_branch( $type, $identifier, $lock_token ) ) {
+					$failure_code = 'branch_switch_unavailable';
+					break;
+				}
 
-			$outcome = $this->execute_confirmed_return( $type, $identifier, $expected_source_revision, $package, $adoption_token, $lock_token, $validated );
-			if ( 'deployed' !== $outcome ) {
-				return $this->return_failure_result( $outcome );
-			}
-			$deployed = true;
+				$outcome = $this->execute_confirmed_return( $type, $identifier, $expected_source_revision, $package, $adoption_token, $lock_token, $validated );
+				if ( 'deployed' !== $outcome ) {
+					$failure_code = $outcome;
+					break;
+				}
+				$deployed = true;
 
-			if ( $this->updater_lock->current_token() !== $lock_token ) {
-				return $this->return_failure_result( 'management_state_uncertain' );
-			}
+				if ( $this->updater_lock->current_token() !== $lock_token ) {
+					$failure_code = 'management_state_uncertain';
+					break;
+				}
 
-			try {
-				$this->store->require_transition_ready();
-				$transitioned = $this->store->transition(
-					$type,
-					$identifier,
-					PackageSource::RELEASE_ASSET,
-					$expected_source_revision,
-					PackageSource::BRANCH,
-					null,
-					function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0,
-					$adoption_token,
-					$validated['branch']
-				);
-			} catch ( Throwable ) {
-				$transitioned = false;
-			}
-			if ( ! $transitioned ) {
-				return $this->return_failure_result( 'management_state_uncertain' );
-			}
-		} catch ( Throwable ) {
-			return $this->return_failure_result( $deployed ? 'management_state_uncertain' : 'branch_switch_unavailable' );
+				try {
+					$this->store->require_transition_ready();
+					$transitioned = $this->store->transition(
+						$type,
+						$identifier,
+						PackageSource::RELEASE_ASSET,
+						$expected_source_revision,
+						PackageSource::BRANCH,
+						null,
+						function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0,
+						$adoption_token,
+						$validated['branch']
+					);
+				} catch ( Throwable $failure ) {
+					BoosterLogger::log_exception(
+						'Return-to-branch storage transition failed after deployment.',
+						$failure,
+						array(
+							'operation' => $type,
+							'step'      => 'return_to_branch_transition',
+						)
+					);
+					$transitioned = false;
+				}
+				if ( ! $transitioned ) {
+					$failure_code = 'management_state_uncertain';
+				}
+			} while ( false );
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'Return-to-branch failed unexpectedly.',
+				$failure,
+				array(
+					'operation' => $type,
+					'step'      => 'return_to_branch',
+				)
+			);
+			$failure_code = $deployed ? 'management_state_uncertain' : 'branch_switch_unavailable';
 		} finally {
 			$this->registrar->withdraw_return_to_branch( $type, $identifier );
 			try {
@@ -1989,28 +2067,36 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			}
 		}
 
-		try {
-			if ( $this->invalidate_native_overridden ) {
-				( $this->invalidate_native )( $type, $identifier );
-			} else {
-				ReleaseRecheck::evict( $type, $identifier );
+		if ( $transitioned ) {
+			try {
+				if ( $this->invalidate_native_overridden ) {
+					( $this->invalidate_native )( $type, $identifier );
+				} else {
+					ReleaseRecheck::evict( $type, $identifier );
+				}
+			// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed source transition is authoritative; cache cleanup is best effort.
+			} catch ( Throwable ) {
 			}
-		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed source transition is authoritative; cache cleanup is best effort.
-		} catch ( Throwable ) {
-		}
-		try {
-			if ( 'plugin' === $type && function_exists( 'wp_clean_plugins_cache' ) ) {
-				wp_clean_plugins_cache( false );
-			} elseif ( 'theme' === $type && function_exists( 'wp_clean_themes_cache' ) ) {
-				wp_clean_themes_cache( false );
+			try {
+				if ( 'plugin' === $type && function_exists( 'wp_clean_plugins_cache' ) ) {
+					wp_clean_plugins_cache( false );
+				} elseif ( 'theme' === $type && function_exists( 'wp_clean_themes_cache' ) ) {
+					wp_clean_themes_cache( false );
+				}
+			// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed source transition is authoritative; WordPress package cache cleanup is best effort.
+			} catch ( Throwable ) {
 			}
-		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed source transition is authoritative; WordPress package cache cleanup is best effort.
-		} catch ( Throwable ) {
 		}
+
+		if ( ! $released ) {
+			return $this->return_failure_result( 'management_state_uncertain' );
+		}
+		if ( null !== $failure_code ) {
+			return $this->return_failure_result( $failure_code );
+		}
+
 		// The branch runner verified the confirmed commit and version; announce only once the updater lock is released.
-		if ( $released ) {
-			PackageInstalledAction::announce( $type, $identifier, 'branch', 'switch', $validated['branch_version'], $validated['installed_version'], $validated['branch'], $validated['commit'] );
-		}
+		PackageInstalledAction::announce( $type, $identifier, 'branch', 'switch', $validated['branch_version'], $validated['installed_version'], $validated['branch'], $validated['commit'] );
 
 		return ReleaseTrackingResult::succeeded( 'branch_restored', 'Branch-based package management is restored.' );
 	}
@@ -2330,7 +2416,15 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			$outcome  = 'plugin' === $type
 				? $branches->plugin( $reference->locator, $stored_repo_id, $confirmed['branch'], plugin_file: $identifier, subdirectory: $subdirectory )->deploy()
 				: $branches->theme( $reference->locator, $stored_repo_id, $confirmed['branch'], $identifier, $subdirectory )->deploy();
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'Return-to-branch deployment execution failed unexpectedly.',
+				$failure,
+				array(
+					'operation' => $type,
+					'step'      => 'return_to_branch_deploy',
+				)
+			);
 			return $adapter->fenced() ? 'management_state_uncertain' : 'branch_switch_unavailable';
 		}
 
@@ -2370,37 +2464,54 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 
 	/**
 	 * @param callable(): bool $mutation
-	 * @return bool|ManagedReleaseSubdirectoryNotSupported|'lock_unavailable'|null
+	 * @return bool|ManagedReleaseSubdirectoryNotSupported|'lock_unavailable'|'management_state_uncertain'|null
 	 */
 	private function mutate_with_updater_lock( callable $mutation ): bool|ManagedReleaseSubdirectoryNotSupported|string|null {
 		try {
 			$token = $this->updater_lock->try_acquire_without_reclaim();
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'Managed release mutation lock acquisition failed.',
+				$failure,
+				array( 'step' => 'managed_release_lock_acquire' )
+			);
 			return null;
 		}
 		if ( null === $token ) {
 			return DeploymentOutcome::CODE_LOCK_UNAVAILABLE;
 		}
 
+		$result   = null;
+		$released = false;
 		try {
-			if ( $this->updater_lock->current_token() !== $token ) {
-				return null;
+			if ( $this->updater_lock->current_token() === $token ) {
+				$result = $mutation();
 			}
-
-			return $mutation();
 		} catch ( ManagedReleaseSubdirectoryNotSupported $failure ) {
-			return $failure;
-		} catch ( Throwable ) {
-			return null;
+			$result = $failure;
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'Managed release mutation failed under updater lock.',
+				$failure,
+				array( 'step' => 'managed_release_mutation' )
+			);
+			$result = null;
 		} finally {
 			try {
-				if ( ! $this->updater_lock->release( $token ) ) {
+				$released = $this->updater_lock->release( $token );
+				if ( ! $released ) {
 					BoosterLogger::log( 'Managed release mutation lock could not be released.' );
 				}
 			} catch ( Throwable $failure ) {
 				BoosterLogger::log_exception( 'Managed release mutation lock release failed.', $failure );
 			}
 		}
+
+		if ( ! $released ) {
+			return 'management_state_uncertain';
+		}
+
+		return $result;
 	}
 
 

@@ -453,6 +453,11 @@ final readonly class PackageOperationService {
 
 	/** @return array{status: string, package: Package} */
 	private function link_installed( PackageOperation $operation, bool &$write_attempted = false, bool &$write_confirmed = false, ?string &$resolved_identifier = null ): array {
+		// Paused branch sources refuse link-only adoption just as they refuse Install and Connect.
+		if ( PackageSourceGate::pauses( PackageSource::BRANCH, fresh: true ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
+			throw new DeploymentCheckFailure( DeploymentOutcome::CODE_SOURCE_PAUSED, 'Updates are paused by a site setting.' );
+		}
 		$slug    = $operation->package_slug ?? throw new RuntimeException( 'The package slug is unavailable.' );
 		$package = null === $operation->identifier
 			? $this->installed_by_name( $operation->package_type, $slug )

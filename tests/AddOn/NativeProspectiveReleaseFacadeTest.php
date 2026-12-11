@@ -1935,6 +1935,84 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		self::assertStringNotContainsString( '"event"', $lines[0] );
 	}
 
+	public function test_wordpress_uncertain_failure_escalates_to_management_state_uncertain_with_identifier(): void {
+		$plugins                  = new ProspectivePluginRepository();
+		$executor                 = new ProspectiveExecutor();
+		$executor->mark_installed = false;
+		$executor->result         = CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_UNCERTAIN );
+		$facade                   = $this->facade( $plugins, $executor );
+		$this->set_ready_release();
+
+		$result = $facade->install(
+			'plugin',
+			$this->repository_request(),
+			'42',
+			'v1.2.3',
+			self::FINGERPRINT,
+			'stable',
+			'valid-nonce'
+		);
+
+		self::assertFalse( $result->successful() );
+		self::assertSame( 'management_state_uncertain', $result->code() );
+		self::assertSame( array( 'identifier' => 'example/example.php' ), $result->data() );
+		self::assertSame( 0, $plugins->adoption_calls );
+		$lines = $this->captured_log_lines();
+		self::assertCount( 1, $lines );
+		self::assertStringContainsString( '"outcome_code":"management_state_uncertain"', $lines[0] );
+		self::assertStringContainsString( '"event":"wordpress_uncertain"', $lines[0] );
+	}
+
+	public function test_failed_install_with_remaining_or_unreadable_destination_escalates_to_management_state_uncertain(): void {
+		foreach ( array( 'remaining', 'unreadable' ) as $mode ) {
+			$this->stop_log_capture();
+			$this->start_log_capture();
+			$plugins                  = new ProspectivePluginRepository();
+			$executor                 = new ProspectiveExecutor();
+			$executor->mark_installed = false;
+			$executor->result         = CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_FAILED, 'copy_failed' );
+			$installed_called         = false;
+			$executor->on_install     = static function () use ( &$installed_called ): void {
+				$installed_called = true;
+			};
+			$destination_exists       = static function () use ( &$installed_called, $mode ): bool {
+				if ( ! $installed_called ) {
+					return false;
+				}
+				if ( 'unreadable' === $mode ) {
+					throw new \RuntimeException( 'stat failed' );
+				}
+
+				return true;
+			};
+			$facade                   = $this->facade( $plugins, $executor, destination_exists: $destination_exists );
+			$this->set_ready_release();
+
+			$result = $facade->install(
+				'plugin',
+				$this->repository_request(),
+				'42',
+				'v1.2.3',
+				self::FINGERPRINT,
+				'stable',
+				'valid-nonce'
+			);
+
+			self::assertFalse( $result->successful(), $mode );
+			self::assertSame( 'management_state_uncertain', $result->code(), $mode );
+			self::assertSame( array( 'identifier' => 'example/example.php' ), $result->data(), $mode );
+			self::assertSame( 0, $plugins->adoption_calls, $mode );
+			$lines = $this->captured_log_lines();
+			self::assertCount( 1, $lines, $mode );
+			self::assertStringContainsString( '"outcome_code":"management_state_uncertain"', $lines[0], $mode );
+			self::assertStringContainsString(
+				'remaining' === $mode ? '"event":"destination_exists"' : '"event":"destination_check_failed"',
+				$lines[0],
+				$mode
+			);
+		}
+	}
+
 	public function test_unreadable_installed_target_reports_bounded_uncertainty(): void {
 		$plugins                              = new ProspectivePluginRepository();
 		$plugins->installed_package_available = false;

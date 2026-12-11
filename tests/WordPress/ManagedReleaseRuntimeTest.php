@@ -7651,19 +7651,31 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		}
 	}
 
-	public function test_switch_rechecks_maintenance_after_staging_refuses_with_operation_in_progress_and_releases_lock(): void {
+	public function test_switch_rechecks_maintenance_before_upgrader_and_allows_wordpress_owned_maintenance(): void {
 		$maintenance = sys_get_temp_dir() . '/ran-booster-switch-late-maint-' . bin2hex( random_bytes( 6 ) );
 		try {
+			// Part A: external .maintenance appearing after release discovery/inspection refuses before WP_Upgrader runs.
 			$package = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH );
 			$plugins = $this->createStub( PluginRepository::class );
 			$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-			$themes      = $this->createStub( ThemeRepository::class );
-			$store       = new RuntimeReleaseStore();
-			$lock        = new RuntimeUpdaterLock();
-			$providers   = $this->release_metadata_registry();
-			$registrar   = $this->registrar( $plugins, $themes, $store, $lock, $providers );
-			$begin_error = null;
-			$facade      = $this->facade(
+			$themes       = $this->createStub( ThemeRepository::class );
+			$store        = new RuntimeReleaseStore();
+			$lock         = new RuntimeUpdaterLock();
+			$switch_calls = 0;
+			$providers    = $this->release_metadata_registry(
+				list_releases: static fn (): RepositoryReleaseCandidateList => new RepositoryReleaseCandidateList(
+					array( new RepositoryReleaseCandidate( 'rel-1', 'v1.5.0', '1.5.0', false, '2026-12-01T00:00:00Z', array( 'example-1.5.0.zip' ) ) )
+				),
+				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundBeforeLastUsed,Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Fixture callback retains provider inspect signature.
+				inspect: static function ( string $type, RepositoryReference $repository, string $release_id, string $tag, string $channel ) use ( $maintenance ): RepositoryReleaseInspection {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Simulate external .maintenance appearing after inspection and before WP_Upgrader.
+					file_put_contents( $maintenance, '<?php $upgrading = time();' );
+
+					return new RepositoryReleaseInspection( $release_id, $tag, '1.5.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v2:' . str_repeat( 'b', 64 ) );
+				}
+			);
+			$registrar = $this->registrar( $plugins, $themes, $store, $lock, $providers );
+			$facade    = $this->facade(
 				$plugins,
 				$themes,
 				$store,
@@ -7673,44 +7685,96 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 				static fn (): bool => true,
 				static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
 				metadata_eligible: static fn (): bool => true,
-				switch_install: static function () use ( $registrar, $maintenance, &$begin_error ): string {
-					$upgrader = new \stdClass();
-					self::assertFalse( $registrar->authorize_native_download( false, 'package.zip', $upgrader, self::NATIVE_EXTRA ) );
-					self::assertFalse( $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ) );
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Simulate a maintenance file appearing after staging verification.
-					file_put_contents( $maintenance, '<?php $upgrading = time();' );
-					try {
-						$registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN );
-					} catch ( \RuntimeException $failure ) {
-						$begin_error = $failure->getMessage();
-					}
-					$registrar->complete_native_mutation( $upgrader, self::NATIVE_EXTRA );
-
-					return 'refused';
+				switch_install: static function () use ( &$switch_calls ): string {
+					++$switch_calls;
+					return 'installed';
 				},
 				maintenance_path: $maintenance
 			);
-			$nonce       = $facade->nonce_action( 'enable', 'plugin', self::NATIVE_PLUGIN, 1 );
-			$result      = $facade->enable(
-				'plugin',
-				self::NATIVE_PLUGIN,
-				1,
-				'stable',
-				$nonce,
-				confirmed_release: array(
-					'identity' => 'rel-1',
-					'tag'      => 'v1.5.0',
-					'version'  => '1.5.0',
-				)
-			);
+			$nonce     = $facade->nonce_action( 'enable', 'plugin', self::NATIVE_PLUGIN, 1 );
+			$result    = $facade->enable( 'plugin', self::NATIVE_PLUGIN, 1, 'stable', $nonce );
 
-			self::assertSame( 'A WordPress maintenance file is present.', $begin_error );
 			self::assertFalse( $result->successful() );
 			self::assertSame( 'operation_in_progress', $result->code() );
-			self::assertSame( 1, $lock->acquires );
-			self::assertSame( array( '1700000002' ), $lock->releases );
+			self::assertSame( 0, $switch_calls );
+			self::assertSame( 0, $lock->acquires );
 			self::assertSame( array(), $store->transitions );
-			self::assertFalse( $registrar->admit_switch( 'plugin', $package, new ManagedReleaseConfiguration( 'example', 'example.php' ), 7, maintenance_path: $maintenance ) );
+			self::assertInstanceOf( \WP_Error::class, $registrar->authorize_native_download( false, 'package.zip', new \stdClass(), self::NATIVE_EXTRA ) );
+
+			// Part B: once WP_Upgrader owns .maintenance for an active plugin (bulk_upgrade) or active theme (current_before),
+			// fence_native_mutation() and begin_provider_native_mutation() must not falsely reject WordPress's own upgrade.
+			foreach ( array( 'plugin', 'theme' ) as $type ) {
+				if ( file_exists( $maintenance ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clear disposable fixture between active-package cases.
+					unlink( $maintenance );
+				}
+				$this->repository_rows = array();
+				$identifier            = 'plugin' === $type ? self::NATIVE_PLUGIN : 'example-theme';
+				$slug                  = 'plugin' === $type ? 'example' : 'example-theme';
+				$header_file           = 'plugin' === $type ? 'example.php' : 'style.css';
+				$active_package        = $this->package( $type, $identifier, $slug, DeploymentPolicy::MANUAL, source: PackageSource::BRANCH );
+				$active_plugins        = $this->createStub( PluginRepository::class );
+				$active_themes         = $this->createStub( ThemeRepository::class );
+				if ( 'plugin' === $type ) {
+					$active_plugins->method( 'booster_plugin_from_file' )->willReturn( $active_package );
+					$active_plugins->method( 'all_deployment_plugins' )->willReturn( array() );
+				} else {
+					$active_themes->method( 'booster_theme_from_stylesheet' )->willReturn( $active_package );
+					$active_themes->method( 'all_deployment_themes' )->willReturn( array() );
+				}
+				$active_store     = new RuntimeReleaseStore();
+				$active_lock      = new RuntimeUpdaterLock();
+				$active_providers = $this->release_metadata_registry(
+					list_releases: static fn (): RepositoryReleaseCandidateList => new RepositoryReleaseCandidateList(
+						array( new RepositoryReleaseCandidate( 'rel-1', 'v1.5.0', '1.5.0', false, '2026-12-01T00:00:00Z', array( $slug . '-1.5.0.zip' ) ) )
+					),
+					// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundBeforeLastUsed,Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Fixture callback retains provider inspect signature.
+					inspect: static fn ( string $pkg_type, RepositoryReference $repository, string $release_id, string $tag, string $channel ): RepositoryReleaseInspection => new RepositoryReleaseInspection( $release_id, $tag, '1.5.0', str_repeat( 'a', 40 ), $slug, $header_file, 'v2:' . str_repeat( 'b', 64 ) )
+				);
+				$active_registrar = $this->registrar( $active_plugins, $active_themes, $active_store, $active_lock, $active_providers );
+				$extra            = array(
+					'action' => 'update',
+					'type'   => $type,
+					$type    => $identifier,
+				);
+				$active_facade    = $this->facade(
+					$active_plugins,
+					$active_themes,
+					$active_store,
+					$active_registrar,
+					$active_lock,
+					$active_providers,
+					static fn (): bool => true,
+					static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
+					metadata_eligible: static fn (): bool => true,
+					switch_install: static function () use ( $active_registrar, $type, $identifier, $extra, $maintenance ): string {
+						self::assertFalse( $active_registrar->authorize_native_download( false, 'package.zip', new \stdClass(), $extra ) );
+						if ( 'plugin' === $type ) {
+							// Active plugin: Plugin_Upgrader::bulk_upgrade() enters maintenance before fence_native_mutation().
+							// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Simulate WP Core entering maintenance for an active plugin upgrade.
+							file_put_contents( $maintenance, '<?php $upgrading = time();' );
+						}
+						self::assertFalse( $active_registrar->fence_native_mutation( false, $extra ) );
+						if ( 'theme' === $type ) {
+							// Active theme: Theme_Upgrader::current_before() enters maintenance between fence_native_mutation() and begin_provider_native_mutation().
+							// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Simulate WP Core entering maintenance for an active theme upgrade.
+							file_put_contents( $maintenance, '<?php $upgrading = time();' );
+						}
+						$owner = $active_registrar->begin_provider_native_mutation( $type, $identifier );
+						self::assertNotSame( '', $owner );
+						$active_registrar->complete_provider_native_mutation( $owner, $type, $identifier, 'verified_success' );
+
+						return 'installed';
+					},
+					maintenance_path: $maintenance
+				);
+				$active_nonce     = $active_facade->nonce_action( 'enable', $type, $identifier, 1 );
+				$active_result    = $active_facade->enable( $type, $identifier, 1, 'stable', $active_nonce );
+
+				self::assertTrue( $active_result->successful() );
+				self::assertCount( 1, $active_store->transitions );
+				self::assertSame( array( '1700000002' ), $active_lock->releases );
+			}
 		} finally {
 			if ( file_exists( $maintenance ) ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the disposable maintenance fixture owned by this test.

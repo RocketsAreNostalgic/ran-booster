@@ -124,7 +124,7 @@ namespace {
 
 	if ( ! function_exists( 'wp_cache_delete' ) ) {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress cache boundary test double retains the host function name.
-		function wp_cache_delete( string $key, string $group = '' ): bool {
+		function wp_cache_delete( int|string $key, string $group = '' ): bool {
 			$GLOBALS['ran_booster_attempt_cache_deletes'][] = array( $key, $group );
 			unset( $GLOBALS['ran_booster_storage_test_persistent_cache'][ $group . ':' . $key ] );
 			if ( isset( $GLOBALS['ran_booster_attempt_on_cache_delete'] ) && is_callable( $GLOBALS['ran_booster_attempt_on_cache_delete'] ) ) {
@@ -513,8 +513,23 @@ namespace RAN\Tests\Storage {
 					$this->last_error = 'database details must not escape';
 					return null;
 				}
+				preg_match_all( "/AND option_name NOT LIKE '([^']+)%'/", $query, $excluded_matches );
+				$excluded_prefixes = array_map(
+					static fn ( string $pattern ): string => str_replace( array( '\\_', '\\%', '\\\\' ), array( '_', '%', '\\' ), stripslashes( $pattern ) ),
+					$excluded_matches[1]
+				);
 				foreach ( array_keys( $GLOBALS['ran_booster_storage_test_options'] ) as $name ) {
-					if ( is_string( $name ) && str_starts_with( $name, 'ran_booster_' ) ) {
+					if ( ! is_string( $name ) || ! str_starts_with( $name, 'ran_booster_' ) ) {
+						continue;
+					}
+					$excluded = false;
+					foreach ( $excluded_prefixes as $prefix ) {
+						if ( str_starts_with( $name, $prefix ) ) {
+							$excluded = true;
+							break;
+						}
+					}
+					if ( ! $excluded ) {
 						return $name;
 					}
 				}

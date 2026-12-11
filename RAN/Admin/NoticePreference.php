@@ -6,6 +6,7 @@ namespace RAN\Admin;
 
 use DateTimeImmutable;
 use DateTimeZone;
+use RAN\Storage\AtomicStorage;
 
 /** @internal Bounded per-user acknowledgement and event-snooze storage. */
 final class NoticePreference {
@@ -14,7 +15,9 @@ final class NoticePreference {
 	public const MODE_DISMISS     = 'dismiss';
 	public const MODE_SNOOZE      = 'snooze';
 
-	private const SNOOZE_SECONDS = 432000;
+	private const SNOOZE_SECONDS   = 432000;
+	private const LOCK_TTL_SECONDS = 15;
+	private const LOCK_ATTEMPTS    = 5;
 
 	/** @var \Closure(): DateTimeImmutable */
 	private \Closure $clock;
@@ -64,36 +67,44 @@ final class NoticePreference {
 	}
 
 	/**
-	 * @param array<string, string> $events Visible events to save.
-	 * @param array<string, string>|null $known All current event identities.
+	 * @param array<string, string>      $events Visible events to save.
+	 * @param array<string, string>|null $known  All current event identities.
 	 */
 	public function save_events( int $user_id, string $key, array $events, string $mode, ?array $known = null, ?int $now = null ): bool {
 		if ( array() === $events || ! in_array( $mode, array( self::MODE_DISMISS, self::MODE_SNOOZE ), true ) ) {
 			return false;
 		}
-		global $wpdb;
-		if ( ! is_object( $wpdb ) || ! isset( $wpdb->usermeta ) || ! is_string( $wpdb->usermeta )
-			|| ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'get_var' ) ) {
+		$now         = $now ?? ( $this->clock )()->getTimestamp();
+		$lock_option = self::lock_option_name( $user_id, $key );
+		$lease       = null;
+		for ( $attempt = 0; $attempt < self::LOCK_ATTEMPTS; ++$attempt ) {
+			$lease = AtomicStorage::acquire_option_lease( $lock_option, self::LOCK_TTL_SECONDS, $now );
+			if ( null !== $lease ) {
+				break;
+			}
+			if ( $attempt + 1 < self::LOCK_ATTEMPTS ) {
+				usleep( 20000 );
+			}
+		}
+		if ( null === $lease ) {
 			return false;
 		}
-		$lock = 'ran-notice-' . substr( hash( 'sha256', $wpdb->usermeta . "\0" . $user_id . "\0" . $key ), 0, 48 );
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Serializes this user's event-map writes across connections, including initial creation.
-		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 5)', $lock ) ) ) {
-			return false;
-		}
+
 		try {
-			wp_cache_delete( $user_id, 'user_meta' );
-			$saved = $this->save_locked_events( $user_id, $key, $events, $mode, $known ?? $events, $now ?? ( $this->clock )()->getTimestamp() );
+			if ( function_exists( 'wp_cache_delete' ) ) {
+				wp_cache_delete( $user_id, 'user_meta' );
+			}
+			$saved = $this->save_locked_events( $user_id, $key, $events, $mode, $known ?? $events, $now );
 		} finally {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Releases the connection-local advisory lock acquired above.
-			$released = '1' === (string) $wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );
+			$released = AtomicStorage::release_option_lease( $lock_option, $lease );
 		}
+
 		return $saved && $released;
 	}
 
 	/**
 	 * @param array<string, string> $events Visible event identities.
-	 * @param array<string, string> $known Current event identities.
+	 * @param array<string, string> $known  Current event identities.
 	 */
 	private function save_locked_events( int $user_id, string $key, array $events, string $mode, array $known, int $now ): bool {
 		$value  = get_user_meta( $user_id, $key, true );
@@ -116,6 +127,14 @@ final class NoticePreference {
 			}
 		}
 		update_user_meta( $user_id, $key, array( 'events' => $stored ) );
+
 		return count( $events ) === count( $this->suppressed_events( $user_id, $key, $events, $now ) );
+	}
+
+	private static function lock_option_name( int $user_id, string $key ): string {
+		global $wpdb;
+		$usermeta = is_object( $wpdb ) && isset( $wpdb->usermeta ) && is_string( $wpdb->usermeta ) ? $wpdb->usermeta : 'usermeta';
+
+		return AtomicStorage::NOTICE_LOCK_PREFIX . substr( hash( 'sha256', $usermeta . "\0" . $user_id . "\0" . $key ), 0, 32 );
 	}
 }

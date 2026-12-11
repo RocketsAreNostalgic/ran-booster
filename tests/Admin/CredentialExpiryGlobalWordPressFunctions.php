@@ -27,7 +27,7 @@ if ( ! function_exists( 'get_option' ) ) {
 
 if ( ! function_exists( 'wp_cache_delete' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress cache API test double.
-	function wp_cache_delete( int $key, string $group ): bool {
+	function wp_cache_delete( int|string $key, string $group = '' ): bool {
 		unset( $key, $group );
 		return true;
 	}

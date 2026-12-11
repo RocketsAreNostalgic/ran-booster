@@ -9,6 +9,7 @@ use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\AdoptionIdentity;
 use RAN\Package;
 use RAN\PackageSource;
+use RAN\Storage\AtomicStorage;
 use RuntimeException;
 
 /**
@@ -41,7 +42,8 @@ class SwitchToReleasesCheckStore {
 
 	public const OPTION_NAME = 'ran_booster_switch_to_releases_check';
 
-	private const MAX_RECORDS = 200;
+	private const MAX_RECORDS  = 200;
+	private const CAS_ATTEMPTS = 5;
 
 	/**
 	 * Exact ordered release readiness gate keys for the switch_panel surface (#965, #1476).
@@ -335,86 +337,41 @@ class SwitchToReleasesCheckStore {
 		return hash_equals( $expected['target'], $target ) && hash_equals( $expected['profile'], $profile );
 	}
 
-	/** @return array<array-key, mixed> */
-	protected function read_option(): array {
-		if ( function_exists( 'wp_cache_delete' ) ) {
-			wp_cache_delete( self::OPTION_NAME, 'options' );
-			wp_cache_delete( 'alloptions', 'options' );
-			wp_cache_delete( 'notoptions', 'options' );
-		}
-		$value = get_option( self::OPTION_NAME, array() );
-
-		return is_array( $value ) ? $value : array(
-			'records' => array(),
-		);
+	protected function read_option(): mixed {
+		return AtomicStorage::read_option( self::OPTION_NAME, true );
 	}
 
 	/** @param array<string, mixed> $records */
-	protected function write_option( array $records ): bool {
-		return update_option( self::OPTION_NAME, $records, false );
+	protected function write_option( mixed $expected, array $records ): bool {
+		return AtomicStorage::compare_and_swap_option( self::OPTION_NAME, $expected, $records );
 	}
 
 	/** @return array{records: array<array-key, mixed>} */
 	private function all(): array {
-		$value = $this->read_option();
-
-		return array(
-			'records' => is_array( $value['records'] ?? null ) ? $value['records'] : array(),
-		);
+		return $this->normalize( $this->read_option() );
 	}
 
-	/** @param array<string, mixed> $all */
-	private function persist( array $all ): void {
-		if ( ! $this->write_option( $all ) && $all !== $this->all() ) {
-			throw new RuntimeException( 'Booster could not save switch-to-releases check evidence.' );
-		}
+	/** @return array{records: array<array-key, mixed>} */
+	private function normalize( mixed $value ): array {
+		return array(
+			'records' => is_array( $value ) && is_array( $value['records'] ?? null ) ? $value['records'] : array(),
+		);
 	}
 
 	/** @param callable(array{records: array<array-key, mixed>}): ?array<string, mixed> $mutation */
 	private function mutate( callable $mutation ): void {
-		if ( ! $this->acquire_mutation_lock() ) {
-			throw new RuntimeException( 'Booster could not coordinate switch-to-releases check evidence.' );
-		}
-
-		try {
-			$updated = $mutation( $this->all() );
-			if ( null !== $updated ) {
-				$this->persist( $updated );
+		for ( $attempt = 0; $attempt < self::CAS_ATTEMPTS; ++$attempt ) {
+			$expected = $this->read_option();
+			$updated  = $mutation( $this->normalize( $expected ) );
+			if ( null === $updated ) {
+				return;
 			}
-		} finally {
-			if ( ! $this->release_mutation_lock() ) {
-				throw new RuntimeException( 'Booster could not release the switch-to-releases check evidence lock.' );
+			if ( $expected === $updated || $this->write_option( $expected, $updated ) ) {
+				return;
 			}
 		}
-	}
 
-	protected function acquire_mutation_lock(): bool {
-		global $wpdb;
-		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'get_var' ) || ! method_exists( $wpdb, 'prepare' ) ) {
-			return false;
-		}
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Connection-local advisory lock serializes one option mutation.
-		$result = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 5)', self::mutation_lock_name() ) );
-
-		return '' === trim( (string) ( $wpdb->last_error ?? '' ) ) && '1' === (string) $result;
-	}
-
-	protected function release_mutation_lock(): bool {
-		global $wpdb;
-		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'get_var' ) || ! method_exists( $wpdb, 'prepare' ) ) {
-			return false;
-		}
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Connection-local advisory lock has no persistent cacheable state.
-		$result = $wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', self::mutation_lock_name() ) );
-
-		return '' === trim( (string) ( $wpdb->last_error ?? '' ) ) && '1' === (string) $result;
-	}
-
-	private static function mutation_lock_name(): string {
-		global $wpdb;
-		$options = is_object( $wpdb ) && isset( $wpdb->options ) ? (string) $wpdb->options : 'tests';
-
-		return 'ran_booster_switch_check_' . substr( hash( 'sha256', $options ), 0, 32 );
+		throw new RuntimeException( 'Booster could not save switch-to-releases check evidence.' );
 	}
 
 	private function key( string $type, Package $package ): string {

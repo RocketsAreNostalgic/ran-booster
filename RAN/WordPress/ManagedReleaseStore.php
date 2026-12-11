@@ -10,6 +10,7 @@ use RAN\Deployment\PackageMutationGuard;
 use RAN\RepositoryProvider\GitReferenceSyntax;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\PackageSource;
+use RAN\Storage\AtomicStorage;
 use RAN\Storage\Database;
 use RAN\Storage\SqlReadConnection;
 use RAN\Storage\ManagedReleaseWriteConnection;
@@ -80,82 +81,60 @@ class ManagedReleaseStore {
 			return false;
 		}
 
-		if ( false === $database->query( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' )
-			|| false === $database->query( 'START TRANSACTION' ) ) {
-			return false;
-		}
-		try {
-			$before = $this->row( $type, $identifier, true, $expected_adoption_token );
-			// A disabled package never switches source, whoever asks (#1264, #1273).
-			if ( DeploymentPolicy::DISABLED->value === ( $before->deployment_policy ?? null ) ) {
-				$database->query( 'ROLLBACK' );
-				return false;
-			}
-			if ( PackageSource::RELEASE_ASSET === $new_source ) {
-				$this->assert_release_subdirectory( $before );
-			}
-			$context = $this->transition_before_context( $before, $expected_adoption_token, $expected_source, $expected_revision );
-			if ( null === $context ) {
-				$wpdb = $database;
-				$wpdb->query( 'ROLLBACK' );
-				return false;
-			}
-			$assessment = ( new RepositorySourceGuard( $this->database, $this->lifecycle ) )->assess(
-				$context['provider'],
-				$context['provider_repository_id'],
-				self::type_id( $type ),
-				$identifier,
-				$new_source,
-				true
-			);
-			if ( ! $assessment['allowed'] ) {
-				$database->query( 'ROLLBACK' );
-				if ( 'repository_source_unavailable' === $assessment['code'] ) {
-					throw new ManagedReleaseRepositorySourceUnavailable( 'The repository source relationship is unavailable.' );
+		return AtomicStorage::serializable_transaction(
+			$database,
+			function () use ( $database, $type, $identifier, $expected_source, $expected_revision, $new_source, $configuration, $user_id, $expected_adoption_token, $branch ): bool {
+				$before = $this->row( $type, $identifier, true, $expected_adoption_token );
+				// A disabled package never switches source, whoever asks (#1264, #1273).
+				if ( DeploymentPolicy::DISABLED->value === ( $before->deployment_policy ?? null ) ) {
+					return false;
+				}
+				if ( PackageSource::RELEASE_ASSET === $new_source ) {
+					$this->assert_release_subdirectory( $before );
+				}
+				$context = $this->transition_before_context( $before, $expected_adoption_token, $expected_source, $expected_revision );
+				if ( null === $context ) {
+					return false;
+				}
+				if ( ! $this->repository_source_allowed( $context['provider'], $context['provider_repository_id'], $type, $identifier, $new_source ) ) {
+					return false;
+				}
+				$policy      = is_string( $before->deployment_policy ?? null ) ? $before->deployment_policy : '';
+				$next_policy = self::next_transition_policy( $policy );
+				$data        = array(
+					'source'                => $new_source->value,
+					'source_revision'       => $expected_revision + 1,
+					'source_previous'       => $expected_source->value,
+					'source_changed_at'     => ( $this->clock )(),
+					'source_changed_by'     => $user_id > 0 ? $user_id : null,
+					'deployment_policy'     => $next_policy,
+					'release_configuration' => $configuration?->to_json(),
+				);
+				if ( null !== $branch ) {
+					$data['branch'] = $branch;
+				}
+				$where = array(
+					'adoption_token'    => $expected_adoption_token,
+					'package_type'      => self::type_id( $type ),
+					'package'           => $identifier,
+					'source'            => $expected_source->value,
+					'source_revision'   => $expected_revision,
+					'deployment_policy' => $policy,
+				);
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- This is the exact source-transition CAS boundary.
+				if ( 1 !== $database->update( ran_booster_table_name(), $data, $where ) ) {
+					return false;
 				}
 
-				return false;
-			}
-			$policy      = is_string( $before->deployment_policy ?? null ) ? $before->deployment_policy : '';
-			$next_policy = self::next_transition_policy( $policy );
-			$data        = array(
-				'source'                => $new_source->value,
-				'source_revision'       => $expected_revision + 1,
-				'source_previous'       => $expected_source->value,
-				'source_changed_at'     => ( $this->clock )(),
-				'source_changed_by'     => $user_id > 0 ? $user_id : null,
-				'deployment_policy'     => $next_policy,
-				'release_configuration' => $configuration?->to_json(),
-			);
-			if ( null !== $branch ) {
-				$data['branch'] = $branch;
-			}
-			$where = array(
-				'adoption_token'    => $expected_adoption_token,
-				'package_type'      => self::type_id( $type ),
-				'package'           => $identifier,
-				'source'            => $expected_source->value,
-				'source_revision'   => $expected_revision,
-				'deployment_policy' => $policy,
-			);
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- This is the exact source-transition CAS boundary.
-			if ( 1 !== $database->update( ran_booster_table_name(), $data, $where ) ) {
-				$database->query( 'ROLLBACK' );
-				return false;
-			}
+				$after = $this->row( $type, $identifier, true, $expected_adoption_token );
 
-			$after    = $this->row( $type, $identifier, true, $expected_adoption_token );
-			$verified = $this->transition_after_matches( $after, $expected_adoption_token, $new_source, $expected_revision, $expected_source, $data['release_configuration'], $next_policy, $branch );
-			if ( ! $verified || ! $this->commit_transition( $database, $pinned ) ) {
-				$database->query( 'ROLLBACK' );
-				return false;
-			}
-
-			return true;
-		} catch ( \Throwable $exception ) {
-			$database->query( 'ROLLBACK' );
-			throw $exception;
-		}
+				return $this->transition_after_matches( $after, $expected_adoption_token, $new_source, $expected_revision, $expected_source, $data['release_configuration'], $next_policy, $branch );
+			},
+			static fn (): bool => false,
+			static fn (): bool => false,
+			static fn ( bool $verified ): bool => $verified,
+			fn (): bool => $this->commit_transition( $database, $pinned )
+		);
 	}
 
 	/**
@@ -187,92 +166,68 @@ class ManagedReleaseStore {
 
 		$database = $this->write_connection();
 
-		if ( false === $database->query( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' )
-			|| false === $database->query( 'START TRANSACTION' ) ) {
-			return false;
-		}
-		try {
-			$before     = $this->row( $type, $identifier, true, $expected_adoption_token );
-			$assessment = ! is_string( $before->provider ?? null ) || ! is_string( $before->provider_repository_id ?? null )
-				? array(
-					'allowed' => false,
-					'code'    => 'repository_source_unavailable',
-				)
-				: ( new RepositorySourceGuard( $this->database, $this->lifecycle ) )->assess(
-					$before->provider,
-					$before->provider_repository_id,
-					self::type_id( $type ),
-					$identifier,
-					PackageSource::RELEASE_ASSET,
-					true
-				);
-			if ( ! $assessment['allowed'] ) {
-				$database->query( 'ROLLBACK' );
-				if ( 'repository_source_unavailable' === $assessment['code'] ) {
+		return AtomicStorage::serializable_transaction(
+			$database,
+			function () use ( $database, $type, $identifier, $expected_revision, $channel, $user_id, $expected_adoption_token ): bool {
+				$before = $this->row( $type, $identifier, true, $expected_adoption_token );
+				if ( ! is_string( $before->provider ?? null ) || ! is_string( $before->provider_repository_id ?? null ) ) {
 					throw new ManagedReleaseRepositorySourceUnavailable( 'The repository source relationship is unavailable.' );
 				}
+				if ( ! $this->repository_source_allowed( $before->provider, $before->provider_repository_id, $type, $identifier, PackageSource::RELEASE_ASSET ) ) {
+					return false;
+				}
+				$this->assert_release_subdirectory( $before );
+				if ( ( $before->adoption_token ?? null ) !== $expected_adoption_token
+					|| PackageSource::RELEASE_ASSET->value !== ( $before->source ?? null )
+					|| (int) ( $before->source_revision ?? 0 ) !== $expected_revision
+					|| ! is_string( $before->release_configuration ?? null ) ) {
+					return false;
+				}
+				$current = ManagedReleaseConfiguration::from_json( $before->release_configuration );
+				if ( $channel === $current->channel() ) {
+					return false;
+				}
+				$next = new ManagedReleaseConfiguration(
+					$current->package_root(),
+					$current->metadata_file(),
+					$channel
+				);
 
-				return false;
-			}
-			$this->assert_release_subdirectory( $before );
-			if ( ( $before->adoption_token ?? null ) !== $expected_adoption_token
-				|| PackageSource::RELEASE_ASSET->value !== ( $before->source ?? null )
-			|| (int) ( $before->source_revision ?? 0 ) !== $expected_revision
-			|| ! is_string( $before->release_configuration ?? null ) ) {
-				$database->query( 'ROLLBACK' );
-				return false;
-			}
-			$current = ManagedReleaseConfiguration::from_json( $before->release_configuration );
-			if ( $channel === $current->channel() ) {
-				$database->query( 'ROLLBACK' );
-				return false;
-			}
-			$next = new ManagedReleaseConfiguration(
-				$current->package_root(),
-				$current->metadata_file(),
-				$channel
-			);
+				$policy      = is_string( $before->deployment_policy ?? null ) ? $before->deployment_policy : '';
+				$next_policy = self::next_transition_policy( $policy );
+				$data        = array(
+					'source_revision'       => $expected_revision + 1,
+					'source_changed_at'     => ( $this->clock )(),
+					'source_changed_by'     => $user_id > 0 ? $user_id : null,
+					'deployment_policy'     => $next_policy,
+					'release_configuration' => $next->to_json(),
+				);
+				$where       = array(
+					'adoption_token'        => $expected_adoption_token,
+					'package_type'          => self::type_id( $type ),
+					'package'               => $identifier,
+					'source'                => PackageSource::RELEASE_ASSET->value,
+					'source_revision'       => $expected_revision,
+					'deployment_policy'     => $policy,
+					'release_configuration' => $current->to_json(),
+				);
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- This is the exact same-source configuration CAS boundary.
+				if ( 1 !== $database->update( ran_booster_table_name(), $data, $where ) ) {
+					return false;
+				}
 
-			$policy      = is_string( $before->deployment_policy ?? null ) ? $before->deployment_policy : '';
-			$next_policy = self::next_transition_policy( $policy );
-			$data        = array(
-				'source_revision'       => $expected_revision + 1,
-				'source_changed_at'     => ( $this->clock )(),
-				'source_changed_by'     => $user_id > 0 ? $user_id : null,
-				'deployment_policy'     => $next_policy,
-				'release_configuration' => $next->to_json(),
-			);
-			$where       = array(
-				'adoption_token'        => $expected_adoption_token,
-				'package_type'          => self::type_id( $type ),
-				'package'               => $identifier,
-				'source'                => PackageSource::RELEASE_ASSET->value,
-				'source_revision'       => $expected_revision,
-				'deployment_policy'     => $policy,
-				'release_configuration' => $current->to_json(),
-			);
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- This is the exact same-source configuration CAS boundary.
-			if ( 1 !== $database->update( ran_booster_table_name(), $data, $where ) ) {
-				$database->query( 'ROLLBACK' );
-				return false;
-			}
+				$after = $this->row( $type, $identifier, true, $expected_adoption_token );
 
-			$after = $this->row( $type, $identifier, true, $expected_adoption_token );
-
-			$verified = ( $after->adoption_token ?? null ) === $expected_adoption_token
-			&& PackageSource::RELEASE_ASSET->value === ( $after->source ?? null )
-			&& (int) ( $after->source_revision ?? 0 ) === $expected_revision + 1
-			&& $next->to_json() === ( $after->release_configuration ?? null )
-			&& ( $after->deployment_policy ?? null ) === $next_policy;
-			if ( ! $verified || false === $database->query( 'COMMIT' ) ) {
-				$database->query( 'ROLLBACK' );
-				return false;
-			}
-			return true;
-		} catch ( \Throwable $exception ) {
-			$database->query( 'ROLLBACK' );
-			throw $exception;
-		}
+				return ( $after->adoption_token ?? null ) === $expected_adoption_token
+					&& PackageSource::RELEASE_ASSET->value === ( $after->source ?? null )
+					&& (int) ( $after->source_revision ?? 0 ) === $expected_revision + 1
+					&& $next->to_json() === ( $after->release_configuration ?? null )
+					&& ( $after->deployment_policy ?? null ) === $next_policy;
+			},
+			static fn (): bool => false,
+			static fn (): bool => false,
+			static fn ( bool $verified ): bool => $verified
+		);
 	}
 
 	private function row( string $type, string $identifier, bool $lock = false, ?string $token = null ): object {
@@ -358,6 +313,22 @@ class ManagedReleaseStore {
 			&& ( $after->release_configuration ?? null ) === $config_json
 			&& ( $after->deployment_policy ?? null ) === $next_policy
 			&& ( null === $expected_branch || ( $after->branch ?? null ) === $expected_branch );
+	}
+
+	private function repository_source_allowed( string $provider, string $repository_id, string $type, string $identifier, PackageSource $source ): bool {
+		$assessment = ( new RepositorySourceGuard( $this->database, $this->lifecycle ) )->assess(
+			$provider,
+			$repository_id,
+			self::type_id( $type ),
+			$identifier,
+			$source,
+			true
+		);
+		if ( ! $assessment['allowed'] && 'repository_source_unavailable' === $assessment['code'] ) {
+			throw new ManagedReleaseRepositorySourceUnavailable( 'The repository source relationship is unavailable.' );
+		}
+
+		return $assessment['allowed'];
 	}
 
 	private static function next_transition_policy( string $policy ): string {

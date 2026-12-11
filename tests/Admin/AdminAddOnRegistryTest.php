@@ -271,6 +271,129 @@ final class AdminAddOnRegistryTest extends TestCase {
 		}
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_all_observer_attaching_or_replacing_registration_hook_still_dispatches_isolated(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
+		$this->start_log_capture();
+
+		$healthy_a = new AdminAddOnTab( 'ran-booster-all-a', 'all-a', 'All A', static function (): void {}, 17, 17, 17, 17 );
+		$healthy_b = new AdminAddOnTab( 'ran-booster-all-b', 'all-b', 'All B', static function (): void {}, 17, 17, 17, 17 );
+
+		// Case 1: Hook is initially empty; 'all' observer attaches a throwing listener and a healthy sibling.
+		add_action(
+			'all',
+			static function ( string $hook ) use ( $healthy_a ): void {
+				if ( 'ran_booster_register_admin_tabs' !== $hook ) {
+					return;
+				}
+				add_action(
+					'ran_booster_register_admin_tabs',
+					static function (): never {
+						throw new \RuntimeException( 'attached-during-all' );
+					},
+					10
+				);
+				add_action(
+					'ran_booster_register_admin_tabs',
+					static function ( AdminAddOnRegistry $registry ) use ( $healthy_a ): void {
+						$registry->register( $healthy_a );
+					},
+					10
+				);
+			}
+		);
+
+		$first = new AdminAddOnRegistry( 17 );
+		$first->dispatch_registration_hook();
+		$first->seal();
+
+		self::assertFalse( doing_action( 'ran_booster_register_admin_tabs' ) );
+		self::assertSame( array( $healthy_a ), $first->all() );
+
+		// Case 2: 'all' observer replaces $wp_filter['ran_booster_register_admin_tabs'] with a fresh WP_Hook.
+		unset( $GLOBALS['wp_filter']['all'] );
+		add_action(
+			'all',
+			static function ( string $hook ) use ( $healthy_b ): void {
+				if ( 'ran_booster_register_admin_tabs' !== $hook ) {
+					return;
+				}
+				$replacement = new \WP_Hook();
+				$replacement->add_filter(
+					'ran_booster_register_admin_tabs',
+					static function (): never {
+						throw new \RuntimeException( 'replaced-hook-throws' );
+					},
+					10,
+					1
+				);
+				$replacement->add_filter(
+					'ran_booster_register_admin_tabs',
+					static function ( AdminAddOnRegistry $registry ) use ( $healthy_b ): void {
+						$registry->register( $healthy_b );
+					},
+					10,
+					1
+				);
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated test exercises an 'all' observer replacing the named WP_Hook object.
+				$GLOBALS['wp_filter']['ran_booster_register_admin_tabs'] = $replacement;
+			}
+		);
+
+		$second = new AdminAddOnRegistry( 17 );
+		$second->dispatch_registration_hook();
+		$second->seal();
+
+		self::assertFalse( doing_action( 'ran_booster_register_admin_tabs' ) );
+		self::assertSame( array( $healthy_b ), $second->all() );
+		self::assertCount( 2, $this->captured_log_lines() );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_dispatch_matches_wp_hook_current_priority_bucket_snapshot_semantics(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
+
+		$order         = array();
+		$same_removed  = static function () use ( &$order ): void {
+			$order[] = 'same_removed';
+		};
+		$same_added    = static function () use ( &$order ): void {
+			$order[] = 'same_added';
+		};
+		$later_removed = static function () use ( &$order ): void {
+			$order[] = 'later_removed';
+		};
+		$later_added   = static function () use ( &$order ): void {
+			$order[] = 'later_added';
+		};
+
+		add_action(
+			'ran_booster_register_admin_tabs',
+			static function () use ( &$order, $same_removed, $same_added, $later_removed, $later_added ): void {
+				$order[] = 'first';
+				// Remove and add at the same priority (10) plus remove and add at a later priority (20).
+				$GLOBALS['wp_filter']['ran_booster_register_admin_tabs']->remove_filter( 'ran_booster_register_admin_tabs', $same_removed, 10 );
+				add_action( 'ran_booster_register_admin_tabs', $same_added, 10 );
+				$GLOBALS['wp_filter']['ran_booster_register_admin_tabs']->remove_filter( 'ran_booster_register_admin_tabs', $later_removed, 20 );
+				add_action( 'ran_booster_register_admin_tabs', $later_added, 20 );
+			},
+			10
+		);
+		add_action( 'ran_booster_register_admin_tabs', $same_removed, 10 );
+		add_action( 'ran_booster_register_admin_tabs', $later_removed, 20 );
+
+		$registry = new AdminAddOnRegistry( 17 );
+		$registry->dispatch_registration_hook();
+		$registry->seal();
+
+		// Same-priority removed sibling still runs from the bucket snapshot; same-priority addition does not;
+		// later-priority removal is skipped and later-priority addition runs.
+		self::assertSame( array( 'first', 'same_removed', 'later_added' ), $order );
+		self::assertFalse( doing_action( 'ran_booster_register_admin_tabs' ) );
+	}
+
 	public function test_context_cannot_be_created_for_an_unauthorized_user(): void {
 		$GLOBALS['ran_booster_repository_admin_allowed'] = false;
 

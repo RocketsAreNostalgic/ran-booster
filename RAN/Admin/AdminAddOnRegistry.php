@@ -80,9 +80,8 @@ final class AdminAddOnRegistry {
 	 * registered by a listener that subsequently throws.
 	 */
 	public function dispatch_registration_hook(): void {
-		$hook        = self::REGISTRATION_HOOK;
-		$hook_object = $GLOBALS['wp_filter'][ $hook ] ?? null;
-		if ( ! $hook_object instanceof \WP_Hook ) {
+		$hook = self::REGISTRATION_HOOK;
+		if ( ! is_array( $GLOBALS['wp_filter'] ?? null ) ) {
 			if ( function_exists( 'do_action' ) ) {
 				$saved_tabs  = $this->tabs;
 				$saved_slugs = $this->add_on_slugs;
@@ -101,25 +100,29 @@ final class AdminAddOnRegistry {
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Mirror WordPress do_action() invocation accounting while isolating individual listeners without rewriting WP_Hook callbacks.
 		$GLOBALS['wp_actions'][ $hook ] = $previous_count + 1;
 
-		$all_hook = $GLOBALS['wp_filter']['all'] ?? null;
-		if ( $all_hook instanceof \WP_Hook ) {
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Mirror WordPress do_action() current-filter stack for 'all' hook observers.
-			$GLOBALS['wp_current_filter'][] = $hook;
-			try {
-				$all_args = array( $hook, $this );
-				$all_hook->do_all_hook( $all_args );
-			} catch ( Throwable $failure ) {
-				$this->log_listener_failure( $failure );
-			} finally {
-				if ( is_array( $GLOBALS['wp_current_filter'] ?? null ) ) {
-					array_pop( $GLOBALS['wp_current_filter'] );
-				}
-			}
-		}
-
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Mirror WordPress do_action() current-filter stack during per-listener isolated dispatch.
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Mirror WordPress do_action() current-filter stack across 'all' observers and isolated hook listeners.
 		$GLOBALS['wp_current_filter'][] = $hook;
 		try {
+			$all_hook = $GLOBALS['wp_filter']['all'] ?? null;
+			if ( $all_hook instanceof \WP_Hook ) {
+				$saved_tabs  = $this->tabs;
+				$saved_slugs = $this->add_on_slugs;
+				try {
+					$all_args = array( $hook, $this );
+					$all_hook->do_all_hook( $all_args );
+				} catch ( Throwable $failure ) {
+					$this->tabs         = $saved_tabs;
+					$this->add_on_slugs = $saved_slugs;
+					$this->log_listener_failure( $failure );
+				}
+			}
+
+			// Resolve the named WP_Hook after 'all' observers run so newly attached or replaced hooks dispatch through isolation.
+			$hook_object = $GLOBALS['wp_filter'][ $hook ] ?? null;
+			if ( ! $hook_object instanceof \WP_Hook ) {
+				return;
+			}
+
 			$last_priority = null;
 			while ( true ) {
 				$pending = array();
@@ -132,24 +135,12 @@ final class AdminAddOnRegistry {
 					break;
 				}
 				$last_priority = min( $pending );
-				$executed_ids  = array();
-				while ( true ) {
-					$bucket = $hook_object->callbacks[ $last_priority ] ?? null;
-					if ( ! is_array( $bucket ) ) {
-						break;
-					}
-					$next_id = null;
-					foreach ( array_keys( $bucket ) as $callback_id ) {
-						if ( ! isset( $executed_ids[ $callback_id ] ) ) {
-							$next_id = $callback_id;
-							break;
-						}
-					}
-					if ( null === $next_id ) {
-						break;
-					}
-					$executed_ids[ $next_id ] = true;
-					$entry                    = $bucket[ $next_id ];
+				$bucket        = $hook_object->callbacks[ $last_priority ] ?? null;
+				if ( ! is_array( $bucket ) ) {
+					continue;
+				}
+				// Snapshot the current priority bucket once, matching WordPress WP_Hook semantics.
+				foreach ( $bucket as $entry ) {
 					if ( is_array( $entry ) ) {
 						$this->invoke_isolated_entry( $entry );
 					}

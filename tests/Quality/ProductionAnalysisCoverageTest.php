@@ -275,6 +275,7 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 				'method by-ref arg'            => $prefix . 'class BatchCandidate { private function mutate( mixed &$x ): void { $x = "define"; } public function run(): void { $fn = static fn(): int => 1; $this->mutate( $fn ); $fn("FIXTURE_VALUE", 1); } }',
 				'method array ref alias'       => $prefix . 'class BatchCandidate { public function run(): void { $fn = static fn(): int => 1; $alias = array( &$fn ); $alias[0] = "define"; $fn("FIXTURE_VALUE", 1); } }',
 				'method param array ref alias' => $prefix . 'class BatchCandidate { public function run( \Closure $cb ): void { $alias = array( &$cb ); $alias[0] = "define"; $cb("FIXTURE_VALUE", 1); } }',
+				'method include scope'         => $prefix . 'class BatchCandidate { public function run( \Closure $cb ): void { require __DIR__ . "/Other.php"; $cb("FIXTURE_VALUE", 1); } }',
 				'method string call'           => $prefix . 'class BatchCandidate { public function run(): void { ("define")("FIXTURE_VALUE", 1); } }',
 				'eval'                         => $prefix . 'eval("class ForeignAlias {}"); class BatchCandidate {}',
 				'procedural file'              => $prefix . 'echo 1;',

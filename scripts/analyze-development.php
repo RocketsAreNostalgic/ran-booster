@@ -133,6 +133,9 @@ $ran_booster_analysis_status = ( static function (): int {
 		}
 		$closure_assigns = 0;
 		foreach ( $direct_nodes( $body ) as $node ) {
+			if ( $node instanceof Node\Expr\Include_ || $node instanceof Node\Expr\Eval_ ) {
+				return false;
+			}
 			if ( $node instanceof Node\Expr\FuncCall
 				&& $node->name instanceof Node\Name
 				&& 1 === preg_match( '/(?:^|\\\\)extract$/i', $node->name->toString() ) ) {

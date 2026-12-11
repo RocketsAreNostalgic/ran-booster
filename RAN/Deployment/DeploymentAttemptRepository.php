@@ -90,13 +90,14 @@ final class DeploymentAttemptRepository {
 		return $this->transaction(
 			function () use ( $operation, $package_type, $provider, $provider_repository_id, $request, $requested_ref, $package_source, $package_source_revision ): DeploymentAttempt {
 				$this->lock_adoption( $operation, $package_type, $provider, $provider_repository_id, $request, $package_source, $package_source_revision, true );
-				$active = $this->active_package_attempt( $package_type, $request->package_slug );
+				$current_rows = $this->lock_attempt_capacity();
+				$active       = $this->active_package_attempt( $package_type, $request->package_slug );
 				if ( null !== $active ) {
 					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The failure stores a validated, whitelisted attempt projection; it does not render output.
 					throw DeploymentStorageFailure::contention( $active->safe_data() );
 				}
 
-				$this->reserve_capacity( 1 );
+				$this->prune_attempt_capacity( $current_rows, 1 );
 				$data          = $this->row_data(
 					'manual',
 					$operation,
@@ -165,8 +166,9 @@ final class DeploymentAttemptRepository {
 				foreach ( $normalized as $target ) {
 					$this->lock_adoption( 'update', $target['package_type'], $target['provider'], $target['provider_repository_id'], $target['request'], $target['package_source'], $target['package_source_revision'] );
 				}
-				$admitted = array();
-				$busy     = array();
+				$current_rows = $this->lock_attempt_capacity();
+				$admitted     = array();
+				$busy         = array();
 
 				foreach ( $normalized as $target ) {
 					$request = $target['request'];
@@ -179,7 +181,7 @@ final class DeploymentAttemptRepository {
 					$admitted[] = $target;
 				}
 
-				$this->reserve_capacity( count( $admitted ) );
+				$this->prune_attempt_capacity( $current_rows, count( $admitted ) );
 				$attempts = array();
 				foreach ( $admitted as $target ) {
 					$request    = $target['request'];
@@ -268,14 +270,15 @@ final class DeploymentAttemptRepository {
 				foreach ( $normalized as $target ) {
 					$this->lock_adoption( $target['operation'], $target['package_type'], $provider, $target['provider_repository_id'], $target['request'], $target['package_source'], $target['package_source_revision'] );
 				}
-				$query    = $this->prepare(
+				$current_rows = $this->lock_attempt_capacity();
+				$query        = $this->prepare(
 					'SELECT * FROM %i WHERE provider = %s AND delivery_id = %s ORDER BY package_type, package_slug FOR UPDATE',
 					$this->table_name,
 					$provider,
 					$delivery_id
 				);
-				$rows     = $this->read_rows( $query );
-				$existing = array();
+				$rows         = $this->read_rows( $query );
+				$existing     = array();
 				foreach ( $rows as $row ) {
 					if ( ! hash_equals( $delivery_digest, (string) ( $row->delivery_digest ?? '' ) ) ) {
 						throw DeploymentStorageFailure::delivery_conflict();
@@ -323,7 +326,7 @@ final class DeploymentAttemptRepository {
 					$admissible[] = $target;
 				}
 				if ( array() === $admissible ) {
-					$this->reserve_capacity( 1 );
+					$this->prune_attempt_capacity( $current_rows, 1 );
 					$this->insert_delivery_acknowledgement( $provider, $delivery_id, $delivery_digest );
 
 					return array(
@@ -333,7 +336,7 @@ final class DeploymentAttemptRepository {
 					);
 				}
 
-				$this->reserve_capacity( count( $admissible ) );
+				$this->prune_attempt_capacity( $current_rows, count( $admissible ) );
 				$attempts = array();
 				foreach ( $admissible as $target ) {
 					$attempts[] = $this->insert_and_read(
@@ -1603,19 +1606,13 @@ final class DeploymentAttemptRepository {
 	}
 
 	/**
-	 * Prune aged and overflow terminal rows while enforcing row capacity without locking the queue index.
+	 * Acquire table-wide package_history-to-PRIMARY locks before delivery or per-package scans.
 	 *
-	 * Locks package_history before reading or deleting prunable IDs so concurrent finish, reconcile,
-	 * and resolve transitions never deadlock against cross-package admissions.
+	 * Serializing admissions through this single package_history scan prevents AB-BA deadlocks
+	 * between concurrent admissions for different packages and between admissions and incident
+	 * transitions without touching the queue index.
 	 */
-	private function reserve_capacity( int $incoming_rows ): void {
-		if ( 0 === $incoming_rows ) {
-			return;
-		}
-		if ( $incoming_rows < 0 || $incoming_rows > self::MAX_WEBHOOK_TARGETS ) {
-			throw DeploymentStorageFailure::invalid_record();
-		}
-		$policy     = ActivityStore::retention_policy( $this->configured_max_attempt_rows );
+	private function lock_attempt_capacity(): int {
 		$count_rows = $this->read_rows(
 			$this->prepare(
 				"SELECT COUNT(*) AS total FROM %i FORCE INDEX (package_history) WHERE package_type >= '' FOR UPDATE",
@@ -1630,6 +1627,20 @@ final class DeploymentAttemptRepository {
 			throw DeploymentStorageFailure::inconsistent();
 		}
 
+		return $current_rows;
+	}
+
+	/**
+	 * Prune aged and overflow terminal rows and enforce row capacity after replay and fence checks.
+	 */
+	private function prune_attempt_capacity( int $current_rows, int $incoming_rows ): void {
+		if ( 0 === $incoming_rows ) {
+			return;
+		}
+		if ( $incoming_rows < 0 || $incoming_rows > self::MAX_WEBHOOK_TARGETS ) {
+			throw DeploymentStorageFailure::invalid_record();
+		}
+		$policy          = ActivityStore::retention_policy( $this->configured_max_attempt_rows );
 		$aged_candidates = $this->read_rows(
 			$this->prepare(
 				"SELECT id FROM %i USE INDEX (PRIMARY) WHERE (state IN ('succeeded','failed') OR (state = 'needs_attention' AND resolved_at IS NOT NULL AND resolved_by IS NOT NULL)) AND created_at < %s ORDER BY created_at, id LIMIT 100 FOR UPDATE",

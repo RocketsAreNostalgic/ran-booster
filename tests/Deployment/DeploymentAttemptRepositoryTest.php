@@ -922,7 +922,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 
 		self::assertSame( array(), $result );
 		self::assertCount( 200, $this->database->rows );
-		self::assertStringNotContainsString( 'COUNT(*) AS total', implode( "\n", $this->database->queries ) );
+		self::assertStringNotContainsString( 'USE INDEX (PRIMARY)', implode( "\n", $this->database->queries ) );
 		self::assertStringNotContainsString( 'DELETE FROM', implode( "\n", $this->database->queries ) );
 	}
 
@@ -1189,7 +1189,8 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		self::assertSame( array(), $result['admitted'] );
 		self::assertCount( 1, $result['busy'] );
 		self::assertSame( DeploymentState::NEEDS_ATTENTION->value, $result['busy'][0]['state'] );
-		self::assertStringNotContainsString( 'COUNT(*) AS total', implode( "\n", $this->database->queries ) );
+		self::assertStringNotContainsString( 'USE INDEX (PRIMARY)', implode( "\n", $this->database->queries ) );
+		self::assertStringNotContainsString( 'DELETE FROM', implode( "\n", $this->database->queries ) );
 	}
 
 	public function test_exact_batch_reads_only_requested_attempts_in_one_query(): void {
@@ -1838,13 +1839,21 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		self::assertNotContains( 3, array_column( $this->database->rows, 'id' ) );
 		self::assertContains( 4, array_column( $this->database->rows, 'id' ) );
 
-		$count_index  = null;
-		$aged_index   = null;
-		$over_index   = null;
-		$delete_count = 0;
+		$count_index    = null;
+		$delivery_index = null;
+		$history_index  = null;
+		$aged_index     = null;
+		$over_index     = null;
+		$delete_count   = 0;
 		foreach ( $this->database->queries as $index => $query ) {
 			if ( str_contains( $query, "SELECT COUNT(*) AS total FROM `wp_ran_booster_deployment_attempts` FORCE INDEX (package_history) WHERE package_type >= '' FOR UPDATE" ) ) {
 				$count_index = $index;
+			}
+			if ( str_contains( $query, "WHERE provider = 'gh' AND delivery_id = 'delivery-cross-pkg-b' ORDER BY package_type, package_slug FOR UPDATE" ) ) {
+				$delivery_index = $index;
+			}
+			if ( str_contains( $query, "WHERE package_type = 'plugin' AND package_slug = 'cross-pkg-b' ORDER BY created_at ASC, id ASC FOR UPDATE" ) ) {
+				$history_index = $index;
 			}
 			if ( str_contains( $query, 'SELECT id FROM `wp_ran_booster_deployment_attempts` USE INDEX (PRIMARY)' ) && str_contains( $query, 'AND created_at <' ) ) {
 				$aged_index = $index;
@@ -1860,11 +1869,47 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		}
 
 		self::assertNotNull( $count_index );
+		self::assertNotNull( $delivery_index );
+		self::assertNotNull( $history_index );
 		self::assertNotNull( $aged_index );
 		self::assertNotNull( $over_index );
-		self::assertLessThan( $aged_index, $count_index );
+		self::assertLessThan( $delivery_index, $count_index );
+		self::assertLessThan( $history_index, $delivery_index );
+		self::assertLessThan( $aged_index, $history_index );
 		self::assertLessThan( $over_index, $aged_index );
 		self::assertSame( 2, $delete_count );
+
+		// Manual single and batch admissions also acquire the table-wide package_history lock before per-package scans.
+		/** @param list<string> $queries */
+		$assert_manual_lock_order = static function ( array $queries, string $label ): void {
+			$m_count   = null;
+			$m_history = null;
+			$m_prune   = null;
+			foreach ( $queries as $index => $query ) {
+				if ( str_contains( $query, "SELECT COUNT(*) AS total FROM `wp_ran_booster_deployment_attempts` FORCE INDEX (package_history) WHERE package_type >= '' FOR UPDATE" ) ) {
+					$m_count = $index;
+				}
+				if ( str_contains( $query, 'ORDER BY created_at ASC, id ASC FOR UPDATE' ) ) {
+					$m_history = $index;
+				}
+				if ( str_contains( $query, 'SELECT id FROM `wp_ran_booster_deployment_attempts` USE INDEX (PRIMARY)' ) && null === $m_prune ) {
+					$m_prune = $index;
+				}
+			}
+			self::assertNotNull( $m_count, $label );
+			self::assertNotNull( $m_history, $label );
+			self::assertNotNull( $m_prune, $label );
+			self::assertLessThan( $m_history, $m_count, $label );
+			self::assertLessThan( $m_prune, $m_history, $label );
+		};
+
+		$this->database->queries = array();
+		$this->manual( 'manual-lock-order' );
+		$assert_manual_lock_order( $this->database->queries, 'manual_single' );
+
+		$this->database->queries = array();
+		$this->repository->admit_manual_batch( array( $this->manual_target( 'batch-lock-order' ) ) );
+		$assert_manual_lock_order( $this->database->queries, 'manual_batch' );
 	}
 
 	public function test_rapid_same_package_webhooks_run_sequentially_and_never_concurrently(): void {

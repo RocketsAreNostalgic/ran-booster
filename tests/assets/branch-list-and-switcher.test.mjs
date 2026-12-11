@@ -836,6 +836,12 @@ test('Option B direct branch switch opens mounted shared Dialog outside form, ga
 	);
 	assert.ok(confirmBtn);
 	assert.ok(cancelBtn);
+	assert.ok(cancelBtn.classList.contains('is-neutral'));
+	assert.ok(cancelBtn.classList.contains('is-outline'));
+	assert.equal(cancelBtn.classList.contains('is-minimal'), false);
+	assert.ok(confirmBtn.classList.contains('ran-wp-ui-reset-button'));
+	assert.ok(confirmBtn.classList.contains('is-brand'));
+	assert.ok(confirmBtn.classList.contains('is-solid'));
 	assert.ok(consentBox);
 	assert.equal(confirmBtn.disabled, true);
 

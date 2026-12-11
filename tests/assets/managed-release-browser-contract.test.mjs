@@ -2884,7 +2884,7 @@ test('footer review button outside managed browser stays visible and disabled wi
 	assert.equal(harness.requests.length, 1);
 });
 
-test('review dialog footer reads minimal neutral Cancel then the primary action for a newer release', async () => {
+test('review dialog footer reads neutral outline Cancel then the primary action for a newer release', async () => {
 	const harness = createHarness([
 		...installedAndNewer,
 		readyResponse('3.0.0', 'newer', {
@@ -2929,8 +2929,8 @@ test('review dialog footer reads minimal neutral Cancel then the primary action 
 	const cancelClasses = cancel.className.split(/\s+/);
 	assert.ok(cancelClasses.includes('ran-wp-ui-button'));
 	assert.ok(cancelClasses.includes('is-neutral'));
-	assert.ok(cancelClasses.includes('is-minimal'));
-	for (const token of ['is-brand', 'is-outline', 'is-solid']) {
+	assert.ok(cancelClasses.includes('is-outline'));
+	for (const token of ['is-brand', 'is-minimal', 'is-solid']) {
 		assert.equal(cancelClasses.includes(token), false, token);
 	}
 	assert.equal(submit.classList.contains('is-solid'), true);

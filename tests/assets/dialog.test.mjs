@@ -846,6 +846,7 @@ test('confirm mounts AlertDialog in the modal portal, supports context, action t
 	const alertRoot = page.all('AlertDialog.Root')[0];
 	const alertPopup = page.all('AlertDialog.Popup')[0];
 	assert.equal(alertPopup.props.title, 'Reinstall from main?');
+	assert.equal(alertPopup.props.className, 'ran-booster-confirm-dialog');
 	assert.equal(alertPopup.props.description, undefined);
 	assert.equal(alertPopup.props.confirmButtonText, 'Reinstall');
 	assert.equal(alertPopup.props.intent, 'irreversible');

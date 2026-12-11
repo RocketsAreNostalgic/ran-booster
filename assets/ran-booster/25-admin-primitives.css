@@ -1033,6 +1033,22 @@
 }
 
 /*
+ * @wordpress/ui AlertDialog draws Cancel as a minimal neutral Button; apply
+ * the neutral outline stroke tokens so every Booster modal Cancel button
+ * shares the same outline across AlertDialog and Dialog footers.
+ */
+
+.ran-booster-confirm-dialog > div:last-child button:first-of-type {
+	--wp-ui-button-border-color: var(--wpds-color-stroke-interactive-neutral);
+	--wp-ui-button-border-color-active: var(
+		--wpds-color-stroke-interactive-neutral-active
+	);
+	--wp-ui-button-border-color-disabled: var(
+		--wpds-color-stroke-interactive-neutral-disabled
+	);
+}
+
+/*
  * Optional regions of ranBoosterOpenDialog. A banner header lets the moved
  * banner fill the header, sets the title on a dark bar over its lower edge
  * and keeps the close button at the top end. The popup clips the banner to

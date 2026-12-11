@@ -2759,10 +2759,10 @@ test('Dialog confirmation renders What changes and [Cancel] [Action] Dialog foot
 		buttons[1].getAttribute('data-ran-booster-switch-confirm'),
 		''
 	);
-	// Cancel is the minimal neutral Button; the action stays brand solid.
+	// Cancel is the neutral outline Button; the action stays brand solid.
 	assert.ok(buttons[0].classList.contains('is-neutral'));
-	assert.ok(buttons[0].classList.contains('is-minimal'));
-	assert.equal(buttons[0].classList.contains('is-outline'), false);
+	assert.ok(buttons[0].classList.contains('is-outline'));
+	assert.equal(buttons[0].classList.contains('is-minimal'), false);
 	assert.ok(buttons[1].classList.contains('is-brand'));
 	assert.ok(buttons[1].classList.contains('is-solid'));
 

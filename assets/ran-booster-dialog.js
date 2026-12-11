@@ -137,6 +137,7 @@
 				: [];
 			const popupProps = {
 				title,
+				className: 'ran-booster-confirm-dialog',
 				'aria-modal': true,
 			};
 			let popupChildren = null;

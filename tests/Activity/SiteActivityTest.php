@@ -151,7 +151,7 @@ final class SiteActivityTest extends RANBoosterTestCase {
 			foreach ( array( '', 'WP-Pusher', 'wp pusher', 'wp-pusher-', 'wp--pusher', '../wp-pusher', "wp-pusher\n", 'ghp-0123456789abcdef', str_repeat( 'a', 65 ) ) as $bad_slug ) {
 				self::assertFalse( $this->store->record_addon_failure( $bad_slug, 'addon.source_tables_missing' ) );
 			}
-			foreach ( array( -1, -1146, 1000000 ) as $bad_code ) {
+			foreach ( array( -1, -1146, 1000000, '1146', false, 12.0, 'SELECT * FROM wp_users' ) as $bad_code ) {
 				self::assertFalse( $this->store->record_addon_failure( 'wp-pusher-migrator', 'addon.source_read_failed', $bad_code ) );
 			}
 			self::assertFalse( $this->store->record_addon_failure( 'wp-pusher-migrator', 'addon.source_tables_missing', null, -1 ) );

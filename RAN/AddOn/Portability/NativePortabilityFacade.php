@@ -109,7 +109,7 @@ final class NativePortabilityFacade extends PortabilityFacade {
 		);
 	}
 
-	public function report_failure( string $addon_slug, string $reason, ?int $error_code = null ): bool {
+	public function report_failure( string $addon_slug, string $reason, mixed $error_code = null ): bool {
 		try {
 			if ( ! RuntimeSupport::current()->allows_managed_operations() || ! ( $this->can_manage )( 'plugin', false ) ) {
 				return false;

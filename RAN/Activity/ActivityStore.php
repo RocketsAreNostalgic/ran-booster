@@ -234,10 +234,13 @@ final class ActivityStore {
 		return 1 === preg_match( '/\A[a-z][a-z0-9-]{0,63}\z/', $slug ) && FailureText::identifier( $slug ) === $slug;
 	}
 
-	/** Record a closed first-party add-on failure in Activity and the bounded debug log (#867). */
-	public function record_addon_failure( string $addon_slug, string $reason, ?int $error_code = null, int $actor = 0 ): bool {
+	/**
+	 * Record a closed first-party add-on failure in Activity and the bounded debug log (#867).
+	 * Only null or an integer error code in 0..999999 is accepted; any other value fails closed.
+	 */
+	public function record_addon_failure( string $addon_slug, string $reason, mixed $error_code = null, int $actor = 0 ): bool {
 		if ( ! self::valid_addon_slug( $addon_slug ) || ! in_array( $reason, self::ADDON_REPORT_REASONS, true ) || $actor < 0
-			|| ( null !== $error_code && ( $error_code < 0 || $error_code > 999999 ) ) ) {
+			|| ( null !== $error_code && ( ! is_int( $error_code ) || $error_code < 0 || $error_code > 999999 ) ) ) {
 			return false;
 		}
 		$facts = array_filter(

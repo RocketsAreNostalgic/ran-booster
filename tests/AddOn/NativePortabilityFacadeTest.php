@@ -31,6 +31,7 @@ require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
 require_once __DIR__ . '/../Activity/InMemoryActivityConnection.php';
 
 final class NativePortabilityFacadeTest extends TestCase {
+	use \RAN\Tests\Support\CapturesBoosterLog;
 
 	private ?TemporaryCredentialProvider $provider = null;
 
@@ -219,10 +220,20 @@ final class NativePortabilityFacadeTest extends TestCase {
 		self::assertCount( 3, $memory->rows );
 		self::assertSame( '{"addon_slug":"wp-pusher-migrator","error_code":1146,"reason":"addon.source_read_failed"}', $memory->rows[2]['facts'] );
 
-		// Non-integer SQL error strings are rejected at the PHP type boundary.
-		$this->expectException( \TypeError::class );
-		// @phpstan-ignore argument.type (Negative contract test verifies PHP strict_types rejects raw SQL error strings.)
-		$facade->report_failure( 'wp-pusher-migrator', 'addon.source_read_failed', 'SELECT * FROM wp_wppusher' );
+		// Non-integer values (including coercible weak-mode caller values and raw SQL strings) fail closed with zero writes or logs.
+		$this->start_log_capture();
+		try {
+			foreach ( array( '1146', false, true, 12.0, 'SELECT * FROM wp_wppusher', array() ) as $non_int ) {
+				self::assertFalse( $facade->report_failure( 'wp-pusher-migrator', 'addon.source_read_failed', $non_int ) );
+				// call_user_func invokes without caller strict_types, exercising default weak-mode PHP coercion.
+				self::assertFalse( call_user_func( array( $facade, 'report_failure' ), 'wp-pusher-migrator', 'addon.source_read_failed', $non_int ) );
+			}
+			$lines = $this->captured_log_lines();
+		} finally {
+			$this->stop_log_capture();
+		}
+		self::assertCount( 3, $memory->rows );
+		self::assertSame( array(), $lines );
 	}
 
 	private function facade(

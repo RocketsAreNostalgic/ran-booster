@@ -23,6 +23,7 @@ class ProviderProfileAdminController {
 	private const STORAGE_UNAVAILABLE_FALLBACK = 'Encrypted credential storage is unavailable. Open Secure credential storage in Settings to set it up or repair it.';
 	private const PROFILE_ERROR_REGIONS        = array(
 		'save-access-profile'    => 'ran-booster-access-profile-error',
+		'swap-access-profile'    => 'ran-booster-swap-access-profile-error',
 		'delete-access-profile'  => 'ran-booster-delete-access-profile-error',
 		'save-webhook-profile'   => 'ran-booster-webhook-profile-error',
 		'delete-webhook-profile' => 'ran-booster-delete-webhook-profile-error',
@@ -138,12 +139,28 @@ class ProviderProfileAdminController {
 			}
 			$id        = $this->profile_id( $request );
 			$confirmed = '1' === ( $request['confirmed'] ?? null );
-			if ( 'delete-access-profile' === $action ) {
+			if ( 'swap-access-profile' === $action ) {
+				if ( ! $confirmed ) {
+					$this->require_swap_confirmation( $provider, $id );
+					return;
+				}
+				$message = $this->swap_access_profile(
+					$provider,
+					$id,
+					$this->replacement_profile_id( $request ),
+					'1' === ( $request['transfer_public_lookup'] ?? null )
+				);
+			} elseif ( 'delete-access-profile' === $action ) {
 				if ( ! $confirmed ) {
 					$this->require_delete_confirmation( $provider, 'delete-credential', $id );
 					return;
 				}
-				$message = $this->delete_access_profile( $provider, $id, $this->replacement_profile_id( $request ) );
+				$message = $this->delete_access_profile(
+					$provider,
+					$id,
+					$this->replacement_profile_id( $request ),
+					'1' === ( $request['transfer_public_lookup'] ?? null )
+				);
 			} elseif ( 'delete-webhook-profile' === $action ) {
 				if ( ! $confirmed ) {
 					$this->require_delete_confirmation( $provider, 'delete-webhook-secret', $id );
@@ -486,6 +503,10 @@ class ProviderProfileAdminController {
 		}
 		$secret         = is_string( $request['secret'] ?? null ) ? trim( wp_unslash( $request['secret'] ) ) : '';
 		$require_secret = '1' === ( $request['require_secret'] ?? null );
+		if ( $require_secret && null === $id ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+			throw new CredentialRequestException( __( 'Choose a saved repository credential to replace.', 'ran-booster' ) );
+		}
 		if ( ( null === $id || $require_secret ) && '' === $secret ) {
 			$secret_error = $require_secret
 				? __( 'Enter a new credential secret to replace the saved one.', 'ran-booster' )
@@ -539,10 +560,14 @@ class ProviderProfileAdminController {
 
 		$saved_id            = '';
 		$message             = $this->updater_lock->run(
-			function () use ( $provider, $id, $secret, $label, $kind, $configuration, $self_destruct, $manual_expiry_submitted, $manual_expiry, $manual_expiry_is_provider_fallback, &$saved_id ): string {
+			function () use ( $provider, $id, $secret, $require_secret, $label, $kind, $configuration, $self_destruct, $manual_expiry_submitted, $manual_expiry, $manual_expiry_is_provider_fallback, &$saved_id ): string {
 				$existing_profile = null === $id ? null : ( $this->secrets->credential_profiles( $provider )[ $id ] ?? null );
-				$is_replacement   = is_array( $existing_profile ) && '' !== $secret;
-				$access_changed   = is_array( $existing_profile )
+				if ( $require_secret && ( ! is_array( $existing_profile ) || ! empty( $existing_profile['immutable'] ) || 'file' !== ( $existing_profile['source'] ?? null ) ) ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+					throw new CredentialRequestException( __( 'That repository credential is no longer available to replace. Reload the page and choose a saved credential.', 'ran-booster' ) );
+				}
+				$is_replacement = is_array( $existing_profile ) && '' !== $secret;
+				$access_changed = is_array( $existing_profile )
 					&& ( $is_replacement
 						|| ( $existing_profile['kind'] ?? null ) !== $kind
 						|| ! is_array( $existing_profile['configuration'] ?? null )
@@ -561,7 +586,8 @@ class ProviderProfileAdminController {
 						'destroy_on'    => $self_destruct ? $manual_expiry : null,
 					),
 					$secret,
-					true
+					true,
+					$require_secret
 				);
 				$storage_created = false;
 				try {
@@ -759,14 +785,255 @@ class ProviderProfileAdminController {
 		);
 	}
 
-	private function delete_access_profile( ProviderCode $provider, ?string $id, ?string $replacement_id = null ): string {
+	private function require_swap_confirmation( ProviderCode $provider, ?string $id ): void {
+		if ( null === $id ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+			throw new CredentialRequestException( __( 'Choose a repository credential to swap.', 'ran-booster' ) );
+		}
+		$profile = $this->secrets->credential_profiles( $provider )[ $id ] ?? null;
+		if ( ! is_array( $profile ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+			throw new CredentialRequestException( __( 'Choose a saved repository credential to swap.', 'ran-booster' ) );
+		}
+		if ( $this->is_htmx_request() ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+			throw new CredentialRequestException( __( 'Confirm this credential swap before continuing.', 'ran-booster' ) );
+		}
+		self::$pending_confirm[ $provider->value ] = array(
+			'kind' => 'swap-credential',
+			'id'   => $id,
+		);
+	}
+
+	/**
+	 * Swap connected packages (and optionally the default public-lookup slot) to another credential without deleting the source.
+	 */
+	private function swap_access_profile(
+		ProviderCode $provider,
+		?string $id,
+		?string $replacement_id = null,
+		bool $transfer_public_lookup = false
+	): string {
+		if ( null === $id ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+			throw new CredentialRequestException( __( 'Choose a repository credential to swap.', 'ran-booster' ) );
+		}
+
+		return $this->updater_lock->run(
+			function () use ( $provider, $id, $replacement_id, $transfer_public_lookup ): string {
+				$profiles = $this->secrets->credential_profiles( $provider );
+				$profile  = $profiles[ $id ] ?? null;
+				if ( ! is_array( $profile ) ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+					throw new CredentialRequestException( __( 'Choose a saved repository credential to swap.', 'ran-booster' ) );
+				}
+
+				$usage_count         = $this->credential_usage->read( $provider, $id )['total'];
+				$holds_public_lookup = $id === $this->public_lookup_profiles->get_fresh( $provider->value );
+				if ( 0 === $usage_count && ! $holds_public_lookup ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+					throw new CredentialRequestException( __( 'This repository credential has no connected packages or default public lookup assignment to swap.', 'ran-booster' ) );
+				}
+				if ( null === $replacement_id ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+					throw new CredentialRequestException( __( 'Choose a replacement credential before swapping.', 'ran-booster' ), field: 'replacement_id' );
+				}
+				if ( self::DEFAULT_PUBLIC_REPLACEMENT === $replacement_id ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+					throw new CredentialRequestException( __( 'Choose a different saved repository credential as the replacement.', 'ran-booster' ), field: 'replacement_id' );
+				}
+				$replacement_label = $this->require_replacement_credential_label( $profiles, $id, $replacement_id );
+				if ( 0 === $usage_count && $holds_public_lookup && ! $transfer_public_lookup ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+					throw new CredentialRequestException( __( 'Transfer default public repository lookup to switch this credential.', 'ran-booster' ), field: 'transfer_public_lookup' );
+				}
+
+				$reassigned_count = $usage_count > 0
+					? $this->credential_usage->reassign( $provider, $id, $replacement_id )
+					: 0;
+				$lookup_outcome   = $this->transition_public_lookup_default(
+					$provider,
+					$id,
+					$replacement_id,
+					$holds_public_lookup && $transfer_public_lookup,
+					'swap-access-profile'
+				);
+
+				if ( $reassigned_count > 0 || 'transferred' === $lookup_outcome ) {
+					BoosterLogger::log(
+						sprintf( 'Swapped %d managed packages to another credential.', $reassigned_count ),
+						array(
+							'source'       => 'admin',
+							'operation'    => 'credential_profile',
+							'step'         => 'credential_swap',
+							'provider'     => $provider->value,
+							'outcome_code' => 'credential',
+						)
+					);
+					$this->invalidate_branch_evidence(
+						$provider,
+						'swap-access-profile',
+						'repository branch evidence invalidation failed after credential swap',
+						$reassigned_count > 0 ? $id : null
+					);
+				}
+
+				if ( $reassigned_count > 0 ) {
+					$message = sprintf(
+						/* translators: 1: number of connected packages reassigned, 2: replacement credential label. */
+						_n( '%1$d connected package now uses %2$s. The previous credential was kept.', '%1$d connected packages now use %2$s. The previous credential was kept.', $reassigned_count, 'ran-booster' ),
+						$reassigned_count,
+						$replacement_label
+					);
+					$suffix = $this->public_lookup_outcome_suffix( $lookup_outcome, $replacement_label );
+					if ( '' !== $suffix ) {
+						$message .= ' ' . $suffix;
+					}
+
+					return $this->bounded_interaction_error( $message, false );
+				}
+
+				if ( 'transferred' === $lookup_outcome ) {
+					return $this->bounded_interaction_error(
+						sprintf(
+							/* translators: %s: replacement credential label. */
+							__( 'Public repository lookup now uses %s. The previous credential was kept.', 'ran-booster' ),
+							$replacement_label
+						),
+						false
+					);
+				}
+				if ( 'skipped' === $lookup_outcome ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+					throw new CredentialRequestException( __( 'The default public repository lookup credential changed before this swap completed. Reload the page and verify the current setting.', 'ran-booster' ) );
+				}
+				if ( 'failed' === $lookup_outcome ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+					throw new CredentialRequestException( __( 'Booster could not update the default public repository lookup credential. The previous credential was kept.', 'ran-booster' ) );
+				}
+
+				return __( 'No connected packages needed to be swapped. The previous credential was kept.', 'ran-booster' );
+			}
+		);
+	}
+
+	/**
+	 * Validate that a chosen replacement credential exists, differs from the source, and is configured.
+	 *
+	 * @param array<string, array<string, mixed>> $profiles Provider credential profiles keyed by ID.
+	 */
+	private function require_replacement_credential_label( array $profiles, string $source_id, string $replacement_id ): string {
+		if ( $replacement_id === $source_id ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+			throw new CredentialRequestException( __( 'Choose a different saved repository credential as the replacement.', 'ran-booster' ), field: 'replacement_id' );
+		}
+		$replacement_profile = $profiles[ $replacement_id ] ?? null;
+		if ( ! is_array( $replacement_profile ) || empty( $replacement_profile['configured'] ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+			throw new CredentialRequestException( __( 'The chosen replacement credential is no longer available. Choose another replacement.', 'ran-booster' ), field: 'replacement_id' );
+		}
+
+		return is_string( $replacement_profile['label'] ?? null ) && '' !== trim( $replacement_profile['label'] )
+			? $replacement_profile['label']
+			: $replacement_id;
+	}
+
+	/**
+	 * Atomically update or clear the provider default public-lookup slot when still owned by $source_id.
+	 *
+	 * @return 'unchanged'|'transferred'|'cleared'|'skipped'|'failed'
+	 */
+	private function transition_public_lookup_default(
+		ProviderCode $provider,
+		string $source_id,
+		?string $target_id,
+		bool $should_update,
+		string $operation
+	): string {
+		if ( ! $should_update ) {
+			return 'unchanged';
+		}
+		try {
+			$applied = $this->public_lookup_profiles->set_if_current( $provider->value, $target_id, $source_id );
+		} catch ( \Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'default public lookup profile update failed after credential mutation',
+				$failure,
+				array(
+					'source'    => 'admin',
+					'operation' => $operation,
+					'step'      => 'public_lookup_profile_update',
+					'provider'  => $provider->value,
+				)
+			);
+
+			return 'failed';
+		}
+		if ( ! $applied ) {
+			return 'skipped';
+		}
+
+		return null === $target_id ? 'cleared' : 'transferred';
+	}
+
+	/**
+	 * Format the user-facing suffix describing a default public-lookup CAS outcome after a committed mutation.
+	 *
+	 * @param 'unchanged'|'transferred'|'cleared'|'skipped'|'failed' $outcome
+	 */
+	private function public_lookup_outcome_suffix( string $outcome, string $replacement_label ): string {
+		return match ( $outcome ) {
+			'transferred' => sprintf(
+				/* translators: %s: replacement credential label. */
+				__( 'Public repository lookup now uses %s.', 'ran-booster' ),
+				$replacement_label
+			),
+			'cleared'     => __( 'Public repository lookup now uses anonymous access.', 'ran-booster' ),
+			'skipped'     => __( 'Default public repository lookup had already changed in another request and was left unchanged.', 'ran-booster' ),
+			'failed'      => __( 'Default public repository lookup could not be updated and must be checked separately.', 'ran-booster' ),
+			default       => '',
+		};
+	}
+
+	private function invalidate_branch_evidence(
+		ProviderCode $provider,
+		string $operation,
+		string $failure_message,
+		?string $profile_id = null
+	): void {
+		try {
+			if ( null !== $profile_id ) {
+				$this->branch_check_evidence->bump_profile_generation( $provider->value, $profile_id );
+			} else {
+				$this->branch_check_evidence->bump_provider_generation( $provider->value );
+			}
+		} catch ( \Throwable $failure ) {
+			BoosterLogger::log_exception(
+				$failure_message,
+				$failure,
+				array(
+					'source'    => 'admin',
+					'operation' => $operation,
+					'step'      => 'branch_check_evidence_invalidation',
+					'provider'  => $provider->value,
+				)
+			);
+		}
+	}
+
+	private function delete_access_profile(
+		ProviderCode $provider,
+		?string $id,
+		?string $replacement_id = null,
+		bool $transfer_public_lookup = false
+	): string {
 		if ( null === $id ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 			throw new CredentialRequestException( __( 'Choose a repository credential to remove.', 'ran-booster' ) );
 		}
 
 		return $this->updater_lock->run(
-			function () use ( $provider, $id, $replacement_id ): string {
+			function () use ( $provider, $id, $replacement_id, $transfer_public_lookup ): string {
 				$profiles = $this->secrets->credential_profiles( $provider );
 				$profile  = $profiles[ $id ] ?? null;
 				if ( ! is_array( $profile ) || ! empty( $profile['immutable'] ) || 'file' !== ( $profile['source'] ?? null ) ) {
@@ -774,10 +1041,12 @@ class ProviderProfileAdminController {
 					throw new CredentialRequestException( __( 'Choose a saved repository credential to remove.', 'ran-booster' ) );
 				}
 
-				$usage_count       = $this->credential_usage->read( $provider, $id )['total'];
-				$reassigned_count  = 0;
-				$reassigned_public = false;
-				$replacement_label = '';
+				$usage_count         = $this->credential_usage->read( $provider, $id )['total'];
+				$holds_public_lookup = $id === $this->public_lookup_profiles->get_fresh( $provider->value );
+				$reassigned_count    = 0;
+				$reassigned_public   = false;
+				$replacement_label   = '';
+				$transfer_target_id  = null;
 				if ( $usage_count > 0 ) {
 					if ( null === $replacement_id ) {
 						throw new CredentialRequestException(
@@ -794,25 +1063,9 @@ class ProviderProfileAdminController {
 						$reassigned_count  = $this->credential_usage->reassign( $provider, $id, null );
 						$reassigned_public = true;
 					} else {
-						if ( $replacement_id === $id ) {
-							// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-							throw new CredentialRequestException( __( 'Choose a different saved repository credential as the replacement.', 'ran-booster' ), field: 'replacement_id' );
-						}
-						$other_configured    = array_filter(
-							$profiles,
-							static fn ( array $candidate, string $candidate_id ): bool => $candidate_id !== $id && ! empty( $candidate['configured'] ),
-							ARRAY_FILTER_USE_BOTH
-						);
-						$replacement_profile = $other_configured[ $replacement_id ] ?? null;
-						if ( ! is_array( $replacement_profile ) ) {
-							// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-							throw new CredentialRequestException( __( 'The chosen replacement credential is no longer available. Choose another replacement.', 'ran-booster' ), field: 'replacement_id' );
-						}
+						$replacement_label = $this->require_replacement_credential_label( $profiles, $id, $replacement_id );
 						$this->secrets->assert_managed_storage_ready();
-						$reassigned_count  = $this->credential_usage->reassign( $provider, $id, $replacement_id );
-						$replacement_label = is_string( $replacement_profile['label'] ?? null ) && '' !== trim( $replacement_profile['label'] )
-							? $replacement_profile['label']
-							: $replacement_id;
+						$reassigned_count = $this->credential_usage->reassign( $provider, $id, $replacement_id );
 					}
 					if ( $reassigned_count > 0 ) {
 						BoosterLogger::log(
@@ -827,35 +1080,33 @@ class ProviderProfileAdminController {
 						);
 					}
 				}
+				if ( $holds_public_lookup && $transfer_public_lookup && null !== $replacement_id && self::DEFAULT_PUBLIC_REPLACEMENT !== $replacement_id ) {
+					if ( '' === $replacement_label ) {
+						$replacement_label = $this->require_replacement_credential_label( $profiles, $id, $replacement_id );
+					}
+					$transfer_target_id = $replacement_id;
+				}
 
-				$cleared_default = $id === $this->public_lookup_profiles->get( $provider->value );
 				if ( ! $this->secrets->delete_credential( $provider, $id ) || isset( $this->secrets->credential_profiles( $provider )[ $id ] ) ) {
 					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 					throw new CredentialRequestException( __( 'Booster could not verify that the repository credential was removed.', 'ran-booster' ) );
 				}
-				if ( $cleared_default ) {
-
-					$this->public_lookup_profiles->set( $provider->value, null );
-				}
+				$lookup_outcome = $this->transition_public_lookup_default(
+					$provider,
+					$id,
+					$transfer_target_id,
+					$holds_public_lookup,
+					'delete-access-profile'
+				);
 
 				$this->expiry_observations->reset_for_replacement( $provider->value, $id );
-				try {
-					$this->branch_check_evidence->bump_profile_generation( $provider->value, $id );
-					if ( $cleared_default ) {
-						$this->branch_check_evidence->bump_provider_generation( $provider->value );
-					}
-				} catch ( \Throwable $failure ) {
-					BoosterLogger::log_exception(
-						'repository branch evidence invalidation failed after credential removal',
-						$failure,
-						array(
-							'source'    => 'admin',
-							'operation' => 'delete-access-profile',
-							'step'      => 'branch_check_evidence_invalidation',
-							'provider'  => $provider->value,
-						)
-					);
-				}
+				$this->invalidate_branch_evidence(
+					$provider,
+					'delete-access-profile',
+					'repository branch evidence invalidation failed after credential removal',
+					$id
+				);
+				$lookup_suffix = $this->public_lookup_outcome_suffix( $lookup_outcome, $replacement_label );
 				if ( $reassigned_count > 0 ) {
 					$message = $reassigned_public
 						? sprintf(
@@ -869,14 +1120,20 @@ class ProviderProfileAdminController {
 							$reassigned_count,
 							$replacement_label
 						);
-					if ( $cleared_default ) {
-						$message .= ' ' . __( 'Public repository lookup now uses anonymous access.', 'ran-booster' );
+					if ( '' !== $lookup_suffix ) {
+						$message .= ' ' . $lookup_suffix;
 					}
+
 					return $this->bounded_interaction_error( $message, false );
 				}
-				return $cleared_default
-						? __( 'Repository credential removed. Public repository lookup now uses anonymous access.', 'ran-booster' )
-						: __( 'Repository credential removed.', 'ran-booster' );
+				if ( '' !== $lookup_suffix ) {
+					return $this->bounded_interaction_error(
+						__( 'Repository credential removed.', 'ran-booster' ) . ' ' . $lookup_suffix,
+						false
+					);
+				}
+
+				return __( 'Repository credential removed.', 'ran-booster' );
 			}
 		);
 	}
@@ -1188,6 +1445,20 @@ class ProviderProfileAdminController {
 			self::$pending_field_errors[ $provider->value ] = array( 'replacement_id' => $error );
 			return;
 		}
+		if ( 'swap-access-profile' === $action
+			&& ! $htmx_request
+			&& $provider instanceof ProviderCode
+			&& is_string( $id )
+			&& '' !== $id
+			&& $exception instanceof CredentialRequestException
+			&& in_array( $exception->field, array( 'replacement_id', 'transfer_public_lookup' ), true ) ) {
+			self::$pending_confirm[ $provider->value ]      = array(
+				'kind' => 'swap-credential',
+				'id'   => $id,
+			);
+			self::$pending_field_errors[ $provider->value ] = array( $exception->field => $error );
+			return;
+		}
 		if ( null === $request || null === $this->interaction ) {
 			if ( $htmx_request ) {
 				$this->respond_to_htmx_error(
@@ -1352,7 +1623,8 @@ class ProviderProfileAdminController {
 			$this->emit_htmx_header( 'HX-Retarget', '#' . $error_region_id );
 			$this->emit_htmx_header( 'HX-Reselect', 'unset' );
 			$this->emit_htmx_header( 'HX-Reswap', 'outerHTML' );
-			echo '<div id="' . esc_attr( $error_region_id ) . '" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global" role="alert" tabindex="-1"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary>' . esc_html( $message ) . '</p></div>' . \RAN\Admin\Component\NoticeIcon::markup( 'error' ) . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- NoticeIcon::markup() escapes its path data; every other value is escaped here.
+			$role_attr = 'ran-booster-swap-access-profile-error' === $error_region_id ? '' : ' role="alert"';
+			echo '<div id="' . esc_attr( $error_region_id ) . '" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"' . $role_attr . ' tabindex="-1"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary>' . esc_html( $message ) . '</p></div>' . \RAN\Admin\Component\NoticeIcon::markup( 'error' ) . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- NoticeIcon::markup() escapes its path data and $role_attr is a static literal; every other value is escaped here.
 			$this->terminate_htmx_response();
 		}
 

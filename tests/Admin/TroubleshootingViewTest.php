@@ -4333,9 +4333,10 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'name="ran_booster[action]" value="delete-access-profile"', $html );
 		self::assertStringContainsString( 'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:save-access-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"', $html );
 		self::assertStringContainsString( 'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:delete-access-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"', $html );
-		self::assertSame( 2, substr_count( $html, 'hx-target="#ran-booster-provider-profile-region"' ) );
-		self::assertSame( 2, substr_count( $html, 'hx-select="#ran-booster-provider-profile-region"' ) );
+		self::assertSame( 3, substr_count( $html, 'hx-target="#ran-booster-provider-profile-region"' ) );
+		self::assertSame( 3, substr_count( $html, 'hx-select="#ran-booster-provider-profile-region"' ) );
 		self::assertStringContainsString( 'data-ran-booster-error-target="#ran-booster-access-profile-error"', $html );
+		self::assertStringContainsString( 'data-ran-booster-error-target="#ran-booster-swap-access-profile-error"', $html );
 		self::assertStringContainsString( 'data-ran-booster-error-target="#ran-booster-delete-access-profile-error"', $html );
 		self::assertStringContainsString( 'core:save-access-profile', html_entity_decode( $html, ENT_QUOTES, 'UTF-8' ) );
 		self::assertStringContainsString( 'data-delete-credential-confirm>Delete</button>', $html );

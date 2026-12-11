@@ -25,6 +25,10 @@ use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Storage\CredentialUsageReader;
 use RAN\WordPress\WordPressUpdaterLock;
 
+/**
+ * Dispatches authenticated WordPress admin POST actions across Core settings,
+ * packages, provider profiles, and deployment operations.
+ */
 class Dispatcher {
 	private string $general_scope = 'all';
 	private int $general_status   = 200;
@@ -170,6 +174,7 @@ class Dispatcher {
 
 			$credential_actions = array(
 				'save-access-profile',
+				'swap-access-profile',
 				'delete-access-profile',
 				'save-webhook-profile',
 				'delete-webhook-profile',

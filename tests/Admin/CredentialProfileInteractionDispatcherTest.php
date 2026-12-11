@@ -287,6 +287,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	public static function unauthorized_actions(): array {
 		return array(
 			'save access'        => array( 'save-access-profile', 'You do not have sufficient permissions to manage Booster credentials.' ),
+			'swap access'        => array( 'swap-access-profile', 'You do not have sufficient permissions to manage Booster credentials.' ),
 			'delete access'      => array( 'delete-access-profile', 'You do not have sufficient permissions to manage Booster credentials.' ),
 			'save webhook'       => array( 'save-webhook-profile', 'You do not have sufficient permissions to manage Booster credentials.' ),
 			'delete webhook'     => array( 'delete-webhook-profile', 'You do not have sufficient permissions to manage Booster credentials.' ),
@@ -2844,6 +2845,618 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertNull( $lookup->get( 'fixture' ) );
 		self::assertSame( '0', $usage_db->count );
 		self::assertContains( 'COMMIT', $usage_db->queries );
+	}
+
+	public function test_swapping_credential_consumers_reassigns_packages_transfers_public_lookup_and_keeps_source_credential(): void {
+		$this->secrets->save_credential(
+			'fixture',
+			'credential_backup',
+			array(
+				'label'         => 'Backup credential',
+				'kind'          => 'api-key',
+				'configuration' => array( 'tenant' => 'backup' ),
+			),
+			'fixture-backup-access-secret'
+		);
+		$usage_db                = new CredentialUsageDatabase();
+		$usage_db->count         = '2';
+		$usage_db->update_result = 2;
+		$usage_db->rows          = array(
+			(object) array(
+				'type'    => '1',
+				'package' => 'acme/plugin-one.php',
+			),
+			(object) array(
+				'type'    => '2',
+				'package' => 'acme-theme-two',
+			),
+		);
+		$lookup                  = new InMemoryPublicRepositoryLookupProfileStore();
+		$lookup->set( 'fixture', 'credential_existing' );
+		$interaction = new CapturingProviderProfileInteraction();
+		$dashboard   = $this->createMock( Dashboard::class );
+		$dispatcher  = $this->dispatcher(
+			$dashboard,
+			$this->secrets,
+			$interaction,
+			$lookup,
+			usage_database: $usage_db
+		);
+
+		$_GET['view']         = 'credentials';
+		$_POST['ran_booster'] = array(
+			'action'                 => 'swap-access-profile',
+			'provider'               => 'fixture',
+			'id'                     => 'credential_existing',
+			'confirmed'              => '1',
+			'replacement_id'         => 'credential_backup',
+			'transfer_public_lookup' => '1',
+		);
+		$response             = $interaction->dispatch( $dispatcher );
+
+		self::assertSame( 'success', $response->kind );
+		self::assertSame(
+			'2 connected packages now use Backup credential. The previous credential was kept. Public repository lookup now uses Backup credential.',
+			$response->feedback_message
+		);
+		self::assertArrayHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
+		self::assertArrayHasKey( 'credential_backup', $this->secrets->credential_profiles( 'fixture' ) );
+		self::assertSame( 'credential_backup', $lookup->get( 'fixture' ) );
+		self::assertSame( '0', $usage_db->count );
+		self::assertContains( 'COMMIT', $usage_db->queries );
+		self::assertContains(
+			'UPDATE %i SET credential_id = %s, source_revision = source_revision + 1 WHERE provider = %s AND credential_id = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)',
+			$usage_db->queries
+		);
+
+		// Public-lookup-only swap (0 connected packages) transfers default lookup without deleting the source credential.
+		$public_only_db        = new CredentialUsageDatabase();
+		$public_only_db->count = '0';
+		$public_interaction    = new CapturingProviderProfileInteraction();
+		$public_dispatcher     = $this->dispatcher(
+			$this->createMock( Dashboard::class ),
+			$this->secrets,
+			$public_interaction,
+			$lookup,
+			usage_database: $public_only_db
+		);
+		$_POST['ran_booster']  = array(
+			'action'                 => 'swap-access-profile',
+			'provider'               => 'fixture',
+			'id'                     => 'credential_backup',
+			'confirmed'              => '1',
+			'replacement_id'         => 'credential_existing',
+			'transfer_public_lookup' => '1',
+		);
+		$public_response       = $public_interaction->dispatch( $public_dispatcher );
+		self::assertSame( 'success', $public_response->kind );
+		self::assertSame(
+			'Public repository lookup now uses Existing credential. The previous credential was kept.',
+			$public_response->feedback_message
+		);
+		self::assertSame( 'credential_existing', $lookup->get( 'fixture' ) );
+		self::assertArrayHasKey( 'credential_backup', $this->secrets->credential_profiles( 'fixture' ) );
+
+		// Standalone swap rejects Default / public repository (:default) and leaves DB and public lookup untouched.
+		$default_db          = new CredentialUsageDatabase();
+		$default_db->count   = '1';
+		$default_db->rows    = array(
+			(object) array(
+				'type'    => '1',
+				'package' => 'acme/plugin-one.php',
+			),
+		);
+		$default_interaction = new CapturingProviderProfileInteraction();
+		$default_dashboard   = $this->getMockBuilder( Dashboard::class )->disableOriginalConstructor()->onlyMethods( array( 'add_message' ) )->getMock();
+		$default_dashboard->expects( self::never() )->method( 'add_message' );
+		$default_dispatcher   = $this->dispatcher(
+			$default_dashboard,
+			$this->secrets,
+			$default_interaction,
+			$lookup,
+			usage_database: $default_db
+		);
+		$_POST['ran_booster'] = array(
+			'action'                 => 'swap-access-profile',
+			'provider'               => 'fixture',
+			'id'                     => 'credential_existing',
+			'confirmed'              => '1',
+			'replacement_id'         => ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT,
+			'transfer_public_lookup' => '1',
+		);
+		$default_error        = $this->native_failure( $default_dashboard, $default_interaction, $default_dispatcher );
+		self::assertSame( 'Choose a different saved repository credential as the replacement.', $default_error );
+		self::assertSame( array(), $default_db->queries );
+		self::assertSame( 'credential_existing', $lookup->get( 'fixture' ) );
+		self::assertArrayHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
+		ProviderProfileAdminController::take_pending_confirm( 'fixture' );
+		ProviderProfileAdminController::take_field_errors( 'fixture' );
+	}
+
+	public function test_replace_token_refuses_deleted_cross_provider_or_constant_credential_without_recreating_it(): void {
+		$this->secrets->save_credential(
+			'fixture',
+			'credential_deleted',
+			array(
+				'label'         => 'Deleted credential',
+				'kind'          => 'api-key',
+				'configuration' => array( 'tenant' => 'old' ),
+			),
+			'fixture-deleted-access-secret'
+		);
+		self::assertTrue( $this->secrets->delete_credential( 'fixture', 'credential_deleted' ) );
+		self::assertArrayNotHasKey( 'credential_deleted', $this->secrets->credential_profiles( 'fixture' ) );
+
+		// Stale Replace token POST for a deleted credential is refused and never recreates it.
+		$interaction = new CapturingProviderProfileInteraction();
+		$dashboard   = $this->getMockBuilder( Dashboard::class )->disableOriginalConstructor()->onlyMethods( array( 'add_message' ) )->getMock();
+		$dashboard->expects( self::never() )->method( 'add_message' );
+		$_GET['view']         = 'credentials';
+		$_POST['ran_booster'] = array(
+			'action'         => 'save-access-profile',
+			'provider'       => 'fixture',
+			'id'             => 'credential_deleted',
+			'label'          => 'Recreated credential',
+			'kind'           => 'api-key',
+			'configuration'  => array( 'tenant' => 'old' ),
+			'secret'         => 'new-replacement-secret-value',
+			'require_secret' => '1',
+		);
+		$message              = $this->native_failure(
+			$dashboard,
+			$interaction,
+			$this->dispatcher( $dashboard, $this->secrets, $interaction, new InMemoryPublicRepositoryLookupProfileStore() )
+		);
+		self::assertSame(
+			'That repository credential is no longer available to replace. Reload the page and choose a saved credential.',
+			$message
+		);
+		self::assertArrayNotHasKey( 'credential_deleted', $this->secrets->credential_profiles( 'fixture' ) );
+
+		// Cross-provider ID (saved under another provider) and constant/read-only profile are both refused cleanly.
+		$this->secrets->save_credential(
+			'gh',
+			'credential_other_provider',
+			array(
+				'label'         => 'GitHub key',
+				'kind'          => 'classic',
+				'configuration' => array( 'owner' => '' ),
+			),
+			'ghp_otherprovidersecretvalue123456'
+		);
+		foreach ( array( 'credential_other_provider', SecretsFile::CONSTANT_PROFILE ) as $refused_id ) {
+			$refusal_interaction = new CapturingProviderProfileInteraction();
+			$refusal_dashboard   = $this->getMockBuilder( Dashboard::class )->disableOriginalConstructor()->onlyMethods( array( 'add_message' ) )->getMock();
+			$refusal_dashboard->expects( self::never() )->method( 'add_message' );
+			$_POST['ran_booster'] = array(
+				'action'         => 'save-access-profile',
+				'provider'       => 'fixture',
+				'id'             => $refused_id,
+				'label'          => 'Attempted hijack',
+				'kind'           => 'api-key',
+				'configuration'  => array( 'tenant' => 'old' ),
+				'secret'         => 'new-replacement-secret-value',
+				'require_secret' => '1',
+			);
+			$refusal_message      = $this->native_failure(
+				$refusal_dashboard,
+				$refusal_interaction,
+				$this->dispatcher( $refusal_dashboard, $this->secrets, $refusal_interaction, new InMemoryPublicRepositoryLookupProfileStore() )
+			);
+			self::assertSame(
+				'That repository credential is no longer available to replace. Reload the page and choose a saved credential.',
+				$refusal_message
+			);
+			self::assertArrayNotHasKey( $refused_id, $this->secrets->credential_profiles( 'fixture' ) );
+		}
+	}
+
+	public function test_swapping_credential_consumers_validates_inputs_handles_htmx_nonce_expiry_and_cas_races(): void {
+		$this->secrets->save_credential(
+			'fixture',
+			'credential_backup',
+			array(
+				'label'         => 'Backup credential',
+				'kind'          => 'api-key',
+				'configuration' => array( 'tenant' => 'backup' ),
+			),
+			'fixture-backup-access-secret'
+		);
+		$usage_db        = new CredentialUsageDatabase();
+		$usage_db->count = '1';
+		$usage_db->rows  = array(
+			(object) array(
+				'type'    => '1',
+				'package' => 'acme/plugin-one.php',
+			),
+		);
+
+		// Unconfirmed native swap refuses execution and stages swap-credential confirmation.
+		$confirm_interaction  = new CapturingProviderProfileInteraction();
+		$confirm_dispatcher   = $this->dispatcher(
+			$this->createMock( Dashboard::class ),
+			$this->secrets,
+			$confirm_interaction,
+			new InMemoryPublicRepositoryLookupProfileStore(),
+			usage_database: $usage_db
+		);
+		$_GET['view']         = 'credentials';
+		$_POST['ran_booster'] = array(
+			'action'    => 'swap-access-profile',
+			'provider'  => 'fixture',
+			'id'        => 'credential_existing',
+			'confirmed' => '0',
+		);
+		$confirm_dispatcher->dispatch_post_requests();
+		self::assertSame(
+			array(
+				'kind' => 'swap-credential',
+				'id'   => 'credential_existing',
+			),
+			ProviderProfileAdminController::take_pending_confirm( 'fixture' )
+		);
+
+		// Missing replacement on native swap stages pending confirm + replacement_id field error.
+		$native_interaction = new CapturingProviderProfileInteraction();
+		$native_dashboard   = $this->getMockBuilder( Dashboard::class )->disableOriginalConstructor()->onlyMethods( array( 'add_message' ) )->getMock();
+		$native_dashboard->expects( self::never() )->method( 'add_message' );
+		$native_dispatcher    = $this->dispatcher(
+			$native_dashboard,
+			$this->secrets,
+			$native_interaction,
+			new InMemoryPublicRepositoryLookupProfileStore(),
+			usage_database: $usage_db
+		);
+		$_POST['ran_booster'] = array(
+			'action'         => 'swap-access-profile',
+			'provider'       => 'fixture',
+			'id'             => 'credential_existing',
+			'confirmed'      => '1',
+			'replacement_id' => '',
+		);
+		$message              = $this->native_failure( $native_dashboard, $native_interaction, $native_dispatcher );
+		self::assertSame( 'Choose a replacement credential before swapping.', $message );
+		self::assertSame(
+			array(
+				'kind' => 'swap-credential',
+				'id'   => 'credential_existing',
+			),
+			ProviderProfileAdminController::take_pending_confirm( 'fixture' )
+		);
+		self::assertSame(
+			array( 'replacement_id' => 'Choose a replacement credential before swapping.' ),
+			ProviderProfileAdminController::take_field_errors( 'fixture' )
+		);
+
+		// Invalid replacement on HTMX swap returns 422 targeting #ran-booster-swap-access-profile-error without role="alert".
+		$htmx_interaction                 = new CapturingProviderProfileInteraction();
+		$htmx_dispatcher                  = $this->dispatcher(
+			$this->createMock( Dashboard::class ),
+			$this->secrets,
+			$htmx_interaction,
+			new InMemoryPublicRepositoryLookupProfileStore(),
+			usage_database: $usage_db
+		);
+		$_SERVER['HTTP_HX_REQUEST']       = 'true';
+		$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
+		$_POST['ran_booster_interaction'] = array(
+			'operation' => 'core:swap-access-profile',
+			'target'    => ProviderProfileAdminController::TARGET_KEY,
+		);
+		$_POST['ran_booster']             = array(
+			'action'         => 'swap-access-profile',
+			'provider'       => 'fixture',
+			'id'             => 'credential_existing',
+			'confirmed'      => '1',
+			'replacement_id' => 'cred_missing',
+		);
+		$fiber                            = new \Fiber( static fn () => $htmx_dispatcher->dispatch_post_requests() );
+		ob_start();
+		try {
+			$fiber->start();
+			$html = (string) ob_get_contents();
+		} finally {
+			ob_end_clean();
+		}
+		self::assertTrue( $fiber->isSuspended() );
+		self::assertSame( 422, $htmx_interaction->status );
+		self::assertSame( '#ran-booster-swap-access-profile-error', $htmx_interaction->retarget );
+		self::assertStringContainsString( 'The chosen replacement credential is no longer available.', $html );
+		self::assertStringNotContainsString( 'role="alert"', $html );
+		self::assertSame( array(), $usage_db->queries );
+
+		// Concurrent CAS change on public lookup during package swap is never clobbered, reports partial outcome, and invalidates branch evidence once.
+		unset( $_SERVER['HTTP_HX_REQUEST'], $_SERVER['HTTP_HX_TARGET'], $_POST['ran_booster_interaction'] );
+		$cas_db                = new CredentialUsageDatabase();
+		$cas_db->count         = '1';
+		$cas_db->update_result = 1;
+		$cas_db->rows          = $usage_db->rows;
+		$cas_lookup            = new InMemoryPublicRepositoryLookupProfileStore();
+		$cas_lookup->set( 'fixture', 'credential_existing' );
+		$cas_lookup->after_fresh_read = static function () use ( $cas_lookup ): void {
+			$cas_lookup->profiles['fixture'] = 'credential_other';
+		};
+		$cas_evidence                 = $this->createMock( RepositoryBranchCheckEvidenceStore::class );
+		$cas_evidence->expects( self::once() )->method( 'bump_profile_generation' )->with( 'fixture', 'credential_existing' );
+		$cas_evidence->expects( self::never() )->method( 'bump_provider_generation' );
+		$cas_interaction      = new CapturingProviderProfileInteraction();
+		$cas_dispatcher       = $this->dispatcher(
+			$this->createMock( Dashboard::class ),
+			$this->secrets,
+			$cas_interaction,
+			$cas_lookup,
+			branch_check_evidence: $cas_evidence,
+			usage_database: $cas_db
+		);
+		$_POST['ran_booster'] = array(
+			'action'                 => 'swap-access-profile',
+			'provider'               => 'fixture',
+			'id'                     => 'credential_existing',
+			'confirmed'              => '1',
+			'replacement_id'         => 'credential_backup',
+			'transfer_public_lookup' => '1',
+		);
+		$cas_response         = $cas_interaction->dispatch( $cas_dispatcher );
+		self::assertSame( 'success', $cas_response->kind );
+		self::assertSame( 'credential_other', $cas_lookup->get( 'fixture' ) );
+		self::assertSame(
+			'1 connected package now uses Backup credential. The previous credential was kept. Default public repository lookup had already changed in another request and was left unchanged.',
+			$cas_response->feedback_message
+		);
+
+		// Lookup-only swap whose CAS is skipped refuses cleanly instead of claiming success.
+		$lookup_only_db        = new CredentialUsageDatabase();
+		$lookup_only_db->count = '0';
+		$lookup_only_store     = new InMemoryPublicRepositoryLookupProfileStore();
+		$lookup_only_store->set( 'fixture', 'credential_existing' );
+		$lookup_only_store->after_fresh_read = static function () use ( $lookup_only_store ): void {
+			$lookup_only_store->profiles['fixture'] = 'credential_other';
+		};
+		$lookup_only_evidence                = $this->createMock( RepositoryBranchCheckEvidenceStore::class );
+		$lookup_only_evidence->expects( self::never() )->method( 'bump_profile_generation' );
+		$lookup_only_evidence->expects( self::never() )->method( 'bump_provider_generation' );
+		$lookup_only_interaction = new CapturingProviderProfileInteraction();
+		$lookup_only_dispatcher  = $this->dispatcher(
+			$this->createMock( Dashboard::class ),
+			$this->secrets,
+			$lookup_only_interaction,
+			$lookup_only_store,
+			branch_check_evidence: $lookup_only_evidence,
+			usage_database: $lookup_only_db
+		);
+		$_POST['ran_booster']    = array(
+			'action'                 => 'swap-access-profile',
+			'provider'               => 'fixture',
+			'id'                     => 'credential_existing',
+			'confirmed'              => '1',
+			'replacement_id'         => 'credential_backup',
+			'transfer_public_lookup' => '1',
+		);
+		$lookup_only_response    = $lookup_only_interaction->dispatch( $lookup_only_dispatcher );
+		self::assertSame( 'validation_failure', $lookup_only_response->kind );
+		self::assertSame(
+			'The default public repository lookup credential changed before this swap completed. Reload the page and verify the current setting.',
+			$lookup_only_response->feedback_message
+		);
+		self::assertSame( 'credential_other', $lookup_only_store->get( 'fixture' ) );
+
+		// Throwing lookup transfer AFTER package swap commits still invalidates branch evidence once and returns a partial-outcome notice.
+		$throw_swap_db                = new CredentialUsageDatabase();
+		$throw_swap_db->count         = '1';
+		$throw_swap_db->update_result = 1;
+		$throw_swap_db->rows          = $usage_db->rows;
+		$throw_swap_lookup            = new InMemoryPublicRepositoryLookupProfileStore();
+		$throw_swap_lookup->set( 'fixture', 'credential_existing' );
+		$throw_swap_lookup->before_write = static function (): void {
+			throw new \RuntimeException( 'Simulated option write failure.' );
+		};
+		$throw_swap_evidence             = $this->createMock( RepositoryBranchCheckEvidenceStore::class );
+		$throw_swap_evidence->expects( self::once() )->method( 'bump_profile_generation' )->with( 'fixture', 'credential_existing' );
+		$throw_swap_evidence->expects( self::never() )->method( 'bump_provider_generation' );
+		$throw_swap_interaction = new CapturingProviderProfileInteraction();
+		$throw_swap_dispatcher  = $this->dispatcher(
+			$this->createMock( Dashboard::class ),
+			$this->secrets,
+			$throw_swap_interaction,
+			$throw_swap_lookup,
+			branch_check_evidence: $throw_swap_evidence,
+			usage_database: $throw_swap_db
+		);
+		$throw_swap_response    = $throw_swap_interaction->dispatch( $throw_swap_dispatcher );
+		self::assertSame( 'success', $throw_swap_response->kind );
+		self::assertSame(
+			'1 connected package now uses Backup credential. The previous credential was kept. Default public repository lookup could not be updated and must be checked separately.',
+			$throw_swap_response->feedback_message
+		);
+
+		// DB failure rolls back and leaves public lookup untouched.
+		$fail_db                = new CredentialUsageDatabase();
+		$fail_db->count         = '1';
+		$fail_db->rows          = $usage_db->rows;
+		$fail_db->fail_query_on = 'UPDATE ';
+		$fail_lookup            = new InMemoryPublicRepositoryLookupProfileStore();
+		$fail_lookup->set( 'fixture', 'credential_existing' );
+		$fail_interaction     = new CapturingProviderProfileInteraction();
+		$fail_dispatcher      = $this->dispatcher(
+			$this->createMock( Dashboard::class ),
+			$this->secrets,
+			$fail_interaction,
+			$fail_lookup,
+			usage_database: $fail_db
+		);
+		$_POST['ran_booster'] = array(
+			'action'                 => 'swap-access-profile',
+			'provider'               => 'fixture',
+			'id'                     => 'credential_existing',
+			'confirmed'              => '1',
+			'replacement_id'         => 'credential_backup',
+			'transfer_public_lookup' => '1',
+		);
+		$fail_response        = $fail_interaction->dispatch( $fail_dispatcher );
+		self::assertSame( 'unexpected_failure', $fail_response->kind );
+		self::assertSame( 'ROLLBACK', end( $fail_db->queries ) );
+		self::assertSame( 'credential_existing', $fail_lookup->get( 'fixture' ) );
+	}
+
+	public function test_deleting_in_use_credential_transfers_default_public_lookup_when_requested_and_respects_cas_race(): void {
+		$this->secrets->save_credential(
+			'fixture',
+			'credential_backup',
+			array(
+				'label'         => 'Backup credential',
+				'kind'          => 'api-key',
+				'configuration' => array( 'tenant' => 'backup' ),
+			),
+			'fixture-backup-access-secret'
+		);
+		$usage_db                = new CredentialUsageDatabase();
+		$usage_db->count         = '2';
+		$usage_db->update_result = 2;
+		$usage_db->rows          = array(
+			(object) array(
+				'type'    => '1',
+				'package' => 'acme/plugin-one.php',
+			),
+			(object) array(
+				'type'    => '2',
+				'package' => 'acme-theme-two',
+			),
+		);
+		$lookup                  = new InMemoryPublicRepositoryLookupProfileStore();
+		$lookup->set( 'fixture', 'credential_existing' );
+		$transfer_evidence = $this->createMock( RepositoryBranchCheckEvidenceStore::class );
+		$transfer_evidence->expects( self::once() )->method( 'bump_profile_generation' )->with( 'fixture', 'credential_existing' );
+		$transfer_evidence->expects( self::never() )->method( 'bump_provider_generation' );
+		$interaction = new CapturingProviderProfileInteraction();
+		$dispatcher  = $this->dispatcher(
+			$this->createMock( Dashboard::class ),
+			$this->secrets,
+			$interaction,
+			$lookup,
+			branch_check_evidence: $transfer_evidence,
+			usage_database: $usage_db
+		);
+
+		$_GET['view']         = 'credentials';
+		$_POST['ran_booster'] = array(
+			'action'                 => 'delete-access-profile',
+			'provider'               => 'fixture',
+			'id'                     => 'credential_existing',
+			'confirmed'              => '1',
+			'replacement_id'         => 'credential_backup',
+			'transfer_public_lookup' => '1',
+		);
+		$response             = $interaction->dispatch( $dispatcher );
+
+		self::assertSame( 'success', $response->kind );
+		self::assertSame(
+			'Repository credential removed. 2 connected packages now use Backup credential. Public repository lookup now uses Backup credential.',
+			$response->feedback_message
+		);
+		self::assertArrayNotHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
+		self::assertSame( 'credential_backup', $lookup->get( 'fixture' ) );
+
+		// Concurrent CAS change before delete writes public lookup never clobbers the concurrent winner and reports partial outcome.
+		$this->secrets->save_credential(
+			'fixture',
+			'credential_third',
+			array(
+				'label'         => 'Third credential',
+				'kind'          => 'api-key',
+				'configuration' => array( 'tenant' => 'third' ),
+			),
+			'fixture-third-access-secret'
+		);
+		$cas_db                = new CredentialUsageDatabase();
+		$cas_db->count         = '1';
+		$cas_db->update_result = 1;
+		$cas_db->rows          = array(
+			(object) array(
+				'type'    => '1',
+				'package' => 'acme/plugin-one.php',
+			),
+		);
+		$cas_lookup            = new InMemoryPublicRepositoryLookupProfileStore();
+		$cas_lookup->set( 'fixture', 'credential_backup' );
+		$cas_lookup->after_fresh_read = static function () use ( $cas_lookup ): void {
+			$cas_lookup->profiles['fixture'] = 'credential_concurrent';
+		};
+		$cas_interaction              = new CapturingProviderProfileInteraction();
+		$cas_dispatcher               = $this->dispatcher(
+			$this->createMock( Dashboard::class ),
+			$this->secrets,
+			$cas_interaction,
+			$cas_lookup,
+			usage_database: $cas_db
+		);
+		$_POST['ran_booster']         = array(
+			'action'                 => 'delete-access-profile',
+			'provider'               => 'fixture',
+			'id'                     => 'credential_backup',
+			'confirmed'              => '1',
+			'replacement_id'         => 'credential_third',
+			'transfer_public_lookup' => '1',
+		);
+		$cas_response                 = $cas_interaction->dispatch( $cas_dispatcher );
+		self::assertSame( 'success', $cas_response->kind );
+		self::assertSame( 'credential_concurrent', $cas_lookup->get( 'fixture' ) );
+		self::assertSame(
+			'Repository credential removed. 1 connected package now uses Third credential. Default public repository lookup had already changed in another request and was left unchanged.',
+			$cas_response->feedback_message
+		);
+
+		// Throwing lookup update AFTER delete commits still invalidates branch evidence once and returns a partial-outcome notice.
+		$this->secrets->save_credential(
+			'fixture',
+			'credential_fourth',
+			array(
+				'label'         => 'Fourth credential',
+				'kind'          => 'api-key',
+				'configuration' => array( 'tenant' => 'fourth' ),
+			),
+			'fixture-fourth-access-secret'
+		);
+		$throw_delete_db                = new CredentialUsageDatabase();
+		$throw_delete_db->count         = '1';
+		$throw_delete_db->update_result = 1;
+		$throw_delete_db->rows          = array(
+			(object) array(
+				'type'    => '1',
+				'package' => 'acme/plugin-one.php',
+			),
+		);
+		$throw_delete_lookup            = new InMemoryPublicRepositoryLookupProfileStore();
+		$throw_delete_lookup->set( 'fixture', 'credential_third' );
+		$throw_delete_lookup->before_write = static function (): void {
+			throw new \RuntimeException( 'Simulated delete lookup write failure.' );
+		};
+		$throw_delete_evidence             = $this->createMock( RepositoryBranchCheckEvidenceStore::class );
+		$throw_delete_evidence->expects( self::once() )->method( 'bump_profile_generation' )->with( 'fixture', 'credential_third' );
+		$throw_delete_evidence->expects( self::never() )->method( 'bump_provider_generation' );
+		$throw_delete_interaction = new CapturingProviderProfileInteraction();
+		$throw_delete_dispatcher  = $this->dispatcher(
+			$this->createMock( Dashboard::class ),
+			$this->secrets,
+			$throw_delete_interaction,
+			$throw_delete_lookup,
+			branch_check_evidence: $throw_delete_evidence,
+			usage_database: $throw_delete_db
+		);
+		$_POST['ran_booster']     = array(
+			'action'                 => 'delete-access-profile',
+			'provider'               => 'fixture',
+			'id'                     => 'credential_third',
+			'confirmed'              => '1',
+			'replacement_id'         => 'credential_fourth',
+			'transfer_public_lookup' => '1',
+		);
+		$throw_delete_response    = $throw_delete_interaction->dispatch( $throw_delete_dispatcher );
+		self::assertSame( 'success', $throw_delete_response->kind );
+		self::assertArrayNotHasKey( 'credential_third', $this->secrets->credential_profiles( 'fixture' ) );
+		self::assertSame(
+			'Repository credential removed. 1 connected package now uses Fourth credential. Default public repository lookup could not be updated and must be checked separately.',
+			$throw_delete_response->feedback_message
+		);
 	}
 
 	public function test_deleting_in_use_credential_validates_replacement_and_preserves_credential_on_failure(): void {

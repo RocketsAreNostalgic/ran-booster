@@ -19,6 +19,10 @@ final class CoreAdminInteractionFacade implements
 			'view'  => 'credentials',
 			'error' => 'ran-booster-access-profile-error',
 		),
+		'swap-access-profile'    => array(
+			'view'  => 'credentials',
+			'error' => 'ran-booster-swap-access-profile-error',
+		),
 		'delete-access-profile'  => array(
 			'view'  => 'credentials',
 			'error' => 'ran-booster-delete-access-profile-error',

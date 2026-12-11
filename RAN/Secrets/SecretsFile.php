@@ -317,18 +317,29 @@ class SecretsFile {
 		);
 	}
 
-	/** @param array<string, mixed> $metadata */
+	/**
+	 * Persist a provider credential record, optionally requiring an existing editable record.
+	 *
+	 * @param array<string, mixed> $metadata
+	 */
 	public function save_credential(
 		ProviderCode|string $provider,
 		?string $id,
 		array $metadata,
 		#[\SensitiveParameter] ?string $secret,
-		bool $submitted = false
+		bool $submitted = false,
+		bool $require_existing = false
 	): string {
 		$this->store->assert_available();
 		$provider_code = $this->documents->provider_value( $provider );
-		$id            = $this->documents->writable_id( $id, 'cred' );
-		$existing      = $this->file_document()[ self::CREDENTIALS ][ $provider_code ][ $id ] ?? null;
+		if ( $require_existing && null === $id ) {
+			throw new RuntimeException( 'The saved repository credential is no longer available to replace.' );
+		}
+		$id       = $this->documents->writable_id( $id, 'cred' );
+		$existing = $this->file_document()[ self::CREDENTIALS ][ $provider_code ][ $id ] ?? null;
+		if ( $require_existing && ! is_array( $existing ) ) {
+			throw new RuntimeException( 'The saved repository credential is no longer available to replace.' );
+		}
 		$retain_secret = null === $secret || '' === $secret;
 		if ( $retain_secret && is_array( $existing ) ) {
 			$secret = $existing['secret'];

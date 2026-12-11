@@ -1701,7 +1701,7 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringNotContainsString( 'ran-booster-credential-modal ran-booster-dialog', $modals );
 		self::assertStringNotContainsString( 'ran-booster-credential-modal__dialog ran-booster-dialog__surface', $modals );
 		self::assertStringNotContainsString( 'role="dialog"', $modals );
-		self::assertSame( 3, substr_count( $modals, 'data-dialog-footer' ) );
+		self::assertSame( 4, substr_count( $modals, 'data-dialog-footer' ) );
 		self::assertFileDoesNotExist( dirname( __DIR__, 2 ) . '/assets/ran-booster/70-credential-dialog.css' );
 		self::assertStringNotContainsString( '.ran-booster-credential-modal {', $provider_styles );
 		self::assertStringNotContainsString( 'box-shadow: var(--ran-booster-shadow-modal);', $provider_styles );
@@ -1903,7 +1903,7 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-repository-lookup', $picker_script );
 		self::assertStringNotContainsString( 'trapFocus(', $credential_script );
 		self::assertStringNotContainsString( "'ran-booster-repository-picker-open'", $credential_script );
-		self::assertSame( 3, substr_count( $credential_script, 'window.ranBoosterOpenDialog(button, form, {' ) );
+		self::assertSame( 4, substr_count( $credential_script, 'window.ranBoosterOpenDialog(button, form, {' ) );
 		self::assertStringContainsString( '.ran-booster-open-delete-credential-modal', $credential_script );
 		self::assertStringContainsString( 'populateDeleteCredentialModal(modal, button);', $credential_script );
 		self::assertStringContainsString( ': () => cancel,', $credential_script );

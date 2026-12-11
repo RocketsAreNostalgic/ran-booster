@@ -898,6 +898,13 @@ class Dashboard {
 		return $html;
 	}
 
+	/** Record a save-level refusal for a scoped General Settings HTMX response without mutating stored preferences. */
+	public function record_general_settings_failure( string $scope, string $message ): void {
+		$this->general_failed_scope     = $scope;
+		$this->general_save_level_error = true;
+		$this->general_feedback         = $message;
+	}
+
 	/** @return array<string,mixed> */
 	private function general_settings_data(): array {
 		$preferences = $this->general_preferences ?? new \RAN\Settings\GeneralPreferenceStore();

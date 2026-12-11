@@ -463,15 +463,15 @@ final class PackageStatusProjectionTest extends TestCase {
 
 		// 4. Branch row Package details renders Last recorded check from RepositoryBranchCheckEvidenceStore (#1474 reason) or "No check recorded", and Last activity shows deployment date.
 		self::assertStringContainsString( '<dt>Last recorded check</dt>', $html );
-		self::assertStringContainsString( '<time datetime="2026-07-20T12:30:00Z">2026-07-20 12:30:00</time> — The Git provider rejected the credential &quot;Deploy Token&quot;. Replace or update it.', $html );
+		self::assertStringContainsString( '<time datetime="2026-07-20T12:30:00Z">July 20, 2026 12:30 pm</time> — The Git provider rejected the credential &quot;Deploy Token&quot;. Replace or update it.', $html );
 		$visible_text = (string) preg_replace( '/<[^>]+>/', '', $html );
-		self::assertStringContainsString( '2026-07-20 12:30:00', $visible_text );
+		self::assertStringContainsString( 'July 20, 2026 12:30 pm', $visible_text );
 		self::assertDoesNotMatchRegularExpression( '/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/', $visible_text );
 		self::assertStringContainsString( 'No check recorded', $html );
-		self::assertStringContainsString( '<span>2026-07-19 00:00:05</span>', $html );
+		self::assertStringContainsString( '<span><time datetime="2026-07-19T00:00:05Z">July 19, 2026 12:00 am</time></span>', $html );
 
-		// 5. Releases row keeps its Last recorded check with timestamp and result.
-		self::assertStringContainsString( '2026-07-24 20:00:00', $html );
+		// 5. Releases row keeps its Last recorded check with site-formatted timestamp and exact UTC datetime attribute.
+		self::assertStringContainsString( '<time datetime="2026-07-24T20:00:00Z">July 24, 2026 8:00 pm</time>', $html );
 	}
 
 	public function test_branch_last_check_screens_unowned_credential_label_without_credential_authority(): void {
@@ -880,7 +880,7 @@ final class PackageStatusProjectionTest extends TestCase {
 			$loader
 		);
 		self::assertSame( array( 'alpha/alpha.php' ), $queried );
-		self::assertSame( '2026-11-29 16:12:03', $result['package_rows']['alpha/alpha.php']['branch_check']['checked_at'] ?? null );
+		self::assertSame( 'November 29, 2026 4:12 pm', $result['package_rows']['alpha/alpha.php']['branch_check']['checked_at'] ?? null );
 		self::assertSame( '2026-11-29T16:12:03Z', $result['package_rows']['alpha/alpha.php']['branch_check']['checked_at_datetime'] ?? null );
 	}
 
@@ -1883,6 +1883,139 @@ final class PackageStatusProjectionTest extends TestCase {
 			)
 		);
 		self::assertNull( $unknown_row['release_not_immutable_warning'] );
+	}
+
+	public function test_shared_time_helper_formats_past_times_in_site_timezone_and_delegates_visitor_retry_mode(): void {
+		$previous_timezone = $GLOBALS['ran_booster_test_timezone'] ?? null;
+		$previous_options  = $GLOBALS['ran_booster_storage_test_options'] ?? null;
+		try {
+			$GLOBALS['ran_booster_test_timezone']        = new \DateTimeZone( 'America/New_York' );
+			$GLOBALS['ran_booster_storage_test_options'] = array(
+				'date_format' => 'M j, Y',
+				'time_format' => 'H:i',
+			);
+
+			self::assertSame(
+				'<time datetime="2026-11-21T16:33:07Z">Nov 21, 2026 11:33</time>',
+				PackageStatusProjection::site_time_html( '2026-11-21T16:33:07Z' )
+			);
+			self::assertSame(
+				'<time class="ran-booster-overview-activity__time" datetime="2026-11-21T16:33:07Z">Nov 21, 2026 11:33</time>',
+				PackageStatusProjection::site_time_html( '2026-11-21 16:33:07', 'ran-booster-overview-activity__time' )
+			);
+			$epoch = ( new \DateTimeImmutable( '2026-11-21T16:33:07Z' ) )->getTimestamp();
+			self::assertSame(
+				'<time datetime="2026-11-21T16:33:07Z">Nov 21, 2026 11:33</time>',
+				PackageStatusProjection::site_time_html( $epoch )
+			);
+			self::assertSame(
+				'raw &lt;text&gt;',
+				PackageStatusProjection::site_time_html( 'raw <text>' )
+			);
+
+			$retry_html = PackageStatusProjection::visitor_retry_time_html(
+				array(
+					'provider' => 'GitHub',
+					'retry_at' => $epoch + 600,
+				),
+				$epoch
+			);
+			self::assertSame(
+				'<time datetime="2026-11-21T16:43:07Z" data-ran-booster-rate-limit="GitHub">GitHub is limiting lookups from this site. Try again in about 10 minutes.</time>',
+				$retry_html
+			);
+		} finally {
+			if ( null === $previous_timezone ) {
+				unset( $GLOBALS['ran_booster_test_timezone'] );
+			} else {
+				$GLOBALS['ran_booster_test_timezone'] = $previous_timezone;
+			}
+			if ( null === $previous_options ) {
+				unset( $GLOBALS['ran_booster_storage_test_options'] );
+			} else {
+				$GLOBALS['ran_booster_storage_test_options'] = $previous_options;
+			}
+		}
+	}
+
+	public function test_activity_and_overview_views_render_utc_timestamps_in_site_format_with_utc_datetime_attribute(): void {
+		$previous_timezone = $GLOBALS['ran_booster_test_timezone'] ?? null;
+		$previous_options  = $GLOBALS['ran_booster_storage_test_options'] ?? null;
+		try {
+			$GLOBALS['ran_booster_test_timezone']        = new \DateTimeZone( 'America/New_York' );
+			$GLOBALS['ran_booster_storage_test_options'] = array(
+				'date_format' => 'M j, Y',
+				'time_format' => 'H:i',
+			);
+
+			$overview_dashboard_section = 'activity';
+			$onboarding                 = array(
+				'activity_url' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity',
+				'activity'     => array(
+					'available' => true,
+					'records'   => array(
+						array(
+							'status'    => 'succeeded',
+							'sort_at'   => '2026-11-21 16:33:07',
+							'operation' => 'branch.check',
+						),
+					),
+				),
+			);
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/overview-dashboard.php';
+			$overview_html = (string) ob_get_clean();
+			self::assertStringContainsString(
+				'<time class="ran-booster-overview-activity__time" datetime="2026-11-21T16:33:07Z">Nov 21, 2026 11:33</time>',
+				$overview_html
+			);
+
+			$troubleshooting_base = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
+			$deployment_activity  = array(
+				'unavailable'           => false,
+				'items'                 => array(
+					array(
+						'id'                  => 11,
+						'activity_record_id'  => 11,
+						'record_source'       => 'deployment',
+						'state'               => 'succeeded',
+						'operation'           => 'deploy',
+						'package_type'        => 'plugin',
+						'package_slug'        => 'acme/acme.php',
+						'provider'            => 'gh',
+						'provider_label'      => 'GitHub',
+						'source'              => 'manual',
+						'correlation_id'      => 'corr-11',
+						'requested_ref'       => 'main',
+						'resolved_ref'        => 'abcdef1',
+						'created_at'          => '2026-11-21 16:33:07',
+						'mutation_started_at' => '2026-11-21 16:33:10',
+						'finished_at'         => '2026-11-21 16:34:07',
+						'resolved_at'         => '2026-11-21 17:00:00',
+						'resolved_by'         => 7,
+					),
+				),
+				'package_settings_urls' => array(),
+				'package_names'         => array(),
+			);
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+			$attempts_html = (string) ob_get_clean();
+			self::assertStringContainsString( '<time datetime="2026-11-21T16:33:07Z">Nov 21, 2026 11:33</time>', $attempts_html );
+			self::assertStringContainsString( '<time datetime="2026-11-21T16:34:07Z">Nov 21, 2026 11:34</time>', $attempts_html );
+			self::assertStringContainsString( 'Resolved <time datetime="2026-11-21T17:00:00Z">Nov 21, 2026 12:00</time> by user #7', $attempts_html );
+		} finally {
+			if ( null === $previous_timezone ) {
+				unset( $GLOBALS['ran_booster_test_timezone'] );
+			} else {
+				$GLOBALS['ran_booster_test_timezone'] = $previous_timezone;
+			}
+			if ( null === $previous_options ) {
+				unset( $GLOBALS['ran_booster_storage_test_options'] );
+			} else {
+				$GLOBALS['ran_booster_storage_test_options'] = $previous_options;
+			}
+		}
 	}
 }
 

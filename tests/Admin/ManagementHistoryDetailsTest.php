@@ -43,7 +43,7 @@ final class ManagementHistoryDetailsTest extends TestCase {
 			$html = $this->render( $this->details( '2026-12-06T22:00:00Z' ), 1, 0, 0, 'automatic' );
 
 			self::assertStringContainsString( '<time datetime="2026-12-06T22:00:00Z">December 6, 2026 10:00 pm</time>', $html );
-			self::assertStringContainsString( 'Signed delivery received; last verified on December 6, 2026 10:00 pm.', $html );
+			self::assertStringContainsString( 'Signed delivery received; last verified on <time datetime="2026-12-06T22:00:00Z">December 6, 2026 10:00 pm</time>.', $html );
 			self::assertStringContainsString( '>Active</span>', $html );
 			self::assertStringContainsString( '1 of 1 set to Automatic', $html );
 			self::assertStringNotContainsString( '>Never<', $html );

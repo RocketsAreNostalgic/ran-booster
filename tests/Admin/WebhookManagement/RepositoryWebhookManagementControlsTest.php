@@ -189,7 +189,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		$active_html = (string) ob_get_clean();
 
 		self::assertStringContainsString( '>Active</span>', $active_html );
-		self::assertStringContainsString( 'Signed delivery received; last verified on 2026-09-05T12:00:05Z.', $active_html );
+		self::assertStringContainsString( 'Signed delivery received; last verified on <time datetime="2026-09-05T12:00:05Z">2026-09-05T12:00:05Z</time>.', $active_html );
 		self::assertStringContainsString( 'data-ran-booster-manual-setup-source', $active_html );
 		self::assertStringContainsString( 'hide-if-js', $active_html );
 		self::assertMatchesRegularExpression( '/<button[^>]*class="[^"]*hide-if-no-js[^"]*"[^>]*data-ran-booster-manual-setup-open[^>]*aria-disabled="false"[^>]*>Manual setup<\/button>/', $active_html );

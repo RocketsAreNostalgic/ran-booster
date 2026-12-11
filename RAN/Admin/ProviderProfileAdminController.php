@@ -102,8 +102,8 @@ class ProviderProfileAdminController {
 	}
 	/** @param array<string, mixed> $request Untrusted request fields, validated before use. */
 	public function manage_credential_profiles( array $request ): void {
-		$this->authorize( 'ran-booster-save-secrets' );
-		$action              = is_string( $request['action'] ?? null ) ? $request['action'] : '';
+		$action = is_string( $request['action'] ?? null ) ? $request['action'] : '';
+		$this->authorize( 'ran-booster-save-secrets', self::PROFILE_ERROR_REGIONS[ $action ] ?? null );
 		$interaction_request = null;
 		$rotated_webhook     = null;
 		$saved_credential_id = null;
@@ -181,7 +181,14 @@ class ProviderProfileAdminController {
 
 	/** @param array<string, mixed> $request Untrusted request fields, validated before use. */
 	public function manage_credential_validation( array $request, bool $htmx_request ): void {
-		$this->authorize( 'ran-booster-save-secrets' );
+		$validation_id = $this->validation_error_credential_id( $request );
+		$this->authorize(
+			'ran-booster-save-secrets',
+			null !== $validation_id ? 'ran-booster-credential-validation-error-' . $validation_id : null,
+			null !== $validation_id
+				? fn ( string $message ): never => $this->respond_to_htmx_credential_validation_expired( $validation_id, $message )
+				: null
+		);
 		$provider = null;
 		$id       = null;
 		$message  = null;
@@ -388,7 +395,7 @@ class ProviderProfileAdminController {
 
 	/** @param array<string, mixed> $request Untrusted request fields, validated before use. */
 	public function manage_public_lookup_profile( array $request, bool $htmx_request ): void {
-		$this->authorize( 'ran-booster-save-public-lookup-profile' );
+		$this->authorize( 'ran-booster-save-public-lookup-profile', 'ran-booster-public-lookup-profile-error' );
 		$provider = null;
 		$message  = null;
 		$error    = null;
@@ -887,15 +894,44 @@ class ProviderProfileAdminController {
 		}
 		return __( 'Webhook secret removed.', 'ran-booster' );
 	}
-	/** Using, validating or changing a credential needs the same secret authority as the storage actions. */
-	private function authorize( string $nonce ): void {
+	/**
+	 * Using, validating or changing a credential needs the same secret authority as the storage actions.
+	 *
+	 * @param string                         $nonce           Expected nonce action.
+	 * @param string|null                    $error_region_id Explicit error-region element id to retarget on HTMX expiry.
+	 * @param (callable(string): never)|null $on_expired      Optional custom HTMX expired-session responder.
+	 */
+	private function authorize( string $nonce, ?string $error_region_id = null, ?callable $on_expired = null ): void {
 		if ( ! CredentialAuthority::held() ) {
 			$message = 'ran-booster-save-public-lookup-profile' === $nonce
 				? esc_html__( 'You do not have sufficient permissions to manage Booster Git provider settings.', 'ran-booster' )
 				: esc_html__( 'You do not have sufficient permissions to manage Booster credentials.', 'ran-booster' );
 			wp_die( $message ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Both closed branches are escaped immediately above.
 		}
+		\RAN\Admin\Component\NonceField::assert_htmx_nonce(
+			$nonce,
+			'_wpnonce',
+			$error_region_id,
+			$on_expired ?? fn ( string $message ): never => $this->respond_to_htmx_error( 422, $message, $error_region_id )
+		);
 		check_admin_referer( $nonce );
+	}
+
+	/** @param array<string, mixed> $request Untrusted request fields. */
+	private function validation_error_credential_id( array $request ): ?string {
+		$target = $_SERVER['HTTP_HX_TARGET'] ?? null;
+		if ( is_string( $target ) && 1 === preg_match( '/\Aran-booster-credential-validation-error-([A-Za-z0-9_-]{3,64})\z/D', trim( $target ), $matches ) ) {
+			return $matches[1];
+		}
+		$raw = $request['id'] ?? null;
+		if ( is_string( $raw ) ) {
+			$trimmed = trim( wp_unslash( $raw ) );
+			if ( 1 === preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/D', $trimmed ) ) {
+				return $trimmed;
+			}
+		}
+
+		return null;
 	}
 	/** @param array<string, mixed> $request Untrusted request fields, validated before use. */
 	private function profile_id( array $request ): ?string {
@@ -1295,6 +1331,15 @@ class ProviderProfileAdminController {
 		require dirname( __DIR__, 2 ) . '/views/provider-credential-health-label.php';
 		exit;
 	}
+	protected function respond_to_htmx_credential_validation_expired( string $credential_id, string $error ): never {
+		$this->emit_htmx_status( 422 );
+		$credential_health_id          = $credential_id;
+		$credential_validation_message = null;
+		$credential_validation_error   = $error;
+		require dirname( __DIR__, 2 ) . '/views/provider-credential-health.php';
+		$this->terminate_htmx_response();
+	}
+
 	protected function respond_to_htmx_error( int $status, string $message, ?string $error_region_id = null ): never {
 		$this->emit_htmx_status( $status );
 		if ( is_string( $error_region_id ) && 1 === preg_match( '/\A[A-Za-z][A-Za-z0-9_-]*\z/D', $error_region_id ) ) {

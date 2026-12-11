@@ -1717,7 +1717,10 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		$older_check = (string) ob_get_clean();
 
 		self::assertMatchesRegularExpression( '/<li class="ran-booster-readiness-item is-warning">\s*<svg class="ran-booster-status-icon [^"]*"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Saved repository<\/strong>/s', $older_check );
-		self::assertStringContainsString( 'Last update attempt: 2026-10-25 01:15:00.', $older_check );
+		self::assertStringContainsString(
+			'Last update attempt: ' . \RAN\Admin\PackageStatusProjection::format_site_datetime( '2026-10-25 01:15:00' ) . '.',
+			$older_check
+		);
 	}
 
 	public function test_anonymous_public_not_found_avoids_naming_a_selected_credential_and_invalid_checked_at_is_omitted(): void {

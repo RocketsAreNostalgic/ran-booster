@@ -14,6 +14,9 @@ namespace RAN\Admin\Component;
  */
 final class NonceField {
 
+	/** @var (\Closure(string, ?string): never)|null */
+	private static ?\Closure $htmx_expired_responder = null;
+
 	/**
 	 * Prints the nonce field and referer field for an action, without an id.
 	 *
@@ -25,5 +28,113 @@ final class NonceField {
 		$field = (string) ob_get_clean();
 
 		echo str_replace( ' id="_wpnonce"', '', $field ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Markup produced and escaped by wp_nonce_field().
+	}
+
+	/**
+	 * Verify an enhanced (HTMX) request's admin nonce before WordPress's
+	 * check_admin_referer() would terminate with wp_nonce_ays().
+	 *
+	 * Non-HTMX requests return immediately so core's check_admin_referer()
+	 * preserves native no-JS behaviour.
+	 *
+	 * @param string                         $action          Expected nonce action.
+	 * @param string                         $query_arg       Request key carrying the nonce.
+	 * @param string|null                    $error_region_id Explicit error-region element id to retarget on expiry.
+	 * @param (callable(string): never)|null $on_expired      Optional custom HTMX expired-session responder.
+	 */
+	public static function assert_htmx_nonce(
+		string $action,
+		string $query_arg = '_wpnonce',
+		?string $error_region_id = null,
+		?callable $on_expired = null
+	): void {
+		$header = $_SERVER['HTTP_HX_REQUEST'] ?? null;
+		if ( ! is_string( $header ) || 'true' !== strtolower( trim( $header ) ) ) {
+			return;
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing -- Booster-side nonce check ahead of check_admin_referer().
+		$raw   = $_POST[ $query_arg ] ?? $_REQUEST[ $query_arg ] ?? null;
+		$nonce = is_string( $raw )
+			? ( function_exists( 'wp_unslash' ) ? (string) \wp_unslash( $raw ) : stripslashes( $raw ) )
+			: '';
+		if ( '' !== $nonce && function_exists( 'wp_verify_nonce' ) && false !== \wp_verify_nonce( $nonce, $action ) ) {
+			return;
+		}
+
+		$message = __( 'Your session expired. Reload the page and try again.', 'ran-booster' );
+		if ( null !== $on_expired ) {
+			$on_expired( $message );
+		}
+		if ( null !== self::$htmx_expired_responder ) {
+			( self::$htmx_expired_responder )( $message, $error_region_id );
+		}
+
+		self::respond_htmx_expired( $message, $error_region_id );
+	}
+
+	/**
+	 * Run a callback with a scoped HTMX expired-nonce responder, restoring the previous responder afterwards.
+	 *
+	 * @template T
+	 * @param callable(string, ?string): never $responder
+	 * @param callable(): T                    $callback
+	 * @return T
+	 */
+	public static function with_htmx_expired_responder( callable $responder, callable $callback ): mixed {
+		$previous                     = self::$htmx_expired_responder;
+		self::$htmx_expired_responder = \Closure::fromCallable( $responder );
+		try {
+			return $callback();
+		} finally {
+			self::$htmx_expired_responder = $previous;
+		}
+	}
+
+	/**
+	 * Emit a scoped HTMX refusal response that ran-booster-enhanced-mutations.js
+	 * displays via its server-message branch instead of the generic fallback.
+	 *
+	 * @param string                                $message         Translated refusal text.
+	 * @param string|null                           $error_region_id Explicit error-region element id, if known.
+	 * @param (callable(int): void)|null            $emit_status     Optional HTTP status emitter.
+	 * @param (callable(string, string): void)|null $emit_header     Optional HTTP header emitter.
+	 * @param (callable(): never)|null              $terminate       Optional request terminator.
+	 */
+	public static function respond_htmx_expired(
+		string $message,
+		?string $error_region_id = null,
+		?callable $emit_status = null,
+		?callable $emit_header = null,
+		?callable $terminate = null
+	): never {
+		if ( null === $emit_status && null === $emit_header && null === $terminate && null !== self::$htmx_expired_responder ) {
+			( self::$htmx_expired_responder )( $message, $error_region_id );
+		}
+
+		$status_fn = $emit_status ?? static function ( int $status ): void {
+			status_header( $status );
+		};
+		$header_fn = $emit_header ?? static function ( string $name, string $value ): void {
+			header( $name . ': ' . $value );
+		};
+		$end_fn    = $terminate ?? static function (): never {
+			exit;
+		};
+
+		$status_fn( 422 );
+		if ( is_string( $error_region_id ) && 1 === preg_match( '/\A[A-Za-z][A-Za-z0-9_-]*\z/D', $error_region_id ) ) {
+			$header_fn( 'HX-Retarget', '#' . $error_region_id );
+			$header_fn( 'HX-Reselect', 'unset' );
+			$header_fn( 'HX-Reswap', 'outerHTML' );
+			echo self::expired_notice_markup( $error_region_id, $message ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- expired_notice_markup() escapes every value.
+			$end_fn();
+		}
+
+		$header_fn( 'HX-Reswap', 'none' );
+		$end_fn();
+	}
+
+	public static function expired_notice_markup( string $error_region_id, string $message ): string {
+		return '<div id="' . esc_attr( $error_region_id ) . '" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global" role="alert" tabindex="-1"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary>' . esc_html( $message ) . '</p></div>' . NoticeIcon::markup( 'error' ) . '</div>';
 	}
 }

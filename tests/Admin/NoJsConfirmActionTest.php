@@ -89,10 +89,11 @@ final class NoJsConfirmActionTest extends TestCase {
 						'total'     => 1,
 						'packages'  => array(
 							array(
-								'type'       => 'plugin',
-								'identifier' => 'acme/plugin.php',
-								'installed'  => true,
-								'edit_url'   => 'admin.php?page=ran-booster-plugins&package=acme%2Fplugin.php',
+								'type'         => 'plugin',
+								'identifier'   => 'acme/plugin.php',
+								'display_name' => 'Acme Plugin',
+								'installed'    => true,
+								'edit_url'     => 'admin.php?page=ran-booster-plugins&package=acme%2Fplugin.php',
 							),
 						),
 					),
@@ -114,7 +115,7 @@ final class NoJsConfirmActionTest extends TestCase {
 		);
 		$xpath = $this->xpath( $this->render_confirm( $in_use, false, true ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[@data-ran-booster-confirm-submit][@disabled])' ) );
-		self::assertSame( 'Plugin: acme/plugin.php', trim( (string) $xpath->evaluate( 'string(//a[contains(@class, "ran-booster-delete-credential-package-link")])' ) ) );
+		self::assertSame( 'Acme Plugin', trim( (string) $xpath->evaluate( 'string(//a[contains(@class, "ran-booster-delete-credential-package-link")])' ) ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="' . ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT . '"])' ) );
 
 		$unverifiable = $this->project_confirm_action(
@@ -159,19 +160,27 @@ final class NoJsConfirmActionTest extends TestCase {
 					'public_lookup_default' => false,
 					'usage'                 => array(
 						'available' => true,
-						'total'     => 2,
+						'total'     => 3,
 						'packages'  => array(
 							array(
-								'type'       => 'plugin',
-								'identifier' => 'acme/plugin.php',
-								'installed'  => true,
-								'edit_url'   => 'admin.php?page=ran-booster-plugins&package=acme%2Fplugin.php',
+								'type'         => 'plugin',
+								'identifier'   => 'acme/plugin.php',
+								'display_name' => 'Acme Plugin',
+								'installed'    => true,
+								'edit_url'     => 'admin.php?page=ran-booster-plugins&package=acme%2Fplugin.php',
+							),
+							array(
+								'type'         => 'theme',
+								'identifier'   => 'acme-theme',
+								'display_name' => 'Acme Theme',
+								'installed'    => true,
+								'edit_url'     => 'admin.php?page=ran-booster-themes&package=acme-theme',
 							),
 							array(
 								'type'       => 'theme',
-								'identifier' => 'acme-theme',
-								'installed'  => true,
-								'edit_url'   => 'admin.php?page=ran-booster-themes&package=acme-theme',
+								'identifier' => 'missing-theme',
+								'installed'  => false,
+								'edit_url'   => null,
 							),
 						),
 					),
@@ -192,7 +201,11 @@ final class NoJsConfirmActionTest extends TestCase {
 
 		self::assertNotNull( $confirm );
 		self::assertTrue( $confirm['can_confirm'] );
-		self::assertContains( 'This credential is used by 2 managed packages.', $confirm['descriptions'] );
+		self::assertContains( 'This credential is used by 3 managed packages.', $confirm['descriptions'] );
+		$confirm_xpath = $this->xpath( $this->render_confirm( $confirm, false, true ) );
+		self::assertSame( 'Acme Plugin', trim( (string) $confirm_xpath->evaluate( 'string((//a[contains(@class, "ran-booster-delete-credential-package-link")])[1])' ) ) );
+		self::assertSame( 'Acme Theme', trim( (string) $confirm_xpath->evaluate( 'string((//a[contains(@class, "ran-booster-delete-credential-package-link")])[2])' ) ) );
+		self::assertSame( 'missing-theme (not installed)', trim( (string) $confirm_xpath->evaluate( 'string(//span[contains(@class, "ran-booster-delete-credential-package-link--unavailable")])' ) ) );
 		self::assertSame(
 			array(
 				array(

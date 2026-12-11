@@ -231,6 +231,7 @@ final class OperatorActionDispatcherTest extends TestCase {
 		$dashboard = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::never() )->method( 'add_failure_message' );
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$_POST['_wpnonce']          = wp_create_nonce( 'ran-booster-manage-debug-capture' );
 		$_POST['ran_booster']       = array(
 			'action'    => 'manage-debug-capture',
 			'operation' => 'start',
@@ -254,6 +255,7 @@ final class OperatorActionDispatcherTest extends TestCase {
 		$dashboard = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::never() )->method( 'add_failure_message' );
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$_POST['_wpnonce']          = wp_create_nonce( 'ran-booster-manage-debug-capture' );
 		$_POST['ran_booster']       = array(
 			'action'    => 'manage-debug-capture',
 			'operation' => 'stop',
@@ -275,6 +277,7 @@ final class OperatorActionDispatcherTest extends TestCase {
 		$dashboard = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::never() )->method( 'add_failure_message' );
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$_POST['_wpnonce']          = wp_create_nonce( 'ran-booster-manage-debug-capture' );
 		$_POST['ran_booster']       = array(
 			'action'    => 'manage-debug-capture',
 			'operation' => 'start',
@@ -304,6 +307,7 @@ final class OperatorActionDispatcherTest extends TestCase {
 			);
 		$dashboard->expects( self::once() )->method( 'troubleshooting_succeeded' )->willReturn( true );
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$_POST['_wpnonce']          = wp_create_nonce( 'ran-booster-run-troubleshooting' );
 		$_POST['ran_booster']       = array(
 			'action'   => 'run-troubleshooting',
 			'provider' => 'gh',
@@ -330,6 +334,7 @@ final class OperatorActionDispatcherTest extends TestCase {
 			);
 		$dashboard->expects( self::once() )->method( 'troubleshooting_succeeded' )->willReturn( false );
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$_POST['_wpnonce']          = wp_create_nonce( 'ran-booster-run-troubleshooting' );
 		$_POST['ran_booster']       = array(
 			'action'   => 'run-troubleshooting',
 			'provider' => 'gh',
@@ -340,6 +345,105 @@ final class OperatorActionDispatcherTest extends TestCase {
 			self::fail( 'An HTMX diagnostics response must end after rendering its bounded region.' );
 		} catch ( HtmxDiagnosticsResponse $response ) {
 			self::assertFalse( $response->succeeded );
+		}
+	}
+
+	public function test_htmx_expired_nonce_and_capability_refusal_for_dispatcher_and_deployment_actions(): void {
+		// Direct check of the shared HTMX expired-nonce responder format read by ran-booster-enhanced-mutations.js.
+		$status  = null;
+		$headers = array();
+		$markup  = '';
+		ob_start();
+		try {
+			\RAN\Admin\Component\NonceField::respond_htmx_expired(
+				'Your session expired. Reload the page and try again.',
+				'ran-booster-debug-capture-error',
+				static function ( int $code ) use ( &$status ): void {
+					$status = $code;
+				},
+				static function ( string $name, string $value ) use ( &$headers ): void {
+					$headers[ $name ] = $value;
+				},
+				static function (): never {
+					throw new \RuntimeException( 'EXPIRED_SENT' );
+				}
+			);
+		} catch ( \RuntimeException $sent ) {
+			self::assertSame( 'EXPIRED_SENT', $sent->getMessage() );
+		} finally {
+			$markup = (string) ob_get_clean();
+		}
+		self::assertSame( 422, $status );
+		self::assertSame(
+			array(
+				'HX-Retarget' => '#ran-booster-debug-capture-error',
+				'HX-Reselect' => 'unset',
+				'HX-Reswap'   => 'outerHTML',
+			),
+			$headers
+		);
+		self::assertStringContainsString( 'id="ran-booster-debug-capture-error"', $markup );
+		self::assertStringContainsString( 'data-ran-booster-admin-mutation-error', $markup );
+		self::assertStringContainsString( '<p data-ran-booster-ui-notice-primary>Your session expired. Reload the page and try again.</p>', $markup );
+
+		// Expired nonce over HTMX across Dispatcher (debug capture, troubleshooting) and DeploymentAdminController.
+		foreach ( array(
+			array(
+				'request' => array(
+					'action'    => 'manage-debug-capture',
+					'operation' => 'start',
+				),
+				'region'  => 'ran-booster-debug-capture-error',
+			),
+			array(
+				'request' => array(
+					'action'   => 'run-troubleshooting',
+					'provider' => 'gh',
+				),
+				'region'  => 'ran-booster-troubleshooting-diagnostics-error',
+			),
+			array(
+				'request' => array(
+					'action' => 'request-deployment-runner',
+				),
+				'region'  => 'ran-booster-package-mutation-error',
+			),
+		) as $case ) {
+			$_SERVER['HTTP_HX_REQUEST']               = 'true';
+			$_POST['_wpnonce']                        = 'expired-nonce';
+			$_POST['ran_booster']                     = $case['request'];
+			$GLOBALS['ran_booster_test_capabilities'] = array();
+			$GLOBALS['ran_booster_test_nonce_checks'] = array();
+			$captured                                 = null;
+			try {
+				\RAN\Admin\Component\NonceField::with_htmx_expired_responder(
+					static function ( string $message, ?string $region ) use ( &$captured ): never {
+						$captured = array( $message, $region );
+						throw new \RuntimeException( 'EXPIRED_INTERCEPTED' );
+					},
+					function (): void {
+						$this->dispatcher( $this->createStub( Dashboard::class ), $this->capture() )->dispatch_post_requests();
+					}
+				);
+				self::fail( 'An expired HTMX nonce must terminate via the shared expired-session responder.' );
+			} catch ( \RuntimeException $intercepted ) {
+				self::assertSame( 'EXPIRED_INTERCEPTED', $intercepted->getMessage() );
+			}
+			self::assertSame(
+				array( 'Your session expired. Reload the page and try again.', $case['region'] ),
+				$captured
+			);
+			self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'] );
+
+			// Capability failure over HTMX keeps its permission denial and never shows the expired-session message.
+			$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
+			try {
+				$this->dispatcher( $this->createStub( Dashboard::class ), $this->capture() )->dispatch_post_requests();
+				self::fail( 'A capability failure must terminate before nonce verification.' );
+			} catch ( \RuntimeException $denied ) {
+				self::assertStringNotContainsString( 'Your session expired', $denied->getMessage() );
+				self::assertStringContainsString( 'do not have sufficient permissions', $denied->getMessage() );
+			}
 		}
 	}
 

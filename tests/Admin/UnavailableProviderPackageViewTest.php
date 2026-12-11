@@ -409,7 +409,7 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 		self::assertStringContainsString( 'Last activity', $html );
 		self::assertStringContainsString( '>Failed</span>', $html );
 		self::assertStringNotContainsString( str_repeat( 'a', 40 ), $html );
-		self::assertStringContainsString( '2026-07-19 00:00:00', $html );
+		self::assertStringContainsString( '<time datetime="2026-07-19T00:00:00Z">July 19, 2026 12:00 am</time>', $html );
 		self::assertSame( 1, substr_count( $html, 'View details' ) );
 		self::assertStringNotContainsString( 'button-update-package"  disabled="disabled"', $html );
 	}

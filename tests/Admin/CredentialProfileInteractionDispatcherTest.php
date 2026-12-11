@@ -84,7 +84,9 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		parent::setUp();
 
 		$_GET                      = array();
-		$_POST                     = array();
+		$_POST                     = array(
+			'_wpnonce' => wp_create_nonce( 'ran-booster-save-secrets' ),
+		);
 		$_SERVER['REQUEST_METHOD'] = 'POST';
 		$GLOBALS['ran_booster_test_capability_checks'] = array();
 		$GLOBALS['ran_booster_test_nonce_checks']      = array();
@@ -376,6 +378,136 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			: 'ran-booster-save-secrets';
 		self::assertSame( array( 'manage_options', 'activate_plugins' ), $GLOBALS['ran_booster_test_capability_checks'] );
 		self::assertSame( array( $expected_nonce ), $GLOBALS['ran_booster_test_nonce_checks'] );
+	}
+
+	public function test_htmx_expired_nonce_names_expired_session_while_capability_failure_keeps_permission_denial(): void {
+		$secrets = $this->createMock( SecretsFile::class );
+		$secrets->expects( self::never() )->method( 'credential_profiles' );
+		$secrets->expects( self::never() )->method( 'save_credential' );
+		$dashboard = $this->createMock( Dashboard::class );
+
+		foreach ( array(
+			array(
+				'action'   => 'save-access-profile',
+				'expected' => 'ran-booster-access-profile-error',
+			),
+			array(
+				'action'   => 'save-public-lookup-profile',
+				'expected' => 'ran-booster-public-lookup-profile-error',
+			),
+			array(
+				'action'   => 'validate-access-profile',
+				'expected' => 'ran-booster-credential-validation-error-credential_existing',
+			),
+		) as $case ) {
+			$_SERVER['HTTP_HX_REQUEST']               = 'true';
+			$_POST['_wpnonce']                        = 'expired-nonce';
+			$_POST['ran_booster']                     = array(
+				'action'   => $case['action'],
+				'provider' => 'fixture',
+				'id'       => 'credential_existing',
+			);
+			$GLOBALS['ran_booster_test_nonce_checks'] = array();
+			$GLOBALS['ran_booster_test_capabilities'] = array();
+			/** @var \ArrayObject<string, mixed> $captured */
+			$captured   = new \ArrayObject();
+			$controller = new class(
+				$dashboard,
+				$this->providers,
+				$secrets,
+				new ManagedPackageWebhookAuthorityResolver(
+					new class() extends PluginRepository { public function __construct() {} },
+					new class() extends ThemeRepository { public function __construct() {} }
+				),
+				$this->updater_lock,
+				new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_ran_booster_packages', $this->createStub( Database::class ) ),
+				new InMemoryPublicRepositoryLookupProfileStore(),
+				new InMemoryCredentialExpiryObservationStore(),
+				$captured
+			) extends ProviderProfileAdminController {
+				/** @param \ArrayObject<string, mixed> $captured */
+				public function __construct(
+					Dashboard $dashboard,
+					ProviderRegistry $providers,
+					SecretsFile $secrets,
+					ManagedPackageWebhookAuthorityResolver $webhook_authority,
+					WordPressUpdaterLock $updater_lock,
+					CredentialUsageReader $credential_usage,
+					\RAN\Admin\PublicRepositoryLookupProfileStore $public_lookup_profiles,
+					\RAN\Admin\CredentialExpiryObservationStore $expiry_observations,
+					private readonly \ArrayObject $captured
+				) {
+					parent::__construct(
+						$dashboard,
+						$providers,
+						$secrets,
+						$webhook_authority,
+						$updater_lock,
+						$credential_usage,
+						$public_lookup_profiles,
+						$expiry_observations
+					);
+				}
+
+				protected function emit_htmx_status( int $status ): void {
+					$this->captured['status'] = $status;
+				}
+
+				protected function emit_htmx_header( string $name, string $value ): void {
+					$this->captured[ $name ] = $value;
+				}
+
+				protected function terminate_htmx_response(): never {
+					throw new \RuntimeException( 'HTMX_EXPIRED_TERMINATED' );
+				}
+			};
+
+			$invoke = static function () use ( $controller, $case ): void {
+				$payload = array(
+					'action'   => $case['action'],
+					'provider' => 'fixture',
+					'id'       => 'credential_existing',
+				);
+				if ( 'save-public-lookup-profile' === $case['action'] ) {
+					$controller->manage_public_lookup_profile( $payload, true );
+				} elseif ( 'validate-access-profile' === $case['action'] ) {
+					$controller->manage_credential_validation( $payload, true );
+				} else {
+					$controller->manage_credential_profiles( $payload );
+				}
+			};
+
+			$body = '';
+			ob_start();
+			try {
+				$invoke();
+				self::fail( 'An expired HTMX nonce must terminate with a scoped refusal.' );
+			} catch ( \RuntimeException $terminated ) {
+				self::assertSame( 'HTMX_EXPIRED_TERMINATED', $terminated->getMessage() );
+			} finally {
+				$body = (string) ob_get_clean();
+			}
+
+			self::assertSame( 422, $captured['status'] ?? null );
+			self::assertStringContainsString( 'id="' . $case['expected'] . '"', $body );
+			self::assertStringContainsString( 'Your session expired. Reload the page and try again.', $body );
+			self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'] );
+			if ( 'validate-access-profile' !== $case['action'] ) {
+				self::assertSame( '#' . $case['expected'], $captured['HX-Retarget'] ?? null );
+				self::assertSame( 'unset', $captured['HX-Reselect'] ?? null );
+				self::assertSame( 'outerHTML', $captured['HX-Reswap'] ?? null );
+			}
+
+			// A capability failure over HTMX keeps its permission denial and never claims an expired session.
+			$GLOBALS['ran_booster_test_capabilities'] = array( 'activate_plugins' => false );
+			try {
+				$invoke();
+				self::fail( 'A capability failure must terminate before the nonce check.' );
+			} catch ( \RuntimeException $denied ) {
+				self::assertStringNotContainsString( 'Your session expired', $denied->getMessage() );
+				self::assertStringContainsString( 'do not have sufficient permissions', $denied->getMessage() );
+			}
+		}
 	}
 
 	/**

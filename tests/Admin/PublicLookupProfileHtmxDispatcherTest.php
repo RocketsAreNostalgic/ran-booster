@@ -53,7 +53,9 @@ final class PublicLookupProfileHtmxDispatcherTest extends TestCase {
 				return str_starts_with( $query, 'SELECT ' ) ? '1' : '0';
 			}
 		};
-		$_POST                     = array();
+		$_POST                     = array(
+			'_wpnonce' => wp_create_nonce( 'ran-booster-save-public-lookup-profile' ),
+		);
 		$_SERVER['REQUEST_METHOD'] = 'POST';
 		$GLOBALS['ran_booster_test_capability_checks'] = array();
 		$GLOBALS['ran_booster_test_nonce_checks']      = array();

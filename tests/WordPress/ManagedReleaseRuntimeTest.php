@@ -479,7 +479,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		self::assertNull( $registrar->target( 'theme', 'example-theme' ) );
 		self::assertSame( 'repository_read_failed', $registrar->failure_code( 'plugin', 'unavailable/unavailable.php' ) );
 		self::assertSame( 'repository_release_owner_exists', $registrar->failure_code( 'theme', 'example-theme' ) );
-		self::assertCount( 12, $GLOBALS['ran_booster_runtime_actions'] );
+		self::assertCount( 14, $GLOBALS['ran_booster_runtime_actions'] );
 		self::assertSame(
 			array(
 				'ran_wp_release_updater_check_started_v1',
@@ -493,6 +493,8 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 				'upgrader_pre_install',
 				'site_transient_update_plugins',
 				'site_transient_update_themes',
+				'auto_update_plugin',
+				'auto_update_theme',
 				'upgrader_process_complete',
 			),
 			array_column( $GLOBALS['ran_booster_runtime_actions'], 'hook' )

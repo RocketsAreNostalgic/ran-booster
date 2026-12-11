@@ -12,18 +12,25 @@ defined( 'WPINC' ) || die;
 
 $provider_unavailable       = isset( $provider_unavailable ) && true === $provider_unavailable;
 $repository_changed_blocked = true === ( $branch_repository_changed_blocked ?? false );
+$working_copy_blocked       = true === ( $package_working_copy ?? false );
 $repository_changed_notice  = $repository_changed_blocked && isset( $branch_repository_changed_notice_id ) && is_string( $branch_repository_changed_notice_id )
 	? trim( $branch_repository_changed_notice_id )
 	: '';
-$reinstall_capable          = $package_mutation_available && ! $repository_changed_blocked;
+$working_copy_notice        = $working_copy_blocked && isset( $working_copy_reason_id ) && is_string( $working_copy_reason_id )
+	? trim( $working_copy_reason_id )
+	: '';
+$reinstall_capable          = $package_mutation_available && ! $repository_changed_blocked && ! $working_copy_blocked;
 $reinstall_available        = $reinstall_capable
 	&& \RAN\Deployment\DeploymentPolicy::DISABLED->value !== $deployment_policy;
 $reinstall_reason           = match ( true ) {
 	$repository_changed_blocked => __( 'The repository changed identity.', 'ran-booster' ),
+	$working_copy_blocked       => \RAN\Admin\PackagePagePresenter::working_copy_disabled_reason(),
 	$provider_unavailable       => __( 'Restore the Git provider before reinstalling.', 'ran-booster' ),
 	default                     => __( 'Set Updates to Manual or Automatic before reinstalling.', 'ran-booster' ),
 };
-$reinstall_describedby     = '' !== $repository_changed_notice ? $repository_changed_notice : 'ran-booster-reinstall-reason';
+$reinstall_describedby     = '' !== $repository_changed_notice
+	? $repository_changed_notice
+	: ( '' !== $working_copy_notice ? $working_copy_notice : 'ran-booster-reinstall-reason' );
 $reinstall_branch          = isset( $saved_branch_value ) && is_string( $saved_branch_value ) && '' !== trim( $saved_branch_value )
 	? trim( $saved_branch_value )
 	: ( isset( $package ) && $package instanceof \RAN\Package && '' !== trim( (string) $package->get_branch() )
@@ -57,6 +64,9 @@ $reinstall_confirm_context = \RAN\Admin\PackagePagePresenter::reinstall_confirm_
 	<?php } ?>
 	<?php if ( $repository_changed_blocked ) { ?>
 	data-ran-booster-repository-changed="1"
+	<?php } ?>
+	<?php if ( $working_copy_blocked ) { ?>
+	data-ran-booster-working-copy="1"
 	<?php } ?>
 	data-ran-booster-update-button
 	data-ran-booster-settings-reinstall

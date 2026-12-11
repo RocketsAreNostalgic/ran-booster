@@ -6186,4 +6186,69 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		);
 		self::assertStringNotContainsString( 'Older releases need Updates set to Manual.', (string) ob_get_clean() );
 	}
+
+	public function test_working_copy_disables_review_and_switches_while_keeping_check_now_enabled(): void {
+		$display  = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
+		$reason   = \RAN\Admin\PackagePagePresenter::working_copy_disabled_reason();
+		$notice   = 'ran-booster-working-copy-reason';
+		$rel_pkg  = new PackageProjection( 'release_asset', 'plugin' );
+		$rel_stat = ReleaseManagementFixture::status( 'release_asset', 'plugin', deployment_policy: 'manual', installed_version: '1.0.0' );
+		$nonces   = array(
+			'change_channel'    => 'change-channel-nonce',
+			'refresh'           => 'refresh-nonce',
+			'return_to_branch'  => 'return-branch-nonce',
+			'return_preflight'  => 'return-preflight-nonce',
+			'list_candidates'   => 'list-nonce',
+			'inspect_candidate' => 'inspect-nonce',
+			'enable'            => 'enable-nonce',
+		);
+
+		ob_start();
+		$display->render_settings(
+			$rel_pkg,
+			$rel_stat,
+			$rel_pkg->settings_url(),
+			'stable',
+			$nonces,
+			working_copy_blocked: true,
+			working_copy_notice_id: $notice
+		);
+		$rel_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-ran-booster-ui-disclosure="package-switch-to-branch" data-ran-booster-ui-disclosure-density="compact" data-ran-booster-disclosure-disabled="true" data-ran-booster-disclosure-describedby="' . $notice . '"', $rel_html );
+		self::assertStringContainsString( '<summary aria-disabled="true" aria-describedby="' . $notice . '" title="' . $reason . '">', $rel_html );
+		self::assertStringContainsString( 'data-ran-booster-use-branch data-ran-booster-use-branch-ready="false"', $rel_html );
+		self::assertStringContainsString( 'disabled="disabled" data-ran-booster-working-copy="1" aria-disabled="true" aria-describedby="' . $notice . '" title="' . $reason . '"', $rel_html );
+		self::assertMatchesRegularExpression( '/<button type="submit" id="ran-booster-release-readiness-check"[^>]*aria-disabled="false"/', $rel_html );
+		self::assertDoesNotMatchRegularExpression( '/<button type="submit" id="ran-booster-release-readiness-check"[^>]*\sdisabled(?:=|\s|>)/', $rel_html );
+
+		ob_start();
+		$display->render_update_source_actions( $rel_stat, false, true, 'plugin', false, '', true, $notice );
+		$footer_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'disabled="disabled"', $footer_html );
+		self::assertStringContainsString( 'data-ran-booster-working-copy="1"', $footer_html );
+		self::assertStringContainsString( 'aria-describedby="' . $notice . '"', $footer_html );
+		self::assertStringContainsString( 'title="' . $reason . '"', $footer_html );
+		self::assertStringContainsString( 'data-ran-booster-review-available="0"', $footer_html );
+
+		$branch_pkg  = new PackageProjection( 'branch', 'plugin' );
+		$branch_stat = ReleaseManagementFixture::status( 'branch', 'plugin', deployment_policy: 'manual', installed_version: '1.0.0' );
+		ob_start();
+		$display->render_settings(
+			$branch_pkg,
+			$branch_stat,
+			$branch_pkg->settings_url(),
+			'stable',
+			$nonces,
+			working_copy_blocked: true,
+			working_copy_notice_id: $notice
+		);
+		$branch_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-ran-booster-disclosure-disabled="true"', $branch_html );
+		self::assertStringContainsString( 'data-ran-booster-disclosure-describedby="' . $notice . '"', $branch_html );
+		self::assertStringContainsString( '<summary aria-disabled="true" aria-describedby="' . $notice . '" title="' . $reason . '">', $branch_html );
+		self::assertStringContainsString( 'data-ran-booster-use-releases data-ran-booster-use-releases-ready="false" disabled="disabled" data-ran-booster-working-copy="1" aria-disabled="true" aria-describedby="' . $notice . '" title="' . $reason . '"', $branch_html );
+	}
 }

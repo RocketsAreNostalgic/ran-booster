@@ -143,7 +143,12 @@ final readonly class PackageUpdateProgressController {
 		}
 		$providers ??= array_column( $this->provider_settings->build_package_list(), null, 'code' );
 		$latest      = $this->attempts->package_activity_summary( $package_type, (string) $package->get_slug(), $request->adoption_token )['latest'];
-		$current     = PackagePagePresenter::reinstall_eligibility( $package, $providers[ (string) $package->get_provider_code() ] ?? null, $latest );
+		$current     = PackagePagePresenter::reinstall_eligibility(
+			$package,
+			$providers[ (string) $package->get_provider_code() ] ?? null,
+			$latest,
+			PackagePagePresenter::is_working_copy_identifier( $package_type, (string) $package->get_identifier() )
+		);
 
 		return array(
 			'can_run'        => '' === $current['disabled_reason'],

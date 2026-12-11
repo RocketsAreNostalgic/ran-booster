@@ -250,6 +250,10 @@ final readonly class BulkPackageActionService {
 				$this->increment( $skipped, $failure->reason );
 				continue;
 			}
+			if ( PackagePagePresenter::is_working_copy_identifier( $action->package_type, $identifier ) ) {
+				$this->increment( $skipped, 'working_copy' );
+				continue;
+			}
 			if ( ! $package->get_deployment_policy()->allows_manual_mutation() ) {
 				$this->increment( $skipped, 'disabled' );
 				continue;

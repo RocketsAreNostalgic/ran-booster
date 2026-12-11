@@ -252,12 +252,44 @@ final class PackagePagePresenter {
 	/**
 	 * The list's one Reinstall rule, shared by its rows and the progress poll that settles them.
 	 *
-	 * @param array<string, mixed>|null $provider The package's provider-list row; null when it is not registered.
-	 * @param DeploymentAttempt|null    $latest   The newest attempt for this package lifetime.
+	 * @param array<string, mixed>|null $provider     The package's provider-list row; null when it is not registered.
+	 * @param DeploymentAttempt|null    $latest       The newest attempt for this package lifetime.
+	 * @param bool                      $working_copy Whether the installed target folder is a version-controlled working copy.
 	 * @return array{credential: array<string, mixed>|null, provider_can_deploy: bool, credential_available: bool, can_run: bool, in_progress: bool, needs_attention: bool, disabled_reason: string, settled_reason: string}
 	 */
-	public static function reinstall_eligibility( Package $package, ?array $provider, ?DeploymentAttempt $latest ): array {
-		return PackageStatusProjection::reinstall_eligibility( $package, $provider, $latest );
+	public static function reinstall_eligibility( Package $package, ?array $provider, ?DeploymentAttempt $latest, bool $working_copy = false ): array {
+		return PackageStatusProjection::reinstall_eligibility( $package, $provider, $latest, $working_copy );
+	}
+
+	/**
+	 * Shared reason shown when commit actions are disabled for a version-controlled working copy.
+	 *
+	 * @return string
+	 */
+	public static function working_copy_disabled_reason(): string {
+		return __( 'This is a version-controlled working copy. Update it with your version-control tools.', 'ran-booster' );
+	}
+
+	/**
+	 * Determine whether the installed package directory for an identifier is a working copy.
+	 *
+	 * @param string $type       Package type ('plugin' or 'theme').
+	 * @param string $identifier Installed package identifier.
+	 * @return bool
+	 */
+	public static function is_working_copy_identifier( string $type, string $identifier ): bool {
+		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
+			return false;
+		}
+		$folder = explode( '/', $identifier, 2 )[0];
+		if ( substr_count( $identifier, '/' ) !== ( 'plugin' === $type ? 1 : 0 ) || ! PackageDirectory::is_valid_name( $folder ) ) {
+			return false;
+		}
+		$root = 'plugin' === $type
+			? ( defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : '' )
+			: ( function_exists( __NAMESPACE__ . '\\get_theme_root' ) || function_exists( 'get_theme_root' ) ? get_theme_root( $identifier ) : '' );
+
+		return '' !== $root && TargetWorkingCopy::is_working_copy( rtrim( $root, '/\\' ) . '/' . $folder );
 	}
 
 	/**
@@ -1374,16 +1406,7 @@ final class PackagePagePresenter {
 	}
 
 	private function is_working_copy( Package $package ): bool {
-		$identifier = (string) $package->get_identifier();
-		$folder     = explode( '/', $identifier, 2 )[0];
-		if ( substr_count( $identifier, '/' ) !== ( 'plugin' === $this->type ? 1 : 0 ) || ! PackageDirectory::is_valid_name( $folder ) ) {
-			return false;
-		}
-		$root = 'plugin' === $this->type
-			? ( defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : '' )
-			: ( function_exists( __NAMESPACE__ . '\\get_theme_root' ) || function_exists( 'get_theme_root' ) ? get_theme_root( $identifier ) : '' );
-
-		return '' !== $root && TargetWorkingCopy::is_working_copy( rtrim( $root, '/\\' ) . '/' . $folder );
+		return self::is_working_copy_identifier( $this->type, (string) $package->get_identifier() );
 	}
 
 	private function clean_buffer( int $buffer_level ): void {

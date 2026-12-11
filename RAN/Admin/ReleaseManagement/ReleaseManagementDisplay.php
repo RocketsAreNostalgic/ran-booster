@@ -7,6 +7,7 @@ namespace RAN\Admin\ReleaseManagement;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
 use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\PackageDisplayProjection;
+use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\PackageStatusProjection;
 use RAN\Deployment\PackageSourceGate;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
@@ -90,7 +91,9 @@ final class ReleaseManagementDisplay {
 		?array $kept_switch_check = null,
 		bool $switch_releases_open = false,
 		bool $return_branch_list_available = false,
-		?array $return_branch_list = null
+		?array $return_branch_list = null,
+		bool $working_copy_blocked = false,
+		string $working_copy_notice_id = ''
 	): void {
 		unset( $eligibility_recheck, $readiness_message, $browse_channel, $recheck_outcome ); // Retain the public named-parameter contract.
 		if ( ! $this->is_projection( $package ) ) {
@@ -115,7 +118,9 @@ final class ReleaseManagementDisplay {
 				$manage_credentials_url,
 				$repository_state,
 				$kept_switch_check,
-				$switch_releases_open
+				$switch_releases_open,
+				$working_copy_blocked,
+				$working_copy_notice_id
 			);
 			return;
 		}
@@ -157,7 +162,7 @@ final class ReleaseManagementDisplay {
 		$track_disabled             = null === $track_nonce_action || $repository_blocked;
 		$automatic_policy           = $status_available && 'automatic' === $status->deployment_policy();
 		$refresh_enabled            = null !== $refresh_nonce_action && ! $repository_blocked;
-		$browser_enabled            = ! $repository_changed_blocked && self::managed_browser_enabled( $status, $nonce_actions, $repository_blocker );
+		$browser_enabled            = ! $repository_changed_blocked && ! $working_copy_blocked && self::managed_browser_enabled( $status, $nonce_actions, $repository_blocker );
 		$status_notice_visible      = $status_available && '' !== $failure_code && ! $repository_blocked && ! $this->eligibility_explains_failure( $status );
 		$readiness_context          = array(
 			'repository_blocker'     => $repository_blocker,
@@ -219,16 +224,23 @@ final class ReleaseManagementDisplay {
 			<?php } ?>
 			<div class="ran-booster-release-stack">
 				<?php
-				$switch_to_branch_open = ! $repository_changed_blocked
+				$switch_disclosure_disabled    = $repository_changed_blocked || $working_copy_blocked;
+				$switch_disclosure_describedby = $repository_changed_blocked
+					? $resolved_changed_notice_id
+					: ( $working_copy_blocked ? trim( $working_copy_notice_id ) : '' );
+				$switch_disclosure_title       = $working_copy_blocked && ! $repository_changed_blocked
+					? PackagePagePresenter::working_copy_disabled_reason()
+					: '';
+				$switch_to_branch_open         = ! $switch_disclosure_disabled
 					&& ( null !== $return_confirmation
 						|| null !== $return_lookup
 						|| null !== $return_branch_list
 						|| '' !== trim( $return_branch_input )
 						|| '' !== $return_notice_html );
 				?>
-				<div data-ran-booster-ui-disclosure="package-switch-to-branch" data-ran-booster-ui-disclosure-density="compact"<?php echo $repository_changed_blocked ? ' data-ran-booster-disclosure-disabled="true"' . ( '' !== $resolved_changed_notice_id ? ' data-ran-booster-disclosure-describedby="' . esc_attr( $resolved_changed_notice_id ) . '"' : '' ) : ''; ?>>
+				<div data-ran-booster-ui-disclosure="package-switch-to-branch" data-ran-booster-ui-disclosure-density="compact"<?php echo $switch_disclosure_disabled ? ' data-ran-booster-disclosure-disabled="true"' . ( '' !== $switch_disclosure_describedby ? ' data-ran-booster-disclosure-describedby="' . esc_attr( $switch_disclosure_describedby ) . '"' : '' ) : ''; ?>>
 					<details id="ran-booster-switch-to-branch" class="ran-booster-settings-disclosure ran-booster-switch-disclosure ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure<?php echo $switch_to_branch_open ? ' open' : ''; ?>>
-						<summary<?php echo $repository_changed_blocked ? ' aria-disabled="true"' . ( '' !== $resolved_changed_notice_id ? ' aria-describedby="' . esc_attr( $resolved_changed_notice_id ) . '"' : '' ) : ''; ?>>
+						<summary<?php echo $switch_disclosure_disabled ? ' aria-disabled="true"' . ( '' !== $switch_disclosure_describedby ? ' aria-describedby="' . esc_attr( $switch_disclosure_describedby ) . '"' : '' ) . ( '' !== $switch_disclosure_title ? ' title="' . esc_attr( $switch_disclosure_title ) . '"' : '' ) : ''; ?>>
 							<h3 id="ran-booster-switch-to-branch-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Switch to branch', 'ran-booster' ); ?></h3>
 						</summary>
 						<div data-ran-booster-ui-disclosure-content class="ran-booster-settings-disclosure__body ran-booster-disclosure__body ran-booster-switch-disclosure__body">
@@ -250,7 +262,9 @@ final class ReleaseManagementDisplay {
 								$repository_changed_blocked,
 								$resolved_changed_notice_id,
 								$return_branch_list_available,
-								$return_branch_list
+								$return_branch_list,
+								$working_copy_blocked,
+								$working_copy_notice_id
 							);
 							?>
 						</div>
@@ -298,7 +312,7 @@ final class ReleaseManagementDisplay {
 					</ul>
 				<?php } ?>
 				<?php ob_start(); ?>
-					<?php if ( $status_available && '' === $failure_code && ! $browser_enabled && ! $repository_blocked && ! $repository_changed_blocked ) { ?>
+					<?php if ( $status_available && '' === $failure_code && ! $browser_enabled && ! $repository_blocked && ! $repository_changed_blocked && ! $working_copy_blocked ) { ?>
 						<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'Published release browsing is unavailable until the current package status and controls are available.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
 					<?php } elseif ( $status_available && $track_disabled && '' === $failure_code && ! $repository_blocked ) { ?>
 						<?php $this->render_controls_unavailable(); ?>
@@ -463,7 +477,9 @@ final class ReleaseManagementDisplay {
 		?string $manage_credentials_url,
 		?array $repository_state,
 		?array $kept_switch_check,
-		bool $switch_releases_open
+		bool $switch_releases_open,
+		bool $working_copy_blocked = false,
+		string $working_copy_notice_id = ''
 	): void {
 		$eligibility                = $status?->eligibility();
 		$status_available           = null !== $status && null !== $eligibility;
@@ -473,6 +489,12 @@ final class ReleaseManagementDisplay {
 		$resolved_changed_notice_id = $repository_changed_blocked
 			? ( '' !== $repository_notice_id ? $repository_notice_id : 'ran-booster-branch-saved-repository-status' )
 			: '';
+		$resolved_working_copy_id   = $working_copy_blocked ? trim( $working_copy_notice_id ) : '';
+		$switch_disclosure_disabled = $repository_changed_blocked || $working_copy_blocked;
+		$switch_disclosure_desc_id  = $repository_changed_blocked ? $resolved_changed_notice_id : $resolved_working_copy_id;
+		$switch_disclosure_title    = $working_copy_blocked && ! $repository_changed_blocked
+			? PackagePagePresenter::working_copy_disabled_reason()
+			: '';
 		$repository_blocker         = ReleaseTrackingOperations::repository_blocker( $status );
 		$repository_conflict_code   = 'release_repository_conflict' === $repository_blocker;
 		$repository_source_blocked  = 'repository_source_unavailable' === $repository_blocker;
@@ -480,7 +502,7 @@ final class ReleaseManagementDisplay {
 		$track_nonce_action         = $status_available && $eligibility->eligible() ? ( $nonce_actions['enable'] ?? null ) : null;
 		$track_disabled             = null === $track_nonce_action || $repository_blocked;
 		$policy_disabled            = $status_available && 'disabled' === $status->deployment_policy();
-		$switch_blocked             = $track_disabled || $updates_forced_off || $policy_disabled || $repository_changed_blocked;
+		$switch_blocked             = $track_disabled || $updates_forced_off || $policy_disabled || $repository_changed_blocked || $working_copy_blocked;
 		$has_kept                   = null !== $kept_switch_check;
 		$effective_channel          = $this->normalize_release_channel( $selected_channel )
 			?? ( $has_kept ? $kept_switch_check['channel'] : 'stable' );
@@ -566,23 +588,25 @@ final class ReleaseManagementDisplay {
 		}
 
 		$showing_confirm     = null !== $switch_confirmation && null !== $track_nonce_action && ! $switch_blocked;
-		$panel_open          = ! $repository_changed_blocked && ( $switch_releases_open || $showing_confirm || '' !== $operation_notice_html );
+		$panel_open          = ! $switch_disclosure_disabled && ( $switch_releases_open || $showing_confirm || '' !== $operation_notice_html );
 		$use_releases_locked = $switch_blocked || ( $has_kept && ! $is_ready );
 		$use_releases_reason = match ( true ) {
 			$repository_changed_blocked => __( 'The repository changed identity.', 'ran-booster' ),
+			$working_copy_blocked       => PackagePagePresenter::working_copy_disabled_reason(),
 			$updates_forced_off         => __( 'Updates are turned off by this site\'s configuration, so this package can\'t switch to releases.', 'ran-booster' ),
 			$policy_disabled            => __( 'Updates are disabled for this package. Set Updates to Manual to switch.', 'ran-booster' ),
 			default                     => __( 'Available once the readiness checks pass.', 'ran-booster' ),
 		};
 		$switch_blocked_notice_html = match ( true ) {
 			$repository_changed_blocked => '',
+			$working_copy_blocked       => esc_html( PackagePagePresenter::working_copy_disabled_reason() ),
 			$updates_forced_off         => esc_html__( 'Updates are turned off by this site\'s configuration, so this package can\'t switch to releases.', 'ran-booster' ),
 			$policy_disabled            => $this->policy_disabled_notice_html(),
 			default                     => '',
 		};
 		$reason_id       = 'ran-booster-release-use-releases-reason';
-		$describedby_id  = $repository_changed_blocked && '' !== $resolved_changed_notice_id ? $resolved_changed_notice_id : $reason_id;
-		$toggle_disabled = $track_disabled || $repository_changed_blocked;
+		$describedby_id  = '' !== $switch_disclosure_desc_id ? $switch_disclosure_desc_id : $reason_id;
+		$toggle_disabled = $track_disabled || $switch_disclosure_disabled;
 		$recheck_enabled = $status_available && $has_check_nonces && ! $repository_changed_blocked;
 		$recheck_nonce   = $preflight_nonces[ $effective_channel ] ?? '';
 		$gate_notice     = $repository_conflict_code
@@ -598,10 +622,10 @@ final class ReleaseManagementDisplay {
 		<div
 			data-ran-booster-ui-disclosure="package-switch-to-releases"
 			data-ran-booster-ui-disclosure-density="compact"
-			<?php if ( $repository_changed_blocked ) { ?>
+			<?php if ( $switch_disclosure_disabled ) { ?>
 				data-ran-booster-disclosure-disabled="true"
-				<?php if ( '' !== $resolved_changed_notice_id ) { ?>
-					data-ran-booster-disclosure-describedby="<?php echo esc_attr( $resolved_changed_notice_id ); ?>"
+				<?php if ( '' !== $switch_disclosure_desc_id ) { ?>
+					data-ran-booster-disclosure-describedby="<?php echo esc_attr( $switch_disclosure_desc_id ); ?>"
 				<?php } ?>
 			<?php } ?>
 		>
@@ -612,7 +636,7 @@ final class ReleaseManagementDisplay {
 				data-ran-booster-package-disclosure
 				<?php echo $panel_open ? ' open' : ''; ?>
 			>
-				<summary<?php echo $repository_changed_blocked ? ' aria-disabled="true"' . ( '' !== $resolved_changed_notice_id ? ' aria-describedby="' . esc_attr( $resolved_changed_notice_id ) . '"' : '' ) : ''; ?>>
+				<summary<?php echo $switch_disclosure_disabled ? ' aria-disabled="true"' . ( '' !== $switch_disclosure_desc_id ? ' aria-describedby="' . esc_attr( $switch_disclosure_desc_id ) . '"' : '' ) . ( '' !== $switch_disclosure_title ? ' title="' . esc_attr( $switch_disclosure_title ) . '"' : '' ) : ''; ?>>
 					<h3 id="ran-booster-switch-to-releases-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Switch to releases', 'ran-booster' ); ?></h3>
 					<small
 						id="ran-booster-switch-to-releases-status"
@@ -720,7 +744,7 @@ final class ReleaseManagementDisplay {
 										class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"
 										data-ran-booster-busy-label="<?php echo esc_attr( __( 'Switching…', 'ran-booster' ) ); ?>"
 										data-ran-booster-busy-message="<?php echo esc_attr( __( 'Switching to published releases. This can take a few seconds.', 'ran-booster' ) ); ?>"
-										form="<?php echo esc_attr( $track_form_id ); ?>" data-ran-booster-use-releases data-ran-booster-use-releases-ready="<?php echo $use_releases_locked ? 'false' : 'true'; ?>"<?php echo $repository_changed_blocked ? ' disabled="disabled" data-ran-booster-repository-changed="1"' : ''; ?> aria-disabled="<?php echo $use_releases_locked ? 'true' : 'false'; ?>"<?php echo $use_releases_locked ? ' aria-describedby="' . esc_attr( $describedby_id ) . '"' : ''; ?>><?php esc_html_e( 'Use releases', 'ran-booster' ); ?></button>
+										form="<?php echo esc_attr( $track_form_id ); ?>" data-ran-booster-use-releases data-ran-booster-use-releases-ready="<?php echo $use_releases_locked ? 'false' : 'true'; ?>"<?php echo $switch_disclosure_disabled ? ' disabled="disabled"' : ''; ?><?php echo $repository_changed_blocked ? ' data-ran-booster-repository-changed="1"' : ''; ?><?php echo $working_copy_blocked ? ' data-ran-booster-working-copy="1"' : ''; ?> aria-disabled="<?php echo $use_releases_locked ? 'true' : 'false'; ?>"<?php echo $use_releases_locked ? ' aria-describedby="' . esc_attr( $describedby_id ) . '"' : ''; ?><?php echo $working_copy_blocked ? ' title="' . esc_attr( $use_releases_reason ) . '"' : ''; ?>><?php esc_html_e( 'Use releases', 'ran-booster' ); ?></button>
 									<span id="<?php echo esc_attr( $reason_id ); ?>" class="ran-booster-reason-tooltip__bubble" role="tooltip" data-ran-booster-use-releases-reason hidden><?php echo esc_html( $use_releases_reason ); ?></span>
 								</span>
 								<a href="<?php echo esc_url( $cancel_href ); ?>" class="<?php echo esc_attr( $cancel_class ); ?>" data-ran-booster-switch-releases-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></a>
@@ -1200,20 +1224,27 @@ final class ReleaseManagementDisplay {
 		bool $review_available = false,
 		string $type = 'plugin',
 		bool $repository_changed_blocked = false,
-		string $repository_changed_notice_id = ''
+		string $repository_changed_notice_id = '',
+		bool $working_copy_blocked = false,
+		string $working_copy_notice_id = ''
 	): void {
 		$effective_type     = null !== $status ? $status->type() : $type;
 		$repository_blocker = null !== $status ? ReleaseTrackingOperations::repository_blocker( $status ) : '';
+		$hard_blocked       = $repository_changed_blocked || $working_copy_blocked;
 		$review_reason      = $repository_changed_blocked
 			? __( 'The repository changed identity.', 'ran-booster' )
-			: ( '' !== $repository_blocker
-				? __( 'Resolve the repository notice above before reviewing a release.', 'ran-booster' )
-				: ( ! $review_available
-					? __( 'Release review is unavailable until release status and controls are ready.', 'ran-booster' )
-					: __( 'Select a release from the list above to review it. Requires JavaScript.', 'ran-booster' ) ) );
+			: ( $working_copy_blocked
+				? PackagePagePresenter::working_copy_disabled_reason()
+				: ( '' !== $repository_blocker
+					? __( 'Resolve the repository notice above before reviewing a release.', 'ran-booster' )
+					: ( ! $review_available
+						? __( 'Release review is unavailable until release status and controls are ready.', 'ran-booster' )
+						: __( 'Select a release from the list above to review it. Requires JavaScript.', 'ran-booster' ) ) ) );
 		$review_describedby = $repository_changed_blocked && '' !== $repository_changed_notice_id
 			? $repository_changed_notice_id
-			: 'ran-booster-managed-release-review-reason';
+			: ( $working_copy_blocked && '' !== $working_copy_notice_id
+				? $working_copy_notice_id
+				: 'ran-booster-managed-release-review-reason' );
 		$updates_cap        = 'theme' === $effective_type ? 'update_themes' : 'update_plugins';
 		$updates_url        = current_user_can( $updates_cap )
 			? ( is_multisite() ? network_admin_url( 'update-core.php' ) : admin_url( 'update-core.php' ) )
@@ -1224,16 +1255,18 @@ final class ReleaseManagementDisplay {
 				<button
 					type="button"
 					class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"
-					<?php echo $repository_changed_blocked ? 'disabled="disabled" data-ran-booster-repository-changed="1"' : ''; ?>
+					<?php echo $hard_blocked ? 'disabled="disabled"' : ''; ?>
+					<?php echo $repository_changed_blocked ? 'data-ran-booster-repository-changed="1"' : ''; ?>
+					<?php echo $working_copy_blocked ? 'data-ran-booster-working-copy="1"' : ''; ?>
 					aria-disabled="true"
 					aria-describedby="<?php echo esc_attr( $review_describedby ); ?>"
 					title="<?php echo esc_attr( $review_reason ); ?>"
 					data-ran-booster-managed-release-review
-					data-ran-booster-review-available="<?php echo $review_available && ! $repository_changed_blocked ? '1' : '0'; ?>"
+					data-ran-booster-review-available="<?php echo $review_available && ! $hard_blocked ? '1' : '0'; ?>"
 				><?php esc_html_e( 'Review release', 'ran-booster' ); ?></button>
 				<span id="ran-booster-managed-release-review-reason" class="ran-booster-reason-tooltip__bubble" role="tooltip" data-ran-booster-managed-release-review-reason hidden><?php echo esc_html( $review_reason ); ?></span>
 			</span>
-			<?php $this->render_native_update_action( $updates_forced_off ? null : $status, $repository_changed_blocked, $repository_changed_notice_id ); ?>
+			<?php $this->render_native_update_action( $updates_forced_off ? null : $status, $repository_changed_blocked, $repository_changed_notice_id, $working_copy_blocked, $working_copy_notice_id ); ?>
 		</div>
 		<?php if ( '' !== $updates_url ) { ?>
 			<div class="ran-booster-update-source__footer-end">
@@ -1247,7 +1280,9 @@ final class ReleaseManagementDisplay {
 	public function render_native_update_action(
 		?ReleaseTrackingStatus $status,
 		bool $repository_changed_blocked = false,
-		string $repository_changed_notice_id = ''
+		string $repository_changed_notice_id = '',
+		bool $working_copy_blocked = false,
+		string $working_copy_notice_id = ''
 	): void {
 		$version = null === $status ? '' : ManagedReleaseBrowserOperations::persisted_offer_version( $status );
 		$url     = null !== $status && '' !== $version ? $this->native_update_url( $status ) : '';
@@ -1256,11 +1291,16 @@ final class ReleaseManagementDisplay {
 		}
 		/* translators: %s: release version. */
 		$label = sprintf( __( 'Update to %s', 'ran-booster' ), $version );
-		if ( $repository_changed_blocked ) {
+		if ( $repository_changed_blocked || $working_copy_blocked ) {
 			$button_class = \RAN\Admin\Component\ButtonClasses::secondary();
-			$describedby  = '' !== $repository_changed_notice_id
+			$reason       = $repository_changed_blocked
+				? __( 'The repository changed identity.', 'ran-booster' )
+				: PackagePagePresenter::working_copy_disabled_reason();
+			$describedby  = $repository_changed_blocked && '' !== $repository_changed_notice_id
 				? $repository_changed_notice_id
-				: 'ran-booster-managed-release-native-update-reason';
+				: ( $working_copy_blocked && '' !== $working_copy_notice_id
+					? $working_copy_notice_id
+					: 'ran-booster-managed-release-native-update-reason' );
 			?>
 			<span class="ran-booster-reason-tooltip" data-ran-booster-reason-tooltip>
 				<button
@@ -1269,10 +1309,12 @@ final class ReleaseManagementDisplay {
 					disabled="disabled"
 					aria-disabled="true"
 					aria-describedby="<?php echo esc_attr( $describedby ); ?>"
+					title="<?php echo esc_attr( $reason ); ?>"
 					data-ran-booster-managed-release-native-update
-					data-ran-booster-repository-changed="1"
+					<?php echo $repository_changed_blocked ? 'data-ran-booster-repository-changed="1"' : ''; ?>
+					<?php echo $working_copy_blocked ? 'data-ran-booster-working-copy="1"' : ''; ?>
 				><?php echo esc_html( $label ); ?></button>
-				<span id="ran-booster-managed-release-native-update-reason" class="ran-booster-reason-tooltip__bubble" role="tooltip" data-ran-booster-managed-release-native-update-reason hidden><?php esc_html_e( 'The repository changed identity.', 'ran-booster' ); ?></span>
+				<span id="ran-booster-managed-release-native-update-reason" class="ran-booster-reason-tooltip__bubble" role="tooltip" data-ran-booster-managed-release-native-update-reason hidden><?php echo esc_html( $reason ); ?></span>
 			</span>
 			<?php
 			return;
@@ -1368,7 +1410,9 @@ final class ReleaseManagementDisplay {
 		?array $kept_switch_check = null,
 		bool $switch_releases_open = false,
 		bool $return_branch_list_available = false,
-		?array $return_branch_list = null
+		?array $return_branch_list = null,
+		bool $working_copy_blocked = false,
+		string $working_copy_notice_id = ''
 	): void {
 		if ( ! in_array( $mode, array( 'create', 'edit' ), true )
 			|| ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
@@ -1390,7 +1434,7 @@ final class ReleaseManagementDisplay {
 			return;
 		}
 		if ( 'branch' === $source || 'release_asset' === $source ) {
-			$this->render_settings( $package, $status, $page_url, $selected_channel, $nonce_actions, $eligibility_recheck, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, $release_immutable, $return_notice_html, $return_lookup, $return_branch_input, $repository_state, $kept_switch_check, $switch_releases_open, $return_branch_list_available, $return_branch_list );
+			$this->render_settings( $package, $status, $page_url, $selected_channel, $nonce_actions, $eligibility_recheck, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, $release_immutable, $return_notice_html, $return_lookup, $return_branch_input, $repository_state, $kept_switch_check, $switch_releases_open, $return_branch_list_available, $return_branch_list, $working_copy_blocked, $working_copy_notice_id );
 		}
 	}
 
@@ -1416,10 +1460,13 @@ final class ReleaseManagementDisplay {
 		bool $repository_changed_blocked = false,
 		string $repository_changed_notice_id = '',
 		bool $return_branch_list_available = false,
-		?array $return_branch_list = null
+		?array $return_branch_list = null,
+		bool $working_copy_blocked = false,
+		string $working_copy_notice_id = ''
 	): void {
 		$enabled               = null !== $nonce_action && 'release_asset' === $package->source();
-		$blocked               = ! $enabled || $updates_forced_off || $policy_disabled || $provider_unavailable || $source_paused || $repository_changed_blocked;
+		$hard_blocked          = $repository_changed_blocked || $working_copy_blocked;
+		$blocked               = ! $enabled || $updates_forced_off || $policy_disabled || $provider_unavailable || $source_paused || $hard_blocked;
 		$ready                 = ! $blocked;
 		$has_preflight         = $ready && '' !== $return_preflight_nonce;
 		$retained_branch       = is_callable( array( $package, 'branch' ) ) && is_string( $package->branch() )
@@ -1438,6 +1485,9 @@ final class ReleaseManagementDisplay {
 		} elseif ( $repository_changed_blocked ) {
 			$tooltip_text        = __( 'The repository changed identity.', 'ran-booster' );
 			$blocked_notice_html = esc_html( $tooltip_text );
+		} elseif ( $working_copy_blocked ) {
+			$tooltip_text        = PackagePagePresenter::working_copy_disabled_reason();
+			$blocked_notice_html = esc_html( $tooltip_text );
 		} elseif ( $updates_forced_off ) {
 			$tooltip_text        = __( 'Updates are turned off by this site\'s configuration, so this package can\'t switch to Branch.', 'ran-booster' );
 			$blocked_notice_html = esc_html( $tooltip_text );
@@ -1452,7 +1502,9 @@ final class ReleaseManagementDisplay {
 			$blocked_notice_html = esc_html( $tooltip_text );
 		}
 		$reason_id           = 'ran-booster-release-return-reason';
-		$return_describedby  = $repository_changed_blocked && '' !== $repository_changed_notice_id ? $repository_changed_notice_id : $reason_id;
+		$return_describedby  = $repository_changed_blocked && '' !== $repository_changed_notice_id
+			? $repository_changed_notice_id
+			: ( $working_copy_blocked && '' !== trim( $working_copy_notice_id ) ? trim( $working_copy_notice_id ) : $reason_id );
 		$return_form_id      = 'ran-booster-return-branch-form';
 		$resolved_cancel_url = '' !== $cancel_url ? $cancel_url : $package->settings_url();
 		$cancel_href         = $resolved_cancel_url . '#ran-booster-advanced-source-settings';
@@ -1564,7 +1616,7 @@ final class ReleaseManagementDisplay {
 				</form>
 				<div class="ran-booster-switch-panel__footer">
 					<span class="ran-booster-reason-tooltip"<?php echo $blocked ? ' data-ran-booster-reason-tooltip' : ''; ?>>
-						<button type="submit" form="<?php echo esc_attr( $return_form_id ); ?>" data-ran-booster-use-branch data-ran-booster-use-branch-ready="<?php echo $ready ? 'true' : 'false'; ?>" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Switching…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Switching to Branch. This can take a few seconds.', 'ran-booster' ) ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"<?php echo $repository_changed_blocked ? ' disabled="disabled" data-ran-booster-repository-changed="1"' : ''; ?> aria-disabled="<?php echo $ready ? 'false' : 'true'; ?>"<?php echo $blocked ? ' aria-describedby="' . esc_attr( $return_describedby ) . '"' : ''; ?>><?php esc_html_e( 'Use branch', 'ran-booster' ); ?></button>
+						<button type="submit" form="<?php echo esc_attr( $return_form_id ); ?>" data-ran-booster-use-branch data-ran-booster-use-branch-ready="<?php echo $ready ? 'true' : 'false'; ?>" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Switching…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Switching to Branch. This can take a few seconds.', 'ran-booster' ) ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"<?php echo $hard_blocked ? ' disabled="disabled"' : ''; ?><?php echo $repository_changed_blocked ? ' data-ran-booster-repository-changed="1"' : ''; ?><?php echo $working_copy_blocked ? ' data-ran-booster-working-copy="1"' : ''; ?> aria-disabled="<?php echo $ready ? 'false' : 'true'; ?>"<?php echo $blocked ? ' aria-describedby="' . esc_attr( $return_describedby ) . '"' : ''; ?><?php echo $working_copy_blocked ? ' title="' . esc_attr( $tooltip_text ) . '"' : ''; ?>><?php esc_html_e( 'Use branch', 'ran-booster' ); ?></button>
 						<span id="<?php echo esc_attr( $reason_id ); ?>" class="ran-booster-reason-tooltip__bubble" role="tooltip" hidden><?php echo esc_html( $tooltip_text ); ?></span>
 					</span>
 					<a href="<?php echo esc_url( $cancel_href ); ?>" class="<?php echo esc_attr( $cancel_class ); ?>" data-ran-booster-return-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></a>

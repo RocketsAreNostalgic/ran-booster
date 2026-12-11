@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN\Deployment;
 
 use RAN\Activity\ActivityStore;
+use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\AdoptionIdentity;
 use RAN\Logging\BoosterLogger;
@@ -35,7 +36,7 @@ use Throwable;
 class DeploymentCoordinator {
 
 	/** Why a signed push matched no package: the closest candidate's first failing check, in check order. */
-	public const UNMATCHED_REASONS = array( 'no_candidate', 'release_source', 'policy_not_automatic', 'branch_mismatch', 'repository_id_mismatch', 'paused' );
+	public const UNMATCHED_REASONS = array( 'no_candidate', 'release_source', 'policy_not_automatic', 'branch_mismatch', 'repository_id_mismatch', 'paused', 'working_copy' );
 
 	/** Refused-delivery causes an operator can fix; any sender can cause the others, so they are never recorded. */
 	public const REJECTED_DELIVERY_REASONS = array( 'secret_store_unavailable', 'profile_invalid', 'profiles_over_limit', 'secret_invalid' );
@@ -584,6 +585,7 @@ class DeploymentCoordinator {
 						3 => (string) $package->get_branch() === $event->branch,
 						4 => null !== $package->get_provider_repository_id() && hash_equals( (string) $package->get_provider_repository_id(), $event->provider_repository_id ),
 						5 => $allowed,
+						6 => ! PackagePagePresenter::is_working_copy_identifier( $type, (string) $package->get_identifier() ),
 					),
 					true
 				);

@@ -68,7 +68,7 @@ final class LocalDevelopmentNoticeSlotTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-notice-state="local-development-onboarding-v1"', $onboarding_html );
 		self::assertStringNotContainsString( 'Local development detected', $onboarding_html );
 		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Nice, looks like you’re building the next big thing.</div>', $onboarding_html );
-		self::assertStringContainsString( '<p>This is a local site, so Push-to-Deploy from your Git provider can’t reach it. Manual installs and release updates still work. Be sure to turn updates off for anything you’re editing, so Booster doesn’t overwrite your changes.</p>', $onboarding_html );
+		self::assertStringContainsString( '<p>This is a local site, so Push-to-Deploy from your Git provider can’t reach it. Manual installs and release updates still work. Booster never overwrites a folder under version control. Set Updates to Disabled for other packages you edit.</p>', $onboarding_html );
 		self::assertMatchesRegularExpression( '~<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>\s*<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="https://example\.test/wp-admin/admin\.php\?page=ran-booster&amp;tab=documentation#ran-booster-file-protection">Learn about local development</a>\s*</div>~', $onboarding_html );
 		self::assertStringNotContainsString( '<p><strong>Nice, looks like you’re building the next big thing.</strong>', $onboarding_html );
 		self::assertStringContainsString( 'class="notice-dismiss" hidden style="display:none"', $onboarding_html );
@@ -112,7 +112,7 @@ final class LocalDevelopmentNoticeSlotTest extends TestCase {
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-development-safety' ) );
 		self::assertStringContainsString( 'data-ran-booster-notice-state="local-development-install-v1"', $html );
 		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Local development detected</div>', $html );
-		self::assertStringContainsString( '<p>Booster can still download and replace managed plugins and themes on this site. Disable updates for packages you’re editing.</p>', $html );
+		self::assertStringContainsString( '<p>Booster never overwrites a folder under version control. Set Updates to Disabled for other packages you edit.</p>', $html );
 		self::assertMatchesRegularExpression( '~<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>\s*<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="https://example\.test/wp-admin/admin\.php\?page=ran-booster&amp;tab=documentation#ran-booster-file-protection">Learn about local development</a>\s*</div>~', $html );
 		self::assertStringNotContainsString( '<p><strong>Local development detected</strong></p>', $html );
 		self::assertStringNotContainsString( 'ran-booster-standalone-link-row', $html );

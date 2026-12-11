@@ -713,7 +713,9 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const panelOpen =
 			!ignorePanelLock && isSwitchToBranchPanelOpen(document);
 		if (
-			review.getAttribute('data-ran-booster-repository-changed') === '1'
+			review.getAttribute('data-ran-booster-repository-changed') ===
+				'1' ||
+			review.getAttribute('data-ran-booster-working-copy') === '1'
 		) {
 			review.disabled = true;
 			review.setAttribute('aria-disabled', 'true');
@@ -1904,7 +1906,9 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			return;
 		}
 		if (
-			button.getAttribute('data-ran-booster-repository-changed') === '1'
+			button.getAttribute('data-ran-booster-repository-changed') ===
+				'1' ||
+			button.getAttribute('data-ran-booster-working-copy') === '1'
 		) {
 			button.disabled = true;
 			button.setAttribute('aria-disabled', 'true');
@@ -4991,7 +4995,9 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			) === 'true' ||
 			event.submitter?.getAttribute?.(
 				'data-ran-booster-repository-changed'
-			) === '1'
+			) === '1' ||
+			event.submitter?.getAttribute?.('data-ran-booster-working-copy') ===
+				'1'
 		) {
 			event.preventDefault();
 			event.stopPropagation();

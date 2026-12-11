@@ -1143,6 +1143,13 @@ final class DocumentationViewTest extends TestCase {
 		self::assertStringContainsString( 'Ne supprimez pas <code>.git</code> sur place.', $html );
 	}
 
+	public function test_local_development_section_leads_with_working_copy_protection_and_exit_path(): void {
+		$html = $this->render_view( $this->provider_documentation() );
+
+		self::assertStringContainsString( 'Booster never overwrites a package folder that holds <code>.git</code>, <code>.svn</code>, <code>.hg</code> or <code>.bzr</code>. The check covers the package folder itself, not parent folders. Such a package shows a Working copy badge, and its updates and reinstalls are unavailable.', $html );
+		self::assertStringContainsString( 'To let Booster manage the files again, push or move the version-control folder out of the package folder — do not delete it, or unpushed commits and local history are lost. The next update or reinstall then replaces the files, with no need to stop managing or re-adopt. Folders without version control have no such protection: set Updates to Disabled while you edit them.', $html );
+	}
+
 	/**
 	 * @param list<array<string, mixed>> $provider_documentation Display-safe provider guidance.
 	 */

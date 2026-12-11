@@ -31,7 +31,7 @@ $operation_notice_html                 = isset( $package_operation_notice_html )
 	? $package_operation_notice_html
 	: '';
 $branch_policy_description             = __( 'Manual waits for an administrator. Automatic deploys on push.', 'ran-booster' );
-$show_development_safety_notice        = ! empty( $development_environment_detected );
+$show_development_safety_notice        = ! empty( $development_environment_detected ) && true !== ( $package_working_copy ?? false );
 $hide_development_safety_notice        = \RAN\Deployment\DeploymentPolicy::DISABLED->value === $deployment_policy;
 $hide_release_immutability_warning     = \RAN\Deployment\DeploymentPolicy::AUTOMATIC->value !== $deployment_policy;
 $release_immutability_warning_id       = 'ran-booster-release-not-immutable-warning';

@@ -475,6 +475,18 @@ namespace RAN\Tests\Deployment {
 			if ( preg_match( "/^SELECT id FROM wp_ran_booster_activity WHERE correlation = '([a-f0-9]{32})'$/", $query, $match ) === 1 ) {
 				return array_map( static fn ( array $row ): object => (object) array( 'id' => $row['id'] ), array_values( array_filter( $this->activity_rows, static fn ( array $row ): bool => $row['correlation'] === $match[1] ) ) );
 			}
+			if ( preg_match( "/^SELECT LEFT\\(facts,4096\\) AS facts FROM wp_ran_booster_activity WHERE correlation = '([a-f0-9]{32})' AND status = 'incomplete' LIMIT 1$/", $query, $match ) === 1 ) {
+				$matching = array_values(
+					array_filter(
+						$this->activity_rows,
+						static fn ( array $row ): bool => $row['correlation'] === $match[1] && 'incomplete' === $row['status']
+					)
+				);
+				return array() === $matching ? array() : array( (object) array( 'facts' => substr( (string) ( $matching[0]['facts'] ?? '' ), 0, 4096 ) ) );
+			}
+			if ( str_contains( $query, 'FROM wp_ran_booster_activity AS activity WHERE' ) && str_contains( $query, 'ORDER BY activity.sort_at DESC,activity.id DESC LIMIT 101' ) ) {
+				return array_map( static fn ( array $row ): object => (object) $row, array_reverse( $this->activity_rows ) );
+			}
 			if ( 'SELECT id FROM wp_ran_booster_activity WHERE id = 0' === $query ) {
 				return array();
 			}

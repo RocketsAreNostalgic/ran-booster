@@ -22,7 +22,9 @@ final class DeploymentAdminPresenter {
 	public const USER_META_KEY = '_ran_booster_background_failure_notice_fingerprint';
 	/** Filter token for Core site-level system activity; colon syntax cannot collide with any ProviderCode. */
 	public const CORE_SYSTEM_PROVIDER_FILTER = 'system:core';
-	private bool $rendered                   = false;
+	/** Failed branch outcomes whose copy refines from retained Core Activity facts (#853, #854). */
+	private const REFINED_OUTCOMES = array( DeploymentOutcome::CODE_POLICY_BLOCKED, DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED );
+	private bool $rendered         = false;
 
 	public function __construct(
 		private ?BackgroundDeploymentFailureMonitor $monitor = null,
@@ -45,6 +47,19 @@ final class DeploymentAdminPresenter {
 			&& ! hash_equals( $fingerprint, (string) get_user_meta( $user_id, self::USER_META_KEY, true ) );
 	}
 
+	/** Whether the rendered background failure notice includes a live rate-limit retry time needing the `<time>` upgrade script (#853). */
+	public function shows_rate_limit_retry_time(): bool {
+		$primary = $this->monitor?->failures()[0] ?? null;
+		if ( null === $primary || 'running' === $primary['state'] || DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED !== $primary['outcome_code'] ) {
+			return false;
+		}
+
+		return null !== DeploymentOutcomeMessage::rate_limit_facts(
+			DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED,
+			$this->retained_branch_facts( (string) $primary['correlation_id'], (int) $primary['attempt_id'] )
+		);
+	}
+
 	public function render(): void {
 		if ( $this->rendered || ! $this->should_render() ) {
 			return;
@@ -63,7 +78,7 @@ final class DeploymentAdminPresenter {
 		$show_credential = is_string( $primary['credential_id'] ) && '' !== $primary['credential_id'] && ! PackageMutationGuard::file_mods_disabled();
 		$detail_html     = 'running' === $primary['state']
 			? esc_html__( 'Still running. Review it in Activity.', 'ran-booster' )
-			: DeploymentOutcomeMessage::for_code_html( (string) $primary['outcome_code'], $this->retained_branch_facts( (string) $primary['correlation_id'], (int) $primary['attempt_id'] ) );
+			: DeploymentOutcomeMessage::for_code_html( (string) $primary['outcome_code'], $this->retained_branch_facts( (string) $primary['correlation_id'], (int) $primary['attempt_id'] ), (string) $primary['provider_label'] );
 		?>
 		<div class="notice notice-error is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-background-failure-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global" data-ran-booster-notice-preference="failure" data-ran-booster-notice-state="<?php echo esc_attr( $state ); ?>">
 			<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'RAN Booster update failed', 'ran-booster' ); ?></div>
@@ -92,15 +107,17 @@ final class DeploymentAdminPresenter {
 			return null;
 		}
 		status_header( 400 );
+		$provider_label = '';
+		$facts          = null === $explanation_html ? $this->retained_branch_facts( $reference, operation: $operation, provider_label: $provider_label ) : null;
 		/* translators: 1: safe deployment result, 2: random reference, 3: activity page URL. */
-		$message = sprintf( __( '%1$s Reference: <code>%2$s</code>. <a href="%3$s">View deployment activity</a>.', 'ran-booster' ), $explanation_html ?? DeploymentOutcomeMessage::for_code_html( $outcome_code, $this->retained_branch_facts( $reference, operation: $operation ) ), $reference, admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=activity' ) );
+		$message = sprintf( __( '%1$s Reference: <code>%2$s</code>. <a href="%3$s">View deployment activity</a>.', 'ran-booster' ), $explanation_html ?? DeploymentOutcomeMessage::for_code_html( $outcome_code, $facts, $provider_label ), $reference, admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=activity' ) );
 
 		return $this->outcome( 'error', 'ran_booster_deployment_failed', $message, $reference, $operation, $outcome_code );
 	}
 
 	/** @param array<string,mixed>|null $record Already-read Activity row.
 	 * @param array<string,mixed>|null $attempt_data Already-read attempt. */
-	private function retained_branch_facts( string $correlation, ?int $attempt_id = null, ?string $operation = null, ?array $record = null, ?array $attempt_data = null ): ?string {
+	private function retained_branch_facts( string $correlation, ?int $attempt_id = null, ?string $operation = null, ?array $record = null, ?array $attempt_data = null, string &$provider_label = '' ): ?string {
 		try {
 			if ( null === $record ) {
 				$page = $this->activity_store?->activity_history( array( 'correlation' => $correlation ), limit: 2 );
@@ -116,12 +133,15 @@ final class DeploymentAdminPresenter {
 			}
 			if ( null !== $attempt_id ) {
 				$data = $attempt_data ?? $this->attempts?->find_exact( $attempt_id )?->safe_data();
-				if ( null === $data || $data['correlation_id'] !== $correlation || 'failed' !== $data['state'] || 'policy_blocked' !== $data['outcome_code']
+				if ( null === $data || $data['correlation_id'] !== $correlation || 'failed' !== $data['state']
+					|| ! in_array( $data['outcome_code'], self::REFINED_OUTCOMES, true )
+					|| ( $record['reason'] ?? null ) !== $data['outcome_code']
 					|| null !== $data['mutation_started_at'] || 'branch' !== $data['package_source'] || ( $record['operation'] ?? null ) !== $data['operation']
 					|| ( $record['subject_type'] ?? null ) !== $data['package_type'] || ( $facts['deployment_source'] ?? null ) !== $data['source'] ) {
 					return null;
 				}
 			}
+			$provider_label = $this->provider_label( (string) ( $record['provider'] ?? '' ), array() );
 			return $encoded;
 		} catch ( Throwable ) {
 			return null; // Missing or unreadable retained evidence keeps the generic explanation.
@@ -134,7 +154,7 @@ final class DeploymentAdminPresenter {
 		$facts   = is_string( $encoded ) && strlen( $encoded ) <= 4096 ? json_decode( $encoded, true ) : null;
 		return 'core' === ( $record['provenance'] ?? null ) && in_array( $record['operation'] ?? null, array( 'install', 'update' ), true )
 			&& in_array( $record['subject_type'] ?? null, array( 'plugin', 'theme' ), true )
-			&& 'failed' === ( $record['status'] ?? null ) && 'policy_blocked' === ( $record['reason'] ?? null )
+			&& 'failed' === ( $record['status'] ?? null ) && in_array( $record['reason'] ?? null, self::REFINED_OUTCOMES, true )
 			&& 1 === preg_match( '/\A[a-f0-9]{32}\z/', $correlation ) && ( $record['correlation'] ?? null ) === $correlation
 			&& is_array( $facts ) && is_int( $facts['deployment_attempt_id'] ?? null ) && $facts['deployment_attempt_id'] > 0
 			&& ( null === $attempt_id || $facts['deployment_attempt_id'] === $attempt_id ) ? $encoded : null;
@@ -240,8 +260,10 @@ final class DeploymentAdminPresenter {
 						$page = null;
 					}
 					$data                     = $base['detail']->safe_data();
-					$base['outcome_facts']    = null !== $page && $page['available'] && 1 === count( $page['records'] ) && 'policy_blocked' === $data['outcome_code'] ? $this->retained_branch_facts( $reference, $attempt_id, record: $page['records'][0], attempt_data: $data ) : null;
-					$base['source_reference'] = null !== $page && $page['available'] && 1 === count( $page['records'] ) ? $this->source_reference( $page['records'][0] ) : null;
+					$activity_record          = null !== $page && $page['available'] && 1 === count( $page['records'] ) ? $page['records'][0] : null;
+					$base['outcome_facts']    = null !== $activity_record && in_array( $data['outcome_code'], self::REFINED_OUTCOMES, true ) ? $this->retained_branch_facts( $reference, $attempt_id, record: $activity_record, attempt_data: $data ) : null;
+					$base['cause']            = null !== $activity_record ? ActivityStore::branch_cause( $activity_record, $data['outcome_code'] ) : null;
+					$base['source_reference'] = null !== $activity_record ? $this->source_reference( $activity_record ) : null;
 					$base['source_label']     = $this->provider_label( $data['provider'], $provider_labels );
 					$base['lock_owner']       = $this->attempt_lock_owner( $base['detail']->get_id() );
 				} else {
@@ -251,6 +273,7 @@ final class DeploymentAdminPresenter {
 					} elseif ( is_array( $retained ) && isset( $retained['item'] ) ) {
 						$base['detail_record']    = $retained['item'];
 						$base['outcome_facts']    = $retained['outcome_facts'];
+						$base['cause']            = $retained['cause'];
 						$base['source_reference'] = $retained['source_reference'];
 						$base['source_label']     = $retained['source_label'];
 					}
@@ -276,7 +299,7 @@ final class DeploymentAdminPresenter {
 	 * Build a read-only detail projection from retained Activity when the attempt journal row has been pruned.
 	 *
 	 * @param array<string, string> $provider_labels
-	 * @return array{unavailable: true}|array{item: array<string, int|string|null>, outcome_facts: ?string, source_reference: ?string, source_label: string}|null
+	 * @return array{unavailable: true}|array{item: array<string, int|string|null>, outcome_facts: ?string, cause: array{kind: 'outcome'|'code', code: string}|null, source_reference: ?string, source_label: string}|null
 	 */
 	private function retained_activity_detail( int $attempt_id, string $reference, array $provider_labels ): ?array {
 		if ( null === $this->activity_store ) {
@@ -333,7 +356,8 @@ final class DeploymentAdminPresenter {
 				'resolved_at'         => $resolved_at,
 				'resolved_by'         => $resolved_by,
 			),
-			'outcome_facts'    => 'policy_blocked' === $outcome ? $this->branch_facts( $record, $reference, $attempt_id ) : null,
+			'outcome_facts'    => in_array( $outcome, self::REFINED_OUTCOMES, true ) ? $this->branch_facts( $record, $reference, $attempt_id ) : null,
+			'cause'            => ActivityStore::branch_cause( $record, $outcome ),
 			'source_reference' => $this->source_reference( $record ),
 			'source_label'     => $this->provider_label( $provider, $provider_labels ),
 		);
@@ -437,6 +461,7 @@ final class DeploymentAdminPresenter {
 						'finished_at'         => $finished,
 						'outcome_code'        => $outcome,
 						'outcome_facts'       => $this->branch_facts( $record, (string) $record['correlation'], $attempt_id ),
+						'cause'               => ActivityStore::branch_cause( $record, is_string( $outcome ) ? $outcome : null ),
 						'resolved_at'         => $resolved_at,
 						'resolved_by'         => $resolved_by,
 						'provider_label'      => $this->provider_label( (string) ( $record['provider'] ?? '' ), $provider_labels ),

@@ -132,12 +132,12 @@ $origin_labels = array(
 			foreach ( $items as $item ) {
 				$recorded_check   = 'activity' === ( $item['record_source'] ?? '' );
 				$state            = (string) ( $item['state'] ?? '' );
-				$summary          = $recorded_check
-					? esc_html( DeploymentOutcomeMessage::for_activity( $state, (string) ( $item['reason'] ?? '' ), (string) ( $item['message'] ?? '' ) ) )
-					: DeploymentOutcomeMessage::for_code_html( (string) ( $item['outcome_code'] ?? 'pending' ), $item['outcome_facts'] ?? null );
 				$project_label    = (string) ( $item['package_slug'] ?? '' );
 				$package_type     = (string) ( $item['package_type'] ?? '' );
 				$provider_label   = (string) ( $item['provider_label'] ?? $item['provider'] ?? '' );
+				$summary          = $recorded_check
+					? esc_html( DeploymentOutcomeMessage::for_activity( $state, (string) ( $item['reason'] ?? '' ), (string) ( $item['message'] ?? '' ) ) )
+					: DeploymentOutcomeMessage::for_code_html( (string) ( $item['outcome_code'] ?? 'pending' ), $item['outcome_facts'] ?? null, $provider_label );
 				$subject_identity = (string) ( $item['subject_identity'] ?? $project_label );
 				$subject_display  = is_string( $display_names[ $package_type ][ $subject_identity ] ?? null ) && '' !== $display_names[ $package_type ][ $subject_identity ]
 					? $display_names[ $package_type ][ $subject_identity ]
@@ -245,6 +245,9 @@ $origin_labels = array(
 								<?php } else { ?>
 								<dl class="ran-booster-activity__details">
 									<div><dt><?php echo esc_html( in_array( $state, array( 'failed', 'needs_attention' ), true ) ? __( 'Failure reason', 'ran-booster' ) : __( 'Outcome', 'ran-booster' ) ); ?></dt><dd><?php echo wp_kses_post( $summary ); ?></dd></div>
+									<?php if ( is_array( $item['cause'] ?? null ) && is_string( $item['cause']['code'] ?? null ) ) { ?>
+										<div><dt><?php esc_html_e( 'Cause', 'ran-booster' ); ?></dt><dd><?php echo 'outcome' === ( $item['cause']['kind'] ?? null ) ? wp_kses_post( DeploymentOutcomeMessage::for_code_html( $item['cause']['code'] ) ) : '<code>' . esc_html( $item['cause']['code'] ) . '</code>'; ?></dd></div>
+									<?php } ?>
 									<?php if ( is_string( $item['source_reference'] ?? null ) ) { ?>
 										<div><dt><?php echo esc_html( (string) ( $deployment_activity['failure_reference_label'] ?? '' ) ); ?></dt><dd><?php echo esc_html( (string) $item['provider_label'] ); ?>: <code><?php echo esc_html( $item['source_reference'] ); ?></code></dd></div>
 									<?php } ?>

@@ -8,6 +8,7 @@ use Closure;
 use InvalidArgumentException;
 use RAN\AdoptionIdentity;
 use RAN\Deployment\CredentialShapedRef;
+use RAN\Deployment\DeploymentOutcome;
 use RAN\Logging\BoosterLogger;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
@@ -16,6 +17,7 @@ use RAN\Storage\DatabaseLifecycleFailure;
 use RAN\Storage\DeploymentWriteConnection;
 use RAN\Storage\SchemaConnection;
 use RAN\UpdaterSupport\V1\FailureText;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use Throwable;
 
 /**
@@ -194,7 +196,10 @@ final class ActivityStore {
 		foreach ( $fields as $field => $bytes ) {
 			$columns[] = "LEFT($field,$bytes) AS $field";
 		}
-		$records = $this->rows( 'SELECT ' . implode( ',', $columns ) . " FROM {$this->table} AS activity WHERE " . implode( ' AND ', $where ) . ' ORDER BY activity.sort_at DESC,activity.id DESC LIMIT 101' );
+		// Read bounded provenance and facts only to extract a closed branch cause; neither raw field leaves this method.
+		$columns[] = 'LEFT(provenance,16) AS provenance';
+		$columns[] = 'LEFT(facts,4096) AS facts';
+		$records   = $this->rows( 'SELECT ' . implode( ',', $columns ) . " FROM {$this->table} AS activity WHERE " . implode( ' AND ', $where ) . ' ORDER BY activity.sort_at DESC,activity.id DESC LIMIT 101' );
 		if ( null === $records ) {
 			return $unavailable;
 		}
@@ -206,6 +211,10 @@ final class ActivityStore {
 					$row[ $field ] = substr( $value, 0, $fields[ $field ] );
 				}
 			}
+			$cause = self::branch_cause( $record );
+			if ( null !== $cause ) {
+				$row['cause'] = $cause['code'];
+			}
 			$projected[] = $row;
 		}
 		return array(
@@ -213,6 +222,47 @@ final class ActivityStore {
 			'records'   => $projected,
 			'truncated' => count( $records ) > 100,
 		);
+	}
+
+	/**
+	 * Extract the closed branch-deployment cause (replaced outcome or updater reason) from one Core Activity record (#854).
+	 *
+	 * @param array<string, mixed> $record
+	 * @return array{kind: 'outcome'|'code', code: string}|null
+	 */
+	public static function branch_cause( array $record, ?string $outcome = null ): ?array {
+		if ( 'core' !== ( $record['provenance'] ?? null )
+			|| ! in_array( $record['operation'] ?? null, array( 'install', 'update' ), true )
+			|| ! in_array( $record['subject_type'] ?? null, array( 'plugin', 'theme' ), true ) ) {
+			return null;
+		}
+		$facts = is_string( $record['facts'] ?? null ) && strlen( $record['facts'] ) <= 4096 ? json_decode( $record['facts'], true ) : null;
+		if ( ! is_array( $facts ) ) {
+			return null;
+		}
+		$status = $record['status'] ?? null;
+		$state  = $facts['deployment_state'] ?? null;
+		if ( ! ( ( 'failed' === $status && ( null === $state || 'failed' === $state ) )
+			|| ( 'incomplete' === $status && 'needs_attention' === $state ) ) ) {
+			return null;
+		}
+		$recorded_outcome = $outcome ?? ( is_string( $facts['deployment_outcome'] ?? null ) ? $facts['deployment_outcome'] : ( is_string( $record['reason'] ?? null ) ? $record['reason'] : null ) );
+		$replaced         = $facts['replaced_outcome'] ?? null;
+		if ( is_string( $replaced ) && $replaced !== $recorded_outcome && DeploymentOutcome::is_valid_code( $replaced ) ) {
+			return array(
+				'kind' => 'outcome',
+				'code' => $replaced,
+			);
+		}
+		$reason = $facts['branch_reason'] ?? null;
+		if ( is_string( $reason ) && null !== FailureReason::tryFrom( $reason ) ) {
+			return array(
+				'kind' => 'code',
+				'code' => $reason,
+			);
+		}
+
+		return null;
 	}
 
 	/** @return array{valid:bool,maximum_rows:int,maximum_days:int,source:'configured'|'default'} */
@@ -391,6 +441,16 @@ final class ActivityStore {
 		if ( ! $this->transactional_storage() ) {
 			return $this->unrecorded( 'progress', 'unavailable', correlation: $correlation );
 		}
+		if ( 'deployment.operator_reviewed' === $code ) {
+			$preserved = $this->preserved_terminal_facts( $correlation );
+			if ( null === $preserved ) {
+				return $this->unrecorded( 'progress', 'failed', correlation: $correlation );
+			}
+			if ( array() !== $preserved ) {
+				$facts  += $preserved;
+				$encoded = $this->encode_facts( $facts );
+			}
+		}
 		// A deployment needing attention has finished; record that once, on the clock complete() uses. Only the
 		// write that sets the time changed a row without one, so a repeat, even within that second, is told apart.
 		// A queued deployment transitioning to running stamps sort_at once so stuck-run age excludes queue wait.
@@ -424,6 +484,40 @@ final class ActivityStore {
 			);
 		}
 		return false === $result ? $this->unrecorded( 'progress', 'failed', correlation: $correlation ) : 1 === $result;
+	}
+
+	/**
+	 * Read validated closed terminal cause/retry facts from the current incomplete row so operator review preserves them (#854).
+	 *
+	 * @return array<string, int|string>|null Null on database read failure.
+	 */
+	private function preserved_terminal_facts( string $correlation ): ?array {
+		$rows = $this->rows(
+			$this->prepare(
+				"SELECT LEFT(facts,4096) AS facts FROM {$this->table} WHERE correlation = %s AND status = 'incomplete' LIMIT 1",
+				$correlation
+			)
+		);
+		if ( null === $rows ) {
+			return null;
+		}
+		$raw      = $rows[0]['facts'] ?? null;
+		$existing = is_string( $raw ) && strlen( $raw ) <= 4096 ? json_decode( $raw, true ) : null;
+		if ( ! is_array( $existing ) ) {
+			return array();
+		}
+		$preserved = array();
+		if ( is_string( $existing['branch_reason'] ?? null ) && null !== FailureReason::tryFrom( $existing['branch_reason'] ) ) {
+			$preserved['branch_reason'] = $existing['branch_reason'];
+		}
+		if ( is_string( $existing['replaced_outcome'] ?? null ) && DeploymentOutcome::is_valid_code( $existing['replaced_outcome'] ) ) {
+			$preserved['replaced_outcome'] = $existing['replaced_outcome'];
+		}
+		if ( is_int( $existing['retry_at'] ?? null ) && $existing['retry_at'] > 0 && $existing['retry_at'] <= 253402300799 ) {
+			$preserved['retry_at'] = $existing['retry_at'];
+		}
+
+		return $preserved;
 	}
 
 	/** @param array<string, scalar|null> $facts Core-normalized observation fields, never arbitrary provider payloads. */
@@ -1349,6 +1443,9 @@ final class ActivityStore {
 				'deployment_resolved_by' => null === $value || ( is_int( $value ) && $value > 0 ),
 				'deployment_settled_by' => 'runner_throw' === $value,
 				'branch_refusal' => 'target_is_working_copy' === $value,
+				'branch_reason' => is_string( $value ) && null !== FailureReason::tryFrom( $value ),
+				'replaced_outcome' => is_string( $value ) && DeploymentOutcome::is_valid_code( $value ),
+				'retry_at' => is_int( $value ) && $value > 0 && $value <= 253402300799,
 				'deployment_outcome' => null === $value || ( is_string( $value ) && 1 === preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/', $value ) ),
 				'addon_slug' => is_string( $value ) && self::valid_addon_slug( $value ),
 				'reason' => is_string( $value ) && in_array( $value, self::ADDON_REPORT_REASONS, true ),

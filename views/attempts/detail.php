@@ -64,7 +64,7 @@ $package_settings_label = 'theme' === $package_type
 			? __( 'Failure reason', 'ran-booster' )
 			: __( 'Outcome', 'ran-booster' );
 		?>
-		<p><strong><?php echo esc_html( $outcome_label ); ?>:</strong> <?php echo null === $item['outcome_code'] ? esc_html__( 'This operation has not reached a recorded outcome.', 'ran-booster' ) : wp_kses_post( DeploymentOutcomeMessage::for_code_html( (string) $item['outcome_code'], $deployment_activity['outcome_facts'] ?? null ) ); ?></p>
+		<p><strong><?php echo esc_html( $outcome_label ); ?>:</strong> <?php echo null === $item['outcome_code'] ? esc_html__( 'This operation has not reached a recorded outcome.', 'ran-booster' ) : wp_kses_post( DeploymentOutcomeMessage::for_code_html( (string) $item['outcome_code'], $deployment_activity['outcome_facts'] ?? null, is_string( $deployment_activity['source_label'] ?? null ) ? $deployment_activity['source_label'] : '' ) ); ?></p>
 		<?php if ( 'needs_attention' === $item['state'] || 'deployment_maintenance_active' === $item['outcome_code'] ) { ?>
 			<p><a href="<?php echo esc_url( admin_url( 'admin.php?page=ran-booster&tab=documentation#ran-booster-deployment-recovery' ) ); ?>"><?php esc_html_e( 'Recovery steps', 'ran-booster' ); ?></a></p>
 		<?php } ?>
@@ -86,6 +86,9 @@ $package_settings_label = 'theme' === $package_type
 			</section>
 		<?php } ?>
 		<dl class="ran-booster-activity__details">
+			<?php if ( is_array( $deployment_activity['cause'] ?? null ) && is_string( $deployment_activity['cause']['code'] ?? null ) ) { ?>
+				<div><dt><?php esc_html_e( 'Cause', 'ran-booster' ); ?></dt><dd><?php echo 'outcome' === ( $deployment_activity['cause']['kind'] ?? null ) ? wp_kses_post( DeploymentOutcomeMessage::for_code_html( $deployment_activity['cause']['code'] ) ) : '<code>' . esc_html( $deployment_activity['cause']['code'] ) . '</code>'; ?></dd></div>
+			<?php } ?>
 			<?php if ( is_string( $deployment_activity['source_reference'] ?? null ) ) { ?>
 				<div><dt><?php echo esc_html( (string) ( $deployment_activity['failure_reference_label'] ?? '' ) ); ?></dt><dd><?php echo esc_html( (string) $deployment_activity['source_label'] ); ?>: <code><?php echo esc_html( $deployment_activity['source_reference'] ); ?></code></dd></div>
 			<?php } ?>

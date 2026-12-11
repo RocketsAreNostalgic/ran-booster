@@ -15,7 +15,9 @@ use RAN\RepositoryProvider\ArchiveRequest;
 use RAN\RepositoryProvider\AuthenticatedPreparedArchive;
 use RAN\RepositoryProvider\PreparedArchive as ProviderPreparedArchive;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\StaleDeployment;
 use RAN\Storage\PackageStorageFailure;
@@ -97,6 +99,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 	private ?ProviderPreparedArchive $provider_archive = null;
 	private ?string $mutation_lock_token               = null;
 	private ?DeploymentOutcome $provider_observation   = null;
+	private ?string $displaced_outcome                 = null;
 	/** @var array{identifier:string,version:string,active:bool}|null The in-lock baseline and the verified installed state. */
 	private ?array $baseline_state = null;
 	/** @var array{identifier:string,version:string,active:bool}|null */
@@ -218,19 +221,32 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		$this->finish_attempt( $code );
 	}
 
+	/**
+	 * Record a terminal outcome together with the runner's closed failure reason (#854).
+	 *
+	 * Preserves any carried ProviderFailure matching `$code` and records target working-copy
+	 * observations only on pre-mutation policy blocks.
+	 */
 	public function finish_with_reason( string $code, AdmittedFailureReason $reason ): void {
-		$this->provider_observation = null;
-		$observed                   = DeploymentOutcome::CODE_POLICY_BLOCKED === $code && FailureReason::TARGET_IS_WORKING_COPY === $reason->reason
+		$observed = DeploymentOutcome::CODE_POLICY_BLOCKED === $code && FailureReason::TARGET_IS_WORKING_COPY === $reason->reason
 			&& ! $reason->cleanup_failed && null === $reason->primary_outcome
 			&& DeploymentState::RUNNING === $this->attempt->get_state() && null === $this->attempt->safe_data()['mutation_started_at'];
-		$this->finish_attempt( $code, $observed ? $this->attempt : null );
+		$this->finish_attempt( $code, $observed ? $this->attempt : null, $reason );
 	}
 
-	private function finish_attempt( string $code, ?DeploymentAttempt $working_copy_observation = null ): void {
+	private function finish_attempt( string $code, ?DeploymentAttempt $working_copy_observation = null, ?AdmittedFailureReason $failure_reason = null ): void {
 		try {
-			$observed      = $this->provider_observation;
-			$outcome       = null !== $observed && $observed->get_code() === $code ? $observed : DeploymentOutcome::from_code( $code );
-			$this->attempt = $this->attempts->finish( $this->attempt->get_id(), $outcome, working_copy_observation: $working_copy_observation );
+			$observed                   = $this->provider_observation;
+			$displaced                  = $this->displaced_outcome;
+			$this->provider_observation = null;
+			$this->displaced_outcome    = null;
+			$outcome                    = null !== $observed && $observed->get_code() === $code ? $observed : DeploymentOutcome::from_code( $code );
+			if ( null !== $displaced && DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED === $code && $displaced !== $code ) {
+				$failure_reason = null === $failure_reason
+					? new AdmittedFailureReason( FailureReason::CLEANUP_ALSO_FAILED, null, $displaced, true )
+					: $failure_reason->with_cleanup( $displaced );
+			}
+			$this->attempt = $this->attempts->finish( $this->attempt->get_id(), $outcome, working_copy_observation: $working_copy_observation, failure_reason: $failure_reason );
 		} catch ( DeploymentStorageFailure $failure ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed failure text and chained exceptions preserve durable failure mapping; they are not output.
 			throw new AdmittedBranchDurabilityFailure( previous: $failure );
@@ -268,7 +284,8 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			selected_commit: $request->selected_commit
 		);
 
-		$prepared = self::prepare_validated_archive(
+		$this->displaced_outcome = null;
+		$prepared                = self::prepare_validated_archive(
 			$this->providers,
 			$provider,
 			$archive_request,
@@ -281,6 +298,9 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			true,
 			function ( ProviderPreparedArchive $provider_archive ): void {
 				$this->provider_archive = $provider_archive;
+			},
+			function ( string $displaced ): void {
+				$this->displaced_outcome = $displaced;
 			}
 		);
 
@@ -296,6 +316,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 	 * @param array<string, mixed> $log_context
 	 * @param (callable(Throwable): never)|null $on_provider_failure
 	 * @param (callable(ProviderPreparedArchive): void)|null $on_provider_archive
+	 * @param (callable(string): void)|null $on_cleanup_displacement
 	 * @return array{artifact: PreparedArchive, provider_archive: ProviderPreparedArchive}
 	 */
 	public static function prepare_validated_archive(
@@ -307,7 +328,8 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		array $log_context = array(),
 		?callable $on_provider_failure = null,
 		bool $check_destination_readiness = true,
-		?callable $on_provider_archive = null
+		?callable $on_provider_archive = null,
+		?callable $on_cleanup_displacement = null
 	): array {
 		$fail_provider = static function ( Throwable $failure ) use ( $on_provider_failure ): never {
 			if ( null !== $on_provider_failure ) {
@@ -328,8 +350,13 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			$on_provider_archive( $provider_archive );
 		}
 
+		$record_displacement      = static function ( ?string $displaced ) use ( $on_cleanup_displacement ): void {
+			if ( null !== $on_cleanup_displacement && null !== $displaced && DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED !== $displaced && DeploymentOutcome::is_valid_code( $displaced ) ) {
+				$on_cleanup_displacement( $displaced );
+			}
+		};
 		$provider_archive_cleaned = false;
-		$cleanup_provider_archive = static function () use ( $provider_archive, &$provider_archive_cleaned ): void {
+		$cleanup_provider_archive = static function ( ?string $displaced = null ) use ( $provider_archive, &$provider_archive_cleaned, $record_displacement ): void {
 			if ( $provider_archive_cleaned ) {
 				return;
 			}
@@ -337,6 +364,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			try {
 				$provider_archive->cleanup();
 			} catch ( Throwable ) {
+				$record_displacement( $displaced );
 				self::stage_outcome( DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED );
 			}
 		};
@@ -350,17 +378,17 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 				self::stage_outcome( DeploymentOutcome::CODE_ARCHIVE_REVISION_INVALID );
 			}
 		} catch ( AdmittedBranchStageFailure $failure ) {
-			$cleanup_provider_archive();
+			$cleanup_provider_archive( $failure->outcome_code );
 			throw $failure;
 		} catch ( Throwable $failure ) {
-			$cleanup_provider_archive();
+			$cleanup_provider_archive( DeploymentOutcome::from_provider_failure( $failure )->get_code() );
 			$fail_provider( $failure );
 		}
 
 		try {
 			self::assert_local_readiness( $deployment, $maximum_artifact_bytes, $check_destination_readiness );
 		} catch ( Throwable $failure ) {
-			$cleanup_provider_archive();
+			$cleanup_provider_archive( $failure instanceof AdmittedBranchStageFailure ? $failure->outcome_code : null );
 			throw $failure;
 		}
 
@@ -368,11 +396,11 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			$provider->value,
 			$deployment->repository_id,
 			$resolved_ref,
-			static function ( string $destination, int $provider_maximum_artifact_bytes ) use ( $provider_archive, $archive_request, $maximum_artifact_bytes, $resolved_ref, $log_context, $cleanup_provider_archive ): void {
+			static function ( string $destination, int $provider_maximum_artifact_bytes ) use ( $provider_archive, $archive_request, $maximum_artifact_bytes, $resolved_ref, $log_context, $cleanup_provider_archive, $fail_provider ): void {
 				if ( $provider_maximum_artifact_bytes !== $maximum_artifact_bytes ) {
 					self::stage_outcome( DeploymentOutcome::CODE_ARCHIVE_LIMIT_INVALID );
 				}
-				self::download_provider_archive( $provider_archive, $archive_request->repository, $destination, $maximum_artifact_bytes, $resolved_ref, $log_context, $cleanup_provider_archive );
+				self::download_provider_archive( $provider_archive, $archive_request->repository, $destination, $maximum_artifact_bytes, $resolved_ref, $log_context, $cleanup_provider_archive, $fail_provider );
 			},
 			static function () use ( $provider_archive, $log_context, $fail_provider ): void {
 				self::verify_provider_head_static( $provider_archive, $log_context, $fail_provider );
@@ -395,20 +423,28 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 				'provider_archive' => $provider_archive,
 			);
 		} catch ( AdmittedBranchStageFailure $failure ) {
-			$cleanup_provider_archive();
+			$cleanup_provider_archive( $failure->outcome_code );
 			if ( $artifact instanceof PreparedArchive ) {
-				self::cleanup_artifact_after_host_failure( $artifact );
+				self::cleanup_artifact_after_host_failure( $artifact, $failure->outcome_code, $record_displacement );
 			}
 			throw $failure;
 		} catch ( Throwable $failure ) {
-			$cleanup_provider_archive();
+			$outcome   = self::archive_failure_outcome( $failure );
+			$previous  = $failure->getPrevious();
+			$displaced = null !== $previous
+				? ( $previous instanceof AdmittedBranchStageFailure ? $previous->outcome_code : self::archive_failure_outcome( $previous ) )
+				: $outcome;
+			$cleanup_provider_archive( $displaced );
 			if ( $artifact instanceof PreparedArchive ) {
-				self::cleanup_artifact_after_host_failure( $artifact );
+				self::cleanup_artifact_after_host_failure( $artifact, $displaced, $record_displacement );
 			}
 			for ( $cause = $failure; null !== $cause; $cause = $cause->getPrevious() ) {
 				BoosterLogger::log_exception( 'branch archive preparation failed', $cause, $log_context + array( 'step' => 'prepare_archive' ) );
 			}
-			self::stage_outcome( self::archive_failure_outcome( $failure ) );
+			if ( DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED === $outcome ) {
+				$record_displacement( $displaced );
+			}
+			self::stage_outcome( $outcome );
 		}
 	}
 
@@ -732,12 +768,14 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 	}
 
 	/**
-	 * @param array<string, mixed> $log_context
-	 * @param callable(): void $cleanup_provider_archive
+	 * @param array<string, mixed>       $log_context
+	 * @param callable(?string): void    $cleanup_provider_archive
+	 * @param callable(Throwable): never $fail_provider
 	 */
-	private static function download_provider_archive( ProviderPreparedArchive $archive, RepositoryReference $repository, string $destination, int $maximum_artifact_bytes, string $resolved_ref, array $log_context, callable $cleanup_provider_archive ): void {
-		$retry_outcome = null;
-		$initial_hop   = true;
+	private static function download_provider_archive( ProviderPreparedArchive $archive, RepositoryReference $repository, string $destination, int $maximum_artifact_bytes, string $resolved_ref, array $log_context, callable $cleanup_provider_archive, callable $fail_provider ): void {
+		$retry_outcome  = null;
+		$failed_outcome = null;
+		$initial_hop    = true;
 		// A nested request from a WordPress HTTP filter runs one or more hooks deeper.
 		$hook_depth     = count( $GLOBALS['wp_current_filter'] ?? array() ) + 1;
 		$owns_call      = static fn (): bool => count( $GLOBALS['wp_current_filter'] ?? array() ) === $hook_depth;
@@ -828,22 +866,29 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 				if ( is_wp_error( $response ) ) {
 					self::stage_outcome( DeploymentOutcome::CODE_ARCHIVE_DOWNLOAD_FAILED );
 				}
-				$status      = (int) wp_remote_retrieve_response_code( $response );
-				$retry_after = wp_remote_retrieve_header( $response, 'retry-after' );
-				$retry_after = is_string( $retry_after ) ? $retry_after : '';
+				$status             = (int) wp_remote_retrieve_response_code( $response );
+				$retry_after_values = self::response_header_values( $response, 'retry-after' );
+				$remaining_values   = self::response_header_values( $response, 'x-ratelimit-remaining' );
 				// A rate limit on the archive request arrives as 403 with an exhausted quota or a Retry-After header.
-				if ( 403 === $status && ( '' !== $retry_after || '0' === wp_remote_retrieve_header( $response, 'x-ratelimit-remaining' ) ) ) {
-					self::stage_outcome( DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED );
+				if ( 403 === $status && ( array() !== $retry_after_values || 0 === self::bounded_header_int( $remaining_values, 0, 0 ) ) ) {
+					self::fail_archive_rate_limit( $status, $response, $retry_after_values, $log_context, $fail_provider );
 				}
 				if ( 429 === $status || in_array( $status, array( 502, 503, 504 ), true ) ) {
+					$short_retry = self::bounded_header_int( $retry_after_values, self::RETRY_AFTER_CAP, 0 );
 					// One retry, only after a numeric Retry-After no longer than the cap; any other answer is not waited for.
-					if ( $attempt < self::DOWNLOAD_ATTEMPTS && 1 === preg_match( '/\A[0-9]{1,3}\z/', $retry_after ) && (int) $retry_after <= self::RETRY_AFTER_CAP ) {
+					if ( $attempt < self::DOWNLOAD_ATTEMPTS && null !== $short_retry ) {
 						$retry_outcome = DeploymentOutcome::from_provider_failure( new RuntimeException( '', $status ) )->get_code();
 						if ( $initial_hop && null === $authorize_retry && ( $authenticated || $repository->private || null !== $repository->credential_id ) ) {
+							if ( 429 === $status ) {
+								self::fail_archive_rate_limit( $status, $response, $retry_after_values, $log_context, $fail_provider );
+							}
 							self::stage_outcome( $retry_outcome );
 						}
-						sleep( (int) $retry_after );
+						sleep( $short_retry );
 						continue;
+					}
+					if ( 429 === $status ) {
+						self::fail_archive_rate_limit( $status, $response, $retry_after_values, $log_context, $fail_provider );
 					}
 					self::stage_outcome( DeploymentOutcome::from_provider_failure( new RuntimeException( '', $status ) )->get_code() );
 				}
@@ -857,9 +902,136 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 				}
 				return;
 			}
+		} catch ( Throwable $failure ) {
+			if ( $failure instanceof AdmittedBranchStageFailure ) {
+				$failed_outcome = $failure->outcome_code;
+			}
+			throw $failure;
 		} finally {
-			$cleanup_provider_archive();
+			$cleanup_provider_archive( $failed_outcome );
 		}
+	}
+
+	/**
+	 * Attach bounded rate-limit delay/reset facts from an archive download response and fail through the provider path (#853).
+	 *
+	 * @param array<string, mixed>       $response
+	 * @param list<string>               $retry_after_values
+	 * @param array<string, mixed>       $log_context
+	 * @param callable(Throwable): never $fail_provider
+	 */
+	private static function fail_archive_rate_limit( int $status, array $response, array $retry_after_values, array $log_context, callable $fail_provider ): never {
+		$delay        = self::bounded_header_int( $retry_after_values, 86400, 1 );
+		$header_reset = self::bounded_header_int( self::response_header_values( $response, 'x-ratelimit-reset' ), PHP_INT_MAX, 1 );
+		$date_reset   = null === $delay ? self::header_http_date_timestamp( $retry_after_values ) : null;
+		$now          = time();
+		$reset_usable = static fn ( ?int $timestamp ): bool => null !== $timestamp && $timestamp > $now && $timestamp <= $now + 86400;
+		if ( null === $header_reset ) {
+			$reset_at = $date_reset;
+		} elseif ( null === $date_reset ) {
+			$reset_at = $header_reset;
+		} elseif ( $reset_usable( $header_reset ) ) {
+			$reset_at = $header_reset;
+		} elseif ( $reset_usable( $date_reset ) ) {
+			$reset_at = $date_reset;
+		} else {
+			$reset_at = max( $header_reset, $date_reset );
+		}
+		$failure = new ProviderRequestFailed( new ProviderFailure( 'rate_limited', http_status: $status, retry_after: $delay, reset_at: $reset_at ) );
+		BoosterLogger::log_provider_failure( 'branch archive download rate limited', $failure, $log_context + array( 'step' => 'prepare_archive' ) );
+		$fail_provider( $failure );
+	}
+
+	/**
+	 * Read all trimmed non-empty raw header values, preferring Requests::getValues() so duplicate
+	 * headers (including RFC 9110 HTTP-dates containing commas) are preserved without loss.
+	 *
+	 * @param array<string, mixed> $response
+	 * @return list<string>
+	 */
+	private static function response_header_values( array $response, string $name ): array {
+		$headers = $response['headers'] ?? null;
+		$raw     = null;
+		if ( is_object( $headers ) && is_callable( array( $headers, 'getValues' ) ) ) {
+			$raw = $headers->getValues( $name );
+		}
+		if ( null === $raw ) {
+			$raw = wp_remote_retrieve_header( $response, $name );
+		}
+		$items  = is_array( $raw ) ? $raw : array( $raw );
+		$values = array();
+		foreach ( $items as $item ) {
+			if ( ! is_string( $item ) && ! is_int( $item ) ) {
+				continue;
+			}
+			$trimmed = trim( (string) $item );
+			if ( '' !== $trimmed ) {
+				$values[] = $trimmed;
+			}
+		}
+
+		return $values;
+	}
+
+	/**
+	 * Parse a numeric header across raw or comma-joined duplicate values, normalizing leading zeros.
+	 *
+	 * @param list<string> $values
+	 */
+	private static function bounded_header_int( array $values, int $maximum, int $minimum = 1 ): ?int {
+		$parsed = null;
+		foreach ( $values as $value ) {
+			foreach ( explode( ',', $value ) as $part ) {
+				$token = trim( $part );
+				if ( '' === $token || 1 !== preg_match( '/\A[0-9]+\z/', $token ) ) {
+					return null;
+				}
+				$normalized = ltrim( $token, '0' );
+				$normalized = '' === $normalized ? '0' : $normalized;
+				$number     = filter_var(
+					$normalized,
+					FILTER_VALIDATE_INT,
+					array(
+						'options' => array(
+							'min_range' => $minimum,
+							'max_range' => $maximum,
+						),
+					)
+				);
+				if ( false === $number ) {
+					return null;
+				}
+				$parsed = null === $parsed ? $number : max( $parsed, $number );
+			}
+		}
+
+		return $parsed;
+	}
+
+	/**
+	 * Parse RFC 9110 IMF-fixdate Retry-After values without splitting the weekday comma.
+	 *
+	 * @param list<string> $values
+	 */
+	private static function header_http_date_timestamp( array $values ): ?int {
+		$parsed_timestamp = null;
+		foreach ( $values as $value ) {
+			$parts = preg_split( '/(?<=GMT),\s*/', $value );
+			if ( ! is_array( $parts ) ) {
+				return null;
+			}
+			foreach ( $parts as $part ) {
+				$candidate = trim( $part );
+				$parsed    = \DateTimeImmutable::createFromFormat( '!D, d M Y H:i:s \G\M\T', $candidate, new \DateTimeZone( 'GMT' ) );
+				if ( ! $parsed instanceof \DateTimeImmutable || $parsed->format( 'D, d M Y H:i:s \G\M\T' ) !== $candidate || $parsed->getTimestamp() <= 0 ) {
+					return null;
+				}
+				$timestamp        = $parsed->getTimestamp();
+				$parsed_timestamp = null === $parsed_timestamp ? $timestamp : max( $parsed_timestamp, $timestamp );
+			}
+		}
+
+		return $parsed_timestamp;
 	}
 
 	private function verify_provider_head( ProviderPreparedArchive $archive ): void {
@@ -929,10 +1101,16 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		}
 	}
 
-	private static function cleanup_artifact_after_host_failure( PreparedArchive $artifact ): void {
+	/**
+	 * @param (callable(?string): void)|null $record_displacement
+	 */
+	private static function cleanup_artifact_after_host_failure( PreparedArchive $artifact, ?string $displaced = null, ?callable $record_displacement = null ): void {
 		try {
 			$artifact->cleanup();
 		} catch ( Throwable ) {
+			if ( null !== $record_displacement ) {
+				$record_displacement( $displaced );
+			}
 			self::stage_outcome( DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED );
 		}
 	}
@@ -1087,12 +1265,14 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 
 	private function stage( string $code ): never {
 		$this->provider_observation = null;
+		$this->displaced_outcome    = null;
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed failure text and chained exceptions preserve durable failure mapping; they are not output.
 		throw new AdmittedBranchStageFailure( $code );
 	}
 
 	private function stage_provider_failure( Throwable $failure ): never {
 		$this->provider_observation = DeploymentOutcome::from_provider_failure( $failure );
+		$this->displaced_outcome    = null;
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Only the closed outcome is transported to the runner.
 		throw new AdmittedBranchStageFailure( $this->provider_observation->get_code() );
 	}

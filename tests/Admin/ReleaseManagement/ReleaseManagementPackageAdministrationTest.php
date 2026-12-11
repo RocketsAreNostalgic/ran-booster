@@ -6215,10 +6215,11 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		);
 		$rel_html = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'data-ran-booster-ui-disclosure="package-switch-to-branch" data-ran-booster-ui-disclosure-density="compact" data-ran-booster-disclosure-disabled="true" data-ran-booster-disclosure-describedby="' . $notice . '"', $rel_html );
-		self::assertStringContainsString( '<summary aria-disabled="true" aria-describedby="' . $notice . '" title="' . $reason . '">', $rel_html );
-		self::assertStringContainsString( 'data-ran-booster-use-branch data-ran-booster-use-branch-ready="false"', $rel_html );
-		self::assertStringContainsString( 'disabled="disabled" data-ran-booster-working-copy="1" aria-disabled="true" aria-describedby="' . $notice . '" title="' . $reason . '"', $rel_html );
+		self::assertStringContainsString( 'data-ran-booster-working-copy-switch="branch"', $rel_html );
+		self::assertMatchesRegularExpression( '/<button\s+type="button"\s+id="ran-booster-switch-to-branch"\s+class="ran-booster-switch-disclosure__disabled-trigger"\s+disabled="disabled"\s+aria-disabled="true"\s+aria-describedby="' . preg_quote( $notice, '/' ) . '"\s+title="' . preg_quote( $reason, '/' ) . '"\s+data-ran-booster-working-copy="1"/s', $rel_html );
+		self::assertStringNotContainsString( 'data-ran-booster-ui-disclosure="package-switch-to-branch"', $rel_html );
+		self::assertStringNotContainsString( '<details id="ran-booster-switch-to-branch"', $rel_html );
+		self::assertStringNotContainsString( 'data-ran-booster-use-branch', $rel_html );
 		self::assertMatchesRegularExpression( '/<button type="submit" id="ran-booster-release-readiness-check"[^>]*aria-disabled="false"/', $rel_html );
 		self::assertDoesNotMatchRegularExpression( '/<button type="submit" id="ran-booster-release-readiness-check"[^>]*\sdisabled(?:=|\s|>)/', $rel_html );
 
@@ -6246,9 +6247,11 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		);
 		$branch_html = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'data-ran-booster-disclosure-disabled="true"', $branch_html );
-		self::assertStringContainsString( 'data-ran-booster-disclosure-describedby="' . $notice . '"', $branch_html );
-		self::assertStringContainsString( '<summary aria-disabled="true" aria-describedby="' . $notice . '" title="' . $reason . '">', $branch_html );
-		self::assertStringContainsString( 'data-ran-booster-use-releases data-ran-booster-use-releases-ready="false" disabled="disabled" data-ran-booster-working-copy="1" aria-disabled="true" aria-describedby="' . $notice . '" title="' . $reason . '"', $branch_html );
+		self::assertStringContainsString( 'data-ran-booster-working-copy-switch="releases"', $branch_html );
+		self::assertMatchesRegularExpression( '/<button\s+type="button"\s+id="ran-booster-switch-to-releases"\s+class="ran-booster-switch-disclosure__disabled-trigger"\s+disabled="disabled"\s+aria-disabled="true"\s+aria-describedby="' . preg_quote( $notice, '/' ) . '"\s+title="' . preg_quote( $reason, '/' ) . '"\s+data-ran-booster-working-copy="1"/s', $branch_html );
+		self::assertStringNotContainsString( 'data-ran-booster-ui-disclosure="package-switch-to-releases"', $branch_html );
+		self::assertStringNotContainsString( '<details id="ran-booster-switch-to-releases"', $branch_html );
+		self::assertStringNotContainsString( '<summary', $branch_html );
+		self::assertStringNotContainsString( 'data-ran-booster-use-releases', $branch_html );
 	}
 }

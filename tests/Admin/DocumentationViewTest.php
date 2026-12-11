@@ -1016,7 +1016,7 @@ final class DocumentationViewTest extends TestCase {
 		self::assertStringContainsString( 'Git worktree or submodule pointer', $html );
 		self::assertStringContainsString( 'Connect an installed plugin or Connect an installed theme selector on Add a plugin or Add a theme', $html );
 		self::assertStringContainsString( 'connect a version-controlled working copy without changing any files', $html );
-		self::assertStringContainsString( 'locks Updates to Disabled and refuses branch reinstalls, Push-to-Deploy replacements and published release updates', $html );
+		self::assertStringContainsString( 'Initial Connect locks Updates to Disabled for a working copy; on the package edit screen Updates remains editable, while Booster continues to disable and refuse branch reinstalls, Push-to-Deploy replacements and published release updates until the version-control marker is gone', $html );
 		self::assertStringContainsString( 'Do not delete <code>.git</code> or another version-control folder in place', $html );
 		self::assertStringContainsString( 'push or back up your local work first', $html );
 		self::assertStringContainsString( 'either move the version-control folder out of the plugin or theme directory, or remove the Booster connection, move the working copy out of the plugins or themes directory and install a clean copy through Booster', $html );
@@ -1147,7 +1147,7 @@ final class DocumentationViewTest extends TestCase {
 		$html = $this->render_view( $this->provider_documentation() );
 
 		self::assertStringContainsString( 'Booster never overwrites a package folder that holds <code>.git</code>, <code>.svn</code>, <code>.hg</code> or <code>.bzr</code>. The check covers the package folder itself, not parent folders. Such a package shows a Working copy badge, and its updates and reinstalls are unavailable.', $html );
-		self::assertStringContainsString( 'To let Booster manage the files again, push or move the version-control folder out of the package folder — do not delete it, or unpushed commits and local history are lost. The next update or reinstall then replaces the files, with no need to stop managing or re-adopt. Folders without version control have no such protection: set Updates to Disabled while you edit them.', $html );
+		self::assertStringContainsString( 'To let Booster manage the files again, push or back up your local work first, then move the version-control folder out of the package folder — do not delete it, or unpushed commits and local history are lost. Protection stays active until the version-control marker leaves the package folder; once it is gone, the next update or reinstall replaces the files with no need to stop managing or re-adopt. Folders without version control have no such protection: set Updates to Disabled while you edit them.', $html );
 	}
 
 	/**

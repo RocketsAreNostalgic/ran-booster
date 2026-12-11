@@ -927,6 +927,21 @@
 	cursor: not-allowed;
 }
 
+.ran-booster-admin .ran-booster-switch-disclosure__disabled-trigger {
+	display: flex;
+	align-items: center;
+	inline-size: 100%;
+	padding-block: var(--ran-booster-space-12);
+	padding-inline: var(--ran-booster-space-16);
+	border: 0;
+	background: var(--ran-booster-surface-subtle);
+	color: var(--ran-booster-text-muted);
+	font-size: var(--ran-booster-font-size-md);
+	font-weight: var(--ran-booster-font-weight-semibold);
+	text-align: start;
+	cursor: not-allowed;
+}
+
 .ran-booster-admin .ran-booster-release-switch-form,
 .ran-booster-admin .ran-booster-release-return-form {
 	margin-block-start: var(--ran-booster-space-16);

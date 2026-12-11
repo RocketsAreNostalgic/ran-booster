@@ -546,6 +546,18 @@ final class BoosterAssetsTest extends TestCase {
 		);
 	}
 
+	public function test_background_failure_notice_enqueues_rate_limit_script_only_for_live_retry_times(): void {
+		$booster = $this->booster( false, true, background_failure_rate_limited: true );
+
+		$booster->load_background_deployment_failure_notice_script( 'plugins.php' );
+
+		self::assertSame(
+			array( 'ran-booster-notice-preference', 'ran-booster-rate-limit' ),
+			$GLOBALS['ran_booster_asset_test_enqueued_scripts']
+		);
+		self::assertArrayHasKey( 'ran-booster-rate-limit', $GLOBALS['ran_booster_asset_test_registered_scripts'] );
+	}
+
 	public function test_background_failure_notice_asset_is_absent_without_avisible_failure(): void {
 		$this->booster()->load_background_deployment_failure_notice_script( 'plugins.php' );
 
@@ -1134,7 +1146,8 @@ final class BoosterAssetsTest extends TestCase {
 		bool $expiry_notice_dismissible = true,
 		array $visible_global_notices = array(),
 		array $package_providers = array( 'gh' => array( 'label' => 'GitHub' ) ),
-		?\RAN\Admin\GitHubSupplierNotice $github_supplier_notice = null
+		?\RAN\Admin\GitHubSupplierNotice $github_supplier_notice = null,
+		bool $background_failure_rate_limited = false
 	): Booster {
 		$container = new CoreContainer();
 		$booster   = new class( $container ) extends Booster {
@@ -1164,12 +1177,16 @@ final class BoosterAssetsTest extends TestCase {
 		);
 		$container->bind(
 			DeploymentAdminPresenter::class,
-			static fn (): object => new class( $booster->background_failure_notice_visible ) {
-				public function __construct( private bool $visible ) {
+			static fn (): object => new class( $booster->background_failure_notice_visible, $background_failure_rate_limited ) {
+				public function __construct( private bool $visible, private bool $rate_limited ) {
 				}
 
 				public function should_render(): bool {
 					return $this->visible;
+				}
+
+				public function shows_rate_limit_retry_time(): bool {
+					return $this->visible && $this->rate_limited;
 				}
 			}
 		);

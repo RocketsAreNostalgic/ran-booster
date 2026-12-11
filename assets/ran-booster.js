@@ -1,4 +1,6 @@
 /* global DOMParser, htmx */
+// Core Booster admin shell behaviors: sticky header offset, documentation deep links,
+// Troubleshooting/Activity pagination, provider repository filters, and receiver setup.
 (function () {
 	'use strict';
 
@@ -589,6 +591,7 @@
 						}
 						incomingRows.forEach(function (row) {
 							htmx.process?.(row);
+							window.ranBoosterRateLimit?.upgrade?.(row);
 						});
 						if (next) {
 							loadOlder.setAttribute(

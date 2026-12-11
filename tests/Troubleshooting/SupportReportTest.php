@@ -967,6 +967,88 @@ final class SupportReportTest extends TestCase {
 		}
 	}
 
+	public function test_activity_records_export_closed_branch_cause_and_omit_untrusted_or_absent_values(): void {
+		$this->environment();
+		$connection                              = new ActivityConnection();
+		$connection->read_results                = array(
+			array(
+				(object) array(
+					'id'           => '10',
+					'operation'    => 'update',
+					'subject_type' => 'plugin',
+					'provenance'   => 'core',
+					'status'       => 'failed',
+					'reason'       => 'upgrader_failed',
+					'facts'        => '{"branch_reason":"core_wordpress_failed","deployment_outcome":"upgrader_failed","deployment_state":"failed","detail":"Authorization: Bearer secret-canary"}',
+				),
+				(object) array(
+					'id'           => '11',
+					'operation'    => 'update',
+					'subject_type' => 'plugin',
+					'provenance'   => 'core',
+					'status'       => 'failed',
+					'reason'       => 'archive_cleanup_failed',
+					'facts'        => '{"branch_reason":"cleanup_also_failed","deployment_outcome":"archive_cleanup_failed","deployment_state":"failed","replaced_outcome":"upgrader_failed"}',
+				),
+				(object) array(
+					'id'           => '12',
+					'operation'    => 'install',
+					'subject_type' => 'theme',
+					'provenance'   => 'core',
+					'status'       => 'incomplete',
+					'stage'        => 'deployment.needs_attention',
+					'facts'        => '{"branch_reason":"adopt_failed","deployment_outcome":"persistence_uncertain","deployment_state":"needs_attention"}',
+				),
+				(object) array(
+					'id'           => '13',
+					'operation'    => 'update',
+					'subject_type' => 'plugin',
+					'provenance'   => 'core',
+					'status'       => 'succeeded',
+					'reason'       => 'deployed',
+					'facts'        => '{"branch_reason":"adopt_failed","deployment_outcome":"deployed","deployment_state":"succeeded"}',
+				),
+				(object) array(
+					'id'           => '14',
+					'operation'    => 'update',
+					'subject_type' => 'plugin',
+					'provenance'   => 'provider',
+					'status'       => 'failed',
+					'reason'       => 'upgrader_failed',
+					'facts'        => '{"branch_reason":"core_wordpress_failed","deployment_state":"failed"}',
+				),
+				(object) array(
+					'id'           => '15',
+					'operation'    => 'update',
+					'subject_type' => 'plugin',
+					'provenance'   => 'core',
+					'status'       => 'failed',
+					'reason'       => 'upgrader_failed',
+					'facts'        => '{"branch_reason":"https://user:pass@private.example/canary","replaced_outcome":"free text secret-canary","deployment_state":"failed"}',
+				),
+			),
+		);
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		try {
+			$text    = ( new SupportReport( new InstallationFacts( new ProviderRegistry() ), activity: new ActivityStore( $connection ) ) )->generate( array() )['text'];
+			$records = json_decode( $text, true, 512, JSON_THROW_ON_ERROR )['sections']['activity']['data']['records'];
+			self::assertSame( 'core_wordpress_failed', $records[0]['cause'] ?? null );
+			self::assertSame( 'upgrader_failed', $records[1]['cause'] ?? null );
+			self::assertSame( 'adopt_failed', $records[2]['cause'] ?? null );
+			self::assertArrayNotHasKey( 'cause', $records[3] );
+			self::assertArrayNotHasKey( 'cause', $records[4] );
+			self::assertArrayNotHasKey( 'cause', $records[5] );
+			foreach ( $records as $record ) {
+				self::assertArrayNotHasKey( 'facts', $record );
+			}
+			self::assertStringNotContainsString( 'canary', $text );
+			self::assertStringNotContainsString( 'Authorization', $text );
+			self::assertStringNotContainsString( 'private.example', $text );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
+	}
+
 	private function environment(): void {
 		unset( $GLOBALS['ran_booster_support_header_failure'] );
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Selected runtime version fixture for the environment boundary.

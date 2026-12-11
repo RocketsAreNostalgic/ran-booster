@@ -12,9 +12,6 @@ use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Troubleshooting\InstallationFacts;
 use RAN\Troubleshooting\SupportReport;
 
-require_once dirname( __DIR__ ) . '/Logging/LoggingWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/PackageOperationWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/WPError.php';
 
 final class ManualActionSupportReportTest extends TestCase {

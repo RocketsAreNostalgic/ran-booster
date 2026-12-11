@@ -4,12 +4,9 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-require_once dirname( __DIR__ ) . '/Support/ProviderCredentialDispatcherWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/ProviderProfileAdminControllerWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/WPError.php';
 require_once __DIR__ . '/Interaction/AdminInteractionWordPressFunctions.php';
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
@@ -84,7 +81,9 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		parent::setUp();
 
 		$_GET                      = array();
-		$_POST                     = array();
+		$_POST                     = array(
+			'_wpnonce' => wp_create_nonce( 'ran-booster-save-secrets' ),
+		);
 		$_SERVER['REQUEST_METHOD'] = 'POST';
 		$GLOBALS['ran_booster_test_capability_checks'] = array();
 		$GLOBALS['ran_booster_test_nonce_checks']      = array();
@@ -376,6 +375,136 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			: 'ran-booster-save-secrets';
 		self::assertSame( array( 'manage_options', 'activate_plugins' ), $GLOBALS['ran_booster_test_capability_checks'] );
 		self::assertSame( array( $expected_nonce ), $GLOBALS['ran_booster_test_nonce_checks'] );
+	}
+
+	public function test_htmx_expired_nonce_names_expired_session_while_capability_failure_keeps_permission_denial(): void {
+		$secrets = $this->createMock( SecretsFile::class );
+		$secrets->expects( self::never() )->method( 'credential_profiles' );
+		$secrets->expects( self::never() )->method( 'save_credential' );
+		$dashboard = $this->createMock( Dashboard::class );
+
+		foreach ( array(
+			array(
+				'action'   => 'save-access-profile',
+				'expected' => 'ran-booster-access-profile-error',
+			),
+			array(
+				'action'   => 'save-public-lookup-profile',
+				'expected' => 'ran-booster-public-lookup-profile-error',
+			),
+			array(
+				'action'   => 'validate-access-profile',
+				'expected' => 'ran-booster-credential-validation-error-credential_existing',
+			),
+		) as $case ) {
+			$_SERVER['HTTP_HX_REQUEST']               = 'true';
+			$_POST['_wpnonce']                        = 'expired-nonce';
+			$_POST['ran_booster']                     = array(
+				'action'   => $case['action'],
+				'provider' => 'fixture',
+				'id'       => 'credential_existing',
+			);
+			$GLOBALS['ran_booster_test_nonce_checks'] = array();
+			$GLOBALS['ran_booster_test_capabilities'] = array();
+			/** @var \ArrayObject<string, mixed> $captured */
+			$captured   = new \ArrayObject();
+			$controller = new class(
+				$dashboard,
+				$this->providers,
+				$secrets,
+				new ManagedPackageWebhookAuthorityResolver(
+					new class() extends PluginRepository { public function __construct() {} },
+					new class() extends ThemeRepository { public function __construct() {} }
+				),
+				$this->updater_lock,
+				new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_ran_booster_packages', $this->createStub( Database::class ) ),
+				new InMemoryPublicRepositoryLookupProfileStore(),
+				new InMemoryCredentialExpiryObservationStore(),
+				$captured
+			) extends ProviderProfileAdminController {
+				/** @param \ArrayObject<string, mixed> $captured */
+				public function __construct(
+					Dashboard $dashboard,
+					ProviderRegistry $providers,
+					SecretsFile $secrets,
+					ManagedPackageWebhookAuthorityResolver $webhook_authority,
+					WordPressUpdaterLock $updater_lock,
+					CredentialUsageReader $credential_usage,
+					\RAN\Admin\PublicRepositoryLookupProfileStore $public_lookup_profiles,
+					\RAN\Admin\CredentialExpiryObservationStore $expiry_observations,
+					private readonly \ArrayObject $captured
+				) {
+					parent::__construct(
+						$dashboard,
+						$providers,
+						$secrets,
+						$webhook_authority,
+						$updater_lock,
+						$credential_usage,
+						$public_lookup_profiles,
+						$expiry_observations
+					);
+				}
+
+				protected function emit_htmx_status( int $status ): void {
+					$this->captured['status'] = $status;
+				}
+
+				protected function emit_htmx_header( string $name, string $value ): void {
+					$this->captured[ $name ] = $value;
+				}
+
+				protected function terminate_htmx_response(): never {
+					throw new \RuntimeException( 'HTMX_EXPIRED_TERMINATED' );
+				}
+			};
+
+			$invoke = static function () use ( $controller, $case ): void {
+				$payload = array(
+					'action'   => $case['action'],
+					'provider' => 'fixture',
+					'id'       => 'credential_existing',
+				);
+				if ( 'save-public-lookup-profile' === $case['action'] ) {
+					$controller->manage_public_lookup_profile( $payload, true );
+				} elseif ( 'validate-access-profile' === $case['action'] ) {
+					$controller->manage_credential_validation( $payload, true );
+				} else {
+					$controller->manage_credential_profiles( $payload );
+				}
+			};
+
+			$body = '';
+			ob_start();
+			try {
+				$invoke();
+				self::fail( 'An expired HTMX nonce must terminate with a scoped refusal.' );
+			} catch ( \RuntimeException $terminated ) {
+				self::assertSame( 'HTMX_EXPIRED_TERMINATED', $terminated->getMessage() );
+			} finally {
+				$body = (string) ob_get_clean();
+			}
+
+			self::assertSame( 422, $captured['status'] ?? null );
+			self::assertStringContainsString( 'id="' . $case['expected'] . '"', $body );
+			self::assertStringContainsString( 'Your session expired. Reload the page and try again.', $body );
+			self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'] );
+			if ( 'validate-access-profile' !== $case['action'] ) {
+				self::assertSame( '#' . $case['expected'], $captured['HX-Retarget'] ?? null );
+				self::assertSame( 'unset', $captured['HX-Reselect'] ?? null );
+				self::assertSame( 'outerHTML', $captured['HX-Reswap'] ?? null );
+			}
+
+			// A capability failure over HTMX keeps its permission denial and never claims an expired session.
+			$GLOBALS['ran_booster_test_capabilities'] = array( 'activate_plugins' => false );
+			try {
+				$invoke();
+				self::fail( 'A capability failure must terminate before the nonce check.' );
+			} catch ( \RuntimeException $denied ) {
+				self::assertStringNotContainsString( 'Your session expired', $denied->getMessage() );
+				self::assertStringContainsString( 'do not have sufficient permissions', $denied->getMessage() );
+			}
+		}
 	}
 
 	/**
@@ -873,7 +1002,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	/** @return array<string, array{CredentialValidationResult, string}> */
 	public static function accepted_checks(): array {
 		return array(
-			'known expiry'        => array( CredentialValidationResult::valid( CredentialExpiryReport::known( '2027-11-13T08:30:00Z' ) ), ' It expires on 2027-11-13.' ),
+			'known expiry'        => array( CredentialValidationResult::valid( CredentialExpiryReport::known( '2027-11-13T08:30:00Z' ) ), ' It expires on November 13, 2027.' ),
 			'unknown expiry'      => array( CredentialValidationResult::valid( CredentialExpiryReport::unknown() ), ' Fixture accepted it but did not report an expiry date.' ),
 			'expiry not reported' => array( CredentialValidationResult::valid(), ' Fixture accepted it but did not report an expiry date.' ),
 		);
@@ -943,7 +1072,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$response = $this->dispatch_save( $expiry );
 
 		self::assertSame( 'success', $response->kind );
-		self::assertSame( 'Repository credential replaced. It expires on 2027-11-13.', $response->feedback_message );
+		self::assertSame( 'Repository credential replaced. It expires on November 13, 2027.', $response->feedback_message );
 		self::assertSame( array( 'lock', 'unlock', 'check' ), $events->getArrayCopy() );
 		self::assertCount( 1, $checked );
 		self::assertNotSame( $before_tag, $checked[0] );
@@ -1329,11 +1458,43 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$response = $this->dispatch_save( new InMemoryCredentialExpiryObservationStore() );
 
 		self::assertSame( 'success', $response->kind );
-		self::assertSame( 'Repository credential saved with automatic removal enabled. It expires on ' . $provider . '.', $response->feedback_message );
+		self::assertSame(
+			'Repository credential saved with automatic removal enabled. It expires on ' . \RAN\Admin\PackageStatusProjection::format_site_date( $provider . 'T00:00:00Z', true ) . '.',
+			$response->feedback_message
+		);
 		$saved = array_values( array_filter( $this->secrets->credential_profiles( 'fixture' ), static fn ( array $profile ): bool => 'Deployment access' === $profile['label'] ) );
 		self::assertCount( 1, $saved );
 		// The earlier provider expiry becomes the encrypted removal deadline.
 		self::assertSame( $provider, $this->secrets->credential_material( 'fixture', $saved[0]['id'] )['destroy_on'] ?? null );
+	}
+
+	public function test_credential_save_confirmation_formats_provider_expiry_in_site_timezone_and_date_format(): void {
+		$previous_timezone                           = $GLOBALS['ran_booster_test_timezone'] ?? null;
+		$previous_options                            = $GLOBALS['ran_booster_storage_test_options'] ?? null;
+		$GLOBALS['ran_booster_test_timezone']        = new \DateTimeZone( 'America/New_York' );
+		$GLOBALS['ran_booster_storage_test_options'] = array( 'date_format' => 'j M Y' );
+		try {
+			$this->use_checking_provider(
+				static fn (): CredentialValidationResult => CredentialValidationResult::valid( CredentialExpiryReport::known( '2027-11-13T01:30:00Z' ) )
+			);
+			$_GET['view']         = 'credentials';
+			$_POST['ran_booster'] = $this->new_access_request();
+
+			$response = $this->dispatch_save( new InMemoryCredentialExpiryObservationStore() );
+			self::assertSame( 'success', $response->kind );
+			self::assertSame( 'Repository credential saved. It expires on 12 Nov 2027.', $response->feedback_message );
+		} finally {
+			if ( null === $previous_timezone ) {
+				unset( $GLOBALS['ran_booster_test_timezone'] );
+			} else {
+				$GLOBALS['ran_booster_test_timezone'] = $previous_timezone;
+			}
+			if ( null === $previous_options ) {
+				unset( $GLOBALS['ran_booster_storage_test_options'] );
+			} else {
+				$GLOBALS['ran_booster_storage_test_options'] = $previous_options;
+			}
+		}
 	}
 
 	/**

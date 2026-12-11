@@ -51,6 +51,7 @@ use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsRuntimeAvailability;
 use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageUnavailable;
+use RAN\Secrets\SiteKeyStore;
 use RAN\Portability\BlueprintArchive;
 use RAN\Portability\PortabilityApplicationService;
 use RAN\PackageRemoval\PackageRemovalGateway;
@@ -147,6 +148,59 @@ final class BoosterServiceProvider {
 						array( 'step' => 'secrets_sidecar_validation' )
 					);
 				}
+			}
+		);
+
+		add_action(
+			'load-options.php',
+			static function (): void {
+				// Upgrade any legacy plain-base64 site key to its serialized array form before All Settings queries wp_options.
+				$upgraded = false;
+				try {
+					( new SiteKeyStore() )->load( true );
+					$upgraded = true;
+				} catch ( \Throwable ) {
+					// Fail closed on All Settings GET listings without disrupting Settings API POST saves.
+					$upgraded = false;
+				}
+				if ( $upgraded ) {
+					return;
+				}
+
+				$method = isset( $_SERVER['REQUEST_METHOD'] ) && is_string( $_SERVER['REQUEST_METHOD'] )
+					? strtoupper( $_SERVER['REQUEST_METHOD'] )
+					: 'GET';
+				// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only check distinguishes Settings API POST saves from the All Settings listing.
+				$is_settings_save = 'POST' === $method && isset( $_POST['action'] ) && 'update' === $_POST['action'];
+				if ( $is_settings_save ) {
+					return;
+				}
+
+				add_filter(
+					'query',
+					static function ( mixed $query ): mixed {
+						global $wpdb;
+
+						if ( ! is_string( $query )
+							|| ! is_object( $wpdb )
+							|| ! isset( $wpdb->options )
+							|| ! is_string( $wpdb->options )
+							|| '' === $wpdb->options
+						) {
+							return $query;
+						}
+
+						$listing = 'SELECT * FROM ' . $wpdb->options . ' ORDER BY option_name';
+						$trimmed = trim( $query );
+						if ( $listing !== $trimmed ) {
+							return $query;
+						}
+
+						return 'SELECT * FROM ' . $wpdb->options
+							. " WHERE option_name <> '" . SiteKeyStore::OPTION_NAME . "'"
+							. ' ORDER BY option_name';
+					}
+				);
 			}
 		);
 
@@ -368,7 +422,8 @@ final class BoosterServiceProvider {
 		$container->bind(
 			PortabilityFacade::class,
 			static fn ( CoreContainer $container ): PortabilityFacade => new NativePortabilityFacade(
-				$container->make( PortabilityApplicationService::class )
+				$container->make( PortabilityApplicationService::class ),
+				activity: $container->make( \RAN\Activity\ActivityStore::class )
 			)
 		);
 		$release_store = new ManagedReleaseStore( null, $database );

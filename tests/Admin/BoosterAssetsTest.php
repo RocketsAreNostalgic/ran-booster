@@ -19,11 +19,13 @@ use RAN\Booster;
 use RAN\Internal\CoreContainer;
 use RAN\RepositoryProvider\ProviderRegistry;
 
-require_once dirname( __DIR__ ) . '/Support/ProviderCredentialDispatcherWordPressFunctions.php';
 require_once __DIR__ . '/DashboardRoutingWordPressFunctions.php';
 require_once __DIR__ . '/BoosterAssetsWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
 
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+
+/** Contracts for Booster admin script, style, UI module, and global notice asset enqueuing. */
 final class BoosterAssetsTest extends TestCase {
 
 	private bool $had_capability_checks;
@@ -348,6 +350,7 @@ final class BoosterAssetsTest extends TestCase {
 				\RAN\Admin\SecretsRuntimeAvailabilityNotice::class,
 				\RAN\Admin\DatabaseCompatibilityNotice::class,
 				\RAN\Admin\CoreSelfUpdateDevelopmentNotice::class,
+				\RAN\Admin\GitHubSupplierNotice::class,
 			)
 		);
 	}
@@ -370,6 +373,59 @@ final class BoosterAssetsTest extends TestCase {
 		self::assertTrue( $GLOBALS['ran_booster_asset_test_registered_scripts']['ran-booster-cards']['footer'] );
 		self::assertArrayNotHasKey( 'ran-booster-admin-shell', $GLOBALS['ran_booster_asset_test_registered_styles'] );
 		self::assertArrayNotHasKey( 'ran-booster-ui-overlay', $GLOBALS['ran_booster_asset_test_enqueued_modules'] );
+	}
+
+	public function test_github_supplier_notice_enqueues_notice_css_on_plugins_without_consuming_its_option(): void {
+		$GLOBALS['ran_booster_asset_test_theme_registered'] = false;
+		$GLOBALS['ran_booster_notice_scope_screen']         = (object) array( 'id' => 'plugins' );
+		$GLOBALS['ran_booster_test_capabilities']           = array(
+			'manage_options'   => true,
+			'activate_plugins' => true,
+		);
+		$GLOBALS['ran_booster_storage_test_options']        = array();
+		$registry = new ProviderRegistry();
+		( new \ReflectionProperty( ProviderRegistry::class, 'github_supplier' ) )->setValue( $registry, 'alpha' );
+		( new \ReflectionProperty( ProviderRegistry::class, 'github_claims' ) )->setValue(
+			$registry,
+			array(
+				array(
+					'plugin'  => 'alpha',
+					'factory' => null,
+				),
+			)
+		);
+		$notice  = new \RAN\Admin\GitHubSupplierNotice( $registry );
+		$booster = $this->booster( github_supplier_notice: $notice );
+
+		try {
+			$booster->load_scripts( 'plugins.php' );
+
+			self::assertContains( 'ran-booster-wpds-tokens', $GLOBALS['ran_booster_asset_test_enqueued_styles'] );
+			self::assertContains( 'ran-booster-25-admin-primitives', $GLOBALS['ran_booster_asset_test_enqueued_styles'] );
+			self::assertArrayHasKey( 'ran-booster-wp-ui-static', $GLOBALS['ran_booster_asset_test_registered_styles'] );
+			self::assertSame(
+				array( 'ran-booster-wpds-tokens', 'ran-booster-wp-ui-static' ),
+				$GLOBALS['ran_booster_asset_test_registered_styles']['ran-booster-25-admin-primitives']['dependencies']
+			);
+			self::assertArrayNotHasKey(
+				\RAN\Admin\GitHubSupplierNotice::OPTION,
+				$GLOBALS['ran_booster_storage_test_options'],
+				'Asset enqueue must not consume the one-shot supplier notice option.'
+			);
+
+			ob_start();
+			$notice->render();
+			$html = (string) ob_get_clean();
+
+			self::assertStringContainsString( 'ran-wp-ui-notice', $html );
+			self::assertSame( 'alpha', $GLOBALS['ran_booster_storage_test_options'][ \RAN\Admin\GitHubSupplierNotice::OPTION ] );
+		} finally {
+			unset(
+				$GLOBALS['ran_booster_notice_scope_screen'],
+				$GLOBALS['ran_booster_test_capabilities'],
+				$GLOBALS['ran_booster_storage_test_options']
+			);
+		}
 	}
 
 	/** @return list<array{bool, string}> */
@@ -904,7 +960,7 @@ final class BoosterAssetsTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_submenu_assets_follow_translated_wordpress_menu_hook_prefix(): void {
-		require_once dirname( __DIR__ ) . '/Support/PluginPageHooknameWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_test_plugin_page_hookname'] = static fn ( string $slug, string $parent_page ): string => 'ran-booster' === $parent_page ? 'propulseur_page_' . $slug : 'admin_page_' . $slug;
 
 		$booster               = $this->booster();
@@ -1077,7 +1133,8 @@ final class BoosterAssetsTest extends TestCase {
 		bool $background_failure_notice_visible = false,
 		bool $expiry_notice_dismissible = true,
 		array $visible_global_notices = array(),
-		array $package_providers = array( 'gh' => array( 'label' => 'GitHub' ) )
+		array $package_providers = array( 'gh' => array( 'label' => 'GitHub' ) ),
+		?\RAN\Admin\GitHubSupplierNotice $github_supplier_notice = null
 	): Booster {
 		$container = new CoreContainer();
 		$booster   = new class( $container ) extends Booster {
@@ -1116,7 +1173,7 @@ final class BoosterAssetsTest extends TestCase {
 				}
 			}
 		);
-		foreach ( array( \RAN\Admin\SecretsRuntimeAvailabilityNotice::class, \RAN\Admin\DatabaseCompatibilityNotice::class, \RAN\Admin\CoreSelfUpdateDevelopmentNotice::class ) as $notice_class ) {
+		foreach ( array( \RAN\Admin\SecretsRuntimeAvailabilityNotice::class, \RAN\Admin\DatabaseCompatibilityNotice::class, \RAN\Admin\CoreSelfUpdateDevelopmentNotice::class, \RAN\Admin\GitHubSupplierNotice::class ) as $notice_class ) {
 			$container->bind(
 				$notice_class,
 				new class( in_array( $notice_class, $visible_global_notices, true ) ) {
@@ -1132,6 +1189,9 @@ final class BoosterAssetsTest extends TestCase {
 					}
 				}
 			);
+		}
+		if ( null !== $github_supplier_notice ) {
+			$container->bind( \RAN\Admin\GitHubSupplierNotice::class, $github_supplier_notice );
 		}
 		$container->bind(
 			'RAN\\Admin\\ProviderSettingsPresenter',

@@ -10,6 +10,7 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Deployment\DeploymentAttempt;
 use RAN\Deployment\DeploymentAttemptRepository;
+use RAN\Deployment\DeploymentCheckFailure;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentRequest;
@@ -23,7 +24,8 @@ use RAN\Storage\DatabaseLifecycleFailure;
 require_once __DIR__ . '/AttemptRepositoryDatabase.php';
 require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
 require_once __DIR__ . '/../Activity/ActivityConnection.php';
-require_once __DIR__ . '/../Logging/LoggingWordPressFunctions.php';
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class DeploymentAttemptRepositoryTest extends TestCase {
 	private AttemptRepositoryDatabase $database;
@@ -1902,7 +1904,13 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 					default => $this->repository->admit_webhook_batch( 'gh', 'delayed', str_repeat( 'd', 64 ), array( $webhook ) ),
 				};
 				self::fail( 'An old lifetime was admitted.' );
+			} catch ( DeploymentCheckFailure $failure ) {
+				self::assertSame( 'manual', $path );
+				self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $failure->outcome_code );
+				self::assertSame( array(), $this->database->rows );
+				self::assertContains( 'ROLLBACK', $this->database->queries );
 			} catch ( DeploymentStorageFailure ) {
+				self::assertNotSame( 'manual', $path );
 				self::assertSame( array(), $this->database->rows );
 				self::assertContains( 'ROLLBACK', $this->database->queries );
 			}

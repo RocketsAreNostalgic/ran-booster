@@ -13,6 +13,7 @@ use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\Secrets\SecretsFile;
+use RAN\Storage\AtomicStorage;
 use Throwable;
 
 /**
@@ -32,6 +33,8 @@ use Throwable;
  * }
  */
 final class WebhookOperationCoordinator {
+	private const LEASE_TTL_SECONDS = 120;
+
 	/** @var Closure(string): bool */
 	private Closure $acquire_lock;
 
@@ -43,6 +46,9 @@ final class WebhookOperationCoordinator {
 
 	/** @var array<string, true> */
 	private array $held_locks = array();
+
+	/** @var array<string, string> */
+	private array $lease_tokens = array();
 
 	/**
 	 * @param callable(string): bool|null $acquire_lock
@@ -59,27 +65,28 @@ final class WebhookOperationCoordinator {
 		?callable $release_lock = null,
 		?callable $clock = null
 	) {
-		$this->acquire_lock = null === $acquire_lock
-			? static function ( string $name ): bool {
-				global $wpdb;
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- MySQL advisory locks are connection-local and have no persistent cacheable state.
-				$result = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 0)', $name ) );
-
-				return '' === trim( (string) ( $wpdb->last_error ?? '' ) ) && '1' === (string) $result;
-			}
-			: Closure::fromCallable( $acquire_lock );
-		$this->release_lock = null === $release_lock
-			? static function ( string $name ): bool {
-				global $wpdb;
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- MySQL advisory locks are connection-local and have no persistent cacheable state.
-				$result = $wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $name ) );
-
-				return '' === trim( (string) ( $wpdb->last_error ?? '' ) ) && '1' === (string) $result;
-			}
-			: Closure::fromCallable( $release_lock );
 		$this->clock        = null === $clock
 			? static fn (): string => WebhookStateStore::now_utc()
 			: Closure::fromCallable( $clock );
+		$this->acquire_lock = null === $acquire_lock
+			? function ( string $name ): bool {
+				$lease = AtomicStorage::acquire_option_lease( $name, self::LEASE_TTL_SECONDS, $this->now_timestamp() );
+				if ( null === $lease ) {
+					return false;
+				}
+				$this->lease_tokens[ $name ] = $lease;
+
+				return true;
+			}
+			: Closure::fromCallable( $acquire_lock );
+		$this->release_lock = null === $release_lock
+			? function ( string $name ): bool {
+				$lease = $this->lease_tokens[ $name ] ?? null;
+				unset( $this->lease_tokens[ $name ] );
+
+				return is_string( $lease ) && AtomicStorage::release_option_lease( $name, $lease );
+			}
+			: Closure::fromCallable( $release_lock );
 	}
 
 	/**
@@ -494,7 +501,7 @@ final class WebhookOperationCoordinator {
 	 * @return WebhookOperationOutcome
 	 */
 	private function with_target_lock( string $operation, string $provider_code, string $repository_id, callable $callback ): array {
-		$name = 'ran_booster:webhook:' . substr( hash( 'sha256', $provider_code . "\0" . $repository_id ), 0, 40 );
+		$name = AtomicStorage::WEBHOOK_LOCK_PREFIX . substr( hash( 'sha256', $provider_code . "\0" . $repository_id ), 0, 32 );
 		try {
 			if ( isset( $this->held_locks[ $name ] ) || ! ( $this->acquire_lock )( $name ) ) {
 				return $this->outcome( $operation, 'operation_busy', inline_safe: true );
@@ -504,24 +511,25 @@ final class WebhookOperationCoordinator {
 			return $this->outcome( $operation, 'operation_busy', inline_safe: true );
 		}
 
+		$released = false;
 		try {
-			$result = $callback();
-		} catch ( Throwable ) {
-			$result = $this->outcome( $operation, 'operation_failed', inline_safe: true );
+			try {
+				$result = $callback();
+			} catch ( Throwable ) {
+				$result = $this->outcome( $operation, 'operation_failed', inline_safe: true );
+			}
+		} finally {
+			try {
+				$released = ( $this->release_lock )( $name );
+			} catch ( Throwable ) {
+				$released = false;
+			}
+			if ( $released ) {
+				unset( $this->held_locks[ $name ] );
+			}
 		}
 
-		try {
-			$released = ( $this->release_lock )( $name );
-		} catch ( Throwable ) {
-			$released = false;
-		}
-		if ( $released ) {
-			unset( $this->held_locks[ $name ] );
-
-			return $result;
-		}
-
-		if ( ! $result['successful'] || 'removed' === $result['code'] ) {
+		if ( $released || ! $result['successful'] || 'removed' === $result['code'] ) {
 			return $result;
 		}
 
@@ -536,6 +544,14 @@ final class WebhookOperationCoordinator {
 			successful: false,
 			inline_safe: false
 		);
+	}
+
+	private function now_timestamp(): int {
+		$now    = ( $this->clock )();
+		$format = 20 === strlen( $now ) ? '!Y-m-d\TH:i:s\Z' : '!Y-m-d\TH:i:s.u\Z';
+		$moment = \DateTimeImmutable::createFromFormat( $format, $now, new \DateTimeZone( 'UTC' ) );
+
+		return false === $moment ? time() : $moment->getTimestamp();
 	}
 
 	/** @param array{provider_code:string,repository_id:string,repository:string,endpoint:string} $target */

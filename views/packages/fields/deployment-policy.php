@@ -99,6 +99,22 @@ $render_release_immutability_warning = static function () use ( $resolved_releas
 	}
 };
 
+$render_create_release_immutability_warning = static function () use ( $resolved_release_immutability_warning, $release_immutability_warning_id, $policy_source_toggle ): void {
+	if ( null === $resolved_release_immutability_warning && $policy_source_toggle ) {
+		?>
+	<div id="<?php echo esc_attr( $release_immutability_warning_id ); ?>" class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning" data-ran-booster-create-release-not-immutable-warning hidden>
+		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+			<p data-ran-booster-create-release-not-immutable-message></p>
+		</div>
+		<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>
+			<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="<?php echo esc_url( \RAN\Admin\PackageStatusProjection::IMMUTABLE_RELEASES_DOCS_URL ); ?>" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'Immutable releases documentation', 'ran-booster' ); ?> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></a>
+		</div>
+		<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
+	</div>
+		<?php
+	}
+};
+
 $render_development_safety_notice = static function () use ( $show_development_safety_notice, $hide_development_safety_notice, $release_automation, $provider_webhook_available, $push_to_deploy_provider_url, $push_to_deploy_documentation_url ): void {
 	if ( $show_development_safety_notice ) {
 		?>
@@ -176,6 +192,7 @@ $render_policy_description = static function () use ( $operation_layout, $policy
 		<?php $render_release_immutability_warning(); ?>
 		<?php echo $operation_notice_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Captured from escaped package templates in the including view. ?>
 		<?php $render_development_safety_notice(); ?>
+		<?php $render_create_release_immutability_warning(); ?>
 	</div>
 <?php } else { ?>
 	<?php if ( $package_field_grid ) { ?>

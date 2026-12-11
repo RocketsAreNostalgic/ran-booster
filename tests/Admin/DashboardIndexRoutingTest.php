@@ -70,20 +70,17 @@ use RAN\Tests\Support\CredentialUsageDatabase;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 
 require_once __DIR__ . '/DevelopmentEnvironmentDetectorWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/FeedbackWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/ProviderCredentialDispatcherWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/DocumentationHookWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/WPError.php';
-require_once dirname( __DIR__ ) . '/Logging/LoggingWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
 require_once __DIR__ . '/DashboardRoutingWordPressFunctions.php';
+require_once __DIR__ . '/ReleaseManagement/Support/ReleaseManagementFixtures.php';
 if ( ! class_exists( \RAN\Dashboard::class, false ) ) {
 	require_once dirname( __DIR__, 2 ) . '/RAN/Dashboard.php';
 }
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class DashboardIndexRoutingTest extends TestCase {
 
@@ -1254,14 +1251,14 @@ final class DashboardIndexRoutingTest extends TestCase {
 						self::assertIsString( $dashboard->messages[1]['title'] ?? null );
 						self::assertStringContainsString( '#ran-booster-advanced-source-settings', (string) $dashboard->messages[1]['title'] );
 						self::assertStringContainsString( $expected_snippet, (string) $dashboard->messages[1]['title'] . ' ' . (string) $dashboard->messages[1]['message'] );
-						self::assertSame( $release_notice_check[2], $dashboard->messages[1]['message'] );
+						self::assertSame( esc_html( $release_notice_check[2] ), $dashboard->messages[1]['message'] );
 
 						ob_start();
 						$messages = array( $dashboard->messages[1] );
 						require dirname( __DIR__, 2 ) . '/views/notices.php';
 						$rendered_notice = (string) ob_get_clean();
 						self::assertMatchesRegularExpression(
-							'/<div[^>]*class="notice notice-' . preg_quote( $expected_notice_type, '/' ) . ' inline ran-wp-ui-notice ran-wp-ui-box-sizing is-' . preg_quote( $expected_notice_type, '/' ) . '"[^>]*>\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><a href="[^"]*#ran-booster-advanced-source-settings">' . preg_quote( $release_notice_check[1], '/' ) . '<\/a><\/div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>' . preg_quote( $release_notice_check[2], '/' ) . '<\/p>\s*<\/div>/',
+							'/<div[^>]*class="notice notice-' . preg_quote( $expected_notice_type, '/' ) . ' inline ran-wp-ui-notice ran-wp-ui-box-sizing is-' . preg_quote( $expected_notice_type, '/' ) . '"[^>]*>\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><a href="[^"]*#ran-booster-advanced-source-settings">' . preg_quote( $release_notice_check[1], '/' ) . '<\/a><\/div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>' . preg_quote( esc_html( $release_notice_check[2] ), '/' ) . '<\/p>\s*<\/div>/',
 							$rendered_notice
 						);
 					} else {
@@ -6798,20 +6795,16 @@ final class DashboardBranchCheckEvidenceStore extends RepositoryBranchCheckEvide
 	/** @var array<string, mixed> */
 	private array $records = array();
 
+	/** @return array<array-key, mixed> */
 	protected function read_option(): array {
 		return $this->records;
 	}
 
-	protected function write_option( array $records ): bool {
+	protected function write_option( mixed $expected, array $records ): bool {
+		if ( $expected !== $this->records ) {
+			return false;
+		}
 		$this->records = $records;
-		return true;
-	}
-
-	protected function acquire_mutation_lock(): bool {
-		return true;
-	}
-
-	protected function release_mutation_lock(): bool {
 		return true;
 	}
 }

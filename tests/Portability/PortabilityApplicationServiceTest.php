@@ -63,9 +63,6 @@ use RAN\WordPress\WordPressUpdaterLock;
 use ReflectionClass;
 use RuntimeException;
 
-require_once __DIR__ . '/../Support/PackageOperationGlobalWordPressFunctions.php';
-require_once __DIR__ . '/../Support/PackageOperationWordPressFunctions.php';
-require_once __DIR__ . '/../Support/ProspectiveReleaseFacadeWordPressFunctions.php';
 require_once __DIR__ . '/../Deployment/PackageMutationGuardWordPressFunctions.php';
 require_once __DIR__ . '/../Runtime/RuntimeSupportWordPressFunctions.php';
 require_once __DIR__ . '/WpPusherCoexistenceWordPressFunctions.php';

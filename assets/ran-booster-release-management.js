@@ -7595,11 +7595,16 @@ function initializeCreateReleaseWorkflow() {
 
 	const providerSupported = () => supportedProviders.has(selectedProvider());
 
-	const selectedDeploymentPolicy = () => {
-		const field =
+	const policySelectField = () => {
+		return (
 			form.querySelector?.(
 				'.ran-booster-deployment-policy-input, select[name="ran_booster[deployment_policy]"], input[name="ran_booster[deployment_policy]"]'
-			) || form.elements?.namedItem?.('ran_booster[deployment_policy]');
+			) || form.elements?.namedItem?.('ran_booster[deployment_policy]')
+		);
+	};
+
+	const selectedDeploymentPolicy = () => {
+		const field = policySelectField();
 		if (!field) {
 			return 'manual';
 		}
@@ -7607,6 +7612,88 @@ function initializeCreateReleaseWorkflow() {
 		return raw === 'disabled' || raw === 'manual' || raw === 'automatic'
 			? raw
 			: '';
+	};
+
+	const syncReleaseImmutabilityWarning = () => {
+		const createNotImmutableWarning = form.querySelector?.(
+			'[data-ran-booster-create-release-not-immutable-warning]'
+		);
+		if (!createNotImmutableWarning) {
+			return;
+		}
+		const createNotImmutableMessage =
+			createNotImmutableWarning.querySelector?.(
+				'[data-ran-booster-create-release-not-immutable-message]'
+			);
+		const policyField = policySelectField();
+		const isNotImmutable = Boolean(
+			releaseSelected &&
+			selectedRelease &&
+			selectedDeploymentPolicy() === 'automatic' &&
+			(selectedRelease.publicationImmutable === false ||
+				(selectedRelease.publicationImmutable === true &&
+					selectedRelease.provenanceVerified === false))
+		);
+		createNotImmutableWarning.hidden = !isNotImmutable;
+		if (isNotImmutable && createNotImmutableMessage) {
+			const version =
+				typeof selectedRelease.version === 'string'
+					? selectedRelease.version.trim()
+					: '';
+			const notAttested =
+				selectedRelease.publicationImmutable === true &&
+				selectedRelease.provenanceVerified === false;
+			if (notAttested) {
+				createNotImmutableMessage.textContent = version
+					? wp.i18n.sprintf(
+							/* translators: %s: release version or tag, for example 1.2.3 or v1.2.3. */
+							wp.i18n.__(
+								"Automatic won't install %s: the release provenance isn't verified.",
+								'ran-booster'
+							),
+							version
+						)
+					: wp.i18n.__(
+							"Automatic won't install this release: the release provenance isn't verified.",
+							'ran-booster'
+						);
+			} else {
+				createNotImmutableMessage.textContent = version
+					? wp.i18n.sprintf(
+							/* translators: %s: release version or tag, for example 1.2.3 or v1.2.3. */
+							wp.i18n.__(
+								"Automatic won't install %s: the release isn't immutable.",
+								'ran-booster'
+							),
+							version
+						)
+					: wp.i18n.__(
+							"Automatic won't install this release: the release isn't immutable.",
+							'ran-booster'
+						);
+			}
+		}
+		if (policyField && createNotImmutableWarning.id) {
+			const describedBy = (
+				policyField.getAttribute?.('aria-describedby') || ''
+			)
+				.trim()
+				.split(/\s+/)
+				.filter(
+					(id) => id !== '' && id !== createNotImmutableWarning.id
+				);
+			if (isNotImmutable) {
+				describedBy.push(createNotImmutableWarning.id);
+			}
+			if (describedBy.length > 0) {
+				policyField.setAttribute?.(
+					'aria-describedby',
+					describedBy.join(' ')
+				);
+			} else {
+				policyField.removeAttribute?.('aria-describedby');
+			}
+		}
 	};
 
 	const oneShotInstallNonce = () => {
@@ -8320,6 +8407,9 @@ function initializeCreateReleaseWorkflow() {
 			releaseSelect.replaceChildren();
 		}
 		setReleaseInstallBlocked(false);
+		if (typeof syncReleaseImmutabilityWarning === 'function') {
+			syncReleaseImmutabilityWarning();
+		}
 	};
 
 	const showUnsupportedProvider = () => {
@@ -8353,6 +8443,9 @@ function initializeCreateReleaseWorkflow() {
 		setReleaseInstallBlocked(false);
 		updateAdvancedSummary();
 		syncSelectionBadges();
+		if (typeof syncReleaseImmutabilityWarning === 'function') {
+			syncReleaseImmutabilityWarning();
+		}
 	};
 
 	const showSubdirectoryUnsupported = () => {
@@ -8386,6 +8479,9 @@ function initializeCreateReleaseWorkflow() {
 		setReleaseInstallBlocked(false);
 		updateAdvancedSummary();
 		syncSelectionBadges();
+		if (typeof syncReleaseImmutabilityWarning === 'function') {
+			syncReleaseImmutabilityWarning();
+		}
 	};
 
 	const forceBranchForUnsupportedProvider = (moveFocus = true) => {
@@ -8568,6 +8664,9 @@ function initializeCreateReleaseWorkflow() {
 		appendLookupHint(message, hint);
 		setReleaseInstallBlocked(releaseSelected);
 		syncSelectionBadges();
+		if (typeof syncReleaseImmutabilityWarning === 'function') {
+			syncReleaseImmutabilityWarning();
+		}
 	};
 
 	const showCandidateUnavailable = (code, data = null) => {
@@ -8715,6 +8814,26 @@ function initializeCreateReleaseWorkflow() {
 			tag: preferred.tag,
 			version: preferred.version,
 			channel: releaseChannel(),
+			artifactIdentity:
+				typeof preferred.artifact_identity === 'string'
+					? preferred.artifact_identity
+					: '',
+			artifactSha256:
+				typeof preferred.artifact_sha256 === 'string'
+					? preferred.artifact_sha256
+					: '',
+			listingProof:
+				typeof preferred.listing_proof === 'string'
+					? preferred.listing_proof
+					: '',
+			publicationImmutable:
+				typeof preferred.publication_immutable === 'boolean'
+					? preferred.publication_immutable
+					: null,
+			provenanceVerified:
+				typeof preferred.provenance_verified === 'boolean'
+					? preferred.provenance_verified
+					: null,
 		};
 		setChoiceState('available');
 		const willAutoSelectRelease = opts.autoSelect && !userSelectedSource;
@@ -8746,6 +8865,9 @@ function initializeCreateReleaseWorkflow() {
 			selectSourceCard('release_asset', false);
 		}
 		syncSelectionBadges();
+		if (typeof syncReleaseImmutabilityWarning === 'function') {
+			syncReleaseImmutabilityWarning();
+		}
 		emitInstallSummarySync();
 	};
 
@@ -8839,6 +8961,9 @@ function initializeCreateReleaseWorkflow() {
 		clearInstallErrorNotice();
 		updateAdvancedSummary();
 		syncSelectionBadges();
+		if (typeof syncReleaseImmutabilityWarning === 'function') {
+			syncReleaseImmutabilityWarning();
+		}
 		if (
 			loadedCandidates.length > 0 &&
 			loadedCandidatesKey === currentCandidatesKey()
@@ -8869,6 +8994,9 @@ function initializeCreateReleaseWorkflow() {
 		setReleaseInstallBlocked(false);
 		updateAdvancedSummary();
 		syncSelectionBadges();
+		if (typeof syncReleaseImmutabilityWarning === 'function') {
+			syncReleaseImmutabilityWarning();
+		}
 	};
 
 	const installRelease = (
@@ -8906,12 +9034,27 @@ function initializeCreateReleaseWorkflow() {
 			);
 			return;
 		}
+		const expectedArtifactIdentity =
+			oneShotNonce && typeof selectedRelease.artifactIdentity === 'string'
+				? selectedRelease.artifactIdentity
+				: '';
+		const expectedArtifactSha256 =
+			oneShotNonce && typeof selectedRelease.artifactSha256 === 'string'
+				? selectedRelease.artifactSha256
+				: '';
+		const listingProof =
+			oneShotNonce && typeof selectedRelease.listingProof === 'string'
+				? selectedRelease.listingProof
+				: '';
 		const values = {
 			release_id: selectedRelease.id,
 			release_tag: selectedRelease.tag,
 			release_fingerprint: oneShotNonce
 				? ''
 				: selectedRelease.fingerprint,
+			release_artifact_identity: expectedArtifactIdentity,
+			release_artifact_sha256: expectedArtifactSha256,
+			release_listing_proof: listingProof,
 			ran_booster_release_install_nonce: oneShotNonce
 				? oneShotNonce
 				: selectedRelease.installNonce,
@@ -8919,9 +9062,28 @@ function initializeCreateReleaseWorkflow() {
 			ran_booster_release_install_another:
 				!connectOptions?.connect && installAnother ? '1' : '',
 		};
+		const ownerDocument =
+			form.ownerDocument ||
+			(typeof document !== 'undefined' ? document : null);
+		const injectedArtifactFields = [];
 		for (const [name, value] of Object.entries(values)) {
 			const field = form.elements.namedItem(name);
 			if (!field) {
+				if (
+					(name === 'release_artifact_identity' ||
+						name === 'release_artifact_sha256' ||
+						name === 'release_listing_proof') &&
+					value !== '' &&
+					ownerDocument &&
+					typeof form.appendChild === 'function'
+				) {
+					const injected = ownerDocument.createElement('input');
+					injected.type = 'hidden';
+					injected.name = name;
+					injected.value = String(value);
+					form.appendChild(injected);
+					injectedArtifactFields.push(injected);
+				}
 				continue;
 			}
 			if (field.type === 'checkbox') {
@@ -8930,9 +9092,6 @@ function initializeCreateReleaseWorkflow() {
 				field.value = String(value);
 			}
 		}
-		const ownerDocument =
-			form.ownerDocument ||
-			(typeof document !== 'undefined' ? document : null);
 		const modeField = oneShotNonce
 			? form.querySelector?.(
 					'input[name="ran_booster_release_install_mode"]'
@@ -9001,6 +9160,9 @@ function initializeCreateReleaseWorkflow() {
 			for (const name of [
 				'ran_booster_release_install_nonce',
 				'release_fingerprint',
+				'release_artifact_identity',
+				'release_artifact_sha256',
+				'release_listing_proof',
 				'ran_booster_release_install_another',
 			]) {
 				const field = form.elements.namedItem(name);
@@ -9036,6 +9198,9 @@ function initializeCreateReleaseWorkflow() {
 				modeField.value = modeFieldPreviousValue;
 			}
 			injectedInstallMode?.remove?.();
+			injectedArtifactFields.forEach((field) => {
+				field?.remove?.();
+			});
 			if (oneShotNonce) {
 				clearTransientFields();
 			}
@@ -9598,6 +9763,9 @@ function initializeCreateReleaseWorkflow() {
 		clearInstallErrorNotice();
 		syncBranchCardMeta();
 		updateAdvancedSummary();
+		if (typeof syncReleaseImmutabilityWarning === 'function') {
+			syncReleaseImmutabilityWarning();
+		}
 		if (discoveryTimer) {
 			window.clearTimeout(discoveryTimer);
 			discoveryTimer = null;
@@ -9652,8 +9820,38 @@ function initializeCreateReleaseWorkflow() {
 					tag: chosen.tag,
 					version: chosen.version,
 					channel: releaseChannel(),
+					artifactIdentity:
+						typeof chosen.artifact_identity === 'string'
+							? chosen.artifact_identity
+							: '',
+					artifactSha256:
+						typeof chosen.artifact_sha256 === 'string'
+							? chosen.artifact_sha256
+							: '',
+					listingProof:
+						typeof chosen.listing_proof === 'string'
+							? chosen.listing_proof
+							: '',
+					publicationImmutable:
+						typeof chosen.publication_immutable === 'boolean'
+							? chosen.publication_immutable
+							: null,
+					provenanceVerified:
+						typeof chosen.provenance_verified === 'boolean'
+							? chosen.provenance_verified
+							: null,
 				}
 			: null;
+		for (const name of [
+			'release_artifact_identity',
+			'release_artifact_sha256',
+			'release_listing_proof',
+		]) {
+			const field = form.elements?.namedItem?.(name);
+			if (field && 'value' in field) {
+				field.value = '';
+			}
+		}
 		userSelectedReleaseId = chosen ? String(chosen.release_id) : '';
 		if (chosen) {
 			setReleaseCardVisual({
@@ -9667,6 +9865,9 @@ function initializeCreateReleaseWorkflow() {
 		clearReleaseFieldError();
 		clearInstallErrorNotice();
 		setReleaseInstallBlocked(!selectedRelease);
+		if (typeof syncReleaseImmutabilityWarning === 'function') {
+			syncReleaseImmutabilityWarning();
+		}
 	});
 
 	installActions?.addEventListener('click', (event) => {
@@ -9773,6 +9974,9 @@ function initializeCreateReleaseWorkflow() {
 		for (const name of [
 			'ran_booster_release_install_nonce',
 			'release_fingerprint',
+			'release_artifact_identity',
+			'release_artifact_sha256',
+			'release_listing_proof',
 			'ran_booster_release_install_another',
 		]) {
 			const field = form.elements?.namedItem?.(name);
@@ -9811,6 +10015,16 @@ function initializeCreateReleaseWorkflow() {
 		lifecycle ? { signal: lifecycle.signal } : undefined
 	);
 	const repositoryContextChanged = (event) => {
+		if (
+			event.target?.matches(
+				'.ran-booster-deployment-policy-input, [name="ran_booster[deployment_policy]"]'
+			)
+		) {
+			if (typeof syncReleaseImmutabilityWarning === 'function') {
+				syncReleaseImmutabilityWarning();
+			}
+			return;
+		}
 		if (event.target?.matches('.ran-booster-branch-input')) {
 			syncBranchCardMeta();
 			updateAdvancedSummary();

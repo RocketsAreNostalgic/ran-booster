@@ -200,7 +200,7 @@ audit outcomes, including failures.
 Fires once when an Activity record's outcome is stored, whatever the operation.
 Listeners filter on `operation`: `install` and `update` are deployments; others
 include `release.check`, `branch.check`, `credential.validate`,
-`diagnostics.run`, `blueprint.export`, `webhook.*` and `workflow.*`.
+`diagnostics.run`, `blueprint.export`, `addon.report`, `webhook.*` and `workflow.*`.
 
 The one argument is an array holding only these fields:
 

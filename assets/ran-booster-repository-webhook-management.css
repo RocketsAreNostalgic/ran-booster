@@ -50,6 +50,30 @@
 	align-items: center;
 }
 
+.ran-booster-admin .ran-booster-repository-webhook-management__secret-identity {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--ran-booster-space-10);
+	margin-block-end: var(--ran-booster-space-8);
+}
+
+.ran-booster-admin .ran-booster-repository-webhook-management__secret-meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--ran-booster-space-8);
+	min-inline-size: 0;
+}
+
+.ran-booster-admin
+	.ran-booster-repository-webhook-management__secret-identity
+	.description {
+	display: inline;
+	margin: 0;
+}
+
 .ran-booster-admin
 	.ran-booster-repository-webhook-management__select-action
 	select {

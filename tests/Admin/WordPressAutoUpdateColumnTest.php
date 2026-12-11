@@ -32,7 +32,7 @@ final class WordPressAutoUpdateColumnTest extends TestCase {
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
 		require_once dirname( __DIR__ ) . '/Support/WpThemeStub.php';
-		require_once __DIR__ . '/ThemeScreensParityGlobalWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		require_once __DIR__ . '/BoosterPluginRowWordPressFunctions.php';
 		require_once __DIR__ . '/BoosterPluginRowRuntimeFunctions.php';
 		require_once __DIR__ . '/ThemeScreensParityWordPressFunctions.php';

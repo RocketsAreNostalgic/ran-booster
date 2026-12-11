@@ -96,7 +96,7 @@ package.
 ## Requirements and support
 
 - WordPress 7.0 or newer
-- PHP 8.2 or newer with the Sodium and Zip extensions
+- PHP 8.3 or newer with the Sodium and Zip extensions
 - MySQL 8.0 or newer, or MariaDB 10.11 or newer, with InnoDB available
 - Single-site WordPress; multisite is not supported in this Beta
 
@@ -295,7 +295,7 @@ Git provider authors should start with the
 
 ## Development
 
-For Core development, use PHP 8.2, Composer 2, WP-CLI 2.12.0, Node.js 24.21.0,
+For Core development, use PHP 8.3, Composer 2, WP-CLI 2.12.0, Node.js 24.21.0,
 and pnpm 11.7.0. Install WP-CLI 2.12.0 as `wp` on your `PATH` using the
 [official installation instructions](https://wp-cli.org/#installing), then verify
 `wp --version` reports exactly `WP-CLI 2.12.0`:

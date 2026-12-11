@@ -12,8 +12,6 @@ require_once __DIR__ . '/DeploymentWorkerPhpFunctions.php';
 require_once __DIR__ . '/../Storage/StorageTestEnvironment.php';
 require_once __DIR__ . '/../RepositoryProvider/Support/RepositoryResolverWordPressFunctions.php';
 require_once __DIR__ . '/../RepositoryProvider/AuthenticatedPreparedArchiveWordPressFunctions.php';
-require_once __DIR__ . '/../Logging/LoggingWordPressFunctions.php';
-require_once __DIR__ . '/../Support/PackageOperationWordPressFunctions.php';
 require_once __DIR__ . '/DeploymentCoordinatorWordPressFunctions.php';
 require_once __DIR__ . '/../WordPress/RuntimeReleaseStore.php';
 require_once __DIR__ . '/../Support/InMemoryPublicRepositoryLookupProfileStore.php';
@@ -55,6 +53,8 @@ use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RuntimeException;
 use ZipArchive;
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class ReturnToBranchExecutionTest extends TestCase {
 	private const COMMIT_A = 'abcdef1234567890abcdef1234567890abcdef12';
@@ -336,7 +336,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_return_to_branch_invalidates_only_target_once_without_double_invalidating_update_cache(): void {
 		require_once dirname( __DIR__ ) . '/WordPress/ReleaseRecheckWordPressFunctions.php';
-		require_once __DIR__ . '/ReturnToBranchCacheWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$cleaned = array();
 
 		foreach ( array( 'plugin', 'theme' ) as $type ) {

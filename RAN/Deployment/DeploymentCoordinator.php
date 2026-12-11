@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Deployment;
 
+use InvalidArgumentException;
 use RAN\Activity\ActivityStore;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\RepositoryBranchCheckEvidenceStore;
@@ -16,11 +17,14 @@ use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\PushEvent;
+use RAN\RepositoryProvider\UnknownProvider;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\Runtime\RuntimeSupport;
 use RAN\Storage\PackageStorageFailure;
+use RAN\Storage\PluginNotFound;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
+use RAN\Storage\ThemeNotFound;
 use RAN\Storage\ThemeRepository;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -130,7 +134,7 @@ class DeploymentCoordinator {
 			}
 			PackageSourceGate::assert_allowed( PackageSource::BRANCH );
 			$this->source_guard->assert_allowed( $command->provider_code, $provider_id, 'plugin' === $type ? 1 : 2, $connect_identifier ?? $command->identifier ?? $command->package_slug, PackageSource::BRANCH );
-			$this->providers->get( ProviderCode::parse( $command->provider_code ) );
+			$this->assert_provider_registered( $command->provider_code );
 			// Connect replaces the installed folder, whatever the repository is named; the attempt records its exact identity.
 			$request = new DeploymentRequest(
 				$command->repository,
@@ -141,6 +145,7 @@ class DeploymentCoordinator {
 				$command->subdirectory,
 				$command->deployment_policy,
 				$user_id > 0 ? $user_id : null,
+				$this->resolve_artifact_limit(),
 				selected_commit: $command->selected_commit,
 				expected_identifier: null === $connect_identifier ? $command->expected_identifier : null,
 				connect_identifier: $connect_identifier
@@ -158,8 +163,16 @@ class DeploymentCoordinator {
 		} elseif ( 'update' === $command->operation ) {
 			$type       = $command->package_type;
 			$identifier = $command->identifier ?? throw new RuntimeException( 'The package identity is unavailable.' );
-			$package    = $this->package_from_identifier( $type, $identifier );
-			$this->assert_submitted_snapshot( $command, $package );
+			try {
+				$package = $this->package_from_identifier( $type, $identifier );
+			} catch ( PluginNotFound | ThemeNotFound ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
+				throw new DeploymentCheckFailure( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, 'The managed package is no longer available.' );
+			}
+			if ( ! PackageSnapshotMatcher::matches_operation( $command, $package ) ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
+				throw new DeploymentCheckFailure( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, 'The managed package changed after this form was opened.' );
+			}
 			$this->assert_branch_source( $package );
 			if ( ! $package->get_deployment_policy()->allows_manual_mutation() ) {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
@@ -215,29 +228,6 @@ class DeploymentCoordinator {
 			'busy'          => count( $admission['busy'] ),
 			'runner_status' => $queued > 0 ? $this->request_worker() : 'not_required',
 		);
-	}
-
-	private function assert_submitted_snapshot( PackageOperation $command, Package $package ): void {
-		if ( ! $command->has_expected_package() ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
-			throw new DeploymentCheckFailure( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, 'The managed package changed after this form was opened.' );
-		}
-		$expected = $command->expected_package;
-		if ( null === AdoptionIdentity::of( $package ) || AdoptionIdentity::of( $package ) !== $expected['adoption_token']
-			|| $package->get_provider_code() !== $expected['provider']
-			|| ! hash_equals( (string) $package->get_provider_repository_id(), (string) $expected['provider_repository_id'] )
-			|| ! hash_equals( (string) $package->get_repository(), (string) $expected['repository'] )
-			|| ! hash_equals( (string) $package->get_branch(), (string) $expected['branch'] )
-			|| ! hash_equals( $package->get_credential_id(), (string) $expected['credential_id'] )
-			|| ! hash_equals( (string) $package->get_subdirectory(), (string) $expected['subdirectory'] )
-			|| (bool) $package->get_private() !== $expected['private']
-			|| ! hash_equals( (string) $package->get_slug(), (string) $expected['package_slug'] )
-			|| $package->get_deployment_policy() !== $expected['deployment_policy']
-			|| $package->get_source() !== $expected['source']
-			|| $package->get_source_revision() !== $expected['source_revision'] ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
-			throw new DeploymentCheckFailure( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, 'The managed package changed after this form was opened.' );
-		}
 	}
 
 	/**
@@ -538,7 +528,7 @@ class DeploymentCoordinator {
 		if ( null === $provider || null === $package->get_provider_repository_id() ) {
 			throw new RuntimeException( 'The managed package provider identity is incomplete.' );
 		}
-		$this->providers->get( ProviderCode::parse( $provider ) );
+		$this->assert_provider_registered( $provider );
 		return new DeploymentRequest(
 			(string) $package->get_repository(),
 			'' === $package->get_credential_id() ? null : $package->get_credential_id(),
@@ -548,7 +538,7 @@ class DeploymentCoordinator {
 			is_string( $package->get_subdirectory() ) ? $package->get_subdirectory() : null,
 			$package->get_deployment_policy(),
 			$user_id,
-			PackageArtifactLimit::resolve(),
+			$this->resolve_artifact_limit(),
 			(string) $package->get_identifier(),
 			AdoptionIdentity::of( $package ) ?? throw new RuntimeException( 'The adoption identity is unavailable.' ),
 			selected_commit: $selected_commit,
@@ -600,6 +590,27 @@ class DeploymentCoordinator {
 			}
 		}
 		return array( $matches, self::UNMATCHED_REASONS[ $closest ] );
+	}
+
+	private function resolve_artifact_limit(): int {
+		try {
+			return PackageArtifactLimit::resolve();
+		} catch ( InvalidArgumentException $failure ) {
+			if ( defined( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES' ) ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
+				throw new DeploymentCheckFailure( DeploymentOutcome::CODE_ARCHIVE_LIMIT_INVALID, 'The configured archive download limit is invalid.' );
+			}
+			throw $failure;
+		}
+	}
+
+	private function assert_provider_registered( string $provider_code ): void {
+		try {
+			$this->providers->get( ProviderCode::parse( $provider_code ) );
+		} catch ( UnknownProvider ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
+			throw new DeploymentCheckFailure( DeploymentOutcome::CODE_PROVIDER_UNREGISTERED, 'The saved Git provider is not active on this site.' );
+		}
 	}
 
 	private function assert_branch_source( Package $package ): void {

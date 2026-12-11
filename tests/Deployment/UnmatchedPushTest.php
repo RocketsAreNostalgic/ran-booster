@@ -28,7 +28,6 @@ use RAN\Webhook\SignedWebhookVerifier;
 use RAN\Webhook\WebhookProcessor;
 use ReflectionClass;
 
-require_once __DIR__ . '/../Logging/LoggingWordPressFunctions.php';
 
 /** Which signed pushes match a package, and the reason recorded when none does. */
 final class UnmatchedPushTest extends TestCase {

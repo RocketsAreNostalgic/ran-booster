@@ -16,9 +16,66 @@ use Throwable;
 /** One fixed export boundary; captured text has no persistence or transmission path. */
 final class SupportReport {
 
-	public const MAX_BYTES   = 1048576;
-	private const OPERATIONS = array( 'install', 'update', 'diagnostics.run', 'credential.validate', 'blueprint.export', 'branch.check', 'release.check', 'workflow.assessment', 'webhook.install', 'webhook.update', 'webhook.delete', 'webhook.reconcile', 'deployment.manual', 'deployment.webhook', 'deployment.batch', 'webhook.push', 'webhook.delivery' );
-	private const PARTIAL    = array( 'local_incomplete', 'deadline_exhausted', 'remote_calls_exhausted', 'provider_unavailable', 'provider_results_invalid', 'result_limit_exhausted' );
+	public const MAX_BYTES = 1048576;
+
+	/** Closed Core-owned Activity operation codes exported verbatim; all others project as 'Unknown'. */
+	private const array OPERATIONS = array( 'install', 'update', 'diagnostics.run', 'credential.validate', 'blueprint.export', 'addon.report', 'branch.check', 'release.check', 'workflow.assessment', 'webhook.upsert', 'webhook.check', 'webhook.remove', 'webhook.ping', 'deployment.manual', 'deployment.webhook', 'deployment.batch', 'webhook.push', 'webhook.delivery' );
+
+	/** Closed Core-owned Activity reason codes for blueprint, diagnostics, webhooks, credentials, branch checks, and release checks. */
+	private const array ACTIVITY_REASONS = array(
+		'blueprint.exported',
+		'diagnostics.passed',
+		'diagnostics.failed',
+		'diagnostics.partial',
+		'diagnostics.warning',
+		'diagnostics.not_configured',
+		'webhook.operation_succeeded',
+		'webhook.operation_failed',
+		'webhook.remote_unconfirmed',
+		'webhook.local_persistence_conflict',
+		'webhook.local_persistence_unconfirmed',
+		'credential.valid',
+		'credential.invalid',
+		'credential.unavailable',
+		'credential.rate_limited',
+		'credential.invalid_response',
+		'credential.validation_failed',
+		'verified',
+		'subdirectory_unavailable',
+		'subdirectory_unverified',
+		'unable_to_check',
+		'ref_not_found',
+		'redirect_blocked',
+		'credential_rejected',
+		'credential_expired',
+		'credential_store_unavailable',
+		'permission_denied',
+		'repository_not_found_or_no_access',
+		'repository_identity_changed',
+		'rate_limited',
+		'provider_unreachable',
+		'update_available',
+		'newer_release_observed',
+		'no_candidates',
+		'no_newer_candidate',
+		'candidate_rejected',
+		'candidate_not_eligible',
+		'policy_disabled',
+		'policy_forced_off',
+		'discovery_not_admitted',
+		'unexpected_failure',
+		'runtime_busy',
+		'runtime_identity_invalid',
+		'filesystem_unavailable',
+		'offer_token_unavailable',
+		'release_list_failed',
+		'candidate_invalid',
+		'candidate_inspection_failed',
+		'candidate_descriptor_mismatch',
+		'candidate_validation_failed',
+	);
+
+	private const PARTIAL = array( 'local_incomplete', 'deadline_exhausted', 'remote_calls_exhausted', 'provider_unavailable', 'provider_results_invalid', 'result_limit_exhausted' );
 	/** Fixed codes emitted by Booster's native targets and the GitHub provider: 'github_updater_' plus the release updater's inactive codes, its bare failure codes, and Booster's own. */
 	private const UPDATER_CODES = array(
 		'native_discovery_disabled',
@@ -616,11 +673,12 @@ final class SupportReport {
 		return is_string( $value ) && preg_match( '/\A[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}Z?\z/', $value ) === 1 ? $value . ( str_ends_with( $value, 'Z' ) ? '' : ' UTC' ) : 'Unknown';
 	}
 
+	/** Project only closed Core-owned Activity reason codes; fail closed to 'Unknown'. */
 	private static function reason( mixed $value ): string {
 		$codes     = array_values( array_filter( ( new \ReflectionClass( DeploymentOutcome::class ) )->getConstants(), 'is_string' ) );
 		$unmatched = array_map( static fn ( string $code ): string => 'webhook.unmatched.' . $code, DeploymentCoordinator::UNMATCHED_REASONS );
 		$rejected  = array_map( static fn ( string $code ): string => 'webhook.rejected.' . $code, DeploymentCoordinator::REJECTED_DELIVERY_REASONS );
-		return self::choice( $value, array_merge( $codes, $unmatched, $rejected, array( 'blueprint.exported', 'diagnostics.passed', 'diagnostics.failed', 'diagnostics.partial', 'diagnostics.warning', 'diagnostics.not_configured', 'webhook.operation_succeeded', 'webhook.operation_failed', 'webhook.remote_unconfirmed', 'webhook.local_persistence_conflict', 'webhook.local_persistence_unconfirmed' ) ) );
+		return self::choice( $value, array_merge( $codes, $unmatched, $rejected, ActivityStore::ADDON_REPORT_REASONS, self::ACTIVITY_REASONS ) );
 	}
 
 	private function now(): float {

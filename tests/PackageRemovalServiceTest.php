@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests;
 
-require_once __DIR__ . '/Support/PackageOperationWordPressFunctions.php';
 require_once __DIR__ . '/Deployment/AttemptRepositoryDatabase.php';
-require_once __DIR__ . '/Support/PackageOperationGlobalWordPressFunctions.php';
 require_once __DIR__ . '/Support/RepositoryAdminWordPressFunctions.php';
 require_once __DIR__ . '/Support/WPError.php';
 require_once __DIR__ . '/Deployment/PackageMutationGuardWordPressFunctions.php';
@@ -1044,19 +1042,15 @@ final class RemovalBranchCheckEvidenceStore extends RepositoryBranchCheckEvidenc
 		parent::clear_identity( $type, $identifier, $token );
 	}
 
-	protected function acquire_mutation_lock(): bool {
-		return true;
-	}
-
-	protected function release_mutation_lock(): bool {
-		return true;
-	}
-
+	/** @return array<array-key, mixed> */
 	protected function read_option(): array {
 		return $this->records;
 	}
 
-	protected function write_option( array $records ): bool {
+	protected function write_option( mixed $expected, array $records ): bool {
+		if ( $expected !== $this->records ) {
+			return false;
+		}
 		$this->records = $records;
 		return true;
 	}

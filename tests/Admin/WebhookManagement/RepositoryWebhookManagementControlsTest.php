@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin\WebhookManagement;
 
-require_once dirname( __DIR__ ) . '/AdminViewWordPressFunctions.php';
 require_once __DIR__ . '/RepositoryWebhookManagementControlsWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/Support/WebhookManagementCapabilityProviders.php';
 
@@ -30,6 +29,8 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\CompleteWebhookManagementCapabilityProvider;
 use RAN\Tests\Support\UnnormalizedWebhookManagementCapabilityProvider;
+
+require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 
 final class RepositoryWebhookManagementControlsTest extends TestCase {
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
@@ -189,7 +190,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		$active_html = (string) ob_get_clean();
 
 		self::assertStringContainsString( '>Active</span>', $active_html );
-		self::assertStringContainsString( 'Signed delivery received; last verified on 2026-09-05T12:00:05Z.', $active_html );
+		self::assertStringContainsString( 'Signed delivery received; last verified on <time datetime="2026-09-05T12:00:05Z">2026-09-05T12:00:05Z</time>.', $active_html );
 		self::assertStringContainsString( 'data-ran-booster-manual-setup-source', $active_html );
 		self::assertStringContainsString( 'hide-if-js', $active_html );
 		self::assertMatchesRegularExpression( '/<button[^>]*class="[^"]*hide-if-no-js[^"]*"[^>]*data-ran-booster-manual-setup-open[^>]*aria-disabled="false"[^>]*>Manual setup<\/button>/', $active_html );
@@ -577,7 +578,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_enqueue_admin_assets_follows_translated_wordpress_menu_hook_prefix(): void {
-		require_once dirname( __DIR__, 2 ) . '/Support/PluginPageHooknameWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_test_plugin_page_hookname'] = static fn ( string $slug, string $parent_page ): string => 'ran-booster' === $parent_page ? 'propulseur_page_' . $slug : 'admin_page_' . $slug;
 
 		$registry = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );
@@ -1012,5 +1013,158 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		$package->method( 'get_credential_id' )->willReturn( $credential_id );
 
 		return $package;
+	}
+
+	public function test_repository_webhook_panel_names_active_secret_with_edit_controls_and_respects_boundaries(): void {
+		$owner_secret_id = 'wh_' . str_repeat( '1', 24 );
+		$repo_secret_id  = 'wh_' . str_repeat( '2', 24 );
+		$registry        = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );
+		$return_url      = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101';
+		$package         = array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_1' ) );
+		$creds           = array(
+			'cred_1' => array(
+				'id'     => 'cred_1',
+				'label'  => 'Primary token',
+				'source' => 'file',
+			),
+		);
+
+		// 1. last_verified_secret_id picks the verifying owner secret over a repository secret and renders Edit secret for manual secrets.
+		$controls = $this->controls(
+			$registry,
+			array(
+				'gh:101' => array(
+					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
+					'last_verified_at'        => '2026-09-05T12:00:05Z',
+					'last_verified_secret_id' => $owner_secret_id,
+					'created_secret_id'       => null,
+					'created_secret_revision' => null,
+				),
+			),
+			$package,
+			$creds,
+			array(
+				$owner_secret_id => array(
+					'label'      => 'Shared org hook',
+					'scope'      => 'owner',
+					'target'     => 'owner',
+					'origin'     => 'manual',
+					'source'     => 'file',
+					'immutable'  => false,
+					'configured' => true,
+				),
+				$repo_secret_id  => array(
+					'label'        => 'Repo hook',
+					'scope'        => 'repository',
+					'target'       => 'owner/repo',
+					'authority_id' => '101',
+					'origin'       => 'manual',
+					'source'       => 'file',
+					'immutable'    => false,
+					'configured'   => true,
+				),
+			)
+		);
+		$controls->register();
+		ob_start();
+		$controls->render_repository_webhook_setup( 'gh', '101', $return_url, true, 'owner/repo', array(), '', true );
+		$manual_html = (string) ob_get_clean();
+
+		$manual_doc = new \DOMDocument();
+		$manual_doc->loadHTML( '<?xml encoding="utf-8" ?>' . $manual_html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$manual_xpath = new \DOMXPath( $manual_doc );
+		self::assertSame( 'Shared org hook', trim( (string) $manual_xpath->evaluate( 'string(//*[@data-ran-booster-repository-webhook-secret]//strong)' ) ) );
+		self::assertStringContainsString( 'Owner · owner', (string) $manual_xpath->evaluate( 'string(//*[@data-ran-booster-repository-webhook-secret])' ) );
+		self::assertSame(
+			1.0,
+			$manual_xpath->evaluate( 'count(//*[@data-ran-booster-repository-webhook-secret]//a[@data-modal="webhook" and @data-id="' . $owner_secret_id . '" and @data-label="Shared org hook" and @data-scope="owner" and @data-target="owner" and @data-webhook-in-use="1" and normalize-space(.)="Edit secret"])' )
+		);
+		self::assertStringContainsString(
+			$return_url . '&edit_webhook_secret=' . $owner_secret_id . '#ran-booster-webhook-editor',
+			(string) $manual_xpath->evaluate( 'string(//*[@data-ran-booster-repository-webhook-secret]//a[@data-modal="webhook"]/@href)' )
+		);
+		self::assertStringContainsString( 'Manage webhook secrets', $manual_html );
+
+		// 2. Assisted (Booster-created) secret names the secret without Edit secret (#1684).
+		$assisted_controls = $this->controls(
+			$registry,
+			array(),
+			$package,
+			$creds,
+			array(
+				$repo_secret_id => array(
+					'label'        => 'Booster hook',
+					'scope'        => 'repository',
+					'target'       => 'owner/repo',
+					'authority_id' => '101',
+					'origin'       => 'assisted',
+					'source'       => 'file',
+					'immutable'    => false,
+					'configured'   => true,
+				),
+			)
+		);
+		$assisted_controls->register();
+		ob_start();
+		$assisted_controls->render_repository_webhook_setup( 'gh', '101', $return_url, true, 'owner/repo', array(), '', true );
+		$assisted_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'Booster hook', $assisted_html );
+		self::assertStringContainsString( 'Repository · owner/repo', $assisted_html );
+		self::assertStringNotContainsString( 'Edit secret', $assisted_html );
+
+		// 3. Constant/immutable secret shows configuration-managed label without Edit secret.
+		$constant_controls = $this->controls(
+			$registry,
+			array(),
+			$package,
+			$creds,
+			array(
+				'constant_secret' => array(
+					'label'        => 'Env hook',
+					'scope'        => 'repository',
+					'target'       => 'owner/repo',
+					'authority_id' => '101',
+					'origin'       => 'manual',
+					'source'       => 'constant',
+					'immutable'    => true,
+					'configured'   => true,
+				),
+			)
+		);
+		$constant_controls->register();
+		ob_start();
+		$constant_controls->render_repository_webhook_setup( 'gh', '101', $return_url, true, 'owner/repo', array(), '', true );
+		$constant_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'Env hook', $constant_html );
+		self::assertStringContainsString( 'Managed by deployment configuration', $constant_html );
+		self::assertStringNotContainsString( 'Edit secret', $constant_html );
+
+		// 4. Provider without signing-secret settings hides both Edit secret and Manage webhook secrets (#1153).
+		ob_start();
+		$controls->render_repository_webhook_setup( 'gh', '101', $return_url, true, 'owner/repo', array(), '', false );
+		$no_settings_html = (string) ob_get_clean();
+		self::assertStringContainsString( 'Shared org hook', $no_settings_html );
+		self::assertStringNotContainsString( 'Edit secret', $no_settings_html );
+		self::assertStringNotContainsString( 'Manage webhook secrets', $no_settings_html );
+
+		// 5. User with manage_options but without activate_plugins (CredentialAuthority::held() === false) sees no Edit secret trigger.
+		$previous_caps = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		try {
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options'   => true,
+				'activate_plugins' => false,
+			);
+			ob_start();
+			$controls->render_repository_webhook_setup( 'gh', '101', $return_url, true, 'owner/repo', array(), '', true );
+			$no_authority_html = (string) ob_get_clean();
+			self::assertStringContainsString( 'Shared org hook', $no_authority_html );
+			self::assertStringNotContainsString( 'Edit secret', $no_authority_html );
+		} finally {
+			if ( null === $previous_caps ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $previous_caps;
+			}
+		}
 	}
 }

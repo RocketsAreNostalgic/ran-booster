@@ -11,7 +11,6 @@ use RAN\Admin\SecretsStorageSetupPresenter;
 use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageProvisioningResult;
 
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 
 final class SettingsStorageViewTest extends TestCase {
@@ -406,6 +405,36 @@ final class SettingsStorageViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Manual setup instructions', $html );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//dl[@class="ran-booster-onboarding__storage-facts"])' ) );
 		self::assertSame( 2.0, $xpath->evaluate( 'count(//p[@class="ran-booster-onboarding__storage-documentation"]/a)' ) );
+	}
+
+	public function test_custom_path_blocked_recovery_renders_recovery_heading_without_reset_controls(): void {
+		$payload = ( new SecretsStorageSetupPresenter() )->build(
+			SecretsStorageProvisioningResult::storage_needs_attention(
+				'/private/custom/ran-booster-store.json',
+				SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL,
+				'storage_file_missing',
+				'The database encryption key exists, but no ran-booster-store.json file was found at the configured path.'
+			),
+			self::ACTION_URL,
+			(string) realpath( dirname( __DIR__, 2 ) ),
+			true,
+			array(
+				'state'          => 'blocked',
+				'message'        => 'Booster found a database encryption key, but no encrypted file was found at this configured path.',
+				'candidate_path' => null,
+				'token'          => null,
+				'confirmation'   => null,
+			)
+		);
+		$html    = $this->render_storage( $payload );
+
+		self::assertStringContainsString( 'Storage recovery required', $html );
+		self::assertStringContainsString( 'no encrypted file was found at this configured path', $html );
+		self::assertStringNotContainsString( 'Existing Booster storage found', $html );
+		self::assertStringNotContainsString( 'Start over with empty credential storage', $html );
+		self::assertStringNotContainsString( 'Automatic adoption remains disabled.', $html );
+		self::assertStringNotContainsString( 'reset-empty-storage', $html );
+		self::assertStringNotContainsString( 'Reset credential storage', $html );
 	}
 
 	/** @param array<string, mixed> $secrets_storage */

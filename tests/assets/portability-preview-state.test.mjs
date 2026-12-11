@@ -330,10 +330,7 @@ function renderPackageCredentialReview(
 			'-r',
 			'require $argv[1]; require dirname($argv[2], 2) . "/RAN/Admin/Component/StatusBadge.php"; $portability_review_rows = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR); require $argv[2];',
 			fileURLToPath(
-				new URL(
-					'../Admin/AdminViewWordPressFunctions.php',
-					import.meta.url
-				)
+				new URL('../Support/WordPressTestStubs.php', import.meta.url)
 			),
 			fileURLToPath(
 				new URL('../../views/portability-review.php', import.meta.url)

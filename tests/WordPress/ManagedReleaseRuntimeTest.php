@@ -5,13 +5,11 @@ declare(strict_types=1);
 namespace RAN\Tests\WordPress;
 
 require_once __DIR__ . '/ManagedReleaseRuntimeWordPressFunctions.php';
-require_once __DIR__ . '/../Internal/AnonymousLookupCooldownWordPressFunctions.php';
 require_once __DIR__ . '/RuntimeReleaseStore.php';
 require_once __DIR__ . '/RuntimeUpdaterFacade.php';
 require_once __DIR__ . '/../Activity/ActivityConnection.php';
 require_once __DIR__ . '/../Activity/InMemoryActivityConnection.php';
 require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
-require_once __DIR__ . '/ManagedReleaseActivityWordPressFunctions.php';
 require_once __DIR__ . '/../Storage/StorageTestEnvironment.php';
 require_once __DIR__ . '/RuntimeReleaseProvider.php';
 require_once __DIR__ . '/../Support/WPError.php';
@@ -66,6 +64,8 @@ use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use RAN\Tests\Support\PackageInstalledActionRecorder as Recorder;
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class ManagedReleaseRuntimeTest extends TestCase {
 	use \RAN\Tests\Support\CapturesBoosterLog;
@@ -1229,7 +1229,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_an_exact_release_install_announces_once_only_when_the_updater_reports_it_installed( bool $switching, string $code, int $announced ): void {
-		require_once __DIR__ . '/ReadOnlyCheckWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$installed                     = new \ArrayObject( array( 'version' => '1.0.0' ) );
 		$package                       = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, source: $switching ? PackageSource::BRANCH : PackageSource::RELEASE_ASSET, source_revision: 3 );
 		[ $registrar, $lock, $facade ] = $this->native_plugin_registrar( $package, installed: $installed );
@@ -2308,7 +2308,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_the_default_install_requires_finalized_host_completion( mixed $answer, string $code ): void {
-		require_once __DIR__ . '/ReadOnlyCheckWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_read_only_check'] = array(
 			'calls'      => array(),
 			'transients' => array(),
@@ -2336,7 +2336,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_switch_surfaces_late_confirmation_change_after_verified_cleanup( string $cleanup, string $expected ): void {
-		require_once __DIR__ . '/ReadOnlyCheckWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_read_only_check'] = array(
 			'calls'  => array(),
 			'answer' => array(
@@ -2378,7 +2378,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_confirmed_install_rechecks_chosen_permission_under_lock_and_reports_replaced_assets(): void {
-		require_once __DIR__ . '/ReadOnlyCheckWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		[ $registrar, $lock ]                   = $this->native_plugin_registrar( $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL ) );
 		$allowed                                = true;
 		$confirmation                           = array(
@@ -4665,7 +4665,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_the_default_read_only_check_calls_the_updater_filter_once_a_minute_per_package(): void {
-		require_once __DIR__ . '/ReadOnlyCheckWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$report                                 = array(
 			'status'            => 'succeeded',
 			'reason'            => 'no_newer_candidate',
@@ -4798,7 +4798,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_the_default_check_releases_asks_the_updater_to_refresh_only_its_target(): void {
-		require_once __DIR__ . '/ReadOnlyCheckWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$package                                = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
 		[$registrar]                            = $this->native_plugin_registrar( $package );
 		$GLOBALS['ran_booster_read_only_check'] = array(
@@ -4945,6 +4945,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 					'failure_code'              => null,
 					'installed_version'         => '1.0.0',
 					'last_check'                => 1_700_000_000,
+					'last_native_outcome'       => null,
 					'offered_release_identity'  => '42',
 					'offered_version'           => '2.0.0',
 					'relationship'              => 'newer',
@@ -5014,6 +5015,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 				'failure_code'              => null,
 				'installed_version'         => '1.0.0',
 				'last_check'                => 1_700_000_000,
+				'last_native_outcome'       => null,
 				'offered_release_identity'  => null,
 				'offered_version'           => null,
 				'relationship'              => 'newer',
@@ -6744,7 +6746,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_enable_forwards_allow_older_to_exact_install_only_when_explicitly_confirmed(): void {
-		require_once __DIR__ . '/ReadOnlyCheckWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_read_only_check'] = array(
 			'calls'      => array(),
 			'transients' => array(),
@@ -7579,6 +7581,208 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		);
 		self::assertSame( 'registration_failed', $failing_facade->set_deployment_policy_manual( 'plugin', 'example/example.php', 3, 'stable' ) );
 		self::assertSame( DeploymentPolicy::MANUAL, $failing_package->get_deployment_policy() );
+	}
+
+	public function test_enable_refuses_unreserved_booster_folder_and_active_maintenance_via_shared_guard(): void {
+		$store     = new RuntimeReleaseStore();
+		$providers = $this->release_metadata_registry();
+		$themes    = $this->createStub( ThemeRepository::class );
+
+		$booster_id      = 'RAN-Booster/other.php';
+		$booster_package = $this->package( 'plugin', $booster_id, 'RAN-Booster', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH );
+		$booster_plugins = $this->createStub( PluginRepository::class );
+		$booster_plugins->method( 'booster_plugin_from_file' )->willReturn( $booster_package );
+		$booster_registrar = $this->registrar( $booster_plugins, $themes, $store, new RuntimeUpdaterLock(), $providers );
+		$switch_calls      = 0;
+		$booster_facade    = $this->facade(
+			$booster_plugins,
+			$themes,
+			$store,
+			$booster_registrar,
+			new RuntimeUpdaterLock(),
+			$providers,
+			static fn (): bool => true,
+			static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
+			metadata_eligible: static fn (): bool => true,
+			switch_install: static function () use ( &$switch_calls ): string {
+				++$switch_calls;
+				return 'installed';
+			}
+		);
+		$booster_nonce     = $booster_facade->nonce_action( 'enable', 'plugin', $booster_id, 1 );
+		$booster_result    = $booster_facade->enable( 'plugin', $booster_id, 1, 'stable', $booster_nonce );
+		self::assertFalse( $booster_result->successful() );
+		self::assertSame( 'forbidden', $booster_result->code() );
+		self::assertSame( 0, $switch_calls );
+
+		$this->repository_rows = array();
+		$maintenance           = sys_get_temp_dir() . '/ran-booster-switch-maint-' . bin2hex( random_bytes( 6 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable maintenance fixture owned by this test.
+		file_put_contents( $maintenance, '<?php $upgrading = time();' );
+		try {
+			$package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH );
+			$plugins = $this->createStub( PluginRepository::class );
+			$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+			$registrar = $this->registrar( $plugins, $themes, $store, new RuntimeUpdaterLock(), $providers );
+			$facade    = $this->facade(
+				$plugins,
+				$themes,
+				$store,
+				$registrar,
+				new RuntimeUpdaterLock(),
+				$providers,
+				static fn (): bool => true,
+				static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
+				metadata_eligible: static fn (): bool => true,
+				switch_install: static function () use ( &$switch_calls ): string {
+					++$switch_calls;
+					return 'installed';
+				},
+				maintenance_path: $maintenance
+			);
+			$nonce     = $facade->nonce_action( 'enable', 'plugin', 'example/example.php', 1 );
+			$result    = $facade->enable( 'plugin', 'example/example.php', 1, 'stable', $nonce );
+
+			self::assertFalse( $result->successful() );
+			self::assertSame( 'operation_in_progress', $result->code() );
+			self::assertSame( 0, $switch_calls );
+			self::assertSame( array(), $store->transitions );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the disposable maintenance fixture owned by this test.
+			unlink( $maintenance );
+		}
+	}
+
+	public function test_switch_rechecks_maintenance_before_upgrader_and_allows_wordpress_owned_maintenance(): void {
+		$maintenance = sys_get_temp_dir() . '/ran-booster-switch-late-maint-' . bin2hex( random_bytes( 6 ) );
+		try {
+			// Part A: external .maintenance appearing after release discovery/inspection refuses before WP_Upgrader runs.
+			$package = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH );
+			$plugins = $this->createStub( PluginRepository::class );
+			$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+			$themes       = $this->createStub( ThemeRepository::class );
+			$store        = new RuntimeReleaseStore();
+			$lock         = new RuntimeUpdaterLock();
+			$switch_calls = 0;
+			$providers    = $this->release_metadata_registry(
+				list_releases: static fn (): RepositoryReleaseCandidateList => new RepositoryReleaseCandidateList(
+					array( new RepositoryReleaseCandidate( 'rel-1', 'v1.5.0', '1.5.0', false, '2026-12-01T00:00:00Z', array( 'example-1.5.0.zip' ) ) )
+				),
+				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundBeforeLastUsed,Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Fixture callback retains provider inspect signature.
+				inspect: static function ( string $type, RepositoryReference $repository, string $release_id, string $tag, string $channel ) use ( $maintenance ): RepositoryReleaseInspection {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Simulate external .maintenance appearing after inspection and before WP_Upgrader.
+					file_put_contents( $maintenance, '<?php $upgrading = time();' );
+
+					return new RepositoryReleaseInspection( $release_id, $tag, '1.5.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v2:' . str_repeat( 'b', 64 ) );
+				}
+			);
+			$registrar = $this->registrar( $plugins, $themes, $store, $lock, $providers );
+			$facade    = $this->facade(
+				$plugins,
+				$themes,
+				$store,
+				$registrar,
+				$lock,
+				$providers,
+				static fn (): bool => true,
+				static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
+				metadata_eligible: static fn (): bool => true,
+				switch_install: static function () use ( &$switch_calls ): string {
+					++$switch_calls;
+					return 'installed';
+				},
+				maintenance_path: $maintenance
+			);
+			$nonce     = $facade->nonce_action( 'enable', 'plugin', self::NATIVE_PLUGIN, 1 );
+			$result    = $facade->enable( 'plugin', self::NATIVE_PLUGIN, 1, 'stable', $nonce );
+
+			self::assertFalse( $result->successful() );
+			self::assertSame( 'operation_in_progress', $result->code() );
+			self::assertSame( 0, $switch_calls );
+			self::assertSame( 0, $lock->acquires );
+			self::assertSame( array(), $store->transitions );
+			self::assertInstanceOf( \WP_Error::class, $registrar->authorize_native_download( false, 'package.zip', new \stdClass(), self::NATIVE_EXTRA ) );
+
+			// Part B: once WP_Upgrader owns .maintenance for an active plugin (bulk_upgrade) or active theme (current_before),
+			// fence_native_mutation() and begin_provider_native_mutation() must not falsely reject WordPress's own upgrade.
+			foreach ( array( 'plugin', 'theme' ) as $type ) {
+				if ( file_exists( $maintenance ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clear disposable fixture between active-package cases.
+					unlink( $maintenance );
+				}
+				$this->repository_rows = array();
+				$identifier            = 'plugin' === $type ? self::NATIVE_PLUGIN : 'example-theme';
+				$slug                  = 'plugin' === $type ? 'example' : 'example-theme';
+				$header_file           = 'plugin' === $type ? 'example.php' : 'style.css';
+				$active_package        = $this->package( $type, $identifier, $slug, DeploymentPolicy::MANUAL, source: PackageSource::BRANCH );
+				$active_plugins        = $this->createStub( PluginRepository::class );
+				$active_themes         = $this->createStub( ThemeRepository::class );
+				if ( 'plugin' === $type ) {
+					$active_plugins->method( 'booster_plugin_from_file' )->willReturn( $active_package );
+					$active_plugins->method( 'all_deployment_plugins' )->willReturn( array() );
+				} else {
+					$active_themes->method( 'booster_theme_from_stylesheet' )->willReturn( $active_package );
+					$active_themes->method( 'all_deployment_themes' )->willReturn( array() );
+				}
+				$active_store     = new RuntimeReleaseStore();
+				$active_lock      = new RuntimeUpdaterLock();
+				$active_providers = $this->release_metadata_registry(
+					list_releases: static fn (): RepositoryReleaseCandidateList => new RepositoryReleaseCandidateList(
+						array( new RepositoryReleaseCandidate( 'rel-1', 'v1.5.0', '1.5.0', false, '2026-12-01T00:00:00Z', array( $slug . '-1.5.0.zip' ) ) )
+					),
+					// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundBeforeLastUsed,Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Fixture callback retains provider inspect signature.
+					inspect: static fn ( string $pkg_type, RepositoryReference $repository, string $release_id, string $tag, string $channel ): RepositoryReleaseInspection => new RepositoryReleaseInspection( $release_id, $tag, '1.5.0', str_repeat( 'a', 40 ), $slug, $header_file, 'v2:' . str_repeat( 'b', 64 ) )
+				);
+				$active_registrar = $this->registrar( $active_plugins, $active_themes, $active_store, $active_lock, $active_providers );
+				$extra            = array(
+					'action' => 'update',
+					'type'   => $type,
+					$type    => $identifier,
+				);
+				$active_facade    = $this->facade(
+					$active_plugins,
+					$active_themes,
+					$active_store,
+					$active_registrar,
+					$active_lock,
+					$active_providers,
+					static fn (): bool => true,
+					static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
+					metadata_eligible: static fn (): bool => true,
+					switch_install: static function () use ( $active_registrar, $type, $identifier, $extra, $maintenance ): string {
+						self::assertFalse( $active_registrar->authorize_native_download( false, 'package.zip', new \stdClass(), $extra ) );
+						if ( 'plugin' === $type ) {
+							// Active plugin: Plugin_Upgrader::bulk_upgrade() enters maintenance before fence_native_mutation().
+							// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Simulate WP Core entering maintenance for an active plugin upgrade.
+							file_put_contents( $maintenance, '<?php $upgrading = time();' );
+						}
+						self::assertFalse( $active_registrar->fence_native_mutation( false, $extra ) );
+						if ( 'theme' === $type ) {
+							// Active theme: Theme_Upgrader::current_before() enters maintenance between fence_native_mutation() and begin_provider_native_mutation().
+							// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Simulate WP Core entering maintenance for an active theme upgrade.
+							file_put_contents( $maintenance, '<?php $upgrading = time();' );
+						}
+						$owner = $active_registrar->begin_provider_native_mutation( $type, $identifier );
+						self::assertNotSame( '', $owner );
+						$active_registrar->complete_provider_native_mutation( $owner, $type, $identifier, 'verified_success' );
+
+						return 'installed';
+					},
+					maintenance_path: $maintenance
+				);
+				$active_nonce     = $active_facade->nonce_action( 'enable', $type, $identifier, 1 );
+				$active_result    = $active_facade->enable( $type, $identifier, 1, 'stable', $active_nonce );
+
+				self::assertTrue( $active_result->successful() );
+				self::assertCount( 1, $active_store->transitions );
+				self::assertSame( array( '1700000002' ), $active_lock->releases );
+			}
+		} finally {
+			if ( file_exists( $maintenance ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the disposable maintenance fixture owned by this test.
+				unlink( $maintenance );
+			}
+		}
 	}
 }
 

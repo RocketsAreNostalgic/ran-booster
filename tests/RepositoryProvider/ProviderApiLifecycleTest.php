@@ -20,7 +20,7 @@ final class ProviderApiLifecycleTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	#[DataProvider( 'registration_load_orders' )]
 	public function test_old_provider_is_rejected_before_its_incompatible_class_loads( bool $core_first, int $provider_api, string $provider_class ): void {
-		require_once dirname( __DIR__ ) . '/Support/ExternalFixturePluginWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_external_fixture_actions'] = array();
 		if ( $core_first ) {
 			define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 15 );

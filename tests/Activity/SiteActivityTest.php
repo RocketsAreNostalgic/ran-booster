@@ -10,9 +10,11 @@ use RAN\Tests\RANBoosterTestCase;
 
 require_once __DIR__ . '/ActivityWordPressFunctions.php';
 require_once __DIR__ . '/ActivityConnection.php';
+require_once __DIR__ . '/InMemoryActivityConnection.php';
 
 /** Booster's own site-level events: a site row names no provider, and only a site row may omit one. */
 final class SiteActivityTest extends RANBoosterTestCase {
+	use \RAN\Tests\Support\CapturesBoosterLog;
 
 	private ActivityConnection $connection;
 	private ActivityStore $store;
@@ -91,5 +93,75 @@ final class SiteActivityTest extends RANBoosterTestCase {
 				)
 			)
 		);
+	}
+
+	public function test_addon_failure_reports_record_closed_wp_pusher_migrator_cases_and_guard_repeats(): void {
+		$memory = new InMemoryActivityConnection();
+		$store  = new ActivityStore( $memory );
+		$heard  = new \ArrayObject();
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $heard ): void {
+			$heard->append( $record );
+		};
+		$this->start_log_capture();
+		try {
+			self::assertTrue( $store->record_addon_failure( 'wp-pusher-migrator', 'addon.source_tables_missing', null, 7 ) );
+			self::assertTrue( $store->record_addon_failure( 'wp-pusher-migrator', 'addon.source_schema_unsupported', null, 7 ) );
+			self::assertTrue( $store->record_addon_failure( 'wp-pusher-migrator', 'addon.source_read_failed', 1146, 7 ) );
+			// Repeats for the same add-on and reason within the hour are discarded, even with a different error code.
+			self::assertFalse( $store->record_addon_failure( 'wp-pusher-migrator', 'addon.source_read_failed', 1054, 7 ) );
+			// Another add-on slug records independently in the same hour.
+			self::assertTrue( $store->record_addon_failure( 'other-first-party-addon', 'addon.source_tables_missing' ) );
+			$lines = $this->captured_log_lines();
+		} finally {
+			$this->stop_log_capture();
+			unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_fired'] );
+			ActivityStore::announce_held();
+		}
+
+		self::assertCount( 4, $memory->rows );
+		self::assertCount( 4, $heard );
+		self::assertSame(
+			array( 'addon.source_tables_missing', 'addon.source_schema_unsupported', 'addon.source_read_failed', 'addon.source_tables_missing' ),
+			array_column( $memory->rows, 'reason' )
+		);
+		self::assertSame( array_fill( 0, 4, 'addon.report' ), array_column( $memory->rows, 'operation' ) );
+		self::assertSame( array_fill( 0, 4, 'addon.report' ), array_column( $memory->rows, 'purpose' ) );
+		self::assertSame( array_fill( 0, 4, 'site' ), array_column( $memory->rows, 'subject_type' ) );
+		self::assertSame( array_fill( 0, 4, '' ), array_column( $memory->rows, 'provider' ) );
+		self::assertSame( array_fill( 0, 4, 'failed' ), array_column( $memory->rows, 'status' ) );
+		self::assertSame( array_fill( 0, 4, '' ), array_column( $memory->rows, 'message' ) );
+		self::assertSame( '{"addon_slug":"wp-pusher-migrator","reason":"addon.source_tables_missing"}', $memory->rows[0]['facts'] );
+		self::assertSame( '{"addon_slug":"wp-pusher-migrator","reason":"addon.source_schema_unsupported"}', $memory->rows[1]['facts'] );
+		self::assertSame( '{"addon_slug":"wp-pusher-migrator","error_code":1146,"reason":"addon.source_read_failed"}', $memory->rows[2]['facts'] );
+		self::assertSame(
+			'[ran-booster] Add-on failure reported. {"operation":"addon.report","source":"wp-pusher-migrator","outcome_code":"addon.source_read_failed","exception_code":"1146"}',
+			$lines[2]
+		);
+		// Adoption summary readers refuse the site-scoped addon.report purpose.
+		self::assertFalse( $store->summary( 'plugin', 'example/example.php', \RAN\AdoptionIdentity::create( 'gh', '123' ), '', ActivityStore::ADDON_REPORT_PURPOSE )['available'] );
+		self::assertFalse( $store->latest_for_adoption( 'plugin', 'example/example.php', \RAN\AdoptionIdentity::create( 'gh', '123' ), ActivityStore::ADDON_REPORT_PURPOSE )['available'] );
+	}
+
+	public function test_addon_failure_reports_reject_unknown_reasons_invalid_slugs_and_out_of_range_codes(): void {
+		$this->start_log_capture();
+		try {
+			foreach ( array( '', 'custom_failure', 'Table wp_wppusher_packages missing', "addon.source_read_failed\n", 'SELECT * FROM wp_users' ) as $bad_reason ) {
+				self::assertFalse( $this->store->record_addon_failure( 'wp-pusher-migrator', $bad_reason ) );
+			}
+			foreach ( array( '', 'WP-Pusher', 'wp pusher', 'wp-pusher-', 'wp--pusher', '../wp-pusher', "wp-pusher\n", 'ghp-0123456789abcdef', str_repeat( 'a', 65 ) ) as $bad_slug ) {
+				self::assertFalse( $this->store->record_addon_failure( $bad_slug, 'addon.source_tables_missing' ) );
+			}
+			foreach ( array( -1, -1146, 1000000, '1146', false, 12.0, 'SELECT * FROM wp_users' ) as $bad_code ) {
+				self::assertFalse( $this->store->record_addon_failure( 'wp-pusher-migrator', 'addon.source_read_failed', $bad_code ) );
+			}
+			self::assertFalse( $this->store->record_addon_failure( 'wp-pusher-migrator', 'addon.source_tables_missing', null, -1 ) );
+			$lines = $this->captured_log_lines();
+		} finally {
+			$this->stop_log_capture();
+		}
+
+		self::assertSame( array(), $this->connection->inserted );
+		self::assertSame( array(), $this->connection->queries );
+		self::assertSame( array(), $lines );
 	}
 }

@@ -5,10 +5,10 @@
  * Plugin URI: https://github.com/RocketsAreNostalgic/ran-booster
  * Description: Repository deployment management for WordPress themes and plugins.
  * x-release-please-start-version
- * Version: 1.0.0-beta.52
+ * Version: 1.0.0-beta.53
  * x-release-please-end
  * Requires at least: 7.0
- * Requires PHP: 8.2
+ * Requires PHP: 8.3
  * Author: Rockets Are Nostalgic
  * Author URI: https://github.com/RocketsAreNostalgic
  * License: GPL-2.0-only

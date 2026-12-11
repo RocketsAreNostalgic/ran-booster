@@ -53,6 +53,7 @@ $storage_recovery_state       = null !== $storage_recovery && is_string( $storag
 $storage_adopt_unavailable    = $storage_file_mods_disabled && 'available' === $storage_recovery_state && empty( $storage_recovery['can_adopt'] );
 $storage_reset_unavailable    = $storage_file_mods_disabled && 'reset_available' === $storage_recovery_state && ! $storage_can_reset;
 $storage_is_reset             = $storage_can_reset || $storage_reset_unavailable;
+$storage_custom_recovery_only = 'blocked' === $storage_recovery_state && 'automatic' !== $storage_path_source;
 $storage_discarded_candidates = null === $secrets_storage || ! is_array( $secrets_storage['discarded_candidates'] ?? null )
 	? array()
 	: $secrets_storage['discarded_candidates'];
@@ -96,7 +97,17 @@ $storage_self_config_warning = __( 'When you configure credential storage yourse
 
 			<?php if ( null !== $storage_recovery ) { ?>
 				<div class="ran-booster-onboarding__storage-recovery">
-						<h4><?php echo esc_html( $storage_is_reset ? __( 'Start over with empty credential storage', 'ran-booster' ) : __( 'Existing Booster storage found', 'ran-booster' ) ); ?></h4>
+						<h4>
+							<?php
+							echo esc_html(
+								$storage_is_reset
+									? __( 'Start over with empty credential storage', 'ran-booster' )
+									: ( $storage_custom_recovery_only
+										? __( 'Storage recovery required', 'ran-booster' )
+										: __( 'Existing Booster storage found', 'ran-booster' ) )
+							);
+							?>
+						</h4>
 						<p><?php echo esc_html( $storage_recovery['message'] ); ?></p>
 						<?php if ( $storage_recovery['can_adopt'] || $storage_adopt_unavailable ) { ?>
 							<?php if ( null !== ( $storage_recovery['candidate_directory'] ?? null ) ) { ?>
@@ -167,7 +178,7 @@ $storage_self_config_warning = __( 'When you configure credential storage yourse
 									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="ran-booster-storage-file-mods-reason"><?php esc_html_e( 'Reset credential storage', 'ran-booster' ); ?></button>
 								</p>
 							<?php } ?>
-						<?php } else { ?>
+						<?php } elseif ( ! $storage_custom_recovery_only ) { ?>
 							<p class="description"><?php esc_html_e( 'Automatic adoption remains disabled. Booster will not bypass private-path checks or rewrite an operator-managed storage definition.', 'ran-booster' ); ?></p>
 						<?php } ?>
 					</div>

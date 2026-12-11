@@ -4,11 +4,8 @@ declare(strict_types=1);
 
 namespace RAN\Tests;
 
-require_once __DIR__ . '/Support/PackageOperationWordPressFunctions.php';
-require_once __DIR__ . '/Support/PackageOperationGlobalWordPressFunctions.php';
 require_once __DIR__ . '/Support/WPError.php';
 require_once __DIR__ . '/WordPress/ReleaseRecheckWordPressFunctions.php';
-require_once __DIR__ . '/Support/ProviderProfileAdminControllerWordPressFunctions.php';
 require_once __DIR__ . '/Deployment/AttemptRepositoryDatabase.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -47,6 +44,8 @@ use RAN\Theme;
 use RAN\Troubleshooting\TroubleshootingService;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WordPress\ManagedReleaseConfiguration;
+
+require_once __DIR__ . '/Support/WordPressTestStubs.php';
 
 final class PackageOperationServiceTest extends TestCase {
 
@@ -155,7 +154,7 @@ final class PackageOperationServiceTest extends TestCase {
 		self::assertSame( 'example/example.php', $query['package'] );
 		self::assertSame(
 			1,
-			\RAN\wp_verify_nonce(
+			\wp_verify_nonce(
 				$query['_ran_booster_notice_nonce'],
 				'ran-booster-package-success|plugin|edit-unverified|example/example.php'
 			)
@@ -188,7 +187,7 @@ final class PackageOperationServiceTest extends TestCase {
 		self::assertIsString( $redirect );
 		$query = $this->redirect_query( $redirect );
 		self::assertSame( $result, $query['ran_booster_result'] );
-		self::assertSame( 1, \RAN\wp_verify_nonce( $query['_ran_booster_notice_nonce'], 'ran-booster-package-success|plugin|' . $result . '|example/example.php' ) );
+		self::assertSame( 1, \wp_verify_nonce( $query['_ran_booster_notice_nonce'], 'ran-booster-package-success|plugin|' . $result . '|example/example.php' ) );
 		self::assertArrayNotHasKey( 'ran_booster_repository_branch_check', $query );
 	}
 
@@ -216,7 +215,7 @@ final class PackageOperationServiceTest extends TestCase {
 		self::assertSame( 'edit-rate-limited', $query['ran_booster_result'] );
 		self::assertSame( 'gh', $query['ran_booster_retry_provider'] ?? null );
 		self::assertSame( (string) $retry_at, $query['ran_booster_retry_at'] ?? null );
-		self::assertSame( 1, \RAN\wp_verify_nonce( $query['_ran_booster_notice_nonce'], 'ran-booster-package-retry|plugin|edit-rate-limited|gh|' . $retry_at . '|example/example.php' ) );
+		self::assertSame( 1, \wp_verify_nonce( $query['_ran_booster_notice_nonce'], 'ran-booster-package-retry|plugin|edit-rate-limited|gh|' . $retry_at . '|example/example.php' ) );
 	}
 
 	public function test_the_dashboard_names_the_provider_in_the_notice_after_a_rate_limited_stored_save(): void {
@@ -288,11 +287,11 @@ final class PackageOperationServiceTest extends TestCase {
 		self::assertIsString( $redirect );
 		$query = $this->redirect_query( $redirect );
 		self::assertSame( 'edit', $query['ran_booster_result'] );
-		self::assertSame( 1, \RAN\wp_verify_nonce( $query['_ran_booster_notice_nonce'], 'ran-booster-package-success|' . $type . '|edit|' . $identifier ) );
+		self::assertSame( 1, \wp_verify_nonce( $query['_ran_booster_notice_nonce'], 'ran-booster-package-success|' . $type . '|edit|' . $identifier ) );
 		self::assertArrayHasKey( 'ran_booster_repository_branch_check', $query );
 		self::assertSame(
 			1,
-			\RAN\wp_verify_nonce(
+			\wp_verify_nonce(
 				$query['_ran_booster_repository_branch_nonce'] ?? '',
 				PackageAdminController::repository_branch_check_action( $package, $type )
 			)
@@ -358,9 +357,9 @@ final class PackageOperationServiceTest extends TestCase {
 			self::assertSame( 'ran-booster-plugins', $query['page'] );
 			self::assertSame( 'example/example.php', $query['package'] );
 			self::assertSame( 'edit', $query['ran_booster_result'] );
-			self::assertSame( 1, \RAN\wp_verify_nonce( $query['_ran_booster_notice_nonce'], 'ran-booster-package-success|plugin|edit|example/example.php' ) );
+			self::assertSame( 1, \wp_verify_nonce( $query['_ran_booster_notice_nonce'], 'ran-booster-package-success|plugin|edit|example/example.php' ) );
 			self::assertMatchesRegularExpression( '/^[a-f0-9]{16}$/D', $query['ran_booster_repository_branch_check'] );
-			self::assertSame( 1, \RAN\wp_verify_nonce( $query['_ran_booster_repository_branch_nonce'], PackageAdminController::repository_branch_check_action( $package, 'plugin' ) ) );
+			self::assertSame( 1, \wp_verify_nonce( $query['_ran_booster_repository_branch_nonce'], PackageAdminController::repository_branch_check_action( $package, 'plugin' ) ) );
 			$checks[] = $query['ran_booster_repository_branch_check'];
 		}
 		self::assertNotSame( $checks[0], $checks[1], 'Each save asks the provider again instead of reusing the last check.' );
@@ -415,7 +414,7 @@ final class PackageOperationServiceTest extends TestCase {
 				self::assertMatchesRegularExpression( '/^[a-f0-9]{16}$/D', $query['ran_booster_release_save_check'] );
 				self::assertSame(
 					1,
-					\RAN\wp_verify_nonce(
+					\wp_verify_nonce(
 						$query['_ran_booster_release_save_nonce'],
 						PackageAdminController::release_check_action( $package, $type, $query['ran_booster_release_save_check'] )
 					)
@@ -424,7 +423,7 @@ final class PackageOperationServiceTest extends TestCase {
 					? '1111111111111111'
 					: '0000000000000000';
 				self::assertFalse(
-					\RAN\wp_verify_nonce(
+					\wp_verify_nonce(
 						$query['_ran_booster_release_save_nonce'],
 						PackageAdminController::release_check_action( $package, $type, $other_token )
 					),
@@ -477,7 +476,7 @@ final class PackageOperationServiceTest extends TestCase {
 	}
 
 	public function test_successful_package_operations_preserve_bounded_return_context(): void {
-		require_once __DIR__ . '/Admin/AdminViewWordPressFunctions.php';
+		require_once __DIR__ . '/Support/WordPressTestStubs.php';
 
 		$cases = array(
 			array( 'install-plugin', array(), 'ran-booster-plugins-create', false ),
@@ -737,7 +736,7 @@ final class PackageOperationServiceTest extends TestCase {
 		self::assertSame( 'example/example.php', $query['package'] );
 		self::assertSame(
 			1,
-			\RAN\wp_verify_nonce(
+			\wp_verify_nonce(
 				$query['_ran_booster_notice_nonce'],
 				'ran-booster-package-success|plugin|already-managed|example/example.php'
 			)
@@ -858,8 +857,6 @@ final class PackageOperationServiceTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_dashboard_explains_a_rejected_repository_change_without_a_generic_reference(): void {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- The notice view only renders inside WordPress; this isolated process stands in for it.
-		define( 'WPINC', 'wp-includes' );
 		foreach (
 			array(
 				'different repository id' => array( 'gh', 'R_other' ),
@@ -885,7 +882,7 @@ final class PackageOperationServiceTest extends TestCase {
 			unset( $GLOBALS['ran_booster_test_status_header'] );
 
 			$messages = $dashboard->messages;
-			require_once __DIR__ . '/Admin/AdminViewWordPressFunctions.php';
+			require_once __DIR__ . '/Support/WordPressTestStubs.php';
 			ob_start();
 			require dirname( __DIR__ ) . '/views/notices.php';
 			$html = (string) ob_get_clean();
@@ -1379,7 +1376,7 @@ final class PackageOperationServiceTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_a_folder_mismatch_shows_its_sentence_for_a_plugin_and_for_a_theme(): void {
-		require_once __DIR__ . '/Admin/AdminViewWordPressFunctions.php';
+		require_once __DIR__ . '/Support/WordPressTestStubs.php';
 		foreach ( array(
 			'plugin' => 'This plugin is in the folder example, but plugins/forms-v2 would install as forms-v2.',
 			'theme'  => 'This theme is in the folder example, but plugins/forms-v2 would install as forms-v2.',
@@ -1571,7 +1568,7 @@ final class PackageOperationServiceTest extends TestCase {
 		self::assertSame( 'example/example.php', $query['ran_booster_package'] );
 		self::assertSame(
 			1,
-			\RAN\wp_verify_nonce(
+			\wp_verify_nonce(
 				$query['_ran_booster_notice_nonce'],
 				'ran-booster-package-success|plugin|already-managed|example/example.php'
 			)
@@ -1678,7 +1675,7 @@ final class PackageOperationServiceTest extends TestCase {
 		self::assertSame( '1', $query['open_picker'] );
 		self::assertSame(
 			1,
-			\RAN\wp_verify_nonce(
+			\wp_verify_nonce(
 				$query['_ran_booster_notice_nonce'],
 				'ran-booster-package-success|' . ( str_ends_with( $action, 'plugin' ) ? 'plugin' : 'theme' ) . '|install|' . $identifier
 			)
@@ -1747,7 +1744,7 @@ final class PackageOperationServiceTest extends TestCase {
 	}
 
 	public function test_signed_success_notice_cannot_be_cross_bound_across_type_operation_or_package(): void {
-		$nonce = \RAN\wp_create_nonce( 'ran-booster-package-success|plugin|install|example/example.php' );
+		$nonce = \wp_create_nonce( 'ran-booster-package-success|plugin|install|example/example.php' );
 		$cases = array(
 			'type'                      => array( 'theme', 'install', 'example/example.php' ),
 			'operation'                 => array( 'plugin', 'update', 'example/example.php' ),
@@ -1813,7 +1810,7 @@ final class PackageOperationServiceTest extends TestCase {
 		$_GET      = array(
 			'ran_booster_result'        => 'update',
 			'ran_booster_package'       => 'example',
-			'_ran_booster_notice_nonce' => \RAN\wp_create_nonce( 'ran-booster-package-success|theme|update|example' ),
+			'_ran_booster_notice_nonce' => \wp_create_nonce( 'ran-booster-package-success|theme|update|example' ),
 		);
 
 		$this->invoke_package_success_notice( $dashboard, 'theme' );
@@ -1837,7 +1834,7 @@ final class PackageOperationServiceTest extends TestCase {
 		$_GET      = array(
 			'ran_booster_result'        => 'edit-unverified',
 			'ran_booster_package'       => $identifier,
-			'_ran_booster_notice_nonce' => \RAN\wp_create_nonce( 'ran-booster-package-success|' . $type . '|edit-unverified|' . $identifier ),
+			'_ran_booster_notice_nonce' => \wp_create_nonce( 'ran-booster-package-success|' . $type . '|edit-unverified|' . $identifier ),
 		);
 		self::assertSame(
 			array(
@@ -1865,7 +1862,7 @@ final class PackageOperationServiceTest extends TestCase {
 		$_GET      = array(
 			'ran_booster_result'        => 'edit-rate-limited',
 			'ran_booster_package'       => $identifier,
-			'_ran_booster_notice_nonce' => \RAN\wp_create_nonce( 'ran-booster-package-success|' . $type . '|edit-rate-limited|' . $identifier ),
+			'_ran_booster_notice_nonce' => \wp_create_nonce( 'ran-booster-package-success|' . $type . '|edit-rate-limited|' . $identifier ),
 		);
 		self::assertSame(
 			array(
@@ -1884,7 +1881,7 @@ final class PackageOperationServiceTest extends TestCase {
 			),
 			$dashboard->messages
 		);
-		$_GET['_ran_booster_notice_nonce'] = \RAN\wp_create_nonce( 'ran-booster-package-success|' . $type . '|edit-unverified|' . $identifier );
+		$_GET['_ran_booster_notice_nonce'] = \wp_create_nonce( 'ran-booster-package-success|' . $type . '|edit-unverified|' . $identifier );
 		$forged                            = $this->dashboard( new OperationCoordinator() );
 		self::assertNull( $this->invoke_package_success_notice( $forged, $type ) );
 		self::assertSame( array(), $forged->messages );
@@ -1898,7 +1895,7 @@ final class PackageOperationServiceTest extends TestCase {
 			'ran_booster_package'        => $identifier,
 			'ran_booster_retry_provider' => 'gh',
 			'ran_booster_retry_at'       => (string) $retry_at,
-			'_ran_booster_notice_nonce'  => \RAN\wp_create_nonce( 'ran-booster-package-retry|' . $type . '|edit-rate-limited|gh|' . $retry_at . '|' . $identifier ),
+			'_ran_booster_notice_nonce'  => \wp_create_nonce( 'ran-booster-package-retry|' . $type . '|edit-rate-limited|gh|' . $retry_at . '|' . $identifier ),
 		);
 		$timed     = $this->dashboard( new OperationCoordinator() );
 		self::assertNotNull( $this->invoke_package_success_notice( $timed, $type, $providers ) );
@@ -1918,7 +1915,7 @@ final class PackageOperationServiceTest extends TestCase {
 			$_GET[ $key ] = $signed;
 		}
 		// The retry facts cannot be moved into the package identifier of an ordinary result.
-		$_GET['_ran_booster_notice_nonce'] = \RAN\wp_create_nonce( 'ran-booster-package-success|' . $type . '|edit-rate-limited|' . $identifier . '|gh|' . $retry_at );
+		$_GET['_ran_booster_notice_nonce'] = \wp_create_nonce( 'ran-booster-package-success|' . $type . '|edit-rate-limited|' . $identifier . '|gh|' . $retry_at );
 		$shifted                           = $this->dashboard( new OperationCoordinator() );
 		self::assertNull( $this->invoke_package_success_notice( $shifted, $type, $providers ) );
 	}
@@ -1928,7 +1925,7 @@ final class PackageOperationServiceTest extends TestCase {
 		$_GET      = array(
 			'ran_booster_result'        => 'edit-unverified',
 			'ran_booster_package'       => 'example/example.php',
-			'_ran_booster_notice_nonce' => \RAN\wp_create_nonce( 'ran-booster-package-success|plugin|edit|example/example.php' ),
+			'_ran_booster_notice_nonce' => \wp_create_nonce( 'ran-booster-package-success|plugin|edit|example/example.php' ),
 		);
 
 		self::assertNull( $this->invoke_package_success_notice( $dashboard, 'plugin' ) );
@@ -2367,7 +2364,7 @@ final class PackageOperationServiceTest extends TestCase {
 		self::assertArrayNotHasKey( 'package', $query );
 		self::assertSame(
 			1,
-			\RAN\wp_verify_nonce(
+			\wp_verify_nonce(
 				$query['_ran_booster_notice_nonce'],
 				'ran-booster-package-success|' . ( str_ends_with( $action, 'plugin' ) ? 'plugin' : 'theme' ) . '|' . $result . '|' . $identifier
 			)
@@ -2464,7 +2461,7 @@ final class PackageOperationServiceTest extends TestCase {
 			}
 			self::assertSame(
 				1,
-				\RAN\wp_verify_nonce(
+				\wp_verify_nonce(
 					$query['_ran_booster_notice_nonce'],
 					'ran-booster-package-success|' . $type . '|unlink|' . $identifier
 				)
@@ -2619,7 +2616,7 @@ final class PackageOperationServiceTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_a_repeat_install_refused_at_admission_for_another_repository_is_refused_as_already_installed_or_managed(): void {
-		require_once __DIR__ . '/Admin/AdminViewWordPressFunctions.php';
+		require_once __DIR__ . '/Support/WordPressTestStubs.php';
 		$coordinator          = new OperationCoordinator();
 		$coordinator->failure = DeploymentStorageFailure::folder_managed();
 		$dashboard            = $this->dashboard( $coordinator, $this->plugin( 'example/example.php', 'R_other' ) );
@@ -2663,7 +2660,7 @@ final class PackageOperationServiceTest extends TestCase {
 
 	/** @return iterable<string, array{string}> */
 	public static function check_refusal_codes(): iterable {
-		foreach ( array( 'deployment_file_mods_disabled', 'policy_blocked', 'deployment_snapshot_changed', 'deployment_release_source_blocked' ) as $code ) {
+		foreach ( array( 'deployment_file_mods_disabled', 'policy_blocked', 'deployment_snapshot_changed', 'deployment_release_source_blocked', 'provider_unregistered', 'archive_limit_invalid' ) as $code ) {
 			yield $code => array( $code );
 		}
 	}
@@ -2677,6 +2674,7 @@ final class PackageOperationServiceTest extends TestCase {
 		self::assertFalse( $dashboard->post_package_operation( 'update-plugin', $this->input( 'update-plugin' ) ) );
 		self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'] );
 		self::assertCount( 1, $dashboard->messages );
+		self::assertSame( 'ran_booster_refused_' . $code, $dashboard->messages[0]['code'] );
 		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( $code ), $dashboard->messages[0]['message'] );
 		self::assertStringNotContainsString( 'Internal detail', $dashboard->messages[0]['message'] );
 		self::assertStringNotContainsString( 'ran_booster_manual_action_failed', $dashboard->messages[0]['message'] );
@@ -2686,6 +2684,22 @@ final class PackageOperationServiceTest extends TestCase {
 		$generic        = $this->dashboard( $other );
 		self::assertFalse( $generic->post_package_operation( 'update-plugin', $this->input( 'update-plugin' ) ) );
 		self::assertStringContainsString( 'Reference: ran_booster_manual_action_failed.', $generic->messages[0]['message'] );
+		self::assertStringNotContainsString( 'Internal detail', $generic->messages[0]['message'] );
+		unset( $GLOBALS['ran_booster_test_status_header'] );
+	}
+
+	public function test_a_multisite_refusal_at_perform_shows_its_closed_copy_without_raw_exception_text(): void {
+		$coordinator          = new OperationCoordinator();
+		$coordinator->failure = \RAN\Runtime\UnsupportedRuntimeException::multisite();
+		$dashboard            = $this->dashboard( $coordinator );
+
+		self::assertFalse( $dashboard->post_package_operation( 'update-plugin', $this->input( 'update-plugin' ) ) );
+		self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'] );
+		self::assertCount( 1, $dashboard->messages );
+		self::assertSame( 'ran_booster_refused_deployment_multisite_unsupported', $dashboard->messages[0]['code'] );
+		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'deployment_multisite_unsupported' ), $dashboard->messages[0]['message'] );
+		self::assertStringNotContainsString( 'ran_booster_manual_action_failed', $dashboard->messages[0]['message'] );
+		self::assertStringNotContainsString( 'Booster managed operations are unavailable', $dashboard->messages[0]['message'] );
 		unset( $GLOBALS['ran_booster_test_status_header'] );
 	}
 

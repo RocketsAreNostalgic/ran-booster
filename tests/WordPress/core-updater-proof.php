@@ -12,8 +12,8 @@ if ( ! defined( 'DOING_CRON' ) ) {
 	define( 'DOING_CRON', true );
 }
 
-if ( PHP_VERSION_ID < 80200 || version_compare( get_bloginfo( 'version' ), '7.0', '<' ) ) { // @phpstan-ignore smaller.alwaysFalse (Installed proof must refuse unsupported host PHP before mutating its disposable site; analyzer PHP range cannot prove the external host.)
-	throw new RuntimeException( 'The WordPress-core updater proof requires PHP 8.2 and WordPress 7.0 or newer.' );
+if ( PHP_VERSION_ID < 80300 || version_compare( get_bloginfo( 'version' ), '7.0', '<' ) ) { // @phpstan-ignore smaller.alwaysFalse (Installed proof must refuse unsupported host PHP before mutating its disposable site; analyzer PHP range cannot prove the external host.)
+	throw new RuntimeException( 'The WordPress-core updater proof requires PHP 8.3 and WordPress 7.0 or newer.' );
 }
 if ( is_multisite() ) {
 	throw new RuntimeException( 'The WordPress-core updater proof requires a single-site installation.' );
@@ -315,7 +315,7 @@ final class RAN_Booster_CoreUpdaterProof {
 			'new_version'  => $version,
 			'package'      => $archive,
 			'autoupdate'   => true,
-			'requires_php' => '8.2',
+			'requires_php' => '8.3',
 		);
 
 		$this->update_one(
@@ -354,7 +354,7 @@ final class RAN_Booster_CoreUpdaterProof {
 			'new_version'  => $version,
 			'package'      => $archive,
 			'autoupdate'   => true,
-			'requires_php' => '8.2',
+			'requires_php' => '8.3',
 		);
 
 		$this->update_one(
@@ -588,10 +588,10 @@ final class RAN_Booster_CoreUpdaterProof {
 		}
 		$root = 'repository-' . preg_replace( '/[^a-z0-9-]/', '-', $marker );
 		if ( 'plugin' === $kind ) {
-			$header = "<?php\n/*\nPlugin Name: RAN Booster core updater proof {$slug}\nVersion: {$version}\nRequires at least: 7.0\nRequires PHP: 8.2\nUpdate URI: https://github.com/fixtures/{$slug}\n*/\n";
+			$header = "<?php\n/*\nPlugin Name: RAN Booster core updater proof {$slug}\nVersion: {$version}\nRequires at least: 7.0\nRequires PHP: 8.3\nUpdate URI: https://github.com/fixtures/{$slug}\n*/\n";
 			$zip->addFromString( $root . '/' . $slug . '.php', $header );
 		} else {
-			$header = "/*\nTheme Name: RAN Booster core updater proof {$slug}\nVersion: {$version}\nRequires at least: 7.0\nRequires PHP: 8.2\nUpdate URI: https://github.com/fixtures/{$slug}\n*/\n";
+			$header = "/*\nTheme Name: RAN Booster core updater proof {$slug}\nVersion: {$version}\nRequires at least: 7.0\nRequires PHP: 8.3\nUpdate URI: https://github.com/fixtures/{$slug}\n*/\n";
 			$zip->addFromString( $root . '/style.css', $header );
 			$zip->addFromString( $root . '/index.php', "<?php\n" );
 		}

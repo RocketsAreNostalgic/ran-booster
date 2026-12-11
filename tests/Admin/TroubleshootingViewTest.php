@@ -14,7 +14,6 @@ use RAN\Admin\ProviderRepositoryRowsNormalizer;
 use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Deployment\DeploymentAttempt;
 
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once __DIR__ . '/WebhookManagement/Display/WebhookDisplayModelWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
@@ -27,6 +26,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 	define( 'ABSPATH', dirname( __DIR__ ) . '/fixtures/wordpress/' );
 }
 
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+
+/** Contracts for Troubleshooting and Activity server-rendered admin views. */
 final class TroubleshootingViewTest extends TestCase {
 
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
@@ -1970,10 +1972,96 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertSame( 3, $count );
 		$names = $matches[1];
 		self::assertCount( 3, array_unique( $names ) );
-		self::assertSame( 'View details: GitHub, Diagnostics run, 2026-11-10 22:51:20', $names[0] );
-		self::assertSame( 'View details: GitHub, Diagnostics run, 2026-11-10 22:49:02', $names[1] );
-		self::assertSame( 'View details: Plugin: example/example.php, Install, 2026-11-09 08:00:00', $names[2] );
+		self::assertSame( 'View details: GitHub, Diagnostics run, November 10, 2026 10:51 pm', $names[0] );
+		self::assertSame( 'View details: GitHub, Diagnostics run, November 10, 2026 10:49 pm', $names[1] );
+		self::assertSame( 'View details: Plugin: example/example.php, Install, November 9, 2026 8:00 am', $names[2] );
 		self::assertSame( 3, substr_count( $html, '>View details</summary>' ) );
+	}
+
+	/**
+	 * Two different add-on failure reports recorded in the same minute must carry
+	 * their validated add-on identifier and translated failure reason in row
+	 * context and disclosure accessible names so screen-reader controls stay distinct.
+	 */
+	public function test_addon_failure_reports_in_same_minute_have_distinct_disclosure_accessible_names(): void {
+		$deployment_activity  = array(
+			'items' => array(
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '21',
+					'created_at'         => '2026-11-10 22:51:10',
+					'state'              => 'failed',
+					'package_type'       => 'site',
+					'subject_identity'   => 'site',
+					'operation'          => 'addon.report',
+					'reason'             => 'addon.source_tables_missing',
+					'facts'              => '{"addon_slug":"wp-pusher-migrator","reason":"addon.source_tables_missing"}',
+				),
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '22',
+					'created_at'         => '2026-11-10 22:51:42',
+					'state'              => 'failed',
+					'package_type'       => 'site',
+					'subject_identity'   => 'site',
+					'operation'          => 'addon.report',
+					'reason'             => 'addon.source_read_failed',
+					'facts'              => '{"addon_slug":"wp-pusher-migrator","error_code":1146,"reason":"addon.source_read_failed"}',
+				),
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '23',
+					'created_at'         => '2026-11-10 22:51:50',
+					'state'              => 'failed',
+					'package_type'       => 'site',
+					'subject_identity'   => 'site',
+					'operation'          => 'addon.report',
+					'reason'             => 'addon.source_tables_missing',
+					'facts'              => '{"addon_slug":"other-first-party-addon","reason":"addon.source_tables_missing"}',
+				),
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '24',
+					'created_at'         => '2026-11-10 22:51:55',
+					'state'              => 'failed',
+					'package_type'       => 'site',
+					'subject_identity'   => 'site',
+					'operation'          => 'addon.report',
+					'reason'             => 'unlisted_raw_reason',
+					'facts'              => '{"addon_slug":"Bad <Slug>"}',
+				),
+			),
+		);
+		$troubleshooting_base = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+		$html = (string) ob_get_clean();
+
+		$count = preg_match_all( '/<summary aria-label="([^"]*)">View details<\/summary>/', $html, $matches );
+		self::assertSame( 4, $count );
+		$names = $matches[1];
+		self::assertCount( 4, array_unique( $names ) );
+		self::assertSame(
+			'View details: Add-on: wp-pusher-migrator, Add-on report: The add-on could not find the expected source plugin database tables., November 10, 2026 10:51 pm',
+			$names[0]
+		);
+		self::assertSame(
+			'View details: Add-on: wp-pusher-migrator, Add-on report: The add-on encountered a database error while reading source plugin records., November 10, 2026 10:51 pm',
+			$names[1]
+		);
+		self::assertSame(
+			'View details: Add-on: other-first-party-addon, Add-on report: The add-on could not find the expected source plugin database tables., November 10, 2026 10:51 pm',
+			$names[2]
+		);
+		self::assertSame(
+			'View details: This site, Add-on report, November 10, 2026 10:51 pm',
+			$names[3]
+		);
+		self::assertStringContainsString( 'Add-on: wp-pusher-migrator', $html );
+		self::assertStringContainsString( 'Add-on: other-first-party-addon', $html );
+		self::assertStringNotContainsString( 'Bad &lt;Slug&gt;', $html );
+		self::assertStringNotContainsString( 'Bad <Slug>', $html );
 	}
 
 	public function test_activity_subjects_keep_provider_and_repository_records_distinct(): void {
@@ -2078,7 +2166,7 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=ran-booster-github-example%2Fran-booster-github-example.php">Plugin: RAN Booster GitHub Example</a>', $html );
 		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-themes&amp;package=example-theme">Theme: Example Theme</a>', $html );
 		self::assertMatchesRegularExpression( '#<td class="ran-booster-attempt-row__package" data-label="Subject">\s*Plugin: deleted-plugin/deleted-plugin\.php\s*</td>#', $html );
-		self::assertStringContainsString( 'aria-label="View details: Plugin: RAN Booster GitHub Example, Release check, 2026-11-11 08:00:00"', $html );
+		self::assertStringContainsString( 'aria-label="View details: Plugin: RAN Booster GitHub Example, Release check, November 11, 2026 8:00 am"', $html );
 	}
 
 	public function test_activity_pagination_encodes_selected_package_json_before_escaping_urls(): void {
@@ -4184,19 +4272,28 @@ final class TroubleshootingViewTest extends TestCase {
 				'public_lookup_default' => true,
 				'usage'                 => array(
 					'available' => true,
-					'total'     => 2,
+					'total'     => 3,
 					'packages'  => array(
 						array(
-							'type'       => 'plugin',
-							'identifier' => 'example/example.php',
-							'installed'  => true,
-							'edit_url'   => 'admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
+							'type'         => 'plugin',
+							'identifier'   => 'example/example.php',
+							'display_name' => 'Example Plugin',
+							'installed'    => true,
+							'edit_url'     => 'admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
 						),
 						array(
-							'type'       => 'theme',
-							'identifier' => 'missing-theme',
-							'installed'  => false,
-							'edit_url'   => null,
+							'type'         => 'theme',
+							'identifier'   => 'example-theme',
+							'display_name' => 'Example Theme',
+							'installed'    => true,
+							'edit_url'     => 'admin.php?page=ran-booster-themes&package=example-theme',
+						),
+						array(
+							'type'         => 'theme',
+							'identifier'   => 'missing-theme',
+							'display_name' => 'missing-theme',
+							'installed'    => false,
+							'edit_url'     => null,
 						),
 					),
 				),
@@ -4214,7 +4311,7 @@ final class TroubleshootingViewTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertStringContainsString( '<details class="ran-booster-usage-disclosure">', $html );
-		self::assertStringContainsString( '<summary>2 packages</summary>', $html );
+		self::assertStringContainsString( '<summary>3 packages</summary>', $html );
 		self::assertStringNotContainsString( 'Back to Fixture overview', $html );
 		$this->assert_flat_profile_layout( $html );
 		self::assertStringContainsString( 'id="ran-booster-provider-profile-region"', $html );
@@ -4224,11 +4321,11 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'hx-target="#ran-booster-credential-validation-error-profile_one"', $html );
 		self::assertStringContainsString( 'id="ran-booster-credential-validation-error-profile_one"', $html );
 		self::assertStringContainsString( 'page=ran-booster-plugins&amp;package=example%2Fexample.php', $html );
-		self::assertStringContainsString( 'Theme: missing-theme', $html );
+		self::assertStringContainsString( 'page=ran-booster-themes&amp;package=example-theme', $html );
 		self::assertStringContainsString( '(not installed)', $html );
 		self::assertStringContainsString( 'ran-booster-open-delete-credential-modal', $html );
-		self::assertStringContainsString( 'data-usage-total="2"', $html );
-		self::assertStringContainsString( 'data-usage-listed="2"', $html );
+		self::assertStringContainsString( 'data-usage-total="3"', $html );
+		self::assertStringContainsString( 'data-usage-listed="3"', $html );
 		self::assertStringContainsString( 'data-usage-template="ran-booster-delete-credential-usage-0"', $html );
 		self::assertStringContainsString( 'data-public-lookup-default="1"', $html );
 		self::assertStringContainsString( 'data-credential-delete-modal', $html );
@@ -4246,13 +4343,19 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'Connected packages', $html );
 		self::assertStringContainsString( 'ran-booster-delete-credential-package-list', $html );
 		self::assertMatchesRegularExpression(
-			'/<template id="ran-booster-delete-credential-usage-0">[\s\S]+<a class="ran-booster-delete-credential-package-link" href="admin\.php\?page=ran-booster-plugins&amp;package=example%2Fexample\.php">Plugin: example\/example\.php<\/a>/',
+			'/<template id="ran-booster-delete-credential-usage-0">[\s\S]+<a class="ran-booster-delete-credential-package-link" href="admin\.php\?page=ran-booster-plugins&amp;package=example%2Fexample\.php">Example Plugin<\/a>/',
 			$html
 		);
 		self::assertMatchesRegularExpression(
-			'/<template id="ran-booster-delete-credential-usage-0">[\s\S]+ran-booster-delete-credential-package-link--unavailable[\s\S]+Theme: missing-theme[\s\S]+\(not installed\)/',
+			'/<template id="ran-booster-delete-credential-usage-0">[\s\S]+<a class="ran-booster-delete-credential-package-link" href="admin\.php\?page=ran-booster-themes&amp;package=example-theme">Example Theme<\/a>/',
 			$html
 		);
+		self::assertMatchesRegularExpression(
+			'/<template id="ran-booster-delete-credential-usage-0">[\s\S]+ran-booster-delete-credential-package-link--unavailable">missing-theme \(not installed\)<\/span>/',
+			$html
+		);
+		self::assertStringNotContainsString( 'Plugin: example/example.php', $html );
+		self::assertStringNotContainsString( 'Theme: missing-theme', $html );
 		self::assertStringNotContainsString( 'Before deleting a credential', $html );
 		self::assertStringNotContainsString( 'Return here and delete the credential after its usage reaches zero.', $html );
 	}

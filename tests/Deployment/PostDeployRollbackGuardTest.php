@@ -77,15 +77,14 @@ final class PostDeployRollbackGuardTest extends TestCase {
 	protected function setUp(): void {
 		require_once __DIR__ . '/AdmittedBranchHostAdapterWordPressFunctions.php';
 		require_once __DIR__ . '/DeploymentCoordinatorWordPressFunctions.php';
-		require_once __DIR__ . '/WordPressWorkerWakeupWordPressFunctions.php';
-		require_once __DIR__ . '/../Support/PackageOperationWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		require_once __DIR__ . '/PackageMutationGuardWordPressFunctions.php';
 		require_once __DIR__ . '/DeploymentWorkerPhpFunctions.php';
 		require_once __DIR__ . '/../Storage/StorageTestEnvironment.php';
 		require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
 		require_once __DIR__ . '/../Settings/GeneralPreferenceStoreWordPressFunctions.php';
 		require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
-		require_once __DIR__ . '/../Logging/LoggingWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 		$this->directory = sys_get_temp_dir() . '/post-deploy-rollback-' . bin2hex( random_bytes( 8 ) );
 		foreach ( array( $this->directory, ABSPATH . 'wp-admin/includes', WP_CONTENT_DIR, WP_PLUGIN_DIR, get_theme_root() ) as $path ) {

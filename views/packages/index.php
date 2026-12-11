@@ -508,9 +508,9 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 									<?php if ( ! $check_summary['available'] ) { ?>
 										<?php esc_html_e( 'Temporarily unavailable', 'ran-booster' ); ?>
 									<?php } elseif ( null !== $latest_check ) { ?>
-										<?php echo esc_html( (string) ( $latest_check['sort_at'] ?? '' ) ); ?> — <?php echo esc_html( \RAN\Admin\DeploymentOutcomeMessage::for_activity( (string) ( $latest_check['status'] ?? '' ), (string) ( $latest_check['reason'] ?? '' ), (string) ( $latest_check['message'] ?? '' ) ) ); ?>
+										<?php echo \RAN\Admin\PackageStatusProjection::site_time_html( (string) ( $latest_check['sort_at'] ?? '' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?> — <?php echo esc_html( \RAN\Admin\DeploymentOutcomeMessage::for_activity( (string) ( $latest_check['status'] ?? '' ), (string) ( $latest_check['reason'] ?? '' ), (string) ( $latest_check['message'] ?? '' ) ) ); ?>
 									<?php } elseif ( null !== $earlier_check ) { ?>
-										<?php echo esc_html( (string) ( $earlier_check['sort_at'] ?? '' ) ); ?> — <?php echo esc_html( \RAN\Admin\DeploymentOutcomeMessage::for_activity( (string) ( $earlier_check['status'] ?? '' ), (string) ( $earlier_check['reason'] ?? '' ), (string) ( $earlier_check['message'] ?? '' ) ) ); ?>
+										<?php echo \RAN\Admin\PackageStatusProjection::site_time_html( (string) ( $earlier_check['sort_at'] ?? '' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?> — <?php echo esc_html( \RAN\Admin\DeploymentOutcomeMessage::for_activity( (string) ( $earlier_check['status'] ?? '' ), (string) ( $earlier_check['reason'] ?? '' ), (string) ( $earlier_check['message'] ?? '' ) ) ); ?>
 										(<?php esc_html_e( 'before the latest settings change', 'ran-booster' ); ?>)
 									<?php } else { ?>
 										<?php esc_html_e( 'No check recorded', 'ran-booster' ); ?>
@@ -519,7 +519,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 								</dd>
 							</div>
 							<?php if ( null !== $observed_check && ( $observed_check['id'] ?? null ) !== ( $latest_check['id'] ?? null ) ) { ?>
-								<div><dt><?php esc_html_e( 'Last established result', 'ran-booster' ); ?></dt><dd><?php echo esc_html( (string) ( $observed_check['sort_at'] ?? '' ) . ' — ' . \RAN\Admin\DeploymentOutcomeMessage::for_activity( (string) ( $observed_check['status'] ?? '' ), (string) ( $observed_check['reason'] ?? '' ), (string) ( $observed_check['message'] ?? '' ) ) ); ?></dd></div>
+								<div><dt><?php esc_html_e( 'Last established result', 'ran-booster' ); ?></dt><dd><?php echo \RAN\Admin\PackageStatusProjection::site_time_html( (string) ( $observed_check['sort_at'] ?? '' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?> — <?php echo esc_html( \RAN\Admin\DeploymentOutcomeMessage::for_activity( (string) ( $observed_check['status'] ?? '' ), (string) ( $observed_check['reason'] ?? '' ), (string) ( $observed_check['message'] ?? '' ) ) ); ?></dd></div>
 							<?php } ?>
 							<?php if ( null !== $past_release ) { ?>
 								<div>
@@ -527,7 +527,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 									<dd>
 										<?php
 										/* translators: 1: release version, 2: date and time the release was observed. */
-										echo esc_html( sprintf( __( '%1$s, seen %2$s. Not an available update.', 'ran-booster' ), (string) $past_release['version'], (string) $past_release['at'] ) );
+										printf( esc_html__( '%1$s, seen %2$s. Not an available update.', 'ran-booster' ), esc_html( (string) $past_release['version'] ), \RAN\Admin\PackageStatusProjection::site_time_html( (string) $past_release['at'] ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value.
 										?>
 									</dd>
 								</div>
@@ -546,9 +546,9 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 									<?php } elseif ( null !== $check_summary && ! $check_summary['available'] ) { ?>
 										<?php esc_html_e( 'Temporarily unavailable', 'ran-booster' ); ?>
 									<?php } elseif ( null !== $latest_check ) { ?>
-										<?php echo esc_html( (string) ( $latest_check['sort_at'] ?? '' ) ); ?> — <?php echo esc_html( \RAN\Admin\DeploymentOutcomeMessage::for_activity( (string) ( $latest_check['status'] ?? '' ), (string) ( $latest_check['reason'] ?? '' ), (string) ( $latest_check['message'] ?? '' ) ) ); ?>
+										<?php echo \RAN\Admin\PackageStatusProjection::site_time_html( (string) ( $latest_check['sort_at'] ?? '' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?> — <?php echo esc_html( \RAN\Admin\DeploymentOutcomeMessage::for_activity( (string) ( $latest_check['status'] ?? '' ), (string) ( $latest_check['reason'] ?? '' ), (string) ( $latest_check['message'] ?? '' ) ) ); ?>
 									<?php } elseif ( null !== $earlier_check ) { ?>
-										<?php echo esc_html( (string) ( $earlier_check['sort_at'] ?? '' ) ); ?> — <?php echo esc_html( \RAN\Admin\DeploymentOutcomeMessage::for_activity( (string) ( $earlier_check['status'] ?? '' ), (string) ( $earlier_check['reason'] ?? '' ), (string) ( $earlier_check['message'] ?? '' ) ) ); ?>
+										<?php echo \RAN\Admin\PackageStatusProjection::site_time_html( (string) ( $earlier_check['sort_at'] ?? '' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?> — <?php echo esc_html( \RAN\Admin\DeploymentOutcomeMessage::for_activity( (string) ( $earlier_check['status'] ?? '' ), (string) ( $earlier_check['reason'] ?? '' ), (string) ( $earlier_check['message'] ?? '' ) ) ); ?>
 										(<?php esc_html_e( 'before the latest settings change', 'ran-booster' ); ?>)
 									<?php } else { ?>
 										<?php esc_html_e( 'No check recorded', 'ran-booster' ); ?>
@@ -573,7 +573,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 										);
 										?>
 										<?php if ( '' !== (string) $row['latest_activity_at'] ) { ?>
-											<span><?php echo esc_html( (string) $row['latest_activity_at'] ); ?></span>
+											<span><?php echo \RAN\Admin\PackageStatusProjection::site_time_html( (string) $row['latest_activity_at'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?></span>
 										<?php } ?>
 										<a href="<?php echo esc_url( (string) $row['latest_activity_detail_url'] ); ?>"><?php esc_html_e( 'View details', 'ran-booster' ); ?></a>
 									<?php } else { ?>
@@ -583,7 +583,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 							</div>
 							<div>
 								<dt><?php esc_html_e( 'Last succeeded', 'ran-booster' ); ?></dt>
-								<dd><?php echo esc_html( '' !== (string) $row['last_successful_at'] ? (string) $row['last_successful_at'] : __( 'Not recorded', 'ran-booster' ) ); ?></dd>
+								<dd><?php echo '' !== (string) $row['last_successful_at'] ? \RAN\Admin\PackageStatusProjection::site_time_html( (string) $row['last_successful_at'] ) : esc_html__( 'Not recorded', 'ran-booster' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?></dd>
 							</div>
 						<?php } ?>
 					</dl>

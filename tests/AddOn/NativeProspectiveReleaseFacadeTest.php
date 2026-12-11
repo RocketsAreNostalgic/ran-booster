@@ -6,11 +6,11 @@ namespace RAN\Tests\AddOn;
 
 	require_once __DIR__ . '/../Support/WPError.php';
 	require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
-	require_once __DIR__ . '/../Support/PackageOperationGlobalWordPressFunctions.php';
+	require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 	require_once __DIR__ . '/../Deployment/PackageMutationGuardWordPressFunctions.php';
-	require_once __DIR__ . '/../Logging/LoggingWordPressFunctions.php';
+	require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 	require_once __DIR__ . '/../Portability/WpPusherCoexistenceWordPressFunctions.php';
-	require_once __DIR__ . '/../Support/ProspectiveReleaseFacadeWordPressFunctions.php';
+	require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 	require_once __DIR__ . '/../Settings/GeneralPreferenceStoreWordPressFunctions.php';
 	require_once __DIR__ . '/../fixtures/ran-booster-release-capability-provider/src/Providers.php';
 	require_once __DIR__ . '/../Support/PackageInstalledActionRecorder.php';
@@ -658,20 +658,28 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			array(
 				'candidates'       => array(
 					array(
-						'release_id'           => '52',
-						'tag'                  => 'v2.0.0-beta.2',
-						'version'              => '2.0.0-beta.2',
-						'prerelease'           => true,
-						'published_at'         => '2026-07-28T08:00:00Z',
-						'expected_asset_names' => array( 'example-2.0.0-beta.2.zip' ),
+						'release_id'            => '52',
+						'tag'                   => 'v2.0.0-beta.2',
+						'version'               => '2.0.0-beta.2',
+						'prerelease'            => true,
+						'published_at'          => '2026-07-28T08:00:00Z',
+						'expected_asset_names'  => array( 'example-2.0.0-beta.2.zip' ),
+						'artifact_identity'     => '',
+						'artifact_sha256'       => '',
+						'publication_immutable' => null,
+						'provenance_verified'   => null,
 					),
 					array(
-						'release_id'           => '42',
-						'tag'                  => 'v1.2.3',
-						'version'              => '1.2.3',
-						'prerelease'           => false,
-						'published_at'         => '2026-07-27T08:00:00Z',
-						'expected_asset_names' => array( 'example-1.2.3.zip' ),
+						'release_id'            => '42',
+						'tag'                   => 'v1.2.3',
+						'version'               => '1.2.3',
+						'prerelease'            => false,
+						'published_at'          => '2026-07-27T08:00:00Z',
+						'expected_asset_names'  => array( 'example-1.2.3.zip' ),
+						'artifact_identity'     => '',
+						'artifact_sha256'       => '',
+						'publication_immutable' => null,
+						'provenance_verified'   => null,
 					),
 				),
 				'channel'          => 'prerelease',
@@ -802,7 +810,6 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 	}
 
 	public function test_an_anonymous_rate_limit_with_a_retry_time_pauses_the_next_anonymous_listing(): void {
-		require_once __DIR__ . '/../Internal/AnonymousLookupCooldownWordPressFunctions.php';
 		$GLOBALS['ran_booster_cooldown_transients'] = array();
 		try {
 			$provider = new ProspectiveRepositoryProvider( candidate_list: new RepositoryReleaseReadUnavailable( 'listing-failure', 0, null, new ProviderFailure( 'rate_limited', 429, 3540 ) ) );
@@ -835,7 +842,6 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 	}
 
 	public function test_a_rate_limited_anonymous_repository_resolution_names_the_provider_and_pauses_lookups(): void {
-		require_once __DIR__ . '/../Internal/AnonymousLookupCooldownWordPressFunctions.php';
 		$GLOBALS['ran_booster_cooldown_transients'] = array();
 		try {
 			$provider = new ProspectiveRepositoryProvider( resolve_failure: new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 3540 ) ) );
@@ -2395,6 +2401,46 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		self::assertSame( 1, $lock->release_calls );
 	}
 
+	public function test_active_maintenance_refuses_prospective_install_before_and_during_handoff(): void {
+		foreach ( array( false, true ) as $during_handoff ) {
+			$maintenance = sys_get_temp_dir() . '/ran-booster-prospective-maint-' . bin2hex( random_bytes( 6 ) );
+			if ( ! $during_handoff ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable maintenance fixture owned by this test.
+				file_put_contents( $maintenance, '<?php $upgrading = time();' );
+			}
+			try {
+				$plugins  = new ProspectivePluginRepository();
+				$executor = new ProspectiveExecutor();
+				$lock     = new ProspectiveUpdaterLock();
+				$facade   = $this->facade( $plugins, $executor, updater_lock: $lock, maintenance_path: $maintenance );
+				$this->set_ready_release();
+				self::assertNotNull( $this->acquisition );
+				if ( $during_handoff ) {
+					$this->acquisition->on_handoff = static function () use ( $maintenance ): void {
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Simulate a maintenance file created during foreign handoff.
+						file_put_contents( $maintenance, '<?php $upgrading = time();' );
+					};
+				}
+
+				$result = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+
+				self::assertFalse( $result->successful() );
+				self::assertSame( 'operation_in_progress', $result->code() );
+				self::assertSame( $during_handoff ? 1 : 0, $this->acquisition->handoff_calls );
+				self::assertSame( 0, $executor->install_calls );
+				self::assertSame( 0, $plugins->adoption_calls );
+				self::assertSame( 1, $lock->release_calls );
+				self::assertFileDoesNotExist( (string) $this->artifact_path );
+				self::assertContains( '[ran-booster] prospective release install refused {"step":"prospective_release_admission","operation":"plugin","outcome_code":"operation_in_progress","event":"maintenance_active"}', $this->captured_log_lines() );
+			} finally {
+				if ( file_exists( $maintenance ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the disposable maintenance fixture owned by this test.
+					unlink( $maintenance );
+				}
+			}
+		}
+	}
+
 	/** A partial write that ends in a throw still clears the cache, so the rest of the request reads the disk. */
 	public function test_the_package_cache_is_cleared_when_the_executor_throws(): void {
 		$plugins              = new ProspectivePluginRepository();
@@ -2516,7 +2562,8 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 		?\Closure $destination_exists = null,
 		bool $attempt_check = true,
 		?\Closure $connect_facts = null,
-		?\Closure $update_record = null
+		?\Closure $update_record = null,
+		?string $maintenance_path = null
 	): NativeProspectiveReleaseFacade {
 		$providers         = null === $provider
 			? array( new ProspectiveRepositoryProvider() )
@@ -2541,7 +2588,8 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			$attempt_check ? ( $unresolved_attempt ?? static fn (): bool => false ) : null,
 			$destination_exists ?? static fn (): bool => false,
 			$connect_facts,
-			$update_record
+			$update_record,
+			$maintenance_path
 		);
 	}
 

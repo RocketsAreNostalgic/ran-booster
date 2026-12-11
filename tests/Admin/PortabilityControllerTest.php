@@ -64,11 +64,7 @@ use RuntimeException;
 use RAN\Tests\Portability\TemporaryCredentialProvider;
 
 require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
-require_once __DIR__ . '/../Support/PackageOperationGlobalWordPressFunctions.php';
-require_once __DIR__ . '/../Support/PackageOperationWordPressFunctions.php';
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
-require_once __DIR__ . '/../Support/ProspectiveReleaseFacadeWordPressFunctions.php';
 require_once __DIR__ . '/../Support/RepositorySourceGuardDatabase.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
@@ -1234,6 +1230,7 @@ final class PortabilityControllerTest extends TestCase {
 
 		self::assertFalse( $result['success'] );
 		self::assertSame( 403, $result['status'] );
+		self::assertSame( 'You do not have permission to manage Blueprints.', $result['data']['message'] );
 	}
 
 	public function test_preview_rejects_missing_uploads_without_using_portability_services(): void {
@@ -1252,6 +1249,7 @@ final class PortabilityControllerTest extends TestCase {
 
 		self::assertFalse( $result['success'] );
 		self::assertSame( 403, $result['status'] );
+		self::assertSame( 'Your session expired. Reload the page and try again.', $result['data']['message'] );
 	}
 
 	public function test_apply_rejects_unauthorised_requests_before_reading_an_upload(): void {
@@ -1261,6 +1259,17 @@ final class PortabilityControllerTest extends TestCase {
 
 		self::assertFalse( $result['success'] );
 		self::assertSame( 403, $result['status'] );
+		self::assertSame( 'You do not have permission to manage Blueprints.', $result['data']['message'] );
+	}
+
+	public function test_apply_rejects_an_invalid_nonce_with_session_expired_message(): void {
+		$GLOBALS['ran_booster_repository_admin_nonce_valid'] = false;
+
+		$result = $this->controller()->handle_apply();
+
+		self::assertFalse( $result['success'] );
+		self::assertSame( 403, $result['status'] );
+		self::assertSame( 'Your session expired. Reload the page and try again.', $result['data']['message'] );
 	}
 
 	public function test_apply_rejects_missing_upload_and_row_without_using_portability_services(): void {
@@ -4519,8 +4528,8 @@ PHP;
 			$this->createStub( ThemeRepository::class ),
 			$this->createStub( WordPressUpdaterLock::class ),
 			$registry,
-			can_manage: static fn ( string $type ): bool => \RAN\Admin\current_user_can( 'manage_options' )
-				&& \RAN\Admin\current_user_can( 'plugin' === $type ? 'install_plugins' : 'install_themes' ),
+			can_manage: static fn ( string $type ): bool => \current_user_can( 'manage_options' )
+				&& \current_user_can( 'plugin' === $type ? 'install_plugins' : 'install_themes' ),
 			verify_nonce: static fn (): bool => self::fail( 'Internal Blueprint release operations must not verify CSRF nonces.' ),
 			current_user_id: static fn (): int => 7,
 			source_guard: new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) ),

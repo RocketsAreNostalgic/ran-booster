@@ -90,6 +90,36 @@ final class GitHubSupplierNoticeTest extends TestCase {
 		self::assertSame( array(), $GLOBALS['ran_booster_supplier_options'] );
 	}
 
+	public function test_should_render_is_read_only_and_matches_render_eligibility(): void {
+		$notice = $this->notice( 'alpha', array( 'alpha' ) );
+
+		self::assertTrue( $notice->should_render() );
+		self::assertSame( array(), $GLOBALS['ran_booster_supplier_options'], 'should_render() must not consume the one-shot option.' );
+
+		ob_start();
+		$notice->render();
+		$output = (string) ob_get_clean();
+
+		self::assertStringContainsString( '<p>GitHub is provided by Alpha Provider.</p>', $output );
+		self::assertSame( 'alpha', $GLOBALS['ran_booster_supplier_options'][ GitHubSupplierNotice::OPTION ] );
+		self::assertFalse( $notice->should_render() );
+
+		self::assertTrue( $this->notice( ProviderRegistry::GITHUB_BUNDLED )->should_render() );
+		// Returning to the bundled supplier is eligible without clearing the option until render() runs.
+		self::assertSame( 'alpha', $GLOBALS['ran_booster_supplier_options'][ GitHubSupplierNotice::OPTION ] );
+
+		$GLOBALS['ran_booster_supplier_options'] = array();
+		self::assertFalse( $this->notice( ProviderRegistry::GITHUB_BUNDLED )->should_render() );
+		self::assertFalse( ( new GitHubSupplierNotice( self::failed_bundled_registry() ) )->should_render() );
+
+		$GLOBALS['ran_booster_supplier_caps'] = array( 'manage_options' );
+		self::assertFalse( $notice->should_render() );
+
+		$GLOBALS['ran_booster_supplier_caps']   = array( 'manage_options', 'activate_plugins' );
+		$GLOBALS['ran_booster_supplier_screen'] = 'dashboard';
+		self::assertFalse( $notice->should_render() );
+	}
+
 	/** A sealed registry whose bundled GitHub module failed to build. */
 	private static function failed_bundled_registry(): ProviderRegistry {
 		$registry = new ProviderRegistry();
@@ -99,7 +129,7 @@ final class GitHubSupplierNoticeTest extends TestCase {
 	}
 
 	/** @param list<string> $claimants */
-	private function render( ?string $supplier, array $claimants = array() ): string {
+	private function notice( ?string $supplier, array $claimants = array() ): GitHubSupplierNotice {
 		$registry = new ProviderRegistry();
 		( new \ReflectionProperty( ProviderRegistry::class, 'github_supplier' ) )->setValue( $registry, $supplier );
 		( new \ReflectionProperty( ProviderRegistry::class, 'github_claims' ) )->setValue(
@@ -112,8 +142,13 @@ final class GitHubSupplierNoticeTest extends TestCase {
 				$claimants
 			)
 		);
+		return new GitHubSupplierNotice( $registry );
+	}
+
+	/** @param list<string> $claimants */
+	private function render( ?string $supplier, array $claimants = array() ): string {
 		ob_start();
-		( new GitHubSupplierNotice( $registry ) )->render();
+		$this->notice( $supplier, $claimants )->render();
 		return (string) ob_get_clean();
 	}
 }

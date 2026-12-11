@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace RAN\Tests\AddOn;
 
-require_once __DIR__ . '/../Support/ExternalFixtureAddOnWordPressFunctions.php';
-
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class ExternalFixtureDocumentationPluginTest extends TestCase {
 

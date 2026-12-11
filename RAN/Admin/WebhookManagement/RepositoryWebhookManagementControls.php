@@ -8,6 +8,7 @@ use RAN\Admin\AdminRoutes;
 use RAN\Admin\Component\NoticeIcon;
 use RAN\Admin\Component\RepositoryPublishing;
 use RAN\Admin\Component\StatusBadge;
+use RAN\Admin\CredentialAuthority;
 use RAN\Admin\Interaction\AdminInteractionFacade;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\Admin\WebhookManagement\Display\WebhookDisplayModel;
@@ -35,7 +36,7 @@ final class RepositoryWebhookManagementControls {
 	public function __construct(
 		WebhookReadiness $readiness,
 		WebhookStateStore $state,
-		SecretsFile $secrets,
+		private readonly SecretsFile $secrets,
 		private readonly AdminInteractionFacade $admin_interaction,
 		private readonly ProviderRegistry $providers,
 		private readonly string $plugin_path,
@@ -201,7 +202,8 @@ final class RepositoryWebhookManagementControls {
 	/**
 	 * Render the Push-to-Deploy card on its repository-owned page.
 	 *
-	 * @param array<array-key, mixed> $row Repository row; its package summaries decide whether Branch is in use.
+	 * @param array<array-key, mixed> $row                  Repository row; its package summaries decide whether Branch is in use.
+	 * @param bool|null               $has_webhook_settings Whether the provider exposes signing-secret settings; null infers from provider metadata.
 	 */
 	public function render_repository_webhook_setup(
 		string $provider_code,
@@ -210,7 +212,8 @@ final class RepositoryWebhookManagementControls {
 		bool $has_branch_consumer = true,
 		string $repository = '',
 		array $row = array(),
-		string $manual_setup_html = ''
+		string $manual_setup_html = '',
+		?bool $has_webhook_settings = null
 	): ?string {
 		$usage            = RepositoryPublishing::usage( $row );
 		$in_use           = is_array( $row['package_summaries'] ?? null ) && array() !== $row['package_summaries'] ? 0 < $usage['branch'] : $has_branch_consumer;
@@ -234,7 +237,7 @@ final class RepositoryWebhookManagementControls {
 		if ( ! $this->supports_provider( $provider_code ) && $claimed_metadata instanceof ProviderMetadata ) {
 			$this->render_repository_webhook_section(
 				StatusBadge::for_intent( __( 'Not ready', 'ran-booster' ), 'medium' ),
-				WebhookDisplayModel::state_line( $in_use, $verified_at ),
+				WebhookDisplayModel::state_line_html( $in_use, $verified_at ),
 				'',
 				'',
 				'',
@@ -282,9 +285,20 @@ final class RepositoryWebhookManagementControls {
 			}
 		}
 
-		$credential_error = '';
+		$credential_error              = '';
+		$provider_has_webhook_settings = $this->provider_has_webhook_settings( $metadata, $has_webhook_settings );
 		if ( is_array( $model ) ) {
-			$model['webhooks_url'] = $this->repository_webhook_settings_url( $provider_code, $model['repository'] );
+			$model['webhooks_url']         = $this->repository_webhook_settings_url( $provider_code, $model['repository'] );
+			$model['has_webhook_settings'] = $provider_has_webhook_settings;
+			$model['active_secret']        = $this->active_repository_webhook_secret(
+				$provider_code,
+				$repository_id,
+				$model['repository'],
+				$record,
+				$metadata,
+				(string) $model['return_url'],
+				$provider_has_webhook_settings
+			);
 			if ( is_array( $model['result'] ?? null ) && 'webhook_management_invalid_token' === ( $model['result']['key'] ?? null ) ) {
 				$credential_error = $model['result']['message'];
 				$model['result']  = null;
@@ -298,7 +312,7 @@ final class RepositoryWebhookManagementControls {
 
 		$this->render_repository_webhook_section(
 			StatusBadge::for_intent( $readiness_state['badge']['label'], $readiness_state['badge']['intent'] ),
-			$site_blocked ? null : WebhookDisplayModel::state_line( $in_use, $verified_at ),
+			$site_blocked ? null : WebhookDisplayModel::state_line_html( $in_use, $verified_at ),
 			is_array( $model ) ? $this->render_repository_webhook_panel_model( $model, 'form', $site_notice_id, $manual_available, $manual_disabled_reason, $credential_error ) : '',
 			is_array( $model ) ? $this->render_repository_webhook_panel_model( $model, 'actions', $site_notice_id, $manual_available, $manual_disabled_reason ) : '',
 			$manual_available ? $manual_setup_html : '',
@@ -357,7 +371,7 @@ final class RepositoryWebhookManagementControls {
 
 			$this->render_repository_webhook_section(
 				$badge_html,
-				WebhookDisplayModel::release_only_unused_line(),
+				esc_html( WebhookDisplayModel::release_only_unused_line() ),
 				$result_html,
 				'',
 				'',
@@ -430,6 +444,101 @@ final class RepositoryWebhookManagementControls {
 	 */
 	public function repository_webhooks_url( string $provider_code, ?string $repository ): ?string {
 		return $this->repository_webhook_settings_url( $provider_code, $repository );
+	}
+
+	/**
+	 * Determine whether the repository panel may link to signing-secret settings.
+	 */
+	private function provider_has_webhook_settings( ?ProviderMetadata $metadata, ?bool $has_webhook_settings ): bool {
+		if ( null !== $has_webhook_settings ) {
+			return $has_webhook_settings;
+		}
+		if ( $metadata instanceof ProviderMetadata && null !== $metadata->admin ) {
+			return array() !== $metadata->admin->webhook_scopes;
+		}
+
+		return true;
+	}
+
+	/**
+	 * Resolve display-safe identity metadata for the repository's active or
+	 * highest-ranked applicable saved webhook secret without reading secret
+	 * material or making any provider call.
+	 *
+	 * @param array{schema_version:int,last_verified_at:?string,last_verified_secret_id:?string,created_secret_id:?string,created_secret_revision:?int}|null $record
+	 * @return array{
+	 *     id: string,
+	 *     label: string,
+	 *     scope: string,
+	 *     scope_label: string,
+	 *     target: string,
+	 *     can_edit: bool,
+	 *     config_managed: bool,
+	 *     edit_url: string
+	 * }|null
+	 */
+	private function active_repository_webhook_secret(
+		string $provider_code,
+		string $repository_id,
+		string $repository,
+		?array $record,
+		?ProviderMetadata $metadata,
+		string $repository_return_url,
+		bool $has_webhook_settings
+	): ?array {
+		try {
+			$profiles = $this->secrets->webhook_profiles( $provider_code );
+		} catch ( \Throwable ) {
+			return null;
+		}
+
+		$scope_labels   = array();
+		$offered_scopes = null;
+		$admin          = $metadata?->admin;
+		if ( null !== $admin ) {
+			$offered_scopes = array();
+			foreach ( $admin->webhook_scopes as $scope_meta ) {
+				$scope_labels[ $scope_meta->code ] = $scope_meta->label;
+				$offered_scopes[]                  = $scope_meta->code;
+			}
+		}
+
+		$preferred_ids = array_values(
+			array_filter(
+				array(
+					is_array( $record ) ? $record['last_verified_secret_id'] : null,
+					is_array( $record ) ? $record['created_secret_id'] : null,
+				),
+				static fn ( ?string $candidate ): bool => null !== $candidate && '' !== $candidate
+			)
+		);
+		$selected      = WebhookReadiness::active_repository_webhook_secret(
+			$repository_id,
+			$repository,
+			$profiles,
+			$scope_labels,
+			$preferred_ids,
+			$offered_scopes
+		);
+		if ( null === $selected ) {
+			return null;
+		}
+
+		$edit_base_url = add_query_arg(
+			array(
+				'edit_webhook_secret' => false,
+				'add_webhook_secret'  => false,
+			),
+			$repository_return_url
+		);
+
+		return array_merge(
+			$selected,
+			array(
+				'can_edit' => $selected['can_edit'] && $has_webhook_settings && CredentialAuthority::held(),
+				'edit_url' => add_query_arg( 'edit_webhook_secret', rawurlencode( $selected['id'] ), $edit_base_url ) . '#ran-booster-webhook-editor',
+			)
+		);
 	}
 
 	private function repository_webhook_settings_url( string $provider_code, ?string $fallback_repository ): ?string {
@@ -533,7 +642,7 @@ final class RepositoryWebhookManagementControls {
 				<?php if ( null !== $site_notice_html ) { ?>
 					<div id="ran-booster-repository-webhook-site-notice" class="notice notice-info inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-repository-webhook-site-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo wp_kses_post( $site_notice_html ); ?></p></div><?php NoticeIcon::print_intent( 'info' ); ?></div>
 				<?php } elseif ( null !== $state_line && '' !== $state_line ) { ?>
-					<p class="ran-booster-repository-webhook-state" data-ran-booster-repository-webhook-state><?php echo esc_html( $state_line ); ?></p>
+					<p class="ran-booster-repository-webhook-state" data-ran-booster-repository-webhook-state><?php echo wp_kses( $state_line, array( 'time' => array( 'datetime' => true ) ) ); ?></p>
 				<?php } ?>
 				<?php if ( array() !== $notices ) { ?>
 				<div class="ran-booster-repository-webhook-management__notices">

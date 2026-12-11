@@ -2693,10 +2693,11 @@
 		const isHiddenDialogSource = Boolean(
 			content.closest?.('[data-ran-booster-manual-setup-source]')
 		);
-		const hasServerSecretError =
+		const hasServerManualError =
 			!isHiddenDialogSource &&
-			secretInput.getAttribute?.('aria-invalid') === 'true';
-		if (!hasServerSecretError) {
+			(secretInput.getAttribute?.('aria-invalid') === 'true' ||
+				Boolean(errorRegion && !errorRegion.hidden));
+		if (!hasServerManualError) {
 			reset(!isHiddenDialogSource);
 		}
 		return state;

@@ -663,6 +663,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			$editor_pending_webhook_failed = null;
 			if ( ! empty( $provider['capabilities']['webhooks'] ) ) {
 				$manual_secret_error     = '';
+				$manual_form_error       = '';
 				$pending_webhook_failure = \RAN\Admin\ProviderProfileAdminController::take_webhook_failure( (string) $provider['code'] );
 				// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only form routing between Manual setup and the shared secret editor.
 				$requested_edit_webhook = isset( $_GET['edit_webhook_secret'] ) && is_string( $_GET['edit_webhook_secret'] ) ? trim( wp_unslash( $_GET['edit_webhook_secret'] ) ) : '';
@@ -670,10 +671,29 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 				if ( is_array( $pending_webhook_failure ) ) {
 					$failure_source = is_string( $pending_webhook_failure['form_source'] ?? null ) ? $pending_webhook_failure['form_source'] : '';
 					$failure_fields = array_keys( $pending_webhook_failure['field_errors'] );
-					if ( 'webhook_editor' !== $failure_source
+					if ( 'manual_setup' === $failure_source ) {
+						$manual_other_errors = array();
+						foreach ( $pending_webhook_failure['field_errors'] as $field_key => $field_message ) {
+							$trimmed_message = trim( $field_message );
+							if ( '' === $trimmed_message ) {
+								continue;
+							}
+							if ( 'secret' === $field_key ) {
+								$manual_secret_error = $trimmed_message;
+							} else {
+								$manual_other_errors[] = $trimmed_message;
+							}
+						}
+						if ( array() !== $manual_other_errors ) {
+							$manual_form_error = implode( ' ', $manual_other_errors );
+						} elseif ( '' === $manual_secret_error && '' !== trim( $pending_webhook_failure['error'] ) ) {
+							$manual_form_error = trim( $pending_webhook_failure['error'] );
+						}
+						$manual_consumed_error = true;
+					} elseif ( 'webhook_editor' !== $failure_source
 						&& array( 'secret' ) === $failure_fields
 						&& '' !== trim( $pending_webhook_failure['field_errors']['secret'] )
-						&& ( 'manual_setup' === $failure_source || '' === $requested_edit_webhook ) ) {
+						&& '' === $requested_edit_webhook ) {
 						$pending_target = strtolower( trim( $pending_webhook_failure['target'], " \t\n\r\0\x0B/" ) );
 						$current_target = strtolower( trim( $selected_repo_locator, " \t\n\r\0\x0B/" ) );
 						$matches_repo   = ( is_array( $editable_repository_profile ) && '' !== $pending_webhook_failure['id'] && $pending_webhook_failure['id'] === $editable_repository_profile['id'] )
@@ -709,6 +729,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 					'interaction_values'    => is_string( $manual_interaction_values ) ? $manual_interaction_values : '{}',
 					'field_prefix'          => 'ran-booster-manual-webhook',
 					'secret_error'          => $manual_secret_error,
+					'form_error'            => $manual_form_error,
 				);
 				ob_start();
 				require __DIR__ . '/provider/manual-setup.php';

@@ -1224,7 +1224,34 @@ final class ProviderModalValidationTest extends TestCase {
 				(string) $failed_xpath->evaluate( 'string(//a[@data-webhook-cancel]/@href)' )
 			);
 
-			// 3. Without activate_plugins (CredentialAuthority::held() === false), both Edit secret and the shared editor mount are omitted.
+			// 3. A manual_setup failure with a non-secret field error (for example a stale target after repository rename) stays in Manual setup and leaves #ran-booster-webhook-editor closed.
+			$_GET = array();
+			$set_pending(
+				array(
+					'id'           => 'wh_repo_1',
+					'label'        => 'Repo hook',
+					'scope'        => 'repository',
+					'target'       => 'acme/renamed-old-plugin',
+					'form_source'  => 'manual_setup',
+					'error'        => 'Choose a managed repository for this webhook secret.',
+					'field_errors' => array(
+						'target' => 'Choose a managed repository for this webhook secret.',
+					),
+				)
+			);
+			$manual_target_html = $render_repo( false );
+			$manual_target_doc  = new \DOMDocument();
+			$manual_target_doc->loadHTML( '<?xml encoding="utf-8" ?>' . $manual_target_html, LIBXML_NOERROR | LIBXML_NOWARNING );
+			$manual_target_xpath = new \DOMXPath( $manual_target_doc );
+
+			self::assertSame( 1.0, $manual_target_xpath->evaluate( 'count(//*[@id="ran-booster-webhook-editor"][@hidden][@data-webhook-draft="false"])' ) );
+			self::assertSame( 1.0, $manual_target_xpath->evaluate( 'count(//*[@id="ran-booster-manual-webhook-profile-error"][@role="alert"][not(@hidden)])' ) );
+			self::assertSame(
+				'Choose a managed repository for this webhook secret.',
+				trim( (string) $manual_target_xpath->evaluate( 'string(//*[@id="ran-booster-manual-webhook-profile-error"])' ) )
+			);
+
+			// 4. Without activate_plugins (CredentialAuthority::held() === false), both Edit secret and the shared editor mount are omitted.
 			$_GET                                     = array();
 			$GLOBALS['ran_booster_test_capabilities'] = array(
 				'manage_options'   => true,

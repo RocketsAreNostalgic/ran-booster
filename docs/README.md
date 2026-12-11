@@ -35,11 +35,16 @@ or characterization dumps.
   and [Portability decision register](portability-decision-register.md):
   rejected/deferred designs and named reconsideration triggers.
 - [Provider extension contract](provider-extension-contract.md),
+  [RepositoryWebhookLifecycle v4](../RAN/RepositoryProvider/RepositoryWebhookLifecycle.php),
   [Custom Git vendors](custom-git-vendors.md), and
-  [Portability API](portability-api.md): public extension and provider seams.
+  [Portability API](portability-api.md): public provider, live stateless
+  webhook-lifecycle, and portability seams.
 - [Provider-owned repository-webhook fitness](characterization/provider-owned-repository-webhook-fitness.md):
-  stateless webhook-management invariants, call/byte/timeout ceilings, and
-  rejected shapes (retained until the 1.0 docs consolidation).
+  historical v3 characterization evidence (call/byte/timeout ceilings and
+  rejected shapes) retained until `#1714` consolidates webhook docs; see
+  [Provider extension contract](provider-extension-contract.md) and
+  [RepositoryWebhookLifecycle v4](../RAN/RepositoryProvider/RepositoryWebhookLifecycle.php)
+  for the live v4 stateless contract.
 - [Administration composition contract](admin-composition-contract.md),
   [Enhanced admin interactions](enhanced-admin-interactions.md),
   [Feedback policy](feedback-policy.md), and

@@ -7,17 +7,19 @@ unrelated work.
 
 - **Default single lane:** Runs inside a local WordPress dev site (PHP/CSS apply immediately; JS
   needs `pnpm ui:build`). Work on one short-lived branch off latest `origin/main`
-  (`<type>/<issue>-<slug>`) and prefer one open PR at a time unless directed otherwise.
+  (`<type>/<issue>-<slug>`), merge or abandon it before starting another, and prefer one open PR at
+  a time unless directed otherwise.
 - **No unrequested clones/worktrees:** Never create extra clones, accumulator/integration branches,
   stacked PRs, or auto-worktree sessions. Report unexpected local worktrees or branches without
   reusing, switching to, or deleting them.
 - **Owner-named parallel lanes:** Exist only when the owner names them in their own words (session
   or governing issue) with issues and owned files; at most one extra lane unless the owner names
-  more (sibling repos follow their own rules). Create via `git worktree add` outside this plugin
+  more (sibling repos follow their own rules). Each extra lane is one linked worktree and one
+  short-lived branch off current `origin/main`, created via `git worktree add` outside this plugin
   directory and any WordPress site tree. Enforce strict file-disjoint ownership (stop and ask on
   overlap), open a separate PR against `main`, verify with local gates and CI (archive/install
-  proofs), and clean up on merge/abandon (`git worktree remove`, `git worktree prune`) and report
-  it.
+  proofs), and remove both worktree and lane branch on merge/abandon (`git worktree remove`,
+  `git worktree prune`, then delete the branch) and report it.
 - **Reviewer detached worktree:** A PR reviewer may use one temporary `git worktree add --detach`
   outside this plugin directory and any WordPress site tree (no commits/branches) and must remove it
   when done.
@@ -42,8 +44,10 @@ unrelated work.
   replace with floating state or weaken Booster's local gates (WP/PHP support, `RAN\` namespace,
   text domain, admin-shell parity, asset tests, release verification). PHPStan level 8 covers all
   shipped Core PHP (`release-files.txt`, verified by `ProductionAnalysisCoverageTest`) plus all
-  `scripts/` and `tests/` PHP automatically; PHPCS disables stay limited to exact caller-bound view
-  globals or occurrence-specific contract annotations. See `CONTRIBUTING.md` and
+  `scripts/` and `tests/` PHP automatically. `phpcs:disable` is limited to the exact global-variable
+  diagnostic on caller-bound views; all other maintained-code allowances must use an
+  occurrence-specific annotation naming the exact diagnostic and contract; XML exclusions retain
+  only the parity-checked generated Admin Shell binding. See `CONTRIBUTING.md` and
   `docs/php-standards-coverage.md` for pinned revisions, `#167` naming cohorts, PHPStan fixture
   isolation (`PHPSTAN_DEVELOPMENT_PROCESSES=2|4`), exact-file exemptions, focused Level 9 checks,
   and `core-updater-proof.php` allowances.
@@ -74,11 +78,12 @@ unrelated work.
   add-ons own capability- and nonce-checked `admin_post_*` mutations.
 - **Stateless webhook management:** Core owns the fixed control surface under
   `RAN\Admin\WebhookManagement`, resolving `RepositoryWebhookLifecycle` v4 (`upsert`, `check`,
-  `ping`, `delete` matched verbatim by callback URL, alongside `WebhookNormalizer`). Store only
-  minimal per-repository passive verification (`last_verified_at`, `last_verified_secret_id`) and
-  Booster-created signing-secret provenance — no remote hook IDs, no installation ledger, no
-  provider UI/routes/schemas, and no restored Assisted Hooks adapters, coexistence markers, or
-  bridges.
+  `ping`, `delete` matched verbatim by callback URL, alongside `WebhookNormalizer`) and reusing
+  Core's existing admin-interaction services. Store only minimal per-repository passive verification
+  (`last_verified_at`, `last_verified_secret_id`) and Booster-created signing-secret provenance — no
+  remote hook IDs, no installation ledger, no provider UI/routes/schemas, and no restored Assisted
+  Hooks adapters, coexistence markers, notices, bridges, or dispatch branches; any persisted-record
+  migration requires concrete retained-state justification.
 - **Decision registers & Release API:** Review
   `docs/package-update-orchestration-decision-register.md` before reopening update orchestration and
   `docs/portability-decision-register.md` before changing Transporter/Portability/migration (keep
@@ -136,8 +141,10 @@ unrelated work.
   (`gh run list --workflow quality.yml --event push --branch main --limit 1 --json status,conclusion,headSha`)
   is `completed`/`success` at current `origin/main`; never merge onto red `main` (except an
   owner-authorized fix). File-disjoint PRs may merge back to back; overlapping PRs merge latest
-  `origin/main` and rerun gates first. Auto-merge stays off unless the owner enables it on a
-  reviewed head SHA (turn off before pushing; never on Release Please PRs).
+  `origin/main` and rerun gates first. If a batch turns `main` red, stop merging, report to the
+  owner, and diagnose before anything else merges. Auto-merge stays off unless the owner enables it
+  for a specific reviewed head SHA; switch auto-merge off before pushing and get the new commits
+  reviewed before re-enabling (never use it on Release Please PRs).
 - **Issues & authorisation:** Titles `type(scope): imperative summary` (aim <=80 chars, max 100)
   with labels/milestone. Never include credentials, private repo/site identities, Dex task IDs, or
   vulnerability details (use `SECURITY.md`) in source, docs, commits, PRs, issues, or release notes.

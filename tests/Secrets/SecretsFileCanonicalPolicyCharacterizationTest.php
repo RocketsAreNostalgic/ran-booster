@@ -836,7 +836,7 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		self::assertSame( $hash_before, hash_file( 'sha256', $this->path ) );
 	}
 
-	public function test_portable_credential_import_refuses_in_blueprint_collision_after_provider_normalization(): void {
+	public function test_shared_profile_credentials_with_distinct_blueprint_bindings_project_distinct_ids_even_after_provider_normalization(): void {
 		$catalog = new ProviderSecretPolicyCatalog();
 		$catalog->register(
 			ProviderCode::parse( 'alpha' ),
@@ -867,8 +867,8 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 			null
 		);
 
-		$collision_path = $this->directory . '/collision-secrets.json';
-		$secrets        = new SecretsFile( $collision_path, array(), $catalog, new InMemorySiteKeyStore( $collision_path ), $this->codec );
+		$distinct_path  = $this->directory . '/distinct-bindings-secrets.json';
+		$secrets        = new SecretsFile( $distinct_path, array(), $catalog, new InMemorySiteKeyStore( $distinct_path ), $this->codec );
 		$first_package  = new BlueprintPackage( 'plugin', 'fixture/first.php', 'First', 'alpha', 'repo-1', 'fixture/first', 'main', null );
 		$second_package = new BlueprintPackage( 'plugin', 'fixture/second.php', 'Second', 'alpha', 'repo-2', 'fixture/second', 'main', null );
 		$first          = $this->portable_credential(
@@ -895,31 +895,40 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 				),
 			)
 		);
+		$first_rotated  = $this->portable_credential(
+			array(),
+			array(
+				'secret'   => 'synthetic-first-rotated-value',
+				'packages' => array(
+					array(
+						'type'       => 'plugin',
+						'identifier' => 'fixture/first.php',
+					),
+				),
+			)
+		);
 		$blueprint      = new PackageBlueprint( array( $first_package, $second_package ), array( $first, $second ) );
+		$rotated        = new PackageBlueprint( array( $first_package, $second_package ), array( $first_rotated, $second ) );
 
 		try {
-			try {
-				$secrets->import_credentials_if_absent( $blueprint, $first, $second );
-				self::fail( 'Expected colliding normalized credentials inside one batch to be refused.' );
-			} catch ( RuntimeException $exception ) {
-				self::assertSame( 'A portability credential conflicts with another credential in this blueprint.', $exception->getMessage() );
-			}
-			self::assertFileDoesNotExist( $collision_path );
+			$imported_ids = $secrets->import_credentials_if_absent( $blueprint, $first, $second );
+			self::assertCount( 2, $imported_ids );
+			self::assertNotSame( $imported_ids[0], $imported_ids[1] );
+			self::assertSame( 'synthetic-first-value', $secrets->credential_material( 'alpha', $imported_ids[0] )['secret'] ?? null );
+			self::assertSame( 'synthetic-second-value', $secrets->credential_material( 'alpha', $imported_ids[1] )['secret'] ?? null );
 
-			$imported_ids = $secrets->import_credentials_if_absent( $blueprint, $first );
-			self::assertCount( 1, $imported_ids );
+			$tag_first = $secrets->credential_material_tag( 'alpha', $imported_ids[0] );
 			try {
-				$secrets->import_credentials_if_absent( $blueprint, $second );
-				self::fail( 'Expected a colliding normalized credential in a second import call to fail closed.' );
+				$secrets->import_credentials_if_absent( $rotated, $first_rotated );
+				self::fail( 'Expected rotated secret for first normalized credential to fail closed.' );
 			} catch ( RuntimeException $exception ) {
 				self::assertSame( 'A portability credential conflicts with an existing target credential.', $exception->getMessage() );
 			}
-			$stored = $secrets->credential_material( 'alpha', $imported_ids[0] );
-			self::assertNotNull( $stored );
-			self::assertSame( 'synthetic-first-value', $stored['secret'] );
+			self::assertSame( 'synthetic-first-value', $secrets->credential_material( 'alpha', $imported_ids[0] )['secret'] ?? null );
+			self::assertSame( $tag_first, $secrets->credential_material_tag( 'alpha', $imported_ids[0] ) );
 		} finally {
-			InMemorySiteKeyStore::reset( $collision_path );
-			foreach ( array( $collision_path, $collision_path . '.lock' ) as $file ) {
+			InMemorySiteKeyStore::reset( $distinct_path );
+			foreach ( array( $distinct_path, $distinct_path . '.lock' ) as $file ) {
 				if ( is_file( $file ) ) {
 					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
 					unlink( $file );

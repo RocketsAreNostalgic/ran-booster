@@ -854,7 +854,8 @@ final readonly class PortabilityController {
 	}
 
 	/**
-	 * The artifact identity covers every package's provider, repository, branch, subdirectory and release policy.
+	 * The artifact identity covers every package's provider, repository, branch, subdirectory and release policy;
+	 * the server-keyed digest of canonical JSON additionally binds credential secrets between Review and Apply.
 	 *
 	 * @param array<string, mixed>                                                  $intent
 	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string}> $credential_decisions
@@ -870,6 +871,7 @@ final readonly class PortabilityController {
 		ksort( $decisions, SORT_NUMERIC );
 		$scope = array(
 			'artifact_identity' => $blueprint->artifact_identity(),
+			'blueprint_binding' => hash_hmac( 'sha256', $blueprint->canonical_json(), wp_salt( 'nonce' ) ),
 			'row'               => $row,
 		) + $intent + array(
 			'target_credential_id' => $target_credential_id,

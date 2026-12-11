@@ -13,11 +13,14 @@ use RAN\Package;
 use RAN\PackageOperationService;
 use RAN\PackageSource;
 use RAN\Portability\BlueprintArchive;
+use RAN\Portability\BlueprintCredential;
 use RAN\Portability\BlueprintCredentialAction;
+use RAN\Portability\BlueprintPackage;
 use RAN\Portability\BlueprintPlanItem;
 use RAN\Portability\BlueprintRepositoryVerifier;
 use RAN\Portability\BlueprintReviewer;
 use RAN\Portability\ManagedPackageBlueprintExporter;
+use RAN\Portability\PackageBlueprint;
 use RAN\Portability\PortabilityApplicationService;
 use RAN\Portability\TargetPackageAction;
 use RAN\Portability\TargetPackageReason;
@@ -331,6 +334,292 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 		self::assertSame( self::CLASSIC_TOKEN, $material['secret'] );
 		self::assertSame( $tag, $target_secrets->credential_material_tag( 'gh', $target_id ) );
 		self::assertSame( array( $target_id ), array_keys( $target_secrets->credential_profiles( 'gh' ) ) );
+	}
+
+	public function test_numeric_string_labels_and_themes_keep_secret_free_portable_ids_across_v2_and_v3_and_fail_closed_on_rotation(): void {
+		$codec           = new EncryptedSecretsEnvelopeCodec();
+		$target_policies = new ProviderSecretPolicyCatalog();
+		$target_policies->register( ProviderCode::parse( 'gh' ), new GitHubCredentialPolicy(), null );
+
+		// phpcs:ignore Generic.Strings.UnnecessaryStringConcat.Found -- Keep fixture tokens split so credential scanners do not treat them as live PATs.
+		$token_01 = 'ghp_' . 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz01AA';
+		// phpcs:ignore Generic.Strings.UnnecessaryStringConcat.Found -- Keep fixture tokens split so credential scanners do not treat them as live PATs.
+		$token_01_rot = 'ghp_' . 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa01BB';
+		// phpcs:ignore Generic.Strings.UnnecessaryStringConcat.Found -- Keep fixture tokens split so credential scanners do not treat them as live PATs.
+		$token_1 = 'ghp_' . 'mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm11AA';
+		// phpcs:ignore Generic.Strings.UnnecessaryStringConcat.Found -- Keep fixture tokens split so credential scanners do not treat them as live PATs.
+		$token_1_rot = 'ghp_' . 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy11BB';
+
+		$packages = array(
+			new BlueprintPackage( 'theme', '1', 'Theme One', 'gh', 'repo-1', 'owner/theme-1', 'main', null ),
+			new BlueprintPackage( 'theme', '01', 'Theme Zero One', 'gh', 'repo-01', 'owner/theme-01', 'main', null ),
+		);
+		$base     = new PackageBlueprint(
+			$packages,
+			array(
+				new BlueprintCredential(
+					'gh',
+					'1',
+					'classic',
+					array( 'owner' => '' ),
+					$token_1,
+					array(
+						array(
+							'type'       => 'theme',
+							'identifier' => '1',
+						),
+					)
+				),
+				new BlueprintCredential(
+					'gh',
+					'01',
+					'classic',
+					array( 'owner' => '' ),
+					$token_01,
+					array(
+						array(
+							'type'       => 'theme',
+							'identifier' => '01',
+						),
+					)
+				),
+			)
+		);
+		$rot_01   = new PackageBlueprint(
+			$packages,
+			array(
+				new BlueprintCredential(
+					'gh',
+					'1',
+					'classic',
+					array( 'owner' => '' ),
+					$token_1,
+					array(
+						array(
+							'type'       => 'theme',
+							'identifier' => '1',
+						),
+					)
+				),
+				new BlueprintCredential(
+					'gh',
+					'01',
+					'classic',
+					array( 'owner' => '' ),
+					$token_01_rot,
+					array(
+						array(
+							'type'       => 'theme',
+							'identifier' => '01',
+						),
+					)
+				),
+			)
+		);
+		$rot_1    = new PackageBlueprint(
+			$packages,
+			array(
+				new BlueprintCredential(
+					'gh',
+					'1',
+					'classic',
+					array( 'owner' => '' ),
+					$token_1_rot,
+					array(
+						array(
+							'type'       => 'theme',
+							'identifier' => '1',
+						),
+					)
+				),
+				new BlueprintCredential(
+					'gh',
+					'01',
+					'classic',
+					array( 'owner' => '' ),
+					$token_01,
+					array(
+						array(
+							'type'       => 'theme',
+							'identifier' => '01',
+						),
+					)
+				),
+			)
+		);
+
+		foreach ( array( 2, 3 ) as $version ) {
+			$encode = static fn ( PackageBlueprint $blueprint ): string => 2 === $version
+				? str_replace( '"version":3', '"version":2', $blueprint->canonical_json() )
+				: $blueprint->canonical_json();
+
+			$read_base   = PackageBlueprint::from_json( $encode( $base ) );
+			$read_rot_01 = PackageBlueprint::from_json( $encode( $rot_01 ) );
+			$read_rot_1  = PackageBlueprint::from_json( $encode( $rot_1 ) );
+
+			self::assertSame( $read_base->artifact_identity(), $read_rot_01->artifact_identity(), 'v' . $version );
+			self::assertSame( $read_base->artifact_identity(), $read_rot_1->artifact_identity(), 'v' . $version );
+
+			$primary_path = $this->root . '/target/numeric-v' . $version . '.json';
+			$fresh_01     = $this->root . '/target/numeric-v' . $version . '-rot01.json';
+			$fresh_1      = $this->root . '/target/numeric-v' . $version . '-rot1.json';
+			$primary      = new SecretsFile( $primary_path, array(), $target_policies, new InMemorySiteKeyStore( $primary_path ), $codec );
+			$store_01     = new SecretsFile( $fresh_01, array(), $target_policies, new InMemorySiteKeyStore( $fresh_01 ), $codec );
+			$store_1      = new SecretsFile( $fresh_1, array(), $target_policies, new InMemorySiteKeyStore( $fresh_1 ), $codec );
+
+			try {
+				$ids        = $primary->import_credentials_if_absent( $read_base, ...$read_base->credentials );
+				$ids_rot_01 = $store_01->import_credentials_if_absent( $read_rot_01, ...$read_rot_01->credentials );
+				$ids_rot_1  = $store_1->import_credentials_if_absent( $read_rot_1, ...$read_rot_1->credentials );
+
+				self::assertCount( 2, $ids );
+				self::assertNotSame( $ids[0], $ids[1] );
+				self::assertSame( $ids, $ids_rot_01, 'Rotating label 01 secret must keep both portable IDs unchanged in v' . $version );
+				self::assertSame( $ids, $ids_rot_1, 'Rotating label 1 secret must keep both portable IDs unchanged in v' . $version );
+
+				$tag_0 = $primary->credential_material_tag( 'gh', $ids[0] );
+				$tag_1 = $primary->credential_material_tag( 'gh', $ids[1] );
+
+				foreach ( array(
+					'rotated 01' => $read_rot_01,
+					'rotated 1'  => $read_rot_1,
+				) as $case => $rotated ) {
+					try {
+						$primary->import_credentials_if_absent( $rotated, ...$rotated->credentials );
+						self::fail( 'Expected conflict on ' . $case . ' in v' . $version );
+					} catch ( RuntimeException $exception ) {
+						self::assertSame( 'A portability credential conflicts with an existing target credential.', $exception->getMessage() );
+					}
+					self::assertSame( $token_01, $primary->credential_material( 'gh', $ids[0] )['secret'] ?? null );
+					self::assertSame( $token_1, $primary->credential_material( 'gh', $ids[1] )['secret'] ?? null );
+					self::assertSame( $tag_0, $primary->credential_material_tag( 'gh', $ids[0] ) );
+					self::assertSame( $tag_1, $primary->credential_material_tag( 'gh', $ids[1] ) );
+				}
+			} finally {
+				InMemorySiteKeyStore::reset( $primary_path );
+				InMemorySiteKeyStore::reset( $fresh_01 );
+				InMemorySiteKeyStore::reset( $fresh_1 );
+			}
+		}
+	}
+
+	public function test_shared_label_credentials_for_distinct_packages_export_roundtrip_and_project_distinct_portable_ids(): void {
+		$codec            = new EncryptedSecretsEnvelopeCodec();
+		$source_key_store = new InMemorySiteKeyStore( $this->source_path );
+		$target_key_store = new InMemorySiteKeyStore( $this->target_path );
+		$source_policies  = new ProviderSecretPolicyCatalog();
+		$source_policies->register( ProviderCode::parse( 'gh' ), new GitHubCredentialPolicy(), null );
+		$target_policies = new ProviderSecretPolicyCatalog();
+		$target_policies->register( ProviderCode::parse( 'gh' ), new GitHubCredentialPolicy(), null );
+		$source_secrets = new SecretsFile( $this->source_path, array(), $source_policies, $source_key_store, $codec );
+		$target_secrets = new SecretsFile( $this->target_path, array(), $target_policies, $target_key_store, $codec );
+
+		// phpcs:ignore Generic.Strings.UnnecessaryStringConcat.Found -- Keep fixture tokens split so credential scanners do not treat them as live PATs.
+		$token_a = 'ghp_' . 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1111';
+		// phpcs:ignore Generic.Strings.UnnecessaryStringConcat.Found -- Keep fixture tokens split so credential scanners do not treat them as live PATs.
+		$token_b = 'ghp_' . 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2222';
+		// phpcs:ignore Generic.Strings.UnnecessaryStringConcat.Found -- Keep fixture tokens split so credential scanners do not treat them as live PATs.
+		$token_a_rotated = 'ghp_' . 'cccccccccccccccccccccccccccccccccccc3333';
+
+		$source_secrets->save_credential(
+			'gh',
+			'source-a',
+			array(
+				'label'         => 'Agency GitHub token',
+				'kind'          => 'classic',
+				'configuration' => array(),
+			),
+			$token_a
+		);
+		$source_secrets->save_credential(
+			'gh',
+			'source-b',
+			array(
+				'label'         => 'Agency GitHub token',
+				'kind'          => 'classic',
+				'configuration' => array(),
+			),
+			$token_b
+		);
+
+		$packages = array();
+		foreach ( array(
+			'first/first.php'   => array( 'First', 'source-a' ),
+			'second/second.php' => array( 'Second', 'source-b' ),
+		) as $identifier => [$display_name, $credential_id] ) {
+			$package = $this->createStub( Package::class );
+			$package->method( 'get_identifier' )->willReturn( $identifier );
+			$package->method( 'get_display_name' )->willReturn( $display_name );
+			$package->method( 'get_slug' )->willReturn( explode( '/', $identifier, 2 )[0] );
+			$package->method( 'get_provider_code' )->willReturn( 'gh' );
+			$package->method( 'get_provider_repository_id' )->willReturn( 'repo-' . $credential_id );
+			$package->method( 'get_repository' )->willReturn(
+				new ManagedRepository( 'gh', 'owner/' . $credential_id, 'repo-' . $credential_id, 'main', true, $credential_id )
+			);
+			$package->method( 'get_branch' )->willReturn( 'main' );
+			$package->method( 'is_private' )->willReturn( true );
+			$package->method( 'get_subdirectory' )->willReturn( null );
+			$package->method( 'get_credential_id' )->willReturn( $credential_id );
+			$package->method( 'get_source' )->willReturn( PackageSource::BRANCH );
+			$package->method( 'get_source_revision' )->willReturn( 1 );
+			$packages[ $identifier ] = $package;
+		}
+		$plugins = $this->createStub( PluginRepository::class );
+		$themes  = $this->createStub( ThemeRepository::class );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( $packages );
+		$themes->method( 'all_deployment_themes' )->willReturn( array() );
+		$exporter = new ManagedPackageBlueprintExporter( $plugins, $themes, $source_secrets, public_lookup_profiles: new InMemoryPublicRepositoryLookupProfileStore() );
+
+		$password  = 'correct-horse-battery-staple';
+		$archive   = new BlueprintArchive();
+		$blueprint = $exporter->export( array( 'gh' => array( 'source-a', 'source-b' ) ) );
+		$archive->write_to( $this->archive_path, $blueprint, $password );
+		$imported = $archive->read_from( $this->archive_path, $password );
+
+		self::assertCount( 2, $imported->credentials );
+		$ids = $target_secrets->import_credentials_if_absent( $imported, ...$imported->credentials );
+		self::assertCount( 2, $ids );
+		self::assertNotSame( $ids[0], $ids[1] );
+		self::assertSame( $token_a, $target_secrets->credential_material( 'gh', $ids[0] )['secret'] ?? null );
+		self::assertSame( $token_b, $target_secrets->credential_material( 'gh', $ids[1] )['secret'] ?? null );
+
+		$tag_a = $target_secrets->credential_material_tag( 'gh', $ids[0] );
+		$tag_b = $target_secrets->credential_material_tag( 'gh', $ids[1] );
+
+		// Rotate only source-a's secret; both IDs stay unchanged and re-import fails closed without overwriting either credential.
+		$source_secrets->save_credential(
+			'gh',
+			'source-a',
+			array(
+				'label'         => 'Agency GitHub token',
+				'kind'          => 'classic',
+				'configuration' => array(),
+			),
+			$token_a_rotated
+		);
+		$rotated_blueprint = $exporter->export( array( 'gh' => array( 'source-a', 'source-b' ) ) );
+		$archive->write_to( $this->archive_path, $rotated_blueprint, $password );
+		$rotated_imported = $archive->read_from( $this->archive_path, $password );
+
+		self::assertSame( $imported->artifact_identity(), $rotated_imported->artifact_identity() );
+		$fresh_path = $this->root . '/target/shared-label-fresh.json';
+		$fresh      = new SecretsFile( $fresh_path, array(), $target_policies, new InMemorySiteKeyStore( $fresh_path ), $codec );
+		try {
+			self::assertSame( $ids, $fresh->import_credentials_if_absent( $rotated_imported, ...$rotated_imported->credentials ) );
+		} finally {
+			InMemorySiteKeyStore::reset( $fresh_path );
+		}
+
+		try {
+			$target_secrets->import_credentials_if_absent( $rotated_imported, ...$rotated_imported->credentials );
+			self::fail( 'Expected rotated secret for shared-label credential to fail closed.' );
+		} catch ( RuntimeException $exception ) {
+			self::assertSame( 'A portability credential conflicts with an existing target credential.', $exception->getMessage() );
+		}
+		self::assertSame( $token_a, $target_secrets->credential_material( 'gh', $ids[0] )['secret'] ?? null );
+		self::assertSame( $token_b, $target_secrets->credential_material( 'gh', $ids[1] )['secret'] ?? null );
+		self::assertSame( $tag_a, $target_secrets->credential_material_tag( 'gh', $ids[0] ) );
+		self::assertSame( $tag_b, $target_secrets->credential_material_tag( 'gh', $ids[1] ) );
 	}
 
 	private function exporter( SecretsFile $secrets ): ManagedPackageBlueprintExporter {

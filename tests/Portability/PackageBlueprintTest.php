@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for PackageBlueprint canonical encoding, validation, and secret-free artifact identity.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -286,7 +291,7 @@ final class PackageBlueprintTest extends TestCase {
 		self::assertStringContainsString( '"version":3', $json );
 		self::assertSame( 1, substr_count( $json, '"public_lookup":true' ) );
 		self::assertSame( $json, $read->canonical_json() );
-		self::assertSame( array( false, true ), array_map( static fn ( BlueprintCredential $credential ): bool => $credential->public_lookup, $read->credentials ) );
+		self::assertSame( array( true, false ), array_map( static fn ( BlueprintCredential $credential ): bool => $credential->public_lookup, $read->credentials ) );
 		self::assertArrayNotHasKey( 'public_lookup', $plain->to_array() );
 		foreach ( array(
 			str_replace( '"public_lookup":true', '"public_lookup":false', $json ),
@@ -425,15 +430,89 @@ final class PackageBlueprintTest extends TestCase {
 		}
 	}
 
-	public function test_duplicate_non_secret_credential_profile_with_different_secrets_is_rejected(): void {
-		$this->expectException( InvalidArgumentException::class );
-		new PackageBlueprint(
-			array( $this->package(), $this->package( 'theme', 'example-theme', 'Example Theme' ) ),
+	public function test_separately_scoped_credentials_with_shared_non_secret_profile_roundtrip_and_keep_secret_free_identity(): void {
+		$packages = array( $this->package(), $this->package( 'theme', 'example-theme', 'Example Theme' ) );
+		$first    = new PackageBlueprint(
+			$packages,
 			array(
 				new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'first-secret', array( $this->identity() ) ),
 				new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'second-secret', array( $this->identity( 'theme', 'example-theme' ) ) ),
 			)
 		);
+		$rotated  = new PackageBlueprint(
+			$packages,
+			array(
+				new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'zzz-rotated-first-secret', array( $this->identity() ) ),
+				new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'aaa-rotated-second-secret', array( $this->identity( 'theme', 'example-theme' ) ) ),
+			)
+		);
+
+		$first_read   = PackageBlueprint::from_json( $first->canonical_json() );
+		$rotated_read = PackageBlueprint::from_json( $rotated->canonical_json() );
+
+		self::assertCount( 2, $first_read->credentials );
+		self::assertSame( $first->canonical_json(), $first_read->canonical_json() );
+		self::assertSame( $first->artifact_identity(), $first_read->artifact_identity() );
+		self::assertSame( $first_read->artifact_identity(), $rotated_read->artifact_identity() );
+		self::assertSame(
+			array_map( static fn ( BlueprintCredential $credential ): array => $credential->packages, $first_read->credentials ),
+			array_map( static fn ( BlueprintCredential $credential ): array => $credential->packages, $rotated_read->credentials )
+		);
+
+		// A lookup-only credential with the same non-secret profile as a package credential also round-trips cleanly.
+		$with_lookup = new PackageBlueprint(
+			array( $this->package() ),
+			array(
+				new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'package-secret', array( $this->identity() ) ),
+				new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'lookup-secret', array(), true ),
+			)
+		);
+		self::assertCount( 2, PackageBlueprint::from_json( $with_lookup->canonical_json() )->credentials );
+	}
+
+	public function test_numeric_string_labels_and_themes_sort_by_strict_byte_order_without_secret_leakage_across_v2_and_v3(): void {
+		$packages   = array(
+			$this->package( 'theme', '1', 'Theme One' ),
+			$this->package( 'theme', '01', 'Theme Zero One' ),
+		);
+		$original   = new PackageBlueprint(
+			$packages,
+			array(
+				new BlueprintCredential( 'gh', '1', 'classic', array(), 'secret-mmm', array( $this->identity( 'theme', '1' ) ) ),
+				new BlueprintCredential( 'gh', '01', 'classic', array(), 'secret-zzz', array( $this->identity( 'theme', '01' ) ) ),
+			)
+		);
+		$rotated_01 = new PackageBlueprint(
+			$packages,
+			array(
+				new BlueprintCredential( 'gh', '1', 'classic', array(), 'secret-mmm', array( $this->identity( 'theme', '1' ) ) ),
+				new BlueprintCredential( 'gh', '01', 'classic', array(), 'secret-aaa', array( $this->identity( 'theme', '01' ) ) ),
+			)
+		);
+		$rotated_1  = new PackageBlueprint(
+			$packages,
+			array(
+				new BlueprintCredential( 'gh', '1', 'classic', array(), 'secret-zzz-2', array( $this->identity( 'theme', '1' ) ) ),
+				new BlueprintCredential( 'gh', '01', 'classic', array(), 'secret-zzz', array( $this->identity( 'theme', '01' ) ) ),
+			)
+		);
+
+		foreach ( array( 2, 3 ) as $version ) {
+			$encode = static fn ( PackageBlueprint $blueprint ): string => 2 === $version
+				? str_replace( '"version":3', '"version":2', $blueprint->canonical_json() )
+				: $blueprint->canonical_json();
+
+			$read_original   = PackageBlueprint::from_json( $encode( $original ) );
+			$read_rotated_01 = PackageBlueprint::from_json( $encode( $rotated_01 ) );
+			$read_rotated_1  = PackageBlueprint::from_json( $encode( $rotated_1 ) );
+
+			self::assertSame( array( '01', '1' ), array_column( $read_original->packages, 'identifier' ), 'v' . $version );
+			self::assertSame( array( '01', '1' ), array_column( $read_original->credentials, 'label' ), 'v' . $version );
+			self::assertSame( array( '01', '1' ), array_column( $read_rotated_01->credentials, 'label' ), 'v' . $version );
+			self::assertSame( array( '01', '1' ), array_column( $read_rotated_1->credentials, 'label' ), 'v' . $version );
+			self::assertSame( $read_original->artifact_identity(), $read_rotated_01->artifact_identity(), 'v' . $version );
+			self::assertSame( $read_original->artifact_identity(), $read_rotated_1->artifact_identity(), 'v' . $version );
+		}
 	}
 
 	public function test_artifact_identity_changes_for_every_non_secret_credential_metadata_field(): void {

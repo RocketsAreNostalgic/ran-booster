@@ -10,8 +10,8 @@ use JsonException;
 /**
  * Immutable, canonical portability blueprint document for packages and optional credentials.
  *
- * Each credential holds a unique non-secret profile identity within the document, and
- * `artifact_identity()` hashes the canonical blueprint with credential secrets omitted so
+ * Credentials are ordered by strict byte-level comparison of their canonical non-secret records,
+ * and `artifact_identity()` hashes the canonical blueprint with credential secrets omitted so
  * derived portable credential IDs never depend on secret material.
  */
 final class PackageBlueprint {
@@ -47,27 +47,21 @@ final class PackageBlueprint {
 			$identities[ $key ] = $package->provider;
 		}
 		$associated = array();
-		$profiles   = array();
+		$materials  = array();
 		$lookups    = array();
 		foreach ( $credentials as $credential ) {
 			if ( ! $credential instanceof BlueprintCredential ) {
 				throw new InvalidArgumentException( 'The portability blueprint is invalid.' );
 			}
-			$profile = $credential->to_array();
-			// One record carries a dual-use credential, and portable credential identity never depends on the secret.
-			unset( $profile['secret'], $profile['packages'], $profile['public_lookup'] );
-			try {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure canonical contract with exceptions enabled.
-				$encoded_profile = json_encode( $profile, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
-			} catch ( JsonException ) {
+			$material = $credential->to_array();
+			// One record carries a dual-use credential, so the lookup role is not part of its material.
+			unset( $material['packages'], $material['public_lookup'] );
+			$fingerprint = hash( 'sha256', self::canonical_json_bytes( $material ) );
+			// At most one credential per provider carries the lookup role.
+			if ( isset( $materials[ $fingerprint ] ) || ( $credential->public_lookup && isset( $lookups[ $credential->provider ] ) ) ) {
 				throw new InvalidArgumentException( 'The portability blueprint is invalid.' );
 			}
-			$fingerprint = hash( 'sha256', $encoded_profile );
-			// At most one credential per provider carries the lookup role, and non-secret profile identities must be unique.
-			if ( isset( $profiles[ $fingerprint ] ) || ( $credential->public_lookup && isset( $lookups[ $credential->provider ] ) ) ) {
-				throw new InvalidArgumentException( 'The portability blueprint is invalid.' );
-			}
-			$profiles[ $fingerprint ] = true;
+			$materials[ $fingerprint ] = true;
 			if ( $credential->public_lookup ) {
 				$lookups[ $credential->provider ] = true;
 			}
@@ -169,14 +163,20 @@ final class PackageBlueprint {
 	private function encode( int $version, bool $include_secrets = true ): string {
 		$legacy   = 1 === $version;
 		$packages = $this->packages;
-		usort( $packages, static fn( BlueprintPackage $left, BlueprintPackage $right ): int => array( $left->type, $left->identifier ) <=> array( $right->type, $right->identifier ) );
+		usort( $packages, static fn( BlueprintPackage $left, BlueprintPackage $right ): int => strcmp( $left->type . "\0" . $left->identifier, $right->type . "\0" . $right->identifier ) );
 		$encoded_credentials = array_map(
-			static fn( BlueprintCredential $credential ): array => $include_secrets
-				? $credential->to_array()
-				: array_diff_key( $credential->to_array(), array( 'secret' => true ) ),
+			static function ( BlueprintCredential $credential ) use ( $include_secrets ): array {
+				$record = $credential->to_array();
+				$public = array_diff_key( $record, array( 'secret' => true ) );
+
+				return array(
+					'order_key' => self::canonical_json_bytes( $public ),
+					'record'    => $include_secrets ? $record : $public,
+				);
+			},
 			$this->credentials
 		);
-		usort( $encoded_credentials, static fn( array $left, array $right ): int => $left <=> $right );
+		usort( $encoded_credentials, static fn( array $left, array $right ): int => strcmp( $left['order_key'], $right['order_key'] ) );
 		$records = array_map( static fn( BlueprintPackage $package ): array => $package->to_array(), $packages );
 		foreach ( $records as $index => &$record ) {
 			if ( null !== $packages[ $index ]->requirements ) {
@@ -200,7 +200,7 @@ final class PackageBlueprint {
 			'format'      => self::FORMAT,
 			'version'     => $version,
 			'packages'    => $records,
-			'credentials' => $encoded_credentials,
+			'credentials' => array_column( $encoded_credentials, 'record' ),
 		);
 		try {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Canonical archive identity requires native throwing JSON encoding outside WordPress.
@@ -210,6 +210,16 @@ final class PackageBlueprint {
 			}
 
 			return $json;
+		} catch ( JsonException ) {
+			throw new InvalidArgumentException( 'The portability blueprint is invalid.' );
+		}
+	}
+
+	/** @param array<string, mixed> $record */
+	private static function canonical_json_bytes( #[\SensitiveParameter] array $record ): string {
+		try {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure canonical contract with exceptions enabled.
+			return json_encode( self::sort_keys( $record ), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
 		} catch ( JsonException ) {
 			throw new InvalidArgumentException( 'The portability blueprint is invalid.' );
 		}

@@ -11,8 +11,9 @@ use RuntimeException;
 /**
  * Projects verified blueprint credentials into deterministic target storage records.
  *
- * Target IDs derive solely from the secret-free blueprint identity, provider, and
- * normalized non-secret credential fields so printed IDs cannot confirm guessed secrets.
+ * Target IDs derive solely from the secret-free blueprint identity, provider, normalized
+ * non-secret credential fields, and blueprint bindings (packages + lookup role) so printed
+ * IDs cannot confirm guessed secrets.
  *
  * @internal Portability projection helper used by SecretsFile::import_credentials_if_absent().
  * @phpstan-import-type StoredCredential from SecretsDocumentCodec
@@ -25,8 +26,11 @@ final class PortableCredentialProjector {
 	}
 
 	/**
+	 * Projects verified blueprint credentials into deterministic provider-scoped records.
+	 *
 	 * @param array<array-key, BlueprintCredential> $credentials
 	 * @return list<array{provider:string,id:string,record:StoredCredential}>
+	 * @throws RuntimeException When a credential is outside the blueprint, fails validation, or collides with another credential in the batch.
 	 */
 	public function project(
 		#[\SensitiveParameter] PackageBlueprint $blueprint,
@@ -52,7 +56,7 @@ final class PortableCredentialProjector {
 				$credential->reveal_secret(),
 				true
 			);
-			$id       = $this->portable_credential_id( $artifact_identity, $provider, $record );
+			$id       = $this->portable_credential_id( $artifact_identity, $provider, $record, $credential );
 			$key      = $provider . "\0" . $id;
 			if ( isset( $seen[ $key ] ) && $seen[ $key ] !== $record ) {
 				throw new RuntimeException( 'A portability credential conflicts with another credential in this blueprint.' );
@@ -100,14 +104,15 @@ final class PortableCredentialProjector {
 	}
 
 	/**
-	 * Derives the deterministic target credential ID from the secret-free blueprint and non-secret profile fields.
+	 * Derives the deterministic target credential ID from the secret-free blueprint, non-secret profile fields, and blueprint bindings.
 	 *
 	 * @param array<string, mixed> $record
 	 */
 	private function portable_credential_id(
 		string $artifact_identity,
 		string $provider,
-		#[\SensitiveParameter] array $record
+		#[\SensitiveParameter] array $record,
+		#[\SensitiveParameter] BlueprintCredential $credential
 	): string {
 		$profile = array_diff_key(
 			$record,
@@ -119,11 +124,22 @@ final class PortableCredentialProjector {
 		if ( isset( $profile['configuration'] ) && array() === $profile['configuration'] ) {
 			$profile['configuration'] = (object) array();
 		}
-		$profile = self::sort_keys( $profile );
+		$packages = $credential->packages;
+		usort( $packages, static fn( array $left, array $right ): int => strcmp( $left['type'] . "\0" . $left['identifier'], $right['type'] . "\0" . $right['identifier'] ) );
+		$identity = self::sort_keys(
+			array(
+				'bindings' => array(
+					'packages'      => $packages,
+					'public_lookup' => $credential->public_lookup,
+				),
+				'profile'  => $profile,
+				'provider' => $provider,
+			)
+		);
 
 		try {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Hash input only; exceptions fail closed before mutation.
-			$target_key = hash( 'sha256', json_encode( array( $provider, $profile ), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) );
+			$target_key = hash( 'sha256', json_encode( $identity, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) );
 		} catch ( JsonException ) {
 			throw new RuntimeException( 'The portability credential could not be identified safely.' );
 		}

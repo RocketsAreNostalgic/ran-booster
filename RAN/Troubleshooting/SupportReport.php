@@ -11,6 +11,7 @@ use RAN\Deployment\DeploymentOutcome;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use Throwable;
 
 /** One fixed export boundary; captured text has no persistence or transmission path. */
@@ -513,7 +514,7 @@ final class SupportReport {
 		$policy  = ActivityStore::retention_policy();
 		$records = array();
 		foreach ( $snapshot['records'] as $row ) {
-			$records[] = array(
+			$entry = array(
 				'id'           => self::positive( $row['id'] ?? null ),
 				'started_at'   => self::timestamp( $row['started_at'] ?? null ),
 				'completed_at' => self::timestamp( $row['completed_at'] ?? null ),
@@ -532,6 +533,11 @@ final class SupportReport {
 				'effect'       => self::choice( $row['effect'] ?? null, array( 'none', 'established', 'invalidated' ) ),
 				'reason'       => self::reason( $row['reason'] ?? null ),
 			);
+			$cause = self::activity_cause( $row['cause'] ?? null );
+			if ( null !== $cause && in_array( $entry['status'], array( 'failed', 'incomplete', 'needs_attention' ), true ) ) {
+				$entry['cause'] = $cause;
+			}
+			$records[] = $entry;
 		}
 		return array(
 			$snapshot['truncated'] ? 'Truncated' : 'Included',
@@ -706,6 +712,11 @@ final class SupportReport {
 
 	private static function timestamp( mixed $value ): string {
 		return is_string( $value ) && preg_match( '/\A[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}Z?\z/', $value ) === 1 ? $value . ( str_ends_with( $value, 'Z' ) ? '' : ' UTC' ) : 'Unknown';
+	}
+
+	/** Project only closed Core-owned branch causes (updater reason or replaced outcome); reject untrusted values (#854). */
+	private static function activity_cause( mixed $value ): ?string {
+		return is_string( $value ) && ( null !== FailureReason::tryFrom( $value ) || DeploymentOutcome::is_valid_code( $value ) ) ? $value : null;
 	}
 
 	/** Project only closed Core-owned Activity reason codes; fail closed to 'Unknown'. */

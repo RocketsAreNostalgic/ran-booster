@@ -1702,6 +1702,212 @@ final class TroubleshootingViewTest extends TestCase {
 		}
 	}
 
+	public function test_activity_list_detail_and_notice_render_retry_at_and_bounded_cause_safely(): void {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Preserve the isolated request fixture.
+		$previous_get                            = $_GET;
+		$had_options                             = array_key_exists( 'ran_booster_activity_options', $GLOBALS );
+		$previous_options                        = $GLOBALS['ran_booster_activity_options'] ?? null;
+		$db                                      = new \RAN\Tests\Activity\ActivityConnection();
+		$journal                                 = new \RAN\Tests\Deployment\AttemptRepositoryDatabase();
+		$attempts                                = new \RAN\Deployment\DeploymentAttemptRepository( $journal, 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->createStub( \RAN\Storage\Database::class ) );
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
+		$presenter                               = new \RAN\Admin\DeploymentAdminPresenter( attempts: $attempts, activity_store: new \RAN\Activity\ActivityStore( $db ) );
+		$troubleshooting_base                    = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
+		$future                                  = time() + 600;
+		$past                                    = time() - 600;
+		$base_record                             = array(
+			'id'               => 1,
+			'correlation'      => str_repeat( 'a', 32 ),
+			'provenance'       => 'core',
+			'operation'        => 'update',
+			'subject_type'     => 'plugin',
+			'subject_identity' => 'example/main.php',
+			'adoption_token'   => 'gh:R_example:00000000-0000-4000-8000-000000000001',
+			'status'           => 'failed',
+			'reason'           => 'provider_rate_limited',
+			'sort_at'          => '2026-12-11 19:00:00',
+			'provider'         => 'gh',
+		);
+		$base_facts                              = array(
+			'deployment_attempt_id'          => 17,
+			'deployment_package_slug'        => 'example',
+			'deployment_source'              => 'manual',
+			'deployment_state'               => 'failed',
+			'deployment_outcome'             => 'provider_rate_limited',
+			'deployment_mutation_started_at' => null,
+		);
+
+		try {
+			// 1. Future retry_at renders <time data-ran-booster-rate-limit="GitHub"> in list, detail, retained detail, and failure notice.
+			$journal->rows       = array( self::attempt_row( 'provider_rate_limited' ) );
+			$rate_limit_record   = array_replace( $base_record, array( 'facts' => wp_json_encode( $base_facts + array( 'retry_at' => $future ) ) ) );
+			$_GET                = array();
+			$db->read_results    = array( array(), array(), array( $rate_limit_record ) );
+			$deployment_activity = $presenter->activity();
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+			$index = (string) ob_get_clean();
+
+			$_GET                = array(
+				'attempt'   => '17',
+				'reference' => str_repeat( 'a', 32 ),
+			);
+			$db->read_results    = array( array( $rate_limit_record ) );
+			$deployment_activity = $presenter->activity();
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/detail.php';
+			$detail = (string) ob_get_clean();
+
+			// Pruned attempt row falls back to retained detail and preserves <time> rendering.
+			$journal->rows       = array();
+			$db->read_results    = array( array( $rate_limit_record ) );
+			$deployment_activity = $presenter->activity();
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/detail.php';
+			$retained_detail = (string) ob_get_clean();
+
+			$db->read_results = array( array( $rate_limit_record ) );
+			$notice           = $presenter->deployment_failure( 'provider_rate_limited', str_repeat( 'a', 32 ), 'update-plugin' );
+			self::assertIsArray( $notice );
+			$expected_time_tag = '<time datetime="' . gmdate( 'Y-m-d\TH:i:s\Z', $future ) . '" data-ran-booster-rate-limit="GitHub">';
+			foreach ( array( $index, $detail, $retained_detail, $notice['message']['message'] ) as $html ) {
+				self::assertStringContainsString( $expected_time_tag, $html );
+				self::assertStringNotContainsString( '&lt;time', $html );
+				self::assertStringNotContainsString( '<dt>Cause</dt>', $html );
+			}
+
+			// 2. Passed retry_at cleanly omits <time> and restores the unchanged base sentence.
+			$journal->rows       = array( self::attempt_row( 'provider_rate_limited' ) );
+			$past_record         = array_replace( $base_record, array( 'facts' => wp_json_encode( $base_facts + array( 'retry_at' => $past ) ) ) );
+			$_GET                = array();
+			$db->read_results    = array( array(), array(), array( $past_record ) );
+			$deployment_activity = $presenter->activity();
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+			$past_index = (string) ob_get_clean();
+			self::assertStringContainsString( 'The Git provider rate limit was reached.', $past_index );
+			self::assertStringNotContainsString( 'data-ran-booster-rate-limit', $past_index );
+
+			// 3. Closed updater branch_reason renders as a <code> Cause row in list and detail; notice keeps the outcome sentence.
+			$journal->rows       = array( self::attempt_row( 'upgrader_failed' ) );
+			$reason_record       = array_replace(
+				$base_record,
+				array(
+					'reason' => 'upgrader_failed',
+					'facts'  => wp_json_encode(
+						array_replace(
+							$base_facts,
+							array(
+								'deployment_outcome' => 'upgrader_failed',
+								'branch_reason'      => 'core_wordpress_failed',
+							)
+						)
+					),
+				)
+			);
+			$_GET                = array();
+			$db->read_results    = array( array(), array(), array( $reason_record ) );
+			$deployment_activity = $presenter->activity();
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+			$reason_index = (string) ob_get_clean();
+
+			$_GET                = array(
+				'attempt'   => '17',
+				'reference' => str_repeat( 'a', 32 ),
+			);
+			$db->read_results    = array( array( $reason_record ) );
+			$deployment_activity = $presenter->activity();
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/detail.php';
+			$reason_detail = (string) ob_get_clean();
+			foreach ( array( $reason_index, $reason_detail ) as $html ) {
+				self::assertSame( 1, substr_count( $html, '<dt>Cause</dt><dd><code>core_wordpress_failed</code></dd>' ) );
+			}
+			$db->read_results = array( array( $reason_record ) );
+			$reason_notice    = $presenter->deployment_failure( 'upgrader_failed', str_repeat( 'a', 32 ), 'update-plugin' );
+			self::assertIsArray( $reason_notice );
+			self::assertStringContainsString( 'WordPress could not complete the package update', $reason_notice['message']['message'] );
+			self::assertStringNotContainsString( 'core_wordpress_failed', $reason_notice['message']['message'] );
+
+			// 4. Cleanup-replaced outcome renders the real outcome's existing sentence as Cause in list and detail.
+			$journal->rows       = array( self::attempt_row( 'archive_cleanup_failed' ) );
+			$replaced_record     = array_replace(
+				$base_record,
+				array(
+					'reason' => 'archive_cleanup_failed',
+					'facts'  => wp_json_encode(
+						array_replace(
+							$base_facts,
+							array(
+								'deployment_outcome' => 'archive_cleanup_failed',
+								'branch_reason'      => 'cleanup_also_failed',
+								'replaced_outcome'   => 'upgrader_failed',
+							)
+						)
+					),
+				)
+			);
+			$_GET                = array();
+			$db->read_results    = array( array(), array(), array( $replaced_record ) );
+			$deployment_activity = $presenter->activity();
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+			$replaced_index = (string) ob_get_clean();
+
+			$_GET                = array(
+				'attempt'   => '17',
+				'reference' => str_repeat( 'a', 32 ),
+			);
+			$db->read_results    = array( array( $replaced_record ) );
+			$deployment_activity = $presenter->activity();
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/detail.php';
+			$replaced_detail = (string) ob_get_clean();
+			foreach ( array( $replaced_index, $replaced_detail ) as $html ) {
+				self::assertStringContainsString( '<dt>Cause</dt><dd>WordPress could not complete the package update', $html );
+				self::assertStringNotContainsString( '<code>cleanup_also_failed</code>', $html );
+			}
+
+			// 5. Untrusted/sentinel cause or non-core provenance omits the Cause row and leaks nothing.
+			foreach ( array(
+				array(
+					'provenance' => 'provider',
+					'facts'      => wp_json_encode( array_replace( $base_facts, array( 'branch_reason' => 'core_wordpress_failed' ) ) ),
+				),
+				array(
+					'provenance' => 'core',
+					'facts'      => wp_json_encode(
+						array_replace(
+							$base_facts,
+							array(
+								'branch_reason'    => '<script>sentinel-canary</script>',
+								'replaced_outcome' => 'Authorization: Bearer secret-canary',
+							)
+						)
+					),
+				),
+			) as $untrusted ) {
+				$bad_record          = array_replace( $reason_record, $untrusted );
+				$_GET                = array();
+				$db->read_results    = array( array(), array(), array( $bad_record ) );
+				$deployment_activity = $presenter->activity();
+				ob_start();
+				require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+				$bad_html = (string) ob_get_clean();
+				self::assertStringNotContainsString( '<dt>Cause</dt>', $bad_html );
+				self::assertStringNotContainsString( 'canary', $bad_html );
+			}
+		} finally {
+			$_GET = $previous_get;
+			if ( $had_options ) {
+				$GLOBALS['ran_booster_activity_options'] = $previous_options;
+			} else {
+				unset( $GLOBALS['ran_booster_activity_options'] );
+			}
+		}
+	}
+
 	public function test_deployment_activity_shows_the_recorded_failure_reason(): void {
 		$attempt             = DeploymentAttempt::from_database(
 			array(

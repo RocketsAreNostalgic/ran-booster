@@ -1610,7 +1610,8 @@ class Booster {
 	}
 
 	/**
-	 * Load the small dismissal asset only when a background failure is visible.
+	 * Load the dismissal asset when a background failure notice is visible, plus
+	 * the shared rate-limit `<time>` script when the notice shows a live retry time.
 	 *
 	 * @param mixed $hook Unused screen identifier supplied by WordPress.
 	 */
@@ -1627,6 +1628,10 @@ class Booster {
 			\RAN\Admin\DeploymentAdminController::AJAX_ACTION,
 			\RAN\Admin\DeploymentAdminController::NONCE_ACTION
 		);
+		if ( $notice->shows_rate_limit_retry_time() ) {
+			$this->register_rate_limit_script();
+			wp_enqueue_script( 'ran-booster-rate-limit' );
+		}
 	}
 
 	/**

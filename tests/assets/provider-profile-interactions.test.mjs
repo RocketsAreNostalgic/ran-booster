@@ -187,7 +187,9 @@ test('credential secret visibility reveals only entered text and resets to maske
 	listeners.get('input')();
 	listeners.get('visibility:click')();
 	assert.equal(input.type, 'text');
-	assert.equal(attributes.get('aria-label'), 'Hide token');
+	assert.equal(attributes.get('aria-pressed'), 'true');
+	assert.equal(attributes.get('aria-label'), 'Show token');
+	assert.equal(attributes.get('title'), 'Hide token');
 	assert.equal(input.focusCount, 1);
 
 	const resetCredentialModal = loadFunction('resetCredentialModal', {

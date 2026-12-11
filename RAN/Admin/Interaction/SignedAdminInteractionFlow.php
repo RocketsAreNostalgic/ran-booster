@@ -6,6 +6,7 @@ namespace RAN\Admin\Interaction;
 
 use Closure;
 use InvalidArgumentException;
+use RAN\Admin\Component\NonceField;
 use RAN\Admin\Component\NoticeIcon;
 use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -110,13 +111,14 @@ final class SignedAdminInteractionFlow {
 				( $this->terminate )();
 			}
 
-			( $this->emit_status )( $this->status( $kind ) );
-			( $this->emit_header )( 'HX-Retarget', '#' . $request->error_region_id );
-			( $this->emit_header )( 'HX-Reselect', 'unset' );
-			( $this->emit_header )( 'HX-Reswap', 'outerHTML' );
-			$role_attr = 'ran-booster-swap-access-profile-error' === $request->error_region_id ? '' : ' role="alert"';
-			echo '<div id="' . esc_attr( $request->error_region_id ) . '" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"' . $role_attr . ' tabindex="-1"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary>' . esc_html( $message ) . '</p></div>' . NoticeIcon::markup( 'error' ) . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- NoticeIcon::markup() escapes its path data and $role_attr is a static literal; every other value is escaped here.
-			( $this->terminate )();
+			NonceField::respond_htmx_error(
+				$this->status( $kind ),
+				$message,
+				$request->error_region_id,
+				$this->emit_status,
+				$this->emit_header,
+				$this->terminate
+			);
 		}
 
 		( $this->redirect )( $this->signed_outcome_url( $request, $kind, $message, $lock ) );

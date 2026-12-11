@@ -4130,6 +4130,115 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		return $provider;
 	}
 
+	public function test_manual_setup_and_webhook_editor_htmx_failures_route_to_distinct_stable_error_regions_without_alert_role(): void {
+		$cases = array(
+			array(
+				'form_source' => 'manual_setup',
+				'region'      => ProviderProfileAdminController::MANUAL_WEBHOOK_ERROR_REGION,
+			),
+			array(
+				'form_source' => 'webhook_editor',
+				'region'      => 'ran-booster-webhook-profile-error',
+			),
+		);
+
+		foreach ( $cases as $case ) {
+			// 1. Signed HTMX validation failure retargets the form source's own stable error ID without role="alert".
+			$interaction                      = new CapturingProviderProfileInteraction();
+			$dispatcher                       = $this->dispatcher(
+				$this->createMock( Dashboard::class ),
+				$this->secrets,
+				$interaction,
+				new InMemoryPublicRepositoryLookupProfileStore()
+			);
+			$_SERVER['HTTP_HX_REQUEST']       = 'true';
+			$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
+			$_POST['ran_booster_interaction'] = array(
+				'operation' => 'core:save-webhook-profile',
+				'target'    => ProviderProfileAdminController::TARGET_KEY,
+			);
+			$submitted_request                = array(
+				'action'      => 'save-webhook-profile',
+				'form_source' => $case['form_source'],
+				'provider'    => 'fixture',
+				'label'       => '',
+				'scope'       => 'repository',
+				'target'      => 'acme/plugin',
+				'secret'      => str_repeat( 'a', 32 ),
+			);
+			$_POST['ran_booster']             = $submitted_request;
+
+			$fiber = new \Fiber( static fn () => $dispatcher->dispatch_post_requests() );
+			ob_start();
+			try {
+				$fiber->start();
+				$html = (string) ob_get_contents();
+			} finally {
+				ob_end_clean();
+			}
+			self::assertTrue( $fiber->isSuspended(), $case['form_source'] );
+			self::assertSame( 422, $interaction->status, $case['form_source'] );
+			self::assertSame( '#' . $case['region'], $interaction->retarget, $case['form_source'] );
+			self::assertStringContainsString( 'id="' . $case['region'] . '"', $html, $case['form_source'] );
+			self::assertStringContainsString( 'Enter a label for this credential.', $html, $case['form_source'] );
+			self::assertStringNotContainsString( 'role="alert"', $html, $case['form_source'] );
+
+			// 2. Expired HTMX nonce also targets the form source's own stable error ID without role="alert".
+			$expired_html = '';
+			$controller   = new class(
+				$this->createMock( Dashboard::class ),
+				$this->providers,
+				$this->secrets,
+				new ManagedPackageWebhookAuthorityResolver(
+					new class() extends PluginRepository { public function __construct() {} },
+					new class() extends ThemeRepository { public function __construct() {} }
+				),
+				$this->updater_lock,
+				new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_ran_booster_packages', $this->createStub( Database::class ) ),
+				new InMemoryPublicRepositoryLookupProfileStore(),
+				new InMemoryCredentialExpiryObservationStore(),
+				$interaction->facade()
+			) extends ProviderProfileAdminController {
+				public ?int $captured_status = null;
+				/** @var array<string, string> */
+				public array $captured_headers = array();
+
+				protected function emit_htmx_status( int $status ): void {
+					$this->captured_status = $status;
+				}
+
+				protected function emit_htmx_header( string $name, string $value ): void {
+					$this->captured_headers[ $name ] = $value;
+				}
+
+				protected function terminate_htmx_response(): never {
+					throw new \RuntimeException( 'EXPIRED_SENT' );
+				}
+			};
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Preserve fixture nonce before testing expired-nonce handling.
+			$previous_nonce    = $_POST['_wpnonce'] ?? null;
+			$_POST['_wpnonce'] = 'expired';
+			ob_start();
+			try {
+				$controller->manage_credential_profiles( $submitted_request );
+				self::fail( 'Expected expired HTMX nonce response.' );
+			} catch ( \RuntimeException $terminated ) {
+				self::assertSame( 'EXPIRED_SENT', $terminated->getMessage() );
+			} finally {
+				$expired_html = (string) ob_get_clean();
+				if ( null === $previous_nonce ) {
+					unset( $_POST['_wpnonce'] );
+				} else {
+					$_POST['_wpnonce'] = $previous_nonce;
+				}
+			}
+			self::assertSame( 422, $controller->captured_status, $case['form_source'] );
+			self::assertSame( '#' . $case['region'], $controller->captured_headers['HX-Retarget'] ?? null, $case['form_source'] );
+			self::assertStringContainsString( 'id="' . $case['region'] . '"', $expired_html, $case['form_source'] );
+			self::assertStringNotContainsString( 'role="alert"', $expired_html, $case['form_source'] );
+		}
+	}
+
 	private function dispatcher(
 		Dashboard $dashboard,
 		SecretsFile $secrets,

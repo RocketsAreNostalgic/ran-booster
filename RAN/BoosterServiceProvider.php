@@ -154,6 +154,12 @@ final class BoosterServiceProvider {
 		add_action(
 			'load-options.php',
 			static function (): void {
+				// WordPress wp-admin/options.php resolves action from $_REQUEST, not only $_POST['action'].
+				// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Matches wp-admin/options.php action routing before check_admin_referer() runs; exact literal comparison against 'update' only.
+				$is_settings_save = ( isset( $_REQUEST['action'] ) && is_string( $_REQUEST['action'] ) && 'update' === trim( $_REQUEST['action'] ) )
+					// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Fallback for isolated harnesses that populate $_POST without rebuilding $_REQUEST; exact literal comparison against 'update' only.
+					|| ( ! isset( $_REQUEST['action'] ) && isset( $_POST['action'] ) && is_string( $_POST['action'] ) && 'update' === trim( $_POST['action'] ) );
+
 				// Upgrade any legacy plain-base64 site key to its serialized array form before All Settings queries wp_options.
 				$upgraded = false;
 				try {
@@ -163,16 +169,46 @@ final class BoosterServiceProvider {
 					// Fail closed on All Settings GET listings without disrupting Settings API POST saves.
 					$upgraded = false;
 				}
-				if ( $upgraded ) {
+
+				if ( $is_settings_save ) {
+					// Exclude the site key from generic wp-admin/options.php saves (including stale All Settings forms opened before upgrade) while leaving unrelated options and SiteKeyStore's direct SQL untouched.
+					add_filter(
+						'allowed_options',
+						static function ( mixed $allowed_options ): mixed {
+							if ( ! is_array( $allowed_options ) ) {
+								return $allowed_options;
+							}
+							foreach ( $allowed_options as $group => $options ) {
+								if ( ! is_array( $options ) ) {
+									continue;
+								}
+								$allowed_options[ $group ] = array_values(
+									array_filter(
+										$options,
+										static fn ( mixed $option ): bool => ! is_string( $option ) || SiteKeyStore::OPTION_NAME !== trim( $option )
+									)
+								);
+							}
+
+							return $allowed_options;
+						},
+						PHP_INT_MAX
+					);
+					add_filter(
+						'pre_update_option_' . SiteKeyStore::OPTION_NAME,
+						static function ( mixed $value, mixed $old_value ): mixed {
+							unset( $value );
+
+							return $old_value;
+						},
+						PHP_INT_MAX,
+						2
+					);
+
 					return;
 				}
 
-				$method = isset( $_SERVER['REQUEST_METHOD'] ) && is_string( $_SERVER['REQUEST_METHOD'] )
-					? strtoupper( $_SERVER['REQUEST_METHOD'] )
-					: 'GET';
-				// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Read-only check distinguishes Settings API POST saves from the All Settings listing.
-				$is_settings_save = 'POST' === $method && isset( $_POST['action'] ) && 'update' === $_POST['action'];
-				if ( $is_settings_save ) {
+				if ( $upgraded ) {
 					return;
 				}
 

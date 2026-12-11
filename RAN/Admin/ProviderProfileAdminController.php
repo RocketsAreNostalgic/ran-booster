@@ -20,6 +20,7 @@ class ProviderProfileAdminController {
 	public const ROTATED_SECRET                = 'ran_booster_rotated_secret';
 	public const ROTATED_SECRET_NONCE          = 'ran_booster_rotated_secret_nonce';
 	public const DEFAULT_PUBLIC_REPLACEMENT    = ':default';
+	public const MANUAL_WEBHOOK_ERROR_REGION   = 'ran-booster-manual-webhook-profile-error';
 	private const STORAGE_UNAVAILABLE_FALLBACK = 'Encrypted credential storage is unavailable. Open Secure credential storage in Settings to set it up or repair it.';
 	private const PROFILE_ERROR_REGIONS        = array(
 		'save-access-profile'    => 'ran-booster-access-profile-error',
@@ -105,8 +106,9 @@ class ProviderProfileAdminController {
 	}
 	/** @param array<string, mixed> $request Untrusted request fields, validated before use. */
 	public function manage_credential_profiles( array $request ): void {
-		$action = is_string( $request['action'] ?? null ) ? $request['action'] : '';
-		$this->authorize( 'ran-booster-save-secrets', self::PROFILE_ERROR_REGIONS[ $action ] ?? null );
+		$action       = is_string( $request['action'] ?? null ) ? $request['action'] : '';
+		$error_region = $this->profile_error_region( $action, $request );
+		$this->authorize( 'ran-booster-save-secrets', $error_region );
 		$interaction_request = null;
 		$rotated_webhook     = null;
 		$saved_credential_id = null;
@@ -117,7 +119,7 @@ class ProviderProfileAdminController {
 		try {
 			$provider = $this->provider_code( $request );
 			if ( null !== $this->interaction ) {
-				$interaction_request = $this->interaction->provider_profile_request( $action, $provider->value );
+				$interaction_request = $this->interaction->provider_profile_request( $action, $provider->value, array(), $error_region );
 			}
 			if ( PackageMutationGuard::file_mods_disabled() ) {
 				BoosterLogger::log(
@@ -185,7 +187,7 @@ class ProviderProfileAdminController {
 			if ( null === $return_url ) {
 				if ( null !== $rotated_webhook && null !== $this->interaction ) {
 					// The success page names the repositories this secret's new value affects.
-					$interaction_request = $this->interaction->provider_profile_request( $action, $provider->value, self::rotation_args( $provider->value, $rotated_webhook ) );
+					$interaction_request = $this->interaction->provider_profile_request( $action, $provider->value, self::rotation_args( $provider->value, $rotated_webhook ), $error_region );
 				}
 				$this->complete_mutation( $message, $interaction_request );
 			}
@@ -1464,7 +1466,7 @@ class ProviderProfileAdminController {
 				$this->respond_to_htmx_error(
 					null !== $actionable_error ? 422 : 500,
 					$error,
-					self::PROFILE_ERROR_REGIONS[ $action ] ?? null
+					$this->profile_error_region( $action, $submitted_request )
 				);
 			}
 			return;
@@ -1617,19 +1619,24 @@ class ProviderProfileAdminController {
 		$this->terminate_htmx_response();
 	}
 
-	protected function respond_to_htmx_error( int $status, string $message, ?string $error_region_id = null ): never {
-		$this->emit_htmx_status( $status );
-		if ( is_string( $error_region_id ) && 1 === preg_match( '/\A[A-Za-z][A-Za-z0-9_-]*\z/D', $error_region_id ) ) {
-			$this->emit_htmx_header( 'HX-Retarget', '#' . $error_region_id );
-			$this->emit_htmx_header( 'HX-Reselect', 'unset' );
-			$this->emit_htmx_header( 'HX-Reswap', 'outerHTML' );
-			$role_attr = 'ran-booster-swap-access-profile-error' === $error_region_id ? '' : ' role="alert"';
-			echo '<div id="' . esc_attr( $error_region_id ) . '" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"' . $role_attr . ' tabindex="-1"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary>' . esc_html( $message ) . '</p></div>' . \RAN\Admin\Component\NoticeIcon::markup( 'error' ) . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- NoticeIcon::markup() escapes its path data and $role_attr is a static literal; every other value is escaped here.
-			$this->terminate_htmx_response();
+	/** @param array<string, mixed> $request Untrusted request fields. */
+	private function profile_error_region( string $action, array $request ): ?string {
+		if ( 'save-webhook-profile' === $action && 'manual_setup' === ( $request['form_source'] ?? null ) ) {
+			return self::MANUAL_WEBHOOK_ERROR_REGION;
 		}
 
-		$this->emit_htmx_header( 'HX-Reswap', 'none' );
-		$this->terminate_htmx_response();
+		return self::PROFILE_ERROR_REGIONS[ $action ] ?? null;
+	}
+
+	protected function respond_to_htmx_error( int $status, string $message, ?string $error_region_id = null ): never {
+		\RAN\Admin\Component\NonceField::respond_htmx_error(
+			$status,
+			$message,
+			$error_region_id,
+			$this->emit_htmx_status( ... ),
+			$this->emit_htmx_header( ... ),
+			$this->terminate_htmx_response( ... )
+		);
 	}
 	protected function emit_htmx_status( int $status ): void {
 		status_header( $status );

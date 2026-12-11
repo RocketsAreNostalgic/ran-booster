@@ -14,6 +14,13 @@ namespace RAN\Admin\Component;
  */
 final class NonceField {
 
+	/** Error regions whose swaps are announced via window.ranBoosterAnnounce instead of role="alert". */
+	private const JS_ANNOUNCED_ERROR_REGIONS = array(
+		'ran-booster-swap-access-profile-error',
+		'ran-booster-webhook-profile-error',
+		'ran-booster-manual-webhook-profile-error',
+	);
+
 	/** @var (\Closure(string, ?string): never)|null */
 	private static ?\Closure $htmx_expired_responder = null;
 
@@ -109,11 +116,9 @@ final class NonceField {
 	 * Emit a scoped HTMX refusal response that ran-booster-enhanced-mutations.js
 	 * displays via its server-message branch instead of the generic fallback.
 	 *
-	 * @param string                                $message         Translated refusal text.
-	 * @param string|null                           $error_region_id Explicit error-region element id, if known.
-	 * @param (callable(int): void)|null            $emit_status     Optional HTTP status emitter.
-	 * @param (callable(string, string): void)|null $emit_header     Optional HTTP header emitter.
-	 * @param (callable(): never)|null              $terminate       Optional request terminator.
+	 * @param (callable(int): void)|null            $emit_status
+	 * @param (callable(string, string): void)|null $emit_header
+	 * @param (callable(): never)|null              $terminate
 	 */
 	public static function respond_htmx_expired(
 		string $message,
@@ -126,8 +131,33 @@ final class NonceField {
 			( self::$htmx_expired_responder )( $message, $error_region_id );
 		}
 
-		$status_fn = $emit_status ?? static function ( int $status ): void {
-			status_header( $status );
+		self::respond_htmx_error(
+			422,
+			$message,
+			$error_region_id,
+			$emit_status,
+			$emit_header,
+			$terminate
+		);
+	}
+
+	/**
+	 * Emit a scoped HTMX error response with retarget headers and shared notice markup.
+	 *
+	 * @param (callable(int): void)|null            $emit_status
+	 * @param (callable(string, string): void)|null $emit_header
+	 * @param (callable(): never)|null              $terminate
+	 */
+	public static function respond_htmx_error(
+		int $status,
+		string $message,
+		?string $error_region_id = null,
+		?callable $emit_status = null,
+		?callable $emit_header = null,
+		?callable $terminate = null
+	): never {
+		$status_fn = $emit_status ?? static function ( int $code ): void {
+			status_header( $code );
 		};
 		$header_fn = $emit_header ?? static function ( string $name, string $value ): void {
 			header( $name . ': ' . $value );
@@ -136,12 +166,12 @@ final class NonceField {
 			exit;
 		};
 
-		$status_fn( 422 );
+		$status_fn( $status );
 		if ( is_string( $error_region_id ) && 1 === preg_match( '/\A[A-Za-z][A-Za-z0-9_-]*\z/D', $error_region_id ) ) {
 			$header_fn( 'HX-Retarget', '#' . $error_region_id );
 			$header_fn( 'HX-Reselect', 'unset' );
 			$header_fn( 'HX-Reswap', 'outerHTML' );
-			echo self::expired_notice_markup( $error_region_id, $message ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- expired_notice_markup() escapes every value.
+			echo self::scoped_error_notice_markup( $error_region_id, $message ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- scoped_error_notice_markup() escapes every value.
 			$end_fn();
 		}
 
@@ -149,7 +179,14 @@ final class NonceField {
 		$end_fn();
 	}
 
+	/** Build the escaped inline notice fragment for a retargeted HTMX error region. */
+	public static function scoped_error_notice_markup( string $error_region_id, string $message ): string {
+		$role_attr = in_array( $error_region_id, self::JS_ANNOUNCED_ERROR_REGIONS, true ) ? '' : ' role="alert"';
+
+		return '<div id="' . esc_attr( $error_region_id ) . '" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"' . $role_attr . ' tabindex="-1"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary>' . esc_html( $message ) . '</p></div>' . NoticeIcon::markup( 'error' ) . '</div>';
+	}
+
 	public static function expired_notice_markup( string $error_region_id, string $message ): string {
-		return '<div id="' . esc_attr( $error_region_id ) . '" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global" role="alert" tabindex="-1"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary>' . esc_html( $message ) . '</p></div>' . NoticeIcon::markup( 'error' ) . '</div>';
+		return self::scoped_error_notice_markup( $error_region_id, $message );
 	}
 }

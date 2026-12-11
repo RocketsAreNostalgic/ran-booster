@@ -322,9 +322,14 @@ function setupManualSetupFixture({
 	secretInput.ownerDocument = document;
 
 	const dialogCalls = [];
+	const announcements = [];
 	let currentDialogHandle = null;
 	const windowObj = {
 		document,
+		ranBoosterAnnounce(message, politeness = 'polite') {
+			announcements.push({ message, politeness });
+			return true;
+		},
 		crypto: {
 			getRandomValues(bytes) {
 				for (let i = 0; i < bytes.length; i++) {
@@ -405,6 +410,7 @@ function setupManualSetupFixture({
 		errorIndicator,
 		errorText,
 		dialogCalls,
+		announcements,
 		getDialogHandle: () => currentDialogHandle,
 	};
 }
@@ -651,6 +657,9 @@ test('Manual setup rejects short secrets on submit and keeps eye/copy disabled w
 	assert.equal(fixture.errorIndicator.hidden, false);
 	assert.equal(fixture.secretInput.getAttribute('aria-invalid'), 'true');
 	assert.match(fixture.errorText.textContent, /32 and 512/);
+	assert.equal(fixture.announcements.length, 1);
+	assert.equal(fixture.announcements[0].politeness, 'assertive');
+	assert.match(fixture.announcements[0].message, /32 and 512/);
 
 	// Typing into the secret input clears the shown field error.
 	fixture.secretInput.value = 'a'.repeat(32);
@@ -686,4 +695,35 @@ test('Inline manual setup preserves a server-rendered ValidityIndicator error on
 		fixture.secretInput.getAttribute('aria-describedby'),
 		'ran-booster-manual-webhook-secret-guidance'
 	);
+});
+
+test('Manual setup clears the current swapped error notice element after an HTMX outerHTML swap', () => {
+	const fixture = setupManualSetupFixture({
+		inline: false,
+		initialValue: 'saved:wh_1',
+	});
+
+	fixture.openButton.dispatchEvent({ type: 'click' });
+	fixture.select.value = '__replace__';
+	fixture.select.dispatchEvent({ type: 'change' });
+
+	// Simulate HTMX outerHTML replacing the original error region with a brand-new element.
+	const swappedRegion = createElement('div');
+	swappedRegion.id = 'ran-booster-manual-webhook-profile-error';
+	swappedRegion.hidden = false;
+	const swappedPrimary = createElement('p');
+	swappedPrimary.textContent =
+		'Choose a managed repository for this webhook secret.';
+	swappedRegion.querySelector = (sel) =>
+		sel === '[data-ran-booster-ui-notice-primary]' ? swappedPrimary : null;
+	const originalQuery = fixture.form.querySelector;
+	fixture.form.querySelector = (sel) =>
+		sel === '[data-ran-booster-admin-mutation-error]'
+			? swappedRegion
+			: originalQuery(sel);
+
+	// Closing the dialog resets Manual setup and must clear the swapped notice (not the detached initial element).
+	fixture.getDialogHandle().close();
+	assert.equal(swappedRegion.hidden, true);
+	assert.equal(swappedPrimary.textContent, '');
 });

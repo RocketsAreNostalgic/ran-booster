@@ -370,6 +370,7 @@ function createHarness({
 	replacementOptions = [],
 	storageSetupNote = false,
 	manualServerError = '',
+	withManualSetup = false,
 } = {}) {
 	const doc = new EventTarget();
 	doc.readyState = 'complete';
@@ -1069,7 +1070,12 @@ function createHarness({
 		: null;
 	const webhookError = el(
 		'div',
-		{ id: 'ran-booster-webhook-profile-error', hidden: true },
+		{
+			id: 'ran-booster-webhook-profile-error',
+			'data-ran-booster-admin-mutation-error': '',
+			tabindex: '-1',
+			hidden: true,
+		},
 		[
 			el('div', { 'data-ran-booster-ui-notice-content': '' }, [
 				el('p', { 'data-ran-booster-ui-notice-primary': '' }),
@@ -1227,7 +1233,9 @@ function createHarness({
 	let manualErrorPrimary = null;
 	let manualCloseButton = null;
 	let manualCancelButton = null;
-	if (manualServerError) {
+	let manualForm = null;
+	let manualSecretInput = null;
+	if (manualServerError || withManualSetup) {
 		manualOpenButton = el('button', {
 			type: 'button',
 			'data-ran-booster-manual-setup-open': '',
@@ -1241,11 +1249,10 @@ function createHarness({
 			'div',
 			{
 				id: 'ran-booster-manual-webhook-profile-error',
-				'data-fallback-error-id':
-					'ran-booster-manual-webhook-profile-error',
 				'data-ran-booster-admin-mutation-error': '',
-				role: 'alert',
-				hidden: false,
+				...(manualServerError ? { role: 'alert' } : {}),
+				tabindex: '-1',
+				hidden: !manualServerError,
 			},
 			[manualErrorPrimary]
 		);
@@ -1266,7 +1273,7 @@ function createHarness({
 				}),
 			]
 		);
-		const manualSecretInput = el('input', {
+		manualSecretInput = el('input', {
 			type: 'password',
 			name: 'ran_booster[secret]',
 			'data-webhook-secret-input': '',
@@ -1303,14 +1310,21 @@ function createHarness({
 				el('div', { 'data-ran-booster-manual-secret-actions': '' }),
 			]
 		);
-		const manualForm = el(
+		manualForm = el(
 			'form',
 			{
 				id: 'ran-booster-manual-webhook-secret-form',
 				'data-ran-booster-manual-secret-form': '',
+				'data-ran-booster-error-target':
+					'#ran-booster-manual-webhook-profile-error',
 			},
 			[
 				manualErrorRegion,
+				el('input', {
+					type: 'hidden',
+					name: 'ran_booster[form_source]',
+					value: 'manual_setup',
+				}),
 				el('input', {
 					type: 'hidden',
 					'data-ran-booster-manual-secret-id': '',
@@ -1484,6 +1498,8 @@ function createHarness({
 		webhookSecretError,
 		webhookGenerateButton,
 		manualOpenButton,
+		manualForm,
+		manualSecretInput,
 		manualErrorRegion,
 		manualErrorPrimary,
 		manualCloseButton,
@@ -2445,4 +2461,102 @@ test('Swap consumers dialog mounts in Dialog.Footer, validates target, announces
 		true,
 		'Cancel bound before HTMX swap must still close dialogs opened by triggers bound after HTMX swap'
 	);
+});
+
+test('submitting Manual setup, closing it while pending, and opening Edit secret keeps distinct error IDs and never routes errors or focus into Edit secret', () => {
+	const h = createHarness({
+		withDialogRuntime: true,
+		withManualSetup: true,
+	});
+
+	// Both webhook error slots start hidden without role="alert" so ranBoosterAnnounce speaks assertively.
+	assert.equal(h.webhookError.id, 'ran-booster-webhook-profile-error');
+	assert.equal(h.webhookError.getAttribute('role'), null);
+	assert.equal(
+		h.manualErrorRegion.id,
+		'ran-booster-manual-webhook-profile-error'
+	);
+	assert.equal(h.manualErrorRegion.getAttribute('role'), null);
+
+	// 1. Open Manual setup and submit a valid secret replacement (HTMX request is now in flight).
+	h.manualOpenButton.dispatchEvent(new Event('click', { cancelable: true }));
+	h.manualSecretInput.value = 's'.repeat(48);
+	const manualSubmit = new Event('submit', { cancelable: true });
+	h.manualForm.dispatchEvent(manualSubmit);
+	assert.equal(manualSubmit.defaultPrevented, false);
+	assert.equal(
+		h.manualErrorRegion.id,
+		'ran-booster-manual-webhook-profile-error',
+		'Submitting Manual setup must never claim #ran-booster-webhook-profile-error'
+	);
+	assert.equal(h.webhookError.id, 'ran-booster-webhook-profile-error');
+
+	// 2. Close Manual setup while its HTMX request is pending, then open Edit secret.
+	const manualRoot = h.renderRecord.mountedRoots.at(-1);
+	manualRoot.lastRootProps.onOpenChange(false);
+
+	h.webhookEditTrigger.dispatchEvent(
+		new Event('click', { cancelable: true })
+	);
+	h.webhookLabelInput.focus();
+	assert.equal(h.doc.activeElement, h.webhookLabelInput);
+	assert.equal(
+		h.manualErrorRegion.id,
+		'ran-booster-manual-webhook-profile-error',
+		'Opening Edit secret must never mutate Manual setup error ID'
+	);
+	assert.equal(
+		h.webhookError.id,
+		'ran-booster-webhook-profile-error',
+		'Edit secret keeps its own stable error ID'
+	);
+
+	// 3. Manual setup's pending 422 response arrives via HX-Retarget: #ran-booster-manual-webhook-profile-error (outerHTML).
+	const swappedManualPrimary = h.el('p', {
+		'data-ran-booster-ui-notice-primary': '',
+		text: 'Manual setup refusal.',
+	});
+	const swappedManualError = h.el(
+		'div',
+		{
+			id: 'ran-booster-manual-webhook-profile-error',
+			'data-ran-booster-admin-mutation-error': '',
+			tabindex: '-1',
+			hidden: false,
+		},
+		[swappedManualPrimary]
+	);
+	const targetById = h.doc.getElementById(
+		'ran-booster-manual-webhook-profile-error'
+	);
+	assert.equal(targetById, h.manualErrorRegion);
+	targetById.replaceWith(swappedManualError);
+
+	// Edit secret's own error region stays hidden & empty, and focus remains in Edit secret.
+	assert.equal(h.webhookError.hidden, true);
+	assert.equal(
+		h.webhookError.querySelector('[data-ran-booster-ui-notice-primary]')
+			.textContent,
+		''
+	);
+	assert.equal(h.doc.activeElement, h.webhookLabelInput);
+
+	// Edit secret client-side validation announces via ranBoosterAnnounce without role="alert".
+	h.announcements.length = 0;
+	h.webhookLabelInput.value = '';
+	const invalidEditSubmit = new Event('submit', { cancelable: true });
+	h.webhookForm.dispatchEvent(invalidEditSubmit);
+	assert.equal(invalidEditSubmit.defaultPrevented, true);
+	assert.deepEqual(h.announcements, [
+		{
+			text: 'Enter a label for this credential.',
+			politeness: 'assertive',
+		},
+	]);
+
+	// 4. Reopening and closing Manual setup looks up and clears the swapped notice element cleanly.
+	h.webhookCancel.dispatchEvent(new Event('click', { cancelable: true }));
+	h.manualOpenButton.dispatchEvent(new Event('click', { cancelable: true }));
+	assert.equal(swappedManualError.hidden, true);
+	assert.equal(swappedManualPrimary.textContent, '');
 });

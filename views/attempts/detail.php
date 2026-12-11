@@ -15,6 +15,7 @@ if ( ! defined( 'WPINC' ) ) {
 }
 
 $attempt                = $deployment_activity['detail'] ?? null;
+$detail_record          = is_array( $deployment_activity['detail_record'] ?? null ) ? $deployment_activity['detail_record'] : null;
 $unavailable            = true === ( $deployment_activity['unavailable'] ?? false );
 $later_verified_attempt = $deployment_activity['later_verified_attempt'] ?? null;
 $back_url               = $troubleshooting_base . '&panel=activity';
@@ -22,6 +23,8 @@ $back_url               = $troubleshooting_base . '&panel=activity';
 if ( $attempt instanceof DeploymentAttempt ) {
 	$item          = $attempt->safe_data();
 	$item['state'] = DeploymentOutcomeMessage::display_state( $item['state'], $item['outcome_code'] );
+} elseif ( null !== $detail_record ) {
+	$item = $detail_record;
 } else {
 	$item = array();
 }
@@ -49,7 +52,7 @@ $package_settings_label = 'theme' === $package_type
 	<h3><?php esc_html_e( 'Deployment activity details', 'ran-booster' ); ?></h3>
 	<?php if ( $unavailable ) { ?>
 		<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'Deployment activity is temporarily unavailable.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
-	<?php } elseif ( ! $attempt instanceof DeploymentAttempt ) { ?>
+	<?php } elseif ( ! $attempt instanceof DeploymentAttempt && null === $detail_record ) { ?>
 		<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'That deployment record was not found.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
 		<?php
 	} else {
@@ -122,7 +125,7 @@ $package_settings_label = 'theme' === $package_type
 				<div><dt><?php esc_html_e( 'Operator review', 'ran-booster' ); ?></dt><dd><?php printf( /* translators: 1: review date and time, 2: WordPress user ID. */ esc_html__( 'Resolved %1$s by user #%2$d', 'ran-booster' ), \RAN\Admin\PackageStatusProjection::site_time_html( (string) $item['resolved_at'] ), (int) $item['resolved_by'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?></dd></div>
 			<?php } ?>
 		</dl>
-		<?php if ( $attempt->requires_operator_resolution() ) { ?>
+		<?php if ( $attempt instanceof DeploymentAttempt && $attempt->requires_operator_resolution() ) { ?>
 			<form method="post" action="<?php echo esc_url( $package_settings_url ); ?>">
 				<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-resolve-needs-attention' ); ?>
 				<input type="hidden" name="ran_booster[action]" value="resolve-needs-attention">
@@ -142,7 +145,7 @@ $package_settings_label = 'theme' === $package_type
 				</button>
 			</form>
 		<?php } ?>
-		<?php if ( 'running' === $item['state'] ) { ?>
+		<?php if ( $attempt instanceof DeploymentAttempt && 'running' === $item['state'] ) { ?>
 			<form method="post" action="">
 				<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-reconcile-deployment-worker' ); ?>
 				<input type="hidden" name="ran_booster[action]" value="reconcile-deployment-worker">

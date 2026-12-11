@@ -120,6 +120,11 @@ final class ActivationRequirementsTest extends TestCase {
 					throw new \RuntimeException( 'Inventory read failed.' ); }
 				return array();
 			}
+
+			/** @return list<array{identifier:string,slug:string,provider:string,credential_id:?string,adoption_token:string}> */
+			public function unavailable_managed_adoption_records(): array {
+				return array();
+			}
 		};
 		$container = new CoreContainer();
 		$container->bind( \RAN\Activity\ActivityStore::class, new \RAN\Activity\ActivityStore( new \stdClass() ) );
@@ -148,6 +153,100 @@ final class ActivationRequirementsTest extends TestCase {
 		$activity->removed = false;
 		$booster->prune_activity();
 		self::assertSame( 23, $activity->prunes );
+	}
+
+	public function test_prune_activity_retains_deciding_outcomes_for_unavailable_managed_targets(): void {
+		$plugin_token = \RAN\AdoptionIdentity::create( 'gh', 'R_missing_plugin' );
+		$theme_token  = \RAN\AdoptionIdentity::create( 'bb', 'R_missing_theme' );
+		$activity     = new class() {
+			/** @var list<array<string, mixed>> */
+			public array $captured = array();
+
+			public function available(): bool {
+				return true;
+			}
+
+			/** @param list<array<string, mixed>> $contexts */
+			public function prune( array $contexts ): int {
+				$this->captured = $contexts;
+				return 0;
+			}
+		};
+		$plugins      = new class( $plugin_token ) {
+			public function __construct( private string $token ) {
+			}
+
+			/** @return array<string, \RAN\Package> */
+			public function all_deployment_plugins(): array {
+				return array();
+			}
+
+			/** @return list<array{identifier:string,slug:string,provider:string,credential_id:?string,adoption_token:string}> */
+			public function unavailable_managed_adoption_records(): array {
+				return array(
+					array(
+						'identifier'     => 'missing-plugin/missing-plugin.php',
+						'slug'           => 'missing-plugin',
+						'provider'       => 'gh',
+						'credential_id'  => 'profile_missing',
+						'adoption_token' => $this->token,
+					),
+				);
+			}
+		};
+		$themes       = new class( $theme_token ) {
+			public function __construct( private string $token ) {
+			}
+
+			/** @return array<string, \RAN\Package> */
+			public function all_deployment_themes(): array {
+				return array();
+			}
+
+			/** @return list<array{identifier:string,slug:string,provider:string,credential_id:?string,adoption_token:string}> */
+			public function unavailable_managed_adoption_records(): array {
+				return array(
+					array(
+						'identifier'     => 'missing-theme',
+						'slug'           => 'missing-theme',
+						'provider'       => 'bb',
+						'credential_id'  => null,
+						'adoption_token' => $this->token,
+					),
+				);
+			}
+		};
+		$container    = new CoreContainer();
+		$container->bind( \RAN\Activity\ActivityStore::class, new \RAN\Activity\ActivityStore( new \stdClass() ) );
+		$container->bind( \RAN\Activity\ActivityStore::class, $activity );
+		$container->bind( \RAN\Storage\PluginRepository::class, $plugins );
+		$container->bind( \RAN\Storage\ThemeRepository::class, $themes );
+
+		( new Booster( $container ) )->prune_activity();
+
+		self::assertSame(
+			array(
+				array(
+					'subject_type'     => 'plugin',
+					'subject_identity' => 'missing-plugin/missing-plugin.php',
+					'adoption_token'   => $plugin_token,
+					'context'          => '',
+					'purpose'          => null,
+					'provenance'       => 'core',
+					'actor'            => 0,
+				),
+				array(
+					'subject_type'     => 'theme',
+					'subject_identity' => 'missing-theme',
+					'adoption_token'   => $theme_token,
+					'context'          => '',
+					'purpose'          => null,
+					'provenance'       => 'core',
+					'actor'            => 0,
+				),
+			),
+			$activity->captured
+		);
 	}
 
 	/** @return list<array{bool, bool, string}> */

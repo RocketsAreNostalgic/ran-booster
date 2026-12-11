@@ -354,11 +354,13 @@ final class BoosterServiceProvider {
 		$container->bind( CredentialExpiryNotice::class, new CredentialExpiryNotice( $expiry_reminders, $provider_tab_links ) );
 		$container->bind( CredentialExpiryNoticeController::class, new CredentialExpiryNoticeController( $expiry_reminders ) );
 		$background_failure_monitor = new BackgroundDeploymentFailureMonitor(
-			$container->make( DeploymentAttemptRepository::class ),
+			$activity,
+			$container->make( PluginRepository::class ),
+			$container->make( ThemeRepository::class ),
 			$container->make( ProviderRegistry::class )
 		);
 		$container->bind( BackgroundDeploymentFailureMonitor::class, $background_failure_monitor );
-		$container->bind( BackgroundDeploymentFailureEmail::class, new BackgroundDeploymentFailureEmail() );
+		$container->bind( BackgroundDeploymentFailureEmail::class, new BackgroundDeploymentFailureEmail( $preferences ) );
 		$container->bind(
 			ManagedPluginFailureRows::class,
 			new ManagedPluginFailureRows(

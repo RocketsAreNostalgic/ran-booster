@@ -557,11 +557,11 @@ final class SettingsPageTest extends TestCase {
 		self::assertSame( 2.0, $xpath->evaluate( 'count(//*[@id="ran-booster-general-region"]/div[@data-ran-booster-ui-disclosure="settings-card" and @data-ran-booster-ui-disclosure-density="prominent"]/details[@data-ran-booster-ui-disclosure-fallback and @open]/div[contains(@class, "ran-booster-settings__card-body") and @data-ran-booster-ui-disclosure-content])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-general-region"]//*[@data-ran-booster-card or contains(@class, "ran-booster-panel")])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-general-region" and @data-ran-booster-card])' ) );
-		self::assertSame( 4.0, $xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope]/div[@data-ran-booster-ui-notice and @data-ran-booster-admin-mutation-error]/div[@data-ran-booster-ui-notice-content][p[@data-ran-booster-ui-notice-primary] and p[@data-ran-booster-ui-notice-detail]])' ) );
+		self::assertSame( 5.0, $xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope]/div[@data-ran-booster-ui-notice and @data-ran-booster-admin-mutation-error]/div[@data-ran-booster-ui-notice-content][p[@data-ran-booster-ui-notice-primary] and p[@data-ran-booster-ui-notice-detail]])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@data-ran-booster-ui-notice-mount])' ) );
 		// Each scope error host is a static public Notice: core's notice classes stay, the content host is the
 		// Notice description, and the decorative error icon follows it. Nothing announces through Notice.List.
-		self::assertSame( 4.0, $xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope]/div[@data-ran-booster-admin-mutation-error and @class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error"][count(*)=2]/*[1][self::div and @class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" and @data-ran-booster-ui-notice-content]/following-sibling::*[1][local-name()="svg" and @class="ran-wp-ui-notice__icon" and @aria-hidden="true" and @focusable="false"])' ) );
+		self::assertSame( 5.0, $xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope]/div[@data-ran-booster-admin-mutation-error and @class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error"][count(*)=2]/*[1][self::div and @class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" and @data-ran-booster-ui-notice-content]/following-sibling::*[1][local-name()="svg" and @class="ran-wp-ui-notice__icon" and @aria-hidden="true" and @focusable="false"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@data-wp-ui-notice-politeness or @data-wp-ui-notice-list])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="hide_github"]/div[not(@role) and not(@data-ran-booster-general-failed)]//p[@id="ran-booster-hide-github-error" and @data-ran-booster-ui-notice-field and @data-ran-booster-ui-notice-request-field and text()="Hide GitHub UI: Invalid selection."])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="hide_github"]//*[@role="alert"])' ) );
@@ -586,7 +586,7 @@ final class SettingsPageTest extends TestCase {
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//fieldset/div[@id="' . $help_id . '" and @class="notice notice-' . $expected[0] . ' inline ran-booster-settings__reason ran-wp-ui-notice ran-wp-ui-box-sizing is-' . $expected[0] . '" and @data-ran-booster-ui-notice and @data-ran-booster-ui-notice-intent="' . $expected[0] . '" and not(@role) and not(@aria-live)][count(*)=2]/*[1][self::div and @class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" and @data-ran-booster-ui-notice-content and p="' . $expected[1] . '"]/following-sibling::*[1][local-name()="svg" and @aria-hidden="true"])' ), $help_id );
 		}
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//input[@role="switch" and @aria-checked])' ) );
-		self::assertSame( 3.0, $xpath->evaluate( 'count(//span[@data-ran-booster-toggle-status and @data-ran-booster-badge and @data-ran-booster-badge-intent and @role="status" and contains(@class, "ran-wp-ui-badge") and not(*)])' ) );
+		self::assertSame( 4.0, $xpath->evaluate( 'count(//span[@data-ran-booster-toggle-status and @data-ran-booster-badge and @data-ran-booster-badge-intent and @role="status" and contains(@class, "ran-wp-ui-badge") and not(*)])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//span[@data-ran-booster-toggle-status]/span)' ) );
 		foreach ( array( 'ran-booster-hide-github', 'ran-booster-self-update-discovery' ) as $switch_id ) {
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//label[@id="' . $switch_id . '-label" and @for="' . $switch_id . '"]/following-sibling::div[contains(@class, "ran-booster-settings__switch-row")][1]/span[@data-ran-booster-ui-switch="general-preference"]/label[@data-ran-booster-ui-switch-fallback and not(@hidden)]/input[@id="' . $switch_id . '" and @aria-labelledby="' . $switch_id . '-label"])' ) );
@@ -914,16 +914,16 @@ final class SettingsPageTest extends TestCase {
 		// General preferences: open by default, summary from the group legends, no badge in the header.
 		$general = '//div[@id="ran-booster-general-heading"]';
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $general . '/details[@open]/summary[@aria-label="General preferences"]/span[@data-ran-booster-ui-disclosure-heading="h3"]/span[@class="ran-booster-troubleshooting__entry-title" and .="General preferences"])' ) );
-		self::assertSame( 'Appearance · Core updates · Branch sources', trim( (string) $xpath->evaluate( 'string(' . $general . '/details/summary//span[@class="ran-booster-troubleshooting__entry-description"])' ) ) );
+		self::assertSame( 'Appearance · Core updates · Branch sources · Notifications', trim( (string) $xpath->evaluate( 'string(' . $general . '/details/summary//span[@class="ran-booster-troubleshooting__entry-description"])' ) ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $general . '/details/summary//*[@data-ran-booster-ui-disclosure-meta or @data-ran-booster-badge])' ) );
 		$legends = array();
 		$count   = (int) $xpath->evaluate( 'count(' . $general . '//fieldset/legend)' );
 		for ( $index = 1; $index <= $count; ++$index ) {
 			$legends[] = trim( (string) $xpath->evaluate( 'string((' . $general . '//fieldset/legend)[' . $index . '])' ) );
 		}
-		self::assertSame( 'Appearance · Core updates · Branch sources', implode( ' · ', $legends ), 'The summary is built from the group legends.' );
+		self::assertSame( 'Appearance · Core updates · Branch sources · Notifications', implode( ' · ', $legends ), 'The summary is built from the group legends.' );
 		// Switch badges stay in the body next to their switches.
-		self::assertSame( 3.0, $xpath->evaluate( 'count(' . $general . '/details/div[@data-ran-booster-ui-disclosure-content]//span[@data-ran-booster-toggle-status])' ) );
+		self::assertSame( 4.0, $xpath->evaluate( 'count(' . $general . '/details/div[@data-ran-booster-ui-disclosure-content]//span[@data-ran-booster-toggle-status])' ) );
 
 		// History and download limits: open by default, summary from group legends, no badge.
 		$limits = '//div[@id="ran-booster-limits-heading"]';
@@ -1248,6 +1248,89 @@ final class SettingsPageTest extends TestCase {
 		self::assertSame( 2.0, $xpath_two->evaluate( 'count(//ul[@data-ran-booster-field-error-summary]/li/a)' ) );
 		self::assertSame( 1.0, $xpath_two->evaluate( 'count(//p[@id="ran-booster-history-rows-error" and not(@hidden)])' ) );
 		self::assertSame( 1.0, $xpath_two->evaluate( 'count(//p[@id="ran-booster-max-download-mib-error" and not(@hidden)])' ) );
+	}
+
+	public function test_deployment_failure_emails_switch_renders_on_by_default_and_saves_via_dispatcher(): void {
+		$switch = static fn ( bool $value, string $source = 'default' ): array => array(
+			'value'  => $value,
+			'source' => $source,
+			'locked' => false,
+			'error'  => null,
+		);
+		$xpath  = $this->general_view(
+			array(
+				'general_settings'   => array(
+					'hide_github'               => $switch( false ),
+					'self_update_discovery'     => $switch( true ),
+					'branch_sources'            => $switch( false ),
+					'deployment_failure_emails' => $switch( true ),
+					'history_rows'              => array(
+						'value'  => 2000,
+						'source' => 'default',
+						'locked' => false,
+						'error'  => null,
+					),
+					'history_days'              => array(
+						'value'  => 30,
+						'source' => 'default',
+						'locked' => false,
+						'error'  => null,
+					),
+					'max_download_bytes'        => array(
+						'value'  => 52428800,
+						'source' => 'default',
+						'locked' => false,
+						'error'  => null,
+					),
+				),
+				'general_tokens'     => array(
+					'deployment_failure_emails' => 'email-token',
+				),
+				'development_site'   => false,
+				'site_address'       => 'example.com',
+				'paused_counts'      => array(),
+				'general_scope'      => 'all',
+				'general_token'      => 'token',
+				'general_feedback'   => null,
+				'general_errors'     => array(),
+				'general_attempted'  => array(),
+				'github_visibility'  => array(
+					'eligible' => true,
+					'hidden'   => false,
+					'reason'   => 'eligible',
+				),
+				'core_update_status' => array(),
+				'check_available'    => false,
+				'native_update_url'  => null,
+			)
+		);
+		$form   = '//div[@id="ran-booster-general-deployment_failure_emails"]/form[@data-ran-booster-settings-scope="deployment_failure_emails"]';
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-general-heading"]' . $form . '/fieldset[@class="ran-booster-settings__group" and legend="Notifications"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form . '[input[@name="ran_booster[action]" and @value="save-general-settings"] and input[@name="ran_booster[scope]" and @value="deployment_failure_emails"] and input[@name="ran_booster[token]" and @value="email-token"] and fieldset/input[@type="hidden" and @name="ran_booster[preferences][deployment_failure_emails]" and @value="0"]])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form . '/fieldset/label[@id="ran-booster-deployment-failure-emails-label" and @for="ran-booster-deployment-failure-emails" and .="Deployment failure email notifications"]/following-sibling::div[1]/span[@data-ran-booster-ui-switch="general-preference"]/label[@data-ran-booster-ui-switch-fallback]/input[@id="ran-booster-deployment-failure-emails" and @type="checkbox" and @role="switch" and @name="ran_booster[preferences][deployment_failure_emails]" and @value="1" and @checked and not(@disabled) and @aria-describedby="ran-booster-deployment-failure-emails-help"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form . '//button[@id="ran-booster-save-deployment_failure_emails" and @type="submit" and @data-ran-booster-toggle-save and not(@disabled)])' ) );
+		self::assertSame( 'On', trim( (string) $xpath->evaluate( 'string(' . $form . '//span[@data-ran-booster-toggle-status])' ) ) );
+
+		// Dispatcher accepts the deployment_failure_emails scope with manage_options + nonce verification.
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$_POST['_wpnonce']          = wp_create_nonce( 'ran-booster-save-general-settings' );
+		$_POST['ran_booster']       = array(
+			'action'      => 'save-general-settings',
+			'scope'       => 'deployment_failure_emails',
+			'token'       => 'email-token',
+			'preferences' => array( 'deployment_failure_emails' => '0' ),
+		);
+		$dashboard                  = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::once() )->method( 'post_save_general_settings' )->willReturn( true );
+		try {
+			$this->dispatcher( $dashboard, true )->dispatch_post_requests();
+			self::fail( 'Enhanced response must terminate the request.' );
+		} catch ( SettingsEnhancedResponse $response ) {
+			self::assertTrue( $response->saved );
+		} finally {
+			unset( $_SERVER['HTTP_HX_REQUEST'], $_POST['_wpnonce'] );
+		}
+		self::assertSame( array( 'ran-booster-save-general-settings' ), $GLOBALS['ran_booster_test_nonce_checks'] );
 	}
 
 	public function test_enhanced_general_save_reports_only_full_success(): void {

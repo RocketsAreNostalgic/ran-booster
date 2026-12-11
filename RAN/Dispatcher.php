@@ -490,9 +490,10 @@ class Dispatcher {
 		if ( ! current_user_can( 'manage_options' ) || ( 'check-core-updates' === $action && ! current_user_can( 'update_plugins' ) ) ) {
 			wp_die( esc_html__( 'You cannot perform this Settings action.', 'ran-booster' ) );
 		}
-		$nonce_action = 'save-general-settings' === $action ? 'ran-booster-save-general-settings' : 'ran-booster-check-core-updates';
+		$nonce_action   = 'save-general-settings' === $action ? 'ran-booster-save-general-settings' : 'ran-booster-check-core-updates';
+		$allowed_scopes = array( 'hide_github', 'self_update_discovery', 'numeric', 'branch_sources', 'deployment_failure_emails' );
 		if ( 'save-general-settings' === $action ) {
-			$requested_scope = is_string( $request['scope'] ?? null ) && in_array( $request['scope'], array( 'hide_github', 'self_update_discovery', 'numeric', 'branch_sources' ), true )
+			$requested_scope = is_string( $request['scope'] ?? null ) && in_array( $request['scope'], $allowed_scopes, true )
 				? $request['scope']
 				: 'all';
 			\RAN\Admin\Component\NonceField::assert_htmx_nonce(
@@ -512,7 +513,7 @@ class Dispatcher {
 		check_admin_referer( $nonce_action );
 		$keys = 'save-general-settings' === $action ? array( 'action', 'token', 'preferences' ) : array( 'action' );
 		if ( 'save-general-settings' === $action && array_key_exists( 'scope', $request ) ) {
-			if ( ! is_string( $request['scope'] ) || ! in_array( $request['scope'], array( 'hide_github', 'self_update_discovery', 'numeric', 'branch_sources' ), true ) ) {
+			if ( ! is_string( $request['scope'] ) || ! in_array( $request['scope'], $allowed_scopes, true ) ) {
 				wp_die( esc_html__( 'Invalid Settings request. Reload Settings and try again.', 'ran-booster' ) );
 			}
 			$keys[] = 'scope';

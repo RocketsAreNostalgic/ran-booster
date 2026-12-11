@@ -5210,6 +5210,121 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'panel=diagnostics', $html );
 	}
 
+	public function test_activity_detail_renders_retained_activity_after_attempt_journal_pruning(): void {
+		require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
+		require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Preserve the isolated request fixture.
+		$previous_get         = $_GET;
+		$previous_options     = $GLOBALS['ran_booster_activity_options'] ?? null;
+		$reference            = str_repeat( 'c', 32 );
+		$journal              = new \RAN\Tests\Deployment\AttemptRepositoryDatabase();
+		$attempts             = new \RAN\Deployment\DeploymentAttemptRepository( $journal, 'wp_ran_booster_deployment_attempts' );
+		$db                   = new \RAN\Tests\Activity\ActivityConnection();
+		$presenter            = new \RAN\Admin\DeploymentAdminPresenter( attempts: $attempts, activity_store: new \RAN\Activity\ActivityStore( $db ) );
+		$retained_record      = (object) array(
+			'id'               => 51,
+			'correlation'      => $reference,
+			'sort_at'          => '2026-09-01 10:00:05',
+			'started_at'       => '2026-09-01 10:00:00',
+			'completed_at'     => '2026-09-01 10:00:05',
+			'provider'         => 'gh',
+			'subject_type'     => 'plugin',
+			'subject_identity' => 'pruned-plugin/pruned-plugin.php',
+			'adoption_token'   => 'gh:R_pruned:00000000-0000-4000-8000-000000000001',
+			'context'          => '',
+			'context_key'      => hash( 'sha256', "plugin\0pruned-plugin/pruned-plugin.php\0gh:R_pruned:00000000-0000-4000-8000-000000000001\0" ),
+			'operation'        => 'update',
+			'purpose'          => null,
+			'provenance'       => 'core',
+			'actor'            => 0,
+			'status'           => 'failed',
+			'stage'            => 'completed',
+			'reason'           => 'provider_credential_rejected',
+			'message'          => '',
+			'remediation'      => '',
+			'facts'            => (string) wp_json_encode(
+				array(
+					'deployment_attempt_id'          => 88,
+					'deployment_package_slug'        => 'pruned-plugin',
+					'deployment_source'              => 'webhook',
+					'deployment_state'               => 'failed',
+					'deployment_requested_ref'       => 'main',
+					'deployment_resolved_ref'        => 'deadbeef',
+					'deployment_mutation_started_at' => null,
+					'deployment_finished_at'         => '2026-09-01 10:00:05',
+					'deployment_outcome'             => 'provider_credential_rejected',
+					'deployment_resolved_at'         => null,
+					'deployment_resolved_by'         => null,
+				)
+			),
+			'effect'           => 'none',
+		);
+		$troubleshooting_base = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
+
+		try {
+			$GLOBALS['ran_booster_activity_options'] = array(
+				\RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION,
+			);
+			$_GET                                    = array(
+				'attempt'   => '88',
+				'reference' => $reference,
+			);
+			$db->read_results                        = array( array( $retained_record ) );
+			$deployment_activity                     = $presenter->activity();
+
+			self::assertSame( 'detail', $deployment_activity['mode'] );
+			self::assertNull( $deployment_activity['detail'] ?? null );
+			self::assertIsArray( $deployment_activity['detail_record'] ?? null );
+			self::assertSame( 'pruned-plugin', $deployment_activity['detail_record']['package_slug'] );
+
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/detail.php';
+			$html = (string) ob_get_clean();
+
+			self::assertStringNotContainsString( 'That deployment record was not found.', $html );
+			self::assertStringContainsString( 'The Git provider rejected the selected credential. Replace or update it.', $html );
+			self::assertStringContainsString( 'pruned-plugin', $html );
+			self::assertStringContainsString( $reference, $html );
+			self::assertStringContainsString( 'Repository webhook', $html );
+			self::assertStringContainsString( '<code>deadbeef</code>', $html );
+			self::assertStringNotContainsString( 'ran-booster-resolve-needs-attention', $html );
+			self::assertStringNotContainsString( 'ran-booster-reconcile-deployment-worker', $html );
+
+			// A mismatched attempt ID must not disclose the retained Activity record.
+			$_GET                = array(
+				'attempt'   => '89',
+				'reference' => $reference,
+			);
+			$db->read_results    = array( array( $retained_record ) );
+			$deployment_activity = $presenter->activity();
+			self::assertArrayNotHasKey( 'detail_record', $deployment_activity );
+			self::assertFalse( $deployment_activity['unavailable'] );
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/detail.php';
+			self::assertStringContainsString( 'That deployment record was not found.', (string) ob_get_clean() );
+
+			// When the journal row is absent and Activity is unavailable, report unavailability rather than not found.
+			$_GET                = array(
+				'attempt'   => '88',
+				'reference' => $reference,
+			);
+			$db->read_results    = array( false );
+			$deployment_activity = $presenter->activity();
+			self::assertTrue( $deployment_activity['unavailable'] );
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/attempts/detail.php';
+			self::assertStringContainsString( 'Deployment activity is temporarily unavailable.', (string) ob_get_clean() );
+		} finally {
+			$_GET = $previous_get;
+			if ( null === $previous_options ) {
+				unset( $GLOBALS['ran_booster_activity_options'] );
+			} else {
+				$GLOBALS['ran_booster_activity_options'] = $previous_options;
+			}
+		}
+	}
+
 	private function assert_flat_profile_layout( string $html ): void {
 		$document        = new \DOMDocument();
 		$previous_errors = libxml_use_internal_errors( true );

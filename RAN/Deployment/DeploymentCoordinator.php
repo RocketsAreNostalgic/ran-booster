@@ -325,16 +325,17 @@ class DeploymentCoordinator {
 			throw DeploymentStorageFailure::inconsistent();
 		}
 
-		$installed = null;
+		$installed  = null;
+		$unattended = 'reinstall' === $trigger || 'webhook' === $attempt->safe_data()['source'];
 		// The finished log and failure notification come before any ran_booster_activity_recorded listener.
 		$outcome = ActivityStore::announce_after(
-			function () use ( $attempt, &$installed, $connect_ready, &$resolved_ref ): DeploymentOutcome {
+			function () use ( $attempt, &$installed, $connect_ready, &$resolved_ref, $unattended ): DeploymentOutcome {
 				try {
-					return $this->run_attempt( $attempt, $installed, $connect_ready, $resolved_ref );
+					return $this->run_attempt( $attempt, $installed, $connect_ready, $resolved_ref, $unattended );
 				} catch ( Throwable $failure ) {
 					$installed    = null;
 					$resolved_ref = null;
-					return $this->settle_after_throw( $attempt, $failure );
+					return $this->settle_after_throw( $attempt, $failure, $unattended );
 				}
 			}
 		);
@@ -361,7 +362,7 @@ class DeploymentCoordinator {
 	 * confirmed-stopped transition applies. A row already terminal keeps the
 	 * original failure; an unwritable row stays running and is reported as such.
 	 */
-	private function settle_after_throw( DeploymentAttempt $attempt, Throwable $failure ): DeploymentOutcome {
+	private function settle_after_throw( DeploymentAttempt $attempt, Throwable $failure, bool $unattended = false ): DeploymentOutcome {
 		$context = $attempt->log_context() + array(
 			'correlation_id' => $attempt->get_correlation_id(),
 			'step'           => 'execute_running',
@@ -392,7 +393,7 @@ class DeploymentCoordinator {
 			throw $failure;
 		}
 
-		return $this->finished_outcome( $settled );
+		return $this->finished_outcome( $settled, $unattended );
 	}
 
 	/**
@@ -401,7 +402,7 @@ class DeploymentCoordinator {
 	 * @param array{identifier:string,version:string,previous_version:?string,commit:?string}|null $installed Set after a deployed outcome.
 	 * @param (\Closure(Package): bool)|null $connect_ready
 	 */
-	private function run_attempt( DeploymentAttempt $attempt, ?array &$installed, ?\Closure $connect_ready = null, ?string &$resolved_ref = null ): DeploymentOutcome {
+	private function run_attempt( DeploymentAttempt $attempt, ?array &$installed, ?\Closure $connect_ready = null, ?string &$resolved_ref = null, bool $unattended = false ): DeploymentOutcome {
 		$context = $attempt->log_context();
 		BoosterLogger::log( 'deployment execution started', $context + array( 'step' => 'execute_running' ) );
 		$host = new AdmittedBranchHostAdapter(
@@ -421,7 +422,7 @@ class DeploymentCoordinator {
 			$declaration = $host->declaration();
 		} catch ( AdmittedBranchStageFailure $failure ) {
 			$host->finish( $failure->outcome_code );
-			return $this->finished_outcome( $host->terminal_attempt() );
+			return $this->finished_outcome( $host->terminal_attempt(), $unattended );
 		}
 
 		$updater      = BranchUpdater::for_admitted_attempt( $declaration, $host, $host, $host, $host, $host );
@@ -443,7 +444,7 @@ class DeploymentCoordinator {
 			);
 		$code         = $deployment->deploy();
 		$terminal     = $host->terminal_attempt();
-		$outcome      = $this->finished_outcome( $terminal );
+		$outcome      = $this->finished_outcome( $terminal, $unattended );
 		$terminal_ref = $terminal->safe_data()['resolved_ref'];
 		$resolved_ref = is_string( $terminal_ref ) && '' !== $terminal_ref ? $terminal_ref : null;
 		if ( ! hash_equals( $code, $outcome->get_code() ) ) {
@@ -456,7 +457,7 @@ class DeploymentCoordinator {
 		return $outcome;
 	}
 
-	private function finished_outcome( DeploymentAttempt $finished ): DeploymentOutcome {
+	private function finished_outcome( DeploymentAttempt $finished, bool $unattended = false ): DeploymentOutcome {
 		if ( ! $finished->get_state()->is_terminal() ) {
 			throw DeploymentStorageFailure::inconsistent();
 		}
@@ -470,7 +471,7 @@ class DeploymentCoordinator {
 		);
 		$data = $finished->safe_data();
 		if ( null !== $this->failure_notifier
-			&& 'webhook' === $data['source']
+			&& ( $unattended || 'webhook' === $data['source'] )
 			&& in_array( $finished->get_state(), array( DeploymentState::FAILED, DeploymentState::NEEDS_ATTENTION ), true )
 		) {
 			try {

@@ -1263,6 +1263,18 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertStringContainsString( "reason NOT IN ('lock_unavailable','policy_blocked','provider_rate_limited','provider_selection_changed','source_paused','stale_event')", $query );
 		self::assertStringContainsString( "status = 'succeeded' AND reason = 'deployed'", $query );
 		self::assertStringContainsString( 'completed_at IS NOT NULL', $query );
+		self::assertSame( 1800, ActivityStore::STUCK_RUNNING_SECONDS );
+		self::assertStringContainsString( "deployment_state = 'running' AND deployment_resolved_at IS NULL AND completed_at IS NULL AND sort_at <=", $query );
+
+		$this->connection->read_results = array(
+			array(
+				$row( 2, 'incomplete', '{"deployment_state":"running","deployment_resolved_at":null}' ),
+				$row( 2, 'succeeded', '{"deployment_state":"succeeded"}' ),
+			),
+		);
+		$stuck                          = $this->store->decisive_update_outcomes( $packages );
+		self::assertTrue( $stuck['available'] );
+		self::assertSame( 'needs_review', $stuck['outcomes'][2]['state'] );
 
 		$this->connection->read_results = array( false );
 		self::assertFalse( $this->store->decisive_update_outcomes( $packages )['available'] );
@@ -1271,6 +1283,55 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		$GLOBALS['ran_booster_activity_options'] = array();
 		self::assertFalse( $this->store->decisive_update_outcomes( $packages )['available'] );
 		self::assertCount( $queries, $this->connection->queries );
+	}
+
+	public function test_stuck_running_threshold_measures_from_running_claim_not_queue_admission(): void {
+		$correlation = str_repeat( 'c', 32 );
+
+		$this->connection->queries  = array();
+		$this->connection->prepared = array();
+		self::assertTrue(
+			$this->store->progress_by_correlation(
+				$correlation,
+				'deployment.running',
+				facts: array(
+					'deployment_attempt_id' => 7,
+					'deployment_state'      => 'running',
+				)
+			)
+		);
+		$running_sql = (string) end( $this->connection->queries );
+		$case_pos    = strpos( $running_sql, "sort_at = CASE WHEN deployment_state = 'queued' THEN %s ELSE sort_at END" );
+		$state_pos   = strpos( $running_sql, 'deployment_state = %s' );
+		self::assertIsInt( $case_pos );
+		self::assertIsInt( $state_pos );
+		self::assertLessThan( $state_pos, $case_pos, 'sort_at CASE WHEN must evaluate before deployment_state is overwritten.' );
+
+		$this->connection->queries = array();
+		self::assertTrue(
+			$this->store->progress_by_correlation(
+				$correlation,
+				'deployment.queued',
+				facts: array(
+					'deployment_attempt_id' => 7,
+					'deployment_state'      => 'queued',
+				)
+			)
+		);
+		self::assertStringNotContainsString( 'sort_at = CASE WHEN', (string) end( $this->connection->queries ) );
+
+		// Queued at 10:00 and claimed at 10:39: sort_at is 10:39, so at 10:40 it is NOT stuck, and at 11:10 it IS stuck.
+		$queued_at        = strtotime( '2026-12-11 10:00:00 UTC' );
+		$claimed_at       = strtotime( '2026-12-11 10:39:00 UTC' );
+		$one_minute_later = strtotime( '2026-12-11 10:40:00 UTC' );
+		$past_threshold   = strtotime( '2026-12-11 11:10:00 UTC' );
+		self::assertIsInt( $queued_at );
+		self::assertIsInt( $claimed_at );
+		self::assertIsInt( $one_minute_later );
+		self::assertIsInt( $past_threshold );
+		self::assertLessThanOrEqual( $one_minute_later - ActivityStore::STUCK_RUNNING_SECONDS, $queued_at );
+		self::assertGreaterThan( $one_minute_later - ActivityStore::STUCK_RUNNING_SECONDS, $claimed_at );
+		self::assertLessThanOrEqual( $past_threshold - ActivityStore::STUCK_RUNNING_SECONDS, $claimed_at );
 	}
 
 	public function test_prune_keeps_the_deciding_deployment_of_a_current_adoption(): void {

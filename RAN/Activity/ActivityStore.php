@@ -30,6 +30,8 @@ final class ActivityStore {
 	public const TABLE_SUFFIX   = 'ran_booster_activity';
 	/** Seconds before a repeated background skip of the same kind is recorded again. */
 	public const SKIPPED_HEARTBEAT = 86400;
+	/** Seconds before an unfinished running deployment reads as needing review (#849). */
+	public const STUCK_RUNNING_SECONDS = 1800;
 	/** Credentials embedded in a URL, or a credential word followed by a value: refused in any stored text fact. */
 	public const SECRET_SHAPE = CredentialShapedRef::SECRET_SHAPE;
 	/** A vendor token prefix, a Bitbucket token prefix or a run of 32 or more hex digits: refused in each stored name. */
@@ -39,7 +41,7 @@ final class ActivityStore {
 	public const ADDON_REPORT_REASONS = array( 'addon.source_tables_missing', 'addon.source_schema_unsupported', 'addon.source_read_failed' );
 	private const PURPOSES            = array( 'branch.check', 'release.check', 'workflow.assessment', self::ADDON_REPORT_PURPOSE );
 	/** Failed deployment reasons that neither show nor clear a failed update. */
-	private const UPDATE_REFUSALS    = array( 'lock_unavailable', 'policy_blocked', 'provider_rate_limited', 'provider_selection_changed', 'source_paused', 'stale_event' );
+	public const UPDATE_REFUSALS     = array( 'lock_unavailable', 'policy_blocked', 'provider_rate_limited', 'provider_selection_changed', 'source_paused', 'stale_event' );
 	private const DEPLOYMENT_STATES  = array( 'queued', 'running', 'succeeded', 'failed', 'needs_attention' );
 	private const BASE_COLUMNS       = array( 'id', 'correlation', 'sort_at', 'started_at', 'completed_at', 'provider', 'subject_type', 'subject_identity', 'adoption_token', 'context', 'context_key', 'operation', 'purpose', 'provenance', 'actor', 'status', 'stage', 'reason', 'message', 'remediation', 'facts', 'effect' );
 	private const PROJECTION_COLUMNS = array(
@@ -391,15 +393,22 @@ final class ActivityStore {
 		}
 		// A deployment needing attention has finished; record that once, on the clock complete() uses. Only the
 		// write that sets the time changed a row without one, so a repeat, even within that second, is told apart.
+		// A queued deployment transitioning to running stamps sort_at once so stuck-run age excludes queue wait.
 		[ $projection_sql, $projection_args ] = $this->projection_assignments( $facts );
 		$now                                  = gmdate( 'Y-m-d H:i:s' );
-		$set                                  = "UPDATE {$this->table} SET stage = %s, message = %s, facts = %s";
+		$is_running                           = 'running' === ( $facts['deployment_state'] ?? null );
+		$set                                  = $is_running
+			? "UPDATE {$this->table} SET stage = %s, message = %s, facts = %s, sort_at = CASE WHEN deployment_state = 'queued' THEN %s ELSE sort_at END"
+			: "UPDATE {$this->table} SET stage = %s, message = %s, facts = %s";
+		$base_args                            = $is_running
+			? array( $code, $message, $encoded, $now )
+			: array( $code, $message, $encoded );
 		$where                                = "WHERE correlation = %s AND status = 'incomplete'";
 		$finished                             = 'needs_attention' === ( $facts['deployment_state'] ?? null )
-			? $this->query( $this->prepare( "$set, completed_at = %s, $projection_sql $where AND completed_at IS NULL", ...array_merge( array( $code, $message, $encoded, $now ), $projection_args, array( $correlation ) ) ) )
+			? $this->query( $this->prepare( "$set, completed_at = %s, $projection_sql $where AND completed_at IS NULL", ...array_merge( $base_args, array( $now ), $projection_args, array( $correlation ) ) ) )
 			: 0;
 		$result                               = 0 === $finished
-			? $this->query( $this->prepare( "$set, $projection_sql $where", ...array_merge( array( $code, $message, $encoded ), $projection_args, array( $correlation ) ) ) )
+			? $this->query( $this->prepare( "$set, $projection_sql $where", ...array_merge( $base_args, $projection_args, array( $correlation ) ) ) )
 			: $finished;
 		// This stage is the stored outcome of a deployment, whose row stays incomplete; only its first write announces.
 		if ( 1 === $finished && 'deployment.needs_attention' === $code ) {
@@ -986,8 +995,9 @@ final class ActivityStore {
 
 	/**
 	 * The one reading of each managed package's update state for its current adoption: an unresolved
-	 * deployment needs review; otherwise the newest decisive outcome by completion time decides failed or clear.
-	 * Unavailable storage is never an all-clear.
+	 * deployment or a running deployment older than STUCK_RUNNING_SECONDS needs review; otherwise the
+	 * newest decisive outcome by completion time decides failed or clear. Unavailable storage is never
+	 * an all-clear.
 	 *
 	 * @param list<array{subject_type:string,subject_identity:string,adoption_token:string}> $packages
 	 * @return array{available:bool,outcomes:list<array{state:'needs_review'|'failed'|'clear',record:?Record}>}
@@ -1016,8 +1026,11 @@ final class ActivityStore {
 				'record' => null,
 			);
 		}
+		$stuck = $this->prepare( 'sort_at <= %s', gmdate( 'Y-m-d H:i:s', time() - self::STUCK_RUNNING_SECONDS ) );
 		$scope = array() === $keys ? '0 = 1' : $this->prepare( 'context_key IN (' . implode( ',', array_fill( 0, count( $keys ), '%s' ) ) . ')', ...$keys );
-		$rows  = ! $this->available() || null === $scope ? null : $this->rows( "SELECT * FROM {$this->table} WHERE id IN (" . $this->decisive_ids_sql( $scope ) . ") OR ($scope AND purpose IS NULL AND deployment_attempt_id IS NOT NULL AND deployment_state = 'needs_attention' AND deployment_resolved_at IS NULL) ORDER BY id DESC" );
+		$rows  = ! $this->available() || null === $scope || null === $stuck
+			? null
+			: $this->rows( "SELECT * FROM {$this->table} WHERE id IN (" . $this->decisive_ids_sql( $scope ) . ") OR ($scope AND purpose IS NULL AND deployment_attempt_id IS NOT NULL AND deployment_state = 'needs_attention' AND deployment_resolved_at IS NULL) OR ($scope AND purpose IS NULL AND deployment_attempt_id IS NOT NULL AND deployment_state = 'running' AND deployment_resolved_at IS NULL AND completed_at IS NULL AND $stuck) ORDER BY id DESC" );
 		if ( null === $rows ) {
 			return $unavailable;
 		}

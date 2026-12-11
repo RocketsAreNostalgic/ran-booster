@@ -136,6 +136,47 @@ abstract class AbstractPackageRepository {
 		return array_values( $records );
 	}
 
+	/**
+	 * Return persisted managed-package identities whose WordPress target is absent or unreadable,
+	 * including their adoption token and credential profile so failure notices still surface.
+	 *
+	 * @return list<array{identifier:string,slug:string,provider:string,credential_id:?string,adoption_token:string}>
+	 */
+	public function unavailable_managed_adoption_records(): array {
+		$rows    = $this->package_rows();
+		$records = array();
+
+		foreach ( $rows as $row ) {
+			$identifier = $this->string_from_row( $row, 'package' );
+			if ( '' === trim( $identifier ) || isset( $records[ $identifier ] ) || $this->package_exists( $identifier ) ) {
+				continue;
+			}
+			$token = $this->string_from_row( $row, 'adoption_token' );
+			if ( '' === trim( $token ) ) {
+				continue;
+			}
+			try {
+				AdoptionIdentity::parse( $token );
+			} catch ( InvalidArgumentException ) {
+				continue;
+			}
+			$credential             = trim( $this->string_from_row( $row, 'credential_id' ) );
+			$slug                   = PackageDirectory::installed_slug(
+				1 === $this->package_type() ? 'plugin' : 'theme',
+				$identifier
+			);
+			$records[ $identifier ] = array(
+				'identifier'     => $identifier,
+				'slug'           => $slug,
+				'provider'       => $this->string_from_row( $row, 'provider' ),
+				'credential_id'  => '' !== $credential ? $credential : null,
+				'adoption_token' => $token,
+			);
+		}
+
+		return array_values( $records );
+	}
+
 	/** @return array{id:string,package:string,type:int,adoption_token:string,source:string,digest:string} */
 	public function recovery_record( string $identifier ): array {
 		$storage = $this->require_recovery_storage();

@@ -999,7 +999,7 @@ class Dashboard {
 		$scope                          = $request['scope'] ?? 'all';
 		$this->general_failed_scope     = is_string( $scope ) ? $scope : 'all';
 		$this->general_save_level_error = false;
-		if ( ! is_array( $values ) || ! is_string( $token ) || ! is_string( $scope ) || ! in_array( $scope, array( 'all', 'hide_github', 'self_update_discovery', 'numeric', 'branch_sources' ), true ) || null === $this->github_visibility ) {
+		if ( ! is_array( $values ) || ! is_string( $token ) || ! is_string( $scope ) || ! in_array( $scope, array( 'all', 'hide_github', 'self_update_discovery', 'numeric', 'branch_sources', 'deployment_failure_emails' ), true ) || null === $this->github_visibility ) {
 			$this->general_save_level_error = true;
 			$this->general_feedback         = __( 'Settings could not be saved. Reload the page and try again.', 'ran-booster' );
 			$this->log_general_save( 'save_settings', 'invalid_request' );

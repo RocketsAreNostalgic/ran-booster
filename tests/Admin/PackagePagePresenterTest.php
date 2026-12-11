@@ -236,7 +236,7 @@ final class PackagePagePresenterTest extends TestCase {
 		$alt_theme_dir = $base . '/alt-themes';
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Emulate the WordPress-owned path in a separate process.
 		define( 'WP_PLUGIN_DIR', $plugin_root );
-		$GLOBALS['ran_booster_presenter_theme_roots'] = array(
+		$GLOBALS['ran_booster_credential_usage_theme_roots'] = array(
 			''          => $theme_root,
 			'bzr-theme' => $alt_theme_dir,
 		);
@@ -278,7 +278,7 @@ final class PackagePagePresenterTest extends TestCase {
 			self::assertFalse( PackagePagePresenter::theme()->edit( $theme( 'group/child' ), array(), null, 'branch' )['package_working_copy'] );
 			self::assertFalse( PackagePagePresenter::theme()->edit( $theme( 'clean-theme' ), array(), null, 'branch' )['package_working_copy'] );
 		} finally {
-			unset( $GLOBALS['ran_booster_presenter_theme_roots'] );
+			unset( $GLOBALS['ran_booster_credential_usage_theme_roots'] );
 			foreach ( array( $plugin_root . '/git-plugin/.git', $plugin_root . '/git-plugin', $plugin_root . '/svn-plugin/.svn', $plugin_root . '/svn-plugin', $plugin_root . '/hello/.git', $plugin_root . '/hello', $plugin_root . '/nested/.git', $plugin_root . '/nested', $plugin_root . '/clean-plugin', $plugin_root, $theme_root . '/hg-theme/.hg', $theme_root . '/hg-theme', $theme_root . '/group/child/.git', $theme_root . '/group/child', $theme_root . '/group', $theme_root . '/clean-theme', $theme_root, $alt_theme_dir . '/bzr-theme/.bzr', $alt_theme_dir . '/bzr-theme', $alt_theme_dir, $base ) as $dir ) {
 				if ( is_dir( $dir ) ) {
 					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Disposable test directory cleanup.
@@ -354,16 +354,4 @@ final class PackagePagePresenterTest extends TestCase {
 			$_GET = array();
 		}
 	}
-}
-
-// phpcs:ignore Universal.Namespaces.OneDeclarationPerFile.MultipleFound -- The presenter's WordPress function double stays with its target-folder tests.
-namespace RAN\Admin;
-
-// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed -- This bounded WordPress double supplies per-stylesheet theme roots for the presenter.
-function get_theme_root( string $stylesheet = '' ): string {
-	if ( isset( $GLOBALS['ran_booster_presenter_theme_roots'] ) && is_array( $GLOBALS['ran_booster_presenter_theme_roots'] ) ) {
-		return (string) ( $GLOBALS['ran_booster_presenter_theme_roots'][ $stylesheet ] ?? ( $GLOBALS['ran_booster_presenter_theme_roots'][''] ?? '' ) );
-	}
-
-	return function_exists( 'get_theme_root' ) ? (string) ( new \ReflectionFunction( 'get_theme_root' ) )->invoke( $stylesheet ) : '';
 }

@@ -757,6 +757,57 @@ final class BulkPackageActionServiceTest extends TestCase {
 		self::assertCount( 1, $coordinator->targets );
 	}
 
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_queue_update_skips_working_copy_packages_without_queuing_attempts(): void {
+		$root = sys_get_temp_dir() . '/ran-booster-bulk-wc-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable plugin root for working-copy bulk test.
+		mkdir( $root . '/working/.git', 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable clean plugin directory.
+		mkdir( $root . '/clean', 0700, true );
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated process defines WP_PLUGIN_DIR for working-copy probe test.
+		define( 'WP_PLUGIN_DIR', $root );
+
+		try {
+			$working = BulkActionPackage::make( 'working/working.php', 'fixture' );
+			$clean   = BulkActionPackage::make( 'clean/clean.php', 'fixture' );
+			$plugins = new BulkActionPluginRepository(
+				array(
+					'working/working.php' => $working,
+					'clean/clean.php'     => $clean,
+				)
+			);
+			$coord   = new BulkActionCoordinator();
+
+			$result = $this->service( $plugins, true, $coord )->execute(
+				self::action(
+					'plugin',
+					array(
+						'bulk_action' => 'queue-update',
+						'identifiers' => array(
+							'working/working.php',
+							'clean/clean.php',
+						),
+					)
+				)
+			);
+
+			self::assertSame( 1, $result->queued );
+			self::assertSame( array( 'working_copy' => 1 ), $result->skipped_by_reason );
+			self::assertCount( 1, $coord->targets );
+			self::assertSame( 'clean', $coord->targets[0]['request']->package_slug );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable working-copy fixture directories.
+			rmdir( $root . '/working/.git' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable working-copy fixture directories.
+			rmdir( $root . '/working' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable clean fixture directory.
+			rmdir( $root . '/clean' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable plugin root.
+			rmdir( $root );
+		}
+	}
+
 	public function test_mutating_actions_use_the_updater_lock_while_queued_updates_do_not(): void {
 		$policy_package = BulkActionPackage::make( 'policy/policy.php', 'fixture' );
 		$active_package = BulkActionPackage::make( 'active/active.php', 'fixture' );

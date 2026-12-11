@@ -70,12 +70,32 @@ final class PackageIndexWorkingCopyBadgeTest extends TestCase {
 			'Manual: use Reinstall when you\'re ready.',
 			trim( (string) $xpath->evaluate( 'string((' . $rows . ')[3]//p[contains(@class, "ran-booster-package-row__status-line")][1])' ) )
 		);
+
+		$reason = PackagePagePresenter::working_copy_disabled_reason();
+		foreach ( array( 1, 2 ) as $working_row ) {
+			self::assertSame(
+				'0',
+				(string) $xpath->evaluate( 'string((' . $rows . ')[' . $working_row . ']//input[@data-ran-booster-package-checkbox]/@data-ran-booster-branch-reinstall-eligible)' )
+			);
+			self::assertSame(
+				1.0,
+				$xpath->evaluate( 'count((' . $rows . ')[' . $working_row . ']//button[@data-ran-booster-update-button][@disabled][@aria-disabled="true"][@data-update-can-run="0"][@title="' . $reason . '"])' )
+			);
+		}
+		self::assertSame(
+			'1',
+			(string) $xpath->evaluate( 'string((' . $rows . ')[3]//input[@data-ran-booster-package-checkbox]/@data-ran-booster-branch-reinstall-eligible)' )
+		);
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count((' . $rows . ')[3]//button[@data-ran-booster-update-button][not(@disabled)][@aria-disabled="false"][@data-update-can-run="1"])' )
+		);
 	}
 
 	public function test_working_copy_badge_renders_on_package_edit_heading_only_for_a_working_copy(): void {
-		$package                   = $this->plugin( 'working/working.php', 'Working Plugin' );
-		$package_view              = PackagePagePresenter::plugin();
-		$package_provider_settings = array(
+		$package                          = $this->plugin( 'working/working.php', 'Working Plugin' );
+		$package_view                     = PackagePagePresenter::plugin();
+		$package_provider_settings        = array(
 			'default_provider' => 'gh',
 			'providers'        => array(
 				array(
@@ -93,7 +113,10 @@ final class PackageIndexWorkingCopyBadgeTest extends TestCase {
 				),
 			),
 		);
-		$package_source            = $package_view->get_source_choice_defaults( 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=working/working.php' );
+		$package_source                   = $package_view->get_source_choice_defaults( 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=working/working.php' );
+		$development_environment_detected = true;
+		$repository_branch_check_args     = array( 'check' => '1' );
+		$reason                           = PackagePagePresenter::working_copy_disabled_reason();
 
 		foreach ( array( true, false ) as $package_working_copy ) {
 			ob_start();
@@ -115,6 +138,28 @@ final class PackageIndexWorkingCopyBadgeTest extends TestCase {
 				$xpath->evaluate( 'count(' . $heading . '/following-sibling::*[contains(@class, "ran-wp-ui-badge") and contains(@class, "is-medium-intent") and normalize-space()="Working copy"])' )
 			);
 			self::assertSame( $package_working_copy ? 1 : 0, substr_count( $html, 'Working copy' ) );
+
+			// No-JS working-copy state: one visible reason line, disabled Reinstall, enabled Check now, hidden local-edits warning, unchanged Updates select.
+			self::assertSame(
+				$package_working_copy ? 1.0 : 0.0,
+				$xpath->evaluate( 'count(//p[@id="ran-booster-working-copy-reason"][@data-ran-booster-working-copy-reason][normalize-space()="' . $reason . '"])' )
+			);
+			self::assertSame(
+				$package_working_copy ? 1.0 : 0.0,
+				$xpath->evaluate( 'count(//button[@data-ran-booster-settings-reinstall][@disabled][@aria-disabled="true"][@aria-describedby="ran-booster-working-copy-reason"][@data-ran-booster-working-copy="1"][@data-ran-booster-reinstall-capable="0"])' )
+			);
+			self::assertSame(
+				1.0,
+				$xpath->evaluate( 'count(//button[@id="ran-booster-branch-readiness-check"][not(@disabled)])' )
+			);
+			self::assertSame(
+				$package_working_copy ? 0.0 : 1.0,
+				$xpath->evaluate( 'count(//*[@data-ran-booster-local-development-warning])' )
+			);
+			self::assertSame(
+				1.0,
+				$xpath->evaluate( 'count(//select[@id="ran-booster-deployment-policy"][not(@disabled)]/option[@value="manual"][@selected])' )
+			);
 		}
 	}
 

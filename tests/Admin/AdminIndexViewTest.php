@@ -209,7 +209,7 @@ final class AdminIndexViewTest extends TestCase {
 		self::assertMatchesRegularExpression( '~data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info">\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Nice, looks like you’re building the next big thing\.</div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>~', $overview );
 		self::assertStringContainsString( 'data-ran-booster-notice-state="local-development-onboarding-v1"', $overview );
 		self::assertStringNotContainsString( 'Local development detected', $overview );
-		self::assertStringContainsString( '<p>This is a local site, so Push-to-Deploy from your Git provider can’t reach it. Manual installs and release updates still work. Be sure to turn updates off for anything you’re editing, so Booster doesn’t overwrite your changes.</p>', $overview );
+		self::assertStringContainsString( '<p>This is a local site, so Push-to-Deploy from your Git provider can’t reach it. Manual installs and release updates still work. Booster never overwrites a folder under version control. Set Updates to Disabled for other packages you edit.</p>', $overview );
 		self::assertMatchesRegularExpression( '~<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>\s*<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="https://example\.test/wp-admin/admin\.php\?page=ran-booster&amp;tab=documentation#ran-booster-file-protection">Learn about local development</a>\s*</div>~', $overview );
 		self::assertStringNotContainsString( '<p><strong>Nice, looks like you’re building the next big thing.</strong>', $overview );
 		// The onboarding slot sits below the Welcome band and above Get started.

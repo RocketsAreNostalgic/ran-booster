@@ -73,16 +73,26 @@ $replacement_describedby = '' !== $replacement_error
 			<?php
 		}
 		if ( array() !== $confirm_action['packages'] ) {
-			// Append package type and identifier only when display names collide in this list.
+			// Append package type and identifier only when normalized rendered display names collide in this list.
 			$package_labels = array();
 			$package_keys   = array();
 			$package_counts = array();
 			foreach ( $confirm_action['packages'] as $package_index => $package_usage ) {
-				$label                            = is_string( $package_usage['display_name'] ?? null ) && '' !== trim( $package_usage['display_name'] )
-					? trim( $package_usage['display_name'] )
-					: $package_usage['identifier'];
-				$collapsed                        = preg_replace( '/\s+/u', ' ', trim( $label ) );
-				$key                              = is_string( $collapsed ) ? $collapsed : trim( $label );
+				$raw_label = is_string( $package_usage['display_name'] ?? null ) ? $package_usage['display_name'] : '';
+				$trimmed   = preg_replace( '/^\s+|\s+$/u', '', $raw_label );
+				$label     = is_string( $trimmed ) ? $trimmed : trim( $raw_label );
+				if ( '' === $label ) {
+					$label = $package_usage['identifier'];
+				}
+				$rendered  = html_entity_decode( esc_html( $label ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+				$collapsed = preg_replace( '/\s+/u', ' ', $rendered );
+				$key       = is_string( $collapsed ) ? trim( $collapsed ) : trim( $rendered );
+				if ( class_exists( \Normalizer::class ) ) {
+					$nfc = \Normalizer::normalize( $key, \Normalizer::FORM_C );
+					if ( is_string( $nfc ) ) {
+						$key = $nfc;
+					}
+				}
 				$key                              = function_exists( 'mb_strtolower' ) ? mb_strtolower( $key, 'UTF-8' ) : strtolower( $key );
 				$package_labels[ $package_index ] = $label;
 				$package_keys[ $package_index ]   = $key;
@@ -92,7 +102,7 @@ $replacement_describedby = '' !== $replacement_error
 				if ( 1 >= $package_counts[ $package_keys[ $package_index ] ] || '' === $package_usage['identifier'] ) {
 					continue;
 				}
-				$package_type                     = trim( $package_usage['type'] );
+				$package_type                     = is_string( $package_usage['type'] ?? null ) ? trim( $package_usage['type'] ) : '';
 				$package_type_label               = $package_type_labels[ $package_type ] ?? ucfirst( $package_type );
 				$package_labels[ $package_index ] = '' !== $package_type_label
 					? sprintf(

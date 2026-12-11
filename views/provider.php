@@ -134,9 +134,9 @@ $render_credential_package_item = static function ( array $package_usage ): void
 	<span><?php echo esc_html( $display_name ); ?><?php echo empty( $package_usage['installed'] ) ? ' ' . esc_html__( '(not installed)', 'ran-booster' ) : ''; ?></span>
 	<?php
 };
-/*
+/**
  * Append package type and identifier only when two or more confirmation items
- * share the same case- and whitespace-normalized display name in the list.
+ * share the same normalized rendered display name in the list.
  *
  * @param array<int|string, mixed> $packages
  * @return array<int|string, string>
@@ -149,12 +149,22 @@ $confirm_package_labels    = static function ( array $packages ) use ( $package_
 		if ( ! is_array( $package_usage ) ) {
 			continue;
 		}
-		$identifier       = is_string( $package_usage['identifier'] ?? null ) ? $package_usage['identifier'] : '';
-		$label            = is_string( $package_usage['display_name'] ?? null ) && '' !== trim( $package_usage['display_name'] )
-			? trim( $package_usage['display_name'] )
-			: $identifier;
-		$collapsed        = preg_replace( '/\s+/u', ' ', trim( $label ) );
-		$key              = is_string( $collapsed ) ? $collapsed : trim( $label );
+		$identifier = is_string( $package_usage['identifier'] ?? null ) ? $package_usage['identifier'] : '';
+		$raw_label  = is_string( $package_usage['display_name'] ?? null ) ? $package_usage['display_name'] : '';
+		$trimmed    = preg_replace( '/^\s+|\s+$/u', '', $raw_label );
+		$label      = is_string( $trimmed ) ? $trimmed : trim( $raw_label );
+		if ( '' === $label ) {
+			$label = $identifier;
+		}
+		$rendered  = html_entity_decode( esc_html( $label ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$collapsed = preg_replace( '/\s+/u', ' ', $rendered );
+		$key       = is_string( $collapsed ) ? trim( $collapsed ) : trim( $rendered );
+		if ( class_exists( \Normalizer::class ) ) {
+			$nfc = \Normalizer::normalize( $key, \Normalizer::FORM_C );
+			if ( is_string( $nfc ) ) {
+				$key = $nfc;
+			}
+		}
 		$key              = function_exists( 'mb_strtolower' ) ? mb_strtolower( $key, 'UTF-8' ) : strtolower( $key );
 		$labels[ $index ] = $label;
 		$keys[ $index ]   = $key;

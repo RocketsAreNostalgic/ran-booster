@@ -388,6 +388,339 @@ final class ProviderCredentialDeleteViewTest extends TestCase {
 		self::assertSame( $expected, $this->extract_package_items( $this->render_native_confirm( $packages, $localized_labels ) ) );
 	}
 
+	public function test_unicode_whitespace_padded_names_are_trimmed_and_disambiguated(): void {
+		$packages = array(
+			array(
+				'type'         => 'plugin',
+				'identifier'   => 'nbsp-plugin/nbsp.php',
+				'display_name' => "\u{00A0}Demo Package\u{2003}",
+				'installed'    => true,
+				'edit_url'     => 'admin.php?page=ran-booster-plugins&package=nbsp-plugin%2Fnbsp.php',
+			),
+			array(
+				'type'         => 'theme',
+				'identifier'   => 'nbsp-theme',
+				'display_name' => 'Demo Package',
+				'installed'    => true,
+				'edit_url'     => 'admin.php?page=ran-booster-themes&package=nbsp-theme',
+			),
+			array(
+				'type'         => 'plugin',
+				'identifier'   => 'alpha/alpha.php',
+				'display_name' => 'blank-theme',
+				'installed'    => true,
+				'edit_url'     => 'admin.php?page=ran-booster-plugins&package=alpha%2Falpha.php',
+			),
+			array(
+				'type'         => 'theme',
+				'identifier'   => 'blank-theme',
+				'display_name' => "\u{00A0}\u{2003}",
+				'installed'    => false,
+				'edit_url'     => null,
+			),
+		);
+
+		$expected = array(
+			array(
+				'tag'  => 'a',
+				'text' => 'Demo Package (Plugin: nbsp-plugin/nbsp.php)',
+				'href' => 'admin.php?page=ran-booster-plugins&package=nbsp-plugin%2Fnbsp.php',
+			),
+			array(
+				'tag'  => 'a',
+				'text' => 'Demo Package (Theme: nbsp-theme)',
+				'href' => 'admin.php?page=ran-booster-themes&package=nbsp-theme',
+			),
+			array(
+				'tag'  => 'a',
+				'text' => 'blank-theme (Plugin: alpha/alpha.php)',
+				'href' => 'admin.php?page=ran-booster-plugins&package=alpha%2Falpha.php',
+			),
+			array(
+				'tag'  => 'span',
+				'text' => 'blank-theme (Theme: blank-theme) (not installed)',
+				'href' => null,
+			),
+		);
+
+		self::assertSame( $expected, $this->extract_package_items( $this->render_enhanced_usage_list( $packages ) ) );
+		self::assertSame( $expected, $this->extract_package_items( $this->render_native_confirm( $packages ) ) );
+	}
+
+	public function test_entity_equivalent_and_composed_decomposed_names_are_disambiguated_under_wordpress_esc_html(): void {
+		$packages = array(
+			array(
+				'type'         => 'plugin',
+				'identifier'   => 'acme-plugin/acme.php',
+				'display_name' => 'Acme & Co',
+				'installed'    => true,
+				'edit_url'     => 'admin.php?page=ran-booster-plugins&package=acme-plugin%2Facme.php',
+			),
+			array(
+				'type'         => 'theme',
+				'identifier'   => 'acme-theme',
+				'display_name' => 'Acme &amp; Co',
+				'installed'    => true,
+				'edit_url'     => 'admin.php?page=ran-booster-themes&package=acme-theme',
+			),
+			array(
+				'type'         => 'plugin',
+				'identifier'   => 'cafe-plugin/cafe.php',
+				'display_name' => "Caf\u{00E9}",
+				'installed'    => true,
+				'edit_url'     => 'admin.php?page=ran-booster-plugins&package=cafe-plugin%2Fcafe.php',
+			),
+			array(
+				'type'         => 'theme',
+				'identifier'   => 'cafe-theme',
+				'display_name' => "Cafe\u{0301}",
+				'installed'    => true,
+				'edit_url'     => 'admin.php?page=ran-booster-themes&package=cafe-theme',
+			),
+			array(
+				'type'         => 'plugin',
+				'identifier'   => 'nbsp-plugin/nbsp.php',
+				'display_name' => "\u{00A0}Unicode Space\u{2003}",
+				'installed'    => true,
+				'edit_url'     => 'admin.php?page=ran-booster-plugins&package=nbsp-plugin%2Fnbsp.php',
+			),
+			array(
+				'type'         => 'theme',
+				'identifier'   => 'nbsp-theme',
+				'display_name' => 'Unicode&nbsp;Space',
+				'installed'    => true,
+				'edit_url'     => 'admin.php?page=ran-booster-themes&package=nbsp-theme',
+			),
+			array(
+				'type'         => 'plugin',
+				'identifier'   => 'unique/unique.php',
+				'display_name' => 'Unique &amp; Safe',
+				'installed'    => true,
+				'edit_url'     => 'admin.php?page=ran-booster-plugins&package=unique%2Funique.php',
+			),
+		);
+
+		$probe = <<<'PHP'
+<?php
+declare(strict_types=1);
+
+$repo_root = $argv[1];
+$packages  = json_decode( $argv[2], true, 16, JSON_THROW_ON_ERROR );
+
+require_once $repo_root . '/vendor/autoload.php';
+
+// Real WordPress esc_html() calls _wp_specialchars(..., ENT_QUOTES, false, false) with double_encode = false.
+function esc_html( mixed $value ): string {
+	return htmlspecialchars( (string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', false );
+}
+
+// Mirror ext-intl's Normalizer::FORM_C when the local CLI lacks ext-intl so composed/decomposed parity runs everywhere.
+if ( ! class_exists( Normalizer::class ) ) {
+	final class Normalizer {
+		public const FORM_C = 4;
+
+		public static function normalize( string $input, int $form = self::FORM_C ): string|false {
+			if ( self::FORM_C !== $form ) {
+				return $input;
+			}
+
+			return str_replace( array( "e\u{0301}", "E\u{0301}" ), array( "\u{00E9}", "\u{00C9}" ), $input );
+		}
+	}
+}
+
+require_once $repo_root . '/tests/Support/WordPressTestStubs.php';
+
+$presenter = new \RAN\Admin\ProviderSettingsPresenter(
+	new \RAN\RepositoryProvider\ProviderRegistry(),
+	new \RAN\Secrets\SecretsFile(),
+	new \RAN\Storage\CredentialUsageReader()
+);
+$data      = array(
+	'provider'                     => array(
+		'code'             => 'gh',
+		'label'            => 'GitHub',
+		'owner_label'      => 'Owner',
+		'credential_kinds' => array(
+			array(
+				'code'               => 'token',
+				'label'              => 'Token',
+				'secret_label'       => 'Token',
+				'secret_placeholder' => '',
+				'fields'             => array(),
+			),
+		),
+		'webhook_scopes'   => array(),
+		'webhook_setup'    => null,
+		'capabilities'     => array(
+			'credentials' => true,
+			'webhooks'    => false,
+		),
+	),
+	'credential_profiles'          => array(
+		array(
+			'id'                    => 'profile_one',
+			'label'                 => 'Profile one',
+			'kind'                  => 'token',
+			'configuration'         => array(),
+			'configured'            => true,
+			'source'                => 'file',
+			'editable'              => true,
+			'public_lookup_default' => false,
+			'usage'                 => array(
+				'available' => true,
+				'total'     => count( $packages ),
+				'packages'  => $packages,
+			),
+		),
+	),
+	'webhook_profiles'             => array(),
+	'managed_webhook_repositories' => array(),
+	'provider_repositories'        => array(),
+	'public_lookup_profile'        => null,
+	'secrets_storage_unavailable'  => false,
+	'storage_setup_on_save'        => false,
+	'webhook_assistance_readiness' => null,
+	'provider_view'                => 'credentials',
+	'provider_list_state'          => array(
+		'search'   => '',
+		'kind'     => '',
+		'scope'    => '',
+		'status'   => '',
+		'orderby'  => 'name',
+		'order'    => 'asc',
+		'paged'    => 1,
+		'per_page' => 20,
+	),
+);
+
+$view_data = array_merge(
+	$data,
+	$presenter->build_profile_list_projection( $data ),
+	( new \RAN\Admin\ProviderRepositoryRowsNormalizer() )->project_page( $data ),
+	array(
+		'webhook_management'                 => null,
+		'status_summary_renderer'            => new \RAN\Admin\Component\AdminStatusSummaryRenderer(),
+		'provider_management_table_renderer' => new \RAN\Admin\Component\ProviderManagementTableRenderer(),
+		'repository_detail_renderer'         => new \RAN\Admin\Component\RepositoryDetailRenderer(),
+		'repository_table_renderer'          => new \RAN\Admin\Component\RepositoryTableRenderer(),
+	)
+);
+
+$enhanced_html = ( static function ( array $locals ) use ( $repo_root ): string {
+	extract( $locals );
+	ob_start();
+	require $repo_root . '/views/provider.php';
+
+	return (string) ob_get_clean();
+} )( $view_data );
+
+$native_html = ( static function () use ( $repo_root, $packages ): string {
+	$confirm_action       = array(
+		'kind'          => 'delete-credential',
+		'heading'       => 'Delete Profile one?',
+		'descriptions'  => array( 'This credential is used by managed packages.' ),
+		'packages'      => $packages,
+		'can_confirm'   => true,
+		'confirm_label' => 'Delete',
+		'cancel_url'    => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials',
+		'form_action'   => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials',
+		'nonce_action'  => 'ran-booster-save-secrets',
+		'hidden_fields' => array(
+			'ran_booster[action]'    => 'delete-access-profile',
+			'ran_booster[provider]'  => 'gh',
+			'ran_booster[id]'        => 'profile_one',
+			'ran_booster[confirmed]' => '1',
+		),
+	);
+	$package_type_labels  = array(
+		'plugin' => 'Plugin',
+		'theme'  => 'Theme',
+	);
+	$is_repository_detail = false;
+	$provider_is_card     = true;
+
+	ob_start();
+	require $repo_root . '/views/provider/confirm-action.php';
+
+	return (string) ob_get_clean();
+} )();
+
+echo json_encode(
+	array(
+		'esc_html_sample' => esc_html( 'Acme &amp; Co' ),
+		'enhanced'        => $enhanced_html,
+		'native'          => $native_html,
+	),
+	JSON_THROW_ON_ERROR
+);
+PHP;
+
+		$encoded_packages = wp_json_encode( $packages );
+		self::assertIsString( $encoded_packages );
+		$result = $this->run_probe(
+			$probe,
+			array(
+				dirname( __DIR__, 2 ),
+				$encoded_packages,
+			)
+		);
+
+		self::assertSame( 'Acme &amp; Co', $result['esc_html_sample'] );
+
+		$enhanced_html = (string) ( $result['enhanced'] ?? '' );
+		$native_html   = (string) ( $result['native'] ?? '' );
+		self::assertMatchesRegularExpression(
+			'/<template id="ran-booster-delete-credential-usage-0">([\s\S]*?)<\/template>/',
+			$enhanced_html
+		);
+		preg_match( '/<template id="ran-booster-delete-credential-usage-0">([\s\S]*?)<\/template>/', $enhanced_html, $matches );
+		$enhanced_list_html = $matches[1] ?? '';
+
+		$expected = array(
+			array(
+				'tag'  => 'a',
+				'text' => 'Acme & Co (Plugin: acme-plugin/acme.php)',
+				'href' => 'admin.php?page=ran-booster-plugins&package=acme-plugin%2Facme.php',
+			),
+			array(
+				'tag'  => 'a',
+				'text' => 'Acme & Co (Theme: acme-theme)',
+				'href' => 'admin.php?page=ran-booster-themes&package=acme-theme',
+			),
+			array(
+				'tag'  => 'a',
+				'text' => "Caf\u{00E9} (Plugin: cafe-plugin/cafe.php)",
+				'href' => 'admin.php?page=ran-booster-plugins&package=cafe-plugin%2Fcafe.php',
+			),
+			array(
+				'tag'  => 'a',
+				'text' => "Cafe\u{0301} (Theme: cafe-theme)",
+				'href' => 'admin.php?page=ran-booster-themes&package=cafe-theme',
+			),
+			array(
+				'tag'  => 'a',
+				'text' => 'Unicode Space (Plugin: nbsp-plugin/nbsp.php)',
+				'href' => 'admin.php?page=ran-booster-plugins&package=nbsp-plugin%2Fnbsp.php',
+			),
+			array(
+				'tag'  => 'a',
+				'text' => "Unicode\u{00A0}Space (Theme: nbsp-theme)",
+				'href' => 'admin.php?page=ran-booster-themes&package=nbsp-theme',
+			),
+			array(
+				'tag'  => 'a',
+				'text' => 'Unique & Safe',
+				'href' => 'admin.php?page=ran-booster-plugins&package=unique%2Funique.php',
+			),
+		);
+
+		self::assertSame( $expected, $this->extract_package_items( $enhanced_list_html ) );
+		self::assertSame( $expected, $this->extract_package_items( $native_html ) );
+		self::assertStringNotContainsString( 'Plugin: unique/unique.php', $enhanced_list_html );
+		self::assertStringNotContainsString( 'Plugin: unique/unique.php', $native_html );
+	}
+
 	/**
 	 * @param list<array<string, mixed>> $packages
 	 * @param array<string, string>|null $package_type_labels
@@ -529,6 +862,40 @@ final class ProviderCredentialDeleteViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/provider/confirm-action.php';
 
 		return (string) ob_get_clean();
+	}
+
+	/**
+	 * @param list<string> $arguments
+	 * @return array<string, mixed>
+	 */
+	private function run_probe( string $probe, array $arguments ): array {
+		$repo_root = dirname( __DIR__, 2 );
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Isolate WordPress-faithful esc_html() (double_encode = false) from the shared test stub process.
+		$process = proc_open(
+			array_merge(
+				array( PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=-1', '-r', substr( $probe, strlen( "<?php\n" ) ), '--' ),
+				$arguments
+			),
+			array(
+				1 => array( 'pipe', 'w' ),
+				2 => array( 'pipe', 'w' ),
+			),
+			$pipes,
+			$repo_root
+		);
+		self::assertIsResource( $process );
+		$stdout = stream_get_contents( $pipes[1] );
+		$stderr = stream_get_contents( $pipes[2] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child pipes before reading exit status.
+		fclose( $pipes[1] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child pipes before reading exit status.
+		fclose( $pipes[2] );
+		self::assertSame( 0, proc_close( $process ), (string) $stderr );
+
+		$decoded = json_decode( (string) $stdout, true, 16, JSON_THROW_ON_ERROR );
+		self::assertIsArray( $decoded );
+
+		return $decoded;
 	}
 
 	/**

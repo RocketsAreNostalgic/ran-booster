@@ -490,7 +490,12 @@ function importFixture(fetchResponse, rowSets = {}, options = {}) {
 				.join('');
 		},
 	};
-	const reviewError = { hidden: true };
+	const reviewError = {
+		hidden: true,
+		textContent:
+			'The review could not be updated. Choose again or review the Blueprint before applying.',
+		closest: () => null,
+	};
 	let html = '<table>empty</table>';
 	let currentRows = [];
 	let master = null;
@@ -1458,6 +1463,7 @@ test('failed HTMX credential refresh retains the review and keeps Apply disabled
 		});
 		assert.equal(state.review.getAttribute('aria-busy'), 'true');
 		assert.equal(state.rows()[0].choice.disabled, true);
+		state.announcements.length = 0;
 		state.listeners.get('root:htmx:afterRequest')({
 			detail: { ...refreshDetail, successful: false },
 		});
@@ -1467,6 +1473,12 @@ test('failed HTMX credential refresh retains the review and keeps Apply disabled
 		assert.equal(state.rows()[0].choice.disabled, false);
 		assert.equal(state.apply.disabled, true);
 		assert.equal(state.reviewError.hidden, false);
+		assert.deepEqual(state.announcements, [
+			{
+				text: state.reviewError.textContent,
+				politeness: 'assertive',
+			},
+		]);
 		assert.equal(state.review.getAttribute('aria-busy'), null);
 		assert.equal(state.review.classList.contains('is-updating'), false);
 		assert.deepEqual(state.results.items, [{ retained: true }]);

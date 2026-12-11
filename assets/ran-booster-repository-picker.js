@@ -1,3 +1,8 @@
+/**
+ * Repository lookup, credential selection hints, and branch lookup/list picker controls.
+ * Owns `[data-ran-booster-repository-lookup]` and `[data-ran-booster-branch-field]` forms,
+ * emitting `ran-booster:repository-context-changed` when provider, repository, or credential changes.
+ */
 (function () {
 	'use strict';
 	const { __, _n, _x, sprintf } = wp.i18n;

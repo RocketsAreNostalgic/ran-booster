@@ -1,3 +1,8 @@
+/**
+ * Managed package list and create/edit admin interactions, leave guards, and HTMX history restore.
+ * Owns `#ran-booster-package-edit-form`, `#ran-booster-package-create-form`, bulk controls,
+ * source/policy controls, confirmed removals, and update progress polling.
+ */
 (function () {
 	'use strict';
 	const { __, _n, _x, sprintf } = wp.i18n;

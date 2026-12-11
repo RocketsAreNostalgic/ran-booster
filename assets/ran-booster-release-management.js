@@ -1,3 +1,7 @@
+/**
+ * Release management, release-channel switching, branch return pickers, and direct branch-switch preflight.
+ * Owns package create/edit release panels, switch-to-branch/releases disclosures, and confirmation dialogs.
+ */
 const managedReleaseBrowsers = new WeakSet();
 const createReleaseForms = new WeakSet();
 const readinessSessionHosts = new WeakSet();
@@ -10,6 +14,7 @@ const switchToReleasesPanels = new WeakSet();
 const switchToReleasesDocuments = new WeakSet();
 const releaseSetupGuideDocuments = new WeakSet();
 const switchLockedControls = new WeakMap();
+const directBranchPreflightSeq = new WeakMap();
 const reviewButtonStates = new WeakMap();
 const reviewButtonReappliers = new WeakMap();
 let activeCreateReleaseCleanup = null;
@@ -5606,6 +5611,46 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		);
 	}
 
+	function readDirectBranchPreflightSnapshot(form, branchInput, preview) {
+		const read = (selector) => {
+			const el = readDirectBranchFormField(form, selector);
+			return el && typeof el.value === 'string' ? el.value.trim() : '';
+		};
+		return {
+			branch: String(branchInput?.value || '').trim(),
+			savedBranch: (
+				preview?.getAttribute?.('data-ran-booster-saved-branch') || ''
+			).trim(),
+			provider: read(
+				'.ran-booster-provider-input, [name="ran_booster[provider]"]'
+			),
+			repository: read(
+				'.ran-booster-repository-input, [name="ran_booster[repository]"]'
+			),
+			credentialId: read(
+				'.ran-booster-credential-input, [name="ran_booster[credential_id]"]'
+			),
+			subdirectory: read(
+				'.ran-booster-subdirectory-input, input[name="ran_booster[subdirectory]"]'
+			),
+			deploymentPolicy: read(
+				'.ran-booster-deployment-policy-input, select[name="ran_booster[deployment_policy]"]'
+			),
+		};
+	}
+
+	function directBranchPreflightSnapshotMatches(before, after) {
+		return (
+			before.branch === after.branch &&
+			before.savedBranch === after.savedBranch &&
+			before.provider === after.provider &&
+			before.repository === after.repository &&
+			before.credentialId === after.credentialId &&
+			before.subdirectory === after.subdirectory &&
+			before.deploymentPolicy === after.deploymentPolicy
+		);
+	}
+
 	async function runDirectBranchSwitchPreflight(form, trigger) {
 		const { __, sprintf } = wp.i18n;
 		const config = window.ranBoosterRepoPicker;
@@ -5652,6 +5697,13 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		) {
 			return;
 		}
+		const seq = (directBranchPreflightSeq.get(form) || 0) + 1;
+		directBranchPreflightSeq.set(form, seq);
+		const preflightSnapshot = readDirectBranchPreflightSnapshot(
+			form,
+			branchInput,
+			preview
+		);
 		form.dataset.ranBoosterBranchSwitchChecking = '1';
 		setDirectBranchSwitchError(field, '');
 
@@ -5731,12 +5783,29 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		} catch {
 			response = null;
 		} finally {
-			delete form.dataset.ranBoosterBranchSwitchChecking;
-			if (trigger) {
-				trigger.removeAttribute?.('aria-busy');
-				trigger.removeAttribute?.('aria-disabled');
-				trigger.textContent = originalLabel;
+			if (directBranchPreflightSeq.get(form) === seq) {
+				delete form.dataset.ranBoosterBranchSwitchChecking;
+				if (trigger) {
+					trigger.removeAttribute?.('aria-busy');
+					trigger.removeAttribute?.('aria-disabled');
+					trigger.textContent = originalLabel;
+				}
 			}
+		}
+
+		// Discard stale preflight results when the form disconnected, became
+		// blocked, or changed branch/repository/policy while checking.
+		const stale =
+			directBranchPreflightSeq.get(form) !== seq ||
+			form.isConnected === false ||
+			branchInput.isConnected === false ||
+			directBranchSwitchBlocked(preview, form) ||
+			!directBranchPreflightSnapshotMatches(
+				preflightSnapshot,
+				readDirectBranchPreflightSnapshot(form, branchInput, preview)
+			);
+		if (stale) {
+			return;
 		}
 
 		if (!response?.ok || !payload || payload.success !== true) {
@@ -6275,6 +6344,15 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 							saveBtn.getAttribute?.('form') ||
 								'ran-booster-package-edit-form'
 						);
+					if (
+						saveBtn.getAttribute?.('aria-disabled') === 'true' ||
+						form?.dataset?.ranBoosterBranchSwitchChecking === '1'
+					) {
+						event.preventDefault();
+						event.stopPropagation();
+						event.stopImmediatePropagation?.();
+						return;
+					}
 					if (!shouldInterceptDirectBranchSave(form)) {
 						return;
 					}
@@ -6304,6 +6382,15 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 							saveBtn.getAttribute?.('form') ||
 								'ran-booster-package-edit-form'
 						);
+					if (
+						saveBtn.getAttribute?.('aria-disabled') === 'true' ||
+						form?.dataset?.ranBoosterBranchSwitchChecking === '1'
+					) {
+						event.preventDefault();
+						event.stopPropagation();
+						event.stopImmediatePropagation?.();
+						return;
+					}
 					if (!shouldInterceptDirectBranchSave(form)) {
 						return;
 					}
@@ -6348,6 +6435,15 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			return;
 		}
 		const submitter = event.submitter || null;
+		if (
+			form.dataset?.ranBoosterBranchSwitchChecking === '1' ||
+			submitter?.getAttribute?.('aria-disabled') === 'true'
+		) {
+			event.preventDefault();
+			event.stopPropagation();
+			event.stopImmediatePropagation?.();
+			return;
+		}
 		if (
 			submitter?.matches?.(
 				'[data-ran-booster-branch-lookup], [data-ran-booster-branch-list], [data-ran-booster-branch-option], [name="ran_booster[cancel_branch_switch]"], [name="ran_booster[confirm_branch_switch_submit]"], [name="ran_booster[reinstall_after_save]"]'

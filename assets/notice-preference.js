@@ -1,3 +1,8 @@
+/**
+ * Dismiss, snooze, and acknowledgement persistence for Booster admin notices.
+ * Owns credential expiry, background failure, and development safety notice actions,
+ * keeping trigger focus via aria-disabled while pending and handing focus to h1 on removal.
+ */
 (function () {
 	'use strict';
 

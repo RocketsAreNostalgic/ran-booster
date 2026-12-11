@@ -1,3 +1,7 @@
+/**
+ * Transporter (Portability) Blueprint export, mode chooser, HTMX credential refresh, and import apply UI.
+ * Owns `.ran-booster-portability` flows, `[data-portability-export-form]`, and `[data-portability-preview]` state.
+ */
 (function () {
 	'use strict';
 	const { __, sprintf } = wp.i18n;
@@ -557,8 +561,15 @@
 		}
 
 		function showReviewError(visible) {
-			if (reviewError) {
-				reviewError.hidden = !visible;
+			if (!reviewError) {
+				return;
+			}
+			reviewError.hidden = !visible;
+			if (visible) {
+				const text = (reviewError.textContent || '').trim();
+				if (text) {
+					window.ranBoosterAnnounce?.(text, 'assertive', reviewError);
+				}
 			}
 		}
 

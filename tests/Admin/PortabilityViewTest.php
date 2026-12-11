@@ -166,7 +166,8 @@ final class PortabilityViewTest extends TestCase {
 		self::assertStringNotContainsString( 'ran-booster-portability-packages-heading', $html );
 		self::assertStringContainsString( 'role="region" aria-label="Package list"', $html );
 		self::assertStringContainsString( 'id="ran-booster-portability-review-progress" class="ran-booster-portability__review-progress htmx-indicator" role="status" aria-live="polite"', $html );
-		self::assertStringContainsString( 'data-portability-review-error role="alert" hidden', $html );
+		self::assertStringContainsString( 'data-portability-review-error hidden', $html );
+		self::assertStringNotContainsString( 'data-portability-review-error role="alert"', $html );
 		self::assertStringContainsString( 'id="ran-booster-portability-package-review" class="ran-booster-collection"', $html );
 		self::assertStringNotContainsString( 'ran-booster-portability__table-scroll', $html );
 		self::assertStringContainsString( 'role="region"', $html );

@@ -1,3 +1,8 @@
+/**
+ * Masked secret inputs, copy/generate controls, and Provider credential/webhook modals.
+ * Owns `[data-access-secret-tools]`, `[data-webhook-secret-tools]`, `[data-copy-value-tools]`,
+ * provider credential/delete/swap/webhook modal dialogs, and `ran-booster:provider-tasks-ready` re-init.
+ */
 (function () {
 	'use strict';
 	const { __, _n, sprintf } = wp.i18n;
@@ -1604,7 +1609,7 @@
 				dialog: null,
 				activeTrigger: null,
 				activeTitle: __('Delete repository credential?', 'ran-booster'),
-				pendingAlertSubmit: false,
+				pendingAlertSubmit: null,
 			};
 			deleteCredentialModalStates.set(modal, state);
 		}
@@ -1637,21 +1642,21 @@
 			}
 		};
 
-		const setTriggerBusy = (busy) => {
-			if (!state.activeTrigger) {
+		const setTriggerBusy = (trigger, busy) => {
+			if (!trigger) {
 				return;
 			}
 			if (busy) {
-				state.activeTrigger.setAttribute('aria-busy', 'true');
-				state.activeTrigger.setAttribute('aria-disabled', 'true');
-				state.activeTrigger.classList.add(
+				trigger.setAttribute('aria-busy', 'true');
+				trigger.setAttribute('aria-disabled', 'true');
+				trigger.classList.add(
 					'ran-booster-enhanced-mutation__submitter--busy'
 				);
 				return;
 			}
-			state.activeTrigger.removeAttribute('aria-busy');
-			state.activeTrigger.removeAttribute('aria-disabled');
-			state.activeTrigger.classList.remove(
+			trigger.removeAttribute('aria-busy');
+			trigger.removeAttribute('aria-disabled');
+			trigger.classList.remove(
 				'ran-booster-enhanced-mutation__submitter--busy'
 			);
 		};
@@ -1731,9 +1736,10 @@
 			) {
 				return;
 			}
-			if (state.pendingAlertSubmit) {
-				state.pendingAlertSubmit = false;
-				setTriggerBusy(false);
+			const pending = state.pendingAlertSubmit;
+			if (pending) {
+				state.pendingAlertSubmit = null;
+				setTriggerBusy(pending.trigger, false);
 			}
 			const failed =
 				event.type === 'htmx:sendError' ||
@@ -1747,11 +1753,16 @@
 				revealDeleteErrorRegion();
 				return;
 			}
-			openDeleteDialog(state.activeTrigger, state.activeTitle, true);
+			openDeleteDialog(
+				pending?.trigger || state.activeTrigger,
+				pending?.title || state.activeTitle,
+				true
+			);
 		};
 
 		const clearAbortedAlertSubmit = (event) => {
-			if (!state.pendingAlertSubmit) {
+			const pending = state.pendingAlertSubmit;
+			if (!pending) {
 				return;
 			}
 			if (
@@ -1760,8 +1771,8 @@
 			) {
 				return;
 			}
-			state.pendingAlertSubmit = false;
-			setTriggerBusy(false);
+			state.pendingAlertSubmit = null;
+			setTriggerBusy(pending.trigger, false);
 		};
 
 		if (modal.dataset.bound !== 'true') {
@@ -1826,7 +1837,10 @@
 					) {
 						return;
 					}
-					if (button.getAttribute('aria-disabled') === 'true') {
+					if (
+						button.getAttribute('aria-disabled') === 'true' ||
+						state.pendingAlertSubmit
+					) {
 						event.preventDefault();
 						return;
 					}
@@ -1854,8 +1868,8 @@
 						Boolean(confirmButton?.disabled) ||
 						Boolean(replacementField && !replacementField.hidden);
 					const submitDeleteForm = () => {
-						state.pendingAlertSubmit = true;
-						setTriggerBusy(true);
+						state.pendingAlertSubmit = { trigger: button, title };
+						setTriggerBusy(button, true);
 						if (typeof form.requestSubmit === 'function') {
 							form.requestSubmit();
 						} else if (typeof form.submit === 'function') {

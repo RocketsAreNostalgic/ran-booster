@@ -29,6 +29,7 @@ require_once __DIR__ . '/../Runtime/RuntimeSupportWordPressFunctions.php';
 require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
 require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
 require_once __DIR__ . '/../Activity/InMemoryActivityConnection.php';
+require_once __DIR__ . '/WeakTypePortabilityCaller.php';
 
 final class NativePortabilityFacadeTest extends TestCase {
 	use \RAN\Tests\Support\CapturesBoosterLog;
@@ -225,8 +226,8 @@ final class NativePortabilityFacadeTest extends TestCase {
 		try {
 			foreach ( array( '1146', false, true, 12.0, 'SELECT * FROM wp_wppusher', array() ) as $non_int ) {
 				self::assertFalse( $facade->report_failure( 'wp-pusher-migrator', 'addon.source_read_failed', $non_int ) );
-				// call_user_func invokes without caller strict_types, exercising default weak-mode PHP coercion.
-				self::assertFalse( call_user_func( array( $facade, 'report_failure' ), 'wp-pusher-migrator', 'addon.source_read_failed', $non_int ) );
+				// Exercises default weak-mode PHP callers (strict_types=0) directly against report_failure().
+				self::assertFalse( call_report_failure_weakly( $facade, 'wp-pusher-migrator', 'addon.source_read_failed', $non_int ) );
 			}
 			$lines = $this->captured_log_lines();
 		} finally {

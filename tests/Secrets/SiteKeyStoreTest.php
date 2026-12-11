@@ -12,6 +12,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
+use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Secrets\SiteKeyStore;
 use RuntimeException;
 
@@ -21,6 +23,11 @@ final class SiteKeyStoreTest extends TestCase {
 	public const KEY     = '12345678901234567890123456789012';
 	private const WINNER = 'abcdefghijklmnopqrstuvwxyzABCDEF';
 
+	private static function canonical_serialized( string $raw_key ): string {
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Exercise the exact base64 representation of the encrypted envelope/key contract, including malformed inputs.
+		return 'a:1:{s:3:"key";s:44:"' . base64_encode( $raw_key ) . '";}';
+	}
+
 	public function test_absent_option_does_not_create_akey(): void {
 		$store = new TestSiteKeyStore();
 
@@ -29,7 +36,7 @@ final class SiteKeyStoreTest extends TestCase {
 		self::assertSame( 0, $store->repair_calls );
 	}
 
-	public function test_first_creation_stores_canonical_non_autoloaded_base64_and_reads_it_back(): void {
+	public function test_first_creation_stores_canonical_non_autoloaded_serialized_array_and_reads_it_back(): void {
 		$store                = new TestSiteKeyStore();
 		$store->generated_key = self::KEY;
 
@@ -37,9 +44,13 @@ final class SiteKeyStoreTest extends TestCase {
 
 		self::assertSame( self::KEY, $result['key'] );
 		self::assertTrue( $result['created'] );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Exercise the exact base64 representation of the encrypted envelope/key contract, including malformed inputs.
-		self::assertSame( base64_encode( self::KEY ), $store->stored_value );
-		self::assertSame( 44, strlen( (string) $store->stored_value ) );
+		$expected = self::canonical_serialized( self::KEY );
+		self::assertSame( $expected, $store->stored_value );
+		// Matches PHP serialize(['key' => base64_encode(KEY)]) so wp-admin/options.php treats it as non-string SERIALIZED DATA.
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize, WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Verify byte-exact compatibility with WordPress All Settings serialized-array detection.
+		self::assertSame( serialize( array( 'key' => base64_encode( self::KEY ) ) ), $store->stored_value );
+		self::assertStringStartsWith( 'a:1:', (string) $store->stored_value );
+		self::assertStringEndsWith( '}', (string) $store->stored_value );
 		self::assertSame( 'off', $store->autoload );
 		self::assertSame( 1, $store->add_calls );
 	}
@@ -47,15 +58,13 @@ final class SiteKeyStoreTest extends TestCase {
 	public function test_concurrent_creation_loser_uses_the_winning_valid_key(): void {
 		$store                = new TestSiteKeyStore();
 		$store->generated_key = self::KEY;
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Exercise the exact base64 representation of the encrypted envelope/key contract, including malformed inputs.
-		$store->race_winner = base64_encode( self::WINNER );
+		$store->race_winner   = self::canonical_serialized( self::WINNER );
 
 		$result = $store->load_or_create();
 
 		self::assertSame( self::WINNER, $result['key'] );
 		self::assertFalse( $result['created'] );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Exercise the exact base64 representation of the encrypted envelope/key contract, including malformed inputs.
-		self::assertSame( base64_encode( self::WINNER ), $store->stored_value );
+		self::assertSame( self::canonical_serialized( self::WINNER ), $store->stored_value );
 		self::assertSame( 1, $store->cache_invalidations );
 		self::assertFalse( $store->stale_negative_cache );
 	}
@@ -134,7 +143,7 @@ final class SiteKeyStoreTest extends TestCase {
 			self::assertSame( 1, count( array_filter( $results, static fn ( array $result ): bool => true === $result['created'] ) ) );
 			self::assertCount( 1, array_unique( array_column( $results, 'key' ) ) );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local fixture/source bytes for the boundary assertion without WordPress filesystem indirection.
-			self::assertSame( $results[0]['key'], file_get_contents( $key_path ) );
+			self::assertSame( 'a:1:{s:3:"key";s:44:"' . $results[0]['key'] . '";}', file_get_contents( $key_path ) );
 		} finally {
 			$paths = glob( $directory . '/*' );
 			foreach ( false === $paths ? array() : $paths as $path ) {
@@ -149,15 +158,44 @@ final class SiteKeyStoreTest extends TestCase {
 	}
 
 	public function test_existing_valid_key_is_never_replaced(): void {
-		$store = new TestSiteKeyStore();
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Exercise the exact base64 representation of the encrypted envelope/key contract, including malformed inputs.
-		$store->stored_value = base64_encode( self::WINNER );
+		$store               = new TestSiteKeyStore();
+		$store->stored_value = self::canonical_serialized( self::WINNER );
 
 		$result = $store->load_or_create();
 
 		self::assertSame( self::WINNER, $result['key'] );
 		self::assertFalse( $result['created'] );
 		self::assertSame( 0, $store->add_calls );
+	}
+
+	public function test_legacy_plain_base64_key_reads_without_mutation_when_read_only_and_upgrades_in_place_on_writable_load(): void {
+		$store = new TestSiteKeyStore();
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Seed the pre-hardening plain base64 option format to verify seamless upgrade.
+		$legacy              = base64_encode( self::KEY );
+		$store->stored_value = $legacy;
+
+		self::assertSame( self::KEY, $store->load( false ) );
+		self::assertSame( $legacy, $store->stored_value );
+		self::assertSame( 0, $store->upgrade_calls );
+
+		self::assertSame( self::KEY, $store->load() );
+		self::assertSame( self::canonical_serialized( self::KEY ), $store->stored_value );
+		self::assertSame( 1, $store->upgrade_calls );
+		self::assertSame( 1, $store->cache_invalidations );
+
+		// Subsequent loads observe canonical format and perform no further upgrades.
+		self::assertSame( self::KEY, $store->load() );
+		self::assertSame( 1, $store->upgrade_calls );
+	}
+
+	public function test_exact_deletion_removes_legacy_plain_base64_key_before_upgrade(): void {
+		$store = new TestSiteKeyStore();
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Seed the pre-hardening plain base64 option format to verify uninstall cleanup.
+		$store->stored_value = base64_encode( self::WINNER );
+
+		self::assertFalse( $store->delete_exact( self::KEY ) );
+		self::assertTrue( $store->delete_exact( self::WINNER ) );
+		self::assertNull( $store->load() );
 	}
 
 	#[DataProvider( 'malformed_stored_key_provider' )]
@@ -184,6 +222,8 @@ final class SiteKeyStoreTest extends TestCase {
 			'non-string'           => array( array( 'sentinel' ) ),
 			'boolean false'        => array( false ),
 			'invalid base64'       => array( 'sentinel-not-base64!' ),
+			'serialized string'    => array( 's:44:"' . str_repeat( 'A', 44 ) . '";' ),
+			'bad serialized value' => array( 'a:1:{s:3:"key";s:44:"sentinel-not-base64!";}' ),
 			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Exercise the exact base64 representation of the encrypted envelope/key contract, including malformed inputs.
 			'unpadded base64'      => array( rtrim( base64_encode( self::KEY ), '=' ) ),
 			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Exercise the exact base64 representation of the encrypted envelope/key contract, including malformed inputs.
@@ -192,9 +232,8 @@ final class SiteKeyStoreTest extends TestCase {
 	}
 
 	public function test_valid_autoloaded_key_is_repaired_without_changing_its_bytes(): void {
-		$store = new TestSiteKeyStore();
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Exercise the exact base64 representation of the encrypted envelope/key contract, including malformed inputs.
-		$store->stored_value = base64_encode( self::KEY );
+		$store               = new TestSiteKeyStore();
+		$store->stored_value = self::canonical_serialized( self::KEY );
 		$store->autoload     = 'on';
 		$before              = $store->stored_value;
 
@@ -205,9 +244,8 @@ final class SiteKeyStoreTest extends TestCase {
 	}
 
 	public function test_read_only_load_rejects_autoloaded_key_without_repairing_it(): void {
-		$store = new TestSiteKeyStore();
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Exercise the exact base64 representation of the encrypted envelope/key contract, including malformed inputs.
-		$store->stored_value = base64_encode( self::KEY );
+		$store               = new TestSiteKeyStore();
+		$store->stored_value = self::canonical_serialized( self::KEY );
 		$store->autoload     = 'on';
 
 		try {
@@ -220,9 +258,8 @@ final class SiteKeyStoreTest extends TestCase {
 	}
 
 	public function test_unverifiable_autoload_repair_fails_without_changing_the_key(): void {
-		$store = new TestSiteKeyStore();
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Exercise the exact base64 representation of the encrypted envelope/key contract, including malformed inputs.
-		$store->stored_value = base64_encode( self::KEY );
+		$store               = new TestSiteKeyStore();
+		$store->stored_value = self::canonical_serialized( self::KEY );
 		$store->autoload     = 'on';
 		$store->fail_repair  = true;
 		$before              = $store->stored_value;
@@ -237,9 +274,8 @@ final class SiteKeyStoreTest extends TestCase {
 	}
 
 	public function test_missing_autoload_metadata_fails_closed(): void {
-		$store = new TestSiteKeyStore();
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Exercise the exact base64 representation of the encrypted envelope/key contract, including malformed inputs.
-		$store->stored_value   = base64_encode( self::KEY );
+		$store                 = new TestSiteKeyStore();
+		$store->stored_value   = self::canonical_serialized( self::KEY );
 		$store->autoload_known = false;
 
 		$this->expectException( RuntimeException::class );
@@ -256,13 +292,11 @@ final class SiteKeyStoreTest extends TestCase {
 	}
 
 	public function test_exact_deletion_cannot_remove_adifferent_key(): void {
-		$store = new TestSiteKeyStore();
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Exercise the exact base64 representation of the encrypted envelope/key contract, including malformed inputs.
-		$store->stored_value = base64_encode( self::WINNER );
+		$store               = new TestSiteKeyStore();
+		$store->stored_value = self::canonical_serialized( self::WINNER );
 
 		self::assertFalse( $store->delete_exact( self::KEY ) );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Exercise the exact base64 representation of the encrypted envelope/key contract, including malformed inputs.
-		self::assertSame( base64_encode( self::WINNER ), $store->stored_value );
+		self::assertSame( self::canonical_serialized( self::WINNER ), $store->stored_value );
 		self::assertSame( 0, $store->cache_invalidations );
 
 		self::assertTrue( $store->delete_exact( self::WINNER ) );
@@ -271,13 +305,160 @@ final class SiteKeyStoreTest extends TestCase {
 	}
 
 	public function test_deletion_storage_failure_does_not_claim_success(): void {
-		$store = new TestSiteKeyStore();
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Exercise the exact base64 representation of the encrypted envelope/key contract, including malformed inputs.
-		$store->stored_value = base64_encode( self::KEY );
+		$store               = new TestSiteKeyStore();
+		$store->stored_value = self::canonical_serialized( self::KEY );
 		$store->fail_delete  = true;
 
 		$this->expectException( RuntimeException::class );
 		$store->delete_exact( self::KEY );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_direct_wpdb_storage_bypasses_option_apis_and_object_caches_and_distinguishes_read_failure_from_absence(): void {
+		$database = new SyntheticOptionsDatabase();
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Exercise real SiteKeyStore SQL paths against a focused in-memory wpdb double.
+		$GLOBALS['wpdb'] = $database;
+
+		$store = new SiteKeyStore();
+
+		// 1. Genuinely absent key returns null without writing to the database.
+		self::assertNull( $store->load() );
+		self::assertNull( $database->current_row() );
+
+		// 2. First creation inserts non-autoloaded serialized array directly and flushes wpdb state.
+		$created = $store->load_or_create();
+		self::assertTrue( $created['created'] );
+		self::assertSame( 32, strlen( $created['key'] ) );
+		$created_row = $database->current_row();
+		self::assertIsArray( $created_row );
+		self::assertSame( self::canonical_serialized( $created['key'] ), $created_row['option_value'] );
+		self::assertSame( 'off', $created_row['autoload'] );
+		self::assertSame( '', $database->last_query );
+		self::assertSame( array(), $database->last_result );
+		self::assertGreaterThan( 0, $database->flushes );
+
+		// 3. Transient database read failure throws instead of appearing absent or replacing the key.
+		$database->fail_next_read = true;
+		try {
+			$store->load_or_create();
+			self::fail( 'A failed database read must throw instead of treating the key as absent.' );
+		} catch ( RuntimeException $exception ) {
+			self::assertStringContainsString( 'could not be read from the database', $exception->getMessage() );
+		}
+		self::assertSame( $created_row, $database->current_row() );
+		self::assertSame( 1, $database->insert_calls );
+
+		// 4. Read failure signalled via last_error also fails closed without touching the stored key.
+		$database->error_next_read = 'MySQL server has gone away';
+		try {
+			$store->load( false );
+			self::fail( 'A database last_error must fail closed.' );
+		} catch ( RuntimeException $exception ) {
+			self::assertStringContainsString( 'could not be read from the database', $exception->getMessage() );
+		}
+		self::assertSame( $created_row, $database->current_row() );
+
+		// 5. Legacy plain-base64 row upgrades atomically in-place without changing key bytes.
+		$database->row = array(
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Seed legacy plain base64 option format for direct wpdb upgrade verification.
+			'option_value' => base64_encode( self::WINNER ),
+			'autoload'     => 'on',
+		);
+		self::assertSame( self::WINNER, $store->load() );
+		$upgraded_row = $database->current_row();
+		self::assertIsArray( $upgraded_row );
+		self::assertSame( self::canonical_serialized( self::WINNER ), $upgraded_row['option_value'] );
+		self::assertSame( 'off', $upgraded_row['autoload'] );
+		self::assertSame( '', $database->last_query );
+		self::assertSame( array(), $database->last_result );
+
+		// 6. Exact deletion removes only matching key bytes and clears wpdb state.
+		self::assertFalse( $store->delete_exact( self::KEY ) );
+		self::assertNotNull( $database->current_row() );
+		self::assertTrue( $store->delete_exact( self::WINNER ) );
+		self::assertNull( $database->current_row() );
+		self::assertNull( $store->load() );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_transient_key_read_failure_and_mismatched_key_preserve_existing_key_and_encrypted_store(): void {
+		$root = sys_get_temp_dir() . '/ran-booster-key-custody-' . bin2hex( random_bytes( 8 ) );
+		$path = $root . '/ran-booster-store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable encrypted store fixture directory.
+		self::assertTrue( mkdir( $root, 0700, true ) );
+
+		$database = new SyntheticOptionsDatabase();
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Bind synthetic wpdb for real SiteKeyStore + SecretsFile integration proof.
+		$GLOBALS['wpdb'] = $database;
+
+		try {
+			$policies     = \RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog::create();
+			$secrets      = new SecretsFile( $path, array(), $policies, new SiteKeyStore() );
+			$id           = $secrets->save_credential(
+				'gh',
+				null,
+				array(
+					'label'         => 'Custody check',
+					'kind'          => 'classic',
+					'configuration' => array( 'owner' => '' ),
+				),
+				'ghp_' . str_repeat( 'a', 36 )
+			);
+			$original_row = $database->row;
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Snapshot exact ciphertext bytes before failure injection.
+			$original_ciphertext = file_get_contents( $path );
+			self::assertIsString( $original_ciphertext );
+
+			// Transient DB read failure must propagate to caller and never generate, replace, or overwrite ciphertext.
+			$database->fail_next_read = true;
+			try {
+				$secrets->save_credential(
+					'gh',
+					null,
+					array(
+						'label'         => 'Should fail',
+						'kind'          => 'classic',
+						'configuration' => array( 'owner' => '' ),
+					),
+					'ghp_' . str_repeat( 'b', 36 )
+				);
+				self::fail( 'A transient key read failure must abort writes without mutating storage.' );
+			} catch ( SecretsStorageUnavailable $failure ) {
+				self::assertSame( SecretsStorageUnavailable::REASON_KEY_UNAVAILABLE, $failure->reason() );
+			}
+			self::assertSame( $original_row, $database->row );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify exact ciphertext bytes remain untouched.
+			self::assertSame( $original_ciphertext, file_get_contents( $path ) );
+
+			// Existing valid key that cannot decrypt the store must fail closed and preserve both halves.
+			$database->row = array(
+				'option_value' => self::canonical_serialized( self::WINNER ),
+				'autoload'     => 'off',
+			);
+			$wrong_row     = $database->row;
+			try {
+				$secrets->credential_material( 'gh', $id );
+				self::fail( 'A mismatched site key must fail authentication.' );
+			} catch ( SecretsStorageUnavailable $failure ) {
+				self::assertSame( SecretsStorageUnavailable::REASON_AUTHENTICATION_FAILED, $failure->reason() );
+			}
+			self::assertSame( $wrong_row, $database->row );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify exact ciphertext bytes remain untouched.
+			self::assertSame( $original_ciphertext, file_get_contents( $path ) );
+		} finally {
+			foreach ( array( $path, $path . '.lock' ) as $file ) {
+				if ( is_file( $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up disposable fixture file.
+					unlink( $file );
+				}
+			}
+			if ( is_dir( $root ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up disposable fixture directory.
+				rmdir( $root );
+			}
+		}
 	}
 }
 
@@ -291,9 +472,11 @@ final class TestSiteKeyStore extends SiteKeyStore {
 	public ?string $race_winner       = null;
 	public bool $fail_add             = false;
 	public bool $fail_repair          = false;
+	public bool $fail_upgrade         = false;
 	public bool $fail_delete          = false;
 	public int $add_calls             = 0;
 	public int $repair_calls          = 0;
+	public int $upgrade_calls         = 0;
 	public int $cache_invalidations   = 0;
 	public bool $stale_negative_cache = false;
 
@@ -339,11 +522,31 @@ final class TestSiteKeyStore extends SiteKeyStore {
 		}
 	}
 
-	protected function delete_stored_value_exact( #[\SensitiveParameter] string $encoded ): int|false {
+	protected function upgrade_stored_value(
+		#[\SensitiveParameter] string $legacy_encoded,
+		#[\SensitiveParameter] string $canonical_encoded
+	): int|false {
+		++$this->upgrade_calls;
+		if ( $this->fail_upgrade ) {
+			return false;
+		}
+		if ( $legacy_encoded !== $this->stored_value ) {
+			return 0;
+		}
+
+		$this->stored_value = $canonical_encoded;
+
+		return 1;
+	}
+
+	protected function delete_stored_value_exact(
+		#[\SensitiveParameter] string $encoded,
+		#[\SensitiveParameter] ?string $legacy_encoded = null
+	): int|false {
 		if ( $this->fail_delete ) {
 			return false;
 		}
-		if ( $encoded !== $this->stored_value ) {
+		if ( $encoded !== $this->stored_value && ( null === $legacy_encoded || $legacy_encoded !== $this->stored_value ) ) {
 			return 0;
 		}
 
@@ -407,8 +610,12 @@ final class AtomicFileSiteKeyStore extends SiteKeyStore {
 		return 'off';
 	}
 
-	protected function delete_stored_value_exact( #[\SensitiveParameter] string $encoded ): int|false {
-		if ( $encoded !== $this->read_stored_value() ) {
+	protected function delete_stored_value_exact(
+		#[\SensitiveParameter] string $encoded,
+		#[\SensitiveParameter] ?string $legacy_encoded = null
+	): int|false {
+		$current = $this->read_stored_value();
+		if ( $encoded !== $current && ( null === $legacy_encoded || $legacy_encoded !== $current ) ) {
 			return 0;
 		}
 
@@ -417,5 +624,139 @@ final class AtomicFileSiteKeyStore extends SiteKeyStore {
 	}
 
 	protected function invalidate_option_cache(): void {
+	}
+}
+
+/**
+ * Synthetic wpdb double exercising real SiteKeyStore SQL paths without WordPress globals.
+ */
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Keep this private fixture beside the only test/provider double that consumes it.
+final class SyntheticOptionsDatabase {
+
+	public string $options = 'wp_options';
+	/** @var array{option_value: string, autoload: string}|null */
+	public ?array $row        = null;
+	public string $last_error = '';
+	public string $last_query = '';
+	/** @var list<object> */
+	public array $last_result       = array();
+	public bool $fail_next_read     = false;
+	public ?string $error_next_read = null;
+	public int $insert_calls        = 0;
+	public int $flushes             = 0;
+	public int $inspections         = 0;
+
+	public function prepare( string $query, mixed ...$arguments ): string {
+		foreach ( $arguments as $argument ) {
+			$placeholder = substr( $query, (int) strpos( $query, '%' ), 2 );
+			$replacement = '%i' === $placeholder
+				? '`' . str_replace( '`', '``', (string) $argument ) . '`'
+				: "'" . addslashes( (string) $argument ) . "'";
+			$query       = (string) preg_replace( '/%[is]/', $replacement, $query, 1 );
+		}
+
+		return $query;
+	}
+
+	public function query( string $query ): int|false {
+		$this->last_query  = $query;
+		$this->last_error  = '';
+		$this->last_result = array();
+
+		if ( preg_match( '/^SELECT (option_value|autoload) FROM `wp_options` WHERE option_name = \'([^\']+)\'$/', $query, $matches ) === 1
+			&& SiteKeyStore::OPTION_NAME === stripslashes( $matches[2] )
+		) {
+			if ( $this->fail_next_read ) {
+				$this->fail_next_read = false;
+
+				return false;
+			}
+			if ( null !== $this->error_next_read ) {
+				$this->last_error      = $this->error_next_read;
+				$this->error_next_read = null;
+
+				return false;
+			}
+			if ( null === $this->row ) {
+				return 0;
+			}
+			$column            = $matches[1];
+			$this->last_result = array( (object) array( $column => $this->row[ $column ] ) );
+
+			return 1;
+		}
+
+		if ( preg_match( '/^INSERT IGNORE INTO `wp_options` \(option_name, option_value, autoload\) VALUES \(\'([^\']+)\', \'((?:\\\\.|[^\'])*)\', \'([^\']+)\'\)$/', $query, $matches ) === 1
+			&& SiteKeyStore::OPTION_NAME === stripslashes( $matches[1] )
+		) {
+			++$this->insert_calls;
+			if ( null !== $this->row ) {
+				return 0;
+			}
+			$this->row = array(
+				'option_value' => stripslashes( $matches[2] ),
+				'autoload'     => stripslashes( $matches[3] ),
+			);
+
+			return 1;
+		}
+
+		if ( preg_match( '/^UPDATE `wp_options` SET autoload = \'([^\']+)\' WHERE option_name = \'([^\']+)\'$/', $query, $matches ) === 1
+			&& SiteKeyStore::OPTION_NAME === stripslashes( $matches[2] )
+		) {
+			if ( null === $this->row ) {
+				return 0;
+			}
+			$this->row['autoload'] = stripslashes( $matches[1] );
+
+			return 1;
+		}
+
+		if ( preg_match( '/^UPDATE `wp_options` SET option_value = \'((?:\\\\.|[^\'])*)\' WHERE option_name = \'([^\']+)\' AND option_value = \'((?:\\\\.|[^\'])*)\'$/', $query, $matches ) === 1
+			&& SiteKeyStore::OPTION_NAME === stripslashes( $matches[2] )
+		) {
+			if ( null === $this->row || stripslashes( $matches[3] ) !== $this->row['option_value'] ) {
+				return 0;
+			}
+			$this->row['option_value'] = stripslashes( $matches[1] );
+
+			return 1;
+		}
+
+		if ( preg_match( '/^DELETE FROM `wp_options` WHERE option_name = \'([^\']+)\' AND option_value IN \(\'((?:\\\\.|[^\'])*)\', \'((?:\\\\.|[^\'])*)\'\)$/', $query, $matches ) === 1
+			&& SiteKeyStore::OPTION_NAME === stripslashes( $matches[1] )
+		) {
+			if ( null === $this->row ) {
+				return 0;
+			}
+			$allowed = array( stripslashes( $matches[2] ), stripslashes( $matches[3] ) );
+			if ( ! in_array( $this->row['option_value'], $allowed, true ) ) {
+				return 0;
+			}
+			$this->row = null;
+
+			return 1;
+		}
+
+		return false;
+	}
+
+	public function flush(): void {
+		++$this->flushes;
+		$this->last_query  = '';
+		$this->last_result = array();
+		$this->last_error  = '';
+	}
+
+	/**
+	 * Read the mutable option row updated via $GLOBALS['wpdb'].
+	 *
+	 * @phpstan-impure
+	 * @return array{option_value: string, autoload: string}|null
+	 */
+	public function current_row(): ?array {
+		++$this->inspections;
+
+		return $this->row;
 	}
 }

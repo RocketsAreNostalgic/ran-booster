@@ -41,7 +41,9 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 		$this->had_activity_options      = array_key_exists( 'ran_booster_activity_options', $GLOBALS );
 		$this->previous_activity_options = $GLOBALS['ran_booster_activity_options'] ?? null;
 		$this->start_log_capture();
-		$_POST                     = array();
+		$_POST                     = array(
+			'_wpnonce' => wp_create_nonce( 'ran-booster-save-secrets' ),
+		);
 		$_SERVER['REQUEST_METHOD'] = 'POST';
 		$GLOBALS['ran_booster_test_capability_checks']        = array();
 		$GLOBALS['ran_booster_test_nonce_checks']             = array();

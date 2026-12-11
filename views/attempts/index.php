@@ -171,12 +171,12 @@ $origin_labels = array(
 					__( 'View details: %1$s, %2$s, %3$s', 'ran-booster' ),
 					$subject_label,
 					$activity_label,
-					(string) ( $item['created_at'] ?? '' )
+					\RAN\Admin\PackageStatusProjection::format_site_datetime( (string) ( $item['created_at'] ?? '' ) )
 				);
 				?>
 				<tbody class="ran-booster-attempt-row" data-ran-booster-activity-row="<?php echo esc_attr( (string) ( $item['activity_record_id'] ?? '' ) ); ?>">
 					<tr class="ran-booster-attempt-row__summary">
-						<td class="ran-booster-attempt-row__time" data-label="<?php esc_attr_e( 'Time', 'ran-booster' ); ?>"><?php echo esc_html( (string) ( $item['created_at'] ?? '' ) ); ?></td>
+						<td class="ran-booster-attempt-row__time" data-label="<?php esc_attr_e( 'Time', 'ran-booster' ); ?>"><?php echo \RAN\Admin\PackageStatusProjection::site_time_html( (string) ( $item['created_at'] ?? '' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?></td>
 						<td class="ran-booster-attempt-row__package" data-label="<?php esc_attr_e( 'Subject', 'ran-booster' ); ?>">
 						<?php
 						if ( '' !== $package_settings_url ) {
@@ -230,10 +230,10 @@ $origin_labels = array(
 									<div><dt><?php esc_html_e( 'Origin', 'ran-booster' ); ?></dt><dd><?php echo esc_html( $origin_labels[ $item['source'] ?? '' ] ?? (string) ( $item['source'] ?? '' ) ); ?></dd></div>
 									<div><dt><?php esc_html_e( 'Requested reference', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( (string) ( $item['requested_ref'] ?? '' ) ); ?></code></dd></div>
 									<div><dt><?php esc_html_e( 'Resolved reference', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( (string) ( $item['resolved_ref'] ?? __( 'Not resolved', 'ran-booster' ) ) ); ?></code></dd></div>
-									<div><dt><?php esc_html_e( 'Mutation began', 'ran-booster' ); ?></dt><dd><?php echo esc_html( (string) ( $item['mutation_started_at'] ?? __( 'No', 'ran-booster' ) ) ); ?></dd></div>
-									<div><dt><?php esc_html_e( 'Finished', 'ran-booster' ); ?></dt><dd><?php echo esc_html( (string) ( $item['finished_at'] ?? __( 'Not finished', 'ran-booster' ) ) ); ?></dd></div>
+									<div><dt><?php esc_html_e( 'Mutation began', 'ran-booster' ); ?></dt><dd><?php echo is_string( $item['mutation_started_at'] ?? null ) && '' !== $item['mutation_started_at'] ? \RAN\Admin\PackageStatusProjection::site_time_html( $item['mutation_started_at'] ) : esc_html__( 'No', 'ran-booster' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?></dd></div>
+									<div><dt><?php esc_html_e( 'Finished', 'ran-booster' ); ?></dt><dd><?php echo is_string( $item['finished_at'] ?? null ) && '' !== $item['finished_at'] ? \RAN\Admin\PackageStatusProjection::site_time_html( $item['finished_at'] ) : esc_html__( 'Not finished', 'ran-booster' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?></dd></div>
 									<?php if ( null !== ( $item['resolved_at'] ?? null ) && null !== ( $item['resolved_by'] ?? null ) ) { ?>
-										<div><dt><?php esc_html_e( 'Operator review', 'ran-booster' ); ?></dt><dd><?php echo esc_html( sprintf( /* translators: 1: review date and time, 2: WordPress user ID. */ __( 'Resolved %1$s by user #%2$d', 'ran-booster' ), $item['resolved_at'], $item['resolved_by'] ) ); ?></dd></div>
+										<div><dt><?php esc_html_e( 'Operator review', 'ran-booster' ); ?></dt><dd><?php printf( /* translators: 1: review date and time, 2: WordPress user ID. */ esc_html__( 'Resolved %1$s by user #%2$d', 'ran-booster' ), \RAN\Admin\PackageStatusProjection::site_time_html( (string) $item['resolved_at'] ), (int) $item['resolved_by'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?></dd></div>
 									<?php } ?>
 									<?php if ( '' !== $package_settings_url ) { ?>
 										<div><dt><?php esc_html_e( 'Package settings', 'ran-booster' ); ?></dt><dd><a href="<?php echo esc_url( $package_settings_url ); ?>"><?php echo esc_html( $package_settings_label ); ?></a></dd></div>

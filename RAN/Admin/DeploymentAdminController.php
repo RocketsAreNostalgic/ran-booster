@@ -61,8 +61,14 @@ final class DeploymentAdminController {
 			wp_die( esc_html__( 'You do not have sufficient permissions to manage Booster deployments.', 'ran-booster' ) );
 		}
 		// A lock release nonce is bound to the one well-formed token it was offered for.
-		$lock_token = is_string( $request['lock_token'] ?? null ) && 1 === preg_match( \RAN\WordPress\WordPressUpdaterLock::OWNER_TOKEN, $request['lock_token'] ) ? $request['lock_token'] : '';
-		check_admin_referer( 'ran-booster-' . $action . ( 'release-updater-lock' === $action ? '|' . $lock_token : '' ) );
+		$lock_token   = is_string( $request['lock_token'] ?? null ) && 1 === preg_match( \RAN\WordPress\WordPressUpdaterLock::OWNER_TOKEN, $request['lock_token'] ) ? $request['lock_token'] : '';
+		$nonce_action = 'ran-booster-' . $action . ( 'release-updater-lock' === $action ? '|' . $lock_token : '' );
+		\RAN\Admin\Component\NonceField::assert_htmx_nonce(
+			$nonce_action,
+			'_wpnonce',
+			'ran-booster-package-mutation-error'
+		);
+		check_admin_referer( $nonce_action );
 		try {
 			if ( 'resolve-needs-attention' === $action ) {
 				$this->resolve_needs_attention( $request );

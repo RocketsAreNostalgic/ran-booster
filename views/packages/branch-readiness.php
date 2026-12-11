@@ -179,14 +179,14 @@ if ( $branch_repository_changed_state['suppress_generic_error'] ) {
 	$repository_branch_check_message = null;
 }
 $branch_checked_ts   = $branch_check_evidence_projection['branch_checked_ts'];
-$branch_checked_on   = null !== $branch_checked_ts
-	? \RAN\Admin\PackageStatusProjection::format_site_datetime( $branch_checked_ts )
+$branch_checked_time = null !== $branch_checked_ts
+	? \RAN\Admin\PackageStatusProjection::site_time_html( $branch_checked_ts )
 	: '';
-$branch_checked_html = null !== $branch_checked_ts && '' !== $branch_checked_on
+$branch_checked_html = '' !== $branch_checked_time
 	? sprintf(
 		/* translators: %s is the date and time of the last check. */
 		esc_html__( 'Checked %s', 'ran-booster' ),
-		'<time datetime="' . esc_attr( gmdate( 'Y-m-d\TH:i:s\Z', $branch_checked_ts ) ) . '">' . esc_html( $branch_checked_on ) . '</time>'
+		$branch_checked_time
 	)
 	: '';
 $saved_repository_message = $identity_ready

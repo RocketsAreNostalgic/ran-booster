@@ -159,7 +159,7 @@ unmerged Core changes and are not on `main`.
 
 ## Reproduction
 
-Provision a fresh WordPress 7.0.3 site with PHP 8.2, an isolated MySQL 8.4
+Provision a fresh WordPress 7.2 site with PHP 8.3, an isolated MySQL 8.4
 database, `http://localhost` as its site URL and a `proof` administrator. Create
 `.ran-booster-disposable-test-site` containing exactly
 `RAN Booster disposable test site` and a newline. Verify `ABSPATH`,
@@ -170,7 +170,7 @@ checkout. Run as a user other than root: `restore-fail` relies on file
 permissions.
 
 ```sh
-PHP_BIN=/path/to/php8.2 \
+PHP_BIN=/path/to/php8.3 \
 RAN_NATIVE_RELEASE_INSTALL_PROOF_SITE=/absolute/disposable/wordpress \
 RAN_NATIVE_RELEASE_INSTALL_PROOF_CORE_ZIP=/absolute/ran-booster-1.0.0-beta.49.zip \
 bash tests/WordPress/native-release-install-proof/run.sh
@@ -292,13 +292,13 @@ case:
 A `fresh-` case follows its base case here, and `form-choice-current` switches.
 
 ```sh
-PHP_BIN=/path/to/php8.2 \
+PHP_BIN=/path/to/php8.3 \
 RAN_RELEASE_SWITCH_PROOF_SITE=/absolute/disposable/wordpress \
 RAN_RELEASE_SWITCH_PROOF_CORE_ZIP=/absolute/ran-booster.zip \
 bash tests/WordPress/native-release-install-proof/switch.sh
 ```
 
-The site is the marked disposable WordPress 7.0.3 site described above, with
+The site is the marked disposable WordPress 7.2 site described above, with
 an administrator named by `RAN_RELEASE_SWITCH_PROOF_USER` (default `admin`).
 CI runs every case, the interrupted ones included, for both package types on
 the critical MySQL 8.4 and MariaDB 10.11 rows. Each interrupted case releases

@@ -140,8 +140,8 @@ $update_reasons         = array(
 $installed_version      = is_string( $core_update_status['installed_version'] ?? null ) ? $core_update_status['installed_version'] : null;
 $offered_version        = is_string( $core_update_status['offered_version'] ?? null ) ? $core_update_status['offered_version'] : null;
 $success_at             = $core_update_status['last_successful_check'] ?? null;
-$success_label          = is_int( $success_at ) ? wp_date( 'Y-m-d H:i:s T', $success_at ) : false;
-$success_label          = is_string( $success_label ) ? $success_label : __( 'Unknown', 'ran-booster' );
+$success_html           = is_int( $success_at ) ? \RAN\Admin\PackageStatusProjection::site_time_html( $success_at ) : '';
+$success_html           = '' !== $success_html ? $success_html : esc_html__( 'Unknown', 'ran-booster' );
 $general_save_succeeded = $general_save_succeeded ?? null;
 $general_failed_scope   = $general_failed_scope ?? null;
 $general_scope          = $general_scope ?? 'all';
@@ -343,7 +343,7 @@ $open_scope = static function ( string $scope ) use ( $general_tokens, $general_
 				<?php if ( is_int( $success_at ) || is_string( $core_update_status['last_check_code'] ?? null ) ) { ?>
 					<dl class="ran-booster-settings__update-facts ran-booster-settings__update-facts--detail">
 						<?php if ( is_int( $success_at ) ) { ?>
-							<div><dt><?php esc_html_e( 'Last successful check', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( $success_label ); ?></code></dd></div>
+							<div><dt><?php esc_html_e( 'Last successful check', 'ran-booster' ); ?></dt><dd><?php echo $success_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() or esc_html__() escapes every value. ?></dd></div>
 						<?php } ?>
 						<?php if ( is_string( $core_update_status['last_check_code'] ?? null ) ) { ?>
 							<div><dt><?php esc_html_e( 'Check diagnostic code', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( $core_update_status['last_check_code'] ); ?></code></dd></div>

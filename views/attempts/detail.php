@@ -72,7 +72,7 @@ $package_settings_label = 'theme' === $package_type
 					<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
 					<?php if ( $later_verified_attempt instanceof DeploymentAttempt ) { ?>
 						<?php $later_verified_data = $later_verified_attempt->safe_data(); ?>
-						<p><?php echo esc_html( sprintf( /* translators: 1: later verified deployment date, 2: later deployment ID. */ __( 'Booster verified a later deployment on %1$s (activity #%2$d), so the package has since reached a known state.', 'ran-booster' ), (string) ( $later_verified_data['finished_at'] ?? $later_verified_data['created_at'] ?? '' ), $later_verified_attempt->get_id() ) ); ?></p>
+						<p><?php printf( /* translators: 1: later verified deployment date, 2: later deployment ID. */ esc_html__( 'Booster verified a later deployment on %1$s (activity #%2$d), so the package has since reached a known state.', 'ran-booster' ), \RAN\Admin\PackageStatusProjection::site_time_html( (string) ( $later_verified_data['finished_at'] ?? $later_verified_data['created_at'] ?? '' ) ), (int) $later_verified_attempt->get_id() ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?></p>
 					<?php } else { ?>
 						<p><?php esc_html_e( 'Check that the package is present, has the expected version and activation state, and that the site is not in maintenance mode.', 'ran-booster' ); ?></p>
 					<?php } ?>
@@ -116,10 +116,10 @@ $package_settings_label = 'theme' === $package_type
 			<div><dt><?php esc_html_e( 'Git provider', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( (string) $item['provider'] ); ?></code></dd></div>
 			<div><dt><?php esc_html_e( 'Requested reference', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( (string) $item['requested_ref'] ); ?></code></dd></div>
 			<div><dt><?php esc_html_e( 'Resolved reference', 'ran-booster' ); ?></dt><dd><code><?php echo esc_html( (string) ( $item['resolved_ref'] ?? __( 'Not resolved', 'ran-booster' ) ) ); ?></code></dd></div>
-			<div><dt><?php esc_html_e( 'Mutation began', 'ran-booster' ); ?></dt><dd><?php echo esc_html( (string) ( $item['mutation_started_at'] ?? __( 'No', 'ran-booster' ) ) ); ?></dd></div>
-			<div><dt><?php esc_html_e( 'Finished', 'ran-booster' ); ?></dt><dd><?php echo esc_html( (string) ( $item['finished_at'] ?? __( 'Not finished', 'ran-booster' ) ) ); ?></dd></div>
+			<div><dt><?php esc_html_e( 'Mutation began', 'ran-booster' ); ?></dt><dd><?php echo is_string( $item['mutation_started_at'] ?? null ) && '' !== $item['mutation_started_at'] ? \RAN\Admin\PackageStatusProjection::site_time_html( $item['mutation_started_at'] ) : esc_html__( 'No', 'ran-booster' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?></dd></div>
+			<div><dt><?php esc_html_e( 'Finished', 'ran-booster' ); ?></dt><dd><?php echo is_string( $item['finished_at'] ?? null ) && '' !== $item['finished_at'] ? \RAN\Admin\PackageStatusProjection::site_time_html( $item['finished_at'] ) : esc_html__( 'Not finished', 'ran-booster' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?></dd></div>
 			<?php if ( null !== $item['resolved_at'] && null !== $item['resolved_by'] ) { ?>
-				<div><dt><?php esc_html_e( 'Operator review', 'ran-booster' ); ?></dt><dd><?php echo esc_html( sprintf( /* translators: 1: review date and time, 2: WordPress user ID. */ __( 'Resolved %1$s by user #%2$d', 'ran-booster' ), $item['resolved_at'], $item['resolved_by'] ) ); ?></dd></div>
+				<div><dt><?php esc_html_e( 'Operator review', 'ran-booster' ); ?></dt><dd><?php printf( /* translators: 1: review date and time, 2: WordPress user ID. */ esc_html__( 'Resolved %1$s by user #%2$d', 'ran-booster' ), \RAN\Admin\PackageStatusProjection::site_time_html( (string) $item['resolved_at'] ), (int) $item['resolved_by'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?></dd></div>
 			<?php } ?>
 		</dl>
 		<?php if ( $attempt->requires_operator_resolution() ) { ?>
@@ -159,7 +159,7 @@ $package_settings_label = 'theme' === $package_type
 			?>
 			<form method="post" action="" data-hx-boost="false">
 				<?php /* translators: %s: date and time the deployment took the package lock. */ ?>
-				<p><?php echo esc_html( sprintf( __( 'This deployment still holds the package lock it took at %s.', 'ran-booster' ), (string) wp_date( 'Y-m-d H:i:s T', $lock_owner['started_at'] ) ) ); ?></p>
+				<p><?php printf( esc_html__( 'This deployment still holds the package lock it took at %s.', 'ran-booster' ), \RAN\Admin\PackageStatusProjection::site_time_html( $lock_owner['started_at'] ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PackageStatusProjection::site_time_html() escapes every value. ?></p>
 				<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-release-updater-lock|' . $lock_owner['token'] ); ?>
 				<input type="hidden" name="ran_booster[action]" value="release-updater-lock">
 				<input type="hidden" name="ran_booster[lock_token]" value="<?php echo esc_attr( $lock_owner['token'] ); ?>">

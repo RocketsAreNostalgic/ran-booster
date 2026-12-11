@@ -1669,58 +1669,211 @@ final class PackageStatusProjection {
 		return __( 'Credential missing', 'ran-booster' );
 	}
 
-	private static function parse_utc_timestamp( ?string $value ): ?int {
-		if ( null === $value || '' === trim( $value ) ) {
+	public static function parse_utc_timestamp( int|string|null $value ): ?int {
+		if ( is_int( $value ) ) {
+			return ( $value >= -62135596800 && $value <= 253402300799 ) ? $value : null;
+		}
+		if ( null === $value || 1 === preg_match( '/[\x00-\x1F\x7F]/', $value ) ) {
 			return null;
 		}
-		$trimmed   = trim( $value );
+		$trimmed = trim( $value );
+		if ( '' === $trimmed ) {
+			return null;
+		}
 		$timestamp = RepositoryBranchCheckEvidenceStore::utc_timestamp( $trimmed );
 		if ( null === $timestamp ) {
-			$parsed = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $trimmed, new DateTimeZone( 'UTC' ) );
-			if ( $parsed instanceof DateTimeImmutable && $parsed->format( 'Y-m-d H:i:s' ) === $trimmed ) {
-				$timestamp = $parsed->getTimestamp();
+			$utc = new DateTimeZone( 'UTC' );
+			if ( 1 === preg_match( '/\A(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})\z/', $trimmed, $parts ) ) {
+				if ( ! self::valid_calendar_time( (int) $parts[1], (int) $parts[2], (int) $parts[3], (int) $parts[4], (int) $parts[5], (int) $parts[6] ) ) {
+					return null;
+				}
+				$parsed = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $trimmed, $utc );
+				if ( $parsed instanceof DateTimeImmutable && $parsed->format( 'Y-m-d H:i:s' ) === $trimmed ) {
+					$timestamp = $parsed->getTimestamp();
+				}
+			} elseif ( 1 === preg_match( '/\A(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|([+-])(\d{2}):?(\d{2}))\z/', $trimmed, $parts ) ) {
+				if ( ! self::valid_calendar_time( (int) $parts[1], (int) $parts[2], (int) $parts[3], (int) $parts[4], (int) $parts[5], (int) $parts[6] ) ) {
+					return null;
+				}
+				if ( 'Z' !== $parts[7] ) {
+					if ( ! isset( $parts[9], $parts[10] ) ) {
+						return null;
+					}
+					$offset_hours   = (int) $parts[9];
+					$offset_minutes = (int) $parts[10];
+					if ( $offset_hours > 14 || $offset_minutes > 59 || ( 14 === $offset_hours && 0 !== $offset_minutes ) ) {
+						return null;
+					}
+				}
+				try {
+					$timestamp = ( new DateTimeImmutable( $trimmed, $utc ) )->getTimestamp();
+				} catch ( \Throwable ) {
+					$timestamp = null;
+				}
 			}
 		}
 
-		return $timestamp;
+		return ( null !== $timestamp && $timestamp >= -62135596800 && $timestamp <= 253402300799 )
+			? $timestamp
+			: null;
 	}
 
-	/** Format a stored UTC timestamp as a date-only string in the site's timezone and date format. */
-	private static function format_site_date( ?string $value ): string {
-		$timestamp = self::parse_utc_timestamp( $value );
-		if ( null === $timestamp ) {
-			return '';
-		}
-		$date_format = \get_option( 'date_format' );
-		$format      = is_string( $date_format ) && '' !== trim( $date_format )
-			? trim( $date_format )
-			: 'Y-m-d';
-		$formatted   = \wp_date( $format, $timestamp );
-
-		return is_string( $formatted ) ? trim( $formatted ) : '';
-	}
-
-	/** Format a Unix timestamp or UTC ISO-8601 string in the site's configured date and time format. */
-	public static function format_site_datetime( int|string $value ): string {
-		$timestamp = is_int( $value ) ? $value : RepositoryBranchCheckEvidenceStore::utc_timestamp( $value );
-		if ( null === $timestamp ) {
-			return is_string( $value ) ? $value : '';
-		}
-		$date_format = \get_option( 'date_format' );
-		$time_format = \get_option( 'time_format' );
-		$format      = ( is_string( $date_format ) && '' !== trim( $date_format ) ? trim( $date_format ) : 'F j, Y' )
-			. ' '
-			. ( is_string( $time_format ) && '' !== trim( $time_format ) ? trim( $time_format ) : 'g:i a' );
-		$formatted   = \wp_date( $format, $timestamp );
-
-		return is_string( $formatted ) && '' !== trim( $formatted )
-			? trim( $formatted )
-			: ( is_string( $value ) ? $value : '' );
+	private static function valid_calendar_time( int $year, int $month, int $day, int $hour, int $minute, int $second ): bool {
+		return $year >= 1
+			&& $year <= 9999
+			&& checkdate( $month, $day, $year )
+			&& $hour <= 23
+			&& $minute <= 59
+			&& $second <= 59;
 	}
 
 	/**
-	 * Format a stored UTC branch-check timestamp for list display so it matches
-	 * Activity times (`Y-m-d H:i:s`, UTC) while keeping ISO-8601 in `<time datetime>`.
+	 * Format a stored UTC timestamp (in the site's timezone) or a date-only
+	 * `YYYY-MM-DD` calendar date (preserving calendar-date semantics without a
+	 * UTC-to-local day shift) using WordPress's configured `date_format`.
+	 */
+	public static function format_site_date( ?string $value, bool $preserve_unparseable = false ): string {
+		if ( null === $value ) {
+			return '';
+		}
+		if ( 1 === preg_match( '/[\x00-\x1F\x7F]/', $value ) ) {
+			return $preserve_unparseable ? trim( $value ) : '';
+		}
+		$trimmed = trim( $value );
+		if ( '' === $trimmed ) {
+			return '';
+		}
+		$date_format = function_exists( 'get_option' ) ? \get_option( 'date_format' ) : '';
+		$format      = is_string( $date_format ) && '' !== trim( $date_format )
+			? trim( $date_format )
+			: 'F j, Y';
+
+		$timestamp = self::parse_utc_timestamp( $trimmed );
+		if ( null !== $timestamp ) {
+			if ( ! function_exists( 'wp_date' ) ) {
+				return gmdate( $format, $timestamp );
+			}
+			$formatted = \wp_date( $format, $timestamp );
+
+			return is_string( $formatted ) && '' !== trim( $formatted ) ? trim( $formatted ) : '';
+		}
+
+		if ( 1 === preg_match( '/\A(\d{4})-(\d{2})-(\d{2})\z/', $trimmed, $parts )
+			&& (int) $parts[1] >= 1
+			&& checkdate( (int) $parts[2], (int) $parts[3], (int) $parts[1] ) ) {
+			$utc  = new DateTimeZone( 'UTC' );
+			$date = DateTimeImmutable::createFromFormat( '!Y-m-d', $trimmed, $utc );
+			if ( $date instanceof DateTimeImmutable && $date->format( 'Y-m-d' ) === $trimmed ) {
+				if ( ! function_exists( 'wp_date' ) ) {
+					return $date->format( $format );
+				}
+				$formatted = \wp_date( $format, $date->getTimestamp(), $utc );
+
+				return is_string( $formatted ) && '' !== trim( $formatted ) ? trim( $formatted ) : $trimmed;
+			}
+		}
+
+		return $preserve_unparseable ? $trimmed : '';
+	}
+
+	/**
+	 * Format a Unix timestamp or UTC timestamp string in the site's configured
+	 * date and time format and timezone.
+	 *
+	 * @param int|string                                   $value                   Unix timestamp, UTC ISO-8601, or UTC `Y-m-d H:i:s`.
+	 * @param (callable(string, int): (string|false))|null $date_formatter          Optional `wp_date` callback.
+	 * @param (callable(string): mixed)|null               $option_reader           Optional `get_option` callback.
+	 * @param bool                                         $fallback_to_wp_defaults Whether empty format options fall back to WordPress defaults.
+	 */
+	public static function format_site_datetime(
+		int|string $value,
+		?callable $date_formatter = null,
+		?callable $option_reader = null,
+		bool $fallback_to_wp_defaults = true
+	): string {
+		$timestamp = self::parse_utc_timestamp( $value );
+		if ( null === $timestamp ) {
+			return is_string( $value ) ? $value : '';
+		}
+		if ( null === $date_formatter && ! function_exists( 'wp_date' ) ) {
+			return is_string( $value ) ? $value : gmdate( 'Y-m-d\TH:i:s\Z', $timestamp );
+		}
+		if ( null === $option_reader && ! function_exists( 'get_option' ) ) {
+			return is_string( $value ) ? $value : gmdate( 'Y-m-d\TH:i:s\Z', $timestamp );
+		}
+		$date_format = null !== $option_reader ? $option_reader( 'date_format' ) : \get_option( 'date_format' );
+		$time_format = null !== $option_reader ? $option_reader( 'time_format' ) : \get_option( 'time_format' );
+		$date_part   = is_string( $date_format ) ? trim( $date_format ) : '';
+		$time_part   = is_string( $time_format ) ? trim( $time_format ) : '';
+		if ( $fallback_to_wp_defaults ) {
+			$date_part = '' !== $date_part ? $date_part : 'F j, Y';
+			$time_part = '' !== $time_part ? $time_part : 'g:i a';
+		}
+		$format = trim( $date_part . ' ' . $time_part );
+		if ( '' === $format ) {
+			return is_string( $value ) ? $value : gmdate( 'Y-m-d\TH:i:s\Z', $timestamp );
+		}
+		$formatted = null !== $date_formatter ? $date_formatter( $format, $timestamp ) : \wp_date( $format, $timestamp );
+
+		return is_string( $formatted ) && '' !== trim( $formatted )
+			? trim( $formatted )
+			: ( is_string( $value ) ? $value : gmdate( 'Y-m-d\TH:i:s\Z', $timestamp ) );
+	}
+
+	/**
+	 * Render a past UTC timestamp in the site's date and time format inside
+	 * `<time datetime="...Z">`, keeping the exact UTC instant in the attribute.
+	 *
+	 * @param int|string|null                              $value                   Unix timestamp, UTC ISO-8601, or UTC `Y-m-d H:i:s`.
+	 * @param string                                       $css_class               Optional CSS class for `<time>`.
+	 * @param (callable(string, int): (string|false))|null $date_formatter          Optional `wp_date` callback.
+	 * @param (callable(string): mixed)|null               $option_reader           Optional `get_option` callback.
+	 * @param bool                                         $fallback_to_wp_defaults Whether empty format options fall back to WordPress defaults.
+	 */
+	public static function site_time_html(
+		int|string|null $value,
+		string $css_class = '',
+		?callable $date_formatter = null,
+		?callable $option_reader = null,
+		bool $fallback_to_wp_defaults = true
+	): string {
+		$escape_html = static fn ( string $text ): string => function_exists( 'esc_html' )
+			? \esc_html( $text )
+			: htmlspecialchars( $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
+		$escape_attr = static fn ( string $text ): string => function_exists( 'esc_attr' )
+			? \esc_attr( $text )
+			: htmlspecialchars( $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
+		$timestamp   = self::parse_utc_timestamp( $value );
+		$class_attr  = '' !== trim( $css_class ) ? ' class="' . $escape_attr( trim( $css_class ) ) . '"' : '';
+		if ( null === $timestamp ) {
+			if ( ! is_string( $value ) || '' === trim( $value ) ) {
+				return '';
+			}
+			$escaped = $escape_html( trim( $value ) );
+
+			return '' !== $class_attr ? '<span' . $class_attr . '>' . $escaped . '</span>' : $escaped;
+		}
+		$display = self::format_site_datetime( $timestamp, $date_formatter, $option_reader, $fallback_to_wp_defaults );
+		if ( '' === $display ) {
+			return '';
+		}
+
+		return '<time' . $class_attr . ' datetime="' . $escape_attr( gmdate( 'Y-m-d\TH:i:s\Z', $timestamp ) ) . '">' . $escape_html( $display ) . '</time>';
+	}
+
+	/**
+	 * Render a future retry deadline on the visitor's browser clock using the
+	 * shared `<time datetime>` markup and rate-limit script (#1304, #1167).
+	 *
+	 * @param array{provider?:mixed,retry_at?:mixed}|null $rate_limit Facts from ProviderFailure::rate_limit().
+	 */
+	public static function visitor_retry_time_html( ?array $rate_limit, ?int $now = null ): string {
+		return \RAN\RepositoryProvider\ProviderFailure::rate_limit_html( $rate_limit, $now );
+	}
+
+	/**
+	 * Format a stored UTC branch-check timestamp in the site's date and time
+	 * format while keeping exact ISO-8601 UTC for `<time datetime>`.
 	 *
 	 * @return array{display: string, datetime: string}
 	 */
@@ -1734,7 +1887,7 @@ final class PackageStatusProjection {
 		}
 
 		return array(
-			'display'  => gmdate( 'Y-m-d H:i:s', $timestamp ),
+			'display'  => self::format_site_datetime( $timestamp ),
 			'datetime' => gmdate( 'Y-m-d\TH:i:s\Z', $timestamp ),
 		);
 	}

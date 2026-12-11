@@ -3,7 +3,7 @@
 	<description>WordPress and PHP compatibility checks for RAN Booster.</description>
 
 	<config name="minimum_wp_version" value="7.0"/>
-	<config name="testVersion" value="8.2-"/>
+	<config name="testVersion" value="8.3-"/>
 
 	<file>.</file>
 	<exclude-pattern>/vendor/</exclude-pattern>

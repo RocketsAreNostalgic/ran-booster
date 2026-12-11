@@ -237,7 +237,7 @@ final class RepositoryWebhookManagementControls {
 		if ( ! $this->supports_provider( $provider_code ) && $claimed_metadata instanceof ProviderMetadata ) {
 			$this->render_repository_webhook_section(
 				StatusBadge::for_intent( __( 'Not ready', 'ran-booster' ), 'medium' ),
-				WebhookDisplayModel::state_line( $in_use, $verified_at ),
+				WebhookDisplayModel::state_line_html( $in_use, $verified_at ),
 				'',
 				'',
 				'',
@@ -312,7 +312,7 @@ final class RepositoryWebhookManagementControls {
 
 		$this->render_repository_webhook_section(
 			StatusBadge::for_intent( $readiness_state['badge']['label'], $readiness_state['badge']['intent'] ),
-			$site_blocked ? null : WebhookDisplayModel::state_line( $in_use, $verified_at ),
+			$site_blocked ? null : WebhookDisplayModel::state_line_html( $in_use, $verified_at ),
 			is_array( $model ) ? $this->render_repository_webhook_panel_model( $model, 'form', $site_notice_id, $manual_available, $manual_disabled_reason, $credential_error ) : '',
 			is_array( $model ) ? $this->render_repository_webhook_panel_model( $model, 'actions', $site_notice_id, $manual_available, $manual_disabled_reason ) : '',
 			$manual_available ? $manual_setup_html : '',
@@ -371,7 +371,7 @@ final class RepositoryWebhookManagementControls {
 
 			$this->render_repository_webhook_section(
 				$badge_html,
-				WebhookDisplayModel::release_only_unused_line(),
+				esc_html( WebhookDisplayModel::release_only_unused_line() ),
 				$result_html,
 				'',
 				'',
@@ -642,7 +642,7 @@ final class RepositoryWebhookManagementControls {
 				<?php if ( null !== $site_notice_html ) { ?>
 					<div id="ran-booster-repository-webhook-site-notice" class="notice notice-info inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-repository-webhook-site-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo wp_kses_post( $site_notice_html ); ?></p></div><?php NoticeIcon::print_intent( 'info' ); ?></div>
 				<?php } elseif ( null !== $state_line && '' !== $state_line ) { ?>
-					<p class="ran-booster-repository-webhook-state" data-ran-booster-repository-webhook-state><?php echo esc_html( $state_line ); ?></p>
+					<p class="ran-booster-repository-webhook-state" data-ran-booster-repository-webhook-state><?php echo wp_kses( $state_line, array( 'time' => array( 'datetime' => true ) ) ); ?></p>
 				<?php } ?>
 				<?php if ( array() !== $notices ) { ?>
 				<div class="ran-booster-repository-webhook-management__notices">

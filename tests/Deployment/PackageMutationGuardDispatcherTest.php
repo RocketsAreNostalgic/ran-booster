@@ -192,6 +192,7 @@ final class PackageMutationGuardDispatcherTest extends TestCase {
 	): void {
 		if ( $htmx ) {
 			$_SERVER['HTTP_HX_REQUEST'] = 'true';
+			$_POST['_wpnonce']          = wp_create_nonce( $action );
 		}
 		$_POST['ran_booster'] = array(
 			'action'          => $action,
@@ -522,6 +523,7 @@ final class PackageMutationGuardDispatcherTest extends TestCase {
 	public function test_successful_package_operation_uses_the_same_signed_dashboard_target_for_native_and_htmx( bool $htmx ): void {
 		if ( $htmx ) {
 			$_SERVER['HTTP_HX_REQUEST'] = 'true';
+			$_POST['_wpnonce']          = wp_create_nonce( 'update-plugin' );
 		}
 		$input                = array(
 			'action' => 'update-plugin',

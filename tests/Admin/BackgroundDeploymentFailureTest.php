@@ -435,6 +435,35 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		self::assertTrue( ( new DeploymentAdminPresenter( $this->monitor() ) )->should_render() );
 	}
 
+	/** @return array<string,array{mixed,bool,bool}> */
+	public static function failure_email_constant_cases(): array {
+		return array(
+			'false constant overrides saved on' => array( false, true, false ),
+			'true constant overrides saved off' => array( true, false, true ),
+			'invalid string falls back to on'   => array( 'no', false, true ),
+			'invalid integer falls back to on'  => array( 0, false, true ),
+		);
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'failure_email_constant_cases' )]
+	public function test_failure_email_constant_controls_notification_delivery( mixed $constant_value, bool $saved_value, bool $expected_sent ): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		define( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS', $constant_value );
+		$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize(
+			array( 'deployment_failure_emails' => $saved_value )
+		);
+		unset( $GLOBALS['ran_booster_general_preference_cached_option'] );
+
+		$attempt = DeploymentAttempt::from_database(
+			$this->row( 1, 'constant-override', 'example', 'webhook', DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED )
+		);
+
+		self::assertSame( $expected_sent, ( new BackgroundDeploymentFailureEmail() )->notify( $attempt ) );
+		self::assertCount( $expected_sent ? 1 : 0, $GLOBALS['ran_booster_background_failure_mail'] );
+	}
+
 	public function test_email_filter_receives_no_source_code_even_from_an_extended_row(): void {
 		$previous = $GLOBALS['ran_booster_background_failure_email_filter'] ?? null;
 		try {

@@ -633,6 +633,7 @@ final class SettingsPageTest extends TestCase {
 			'Appearance'      => array( 'RAN_BOOSTER_HIDE_GITHUB_UI' ),
 			'Core updates'    => array( 'RAN_BOOSTER_SELF_UPDATE_MODE' ),
 			'Branch sources'  => array( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES' ),
+			'Notifications'   => array( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS' ),
 			'History'         => array( 'RAN_BOOSTER_HISTORY_ROWS', 'RAN_BOOSTER_HISTORY_DAYS' ),
 			'Download limits' => array( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES' ),
 		) as $legend => $constants ) {
@@ -641,7 +642,7 @@ final class SettingsPageTest extends TestCase {
 				self::assertSame( 1.0, $xpath->evaluate( 'count(//fieldset[legend="' . $legend . '"]/div[@class="ran-booster-settings__configuration" and @data-ran-booster-ui-disclosure="settings-configuration" and @data-ran-booster-ui-disclosure-density="compact"]/details//code[text()="' . $constant . '"])' ) );
 			}
 		}
-		self::assertSame( 5.0, $xpath->evaluate( 'count(//div[@class="ran-booster-settings__configuration" and @data-ran-booster-ui-disclosure="settings-configuration" and @data-ran-booster-ui-disclosure-density="compact"]/details[@data-ran-booster-ui-disclosure-fallback and not(@open) and summary="Configuration constants" and div[@data-ran-booster-ui-disclosure-content]])' ) );
+		self::assertSame( 6.0, $xpath->evaluate( 'count(//div[@class="ran-booster-settings__configuration" and @data-ran-booster-ui-disclosure="settings-configuration" and @data-ran-booster-ui-disclosure-density="compact"]/details[@data-ran-booster-ui-disclosure-fallback and not(@open) and summary="Configuration constants" and div[@data-ran-booster-ui-disclosure-content]])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//fieldset[legend="Core updates"]//button[@form="ran-booster-check-core-updates" and @disabled and @aria-describedby="ran-booster-self-update-discovery-help"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@id="ran-booster-check-core-updates"]//input[@name="ran_booster[action]" and @value="check-core-updates"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-check-updates-unavailable"])' ) );
@@ -1251,65 +1252,93 @@ final class SettingsPageTest extends TestCase {
 	}
 
 	public function test_deployment_failure_emails_switch_renders_on_by_default_and_saves_via_dispatcher(): void {
-		$switch = static fn ( bool $value, string $source = 'default' ): array => array(
+		$switch   = static fn ( bool $value, string $source = 'default' ): array => array(
 			'value'  => $value,
 			'source' => $source,
 			'locked' => false,
 			'error'  => null,
 		);
-		$xpath  = $this->general_view(
-			array(
-				'general_settings'   => array(
-					'hide_github'               => $switch( false ),
-					'self_update_discovery'     => $switch( true ),
-					'branch_sources'            => $switch( false ),
-					'deployment_failure_emails' => $switch( true ),
-					'history_rows'              => array(
-						'value'  => 2000,
-						'source' => 'default',
-						'locked' => false,
-						'error'  => null,
-					),
-					'history_days'              => array(
-						'value'  => 30,
-						'source' => 'default',
-						'locked' => false,
-						'error'  => null,
-					),
-					'max_download_bytes'        => array(
-						'value'  => 52428800,
-						'source' => 'default',
-						'locked' => false,
-						'error'  => null,
-					),
+		$bindings = array(
+			'general_settings'   => array(
+				'hide_github'               => $switch( false ),
+				'self_update_discovery'     => $switch( true ),
+				'branch_sources'            => $switch( false ),
+				'deployment_failure_emails' => $switch( true ),
+				'history_rows'              => array(
+					'value'  => 2000,
+					'source' => 'default',
+					'locked' => false,
+					'error'  => null,
 				),
-				'general_tokens'     => array(
-					'deployment_failure_emails' => 'email-token',
+				'history_days'              => array(
+					'value'  => 30,
+					'source' => 'default',
+					'locked' => false,
+					'error'  => null,
 				),
-				'development_site'   => false,
-				'site_address'       => 'example.com',
-				'paused_counts'      => array(),
-				'general_scope'      => 'all',
-				'general_token'      => 'token',
-				'general_feedback'   => null,
-				'general_errors'     => array(),
-				'general_attempted'  => array(),
-				'github_visibility'  => array(
-					'eligible' => true,
-					'hidden'   => false,
-					'reason'   => 'eligible',
+				'max_download_bytes'        => array(
+					'value'  => 52428800,
+					'source' => 'default',
+					'locked' => false,
+					'error'  => null,
 				),
-				'core_update_status' => array(),
-				'check_available'    => false,
-				'native_update_url'  => null,
-			)
+			),
+			'general_tokens'     => array(
+				'deployment_failure_emails' => 'email-token',
+			),
+			'development_site'   => false,
+			'site_address'       => 'example.com',
+			'paused_counts'      => array(),
+			'general_scope'      => 'all',
+			'general_token'      => 'token',
+			'general_feedback'   => null,
+			'general_errors'     => array(),
+			'general_attempted'  => array(),
+			'github_visibility'  => array(
+				'eligible' => true,
+				'hidden'   => false,
+				'reason'   => 'eligible',
+			),
+			'core_update_status' => array(),
+			'check_available'    => false,
+			'native_update_url'  => null,
 		);
-		$form   = '//div[@id="ran-booster-general-deployment_failure_emails"]/form[@data-ran-booster-settings-scope="deployment_failure_emails"]';
+		$xpath    = $this->general_view( $bindings );
+		$form     = '//div[@id="ran-booster-general-deployment_failure_emails"]/form[@data-ran-booster-settings-scope="deployment_failure_emails"]';
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-general-heading"]' . $form . '/fieldset[@class="ran-booster-settings__group" and legend="Notifications"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form . '[input[@name="ran_booster[action]" and @value="save-general-settings"] and input[@name="ran_booster[scope]" and @value="deployment_failure_emails"] and input[@name="ran_booster[token]" and @value="email-token"] and fieldset/input[@type="hidden" and @name="ran_booster[preferences][deployment_failure_emails]" and @value="0"]])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form . '/fieldset/label[@id="ran-booster-deployment-failure-emails-label" and @for="ran-booster-deployment-failure-emails" and .="Deployment failure email notifications"]/following-sibling::div[1]/span[@data-ran-booster-ui-switch="general-preference"]/label[@data-ran-booster-ui-switch-fallback]/input[@id="ran-booster-deployment-failure-emails" and @type="checkbox" and @role="switch" and @name="ran_booster[preferences][deployment_failure_emails]" and @value="1" and @checked and not(@disabled) and @aria-describedby="ran-booster-deployment-failure-emails-help"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form . '//button[@id="ran-booster-save-deployment_failure_emails" and @type="submit" and @data-ran-booster-toggle-save and not(@disabled)])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form . '/fieldset/p[@id="ran-booster-deployment-failure-emails-help"]/following-sibling::*[1][self::div and @class="ran-booster-settings__configuration" and @data-ran-booster-ui-disclosure="settings-configuration" and @data-ran-booster-ui-disclosure-density="compact"]/details//code[text()="RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS"])' ) );
 		self::assertSame( 'On', trim( (string) $xpath->evaluate( 'string(' . $form . '//span[@data-ran-booster-toggle-status])' ) ) );
+
+		// Code-locked Off constant disables switch and Save, omits hidden 0 input, and surfaces configuration source.
+		$bindings['general_settings']['deployment_failure_emails'] = array(
+			'value'  => false,
+			'source' => 'code',
+			'locked' => true,
+			'error'  => null,
+		);
+		$bindings['general_scope']                                 = 'deployment_failure_emails';
+		$locked_xpath = $this->general_view( $bindings );
+		self::assertSame( 0.0, $locked_xpath->evaluate( 'count(' . $form . '//input[@type="hidden" and @name="ran_booster[preferences][deployment_failure_emails]"])' ) );
+		self::assertSame( 1.0, $locked_xpath->evaluate( 'count(' . $form . '//input[@id="ran-booster-deployment-failure-emails" and @disabled and not(@checked) and not(@aria-invalid) and @aria-describedby="ran-booster-deployment-failure-emails-help"])' ) );
+		self::assertSame( 1.0, $locked_xpath->evaluate( 'count(' . $form . '//button[@id="ran-booster-save-deployment_failure_emails" and @disabled])' ) );
+		self::assertSame( 'Off', trim( (string) $locked_xpath->evaluate( 'string(' . $form . '//span[@data-ran-booster-toggle-status])' ) ) );
+		self::assertStringContainsString( 'Set in configuration', (string) $locked_xpath->evaluate( 'string(' . $form . '//details//p)' ) );
+		self::assertSame( 1.0, $locked_xpath->evaluate( 'count(' . $form . '/div[@id="ran-booster-general-deployment_failure_emails-error" and @hidden])' ) );
+
+		// Invalid code constant locks switch, sets aria-invalid/aria-describedby, and renders the scope error notice.
+		$bindings['general_settings']['deployment_failure_emails'] = array(
+			'value'  => true,
+			'source' => 'code',
+			'locked' => true,
+			'error'  => 'invalid_code',
+		);
+		$invalid_xpath = $this->general_view( $bindings );
+		self::assertSame( 1.0, $invalid_xpath->evaluate( 'count(' . $form . '//input[@id="ran-booster-deployment-failure-emails" and @disabled and @checked and @aria-invalid="true" and @aria-describedby="ran-booster-deployment-failure-emails-help ran-booster-deployment-failure-emails-error"])' ) );
+		self::assertSame( 1.0, $invalid_xpath->evaluate( 'count(' . $form . '//button[@id="ran-booster-save-deployment_failure_emails" and @disabled])' ) );
+		self::assertSame( 1.0, $invalid_xpath->evaluate( 'count(' . $form . '/div[@id="ran-booster-general-deployment_failure_emails-error" and not(@hidden) and not(@role)]/div[@data-ran-booster-ui-notice-content]/p[@id="ran-booster-deployment-failure-emails-error" and @data-ran-booster-ui-notice-field and contains(., "The configured value is invalid.")])' ) );
 
 		// Dispatcher accepts the deployment_failure_emails scope with manage_options + nonce verification.
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';

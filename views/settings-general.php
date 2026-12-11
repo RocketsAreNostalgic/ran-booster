@@ -1,6 +1,8 @@
 <?php // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Included view bindings are supplied by the caller.
 
 /**
+ * General Settings form and scoped HTMX fragment view.
+ *
  * @var array<string,array{value:bool|int,source:string,locked:bool,error:?string}> $general_settings
  * @var string $general_token
  * @var bool $general_saved Optional native save redirect flag.
@@ -453,6 +455,7 @@ if ( 'all' === $general_scope || 'deployment_failure_emails' === $general_scope 
 		?>
 		</div>
 		<p id="ran-booster-deployment-failure-emails-help" class="description"><?php esc_html_e( 'Email the site administrator when an unattended webhook or bulk update fails. Admin notices remain active.', 'ran-booster' ); ?></p>
+		<?php $render_configuration( array( 'deployment_failure_emails' => 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS' ) ); ?>
 	</fieldset>
 	<div class="ran-booster-settings__toggle-actions">
 		<button id="ran-booster-save-deployment_failure_emails" type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-toggle-save<?php disabled( $failure_emails['locked'] ); ?>><?php esc_html_e( 'Save setting', 'ran-booster' ); ?></button>

@@ -34,6 +34,7 @@ namespace {
 // phpcs:ignore Universal.Namespaces.OneDeclarationPerFile.MultipleFound, Universal.Namespaces.DisallowCurlyBraceSyntax.Forbidden -- The global WordPress doubles and namespaced database fake are loaded together by this fixture.
 namespace RAN\Tests\Deployment {
 
+	/** In-memory transactional double for deployment-attempt and management storage queries. */
 	// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed -- The fixture pairs WordPress function doubles with its database class for one isolated test environment.
 	final class AttemptRepositoryDatabase extends \RAN\Storage\SchemaConnection implements \RAN\Storage\DeploymentWriteConnection {
 
@@ -638,8 +639,32 @@ namespace RAN\Tests\Deployment {
 				return array_map( static fn ( array $row ): object => (object) $row, $rows );
 			}
 			if ( str_contains( $query, "WHERE provider = 'gh' AND (state = 'running' OR (state = 'needs_attention' AND (resolved_at IS NULL OR resolved_by IS NULL)))" ) ) {
-				$blocked = array_filter( $this->rows, static fn ( array $row ): bool => 'gh' === $row['provider'] && ( 'running' === $row['state'] || ( 'needs_attention' === $row['state'] && ( null === ( $row['resolved_at'] ?? null ) || null === ( $row['resolved_by'] ?? null ) ) ) ) );
+				$blocked = array_filter( $this->rows, static fn ( array $row ): bool => 'gh' === $row['provider'] && self::is_blocking_attempt( $row ) );
 				return array_map( static fn ( array $row ): object => (object) array( 'id' => $row['id'] ), array_slice( array_values( $blocked ), 0, 1 ) );
+			}
+			if ( str_contains( $query, "WHERE queued.state = 'queued'" )
+				&& str_contains( $query, 'AND NOT EXISTS' )
+				&& str_contains( $query, 'blocker.package_type = queued.package_type' )
+				&& str_contains( $query, 'blocker.package_slug = queued.package_slug' ) ) {
+				$blocked = array();
+				foreach ( $this->rows as $row ) {
+					if ( self::is_blocking_attempt( $row ) ) {
+						$blocked[ $row['package_type'] . "\0" . $row['package_slug'] ] = true;
+					}
+				}
+				$rows = array_values(
+					array_filter(
+						$this->rows,
+						static fn ( array $row ): bool => 'queued' === $row['state']
+							&& ! isset( $blocked[ $row['package_type'] . "\0" . $row['package_slug'] ] )
+					)
+				);
+				usort( $rows, static fn ( array $a, array $b ): int => array( $a['created_at'], $a['id'] ) <=> array( $b['created_at'], $b['id'] ) );
+				if ( preg_match( '/LIMIT (\d+)/', $query, $matches ) === 1 ) {
+					$rows = array_slice( $rows, 0, (int) $matches[1] );
+				}
+
+				return array_map( static fn ( array $row ): object => (object) $row, $rows );
 			}
 			$rows = $this->rows;
 			if ( preg_match( "/correlation_id = '([^']+)'/", $query, $matches ) === 1 ) {
@@ -664,6 +689,9 @@ namespace RAN\Tests\Deployment {
 			}
 			if ( str_contains( $query, "state = 'queued'" ) ) {
 				$rows = array_filter( $rows, static fn ( array $row ): bool => 'queued' === $row['state'] );
+			}
+			if ( str_contains( $query, "state = 'running' OR (state = 'needs_attention' AND (resolved_at IS NULL OR resolved_by IS NULL))" ) ) {
+				$rows = array_filter( $rows, self::is_blocking_attempt( ... ) );
 			}
 			if ( str_contains( $query, "state IN ('queued','running')" ) ) {
 				$rows = array_filter(
@@ -718,6 +746,13 @@ namespace RAN\Tests\Deployment {
 			}
 
 			return array_map( static fn ( array $row ): object => (object) $row, array_values( $rows ) );
+		}
+
+		/** @param array<string, mixed> $row */
+		private static function is_blocking_attempt( array $row ): bool {
+			return 'running' === $row['state']
+				|| ( 'needs_attention' === $row['state']
+					&& ( null === ( $row['resolved_at'] ?? null ) || null === ( $row['resolved_by'] ?? null ) ) );
 		}
 	}
 }

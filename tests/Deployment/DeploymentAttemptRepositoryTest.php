@@ -27,6 +27,7 @@ require_once __DIR__ . '/../Activity/ActivityConnection.php';
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
+/** Contract, transaction, and hard-stop fence tests for deployment-attempt persistence. */
 final class DeploymentAttemptRepositoryTest extends TestCase {
 	private AttemptRepositoryDatabase $database;
 	private DeploymentAttemptRepository $repository;
@@ -1555,6 +1556,133 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		self::assertSame( DeploymentState::RUNNING, $second->get_state() );
 	}
 
+	public function test_unresolved_needs_attention_fences_same_package_webhook_until_resolved(): void {
+		$initial = $this->webhook( 'alpha', 'delivery-alpha-1' );
+		$running = $this->repository->claim_next();
+		self::assertNotNull( $running );
+		$attention = $this->repository->finish( $running->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_RESTORATION_UNCERTAIN ) );
+		self::assertSame( DeploymentState::NEEDS_ATTENTION, $attention->get_state() );
+
+		$queued = $this->webhook( 'alpha', 'delivery-alpha-2' );
+		self::assertSame( DeploymentState::QUEUED, $queued->get_state() );
+		self::assertNull( $this->repository->earliest_queued_at() );
+		self::assertNull( $this->repository->claim_next() );
+		self::assertSame( DeploymentState::QUEUED, $this->repository->find_exact( $queued->get_id() )?->get_state() );
+
+		// A half-resolved row (missing resolved_by) must continue to fail closed.
+		$this->database->rows[0]['resolved_at'] = '2026-07-19 00:05:00';
+		self::assertNull( $this->repository->earliest_queued_at() );
+		self::assertNull( $this->repository->claim_next() );
+		$this->database->rows[0]['resolved_at'] = null;
+
+		$this->repository->resolve_needs_attention( $attention->get_id(), $attention->get_correlation_id(), 7 );
+
+		self::assertNotNull( $this->repository->earliest_queued_at() );
+		$claimed = $this->repository->claim_next();
+		self::assertNotNull( $claimed );
+		self::assertSame( $queued->get_id(), $claimed->get_id() );
+		self::assertSame( DeploymentState::RUNNING, $claimed->get_state() );
+		self::assertNotSame( $initial->get_id(), $claimed->get_id() );
+	}
+
+	public function test_rapid_same_package_webhooks_run_sequentially_and_never_concurrently(): void {
+		$first  = $this->webhook( 'alpha', 'delivery-alpha-1' );
+		$second = $this->webhook( 'alpha', 'delivery-alpha-2' );
+
+		$claimed_first = $this->repository->claim_next();
+		self::assertNotNull( $claimed_first );
+		self::assertSame( $first->get_id(), $claimed_first->get_id() );
+		self::assertSame( DeploymentState::RUNNING, $claimed_first->get_state() );
+
+		// While the first attempt is running, the second stays queued and does not prompt cron.
+		self::assertNull( $this->repository->earliest_queued_at() );
+		self::assertNull( $this->repository->claim_next() );
+		self::assertSame( DeploymentState::QUEUED, $this->repository->find_exact( $second->get_id() )?->get_state() );
+
+		// Once the first finishes cleanly, the second becomes eligible and claimable.
+		$this->repository->finish( $claimed_first->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+		self::assertNotNull( $this->repository->earliest_queued_at() );
+
+		$claimed_second = $this->repository->claim_next();
+		self::assertNotNull( $claimed_second );
+		self::assertSame( $second->get_id(), $claimed_second->get_id() );
+		self::assertSame( DeploymentState::RUNNING, $claimed_second->get_state() );
+	}
+
+	public function test_concurrent_claim_transaction_rechecks_running_fence_after_hint_read(): void {
+		$first  = $this->webhook( 'alpha', 'delivery-alpha-1' );
+		$second = $this->webhook( 'alpha', 'delivery-alpha-2' );
+		$other  = $this->webhook( 'beta', 'delivery-beta-1' );
+
+		// Simulate another worker claiming $first after this worker already read its unlocked hints.
+		$raced                        = false;
+		$this->database->before_query = function ( string $query ) use ( &$raced ): void {
+			if ( ! $raced && 'START TRANSACTION' === $query ) {
+				$raced                            = true;
+				$this->database->rows[0]['state'] = DeploymentState::RUNNING->value;
+			}
+		};
+
+		try {
+			$claimed = $this->repository->claim_next();
+		} finally {
+			$this->database->before_query = null;
+		}
+
+		self::assertTrue( $raced );
+		self::assertNotNull( $claimed );
+		self::assertSame( $other->get_id(), $claimed->get_id() );
+		self::assertSame( DeploymentState::RUNNING, $this->repository->find_exact( $first->get_id() )?->get_state() );
+		self::assertSame( DeploymentState::QUEUED, $this->repository->find_exact( $second->get_id() )?->get_state() );
+		self::assertContains( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE', $this->database->queries );
+	}
+
+	public function test_blocked_package_does_not_starve_other_packages_or_other_package_types(): void {
+		$clock            = new DateTimeImmutable( '2026-07-19 00:00:00 UTC' );
+		$this->repository = new DeploymentAttemptRepository(
+			$this->database,
+			'wp_ran_booster_deployment_attempts',
+			static function () use ( &$clock ): DateTimeImmutable {
+				return $clock;
+			},
+			function ( int $length ): string {
+				return str_repeat( chr( $this->random_byte++ ), $length );
+			},
+			$this->database_lifecycle,
+			configured_max_attempt_rows: 200
+		);
+
+		$running = $this->webhook( 'shared', 'delivery-shared-1' );
+		self::assertNotNull( $this->repository->claim_next() );
+		$this->repository->finish( $running->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_INTERRUPTED ) );
+
+		$clock                = new DateTimeImmutable( '2026-07-19 00:01:00 UTC' );
+		$blocked_plugin_queue = $this->webhook( 'shared', 'delivery-shared-2' );
+
+		$clock                = new DateTimeImmutable( '2026-07-19 00:02:00 UTC' );
+		$unblocked_theme      = $this->webhook( 'shared', 'delivery-shared-theme', 'theme' );
+		$clock                = new DateTimeImmutable( '2026-07-19 00:03:00 UTC' );
+		$unblocked_other_plug = $this->webhook( 'other', 'delivery-other-1' );
+
+		// earliest_queued_at skips the blocked plugin row (00:01:00) and picks the unblocked theme (00:02:00).
+		self::assertSame( '2026-07-19 00:02:00', $this->repository->earliest_queued_at()?->format( 'Y-m-d H:i:s' ) );
+
+		$claimed_theme = $this->repository->claim_next();
+		self::assertNotNull( $claimed_theme );
+		self::assertSame( $unblocked_theme->get_id(), $claimed_theme->get_id() );
+
+		// With the theme now running and the plugin still in needs_attention, the other plugin is next.
+		self::assertSame( '2026-07-19 00:03:00', $this->repository->earliest_queued_at()?->format( 'Y-m-d H:i:s' ) );
+		$claimed_other = $this->repository->claim_next();
+		self::assertNotNull( $claimed_other );
+		self::assertSame( $unblocked_other_plug->get_id(), $claimed_other->get_id() );
+
+		// Only the blocked plugin row remains queued, so neither wakeup nor claim proceeds.
+		self::assertNull( $this->repository->earliest_queued_at() );
+		self::assertNull( $this->repository->claim_next() );
+		self::assertSame( DeploymentState::QUEUED, $this->repository->find_exact( $blocked_plugin_queue->get_id() )?->get_state() );
+	}
+
 	public function test_claim_transition_failure_rolls_back_its_state_change(): void {
 		$this->webhook( 'example' );
 		$this->database->zero_query_contains = 'UPDATE `wp_ran_booster_deployment_attempts`';
@@ -2124,12 +2252,13 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		return $this->repository->admit_and_claim_manual( 'install', 'plugin', 'gh', 'R_' . $slug, $this->request( $slug, false ), 'main', 'branch', 0 );
 	}
 
-	private function webhook( string $slug ): DeploymentAttempt {
+	private function webhook( string $slug, ?string $delivery_id = null, string $type = 'plugin' ): DeploymentAttempt {
+		$delivery = $delivery_id ?? 'delivery-' . $slug;
 		return $this->repository->admit_webhook_batch(
 			'gh',
-			'delivery-' . $slug,
-			hash( 'sha256', 'delivery-' . $slug ),
-			array( $this->target( $slug ) )
+			$delivery,
+			hash( 'sha256', $delivery ),
+			array( $this->target( $slug, $type ) )
 		)[0];
 	}
 

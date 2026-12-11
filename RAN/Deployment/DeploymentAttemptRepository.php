@@ -319,11 +319,33 @@ final class DeploymentAttemptRepository {
 			true
 		);
 	}
+	/**
+	 * Claim the oldest eligible queued attempt atomically under SERIALIZABLE isolation.
+	 *
+	 * Skips packages that already have a running or unresolved needs_attention attempt
+	 * without starving queued work for other packages.
+	 */
 	public function claim_next(): ?DeploymentAttempt {
 		RuntimeSupport::assert_managed_operations_allowed();
 		$this->require_storage_support();
 		$this->write_connection();
-		$hints = $this->read_rows( $this->prepare( "SELECT * FROM %i WHERE state = 'queued' ORDER BY created_at, id", $this->table_name ) );
+		$hints = $this->read_rows(
+			$this->prepare(
+				"SELECT queued.*
+				FROM %i AS queued
+				WHERE queued.state = 'queued'
+					AND NOT EXISTS (
+						SELECT 1
+						FROM %i AS blocker
+						WHERE blocker.package_type = queued.package_type
+							AND blocker.package_slug = queued.package_slug
+							AND (blocker.state = 'running' OR (blocker.state = 'needs_attention' AND (blocker.resolved_at IS NULL OR blocker.resolved_by IS NULL)))
+					)
+				ORDER BY queued.created_at, queued.id",
+				$this->table_name,
+				$this->table_name
+			)
+		);
 		foreach ( $hints as $hint ) {
 			$queued  = DeploymentAttempt::from_database( $hint );
 			$claimed = $this->transaction(
@@ -337,6 +359,9 @@ final class DeploymentAttemptRepository {
 							throw $failure;
 						}
 					}
+					if ( $this->has_blocking_package_attempt( $data['package_type'], $data['package_slug'] ) ) {
+						return null;
+					}
 					$row     = $this->locked_attempt_row( $queued->get_id() );
 					$current = DeploymentAttempt::from_database( $row );
 					if ( DeploymentState::QUEUED !== $current->get_state() ) {
@@ -346,7 +371,8 @@ final class DeploymentAttemptRepository {
 						throw DeploymentStorageFailure::inconsistent();
 					}
 					return $this->claim_locked_row( array( $row ) );
-				}
+				},
+				true
 			);
 			if ( null !== $claimed ) {
 				return $claimed;
@@ -483,8 +509,27 @@ final class DeploymentAttemptRepository {
 
 		return $found;
 	}
+	/**
+	 * Return the earliest UTC creation time among queued attempts not blocked by a
+	 * running or unresolved needs_attention attempt for the same package.
+	 */
 	public function earliest_queued_at(): ?DateTimeImmutable {
-		$query = $this->prepare( "SELECT created_at FROM %i WHERE state = 'queued' ORDER BY created_at, id LIMIT 1", $this->table_name );
+		$query = $this->prepare(
+			"SELECT queued.created_at
+			FROM %i AS queued
+			WHERE queued.state = 'queued'
+				AND NOT EXISTS (
+					SELECT 1
+					FROM %i AS blocker
+					WHERE blocker.package_type = queued.package_type
+						AND blocker.package_slug = queued.package_slug
+						AND (blocker.state = 'running' OR (blocker.state = 'needs_attention' AND (blocker.resolved_at IS NULL OR blocker.resolved_by IS NULL)))
+				)
+			ORDER BY queued.created_at, queued.id
+			LIMIT 1",
+			$this->table_name,
+			$this->table_name
+		);
 		$rows  = $this->read_rows( $query );
 		if ( array() === $rows ) {
 			return null;
@@ -1284,6 +1329,23 @@ final class DeploymentAttemptRepository {
 		}
 
 		return isset( $rows[0] ) ? DeploymentAttempt::from_database( $rows[0] ) : null;
+	}
+
+	/** Lock the package history slice and report whether a running or unresolved needs_attention row blocks claiming. */
+	private function has_blocking_package_attempt( string $package_type, string $package_slug ): bool {
+		// Exception: package_slug = %s follows the table collation and keeps the package_history index for this FOR UPDATE lock.
+		$query = $this->prepare(
+			"SELECT id FROM %i WHERE package_type = %s AND package_slug = %s AND (state = 'running' OR (state = 'needs_attention' AND (resolved_at IS NULL OR resolved_by IS NULL))) ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE",
+			$this->table_name,
+			$package_type,
+			$package_slug
+		);
+		$rows  = $this->read_rows( $query );
+		if ( count( $rows ) > 1 ) {
+			throw DeploymentStorageFailure::inconsistent();
+		}
+
+		return array() !== $rows;
 	}
 
 	private function reserve_capacity( int $incoming_rows ): void {

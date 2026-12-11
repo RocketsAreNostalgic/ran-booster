@@ -1450,6 +1450,7 @@ class Booster {
 			&& ! $this->service( \RAN\Admin\SecretsRuntimeAvailabilityNotice::class )->should_render()
 			&& ! $this->service( \RAN\Admin\DatabaseCompatibilityNotice::class )->should_render()
 			&& ! $this->service( \RAN\Admin\CoreSelfUpdateDevelopmentNotice::class )->should_render()
+			&& ! $this->service( \RAN\Admin\GitHubSupplierNotice::class )->should_render()
 		) {
 			return;
 		}

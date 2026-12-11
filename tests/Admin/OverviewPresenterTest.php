@@ -1046,4 +1046,82 @@ final class OverviewPresenterTest extends TestCase {
 		}
 		return ( new OnboardingPresenter() )->build_overview( $tabs, '/install-plugin', '/install-theme', $plugins, $themes, $activity, array( 'ready' => true ), array(), $credentials, $paused_counts );
 	}
+
+	public function test_recent_activity_labels_adoption_release_install_and_blueprint_apply_with_package_context(): void {
+		self::assertSame( 'Adopt package', OnboardingPresenter::operation_label( 'package.adopt' ) );
+		self::assertSame( 'Install release', OnboardingPresenter::operation_label( 'package.install' ) );
+		self::assertSame( 'Blueprint apply', OnboardingPresenter::operation_label( 'blueprint.apply' ) );
+
+		$plugin                                  = Plugin::from_wp_array(
+			'alpha/alpha.php',
+			array(
+				'Name'        => 'Alpha Plugin',
+				'PluginURI'   => '',
+				'Version'     => '1.0.0',
+				'Description' => '',
+				'Author'      => '',
+				'AuthorURI'   => '',
+				'TextDomain'  => '',
+				'DomainPath'  => '',
+				'Network'     => false,
+				'Title'       => 'Alpha Plugin',
+				'AuthorName'  => '',
+			)
+		);
+		$connection                              = new ActivityConnection();
+		$connection->read_results                = array(
+			array(
+				(object) array(
+					'id'               => 3,
+					'operation'        => 'package.adopt',
+					'status'           => 'succeeded',
+					'reason'           => 'package_adopted',
+					'subject_type'     => 'plugin',
+					'subject_identity' => 'alpha/alpha.php',
+					'sort_at'          => '2026-12-11 14:00:00',
+					'facts'            => '{}',
+				),
+				(object) array(
+					'id'               => 2,
+					'operation'        => 'package.install',
+					'status'           => 'succeeded',
+					'reason'           => 'package_installed',
+					'subject_type'     => 'plugin',
+					'subject_identity' => 'alpha/alpha.php',
+					'sort_at'          => '2026-12-11 13:55:00',
+					'facts'            => '{}',
+				),
+				(object) array(
+					'id'               => 1,
+					'operation'        => 'blueprint.apply',
+					'status'           => 'incomplete',
+					'reason'           => '',
+					'subject_type'     => 'theme',
+					'subject_identity' => 'missing-theme',
+					'sort_at'          => '2026-12-11 13:50:00',
+					'facts'            => '{}',
+				),
+			),
+		);
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		try {
+			$overview = $this->present( $this->plugins( array( $plugin ) ), $this->themes( array() ), new ActivityStore( $connection ) );
+			self::assertTrue( $overview['activity']['available'] );
+			$records = $overview['activity']['records'];
+			self::assertCount( 3, $records );
+			self::assertSame( 'Adopt package', $records[0]['operation_label'] );
+			self::assertSame( 'Alpha Plugin', $records[0]['package_name'] );
+			self::assertNotNull( $records[0]['package_url'] );
+			self::assertSame( 'succeeded', $records[0]['status'] );
+			self::assertSame( '2026-12-11T14:00:00Z', $records[0]['time_datetime'] );
+			self::assertSame( 'Install release', $records[1]['operation_label'] );
+			self::assertSame( 'Alpha Plugin', $records[1]['package_name'] );
+			self::assertSame( 'Blueprint apply', $records[2]['operation_label'] );
+			self::assertSame( 'missing-theme', $records[2]['package_name'] );
+			self::assertNull( $records[2]['package_url'] );
+			self::assertSame( 'incomplete', $records[2]['status'] );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
+	}
 }

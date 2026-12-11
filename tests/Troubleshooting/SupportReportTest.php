@@ -898,6 +898,75 @@ final class SupportReportTest extends TestCase {
 		self::assertSame( 0, $data['theme']['included'] );
 	}
 
+	public function test_adoption_release_install_and_blueprint_apply_activity_codes_export_verbatim_without_unknown(): void {
+		$this->environment();
+		$cases = array(
+			array( 'package.adopt', 'succeeded', '', 'package_adopted' ),
+			array( 'package.adopt', 'skipped', '', 'package_already_managed' ),
+			array( 'package.adopt', 'rejected', '', 'package_already_exists' ),
+			array( 'package.adopt', 'rejected', '', 'package_folder_mismatch' ),
+			array( 'package.adopt', 'rejected', '', 'package_not_found' ),
+			array( 'package.adopt', 'failed', '', 'adoption_failed' ),
+			array( 'package.adopt', 'incomplete', 'adoption.unconfirmed', '' ),
+			array( 'package.install', 'succeeded', '', 'package_installed' ),
+			array( 'package.install', 'rejected', '', 'release_invalid' ),
+			array( 'package.install', 'rejected', '', 'release_changed' ),
+			array( 'package.install', 'failed', '', 'release_unavailable' ),
+			array( 'package.install', 'rejected', '', 'release_repository_conflict' ),
+			array( 'package.install', 'failed', '', 'operation_in_progress' ),
+			array( 'package.install', 'rejected', '', 'install_rejected' ),
+			array( 'package.install', 'failed', '', 'install_failed' ),
+			array( 'package.install', 'incomplete', 'release_install.unconfirmed', '' ),
+			array( 'blueprint.apply', 'failed', '', 'credential_import_failed' ),
+			array( 'blueprint.apply', 'rejected', '', 'repository_unverified' ),
+			array( 'blueprint.apply', 'failed', '', 'release_install_unavailable' ),
+			array( 'blueprint.apply', 'failed', '', 'release_adoption_unavailable' ),
+			array( 'blueprint.apply', 'rejected', '', 'unsupported_provider' ),
+			array( 'blueprint.apply', 'rejected', '', 'review_changed' ),
+			array( 'blueprint.apply', 'rejected', '', 'apply_rejected' ),
+			array( 'blueprint.apply', 'failed', '', 'apply_failed' ),
+			array( 'blueprint.apply', 'incomplete', 'blueprint.verification_unconfirmed', '' ),
+		);
+		$rows  = array();
+		foreach ( $cases as $index => list( $operation, $status, $stage, $reason ) ) {
+			$rows[] = (object) array(
+				'id'               => (string) ( $index + 1 ),
+				'correlation'      => str_pad( dechex( $index + 1 ), 32, 'a', STR_PAD_LEFT ),
+				'started_at'       => '2026-12-11 14:00:00',
+				'completed_at'     => 'incomplete' === $status ? null : '2026-12-11 14:00:01',
+				'provider'         => 'gh',
+				'subject_type'     => 'plugin',
+				'subject_identity' => 'example/example.php',
+				'operation'        => $operation,
+				'status'           => $status,
+				'stage'            => $stage,
+				'reason'           => $reason,
+				'effect'           => 'none',
+			);
+		}
+		$connection                              = new ActivityConnection();
+		$connection->read_results                = array( $rows );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		try {
+			$report  = new SupportReport( new InstallationFacts( new ProviderRegistry() ), activity: new ActivityStore( $connection ), themes: $this->empty_themes() );
+			$decoded = json_decode( $report->generate( array() )['text'], true, 512, JSON_THROW_ON_ERROR );
+			$records = $decoded['sections']['activity']['data']['records'];
+			self::assertCount( count( $cases ), $records );
+			foreach ( $cases as $index => list( $operation, $status, $stage, $reason ) ) {
+				self::assertSame( $operation, $records[ $index ]['operation'] );
+				self::assertSame( $status, $records[ $index ]['status'] );
+				if ( '' !== $stage ) {
+					self::assertSame( $stage, $records[ $index ]['stage'] );
+				}
+				if ( '' !== $reason ) {
+					self::assertSame( $reason, $records[ $index ]['reason'] );
+				}
+			}
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
+	}
+
 	private function environment(): void {
 		unset( $GLOBALS['ran_booster_support_header_failure'] );
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Selected runtime version fixture for the environment boundary.

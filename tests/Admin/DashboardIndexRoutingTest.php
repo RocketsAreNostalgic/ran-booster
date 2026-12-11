@@ -5802,7 +5802,15 @@ final class DashboardIndexRoutingTest extends TestCase {
 		$presenter                 = new DeploymentAdminPresenter( attempts: $this->deployment_attempts( $database ), activity_store: new \RAN\Activity\ActivityStore( $database, 'wp_ran_booster_activity' ) );
 		$_GET                      = array();
 		$page                      = $presenter->activity( array( 'gh' => 'GitHub' ) );
-		self::assertSame( array(), $page['filter_options']['providers'] );
+		self::assertSame(
+			array(
+				array(
+					'value' => DeploymentAdminPresenter::CORE_SYSTEM_PROVIDER_FILTER,
+					'label' => 'Booster Core (system activity)',
+				),
+			),
+			$page['filter_options']['providers']
+		);
 		self::assertSame( array( 'Non-package events' ), array_column( $page['filter_options']['packages'], 'label' ) );
 
 		$database->activity_rows[] = array(
@@ -5815,13 +5823,34 @@ final class DashboardIndexRoutingTest extends TestCase {
 			'correlation'      => str_repeat( 'b', 32 ),
 			'operation'        => 'release.check',
 		);
-		$page                      = $presenter->activity( array( 'gh' => 'GitHub' ) );
-		self::assertSame( array( 'GitHub' ), array_column( $page['filter_options']['providers'], 'label' ) );
-		self::assertSame( array( 'blueprint.export', 'release.check' ), array_column( $page['items'], 'operation' ) );
+		$database->activity_rows[] = array(
+			'id'               => 3,
+			'sort_at'          => '2026-10-12 17:00:00',
+			'provider'         => 'core',
+			'subject_type'     => 'plugin',
+			'subject_identity' => 'custom/custom.php',
+			'status'           => 'succeeded',
+			'correlation'      => str_repeat( 'c', 32 ),
+			'operation'        => 'package.adopt',
+		);
+		$labels                    = array(
+			'gh'   => 'GitHub',
+			'core' => 'Custom Core Provider',
+		);
+		$page                      = $presenter->activity( $labels );
+		self::assertSame( array( 'GitHub', 'Custom Core Provider', 'Booster Core (system activity)' ), array_column( $page['filter_options']['providers'], 'label' ) );
+		self::assertSame( array( 'blueprint.export', 'release.check', 'package.adopt' ), array_column( $page['items'], 'operation' ) );
 		$_GET = array( 'activity_package' => 'non-package' );
-		self::assertSame( array( 'blueprint.export' ), array_column( $presenter->activity( array( 'gh' => 'GitHub' ) )['items'], 'operation' ) );
+		self::assertSame( array( 'blueprint.export' ), array_column( $presenter->activity( $labels )['items'], 'operation' ) );
 		$_GET = array( 'activity_provider' => 'gh' );
-		self::assertSame( array( 'release.check' ), array_column( $presenter->activity( array( 'gh' => 'GitHub' ) )['items'], 'operation' ) );
+		self::assertSame( array( 'release.check' ), array_column( $presenter->activity( $labels )['items'], 'operation' ) );
+		$_GET = array( 'activity_provider' => DeploymentAdminPresenter::CORE_SYSTEM_PROVIDER_FILTER );
+		$core = $presenter->activity( $labels );
+		self::assertSame( array( 'blueprint.export' ), array_column( $core['items'], 'operation' ) );
+		self::assertSame( DeploymentAdminPresenter::CORE_SYSTEM_PROVIDER_FILTER, $core['filter_state']['provider'] );
+		self::assertSame( array( 'Non-package events' ), array_column( $core['filter_options']['packages'], 'label' ) );
+		$_GET = array( 'activity_provider' => 'core' );
+		self::assertSame( array( 'package.adopt' ), array_column( $presenter->activity( $labels )['items'], 'operation' ) );
 		$_GET = array();
 	}
 
@@ -6545,7 +6574,7 @@ final class DashboardActivityWpdb implements \RAN\Storage\DeploymentWriteConnect
 			if ( str_contains( $query, "NOT (CAST(subject_type AS BINARY) IN (CAST('plugin' AS BINARY),CAST('theme' AS BINARY)) AND CAST(subject_identity AS BINARY) <> CAST('' AS BINARY))" ) ) {
 				$rows = array_values( array_filter( $rows, static fn ( array $row ): bool => ! in_array( $row['subject_type'], array( 'plugin', 'theme' ), true ) || '' === $row['subject_identity'] ) );
 			}
-			if ( preg_match( "/CAST\\(provider AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\)/", $query, $filter ) ) {
+			if ( preg_match( "/CAST\\(provider AS BINARY\\) = CAST\\('([^']*)' AS BINARY\\)/", $query, $filter ) ) {
 				$rows = array_values( array_filter( $rows, static fn ( array $row ): bool => ( $row['provider'] ?? null ) === $filter[1] ) );
 			}
 			if ( preg_match( "/CAST\\(subject_type AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\)/", $query, $filter ) ) {

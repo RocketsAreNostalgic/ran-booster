@@ -7,12 +7,15 @@ namespace RAN\Tests;
 require_once __DIR__ . '/Support/WPError.php';
 require_once __DIR__ . '/WordPress/ReleaseRecheckWordPressFunctions.php';
 require_once __DIR__ . '/Deployment/AttemptRepositoryDatabase.php';
+require_once __DIR__ . '/Activity/ActivityConnection.php';
+require_once __DIR__ . '/Activity/ActivityWordPressFunctions.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use InvalidArgumentException;
+use RAN\Activity\ActivityStore;
 use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Admin\PackageAdminController;
 use RAN\Booster;
@@ -3108,6 +3111,181 @@ final class PackageOperationServiceTest extends TestCase {
 		$plugin->set_adoption_token( 'gh:' . $repository_id . ':11111111-1111-4111-8111-111111111111' );
 
 		return $plugin;
+	}
+
+	public function test_shared_adoption_records_package_aware_activity_for_branch_and_release_targets(): void {
+		$connection                              = new \RAN\Tests\Activity\ActivityConnection();
+		$activity                                = new ActivityStore( $connection );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		try {
+			$plugin = $this->plugin();
+			$theme  = new OperationTheme( 'example' );
+			$theme->set_repository( new ManagedRepository( 'gh', 'owner/example-theme', 'R_example', 'main' ) );
+			$plugins = new OperationPluginRepository( $plugin );
+			$themes  = new OperationThemeRepository( $theme );
+			$lock    = new OperationUpdaterLock();
+			$guard   = new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) );
+			$service = new PackageOperationService(
+				$plugins,
+				$themes,
+				new OperationCoordinator(),
+				new PackageRemovalService( $plugins, $themes, new OperationRemovalGateway(), new \RAN\Deployment\DeploymentAttemptRepository( new \RAN\Tests\Deployment\AttemptRepositoryDatabase(), 'wp_ran_booster_deployment_attempts' ), $lock ),
+				$lock,
+				$guard,
+				$activity
+			);
+
+			$branch_plugin = PackageOperation::for_package_install( 'plugin', 'gh', 'owner/example', 'main', 'R_example', 'resolved', null, false, DeploymentPolicy::DISABLED, 'example', null, true, 'example/example.php' );
+			$branch_theme  = PackageOperation::for_package_install( 'theme', 'gh', 'owner/example-theme', 'main', 'R_example', 'resolved', null, false, DeploymentPolicy::DISABLED, 'example', null, true, 'example' );
+			self::assertSame( 'linked', $service->execute( $branch_plugin )['status'] );
+			self::assertSame( 'linked', $service->execute( $branch_theme )['status'] );
+
+			$release_plugin = PackageOperation::for_package_install( 'plugin', 'gh', 'owner/example', 'main', 'R_example', 'resolved', null, false, DeploymentPolicy::DISABLED, 'example', null, true, 'example/example.php' );
+			$release_theme  = PackageOperation::for_package_install( 'theme', 'gh', 'owner/example-theme', 'main', 'R_example', 'resolved', null, false, DeploymentPolicy::DISABLED, 'example', null, true, 'example' );
+			self::assertSame( 'linked', $service->adopt_release( $release_plugin, new ManagedReleaseConfiguration( 'example', 'example.php' ), static fn (): bool => true )['status'] );
+			self::assertSame( 'linked', $service->adopt_release( $release_theme, new ManagedReleaseConfiguration( 'example', 'style.css' ), static fn (): bool => true )['status'] );
+
+			self::assertCount( 4, $connection->inserted );
+			self::assertSame( array( 'plugin', 'theme', 'plugin', 'theme' ), array_column( $connection->inserted, 'subject_type' ) );
+			self::assertSame( array( 'example/example.php', 'example', 'example/example.php', 'example' ), array_column( $connection->inserted, 'subject_identity' ) );
+			self::assertSame( array_fill( 0, 4, 'package.adopt' ), array_column( $connection->inserted, 'operation' ) );
+			self::assertSame( array_fill( 0, 4, 'core' ), array_column( $connection->inserted, 'provenance' ) );
+			self::assertSame( array_fill( 0, 4, 'gh' ), array_column( $connection->inserted, 'provider' ) );
+			foreach ( $connection->inserted as $row ) {
+				self::assertNotNull( $row['adoption_token'] );
+			}
+			$completions = array_values( array_filter( $connection->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET status = %s' ) ) );
+			self::assertCount( 4, $completions );
+			foreach ( $completions as $completion ) {
+				self::assertSame( 'succeeded', $completion['args'][0] );
+				self::assertSame( 'package_adopted', $completion['args'][1] );
+			}
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
+	}
+
+	public function test_shared_adoption_records_already_managed_rejection_unconfirmed_and_isolates_store_failure(): void {
+		$lock                                    = new OperationUpdaterLock();
+		$inner                                   = new \RAN\Tests\Activity\ActivityConnection();
+		$lock_released_at_insert                 = array();
+		$connection                              = new class( $inner, $lock, $lock_released_at_insert ) extends \RAN\Storage\SchemaConnection implements \RAN\Storage\DeploymentWriteConnection {
+			/** @param list<bool> $lock_released_at_insert */
+			public function __construct(
+				private \RAN\Tests\Activity\ActivityConnection $inner,
+				private OperationUpdaterLock $lock,
+				public array &$lock_released_at_insert
+			) {
+			}
+
+			public function prepare( string $query, mixed ...$arguments ): mixed {
+				return $this->inner->prepare( $query, ...$arguments );
+			}
+
+			public function get_results( string $query ): mixed {
+				return $this->inner->get_results( $query );
+			}
+
+			public function get_var( string $query ): mixed {
+				return $this->inner->get_var( $query );
+			}
+
+			public function get_charset_collate(): string {
+				return $this->inner->get_charset_collate();
+			}
+
+			public function esc_like( string $value ): string {
+				return $this->inner->esc_like( $value );
+			}
+
+			public function get_row( string $query ): mixed {
+				return $this->inner->get_row( $query );
+			}
+
+			public function query( string $query ): int|bool {
+				return $this->inner->query( $query );
+			}
+
+			/** @param array<string, mixed> $data */
+			public function insert( string $table, array $data ): mixed {
+				$counts                          = array_count_values( $this->lock->events );
+				$this->lock_released_at_insert[] = ( $counts['acquire'] ?? 0 ) === ( $counts['release:fixture-lock'] ?? 0 );
+				return $this->inner->insert( $table, $data );
+			}
+		};
+		$activity                                = new ActivityStore( $connection );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		try {
+			$plugin                   = $this->plugin();
+			$plugins                  = new OperationPluginRepository( $plugin );
+			$plugins->adoption_result = PackageMutationResult::conflict( PackageStorageOperation::INSERT, 'ran_booster_storage_adoption_conflict', 'Already managed.' );
+			$themes                   = new OperationThemeRepository( new OperationTheme( 'example' ) );
+			$guard                    = new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) );
+			$service                  = new PackageOperationService(
+				$plugins,
+				$themes,
+				new OperationCoordinator(),
+				new PackageRemovalService( $plugins, $themes, new OperationRemovalGateway(), new \RAN\Deployment\DeploymentAttemptRepository( new \RAN\Tests\Deployment\AttemptRepositoryDatabase(), 'wp_ran_booster_deployment_attempts' ), $lock ),
+				$lock,
+				$guard,
+				$activity
+			);
+			$operation                = PackageOperation::for_package_install( 'plugin', 'gh', 'owner/example', 'main', 'R_example', 'resolved', null, false, DeploymentPolicy::DISABLED, 'example', null, true, 'example/example.php' );
+			$already_managed          = $service->execute( $operation );
+			self::assertSame( 'already-managed', $already_managed['status'] );
+
+			$mismatch = PackageOperation::for_package_install( 'plugin', 'gh', 'owner/other', 'main', 'R_other', 'resolved', null, false, DeploymentPolicy::DISABLED, 'other-slug', null, true, 'example/example.php' );
+			$caught   = false;
+			try {
+				$service->execute( $mismatch );
+			} catch ( PackageFolderMismatch ) {
+				$caught = true;
+			}
+			self::assertTrue( $caught );
+
+			// Lock release failure MUST suppress Activity recording (never write while the updater lock may still be held).
+			$plugins->adoption_result = null;
+			$lock->releasable         = false;
+			$branch_lock_failed       = false;
+			try {
+				$service->execute( $operation );
+			} catch ( \RuntimeException ) {
+				$branch_lock_failed = true;
+			}
+			self::assertTrue( $branch_lock_failed );
+			self::assertCount( 2, $inner->inserted, 'Branch adoption must not write Activity when updater lock release fails.' );
+
+			$uncertain = $service->adopt_release( $operation, new ManagedReleaseConfiguration( 'example', 'example.php' ), static fn (): bool => true );
+			self::assertSame( 'uncertain', $uncertain['status'] );
+			self::assertCount( 2, $inner->inserted, 'Release adoption must not write Activity when updater lock release fails.' );
+
+			// Post-write readback failure AFTER confirmed lock release records adoption.unconfirmed.
+			$lock->releasable   = true;
+			$plugins->unmanaged = true;
+			$post_write_failed  = false;
+			try {
+				$service->adopt_release( $operation, new ManagedReleaseConfiguration( 'example', 'example.php' ), static fn (): bool => true );
+			} catch ( PluginNotFound ) {
+				$post_write_failed = true;
+			}
+			self::assertTrue( $post_write_failed );
+
+			$plugins->unmanaged = false;
+			$inner->fail_insert = true;
+			self::assertSame( 'linked', $service->execute( $operation )['status'] );
+
+			self::assertCount( 3, $inner->inserted );
+			self::assertSame( array( true, true, true ), array_slice( $lock_released_at_insert, 0, 3 ), 'Updater lock must be released before any Activity write runs.' );
+			$completions = array_values( array_filter( $inner->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET status = %s' ) ) );
+			self::assertSame( array( 'skipped', 'package_already_managed' ), array( $completions[0]['args'][0], $completions[0]['args'][1] ) );
+			self::assertSame( array( 'rejected', 'package_folder_mismatch' ), array( $completions[1]['args'][0], $completions[1]['args'][1] ) );
+			$progress = array_values( array_filter( $inner->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET stage = %s' ) ) );
+			self::assertCount( 1, $progress );
+			self::assertSame( 'adoption.unconfirmed', $progress[0]['args'][0] );
+			self::assertNull( $inner->inserted[2]['adoption_token'] );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
 	}
 }
 

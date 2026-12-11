@@ -172,8 +172,11 @@ $origin_labels = array(
 					: __( 'Open plugin settings', 'ran-booster' );
 				$activity_label         = match ( $item['operation'] ?? '' ) {
 					'addon.report' => __( 'Add-on report', 'ran-booster' ),
+					'blueprint.apply' => __( 'Blueprint apply', 'ran-booster' ),
 					'blueprint.export' => __( 'Blueprint export', 'ran-booster' ),
 					'branch.check' => __( 'Branch check', 'ran-booster' ),
+					'package.adopt' => __( 'Adopt package', 'ran-booster' ),
+					'package.install' => __( 'Install release', 'ran-booster' ),
 					'release.check' => __( 'Release check', 'ran-booster' ),
 					'workflow.assessment' => __( 'Workflow assessment', 'ran-booster' ),
 					default => ucfirst( str_replace( array( '.', '_' ), ' ', (string) ( $item['operation'] ?? '' ) ) ),
@@ -206,7 +209,7 @@ $origin_labels = array(
 						} else {
 							?>
 							<?php echo esc_html( $subject_label ); ?><?php } ?></td>
-						<td class="ran-booster-attempt-row__source" data-label="<?php esc_attr_e( 'Source', 'ran-booster' ); ?>"><?php echo esc_html( $recorded_check ? ( 'site' === $package_type ? __( 'Booster', 'ran-booster' ) : $provider_label ) : __( 'Branch deployment', 'ran-booster' ) ); ?></td>
+						<td class="ran-booster-attempt-row__source" data-label="<?php esc_attr_e( 'Source', 'ran-booster' ); ?>"><?php echo esc_html( $recorded_check ? ( 'site' === $package_type ? __( 'Booster Core', 'ran-booster' ) : $provider_label ) : __( 'Branch deployment', 'ran-booster' ) ); ?></td>
 						<td data-label="<?php esc_attr_e( 'Activity', 'ran-booster' ); ?>"><?php echo esc_html( $activity_label ); ?></td>
 						<td data-label="<?php esc_attr_e( 'Outcome', 'ran-booster' ); ?>"><span class="ran-booster-attempt-row__outcome"><?php $outcome_label = $state_labels[ $state ] ?? ( $recorded_check ? __( 'Unknown', 'ran-booster' ) : $state ); ?><?php echo \RAN\Admin\Component\StatusBadge::for_intent( (string) $outcome_label, \RAN\Admin\Component\StatusBadge::intent_for( $state_tones[ $state ] ?? '' ), array( 'class' => 'ran-booster-deployment-state ran-booster-deployment-state--' . (string) $state ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?><?php if ( $recorded_check ) { ?>
 							<span class="ran-booster-attempt-row__message"><?php echo wp_kses_post( $summary ); ?></span>

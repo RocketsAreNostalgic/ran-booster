@@ -2266,6 +2266,185 @@ PHP;
 		self::assertSame( array( '[ran-booster] Blueprint package apply finished. {"operation":"portability_apply","outcome_code":"failed","state":"none","package_slug":"example"}' ), $lines );
 	}
 
+	public function test_a_throwing_activity_readback_during_apply_announcement_still_delivers_the_json_response(): void {
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
+		$plugins                                 = $this->createStub( PluginRepository::class );
+		$themes                                  = $this->createStub( ThemeRepository::class );
+		$provider                                = $this->createStub( \RAN\RepositoryProvider\RepositoryProvider::class );
+		$provider->method( 'get_metadata' )->willReturn( new \RAN\RepositoryProvider\ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://provider.example.test/', 'Owner' ) );
+		$provider->method( 'resolve_repository' )->willReturn( new \RAN\RepositoryProvider\RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repository', 'example', 'repository-id', false, 'main', null ) );
+		$database               = new \RAN\Tests\Activity\ActivityConnection();
+		$database->read_failure = new RuntimeException( 'Activity readback unavailable.' );
+		$activity               = new \RAN\Activity\ActivityStore( $database, 'test_activity' );
+		$coordinator            = $this->createMock( \RAN\Deployment\DeploymentCoordinator::class );
+		$coordinator->expects( self::once() )->method( 'execute_manual' )->willReturnCallback(
+			static fn (): array => \RAN\Activity\ActivityStore::announce_after(
+				static function () use ( $activity ): array {
+					self::assertTrue( $activity->complete( 1, 'failed', 'provider_unavailable' ) );
+					return array(
+						'status'         => 'failed',
+						'outcome_code'   => 'provider_unavailable',
+						'correlation_id' => str_repeat( 'b', 32 ),
+					);
+				}
+			)
+		);
+		$catalog    = new ProviderSecretPolicyCatalog();
+		$registry   = new ProviderRegistry( array( $provider ), $catalog );
+		$secrets    = new SecretsFile( null, array(), $catalog );
+		$lock       = $this->createStub( WordPressUpdaterLock::class );
+		$controller = new PortabilityController(
+			new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets ),
+			new BlueprintArchive(),
+			new PortabilityApplicationService(
+				new BlueprintReviewer( $plugins, $themes ),
+				new BlueprintRepositoryVerifier( $registry, $secrets ),
+				new PackageOperationService(
+					$plugins,
+					$themes,
+					$coordinator,
+					new \RAN\PackageRemoval\PackageRemovalService( $plugins, $themes, $this->createStub( \RAN\PackageRemoval\PackageRemovalGateway::class ), null, $lock ),
+					$lock,
+					new RepositorySourceGuard( new \stdClass(), $this->createStub( Database::class ) ),
+					$activity
+				),
+				$secrets,
+				activity: $activity
+			),
+			new ProviderSettingsPresenter( $registry, $secrets, new \RAN\Storage\CredentialUsageReader( new \stdClass(), 'wp_ran_booster_packages', $this->createStub( Database::class ) ) ),
+			activity: $activity
+		);
+		$blueprint  = new PackageBlueprint( array( new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', 'main', null ) ) );
+		$file       = $this->blueprint_archive( $blueprint );
+		$this->set_uploaded_blueprint( $file );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Snapshot of test-owned request data restored below.
+		$previous = $_POST;
+		$_POST    = array(
+			'row'           => '0',
+			'review_action' => 'install',
+			'selected_rows' => array( '0' ),
+		);
+		$this->sign_row_review( $controller, $blueprint );
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function (): void {
+			// Listener presence triggers ActivityStore::fire() readback.
+		};
+		$this->start_log_capture();
+		try {
+			$response = $controller->handle_apply();
+		} finally {
+			$lines = $this->captured_log_lines();
+			$this->stop_log_capture();
+			$_POST = $previous;
+			unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_options'] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test archive is outside WordPress media handling.
+			unlink( $file );
+		}
+
+		self::assertIsArray( $response );
+		self::assertTrue( $response['success'] ?? false );
+		self::assertSame( 'failed', $response['data']['status'] ?? null );
+		self::assertStringNotContainsString( 'Activity readback unavailable.', (string) ( $response['data']['message'] ?? '' ) );
+		self::assertCount( 2, $lines );
+		self::assertStringContainsString( 'Blueprint package apply finished.', $lines[0] );
+		self::assertStringContainsString( 'An Activity action was not fired.', $lines[1] );
+	}
+
+	public function test_a_preconstructed_listener_exception_during_apply_announcement_propagates_verbatim(): void {
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
+		$plugins                                 = $this->createStub( PluginRepository::class );
+		$themes                                  = $this->createStub( ThemeRepository::class );
+		$provider                                = $this->createStub( \RAN\RepositoryProvider\RepositoryProvider::class );
+		$provider->method( 'get_metadata' )->willReturn( new \RAN\RepositoryProvider\ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://provider.example.test/', 'Owner' ) );
+		$provider->method( 'resolve_repository' )->willReturn( new \RAN\RepositoryProvider\RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repository', 'example', 'repository-id', false, 'main', null ) );
+		$database               = new \RAN\Tests\Activity\ActivityConnection();
+		$database->read_results = array(
+			array(
+				(object) array(
+					'correlation'      => str_repeat( 'c', 32 ),
+					'operation'        => 'install',
+					'provider'         => 'gh',
+					'subject_type'     => 'plugin',
+					'subject_identity' => 'example/example.php',
+					'status'           => 'failed',
+					'stage'            => '',
+					'reason'           => 'provider_unavailable',
+					'actor'            => '1',
+					'started_at'       => '2026-12-03 10:00:00',
+					'completed_at'     => \RAN\Tests\Activity\ActivityConnection::WRITTEN,
+					'facts'            => '[]',
+					'provenance'       => 'core',
+				),
+			),
+		);
+		$activity               = new \RAN\Activity\ActivityStore( $database, 'test_activity' );
+		$coordinator            = $this->createMock( \RAN\Deployment\DeploymentCoordinator::class );
+		$coordinator->expects( self::once() )->method( 'execute_manual' )->willReturnCallback(
+			static fn (): array => \RAN\Activity\ActivityStore::announce_after(
+				static function () use ( $activity ): array {
+					self::assertTrue( $activity->complete( 1, 'failed', 'provider_unavailable' ) );
+					return array(
+						'status'         => 'failed',
+						'outcome_code'   => 'provider_unavailable',
+						'correlation_id' => str_repeat( 'c', 32 ),
+					);
+				}
+			)
+		);
+		$catalog        = new ProviderSecretPolicyCatalog();
+		$registry       = new ProviderRegistry( array( $provider ), $catalog );
+		$secrets        = new SecretsFile( null, array(), $catalog );
+		$lock           = $this->createStub( WordPressUpdaterLock::class );
+		$controller     = new PortabilityController(
+			new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets ),
+			new BlueprintArchive(),
+			new PortabilityApplicationService(
+				new BlueprintReviewer( $plugins, $themes ),
+				new BlueprintRepositoryVerifier( $registry, $secrets ),
+				new PackageOperationService(
+					$plugins,
+					$themes,
+					$coordinator,
+					new \RAN\PackageRemoval\PackageRemovalService( $plugins, $themes, $this->createStub( \RAN\PackageRemoval\PackageRemovalGateway::class ), null, $lock ),
+					$lock,
+					new RepositorySourceGuard( new \stdClass(), $this->createStub( Database::class ) ),
+					$activity
+				),
+				$secrets,
+				activity: $activity
+			),
+			new ProviderSettingsPresenter( $registry, $secrets, new \RAN\Storage\CredentialUsageReader( new \stdClass(), 'wp_ran_booster_packages', $this->createStub( Database::class ) ) ),
+			activity: $activity
+		);
+		$blueprint      = new PackageBlueprint( array( new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', 'main', null ) ) );
+		$file           = $this->blueprint_archive( $blueprint );
+		$preconstructed = new \DomainException( 'Preconstructed listener failure.' );
+		$this->set_uploaded_blueprint( $file );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Snapshot of test-owned request data restored below.
+		$previous = $_POST;
+		$_POST    = array(
+			'row'           => '0',
+			'review_action' => 'install',
+			'selected_rows' => array( '0' ),
+		);
+		$this->sign_row_review( $controller, $blueprint );
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function () use ( $preconstructed ): void {
+			throw $preconstructed;
+		};
+		$thrown = null;
+		try {
+			$controller->handle_apply();
+		} catch ( \DomainException $exception ) {
+			$thrown = $exception;
+		} finally {
+			$_POST = $previous;
+			unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_options'] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test archive is outside WordPress media handling.
+			unlink( $file );
+		}
+
+		self::assertSame( $preconstructed, $thrown );
+	}
+
 	/** @return array<string, mixed> The one completed row's facts. */
 	private function assert_one_site_row( \RAN\Tests\Activity\ActivityConnection $database ): array {
 		self::assertCount( 1, $database->inserted );

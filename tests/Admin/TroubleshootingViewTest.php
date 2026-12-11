@@ -1838,7 +1838,7 @@ final class TroubleshootingViewTest extends TestCase {
 
 		self::assertStringContainsString( '<td data-label="Activity">Blueprint export</td>', $html );
 		self::assertMatchesRegularExpression( '#<td class="ran-booster-attempt-row__package" data-label="Subject">\s*This site</td>#', $html );
-		self::assertStringContainsString( '<td class="ran-booster-attempt-row__source" data-label="Source">Booster</td>', $html );
+		self::assertStringContainsString( '<td class="ran-booster-attempt-row__source" data-label="Source">Booster Core</td>', $html );
 		self::assertStringContainsString( 'Blueprint exported.', $html );
 		foreach ( array(
 			'Plugins'     => '2',
@@ -1847,6 +1847,74 @@ final class TroubleshootingViewTest extends TestCase {
 		) as $label => $count ) {
 			self::assertMatchesRegularExpression( '#<dt>' . $label . '</dt>\s*<dd>' . $count . '</dd>#', $html );
 		}
+	}
+
+	public function test_activity_view_renders_adoption_release_install_and_blueprint_apply_labels_with_accessible_disclosures(): void {
+		$deployment_activity  = array(
+			'package_display_names' => array(
+				'plugin' => array(
+					'alpha/alpha.php' => 'Alpha Plugin',
+				),
+			),
+			'items'                 => array(
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '11',
+					'created_at'         => '2026-12-11 14:00:00',
+					'state'              => 'succeeded',
+					'provider_label'     => 'GitHub',
+					'package_type'       => 'plugin',
+					'subject_identity'   => 'alpha/alpha.php',
+					'provenance'         => 'core',
+					'operation'          => 'package.adopt',
+					'reason'             => 'package_adopted',
+					'message'            => 'Installed package adopted by Booster.',
+				),
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '12',
+					'created_at'         => '2026-12-11 14:01:00',
+					'state'              => 'succeeded',
+					'provider_label'     => 'GitHub',
+					'package_type'       => 'plugin',
+					'subject_identity'   => 'alpha/alpha.php',
+					'provenance'         => 'core',
+					'operation'          => 'package.install',
+					'reason'             => 'package_installed',
+					'message'            => 'Published release installed and managed by Booster.',
+				),
+				array(
+					'record_source'      => 'activity',
+					'activity_record_id' => '13',
+					'created_at'         => '2026-12-11 14:02:00',
+					'state'              => 'incomplete',
+					'provider_label'     => 'GitHub',
+					'package_type'       => 'theme',
+					'subject_identity'   => 'beta-theme',
+					'provenance'         => 'core',
+					'operation'          => 'blueprint.apply',
+					'stage'              => 'blueprint.verification_unconfirmed',
+					'reason'             => '',
+					'message'            => 'Booster could not confirm that the applied package matches the Blueprint.',
+				),
+			),
+		);
+		$troubleshooting_base = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
+		$html = (string) ob_get_clean();
+
+		self::assertStringContainsString( '<td data-label="Activity">Adopt package</td>', $html );
+		self::assertStringContainsString( '<td data-label="Activity">Install release</td>', $html );
+		self::assertStringContainsString( '<td data-label="Activity">Blueprint apply</td>', $html );
+		self::assertStringContainsString( 'Plugin: Alpha Plugin', $html );
+		self::assertStringContainsString( 'Theme: beta-theme', $html );
+		self::assertStringContainsString( '<dd>Recorded by Core</dd>', $html );
+		self::assertStringContainsString( '<dd>blueprint.verification_unconfirmed</dd>', $html );
+		self::assertStringContainsString( 'aria-label="View details: Plugin: Alpha Plugin, Adopt package,', $html );
+		self::assertStringContainsString( 'aria-label="View details: Plugin: Alpha Plugin, Install release,', $html );
+		self::assertStringContainsString( 'aria-label="View details: Theme: beta-theme, Blueprint apply,', $html );
 	}
 
 	/**

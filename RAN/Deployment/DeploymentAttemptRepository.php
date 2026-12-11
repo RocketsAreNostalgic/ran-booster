@@ -20,6 +20,7 @@ use RAN\Storage\DeploymentWriteConnection;
 use RAN\Storage\DatabaseCompatibilityFailure;
 use RAN\Storage\DatabaseLifecycleFailure;
 use RAN\UpdaterSupport\V1\PackageDirectory;
+use RAN\WPBranchUpdater\V1\Runtime\AdmittedFailureReason;
 use Throwable;
 
 /**
@@ -506,7 +507,7 @@ final class DeploymentAttemptRepository {
 	 * Transition one running attempt to its terminal outcome, draining any queued
 	 * attempts for the same package when the outcome requires operator attention.
 	 */
-	public function finish( int $attempt_id, DeploymentOutcome $outcome, ?DateTimeInterface $at = null, ?DeploymentAttempt $working_copy_observation = null ): DeploymentAttempt {
+	public function finish( int $attempt_id, DeploymentOutcome $outcome, ?DateTimeInterface $at = null, ?DeploymentAttempt $working_copy_observation = null, ?AdmittedFailureReason $failure_reason = null ): DeploymentAttempt {
 		RuntimeSupport::assert_managed_operations_allowed();
 		$id           = $this->positive_id( $attempt_id );
 		$working_copy = false;
@@ -521,7 +522,7 @@ final class DeploymentAttemptRepository {
 			}
 		}
 		$attempt = $this->transaction(
-			function () use ( $id, $outcome, $at, $working_copy_observation, $package_hint, &$working_copy, &$drained ): DeploymentAttempt {
+			function () use ( $id, $outcome, $at, $working_copy_observation, $failure_reason, $package_hint, &$working_copy, &$drained ): DeploymentAttempt {
 				$working_copy = false;
 				$drained      = array();
 				$history      = null;
@@ -540,10 +541,11 @@ final class DeploymentAttemptRepository {
 					$working_copy = $working_copy && $locked->safe_data() === $observed
 						&& $locked->get_request()->to_json() === $working_copy_observation->get_request()->to_json();
 				}
-				$data = array(
+				$finished_at = $at ?? $this->now();
+				$data        = array(
 					'state'        => $outcome->get_state()->value,
 					'outcome_code' => $outcome->get_code(),
-					'finished_at'  => $this->time_string( $at ?? $this->now() ),
+					'finished_at'  => $this->time_string( $finished_at ),
 				);
 				if ( 1 !== $this->write_connection()->query( $this->update_query( $id, DeploymentState::RUNNING, $data ) ) ) {
 					throw DeploymentStorageFailure::unavailable();
@@ -560,7 +562,8 @@ final class DeploymentAttemptRepository {
 						)
 					) === $working_copy_observation->safe_data()
 					&& $attempt->get_request()->to_json() === $working_copy_observation->get_request()->to_json();
-				$this->record_activity_outcome( $attempt, $outcome, working_copy: $working_copy, source_code: DeploymentState::FAILED === $outcome->get_state() ? $outcome->get_provider_failure()?->source_code : null );
+				$extra_facts  = $this->terminal_failure_facts( $outcome, $finished_at, $working_copy, $failure_reason );
+				$this->record_activity_outcome( $attempt, $outcome, extra_facts: $extra_facts );
 				if ( null !== $history ) {
 					$drained = $this->drain_queued_history_rows( $history, $id, $data['finished_at'] );
 				}
@@ -1163,25 +1166,64 @@ final class DeploymentAttemptRepository {
 		}
 	}
 
-	private function require_activity_progress( DeploymentAttempt $attempt, string $stage, bool $runner_throw = false ): void {
+	/**
+	 * Closed failure facts persisted alongside one failed or needs_attention deployment.
+	 * Updater free-text detail is deliberately excluded (#853, #854).
+	 *
+	 * @return array<string, int|string>
+	 */
+	private function terminal_failure_facts( DeploymentOutcome $outcome, DateTimeInterface $finished_at, bool $working_copy, ?AdmittedFailureReason $failure_reason ): array {
+		if ( DeploymentState::SUCCEEDED === $outcome->get_state() ) {
+			return array();
+		}
+		$facts = array();
+		if ( $working_copy ) {
+			$facts['branch_refusal'] = 'target_is_working_copy';
+		}
+		if ( DeploymentState::FAILED === $outcome->get_state() ) {
+			$provider_failure = $outcome->get_provider_failure();
+			if ( null !== $provider_failure?->source_code ) {
+				$facts['source_code'] = $provider_failure->source_code;
+			}
+			if ( DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED === $outcome->get_code() ) {
+				$retry_at = $provider_failure?->rate_limit( '', $finished_at->getTimestamp() )['retry_at'] ?? null;
+				if ( is_int( $retry_at ) && $retry_at > 0 ) {
+					$facts['retry_at'] = $retry_at;
+				}
+			}
+		}
+		if ( null !== $failure_reason ) {
+			$facts['branch_reason'] = $failure_reason->reason->value;
+			$primary                = $failure_reason->primary_outcome;
+			if ( null !== $primary && $primary !== $outcome->get_code() && DeploymentOutcome::is_valid_code( $primary ) ) {
+				$facts['replaced_outcome'] = $primary;
+			}
+		}
+
+		return $facts;
+	}
+
+	/** @param array<string, scalar|null> $extra_facts */
+	private function require_activity_progress( DeploymentAttempt $attempt, string $stage, bool $runner_throw = false, array $extra_facts = array() ): void {
 		if ( null !== $this->activity ) {
 			$correlation = $attempt->get_correlation_id();
-			if ( ! $this->activity->progress_by_correlation( $correlation, $stage, '', $this->activity_facts( $attempt, $runner_throw ) ) ) {
+			if ( ! $this->activity->progress_by_correlation( $correlation, $stage, '', $this->activity_facts( $attempt, $runner_throw ) + $extra_facts ) ) {
 				throw DeploymentStorageFailure::unavailable();
 			}
 		}
 	}
 
-	private function record_activity_outcome( DeploymentAttempt $attempt, DeploymentOutcome $outcome, bool $runner_throw = false, bool $working_copy = false, ?string $source_code = null ): void {
+	/** @param array<string, scalar|null> $extra_facts */
+	private function record_activity_outcome( DeploymentAttempt $attempt, DeploymentOutcome $outcome, bool $runner_throw = false, array $extra_facts = array() ): void {
 		if ( null === $this->activity ) {
 			return;
 		}
 		if ( DeploymentState::NEEDS_ATTENTION === $outcome->get_state() ) {
-			$this->require_activity_progress( $attempt, 'deployment.needs_attention', $runner_throw );
+			$this->require_activity_progress( $attempt, 'deployment.needs_attention', $runner_throw, $extra_facts );
 			return;
 		}
 		$status = DeploymentState::SUCCEEDED === $outcome->get_state() ? 'succeeded' : 'failed';
-		if ( ! $this->activity->complete_by_correlation( $attempt->get_correlation_id(), $status, $outcome->get_code(), $outcome->get_code(), facts: $this->activity_facts( $attempt, $runner_throw ) + ( $working_copy ? array( 'branch_refusal' => 'target_is_working_copy' ) : array() ) + ( null !== $source_code ? array( 'source_code' => $source_code ) : array() ) ) ) {
+		if ( ! $this->activity->complete_by_correlation( $attempt->get_correlation_id(), $status, $outcome->get_code(), $outcome->get_code(), facts: $this->activity_facts( $attempt, $runner_throw ) + $extra_facts ) ) {
 			throw DeploymentStorageFailure::unavailable();
 		}
 	}

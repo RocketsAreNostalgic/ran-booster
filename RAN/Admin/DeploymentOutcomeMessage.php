@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN\Admin;
 
 use RAN\Deployment\DeploymentOutcome;
+use RAN\RepositoryProvider\ProviderFailure;
 
 /** Administrator-facing copy for the closed deployment outcome set. */
 final class DeploymentOutcomeMessage {
@@ -155,7 +156,38 @@ final class DeploymentOutcomeMessage {
 		return sprintf( __( '%1$d (%2$s)', 'ran-booster' ), $count, $text );
 	}
 
-	public static function for_code( string $code, mixed $encoded_facts = null ): string {
+	/**
+	 * Usable future rate-limit facts for a rate-limited deployment outcome, or null once passed or absent (#853).
+	 *
+	 * @return array{provider:string,retry_at:int}|null
+	 */
+	public static function rate_limit_facts( string $code, mixed $encoded_facts, string $provider_label = '', ?int $now = null ): ?array {
+		if ( DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED !== $code ) {
+			return null;
+		}
+		$facts = is_string( $encoded_facts ) && strlen( $encoded_facts ) <= 4096 ? json_decode( $encoded_facts, true ) : null;
+		if ( ! is_array( $facts )
+			|| 'failed' !== ( $facts['deployment_state'] ?? null )
+			|| DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED !== ( $facts['deployment_outcome'] ?? null ) ) {
+			return null;
+		}
+		$retry_at = $facts['retry_at'] ?? null;
+		$now    ??= time();
+		if ( ! is_int( $retry_at ) || $retry_at <= $now || $retry_at > $now + 86400 ) {
+			return null;
+		}
+
+		return array(
+			'provider' => $provider_label,
+			'retry_at' => $retry_at,
+		);
+	}
+
+	public static function for_code( string $code, mixed $encoded_facts = null, string $provider_label = '', ?int $now = null ): string {
+		$rate_limit = self::rate_limit_facts( $code, $encoded_facts, $provider_label, $now );
+		if ( null !== $rate_limit ) {
+			return ProviderFailure::rate_limit_message( $rate_limit, $now );
+		}
 		$facts = is_string( $encoded_facts ) && strlen( $encoded_facts ) <= 4096 ? json_decode( $encoded_facts, true ) : null;
 		if ( 'policy_blocked' === $code && is_array( $facts )
 			&& 'target_is_working_copy' === ( $facts['branch_refusal'] ?? null )
@@ -362,8 +394,12 @@ final class DeploymentOutcomeMessage {
 	 *
 	 * Only HTML surfaces call this. Plain-text surfaces keep for_code(), and a reader who cannot open the control gets the phrase unlinked.
 	 */
-	public static function for_code_html( string $code, mixed $encoded_facts = null ): string {
-		$text = esc_html( self::for_code( $code, $encoded_facts ) );
+	public static function for_code_html( string $code, mixed $encoded_facts = null, string $provider_label = '', ?int $now = null ): string {
+		$rate_limit = self::rate_limit_facts( $code, $encoded_facts, $provider_label, $now );
+		if ( null !== $rate_limit ) {
+			return ProviderFailure::rate_limit_html( $rate_limit, $now );
+		}
+		$text = esc_html( self::for_code( $code, $encoded_facts, $provider_label, $now ) );
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return $text;
 		}

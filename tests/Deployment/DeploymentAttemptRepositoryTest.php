@@ -1696,6 +1696,83 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		self::assertNull( $this->repository->claim_next() );
 	}
 
+	public function test_package_history_locks_use_universal_ascending_order_before_row_locks(): void {
+		$assert_ascending_package_locks = static function ( array $queries, string $operation ): void {
+			$package_lock_index = null;
+			$row_lock_index     = null;
+			foreach ( $queries as $index => $query ) {
+				self::assertStringNotContainsString(
+					'ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE',
+					$query,
+					$operation . ' must never scan package_history descending under FOR UPDATE.'
+				);
+				if ( str_contains( $query, 'package_type =' )
+					&& str_contains( $query, 'package_slug =' )
+					&& str_contains( $query, 'FOR UPDATE' ) ) {
+					self::assertStringContainsString(
+						'ORDER BY created_at ASC, id ASC',
+						$query,
+						$operation . ' must lock package_history in ascending order.'
+					);
+					$package_lock_index ??= $index;
+				}
+				if ( ( str_contains( $query, 'WHERE id = ' ) && str_contains( $query, 'FOR UPDATE' ) )
+					|| str_starts_with( $query, 'UPDATE `wp_ran_booster_deployment_attempts`' ) ) {
+					$row_lock_index ??= $index;
+				}
+			}
+			self::assertNotNull( $package_lock_index, $operation . ' must acquire an ascending package_history lock.' );
+			if ( null !== $row_lock_index ) {
+				self::assertLessThan(
+					$row_lock_index,
+					$package_lock_index,
+					$operation . ' must lock package_history before locking or updating an individual attempt row.'
+				);
+			}
+		};
+
+		// 1. Webhook admission locks package_history ascending.
+		$this->database->queries = array();
+		$first                   = $this->webhook( 'lock-order', 'delivery-lock-1' );
+		$assert_ascending_package_locks( $this->database->queries, 'admit_webhook_batch' );
+
+		// 2. Claiming locks package_history ascending strictly before locking the queued row by id.
+		$this->database->queries = array();
+		$claimed                 = $this->repository->claim_next();
+		self::assertSame( $first->get_id(), $claimed?->get_id() );
+		$assert_ascending_package_locks( $this->database->queries, 'claim_next' );
+
+		// 3. Finishing into needs_attention locks package_history ascending before updating the incident row or draining.
+		$queued_behind           = $this->webhook( 'lock-order', 'delivery-lock-2' );
+		$this->database->queries = array();
+		$attention               = $this->repository->finish( $first->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_RESTORATION_UNCERTAIN ) );
+		$assert_ascending_package_locks( $this->database->queries, 'finish(needs_attention)' );
+		self::assertSame( DeploymentState::FAILED, $this->repository->find_exact( $queued_behind->get_id() )?->get_state() );
+
+		// 4. Resolving needs_attention locks package_history ascending before locking/updating the incident row.
+		$this->database->queries = array();
+		$this->repository->resolve_needs_attention( $attention->get_id(), $attention->get_correlation_id(), 7 );
+		$assert_ascending_package_locks( $this->database->queries, 'resolve_needs_attention' );
+
+		// 5. Reconciling a stopped running attempt locks package_history ascending before locking the incident row,
+		// including when a queued row exists with an earlier id than the incident row.
+		$older_queued   = $this->webhook( 'lock-order-reconcile', 'delivery-reconcile-1' );
+		$later_incident = $this->webhook( 'lock-order-reconcile', 'delivery-reconcile-2' );
+		// Simulate the later row running while the older row remains queued (queued.id < incident.id).
+		$last_index = array_key_last( $this->database->rows );
+		self::assertNotNull( $last_index );
+		$this->database->rows[ $last_index ]['state']               = DeploymentState::RUNNING->value;
+		$this->database->rows[ $last_index ]['mutation_started_at'] = '2026-07-19 00:00:00';
+		$this->database->queries                                    = array();
+		$reconciled = $this->repository->reconcile_confirmed_stopped( $later_incident->get_id() );
+		$assert_ascending_package_locks( $this->database->queries, 'reconcile_confirmed_stopped' );
+		self::assertSame( DeploymentState::NEEDS_ATTENTION, $reconciled->get_state() );
+		$drained_older = $this->repository->find_exact( $older_queued->get_id() );
+		self::assertNotNull( $drained_older );
+		self::assertSame( DeploymentState::FAILED, $drained_older->get_state() );
+		self::assertSame( DeploymentOutcome::CODE_STALE_EVENT, $drained_older->get_outcome()?->get_code() );
+	}
+
 	public function test_rapid_same_package_webhooks_run_sequentially_and_never_concurrently(): void {
 		$first  = $this->webhook( 'alpha', 'delivery-alpha-1' );
 		$second = $this->webhook( 'alpha', 'delivery-alpha-2' );

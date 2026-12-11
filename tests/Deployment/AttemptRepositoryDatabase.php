@@ -732,7 +732,7 @@ namespace RAN\Tests\Deployment {
 			if ( preg_match( '/id < (\d+)/', $query, $matches ) === 1 ) {
 				$rows = array_filter( $rows, static fn ( array $row ): bool => (int) $row['id'] < (int) $matches[1] );
 			}
-			if ( str_contains( $query, 'ORDER BY created_at, id' ) ) {
+			if ( str_contains( $query, 'ORDER BY created_at, id' ) || str_contains( $query, 'ORDER BY created_at ASC, id ASC' ) ) {
 				usort( $rows, static fn ( array $a, array $b ): int => array( $a['created_at'], $a['id'] ) <=> array( $b['created_at'], $b['id'] ) );
 			} elseif ( str_contains( $query, 'ORDER BY created_at DESC, id DESC' ) ) {
 				usort( $rows, static fn ( array $a, array $b ): int => array( $b['created_at'], $b['id'] ) <=> array( $a['created_at'], $a['id'] ) );

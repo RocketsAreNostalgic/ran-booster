@@ -150,7 +150,7 @@ final class DeploymentPolicyImmutabilityToggleTest extends TestCase {
 			'disabled',
 			array(
 				'release_version'       => 'v1.4.0',
-				'publication_immutable' => null,
+				'publication_immutable' => true,
 				'provenance_verified'   => false,
 			),
 			true,

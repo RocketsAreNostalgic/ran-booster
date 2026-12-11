@@ -171,7 +171,7 @@ final class PackageFieldsLocalisationTest extends TestCase {
 			'publication false'   => array( false, true, true ),
 			'provenance false'    => array( true, false, true ),
 			'pub false prov null' => array( false, null, true ),
-			'pub null prov false' => array( null, false, true ),
+			'pub null prov false' => array( null, false, false ),
 			'both true'           => array( true, true, false ),
 			'both null'           => array( null, null, false ),
 			'pub true prov null'  => array( true, null, false ),

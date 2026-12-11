@@ -15,6 +15,7 @@ use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentState;
 use RAN\Package;
 use RAN\PackageSource;
+use RAN\WPReleaseUpdater\V1\Contract\AutomaticEligibility;
 
 /**
  * Single Core projection for package readiness, status, source indicators, and
@@ -43,17 +44,26 @@ final class PackageStatusProjection {
 	/**
 	 * Evaluate tri-state release immutability facts for Automatic release updates (#890, #1434).
 	 *
-	 * Keeps `publication_immutable` and `provenance_verified` separate so attestations or a
-	 * future relax setting can plug into one rule without changing the data shape. Unknown
-	 * (`null`) facts never claim a release isn't immutable.
+	 * Delegates to the selected updater runtime's AutomaticEligibility contract when loaded
+	 * and mirrors its exact rule before runtime activation. Keeps `publication_immutable` and
+	 * `provenance_verified` separate, preserving `eligible: null` when facts are unknown so
+	 * unknown (`null`) facts never claim a release isn't immutable.
 	 *
-	 * @return array{eligible: ?bool, reason: 'eligible'|'not_immutable'|'unknown'}
+	 * @return array{eligible: ?bool, reason: 'eligible'|'not_immutable'|'not_attested'|'unknown'}
 	 */
 	public static function release_automatic_eligibility(
 		?bool $publication_immutable,
 		?bool $provenance_verified
 	): array {
-		if ( false === $publication_immutable || false === $provenance_verified ) {
+		if ( class_exists( AutomaticEligibility::class, false ) ) {
+			$verdict = AutomaticEligibility::evaluate( $publication_immutable, $provenance_verified );
+
+			return array(
+				'eligible' => 'unknown' === $verdict['reason'] ? null : $verdict['eligible'],
+				'reason'   => $verdict['reason'],
+			);
+		}
+		if ( false === $publication_immutable ) {
 			return array(
 				'eligible' => false,
 				'reason'   => 'not_immutable',
@@ -63,6 +73,12 @@ final class PackageStatusProjection {
 			return array(
 				'eligible' => true,
 				'reason'   => 'eligible',
+			);
+		}
+		if ( true === $publication_immutable && false === $provenance_verified ) {
+			return array(
+				'eligible' => false,
+				'reason'   => 'not_attested',
 			);
 		}
 
@@ -76,7 +92,7 @@ final class PackageStatusProjection {
 	 * Project the non-immutable release warning shown under the Updates select (#890, #1434).
 	 *
 	 * Returns null unless the package uses Releases, Automatic is selected, and the
-	 * tri-state immutability facts yield `not_immutable`.
+	 * tri-state immutability facts yield `not_immutable` or `not_attested`.
 	 *
 	 * @return array{
 	 *   reason: 'not_immutable',
@@ -99,7 +115,7 @@ final class PackageStatusProjection {
 			return null;
 		}
 		$verdict = self::release_automatic_eligibility( $publication_immutable, $provenance_verified );
-		if ( 'not_immutable' !== $verdict['reason'] ) {
+		if ( ! in_array( $verdict['reason'], array( 'not_immutable', 'not_attested' ), true ) ) {
 			return null;
 		}
 		$version = is_string( $release_version ) ? trim( $release_version ) : '';

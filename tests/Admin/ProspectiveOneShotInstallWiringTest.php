@@ -817,4 +817,57 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 		$controls->render_operation_notice();
 		return (string) ob_get_clean();
 	}
+
+	public function test_one_shot_install_refuses_swapped_artifact_identity_or_sha256_and_discards_artifact(): void {
+		$listed_sha = str_repeat( 'a', 64 );
+		$swapped    = str_repeat( 'b', 64 );
+		$artifact   = $this->make_artifact( 'example-plugin', 'example-plugin.php', '1.2.3' );
+		$acquired   = new RepositoryReleaseOneShotAcquisition(
+			new RepositoryReleaseInspection(
+				'42',
+				'v1.2.3',
+				'1.2.3',
+				str_repeat( 'c', 40 ),
+				'example-plugin',
+				'example-plugin.php',
+				self::FINGERPRINT,
+				'56',
+				$swapped,
+				false,
+				false
+			),
+			$artifact
+		);
+		$provider   = $this->create_one_shot_provider( 'acme', 'Acme', null, static fn (): RepositoryReleaseOneShotAcquisition => $acquired );
+		$env        = $this->build_environment( array( $provider ) );
+		$nonce      = 'nonce-for-' . $env['facade']->nonce_action( 'install_one_shot', 'plugin', null, DeploymentPolicy::MANUAL );
+
+		$request = array(
+			'expected_type'                     => 'plugin',
+			'ran_booster_release_install_mode'  => 'one_shot',
+			'ran_booster_release_install_nonce' => $nonce,
+			'release_id'                        => '42',
+			'release_tag'                       => 'v1.2.3',
+			'release_channel'                   => 'stable',
+			'release_artifact_identity'         => '55',
+			'release_artifact_sha256'           => $listed_sha,
+			'ran_booster'                       => array(
+				'provider'          => 'acme',
+				'repository'        => 'owner/example',
+				'deployment_policy' => 'manual',
+			),
+		);
+
+		$outcome = $env['controls']->process_prospective_request( 'install', $request );
+		self::assertFalse( $outcome['successful'] );
+		self::assertSame( 'release_changed', $outcome['code'] );
+
+		// Malformed sha256 or non-string artifact fields are rejected before provider invocation.
+		$bad = $env['controls']->process_prospective_request(
+			'install',
+			array( 'release_artifact_sha256' => 'not-a-sha256' ) + $request
+		);
+		self::assertFalse( $bad['successful'] );
+		self::assertSame( 'invalid_request', $bad['code'] );
+	}
 }

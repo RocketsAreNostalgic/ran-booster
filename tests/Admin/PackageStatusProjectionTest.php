@@ -1619,19 +1619,22 @@ final class PackageStatusProjectionTest extends TestCase {
 		$expected_matrix = array(
 			array( true, true, true, 'eligible' ),
 			array( false, true, false, 'not_immutable' ),
-			array( true, false, false, 'not_immutable' ),
+			array( true, false, false, 'not_attested' ),
 			array( false, false, false, 'not_immutable' ),
 			array( false, null, false, 'not_immutable' ),
-			array( null, false, false, 'not_immutable' ),
+			array( null, false, null, 'unknown' ),
 			array( null, null, null, 'unknown' ),
 			array( true, null, null, 'unknown' ),
 			array( null, true, null, 'unknown' ),
 		);
 
 		foreach ( $expected_matrix as list( $publication_immutable, $provenance_verified, $expected_eligible, $expected_reason ) ) {
-			$verdict = PackageStatusProjection::release_automatic_eligibility( $publication_immutable, $provenance_verified );
+			$updater_verdict = \RAN\WPReleaseUpdater\V1\Contract\AutomaticEligibility::evaluate( $publication_immutable, $provenance_verified );
+			$verdict         = PackageStatusProjection::release_automatic_eligibility( $publication_immutable, $provenance_verified );
 			self::assertSame( $expected_eligible, $verdict['eligible'] );
 			self::assertSame( $expected_reason, $verdict['reason'] );
+			self::assertSame( $updater_verdict['reason'], $verdict['reason'] );
+			self::assertSame( $updater_verdict['eligible'], true === $verdict['eligible'] );
 
 			$warning = PackageStatusProjection::release_not_immutable_warning(
 				PackageSource::RELEASE_ASSET,
@@ -1640,7 +1643,7 @@ final class PackageStatusProjectionTest extends TestCase {
 				$provenance_verified,
 				'1.2.3'
 			);
-			if ( 'not_immutable' === $expected_reason ) {
+			if ( in_array( $expected_reason, array( 'not_immutable', 'not_attested' ), true ) ) {
 				self::assertIsArray( $warning );
 				self::assertSame( 'not_immutable', $warning['reason'] );
 				self::assertSame( 'Automatic won\'t install 1.2.3: the release isn\'t immutable.', $warning['message'] );

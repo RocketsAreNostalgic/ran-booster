@@ -1293,10 +1293,16 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			};
 	?>
 			<?php
+				$credential_filters_active = '' !== (string) ( $provider_list_state['kind'] ?? '' )
+					|| '' !== (string) ( $provider_list_state['scope'] ?? '' )
+					|| '' !== (string) ( $provider_list_state['search'] ?? '' );
+				$credential_empty_message  = $credential_filters_active
+					? __( 'No credentials match the current filters.', 'ran-booster' )
+					: __( 'No credentials are saved for this Git provider. An expired credential with automatic removal enabled is deleted automatically; use Add credential to save a replacement.', 'ran-booster' );
 				$provider_management_table_renderer->render(
 					\RAN\Admin\Component\ProviderManagementTableRenderer::ACCESS,
 					$credential_list['rows'],
-					__( 'No credentials match the current filters.', 'ran-booster' ),
+					$credential_empty_message,
 					$render_credential_cell,
 					$credential_sort_urls,
 					$credential_pagination,
@@ -1320,10 +1326,16 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			};
 	?>
 			<?php
+			$webhook_filters_active = '' !== (string) ( $provider_list_state['scope'] ?? '' )
+				|| '' !== (string) ( $provider_list_state['status'] ?? '' )
+				|| '' !== (string) ( $provider_list_state['search'] ?? '' );
+			$webhook_empty_message  = $webhook_filters_active
+				? __( 'No webhook secrets match the current filters.', 'ran-booster' )
+				: __( 'No webhook secrets are saved for this Git provider. Use Add webhook secret to save one.', 'ran-booster' );
 			$provider_management_table_renderer->render(
 				\RAN\Admin\Component\ProviderManagementTableRenderer::WEBHOOK,
 				$webhook_list['rows'],
-				__( 'No webhook secrets match the current filters.', 'ran-booster' ),
+				$webhook_empty_message,
 				$render_webhook_cell,
 				$webhook_sort_urls,
 				$webhook_pagination,
@@ -1331,6 +1343,29 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 				$render_secret_toolbar
 			);
 			?>
+		<?php } elseif ( ! $provider_has_webhook_settings ) { ?>
+			<?php
+			$provider_docs_url = ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) )
+				. '?page=ran-booster&tab=documentation#ran-booster-push-to-deploy';
+			?>
+			<div class="notice notice-info inline ran-booster-provider__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-webhook-settings-unsupported data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info">
+				<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+					<p>
+						<?php
+						echo wp_kses_post(
+							sprintf(
+								/* translators: 1: Git provider name, 2: opening link tag to Push-to-Deploy documentation, 3: closing link tag. */
+								esc_html__( '%1$s does not support webhook secrets in Booster. %2$sRead Push-to-Deploy documentation%3$s.', 'ran-booster' ),
+								esc_html( (string) $provider['label'] ),
+								'<a href="' . esc_url( $provider_docs_url ) . '">',
+								'</a>'
+							)
+						);
+						?>
+					</p>
+				</div>
+				<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?>
+			</div>
 		<?php } ?>
 	<?php } ?>
 <?php if ( $provider_is_card ) { ?>

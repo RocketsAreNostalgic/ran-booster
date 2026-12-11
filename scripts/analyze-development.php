@@ -35,27 +35,69 @@ $ran_booster_analysis_status = ( static function (): int {
 	if ( ! in_array( $arguments, array( array(), array( '--list-batch' ) ), true ) || array() === $files ) {
 		return 2;
 	}
-	$parser                = ( new ParserFactory() )->createForNewestSupportedVersion();
-	$finder                = new NodeFinder();
-	$class_candidates      = array_fill_keys( $files, true );
-	$procedural_candidates = array_fill_keys( $profiles['phpstan-integration.neon'] ?? array(), true );
-	$classes               = array();
-	$defining_name_pattern = '/^(?:\\\\)?(?:define|class_alias)$/i';
+	$parser       = ( new ParserFactory() )->createForNewestSupportedVersion();
+	$finder       = new NodeFinder();
+	$candidates   = array_fill_keys( $profiles['phpstan-development.neon'] ?? array(), true );
+	$classes      = array();
+	$direct_nodes = static function ( array $stmts ): array {
+		$collected = array();
+		$walk      = static function ( Node $node ) use ( &$collected, &$walk ): void {
+			$collected[] = $node;
+			foreach ( $node->getSubNodeNames() as $sub_name ) {
+				$sub = $node->$sub_name;
+				if ( $sub instanceof Node ) {
+					if ( $sub instanceof Node\FunctionLike || $sub instanceof Node\Stmt\ClassLike ) {
+						if ( $sub instanceof Node\Expr\Closure ) {
+							foreach ( $sub->uses as $use ) {
+								$collected[] = $use;
+							}
+						}
+						continue;
+					}
+					$walk( $sub );
+				} elseif ( is_array( $sub ) ) {
+					foreach ( $sub as $item ) {
+						if ( ! $item instanceof Node ) {
+							continue;
+						}
+						if ( $item instanceof Node\FunctionLike || $item instanceof Node\Stmt\ClassLike ) {
+							if ( $item instanceof Node\Expr\Closure ) {
+								foreach ( $item->uses as $use ) {
+									$collected[] = $use;
+								}
+							}
+							continue;
+						}
+						$walk( $item );
+					}
+				}
+			}
+		};
+		foreach ( $stmts as $stmt ) {
+			if ( $stmt instanceof Node ) {
+				$walk( $stmt );
+			}
+		}
+		return $collected;
+	};
 	/**
-	 * Determine whether a non-Name FuncCall could invoke define()/class_alias().
-	 *
-	 * @param array<string, bool> $top_closure_vars Top-level variables assigned only closure/arrow-function literals.
+	 * Fail-closed check: return true ONLY when a dynamic FuncCall is provably a Closure invocation
+	 * that cannot resolve to define()/class_alias(). Every indirect, array-element, property, method,
+	 * callable-typed, or potentially mutated callable returns false so its file stays isolated.
 	 */
-	$is_defining_dynamic_call = static function ( Node\Expr\FuncCall $call, array $top_closure_vars ) use ( $finder, $defining_name_pattern ): bool {
+	$is_safe_closure_call = static function ( Node\Expr\FuncCall $call ) use ( $finder, $direct_nodes ): bool {
 		if ( $call->name instanceof Node\Expr\Closure || $call->name instanceof Node\Expr\ArrowFunction ) {
+			return true;
+		}
+		if ( ! $call->name instanceof Node\Expr\Variable || ! is_string( $call->name->name ) ) {
 			return false;
 		}
-		$enclosing_function = null;
-		$inside_class       = false;
-		$parent             = $call->getAttribute( 'parent' );
+		$enclosing    = null;
+		$inside_class = false;
+		$parent       = $call->getAttribute( 'parent' );
 		while ( $parent instanceof Node ) {
-			if ( null === $enclosing_function && $parent instanceof Node\FunctionLike ) {
-				$enclosing_function = $parent;
+			if ( null === $enclosing && $parent instanceof Node\FunctionLike ) {
+				$enclosing = $parent;
 			}
 			if ( $parent instanceof Node\Stmt\ClassLike ) {
 				$inside_class = true;
@@ -63,28 +105,102 @@ $ran_booster_analysis_status = ( static function (): int {
 			}
 			$parent = $parent->getAttribute( 'parent' );
 		}
-		if ( ! $inside_class ) {
-			return ! ( $call->name instanceof Node\Expr\Variable
-				&& is_string( $call->name->name )
-				&& ( $top_closure_vars[ $call->name->name ] ?? false ) );
+		if ( ! $inside_class || ! $enclosing instanceof Node\FunctionLike ) {
+			return false;
 		}
-		if ( $call->name instanceof Node\Scalar\String_ ) {
-			return true;
+		$body = $enclosing instanceof Node\Expr\ArrowFunction ? array( $enclosing->expr ) : $enclosing->getStmts();
+		if ( ! is_array( $body ) ) {
+			return false;
 		}
-		if ( $call->name instanceof Node\Expr\Variable && is_string( $call->name->name ) && $enclosing_function instanceof Node\FunctionLike ) {
-			$target = $call->name->name;
-			foreach ( $finder->findInstanceOf( $enclosing_function, Node\Expr\Assign::class ) as $assign ) {
-				if ( $assign->var instanceof Node\Expr\Variable
-					&& $assign->var->name === $target
-					&& $assign->expr instanceof Node\Scalar\String_
-					&& 1 === preg_match( $defining_name_pattern, $assign->expr->value ) ) {
-					return true;
+		$target           = $call->name->name;
+		$is_any_param     = false;
+		$is_closure_param = false;
+		foreach ( $enclosing->getParams() as $param ) {
+			if ( $param->var instanceof Node\Expr\Variable && $param->var->name === $target ) {
+				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- PhpParser owns the Param::$byRef property.
+				if ( $param->byRef ) {
+					return false;
+				}
+				$is_any_param = true;
+				$type         = $param->type instanceof Node\NullableType ? $param->type->type : $param->type;
+				if ( $type instanceof Node\Name && 'closure' === strtolower( $type->toString() ) ) {
+					$is_closure_param = true;
 				}
 			}
 		}
-		return false;
+		if ( $is_any_param && ! $is_closure_param ) {
+			return false;
+		}
+		$closure_assigns = 0;
+		foreach ( $direct_nodes( $body ) as $node ) {
+			if ( $node instanceof Node\Expr\Variable && ! is_string( $node->name ) ) {
+				return false;
+			}
+			if ( $node instanceof Node\Expr\FuncCall
+				&& $node->name instanceof Node\Name
+				&& 1 === preg_match( '/(?:^|\\\\)extract$/i', $node->name->toString() ) ) {
+				return false;
+			}
+			if ( $node instanceof Node\Stmt\Global_ ) {
+				foreach ( $node->vars as $var ) {
+					if ( $var instanceof Node\Expr\Variable && $var->name === $target ) {
+						return false;
+					}
+				}
+			}
+			if ( $node instanceof Node\Stmt\Static_ ) {
+				foreach ( $node->vars as $var ) {
+					if ( $var->var->name === $target ) {
+						return false;
+					}
+				}
+			}
+			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- PhpParser owns the ClosureUse::$byRef property.
+			if ( $node instanceof Node\ClosureUse && $node->byRef && $node->var->name === $target ) {
+				return false;
+			}
+			if ( $node instanceof Node\Expr\AssignRef ) {
+				if ( ( $node->var instanceof Node\Expr\Variable && $node->var->name === $target )
+					|| ( $node->expr instanceof Node\Expr\Variable && $node->expr->name === $target ) ) {
+					return false;
+				}
+			}
+			if ( $node instanceof Node\Expr\AssignOp && $node->var instanceof Node\Expr\Variable && $node->var->name === $target ) {
+				return false;
+			}
+			if ( $node instanceof Node\Stmt\Foreach_ ) {
+				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- PhpParser owns the Foreach_::$keyVar and $valueVar properties.
+				foreach ( $finder->findInstanceOf( array_filter( array( $node->keyVar, $node->valueVar ) ), Node\Expr\Variable::class ) as $var ) {
+					if ( $var->name === $target ) {
+						return false;
+					}
+				}
+			}
+			if ( $node instanceof Node\Arg && $node->value instanceof Node\Expr\Variable && $node->value->name === $target ) {
+				return false;
+			}
+			if ( $node instanceof Node\Expr\Assign ) {
+				if ( $node->var instanceof Node\Expr\Variable && $node->var->name === $target ) {
+					if ( $is_closure_param ) {
+						return false;
+					}
+					if ( $node->expr instanceof Node\Expr\Closure || $node->expr instanceof Node\Expr\ArrowFunction ) {
+						++$closure_assigns;
+					} else {
+						return false;
+					}
+				} elseif ( $node->var instanceof Node\Expr\List_ || $node->var instanceof Node\Expr\Array_ ) {
+					foreach ( $finder->findInstanceOf( $node->var, Node\Expr\Variable::class ) as $var ) {
+						if ( $var->name === $target ) {
+							return false;
+						}
+					}
+				}
+			}
+		}
+		return $is_closure_param || $closure_assigns > 0;
 	};
-	foreach ( $files as $file ) {
+	foreach ( $profiles['phpstan-development.neon'] ?? array() as $file ) {
 		// Parse declarations without loading executable fixture code or trusting an analysis result cache.
 		try {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read discovered maintained source only for the conservative execution partition.
@@ -93,31 +209,8 @@ $ran_booster_analysis_status = ( static function (): int {
 			$nodes     = $traverser->traverse( $nodes );
 		} catch ( PhpParserError ) {
 			// Leave files with parse or name-resolution errors isolated so PHPStan reports the failure directly.
-			unset( $class_candidates[ $file ], $procedural_candidates[ $file ] );
+			unset( $candidates[ $file ] );
 			continue;
-		}
-		$top_closure_vars = array();
-		foreach ( $finder->findInstanceOf( $nodes, Node\Expr\Assign::class ) as $assign ) {
-			if ( ! $assign->var instanceof Node\Expr\Variable || ! is_string( $assign->var->name ) ) {
-				continue;
-			}
-			$parent       = $assign->getAttribute( 'parent' );
-			$inside_class = false;
-			while ( $parent instanceof Node ) {
-				if ( $parent instanceof Node\Stmt\ClassLike || $parent instanceof Node\FunctionLike ) {
-					$inside_class = true;
-					break;
-				}
-				$parent = $parent->getAttribute( 'parent' );
-			}
-			if ( $inside_class ) {
-				continue;
-			}
-			$var_name                      = $assign->var->name;
-			$is_closure                    = $assign->expr instanceof Node\Expr\Closure || $assign->expr instanceof Node\Expr\ArrowFunction;
-			$top_closure_vars[ $var_name ] = array_key_exists( $var_name, $top_closure_vars )
-				? ( $top_closure_vars[ $var_name ] && $is_closure )
-				: $is_closure;
 		}
 		$named = false;
 		foreach ( $finder->find(
@@ -133,58 +226,40 @@ $ran_booster_analysis_status = ( static function (): int {
 					continue;
 				}
 				$named = true;
-				unset( $procedural_candidates[ $file ] );
 				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- PhpParser owns the resolved namespacedName property.
 				$name               = strtolower( (string) $node->namespacedName );
 				$classes[ $name ][] = $file;
 				if ( ! str_starts_with( $name, 'ran\\tests\\' ) ) {
-					unset( $class_candidates[ $file ] );
+					unset( $candidates[ $file ] );
 				}
 			} elseif ( $node instanceof Node\Expr\FuncCall ) {
-				// Aliases are resolved above. Defining calls and potentially-defining dynamic calls retain their isolated world.
+				// Aliases are resolved above. Defining calls and non-provably-closure dynamic calls retain their isolated world.
 				if ( $node->name instanceof Node\Name ) {
 					if ( preg_match( '/(?:^|\\\\)(?:define|class_alias)$/i', $node->name->toString() ) ) {
-						unset( $class_candidates[ $file ], $procedural_candidates[ $file ] );
+						unset( $candidates[ $file ] );
 					}
-				} elseif ( $is_defining_dynamic_call( $node, $top_closure_vars ) ) {
-					unset( $class_candidates[ $file ], $procedural_candidates[ $file ] );
+				} elseif ( ! $is_safe_closure_call( $node ) ) {
+					unset( $candidates[ $file ] );
 				}
 			} else {
-				unset( $class_candidates[ $file ], $procedural_candidates[ $file ] );
+				unset( $candidates[ $file ] );
 			}
 		}
 		if ( ! $named ) {
-			unset( $class_candidates[ $file ] );
+			unset( $candidates[ $file ] );
 		}
 	}
 	foreach ( $classes as $declarations ) {
 		if ( count( $declarations ) > 1 ) {
 			foreach ( $declarations as $file ) {
-				unset( $class_candidates[ $file ] );
+				unset( $candidates[ $file ] );
 			}
 		}
 	}
-	$profile_batches = array();
-	$batched_total   = 0;
-	foreach ( $profiles as $profile => $selected ) {
-		$class_batch      = array_values( array_filter( $selected, static fn( string $file ): bool => isset( $class_candidates[ $file ] ) ) );
-		$procedural_batch = array_values( array_filter( $selected, static fn( string $file ): bool => isset( $procedural_candidates[ $file ] ) ) );
-		$combined         = array_merge( $class_batch, $procedural_batch );
-		sort( $combined );
-		$profile_batches[ $profile ] = array(
-			'classes'    => $class_batch,
-			'procedural' => $procedural_batch,
-			'all'        => $combined,
-		);
-		$batched_total              += count( $combined );
-	}
+	$batch = array_values( array_filter( $profiles['phpstan-development.neon'] ?? array(), static fn( string $file ): bool => isset( $candidates[ $file ] ) ) );
 	if ( array( '--list-batch' ) === $arguments ) {
-		$listed_batches = array();
-		foreach ( $profile_batches as $profile => $entry ) {
-			$listed_batches[ $profile ] = $entry['all'];
-		}
-		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Emit the actual per-profile batches for independent coverage and isolation controls.
-		echo json_encode( $listed_batches, JSON_THROW_ON_ERROR ) . "\n";
+		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Emit the actual development batch for independent coverage and isolation controls.
+		echo json_encode( $batch, JSON_THROW_ON_ERROR ) . "\n";
 		return 0;
 	}
 	$workers = getenv( 'PHPSTAN_DEVELOPMENT_PROCESSES' );
@@ -204,18 +279,10 @@ $ran_booster_analysis_status = ( static function (): int {
 	}
 	$all = array();
 	foreach ( $profiles as $profile => $selected ) {
-		$entry   = $profile_batches[ $profile ] ?? array(
-			'classes'    => array(),
-			'procedural' => array(),
-			'all'        => array(),
-		);
-		$batched = $entry['all'];
+		$batched = 'phpstan-development.neon' === $profile ? $batch : array();
 		$groups  = array_map( static fn( string $file ): array => array( $file ), array_values( array_diff( $selected, $batched ) ) );
-		if ( array() !== $entry['procedural'] ) {
-			array_unshift( $groups, $entry['procedural'] );
-		}
-		if ( array() !== $entry['classes'] ) {
-			array_unshift( $groups, $entry['classes'] );
+		if ( array() !== $batched ) {
+			array_unshift( $groups, $batched );
 		}
 		foreach ( $groups as $group ) {
 			$all[] = array( $profile, $group );
@@ -252,7 +319,7 @@ $ran_booster_analysis_status = ( static function (): int {
 	}
 	$status = 0;
 	// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Report numeric CLI coverage and process counts, not HTML.
-	printf( "Development analysis: %d files; %d batched; %d isolated; %s processes; shard %s: %d of %d groups.\n", count( $files ), $batched_total, count( $files ) - $batched_total, $workers, $shard, count( $queue ), count( $all ) );
+	printf( "Development analysis: %d files; %d batched; %d isolated; %s processes; shard %s: %d of %d groups.\n", count( $files ), count( $batch ), count( $files ) - count( $batch ), $workers, $shard, count( $queue ), count( $all ) );
 	$max_workers = (int) $workers;
 	$runner_tmp  = sys_get_temp_dir() . '/ran-phpstan-dev-' . bin2hex( random_bytes( 8 ) );
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create a private per-run directory for isolated worker tmpDirs and wrapper configs.

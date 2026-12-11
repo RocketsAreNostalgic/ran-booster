@@ -6,13 +6,15 @@ namespace RAN; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonP
 
 if ( ! function_exists( __NAMESPACE__ . '\\add_action' ) ) {
 	function add_action( string $hook, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
-		$GLOBALS['ran_booster_plugin_row_hooks'][]          = array(
+		$GLOBALS['ran_booster_plugin_row_hooks'][] = array(
 			'hook'          => $hook,
 			'callback'      => $callback,
 			'priority'      => $priority,
 			'accepted_args' => $accepted_args,
 		);
-		$GLOBALS['ran_booster_get_test_actions'][ $hook ][] = $callback;
+		if ( is_array( $GLOBALS['ran_booster_get_test_actions'] ?? null ) ) {
+			$GLOBALS['ran_booster_get_test_actions'][ $hook ][] = $callback;
+		}
 
 		return true;
 	}

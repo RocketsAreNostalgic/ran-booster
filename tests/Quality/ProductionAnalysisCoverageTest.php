@@ -234,14 +234,15 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_copy -- Exercise the maintained runner rather than an imitation of its partition.
 			self::assertTrue( copy( $this->root() . '/scripts/analyze-development.php', $fixture . '/scripts/analyze-development.php' ) );
 			$prefix = "<?php\nnamespace RAN\\Tests;\n";
-			$clean  = $prefix . 'class BatchCandidate { public function value(): int { $fn = static fn( int $v ): int => $v; return $fn( 1 ); } }';
+			$clean  = $prefix . 'class BatchCandidate { public function value( \Closure $cb ): int { $fn = static fn( int $v ): int => $v; return $fn( 1 ) + $cb( 1 ) + ( static fn( int $v ): int => $v )( 1 ); } }';
 			$setup  = array(
-				'phpstan-development.neon'       => "parameters:\n\tlevel: 8\n\tparallel:\n\t\tmaximumNumberOfProcesses: 1\n",
-				'phpstan-integration.neon'       => "parameters:\n\tlevel: 8\n\tparallel:\n\t\tmaximumNumberOfProcesses: 1\n",
-				'tests/First.php'                => $prefix . 'class BatchFirst { public function value(): int { return 1; } }',
-				'tests/Candidate.php'            => $clean,
-				'tests/WordPress/Installed.php'  => $prefix . 'class BatchInstalled { public function installed_error(): int { return 1; } }',
-				'tests/WordPress/Procedural.php' => "<?php\n\$probe = static function ( int \$v ): void { echo \$v; };\n\$probe( 1 );\n",
+				'phpstan-development.neon'      => "parameters:\n\tlevel: 8\n\tparallel:\n\t\tmaximumNumberOfProcesses: 1\n",
+				'phpstan-integration.neon'      => "parameters:\n\tlevel: 8\n\tparallel:\n\t\tmaximumNumberOfProcesses: 1\n",
+				'tests/First.php'               => $prefix . 'class BatchFirst { public function value(): int { return 1; } }',
+				'tests/Candidate.php'           => $clean,
+				'tests/WordPress/Installed.php' => $prefix . 'class BatchInstalled { public function installed_error(): int { return 1; } }',
+				'tests/WordPress/Sibling.php'   => $prefix . 'class BatchSibling { public static function value(): int { return 1; } }',
+				'tests/WordPress/Consumer.php'  => $prefix . 'class BatchConsumer { public function read(): int { return BatchSibling::value(); } }',
 			);
 			foreach ( $setup as $path => $source ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write only this test's inert source and analyzer configuration.
@@ -250,10 +251,7 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 			list( $status, $output ) = $this->run_development_runner( $fixture, array( '--list-batch' ) );
 			self::assertSame( 0, $status, $output );
 			self::assertSame(
-				array(
-					'phpstan-development.neon' => array( $fixture . '/tests/Candidate.php', $fixture . '/tests/First.php' ),
-					'phpstan-integration.neon' => array( $fixture . '/tests/WordPress/Installed.php', $fixture . '/tests/WordPress/Procedural.php' ),
-				),
+				array( $fixture . '/tests/Candidate.php', $fixture . '/tests/First.php' ),
 				json_decode( $output, true, 512, JSON_THROW_ON_ERROR )
 			);
 
@@ -268,6 +266,13 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 				'aliased class alias'    => $prefix . "use function class_alias as fixture_alias; fixture_alias(BatchCandidate::class, 'ForeignAlias'); class BatchCandidate {}",
 				'dynamic call'           => $prefix . '$callback = "define"; $callback("FIXTURE_VALUE", 1); class BatchCandidate {}',
 				'method dynamic define'  => $prefix . 'class BatchCandidate { public function run(): void { $cb = "define"; $cb("FIXTURE_VALUE", 1); } }',
+				'method indirect define' => $prefix . 'class BatchCandidate { public function run(): void { $a = "define"; $b = $a; $b("FIXTURE_VALUE", 1); } }',
+				'method helper callable' => $prefix . 'class BatchCandidate { private function target(): string { return "define"; } public function run(): void { $cb = $this->target(); $cb("FIXTURE_VALUE", 1); } }',
+				'method array callable'  => $prefix . 'class BatchCandidate { public function run(): void { $fns = array( "define" ); $fns[0]("FIXTURE_VALUE", 1); } }',
+				'method literal array'   => $prefix . 'class BatchCandidate { public function run(): void { array( "define" )[0]("FIXTURE_VALUE", 1); } }',
+				'method property call'   => $prefix . 'class BatchCandidate { private mixed $cb = "define"; public function run(): void { ($this->cb)("FIXTURE_VALUE", 1); } }',
+				'method callable param'  => $prefix . 'class BatchCandidate { public function run( callable $cb ): void { $cb("FIXTURE_VALUE", 1); } }',
+				'method by-ref arg'      => $prefix . 'class BatchCandidate { private function mutate( mixed &$x ): void { $x = "define"; } public function run(): void { $fn = static fn(): int => 1; $this->mutate( $fn ); $fn("FIXTURE_VALUE", 1); } }',
 				'method string call'     => $prefix . 'class BatchCandidate { public function run(): void { ("define")("FIXTURE_VALUE", 1); } }',
 				'eval'                   => $prefix . 'eval("class ForeignAlias {}"); class BatchCandidate {}',
 				'procedural file'        => $prefix . 'echo 1;',
@@ -282,21 +287,12 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 				file_put_contents( $fixture . '/tests/Candidate.php', $source );
 				list( $status, $output ) = $this->run_development_runner( $fixture, array( '--list-batch' ) );
 				self::assertSame( 0, $status, $reason . ': ' . $output );
-				$batches = json_decode( $output, true, 512, JSON_THROW_ON_ERROR );
-				self::assertNotContains( $fixture . '/tests/Candidate.php', $batches['phpstan-development.neon'], $reason );
+				$batch = json_decode( $output, true, 512, JSON_THROW_ON_ERROR );
+				self::assertNotContains( $fixture . '/tests/Candidate.php', $batch, $reason );
 				if ( in_array( $reason, array( 'conditional duplicate', 'case variant duplicate' ), true ) ) {
-					self::assertNotContains( $fixture . '/tests/First.php', $batches['phpstan-development.neon'], $reason );
+					self::assertNotContains( $fixture . '/tests/First.php', $batch, $reason );
 				}
 			}
-			// An integration procedural file with a defining dynamic call must drop out of the integration batch.
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Prove declaration-free integration procedural batching rejects defining dynamic calls.
-			file_put_contents( $fixture . '/tests/WordPress/Procedural.php', "<?php\n\$cb = 'define';\n\$cb( 'FIXTURE_VALUE', 1 );\n" );
-			list( $status, $output ) = $this->run_development_runner( $fixture, array( '--list-batch' ) );
-			self::assertSame( 0, $status, $output );
-			$batches = json_decode( $output, true, 512, JSON_THROW_ON_ERROR );
-			self::assertNotContains( $fixture . '/tests/WordPress/Procedural.php', $batches['phpstan-integration.neon'] );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Restore clean declaration-free integration procedural file.
-			file_put_contents( $fixture . '/tests/WordPress/Procedural.php', "<?php\n\$probe = static function ( int \$v ): void { echo \$v; };\n\$probe( 1 );\n" );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Restore compatible declarations before invoking the actual analyzer.
 			file_put_contents( $fixture . '/tests/Candidate.php', $clean );
 			foreach ( array(
@@ -313,19 +309,22 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Both batched and isolated branches must report their own real body error.
 				file_put_contents( $fixture . '/' . $path, $prefix . 'class ' . $class . ' { public function body_error(): int { return "invalid"; } }' );
 			}
-			// Serial mode covers all three real diagnostics in one full run; parallel workers are covered by the four-worker shards and two-worker passing run.
+			// Serial mode covers all four real diagnostics (including isolated integration class.notFound); parallel workers are covered by the four-worker shards and two-worker passing run.
 			list( $status, $output ) = $this->run_development_runner( $fixture, array(), 1 );
 			self::assertSame( 1, $status, $output );
 			self::assertStringContainsString( '1 processes;', $output );
 			self::assertStringContainsString( 'BatchAdded::body_error()', $output );
 			self::assertStringContainsString( 'BatchInstalled::body_error()', $output );
 			self::assertStringContainsString( 'partition_consumer()', $output );
+			self::assertStringContainsString( 'BatchSibling', $output );
+			self::assertStringContainsString( 'class.notFound', $output );
 			self::assertStringContainsString( 'return.type', $output );
 			// CI shards must be disjoint and complete, and each must fail on the errors of its own groups.
 			$errors = array(
 				'BatchAdded::body_error()'     => 0,
 				'BatchInstalled::body_error()' => 0,
 				'partition_consumer()'         => 0,
+				'BatchSibling'                 => 0,
 			);
 			$counts = array();
 			foreach ( array( '1/2', '2/2' ) as $shard ) {
@@ -344,7 +343,7 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 				}
 				self::assertSame( $found > 0 ? 1 : 0, $status, $output );
 			}
-			self::assertSame( array( 1, 1, 1 ), array_values( $errors ), 'Each body error must be reported by exactly one shard.' );
+			self::assertSame( array( 1, 1, 1, 1 ), array_values( $errors ), 'Each body error must be reported by exactly one shard.' );
 			self::assertSame( $counts[0][1], $counts[1][1] );
 			self::assertSame( $counts[0][1], $counts[0][0] + $counts[1][0] );
 			self::assertGreaterThan( 0, $counts[0][0] );
@@ -356,6 +355,8 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 			}
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Correct the consumer while retaining the deliberately incompatible fixture declarations.
 			file_put_contents( $fixture . '/tests/FunctionB.php', $prefix . 'function PARTITION_SYMBOL(): string { return "valid"; } function partition_consumer(): string { return PARTITION_SYMBOL(); }' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Correct the isolated integration consumer so the full passing run succeeds.
+			file_put_contents( $fixture . '/tests/WordPress/Consumer.php', $prefix . 'class BatchConsumer { public function read(): int { return 1; } }' );
 			foreach ( array(
 				'tests/Added.php'               => 'BatchAdded',
 				'tests/WordPress/Installed.php' => 'BatchInstalled',
@@ -387,10 +388,7 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 			list( $status, $output ) = $this->run_development_runner( $fixture, array( '--list-batch' ) );
 			self::assertSame( 0, $status, $output );
 			self::assertSame(
-				array(
-					'phpstan-development.neon' => array( $fixture . '/tests/Added.php', $fixture . '/tests/First.php' ),
-					'phpstan-integration.neon' => array( $fixture . '/tests/WordPress/Candidate.php', $fixture . '/tests/WordPress/Installed.php', $fixture . '/tests/WordPress/Procedural.php' ),
-				),
+				array( $fixture . '/tests/Added.php', $fixture . '/tests/First.php' ),
 				json_decode( $output, true, 512, JSON_THROW_ON_ERROR )
 			);
 		} finally {

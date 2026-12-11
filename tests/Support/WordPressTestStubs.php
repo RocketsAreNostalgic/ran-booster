@@ -1,11 +1,12 @@
 <?php
 /**
- * Canonical resettable global WordPress function doubles for unit tests.
+ * Canonical global WordPress function doubles for unit tests.
  *
  * Loaded by tests/bootstrap.php for the main PHPUnit process (and PreserveGlobalState(true) child processes)
  * so every test file passes standalone and in any suite discovery order without hidden cross-file dependencies.
  * Every function is guarded with function_exists() so isolated subprocess probes (such as WordPress-faithful
- * esc_attr() checks) can pre-define a specialised implementation before requiring this file.
+ * esc_attr() checks) can pre-define a specialised implementation before requiring this file, and hook
+ * registrations record only into observer globals explicitly initialized by the active fixture.
  *
  * @package RAN\Booster\Tests
  */
@@ -25,98 +26,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 if ( ! defined( 'MINUTE_IN_SECONDS' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise the WordPress-owned constant without changing its runtime identity.
 	define( 'MINUTE_IN_SECONDS', 60 );
-}
-
-/**
- * Reset shared mutable test-stub globals between tests.
- */
-function ran_booster_reset_wordpress_test_stubs(): void {
-	$keys = array(
-		'ran_booster_admin_test_translations',
-		'ran_booster_admin_view_actions',
-		'ran_booster_admin_view_filters',
-		'ran_booster_admin_view_plugin_headers',
-		'ran_booster_admin_view_year',
-		'ran_booster_attempt_cache_deletes',
-		'ran_booster_attempt_on_cache_delete',
-		'ran_booster_bulk_activation_errors_with_active_state',
-		'ran_booster_bulk_activation_redirects',
-		'ran_booster_bulk_activation_results',
-		'ran_booster_bulk_active_plugins',
-		'ran_booster_bulk_deactivation_failures',
-		'ran_booster_cooldown_transients',
-		'ran_booster_credential_usage_theme_roots',
-		'ran_booster_dashboard_test_multisite',
-		'ran_booster_dashboard_test_transient_write_failure',
-		'ran_booster_dashboard_test_transients',
-		'ran_booster_dashboard_test_user_id',
-		'ran_booster_deployment_administrator_user_id',
-		'ran_booster_diagnostic_policy_allowed',
-		'ran_booster_diagnostic_policy_contexts',
-		'ran_booster_documentation_test_filters',
-		'ran_booster_expiry_test_network_admin',
-		'ran_booster_expiry_test_screen',
-		'ran_booster_extension_update_actions',
-		'ran_booster_extension_update_filters',
-		'ran_booster_external_fixture_actions',
-		'ran_booster_external_fixture_addon_actions',
-		'ran_booster_external_fixture_addon_admin',
-		'ran_booster_external_fixture_addon_translations',
-		'ran_booster_feedback_test',
-		'ran_booster_get_test_actions',
-		'ran_booster_list_item_separator',
-		'ran_booster_native_warning_screen',
-		'ran_booster_notice_scope_screen',
-		'ran_booster_package_operation_user_id',
-		'ran_booster_package_view_blog_id',
-		'ran_booster_package_view_multisite',
-		'ran_booster_package_view_translations',
-		'ran_booster_plugin_repository_test_plugins',
-		'ran_booster_prospective_cache_cleaned',
-		'ran_booster_prospective_options',
-		'ran_booster_purger_test_can_manage',
-		'ran_booster_purger_test_doing_ajax',
-		'ran_booster_purger_test_logged_in',
-		'ran_booster_read_only_check',
-		'ran_booster_repository_admin_allowed',
-		'ran_booster_repository_admin_capabilities',
-		'ran_booster_repository_admin_inline_styles',
-		'ran_booster_repository_admin_nonce_result',
-		'ran_booster_repository_admin_nonce_valid',
-		'ran_booster_repository_admin_temp_dir',
-		'ran_booster_repository_admin_translations',
-		'ran_booster_repository_admin_user_id',
-		'ran_booster_repository_admin_user_meta',
-		'ran_booster_repository_admin_user_meta_write_fails',
-		'ran_booster_return_clean_calls',
-		'ran_booster_runtime_actions',
-		'ran_booster_storage_test_option_apply_write',
-		'ran_booster_storage_test_option_read',
-		'ran_booster_storage_test_option_write_result',
-		'ran_booster_storage_test_options',
-		'ran_booster_storage_test_persistent_cache',
-		'ran_booster_storage_test_schema_unset',
-		'ran_booster_test_add_option_failure',
-		'ran_booster_test_capabilities',
-		'ran_booster_test_capability_checks',
-		'ran_booster_test_nonce_checks',
-		'ran_booster_test_nonce_valid',
-		'ran_booster_test_plugin_page_hookname',
-		'ran_booster_test_site_transients',
-		'ran_booster_test_status_header',
-		'ran_booster_test_timezone',
-		'ran_booster_test_wp_die_messages',
-		'ran_booster_test_wp_die_returns',
-		'ran_booster_test_wp_timezone',
-		'ran_booster_theme_parity_active_stylesheet',
-		'ran_booster_theme_parity_active_template',
-		'ran_booster_theme_repository_test_installed',
-		'ran_booster_theme_repository_test_reads',
-		'ran_booster_theme_repository_test_themes',
-	);
-	foreach ( $keys as $key ) {
-		unset( $GLOBALS[ $key ] );
-	}
 }
 
 if ( ! function_exists( 'esc_attr' ) ) {
@@ -1079,16 +988,26 @@ if ( ! function_exists( 'metadata_exists' ) ) {
 if ( ! function_exists( 'add_action' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
 	function add_action( string $hook, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
-		$GLOBALS['ran_booster_external_fixture_addon_actions'][ $hook ][] = $callback;
-		$GLOBALS['ran_booster_external_fixture_actions'][ $hook ][]       = $callback;
-		$GLOBALS['ran_booster_get_test_actions'][ $hook ][]               = $callback;
-		$GLOBALS['ran_booster_extension_update_actions'][ $hook ][]       = $callback;
-		$GLOBALS['ran_booster_runtime_actions'][]                         = array(
-			'hook'         => $hook,
-			'callback'     => $callback,
-			'priority'     => $priority,
-			'acceptedArgs' => $accepted_args,
-		);
+		if ( is_array( $GLOBALS['ran_booster_external_fixture_addon_actions'] ?? null ) ) {
+			$GLOBALS['ran_booster_external_fixture_addon_actions'][ $hook ][] = $callback;
+		}
+		if ( is_array( $GLOBALS['ran_booster_external_fixture_actions'] ?? null ) ) {
+			$GLOBALS['ran_booster_external_fixture_actions'][ $hook ][] = $callback;
+		}
+		if ( is_array( $GLOBALS['ran_booster_get_test_actions'] ?? null ) ) {
+			$GLOBALS['ran_booster_get_test_actions'][ $hook ][] = $callback;
+		}
+		if ( is_array( $GLOBALS['ran_booster_extension_update_actions'] ?? null ) ) {
+			$GLOBALS['ran_booster_extension_update_actions'][ $hook ][] = $callback;
+		}
+		if ( is_array( $GLOBALS['ran_booster_runtime_actions'] ?? null ) ) {
+			$GLOBALS['ran_booster_runtime_actions'][] = array(
+				'hook'         => $hook,
+				'callback'     => $callback,
+				'priority'     => $priority,
+				'acceptedArgs' => $accepted_args,
+			);
+		}
 
 		return true;
 	}
@@ -1097,16 +1016,26 @@ if ( ! function_exists( 'add_action' ) ) {
 if ( ! function_exists( 'add_filter' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
 	function add_filter( string $hook, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
-		$GLOBALS['ran_booster_extension_update_filters'][ $hook ][ $priority ][] = $callback;
-		$GLOBALS['ran_booster_external_fixture_addon_actions'][ $hook ][]        = $callback;
-		$GLOBALS['ran_booster_external_fixture_actions'][ $hook ][]              = $callback;
-		$GLOBALS['ran_booster_get_test_actions'][ $hook ][]                      = $callback;
-		$GLOBALS['ran_booster_runtime_actions'][]                                = array(
-			'hook'         => $hook,
-			'callback'     => $callback,
-			'priority'     => $priority,
-			'acceptedArgs' => $accepted_args,
-		);
+		if ( is_array( $GLOBALS['ran_booster_extension_update_filters'] ?? null ) ) {
+			$GLOBALS['ran_booster_extension_update_filters'][ $hook ][ $priority ][] = $callback;
+		}
+		if ( is_array( $GLOBALS['ran_booster_external_fixture_addon_actions'] ?? null ) ) {
+			$GLOBALS['ran_booster_external_fixture_addon_actions'][ $hook ][] = $callback;
+		}
+		if ( is_array( $GLOBALS['ran_booster_external_fixture_actions'] ?? null ) ) {
+			$GLOBALS['ran_booster_external_fixture_actions'][ $hook ][] = $callback;
+		}
+		if ( is_array( $GLOBALS['ran_booster_get_test_actions'] ?? null ) ) {
+			$GLOBALS['ran_booster_get_test_actions'][ $hook ][] = $callback;
+		}
+		if ( is_array( $GLOBALS['ran_booster_runtime_actions'] ?? null ) ) {
+			$GLOBALS['ran_booster_runtime_actions'][] = array(
+				'hook'         => $hook,
+				'callback'     => $callback,
+				'priority'     => $priority,
+				'acceptedArgs' => $accepted_args,
+			);
+		}
 
 		return true;
 	}

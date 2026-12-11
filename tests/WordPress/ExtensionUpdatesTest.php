@@ -101,6 +101,7 @@ final class ExtensionUpdatesTest extends TestCase {
 	#[RunInSeparateProcess]
 	public function test_ineligible_ownership_is_checked_only_for_matching_offers(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		$GLOBALS['ran_booster_extension_update_filters'] = array();
 		$entries = array();
 		foreach ( array( 'managed', 'unmanaged', 'unknown', 'absent' ) as $slug ) {
 			$extension               = $this->extension( 'absent' === $slug ? 'Not installed' : 'Active' );
@@ -142,6 +143,7 @@ final class ExtensionUpdatesTest extends TestCase {
 	#[RunInSeparateProcess]
 	public function test_eligible_ownership_read_failure_blocks_registration_and_only_its_offer(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		$GLOBALS['ran_booster_extension_update_filters'] = array();
 		$checked = array();
 		$updates = new ExtensionUpdates(
 			new ManagedReleaseUpdaterRegistrar( new \stdClass() ),
@@ -300,6 +302,38 @@ final class ExtensionUpdatesTest extends TestCase {
 			'compatible'           => true,
 			'state'                => $state,
 		);
+	}
+
+	#[RunInSeparateProcess]
+	public function test_shared_hook_stubs_leave_uninitialized_observer_globals_untouched(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		$observers = array(
+			'ran_booster_external_fixture_addon_actions',
+			'ran_booster_external_fixture_actions',
+			'ran_booster_get_test_actions',
+			'ran_booster_extension_update_actions',
+			'ran_booster_extension_update_filters',
+			'ran_booster_runtime_actions',
+		);
+		foreach ( $observers as $key ) {
+			unset( $GLOBALS[ $key ] );
+		}
+
+		$callback = static function (): void {};
+		$filter   = static fn ( mixed $value ): mixed => $value;
+		\add_action( 'admin_notices', $callback );
+		\add_filter( 'site_transient_update_plugins', $filter, 20, 1 );
+
+		foreach ( $observers as $key ) {
+			self::assertArrayNotHasKey( $key, $GLOBALS, "Unopted observer global {$key} must stay absent." );
+		}
+
+		$GLOBALS['ran_booster_extension_update_actions'] = array();
+		\add_action( 'admin_notices', $callback );
+		self::assertSame( array( $callback ), $GLOBALS['ran_booster_extension_update_actions']['admin_notices'] );
+		foreach ( array_diff( $observers, array( 'ran_booster_extension_update_actions' ) ) as $key ) {
+			self::assertArrayNotHasKey( $key, $GLOBALS, "Unrelated observer global {$key} must stay absent." );
+		}
 	}
 
 	private function descriptor( string $version = '1.2.3-beta.1', string $digest = '' ): IdentityDescriptor {

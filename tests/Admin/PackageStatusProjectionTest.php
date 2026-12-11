@@ -4,13 +4,11 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-require_once dirname( __DIR__ ) . '/Support/PackageViewWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/WPPluginDependencies.php';
 require_once dirname( __DIR__ ) . '/Support/WPError.php';
 require_once dirname( __DIR__ ) . '/WordPress/ReleaseRecheckWordPressFunctions.php';
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 
 use InvalidArgumentException;
 use LogicException;

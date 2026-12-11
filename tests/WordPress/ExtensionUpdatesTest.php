@@ -100,7 +100,7 @@ final class ExtensionUpdatesTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	public function test_ineligible_ownership_is_checked_only_for_matching_offers(): void {
-		require_once __DIR__ . '/ExtensionUpdatesWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$entries = array();
 		foreach ( array( 'managed', 'unmanaged', 'unknown', 'absent' ) as $slug ) {
 			$extension               = $this->extension( 'absent' === $slug ? 'Not installed' : 'Active' );
@@ -141,7 +141,7 @@ final class ExtensionUpdatesTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	public function test_eligible_ownership_read_failure_blocks_registration_and_only_its_offer(): void {
-		require_once __DIR__ . '/ExtensionUpdatesWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$checked = array();
 		$updates = new ExtensionUpdates(
 			new ManagedReleaseUpdaterRegistrar( new \stdClass() ),
@@ -216,8 +216,7 @@ final class ExtensionUpdatesTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	public function test_dependency_notice_uses_the_current_admin_shell_scope(): void {
-		require_once dirname( __DIR__ ) . '/Support/BoosterNoticeScopeWordPressFunctions.php';
-		require_once __DIR__ . '/ExtensionUpdatesWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 		foreach ( array( 'booster_page_ran-booster-extensions', 'plugins', 'dashboard', 'ran-booster_page_ran-booster-extensions' ) as $screen_id ) {
 			$GLOBALS['ran_booster_notice_scope_screen']      = (object) array( 'id' => $screen_id );
@@ -256,9 +255,7 @@ final class ExtensionUpdatesTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	public function test_dependency_notice_follows_translated_extensions_submenu_hook_prefix(): void {
-		require_once dirname( __DIR__ ) . '/Support/BoosterNoticeScopeWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/PluginPageHooknameWordPressFunctions.php';
-		require_once __DIR__ . '/ExtensionUpdatesWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 		$GLOBALS['ran_booster_test_plugin_page_hookname'] = static fn ( string $slug, string $parent_page ): string => 'ran-booster' === $parent_page ? 'propulseur_page_' . $slug : 'admin_page_' . $slug;
 

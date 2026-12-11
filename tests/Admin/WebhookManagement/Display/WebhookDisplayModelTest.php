@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin\WebhookManagement\Display;
 
-require_once dirname( __DIR__, 2 ) . '/AdminViewWordPressFunctions.php';
 require_once __DIR__ . '/WebhookDisplayModelWordPressFunctions.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;

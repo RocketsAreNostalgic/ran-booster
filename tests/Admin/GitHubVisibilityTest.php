@@ -24,7 +24,7 @@ final class GitHubVisibilityTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle signature.
 	protected function setUp(): void {
-		require __DIR__ . '/GitHubVisibilityWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		require __DIR__ . '/GitHubVisibilityConnection.php';
 	}
 

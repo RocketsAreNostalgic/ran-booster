@@ -38,7 +38,7 @@ final class PackageConnectControllerTest extends TestCase {
 	protected function setUp(): void {
 		require_once dirname( __DIR__ ) . '/Support/WPError.php';
 		require_once __DIR__ . '/PackageConnectControllerWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 
 		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {

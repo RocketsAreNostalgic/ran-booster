@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin\ReleaseManagement;
 
-require_once dirname( __DIR__, 2 ) . '/Support/PackageViewWordPressFunctions.php';
 require_once __DIR__ . '/Support/ReleaseManagementWordPressFunctions.php';
 require_once __DIR__ . '/Support/ReleaseManagementFixtures.php';
 

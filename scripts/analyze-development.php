@@ -8,6 +8,7 @@ use PhpParser\Node;
 use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
+use PhpParser\NodeVisitor\ParentConnectingVisitor;
 use PhpParser\ParserFactory;
 
 require dirname( __DIR__ ) . '/vendor/autoload.php';
@@ -34,21 +35,89 @@ $ran_booster_analysis_status = ( static function (): int {
 	if ( ! in_array( $arguments, array( array(), array( '--list-batch' ) ), true ) || array() === $files ) {
 		return 2;
 	}
-	$parser     = ( new ParserFactory() )->createForNewestSupportedVersion();
-	$finder     = new NodeFinder();
-	$candidates = array_fill_keys( $profiles['phpstan-development.neon'] ?? array(), true );
-	$classes    = array();
+	$parser                = ( new ParserFactory() )->createForNewestSupportedVersion();
+	$finder                = new NodeFinder();
+	$class_candidates      = array_fill_keys( $files, true );
+	$procedural_candidates = array_fill_keys( $profiles['phpstan-integration.neon'] ?? array(), true );
+	$classes               = array();
+	$defining_name_pattern = '/^(?:\\\\)?(?:define|class_alias)$/i';
+	/**
+	 * Determine whether a non-Name FuncCall could invoke define()/class_alias().
+	 *
+	 * @param array<string, bool> $top_closure_vars Top-level variables assigned only closure/arrow-function literals.
+	 */
+	$is_defining_dynamic_call = static function ( Node\Expr\FuncCall $call, array $top_closure_vars ) use ( $finder, $defining_name_pattern ): bool {
+		if ( $call->name instanceof Node\Expr\Closure || $call->name instanceof Node\Expr\ArrowFunction ) {
+			return false;
+		}
+		$enclosing_function = null;
+		$inside_class       = false;
+		$parent             = $call->getAttribute( 'parent' );
+		while ( $parent instanceof Node ) {
+			if ( null === $enclosing_function && $parent instanceof Node\FunctionLike ) {
+				$enclosing_function = $parent;
+			}
+			if ( $parent instanceof Node\Stmt\ClassLike ) {
+				$inside_class = true;
+				break;
+			}
+			$parent = $parent->getAttribute( 'parent' );
+		}
+		if ( ! $inside_class ) {
+			return ! ( $call->name instanceof Node\Expr\Variable
+				&& is_string( $call->name->name )
+				&& ( $top_closure_vars[ $call->name->name ] ?? false ) );
+		}
+		if ( $call->name instanceof Node\Scalar\String_ ) {
+			return true;
+		}
+		if ( $call->name instanceof Node\Expr\Variable && is_string( $call->name->name ) && $enclosing_function instanceof Node\FunctionLike ) {
+			$target = $call->name->name;
+			foreach ( $finder->findInstanceOf( $enclosing_function, Node\Expr\Assign::class ) as $assign ) {
+				if ( $assign->var instanceof Node\Expr\Variable
+					&& $assign->var->name === $target
+					&& $assign->expr instanceof Node\Scalar\String_
+					&& 1 === preg_match( $defining_name_pattern, $assign->expr->value ) ) {
+					return true;
+				}
+			}
+		}
+		return false;
+	};
 	foreach ( $files as $file ) {
 		// Parse declarations without loading executable fixture code or trusting an analysis result cache.
 		try {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read discovered maintained source only for the conservative execution partition.
 			$nodes     = $parser->parse( (string) file_get_contents( $file ) ) ?? array();
-			$traverser = new NodeTraverser( new NameResolver() );
+			$traverser = new NodeTraverser( new NameResolver(), new ParentConnectingVisitor() );
 			$nodes     = $traverser->traverse( $nodes );
 		} catch ( PhpParserError ) {
 			// Leave files with parse or name-resolution errors isolated so PHPStan reports the failure directly.
-			unset( $candidates[ $file ] );
+			unset( $class_candidates[ $file ], $procedural_candidates[ $file ] );
 			continue;
+		}
+		$top_closure_vars = array();
+		foreach ( $finder->findInstanceOf( $nodes, Node\Expr\Assign::class ) as $assign ) {
+			if ( ! $assign->var instanceof Node\Expr\Variable || ! is_string( $assign->var->name ) ) {
+				continue;
+			}
+			$parent       = $assign->getAttribute( 'parent' );
+			$inside_class = false;
+			while ( $parent instanceof Node ) {
+				if ( $parent instanceof Node\Stmt\ClassLike || $parent instanceof Node\FunctionLike ) {
+					$inside_class = true;
+					break;
+				}
+				$parent = $parent->getAttribute( 'parent' );
+			}
+			if ( $inside_class ) {
+				continue;
+			}
+			$var_name                      = $assign->var->name;
+			$is_closure                    = $assign->expr instanceof Node\Expr\Closure || $assign->expr instanceof Node\Expr\ArrowFunction;
+			$top_closure_vars[ $var_name ] = array_key_exists( $var_name, $top_closure_vars )
+				? ( $top_closure_vars[ $var_name ] && $is_closure )
+				: $is_closure;
 		}
 		$named = false;
 		foreach ( $finder->find(
@@ -64,36 +133,58 @@ $ran_booster_analysis_status = ( static function (): int {
 					continue;
 				}
 				$named = true;
+				unset( $procedural_candidates[ $file ] );
 				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- PhpParser owns the resolved namespacedName property.
 				$name               = strtolower( (string) $node->namespacedName );
 				$classes[ $name ][] = $file;
 				if ( ! str_starts_with( $name, 'ran\\tests\\' ) ) {
-					unset( $candidates[ $file ] );
+					unset( $class_candidates[ $file ] );
 				}
 			} elseif ( $node instanceof Node\Expr\FuncCall ) {
-				// Aliases are resolved above. Dynamic calls retain their original isolated world.
-				if ( ! $node->name instanceof Node\Name || preg_match( '/(?:^|\\\\)(?:define|class_alias)$/i', $node->name->toString() ) ) {
-					unset( $candidates[ $file ] );
+				// Aliases are resolved above. Defining calls and potentially-defining dynamic calls retain their isolated world.
+				if ( $node->name instanceof Node\Name ) {
+					if ( preg_match( '/(?:^|\\\\)(?:define|class_alias)$/i', $node->name->toString() ) ) {
+						unset( $class_candidates[ $file ], $procedural_candidates[ $file ] );
+					}
+				} elseif ( $is_defining_dynamic_call( $node, $top_closure_vars ) ) {
+					unset( $class_candidates[ $file ], $procedural_candidates[ $file ] );
 				}
 			} else {
-				unset( $candidates[ $file ] );
+				unset( $class_candidates[ $file ], $procedural_candidates[ $file ] );
 			}
 		}
 		if ( ! $named ) {
-			unset( $candidates[ $file ] );
+			unset( $class_candidates[ $file ] );
 		}
 	}
 	foreach ( $classes as $declarations ) {
 		if ( count( $declarations ) > 1 ) {
 			foreach ( $declarations as $file ) {
-				unset( $candidates[ $file ] );
+				unset( $class_candidates[ $file ] );
 			}
 		}
 	}
-	$batch = array_keys( $candidates );
+	$profile_batches = array();
+	$batched_total   = 0;
+	foreach ( $profiles as $profile => $selected ) {
+		$class_batch      = array_values( array_filter( $selected, static fn( string $file ): bool => isset( $class_candidates[ $file ] ) ) );
+		$procedural_batch = array_values( array_filter( $selected, static fn( string $file ): bool => isset( $procedural_candidates[ $file ] ) ) );
+		$combined         = array_merge( $class_batch, $procedural_batch );
+		sort( $combined );
+		$profile_batches[ $profile ] = array(
+			'classes'    => $class_batch,
+			'procedural' => $procedural_batch,
+			'all'        => $combined,
+		);
+		$batched_total              += count( $combined );
+	}
 	if ( array( '--list-batch' ) === $arguments ) {
-		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Emit the actual batch for independent coverage and isolation controls.
-		echo json_encode( $batch, JSON_THROW_ON_ERROR ) . "\n";
+		$listed_batches = array();
+		foreach ( $profile_batches as $profile => $entry ) {
+			$listed_batches[ $profile ] = $entry['all'];
+		}
+		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped, WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Emit the actual per-profile batches for independent coverage and isolation controls.
+		echo json_encode( $listed_batches, JSON_THROW_ON_ERROR ) . "\n";
 		return 0;
 	}
 	$workers = getenv( 'PHPSTAN_DEVELOPMENT_PROCESSES' );
@@ -113,9 +204,18 @@ $ran_booster_analysis_status = ( static function (): int {
 	}
 	$all = array();
 	foreach ( $profiles as $profile => $selected ) {
-		$groups = array_map( static fn( string $file ): array => array( $file ), array_values( array_diff( $selected, $batch ) ) );
-		if ( 'phpstan-development.neon' === $profile && array() !== $batch ) {
-			array_unshift( $groups, $batch );
+		$entry   = $profile_batches[ $profile ] ?? array(
+			'classes'    => array(),
+			'procedural' => array(),
+			'all'        => array(),
+		);
+		$batched = $entry['all'];
+		$groups  = array_map( static fn( string $file ): array => array( $file ), array_values( array_diff( $selected, $batched ) ) );
+		if ( array() !== $entry['procedural'] ) {
+			array_unshift( $groups, $entry['procedural'] );
+		}
+		if ( array() !== $entry['classes'] ) {
+			array_unshift( $groups, $entry['classes'] );
 		}
 		foreach ( $groups as $group ) {
 			$all[] = array( $profile, $group );
@@ -152,7 +252,7 @@ $ran_booster_analysis_status = ( static function (): int {
 	}
 	$status = 0;
 	// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Report numeric CLI coverage and process counts, not HTML.
-	printf( "Development analysis: %d files; %d batched; %d isolated; %s processes; shard %s: %d of %d groups.\n", count( $files ), count( $batch ), count( $files ) - count( $batch ), $workers, $shard, count( $queue ), count( $all ) );
+	printf( "Development analysis: %d files; %d batched; %d isolated; %s processes; shard %s: %d of %d groups.\n", count( $files ), $batched_total, count( $files ) - $batched_total, $workers, $shard, count( $queue ), count( $all ) );
 	$max_workers = (int) $workers;
 	$runner_tmp  = sys_get_temp_dir() . '/ran-phpstan-dev-' . bin2hex( random_bytes( 8 ) );
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create a private per-run directory for isolated worker tmpDirs and wrapper configs.

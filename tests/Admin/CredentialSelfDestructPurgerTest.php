@@ -149,7 +149,7 @@ final class CredentialSelfDestructPurgerTest extends TestCase {
 		$GLOBALS['ran_booster_purger_test_doing_ajax'] = $doing_ajax;
 		$GLOBALS['ran_booster_purger_test_logged_in']  = $logged_in;
 		$GLOBALS['ran_booster_purger_test_can_manage'] = $can_manage;
-		require_once dirname( __DIR__ ) . '/Support/CredentialSelfDestructPurgerWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 		$secrets = new PurgerSecretsFile( array() );
 		$purger  = new CredentialSelfDestructPurger(

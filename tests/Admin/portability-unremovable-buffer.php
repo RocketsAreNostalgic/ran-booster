@@ -11,10 +11,9 @@
 
 declare(strict_types=1);
 
-require dirname( __DIR__ ) . '/bootstrap.php';
 require dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
+require dirname( __DIR__ ) . '/bootstrap.php';
 require dirname( __DIR__ ) . '/Support/WPHTMLTagProcessor.php';
-require __DIR__ . '/AdminViewWordPressFunctions.php';
 
 ( static function ( string $variant ): void {
 	$diagnostics = array();

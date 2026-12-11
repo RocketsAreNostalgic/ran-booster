@@ -7,9 +7,7 @@ namespace RAN\Tests\Admin\ReleaseManagement;
 require_once __DIR__ . '/Support/ReleaseManagementWordPressFunctions.php';
 require_once __DIR__ . '/Support/ReleaseManagementFixtures.php';
 require_once __DIR__ . '/../../Deployment/PackageMutationGuardWordPressFunctions.php';
-require_once __DIR__ . '/../../Logging/LoggingWordPressFunctions.php';
 require_once __DIR__ . '/../../Settings/GeneralPreferenceStoreWordPressFunctions.php';
-require_once __DIR__ . '/../../Support/ProspectiveReleaseFacadeWordPressFunctions.php';
 require_once __DIR__ . '/../../Support/RepositoryAdminWordPressFunctions.php';
 
 use PHPUnit\Framework\Attributes\After;

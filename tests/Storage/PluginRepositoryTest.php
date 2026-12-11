@@ -9,7 +9,6 @@ use RAN\Plugin;
 use RAN\Storage\PluginNotFound;
 use RAN\Storage\PluginRepository;
 
-require_once __DIR__ . '/../Support/PluginRepositoryWordPressFunctions.php';
 
 if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
 	define( 'WP_PLUGIN_DIR', dirname( __DIR__ ) . '/fixtures/wordpress/wp-content/plugins' );

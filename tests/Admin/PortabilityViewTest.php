@@ -15,7 +15,7 @@ final class PortabilityViewTest extends TestCase {
 		parent::setUp();
 		// The view dispatches its migration hooks through the plugin API, so only this test's own process loads these doubles.
 		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
-		require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 	}
 
 	public function test_renders_the_two_modes_and_an_empty_import_review(): void {

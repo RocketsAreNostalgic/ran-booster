@@ -35,12 +35,13 @@ use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\Secrets\SecretsFile;
 
 require_once dirname( __DIR__ ) . '/Admin/Interaction/AdminInteractionWordPressFunctions.php';
-require_once __DIR__ . '/BuiltInGitHubRegistrationWordPressFunctions.php';
 
 if ( ! defined( 'ABSPATH' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise the WordPress-owned constant without changing its runtime identity.
 	define( 'ABSPATH', dirname( __DIR__ ) . '/fixtures/wordpress/' );
 }
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class BuiltInGitHubRegistrationTest extends TestCase {
 

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\WordPress;
 
-require_once dirname( __DIR__ ) . '/Support/ProviderCredentialDispatcherWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Portability/WpPusherCoexistenceWordPressFunctions.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;

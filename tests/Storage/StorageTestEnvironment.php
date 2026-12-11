@@ -74,7 +74,7 @@ namespace {
 				$GLOBALS['ran_booster_storage_test_option_read']( $option );
 			}
 
-			if ( array_key_exists( $option, $ran_booster_storage_test_options ) ) {
+			if ( is_array( $ran_booster_storage_test_options ) && array_key_exists( $option, $ran_booster_storage_test_options ) ) {
 				return $ran_booster_storage_test_options[ $option ];
 			}
 			if ( \RAN\Storage\Database::VERSION_OPTION === $option
@@ -113,6 +113,9 @@ namespace {
 			global $ran_booster_storage_test_options;
 			if ( $GLOBALS['ran_booster_test_add_option_failure'] ?? false ) {
 				return false;
+			}
+			if ( ! is_array( $ran_booster_storage_test_options ) ) {
+				$ran_booster_storage_test_options = array();
 			}
 			if ( array_key_exists( $option, $ran_booster_storage_test_options ) ) {
 				return false;

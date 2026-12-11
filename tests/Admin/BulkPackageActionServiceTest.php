@@ -8,7 +8,6 @@ require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunc
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/WPPluginDependencies.php';
 require_once dirname( __DIR__ ) . '/Support/WPError.php';
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/WordPress/ReleaseRecheckWordPressFunctions.php';
 
 use PHPUnit\Framework\TestCase;

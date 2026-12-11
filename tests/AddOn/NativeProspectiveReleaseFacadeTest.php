@@ -6,11 +6,11 @@ namespace RAN\Tests\AddOn;
 
 	require_once __DIR__ . '/../Support/WPError.php';
 	require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
-	require_once __DIR__ . '/../Support/PackageOperationGlobalWordPressFunctions.php';
+	require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 	require_once __DIR__ . '/../Deployment/PackageMutationGuardWordPressFunctions.php';
-	require_once __DIR__ . '/../Logging/LoggingWordPressFunctions.php';
+	require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 	require_once __DIR__ . '/../Portability/WpPusherCoexistenceWordPressFunctions.php';
-	require_once __DIR__ . '/../Support/ProspectiveReleaseFacadeWordPressFunctions.php';
+	require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 	require_once __DIR__ . '/../Settings/GeneralPreferenceStoreWordPressFunctions.php';
 	require_once __DIR__ . '/../fixtures/ran-booster-release-capability-provider/src/Providers.php';
 	require_once __DIR__ . '/../Support/PackageInstalledActionRecorder.php';
@@ -802,7 +802,6 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 	}
 
 	public function test_an_anonymous_rate_limit_with_a_retry_time_pauses_the_next_anonymous_listing(): void {
-		require_once __DIR__ . '/../Internal/AnonymousLookupCooldownWordPressFunctions.php';
 		$GLOBALS['ran_booster_cooldown_transients'] = array();
 		try {
 			$provider = new ProspectiveRepositoryProvider( candidate_list: new RepositoryReleaseReadUnavailable( 'listing-failure', 0, null, new ProviderFailure( 'rate_limited', 429, 3540 ) ) );
@@ -835,7 +834,6 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 	}
 
 	public function test_a_rate_limited_anonymous_repository_resolution_names_the_provider_and_pauses_lookups(): void {
-		require_once __DIR__ . '/../Internal/AnonymousLookupCooldownWordPressFunctions.php';
 		$GLOBALS['ran_booster_cooldown_transients'] = array();
 		try {
 			$provider = new ProspectiveRepositoryProvider( resolve_failure: new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 3540 ) ) );

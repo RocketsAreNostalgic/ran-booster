@@ -13,7 +13,7 @@ final class ProviderModalValidationTest extends TestCase {
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
 		parent::setUp();
-		require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 	}
 
 	public function test_provider_modals_mark_always_required_labels_and_show_visible_credential_secret_hint(): void {

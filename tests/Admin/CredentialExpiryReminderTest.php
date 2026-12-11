@@ -6,8 +6,7 @@ namespace RAN\Tests\Admin;
 
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
-require_once __DIR__ . '/CredentialExpiryWordPressFunctions.php';
-require_once __DIR__ . '/CredentialExpiryGlobalWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 use DateTimeImmutable;
 use DateTimeZone;
@@ -36,6 +35,8 @@ use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 
 // Base64 mutation creates an authentication failure without exposing plaintext.
 
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class CredentialExpiryReminderTest extends TestCase {
 
@@ -229,7 +230,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_notice_and_summary_links_fall_back_to_overview_when_the_provider_tab_is_unavailable(): void {
-		require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$this->credential( 'overview_expiry', 'Overview credential' );
 		$this->provider_expiry( 'overview_expiry', $this->now->modify( '+2 days' ) );
 		$render = static function ( CredentialExpiryNotice $notice ): string {
@@ -253,7 +254,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_overview_reuses_the_expiry_notice_captured_for_this_request(): void {
-		require_once __DIR__ . '/AdminViewWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$this->credential( 'overview_expiry', 'Overview credential' );
 		$this->provider_expiry( 'overview_expiry', $this->now->modify( '+2 days' ) );
 		$notice = new CredentialExpiryNotice( $this->reminders() );
@@ -478,7 +479,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 	private function set_notice_state( CredentialExpiryReminder $reminders, string $scope ): void {
 		$visible        = $reminders->visible( $reminders->affected(), 17, $scope, new NoticePreference() );
 		$_POST['scope'] = $scope;
-		$_POST['state'] = \RAN\Admin\wp_create_nonce( $reminders->state_action( $visible, $scope ) );
+		$_POST['state'] = \wp_create_nonce( $reminders->state_action( $visible, $scope ) );
 	}
 
 	public function test_stale_render_cannot_dismiss_a_new_event(): void {

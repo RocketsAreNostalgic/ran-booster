@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin\WebhookManagement;
 
-require_once dirname( __DIR__ ) . '/AdminViewWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/Activity/ActivityWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/Activity/InMemoryActivityConnection.php';
 require_once __DIR__ . '/RepositoryWebhookManagementControlsWordPressFunctions.php';
@@ -37,6 +36,8 @@ use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+
+require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 
 final class WebhookManagementControllerTest extends TestCase {
 	private const SECRET_ID = 'wh_0123456789abcdef01234567';

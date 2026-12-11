@@ -19,7 +19,7 @@ final class NativeUpdateErrorScriptTest extends TestCase {
 	protected function setUp(): void {
 		require_once __DIR__ . '/NativeUpdateErrorWordPressFunctions.php';
 		require_once __DIR__ . '/BoosterAssetsWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/NativeUpdateErrorGlobalWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_native_warning_actions']           = array();
 		$GLOBALS['ran_booster_native_warning_capability_checks'] = array();
 		$GLOBALS['ran_booster_native_warning_capabilities']      = array( 'update_plugins' => true );

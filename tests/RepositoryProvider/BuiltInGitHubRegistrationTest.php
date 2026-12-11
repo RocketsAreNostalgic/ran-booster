@@ -59,7 +59,6 @@ use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\WordPressUpdaterLock;
 
 require_once dirname( __DIR__ ) . '/Admin/Interaction/AdminInteractionWordPressFunctions.php';
-require_once __DIR__ . '/BuiltInGitHubRegistrationWordPressFunctions.php';
 require_once __DIR__ . '/Support/RepositoryResolverWordPressFunctions.php';
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -275,6 +274,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_core_supplies_configured_artifact_limit_to_bundled_git_hub(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$configured_limit = 67_108_864;
 		define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', $configured_limit );
 
@@ -296,6 +296,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_invalid_configured_artifact_limit_does_not_abort_core_registration(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', 512 );
 
 		$container = new CoreContainer();
@@ -365,11 +366,10 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
 		require_once dirname( __DIR__ ) . '/Admin/ReleaseManagement/Support/ReleaseManagementWordPressFunctions.php';
 		require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Logging/LoggingWordPressFunctions.php';
 		require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/ProspectiveReleaseFacadeWordPressFunctions.php';
 		require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
 		require __DIR__ . '/GitHubExternalExtensionWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated broker activation and source guard require WordPress globals.
 		$GLOBALS['wp_version'] = '6.8.0';

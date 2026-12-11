@@ -6,11 +6,8 @@ namespace RAN\Tests\AddOn\ReleaseTracking;
 
 require_once dirname( __DIR__, 2 ) . '/Support/WPError.php';
 require_once dirname( __DIR__, 2 ) . '/Support/RepositoryAdminWordPressFunctions.php';
-require_once dirname( __DIR__, 2 ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
-require_once dirname( __DIR__, 2 ) . '/Logging/LoggingWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/Portability/WpPusherCoexistenceWordPressFunctions.php';
-require_once dirname( __DIR__, 2 ) . '/Support/ProspectiveReleaseFacadeWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/Support/PackageInstalledActionRecorder.php';
 
@@ -66,6 +63,8 @@ use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\WordPressUpdaterLock;
 use RuntimeException;
 use Throwable;
+
+require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 
 final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 	use \RAN\Tests\Support\CapturesBoosterLog;

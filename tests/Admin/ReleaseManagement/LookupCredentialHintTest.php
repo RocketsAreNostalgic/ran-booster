@@ -6,7 +6,6 @@ namespace RAN\Tests\Admin\ReleaseManagement;
 
 require_once __DIR__ . '/Support/ReleaseManagementWordPressFunctions.php';
 require_once __DIR__ . '/Support/ReleaseManagementFixtures.php';
-require_once __DIR__ . '/../CredentialExpiryWordPressFunctions.php';
 
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\TestCase;

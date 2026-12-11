@@ -22,7 +22,7 @@ final class LocalTroubleshootingPolicyTest extends TestCase {
 
 	#[DataProvider( 'policy_provider' )]
 	public function test_host_policy_result_and_context_take_precedence_over_the_constant( bool $allowed ): void {
-		require __DIR__ . '/LocalTroubleshootingPolicyWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise the WordPress-owned policy constant without changing its runtime identity.
 		define( 'DISALLOW_FILE_MODS', $allowed );
 		$GLOBALS['ran_booster_diagnostic_policy_allowed']  = $allowed;

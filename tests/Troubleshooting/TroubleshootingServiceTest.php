@@ -33,7 +33,7 @@ require_once __DIR__ . '/DiagnosticRunFixture.php';
 final class TroubleshootingServiceTest extends TestCase {
 
 	public function test_installation_context_is_one_passive_snapshot_shared_with_the_report(): void {
-		require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$provider                  = new TroubleshootingProviderFixture( 'gh', static fn (): array => array() );
 		$service                   = $this->service( $provider );
 		$form                      = $service->form_payload();
@@ -72,7 +72,7 @@ final class TroubleshootingServiceTest extends TestCase {
 	}
 
 	public function test_the_real_bitbucket_and_github_provider_identities_and_core_update_values_are_shown(): void {
-		require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		foreach ( array( array( 'bb', 'Bitbucket' ), array( 'gh', 'GitHub' ) ) as $identity ) {
 			$provider                  = new TroubleshootingProviderFixture( $identity[0], static fn (): array => array() );
 			$service                   = $this->service( $provider );
@@ -110,7 +110,7 @@ final class TroubleshootingServiceTest extends TestCase {
 	}
 
 	public function test_composer_dev_versions_follow_the_version_grammar(): void {
-		require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$service = $this->service();
 		foreach ( array(
 			'dev-main'      => true,
@@ -149,7 +149,7 @@ final class TroubleshootingServiceTest extends TestCase {
 
 	#[\PHPUnit\Framework\Attributes\DataProvider( 'hostile_declared_values' )]
 	public function test_hostile_declared_values_are_unavailable_in_every_installation_field( string $hostile ): void {
-		require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$service                   = $this->service();
 		$form                      = $service->form_payload();
 		$form['core_self_update']  = array_fill_keys( array( 'installed_version', 'requested_mode', 'effective_mode', 'reason', 'updater_state', 'updater_code', 'offered_version', 'marker_version', 'marker_commit' ), $hostile );
@@ -166,7 +166,7 @@ final class TroubleshootingServiceTest extends TestCase {
 	}
 
 	public function test_operator_check_context_projects_only_safe_recorded_values(): void {
-		require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$provider                 = new TroubleshootingProviderFixture( 'gh', static fn (): array => array() );
 		$service                  = $this->service( $provider );
 		$form                     = $service->form_payload();
@@ -202,7 +202,7 @@ final class TroubleshootingServiceTest extends TestCase {
 	}
 
 	public function test_installation_context_rejects_unsafe_claims_and_never_serializes_raw_state(): void {
-		require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$service               = $this->service();
 		$form                  = $service->form_payload();
 		$form['credential_id'] = 'credential-private-canary';
@@ -227,7 +227,7 @@ final class TroubleshootingServiceTest extends TestCase {
 	}
 
 	public function test_missing_provider_remains_explicit_in_context(): void {
-		require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$service = new TroubleshootingService( new TroubleshootingLocalFixture( array() ), new ProviderRegistry() );
 		$payload = $service->with_installation_context( $service->form_payload() );
 		self::assertSame( 'Unavailable', $payload['installation_details']['Diagnostic Git provider']['Git provider'] );
@@ -237,7 +237,7 @@ final class TroubleshootingServiceTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_activity_captures_actor_before_provider_work(): void {
-		require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$connection                                       = new ActivityConnection();
 		$GLOBALS['ran_booster_activity_options']          = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$GLOBALS['ran_booster_package_operation_user_id'] = 17;
@@ -663,7 +663,7 @@ final class TroubleshootingServiceTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_retained_server_results_survive_navigation_without_repeating_diagnostics(): void {
-		require_once dirname( __DIR__ ) . '/Admin/AdminViewWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_test_capabilities'] = array();
 		$memory                                   = new DiagnosticRunMemory();
 		$runs                                     = new DiagnosticRunFixture( $memory );
@@ -720,8 +720,7 @@ final class TroubleshootingServiceTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_support_capture_runs_each_admitted_provider_without_selection_or_retention(): void {
-		require_once dirname( __DIR__ ) . '/Admin/AdminViewWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_test_capabilities'] = array();
 		$requests                                 = array();
 		$first                                    = new TroubleshootingProviderFixture(
@@ -763,8 +762,7 @@ final class TroubleshootingServiceTest extends TestCase {
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_support_capture_stops_after_local_partial_and_exports_provider_failure_states(): void {
-		require_once dirname( __DIR__ ) . '/Admin/AdminViewWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/PackageOperationGlobalWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_test_capabilities'] = array();
 		$provider                                 = new TroubleshootingProviderFixture( 'gh', static fn(): array => throw new \RuntimeException( 'provider-private-canary' ) );
 		$registry                                 = new ProviderRegistry( array( $provider ) );
@@ -805,7 +803,7 @@ final class TroubleshootingServiceTest extends TestCase {
 	}
 
 	public function test_standing_installation_facts_never_enumerate_credentials_or_execute_operations(): void {
-		require_once dirname( __DIR__ ) . '/Admin/AdminViewWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$provider                  = new TroubleshootingProviderFixture( 'gh', static fn (): array => array() );
 		$registry                  = new ProviderRegistry( array( $provider ) );
 		$provider->reject_metadata = true;
@@ -848,7 +846,7 @@ final class TroubleshootingServiceTest extends TestCase {
 	}
 
 	public function test_retained_implementation_attribution_does_not_change_with_replacement_class(): void {
-		require_once dirname( __DIR__ ) . '/Admin/AdminViewWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$memory     = new DiagnosticRunMemory();
 		$runs       = new DiagnosticRunFixture( $memory );
 		$runs->time = microtime( true ) + 10.0;

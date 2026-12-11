@@ -18,7 +18,8 @@ use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\Troubleshooting\SupportReport;
 use RuntimeException;
 
-require_once __DIR__ . '/LoggingWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+
 
 #[CoversClass( BoosterLogger::class )]
 final class BoosterLoggerTest extends TestCase {

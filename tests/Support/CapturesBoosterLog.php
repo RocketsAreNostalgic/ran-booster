@@ -9,7 +9,6 @@ namespace RAN\Tests\Support;
 use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
 
-require_once __DIR__ . '/../Logging/LoggingWordPressFunctions.php';
 
 /** Captures the lines Booster would log, so a test can assert what a boundary records. */
 trait CapturesBoosterLog {
@@ -17,6 +16,7 @@ trait CapturesBoosterLog {
 	private ?string $log_directory = null;
 
 	private function start_log_capture(): void {
+		require_once __DIR__ . '/WordPressTestStubs.php';
 		$this->log_directory = sys_get_temp_dir() . '/ran-booster-log-' . bin2hex( random_bytes( 8 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
 		mkdir( $this->log_directory, 0700 );

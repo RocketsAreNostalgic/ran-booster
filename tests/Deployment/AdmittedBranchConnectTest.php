@@ -8,7 +8,6 @@ namespace RAN\Tests\Deployment;
 require_once __DIR__ . '/AttemptRepositoryDatabase.php';
 require_once __DIR__ . '/DeploymentCoordinatorWordPressFunctions.php';
 require_once __DIR__ . '/AdmittedBranchExecutionTest.php';
-require_once __DIR__ . '/AdmittedBranchConnectWordPressFunctions.php';
 
 use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
@@ -36,6 +35,8 @@ use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RuntimeException;
 
 /** Branch Connect replaces an unmanaged package through the runner's update path and adopts it under the lock (#1424). */
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+
 final class AdmittedBranchConnectTest extends TestCase {
 	private AttemptRepositoryDatabase $database;
 	private DeploymentAttemptRepository $attempts;

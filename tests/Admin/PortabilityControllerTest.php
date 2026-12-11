@@ -64,11 +64,7 @@ use RuntimeException;
 use RAN\Tests\Portability\TemporaryCredentialProvider;
 
 require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
-require_once __DIR__ . '/../Support/PackageOperationGlobalWordPressFunctions.php';
-require_once __DIR__ . '/../Support/PackageOperationWordPressFunctions.php';
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
-require_once __DIR__ . '/../Support/ProspectiveReleaseFacadeWordPressFunctions.php';
 require_once __DIR__ . '/../Support/RepositorySourceGuardDatabase.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
@@ -4532,8 +4528,8 @@ PHP;
 			$this->createStub( ThemeRepository::class ),
 			$this->createStub( WordPressUpdaterLock::class ),
 			$registry,
-			can_manage: static fn ( string $type ): bool => \RAN\Admin\current_user_can( 'manage_options' )
-				&& \RAN\Admin\current_user_can( 'plugin' === $type ? 'install_plugins' : 'install_themes' ),
+			can_manage: static fn ( string $type ): bool => \current_user_can( 'manage_options' )
+				&& \current_user_can( 'plugin' === $type ? 'install_plugins' : 'install_themes' ),
 			verify_nonce: static fn (): bool => self::fail( 'Internal Blueprint release operations must not verify CSRF nonces.' ),
 			current_user_id: static fn (): int => 7,
 			source_guard: new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) ),

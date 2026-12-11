@@ -6,10 +6,8 @@ namespace RAN\Tests\RepositoryProvider;
 
 // Native temporary-plugin materialization proves a physically separate extension layout.
 
-require_once dirname( __DIR__ ) . '/Support/ExternalFixturePluginWordPressFunctions.php';
 require_once __DIR__ . '/Support/RepositoryResolverWordPressFunctions.php';
 require_once __DIR__ . '/AuthenticatedPreparedArchiveWordPressFunctions.php';
-require_once __DIR__ . '/BuiltInGitHubRegistrationWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Admin/Interaction/AdminInteractionWordPressFunctions.php';
 require_once __DIR__ . '/GitHubExternalExtensionWordPressFunctions.php';
 
@@ -40,6 +38,8 @@ use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\Secrets\SecretsFile;
 use RAN_Booster_GitHubProviderExtensionFixture\ReleaseUpdaterRegistrar;
 use RuntimeException;
+
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class GitHubExternalExtensionParityTest extends TestCase {
 	private const ARTIFACT_LIMIT = 67_108_864;

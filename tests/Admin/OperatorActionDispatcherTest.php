@@ -4,10 +4,8 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-require_once dirname( __DIR__ ) . '/Support/ProviderCredentialDispatcherWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/WPError.php';
 require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
-require_once __DIR__ . '/AdminViewWordPressFunctions.php';
 
 use PHPUnit\Framework\TestCase;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -34,6 +32,8 @@ use RAN\Storage\ThemeRepository;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
 
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState( false )]
 final class OperatorActionDispatcherTest extends TestCase {
@@ -43,15 +43,16 @@ final class OperatorActionDispatcherTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
-		require_once dirname( __DIR__ ) . '/Support/ProviderProfileAdminControllerWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$_GET                      = array();
 		$_POST                     = array();
 		$_SERVER['REQUEST_METHOD'] = 'POST';
-		$GLOBALS['ran_booster_test_capability_checks'] = array();
-		$GLOBALS['ran_booster_test_nonce_checks']      = array();
-		$GLOBALS['ran_booster_test_capabilities']      = array();
-		$GLOBALS['ran_booster_test_nonce_valid']       = true;
-		$this->coordinator                             = new OperatorDispatcherCoordinator();
+		$GLOBALS['ran_booster_test_capability_checks']    = array();
+		$GLOBALS['ran_booster_test_nonce_checks']         = array();
+		$GLOBALS['ran_booster_test_capabilities']         = array();
+		$GLOBALS['ran_booster_test_nonce_valid']          = true;
+		$GLOBALS['ran_booster_package_operation_user_id'] = 7;
+		$this->coordinator                                = new OperatorDispatcherCoordinator();
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.

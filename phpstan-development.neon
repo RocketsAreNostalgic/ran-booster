@@ -14,6 +14,7 @@ parameters:
 		- vendor/squizlabs/php_codesniffer/src
 	scanFiles:
 		- vendor/ran/wp-release-updater/src/Contract/IdentityDescriptor.php
+		- scripts/verify-listed-extensions.php
 	excludePaths:
 		analyseAndScan:
 			# Deliberately unloadable historical contracts: exact identities are pinned by the coverage test.

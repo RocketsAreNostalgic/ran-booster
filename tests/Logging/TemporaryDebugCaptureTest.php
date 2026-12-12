@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit and concurrency tests for TemporaryDebugCapture file locking and failure handling.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -467,6 +472,7 @@ final class TemporaryDebugCaptureTest extends TestCase {
 			$capture->start();
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Verify explicit delete() also removes read-only owned capture files without warnings.
 			self::assertTrue( chmod( $this->capture_path, 0400 ) );
+			self::assertFalse( $capture->append( '[ran-booster] attempt finished {"attempt_id":1}' ) );
 			self::assertTrue( $capture->delete() );
 			self::assertFileDoesNotExist( $this->capture_path );
 		} finally {

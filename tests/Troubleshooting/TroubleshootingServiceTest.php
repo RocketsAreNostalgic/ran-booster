@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for TroubleshootingService bounded sweeps, retention, and failure logging.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -6,6 +11,8 @@ namespace RAN\Tests\Troubleshooting;
 
 use Closure;
 use RAN\Activity\ActivityStore;
+use RAN\Logging\BoosterLogger;
+use RAN\Logging\TemporaryDebugCapture;
 use RAN\Tests\Activity\ActivityConnection;
 use PHPUnit\Framework\TestCase;
 use RAN\RepositoryProvider\ProviderCode;
@@ -781,6 +788,146 @@ final class TroubleshootingServiceTest extends TestCase {
 		self::assertSame( 'provider_unavailable', json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['diagnostics']['data']['fresh']['providers'][0]['state'] );
 		self::assertContains( 'provider_unavailable', json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['diagnostics']['data']['coverage_reasons'] );
 		self::assertStringNotContainsString( 'provider-private-canary', $report );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_fresh_support_diagnostics_logs_unexpected_throws_without_leaking_secrets(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		$GLOBALS['ran_booster_test_capabilities'] = array();
+		$directory                                = sys_get_temp_dir() . '/ran-fresh-support-logs-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$capture = new TemporaryDebugCapture( $directory . '/secrets.json', static fn(): int => 1700000000 );
+		try {
+			$capture->start();
+			BoosterLogger::configure_capture( $capture );
+
+			$throwing_local = new class( $this->local_results() ) extends TroubleshootingLocalFixture {
+				public function diagnose_for_support_report(): array {
+					++$this->support_runs;
+					throw new \RuntimeException( 'local-secret-canary /var/www/wp-config.php ghp_secret1234567890', 77 );
+				}
+			};
+			$provider       = new TroubleshootingProviderFixture(
+				'gh',
+				static fn(): array => throw new \RuntimeException( 'provider-secret-canary Authorization: Bearer token123', 88 )
+			);
+			$registry       = new ProviderRegistry( array( $provider ) );
+
+			$local_service = new TroubleshootingService(
+				$throwing_local,
+				$registry,
+				support_report: new SupportReport( new InstallationFacts( $registry ), capture: $capture, clock: static fn(): float => 1700000000.0 )
+			);
+			$local_report  = $local_service->generate_support_report( array() )['text'];
+			$local_decoded = json_decode( $local_report, true, 512, JSON_THROW_ON_ERROR );
+			self::assertSame( 'local_incomplete', $local_decoded['sections']['diagnostics']['data']['fresh']['state'] );
+			self::assertSame( 0, $provider->runs );
+
+			$local_entries = $local_decoded['sections']['logging']['data']['entries'];
+			self::assertCount( 1, $local_entries );
+			self::assertSame( 'local diagnostic operation failed', $local_entries[0]['message'] );
+			self::assertSame( 'support_report_local_diagnostics', $local_entries[0]['step'] ?? null );
+			self::assertSame( '77', $local_entries[0]['cause'] );
+
+			$provider_service = new TroubleshootingService(
+				new TroubleshootingLocalFixture( $this->local_results() ),
+				$registry,
+				support_report: new SupportReport( new InstallationFacts( $registry ), capture: $capture, clock: static fn(): float => 1700000000.0 )
+			);
+			$provider_report  = $provider_service->generate_support_report( array() )['text'];
+			$provider_decoded = json_decode( $provider_report, true, 512, JSON_THROW_ON_ERROR );
+			self::assertSame( 'provider_unavailable', $provider_decoded['sections']['diagnostics']['data']['fresh']['providers'][0]['state'] );
+
+			$provider_entries = $provider_decoded['sections']['logging']['data']['entries'];
+			self::assertCount( 2, $provider_entries );
+			self::assertSame( 'provider diagnostic operation failed', $provider_entries[1]['message'] );
+			self::assertSame( 'support_report_provider_diagnostics', $provider_entries[1]['step'] ?? null );
+			self::assertSame( '88', $provider_entries[1]['cause'] );
+
+			$raw_capture = implode( "\n", array_column( $capture->snapshot()['entries'], 'line' ) );
+			self::assertStringContainsString( '"provider":"gh"', $raw_capture );
+			foreach ( array( 'local-secret-canary', 'provider-secret-canary', '/var/www/wp-config.php', 'ghp_secret1234567890', 'Authorization', 'token123' ) as $forbidden ) {
+				self::assertStringNotContainsString( $forbidden, $raw_capture );
+				self::assertStringNotContainsString( $forbidden, $local_report );
+				self::assertStringNotContainsString( $forbidden, $provider_report );
+			}
+			self::assertStringNotContainsString( 'RuntimeException', $provider_report );
+		} finally {
+			BoosterLogger::configure_capture( null );
+			foreach ( array( $directory . '/ran-booster-debug.php', $directory . '/ran-booster-debug.php.lock' ) as $path ) {
+				if ( is_file( $path ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only isolated capture fixture files.
+					unlink( $path );
+				}
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the isolated capture fixture directory.
+			rmdir( $directory );
+		}
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_fresh_support_diagnostics_emits_zero_warnings_when_capture_file_is_read_only(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		$GLOBALS['ran_booster_test_capabilities'] = array();
+		$directory                                = sys_get_temp_dir() . '/ran-fresh-support-ro-path-canary-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$capture_path = $directory . '/ran-booster-debug.php';
+		$capture      = new TemporaryDebugCapture( $directory . '/secrets.json', static fn(): int => 1700000000 );
+		$warnings     = array();
+		try {
+			$capture->start();
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Make the existing capture readable but unwritable to exercise write-failure silence.
+			self::assertTrue( chmod( $capture_path, 0444 ) );
+			BoosterLogger::configure_capture( $capture );
+
+			$throwing_local = new class( $this->local_results() ) extends TroubleshootingLocalFixture {
+				public function diagnose_for_support_report(): array {
+					++$this->support_runs;
+					throw new \RuntimeException( 'local-secret-canary ' . __FILE__, 77 );
+				}
+			};
+			$registry       = new ProviderRegistry();
+			$service        = new TroubleshootingService(
+				$throwing_local,
+				$registry,
+				support_report: new SupportReport( new InstallationFacts( $registry ), capture: $capture, clock: static fn(): float => 1700000000.0 )
+			);
+
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Capture any PHP warning that would otherwise leak the capture file path into responses.
+			set_error_handler(
+				static function ( int $severity, string $message ) use ( &$warnings ): bool {
+					$warnings[] = $severity . ':' . $message;
+
+					return true;
+				}
+			);
+			try {
+				$report = $service->generate_support_report( array() )['text'];
+			} finally {
+				restore_error_handler();
+			}
+
+			$decoded = json_decode( $report, true, 512, JSON_THROW_ON_ERROR );
+			self::assertSame( 'local_incomplete', $decoded['sections']['diagnostics']['data']['fresh']['state'] );
+			self::assertSame( array(), $warnings );
+			self::assertStringNotContainsString( $directory, $report );
+			self::assertStringNotContainsString( 'ran-fresh-support-ro-path-canary', $report );
+			self::assertStringNotContainsString( 'local-secret-canary', $report );
+		} finally {
+			BoosterLogger::configure_capture( null );
+			if ( is_file( $capture_path ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writability before removing the isolated capture fixture.
+				chmod( $capture_path, 0600 );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the isolated capture fixture file.
+				unlink( $capture_path );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the isolated capture fixture directory.
+			rmdir( $directory );
+		}
 	}
 
 	public function test_retention_failure_preserves_immediate_diagnostics_and_invalid_provider_is_not_retained(): void {

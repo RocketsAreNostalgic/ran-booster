@@ -104,18 +104,25 @@ final class CoreSelfUpdateCheck {
 		if ( ! is_array( $observation ) ) {
 			return $this->finish( $claim, 'unknown', 'check_not_observed' );
 		}
-		$status = $observation['status'] ?? null;
-		$reason = $observation['reason'] ?? null;
+		$status          = $observation['status'] ?? null;
+		$reason          = $observation['reason'] ?? null;
+		$validation_code = $observation['candidate_validation_code'] ?? null;
+		$code            = match ( true ) {
+			'rejected' === $status && 'candidate_rejected' === $reason && 'candidate_admission_rejected' === $validation_code => 'candidate_admission_rejected',
+			'failed' === $status && 'candidate_invalid' === $reason && 'candidate_list_invalid' === $validation_code => 'candidate_list_invalid',
+			'succeeded' === $status && 'no_newer_candidate' === $reason && 'candidate_not_newer' === $validation_code => 'candidate_not_newer',
+			default => $reason,
+		};
 		if ( ! $this->allowed() ) {
 			return $this->finish( $claim, 'skipped', 'native_discovery_disabled' );
 		}
 		if ( 'succeeded' === $status ) {
-			return $this->finish( $claim, 'success', is_string( $reason ) ? $reason : 'check_succeeded' );
+			return $this->finish( $claim, 'success', is_string( $code ) ? $code : 'check_succeeded' );
 		}
 		if ( 'rejected' === $status || 'skipped' === $status ) {
-			return $this->finish( $claim, $status, is_string( $reason ) ? $reason : 'check_rejected' );
+			return $this->finish( $claim, $status, is_string( $code ) ? $code : 'check_rejected' );
 		}
-		return $this->finish( $claim, 'failed', is_string( $reason ) ? $reason : 'check_failed' );
+		return $this->finish( $claim, 'failed', is_string( $code ) ? $code : 'check_failed' );
 	}
 
 	/** @return array{last_successful_check:?int,last_outcome:?string,last_code:?string,cooldown_until:?int} */

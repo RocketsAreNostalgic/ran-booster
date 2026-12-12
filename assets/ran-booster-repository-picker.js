@@ -4486,6 +4486,45 @@
 		);
 	}
 
+	/**
+	 * Append a server-generated same-origin http(s) Credentials link using safe DOM APIs.
+	 *
+	 * @param {HTMLElement|null}                              target
+	 * @param {{url?: string, label?: string}|null|undefined} credentialLink
+	 */
+	function appendCredentialLink(target, credentialLink) {
+		if (
+			!target ||
+			!credentialLink ||
+			typeof credentialLink.url !== 'string' ||
+			typeof credentialLink.label !== 'string'
+		) {
+			return;
+		}
+		const rawUrl = credentialLink.url.trim();
+		const label = credentialLink.label.trim();
+		if (!rawUrl || !label) {
+			return;
+		}
+		try {
+			const parsed = new URL(rawUrl, window.location.href);
+			if (
+				(parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+				parsed.origin !== window.location.origin
+			) {
+				return;
+			}
+			const link = document.createElement('a');
+			link.href = parsed.href;
+			link.setAttribute?.('href', parsed.href);
+			link.textContent = label;
+			target.appendChild(document.createTextNode(' '));
+			target.appendChild(link);
+		} catch {
+			// Ignore malformed or untrusted URLs; plain-text error remains visible.
+		}
+	}
+
 	function formatBranchErrorMessage(data, fallback) {
 		if (
 			data &&
@@ -4711,7 +4750,7 @@
 				const lookupDefaultLabel = lookupButton?.textContent || '';
 				const listDefaultLabel = listButton?.textContent || '';
 
-				function setLookupStatus(kind, message) {
+				function setLookupStatus(kind, message, credentialLink = null) {
 					if (!lookupStatus) {
 						return;
 					}
@@ -4725,6 +4764,9 @@
 						kind === 'error' ? 'is-error' : 'is-ok'
 					);
 					lookupStatus.textContent = message;
+					if (kind === 'error') {
+						appendCredentialLink(lookupStatus, credentialLink);
+					}
 					lookupStatus.hidden = false;
 				}
 
@@ -4824,7 +4866,8 @@
 												'The branch could not be checked. Try again later.',
 												'ran-booster'
 											)
-										)
+										),
+										payload?.data?.credential_link
 									);
 									return;
 								}
@@ -4951,6 +4994,10 @@
 													'ran-booster'
 												)
 											);
+										appendCredentialLink(
+											listStatus,
+											payload?.data?.credential_link
+										);
 										listStatus.hidden = false;
 									}
 									return;

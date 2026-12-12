@@ -7,6 +7,7 @@ namespace RAN\Tests\Admin\Feedback;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Feedback\FeedbackFlash;
 
+require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 
 final class FeedbackFlashTest extends TestCase {
 
@@ -79,6 +80,71 @@ final class FeedbackFlashTest extends TestCase {
 
 		self::assertSame( array(), $this->meta() );
 		self::assertSame( '', $this->render() );
+	}
+
+	public function test_check_result_detail_html_links_activity_from_closed_routes_and_keeps_plain_text_copy(): void {
+		$plain_failed = FeedbackFlash::check_result( 'refresh_check_failed' );
+		self::assertSame(
+			array( 'error', 'The release check failed.', 'Booster could not finish the check. Try again; if it repeats, see Activity.' ),
+			$plain_failed
+		);
+		self::assertStringNotContainsString( '<a ', (string) $plain_failed[2] );
+
+		$failed_html = FeedbackFlash::check_result_detail_html( 'refresh_check_failed', 'gh', 'plugin', 'example/example.php' );
+		self::assertSame(
+			'Booster could not finish the check. Try again; if it repeats, see <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity&amp;activity_package=' . rawurlencode( (string) wp_json_encode( array( 'gh', 'plugin', 'example/example.php' ) ) ) . '">Activity</a>.',
+			$failed_html
+		);
+
+		$rejected_html = FeedbackFlash::check_result_detail_html( 'refresh_rejected', 'bb', 'theme', 'starter-theme' );
+		self::assertSame(
+			'It did not pass Booster&#039;s eligibility checks. <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity&amp;activity_package=' . rawurlencode( (string) wp_json_encode( array( 'bb', 'theme', 'starter-theme' ) ) ) . '">Activity</a> records the reason.',
+			$rejected_html
+		);
+
+		// Invalid or omitted package context falls back to the general Activity page, never injecting caller input.
+		$fallback_html = FeedbackFlash::check_result_detail_html( 'refresh_check_failed', 'https://evil.test/?x=1', 'plugin', 'example/example.php' );
+		self::assertSame(
+			'Booster could not finish the check. Try again; if it repeats, see <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">Activity</a>.',
+			$fallback_html
+		);
+		self::assertStringNotContainsString( 'evil.test', $fallback_html );
+
+		// Non-Activity detail notices remain escaped plain text with no link.
+		self::assertStringNotContainsString( '<a ', FeedbackFlash::check_result_detail_html( 'refresh_skipped_disabled', 'gh', 'plugin', 'example/example.php' ) );
+
+		// Users without manage_options get unlinked plain text.
+		$GLOBALS['ran_booster_feedback_test']['caps'] = array();
+
+		$unlinked = FeedbackFlash::check_result_detail_html( 'refresh_check_failed', 'gh', 'plugin', 'example/example.php' );
+		self::assertSame( 'Booster could not finish the check. Try again; if it repeats, see Activity.', $unlinked );
+		self::assertStringNotContainsString( '<a ', $unlinked );
+
+		// Hostile translations are escaped before link interpolation.
+		$GLOBALS['ran_booster_feedback_test']['caps']      = array( 'manage_options' );
+		$GLOBALS['ran_booster_feedback_test']['translate'] = '<script>x</script> %s';
+
+		$escaped = FeedbackFlash::check_result_detail_html( 'refresh_check_failed' );
+		self::assertStringNotContainsString( '<script>', $escaped );
+		self::assertStringContainsString( '&lt;script&gt;x&lt;/script&gt;', $escaped );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_activity_url_follows_network_admin_on_multisite(): void {
+		$GLOBALS['ran_booster_package_view_multisite'] = true;
+		$GLOBALS['ran_booster_feedback_test']          = array(
+			'user' => 1,
+			'blog' => 1,
+			'caps' => array( 'manage_options' ),
+			'meta' => array(),
+		);
+
+		$html = FeedbackFlash::check_result_detail_html( 'refresh_check_failed', 'gh', 'plugin', 'example/example.php' );
+		self::assertStringContainsString(
+			'<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity&amp;activity_package=' . rawurlencode( (string) wp_json_encode( array( 'gh', 'plugin', 'example/example.php' ) ) ) . '">Activity</a>',
+			$html
+		);
 	}
 
 	public function test_a_check_made_while_updates_are_off_is_info_and_names_only_a_valid_version(): void {

@@ -10,10 +10,12 @@ declare(strict_types=1);
 namespace RAN\Admin\ReleaseManagement;
 
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
+use RAN\Admin\CredentialAuthority;
 use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\PackageDisplayProjection;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\PackageStatusProjection;
+use RAN\Admin\ProviderTabLinks;
 use RAN\Deployment\PackageSourceGate;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use Throwable;
@@ -1582,6 +1584,17 @@ final class ReleaseManagementDisplay {
 				$branch_list_filter  = is_string( $return_branch_list['filter'] ?? null ) ? trim( $return_branch_list['filter'] ) : '';
 				$branch_list_default = is_string( $branch_list_data['default_branch'] ?? null ) ? trim( $branch_list_data['default_branch'] ) : '';
 				$branch_list_message = is_string( $branch_list_data['message'] ?? null ) ? trim( $branch_list_data['message'] ) : '';
+				$raw_cred_link       = ! $branch_list_ok && CredentialAuthority::held() && is_array( $branch_list_data['credential_link'] ?? null )
+					? $branch_list_data['credential_link']
+					: null;
+				$branch_list_cred    = null !== $raw_cred_link
+					&& is_string( $raw_cred_link['url'] ?? null ) && '' !== trim( $raw_cred_link['url'] )
+					&& is_string( $raw_cred_link['label'] ?? null ) && '' !== trim( $raw_cred_link['label'] )
+					? array(
+						'url'   => trim( $raw_cred_link['url'] ),
+						'label' => trim( $raw_cred_link['label'] ),
+					)
+					: null;
 				$raw_listed_branches = is_array( $branch_list_data['branches'] ?? null ) ? $branch_list_data['branches'] : array();
 				$listed_branches     = array();
 				foreach ( $raw_listed_branches as $candidate_branch ) {
@@ -1625,7 +1638,13 @@ final class ReleaseManagementDisplay {
 									<button type="submit" name="return_branch_action" value="list_branches" class="hide-if-js <?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"><?php esc_html_e( 'Filter', 'ran-booster' ); ?></button>
 									<button type="button" class="hide-if-no-js <?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'minimal', false, false ) ); ?> ran-booster-branch-picker__close" data-ran-booster-branch-picker-close><?php esc_html_e( 'Close', 'ran-booster' ); ?></button>
 								</div>
-								<div class="ran-booster-repository-picker__status ran-booster-branch-picker__status<?php echo $branch_list_open && ! $branch_list_ok ? ' is-error' : ''; ?>" role="status" aria-live="polite" data-ran-booster-branch-picker-status<?php echo '' === $branch_list_message ? ' hidden' : ''; ?>><?php echo esc_html( $branch_list_message ); ?></div>
+								<?php
+								$branch_list_status_html = esc_html( $branch_list_message )
+									. ( null !== $branch_list_cred
+										? ' <a href="' . esc_url( $branch_list_cred['url'] ) . '">' . esc_html( $branch_list_cred['label'] ) . '</a>'
+										: '' );
+								?>
+								<div class="ran-booster-repository-picker__status ran-booster-branch-picker__status<?php echo $branch_list_open && ! $branch_list_ok ? ' is-error' : ''; ?>" role="status" aria-live="polite" data-ran-booster-branch-picker-status<?php echo '' === $branch_list_message ? ' hidden' : ''; ?>><?php echo $branch_list_status_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Status text and closed Credentials link are escaped above. ?></div>
 								<ul class="ran-booster-repository-picker__list ran-booster-branch-picker__list" data-ran-booster-branch-picker-list<?php echo array() === $listed_branches ? ' hidden' : ''; ?>>
 									<?php foreach ( $listed_branches as $listed_branch ) { ?>
 										<?php $is_default_branch = '' !== $branch_list_default && hash_equals( $branch_list_default, $listed_branch ); ?>
@@ -2469,6 +2488,7 @@ final class ReleaseManagementDisplay {
 		<?php
 	}
 
+	/** Render a closed-code release operation notice, linking Activity and provider Credentials strictly from Core routes. */
 	public function render_operation_notice(
 		string $code,
 		bool $successful,
@@ -2478,7 +2498,10 @@ final class ReleaseManagementDisplay {
 		?ReleaseTrackingStatus $status = null,
 		string $reason = '',
 		string $detail = '',
-		string $reload_url = ''
+		string $reload_url = '',
+		string $provider_code = '',
+		string $credential_id = '',
+		?ProviderTabLinks $links = null
 	): void {
 		if ( '' === $code ) {
 			return;
@@ -2490,19 +2513,22 @@ final class ReleaseManagementDisplay {
 			return;
 		}
 
-		$message_html = $this->linked_switch_result_html( $code, $type, $identifier, $reload_url );
-		$review       = ! $successful && in_array( $code, array( 'installed_but_unmanaged', 'management_state_uncertain', 'installation_cleanup_failed', 'wordpress_uncertain' ), true );
-		$check        = $successful ? null : FeedbackFlash::check_result( $code, $detail );
-		$check_split  = null !== $check && '' !== $check[2] && null === $message_html && ! $review;
-		$title        = $review
+		$message_html      = $this->linked_switch_result_html( $code, $successful, $type, $identifier, $reload_url, $provider_code, $credential_id, $links );
+		$review            = ! $successful && in_array( $code, array( 'installed_but_unmanaged', 'management_state_uncertain', 'installation_cleanup_failed', 'wordpress_uncertain' ), true );
+		$check             = $successful ? null : FeedbackFlash::check_result( $code, $detail );
+		$check_detail_html = null !== $check && '' !== $check[2]
+			? FeedbackFlash::check_result_detail_html( $code, $provider_code, $type, $identifier )
+			: '';
+		$check_split       = '' !== $check_detail_html && null === $message_html && ! $review;
+		$title             = $review
 			? ( 'installed_but_unmanaged' === $code ? __( 'Package present, Booster management not established', 'ran-booster' ) : __( 'Installation outcome needs review', 'ran-booster' ) )
 			: ( $check_split ? $message : '' );
-		$tone         = $successful
+		$tone              = $successful
 			? 'notice-success'
 			: ( null !== $check ? 'notice-' . $check[0] : ( in_array( $code, array( 'installed_but_unmanaged', 'management_state_uncertain', 'installation_cleanup_failed', 'wordpress_uncertain', 'release_repository_conflict', 'repository_release_owner_exists', 'refresh_unchecked', 'refresh_rejected', 'switch_not_confirmed', 'switch_superseded' ), true )
 				? 'notice-warning'
 				: 'notice-error' ) );
-		$branch_error = ! $successful && self::is_return_branch_field_error_code( $code );
+		$branch_error      = ! $successful && self::is_return_branch_field_error_code( $code );
 		?>
 		<div<?php echo null === $check ? '' : ' data-feedback-key="' . esc_attr( $code ) . '" role="' . ( 'notice-error' === $tone ? 'alert' : 'status' ) . '"'; ?><?php echo $branch_error ? ' data-ran-booster-return-branch-error-code="' . esc_attr( $code ) . '"' : ''; ?> class="notice <?php echo esc_attr( $tone ); ?><?php echo \RAN\Admin\BoosterNoticeScope::is_booster_screen() ? ' inline' : ''; ?> ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( substr( $tone, 7 ) ); ?>"<?php echo $successful ? ' data-ran-booster-package-success' : ''; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( substr( $tone, 7 ) ); ?>" data-ran-booster-ui-notice-scope="global">
 		<?php if ( '' !== $title ) { ?>
@@ -2510,15 +2536,15 @@ final class ReleaseManagementDisplay {
 		<?php } ?>
 		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
 			<?php if ( $check_split ) { ?>
-				<p><?php echo esc_html( $check[2] ); ?></p>
+				<p><?php echo $check_detail_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- FeedbackFlash::check_result_detail_html() escapes every text fragment and closed Activity URL. ?></p>
 			<?php } else { ?>
 				<?php if ( null !== $message_html ) { ?>
 					<p><?php echo $message_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Every interpolated URL and text fragment inside is escaped with esc_url() and esc_html*(). ?></p>
 				<?php } else { ?>
 					<p><?php echo esc_html( $message ); ?></p>
 				<?php } ?>
-				<?php if ( null !== $check && '' !== $check[2] ) { ?>
-					<p><?php echo esc_html( $check[2] ); ?></p>
+				<?php if ( '' !== $check_detail_html ) { ?>
+					<p><?php echo $check_detail_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- FeedbackFlash::check_result_detail_html() escapes every text fragment and closed Activity URL. ?></p>
 				<?php } ?>
 			<?php } ?>
 			<?php if ( $review ) { ?>
@@ -2597,9 +2623,13 @@ final class ReleaseManagementDisplay {
 
 	private function linked_switch_result_html(
 		string $code,
+		bool $successful,
 		string $type,
 		string $identifier,
-		string $reload_url
+		string $reload_url,
+		string $provider_code = '',
+		string $credential_id = '',
+		?ProviderTabLinks $links = null
 	): ?string {
 		if ( 'switch_not_confirmed' === $code ) {
 			if ( '' === $reload_url && '' !== $identifier && in_array( $type, array( 'plugin', 'theme' ), true ) ) {
@@ -2621,6 +2651,19 @@ final class ReleaseManagementDisplay {
 				esc_html__( 'Booster hasn\'t confirmed the switch yet. %s to check.', 'ran-booster' ),
 				$link
 			);
+		}
+
+		if ( ! $successful && in_array( $code, array( 'provider_credential_unavailable', 'provider_credential_rejected', 'provider_access_denied' ), true ) ) {
+			$credential_link = ProviderTabLinks::credential_link( $links, $provider_code, $credential_id );
+			if ( null !== $credential_link ) {
+				$link = '<a href="' . esc_url( $credential_link['url'] ) . '">' . esc_html__( 'saved credential', 'ran-booster' ) . '</a>';
+
+				return sprintf(
+					/* translators: %s: link to the Git provider's Credentials page. */
+					esc_html__( 'The Git provider rejected access to this repository. Check the %s and try again.', 'ran-booster' ),
+					$link
+				);
+			}
 		}
 
 		return null;

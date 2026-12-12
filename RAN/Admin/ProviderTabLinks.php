@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace RAN\Admin;
 
 use Closure;
+use RAN\Deployment\PackageMutationGuard;
+use RAN\RepositoryProvider\InvalidProviderCode;
+use RAN\RepositoryProvider\ProviderCode;
 
 /**
  * Builds links to a provider's admin tab, falling back to Overview when that tab
@@ -54,6 +57,44 @@ final class ProviderTabLinks {
 			'text' => __( 'A dedicated lookup credential helps avoid rate limits.', 'ran-booster' ),
 			'link' => __( 'Choose a lookup credential', 'ran-booster' ),
 			'url'  => self::link( $links, $base_url, $code, '#ran-booster-public-lookup-profile-region' ),
+		);
+	}
+
+	/**
+	 * Build a multisite-safe provider Credentials link when the current user holds credential authority.
+	 *
+	 * Returns null when the user lacks CredentialAuthority::held() or the provider code is invalid,
+	 * so unauthorized users never receive credential IDs or links to inaccessible controls.
+	 *
+	 * @return array{url:string,label:string}|null
+	 */
+	public static function credential_link(
+		?self $links,
+		string $provider_code,
+		string $credential_id = '',
+		?string $label = null
+	): ?array {
+		if ( '' === $provider_code || ! CredentialAuthority::held() ) {
+			return null;
+		}
+		try {
+			$normalized_provider = ProviderCode::parse( $provider_code )->value;
+		} catch ( InvalidProviderCode ) {
+			return null;
+		}
+		$base_url = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+		$query    = '&view=credentials';
+		$trimmed  = trim( $credential_id );
+		if ( '' !== $trimmed
+			&& strlen( $trimmed ) <= 191
+			&& 1 !== preg_match( '/[\x00-\x1F\x7F]/', $trimmed )
+			&& ! PackageMutationGuard::file_mods_disabled() ) {
+			$query .= '&replace_credential=' . rawurlencode( $trimmed );
+		}
+
+		return array(
+			'url'   => self::link( $links, $base_url, $normalized_provider, $query ),
+			'label' => null !== $label && '' !== $label ? $label : __( 'Check saved credentials', 'ran-booster' ),
 		);
 	}
 }

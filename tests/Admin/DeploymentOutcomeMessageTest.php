@@ -349,6 +349,61 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			'<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-general-numeric">Download limits in Booster Settings</a>',
 			DeploymentOutcomeMessage::for_code_html( 'archive_compressed_too_large' )
 		);
+		self::assertStringContainsString(
+			'<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">Activity</a>',
+			DeploymentOutcomeMessage::for_code_html( 'lock_unavailable', link_activity: true )
+		);
+		self::assertStringContainsString(
+			'<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials&amp;replace_credential=cred-42">Replace or update it</a>',
+			DeploymentOutcomeMessage::for_code_html( 'provider_credential_rejected', provider_code: 'gh', credential_id: 'cred-42' )
+		);
+	}
+
+	public function test_opt_in_activity_and_credential_links_respect_authority_and_keep_plain_text_copy(): void {
+		$lock_html = DeploymentOutcomeMessage::for_code_html( 'lock_unavailable', link_activity: true );
+		self::assertStringContainsString(
+			'check <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">Activity</a> for a pending recovery',
+			$lock_html
+		);
+		self::assertStringNotContainsString( '<a ', DeploymentOutcomeMessage::for_code( 'lock_unavailable' ) );
+
+		$persistence_html = DeploymentOutcomeMessage::for_code_html( 'persistence_uncertain', link_activity: true );
+		self::assertStringContainsString(
+			'Review the <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">deployment activity</a>',
+			$persistence_html
+		);
+
+		$rejected_html = DeploymentOutcomeMessage::for_code_html( 'provider_credential_rejected', provider_code: 'gh', credential_id: 'cred-7' );
+		self::assertSame(
+			'The Git provider rejected the selected credential. <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials&amp;replace_credential=cred-7">Replace or update it</a>.',
+			$rejected_html
+		);
+		$denied_html = DeploymentOutcomeMessage::for_code_html( 'provider_access_denied', provider_code: 'bb' );
+		self::assertSame(
+			'The Git provider denied access. Check the credential permissions and repository access. <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=bb&amp;view=credentials">Check saved credentials</a>',
+			$denied_html
+		);
+		self::assertStringNotContainsString( '<a ', DeploymentOutcomeMessage::for_code( 'provider_credential_rejected' ) );
+
+		// Without activate_plugins (lacking CredentialAuthority::held()), credential links and IDs are never emitted.
+		$capabilities = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => true,
+			'activate_plugins' => false,
+		);
+		try {
+			$unauthorized = DeploymentOutcomeMessage::for_code_html( 'provider_credential_rejected', provider_code: 'gh', credential_id: 'secret-cred-id' );
+		} finally {
+			if ( null === $capabilities ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $capabilities;
+			}
+		}
+		self::assertSame( 'The Git provider rejected the selected credential. Replace or update it.', $unauthorized );
+		self::assertStringNotContainsString( '<a ', $unauthorized );
+		self::assertStringNotContainsString( 'secret-cred-id', $unauthorized );
 	}
 
 	public function test_archive_limit_messages_explain_the_target_local_remedy(): void {

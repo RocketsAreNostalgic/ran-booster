@@ -33,11 +33,13 @@ final class SwitchToBranchListBranchesTest extends TestCase {
 	/**
 	 * @param (callable(string): bool)|null                                                                $available
 	 * @param (callable(string, string, int): array{success: bool, status: int, data: array<string, mixed>})|null $lister
+	 * @param (callable(string, string): ?array{provider: string, credential_id: string})|null             $package_credential_context
 	 */
 	private function make_controls(
 		ReleaseTrackingFacadeDouble $tracking,
 		?callable $available = null,
-		?callable $lister = null
+		?callable $lister = null,
+		?callable $package_credential_context = null
 	): ReleaseManagementControls {
 		$prospective = new ProspectiveReleaseFacadeDouble();
 		return new ReleaseManagementControls(
@@ -60,7 +62,8 @@ final class SwitchToBranchListBranchesTest extends TestCase {
 			array( $tracking, 'check_switch_readiness' ),
 			array( $tracking, 'set_deployment_policy_manual' ),
 			$available,
-			$lister
+			$lister,
+			$package_credential_context
 		);
 	}
 
@@ -292,5 +295,123 @@ final class SwitchToBranchListBranchesTest extends TestCase {
 		self::assertIsArray( $select_parts );
 		parse_str( (string) ( $select_parts['query'] ?? '' ), $select_query );
 		self::assertSame( 'feat/a&b#1', $select_query['ran_booster_return_branch'] ?? null );
+	}
+
+	public function test_switch_to_branch_credential_errors_link_credentials_only_with_authority_in_ajax_and_no_js_paths(): void {
+		$status                          = ReleaseManagementFixture::status( 'release_asset', 'plugin' );
+		$tracking                        = new ReleaseTrackingFacadeDouble( $status );
+		$tracking->return_lookup_result  = array(
+			'successful' => false,
+			'code'       => 'provider_credential_rejected',
+		);
+		$tracking->return_preview_result = array(
+			'successful' => false,
+			'code'       => 'provider_access_denied',
+		);
+		$controls                        = $this->make_controls(
+			$tracking,
+			static fn (): bool => true,
+			static fn (): array => array(
+				'success' => false,
+				'status'  => 401,
+				'data'    => array(
+					'reason'          => 'credential_rejected',
+					'message'         => 'The Git provider rejected the selected credential. Replace or update it.',
+					'credential_link' => array(
+						'url'   => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-55',
+						'label' => 'Check saved credentials',
+					),
+				),
+			),
+			static fn (): array => array(
+				'provider'      => 'gh',
+				'credential_id' => 'cred-55',
+			)
+		);
+		$package                         = new PackageProjection( 'release_asset', 'plugin' );
+		$nonce                           = 'nonce-for-' . $tracking->nonce_action( 'return_preflight', 'plugin', $status->identifier(), $status->source_revision() );
+		$ajax_request                    = array(
+			'expected_type'            => 'plugin',
+			'expected_identifier'      => $status->identifier(),
+			'expected_source_revision' => (string) $status->source_revision(),
+			'target_branch'            => 'main',
+			'_wpnonce'                 => $nonce,
+		);
+
+		// 1. Authorized (CredentialAuthority::held()): lookup + preflight JSON payloads carry closed credential_link.
+		$lookup_ok = $controls->process_return_branch_lookup_request( $ajax_request );
+		self::assertFalse( $lookup_ok['successful'] );
+		self::assertSame(
+			array(
+				'url'   => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-55',
+				'label' => 'Check saved credentials',
+			),
+			$lookup_ok['data']['credential_link'] ?? null
+		);
+
+		$preflight_ok = $controls->process_return_preflight_request( $ajax_request );
+		self::assertFalse( $preflight_ok['successful'] );
+		self::assertSame(
+			array(
+				'url'   => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-55',
+				'label' => 'Check saved credentials',
+			),
+			$preflight_ok['data']['credential_link'] ?? null
+		);
+
+		// 2. Authorized no-JS List branches renders the credential link inside the picker status.
+		$return_nonce = 'nonce-for-' . $tracking->nonce_action( 'return_to_branch', 'plugin', $status->identifier(), $status->source_revision() );
+		$list_url     = $controls->process_admin_post_request(
+			'return_to_branch',
+			array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => $status->identifier(),
+				'expected_source_revision' => (string) $status->source_revision(),
+				'_wpnonce'                 => $return_nonce,
+				'return_branch_action'     => 'list_branches',
+			)
+		);
+		$list_parts   = wp_parse_url( $list_url );
+		self::assertIsArray( $list_parts );
+		parse_str( (string) ( $list_parts['query'] ?? '' ), $list_query );
+		$_GET = $list_query;
+		ob_start();
+		$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+		$authorized_html = (string) ob_get_clean();
+		self::assertStringContainsString(
+			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials&amp;replace_credential=cred-55">Check saved credentials</a>',
+			$authorized_html
+		);
+
+		// 3. Unauthorized (lacking activate_plugins): omits credential_link in AJAX and suppresses link in no-JS view.
+		$previous_caps                            = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => true,
+			'update_plugins'   => true,
+			'activate_plugins' => false,
+		);
+		try {
+			$lookup_denied = $controls->process_return_branch_lookup_request( $ajax_request );
+			self::assertFalse( $lookup_denied['successful'] );
+			self::assertArrayNotHasKey( 'credential_link', $lookup_denied['data'] );
+			self::assertStringNotContainsString( 'cred-55', (string) wp_json_encode( $lookup_denied ) );
+
+			$preflight_denied = $controls->process_return_preflight_request( $ajax_request );
+			self::assertFalse( $preflight_denied['successful'] );
+			self::assertArrayNotHasKey( 'credential_link', $preflight_denied['data'] );
+
+			ob_start();
+			$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+			$unauthorized_html = (string) ob_get_clean();
+		} finally {
+			if ( null === $previous_caps ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $previous_caps;
+			}
+		}
+		self::assertStringContainsString( 'The Git provider rejected the selected credential. Replace or update it.', $unauthorized_html );
+		self::assertStringNotContainsString( 'Check saved credentials', $unauthorized_html );
+		self::assertStringNotContainsString( 'cred-55', $unauthorized_html );
 	}
 }

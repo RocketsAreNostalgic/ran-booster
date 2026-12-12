@@ -2214,3 +2214,68 @@ test('server-rendered invalid Target branch focuses on init and clears on user i
 		'ran-booster-release-return-branch-hint'
 	);
 });
+
+test('Switch to branch Look up error appends same-origin credential_link safely and omits cross-origin links', async () => {
+	let payload = {
+		successful: false,
+		code: 'provider_credential_rejected',
+		data: {
+			message:
+				'The Git provider rejected access to this repository. Check the saved credential and try again.',
+			credential_link: {
+				url: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-9',
+				label: 'Check saved credentials',
+			},
+		},
+	};
+	const env = bootPanelRuntime({
+		targetBranch: 'main',
+		startsOpen: true,
+		async fetchImpl() {
+			return {
+				ok: true,
+				status: 200,
+				async json() {
+					return payload;
+				},
+			};
+		},
+	});
+
+	await env.triggerSubmit(env.lookupButton);
+	await new Promise((resolve) => setTimeout(resolve, 10));
+
+	assert.equal(env.lookupStatus.hidden, false);
+	assert.equal(env.lookupStatus.classList.contains('is-error'), true);
+	const link = env.lookupStatus.children.find((node) => node.tagName === 'A');
+	assert.ok(link);
+	assert.equal(
+		link.getAttribute('href'),
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-9'
+	);
+	assert.equal(link.textContent, 'Check saved credentials');
+
+	// Cross-origin URL must be rejected while leaving the plain-text message intact.
+	payload = {
+		successful: false,
+		code: 'provider_credential_rejected',
+		data: {
+			message:
+				'The Git provider rejected access to this repository. Check the saved credential and try again.',
+			credential_link: {
+				url: 'https://evil.example/wp-admin/admin.php',
+				label: 'Check saved credentials',
+			},
+		},
+	};
+	await env.triggerSubmit(env.lookupButton);
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.equal(
+		env.lookupStatus.children.find((node) => node.tagName === 'A'),
+		undefined
+	);
+	assert.equal(
+		env.lookupStatus.textContent,
+		'The Git provider rejected access to this repository. Check the saved credential and try again.'
+	);
+});

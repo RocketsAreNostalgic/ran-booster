@@ -459,7 +459,8 @@ final class BoosterServiceProvider {
 				$container->make( \RAN\Admin\BulkPackageActionService::class ),
 				$container->make( PackageRemovalService::class ),
 				$container->make( PublicRepositoryLookupProfileStore::class ),
-				$container->make( \RAN\Admin\RepositoryPickerController::class )
+				$container->make( \RAN\Admin\RepositoryPickerController::class ),
+				$container->make( \RAN\Admin\ProviderTabLinks::class )
 			),
 			shared: true
 		);
@@ -592,7 +593,31 @@ final class BoosterServiceProvider {
 				new \RAN\Admin\ReleaseManagement\NativeManagedReleaseBrowser( $container->make( NativeReleaseTrackingFacade::class ) ),
 				links: $container->make( \RAN\Admin\ProviderTabLinks::class ),
 				confirmed_enable: $container->make( NativeReleaseTrackingFacade::class )->enable( ... ),
-				last_check: $container->make( ManagedReleaseTargetRegistrar::class )->last_check( ... )
+				last_check: $container->make( ManagedReleaseTargetRegistrar::class )->last_check( ... ),
+				package_credential_context: static function ( string $type, string $identifier ) use ( $container ): ?array {
+					try {
+						$package = 'plugin' === $type
+							? $container->make( PluginRepository::class )->booster_plugin_from_file( $identifier )
+							: ( 'theme' === $type
+								? $container->make( ThemeRepository::class )->booster_theme_from_stylesheet( $identifier )
+								: null );
+					} catch ( \RAN\Storage\PluginNotFound | \RAN\Storage\ThemeNotFound ) {
+						return null;
+					}
+					if ( null === $package ) {
+						return null;
+					}
+					$provider      = (string) ( $package->get_provider_code() ?? '' );
+					$credential_id = trim( $package->get_credential_id() );
+					if ( '' === $credential_id && '' !== $provider && ! $package->is_private() ) {
+						$credential_id = $container->make( PublicRepositoryLookupProfileStore::class )->get( $provider ) ?? '';
+					}
+
+					return array(
+						'provider'      => $provider,
+						'credential_id' => $credential_id,
+					);
+				}
 			),
 			shared: true
 		);

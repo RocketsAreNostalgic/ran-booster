@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace RAN\Admin\Feedback;
 
+use RAN\RepositoryProvider\InvalidProviderCode;
+use RAN\RepositoryProvider\ProviderCode;
+
 /**
  * Per-user one-shot feedback flash for the next Booster screen render.
  *
@@ -116,6 +119,62 @@ final class FeedbackFlash {
 			'refresh_check_failed'       => array( 'error', __( 'The release check failed.', 'ran-booster' ), __( 'Booster could not finish the check. Try again; if it repeats, see Activity.', 'ran-booster' ) ),
 			'refresh_failed'             => array( 'error', __( 'The release check could not start. Review this package’s published release settings, then retry.', 'ran-booster' ), '' ),
 			default                      => null,
+		};
+	}
+
+	/** Build a multisite-safe Booster Activity URL, filtered to a validated managed package when known. */
+	public static function activity_url( string $provider_code = '', string $package_type = '', string $package_identifier = '' ): string {
+		$base = ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) )
+			. '?page=ran-booster&tab=troubleshooting&panel=activity';
+		if ( '' === $provider_code || '' === $package_identifier || ! in_array( $package_type, array( 'plugin', 'theme' ), true ) ) {
+			return $base;
+		}
+		if ( strlen( $package_identifier ) > 255 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $package_identifier ) ) {
+			return $base;
+		}
+		try {
+			$normalized_provider = ProviderCode::parse( $provider_code )->value;
+		} catch ( InvalidProviderCode ) {
+			return $base;
+		}
+		$encoded = wp_json_encode( array( $normalized_provider, $package_type, $package_identifier ) );
+
+		return is_string( $encoded )
+			? $base . '&activity_package=' . rawurlencode( $encoded )
+			: $base;
+	}
+
+	/**
+	 * Escaped HTML for a Check releases detail line, linking Activity from Core's closed route when the user can open it.
+	 *
+	 * Plain-text callers and snackbar summaries keep check_result() so no markup enters storage or live announcements.
+	 */
+	public static function check_result_detail_html(
+		string $code,
+		string $provider_code = '',
+		string $package_type = '',
+		string $package_identifier = ''
+	): string {
+		$check = self::check_result( $code );
+		if ( null === $check || '' === $check[2] ) {
+			return '';
+		}
+		if ( ! in_array( $code, array( 'refresh_rejected', 'refresh_check_failed' ), true ) || ! current_user_can( 'manage_options' ) ) {
+			return esc_html( $check[2] );
+		}
+		$link = '<a href="' . esc_url( self::activity_url( $provider_code, $package_type, $package_identifier ) ) . '">' . esc_html__( 'Activity', 'ran-booster' ) . '</a>';
+
+		return match ( $code ) {
+			'refresh_rejected' => sprintf(
+				/* translators: %s: link to Booster Activity. */
+				esc_html__( 'It did not pass Booster\'s eligibility checks. %s records the reason.', 'ran-booster' ),
+				$link
+			),
+			'refresh_check_failed' => sprintf(
+				/* translators: %s: link to Booster Activity. */
+				esc_html__( 'Booster could not finish the check. Try again; if it repeats, see %s.', 'ran-booster' ),
+				$link
+			),
 		};
 	}
 

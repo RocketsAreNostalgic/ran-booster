@@ -64,6 +64,24 @@ function isStrictlyWithin(candidate, container) {
 	);
 }
 
+function assertNoSymlinkAlongPath(targetPath, label) {
+	let cursor = path.resolve(targetPath);
+	for (;;) {
+		const stat = lstatIfExists(cursor);
+		if (!stat) {
+			throw new Error(`Refusing ${label}: path component is missing.`);
+		}
+		if (stat.isSymbolicLink()) {
+			throw new Error(`Refusing ${label}: symlink detected in path.`);
+		}
+		const parent = path.dirname(cursor);
+		if (parent === cursor) {
+			return;
+		}
+		cursor = parent;
+	}
+}
+
 function assertNoSymlinkUpToCanonicalRoot(targetPath, canonicalRoot, label) {
 	let cursor = path.resolve(targetPath);
 	for (;;) {
@@ -74,8 +92,7 @@ function assertNoSymlinkUpToCanonicalRoot(targetPath, canonicalRoot, label) {
 					`Refusing ${label}: symlink detected in target path.`
 				);
 			}
-			const realCursor = realpathNative(cursor);
-			if (isSamePath(realCursor, canonicalRoot)) {
+			if (isSamePath(cursor, canonicalRoot)) {
 				return;
 			}
 		}
@@ -164,41 +181,113 @@ export async function fillSecretInput(locator, secretValue, { timeout } = {}) {
 }
 
 /**
- * Assert that a secret input is empty using a browser-computed boolean so a
- * prefilled credential value can never be printed in Playwright assertion output.
+ * Assert that a secret input is uniquely present, visible, and empty using
+ * browser-side DOM evaluation returning only a closed status code so a
+ * prefilled credential value or element HTML preview can never appear in
+ * Playwright timeout or assertion output.
  *
- * @param {import('@playwright/test').Locator} locator           Target secret input locator.
- * @param {Object}                             [options]         Optional timeout override.
- * @param {number}                             [options.timeout] Timeout in milliseconds for visibility and poll checks.
- * @return {Promise<void>} Resolves once the input is confirmed empty.
+ * @param {import('@playwright/test').Page} page              Active Playwright page.
+ * @param {string}                          selector          CSS selector uniquely identifying the target secret `<input>`.
+ * @param {Object}                          [options]         Optional timeout override.
+ * @param {number}                          [options.timeout] Timeout in milliseconds for polling.
+ * @return {Promise<void>} Resolves once the input is uniquely present, visible, and empty.
  */
-export async function assertSecretInputEmpty(locator, { timeout } = {}) {
-	const actionOptions = timeout === undefined ? {} : { timeout };
-	await locator.waitFor({ state: 'visible', ...actionOptions });
+export async function assertSecretInputEmpty(page, selector, { timeout } = {}) {
+	if (typeof selector !== 'string' || selector.trim() === '') {
+		throw new TypeError(
+			'assertSecretInputEmpty requires a non-empty CSS selector.'
+		);
+	}
+	const pollOptions = timeout === undefined ? {} : { timeout };
 	await expect
 		.poll(
 			() =>
-				locator.evaluate(
-					(element) => {
-						const InputCtor =
-							element.ownerDocument?.defaultView
-								?.HTMLInputElement ||
-							globalThis.HTMLInputElement;
-						if (!InputCtor || !(element instanceof InputCtor)) {
-							return false;
-						}
-						return element.value === '';
-					},
-					undefined,
-					actionOptions
-				),
+				page.evaluate((cssSelector) => {
+					const matches = Array.from(
+						document.querySelectorAll(cssSelector)
+					);
+					if (matches.length === 0) {
+						return 'missing';
+					}
+					if (matches.length > 1) {
+						return 'ambiguous';
+					}
+					const element = matches[0];
+					const view =
+						element.ownerDocument?.defaultView || globalThis;
+					const InputCtor =
+						view?.HTMLInputElement || globalThis.HTMLInputElement;
+					if (!InputCtor || !(element instanceof InputCtor)) {
+						return 'not_input';
+					}
+					if (
+						element.type === 'hidden' ||
+						element.hidden ||
+						(typeof element.closest === 'function' &&
+							element.closest('[hidden]') !== null)
+					) {
+						return 'hidden';
+					}
+					if (
+						typeof element.checkVisibility === 'function' &&
+						!element.checkVisibility({
+							checkOpacity: true,
+							checkVisibilityCSS: true,
+						})
+					) {
+						return 'hidden';
+					}
+					const style =
+						typeof view?.getComputedStyle === 'function'
+							? view.getComputedStyle(element)
+							: null;
+					if (
+						style &&
+						(style.display === 'none' ||
+							style.visibility === 'hidden' ||
+							style.visibility === 'collapse' ||
+							Number.parseFloat(style.opacity) === 0)
+					) {
+						return 'hidden';
+					}
+					const rect =
+						typeof element.getBoundingClientRect === 'function'
+							? element.getBoundingClientRect()
+							: null;
+					const clientRects =
+						typeof element.getClientRects === 'function'
+							? element.getClientRects()
+							: null;
+					const hasBox = Boolean(
+						rect &&
+						rect.width > 0 &&
+						rect.height > 0 &&
+						(!clientRects || clientRects.length > 0)
+					);
+					const isFixed = Boolean(
+						style && style.position === 'fixed'
+					);
+					if (
+						!hasBox ||
+						(!isFixed && element.offsetParent === null)
+					) {
+						return 'hidden';
+					}
+					const attrValue =
+						typeof element.getAttribute === 'function'
+							? element.getAttribute('value')
+							: null;
+					return element.value === '' && (attrValue ?? '') === ''
+						? 'empty'
+						: 'non_empty';
+				}, selector),
 			{
 				message:
-					'Expected secret input to be empty (value never printed).',
-				...actionOptions,
+					'Expected secret input to be uniquely present, visible, and empty (value never printed).',
+				...pollOptions,
 			}
 		)
-		.toBe(true);
+		.toBe('empty');
 }
 
 /**
@@ -451,7 +540,19 @@ export function restoreVerifiedWpConfigBackup(snapshot) {
 			'Refusing wp-config.php restore: scratch directory is missing, symlinked, or not a directory.'
 		);
 	}
+	assertNoSymlinkAlongPath(
+		resolvedScratchDir,
+		'wp-config.php restore scratch directory'
+	);
 	const canonicalScratchDir = realpathNative(resolvedScratchDir);
+	if (
+		!isSamePath(canonicalScratchDir, resolvedScratchDir) ||
+		fs.realpathSync(resolvedScratchDir) !== resolvedScratchDir
+	) {
+		throw new Error(
+			'Refusing wp-config.php restore: scratch directory path is not canonical or traverses a symlink.'
+		);
+	}
 
 	const resolvedWpConfig = path.resolve(snapshot.wpConfigPath);
 	const resolvedSiteRoot = path.resolve(
@@ -538,6 +639,11 @@ export function restoreVerifiedWpConfigBackup(snapshot) {
 				'Refusing wp-config.php restore: target wp-config.php is a symlink or non-regular file.'
 			);
 		}
+		if (targetStat.nlink !== 1) {
+			throw new Error(
+				'Refusing wp-config.php restore: target wp-config.php is hard-linked.'
+			);
+		}
 		const canonicalExistingTarget = realpathNative(resolvedWpConfig);
 		if (
 			!isSamePath(
@@ -570,6 +676,21 @@ export function restoreVerifiedWpConfigBackup(snapshot) {
 		canonicalScratchDir,
 		'wp-config.php restore backup'
 	);
+	if (
+		isSamePath(canonicalBackup, canonicalTarget) ||
+		(targetStat &&
+			backupStat.dev === targetStat.dev &&
+			backupStat.ino === targetStat.ino)
+	) {
+		throw new Error(
+			'Refusing wp-config.php restore: backup file must not be the same file as target wp-config.php.'
+		);
+	}
+	if (backupStat.nlink !== 1) {
+		throw new Error(
+			'Refusing wp-config.php restore: backup file is hard-linked.'
+		);
+	}
 
 	fs.copyFileSync(canonicalBackup, canonicalTarget);
 	fs.rmSync(canonicalBackup, { force: true });

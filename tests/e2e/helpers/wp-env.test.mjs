@@ -1158,19 +1158,28 @@ test('runWpCli forwards optional stdin payload via php://stdin without exposing 
 	);
 	const fakeWpCli = path.join(tmpDir, 'fake-wp.php');
 	const phpOpenTag = '<' + '?php';
+	const canaryToken = 'synthetic-stdin-only-token-value';
 	fs.writeFileSync(
 		fakeWpCli,
 		`${phpOpenTag}
-$raw  = (string) file_get_contents( 'php://stdin' );
-$args = isset( $argv ) && is_array( $argv ) ? $argv : array();
-$env  = getenv();
+$raw        = (string) file_get_contents( 'php://stdin' );
+$decoded    = '' !== $raw ? json_decode( $raw, true ) : null;
+$canary     = is_array( $decoded ) && is_string( $decoded['secretCanary'] ?? null ) ? $decoded['secretCanary'] : '';
+$args       = isset( $argv ) && is_array( $argv ) ? $argv : array();
+$env        = getenv();
 $env_values = is_array( $env ) ? array_values( $env ) : array();
+$env_keys   = is_array( $env ) ? array_keys( $env ) : array();
+$argv_blob  = implode( "\\n", $args );
+$env_blob   = implode( "\\n", array_merge( $env_keys, $env_values ) );
 echo json_encode(
 	array(
-		'stdin'     => $raw,
-		'inArgv'    => '' !== $raw && str_contains( implode( "\\n", $args ), $raw ),
-		'inEnv'     => '' !== $raw && str_contains( implode( "\\n", $env_values ), $raw ),
-		'hasPath'   => in_array( '--path=' . ${JSON.stringify(tmpDir)}, $args, true ),
+		'stdin'         => $raw,
+		'canary'        => $canary,
+		'payloadInArgv' => '' !== $raw && str_contains( $argv_blob, $raw ),
+		'payloadInEnv'  => '' !== $raw && str_contains( $env_blob, $raw ),
+		'canaryInArgv'  => '' !== $canary && str_contains( $argv_blob, $canary ),
+		'canaryInEnv'   => '' !== $canary && str_contains( $env_blob, $canary ),
+		'hasPath'       => in_array( '--path=' . ${JSON.stringify(tmpDir)}, $args, true ),
 	)
 );
 `,
@@ -1180,7 +1189,7 @@ echo json_encode(
 	try {
 		const phpBin = resolvePhpBin();
 		const payload = JSON.stringify({
-			secretCanary: 'synthetic-stdin-only-token-value',
+			secretCanary: canaryToken,
 		});
 		const withInput = JSON.parse(
 			runWpCli(tmpDir, ['eval', 'noop'], {
@@ -1190,8 +1199,11 @@ echo json_encode(
 			})
 		);
 		assert.equal(withInput.stdin, payload);
-		assert.equal(withInput.inArgv, false);
-		assert.equal(withInput.inEnv, false);
+		assert.equal(withInput.canary, canaryToken);
+		assert.equal(withInput.payloadInArgv, false);
+		assert.equal(withInput.payloadInEnv, false);
+		assert.equal(withInput.canaryInArgv, false);
+		assert.equal(withInput.canaryInEnv, false);
 		assert.equal(withInput.hasPath, true);
 
 		const withoutInput = JSON.parse(
@@ -1201,6 +1213,7 @@ echo json_encode(
 			})
 		);
 		assert.equal(withoutInput.stdin, '');
+		assert.equal(withoutInput.canary, '');
 		assert.equal(withoutInput.hasPath, true);
 	} finally {
 		fs.rmSync(tmpDir, { recursive: true, force: true });

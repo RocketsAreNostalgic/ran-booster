@@ -73,7 +73,18 @@ const SNAPSHOTTED_OPTIONS = [
  * @param {string[]} forbiddenTokens Synthetic tokens that must not appear in plaintext on disk.
  * @return {Object} Boolean/octal storage posture and safe credential metadata summary.
  */
-function inspectEncryptedStorePosture(scratchDir, forbiddenTokens = []) {
+function inspectEncryptedStorePosture(scratchDir, forbiddenTokens) {
+	if (
+		!Array.isArray(forbiddenTokens) ||
+		forbiddenTokens.length === 0 ||
+		forbiddenTokens.some(
+			(token) => typeof token !== 'string' || token === ''
+		)
+	) {
+		throw new TypeError(
+			'inspectEncryptedStorePosture requires a non-empty list of non-empty forbidden token strings.'
+		);
+	}
 	return JSON.parse(
 		wpEval(
 			`
@@ -81,10 +92,15 @@ function inspectEncryptedStorePosture(scratchDir, forbiddenTokens = []) {
 			$scratch_root = realpath( (string) getenv( 'E2E_J05_SCRATCH_DIR' ) );
 			$raw_stdin    = file_get_contents( 'php://stdin' );
 			$payload      = is_string( $raw_stdin ) ? json_decode( $raw_stdin, true ) : null;
-			if ( ! is_array( $payload ) || ! is_array( $payload['forbiddenTokens'] ?? null ) ) {
-				throw new RuntimeException( 'Missing or invalid stdin payload for encrypted store posture check.' );
+			$tokens       = is_array( $payload ) ? ( $payload['forbiddenTokens'] ?? null ) : null;
+			if ( ! is_array( $tokens ) || ! array_is_list( $tokens ) || 0 === count( $tokens ) ) {
+				throw new RuntimeException( 'Missing or invalid forbiddenTokens list in stdin payload for encrypted store posture check.' );
 			}
-			$tokens       = $payload['forbiddenTokens'];
+			foreach ( $tokens as $token ) {
+				if ( ! is_string( $token ) || '' === $token ) {
+					throw new RuntimeException( 'Invalid forbidden token entry in stdin payload for encrypted store posture check.' );
+				}
+			}
 			$configured   = defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' )
 				? constant( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' )
 				: ( defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' )
@@ -104,7 +120,7 @@ function inspectEncryptedStorePosture(scratchDir, forbiddenTokens = []) {
 			$raw_bytes    = $is_regular ? (string) file_get_contents( $configured ) : '';
 			$has_plaintext = false;
 			foreach ( $tokens as $token ) {
-				if ( is_string( $token ) && '' !== $token && str_contains( $raw_bytes, $token ) ) {
+				if ( str_contains( $raw_bytes, $token ) ) {
 					$has_plaintext = true;
 					break;
 				}
@@ -498,7 +514,10 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		const editSecretInput = editDialog.getByLabel('Personal access token');
 		await expect(editLabelInput).toHaveValue(CREDENTIAL_LABEL_INITIAL);
 		await expect(editOwnerInput).toHaveValue(CREDENTIAL_OWNER);
-		await assertSecretInputEmpty(editSecretInput);
+		await assertSecretInputEmpty(
+			page,
+			'[role="dialog"] input#ran-booster-access-secret'
+		);
 		await expect(
 			editDialog.getByText(
 				'A credential secret is already saved. Leave this field unchanged to keep it, or enter a replacement.'

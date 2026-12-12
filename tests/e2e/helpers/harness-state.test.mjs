@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import vm from 'node:vm';
 import {
 	assertSecretInputEmpty,
 	restoreVerifiedWpConfigBackup,
@@ -18,8 +19,12 @@ const DISPOSABLE_MARKER = '.ran-booster-disposable-test-site';
 const DISPOSABLE_MARKER_CONTENT = 'RAN Booster disposable test site';
 
 function createFixtureSite() {
+	const canonicalTmpDir =
+		typeof fs.realpathSync?.native === 'function'
+			? fs.realpathSync.native(os.tmpdir())
+			: fs.realpathSync(os.tmpdir());
 	const root = fs.mkdtempSync(
-		path.join(os.tmpdir(), 'ran-e2e-harness-state-')
+		path.join(canonicalTmpDir, 'ran-e2e-harness-state-')
 	);
 	const scratchDir = path.join(root, 'scratch');
 	const wpPath = path.join(scratchDir, 'wordpress');
@@ -315,53 +320,292 @@ test('restoreVerifiedWpConfigBackup rejects symlinked, non-regular, or escaped w
 	}
 });
 
-test('assertSecretInputEmpty passes on empty inputs and rejects prefilled inputs without printing the token', async () => {
+test('restoreVerifiedWpConfigBackup rejects symlink above scratchDir, hard-linked targets/backups, and self-backup before writing or deleting', () => {
+	// 1. Symlink above scratchDir (ancestor symlink).
+	const ancestorLinkFixture = createFixtureSite();
+	try {
+		const symlinkParent = path.join(
+			ancestorLinkFixture.root,
+			'symlink-parent'
+		);
+		fs.symlinkSync(ancestorLinkFixture.root, symlinkParent);
+		const symlinkedScratchDir = path.join(symlinkParent, 'scratch');
+		const symlinkedWpPath = path.join(symlinkedScratchDir, 'wordpress');
+		const symlinkedWpConfig = path.join(symlinkedWpPath, 'wp-config.php');
+		const symlinkedBackup = path.join(
+			symlinkedScratchDir,
+			'j05-wp-config.backup.php'
+		);
+
+		assert.throws(
+			() =>
+				restoreVerifiedWpConfigBackup({
+					wpPath: symlinkedWpPath,
+					wpConfigPath: symlinkedWpConfig,
+					wpConfigBackup: symlinkedBackup,
+					scratchDir: symlinkedScratchDir,
+				}),
+			/symlink|not canonical/i
+		);
+		assert.equal(
+			fs.readFileSync(ancestorLinkFixture.wpConfigPath, 'utf8'),
+			'/* mutated wp-config fixture */\n'
+		);
+		assert.equal(fs.existsSync(ancestorLinkFixture.wpConfigBackup), true);
+
+		// Also reject when scratchDir is canonical but wpPath/wpConfigPath traverse an ancestor symlink.
+		assert.throws(
+			() =>
+				restoreVerifiedWpConfigBackup({
+					wpPath: symlinkedWpPath,
+					wpConfigPath: symlinkedWpConfig,
+					wpConfigBackup: ancestorLinkFixture.wpConfigBackup,
+					scratchDir: ancestorLinkFixture.scratchDir,
+				}),
+			/symlink/i
+		);
+		assert.equal(
+			fs.readFileSync(ancestorLinkFixture.wpConfigPath, 'utf8'),
+			'/* mutated wp-config fixture */\n'
+		);
+		assert.equal(fs.existsSync(ancestorLinkFixture.wpConfigBackup), true);
+	} finally {
+		ancestorLinkFixture.cleanup();
+	}
+
+	// 2. Hard-linked wp-config.php target pointing to a file outside scratchDir.
+	const hardLinkTargetFixture = createFixtureSite();
+	try {
+		const outsideVictim = path.join(
+			hardLinkTargetFixture.root,
+			'outside-victim.php'
+		);
+		fs.writeFileSync(
+			outsideVictim,
+			'/* untouched hardlink victim */\n',
+			'utf8'
+		);
+		fs.unlinkSync(hardLinkTargetFixture.wpConfigPath);
+		fs.linkSync(outsideVictim, hardLinkTargetFixture.wpConfigPath);
+
+		assert.throws(
+			() =>
+				restoreVerifiedWpConfigBackup({
+					wpPath: hardLinkTargetFixture.wpPath,
+					wpConfigPath: hardLinkTargetFixture.wpConfigPath,
+					wpConfigBackup: hardLinkTargetFixture.wpConfigBackup,
+					scratchDir: hardLinkTargetFixture.scratchDir,
+				}),
+			/hard-linked/i
+		);
+		assert.equal(
+			fs.readFileSync(outsideVictim, 'utf8'),
+			'/* untouched hardlink victim */\n'
+		);
+		assert.equal(fs.existsSync(hardLinkTargetFixture.wpConfigBackup), true);
+	} finally {
+		hardLinkTargetFixture.cleanup();
+	}
+
+	// 3. Hard-linked backup file.
+	const hardLinkBackupFixture = createFixtureSite();
+	try {
+		const backupExtraLink = path.join(
+			hardLinkBackupFixture.root,
+			'backup-extra-link.php'
+		);
+		fs.linkSync(hardLinkBackupFixture.wpConfigBackup, backupExtraLink);
+
+		assert.throws(
+			() =>
+				restoreVerifiedWpConfigBackup({
+					wpPath: hardLinkBackupFixture.wpPath,
+					wpConfigPath: hardLinkBackupFixture.wpConfigPath,
+					wpConfigBackup: hardLinkBackupFixture.wpConfigBackup,
+					scratchDir: hardLinkBackupFixture.scratchDir,
+				}),
+			/hard-linked/i
+		);
+		assert.equal(
+			fs.readFileSync(hardLinkBackupFixture.wpConfigPath, 'utf8'),
+			'/* mutated wp-config fixture */\n'
+		);
+		assert.equal(fs.existsSync(hardLinkBackupFixture.wpConfigBackup), true);
+	} finally {
+		hardLinkBackupFixture.cleanup();
+	}
+
+	// 4. Self-backup: wp-config.php supplied as its own backup must never be overwritten or deleted.
+	const selfBackupFixture = createFixtureSite();
+	try {
+		assert.throws(
+			() =>
+				restoreVerifiedWpConfigBackup({
+					wpPath: selfBackupFixture.wpPath,
+					wpConfigPath: selfBackupFixture.wpConfigPath,
+					wpConfigBackup: selfBackupFixture.wpConfigPath,
+					scratchDir: selfBackupFixture.scratchDir,
+				}),
+			/must not be the same file/i
+		);
+		assert.equal(fs.existsSync(selfBackupFixture.wpConfigPath), true);
+		assert.equal(
+			fs.readFileSync(selfBackupFixture.wpConfigPath, 'utf8'),
+			'/* mutated wp-config fixture */\n'
+		);
+	} finally {
+		selfBackupFixture.cleanup();
+	}
+});
+
+test('assertSecretInputEmpty evaluates lookup, visibility, and empty state strictly inside page.evaluate without printing prefilled tokens', async () => {
 	class FakeInputElement {
-		constructor(value) {
+		constructor({
+			value = '',
+			attrValue = null,
+			type = 'password',
+			hidden = false,
+			ancestorHidden = false,
+			display = 'inline-block',
+			visibility = 'visible',
+			opacity = '1',
+			position = 'static',
+			width = 200,
+			height = 30,
+			offsetParent = {},
+			checkVisibilityResult = true,
+		} = {}) {
 			this.value = value;
+			this._attrValue = attrValue;
+			this.type = type;
+			this.hidden = hidden;
+			this._ancestorHidden = ancestorHidden;
+			this._style = { display, visibility, opacity, position };
+			this._rect = { width, height };
+			this.offsetParent = offsetParent;
+			this._checkVisibilityResult = checkVisibilityResult;
 			this.ownerDocument = {
 				defaultView: {
 					HTMLInputElement: FakeInputElement,
+					getComputedStyle: (el) => el._style,
 				},
 			};
 		}
+
+		closest(sel) {
+			return sel === '[hidden]' && this._ancestorHidden ? {} : null;
+		}
+
+		checkVisibility() {
+			return this._checkVisibilityResult;
+		}
+
+		getBoundingClientRect() {
+			return this._rect;
+		}
+
+		getClientRects() {
+			return this._rect.width > 0 && this._rect.height > 0
+				? [this._rect]
+				: [];
+		}
+
+		getAttribute(name) {
+			return name === 'value' ? this._attrValue : null;
+		}
 	}
 
-	const makeStubLocator = (value) => {
-		const element = new FakeInputElement(value);
-		return {
-			async waitFor() {},
-			async evaluate(pageFunction) {
-				return pageFunction(element);
-			},
-		};
-	};
+	const makeStubPage = (elements) => ({
+		async evaluate(pageFunction, arg) {
+			const sandbox = {
+				HTMLInputElement: FakeInputElement,
+				document: {
+					querySelectorAll: () => elements,
+				},
+			};
+			sandbox.globalThis = sandbox;
+			const compiled = vm.runInNewContext(
+				`(${pageFunction.toString()})`,
+				sandbox
+			);
+			return compiled(arg);
+		},
+	});
 
 	await assert.doesNotReject(() =>
-		assertSecretInputEmpty(makeStubLocator(''), { timeout: 100 })
+		assertSecretInputEmpty(
+			makeStubPage([new FakeInputElement()]),
+			'[role="dialog"] input#ran-booster-access-secret',
+			{ timeout: 100 }
+		)
 	);
 
 	const canaryToken = `${'github_pat_'}${'canary99'.repeat(4)}`;
-	let caughtError = null;
-	try {
-		await assertSecretInputEmpty(makeStubLocator(canaryToken), {
-			timeout: 150,
-		});
-	} catch (error) {
-		caughtError = error;
-	}
+	const rejectionCases = [
+		{
+			name: 'visible prefilled value property',
+			elements: [new FakeInputElement({ value: canaryToken })],
+			expectedStatus: 'non_empty',
+		},
+		{
+			name: 'visible prefilled value attribute',
+			elements: [new FakeInputElement({ attrValue: canaryToken })],
+			expectedStatus: 'non_empty',
+		},
+		{
+			name: 'hidden prefilled input',
+			elements: [
+				new FakeInputElement({
+					value: canaryToken,
+					attrValue: canaryToken,
+					display: 'none',
+					offsetParent: null,
+					width: 0,
+					height: 0,
+					checkVisibilityResult: false,
+				}),
+			],
+			expectedStatus: 'hidden',
+		},
+		{
+			name: 'missing input',
+			elements: [],
+			expectedStatus: 'missing',
+		},
+		{
+			name: 'ambiguous multiple matches',
+			elements: [new FakeInputElement(), new FakeInputElement()],
+			expectedStatus: 'ambiguous',
+		},
+	];
 
-	assert.ok(
-		caughtError instanceof Error,
-		'Expected assertSecretInputEmpty to reject on prefilled secret input.'
-	);
-	const serializedError = `${caughtError.message}\n${caughtError.stack || ''}`;
-	assert.equal(
-		serializedError.includes(canaryToken),
-		false,
-		'Rejection error output must never contain the prefilled secret token.'
-	);
-	assert.match(serializedError, /Expected secret input to be empty/i);
+	for (const testCase of rejectionCases) {
+		let caughtError = null;
+		try {
+			await assertSecretInputEmpty(
+				makeStubPage(testCase.elements),
+				'[role="dialog"] input#ran-booster-access-secret',
+				{ timeout: 120 }
+			);
+		} catch (error) {
+			caughtError = error;
+		}
+		assert.ok(
+			caughtError instanceof Error,
+			`Expected assertSecretInputEmpty to reject for ${testCase.name}.`
+		);
+		const serializedError = `${caughtError.message}\n${caughtError.stack || ''}`;
+		assert.equal(
+			serializedError.includes(canaryToken),
+			false,
+			`Rejection error output for ${testCase.name} must never contain the prefilled secret token.`
+		);
+		assert.match(
+			serializedError,
+			/Expected secret input to be uniquely present, visible, and empty/i
+		);
+		assert.match(serializedError, new RegExp(testCase.expectedStatus));
+	}
 });
 
 test('runTeardownSteps executes independent steps even when an earlier step throws', () => {

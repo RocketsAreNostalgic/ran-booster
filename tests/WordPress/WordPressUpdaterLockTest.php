@@ -475,6 +475,26 @@ final class WordPressUpdaterLockTest extends TestCase {
 		$this->assert_core_storage_failure( $lock->acquire( ... ) );
 	}
 
+	public function test_is_occupied_can_exclude_valid_expired_rows_while_still_blocking_live_and_malformed_rows(): void {
+		$now  = 1700000000;
+		$lock = $this->lock_at( $now );
+		self::assertFalse( $lock->is_occupied() );
+		self::assertFalse( $lock->is_occupied( false ) );
+
+		$expired = (string) ( $now - 7200 );
+		$this->database->option_rows['auto_updater.lock'] = $expired;
+		self::assertTrue( $lock->is_occupied() );
+		self::assertSame( $expired, WordPressUpdaterLock::take_refusal() );
+		self::assertFalse( $lock->is_occupied( false ) );
+		self::assertNull( WordPressUpdaterLock::take_refusal() );
+
+		foreach ( array( (string) ( $now - 60 ), 'malformed' ) as $blocking ) {
+			$this->database->option_rows['auto_updater.lock'] = $blocking;
+			self::assertTrue( $lock->is_occupied( false ) );
+			self::assertSame( $blocking, WordPressUpdaterLock::take_refusal() );
+		}
+	}
+
 	/** @param callable(): mixed $operation */
 	private function assert_core_storage_failure( callable $operation ): void {
 		try {

@@ -335,15 +335,17 @@ final class UnregisteredManagedPackageRecoveryTest extends TestCase {
 		}
 		$this->db->rows = array();
 
-		// 2. Occupied auto_updater.lock refuses unlink without reclaiming it.
-		$this->db->option_rows['auto_updater.lock'] = (string) ( time() - 7200 );
-		try {
-			$service->recover_unregistered( $type, $identifier, $record['adoption_token'], $record['digest'] );
-			self::fail( 'Occupied updater lock must refuse unregistered unlink without reclaiming.' );
-		} catch ( \RuntimeException $failure ) {
-			self::assertSame( 'The updater lock requires recovery before continuing.', $failure->getMessage() );
+		// 2. Live or malformed auto_updater.lock refuses unlink without reclaiming it.
+		foreach ( array( 'malformed', (string) ( time() + 600 ) ) as $held ) {
+			$this->db->option_rows['auto_updater.lock'] = $held;
+			try {
+				$service->recover_unregistered( $type, $identifier, $record['adoption_token'], $record['digest'] );
+				self::fail( 'Live or malformed updater lock must refuse unregistered unlink without reclaiming.' );
+			} catch ( \RuntimeException $failure ) {
+				self::assertSame( 'The updater lock requires recovery before continuing.', $failure->getMessage() );
+			}
+			self::assertSame( $held, $this->db->option_rows['auto_updater.lock'] );
 		}
-		self::assertArrayHasKey( 'auto_updater.lock', $this->db->option_rows );
 		unset( $this->db->option_rows['auto_updater.lock'] );
 
 		// 3. Registered target is refused as not unregistered.

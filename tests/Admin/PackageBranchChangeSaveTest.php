@@ -1818,9 +1818,12 @@ final class BranchChangeSaveUpdaterLock extends WordPressUpdaterLock {
 	public function __construct() {
 	}
 
-	public function try_acquire_without_reclaim( ?string $operation = null ): ?string {
-		unset( $operation );
-		return $this->occupied ? null : 'branch-change-lock';
+	public function acquire( string $owner_operation = WordPressUpdaterLock::DEFAULT_OPERATION ): string {
+		unset( $owner_operation );
+		if ( $this->occupied ) {
+			throw new \RuntimeException( 'The WordPress updater is already running.' );
+		}
+		return 'branch-change-lock';
 	}
 
 	public function release( string $token ): bool {

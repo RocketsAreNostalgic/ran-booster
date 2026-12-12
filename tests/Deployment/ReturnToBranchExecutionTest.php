@@ -759,12 +759,12 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		self::assertSame( array(), Recorder::fired(), 'A return whose source change rolled back announces nothing.' );
 	}
 
-	public function test_return_preflight_and_execution_fail_closed_on_fresh_and_expired_lock_and_preview_runs_before_lock(): void {
+	public function test_return_preflight_refuses_occupied_locks_while_execution_refuses_live_or_malformed_and_reclaims_expired(): void {
 		$package = $this->package( 'plugin', 'example/example.php', 'example', '1.0.0', branch: 'main' );
 		$lock    = new WordPressUpdaterLock();
 
-		// R1: Fresh AND expired auto_updater.lock rows fail closed before any provider/HTTP call and preserve the exact lock token.
-		foreach ( array( (string) time(), (string) ( time() - 7200 ) ) as $token ) {
+		// R1: Live and malformed auto_updater.lock rows fail closed on both preview and execution before any provider/HTTP call.
+		foreach ( array( (string) time(), 'malformed' ) as $token ) {
 			$this->database->option_rows['auto_updater.lock'] = $token;
 			$provider_calls                                   = 0;
 			$store    = new RuntimeReleaseStore();
@@ -789,6 +789,22 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			self::assertSame( $token, $this->database->option_rows['auto_updater.lock'] );
 			self::assertSame( array(), $store->transitions );
 		}
+
+		// Read-only preview never reclaims an expired lock; execution reclaims a valid hour-old expired lock atomically.
+		$expired = (string) ( time() - 7200 );
+		$this->database->option_rows['auto_updater.lock'] = $expired;
+		$reclaim_store                                    = new RuntimeReleaseStore();
+		$reclaim_facade                                   = $this->build_facade( $package, $this->archive_provider( resolved_commit: self::COMMIT_A ), $reclaim_store, $this->succeeding_executor(), null, $lock );
+		$expired_preview                                  = $reclaim_facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, 'main', 'nonce' );
+		self::assertFalse( $expired_preview['successful'] );
+		self::assertSame( DeploymentOutcome::CODE_LOCK_UNAVAILABLE, $expired_preview['code'] );
+		self::assertSame( $expired, $this->database->option_rows['auto_updater.lock'] );
+
+		$GLOBALS['ran_booster_admitted_download_fixture'] = $this->plugin_zip( 'example', 'example.php', '1.2.0' );
+		$GLOBALS['ran_booster_admitted_http_responses']   = array( 200, 200 );
+		$reclaim_result                                   = $reclaim_facade->return_to_branch( 'plugin', 'example/example.php', 1, 'nonce' );
+		self::assertTrue( $reclaim_result->successful(), $reclaim_result->code() );
+		self::assertFalse( $lock->is_occupied() );
 		unset( $this->database->option_rows['auto_updater.lock'] );
 
 		// O1: Programmatic 4-arg return_to_branch() runs preview BEFORE acquiring auto_updater.lock, then holds the lock during execution.

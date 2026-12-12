@@ -364,13 +364,13 @@ final class PackageRemovalServiceTest extends TestCase {
 		self::assertFalse( $fixture->plugins->unlinked );
 	}
 
-	public function test_ordinary_removals_and_recovery_never_reclaim_raw_updater_locks(): void {
+	public function test_ordinary_removals_and_recovery_refuse_live_or_malformed_locks_and_reclaim_expired_locks(): void {
 		$previous_database = $GLOBALS['wpdb'] ?? null;
 		$database          = new \RAN\Tests\Deployment\AttemptRepositoryDatabase();
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated database for the actual WordPress updater lock.
 		$GLOBALS['wpdb'] = $database;
 		try {
-			foreach ( array( 'malformed', (string) ( time() - 7200 ), (string) ( time() + 600 ) ) as $held ) {
+			foreach ( array( 'malformed', (string) ( time() + 600 ) ) as $held ) {
 				foreach ( array( 'unlink-plugin', 'unlink-delete-plugin' ) as $action ) {
 					$fixture                                    = $this->fixture();
 					$database->option_rows['auto_updater.lock'] = $held;
@@ -392,12 +392,30 @@ final class PackageRemovalServiceTest extends TestCase {
 				$database->option_rows['auto_updater.lock'] = $held;
 				try {
 					$service->recover( 'plugin', 'example/example.php', $confirmation['adoption_token'], $confirmation['digest'], $confirmation['installed_digest'] );
-					self::fail( 'An occupied raw updater lock admitted legacy recovery.' );
+					self::fail( 'A live or malformed updater lock admitted legacy recovery.' );
 				} catch ( \RuntimeException ) {
 					self::assertSame( $held, $database->option_rows['auto_updater.lock'] );
 					self::assertFalse( $fixture->plugins->unlinked );
 				}
 			}
+
+			// Valid hour-old expired locks are reclaimed cleanly under PU-039's single reclaim rule.
+			$expired                                    = (string) ( time() - 7200 );
+			$fixture                                    = $this->fixture();
+			$database->option_rows['auto_updater.lock'] = $expired;
+			$service                                    = new PackageRemovalService( $fixture->plugins, $fixture->themes, $fixture->gateway, $this->attempts( $database ), new WordPressUpdaterLock() );
+			$result                                     = $service->execute( PackageOperation::from_input( 'unlink-plugin', $this->input() ) );
+			self::assertSame( 'unlinked', $result->status );
+			self::assertTrue( $fixture->plugins->unlinked );
+			self::assertArrayNotHasKey( 'auto_updater.lock', $database->option_rows );
+
+			$fixture                                    = $this->fixture();
+			$service                                    = new PackageRemovalService( $fixture->plugins, $fixture->themes, $fixture->gateway, $this->attempts( $database ), new WordPressUpdaterLock() );
+			$confirmation                               = $service->recovery_confirmation( 'plugin', 'example/example.php' );
+			$database->option_rows['auto_updater.lock'] = $expired;
+			$service->recover( 'plugin', 'example/example.php', $confirmation['adoption_token'], $confirmation['digest'], $confirmation['installed_digest'] );
+			self::assertTrue( $fixture->plugins->unlinked );
+			self::assertArrayNotHasKey( 'auto_updater.lock', $database->option_rows );
 		} finally {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the inherited database after this isolated lock proof.
 			$GLOBALS['wpdb'] = $previous_database;

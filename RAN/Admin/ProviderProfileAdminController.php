@@ -1,4 +1,9 @@
 <?php
+/**
+ * Admin controller for Git provider credential and webhook profile mutations.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -630,7 +635,8 @@ class ProviderProfileAdminController {
 				return $storage_created
 					? __( 'Encrypted storage created.', 'ran-booster' ) . ' ' . $base_message
 					: $base_message;
-			}
+			},
+			owner_operation: 'credential_save'
 		);
 		$saved_credential_id = $saved_id;
 		// The check runs after the save has written and released its locks, so a slow provider cannot hold or undo it.
@@ -915,7 +921,8 @@ class ProviderProfileAdminController {
 				}
 
 				return __( 'No connected packages needed to be swapped. The previous credential was kept.', 'ran-booster' );
-			}
+			},
+			owner_operation: 'credential_swap'
 		);
 	}
 
@@ -1136,7 +1143,8 @@ class ProviderProfileAdminController {
 				}
 
 				return __( 'Repository credential removed.', 'ran-booster' );
-			}
+			},
+			owner_operation: 'credential_delete'
 		);
 	}
 	private function delete_webhook_profile( ProviderCode $provider, ?string $id ): string {

@@ -61,10 +61,21 @@ namespace RAN\Tests\Deployment {
 			return $value;
 		}
 
-		public function get_row( string $query ): mixed {
-			if ( preg_match( "/^SELECT option_value FROM `wp_options` WHERE option_name = '([^']+)'$/", $query ) === 1 ) {
-				$value = $this->get_var( $query );
-				return null === $value ? null : (object) array( 'option_value' => $value );
+		public function get_row( string $query, string $output = 'OBJECT' ): mixed {
+			if ( preg_match( "/^SELECT option_value FROM `wp_options` WHERE option_name = '([^']+)'$/", $query, $matches ) === 1 ) {
+				$this->before_query?->__invoke( $query );
+				$this->queries[] = $query;
+				if ( $this->fail_reads ) {
+					$this->last_error = 'database details must not escape';
+
+					return null;
+				}
+				$name = stripslashes( $matches[1] );
+				if ( ! array_key_exists( $name, $this->option_rows ) ) {
+					return null;
+				}
+				$row = array( 'option_value' => $this->option_rows[ $name ] );
+				return 'ARRAY_A' === $output ? $row : (object) $row;
 			}
 			if ( "SHOW TABLE STATUS WHERE Name = 'wp_ran_booster_activity'" === $query ) {
 				return (object) array(
@@ -384,7 +395,9 @@ namespace RAN\Tests\Deployment {
 				return null;
 			}
 			if ( preg_match( "/FROM `wp_options` WHERE option_name = '([^']+)'/", $query, $matches ) === 1 ) {
-				return $this->option_rows[ stripslashes( $matches[1] ) ] ?? null;
+				// Mirror WordPress wpdb::get_var(), which returns null for an empty-string column value.
+				$value = $this->option_rows[ stripslashes( $matches[1] ) ] ?? null;
+				return '' === $value ? null : $value;
 			}
 
 			return null;

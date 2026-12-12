@@ -4837,9 +4837,15 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 						unset( $query );
 						return 0;
 					}
-					public function get_var( string $query ): string {
+					public function get_var( string $query ): ?string {
 						unset( $query );
-						return $this->lock_value;
+						return '' === $this->lock_value ? null : $this->lock_value;
+					}
+					/** @return array{option_value: string}|object */
+					public function get_row( string $query, string $output = 'OBJECT' ): array|object {
+						unset( $query );
+						$row = array( 'option_value' => $this->lock_value );
+						return 'ARRAY_A' === $output ? $row : (object) $row;
 					}
 				};
 				$tracking        = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );

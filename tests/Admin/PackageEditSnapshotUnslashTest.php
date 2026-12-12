@@ -553,8 +553,8 @@ final class SnapshotUnslashUpdaterLock extends WordPressUpdaterLock {
 	public function __construct() {
 	}
 
-	public function try_acquire_without_reclaim( ?string $operation = null ): string {
-		unset( $operation );
+	public function acquire( string $owner_operation = WordPressUpdaterLock::DEFAULT_OPERATION ): string {
+		unset( $owner_operation );
 
 		return 'snapshot-unslash-lock';
 	}

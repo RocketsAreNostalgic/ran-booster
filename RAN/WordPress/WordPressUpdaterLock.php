@@ -1,4 +1,9 @@
 <?php
+/**
+ * Core ownership wrapper around WordPress's shared `auto_updater.lock` row.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -12,7 +17,8 @@ use RuntimeException;
 use Throwable;
 
 /**
- * Own WordPress's shared package-mutation lock for one synchronous operation.
+ * Own WordPress's shared package-mutation lock under PU-039's single reclaim rule
+ * (token-matched release on confirmation, otherwise hour-old reclaim on valid expired tokens).
  */
 class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 	private const OPTION_NAME   = 'auto_updater.lock';
@@ -80,38 +86,37 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 		}
 	}
 
+	/** @throws DeploymentStorageFailure When option storage cannot be verified. */
 	public function current_token(): ?string {
-		try {
-			return parent::current_token();
-		} catch ( BranchDeploymentLockStorageFailure ) {
-			throw DeploymentStorageFailure::unavailable();
-		}
+		return $this->guard_storage( fn (): ?string => parent::current_token() );
 	}
 
 	/**
-	 * Report whether any auto_updater.lock row is currently present (fresh, expired,
-	 * or malformed) without writing or reclaiming it.
+	 * Report whether `auto_updater.lock` is occupied without writing or reclaiming it.
+	 * Pass `false` to treat valid hour-old rows that `acquire()` would reclaim as non-blocking.
+	 *
+	 * @throws DeploymentStorageFailure When option storage cannot be verified.
 	 */
-	public function is_occupied(): bool {
+	public function is_occupied( bool $include_expired = true ): bool {
 		$holder = $this->read_lock_value( $this->require_options_table() );
-		if ( null !== $holder ) {
-			self::$refused_by = $holder;
-			return true;
+		if ( null === $holder || ( ! $include_expired && $this->is_expired( $holder ) ) ) {
+			return false;
 		}
-
-		return false;
+		self::$refused_by = $holder;
+		return true;
 	}
 
+	/**
+	 * Acquire only an absent row without reclaiming expired tokens (inherited parent contract; Core mutations use `acquire()`).
+	 *
+	 * @throws DeploymentStorageFailure When option storage cannot be verified.
+	 */
 	public function try_acquire_without_reclaim( string $owner_operation = self::DEFAULT_OPERATION ): ?string {
 		self::$refused_by = null;
 		// The read that finds a row present refuses and names its holder; an insert lost to a racing owner names none.
 		$holder = $this->read_lock_value( $this->require_options_table() );
 		if ( null === $holder ) {
-			try {
-				$token = parent::try_acquire_without_reclaim();
-			} catch ( BranchDeploymentLockStorageFailure ) {
-				throw DeploymentStorageFailure::unavailable();
-			}
+			$token = $this->guard_storage( fn (): ?string => parent::try_acquire_without_reclaim() );
 			$token = null === $token ? null : $this->recorded( $token, $owner_operation );
 			if ( null !== $token ) {
 				return $token;
@@ -121,30 +126,28 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 		return null;
 	}
 
+	/**
+	 * Acquire `auto_updater.lock`, reclaiming only valid hour-old rows and recording `$owner_operation`.
+	 *
+	 * @throws DeploymentStorageFailure When option storage cannot be verified.
+	 * @throws RuntimeException         When a live or malformed lock prevents acquisition.
+	 */
 	public function acquire( string $owner_operation = self::DEFAULT_OPERATION ): string {
 		self::$refused_by = null;
 		// A live or malformed row is refused on this read, which names its holder; free and expired rows take the Branch updater's path.
-		$holder  = $this->read_lock_value( $this->require_options_table() );
-		$expired = self::valid_token( $holder ) && ! self::live_token( $holder, $this->now() );
-		if ( null !== $holder && ! $expired ) {
+		$holder = $this->read_lock_value( $this->require_options_table() );
+		if ( null !== $holder && ! $this->is_expired( $holder ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal contention failure without database or request input.
 			throw $this->contention_failure( $holder );
 		}
-		try {
-			$token = parent::acquire();
-		} catch ( BranchDeploymentLockStorageFailure ) {
-			throw DeploymentStorageFailure::unavailable();
-		}
+		$token = $this->guard_storage( fn (): string => parent::acquire() );
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal contention failure without database or request input.
 		return $this->recorded( $token, $owner_operation ) ?? throw $this->contention_failure();
 	}
 
+	/** @throws DeploymentStorageFailure When option storage cannot be verified. */
 	public function release( string $token ): bool {
-		try {
-			$released = parent::release( $token );
-		} catch ( BranchDeploymentLockStorageFailure ) {
-			throw DeploymentStorageFailure::unavailable();
-		}
+		$released = $this->guard_storage( fn (): bool => parent::release( $token ) );
 		if ( $released ) {
 			$this->forget_owner( $token );
 		}
@@ -288,12 +291,29 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 		return $holder;
 	}
 
+	private function is_expired( ?string $holder ): bool {
+		return self::valid_token( $holder ) && ! self::live_token( $holder, $this->now() );
+	}
+
+	/**
+	 * @template T
+	 * @param callable(): T $operation
+	 * @return T
+	 */
+	private function guard_storage( callable $operation ): mixed {
+		try {
+			return $operation();
+		} catch ( BranchDeploymentLockStorageFailure ) {
+			throw DeploymentStorageFailure::unavailable();
+		}
+	}
+
 	private function require_options_table(): string {
 		global $wpdb;
 		if ( ! isset( $wpdb ) || ! is_object( $wpdb ) || ! isset( $wpdb->options ) || ! is_string( $wpdb->options ) || '' === $wpdb->options ) {
 			throw DeploymentStorageFailure::unavailable();
 		}
-		if ( ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'query' ) || ! method_exists( $wpdb, 'get_var' ) ) {
+		if ( ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'query' ) || ! method_exists( $wpdb, 'get_row' ) ) {
 			throw DeploymentStorageFailure::unavailable();
 		}
 		return $wpdb->options;
@@ -301,18 +321,24 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 
 	private function read_lock_value( string $options_table, string $option_name = self::OPTION_NAME ): ?string {
 		global $wpdb;
-		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'get_var' ) ) {
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'get_row' ) ) {
 			throw DeploymentStorageFailure::unavailable();
 		}
 		try {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Authoritative uncached read of auto_updater.lock after contention.
-			$stored = $wpdb->get_var( $wpdb->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', $options_table, $option_name ) );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Authoritative uncached row read distinguishes absent rows from empty malformed values.
+			$row = $wpdb->get_row( $wpdb->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', $options_table, $option_name ), 'ARRAY_A' );
 		} catch ( Throwable ) {
 			throw DeploymentStorageFailure::unavailable();
 		}
 		if ( property_exists( $wpdb, 'last_error' ) && '' !== trim( (string) $wpdb->last_error ) ) {
 			throw DeploymentStorageFailure::unavailable();
 		}
-		return is_string( $stored ) ? $stored : null;
+		if ( null === $row ) {
+			return null;
+		}
+		if ( is_array( $row ) && array_key_exists( 'option_value', $row ) ) {
+			return is_string( $row['option_value'] ) ? $row['option_value'] : '';
+		}
+		throw DeploymentStorageFailure::unavailable();
 	}
 }

@@ -1,4 +1,9 @@
 <?php
+/**
+ * WordPress native release target registration and update-mutation fencing.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -611,7 +616,7 @@ final class ManagedReleaseTargetRegistrar {
 			}
 			// WordPress clears the shared upgrades directory before pre-install runs.
 			try {
-				$outer_lock = $this->updater_lock->acquire();
+				$outer_lock = $this->updater_lock->acquire( 'release_switch' );
 			} catch ( Throwable ) {
 				return $this->native_update_error( 'authority_changed' );
 			}
@@ -707,7 +712,7 @@ final class ManagedReleaseTargetRegistrar {
 					}
 				}
 			} else {
-				$lock_token = $lock->acquire();
+				$lock_token = $lock->acquire( 'native_release_update' );
 			}
 			$guard = self::$chosen_guards[ $key ] ?? null;
 			if ( null !== $guard && ! $guard() ) {

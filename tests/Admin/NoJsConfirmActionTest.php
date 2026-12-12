@@ -1,4 +1,9 @@
 <?php
+/**
+ * Rendered-DOM tests for the no-JS confirmation step view and projection.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Rendered-DOM tests for the Settings secure credential storage view across states.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -57,32 +62,51 @@ final class SettingsStorageViewTest extends TestCase {
 			$xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details/summary//span[@data-ran-booster-storage-status="setup_available" and @data-ran-booster-badge-intent="none" and contains(@class,"is-none-intent") and .="Setup available"])' )
 		);
 
-		// Clean body sequence: primary action -> optional manual disclosure -> learn-more link.
+		// Clean body sequence: primary action -> visible placement guidance -> optional manual disclosure -> learn-more link.
 		$children = $xpath->query( '//div[@id="ran-booster-storage"]/details/div[@data-ran-booster-ui-disclosure-content]/*' );
 		self::assertInstanceOf( \DOMNodeList::class, $children );
-		self::assertCount( 3, $children );
+		self::assertCount( 4, $children );
 
 		$first  = $children->item( 0 );
 		$second = $children->item( 1 );
 		$third  = $children->item( 2 );
+		$fourth = $children->item( 3 );
 		self::assertInstanceOf( \DOMElement::class, $first );
 		self::assertInstanceOf( \DOMElement::class, $second );
 		self::assertInstanceOf( \DOMElement::class, $third );
+		self::assertInstanceOf( \DOMElement::class, $fourth );
 		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOMElement exposes tagName.
 		self::assertSame( 'form', $first->tagName );
 		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOMElement exposes tagName.
-		self::assertSame( 'div', $second->tagName );
+		self::assertSame( 'p', $second->tagName );
 		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOMElement exposes tagName.
-		self::assertSame( 'p', $third->tagName );
+		self::assertSame( 'div', $third->tagName );
+		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOMElement exposes tagName.
+		self::assertSame( 'p', $fourth->tagName );
 
-		// Primary action with popover.
+		// Primary action with non-blocking background popover (zero IDs inside popover).
 		self::assertSame(
 			1.0,
 			$xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details/div[@data-ran-booster-ui-disclosure-content]/form[1][input[@name="ran_booster[action]" and @value="create-secure-storage"]]/button[@type="submit" and .="Set up default storage"])' )
 		);
 		self::assertSame(
 			1.0,
-			$xpath->evaluate( 'count(//div[@id="ran-booster-storage"]//form[1]//div[@data-ran-booster-popover-content]/p[.="' . self::PLACEMENT_GUIDANCE . '"])' )
+			$xpath->evaluate( 'count(//div[@id="ran-booster-storage"]//form[1]//div[@data-ran-booster-popover-content]/p[starts-with(.,"Booster checks a private location")])' )
+		);
+		self::assertSame(
+			0.0,
+			$xpath->evaluate( 'count(//div[@id="ran-booster-storage"]//form[1]//div[@data-ran-booster-popover-content]//*[contains(.,"RAN_BOOSTER_ENCRYPTED_SECRETS_DIR")])' )
+		);
+		self::assertSame(
+			0.0,
+			$xpath->evaluate( 'count(//div[@id="ran-booster-storage"]//div[@data-ran-booster-popover-content]//*[@id])' )
+		);
+
+		// Decision-affecting custom-vhost placement guidance renders once, visibly outside both closed disclosures.
+		self::assertSame( 1, substr_count( $html, self::PLACEMENT_GUIDANCE ) );
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details[@open]/div[@data-ran-booster-ui-disclosure-content]/p[@class="description" and @data-ran-booster-storage-placement-guidance and .="' . self::PLACEMENT_GUIDANCE . '" and not(ancestor::details[not(@open)])])' )
 		);
 
 		// Optional manual route: closed Custom setup instructions disclosure carrying privacy guidance and copy-paste snippets.
@@ -95,8 +119,8 @@ final class SettingsStorageViewTest extends TestCase {
 			$xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure="settings-storage"]/details/div[@data-ran-booster-ui-disclosure-content]/p[@class="description" and contains(.,"When you configure credential storage yourself, you are responsible for keeping it private.")])' )
 		);
 		self::assertSame(
-			1.0,
-			$xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure="settings-storage"]/details/div[@data-ran-booster-ui-disclosure-content]/p[@data-ran-booster-storage-placement-guidance and .="' . self::PLACEMENT_GUIDANCE . '"])' )
+			0.0,
+			$xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure="settings-storage"]/details/div[@data-ran-booster-ui-disclosure-content]/p[@data-ran-booster-storage-placement-guidance])' )
 		);
 		self::assertStringContainsString( 'define( &#039;RAN_BOOSTER_ENCRYPTED_SECRETS_DIR&#039;, &#039;/private/.ran-booster/0123456789abcdef&#039; );', $html );
 		self::assertStringContainsString( 'aria-label="Copy WP-CLI command"', $html );

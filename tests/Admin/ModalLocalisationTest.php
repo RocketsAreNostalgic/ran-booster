@@ -1,4 +1,9 @@
 <?php
+/**
+ * Localisation tests for server-rendered provider modal copy.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 

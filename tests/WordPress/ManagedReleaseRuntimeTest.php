@@ -6155,6 +6155,77 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		} finally {
 			unset( $GLOBALS['ran_booster_cooldown_transients'] );
 		}
+
+		// Plain legacy provider exceptions (e.g., locked GitHub provider RuntimeException with HTTP status code 502/503)
+		// preserve closed ProviderFailure reasons across managed list, inspect, and branch preflight without synthesizing cooldowns.
+		$GLOBALS['ran_booster_cooldown_transients'] = array();
+		try {
+			foreach ( array(
+				401 => 'credential_rejected',
+				403 => 'permission_denied',
+				404 => 'repository_not_found_or_no_access',
+				502 => 'http_5xx',
+				503 => 'http_5xx',
+			) as $status_code => $expected_reason ) {
+				$rejection->throwable = new \RuntimeException( 'Upstream failed', $status_code );
+
+				$listed = $operations->list_candidates( 'plugin', 'example/example.php', 1, 'stable', $list_nonce );
+				self::assertSame( 'unable_to_check', $listed['code'], (string) $status_code );
+				self::assertSame( array( 'provider_failure' => $expected_reason ), $listed['data'], (string) $status_code );
+				self::assertSame( $expected_reason, $facade->lookup_provider_failure(), (string) $status_code );
+				self::assertNull( $facade->lookup_rate_limit(), (string) $status_code );
+				self::assertNull( $facade->anonymous_rate_limit_provider(), (string) $status_code );
+				self::assertSame( array(), $GLOBALS['ran_booster_cooldown_transients'], (string) $status_code );
+
+				$inspected = $operations->inspect( 'plugin', 'example/example.php', 1, '103', 'v2.0.0', 'stable', $nonce, $nonce );
+				self::assertSame( 'unable_to_check', $inspected['code'], (string) $status_code );
+				self::assertSame( array( 'provider_failure' => $expected_reason ), $inspected['data'], (string) $status_code );
+				self::assertSame( $expected_reason, $facade->lookup_provider_failure(), (string) $status_code );
+				self::assertNull( $facade->lookup_rate_limit(), (string) $status_code );
+				self::assertNull( $facade->anonymous_rate_limit_provider(), (string) $status_code );
+				self::assertSame( array(), $GLOBALS['ran_booster_cooldown_transients'], (string) $status_code );
+
+				$legacy_preflight = $branch_facade->preflight( 'plugin', 'example/example.php', 2, 'stable', $preflight_nonce );
+				self::assertNotNull( $legacy_preflight, (string) $status_code );
+				self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $legacy_preflight->code(), (string) $status_code );
+				self::assertSame( $expected_reason, $legacy_preflight->reason_code(), (string) $status_code );
+				self::assertSame( $expected_reason, $branch_facade->lookup_provider_failure(), (string) $status_code );
+				self::assertNull( $branch_facade->lookup_rate_limit(), (string) $status_code );
+				self::assertNull( $branch_facade->anonymous_rate_limit_provider(), (string) $status_code );
+				self::assertSame( array(), $GLOBALS['ran_booster_cooldown_transients'], (string) $status_code );
+			}
+
+			// Plain legacy 429 RuntimeException classifies as rate_limited without inventing a cooldown timestamp.
+			$rejection->throwable = new \RuntimeException( 'Rate limited', 429 );
+			$listed_429           = $operations->list_candidates( 'plugin', 'example/example.php', 1, 'stable', $list_nonce );
+			self::assertSame( 'unable_to_check', $listed_429['code'] );
+			self::assertSame( 'rate_limited', $listed_429['data']['provider_failure'] ?? null );
+			self::assertSame( 'rate_limited', $listed_429['data']['rejection_reason'] ?? null );
+			self::assertSame( 'gh', $listed_429['data']['rate_limited_provider'] ?? null );
+			$rate_limit_429 = $listed_429['data']['rate_limit'] ?? null;
+			self::assertIsArray( $rate_limit_429 );
+			self::assertNull( $rate_limit_429['retry_at'] );
+			self::assertSame( array(), $GLOBALS['ran_booster_cooldown_transients'] );
+
+			// Unrecognized plain RuntimeException (code 0) is never misclassified as a provider failure.
+			$rejection->throwable = new \RuntimeException( 'Unexpected internal error', 0 );
+			$listed_unrecognized  = $operations->list_candidates( 'plugin', 'example/example.php', 1, 'stable', $list_nonce );
+			self::assertSame( 'unable_to_check', $listed_unrecognized['code'] );
+			self::assertSame( array(), $listed_unrecognized['data'] );
+			self::assertNull( $facade->lookup_provider_failure() );
+
+			$inspected_unrecognized = $operations->inspect( 'plugin', 'example/example.php', 1, '103', 'v2.0.0', 'stable', $nonce, $nonce );
+			self::assertSame( 'unable_to_check', $inspected_unrecognized['code'] );
+			self::assertSame( array(), $inspected_unrecognized['data'] );
+			self::assertNull( $facade->lookup_provider_failure() );
+
+			$preflight_unrecognized = $branch_facade->preflight( 'plugin', 'example/example.php', 2, 'stable', $preflight_nonce );
+			self::assertNotNull( $preflight_unrecognized );
+			self::assertSame( 'provider_unavailable', $preflight_unrecognized->reason_code() );
+			self::assertNull( $branch_facade->lookup_provider_failure() );
+		} finally {
+			unset( $GLOBALS['ran_booster_cooldown_transients'] );
+		}
 	}
 
 	public function test_native_download_and_mutation_fence_catches_log_secret_free_exceptions(): void {

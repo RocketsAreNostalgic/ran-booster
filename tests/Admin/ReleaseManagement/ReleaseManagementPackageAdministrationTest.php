@@ -3374,7 +3374,8 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			'no package ZIP'                   => array( 'package_asset_missing', 'v0.4.0', 'Release v0.4.0 has no .zip package asset.', 'Attach exactly one .zip package to the release, then use Check releases.', 'release_unavailable' ),
 			'more than one package ZIP'        => array( 'package_asset_ambiguous', 'v0.4.0', 'Release v0.4.0 has more than one .zip package asset.', 'Keep exactly one .zip package on the release, then use Check releases.', 'release_unavailable' ),
 			'one ZIP, cause inside it'         => array( 'release_incompatible', 'v0.4.0', 'does not have exactly one package ZIP, or its header or Update URI does not match.', 'exactly one package ZIP asset', 'release_unavailable' ),
-			'ZIP named without its tag'        => array( 'package_asset_missing', '', 'does not have exactly one package ZIP, or its header or Update URI does not match.', 'Make sure the release has exactly one package ZIP asset', 'release_unavailable' ),
+			'ZIP missing without its tag'      => array( 'package_asset_missing', '', 'The published release has no .zip package asset.', 'Attach exactly one .zip package to the release, then use Check releases.', 'release_unavailable' ),
+			'ZIP ambiguous without its tag'    => array( 'package_asset_ambiguous', '', 'The published release has more than one .zip package asset.', 'Keep exactly one .zip package on the release, then use Check releases.', 'release_unavailable' ),
 			'folder or main file mismatch'     => array( 'release_identity_mismatch', 'wrong-dir/wrong.php', 'The ZIP’s folder or main file (wrong-dir/wrong.php) does not match this package.', 'Publish a ZIP whose folder and main file name match this package, then use Check releases.', 'invalid_release_assets' ),
 			'identity mismatch without a name' => array( 'release_identity_mismatch', '', 'The published release assets could not be validated.', 'Review the release, repository access', 'invalid_release_assets' ),
 			'no reason (source guard)'         => array( '', '', 'Booster could not confirm an eligible published release for this track.', 'make sure it has one package ZIP', 'release_unavailable' ),
@@ -6706,9 +6707,78 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		}
 	}
 
+	public function test_managed_switch_chooser_signed_redirect_renders_structured_rate_limit_time_notice(): void {
+		$retry_at = time() + 180;
+		$iso_time = gmdate( 'Y-m-d\TH:i:s\Z', $retry_at );
+		$cases    = array(
+			'credentialed rate limit'          => array(
+				'anonymous_provider' => null,
+				'rate_limit'         => array(
+					'provider' => 'GitHub',
+					'retry_at' => $retry_at,
+				),
+				'expected_attr'      => 'data-ran-booster-rate-limit="GitHub"',
+				'expected_text'      => 'GitHub is limiting lookups from this site. Try again in about',
+				'expect_suffix'      => false,
+			),
+			'anonymous rate limit'             => array(
+				'anonymous_provider' => 'gh',
+				'rate_limit'         => array(
+					'provider' => 'GitHub',
+					'retry_at' => $retry_at,
+				),
+				'expected_attr'      => 'data-ran-booster-rate-limit="GitHub"',
+				'expected_text'      => 'GitHub is limiting lookups from this site. Try again in about',
+				'expect_suffix'      => true,
+			),
+			'unsafe provider label is bounded' => array(
+				'anonymous_provider' => null,
+				'rate_limit'         => array(
+					'provider' => 'GitHub <script>alert(1)</script>',
+					'retry_at' => $retry_at,
+				),
+				'expected_attr'      => 'data-ran-booster-rate-limit=""',
+				'expected_text'      => 'The Git provider is limiting lookups from this site. Try again in about',
+				'expect_suffix'      => false,
+			),
+		);
+
+		foreach ( $cases as $label => $case ) {
+			$tracking                                = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
+			$tracking->lookup_rate_limited           = true;
+			$tracking->lookup_rate_limit             = $case['rate_limit'];
+			$tracking->anonymous_rate_limit_provider = $case['anonymous_provider'];
+			$controls                                = ReleaseManagementFixture::controls( $tracking );
+
+			$redirect        = $controls->process_admin_post_request( 'enable', $this->request( 'enable' ) );
+			$_GET            = $this->query_of( $redirect );
+			$_GET['page']    = 'ran-booster-plugins';
+			$_GET['package'] = 'example/example.php';
+			$package         = new PackageProjection( 'branch' );
+			try {
+				ob_start();
+				$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
+				$html = (string) ob_get_clean();
+			} finally {
+				$_GET = array();
+			}
+
+			self::assertStringContainsString( 'ran-wp-ui-notice', $html, $label );
+			self::assertStringContainsString( '<time datetime="' . $iso_time . '" ' . $case['expected_attr'] . '>', $html, $label );
+			self::assertStringContainsString( $case['expected_text'], $html, $label );
+			self::assertStringNotContainsString( '<script>', $html, $label );
+			self::assertSame(
+				$case['expect_suffix'],
+				str_contains( $html, 'Or choose a dedicated lookup credential in provider settings.' ),
+				$label
+			);
+		}
+	}
+
 	public function test_release_unavailable_display_renders_specific_copy_for_all_20_github_rejection_reasons(): void {
 		$display  = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
 		$fallback = 'Booster could not confirm an eligible published release for this track.';
+		$generic  = 'A published release was found, but it does not have exactly one package ZIP, or its header or Update URI does not match.';
 		$reasons  = array(
 			'digest_missing',
 			'download_digest_mismatch',
@@ -6733,10 +6803,37 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		);
 
 		self::assertCount( 20, $reasons );
+		$tagless_messages = array();
 		foreach ( $reasons as $reason ) {
-			$message = $display->preflight_failure_message( 'release_unavailable', $reason, 'v2.0.0' );
-			self::assertNotSame( $fallback, $message, $reason );
-			self::assertNotSame( 'Published release status needs attention.', $message, $reason );
+			$with_tag    = $display->preflight_failure_message( 'release_unavailable', $reason, 'v2.0.0' );
+			$without_tag = $display->preflight_failure_message( 'release_unavailable', $reason, '' );
+			$modes       = array(
+				'with_tag'    => $with_tag,
+				'without_tag' => $without_tag,
+			);
+			foreach ( $modes as $mode => $message ) {
+				self::assertNotSame( $fallback, $message, $reason . ' (' . $mode . ')' );
+				self::assertNotSame( $generic, $message, $reason . ' (' . $mode . ')' );
+				self::assertNotSame( 'Published release status needs attention.', $message, $reason . ' (' . $mode . ')' );
+			}
+			$tagless_messages[ $reason ] = $without_tag;
+
+			ob_start();
+			$display->render_operation_notice( 'release_unavailable', false, 'plugin', 'example/example.php', 'stable', null, $reason, '' );
+			$notice_html = (string) ob_get_clean();
+			self::assertStringContainsString( esc_html( $without_tag ), $notice_html, $reason );
+			self::assertStringNotContainsString( 'Publish a release for the selected Stable or Preview track', $notice_html, $reason . ' generic action' );
+			self::assertStringNotContainsString( 'Make sure the release has exactly one package ZIP asset, and that its plugin or theme header', $notice_html, $reason . ' collapsed compatibility action' );
 		}
+
+		// All 20 rejection reasons produce distinct tagless messages (no unrelated fixes collapsed together).
+		self::assertCount( 20, array_unique( $tagless_messages ) );
+		self::assertSame( 'The published release has no .zip package asset.', $tagless_messages['package_asset_missing'] ?? null );
+		self::assertSame( 'The published release has more than one .zip package asset.', $tagless_messages['package_asset_ambiguous'] ?? null );
+		self::assertSame( 'The published package is missing its WordPress version header.', $tagless_messages['package_header_missing'] ?? null );
+		self::assertSame( 'The published package has an invalid WordPress version header.', $tagless_messages['package_header_invalid'] ?? null );
+		self::assertSame( 'The published ZIP contains more than one possible WordPress package header.', $tagless_messages['package_header_ambiguous'] ?? null );
+		self::assertSame( 'Release version mismatch — check published releases.', $tagless_messages['release_version_mismatch'] ?? null );
+		self::assertSame( 'The published release tag does not contain a valid package version.', $tagless_messages['release_version_invalid'] ?? null );
 	}
 }

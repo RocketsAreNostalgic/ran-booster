@@ -209,11 +209,23 @@ const managedInspectionRejectionMessage = (reason, responseCode = '') => {
 				'ran-booster'
 			);
 		case 'package_header_missing':
+			return __(
+				'The published package is missing its WordPress version header.',
+				'ran-booster'
+			);
 		case 'package_header_invalid':
+			return __(
+				'The published package has an invalid WordPress version header.',
+				'ran-booster'
+			);
 		case 'package_header_ambiguous':
+			return __(
+				'The published ZIP contains more than one possible WordPress package header.',
+				'ran-booster'
+			);
 		case 'release_version_mismatch':
 			return __(
-				'The release ZIP has no matching package version header.',
+				'The release ZIP version does not match the release tag.',
 				'ran-booster'
 			);
 		case 'release_version_invalid':
@@ -242,17 +254,33 @@ const managedInspectionRejectionMessage = (reason, responseCode = '') => {
 				'ran-booster'
 			);
 		case 'package_archive_size_invalid':
+			return __(
+				'The published ZIP has an invalid uncompressed size.',
+				'ran-booster'
+			);
 		case 'package_archive_too_large':
 			return __(
-				'The published ZIP has an invalid or excessive uncompressed size.',
+				'The published ZIP exceeds the maximum allowed size.',
 				'ran-booster'
 			);
 		case 'package_archive_path_unsafe':
+			return __(
+				'The published ZIP contains an unsafe file path.',
+				'ran-booster'
+			);
 		case 'package_archive_path_duplicate':
+			return __(
+				'The published ZIP contains duplicate file paths.',
+				'ran-booster'
+			);
 		case 'package_archive_root_invalid':
+			return __(
+				'The published ZIP does not have a single top-level package folder.',
+				'ran-booster'
+			);
 		case 'package_archive_entry_limit':
 			return __(
-				'The published ZIP has an unsafe or unsupported archive structure.',
+				'The published ZIP exceeds the maximum allowed number of files.',
 				'ran-booster'
 			);
 		default:
@@ -8660,18 +8688,38 @@ function initializeCreateReleaseWorkflow() {
 				);
 				break;
 			case 'package_archive_size_invalid':
+				detail = wp.i18n.__(
+					'The published ZIP has an invalid uncompressed size.',
+					'ran-booster'
+				);
+				break;
 			case 'package_archive_too_large':
 				detail = wp.i18n.__(
-					'The published ZIP has an invalid or excessive uncompressed size.',
+					'The published ZIP exceeds the maximum allowed size.',
 					'ran-booster'
 				);
 				break;
 			case 'package_archive_path_unsafe':
+				detail = wp.i18n.__(
+					'The published ZIP contains an unsafe file path.',
+					'ran-booster'
+				);
+				break;
 			case 'package_archive_path_duplicate':
+				detail = wp.i18n.__(
+					'The published ZIP contains duplicate file paths.',
+					'ran-booster'
+				);
+				break;
 			case 'package_archive_root_invalid':
+				detail = wp.i18n.__(
+					'The published ZIP does not have a single top-level package folder.',
+					'ran-booster'
+				);
+				break;
 			case 'package_archive_entry_limit':
 				detail = wp.i18n.__(
-					'The published ZIP has an unsafe or unsupported archive structure.',
+					'The published ZIP exceeds the maximum allowed number of files.',
 					'ran-booster'
 				);
 				break;

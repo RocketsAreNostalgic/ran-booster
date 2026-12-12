@@ -482,8 +482,30 @@ final class ReleaseManagementControls {
 						$chooser = $this->switch_choices( $type, $status->identifier(), $status->source_revision(), $result['channel'], $status, $nonces['enable'] );
 						if ( $chooser['successful'] ) {
 							$switch_confirmation = $chooser['data'];
+						} elseif ( in_array( $chooser['code'], array( 'rate_limited', 'lookup_rate_limited' ), true ) ) {
+							$operation_notice_html = $this->capture_operation_notice(
+								$chooser['code'],
+								false,
+								$type,
+								$result['identifier'],
+								$result['channel'],
+								$status,
+								'rate_limited',
+								$this->rate_limit_detail( $chooser['data']['rate_limit'] ?? null ),
+								provider_code: $package_provider_code
+							);
 						} else {
-							$operation_notice_html = esc_html( $chooser['data']['message'] );
+							$operation_notice_html = $this->capture_operation_notice(
+								$chooser['code'],
+								false,
+								$type,
+								$result['identifier'],
+								$result['channel'],
+								$status,
+								is_string( $chooser['data']['reason'] ?? null ) ? $chooser['data']['reason'] : '',
+								is_string( $chooser['data']['detail'] ?? null ) ? $chooser['data']['detail'] : '',
+								provider_code: $package_provider_code
+							);
 						}
 					}
 				}
@@ -515,7 +537,16 @@ final class ReleaseManagementControls {
 						if ( $preview['successful'] ) {
 							$return_confirmation = $preview['data'];
 						} else {
-							$return_notice_html = $this->capture_operation_notice( $preview['code'], false, $type, $result['identifier'], provider_code: $package_provider_code );
+							$is_rate_limit      = in_array( $preview['code'], array( 'rate_limited', 'lookup_rate_limited' ), true );
+							$return_notice_html = $this->capture_operation_notice(
+								$preview['code'],
+								false,
+								$type,
+								$result['identifier'],
+								reason: $is_rate_limit ? 'rate_limited' : '',
+								detail: $is_rate_limit ? $this->rate_limit_detail( $preview['data']['rate_limit'] ?? null ) : '',
+								provider_code: $package_provider_code
+							);
 						}
 					}
 				}
@@ -2488,16 +2519,9 @@ final class ReleaseManagementControls {
 				if ( '' === ( $outcome['reason'] ?? '' ) ) {
 					$outcome['reason'] = 'rate_limited';
 				}
-				$retry_at       = $rate_limit['retry_at'] ?? null;
-				$provider_label = is_string( $rate_limit['provider'] ?? null ) ? trim( $rate_limit['provider'] ) : '';
-				$safe_label     = '' !== $provider_label && ReleaseTrackingPreflight::detail( $provider_label ) === $provider_label ? $provider_label : '';
-				if ( is_int( $retry_at ) && $retry_at > 0 ) {
-					$candidate_detail  = '' !== $safe_label ? $retry_at . ':' . $safe_label : (string) $retry_at;
-					$outcome['detail'] = ReleaseTrackingPreflight::detail( $candidate_detail ) === $candidate_detail
-						? $candidate_detail
-						: (string) $retry_at;
-				} elseif ( '' !== $safe_label ) {
-					$outcome['detail'] = ':' . $safe_label;
+				$rate_limit_detail = $this->rate_limit_detail( $rate_limit );
+				if ( '' !== $rate_limit_detail ) {
+					$outcome['detail'] = $rate_limit_detail;
 				}
 			}
 
@@ -2561,6 +2585,25 @@ final class ReleaseManagementControls {
 		};
 
 		return $outcome;
+	}
+
+	/** Pack structured rate-limit facts into the bounded detail token shared with ReleaseManagementDisplay. */
+	private function rate_limit_detail( mixed $rate_limit ): string {
+		if ( ! is_array( $rate_limit ) ) {
+			return '';
+		}
+		$retry_at       = $rate_limit['retry_at'] ?? null;
+		$provider_label = is_string( $rate_limit['provider'] ?? null ) ? trim( $rate_limit['provider'] ) : '';
+		$safe_label     = '' !== $provider_label && ReleaseTrackingPreflight::detail( $provider_label ) === $provider_label ? $provider_label : '';
+		if ( is_int( $retry_at ) && $retry_at > 0 ) {
+			$candidate_detail = '' !== $safe_label ? $retry_at . ':' . $safe_label : (string) $retry_at;
+
+			return ReleaseTrackingPreflight::detail( $candidate_detail ) === $candidate_detail
+				? $candidate_detail
+				: (string) $retry_at;
+		}
+
+		return '' !== $safe_label ? ':' . $safe_label : '';
 	}
 
 	/**

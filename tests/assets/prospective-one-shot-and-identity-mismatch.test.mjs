@@ -1053,13 +1053,13 @@ test('Review release renders specific copy for all 20 concrete GitHub rejection 
 		package_type_mismatch:
 			'The release ZIP holds the other package type: a theme instead of a plugin, or a plugin instead of a theme.',
 		package_header_missing:
-			'The release ZIP has no matching package version header.',
+			'The published package is missing its WordPress version header.',
 		package_header_invalid:
-			'The release ZIP has no matching package version header.',
+			'The published package has an invalid WordPress version header.',
 		package_header_ambiguous:
-			'The release ZIP has no matching package version header.',
+			'The published ZIP contains more than one possible WordPress package header.',
 		release_version_mismatch:
-			'The release ZIP has no matching package version header.',
+			'The release ZIP version does not match the release tag.',
 		release_version_invalid:
 			'The published release tag does not contain a valid package version.',
 		package_update_uri_missing:
@@ -1071,20 +1071,25 @@ test('Review release renders specific copy for all 20 concrete GitHub rejection 
 		package_archive_unreadable:
 			'The published release archive could not be inspected.',
 		package_archive_size_invalid:
-			'The published ZIP has an invalid or excessive uncompressed size.',
+			'The published ZIP has an invalid uncompressed size.',
 		package_archive_too_large:
-			'The published ZIP has an invalid or excessive uncompressed size.',
+			'The published ZIP exceeds the maximum allowed size.',
 		package_archive_path_unsafe:
-			'The published ZIP has an unsafe or unsupported archive structure.',
+			'The published ZIP contains an unsafe file path.',
 		package_archive_path_duplicate:
-			'The published ZIP has an unsafe or unsupported archive structure.',
+			'The published ZIP contains duplicate file paths.',
 		package_archive_root_invalid:
-			'The published ZIP has an unsafe or unsupported archive structure.',
+			'The published ZIP does not have a single top-level package folder.',
 		package_archive_entry_limit:
-			'The published ZIP has an unsafe or unsupported archive structure.',
+			'The published ZIP exceeds the maximum allowed number of files.',
 	};
 
 	assert.equal(Object.keys(expectedRejections).length, 20);
+	assert.equal(
+		new Set(Object.values(expectedRejections)).size,
+		20,
+		'Every concrete rejection reason must map to its own distinct operator sentence'
+	);
 	for (const [reason, expected] of Object.entries(expectedRejections)) {
 		const { nodes, dialogs } = createManagedReviewHarness({
 			successful: false,

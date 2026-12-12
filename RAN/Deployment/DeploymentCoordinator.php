@@ -1,4 +1,9 @@
 <?php
+/**
+ * Coordinates manual and webhook deployment admission, execution, and worker wakeup.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -49,6 +54,8 @@ class DeploymentCoordinator {
 	private RepositorySourceGuard $source_guard;
 
 	private bool $last_manual_attempt_admitted = false;
+
+	private bool $last_webhook_admission_committed = false;
 
 	public function __construct(
 		private DeploymentAttemptRepository $attempts,
@@ -112,6 +119,11 @@ class DeploymentCoordinator {
 	/** Whether the most recent execute_manual() call durably admitted an attempt before returning or throwing. */
 	public function last_manual_attempt_admitted(): bool {
 		return $this->last_manual_attempt_admitted;
+	}
+
+	/** Whether the most recent accept_webhook() call attempted or completed durable admission COMMIT before returning or throwing. */
+	public function last_webhook_admission_committed(): bool {
+		return $this->last_webhook_admission_committed;
 	}
 
 	/**
@@ -240,8 +252,10 @@ class DeploymentCoordinator {
 	/**
 	 * @param list<PushEvent> $events
 	 * @return array{status: string, correlation_id: string, accepted_targets: int, runner_status: string}
+	 * @throws DeploymentStorageFailure When durable webhook admission fails or encounters a delivery conflict.
 	 */
 	public function accept_webhook( array $events, string $authenticated_body_digest ): array {
+		$this->last_webhook_admission_committed = false;
 		PackageMutationGuard::assert_webhook_dispatch_allowed();
 		if ( array() === $events || preg_match( '/^[a-f0-9]{64}$/D', $authenticated_body_digest ) !== 1 ) {
 			throw new RuntimeException( 'The authenticated webhook delivery is invalid.' );
@@ -285,14 +299,22 @@ class DeploymentCoordinator {
 		}
 		PackageMutationGuard::assert_deployment_target_count( count( $targets ) );
 		if ( array() === $targets ) {
-			$this->attempts->admit_webhook_batch( $provider, $delivery_id, $authenticated_body_digest, array() );
+			try {
+				$this->attempts->admit_webhook_batch( $provider, $delivery_id, $authenticated_body_digest, array() );
+			} finally {
+				$this->last_webhook_admission_committed = $this->attempts->last_webhook_admission_commit_attempted();
+			}
 			foreach ( $unmatched as list( $event, $reason ) ) {
 				BoosterLogger::capture_webhook( $reason );
 				$this->attempts->record_unmatched_push( $provider, $event->repository, $event->provider_repository_id, $reason );
 			}
 			return $this->admission( 'accepted', substr( hash( 'sha256', $provider . "\0" . $delivery_id ), 0, 32 ), 0, 'not_required' );
 		}
-		$attempts = $this->attempts->admit_webhook_batch( $provider, $delivery_id, $authenticated_body_digest, array_values( $targets ) );
+		try {
+			$attempts = $this->attempts->admit_webhook_batch( $provider, $delivery_id, $authenticated_body_digest, array_values( $targets ) );
+		} finally {
+			$this->last_webhook_admission_committed = $this->attempts->last_webhook_admission_commit_attempted();
+		}
 		if ( array() === $attempts ) {
 			return $this->admission( 'duplicate', substr( hash( 'sha256', $provider . "\0" . $delivery_id ), 0, 32 ), 0, 'not_required' );
 		}

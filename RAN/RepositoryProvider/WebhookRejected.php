@@ -1,4 +1,9 @@
 <?php
+/**
+ * Bounded webhook rejection exception carrying safe status and closed Core intake reason.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -6,6 +11,7 @@ namespace RAN\RepositoryProvider;
 
 use RuntimeException;
 
+/** Rejects an inbound webhook with a bounded HTTP status and optional closed Core intake reason. */
 final class WebhookRejected extends RuntimeException {
 
 	/** Core-owned observations; separate from the frozen ProviderFailure vocabulary. */
@@ -22,9 +28,12 @@ final class WebhookRejected extends RuntimeException {
 		'rejected',
 		'ignored',
 		'probe_verified',
+		'verification_scheme_unsupported',
 		'signature_missing',
 		'signature_malformed',
 		'signature_mismatch',
+		'timestamp_expired',
+		'delivery_replayed',
 		'secret_store_unavailable',
 		'profiles_missing',
 		'profile_invalid',

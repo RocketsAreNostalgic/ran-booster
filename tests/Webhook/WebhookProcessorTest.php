@@ -2,7 +2,7 @@
 /**
  * Unit tests for inbound webhook intake, authentication, and log/warning isolation.
  *
- * @package RAN\Booster
+ * @package RAN\Booster\Tests
  */
 
 declare(strict_types=1);
@@ -27,6 +27,7 @@ use RAN\RepositoryProvider\WebhookEnvelope;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\RepositoryProvider\WebhookRejected;
 use RAN\RepositoryProvider\WebhookRequest;
+use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
@@ -34,6 +35,7 @@ use RAN\Webhook\WebhookProcessor;
 use RAN\Webhook\SignedWebhookVerifier;
 use RuntimeException;
 use RAN\Tests\RepositoryProvider\Support\EmptyAuthenticatedWebhookDeliveryEvidenceReader;
+use RAN\Tests\Support\OptionsLeaseDatabase;
 use Throwable;
 
 
@@ -1801,6 +1803,604 @@ final class WebhookProcessorTest extends TestCase {
 			'X-Hub-Signature-256' => 'sha256=' . hash_hmac( 'sha256', $body, $secret ),
 		);
 	}
+
+	public function test_standard_webhooks_processor_keeps_failures_indistinguishable_and_prevents_replay_poisoning(): void {
+		$this->with_replay_database(
+			function ( OptionsLeaseDatabase $database ): void {
+				$now          = 1700000000;
+				$secret       = $this->standard_webhook_secret( 'processor-standard-webhook-key32' );
+				$wrong_secret = $this->standard_webhook_secret( 'processor-standard-wrong-key0032' );
+				$body         = '{"object_kind":"push"}';
+				$webhook_id   = 'msg_processor_01';
+
+				$standard_policy = $this->scheme_policy( 'gh', WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS );
+				$normalizer_runs = 0;
+				$provider        = $this->standard_webhook_provider( $standard_policy, $normalizer_runs );
+				$secrets         = $this->standard_webhook_secrets( $secret );
+				$spy             = new WebhookProcessorCoordinatorSpy();
+				$processor       = new WebhookProcessor(
+					new ProviderRegistry( array( $provider ) ),
+					new WebhookProcessorCoordinator( null, $spy ),
+					new SignedWebhookVerifier( $secrets, static fn (): int => $now )
+				);
+
+				// 1. Unauthenticated (wrong signature) request with webhook_id fails with 401 and must NOT poison webhook_id.
+				$wrong = $processor->handle(
+					'gh',
+					$this->request(
+						$body,
+						array(
+							'webhook-id'        => $webhook_id,
+							'webhook-timestamp' => (string) $now,
+							'webhook-signature' => $this->standard_webhook_signature( $webhook_id, (string) $now, $body, $wrong_secret ),
+						)
+					)
+				);
+				// 2. Expired timestamp fails identically without poisoning webhook_id.
+				$expired_ts = (string) ( $now - 301 );
+				$expired    = $processor->handle(
+					'gh',
+					$this->request(
+						$body,
+						array(
+							'webhook-id'        => $webhook_id,
+							'webhook-timestamp' => $expired_ts,
+							'webhook-signature' => $this->standard_webhook_signature( $webhook_id, $expired_ts, $body, $secret ),
+						)
+					)
+				);
+				// 3. Missing header fails identically.
+				$missing = $processor->handle(
+					'gh',
+					$this->request(
+						$body,
+						array(
+							'webhook-id'        => $webhook_id,
+							'webhook-timestamp' => (string) $now,
+						)
+					)
+				);
+
+				self::assertSame( 0, $normalizer_runs );
+				self::assertSame( 0, $spy->calls );
+				self::assertSame( array(), $database->rows );
+
+				// 4. Genuine signed delivery with the SAME webhook_id succeeds because unauthenticated attempts did not poison it.
+				$valid_headers = array(
+					'webhook-id'        => $webhook_id,
+					'webhook-timestamp' => (string) $now,
+					'webhook-signature' => $this->standard_webhook_signature( $webhook_id, (string) $now, $body, $secret ),
+				);
+				$accepted      = $processor->handle( 'gh', $this->request( $body, $valid_headers ) );
+				self::assertSame( 202, $accepted->get_status() );
+				self::assertSame( 1, $normalizer_runs );
+				self::assertSame( 1, $spy->calls );
+
+				// 5. Replaying the valid signed delivery fails with the exact same indistinguishable 401 response.
+				$replayed = $processor->handle( 'gh', $this->request( $body, $valid_headers ) );
+				self::assertSame( 1, $normalizer_runs );
+				self::assertSame( 1, $spy->calls );
+
+				// 6. Provider declaring an unsupported scheme fails with the exact same indistinguishable 401 response.
+				$unsupported_processor = new WebhookProcessor(
+					new ProviderRegistry(
+						array(
+							new WebhookProcessorProvider(
+								static fn (): WebhookEnvelope => WebhookEnvelope::probe(),
+								$this->scheme_policy( 'gh', 'shared-token' )
+							),
+						)
+					),
+					new WebhookProcessorCoordinator( null, $spy ),
+					new SignedWebhookVerifier( $secrets, static fn (): int => $now )
+				);
+				$unsupported           = $unsupported_processor->handle( 'gh', $this->request( $body, $valid_headers ) );
+
+				foreach ( array( $wrong, $expired, $missing, $replayed, $unsupported ) as $rejected_response ) {
+					self::assertSame( 401, $rejected_response->get_status() );
+					self::assertSame( array( 'message' => 'Webhook authentication failed.' ), $rejected_response->get_data() );
+				}
+			}
+		);
+	}
+
+	public function test_standard_webhooks_pre_admission_retryable_failures_release_claim_for_retry(): void {
+		$this->with_replay_database(
+			function ( OptionsLeaseDatabase $database ): void {
+				$now      = 1700000000;
+				$secret   = $this->standard_webhook_secret( 'processor-retry-release-key-0032' );
+				$body     = '{"object_kind":"push"}';
+				$policy   = $this->scheme_policy( 'gh', WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS );
+				$secrets  = $this->standard_webhook_secrets( $secret );
+				$verifier = new SignedWebhookVerifier( $secrets, static fn (): int => $now );
+
+				$cases = array(
+					'capacity_exhausted'   => array( DeploymentStorageFailure::capacity_exhausted(), 503 ),
+					'unsupported_database' => array( DeploymentStorageFailure::unsupported_database(), 503 ),
+					'storage_unavailable'  => array( DeploymentStorageFailure::unavailable(), 500 ),
+					'unexpected_throw'     => array( new RuntimeException( 'transient intake failure' ), 500 ),
+				);
+
+				foreach ( $cases as $label => [ $failure, $expected_status ] ) {
+					$database->rows  = array();
+					$webhook_id      = 'msg_retry_' . $label;
+					$headers         = array(
+						'webhook-id'        => $webhook_id,
+						'webhook-timestamp' => (string) $now,
+						'webhook-signature' => $this->standard_webhook_signature( $webhook_id, (string) $now, $body, $secret ),
+					);
+					$normalizer_runs = 0;
+					$provider        = $this->standard_webhook_provider( $policy, $normalizer_runs );
+					$spy             = new WebhookProcessorCoordinatorSpy();
+					$coordinator     = new WebhookProcessorCoordinator( null, $spy, $failure );
+					$failing         = new WebhookProcessor( new ProviderRegistry( array( $provider ) ), $coordinator, $verifier );
+
+					$failed = $failing->handle( 'gh', $this->request( $body, $headers ) );
+					self::assertSame( $expected_status, $failed->get_status(), $label );
+					self::assertSame( array(), $database->rows, $label . ' must release its replay claim.' );
+
+					// Legitimate Standard Webhooks retry with the exact same webhook-id is accepted once storage recovers.
+					$recovered = new WebhookProcessor(
+						new ProviderRegistry( array( $provider ) ),
+						new WebhookProcessorCoordinator( null, $spy ),
+						$verifier
+					);
+					$retried   = $recovered->handle( 'gh', $this->request( $body, $headers ) );
+					self::assertSame( 202, $retried->get_status(), $label . ' retry must succeed.' );
+					self::assertCount( 1, $database->rows, $label . ' accepted retry must retain its replay claim.' );
+
+					// Replay after successful admission is rejected with 401.
+					$replayed = $recovered->handle( 'gh', $this->request( $body, $headers ) );
+					self::assertSame( 401, $replayed->get_status(), $label . ' post-admission replay must fail with 401.' );
+					self::assertSame( array( 'message' => 'Webhook authentication failed.' ), $replayed->get_data() );
+				}
+
+				// Replay-store DB failure itself fails closed with retryable 500 without running normalizer/coordinator.
+				$database->rows        = array();
+				$database->fail_writes = true;
+				$normalizer_runs       = 0;
+				$spy                   = new WebhookProcessorCoordinatorSpy();
+				$processor             = new WebhookProcessor(
+					new ProviderRegistry( array( $this->standard_webhook_provider( $policy, $normalizer_runs ) ) ),
+					new WebhookProcessorCoordinator( null, $spy ),
+					$verifier
+				);
+				$db_fail_id            = 'msg_replay_db_down';
+				$db_fail_headers       = array(
+					'webhook-id'        => $db_fail_id,
+					'webhook-timestamp' => (string) $now,
+					'webhook-signature' => $this->standard_webhook_signature( $db_fail_id, (string) $now, $body, $secret ),
+				);
+				$db_fail_response      = $processor->handle( 'gh', $this->request( $body, $db_fail_headers ) );
+				self::assertSame( 500, $db_fail_response->get_status() );
+				self::assertSame( 0, $normalizer_runs );
+				self::assertSame( 0, $spy->calls );
+			}
+		);
+	}
+
+	public function test_standard_webhooks_uncertain_post_admission_and_non_retryable_outcomes_retain_claim(): void {
+		$this->with_replay_database(
+			function ( OptionsLeaseDatabase $database ): void {
+				$now      = 1700000000;
+				$secret   = $this->standard_webhook_secret( 'processor-retain-claim-key-00032' );
+				$body     = '{"object_kind":"push"}';
+				$policy   = $this->scheme_policy( 'gh', WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS );
+				$secrets  = $this->standard_webhook_secrets( $secret );
+				$verifier = new SignedWebhookVerifier( $secrets, static fn (): int => $now );
+
+				// 1. Uncertain commit failure (COMMIT failed / connection dropped after COMMIT) retains the replay claim.
+				$commit_id      = 'msg_commit_uncertain';
+				$commit_headers = array(
+					'webhook-id'        => $commit_id,
+					'webhook-timestamp' => (string) $now,
+					'webhook-signature' => $this->standard_webhook_signature( $commit_id, (string) $now, $body, $secret ),
+				);
+				$runs           = 0;
+				$processor      = new WebhookProcessor(
+					new ProviderRegistry( array( $this->standard_webhook_provider( $policy, $runs ) ) ),
+					new WebhookProcessorCoordinator( null, null, DeploymentStorageFailure::transaction_commit_failed() ),
+					$verifier
+				);
+				self::assertSame( 500, $processor->handle( 'gh', $this->request( $body, $commit_headers ) )->get_status() );
+				self::assertCount( 1, $database->rows );
+				self::assertSame( 401, $processor->handle( 'gh', $this->request( $body, $commit_headers ) )->get_status() );
+
+				// 2. Post-admission throw (after durable admission committed) retains the replay claim.
+				$database->rows   = array();
+				$post_id          = 'msg_post_commit_throw';
+				$post_headers     = array(
+					'webhook-id'        => $post_id,
+					'webhook-timestamp' => (string) $now,
+					'webhook-signature' => $this->standard_webhook_signature( $post_id, (string) $now, $body, $secret ),
+				);
+				$post_coordinator = new WebhookProcessorCoordinator( null, null, new RuntimeException( 'worker wakeup threw' ), committed_before_failure: true );
+				$post_processor   = new WebhookProcessor(
+					new ProviderRegistry( array( $this->standard_webhook_provider( $policy, $runs ) ) ),
+					$post_coordinator,
+					$verifier
+				);
+				self::assertSame( 500, $post_processor->handle( 'gh', $this->request( $body, $post_headers ) )->get_status() );
+				self::assertCount( 1, $database->rows );
+				self::assertSame( 401, $post_processor->handle( 'gh', $this->request( $body, $post_headers ) )->get_status() );
+
+				// 3. Delivery conflict (409), ignored (202), and unauthorized scope (401) retain the replay claim.
+				$database->rows     = array();
+				$conflict_id        = 'msg_delivery_conflict';
+				$conflict_headers   = array(
+					'webhook-id'        => $conflict_id,
+					'webhook-timestamp' => (string) $now,
+					'webhook-signature' => $this->standard_webhook_signature( $conflict_id, (string) $now, $body, $secret ),
+				);
+				$conflict_processor = new WebhookProcessor(
+					new ProviderRegistry( array( $this->standard_webhook_provider( $policy, $runs ) ) ),
+					new WebhookProcessorCoordinator( null, null, DeploymentStorageFailure::delivery_conflict() ),
+					$verifier
+				);
+				self::assertSame( 409, $conflict_processor->handle( 'gh', $this->request( $body, $conflict_headers ) )->get_status() );
+				self::assertSame( 401, $conflict_processor->handle( 'gh', $this->request( $body, $conflict_headers ) )->get_status() );
+
+				$database->rows    = array();
+				$ignored_id        = 'msg_ignored_event';
+				$ignored_headers   = array(
+					'webhook-id'        => $ignored_id,
+					'webhook-timestamp' => (string) $now,
+					'webhook-signature' => $this->standard_webhook_signature( $ignored_id, (string) $now, $body, $secret ),
+				);
+				$ignored_processor = new WebhookProcessor(
+					new ProviderRegistry( array( new WebhookProcessorProvider( static fn (): WebhookEnvelope => WebhookEnvelope::ignored( 'ignored_type' ), $policy ) ) ),
+					new WebhookProcessorCoordinator(),
+					$verifier
+				);
+				self::assertSame( 202, $ignored_processor->handle( 'gh', $this->request( $body, $ignored_headers ) )->get_status() );
+				self::assertSame( 401, $ignored_processor->handle( 'gh', $this->request( $body, $ignored_headers ) )->get_status() );
+
+				$database->rows  = array();
+				$scope_id        = 'msg_scope_mismatch';
+				$scope_headers   = array(
+					'webhook-id'        => $scope_id,
+					'webhook-timestamp' => (string) $now,
+					'webhook-signature' => $this->standard_webhook_signature( $scope_id, (string) $now, $body, $secret ),
+				);
+				$scope_processor = new WebhookProcessor(
+					new ProviderRegistry(
+						array(
+							new WebhookProcessorProvider(
+								static fn ( WebhookRequest $request ): WebhookEnvelope => WebhookEnvelope::events(
+									new PushEvent( ProviderCode::parse( 'gh' ), 'other/repository', '9999', 'main', str_repeat( 'b', 40 ), (string) $request->get_header( 'webhook-id' ) )
+								),
+								$policy
+							),
+						)
+					),
+					new WebhookProcessorCoordinator(),
+					$verifier
+				);
+				self::assertSame( 401, $scope_processor->handle( 'gh', $this->request( $body, $scope_headers ) )->get_status() );
+				self::assertCount( 1, $database->rows );
+				self::assertSame( 401, $scope_processor->handle( 'gh', $this->request( $body, $scope_headers ) )->get_status() );
+			}
+		);
+	}
+
+	public function test_standard_webhooks_rejects_concurrent_in_flight_duplicate_while_first_request_holds_claim(): void {
+		$this->with_replay_database(
+			function (): void {
+				$now     = 1700000000;
+				$secret  = $this->standard_webhook_secret( 'processor-in-flight-race-key0032' );
+				$body    = '{"object_kind":"push"}';
+				$id      = 'msg_in_flight_01';
+				$headers = array(
+					'webhook-id'        => $id,
+					'webhook-timestamp' => (string) $now,
+					'webhook-signature' => $this->standard_webhook_signature( $id, (string) $now, $body, $secret ),
+				);
+				$policy  = $this->scheme_policy( 'gh', WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS );
+				$secrets = $this->standard_webhook_secrets( $secret );
+
+				/** @var \RAN\Webhook\WebhookResponse|null $concurrent_response */
+				$concurrent_response = null;
+				/** @var WebhookProcessor|null $processor */
+				$processor = null;
+				$spy       = new WebhookProcessorCoordinatorSpy();
+				$provider  = new WebhookProcessorProvider(
+					function ( WebhookRequest $request ) use ( &$processor, &$concurrent_response, $body, $headers ): WebhookEnvelope {
+						if ( null === $concurrent_response && null !== $processor ) {
+							$concurrent_response = $processor->handle( 'gh', $this->request( $body, $headers ) );
+						}
+
+						return WebhookEnvelope::events(
+							new PushEvent(
+								ProviderCode::parse( 'gh' ),
+								'owner/repository',
+								'1001',
+								'main',
+								str_repeat( 'a', 40 ),
+								(string) $request->get_header( 'webhook-id' )
+							)
+						);
+					},
+					$policy
+				);
+				$processor = new WebhookProcessor(
+					new ProviderRegistry( array( $provider ) ),
+					new WebhookProcessorCoordinator( null, $spy ),
+					new SignedWebhookVerifier( $secrets, static fn (): int => $now )
+				);
+
+				$first = $processor->handle( 'gh', $this->request( $body, $headers ) );
+				self::assertSame( 202, $first->get_status() );
+				self::assertInstanceOf( \RAN\Webhook\WebhookResponse::class, $concurrent_response );
+				self::assertSame( 401, $concurrent_response->get_status() );
+				self::assertSame( array( 'message' => 'Webhook authentication failed.' ), $concurrent_response->get_data() );
+				self::assertSame( 1, $spy->calls );
+			}
+		);
+	}
+
+	public function test_standard_webhooks_malformed_empty_whitespace_and_duplicate_auth_headers_return_fixed_401(): void {
+		$this->with_replay_database(
+			function (): void {
+				$now             = 1700000000;
+				$secret          = $this->standard_webhook_secret( 'processor-malformed-header-key32' );
+				$wrong_secret    = $this->standard_webhook_secret( 'processor-malformed-wrong-key032' );
+				$body            = '{"object_kind":"push"}';
+				$id              = 'msg_malformed_01';
+				$ts              = (string) $now;
+				$valid_sig       = $this->standard_webhook_signature( $id, $ts, $body, $secret );
+				$wrong_sig       = $this->standard_webhook_signature( $id, $ts, $body, $wrong_secret );
+				$policy          = $this->scheme_policy( 'gh', WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS );
+				$normalizer_runs = 0;
+				$spy             = new WebhookProcessorCoordinatorSpy();
+				$processor       = new WebhookProcessor(
+					new ProviderRegistry( array( $this->standard_webhook_provider( $policy, $normalizer_runs ) ) ),
+					new WebhookProcessorCoordinator( null, $spy ),
+					new SignedWebhookVerifier( $this->standard_webhook_secrets( $secret ), static fn (): int => $now )
+				);
+
+				$baseline = $processor->handle(
+					'gh',
+					$this->request(
+						$body,
+						array(
+							'webhook-id'        => $id,
+							'webhook-timestamp' => $ts,
+							'webhook-signature' => $wrong_sig,
+						)
+					)
+				);
+				self::assertSame( 401, $baseline->get_status() );
+				self::assertSame( array( 'message' => 'Webhook authentication failed.' ), $baseline->get_data() );
+
+				$malformed_cases = array(
+					'empty webhook-id'                 => array(
+						'webhook-id'        => '',
+						'webhook-timestamp' => $ts,
+						'webhook-signature' => $valid_sig,
+					),
+					'whitespace webhook-id'            => array(
+						'webhook-id'        => " \t ",
+						'webhook-timestamp' => $ts,
+						'webhook-signature' => $valid_sig,
+					),
+					'empty-array webhook-id'           => array(
+						'webhook-id'        => array(),
+						'webhook-timestamp' => $ts,
+						'webhook-signature' => $valid_sig,
+					),
+					'duplicate conflicting webhook-id' => array(
+						'webhook-id'        => array( $id, 'msg_other' ),
+						'webhook-timestamp' => $ts,
+						'webhook-signature' => $valid_sig,
+					),
+					'alias conflicting webhook-id'     => array(
+						'webhook-id'        => $id,
+						'WEBHOOK_ID'        => 'msg_other',
+						'webhook-timestamp' => $ts,
+						'webhook-signature' => $valid_sig,
+					),
+					'alias valid+empty webhook-id'     => array(
+						'webhook-id'        => $id,
+						'WEBHOOK_ID'        => array(),
+						'webhook-timestamp' => $ts,
+						'webhook-signature' => $valid_sig,
+					),
+					'empty webhook-timestamp'          => array(
+						'webhook-id'        => $id,
+						'webhook-timestamp' => '',
+						'webhook-signature' => $valid_sig,
+					),
+					'whitespace webhook-timestamp'     => array(
+						'webhook-id'        => $id,
+						'webhook-timestamp' => '   ',
+						'webhook-signature' => $valid_sig,
+					),
+					'empty-array webhook-timestamp'    => array(
+						'webhook-id'        => $id,
+						'webhook-timestamp' => array(),
+						'webhook-signature' => $valid_sig,
+					),
+					'conflicting webhook-timestamp'    => array(
+						'webhook-id'        => $id,
+						'webhook-timestamp' => array( $ts, (string) ( $now + 1 ) ),
+						'webhook-signature' => $valid_sig,
+					),
+					'alias conflicting timestamp'      => array(
+						'webhook-id'        => $id,
+						'webhook-timestamp' => $ts,
+						'WEBHOOK_TIMESTAMP' => (string) ( $now + 1 ),
+						'webhook-signature' => $valid_sig,
+					),
+					'empty webhook-signature'          => array(
+						'webhook-id'        => $id,
+						'webhook-timestamp' => $ts,
+						'webhook-signature' => '',
+					),
+					'whitespace webhook-signature'     => array(
+						'webhook-id'        => $id,
+						'webhook-timestamp' => $ts,
+						'webhook-signature' => '  ',
+					),
+					'empty-array webhook-signature'    => array(
+						'webhook-id'        => $id,
+						'webhook-timestamp' => $ts,
+						'webhook-signature' => array(),
+					),
+					'conflicting webhook-signature'    => array(
+						'webhook-id'        => $id,
+						'webhook-timestamp' => $ts,
+						'webhook-signature' => array( $valid_sig, $wrong_sig ),
+					),
+					'alias conflicting signature'      => array(
+						'webhook-id'        => $id,
+						'webhook-timestamp' => $ts,
+						'webhook-signature' => $valid_sig,
+						'WEBHOOK_SIGNATURE' => $wrong_sig,
+					),
+				);
+
+				foreach ( $malformed_cases as $label => $headers ) {
+					$response = $processor->handle( 'gh', $this->request( $body, $headers ) );
+					self::assertSame( $baseline->get_status(), $response->get_status(), $label );
+					self::assertSame( $baseline->get_data(), $response->get_data(), $label );
+				}
+
+				self::assertSame( 0, $normalizer_runs );
+				self::assertSame( 0, $spy->calls );
+			}
+		);
+	}
+
+	/** @param callable(OptionsLeaseDatabase): void $callback */
+	private function with_replay_database( callable $callback ): void {
+		$had_wpdb      = array_key_exists( 'wpdb', $GLOBALS );
+		$previous_wpdb = $GLOBALS['wpdb'] ?? null;
+		$database      = new OptionsLeaseDatabase();
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Install the isolated wp_options CAS lease database double for this test.
+		$GLOBALS['wpdb'] = $database;
+		try {
+			$callback( $database );
+		} finally {
+			if ( $had_wpdb ) {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the previous WordPress database double after this test.
+				$GLOBALS['wpdb'] = $previous_wpdb;
+			} else {
+				unset( $GLOBALS['wpdb'] );
+			}
+		}
+	}
+
+	private function standard_webhook_secret( string $raw_bytes ): string {
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Build synthetic test signing keys at runtime.
+		return 'whsec_' . base64_encode( $raw_bytes );
+	}
+
+	private function standard_webhook_signature( string $id, string $ts, string $payload, string $key ): string {
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Decode test signing fixture key.
+		$raw = base64_decode( substr( $key, 6 ), true );
+		self::assertIsString( $raw );
+
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Standard Webhooks v1 signature fixture.
+		return 'v1,' . base64_encode( hash_hmac( 'sha256', $id . '.' . $ts . '.' . $payload, $raw, true ) );
+	}
+
+	private function standard_webhook_secrets( string $secret ): SecretsFile {
+		$secrets = $this->createMock( SecretsFile::class );
+		$secrets->method( 'webhook_materials' )->willReturn(
+			array(
+				'repo-profile' => array(
+					'scope'        => 'repository',
+					'target'       => 'owner/repository',
+					'authority_id' => '1001',
+					'secret'       => $secret,
+				),
+			)
+		);
+
+		return $secrets;
+	}
+
+	private function standard_webhook_provider( ProviderWebhookPolicy $policy, int &$normalizer_runs ): WebhookProcessorProvider {
+		return new WebhookProcessorProvider(
+			static function ( WebhookRequest $request ) use ( &$normalizer_runs ): WebhookEnvelope {
+				++$normalizer_runs;
+
+				return WebhookEnvelope::events(
+					new PushEvent(
+						ProviderCode::parse( 'gh' ),
+						'owner/repository',
+						'1001',
+						'main',
+						str_repeat( 'a', 40 ),
+						(string) $request->get_header( 'webhook-id' )
+					)
+				);
+			},
+			$policy
+		);
+	}
+
+	private function scheme_policy( string $provider, string $scheme ): ProviderWebhookPolicy&WebhookVerificationSchemePolicy {
+		return new class( $provider, $scheme ) implements ProviderWebhookPolicy, WebhookVerificationSchemePolicy {
+			public function __construct(
+				private string $provider,
+				private string $scheme
+			) {
+			}
+
+			public function get_provider(): ProviderCode {
+				return ProviderCode::parse( $this->provider );
+			}
+
+			public function get_retained_headers(): array {
+				return array( 'webhook-id', 'webhook-timestamp', 'webhook-signature' );
+			}
+
+			public function get_signature_header(): string {
+				return 'webhook-signature';
+			}
+
+			public function get_verification_scheme(): string {
+				return $this->scheme;
+			}
+
+			public function normalize_webhook( array $metadata, mixed $secret ): array {
+				unset( $metadata, $secret );
+
+				return array(
+					'label'        => '',
+					'scope'        => 'repository',
+					'target'       => '',
+					'authority_id' => '',
+					'secret'       => '',
+				);
+			}
+
+			public function get_constant_names(): array {
+				return array();
+			}
+
+			public function webhook_from_constants( array $constants ): ?array {
+				unset( $constants );
+
+				return null;
+			}
+
+			public function authorize_webhook( \RAN\RepositoryProvider\SignedWebhookVerification $verification, string $repository_authority_id, string $repository ): bool {
+				foreach ( $verification->get_profiles() as $profile ) {
+					if ( 'repository' === $profile['scope'] && $profile['authority_id'] === $repository_authority_id && $profile['target'] === $repository ) {
+						return true;
+					}
+				}
+
+				return false;
+			}
+
+			public function repository_target_matches( string $target, string $repository_locator ): bool {
+				return 0 === strcasecmp( $target, $repository_locator );
+			}
+		};
+	}
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Keep this private fixture beside the only test/provider double that consumes it.
@@ -1839,13 +2439,16 @@ final readonly class WebhookProcessorProvider implements RepositoryProvider, Web
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Keep this private fixture beside the only test/provider double that consumes it.
 final class WebhookProcessorCoordinator extends DeploymentCoordinator {
 
+	private bool $committed = false;
+
 	/**
 	 * @param array{status: string, correlation_id: string, accepted_targets: int, runner_status: string}|null $result
 	 */
 	public function __construct(
 		private ?array $result = null,
 		private ?WebhookProcessorCoordinatorSpy $spy = null,
-		private ?Throwable $failure = null
+		private ?Throwable $failure = null,
+		private bool $committed_before_failure = false
 	) {
 	}
 
@@ -1853,16 +2456,23 @@ final class WebhookProcessorCoordinator extends DeploymentCoordinator {
 		array $events,
 		string $authenticated_body_digest
 	): array {
+		$this->committed = false;
 		if ( null !== $this->spy ) {
 			++$this->spy->calls;
 			$this->spy->events                    = $events;
 			$this->spy->authenticated_body_digest = $authenticated_body_digest;
 		}
 		if ( null !== $this->failure ) {
+			$this->committed = $this->committed_before_failure;
 			throw $this->failure;
 		}
+		$this->committed = true;
 
 		return $this->result ?? WebhookProcessorTest::admission_result( 'accepted', str_repeat( 'a', 32 ), 1, 'scheduled' );
+	}
+
+	public function last_webhook_admission_committed(): bool {
+		return $this->committed;
 	}
 
 	public function record_rejected_delivery( string $provider, string $reason ): void {

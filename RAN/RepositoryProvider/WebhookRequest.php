@@ -1,4 +1,9 @@
 <?php
+/**
+ * Immutable inbound webhook request value with strict body and retained-header budgets.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -6,13 +11,20 @@ namespace RAN\RepositoryProvider;
 
 use InvalidArgumentException;
 
+/** Holds a provider-scoped inbound webhook body, allowlisted headers, and Core verification proof. */
 final class WebhookRequest {
 
-	private const MAX_RETAINED_HEADERS = 16;
-	private const MAX_BODY_BYTES       = 262144;
-	private const MAX_HEADER_BYTES     = 256;
-	private const MAX_RETAINED_BYTES   = 2048;
-	private const SENSITIVE_HEADERS    = array(
+	private const MAX_RETAINED_HEADERS       = 16;
+	private const MAX_BODY_BYTES             = 262144;
+	private const MAX_HEADER_BYTES           = 256;
+	private const MAX_SIGNATURE_HEADER_BYTES = 1024;
+	private const MAX_RETAINED_BYTES         = 2048;
+	private const STANDARD_WEBHOOKS_HEADERS  = array(
+		'webhook-id',
+		'webhook-timestamp',
+		'webhook-signature',
+	);
+	private const SENSITIVE_HEADERS          = array(
 		'authorization',
 		'proxy-authorization',
 		'cookie',
@@ -47,6 +59,7 @@ final class WebhookRequest {
 		$retained_headers = $this->validate_retained_headers( $retained_headers );
 		$normalized       = array();
 		$retained         = array();
+		$ambiguous        = array();
 		$retained_bytes   = 0;
 
 		foreach ( $headers as $name => $value ) {
@@ -59,9 +72,24 @@ final class WebhookRequest {
 				continue;
 			}
 
-			$values = is_array( $value ) ? $value : array( $value );
+			$values          = is_array( $value ) ? $value : array( $value );
+			$max_header_size = 'webhook-signature' === $name ? self::MAX_SIGNATURE_HEADER_BYTES : self::MAX_HEADER_BYTES;
+			$is_standard     = in_array( $name, self::STANDARD_WEBHOOKS_HEADERS, true );
+			if ( $is_standard && array() === $values ) {
+				$retained_bytes += strlen( $name );
+				if ( $retained_bytes > self::MAX_RETAINED_BYTES ) {
+					throw new InvalidArgumentException( 'Webhook retained headers are too large.' );
+				}
+				// Preserve an empty raw marker so SignedWebhookVerifier maps malformed/duplicate Standard Webhooks headers to 401.
+				$retained[ $name ] ??= array();
+				$retained[ $name ][] = '';
+				unset( $normalized[ $name ] );
+				$ambiguous[ $name ] = true;
+				continue;
+			}
+
 			foreach ( $values as $raw_value ) {
-				if ( ! is_string( $raw_value ) || strlen( $raw_value ) > self::MAX_HEADER_BYTES ) {
+				if ( ! is_string( $raw_value ) || strlen( $raw_value ) > $max_header_size ) {
 					throw new InvalidArgumentException( 'Webhook header values are too large.' );
 				}
 
@@ -70,6 +98,22 @@ final class WebhookRequest {
 					throw new InvalidArgumentException( 'Webhook retained headers are too large.' );
 				}
 			}
+
+			if ( $is_standard ) {
+				$retained[ $name ] ??= array();
+				array_push( $retained[ $name ], ...$values );
+				$candidate = array_values( array_unique( array_map( 'trim', $values ) ) );
+				if ( isset( $ambiguous[ $name ] ) || 1 !== count( $candidate ) || '' === $candidate[0]
+					|| ( isset( $normalized[ $name ] ) && $normalized[ $name ] !== $candidate[0] )
+				) {
+					unset( $normalized[ $name ] );
+					$ambiguous[ $name ] = true;
+				} else {
+					$normalized[ $name ] = $candidate[0];
+				}
+				continue;
+			}
+
 			$value = $this->normalize_header_value( $values );
 
 			$retained[ $name ] ??= array();

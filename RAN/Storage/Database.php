@@ -1,4 +1,9 @@
 <?php
+/**
+ * Schema lifecycle, compatibility verification, and fresh-install onboarding detection.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -317,11 +322,12 @@ class Database {
 		if ( $fresh ) {
 			$wpdb->last_error = '';
 			$query            = $wpdb->prepare(
-				'SELECT option_name FROM %i WHERE option_name LIKE %s AND option_name NOT LIKE %s AND option_name NOT LIKE %s LIMIT 1',
+				'SELECT option_name FROM %i WHERE option_name LIKE %s AND option_name NOT LIKE %s AND option_name NOT LIKE %s AND option_name NOT LIKE %s LIMIT 1',
 				$wpdb->options,
 				$wpdb->esc_like( 'ran_booster_' ) . '%',
 				$wpdb->esc_like( AtomicStorage::WEBHOOK_LOCK_PREFIX ) . '%',
-				$wpdb->esc_like( AtomicStorage::NOTICE_LOCK_PREFIX ) . '%'
+				$wpdb->esc_like( AtomicStorage::NOTICE_LOCK_PREFIX ) . '%',
+				$wpdb->esc_like( AtomicStorage::WEBHOOK_REPLAY_PREFIX ) . '%'
 			);
 			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Identifiers and LIKE patterns are prepared above.
 			$existing_option = $wpdb->get_var( $query );

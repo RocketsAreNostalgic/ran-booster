@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Webhook;
 
+use Closure;
 use InvalidArgumentException;
 use RAN\Admin\WebhookManagement\WebhookStateStore;
 use RAN\Deployment\CredentialShapedRef;
@@ -50,14 +51,19 @@ final readonly class WebhookProcessor {
 			return $this->response( 503, 'Webhook processing is unavailable on WordPress Multisite.' );
 		}
 
+		$release_replay_claim = null;
+		$entered_admission    = false;
+
 		try {
-			$provider_code = ProviderCode::parse( $provider );
-			$normalizer    = $this->providers->require_capability( $provider_code, WebhookNormalizer::class );
-			$policy        = $normalizer->get_webhook_policy();
-			$input         = $request();
-			$webhook       = new WebhookRequest( $provider_code, $input['body'], $input['headers'], $policy->get_retained_headers() );
-			$verification  = $this->verifier->verify( $webhook, $policy );
-			$envelope      = $normalizer->normalize_webhook( $webhook->with_verification( $verification ) );
+			$provider_code        = ProviderCode::parse( $provider );
+			$normalizer           = $this->providers->require_capability( $provider_code, WebhookNormalizer::class );
+			$policy               = $normalizer->get_webhook_policy();
+			$input                = $request();
+			$webhook              = new WebhookRequest( $provider_code, $input['body'], $input['headers'], $policy->get_retained_headers() );
+			$verified             = $this->verifier->verify_with_claim( $webhook, $policy );
+			$verification         = $verified['verification'];
+			$release_replay_claim = $verified['release_claim'];
+			$envelope             = $normalizer->normalize_webhook( $webhook->with_verification( $verification ) );
 			if ( count( $envelope->get_events() ) > 32 ) {
 				throw new WebhookRejected( 400, 'Webhook event fan-out is too large.', 'event_fanout_exceeded' );
 			}
@@ -98,7 +104,8 @@ final readonly class WebhookProcessor {
 					$this->authorizing_secret_ids( $verification, $policy, $event->provider_repository_id, array( $event->repository ) )
 				);
 			}
-			$result = $this->coordinator->accept_webhook(
+			$entered_admission = true;
+			$result            = $this->coordinator->accept_webhook(
 				$envelope->get_events(),
 				hash( 'sha256', $webhook->get_body() )
 			);
@@ -125,6 +132,10 @@ final readonly class WebhookProcessor {
 				BoosterLogger::capture_webhook( 'delivery_conflict' );
 				return $this->response( 409, 'Webhook delivery conflict.' );
 			}
+			// Release only confirmed pre-commit retryable failures; retain the claim if commit outcome is uncertain or already durable.
+			if ( ! $failure->is_commit_failure() && ! ( $entered_admission && $this->coordinator->last_webhook_admission_committed() ) ) {
+				$this->release_replay_claim( $release_replay_claim );
+			}
 
 			BoosterLogger::capture_webhook( $failure->is_database_unsupported() ? 'database_unsupported' : ( $failure->is_capacity_exhausted() ? 'capacity_exhausted' : 'storage_failure' ) );
 			return $failure->is_database_unsupported() || $failure->is_capacity_exhausted()
@@ -137,6 +148,9 @@ final readonly class WebhookProcessor {
 			BoosterLogger::capture_webhook( 'invalid_request' );
 			return $this->response( 400, 'Invalid webhook request.' );
 		} catch ( Throwable ) {
+			if ( ! ( $entered_admission && $this->coordinator->last_webhook_admission_committed() ) ) {
+				$this->release_replay_claim( $release_replay_claim );
+			}
 			BoosterLogger::capture_webhook( 'processing_failure' );
 			return $this->response( 500, 'Webhook processing failed.' );
 		}
@@ -299,6 +313,19 @@ final readonly class WebhookProcessor {
 		}
 
 		return $candidates;
+	}
+
+	/** @param (Closure(): bool)|null $release */
+	private function release_replay_claim( ?Closure $release ): void {
+		if ( null === $release ) {
+			return;
+		}
+		try {
+			$release();
+		} catch ( Throwable ) {
+			// Best-effort claim release must never mask the retryable failure response.
+			return;
+		}
 	}
 
 	private function rejection_status( int $status ): int {

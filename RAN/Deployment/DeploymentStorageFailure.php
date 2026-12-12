@@ -88,8 +88,9 @@ final class DeploymentStorageFailure extends RuntimeException {
 		return new self( 'The provider delivery ID was reused with different authenticated content.', self::DELIVERY_CONFLICT_CODE );
 	}
 
-	public static function transaction_commit_failed(): self {
-		return new self( 'Booster could not commit deployment state.', self::COMMIT_FAILURE_CODE );
+	/** Create a safe commit-failure exception while optionally retaining the internal cause chain. */
+	public static function transaction_commit_failed( ?Throwable $previous = null ): self {
+		return new self( 'Booster could not commit deployment state.', self::COMMIT_FAILURE_CODE, $previous );
 	}
 
 	public static function unsupported_database(): self {
@@ -101,6 +102,11 @@ final class DeploymentStorageFailure extends RuntimeException {
 			'Booster deployment history is full. Resolve queued, running, or needs-attention deployments before retrying.',
 			self::CAPACITY_EXHAUSTED_CODE
 		);
+	}
+
+	/** Whether the failure occurred during or after COMMIT so durable admission is uncertain. */
+	public function is_commit_failure(): bool {
+		return self::COMMIT_FAILURE_CODE === $this->getCode();
 	}
 
 	public function is_delivery_conflict(): bool {

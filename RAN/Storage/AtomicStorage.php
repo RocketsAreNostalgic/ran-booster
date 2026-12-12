@@ -1,4 +1,9 @@
 <?php
+/**
+ * Shared SERIALIZABLE transaction, wp_options CAS, and ephemeral lease primitives.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -15,11 +20,14 @@ namespace RAN\Storage;
  */
 final class AtomicStorage {
 
+	private const LEASE_VALUE_PATTERN    = '/\A([1-9][0-9]*)\|[0-9a-f]{32}\z/D';
 	public const WEBHOOK_LOCK_PREFIX     = 'ran_booster_wh_lock_';
 	public const NOTICE_LOCK_PREFIX      = 'ran_booster_notice_lock_';
+	public const WEBHOOK_REPLAY_PREFIX   = 'ran_booster_whr_';
 	public const EPHEMERAL_LOCK_PREFIXES = array(
 		self::WEBHOOK_LOCK_PREFIX,
 		self::NOTICE_LOCK_PREFIX,
+		self::WEBHOOK_REPLAY_PREFIX,
 	);
 
 	/**
@@ -96,58 +104,69 @@ final class AtomicStorage {
 
 	/** Atomically insert (when `$expected` is null) or byte-exact CAS-update a raw `wp_options` string. */
 	public static function compare_and_swap_raw_option( string $option, ?string $expected, string $replacement, bool $invalidate_on_failure = true ): bool {
-		global $wpdb;
-		if ( ! self::has_options_connection( $wpdb ) ) {
-			return false;
-		}
-
-		$written = false;
-		try {
-			$result = null === $expected
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic insert of one non-autoload option.
-				? $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO %i (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $wpdb->options, $option, $replacement ) )
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Byte-exact CAS preserves concurrent option updates without the deprecated bare BINARY operator.
-				: $wpdb->query( $wpdb->prepare( "UPDATE %i SET option_value = %s, autoload = 'no' WHERE option_name = %s AND CAST(option_value AS BINARY) = CAST(%s AS BINARY)", $wpdb->options, $replacement, $option, $expected ) );
-			$written = 1 === $result && ! self::has_last_error( $wpdb );
-			return $written;
-		} finally {
-			if ( $written || $invalidate_on_failure ) {
-				self::invalidate_option_cache( $option );
-			}
-		}
+		return 'written' === self::compare_and_swap_raw_option_status( $option, $expected, $replacement, $invalidate_on_failure );
 	}
 
 	/**
 	 * Acquire a non-blocking `wp_options` CAS lease, atomically reclaiming an expired or malformed row.
 	 */
 	public static function acquire_option_lease( string $option, int $ttl_seconds, int $now ): ?string {
+		$result = self::claim_option_lease( $option, $ttl_seconds, $now );
+
+		return 'claimed' === $result['status'] ? $result['lease'] : null;
+	}
+
+	/**
+	 * Atomically claim a non-blocking `wp_options` CAS lease, distinguishing active contention from DB errors.
+	 *
+	 * @return array{status: 'claimed'|'contended'|'error', lease: ?string}
+	 */
+	public static function claim_option_lease( string $option, int $ttl_seconds, int $now ): array {
 		global $wpdb;
-		if ( $ttl_seconds < 1 || ! self::has_options_connection( $wpdb, true ) ) {
-			return null;
+		if ( '' === $option || $ttl_seconds < 1 || ! self::has_options_connection( $wpdb, true ) ) {
+			return self::lease_claim_result( 'error' );
 		}
 
-		$lease = ( $now + $ttl_seconds ) . '|' . bin2hex( random_bytes( 16 ) );
-		if ( self::compare_and_swap_raw_option( $option, null, $lease, false ) ) {
-			return $lease;
+		$lease  = ( $now + $ttl_seconds ) . '|' . bin2hex( random_bytes( 16 ) );
+		$insert = self::compare_and_swap_raw_option_status( $option, null, $lease, false );
+		if ( 'written' === $insert ) {
+			return self::lease_claim_result( 'claimed', $lease );
 		}
-		if ( self::has_last_error( $wpdb ) ) {
-			return null;
+		if ( 'error' === $insert ) {
+			return self::lease_claim_result( 'error' );
 		}
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Uncached lease read distinguishes missing rows from empty malformed values.
 		$row = $wpdb->get_row( $wpdb->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', $wpdb->options, $option ), 'ARRAY_A' );
-		if ( ! is_array( $row ) || ! is_string( $row['option_value'] ?? null ) || self::has_last_error( $wpdb ) ) {
-			return null;
+		if ( self::has_last_error( $wpdb ) ) {
+			return self::lease_claim_result( 'error' );
+		}
+		if ( null === $row ) {
+			// A concurrent holder released or pruned the row between INSERT IGNORE and SELECT; retry insert once.
+			$retry = self::compare_and_swap_raw_option_status( $option, null, $lease, false );
+
+			return self::lease_claim_from_cas( $retry, $lease );
+		}
+		if ( ! is_array( $row ) || ! is_string( $row['option_value'] ?? null ) ) {
+			return self::lease_claim_result( 'error' );
 		}
 		$existing = $row['option_value'];
-		if ( 1 === preg_match( '/\A([1-9][0-9]*)\|[0-9a-f]{32}\z/D', $existing, $matches ) && (int) $matches[1] > $now ) {
-			return null;
+		if ( 1 === preg_match( self::LEASE_VALUE_PATTERN, $existing, $matches ) && (int) $matches[1] > $now ) {
+			return self::lease_claim_result( 'contended' );
 		}
 
-		return self::compare_and_swap_raw_option( $option, $existing, $lease, false ) ? $lease : null;
+		$reclaim = self::compare_and_swap_raw_option_status( $option, $existing, $lease, false );
+		if ( 'unmatched' === $reclaim ) {
+			// A concurrent pruner may have deleted the expired row between SELECT and CAS UPDATE; retry atomic insert once.
+			$reclaim = self::compare_and_swap_raw_option_status( $option, null, $lease, false );
+		}
+
+		return self::lease_claim_from_cas( $reclaim, $lease );
 	}
 
-	/** Release a `wp_options` lease only while the row still matches the caller's exact owner token. */
+	/**
+	 * Release a `wp_options` lease only while the row still matches the caller's exact owner token.
+	 */
 	public static function release_option_lease( string $option, string $lease ): bool {
 		global $wpdb;
 		if ( '' === $lease || ! self::has_options_connection( $wpdb ) ) {
@@ -160,6 +179,100 @@ final class AtomicStorage {
 			return 1 === $deleted && ! self::has_last_error( $wpdb );
 		} finally {
 			self::invalidate_option_cache( $option );
+		}
+	}
+
+	/**
+	 * Opportunistically delete up to `$limit` expired lease rows matching `$prefix` via byte-exact CAS.
+	 */
+	public static function prune_expired_option_leases( string $prefix, int $now, int $limit = 32 ): int {
+		global $wpdb;
+		if ( '' === $prefix || $limit < 1 || ! self::has_options_connection( $wpdb, false, true ) ) {
+			return 0;
+		}
+
+		$like = $wpdb->esc_like( $prefix ) . '%';
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Bounded indexed scan of ephemeral lease prefix rows for CAS expiration cleanup.
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				'SELECT option_name, option_value FROM %i WHERE option_name LIKE %s AND CAST(option_name AS BINARY) LIKE CAST(%s AS BINARY) LIMIT %d',
+				$wpdb->options,
+				$like,
+				$like,
+				$limit
+			),
+			'ARRAY_A'
+		);
+		if ( ! is_array( $rows ) || self::has_last_error( $wpdb ) ) {
+			return 0;
+		}
+
+		$pruned = 0;
+		foreach ( $rows as $row ) {
+			if ( ! is_array( $row ) || ! is_string( $row['option_name'] ?? null ) || ! is_string( $row['option_value'] ?? null ) ) {
+				continue;
+			}
+			if ( 1 !== preg_match( self::LEASE_VALUE_PATTERN, $row['option_value'], $matches ) || (int) $matches[1] > $now ) {
+				continue;
+			}
+			if ( self::release_option_lease( $row['option_name'], $row['option_value'] ) ) {
+				++$pruned;
+			}
+		}
+
+		return $pruned;
+	}
+
+	/**
+	 * @param 'claimed'|'contended'|'error' $status
+	 * @return array{status: 'claimed'|'contended'|'error', lease: ?string}
+	 */
+	private static function lease_claim_result( string $status, ?string $lease = null ): array {
+		return array(
+			'status' => $status,
+			'lease'  => $lease,
+		);
+	}
+
+	/**
+	 * @param 'written'|'unmatched'|'error' $cas_status
+	 * @return array{status: 'claimed'|'contended'|'error', lease: ?string}
+	 */
+	private static function lease_claim_from_cas( string $cas_status, string $lease ): array {
+		return match ( $cas_status ) {
+			'written'   => self::lease_claim_result( 'claimed', $lease ),
+			'unmatched' => self::lease_claim_result( 'contended' ),
+			default     => self::lease_claim_result( 'error' ),
+		};
+	}
+
+	/** @return 'written'|'unmatched'|'error' */
+	private static function compare_and_swap_raw_option_status( string $option, ?string $expected, string $replacement, bool $invalidate_on_failure = true ): string {
+		global $wpdb;
+		if ( ! self::has_options_connection( $wpdb ) ) {
+			return 'error';
+		}
+
+		$written = false;
+		try {
+			$result = null === $expected
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic insert of one non-autoload option.
+				? $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO %i (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $wpdb->options, $option, $replacement ) )
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Byte-exact CAS preserves concurrent option updates without the deprecated bare BINARY operator.
+				: $wpdb->query( $wpdb->prepare( "UPDATE %i SET option_value = %s, autoload = 'no' WHERE option_name = %s AND CAST(option_value AS BINARY) = CAST(%s AS BINARY)", $wpdb->options, $replacement, $option, $expected ) );
+			if ( false === $result || self::has_last_error( $wpdb ) ) {
+				return 'error';
+			}
+			if ( 1 === $result ) {
+				$written = true;
+				return 'written';
+			}
+
+			return 0 === $result ? 'unmatched' : 'error';
+		} finally {
+			if ( $written || $invalidate_on_failure ) {
+				self::invalidate_option_cache( $option );
+			}
 		}
 	}
 
@@ -176,9 +289,10 @@ final class AtomicStorage {
 		return is_object( $wpdb ) && property_exists( $wpdb, 'last_error' ) && '' !== trim( (string) $wpdb->last_error );
 	}
 
-	private static function has_options_connection( mixed $wpdb, bool $needs_read = false ): bool {
+	private static function has_options_connection( mixed $wpdb, bool $needs_read = false, bool $needs_scan = false ): bool {
 		return is_object( $wpdb ) && isset( $wpdb->options ) && is_string( $wpdb->options ) && '' !== $wpdb->options
 			&& method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'query' )
-			&& ( ! $needs_read || method_exists( $wpdb, 'get_row' ) );
+			&& ( ! $needs_read || method_exists( $wpdb, 'get_row' ) )
+			&& ( ! $needs_scan || ( method_exists( $wpdb, 'get_results' ) && method_exists( $wpdb, 'esc_like' ) ) );
 	}
 }

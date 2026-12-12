@@ -54,7 +54,8 @@ final class DeploymentAttemptRepository {
 	private Database $database_lifecycle;
 	private string $table_name;
 	/** @var array{valid: bool, maximum_rows: int, source: 'configured'|'default'}|null */
-	private ?array $retention_configuration = null;
+	private ?array $retention_configuration               = null;
+	private bool $last_webhook_admission_commit_attempted = false;
 
 	public function __construct(
 		private ?object $database = null,
@@ -243,6 +244,7 @@ final class DeploymentAttemptRepository {
 	 * @throws DeploymentStorageFailure When input validation, delivery integrity, capacity, or storage fails.
 	 */
 	public function admit_webhook_batch( string $provider, string $delivery_id, string $delivery_digest, array $targets ): array {
+		$this->last_webhook_admission_commit_attempted = false;
 		RuntimeSupport::assert_managed_operations_allowed();
 
 		$this->assert_provider( $provider );
@@ -377,7 +379,8 @@ final class DeploymentAttemptRepository {
 				);
 			},
 			self::ISOLATION_SERIALIZABLE,
-			retry_deadlock: true
+			retry_deadlock: true,
+			record_webhook_commit: true
 		);
 
 		if ( ! $result['replayed'] ) {
@@ -403,6 +406,12 @@ final class DeploymentAttemptRepository {
 
 		return $result['attempts'];
 	}
+
+	/** Whether the most recent admit_webhook_batch() transaction attempted or completed COMMIT. */
+	public function last_webhook_admission_commit_attempted(): bool {
+		return $this->last_webhook_admission_commit_attempted;
+	}
+
 	/**
 	 * Claim the oldest eligible queued attempt atomically under SERIALIZABLE isolation.
 	 *
@@ -1894,7 +1903,10 @@ final class DeploymentAttemptRepository {
 	 * @param callable(): TResult $operation
 	 * @return TResult
 	 */
-	private function transaction( callable $operation, ?string $isolation = null, bool $retry_deadlock = false ): mixed {
+	private function transaction( callable $operation, ?string $isolation = null, bool $retry_deadlock = false, bool $record_webhook_commit = false ): mixed {
+		if ( $record_webhook_commit ) {
+			$this->last_webhook_admission_commit_attempted = false;
+		}
 		$this->require_storage_support();
 		$database     = $this->write_connection();
 		$max_attempts = $retry_deadlock ? self::DEADLOCK_RETRY_LIMIT : 1;
@@ -1917,6 +1929,9 @@ final class DeploymentAttemptRepository {
 				throw DeploymentStorageFailure::unavailable();
 			}
 			$commit_attempted = false;
+			if ( $record_webhook_commit ) {
+				$this->last_webhook_admission_commit_attempted = false;
+			}
 			try {
 				try {
 					$session_ready = 1 === $database->query( $check );
@@ -1928,6 +1943,9 @@ final class DeploymentAttemptRepository {
 				}
 				$result           = $operation();
 				$commit_attempted = true;
+				if ( $record_webhook_commit ) {
+					$this->last_webhook_admission_commit_attempted = true;
+				}
 				if ( false === $database->query( 'COMMIT' ) ) {
 					throw DeploymentStorageFailure::transaction_commit_failed();
 				}
@@ -1947,6 +1965,13 @@ final class DeploymentAttemptRepository {
 				if ( $retryable_deadlock ) {
 					usleep( random_int( 5000, 20000 ) );
 					continue;
+				}
+				if ( $commit_attempted ) {
+					if ( $exception instanceof DeploymentStorageFailure && $exception->is_commit_failure() ) {
+						throw $exception;
+					}
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed safe message with internal exception cause preserved for diagnostics; never rendered.
+					throw DeploymentStorageFailure::transaction_commit_failed( $exception );
 				}
 				throw $exception;
 			}

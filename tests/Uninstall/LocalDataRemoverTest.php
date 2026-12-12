@@ -2366,16 +2366,20 @@ final class LocalDataRemoverTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_uninstall_cleans_leftover_ephemeral_cas_lease_options_byte_exact_and_evicts_cache(): void {
-		$webhook_lock  = \RAN\Storage\AtomicStorage::WEBHOOK_LOCK_PREFIX . str_repeat( 'a', 32 );
-		$notice_lock   = \RAN\Storage\AtomicStorage::NOTICE_LOCK_PREFIX . str_repeat( 'b', 32 );
-		$upper_webhook = strtoupper( \RAN\Storage\AtomicStorage::WEBHOOK_LOCK_PREFIX ) . 'other';
-		$upper_notice  = strtoupper( \RAN\Storage\AtomicStorage::NOTICE_LOCK_PREFIX ) . 'other';
-		$GLOBALS['ran_booster_uninstall_options'][ $webhook_lock ]  = '1796212920|' . str_repeat( 'c', 32 );
-		$GLOBALS['ran_booster_uninstall_options'][ $notice_lock ]   = '1796212920|' . str_repeat( 'd', 32 );
-		$GLOBALS['ran_booster_uninstall_options'][ $upper_webhook ] = 'keep-upper-webhook';
-		$GLOBALS['ran_booster_uninstall_options'][ $upper_notice ]  = 'keep-upper-notice';
-		$GLOBALS['ran_booster_uninstall_options']['unrelated_opt']  = 'keep';
-		$GLOBALS['ran_booster_uninstall_cache_deletes']             = array();
+		$webhook_lock   = \RAN\Storage\AtomicStorage::WEBHOOK_LOCK_PREFIX . str_repeat( 'a', 32 );
+		$notice_lock    = \RAN\Storage\AtomicStorage::NOTICE_LOCK_PREFIX . str_repeat( 'b', 32 );
+		$webhook_replay = \RAN\Storage\AtomicStorage::WEBHOOK_REPLAY_PREFIX . str_repeat( 'e', 40 );
+		$upper_webhook  = strtoupper( \RAN\Storage\AtomicStorage::WEBHOOK_LOCK_PREFIX ) . 'other';
+		$upper_notice   = strtoupper( \RAN\Storage\AtomicStorage::NOTICE_LOCK_PREFIX ) . 'other';
+		$upper_replay   = strtoupper( \RAN\Storage\AtomicStorage::WEBHOOK_REPLAY_PREFIX ) . 'other';
+		$GLOBALS['ran_booster_uninstall_options'][ $webhook_lock ]   = '1796212920|' . str_repeat( 'c', 32 );
+		$GLOBALS['ran_booster_uninstall_options'][ $notice_lock ]    = '1796212920|' . str_repeat( 'd', 32 );
+		$GLOBALS['ran_booster_uninstall_options'][ $webhook_replay ] = '1796212920|' . str_repeat( 'f', 32 );
+		$GLOBALS['ran_booster_uninstall_options'][ $upper_webhook ]  = 'keep-upper-webhook';
+		$GLOBALS['ran_booster_uninstall_options'][ $upper_notice ]   = 'keep-upper-notice';
+		$GLOBALS['ran_booster_uninstall_options'][ $upper_replay ]   = 'keep-upper-replay';
+		$GLOBALS['ran_booster_uninstall_options']['unrelated_opt']   = 'keep';
+		$GLOBALS['ran_booster_uninstall_cache_deletes']              = array();
 
 		$database = new class( $this->database ) extends \RAN\Storage\SchemaConnection {
 			public string $prefix;
@@ -2450,8 +2454,10 @@ final class LocalDataRemoverTest extends TestCase {
 
 		self::assertArrayNotHasKey( $webhook_lock, $GLOBALS['ran_booster_uninstall_options'] );
 		self::assertArrayNotHasKey( $notice_lock, $GLOBALS['ran_booster_uninstall_options'] );
+		self::assertArrayNotHasKey( $webhook_replay, $GLOBALS['ran_booster_uninstall_options'] );
 		self::assertSame( 'keep-upper-webhook', $GLOBALS['ran_booster_uninstall_options'][ $upper_webhook ] );
 		self::assertSame( 'keep-upper-notice', $GLOBALS['ran_booster_uninstall_options'][ $upper_notice ] );
+		self::assertSame( 'keep-upper-replay', $GLOBALS['ran_booster_uninstall_options'][ $upper_replay ] );
 		self::assertSame( 'keep', $GLOBALS['ran_booster_uninstall_options']['unrelated_opt'] );
 		self::assertContains(
 			array(

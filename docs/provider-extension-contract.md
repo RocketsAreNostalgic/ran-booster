@@ -353,10 +353,11 @@ Unknown values are dropped whole, before any normalization or truncation. No
 Provider API version changes. Providers supply observed classifications only;
 Core does not infer payload or ignored-event causes from messages.
 
-Core verification supplies `signature_missing`, `signature_malformed`,
-`signature_mismatch`, `secret_store_unavailable`, `profiles_missing`,
-`profile_invalid`, `profiles_over_limit`, `secret_invalid`, `scope_mismatch`
-and `request_too_large`.
+Core verification supplies `verification_scheme_unsupported`,
+`signature_missing`, `signature_malformed`, `signature_mismatch`,
+`timestamp_expired`, `delivery_replayed`, `secret_store_unavailable`,
+`profiles_missing`, `profile_invalid`, `profiles_over_limit`, `secret_invalid`,
+`scope_mismatch` and `request_too_large`.
 Normalizers may carry `payload_invalid`, `ignored_type`, `ignored_ref`,
 `ignored_deletion` or `ignored_zero_commits` when actually observed.
 `probe_verified` describes successful probe verification. These Core webhook
@@ -1004,6 +1005,47 @@ declares any supported deployment constants. Signature ambiguity and semantic
 header validation remain inside the provider normalizer. Booster retains no
 authorization or unplanned request headers, and it passes only the selected
 provider's declared headers to that normalizer.
+
+Webhook signature verification is Core-owned; providers supply no verification
+code. A `ProviderWebhookPolicy` may optionally implement
+`WebhookVerificationSchemePolicy` to select its verification scheme from Core's
+closed set (`WebhookVerificationSchemePolicy::SCHEMES`). Policies that do not
+implement `WebhookVerificationSchemePolicy` default to `hub-hmac-sha256`
+(matching `sha256=<64 lowercase hex>` on the header named by
+`get_signature_header()`), so existing GitHub and Bitbucket providers require no
+changes on Provider API 15. Declaring an unknown or unsupported scheme fails
+closed with an indistinguishable 401 response and internal
+`verification_scheme_unsupported` diagnostic.
+
+When a policy declares `standard-webhooks`, it must retain the three Standard
+Webhooks v1 headers (`webhook-id`, `webhook-timestamp` and `webhook-signature`)
+in `get_retained_headers()`. Core validates `webhook-id` (1–191 printable ASCII
+bytes without whitespace, control characters or `.`), `webhook-timestamp`
+(canonical non-negative base-10 Unix seconds within ±300 seconds of current
+time) and `webhook-signature` (up to 16 space-delimited `<version>,<digest>`
+entries, ignoring non-`v1` entries and accepting up to 1,024 bytes on
+`webhook-signature` while keeping the 256-byte limit on other headers and the
+2,048-byte aggregate cap). Missing, empty, whitespace-only, duplicate or
+malformed Standard Webhooks authentication headers within those size budgets
+route to the same 401 authentication failure response. Stored signing secrets
+for `standard-webhooks` use strict canonical base64 key bytes of at least 24
+decoded bytes, with an optional leading `whsec_` prefix stripped before base64
+decoding; malformed or non-canonical secrets fail closed as `secret_invalid`
+without falling back to plaintext. Core computes base64-encoded HMAC-SHA256 over
+`"{webhook-id}.{webhook-timestamp}.{raw_body}"` against each stored secret,
+compares `v1` candidates in constant time (stopping further candidate checks for
+a secret once that secret matches), and preserves repository-before-owner secret
+priority. Only after both cryptographic signature and timestamp validation
+succeed, Core atomically claims `(provider, webhook-id)` in durable
+non-autoloaded option storage for 660 seconds so unauthenticated requests cannot
+pre-consume or poison a legitimate delivery ID, concurrent deliveries cannot
+both succeed, and object-cache flushes cannot clear active claims. Confirmed
+pre-commit retryable intake failures (`500`/`503`) release only that request's
+claim token via byte-exact CAS so legitimate Standard Webhooks retries can
+succeed; admitted, ignored, rejected and uncertain-commit outcomes keep the
+claim intact, and replay-store failures fail closed. Invalid, malformed,
+expired, replayed and unsupported-scheme deliveries all return the same 401
+authentication failure response to the sender.
 
 Core structurally reads webhook profiles for display. Before signature
 verification it revalidates only the requested provider's bounded candidate set

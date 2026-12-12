@@ -1,4 +1,9 @@
 <?php
+/**
+ * Builds display-safe models and shared site-readiness copy for Core webhook management.
+ *
+ * @package RAN\Booster
+ */
 
 declare( strict_types = 1 );
 
@@ -75,7 +80,7 @@ final class WebhookDisplayModel {
 	 * @param array<array-key, mixed> $codes
 	 */
 	public static function primary_site_reason( array $codes ): ?string {
-		foreach ( array( 'database_unavailable', 'managed_packages_unavailable', 'secrets_storage_unavailable', 'callback_requires_public_https' ) as $code ) {
+		foreach ( array( 'database_unavailable', 'managed_packages_unavailable', 'secrets_storage_unavailable', 'secrets_storage_not_configured', 'callback_requires_public_https' ) as $code ) {
 			if ( in_array( $code, $codes, true ) ) {
 				return $code;
 			}
@@ -100,6 +105,12 @@ final class WebhookDisplayModel {
 				WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster-settings' ) . '#ran-booster-storage',
 				$linked
 			),
+			'secrets_storage_not_configured' => self::link_sentence(
+				/* translators: 1: opening link tag to secure credential storage in Settings; 2: closing link tag. */
+				__( 'Secure credential storage is not set up yet. Configure RAN_BOOSTER_ENCRYPTED_SECRETS_DIR in %1$sSettings%2$s to set up webhooks; public repositories still update manually.', 'ran-booster' ),
+				WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster-settings' ) . '#ran-booster-storage',
+				$linked
+			),
 			'managed_packages_unavailable' => self::link_sentence(
 				/* translators: 1: opening link tag to the managed plugin list; 2: closing link tag. */
 				__( 'Webhook setup is paused because Booster couldn\'t read its %1$smanaged packages%2$s.', 'ran-booster' ),
@@ -108,6 +119,16 @@ final class WebhookDisplayModel {
 			),
 			default => null,
 		};
+	}
+
+	/** Neutral onboarding sentence when secure credential storage is not set up yet and automatic provisioning is available. */
+	public static function storage_setup_available_message( bool $linked = false ): string {
+		return self::link_sentence(
+			/* translators: 1: opening link tag to secure credential storage in Settings; 2: closing link tag. */
+			__( '%1$sSecure credential storage%2$s is not set up yet — saving your first secret creates secure storage.', 'ran-booster' ),
+			WebhookManagementAdminUrl::for_path( 'admin.php?page=ran-booster-settings' ) . '#ran-booster-storage',
+			$linked
+		);
 	}
 
 	/**
@@ -384,11 +405,12 @@ final class WebhookDisplayModel {
 			return null;
 		}
 
-		$record             = $this->state->find( $provider_code, $repository_id );
-		$credentials        = $this->credential_choices( $provider_code );
-		$profile_choices    = $this->webhook_profile_choices( $provider_code, $repository_id );
-		$file_mods_disabled = PackageMutationGuard::file_mods_disabled();
-		$has_credential     = array() !== $credentials;
+		$storage_setup_available = WebhookReadiness::STORAGE_SETUP_AVAILABLE === $this->readiness->storage_state( $provider_code );
+		$record                  = $this->state->find( $provider_code, $repository_id );
+		$credentials             = $this->credential_choices( $provider_code );
+		$profile_choices         = $this->webhook_profile_choices( $provider_code, $repository_id );
+		$file_mods_disabled      = PackageMutationGuard::file_mods_disabled();
+		$has_credential          = array() !== $credentials;
 
 		// Preselect Booster's created signing secret when it is still present among applicable choices.
 		$preselected_profile = null;
@@ -403,14 +425,16 @@ final class WebhookDisplayModel {
 
 		$available = array();
 		if ( $has_credential ) {
-			$available['upsert']   = true;
-			$available['validate'] = true;
-			if ( ! $file_mods_disabled ) {
-				$available['remove'] = true;
+			$available['upsert'] = true;
+			if ( ! $storage_setup_available ) {
+				$available['validate'] = true;
+				if ( ! $file_mods_disabled ) {
+					$available['remove'] = true;
+				}
 			}
 		}
 
-		$reasons = $this->disabled_reasons( $has_credential, $file_mods_disabled );
+		$reasons = $this->disabled_reasons( $has_credential, $file_mods_disabled, $storage_setup_available );
 		$ops     = $this->operation_models( $available, $provider_code, $provider_label, $repository_id, $reasons );
 		$result  = $this->panel_result(
 			$provider_code,
@@ -1215,9 +1239,17 @@ final class WebhookDisplayModel {
 	}
 
 	/** @return array<string, string> */
-	private function disabled_reasons( bool $has_credential, bool $file_mods_disabled ): array {
+	private function disabled_reasons( bool $has_credential, bool $file_mods_disabled, bool $storage_setup_available = false ): array {
 		if ( ! $has_credential ) {
 			return array_fill_keys( array( 'upsert', 'validate', 'remove' ), __( 'Choose a saved credential', 'ran-booster' ) );
+		}
+		if ( $storage_setup_available ) {
+			$reason = __( 'Secure credential storage is not set up yet.', 'ran-booster' );
+
+			return array(
+				'validate' => $reason,
+				'remove'   => $reason,
+			);
 		}
 		if ( $file_mods_disabled ) {
 			return array(

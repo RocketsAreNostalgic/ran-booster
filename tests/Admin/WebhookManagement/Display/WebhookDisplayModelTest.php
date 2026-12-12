@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for Core webhook display model sentences, results, and panel projections.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -69,6 +74,50 @@ final class WebhookDisplayModelTest extends TestCase {
 		$secrets = WebhookDisplayModel::site_reason_message( 'secrets_storage_unavailable', true );
 		self::assertIsString( $secrets );
 		self::assertStringContainsString( 'admin.php?page=ran-booster-settings#ran-booster-storage', $secrets );
+
+		$not_configured = WebhookDisplayModel::site_reason_message( 'secrets_storage_not_configured', true );
+		self::assertIsString( $not_configured );
+		self::assertStringContainsString( 'not set up yet', $not_configured );
+		self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $not_configured );
+		self::assertStringContainsString( 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage', $not_configured );
+		self::assertStringNotContainsStringIgnoringCase( 'unavailable', $not_configured );
+		self::assertStringNotContainsString( 'target="_blank"', $not_configured );
+
+		$setup_available = WebhookDisplayModel::storage_setup_available_message( true );
+		self::assertStringContainsString( 'not set up yet', $setup_available );
+		self::assertStringContainsString( 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage', $setup_available );
+		self::assertStringNotContainsStringIgnoringCase( 'unavailable', $setup_available );
+		self::assertStringNotContainsString( 'target="_blank"', $setup_available );
+
+		// Multisite links route to network admin Settings.
+		$previous_multisite = $GLOBALS['ran_booster_package_view_multisite'] ?? null;
+		try {
+			$GLOBALS['ran_booster_webhook_display_test_multisite'] = true;
+			$GLOBALS['ran_booster_package_view_multisite']         = true;
+			self::assertStringContainsString(
+				'https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-storage',
+				(string) WebhookDisplayModel::site_reason_message( 'secrets_storage_not_configured', true )
+			);
+			self::assertStringContainsString(
+				'https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-storage',
+				WebhookDisplayModel::storage_setup_available_message( true )
+			);
+		} finally {
+			if ( null === $previous_multisite ) {
+				unset( $GLOBALS['ran_booster_package_view_multisite'] );
+			} else {
+				$GLOBALS['ran_booster_package_view_multisite'] = $previous_multisite;
+			}
+		}
+
+		self::assertSame(
+			'secrets_storage_unavailable',
+			WebhookDisplayModel::primary_site_reason( array( 'secrets_storage_not_configured', 'secrets_storage_unavailable' ) )
+		);
+		self::assertSame(
+			'secrets_storage_not_configured',
+			WebhookDisplayModel::primary_site_reason( array( 'callback_requires_public_https', 'secrets_storage_not_configured' ) )
+		);
 
 		$packages = WebhookDisplayModel::site_reason_message( 'managed_packages_unavailable', true );
 		self::assertIsString( $packages );

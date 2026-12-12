@@ -259,19 +259,20 @@ final class RepositoryWebhookManagementControls {
 			return null;
 		}
 
-		$readiness_state = $this->repository_readiness_state( $provider_code, $repository_id, $in_use, $record );
-		$site_blocked    = $readiness_state['site_blocked'];
-		$site_notice     = $site_blocked ? $readiness_state['site_notice_html'] : null;
-		$site_notice_id  = null !== $site_notice ? 'ran-booster-repository-webhook-site-notice' : '';
-		$metadata        = $this->controller->provider_metadata( $provider_code );
-		$model           = ! $site_blocked && $has_branch_consumer ? $this->repository_webhook_panel_model( $provider_code, $repository_id, $return_url ) : null;
-		$notices         = array();
+		$readiness_state      = $this->repository_readiness_state( $provider_code, $repository_id, $in_use, $record );
+		$site_blocked         = $readiness_state['site_blocked'];
+		$site_notice          = $site_blocked ? $readiness_state['site_notice_html'] : null;
+		$site_notice_id       = null !== $site_notice ? 'ran-booster-repository-webhook-site-notice' : '';
+		$credential_authority = CredentialAuthority::held();
+		$metadata             = $this->controller->provider_metadata( $provider_code );
+		$model                = ! $site_blocked && $has_branch_consumer ? $this->repository_webhook_panel_model( $provider_code, $repository_id, $return_url ) : null;
+		$notices              = array();
 
 		if ( ! is_array( $model ) && $metadata instanceof ProviderMetadata ) {
 			$reason = match ( true ) {
 				$site_blocked               => $readiness_state['site_reason_text'],
 				! $has_branch_consumer      => __( 'Webhook operations are unavailable while no eligible Branch package uses this repository.', 'ran-booster' ),
-				! CredentialAuthority::held() => __( 'You are not permitted to manage this repository webhook.', 'ran-booster' ),
+				! $credential_authority     => __( 'You are not permitted to manage this repository webhook.', 'ran-booster' ),
 				default                     => __( 'Webhook setup is unavailable until Booster can confirm this managed repository.', 'ran-booster' ),
 			};
 			$model = $this->display->unavailable_panel(
@@ -291,12 +292,20 @@ final class RepositoryWebhookManagementControls {
 			}
 		}
 
+		if ( ! $site_blocked && $has_branch_consumer && $credential_authority && WebhookReadiness::STORAGE_SETUP_AVAILABLE === $readiness_state['storage_state'] ) {
+			$notices[] = array(
+				'class'        => 'notice-info',
+				'message'      => WebhookDisplayModel::storage_setup_available_message( false ),
+				'message_html' => WebhookDisplayModel::storage_setup_available_message( true ),
+			);
+		}
+
 		$credential_error              = '';
 		$provider_has_webhook_settings = $this->provider_has_webhook_settings( $metadata, $has_webhook_settings );
 		if ( is_array( $model ) ) {
 			$model['webhooks_url']         = $this->repository_webhook_settings_url( $provider_code, $model['repository'] );
 			$model['has_webhook_settings'] = $provider_has_webhook_settings;
-			$model['active_secret']        = CredentialAuthority::held()
+			$model['active_secret']        = $credential_authority
 				? $this->active_repository_webhook_secret(
 					$provider_code,
 					$repository_id,
@@ -313,10 +322,12 @@ final class RepositoryWebhookManagementControls {
 			}
 		}
 
-		$manual_available       = ! $site_blocked && $has_branch_consumer && '' !== trim( $manual_setup_html );
-		$manual_disabled_reason = ! $has_branch_consumer
-			? __( 'Published-release packages ignore pushes; no Branch package currently uses this repository webhook.', 'ran-booster' )
-			: '';
+		$manual_available       = ! $site_blocked && $has_branch_consumer && $credential_authority && '' !== trim( $manual_setup_html );
+		$manual_disabled_reason = match ( true ) {
+			! $has_branch_consumer  => __( 'Published-release packages ignore pushes; no Branch package currently uses this repository webhook.', 'ran-booster' ),
+			! $credential_authority => __( 'You are not permitted to manage this repository webhook.', 'ran-booster' ),
+			default                 => '',
+		};
 
 		$this->render_repository_webhook_section(
 			StatusBadge::for_intent( $readiness_state['badge']['label'], $readiness_state['badge']['intent'] ),
@@ -574,7 +585,7 @@ final class RepositoryWebhookManagementControls {
 
 	/**
 	 * @param array{schema_version:int,last_verified_at:?string,last_verified_secret_id:?string,created_secret_id:?string,created_secret_revision:?int}|null $record
-	 * @return array{site_blocked:bool,site_reason_text:string,site_notice_html:?string,badge:array{label:string,intent:string}}
+	 * @return array{site_blocked:bool,site_reason_text:string,site_notice_html:?string,storage_state:string,badge:array{label:string,intent:string}}
 	 */
 	private function repository_readiness_state( string $provider_code, string $repository_id, bool $in_use, ?array $record ): array {
 		$site       = null;
@@ -594,6 +605,7 @@ final class RepositoryWebhookManagementControls {
 		}
 
 		$site_reason_codes = null !== $site ? $site['reason_codes'] : array();
+		$storage_state     = is_string( $site['storage_state'] ?? null ) ? $site['storage_state'] : WebhookReadiness::STORAGE_UNAVAILABLE;
 		$primary_reason    = WebhookDisplayModel::primary_site_reason( $site_reason_codes );
 		$site_blocked      = null === $site || WebhookReadiness::READY !== $site['status'] || null !== $primary_reason;
 		$fallback          = __( 'Webhook setup is unavailable until Booster can confirm this managed repository.', 'ran-booster' );
@@ -614,6 +626,7 @@ final class RepositoryWebhookManagementControls {
 			'site_blocked'     => $site_blocked,
 			'site_reason_text' => $site_reason_text,
 			'site_notice_html' => $site_notice_html,
+			'storage_state'    => $storage_state,
 			'badge'            => WebhookDisplayModel::push_to_deploy_state(
 				$in_use,
 				! $site_blocked,

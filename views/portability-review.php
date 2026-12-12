@@ -1,5 +1,12 @@
 <?php // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Included view bindings are supplied by the caller; declarations and hooks still require prefixes.
 
+/**
+ * Transporter Blueprint import review partial rendering display-safe package and credential rows.
+ *
+ * @var list<array<string, mixed>> $portability_review_rows
+ * @var list<array<string, mixed>> $portability_credential_rows
+ */
+
 defined( 'WPINC' ) || die;
 
 // This partial receives display-safe rows from the portability controller.
@@ -494,9 +501,9 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 					</td>
 					<td data-label="<?php esc_attr_e( 'Apply plan', 'ran-booster' ); ?>">
 					<?php if ( true === ( $row['credential_recovery'] ?? false ) ) : ?>
-						<label class="ran-booster-portability__apply-choice"><input type="checkbox" data-portability-select value="<?php echo esc_attr( (string) $row_index ); ?>" checked> <?php esc_html_e( 'Import credential only', 'ran-booster' ); ?></label>
+						<label class="ran-booster-portability__apply-choice"><input type="checkbox" name="selected_rows[]" data-portability-select value="<?php echo esc_attr( (string) $row_index ); ?>" checked> <?php esc_html_e( 'Import credential only', 'ran-booster' ); ?></label>
 					<?php elseif ( in_array( $review_action, array( 'install', 'adopt' ), true ) ) : ?>
-						<label class="ran-booster-portability__apply-choice"><input type="checkbox" data-portability-select value="<?php echo esc_attr( (string) $row_index ); ?>" checked> <?php echo esc_html( $portability_action_labels[ $review_action ][1] ); ?></label>
+						<label class="ran-booster-portability__apply-choice"><input type="checkbox" name="selected_rows[]" data-portability-select value="<?php echo esc_attr( (string) $row_index ); ?>" checked> <?php echo esc_html( $portability_action_labels[ $review_action ][1] ); ?></label>
 					<?php else : ?>
 						<?php echo esc_html( $portability_action_labels[ $review_action ][1] ); ?>
 					<?php endif; ?>

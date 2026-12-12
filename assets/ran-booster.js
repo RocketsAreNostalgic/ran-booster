@@ -1195,11 +1195,99 @@
 		);
 		root.dataset.ranBoosterDocumentationDeepLinksBound = 'true';
 
+		let hashActivationSeq = 0;
+
+		function shellObstructionBottom() {
+			const shell = document.querySelector?.('.ran-admin-shell');
+			const bottom = shell?.getBoundingClientRect?.()?.bottom;
+			const shellBottom =
+				typeof bottom === 'number' && bottom > 0 ? bottom : 0;
+			const rootEl = document.documentElement;
+			const rawOffset =
+				rootEl?.style?.getPropertyValue?.(
+					'--ran-booster-shell-offset'
+				) ||
+				window
+					.getComputedStyle?.(rootEl)
+					?.getPropertyValue?.('--ran-booster-shell-offset') ||
+				'';
+			const parsedOffset = parseFloat(rawOffset);
+			return Math.max(
+				shellBottom,
+				Number.isFinite(parsedOffset) && parsedOffset > 0
+					? parsedOffset
+					: 0
+			);
+		}
+
+		function scrollHashTarget(target, top, topBoundary) {
+			if (typeof window.scrollTo === 'function') {
+				const desiredTop = Math.max(
+					0,
+					(window.scrollY || 0) + top - topBoundary - 16
+				);
+				try {
+					window.scrollTo({ top: desiredTop, behavior: 'instant' });
+				} catch {
+					window.scrollTo(0, desiredTop);
+				}
+				return;
+			}
+			if (typeof target.scrollIntoView === 'function') {
+				try {
+					target.scrollIntoView({
+						block: 'start',
+						behavior: 'instant',
+					});
+				} catch {
+					target.scrollIntoView({ block: 'start' });
+				}
+			}
+		}
+
+		function ensureHashTargetVisible(target, seq) {
+			if (!target) {
+				return;
+			}
+			const align = function () {
+				if (
+					seq !== hashActivationSeq ||
+					target.isConnected === false ||
+					typeof target.getBoundingClientRect !== 'function'
+				) {
+					return;
+				}
+				const rect = target.getBoundingClientRect();
+				if (typeof rect?.top !== 'number') {
+					return;
+				}
+				const topBoundary = shellObstructionBottom();
+				const viewportHeight =
+					window.innerHeight ||
+					document.documentElement?.clientHeight ||
+					0;
+				const needsScroll =
+					rect.top < topBoundary ||
+					(viewportHeight > 0 && rect.top >= viewportHeight - 16);
+				if (needsScroll) {
+					scrollHashTarget(target, rect.top, topBoundary);
+				}
+				target.focus?.({ preventScroll: true });
+			};
+			if (typeof window.requestAnimationFrame === 'function') {
+				window.requestAnimationFrame(align);
+			} else {
+				align();
+			}
+		}
+
 		function activateHash(hash, useFirstSection) {
 			const match = openDetailsForHash(root, hash);
 			if (match) {
+				const seq = ++hashActivationSeq;
 				setDocumentationActiveLink(root, links, match.section);
 				match.target?.focus?.({ preventScroll: true });
+				ensureHashTargetVisible(match.target, seq);
 				return match.section;
 			}
 			if (useFirstSection) {

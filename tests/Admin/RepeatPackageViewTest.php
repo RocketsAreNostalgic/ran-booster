@@ -80,6 +80,11 @@ final class RepeatPackageViewTest extends TestCase {
 				if ( 'edit' === $operation ) {
 					self::assertStringContainsString( 'return_type=' . $package_view->get_type(), $html );
 				}
+				$dom = new \DOMDocument();
+				@$dom->loadHTML( '<?xml encoding="utf-8" ?>' . $html ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Legacy DOM parser does not recognize HTML5 view elements.
+				$xpath = new \DOMXPath( $dom );
+				self::assertSame( 0.0, $xpath->evaluate( 'count(//summary//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6])' ), $operation );
+				self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@hidden and (@role="alert" or @role="status")])' ), $operation );
 			}
 		}
 	}

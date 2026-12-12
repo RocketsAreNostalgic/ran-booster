@@ -239,6 +239,7 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertSame( $has_band ? 1.0 : 0.0, $xpath->evaluate( 'count(//div[' . $footed . '])' ) );
 		self::assertSame( $has_band ? 1.0 : 0.0, $xpath->evaluate( 'count(//div[' . $footed . ']//section[@id="ran-booster-debug-capture-region"]/div[contains(@class,"ran-booster-debug-capture__panel")]/div[last()][contains(concat(" ", normalize-space(@class), " "), " ran-booster-card-footer ")])' ) );
 		self::assertSame( $has_band ? 0.0 : 1.0, $xpath->evaluate( 'count(//div[contains(@class,"ran-booster-card__content") and not(' . $footed . ')]//section[@id="ran-booster-debug-capture-region"])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@hidden and (@role="alert" or @role="status")])' ) );
 	}
 
 	public function test_installation_details_escape_local_claims_without_provider_actions(): void {

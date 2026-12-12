@@ -826,3 +826,57 @@ test('deep-link activation focuses the target without scrolling and preserves ta
 		]);
 	}
 });
+
+test('deep-link activation scrolls off-screen or shell-obscured targets cleanly below the sticky Admin Shell while keeping focus', () => {
+	const scrollCalls = [];
+	const focused = [];
+	const fixture = createFixture({
+		hash: '#second-child',
+		shellBottom: 132,
+	});
+	fixture.window.innerHeight = 900;
+	fixture.window.scrollY = 0;
+	fixture.window.scrollTo = (options) => scrollCalls.push(options);
+
+	// 1. Direct initial load: target inside opened <details> is below viewport (top = 1200).
+	fixture.secondChild.getBoundingClientRect = () => ({
+		top: 1200,
+		bottom: 1230,
+	});
+	fixture.secondChild.focus = (options) => focused.push(['initial', options]);
+	fixture.flush();
+
+	assert.equal(fixture.second.open, true);
+	assert.deepEqual(scrollCalls.at(-1), {
+		top: 1200 - 132 - 16,
+		behavior: 'instant',
+	});
+	assert.deepEqual(focused.at(-1), ['initial', { preventScroll: true }]);
+
+	// 2. Back navigation (popstate): target obscured behind sticky Admin Shell (top = 60 < 132).
+	fixture.window.scrollY = 1000;
+	fixture.secondChild.getBoundingClientRect = () => ({ top: 60, bottom: 90 });
+	fixture.secondChild.focus = (options) =>
+		focused.push(['popstate', options]);
+	fixture.windowListeners.get('popstate')?.();
+	fixture.flush();
+
+	assert.deepEqual(scrollCalls.at(-1), {
+		top: 1000 + 60 - 132 - 16,
+		behavior: 'instant',
+	});
+	assert.deepEqual(focused.at(-1), ['popstate', { preventScroll: true }]);
+
+	// 3. Target already comfortably inside viewport below sticky Admin Shell: no scroll adjustment.
+	const scrollsBeforeVisible = scrollCalls.length;
+	fixture.secondChild.getBoundingClientRect = () => ({
+		top: 240,
+		bottom: 270,
+	});
+	fixture.secondChild.focus = (options) => focused.push(['visible', options]);
+	fixture.windowListeners.get('hashchange')?.({ type: 'hashchange' });
+	fixture.flush();
+
+	assert.equal(scrollCalls.length, scrollsBeforeVisible);
+	assert.deepEqual(focused.at(-1), ['visible', { preventScroll: true }]);
+});

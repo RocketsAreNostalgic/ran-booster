@@ -1,5 +1,11 @@
 <?php // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Included view bindings are supplied by the caller; declarations and hooks still require prefixes.
 
+/**
+ * Troubleshooting debug-capture controls and bounded event log view.
+ *
+ * @var array<string, mixed> $debug_capture
+ */
+
 // If this file is called directly, abort.
 if ( ! defined( 'WPINC' ) ) {
 	die;

@@ -1,6 +1,8 @@
 <?php // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Included view bindings are supplied by the caller.
 
 /**
+ * Settings screen framing secure credential storage and general preferences cards.
+ *
  * @var array<string, mixed>|null $secrets_storage
  * @var string $credential_storage_documentation_url
  * @var array<string,array{value:bool|int,source:string,locked:bool,error:?string}> $general_settings
@@ -30,7 +32,6 @@ if ( ! defined( 'WPINC' ) ) {
 			$card_title       = esc_html__( 'Secure credential storage', 'ran-booster' );
 			$card_description = esc_html__( 'Storage status is unavailable. No setup or recovery action has been performed.', 'ran-booster' );
 			$card_badge       = '';
-			$card_label       = __( 'Secure credential storage', 'ran-booster' );
 			$card_open        = true;
 			$card_body        = '';
 			$card_body_class  = '';

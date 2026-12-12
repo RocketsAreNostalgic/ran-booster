@@ -1565,6 +1565,57 @@ final class PortabilityControllerTest extends TestCase {
 		self::assertStringContainsString( 'data-portability-action="install"', $result['data']['html'] );
 	}
 
+	public function test_native_no_js_preview_returns_html_review_locals_for_valid_upload_and_escaped_error_for_missing_upload(): void {
+		$original_method           = $_SERVER['REQUEST_METHOD'] ?? null;
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_POST['action']           = PortabilityController::PREVIEW_ACTION;
+
+		try {
+			// 1. Missing/empty upload returns HTML error local (never raw JSON).
+			$missing = $this->preview_controller( new PortabilityReadinessSpySecretsFile( true ) )->handle_native_request();
+			self::assertSame(
+				array( 'portability_native_preview_error' => 'Choose a valid Blueprint ZIP.' ),
+				$missing
+			);
+
+			// 2. Valid Blueprint upload returns rendered HTML review + row metadata (never raw JSON).
+			$file = $this->blueprint_archive( new PackageBlueprint( array( $this->blueprint_package() ) ) );
+			$this->set_uploaded_blueprint( $file );
+			try {
+				$reviewed = $this->preview_controller( new PortabilityReadinessSpySecretsFile( true ) )->handle_native_request();
+			} finally {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test temporary file is outside WordPress media handling.
+				unlink( $file );
+			}
+
+			self::assertArrayHasKey( 'portability_native_review_html', $reviewed );
+			self::assertArrayHasKey( 'portability_native_review_rows', $reviewed );
+			self::assertSame( 'Blueprint reviewed.', $reviewed['portability_native_preview_message'] ?? null );
+			self::assertIsString( $reviewed['portability_native_review_html'] );
+			self::assertStringContainsString( 'data-portability-row="0"', $reviewed['portability_native_review_html'] );
+			self::assertStringContainsString( 'name="selected_rows[]" data-portability-select value="0" checked', $reviewed['portability_native_review_html'] );
+			self::assertIsArray( $reviewed['portability_native_review_rows'] );
+			self::assertCount( 1, $reviewed['portability_native_review_rows'] );
+			self::assertSame( 'install', $reviewed['portability_native_review_rows'][0]['action'] ?? null );
+			self::assertIsString( $reviewed['portability_native_review_rows'][0]['review_nonce'] ?? null );
+
+			// 3. Invalid native Apply without Blueprint file returns HTML apply error (never raw JSON).
+			$_FILES          = array();
+			$_POST['action'] = PortabilityController::APPLY_ACTION;
+			$apply_missing   = $this->preview_controller( new PortabilityReadinessSpySecretsFile( true ) )->handle_native_request();
+			self::assertSame(
+				array( 'portability_native_apply_error' => 'Choose the same Blueprint ZIP to apply the selected changes.' ),
+				$apply_missing
+			);
+		} finally {
+			if ( null === $original_method ) {
+				unset( $_SERVER['REQUEST_METHOD'] );
+			} else {
+				$_SERVER['REQUEST_METHOD'] = $original_method;
+			}
+		}
+	}
+
 	public function test_preview_success_preserves_json_for_non_htmx_requests(): void {
 		$method = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'preview_success' );
 

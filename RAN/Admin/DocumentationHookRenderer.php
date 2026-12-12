@@ -46,6 +46,8 @@ final class DocumentationHookRenderer {
 	}
 
 	/**
+	 * Render previously prepared documentation sections as native disclosure cards.
+	 *
 	 * @param list<array{id: string, summary: string, content: string, open: bool, chapter: ?string}> $sections
 	 */
 	public function render_prepared_sections( array $sections ): void {

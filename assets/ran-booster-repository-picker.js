@@ -1506,6 +1506,8 @@
 		const switchError = container?.querySelector?.(
 			'[data-ran-booster-branch-switch-error]'
 		);
+		const previousVisible = !preview.hidden;
+		const previousSummary = summary?.textContent || '';
 		if (!branchChanged && !subdirectoryChanged) {
 			preview.hidden = true;
 			if (summary) {
@@ -1547,13 +1549,14 @@
 			const deployedCommit = (
 				preview.getAttribute('data-ran-booster-deployed-commit') || ''
 			).trim();
+			const nextSummary = branchChangePreviewSummary(
+				nextBranch,
+				savedBranch,
+				deployedCommit,
+				blockedReason
+			);
 			if (summary) {
-				summary.textContent = branchChangePreviewSummary(
-					nextBranch,
-					savedBranch,
-					deployedCommit,
-					blockedReason
-				);
+				summary.textContent = nextSummary;
 			}
 			warnings.forEach(function (warning) {
 				warning.hidden = blockedReason !== null;
@@ -1569,6 +1572,13 @@
 			}
 			syncBranchChangeSaveButton(saveButton, blockedReason === null);
 			preview.hidden = false;
+			if (
+				typeof window !== 'undefined' &&
+				nextSummary &&
+				(!previousVisible || nextSummary !== previousSummary)
+			) {
+				window.ranBoosterAnnounce?.(nextSummary, 'polite', preview);
+			}
 			return;
 		}
 		if (switchActions) {
@@ -1577,9 +1587,9 @@
 		if (switchError) {
 			switchError.hidden = true;
 		}
+		const nextSummary = subdirectoryChangePreviewSummary(nextSubdirectory);
 		if (summary) {
-			summary.textContent =
-				subdirectoryChangePreviewSummary(nextSubdirectory);
+			summary.textContent = nextSummary;
 		}
 		warnings.forEach(function (warning) {
 			warning.hidden = true;
@@ -1589,6 +1599,13 @@
 		});
 		syncBranchChangeSaveButton(saveButton, false);
 		preview.hidden = false;
+		if (
+			typeof window !== 'undefined' &&
+			nextSummary &&
+			(!previousVisible || nextSummary !== previousSummary)
+		) {
+			window.ranBoosterAnnounce?.(nextSummary, 'polite', preview);
+		}
 	}
 
 	// The Connect choice's mode: '' installs, 'working' links a working copy
@@ -4599,8 +4616,7 @@
 		if (filtered.length === 0) {
 			listEl.hidden = true;
 			if (statusEl) {
-				statusEl.classList?.remove?.('is-error');
-				statusEl.textContent =
+				const statusMessage =
 					branches.length === 0
 						? __(
 								'No branches were returned for this repository. Type a branch name directly if needed.',
@@ -4610,7 +4626,10 @@
 								'No listed branches match your filter. Type a branch name directly if needed.',
 								'ran-booster'
 							);
+				statusEl.classList?.remove?.('is-error');
+				statusEl.textContent = statusMessage;
 				statusEl.hidden = false;
+				window.ranBoosterAnnounce?.(statusMessage, 'polite', statusEl);
 			}
 			return;
 		}
@@ -4653,6 +4672,9 @@
 			statusEl.classList?.remove?.('is-error');
 			statusEl.textContent = partialMessage || '';
 			statusEl.hidden = !partialMessage;
+			if (partialMessage) {
+				window.ranBoosterAnnounce?.(partialMessage, 'polite', statusEl);
+			}
 		}
 	}
 
@@ -4721,11 +4743,17 @@
 						lookupStatus.hidden = true;
 						return;
 					}
+					const isError = kind === 'error';
 					lookupStatus.classList?.add?.(
-						kind === 'error' ? 'is-error' : 'is-ok'
+						isError ? 'is-error' : 'is-ok'
 					);
 					lookupStatus.textContent = message;
 					lookupStatus.hidden = false;
+					window.ranBoosterAnnounce?.(
+						message,
+						isError ? 'assertive' : 'polite',
+						lookupStatus
+					);
 				}
 
 				function selectBranch(branchName) {
@@ -4898,12 +4926,18 @@
 							listEl.hidden = false;
 							listEl.classList?.add?.('is-checking');
 							if (listStatus) {
-								listStatus.classList?.remove?.('is-error');
-								listStatus.textContent = __(
+								const loadingMessage = __(
 									'Listing branches…',
 									'ran-booster'
 								);
+								listStatus.classList?.remove?.('is-error');
+								listStatus.textContent = loadingMessage;
 								listStatus.hidden = false;
+								window.ranBoosterAnnounce?.(
+									loadingMessage,
+									'polite',
+									listStatus
+								);
 							}
 
 							try {
@@ -4942,8 +4976,7 @@
 									loadedBranches = null;
 									listEl.hidden = true;
 									if (listStatus) {
-										listStatus.classList?.add?.('is-error');
-										listStatus.textContent =
+										const errorMessage =
 											formatBranchErrorMessage(
 												payload?.data,
 												__(
@@ -4951,7 +4984,14 @@
 													'ran-booster'
 												)
 											);
+										listStatus.classList?.add?.('is-error');
+										listStatus.textContent = errorMessage;
 										listStatus.hidden = false;
+										window.ranBoosterAnnounce?.(
+											errorMessage,
+											'assertive',
+											listStatus
+										);
 									}
 									return;
 								}
@@ -4990,12 +5030,18 @@
 								loadedBranches = null;
 								listEl.hidden = true;
 								if (listStatus) {
-									listStatus.classList?.add?.('is-error');
-									listStatus.textContent = __(
+									const errorMessage = __(
 										'The Git provider could not be reached. Type a branch name directly or try again later.',
 										'ran-booster'
 									);
+									listStatus.classList?.add?.('is-error');
+									listStatus.textContent = errorMessage;
 									listStatus.hidden = false;
+									window.ranBoosterAnnounce?.(
+										errorMessage,
+										'assertive',
+										listStatus
+									);
 								}
 							} finally {
 								if (seq === listSeq) {

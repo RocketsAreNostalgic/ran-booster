@@ -1723,7 +1723,9 @@ body.js:not(.ran-booster-settings-ready)
 	min-block-size: 32px;
 }
 
-.ran-booster-admin [data-ran-booster-ui-switch] > label[hidden] {
+.ran-booster-admin
+	[data-ran-booster-ui-switch]
+	> [data-ran-booster-ui-switch-fallback][hidden] {
 	display: none;
 }
 

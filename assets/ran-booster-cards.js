@@ -665,14 +665,15 @@
 		const heading = summary?.querySelector(
 			':scope > [data-ran-booster-ui-disclosure-heading]'
 		);
-		let title = summary?.textContent.trim() ?? '';
-		if (meta) {
-			const titleSource = summary.cloneNode(true);
-			titleSource
-				.querySelector('[data-ran-booster-ui-disclosure-meta]')
-				.remove();
-			title = titleSource.textContent.trim();
-		}
+		const text = (n) => {
+			if (n === meta || n.getAttribute?.('aria-hidden') === 'true') {
+				return '';
+			}
+			return n.childNodes.length
+				? [...n.childNodes].map(text).join('')
+				: n.textContent;
+		};
+		const title = summary ? text(summary).replace(/\s+/g, ' ').trim() : '';
 		const label =
 			summary?.getAttribute('aria-label') ||
 			(kind === 'installation-component' ? '' : title);
@@ -937,14 +938,7 @@
 					.querySelectorAll?.(repositoryNavigation.selector)
 					.forEach(repositoryNavigation.mount);
 			}
-			const owners = Array.from(
-				scope.querySelectorAll?.(navigationOwner) || []
-			);
-			const owner = scope.closest?.(navigationOwner);
-			if (owner) {
-				owners.push(owner);
-			}
-			owners.forEach((item) => {
+			visit(navigationOwner, (item) => {
 				const header = item.previousElementSibling;
 				if (header?.matches('header.ran-admin-shell')) {
 					mountNavigation(
@@ -955,14 +949,7 @@
 					);
 				}
 			});
-			const providers = Array.from(
-				scope.querySelectorAll?.(providerSelector) || []
-			);
-			const provider = scope.closest?.(providerSelector);
-			if (provider) {
-				providers.push(provider);
-			}
-			providers.forEach((nav) => {
+			visit(providerSelector, (nav) => {
 				if (nav.closest('.ran-booster-admin')) {
 					mountNavigation(
 						nav.querySelector(':scope > ul.filter-links'),

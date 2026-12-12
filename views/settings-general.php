@@ -471,7 +471,6 @@ if ( 'all' === $general_scope ) {
 	$card_title       = esc_html__( 'General preferences', 'ran-booster' );
 	$card_description = esc_html( implode( ' · ', array( $group_titles['hide_github'], $group_titles['self_update_discovery'], $group_titles['branch_sources'], $group_titles['deployment_failure_emails'] ) ) );
 	$card_badge       = '';
-	$card_label       = __( 'General preferences', 'ran-booster' );
 	$card_open        = true;
 	$card_body_class  = '';
 	$card_attributes  = array();
@@ -532,7 +531,6 @@ if ( 'all' === $general_scope ) {
 	$card_title       = esc_html__( 'History and download limits', 'ran-booster' );
 	$card_description = esc_html( implode( ' · ', array( $group_titles['history'], $group_titles['download'] ) ) );
 	$card_badge       = '';
-	$card_label       = __( 'History and download limits', 'ran-booster' );
 	$card_open        = true;
 	$card_body_class  = 'ran-booster-settings__card-body--footed';
 	$card_attributes  = array();

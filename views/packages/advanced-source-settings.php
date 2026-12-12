@@ -1,5 +1,13 @@
 <?php // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Included view bindings are supplied by the caller; declarations and hooks still require prefixes.
 
+/**
+ * Package advanced source settings disclosure partial.
+ *
+ * @var string $package_advanced_summary
+ * @var bool   $package_advanced_open
+ * @var string $package_advanced_body
+ */
+
 defined( 'WPINC' ) || die;
 
 $package_advanced_summary                    = isset( $package_advanced_summary ) && is_string( $package_advanced_summary )

@@ -147,7 +147,7 @@ final class PortabilityViewTest extends TestCase {
 		self::assertStringContainsString( 'accept="application/zip,application/x-zip-compressed,.zip"', $html );
 		self::assertStringContainsString( 'name="action" value="ran_booster_export_blueprint"', $html );
 		self::assertStringContainsString( 'name="action" value="ran_booster_preview_blueprint"', $html );
-		self::assertStringContainsString( 'novalidate data-portability-preview', $html );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-preview][not(@novalidate)][contains(@action, "page=ran-booster-transporter#ran-booster-portability-import")])' ) );
 		self::assertStringContainsString( 'data-portability-apply-nonce=', $html );
 		self::assertStringContainsString( 'type="submit" class="ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-solid ran-booster-portability__progress-button" data-portability-preview-submit', $html );
 		self::assertStringContainsString( 'data-idle-label="Review Blueprint"', $html );
@@ -841,15 +841,83 @@ final class PortabilityViewTest extends TestCase {
 	}
 
 	public function test_transporter_exposes_no_js_jump_links_import_form_attributes_and_required_file_input(): void {
-		$html = $this->render_view();
+		$html     = $this->render_view();
+		$document = new \DOMDocument();
+		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $document );
 
-		self::assertStringContainsString( 'class="ran-booster-portability__mode hide-if-no-js" data-portability-mode="export"', $html );
-		self::assertStringContainsString( 'class="ran-booster-portability__mode hide-if-no-js" data-portability-mode="import"', $html );
-		self::assertStringContainsString( 'class="ran-booster-portability__mode hide-if-js" href="#ran-booster-portability-export"', $html );
-		self::assertStringContainsString( 'class="ran-booster-portability__mode hide-if-js" href="#ran-booster-portability-import"', $html );
-		self::assertDoesNotMatchRegularExpression( '/<button\b[^>]*data-portability-mode=[^>]*aria-pressed=/', $html );
-		self::assertMatchesRegularExpression( '/<form\b[^>]*class="ran-booster-portability__upload"[^>]*method="post"[^>]*enctype="multipart\/form-data"[^>]*data-portability-preview/', $html );
-		self::assertMatchesRegularExpression( '/<input\b[^>]*id="ran-booster-portability-file"[^>]*\brequired\b/', $html );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[contains(@class, "hide-if-no-js") and @data-portability-mode="export" and not(@aria-pressed)])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[contains(@class, "hide-if-no-js") and @data-portability-mode="import" and not(@aria-pressed)])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//a[contains(@class, "hide-if-js") and @href="#ran-booster-portability-export"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//a[contains(@class, "hide-if-js") and @href="#ran-booster-portability-import"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-preview and @method="post" and @enctype="multipart/form-data" and not(@novalidate) and contains(@action, "page=ran-booster-transporter#ran-booster-portability-import")])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-preview]//input[@id="ran-booster-portability-file" and @type="file" and @required])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@hidden and (@role="alert" or @role="status")])' ) );
+	}
+
+	public function test_native_no_js_preview_review_and_error_states_render_html_controls_without_raw_json(): void {
+		$review_rows             = array(
+			array(
+				'name'         => 'Example Plugin',
+				'identifier'   => 'example/example.php',
+				'type'         => 'Plugin',
+				'action'       => 'install',
+				'reason'       => 'Ready to install.',
+				'review_nonce' => 'nonce-row-0',
+				'comparison'   => array(
+					'state'               => 'absent',
+					'requested_selection' => null,
+					'requested'           => array(
+						'provider'   => 'gh',
+						'repository' => 'owner/example',
+						'source'     => array(
+							'kind'         => 'branch',
+							'branch'       => 'main',
+							'subdirectory' => null,
+						),
+					),
+				),
+			),
+		);
+		$portability_review_rows = $review_rows;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/portability-review.php';
+		$review_html = (string) ob_get_clean();
+
+		$html     = $this->render_view(
+			native_state: array(
+				'portability_native_review_html'     => $review_html,
+				'portability_native_review_rows'     => $review_rows,
+				'portability_native_preview_message' => 'Blueprint reviewed.',
+			)
+		);
+		$document = new \DOMDocument();
+		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $document );
+
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@id="ran-booster-portability-import" and not(@hidden)])' ) );
+		self::assertSame( 'Blueprint reviewed.', trim( (string) $xpath->evaluate( 'string(//*[@role="status"]//p[@data-portability-preview-message])' ) ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form and @method="post" and @enctype="multipart/form-data" and contains(@action, "page=ran-booster-transporter#ran-booster-portability-import")])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//input[@name="action" and @value="ran_booster_apply_blueprint"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//input[@name="selected_rows[]" and @value="0" and @checked])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//input[@name="row_actions[0]" and @value="install"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//input[@name="row_review_nonces[0]" and @value="nonce-row-0"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//input[@id="ran-booster-portability-import-apply-file" and @name="blueprint" and @type="file" and @required])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//button[@type="submit" and @data-portability-native-apply-submit])' ) );
+		self::assertGreaterThan( 0.0, $xpath->evaluate( 'count(//tr[@data-portability-details-for="0"]//h5)' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//tr[@data-portability-details-for="0"]//h6)' ) );
+
+		$error_html     = $this->render_view(
+			native_state: array(
+				'portability_native_preview_error' => 'Choose a valid <Blueprint> ZIP.',
+			)
+		);
+		$error_document = new \DOMDocument();
+		$error_document->loadHTML( '<?xml encoding="utf-8" ?>' . $error_html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$error_xpath = new \DOMXPath( $error_document );
+		self::assertSame( 1.0, $error_xpath->evaluate( 'count(//section[@id="ran-booster-portability-import" and not(@hidden)])' ) );
+		self::assertSame( 'Choose a valid <Blueprint> ZIP.', trim( (string) $error_xpath->evaluate( 'string(//*[@role="alert"]//p[@data-portability-preview-message])' ) ) );
+		self::assertStringNotContainsString( '<Blueprint>', $error_html );
 	}
 
 	/**
@@ -858,6 +926,7 @@ final class PortabilityViewTest extends TestCase {
 	 * @param list<array<string, mixed>> $export_credential_groups Credential groups.
 	 * @param list<array<string, mixed>> $credential_rows Credential review rows.
 	 * @param list<string> $provider_trust_notices Non-bundled provider trust notices for the import.
+	 * @param array<string, mixed> $native_state Optional native POST review/apply view locals.
 	 */
 	private function render_view(
 		array $rows = array(),
@@ -866,7 +935,8 @@ final class PortabilityViewTest extends TestCase {
 		array $export_credential_groups = array(),
 		bool $export_credentials_unavailable = false,
 		array $credential_rows = array(),
-		array $provider_trust_notices = array()
+		array $provider_trust_notices = array(),
+		array $native_state = array()
 	): string {
 		$portability_review_rows                    = $rows;
 		$portability_credential_rows                = $credential_rows;
@@ -881,6 +951,12 @@ final class PortabilityViewTest extends TestCase {
 		$portability_export_unavailable             = $export_unavailable;
 		$portability_export_credential_groups       = $export_credential_groups;
 		$portability_export_credentials_unavailable = $export_credentials_unavailable;
+		$portability_native_review_html             = $native_state['portability_native_review_html'] ?? '';
+		$portability_native_review_rows             = $native_state['portability_native_review_rows'] ?? array();
+		$portability_native_preview_message         = $native_state['portability_native_preview_message'] ?? '';
+		$portability_native_preview_error           = $native_state['portability_native_preview_error'] ?? '';
+		$portability_native_apply_results           = $native_state['portability_native_apply_results'] ?? array();
+		$portability_native_apply_error             = $native_state['portability_native_apply_error'] ?? '';
 
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/portability.php';

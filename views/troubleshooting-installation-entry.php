@@ -12,7 +12,6 @@
  * @var string $entry_description Escaped one-line summary markup.
  * @var string $entry_badge       StatusBadge markup, or an empty string.
  * @var string $entry_body        Escaped body markup, or an empty string when there is nothing to expand.
- * @var string $entry_label       Plain-text accessible name for the disclosure button.
  * @var string $entry_id          Optional host element ID.
  * @var bool   $entry_open        Optional initial open state for the disclosure.
  */

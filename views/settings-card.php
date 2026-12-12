@@ -14,7 +14,6 @@
  * @var string $card_title       Escaped title markup.
  * @var string $card_description Escaped one-line summary markup, or an empty string.
  * @var string $card_badge       StatusBadge markup, or an empty string.
- * @var string $card_label       Plain-text accessible name for the disclosure button.
  * @var bool   $card_open        Whether the Card renders open.
  * @var string $card_body        Escaped body markup, or an empty string when there is nothing to expand.
  * @var string $card_body_class  Optional extra body classes.

@@ -330,13 +330,18 @@ export function readRuntimeState() {
 
 /**
  * Return whether the active E2E runtime is a fresh harness-owned WordPress
- * instance created by self-bootstrap (as opposed to an attached existing site).
+ * instance created by self-bootstrap with its own freshly initialized local
+ * database (as opposed to an attached existing site or external DB).
  *
  * @param {Object} [state] Runtime environment descriptor.
- * @return {boolean} True only for harness-owned self-bootstrapped instances.
+ * @return {boolean} True only for harness-owned self-bootstrapped instances with a fresh local DB.
  */
 export function isHarnessOwnedSite(state = readRuntimeState()) {
-	return state?.mode === 'self-bootstrap' && state?.harnessOwned !== false;
+	return (
+		state?.mode === 'self-bootstrap' &&
+		state?.harnessOwned === true &&
+		state?.dbOwned === true
+	);
 }
 
 /**
@@ -461,6 +466,8 @@ export async function killProcessGroup(pid, port = 0) {
 }
 
 const MAX_MYSQL_SOCKET_PATH_LENGTH = 96;
+const SCRATCH_ROOT_HINT =
+	'Set RAN_E2E_SCRATCH_ROOT to a short, private 0700 directory outside temporary and VCS directories.';
 
 function isDarwinSystemRootSymlink(cursor) {
 	if (
@@ -482,7 +489,9 @@ function assertNoSymlinkInScratchPath(resolvedPath, label) {
 		const stat = lstatIfExists(cursor);
 		if (stat) {
 			if (stat.isSymbolicLink() && !isDarwinSystemRootSymlink(cursor)) {
-				throw new Error(`Refusing symlinked ${label}: ${cursor}`);
+				throw new Error(
+					`Refusing symlinked ${label}: ${cursor}. ${SCRATCH_ROOT_HINT}`
+				);
 			}
 			if (
 				cursor !== resolvedPath &&
@@ -490,28 +499,13 @@ function assertNoSymlinkInScratchPath(resolvedPath, label) {
 				!stat.isSymbolicLink()
 			) {
 				throw new Error(
-					`Refusing non-directory ancestor for ${label}: ${cursor}`
+					`Refusing non-directory ancestor for ${label}: ${cursor}. ${SCRATCH_ROOT_HINT}`
 				);
 			}
 		}
 		const parent = path.dirname(cursor);
 		if (parent === cursor) {
 			return;
-		}
-		cursor = parent;
-	}
-}
-
-function findNearestExistingAncestor(dirPath) {
-	let cursor = path.resolve(dirPath);
-	for (;;) {
-		const stat = lstatIfExists(cursor);
-		if (stat) {
-			return { path: cursor, stat };
-		}
-		const parent = path.dirname(cursor);
-		if (parent === cursor) {
-			return null;
 		}
 		cursor = parent;
 	}
@@ -526,8 +520,16 @@ function sampleMysqlSocketPath(scratchParentDir) {
 	);
 }
 
+function mysqlSocketPathByteLength(scratchParentDir) {
+	return Buffer.byteLength(sampleMysqlSocketPath(scratchParentDir), 'utf8');
+}
+
 function permissionBits(mode) {
 	return mode % 0o1000;
+}
+
+function hasStickyBit(mode) {
+	return Math.floor(mode / 0o1000) % 2 === 1;
 }
 
 function hasGroupOrWorldPermissions(mode) {
@@ -544,11 +546,73 @@ function isGroupOrWorldWritable(mode) {
 	);
 }
 
+function validateScratchAncestorChain(
+	resolvedTarget,
+	{ existing, currentUid, label }
+) {
+	let cursor = path.dirname(resolvedTarget);
+	let nearestParent = null;
+
+	for (;;) {
+		const stat = lstatIfExists(cursor);
+		if (stat) {
+			if (stat.isSymbolicLink() && !isDarwinSystemRootSymlink(cursor)) {
+				throw new Error(
+					`Refusing ${label} inside symlinked ancestor: ${cursor}. ${SCRATCH_ROOT_HINT}`
+				);
+			}
+			const dirStat = stat.isSymbolicLink() ? fs.statSync(cursor) : stat;
+			if (!dirStat.isDirectory()) {
+				throw new Error(
+					`Refusing ${label} with non-directory ancestor: ${cursor}. ${SCRATCH_ROOT_HINT}`
+				);
+			}
+			if (!nearestParent) {
+				nearestParent = { path: cursor, stat: dirStat };
+				if (isGroupOrWorldWritable(dirStat.mode)) {
+					throw new Error(
+						`Refusing ${label} with unsafe group/world-writable parent (${permissionBits(dirStat.mode).toString(8)}): ${cursor}. ${SCRATCH_ROOT_HINT}`
+					);
+				}
+				if (
+					!existing &&
+					currentUid !== null &&
+					dirStat.uid !== currentUid
+				) {
+					throw new Error(
+						`Refusing to create ${label} inside parent not owned by current user: ${cursor}. ${SCRATCH_ROOT_HINT}`
+					);
+				}
+			} else if (
+				isGroupOrWorldWritable(dirStat.mode) &&
+				!hasStickyBit(dirStat.mode)
+			) {
+				throw new Error(
+					`Refusing ${label} with unsafe group/world-writable non-sticky ancestor (${permissionBits(dirStat.mode).toString(8)}): ${cursor}. ${SCRATCH_ROOT_HINT}`
+				);
+			}
+		}
+
+		const parent = path.dirname(cursor);
+		if (parent === cursor) {
+			break;
+		}
+		cursor = parent;
+	}
+
+	if (!nearestParent) {
+		throw new Error(
+			`Refusing ${label} with no resolvable parent directory: ${resolvedTarget}. ${SCRATCH_ROOT_HINT}`
+		);
+	}
+}
+
 /**
  * Validate and prepare a private scratch parent directory before any chmod or
  * run-directory creation. Enforces lstat symlink/non-directory rejection,
- * parent writability/ownership checks, strict 0700 privacy on existing dirs,
- * realpath containment, non-tmp/non-VCS boundaries, and Unix socket ceiling.
+ * full ancestor-chain writability/ownership checks, strict 0700 privacy on
+ * existing dirs, realpath containment, non-tmp/non-VCS boundaries, and Unix
+ * socket UTF-8 byte-length ceiling.
  *
  * @param {string} candidatePath        Candidate scratch parent path.
  * @param {Object} options              Validation bounds.
@@ -570,53 +634,28 @@ function prepareValidatedScratchDir(
 
 	if (existing) {
 		if (existing.isSymbolicLink()) {
-			throw new Error(`Refusing symlinked ${label}: ${resolved}`);
+			throw new Error(
+				`Refusing symlinked ${label}: ${resolved}. ${SCRATCH_ROOT_HINT}`
+			);
 		}
 		if (!existing.isDirectory()) {
-			throw new Error(`Refusing non-directory ${label}: ${resolved}`);
+			throw new Error(
+				`Refusing non-directory ${label}: ${resolved}. ${SCRATCH_ROOT_HINT}`
+			);
 		}
 		if (currentUid !== null && existing.uid !== currentUid) {
 			throw new Error(
-				`Refusing ${label} not owned by current user: ${resolved}`
+				`Refusing ${label} not owned by current user: ${resolved}. ${SCRATCH_ROOT_HINT}`
 			);
 		}
 		if (hasGroupOrWorldPermissions(existing.mode)) {
 			throw new Error(
-				`Refusing ${label} with unsafe permissions (${permissionBits(existing.mode).toString(8)}; expected 0700): ${resolved}`
+				`Refusing ${label} with unsafe permissions (${permissionBits(existing.mode).toString(8)}; expected 0700): ${resolved}. ${SCRATCH_ROOT_HINT}`
 			);
 		}
 	}
 
-	const nearestParent = findNearestExistingAncestor(path.dirname(resolved));
-	if (!nearestParent) {
-		throw new Error(
-			`Refusing ${label} with no resolvable parent directory: ${resolved}`
-		);
-	}
-	if (
-		nearestParent.stat.isSymbolicLink() &&
-		!isDarwinSystemRootSymlink(nearestParent.path)
-	) {
-		throw new Error(
-			`Refusing ${label} inside symlinked parent: ${nearestParent.path}`
-		);
-	}
-	const parentStat = fs.statSync(nearestParent.path);
-	if (!parentStat.isDirectory()) {
-		throw new Error(
-			`Refusing ${label} with non-directory parent: ${nearestParent.path}`
-		);
-	}
-	if (isGroupOrWorldWritable(parentStat.mode)) {
-		throw new Error(
-			`Refusing ${label} with unsafe group/world-writable parent (${permissionBits(parentStat.mode).toString(8)}): ${nearestParent.path}`
-		);
-	}
-	if (!existing && currentUid !== null && parentStat.uid !== currentUid) {
-		throw new Error(
-			`Refusing to create ${label} inside parent not owned by current user: ${nearestParent.path}`
-		);
-	}
+	validateScratchAncestorChain(resolved, { existing, currentUid, label });
 
 	const canonicalContainer = resolveCanonicalPath(containerDir);
 	const canonicalCandidate = resolveCanonicalPath(resolved);
@@ -625,26 +664,26 @@ function prepareValidatedScratchDir(
 		!isSameOrWithin(canonicalCandidate, canonicalContainer)
 	) {
 		throw new Error(
-			`Refusing ${label} escaping expected parent (${canonicalContainer}): ${resolved}`
+			`Refusing ${label} escaping expected parent (${canonicalContainer}): ${resolved}. ${SCRATCH_ROOT_HINT}`
 		);
 	}
 
 	const canonicalTmp = resolveCanonicalPath(tmpDir);
 	if (isSameOrWithin(canonicalCandidate, canonicalTmp)) {
 		throw new Error(
-			`Refusing ${label} inside temporary directory (${canonicalTmp}): ${resolved}`
+			`Refusing ${label} inside temporary directory (${canonicalTmp}): ${resolved}. ${SCRATCH_ROOT_HINT}`
 		);
 	}
 	if (hasVcsAncestor(canonicalCandidate)) {
 		throw new Error(
-			`Refusing ${label} inside VCS working tree: ${resolved}`
+			`Refusing ${label} inside VCS working tree: ${resolved}. ${SCRATCH_ROOT_HINT}`
 		);
 	}
 
-	const socketPath = sampleMysqlSocketPath(canonicalCandidate);
-	if (socketPath.length >= MAX_MYSQL_SOCKET_PATH_LENGTH) {
+	const socketByteLength = mysqlSocketPathByteLength(canonicalCandidate);
+	if (socketByteLength >= MAX_MYSQL_SOCKET_PATH_LENGTH) {
 		throw new Error(
-			`Refusing ${label}: Unix socket path length (${socketPath.length}) reaches ${MAX_MYSQL_SOCKET_PATH_LENGTH}-byte ceiling.`
+			`Refusing ${label}: Unix socket path length (${socketByteLength} UTF-8 bytes) reaches ${MAX_MYSQL_SOCKET_PATH_LENGTH}-byte ceiling. ${SCRATCH_ROOT_HINT}`
 		);
 	}
 
@@ -653,12 +692,12 @@ function prepareValidatedScratchDir(
 		const created = lstatIfExists(canonicalCandidate);
 		if (!created || created.isSymbolicLink() || !created.isDirectory()) {
 			throw new Error(
-				`Refusing non-directory or symlinked ${label} after creation: ${canonicalCandidate}`
+				`Refusing non-directory or symlinked ${label} after creation: ${canonicalCandidate}. ${SCRATCH_ROOT_HINT}`
 			);
 		}
 		if (currentUid !== null && created.uid !== currentUid) {
 			throw new Error(
-				`Refusing ${label} not owned by current user after creation: ${canonicalCandidate}`
+				`Refusing ${label} not owned by current user after creation: ${canonicalCandidate}. ${SCRATCH_ROOT_HINT}`
 			);
 		}
 		fs.chmodSync(canonicalCandidate, 0o700);
@@ -671,12 +710,12 @@ function prepareValidatedScratchDir(
 		!verifiedStat.isDirectory()
 	) {
 		throw new Error(
-			`Refusing invalid ${label} after verification: ${canonicalCandidate}`
+			`Refusing invalid ${label} after verification: ${canonicalCandidate}. ${SCRATCH_ROOT_HINT}`
 		);
 	}
 	if (hasGroupOrWorldPermissions(verifiedStat.mode)) {
 		throw new Error(
-			`Refusing ${label} with unsafe final permissions (${permissionBits(verifiedStat.mode).toString(8)}): ${canonicalCandidate}`
+			`Refusing ${label} with unsafe final permissions (${permissionBits(verifiedStat.mode).toString(8)}): ${canonicalCandidate}. ${SCRATCH_ROOT_HINT}`
 		);
 	}
 	const realCandidate = fs.realpathSync.native(canonicalCandidate);
@@ -685,7 +724,7 @@ function prepareValidatedScratchDir(
 		!isSameOrWithin(realCandidate, canonicalContainer)
 	) {
 		throw new Error(
-			`Refusing ${label} whose realpath escaped expected parent (${canonicalContainer}): ${realCandidate}`
+			`Refusing ${label} whose realpath escaped expected parent (${canonicalContainer}): ${realCandidate}. ${SCRATCH_ROOT_HINT}`
 		);
 	}
 	for (const mode of [
@@ -700,17 +739,18 @@ function prepareValidatedScratchDir(
 
 /**
  * Resolve a private, non-temporary, non-VCS scratch parent directory whose
- * Unix socket path stays below the macOS/Linux sun_path ceiling (< 96 bytes).
+ * Unix socket path stays below the macOS/Linux sun_path ceiling (< 96 UTF-8 bytes).
  *
  * Placing self-bootstrapped WordPress roots outside os.tmpdir() and
  * world-writable /tmp lets Booster's automatic Secure Storage provisioner run
  * live under php -S without weakening any production path-safety checks.
+ * Rejects invalid defaults early instead of silently falling back to a
+ * temporary directory.
  *
  * @param {Object} [options]              Optional overrides for testing.
  * @param {string} [options.homeDir]      Candidate user home directory.
  * @param {string} [options.tmpDir]       OS temporary directory.
  * @param {string} [options.explicitRoot] Explicit scratch root override.
- * @param {string} [options.platform]     Node process platform identifier.
  * @return {string} Writable parent directory for mkdtempSync.
  */
 export function resolveScratchParentDir({
@@ -719,7 +759,6 @@ export function resolveScratchParentDir({
 	explicitRoot = process.env.RAN_E2E_SCRATCH_ROOT ||
 		process.env.RAN_E2E_SCRATCH_DIR ||
 		'',
-	platform = process.platform,
 } = {}) {
 	if (explicitRoot) {
 		const resolvedExplicit = path.resolve(explicitRoot);
@@ -730,43 +769,36 @@ export function resolveScratchParentDir({
 		});
 	}
 
-	const fallbackRoot =
-		platform === 'darwin' && tmpDir.length > 40 ? '/tmp' : tmpDir;
-
 	if (!homeDir || !path.isAbsolute(homeDir)) {
-		return fallbackRoot;
+		throw new Error(
+			`Refusing default E2E scratch directory (~/.ran-e2e): home directory is unavailable or not absolute (${homeDir || '(unset)'}). ${SCRATCH_ROOT_HINT}`
+		);
 	}
 
 	const resolvedHome = path.resolve(homeDir);
 	const homeStat = lstatIfExists(resolvedHome);
 	if (!homeStat) {
-		return fallbackRoot;
+		throw new Error(
+			`Refusing default E2E scratch directory (~/.ran-e2e): home directory does not exist (${resolvedHome}). ${SCRATCH_ROOT_HINT}`
+		);
 	}
 	if (homeStat.isSymbolicLink() && !isDarwinSystemRootSymlink(resolvedHome)) {
 		throw new Error(
-			`Refusing symlinked home directory for E2E scratch root: ${resolvedHome}`
+			`Refusing symlinked home directory for default E2E scratch directory: ${resolvedHome}. ${SCRATCH_ROOT_HINT}`
 		);
 	}
-	if (!homeStat.isDirectory()) {
-		return fallbackRoot;
+	const resolvedHomeStat = homeStat.isSymbolicLink()
+		? fs.statSync(resolvedHome)
+		: homeStat;
+	if (!resolvedHomeStat.isDirectory()) {
+		throw new Error(
+			`Refusing non-directory home directory for default E2E scratch directory: ${resolvedHome}. ${SCRATCH_ROOT_HINT}`
+		);
 	}
 
 	assertNoSymlinkInScratchPath(resolvedHome, 'home directory');
 	const canonicalHome = fs.realpathSync.native(resolvedHome);
-	const canonicalTmp = resolveCanonicalPath(tmpDir);
-	if (isSameOrWithin(canonicalHome, canonicalTmp)) {
-		return fallbackRoot;
-	}
-	if (hasVcsAncestor(canonicalHome)) {
-		return fallbackRoot;
-	}
-
 	const candidate = path.join(canonicalHome, '.ran-e2e');
-	if (
-		sampleMysqlSocketPath(candidate).length >= MAX_MYSQL_SOCKET_PATH_LENGTH
-	) {
-		return fallbackRoot;
-	}
 
 	return prepareValidatedScratchDir(candidate, {
 		containerDir: canonicalHome,
@@ -871,6 +903,7 @@ export async function bootstrapE2eEnvironment() {
 		let wpPath = existingWpPath ? fs.realpathSync(existingWpPath) : '';
 		let wpServerLogPath = null;
 		let mode = 'existing';
+		let createdLocalDb = false;
 
 		if (!baseUrl || !wpPath) {
 			mode = 'self-bootstrap';
@@ -898,6 +931,7 @@ export async function bootstrapE2eEnvironment() {
 				dbPass = localDb.dbPass;
 				dbName = localDb.dbName;
 				dbHost = localDb.dbHost;
+				createdLocalDb = true;
 				timings.mysqlMs = Date.now() - mysqlStart;
 			}
 
@@ -994,6 +1028,8 @@ export async function bootstrapE2eEnvironment() {
 			assertSafeStateFilePath(STATE_FILE, DEFAULT_ARTIFACTS_DIR);
 			writeJsonAtomic(STATE_FILE, {
 				mode,
+				dbOwned: false,
+				harnessOwned: false,
 				baseUrl,
 				wpPath,
 				scratchDir,
@@ -1024,7 +1060,8 @@ export async function bootstrapE2eEnvironment() {
 		// Credentials stay strictly in process env, never written to runtime state.
 		const state = {
 			mode,
-			harnessOwned: mode === 'self-bootstrap',
+			dbOwned: createdLocalDb,
+			harnessOwned: mode === 'self-bootstrap' && createdLocalDb,
 			baseUrl,
 			wpPath,
 			phpBin,

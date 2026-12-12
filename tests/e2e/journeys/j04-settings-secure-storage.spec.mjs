@@ -49,18 +49,50 @@ import { isHarnessOwnedSite, readRuntimeState } from '../helpers/wp-env.mjs';
 const RESET_PHRASE = 'RESET STORAGE';
 
 function snapshotGeneralSettingsPreference() {
-	const snapshot = JSON.parse(
+	return JSON.parse(
 		wpEval(`
 			$sentinel = '__ran_e2e_option_absent__';
 			$prior    = get_option( 'ran_booster_general_settings', $sentinel );
-			delete_option( 'ran_booster_general_settings' );
+			$exists   = $prior !== $sentinel;
 			echo wp_json_encode( array(
-				'exists' => $prior !== $sentinel,
-				'value'  => $prior !== $sentinel ? $prior : null,
+				'exists'  => $exists,
+				'isArray' => $exists && is_array( $prior ),
+				'value'   => $exists ? $prior : null,
+				'locked'  => defined( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS' ),
 			) );
 		`)
 	);
-	return snapshot;
+}
+
+function setDeploymentFailureEmailsPreference(enabled) {
+	wpEval(
+		`
+		$enabled  = '1' === (string) getenv( 'E2E_J04_EMAILS_ENABLED' );
+		$sentinel = '__ran_e2e_option_absent__';
+		$current  = get_option( 'ran_booster_general_settings', $sentinel );
+		if ( $current === $sentinel ) {
+			if ( ! $enabled ) {
+				update_option( 'ran_booster_general_settings', array( 'deployment_failure_emails' => false ), false );
+			}
+			return;
+		}
+		if ( ! is_array( $current ) ) {
+			throw new RuntimeException( 'Refusing to mutate non-array ran_booster_general_settings option.' );
+		}
+		if ( $enabled ) {
+			if ( array_key_exists( 'deployment_failure_emails', $current ) ) {
+				unset( $current['deployment_failure_emails'] );
+				update_option( 'ran_booster_general_settings', $current, false );
+			}
+		} else {
+			$current['deployment_failure_emails'] = false;
+			update_option( 'ran_booster_general_settings', $current, false );
+		}
+		`,
+		{
+			E2E_J04_EMAILS_ENABLED: enabled ? '1' : '0',
+		}
+	);
 }
 
 function restoreGeneralSettingsPreference(snapshot) {
@@ -241,9 +273,20 @@ test.describe('J04: General Settings & Secure Storage', () => {
 			!isHarnessOwnedSite(runtime),
 			'J04 Secure Storage provisioning and reset requires a fresh harness-owned self-bootstrapped site; refusing to mutate credential storage on an existing site.'
 		);
+		const priorPrefs = snapshotGeneralSettingsPreference();
+		test.skip(
+			priorPrefs.locked,
+			'Deployment failure email notifications preference is locked by RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS.'
+		);
+		if (priorPrefs.exists && !priorPrefs.isArray) {
+			throw new Error(
+				'Expected array or absent ran_booster_general_settings option on harness-owned site.'
+			);
+		}
 		resetE2eLogs();
 		storageSnapshot = prepareCleanHarnessStorage(runtime);
-		prefSnapshot = snapshotGeneralSettingsPreference();
+		prefSnapshot = priorPrefs;
+		setDeploymentFailureEmailsPreference(true);
 
 		const errors = trackBrowserErrors(page);
 		const phpLogOffset = capturePhpLogOffset();
@@ -494,8 +537,18 @@ test.describe('J04: General Settings & Secure Storage', () => {
 	test('saves a General Settings switch via native PRG form without JavaScript @nojs-smoke @nojs', async ({
 		page,
 	}) => {
+		const priorPrefs = snapshotGeneralSettingsPreference();
+		test.skip(
+			priorPrefs.locked,
+			'Deployment failure email notifications preference is locked by RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS.'
+		);
+		test.skip(
+			priorPrefs.exists && !priorPrefs.isArray,
+			'Refusing to mutate malformed non-array ran_booster_general_settings option.'
+		);
 		resetE2eLogs();
-		prefSnapshot = snapshotGeneralSettingsPreference();
+		prefSnapshot = priorPrefs;
+		setDeploymentFailureEmailsPreference(true);
 
 		const errors = trackBrowserErrors(page);
 		const phpLogOffset = capturePhpLogOffset();

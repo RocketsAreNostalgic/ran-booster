@@ -241,14 +241,43 @@ test('writeJsonAtomic writes valid 0600 JSON, replaces atomically, and leaves ze
 	}
 });
 
-test('isHarnessOwnedSite returns true only for self-bootstrapped harness-owned state', () => {
+test('isHarnessOwnedSite returns true only for self-bootstrapped state with a fresh local database', () => {
 	assert.equal(
-		isHarnessOwnedSite({ mode: 'self-bootstrap', harnessOwned: true }),
+		isHarnessOwnedSite({
+			mode: 'self-bootstrap',
+			harnessOwned: true,
+			dbOwned: true,
+		}),
 		true
 	);
-	assert.equal(isHarnessOwnedSite({ mode: 'self-bootstrap' }), true);
+	// Self-bootstrap attached to an externally supplied DB (RAN_E2E_DB_*) is NOT harness-owned.
 	assert.equal(
-		isHarnessOwnedSite({ mode: 'self-bootstrap', harnessOwned: false }),
+		isHarnessOwnedSite({
+			mode: 'self-bootstrap',
+			harnessOwned: false,
+			dbOwned: false,
+		}),
+		false
+	);
+	assert.equal(
+		isHarnessOwnedSite({
+			mode: 'self-bootstrap',
+			harnessOwned: true,
+			dbOwned: false,
+		}),
+		false
+	);
+	assert.equal(
+		isHarnessOwnedSite({ mode: 'self-bootstrap', harnessOwned: true }),
+		false
+	);
+	assert.equal(isHarnessOwnedSite({ mode: 'self-bootstrap' }), false);
+	assert.equal(
+		isHarnessOwnedSite({
+			mode: 'existing',
+			harnessOwned: true,
+			dbOwned: true,
+		}),
 		false
 	);
 	assert.equal(isHarnessOwnedSite({ mode: 'existing' }), false);
@@ -256,7 +285,7 @@ test('isHarnessOwnedSite returns true only for self-bootstrapped harness-owned s
 	assert.equal(isHarnessOwnedSite(null), false);
 });
 
-test('resolveScratchParentDir prefers a private 0700 home directory outside tmpdir and VCS roots and falls back when socket path is too long or inside .git', () => {
+test('resolveScratchParentDir prepares a private 0700 home directory outside tmpdir and VCS roots and fails early on invalid defaults instead of falling back to /tmp', () => {
 	const testBase =
 		process.platform === 'darwin' && os.tmpdir().length > 40
 			? '/tmp'
@@ -266,6 +295,7 @@ test('resolveScratchParentDir prefers a private 0700 home directory outside tmpd
 	);
 	const fakeHome = path.join(tmpDir, 'u');
 	const fakeTmp = path.join(tmpDir, 'tmp');
+	const homeInsideTmp = path.join(fakeTmp, 'u');
 	const gitHome = path.join(tmpDir, 'git-home');
 	const longHome = path.join(tmpDir, 'a'.repeat(70));
 	const explicitRoot = path.join(tmpDir, 'explicit');
@@ -273,15 +303,19 @@ test('resolveScratchParentDir prefers a private 0700 home directory outside tmpd
 	fs.mkdirSync(fakeHome, { recursive: true, mode: 0o755 });
 	fs.chmodSync(fakeHome, 0o755);
 	fs.mkdirSync(fakeTmp, { recursive: true, mode: 0o755 });
+	fs.chmodSync(fakeTmp, 0o755);
+	fs.mkdirSync(homeInsideTmp, { recursive: true, mode: 0o755 });
+	fs.chmodSync(homeInsideTmp, 0o755);
 	fs.mkdirSync(path.join(gitHome, '.git'), { recursive: true });
+	fs.chmodSync(gitHome, 0o755);
 	fs.mkdirSync(longHome, { recursive: true, mode: 0o755 });
+	fs.chmodSync(longHome, 0o755);
 
 	try {
 		const chosen = resolveScratchParentDir({
 			homeDir: fakeHome,
 			tmpDir: fakeTmp,
 			explicitRoot: '',
-			platform: 'linux',
 		});
 		assert.equal(
 			chosen,
@@ -294,34 +328,82 @@ test('resolveScratchParentDir prefers a private 0700 home directory outside tmpd
 			homeDir: fakeHome,
 			tmpDir: fakeTmp,
 			explicitRoot: '',
-			platform: 'linux',
 		});
 		assert.equal(chosenAgain, chosen);
 
-		// Rejects a home directory inside a VCS repository.
-		const vcsFallback = resolveScratchParentDir({
-			homeDir: gitHome,
-			tmpDir: fakeTmp,
-			explicitRoot: '',
-			platform: 'linux',
-		});
-		assert.equal(vcsFallback, fakeTmp);
+		// Rejects missing or relative home directories early instead of falling back to /tmp.
+		assert.throws(
+			() =>
+				resolveScratchParentDir({
+					homeDir: '',
+					tmpDir: fakeTmp,
+					explicitRoot: '',
+				}),
+			/RAN_E2E_SCRATCH_ROOT/
+		);
+		assert.throws(
+			() =>
+				resolveScratchParentDir({
+					homeDir: 'relative/home',
+					tmpDir: fakeTmp,
+					explicitRoot: '',
+				}),
+			/RAN_E2E_SCRATCH_ROOT/
+		);
+		assert.throws(
+			() =>
+				resolveScratchParentDir({
+					homeDir: path.join(tmpDir, 'missing-home'),
+					tmpDir: fakeTmp,
+					explicitRoot: '',
+				}),
+			/does not exist.*RAN_E2E_SCRATCH_ROOT/i
+		);
 
-		// Rejects a home directory whose MySQL Unix socket path would approach sun_path limits.
-		const longFallback = resolveScratchParentDir({
-			homeDir: longHome,
-			tmpDir: fakeTmp,
-			explicitRoot: '',
-			platform: 'linux',
-		});
-		assert.equal(longFallback, fakeTmp);
+		// Rejects a home directory inside tmpDir early rather than silently falling back to tmpDir.
+		assert.throws(
+			() =>
+				resolveScratchParentDir({
+					homeDir: homeInsideTmp,
+					tmpDir: fakeTmp,
+					explicitRoot: '',
+				}),
+			/temporary directory.*RAN_E2E_SCRATCH_ROOT/i
+		);
+		assert.equal(
+			fs.existsSync(path.join(homeInsideTmp, '.ran-e2e')),
+			false
+		);
+
+		// Rejects a home directory inside a VCS repository early rather than silently falling back to /tmp.
+		assert.throws(
+			() =>
+				resolveScratchParentDir({
+					homeDir: gitHome,
+					tmpDir: fakeTmp,
+					explicitRoot: '',
+				}),
+			/VCS working tree.*RAN_E2E_SCRATCH_ROOT/i
+		);
+		assert.equal(fs.existsSync(path.join(gitHome, '.ran-e2e')), false);
+
+		// Rejects a home directory whose MySQL Unix socket path reaches sun_path ceiling early.
+		assert.throws(
+			() =>
+				resolveScratchParentDir({
+					homeDir: longHome,
+					tmpDir: fakeTmp,
+					explicitRoot: '',
+				}),
+			/Unix socket path length.*RAN_E2E_SCRATCH_ROOT/i
+		);
+		assert.equal(fs.existsSync(path.join(longHome, '.ran-e2e')), false);
 
 		// Honors explicit RAN_E2E_SCRATCH_ROOT / RAN_E2E_SCRATCH_DIR override when valid.
 		const explicitChosen = resolveScratchParentDir({
 			homeDir: longHome,
 			tmpDir: fakeTmp,
 			explicitRoot,
-			platform: 'linux',
 		});
 		assert.equal(explicitChosen, fs.realpathSync.native(explicitRoot));
 		assert.equal(fs.statSync(explicitChosen).mode % 0o1000, 0o700);
@@ -532,9 +614,130 @@ test('resolveScratchParentDir rejects symlinks, non-directories, unsafe permissi
 					homeDir: tmpDir,
 					tmpDir: fakeTmp,
 					explicitRoot: path.join(gitRoot, 'scratch'),
-					platform: 'linux',
 				}),
 			/VCS working tree/i
+		);
+
+		// 12. Multi-byte UTF-8 socket path (<= 95 JS code units, >= 96 UTF-8 bytes) -> rejected before mkdir on both default and explicit paths.
+		const baseExplicitSocketBytes =
+			Buffer.byteLength(
+				path.join(tmpDir, 'run-123456', 'mysql-data', 'mysql.sock'),
+				'utf8'
+			) + 1;
+		const explicitRepeat = Math.max(
+			1,
+			Math.ceil((96 - baseExplicitSocketBytes) / 3)
+		);
+		const multibyteExplicit = path.join(
+			tmpDir,
+			'中'.repeat(explicitRepeat)
+		);
+		const explicitSocketSample = path.join(
+			multibyteExplicit,
+			'run-123456',
+			'mysql-data',
+			'mysql.sock'
+		);
+		assert.ok(
+			explicitSocketSample.length < 96,
+			`Expected UTF-16 length < 96, got ${explicitSocketSample.length}`
+		);
+		assert.ok(
+			Buffer.byteLength(explicitSocketSample, 'utf8') >= 96,
+			`Expected UTF-8 byte length >= 96, got ${Buffer.byteLength(explicitSocketSample, 'utf8')}`
+		);
+		assert.throws(
+			() =>
+				resolveScratchParentDir({
+					homeDir: tmpDir,
+					tmpDir: fakeTmp,
+					explicitRoot: multibyteExplicit,
+				}),
+			/Unix socket path length.*UTF-8 bytes.*RAN_E2E_SCRATCH_ROOT/i
+		);
+		assert.equal(fs.existsSync(multibyteExplicit), false);
+
+		const baseDefaultSocketBytes =
+			Buffer.byteLength(
+				path.join(
+					tmpDir,
+					'.ran-e2e',
+					'run-123456',
+					'mysql-data',
+					'mysql.sock'
+				),
+				'utf8'
+			) + 1;
+		const defaultRepeat = Math.max(
+			1,
+			Math.ceil((96 - baseDefaultSocketBytes) / 3)
+		);
+		const multibyteHome = path.join(tmpDir, '中'.repeat(defaultRepeat));
+		fs.mkdirSync(multibyteHome, { mode: 0o755 });
+		fs.chmodSync(multibyteHome, 0o755);
+		const defaultSocketSample = path.join(
+			multibyteHome,
+			'.ran-e2e',
+			'run-123456',
+			'mysql-data',
+			'mysql.sock'
+		);
+		assert.ok(
+			defaultSocketSample.length < 96,
+			`Expected default UTF-16 length < 96, got ${defaultSocketSample.length}`
+		);
+		assert.ok(
+			Buffer.byteLength(defaultSocketSample, 'utf8') >= 96,
+			`Expected default UTF-8 byte length >= 96, got ${Buffer.byteLength(defaultSocketSample, 'utf8')}`
+		);
+		assert.throws(
+			() =>
+				resolveScratchParentDir({
+					homeDir: multibyteHome,
+					tmpDir: fakeTmp,
+					explicitRoot: '',
+				}),
+			/Unix socket path length.*UTF-8 bytes.*RAN_E2E_SCRATCH_ROOT/i
+		);
+		assert.equal(
+			fs.existsSync(path.join(multibyteHome, '.ran-e2e')),
+			false
+		);
+
+		// 13. Group/world-writable non-sticky intermediate ancestor -> rejected before mkdir on both default and explicit paths.
+		const unsafeAncestor = path.join(tmpDir, 'unsafe-anc');
+		const safeIntermediateParent = path.join(unsafeAncestor, 'safe-parent');
+		fs.mkdirSync(unsafeAncestor, { mode: 0o777 });
+		fs.chmodSync(unsafeAncestor, 0o777);
+		fs.mkdirSync(safeIntermediateParent, { mode: 0o755 });
+		fs.chmodSync(safeIntermediateParent, 0o755);
+		const explicitUnderUnsafeAncestor = path.join(
+			safeIntermediateParent,
+			'scratch'
+		);
+		assert.throws(
+			() =>
+				resolveScratchParentDir({
+					homeDir: tmpDir,
+					tmpDir: fakeTmp,
+					explicitRoot: explicitUnderUnsafeAncestor,
+				}),
+			/unsafe group\/world-writable non-sticky ancestor.*RAN_E2E_SCRATCH_ROOT/i
+		);
+		assert.equal(fs.existsSync(explicitUnderUnsafeAncestor), false);
+
+		assert.throws(
+			() =>
+				resolveScratchParentDir({
+					homeDir: safeIntermediateParent,
+					tmpDir: fakeTmp,
+					explicitRoot: '',
+				}),
+			/unsafe group\/world-writable non-sticky ancestor.*RAN_E2E_SCRATCH_ROOT/i
+		);
+		assert.equal(
+			fs.existsSync(path.join(safeIntermediateParent, '.ran-e2e')),
+			false
 		);
 	} finally {
 		fs.rmSync(tmpDir, { recursive: true, force: true });

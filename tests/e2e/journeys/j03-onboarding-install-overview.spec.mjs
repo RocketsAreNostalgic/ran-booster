@@ -84,7 +84,7 @@ const DISPOSABLE_GUARD_PHP = `
 `;
 
 const CLEAN_FIXTURE_ACTIVITY_PHP = `
-	$clean_fixture_activity = static function ( string $slug, string $repo, string $repo_id ) use ( $wpdb ): void {
+	$clean_fixture_activity = static function ( string $slug, string $repo ) use ( $wpdb ): void {
 		if ( 1 !== preg_match( '/\\Ae2e-j03-[a-z0-9-]+\\z/', $slug ) ) {
 			throw new RuntimeException( 'Refusing to delete Activity rows for non-fixture slug: ' . $slug );
 		}
@@ -92,15 +92,13 @@ const CLEAN_FIXTURE_ACTIVITY_PHP = `
 		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $activity_table ) ) !== $activity_table ) {
 			return;
 		}
-		$file           = $slug . '/' . $slug . '.php';
-		$adoption_token = RAN\\AdoptionIdentity::create( 'gh', $repo_id );
+		$file = $slug . '/' . $slug . '.php';
 		$wpdb->query(
 			$wpdb->prepare(
-				"DELETE FROM {$activity_table} WHERE subject_identity IN (%s, %s, %s) OR adoption_token = %s",
+				"DELETE FROM {$activity_table} WHERE subject_identity IN (%s, %s, %s)",
 				$file,
 				$slug,
-				$repo,
-				$adoption_token
+				$repo
 			)
 		);
 	};
@@ -114,9 +112,15 @@ function inspectJ03Preconditions() {
 			$table = ran_booster_table_name();
 			$slug  = (string) getenv( 'E2E_J03_SLUG' );
 			$file  = $slug . '/' . $slug . '.php';
+			$total_count = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table}" );
 			$other_count = (int) $wpdb->get_var(
 				$wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE package <> %s", $file )
 			);
+			$plugin_root        = realpath( WP_PLUGIN_DIR );
+			$fixture_dir        = false !== $plugin_root
+				? $plugin_root . '/' . $slug
+				: rtrim( (string) WP_PLUGIN_DIR, '/\\\\' ) . '/' . $slug;
+			$fixture_dir_exists = file_exists( $fixture_dir ) || is_link( $fixture_dir );
 			$sentinel = '__ran_e2e_option_absent__';
 			$prior    = get_option( 'ran_booster_overview_presentation', $sentinel );
 			$activity_table = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
@@ -125,7 +129,9 @@ function inspectJ03Preconditions() {
 				$max_activity_id = (int) $wpdb->get_var( "SELECT COALESCE(MAX(id), 0) FROM {$activity_table}" );
 			}
 			echo wp_json_encode( array(
+				'totalPackageCount'   => $total_count,
 				'otherPackageCount'   => $other_count,
+				'fixtureDirExists'    => $fixture_dir_exists,
 				'priorOverviewExists' => $prior !== $sentinel,
 				'priorOverviewValue'  => $prior !== $sentinel ? $prior : null,
 				'maxActivityId'       => $max_activity_id,
@@ -136,7 +142,7 @@ function inspectJ03Preconditions() {
 	);
 }
 
-function seedCleanOnboardingAndStub() {
+function seedCleanOnboardingAndStub(harnessOwned) {
 	const runtime = readRuntimeState();
 	const branchZipPath = path.join(
 		runtime.fixturesDir,
@@ -148,25 +154,33 @@ function seedCleanOnboardingAndStub() {
 		${DISPOSABLE_GUARD_PHP}
 		global $wpdb;
 		${CLEAN_FIXTURE_ACTIVITY_PHP}
-		$table = ran_booster_table_name();
-		$slug  = (string) getenv( 'E2E_J03_SLUG' );
-		$name  = (string) getenv( 'E2E_J03_NAME' );
-		$repo  = (string) getenv( 'E2E_J03_REPO' );
-		$repo_id = (string) getenv( 'E2E_J03_REPO_ID' );
-		$zip_path = (string) getenv( 'E2E_J03_ZIP' );
-		$file = $slug . '/' . $slug . '.php';
+		$table         = ran_booster_table_name();
+		$slug          = (string) getenv( 'E2E_J03_SLUG' );
+		$name          = (string) getenv( 'E2E_J03_NAME' );
+		$repo          = (string) getenv( 'E2E_J03_REPO' );
+		$zip_path      = (string) getenv( 'E2E_J03_ZIP' );
+		$harness_owned = '1' === (string) getenv( 'E2E_J03_HARNESS_OWNED' );
+		$file          = $slug . '/' . $slug . '.php';
+		$fixture_dir   = $plugin_root . '/' . $slug;
 
-		// Refuse to wipe pre-existing non-fixture managed packages.
-		$other_count = (int) $wpdb->get_var(
-			$wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE package <> %s", $file )
-		);
-		if ( $other_count > 0 ) {
-			throw new RuntimeException( 'Refusing J03 setup: pre-existing managed packages detected outside J03 fixture.' );
+		if ( ! $harness_owned ) {
+			$total_count = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table}" );
+			if ( $total_count > 0 || file_exists( $fixture_dir ) || is_link( $fixture_dir ) ) {
+				throw new RuntimeException( 'Refusing J03 setup on attached site: pre-existing managed packages or fixture plugin directory detected.' );
+			}
+		} else {
+			// Refuse to wipe pre-existing non-fixture managed packages.
+			$other_count = (int) $wpdb->get_var(
+				$wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE package <> %s", $file )
+			);
+			if ( $other_count > 0 ) {
+				throw new RuntimeException( 'Refusing J03 setup: pre-existing managed packages detected outside J03 fixture.' );
+			}
 		}
 
 		// Clean only J03's own fixture row, Activity records, and plugin directory.
 		$wpdb->delete( $table, array( 'package' => $file ) );
-		$clean_fixture_activity( $slug, $repo, $repo_id );
+		$clean_fixture_activity( $slug, $repo );
 		$remove_fixture_dir( $slug );
 		update_option( 'ran_booster_overview_presentation', 'automatic', false );
 
@@ -190,8 +204,8 @@ function seedCleanOnboardingAndStub() {
 			E2E_J03_SLUG: PLUGIN_SLUG,
 			E2E_J03_NAME: PLUGIN_NAME,
 			E2E_J03_REPO: PLUGIN_REPO,
-			E2E_J03_REPO_ID: PLUGIN_REPO_ID,
 			E2E_J03_ZIP: branchZipPath,
+			E2E_J03_HARNESS_OWNED: harnessOwned ? '1' : '0',
 		}
 	);
 
@@ -229,13 +243,12 @@ function cleanupJ03Fixtures(priorOverviewSnapshot) {
 		${DISPOSABLE_GUARD_PHP}
 		global $wpdb;
 		${CLEAN_FIXTURE_ACTIVITY_PHP}
-		$table   = ran_booster_table_name();
-		$slug    = (string) getenv( 'E2E_J03_SLUG' );
-		$repo    = (string) getenv( 'E2E_J03_REPO' );
-		$repo_id = (string) getenv( 'E2E_J03_REPO_ID' );
-		$file    = $slug . '/' . $slug . '.php';
+		$table = ran_booster_table_name();
+		$slug  = (string) getenv( 'E2E_J03_SLUG' );
+		$repo  = (string) getenv( 'E2E_J03_REPO' );
+		$file  = $slug . '/' . $slug . '.php';
 		$wpdb->delete( $table, array( 'package' => $file ) );
-		$clean_fixture_activity( $slug, $repo, $repo_id );
+		$clean_fixture_activity( $slug, $repo );
 		$remove_fixture_dir( $slug );
 		$prior = json_decode( (string) getenv( 'E2E_J03_PRIOR_OVERVIEW' ), true );
 		if ( is_array( $prior ) && ! empty( $prior['exists'] ) ) {
@@ -248,7 +261,6 @@ function cleanupJ03Fixtures(priorOverviewSnapshot) {
 		{
 			E2E_J03_SLUG: PLUGIN_SLUG,
 			E2E_J03_REPO: PLUGIN_REPO,
-			E2E_J03_REPO_ID: PLUGIN_REPO_ID,
 			E2E_J03_PRIOR_OVERVIEW: JSON.stringify(
 				priorOverviewSnapshot || { exists: false, value: null }
 			),
@@ -267,14 +279,19 @@ test.describe('J03: Onboarding + Live Overview + Install', () => {
 		preInstallMaxActivityId = 0;
 
 		const runtime = readRuntimeState();
+		const harnessOwned = isHarnessOwnedSite(runtime);
 		const preconditions = inspectJ03Preconditions();
-		if (preconditions.otherPackageCount > 0) {
-			if (!isHarnessOwnedSite(runtime)) {
+		if (!harnessOwned) {
+			if (
+				preconditions.totalPackageCount > 0 ||
+				preconditions.fixtureDirExists
+			) {
 				test.skip(
 					true,
-					`J03 requires an empty managed-package table or a fresh harness-owned self-bootstrapped site; refusing to wipe ${preconditions.otherPackageCount} pre-existing managed package(s) on an existing site.`
+					`J03 requires an empty managed-package table and absent fixture plugin directory on an attached site; refusing to mutate pre-existing state (managed packages: ${preconditions.totalPackageCount}, fixture dir present: ${preconditions.fixtureDirExists}).`
 				);
 			}
+		} else if (preconditions.otherPackageCount > 0) {
 			throw new Error(
 				`J03 expected zero pre-existing non-fixture managed packages on harness-owned site, found ${preconditions.otherPackageCount}.`
 			);
@@ -286,7 +303,7 @@ test.describe('J03: Onboarding + Live Overview + Install', () => {
 		};
 		resetE2eLogs();
 		didMutateState = true;
-		seedCleanOnboardingAndStub();
+		seedCleanOnboardingAndStub(harnessOwned);
 		preInstallMaxActivityId = inspectJ03Preconditions().maxActivityId;
 	});
 
@@ -529,19 +546,16 @@ test.describe('J03: Onboarding + Live Overview + Install', () => {
 				$activity_table = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
 				$slug           = (string) getenv( 'E2E_J03_SLUG' );
 				$repo           = (string) getenv( 'E2E_J03_REPO' );
-				$repo_id        = (string) getenv( 'E2E_J03_REPO_ID' );
 				$file           = $slug . '/' . $slug . '.php';
 				$min_id         = (int) getenv( 'E2E_J03_MIN_ACTIVITY_ID' );
-				$adoption_token = RAN\\AdoptionIdentity::create( 'gh', $repo_id );
 				$row            = $wpdb->get_row( $wpdb->prepare( "SELECT package, repository, branch, source, provider FROM {$table} WHERE package = %s", $file ), ARRAY_A );
 				$activity_row   = $wpdb->get_row(
 					$wpdb->prepare(
-						"SELECT id, operation, status FROM {$activity_table} WHERE id > %d AND (subject_identity IN (%s, %s, %s) OR adoption_token = %s) AND operation = 'install' ORDER BY id DESC LIMIT 1",
+						"SELECT id, operation, status FROM {$activity_table} WHERE id > %d AND subject_identity IN (%s, %s, %s) AND operation = 'install' ORDER BY id DESC LIMIT 1",
 						$min_id,
 						$file,
 						$slug,
-						$repo,
-						$adoption_token
+						$repo
 					),
 					ARRAY_A
 				);
@@ -557,7 +571,6 @@ test.describe('J03: Onboarding + Live Overview + Install', () => {
 				{
 					E2E_J03_SLUG: PLUGIN_SLUG,
 					E2E_J03_REPO: PLUGIN_REPO,
-					E2E_J03_REPO_ID: PLUGIN_REPO_ID,
 					E2E_J03_MIN_ACTIVITY_ID: String(preInstallMaxActivityId),
 				}
 			)

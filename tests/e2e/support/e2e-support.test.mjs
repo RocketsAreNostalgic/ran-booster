@@ -377,6 +377,12 @@ test('e2e-http-intercept strictly validates ran_e2e_webhook_public_origin as htt
 				expected:
 					'https://booster-e2e.example.com:8443/wp-json/ran-booster/v1/webhooks/gh',
 			},
+			{
+				origin: `https://${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(61)}`,
+				path: 'ran-booster/v1/webhooks/gh',
+				fallback,
+				expected: `https://${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(61)}/wp-json/ran-booster/v1/webhooks/gh`,
+			},
 			// Non-webhook path must remain untouched.
 			{
 				origin: 'https://booster-e2e.example.com',
@@ -384,9 +390,10 @@ test('e2e-http-intercept strictly validates ran_e2e_webhook_public_origin as htt
 				fallback: 'http://127.0.0.1:41234/wp-json/wp/v2/posts',
 				expected: 'http://127.0.0.1:41234/wp-json/wp/v2/posts',
 			},
-			// Rejected origins: userinfo, paths, double slash, query, fragment, http, whitespace, backslash.
+			// Rejected origins: userinfo, paths, double slash, query, fragment, http, whitespace, NBSP, brackets, multiple colons, invalid labels/lengths/ports, backslash.
 			...[
 				'http://booster-e2e.example.com',
+				'HTTPS://booster-e2e.example.com',
 				'https://user:pass@booster-e2e.example.com',
 				'https://user@booster-e2e.example.com',
 				'https://@booster-e2e.example.com',
@@ -399,6 +406,17 @@ test('e2e-http-intercept strictly validates ran_e2e_webhook_public_origin as htt
 				'https://booster-e2e.example.com/sub?a=1#b',
 				'https://booster-e2e.example.com\\evil',
 				'https://booster-e2e.example.com ',
+				'https://[invalid]',
+				'https://host:abc:444',
+				'https://booster-e2e\u00A0.example.com',
+				'https://booster-e2e.example.com\u00A0',
+				'https://booster-e2e.example.com:0',
+				'https://booster-e2e.example.com:08443',
+				'https://booster-e2e.example.com:65536',
+				'https://-bad.example.com',
+				'https://bad-.example.com',
+				`https://${'a'.repeat(64)}.example.com`,
+				`https://${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(62)}`,
 			].map((origin) => ({
 				origin,
 				path: 'ran-booster/v1/webhooks/gh',

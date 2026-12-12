@@ -368,17 +368,158 @@ function cleanupJ06Fixtures(runtime, minAttemptId) {
 }
 
 /**
- * Clean all J06-generated Activity rows bounded strictly by the pre-test
- * Activity ID boundary and J06 fixture identities (`webhook.check`,
- * `webhook.ping`, `webhook.upsert`, `webhook.remove`, `webhook.delete`,
- * `webhook.push`, `webhook.delivery`, `credential.validate`, `update`), and
- * verify zero stray J06 Activity rows remain after teardown.
+ * Resolve exact J06 `credential.validate` Activity row IDs and credential
+ * context hashes for the saved GitHub credential profile matching
+ * `credentialLabel`, never matching unrelated `'gh'` credentials.
+ *
+ * @param {Object} runtime         Pinned owned runtime descriptor.
+ * @param {number} minActivityId   Exclusive pre-save max Activity row ID.
+ * @param {string} credentialLabel Exact J06 credential profile label.
+ * @return {{ credentialContexts: string[], activityIds: number[] }} Attributable credential contexts and Activity row IDs.
+ */
+function captureJ06CredentialActivityAttribution(
+	runtime,
+	minActivityId,
+	credentialLabel
+) {
+	return JSON.parse(
+		wpEval(
+			`
+			global $wpdb;
+			$label  = (string) getenv( 'E2E_J06_CREDENTIAL_LABEL' );
+			$min_id = (int) getenv( 'E2E_J06_MIN_ACTIVITY_ID' );
+			$gh_code  = RAN\\RepositoryProvider\\ProviderCode::parse( 'gh' );
+			$policies = new RAN\\RepositoryProvider\\ProviderSecretPolicyCatalog();
+			$policies->register( $gh_code, new RAN\\BoosterGitHubProvider\\V1\\CredentialPolicy(), new RAN\\BoosterGitHubProvider\\V1\\WebhookPolicy() );
+			$secrets  = new RAN\\Secrets\\SecretsFile(
+				provider_policies: $policies,
+				availability: new RAN\\Secrets\\SecretsRuntimeAvailability()
+			);
+			$evidence = new RAN\\Admin\\RepositoryBranchCheckEvidenceStore();
+			$contexts = array();
+			foreach ( $secrets->credential_profiles( $gh_code ) as $profile_id => $profile ) {
+				if ( is_array( $profile ) && (string) ( $profile['label'] ?? '' ) === $label ) {
+					$contexts[] = $evidence->credential_context( 'gh', (string) $profile_id );
+				}
+			}
+			$contexts       = array_values( array_unique( $contexts ) );
+			$activity_ids   = array();
+			$activity_table = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
+			if ( array() !== $contexts && $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $activity_table ) ) === $activity_table ) {
+				foreach ( $contexts as $context ) {
+					$ids = $wpdb->get_col(
+						$wpdb->prepare(
+							"SELECT id FROM {$activity_table} WHERE id > %d AND operation = 'credential.validate' AND subject_identity = 'gh' AND context = %s ORDER BY id ASC",
+							$min_id,
+							$context
+						)
+					);
+					foreach ( is_array( $ids ) ? $ids : array() as $id ) {
+						$int_id = (int) $id;
+						if ( $int_id > $min_id ) {
+							$activity_ids[] = $int_id;
+						}
+					}
+				}
+			}
+			echo wp_json_encode( array(
+				'credentialContexts' => $contexts,
+				'activityIds'        => array_values( array_unique( $activity_ids ) ),
+			) );
+			`,
+			{
+				E2E_J06_CREDENTIAL_LABEL: credentialLabel,
+				E2E_J06_MIN_ACTIVITY_ID: String(minActivityId),
+			},
+			{ runtime }
+		)
+	);
+}
+
+/**
+ * Capture exact `webhook.delivery` rejected Activity row IDs created after
+ * `minActivityId` by J06's invalid-signature delivery step.
  *
  * @param {Object} runtime       Pinned owned runtime descriptor.
- * @param {number} minActivityId Exclusive pre-test max Activity row ID.
+ * @param {number} minActivityId Exclusive pre-delivery max Activity row ID.
+ * @return {number[]} Exact Activity row IDs created by the rejected delivery.
  */
-function cleanupJ06ActivityRows(runtime, minActivityId) {
+function captureJ06RejectedDeliveryActivityIds(runtime, minActivityId) {
+	return JSON.parse(
+		wpEval(
+			`
+			global $wpdb;
+			$min_id         = (int) getenv( 'E2E_J06_MIN_ACTIVITY_ID' );
+			$activity_table = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
+			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $activity_table ) ) !== $activity_table ) {
+				echo '[]';
+				return;
+			}
+			$ids = $wpdb->get_col(
+				$wpdb->prepare(
+					"SELECT id FROM {$activity_table} WHERE id > %d AND operation = 'webhook.delivery' AND subject_identity = 'gh' AND status = 'rejected' ORDER BY id ASC",
+					$min_id
+				)
+			);
+			$result = array();
+			foreach ( is_array( $ids ) ? $ids : array() as $id ) {
+				$int_id = (int) $id;
+				if ( $int_id > $min_id ) {
+					$result[] = $int_id;
+				}
+			}
+			echo wp_json_encode( array_values( array_unique( $result ) ) );
+			`,
+			{ E2E_J06_MIN_ACTIVITY_ID: String(minActivityId) },
+			{ runtime }
+		)
+	);
+}
+
+/**
+ * Clean strictly J06-attributable Activity rows bounded by `minActivityId`:
+ * - J06 fixture repository-scoped rows (`webhook.upsert`, `webhook.check`,
+ *   `webhook.ping`, `webhook.remove`, `webhook.delete`, `webhook.push`, `update`)
+ * - J06 credential-profile-context-matched `credential.validate` rows
+ * - Exact recorded J06 `credential.validate` / `webhook.delivery` Activity IDs
+ *
+ * Unrelated rows (including unrelated `'gh'` provider rows) are never deleted
+ * and never flagged by the scoped zero-leftover assertion.
+ *
+ * @param {Object}   runtime                                 Pinned owned runtime descriptor.
+ * @param {number}   minActivityId                           Exclusive pre-test max Activity row ID.
+ * @param {Object}   [ownedActivityState]                    Recorded J06-attributable Activity ownership state.
+ * @param {number[]} [ownedActivityState.activityIds]        Exact Activity row IDs created by J06 provider steps.
+ * @param {string[]} [ownedActivityState.credentialContexts] Exact J06 credential context hashes.
+ */
+function cleanupJ06ActivityRows(
+	runtime,
+	minActivityId,
+	ownedActivityState = {}
+) {
 	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
+	const recordedIds = Array.isArray(ownedActivityState.activityIds)
+		? [
+				...new Set(
+					ownedActivityState.activityIds
+						.map((id) => Number(id))
+						.filter(
+							(id) => Number.isInteger(id) && id > minActivityId
+						)
+				),
+			]
+		: [];
+	const recordedContexts = Array.isArray(
+		ownedActivityState.credentialContexts
+	)
+		? [
+				...new Set(
+					ownedActivityState.credentialContexts.filter(
+						(ctx) => typeof ctx === 'string' && ctx !== ''
+					)
+				),
+			]
+		: [];
 	const remaining = JSON.parse(
 		wpEval(
 			`
@@ -389,12 +530,55 @@ function cleanupJ06ActivityRows(runtime, minActivityId) {
 				echo '[]';
 				return;
 			}
-			$min_id = (int) getenv( 'E2E_J06_MIN_ACTIVITY_ID' );
+			$min_id          = (int) getenv( 'E2E_J06_MIN_ACTIVITY_ID' );
+			$cred_label      = (string) getenv( 'E2E_J06_CREDENTIAL_LABEL' );
+			$raw_owned_ids   = json_decode( (string) getenv( 'E2E_J06_OWNED_ACTIVITY_IDS' ), true );
+			$owned_ids       = array();
+			foreach ( is_array( $raw_owned_ids ) ? $raw_owned_ids : array() as $raw_id ) {
+				$int_id = (int) $raw_id;
+				if ( $int_id > $min_id ) {
+					$owned_ids[] = $int_id;
+				}
+			}
+			$owned_ids       = array_values( array_unique( $owned_ids ) );
+			$raw_contexts    = json_decode( (string) getenv( 'E2E_J06_CREDENTIAL_CONTEXTS' ), true );
+			$cred_contexts   = array();
+			foreach ( is_array( $raw_contexts ) ? $raw_contexts : array() as $raw_ctx ) {
+				if ( is_string( $raw_ctx ) && '' !== $raw_ctx ) {
+					$cred_contexts[] = $raw_ctx;
+				}
+			}
+			// Fallback: if the test aborted right after saving J06's credential before post-save capture,
+			// still attribute strictly by J06's exact credential profile label while Secure Storage is intact.
+			if ( '' !== $cred_label ) {
+				$gh_code  = RAN\\RepositoryProvider\\ProviderCode::parse( 'gh' );
+				$policies = new RAN\\RepositoryProvider\\ProviderSecretPolicyCatalog();
+				$policies->register( $gh_code, new RAN\\BoosterGitHubProvider\\V1\\CredentialPolicy(), new RAN\\BoosterGitHubProvider\\V1\\WebhookPolicy() );
+				$secrets  = new RAN\\Secrets\\SecretsFile(
+					provider_policies: $policies,
+					availability: new RAN\\Secrets\\SecretsRuntimeAvailability()
+				);
+				$evidence = new RAN\\Admin\\RepositoryBranchCheckEvidenceStore();
+				foreach ( $secrets->credential_profiles( $gh_code ) as $profile_id => $profile ) {
+					if ( is_array( $profile ) && (string) ( $profile['label'] ?? '' ) === $cred_label ) {
+						$cred_contexts[] = $evidence->credential_context( 'gh', (string) $profile_id );
+					}
+				}
+			}
+			$cred_contexts   = array_values( array_unique( $cred_contexts ) );
 			$repo_identities = array(
 				'gh:' . (string) getenv( 'E2E_J06_BRANCH_REPO_ID' ),
 				'gh:' . (string) getenv( 'E2E_J06_RELEASE_REPO_ID' ),
 			);
-			$webhook_ops = array(
+			$repo_names      = array(
+				(string) getenv( 'E2E_J06_BRANCH_REPO' ),
+				(string) getenv( 'E2E_J06_RELEASE_REPO' ),
+			);
+			$package_files   = array(
+				(string) getenv( 'E2E_J06_BRANCH_SLUG' ) . '/' . (string) getenv( 'E2E_J06_BRANCH_SLUG' ) . '.php',
+				(string) getenv( 'E2E_J06_RELEASE_SLUG' ) . '/' . (string) getenv( 'E2E_J06_RELEASE_SLUG' ) . '.php',
+			);
+			$webhook_ops     = array(
 				'webhook.upsert',
 				'webhook.check',
 				'webhook.ping',
@@ -413,7 +597,7 @@ function cleanupJ06ActivityRows(runtime, minActivityId) {
 					);
 				}
 			}
-			foreach ( array( (string) getenv( 'E2E_J06_BRANCH_REPO' ), (string) getenv( 'E2E_J06_RELEASE_REPO' ) ) as $repo_name ) {
+			foreach ( $repo_names as $repo_name ) {
 				$wpdb->query(
 					$wpdb->prepare(
 						"DELETE FROM {$activity_table} WHERE id > %d AND operation = 'webhook.push' AND subject_identity = %s",
@@ -422,36 +606,112 @@ function cleanupJ06ActivityRows(runtime, minActivityId) {
 					)
 				);
 			}
-			foreach ( array( (string) getenv( 'E2E_J06_BRANCH_SLUG' ), (string) getenv( 'E2E_J06_RELEASE_SLUG' ) ) as $slug ) {
+			foreach ( $package_files as $package_file ) {
 				$wpdb->query(
 					$wpdb->prepare(
 						"DELETE FROM {$activity_table} WHERE id > %d AND operation = 'update' AND subject_identity = %s",
 						$min_id,
-						$slug . '/' . $slug . '.php'
+						$package_file
 					)
 				);
 			}
-			foreach ( array( 'credential.validate', 'webhook.delivery' ) as $provider_op ) {
+			foreach ( $cred_contexts as $context ) {
 				$wpdb->query(
 					$wpdb->prepare(
-						"DELETE FROM {$activity_table} WHERE id > %d AND operation = %s AND subject_identity = 'gh'",
+						"DELETE FROM {$activity_table} WHERE id > %d AND operation = 'credential.validate' AND subject_identity = 'gh' AND context = %s",
 						$min_id,
-						$provider_op
+						$context
 					)
 				);
 			}
-			$leftover = $wpdb->get_results(
-				$wpdb->prepare(
-					"SELECT id, operation, subject_identity FROM {$activity_table} WHERE id > %d ORDER BY id ASC",
-					$min_id
-				),
-				ARRAY_A
-			);
-			echo wp_json_encode( is_array( $leftover ) ? $leftover : array() );
+			foreach ( $owned_ids as $owned_id ) {
+				$wpdb->query(
+					$wpdb->prepare(
+						"DELETE FROM {$activity_table} WHERE id = %d AND id > %d AND subject_identity = 'gh' AND operation IN ( 'credential.validate', 'webhook.delivery' )",
+						$owned_id,
+						$min_id
+					)
+				);
+			}
+
+			// Verify zero J06-attributable rows remain without failing on unrelated Activity rows.
+			$leftover = array();
+			foreach ( $webhook_ops as $op ) {
+				foreach ( $repo_identities as $identity ) {
+					$rows = $wpdb->get_results(
+						$wpdb->prepare(
+							"SELECT id, operation, subject_identity FROM {$activity_table} WHERE id > %d AND operation = %s AND subject_identity = %s ORDER BY id ASC",
+							$min_id,
+							$op,
+							$identity
+						),
+						ARRAY_A
+					);
+					if ( is_array( $rows ) ) {
+						array_push( $leftover, ...$rows );
+					}
+				}
+			}
+			foreach ( $repo_names as $repo_name ) {
+				$rows = $wpdb->get_results(
+					$wpdb->prepare(
+						"SELECT id, operation, subject_identity FROM {$activity_table} WHERE id > %d AND operation = 'webhook.push' AND subject_identity = %s ORDER BY id ASC",
+						$min_id,
+						$repo_name
+					),
+					ARRAY_A
+				);
+				if ( is_array( $rows ) ) {
+					array_push( $leftover, ...$rows );
+				}
+			}
+			foreach ( $package_files as $package_file ) {
+				$rows = $wpdb->get_results(
+					$wpdb->prepare(
+						"SELECT id, operation, subject_identity FROM {$activity_table} WHERE id > %d AND operation = 'update' AND subject_identity = %s ORDER BY id ASC",
+						$min_id,
+						$package_file
+					),
+					ARRAY_A
+				);
+				if ( is_array( $rows ) ) {
+					array_push( $leftover, ...$rows );
+				}
+			}
+			foreach ( $cred_contexts as $context ) {
+				$rows = $wpdb->get_results(
+					$wpdb->prepare(
+						"SELECT id, operation, subject_identity FROM {$activity_table} WHERE id > %d AND operation = 'credential.validate' AND subject_identity = 'gh' AND context = %s ORDER BY id ASC",
+						$min_id,
+						$context
+					),
+					ARRAY_A
+				);
+				if ( is_array( $rows ) ) {
+					array_push( $leftover, ...$rows );
+				}
+			}
+			foreach ( $owned_ids as $owned_id ) {
+				$rows = $wpdb->get_results(
+					$wpdb->prepare(
+						"SELECT id, operation, subject_identity FROM {$activity_table} WHERE id = %d AND id > %d AND subject_identity = 'gh' AND operation IN ( 'credential.validate', 'webhook.delivery' ) ORDER BY id ASC",
+						$owned_id,
+						$min_id
+					),
+					ARRAY_A
+				);
+				if ( is_array( $rows ) ) {
+					array_push( $leftover, ...$rows );
+				}
+			}
+			echo wp_json_encode( $leftover );
 			`,
 			{
 				...custodyEnv,
 				E2E_J06_MIN_ACTIVITY_ID: String(minActivityId),
+				E2E_J06_CREDENTIAL_LABEL: CREDENTIAL_LABEL,
+				E2E_J06_OWNED_ACTIVITY_IDS: JSON.stringify(recordedIds),
+				E2E_J06_CREDENTIAL_CONTEXTS: JSON.stringify(recordedContexts),
 				E2E_J06_BRANCH_REPO_ID: BRANCH_REPO_ID,
 				E2E_J06_RELEASE_REPO_ID: RELEASE_REPO_ID,
 				E2E_J06_BRANCH_REPO: BRANCH_REPO,
@@ -783,15 +1043,24 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 			]);
 
 			const preTestMaxActivityId = readMaxActivityId({ runtime });
-			teardownSteps.push([
-				'j06-activity-cleanup',
-				() => cleanupJ06ActivityRows(runtime, preTestMaxActivityId),
-			]);
+			const ownedActivityState = {
+				activityIds: [],
+				credentialContexts: [],
+			};
 
 			const preparedStorage = prepareCleanHarnessStorage(runtime, 'j06');
 			teardownSteps.push([
 				'harness-storage-restore',
 				() => restoreHarnessStorage(preparedStorage),
+			]);
+			teardownSteps.push([
+				'j06-activity-cleanup',
+				() =>
+					cleanupJ06ActivityRows(
+						runtime,
+						preTestMaxActivityId,
+						ownedActivityState
+					),
 			]);
 
 			const priorMaxAttemptId = readMaxDeploymentAttemptId(runtime);
@@ -845,6 +1114,7 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 				credentialDialog.getByLabel('Personal access token'),
 				SYNTHETIC_PAT
 			);
+			const preCredentialSaveActivityId = readMaxActivityId({ runtime });
 			await credentialDialog
 				.getByRole('button', { name: 'Save credential', exact: true })
 				.click();
@@ -852,6 +1122,22 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 			await expect(
 				page.getByText(/Encrypted storage created\./).first()
 			).toBeVisible({ timeout: 15_000 });
+			const credentialAttribution =
+				captureJ06CredentialActivityAttribution(
+					runtime,
+					preCredentialSaveActivityId,
+					CREDENTIAL_LABEL
+				);
+			ownedActivityState.credentialContexts.push(
+				...credentialAttribution.credentialContexts
+			);
+			ownedActivityState.activityIds.push(
+				...credentialAttribution.activityIds
+			);
+			expect(
+				credentialAttribution.credentialContexts.length
+			).toBeGreaterThan(0);
+			expect(credentialAttribution.activityIds.length).toBeGreaterThan(0);
 
 			// 2. Navigate to Push-to-Deploy and observe initial localhost readiness posture.
 			await page
@@ -1115,11 +1401,6 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 				timeout: 15_000,
 			});
 
-			// Snapshot stub journal + Activity boundary right BEFORE Validate so we prove
-			// Validate itself triggered a fresh GET check AND a subsequent POST /hooks/{id}/pings.
-			const preValidateStubCount = readE2eLogs(runtime).stub.length;
-			const preValidateActivityId = readMaxActivityId({ runtime });
-
 			await credentialSelect.selectOption({
 				label: credentialOptionLabel,
 			});
@@ -1128,6 +1409,13 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 				exact: true,
 			});
 			await expect(validateButton).toBeEnabled();
+
+			// Snapshot stub journal + Activity boundary immediately before clicking
+			// Validate so we prove Validate itself triggered a fresh GET check AND
+			// a subsequent POST /hooks/{id}/pings.
+			const preValidateStubCount = readE2eLogs(runtime).stub.length;
+			const preValidateActivityId = readMaxActivityId({ runtime });
+
 			await validateButton.click();
 			await expect
 				.poll(
@@ -1231,15 +1519,26 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 				},
 			};
 
-			const badSigResponse = await postSignedGitHubWebhook(
-				runtime.baseUrl,
-				{
-					event: 'push',
-					deliveryId: 'e2e-j06-push-bad-sig',
-					payload: pushPayload,
-					secret: SYNTHETIC_SECRET_INITIAL,
-				}
-			);
+			const preBadSigActivityId = readMaxActivityId({ runtime });
+			let badSigResponse;
+			try {
+				badSigResponse = await postSignedGitHubWebhook(
+					runtime.baseUrl,
+					{
+						event: 'push',
+						deliveryId: 'e2e-j06-push-bad-sig',
+						payload: pushPayload,
+						secret: SYNTHETIC_SECRET_INITIAL,
+					}
+				);
+			} finally {
+				ownedActivityState.activityIds.push(
+					...captureJ06RejectedDeliveryActivityIds(
+						runtime,
+						preBadSigActivityId
+					)
+				);
+			}
 			expect(badSigResponse.status).toBe(401);
 			expect(badSigResponse.body.message).toBe(
 				'Webhook authentication failed.'
@@ -1498,10 +1797,10 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 			]);
 
 			const preTestMaxActivityId = readMaxActivityId({ runtime });
-			teardownSteps.push([
-				'j06-activity-cleanup',
-				() => cleanupJ06ActivityRows(runtime, preTestMaxActivityId),
-			]);
+			const ownedActivityState = {
+				activityIds: [],
+				credentialContexts: [],
+			};
 
 			const preparedStorage = prepareCleanHarnessStorage(
 				runtime,
@@ -1510,6 +1809,15 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 			teardownSteps.push([
 				'harness-storage-restore',
 				() => restoreHarnessStorage(preparedStorage),
+			]);
+			teardownSteps.push([
+				'j06-activity-cleanup',
+				() =>
+					cleanupJ06ActivityRows(
+						runtime,
+						preTestMaxActivityId,
+						ownedActivityState
+					),
 			]);
 
 			const priorMaxAttemptId = readMaxDeploymentAttemptId(runtime);

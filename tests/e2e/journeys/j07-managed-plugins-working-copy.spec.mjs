@@ -498,8 +498,8 @@ test.describe('J07: Managed Plugins Index & Working-Copy Guard', () => {
 				'true'
 			);
 			await expect(workingCopyReinstall).toHaveAttribute(
-				'title',
-				WORKING_COPY_DISABLED_REASON
+				'data-update-can-run',
+				'0'
 			);
 			const wcReasonId =
 				await workingCopyReinstall.getAttribute('aria-describedby');
@@ -694,7 +694,13 @@ test.describe('J07: Managed Plugins Index & Working-Copy Guard', () => {
 				'1'
 			);
 			await expect(editReinstallButton).toHaveAttribute(
-				'title',
+				'data-update-can-run',
+				'0'
+			);
+			const editReasonId =
+				await editReinstallButton.getAttribute('aria-describedby');
+			expect(editReasonId).toBeTruthy();
+			await expect(page.locator(`#${editReasonId}`)).toHaveText(
 				WORKING_COPY_DISABLED_REASON
 			);
 			await expect(

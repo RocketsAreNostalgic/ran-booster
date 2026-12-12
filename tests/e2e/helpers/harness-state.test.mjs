@@ -12,6 +12,8 @@ import vm from 'node:vm';
 import {
 	assertSecretInputEmpty,
 	buildOwnedSiteCustodyEnv,
+	cleanupActivityRows,
+	restoreOptions,
 	restoreVerifiedWpConfigBackup,
 	runTeardownSteps,
 } from './harness-state.mjs';
@@ -734,6 +736,154 @@ test('wpEval pins an explicit runtime without reading the shared runtime state f
 		assert.equal(args[0], 'eval');
 		assert.equal(args[1], 'echo "ok";');
 		assert.equal(args[2], `--path=${fixture.wpPath}`);
+	} finally {
+		fixture.cleanup();
+	}
+});
+
+test('restoreOptions and cleanupActivityRows reject bad/symlinked scratchDir or missing marker before invoking WP-CLI or calling update_option/delete_option', () => {
+	const fixture = createFixtureSite();
+	try {
+		const wpContentDir = path.join(fixture.wpPath, 'wp-content');
+		const wpPluginsDir = path.join(wpContentDir, 'plugins');
+		fs.mkdirSync(wpPluginsDir, { recursive: true });
+
+		const mutationLogPath = path.join(fixture.root, 'option-mutations.log');
+		const fakeWpCli = path.join(fixture.root, 'fake-wp-custody.php');
+		fs.writeFileSync(
+			fakeWpCli,
+			[
+				`${String.fromCharCode(60)}?php`,
+				`// Stub WP-CLI eval runner that executes the passed PHP code and records any option/DB mutation.`,
+				`$mutation_log = ${JSON.stringify(mutationLogPath)};`,
+				`define( 'ABSPATH', getenv( 'FAKE_ABSPATH' ) ?: ${JSON.stringify(`${fixture.wpPath}/`)} );`,
+				`define( 'WP_CONTENT_DIR', getenv( 'FAKE_WP_CONTENT_DIR' ) ?: ${JSON.stringify(wpContentDir)} );`,
+				`define( 'WP_PLUGIN_DIR', getenv( 'FAKE_WP_PLUGIN_DIR' ) ?: ${JSON.stringify(wpPluginsDir)} );`,
+				`function site_url() { return getenv( 'FAKE_SITE_URL' ) ?: 'http://127.0.0.1:41234'; }`,
+				`function home_url() { return getenv( 'FAKE_HOME_URL' ) ?: 'http://127.0.0.1:41234'; }`,
+				`function update_option( $name, $value, $autoload = null ) {`,
+				`	global $mutation_log;`,
+				`	file_put_contents( $mutation_log, json_encode( array( 'op' => 'update', 'name' => $name, 'value' => $value ) ) . "\\n", FILE_APPEND );`,
+				`	return true;`,
+				`}`,
+				`function delete_option( $name ) {`,
+				`	global $mutation_log;`,
+				`	file_put_contents( $mutation_log, json_encode( array( 'op' => 'delete', 'name' => $name ) ) . "\\n", FILE_APPEND );`,
+				`	return true;`,
+				`}`,
+				`if ( ( $argv[1] ?? '' ) !== 'eval' || ! is_string( $argv[2] ?? null ) ) {`,
+				`	fwrite( STDERR, 'Unexpected fake wp args' );`,
+				`	exit( 2 );`,
+				`}`,
+				`eval( $argv[2] );`,
+				``,
+			].join('\n'),
+			'utf8'
+		);
+
+		const validRuntime = {
+			mode: 'self-bootstrap',
+			harnessOwned: true,
+			dbOwned: true,
+			scratchDir: fixture.scratchDir,
+			wpPath: fixture.wpPath,
+			baseUrl: 'http://127.0.0.1:41234',
+			phpBin: resolvePhpBin(),
+			wpCliBin: fakeWpCli,
+		};
+
+		const snapshots = {
+			ran_e2e_test_existing: {
+				exists: true,
+				serializedBase64: Buffer.from('s:2:"ok";', 'utf8').toString(
+					'base64'
+				),
+			},
+			ran_e2e_test_absent: {
+				exists: false,
+				serializedBase64: null,
+			},
+		};
+
+		// 1. Symlinked scratchDir is rejected in Node before WP-CLI runs.
+		const symlinkScratch = path.join(fixture.root, 'scratch-link');
+		fs.symlinkSync(fixture.scratchDir, symlinkScratch);
+		assert.throws(
+			() =>
+				restoreOptions(snapshots, {
+					runtime: {
+						...validRuntime,
+						scratchDir: symlinkScratch,
+						wpPath: path.join(symlinkScratch, 'wordpress'),
+					},
+				}),
+			/symlink/i
+		);
+		assert.equal(fs.existsSync(mutationLogPath), false);
+
+		// 2. Missing scratchDir is rejected in Node before WP-CLI runs.
+		assert.throws(
+			() =>
+				restoreOptions(snapshots, {
+					runtime: {
+						...validRuntime,
+						scratchDir: path.join(fixture.root, 'missing-scratch'),
+					},
+				}),
+			/scratch directory/i
+		);
+		assert.equal(fs.existsSync(mutationLogPath), false);
+
+		// 3. Missing disposable-site marker is rejected before WP-CLI runs (both restoreOptions and cleanupActivityRows).
+		fs.unlinkSync(fixture.markerPath);
+		assert.throws(
+			() => restoreOptions(snapshots, { runtime: validRuntime }),
+			/disposable-site marker/i
+		);
+		assert.throws(
+			() =>
+				cleanupActivityRows(0, 'credential.validate', 'gh', {
+					runtime: validRuntime,
+				}),
+			/disposable-site marker/i
+		);
+		assert.equal(fs.existsSync(mutationLogPath), false);
+
+		// Restore marker for PHP-side custody guard verification.
+		fs.writeFileSync(
+			fixture.markerPath,
+			`${DISPOSABLE_MARKER_CONTENT}\n`,
+			'utf8'
+		);
+
+		// 4. PHP-side OWNED_SITE_CUSTODY_GUARD_PHP rejects mismatched site_url() BEFORE update_option/delete_option.
+		const prevFakeSiteUrl = process.env.FAKE_SITE_URL;
+		process.env.FAKE_SITE_URL = 'http://127.0.0.1:49999';
+		try {
+			assert.throws(
+				() => restoreOptions(snapshots, { runtime: validRuntime }),
+				/WordPress runtime custody verification failed/i
+			);
+			assert.equal(fs.existsSync(mutationLogPath), false);
+		} finally {
+			if (prevFakeSiteUrl === undefined) {
+				delete process.env.FAKE_SITE_URL;
+			} else {
+				process.env.FAKE_SITE_URL = prevFakeSiteUrl;
+			}
+		}
+
+		// 5. Verified owned site executes update_option and delete_option cleanly.
+		restoreOptions(snapshots, { runtime: validRuntime });
+		const mutations = fs
+			.readFileSync(mutationLogPath, 'utf8')
+			.trim()
+			.split('\n')
+			.map((line) => JSON.parse(line));
+		assert.deepEqual(mutations, [
+			{ op: 'update', name: 'ran_e2e_test_existing', value: 'ok' },
+			{ op: 'delete', name: 'ran_e2e_test_absent' },
+		]);
 	} finally {
 		fixture.cleanup();
 	}

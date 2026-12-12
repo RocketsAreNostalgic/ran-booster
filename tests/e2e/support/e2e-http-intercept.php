@@ -352,39 +352,36 @@ if ( ! defined( 'ABSPATH' ) ) {
 			if ( ! str_starts_with( $normalized_path, 'ran-booster/v1/webhooks/' ) ) {
 				return $url;
 			}
-			if ( str_contains( $origin, '?' ) || str_contains( $origin, '#' ) || str_contains( $origin, '@' )
-				|| str_contains( $origin, '\\' ) || 1 === preg_match( '/\s/', $origin ) ) {
+			// Require exact ASCII https:// + RFC 1035/1123 DNS hostname (labels 1..63 chars,
+			// total <= 253 chars) + optional single :port (1..65535) + optional single trailing /.
+			$origin_pattern = '#\Ahttps://(?P<host>[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)(?::(?P<port>[1-9][0-9]{0,4}))?/?\z#';
+			if ( 1 !== preg_match( $origin_pattern, $origin, $matches ) ) {
+				return $url;
+			}
+			$host = $matches['host'];
+			if ( strlen( $host ) > 253 ) {
+				return $url;
+			}
+			$port_raw = $matches['port'] ?? '';
+			$port     = '' !== $port_raw ? (int) $port_raw : null;
+			if ( null !== $port && ( $port < 1 || $port > 65535 ) ) {
 				return $url;
 			}
 			$parsed = wp_parse_url( $origin );
 			if ( ! is_array( $parsed ) ) {
 				return $url;
 			}
-			$scheme = is_string( $parsed['scheme'] ?? null ) ? strtolower( $parsed['scheme'] ) : '';
-			$host   = is_string( $parsed['host'] ?? null ) ? $parsed['host'] : '';
-			if ( 'https' !== $scheme || '' === $host ) {
-				return $url;
-			}
-			if ( array_key_exists( 'user', $parsed ) || array_key_exists( 'pass', $parsed )
-				|| array_key_exists( 'query', $parsed ) || array_key_exists( 'fragment', $parsed ) ) {
-				return $url;
-			}
-			$origin_path = $parsed['path'] ?? '';
-			if ( ! is_string( $origin_path ) || ( '' !== $origin_path && '/' !== $origin_path ) ) {
-				return $url;
-			}
-			$port = $parsed['port'] ?? null;
-			if ( null !== $port && ( ! is_int( $port ) || $port < 1 || $port > 65535 ) ) {
+			$parsed_scheme = is_string( $parsed['scheme'] ?? null ) ? $parsed['scheme'] : '';
+			$parsed_host   = is_string( $parsed['host'] ?? null ) ? $parsed['host'] : '';
+			$parsed_port   = $parsed['port'] ?? null;
+			$parsed_path   = $parsed['path'] ?? '';
+			if ( 'https' !== $parsed_scheme || $parsed_host !== $host || $parsed_port !== $port
+				|| array_key_exists( 'user', $parsed ) || array_key_exists( 'pass', $parsed )
+				|| array_key_exists( 'query', $parsed ) || array_key_exists( 'fragment', $parsed )
+				|| ! is_string( $parsed_path ) || ( '' !== $parsed_path && '/' !== $parsed_path ) ) {
 				return $url;
 			}
 			$reconstructed = 'https://' . $host . ( null !== $port ? ':' . (string) $port : '' );
-			$trimmed       = rtrim( $origin, '/' );
-			if ( $trimmed !== $origin && $trimmed . '/' !== $origin ) {
-				return $url;
-			}
-			if ( strtolower( $trimmed ) !== strtolower( $reconstructed ) ) {
-				return $url;
-			}
 			return $reconstructed . '/wp-json/' . $normalized_path;
 		},
 		10,

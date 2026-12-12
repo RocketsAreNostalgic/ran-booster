@@ -17,7 +17,7 @@ import { expect } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { wpEval } from './session.mjs';
-import { isHarnessOwnedSite } from './wp-env.mjs';
+import { isHarnessOwnedSite, readRuntimeState } from './wp-env.mjs';
 
 const DISPOSABLE_MARKER = '.ran-booster-disposable-test-site';
 const DISPOSABLE_MARKER_CONTENT = 'RAN Booster disposable test site';
@@ -560,6 +560,10 @@ export function snapshotOptions(optionNames, { runtime = null } = {}) {
 /**
  * Losslessly restore WordPress options captured by `snapshotOptions`.
  *
+ * Enforces owned-site custody verification in both Node
+ * (`buildOwnedSiteCustodyEnv`) and PHP (`OWNED_SITE_CUSTODY_GUARD_PHP`) before
+ * any `update_option()` or `delete_option()` write can execute.
+ *
  * @param {Object<string, { exists: boolean, serializedBase64: string | null }> | null} snapshots         Snapshot map.
  * @param {Object}                                                                      [options]         Optional runtime pinning override.
  * @param {Object|null}                                                                 [options.runtime] Optional pinned runtime descriptor.
@@ -568,8 +572,11 @@ export function restoreOptions(snapshots, { runtime = null } = {}) {
 	if (!snapshots || typeof snapshots !== 'object') {
 		return;
 	}
+	const targetRuntime = runtime ?? readRuntimeState();
+	const custodyEnv = buildOwnedSiteCustodyEnv(targetRuntime);
 	wpEval(
 		`
+		${OWNED_SITE_CUSTODY_GUARD_PHP}
 		$snapshots = json_decode( (string) getenv( 'E2E_STATE_OPTION_SNAPSHOTS' ), true );
 		if ( ! is_array( $snapshots ) ) {
 			return;
@@ -594,8 +601,11 @@ export function restoreOptions(snapshots, { runtime = null } = {}) {
 			}
 		}
 		`,
-		{ E2E_STATE_OPTION_SNAPSHOTS: JSON.stringify(snapshots) },
-		runtime ? { runtime } : {}
+		{
+			...custodyEnv,
+			E2E_STATE_OPTION_SNAPSHOTS: JSON.stringify(snapshots),
+		},
+		{ runtime: targetRuntime }
 	);
 }
 
@@ -630,6 +640,10 @@ export function readMaxActivityId({ runtime = null } = {}) {
  * Delete Activity rows created after `minActivityId` matching an exact Core
  * operation code (and optional subject identity).
  *
+ * Enforces owned-site custody verification in both Node
+ * (`buildOwnedSiteCustodyEnv`) and PHP (`OWNED_SITE_CUSTODY_GUARD_PHP`) before
+ * any `DELETE` executes.
+ *
  * @param {number}      minActivityId     Exclusive lower bound row ID.
  * @param {string}      operation         Exact Activity operation name.
  * @param {string|null} [subject=null]    Optional exact subject_identity filter.
@@ -642,8 +656,11 @@ export function cleanupActivityRows(
 	subject = null,
 	{ runtime = null } = {}
 ) {
+	const targetRuntime = runtime ?? readRuntimeState();
+	const custodyEnv = buildOwnedSiteCustodyEnv(targetRuntime);
 	wpEval(
 		`
+		${OWNED_SITE_CUSTODY_GUARD_PHP}
 		global $wpdb;
 		$activity_table = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
 		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $activity_table ) ) !== $activity_table ) {
@@ -675,11 +692,12 @@ export function cleanupActivityRows(
 		);
 		`,
 		{
+			...custodyEnv,
 			E2E_STATE_MIN_ACTIVITY_ID: String(minActivityId),
 			E2E_STATE_OPERATION: operation,
 			E2E_STATE_SUBJECT: subject || '',
 		},
-		runtime ? { runtime } : {}
+		{ runtime: targetRuntime }
 	);
 }
 
@@ -728,18 +746,37 @@ export function prepareCleanHarnessStorage(runtime, prefix) {
 		)
 	);
 
-	const wpConfigPath = path.join(runtime.wpPath, 'wp-config.php');
+	const wpConfigPath = path.join(
+		custodyEnv.E2E_CUSTODY_WP_PATH,
+		'wp-config.php'
+	);
+	const wpConfigStat = lstatIfExists(wpConfigPath);
+	if (
+		!wpConfigStat ||
+		wpConfigStat.isSymbolicLink() ||
+		!wpConfigStat.isFile()
+	) {
+		throw new Error(
+			'Refusing Secure Storage setup: wp-config.php is missing, symlinked, or not a regular file.'
+		);
+	}
 	const wpConfigBackup = path.join(
-		runtime.scratchDir,
+		custodyEnv.E2E_CUSTODY_SCRATCH_DIR,
 		`${prefix}-wp-config.backup.php`
 	);
+	const backupStat = lstatIfExists(wpConfigBackup);
+	if (backupStat && (backupStat.isSymbolicLink() || !backupStat.isFile())) {
+		throw new Error(
+			'Refusing Secure Storage setup: wp-config.php backup path is symlinked or not a regular file.'
+		);
+	}
 	fs.copyFileSync(wpConfigPath, wpConfigBackup);
 
 	return {
-		wpPath: runtime.wpPath,
+		wpPath: custodyEnv.E2E_CUSTODY_WP_PATH,
 		wpConfigPath,
 		wpConfigBackup,
-		scratchDir: runtime.scratchDir,
+		scratchDir: custodyEnv.E2E_CUSTODY_SCRATCH_DIR,
 		baseExisted: Boolean(preState.baseExisted),
 		preExistingEntries: Array.isArray(preState.preExistingEntries)
 			? preState.preExistingEntries
@@ -951,10 +988,8 @@ export function restoreHarnessStorage(snapshot) {
 		return;
 	}
 
-	const pinnedRuntime = snapshot.runtime ?? null;
-	const custodyEnv = pinnedRuntime
-		? buildOwnedSiteCustodyEnv(pinnedRuntime)
-		: null;
+	const targetRuntime = snapshot.runtime ?? readRuntimeState();
+	const custodyEnv = buildOwnedSiteCustodyEnv(targetRuntime);
 
 	runTeardownSteps([
 		[
@@ -962,21 +997,8 @@ export function restoreHarnessStorage(snapshot) {
 			() => {
 				wpEval(
 					`
-					${
-						custodyEnv
-							? OWNED_SITE_CUSTODY_GUARD_PHP
-							: `
-					$site_root    = realpath( ABSPATH );
-					$scratch_root = realpath( (string) getenv( 'E2E_STATE_SCRATCH_DIR' ) );
-					$marker       = false !== $site_root ? $site_root . '/.ran-booster-disposable-test-site' : '';
-					if ( false === $site_root || false === $scratch_root
-						|| ! str_starts_with( $site_root, $scratch_root . DIRECTORY_SEPARATOR )
-						|| '' === $marker || ! is_file( $marker ) || is_link( $marker )
-						|| 'RAN Booster disposable test site' !== trim( (string) file_get_contents( $marker ) ) ) {
-						throw new RuntimeException( 'Refusing to clean Secure Storage state outside a verified harness-owned site.' );
-					}`
-					}
-					$scratch_root = realpath( (string) getenv( 'E2E_STATE_SCRATCH_DIR' ) );
+					${OWNED_SITE_CUSTODY_GUARD_PHP}
+					$scratch_root = $expected_scratch;
 					delete_option( 'ran_booster_secrets_key_v1' );
 					$pre_entries  = json_decode( (string) getenv( 'E2E_STATE_PRE_ENTRIES' ), true );
 					$pre_entries  = is_array( $pre_entries ) ? $pre_entries : array();
@@ -1014,8 +1036,7 @@ export function restoreHarnessStorage(snapshot) {
 					}
 					`,
 					{
-						...(custodyEnv || {}),
-						E2E_STATE_SCRATCH_DIR: snapshot.scratchDir,
+						...custodyEnv,
 						E2E_STATE_BASE_EXISTED: snapshot.baseExisted
 							? '1'
 							: '0',
@@ -1023,7 +1044,7 @@ export function restoreHarnessStorage(snapshot) {
 							snapshot.preExistingEntries
 						),
 					},
-					pinnedRuntime ? { runtime: pinnedRuntime } : {}
+					{ runtime: targetRuntime }
 				);
 			},
 		],

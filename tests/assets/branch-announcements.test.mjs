@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
 const announceSource = fs.readFileSync(
@@ -102,6 +104,10 @@ class FakeElement {
 		this.attributes.delete(name);
 	}
 	appendChild(child) {
+		if (child && child.nodeType === 3) {
+			this.textContent += child.data;
+			return child;
+		}
 		child.parentElement = this;
 		child.parentNode = this;
 		this.children.push(child);
@@ -115,6 +121,7 @@ class FakeElement {
 	}
 	replaceChildren(...nodes) {
 		this.children = [];
+		this.textContent = '';
 		nodes.forEach((node) => this.appendChild(node));
 	}
 	addEventListener(type, fn) {
@@ -221,6 +228,9 @@ function createDoc() {
 		body: null,
 		createElement(tag) {
 			return new FakeElement(tag, doc);
+		},
+		createTextNode(text) {
+			return { nodeType: 3, data: String(text ?? '') };
 		},
 		addEventListener(type, fn) {
 			if (!docListeners.has(type)) {
@@ -686,4 +696,224 @@ test('release management announces direct branch switch errors and return branch
 		politeness: 'polite',
 		host: statusEl,
 	});
+});
+
+function renderProductionReturnBranchHosts() {
+	const rootDir = fileURLToPath(new URL('../..', import.meta.url));
+	const phpScript = [
+		'require $argv[1] . "/tests/bootstrap.php";',
+		'require_once $argv[1] . "/tests/Support/WPError.php";',
+		'require_once $argv[1] . "/tests/Support/WordPressTestStubs.php";',
+		'require_once $argv[1] . "/tests/Admin/ReleaseManagement/Support/ReleaseManagementWordPressFunctions.php";',
+		'require_once $argv[1] . "/tests/Admin/ReleaseManagement/Support/ReleaseManagementFixtures.php";',
+		'require_once $argv[1] . "/tests/Storage/StorageTestEnvironment.php";',
+		'require_once $argv[1] . "/tests/Activity/ActivityConnection.php";',
+		'require_once $argv[1] . "/tests/Activity/ActivityWordPressFunctions.php";',
+		'\\RAN\\Tests\\Admin\\ReleaseManagement\\Support\\ReleaseManagementFixture::reset_word_press();',
+		'\\RAN\\Admin\\ReleaseManagement\\ReleaseManagementControls::configure_branch_lister(static fn (): bool => true, static fn (): array => ["success" => true, "status" => 200, "data" => ["branches" => ["main"]]]);',
+		'$tracking = new \\RAN\\Tests\\Admin\\ReleaseManagement\\Support\\ReleaseTrackingFacadeDouble(\\RAN\\Tests\\Admin\\ReleaseManagement\\Support\\ReleaseManagementFixture::status("release_asset", "plugin"));',
+		'$controls = \\RAN\\Tests\\Admin\\ReleaseManagement\\Support\\ReleaseManagementFixture::controls($tracking);',
+		'$package = new \\RAN\\Tests\\Admin\\ReleaseManagement\\Support\\PackageProjection("release_asset", "plugin", 3, "", "main");',
+		'ob_start();',
+		'$controls->render_advanced_source_section("edit", "plugin", "release_asset", $package, $package->settings_url());',
+		'$html = (string) ob_get_clean();',
+		'$doc = new DOMDocument("1.0", "UTF-8");',
+		'@$doc->loadHTML("<meta charset=\\"utf-8\\">" . $html);',
+		'$xpath = new DOMXPath($doc);',
+		'$attrs = static function (string $query) use ($xpath): array {',
+		'  $node = $xpath->query($query)->item(0);',
+		'  if (!$node instanceof DOMElement) { return []; }',
+		'  $out = [];',
+		'  foreach ($node->attributes as $attr) { $out[$attr->name] = $attr->value; }',
+		'  return $out;',
+		'};',
+		'echo json_encode([',
+		'  "lookup" => $attrs("//p[@data-ran-booster-return-lookup-status]"),',
+		'  "picker" => $attrs("//div[@data-ran-booster-branch-picker-status]"),',
+		'], JSON_THROW_ON_ERROR);',
+	].join(' ');
+	return JSON.parse(
+		execFileSync('php', ['-r', phpScript, rootDir], { encoding: 'utf8' })
+	);
+}
+
+test('production Return-to-Branch lookup and picker hosts deliver assertive errors through real ranBoosterAnnounce', async () => {
+	const hosts = renderProductionReturnBranchHosts();
+	assert.ok('data-ran-booster-return-lookup-status' in hosts.lookup);
+	assert.ok('data-ran-booster-branch-picker-status' in hosts.picker);
+	assert.equal(
+		'role' in hosts.lookup,
+		false,
+		'Return lookup status host must not hardcode role="status"'
+	);
+	assert.equal(
+		'aria-live' in hosts.lookup,
+		false,
+		'Return lookup status host must not hardcode aria-live'
+	);
+	assert.equal(
+		'role' in hosts.picker,
+		false,
+		'Return branch picker status host must not hardcode role="status"'
+	);
+	assert.equal(
+		'aria-live' in hosts.picker,
+		false,
+		'Return branch picker status host must not hardcode aria-live'
+	);
+
+	const spoken = [];
+	const doc = createDoc();
+	const panel = doc.createElement('div');
+	panel.setAttribute('data-ran-booster-switch-to-branch-panel', '');
+	const returnForm = doc.createElement('form');
+	returnForm.className = 'ran-booster-release-return-form';
+	returnForm.setAttribute('data-ran-booster-return-preflight-url', '/ajax');
+	returnForm.setAttribute('data-ran-booster-return-preflight-nonce', 'n-2');
+	const branchInput = doc.createElement('input');
+	branchInput.name = 'target_branch';
+	branchInput.value = 'develop';
+	const lookupBtn = doc.createElement('button');
+	lookupBtn.setAttribute('data-ran-booster-return-lookup', '');
+	lookupBtn.textContent = 'Look up';
+	const listBtn = doc.createElement('button');
+	listBtn.setAttribute('data-ran-booster-return-branch-list', '');
+	listBtn.textContent = 'List branches';
+
+	const lookupStatus = doc.createElement('p');
+	Object.entries(hosts.lookup).forEach(([name, value]) => {
+		if (name === 'hidden') {
+			lookupStatus.hidden = true;
+		} else {
+			lookupStatus.setAttribute(name, value);
+		}
+	});
+
+	const pickerPanel = doc.createElement('div');
+	pickerPanel.setAttribute('data-ran-booster-return-branch-picker-panel', '');
+	pickerPanel.hidden = true;
+	const filterInput = doc.createElement('input');
+	filterInput.setAttribute('data-ran-booster-branch-picker-filter', '');
+	const pickerStatus = doc.createElement('div');
+	Object.entries(hosts.picker).forEach(([name, value]) => {
+		if (name === 'hidden') {
+			pickerStatus.hidden = true;
+		} else {
+			pickerStatus.setAttribute(name, value);
+		}
+	});
+	const listEl = doc.createElement('ul');
+	listEl.setAttribute('data-ran-booster-branch-picker-list', '');
+	listEl.hidden = true;
+
+	pickerPanel.appendChild(filterInput);
+	pickerPanel.appendChild(pickerStatus);
+	pickerPanel.appendChild(listEl);
+	returnForm.appendChild(branchInput);
+	returnForm.appendChild(lookupBtn);
+	returnForm.appendChild(listBtn);
+	returnForm.appendChild(lookupStatus);
+	returnForm.appendChild(pickerPanel);
+	panel.appendChild(returnForm);
+	doc.body.appendChild(panel);
+
+	const responses = [];
+	const context = {
+		document: doc,
+		URLSearchParams,
+		WeakMap,
+		WeakSet,
+		Set,
+		Map,
+		Event: class FakeEvent {
+			constructor(type, opts = {}) {
+				this.type = type;
+				this.bubbles = Boolean(opts.bubbles);
+			}
+		},
+		wp: {
+			a11y: {
+				speak(message, politeness) {
+					spoken.push([message, politeness]);
+				},
+			},
+			i18n: {
+				__: (text) => text,
+				sprintf: (fmt, ...args) => {
+					let i = 0;
+					return fmt.replace(/%(?:\d+\$)?s/g, () => args[i++] ?? '');
+				},
+			},
+		},
+		window: null,
+	};
+	context.window = {
+		document: doc,
+		wp: context.wp,
+		async fetch() {
+			const next = responses.shift();
+			return {
+				ok: next.ok !== false,
+				status: next.status ?? (next.ok === false ? 502 : 200),
+				async text() {
+					return JSON.stringify(next.body);
+				},
+				async json() {
+					return next.body;
+				},
+			};
+		},
+	};
+	context.window.window = context.window;
+
+	// Run the real ran-booster-announce.js so host live-region suppression is actually exercised.
+	vm.runInNewContext(announceSource, context);
+	vm.runInNewContext(releaseSource, context);
+
+	// 1. Return-to-Branch lookup error reaches wp.a11y.speak assertively (not suppressed).
+	responses.push({
+		ok: true,
+		status: 200,
+		body: {
+			success: false,
+			data: {
+				code: 'provider_failed',
+				message: 'Git provider lookup failed.',
+			},
+		},
+	});
+	doc.dispatchEvent({
+		type: 'submit',
+		target: returnForm,
+		submitter: lookupBtn,
+		preventDefault() {},
+		stopPropagation() {},
+	});
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.deepEqual(spoken.at(-1), [
+		'Git provider lookup failed.',
+		'assertive',
+	]);
+
+	// 2. Return-to-Branch picker error reaches wp.a11y.speak assertively (not suppressed).
+	responses.push({
+		ok: true,
+		status: 200,
+		body: {
+			successful: false,
+			data: { message: 'Provider unreachable for branch list.' },
+		},
+	});
+	doc.dispatchEvent({
+		type: 'submit',
+		target: returnForm,
+		submitter: listBtn,
+		preventDefault() {},
+		stopPropagation() {},
+	});
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.deepEqual(spoken.at(-1), [
+		'Provider unreachable for branch list.',
+		'assertive',
+	]);
 });

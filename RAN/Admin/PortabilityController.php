@@ -543,54 +543,19 @@ final readonly class PortabilityController {
 		RuntimeSupport::assert_managed_operations_allowed();
 
 		if ( self::PREVIEW_ACTION === $action ) {
-			return $this->native_preview_result();
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Exact field selection only; evaluate_preview validates PREVIEW_NONCE_ACTION before reading uploads or input.
+			$preview = $this->evaluate_preview( true, isset( $_POST['preview_nonce'] ) ? 'preview_nonce' : 'nonce' );
+			return isset( $preview['error'] )
+				? array( 'portability_native_preview_error' => $preview['error'] )
+				: array(
+					'portability_native_review_html'     => $preview['built']['html'],
+					'portability_native_review_rows'     => $preview['built']['rows'],
+					'portability_native_review_lookups'  => $preview['built']['lookups'],
+					'portability_native_preview_message' => __( 'Blueprint reviewed.', 'ran-booster' ),
+				);
 		}
 
 		return \RAN\Activity\ActivityStore::announce_after( fn (): array => $this->native_apply_result() );
-	}
-
-	/** @return array<string, mixed> */
-	private function native_preview_result(): array {
-		$refusal = $this->request_refusal( self::PREVIEW_NONCE_ACTION );
-		if ( null !== $refusal ) {
-			return array( 'portability_native_preview_error' => $refusal );
-		}
-
-		$upload = $this->uploaded_blueprint();
-		if ( null === $upload ) {
-			return array( 'portability_native_preview_error' => __( 'Choose a valid Blueprint ZIP.', 'ran-booster' ) );
-		}
-
-		try {
-			$blueprint = $this->archive->read_from( $upload['tmp_name'], $this->password_from_request( 'password' ), $refusal_code );
-			try {
-				$decisions = $this->credential_decisions( $blueprint );
-				$targets   = $this->target_credential_ids();
-			} catch ( InvalidArgumentException ) {
-				return array( 'portability_native_preview_error' => __( 'The repository credential decisions are invalid. Review the Blueprint again.', 'ran-booster' ) );
-			}
-			$refusal = $this->credential_refusal( $decisions, $targets, false );
-			if ( null !== $refusal ) {
-				BoosterLogger::log(
-					'Blueprint credential use refused.',
-					array(
-						'operation'    => 'portability_credentials',
-						'outcome_code' => $refusal,
-					)
-				);
-				return array( 'portability_native_preview_error' => __( 'You cannot use or import repository credentials on this site. Choose another credential decision.', 'ran-booster' ) );
-			}
-			$built = $this->build_review_data( $blueprint, $decisions, $targets );
-			return array(
-				'portability_native_review_html'     => $built['html'],
-				'portability_native_review_rows'     => $built['rows'],
-				'portability_native_preview_message' => __( 'Blueprint reviewed.', 'ran-booster' ),
-			);
-		} catch ( PackageStorageFailure $failure ) {
-			return array( 'portability_native_preview_error' => $failure->getMessage() );
-		} catch ( Throwable ) {
-			return array( 'portability_native_preview_error' => self::archive_refusal_message( $refusal_code ?? null ) );
-		}
 	}
 
 	/** @return array<string, mixed> */
@@ -599,7 +564,6 @@ final readonly class PortabilityController {
 		if ( null !== $refusal ) {
 			return array( 'portability_native_apply_error' => $refusal );
 		}
-
 		$upload = $this->uploaded_blueprint();
 		if ( null === $upload ) {
 			return array( 'portability_native_apply_error' => __( 'Choose the same Blueprint ZIP to apply the selected changes.', 'ran-booster' ) );
@@ -608,118 +572,41 @@ final readonly class PortabilityController {
 		try {
 			$blueprint = $this->archive->read_from( $upload['tmp_name'], $this->password_from_request( 'password' ), $refusal_code );
 			try {
-				$selected           = $this->selected_rows() ?? array();
-				$decisions          = $this->credential_decisions( $blueprint );
+				$selected           = array_values( array_unique( $this->selected_rows() ?? array() ) );
+				$decisions          = $this->credential_decisions( $blueprint, true );
 				$target_credentials = $this->target_credential_ids();
+				$lookup_decisions   = $this->lookup_decisions( $blueprint );
 			} catch ( InvalidArgumentException ) {
 				return array( 'portability_native_apply_error' => __( 'The selected package or credential choices are invalid. Review the Blueprint again.', 'ran-booster' ) );
 			}
-			if ( array() === $selected ) {
+			$pending_lookups = array_filter( $lookup_decisions, static fn ( array $d ): bool => BlueprintCredentialAction::LEAVE !== $d['action'] );
+			if ( array() === $selected && array() === $pending_lookups ) {
 				return array( 'portability_native_apply_error' => __( 'Select at least one change to apply.', 'ran-booster' ) );
 			}
 
-			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- native_apply_result validated APPLY_NONCE_ACTION above.
-			$row_actions = is_array( $_POST['row_actions'] ?? null ) ? $_POST['row_actions'] : array();
-			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- native_apply_result validated APPLY_NONCE_ACTION above.
-			$row_review_nonces = is_array( $_POST['row_review_nonces'] ?? null ) ? $_POST['row_review_nonces'] : array();
-			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- native_apply_result validated APPLY_NONCE_ACTION above.
-			$row_release_reviews = is_array( $_POST['row_release_reviews'] ?? null ) ? $_POST['row_release_reviews'] : array();
-			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- native_apply_result validated APPLY_NONCE_ACTION above.
-			$row_release_review_nonces = is_array( $_POST['row_release_review_nonces'] ?? null ) ? $_POST['row_release_review_nonces'] : array();
-
-			$results = array();
+			$row_actions               = $this->post_array( 'row_actions' );
+			$row_review_nonces         = $this->post_array( 'row_review_nonces' );
+			$row_release_reviews       = $this->post_array( 'row_release_reviews' );
+			$row_release_review_nonces = $this->post_array( 'row_release_review_nonces' );
+			$results                   = array();
 			foreach ( $selected as $row ) {
-				$package = $blueprint->packages[ $row ] ?? null;
-				$label   = $package instanceof BlueprintPackage
+				$package    = $blueprint->packages[ $row ] ?? null;
+				$label      = $package instanceof BlueprintPackage
 					? $package->display_name . ' (' . $package->identifier . ')'
 					: sprintf( /* translators: %d: 1-based row number. */ __( 'Row %d', 'ran-booster' ), $row + 1 );
-				$ordinal = $package instanceof BlueprintPackage ? $this->credential_ordinal_for_package( $blueprint, $package ) : null;
-				if ( null !== $ordinal && isset( $target_credentials[ $row ] ) ) {
-					$results[] = array(
-						'label'   => $label,
-						'status'  => 'failed',
-						'message' => __( 'The repository credential decisions are invalid. Review the Blueprint again.', 'ran-booster' ),
-					);
-					continue;
-				}
-				$row_refusal = $this->credential_refusal(
-					null === $ordinal ? array() : array_intersect_key( $decisions, array( $ordinal => true ) ),
-					array_intersect_key( $target_credentials, array( $row => true ) ),
-					null !== $ordinal && BlueprintCredentialAction::IMPORT === ( $decisions[ $ordinal ]['action'] ?? null )
-				);
-				if ( null !== $row_refusal ) {
-					BoosterLogger::log(
-						'Blueprint credential use refused.',
-						array(
-							'operation'    => 'portability_credentials',
-							'outcome_code' => $row_refusal,
-						)
-					);
-					$results[] = array(
-						'label'   => $label,
-						'status'  => 'failed',
-						'message' => __( 'You cannot use or import repository credentials on this site. Choose another credential decision.', 'ran-booster' ),
-					);
-					continue;
-				}
-				$raw_action = $row_actions[ $row ] ?? null;
-				$row_action = is_string( $raw_action ) && in_array( $raw_action, array( 'install', 'adopt', 'managed', 'protected', 'blocked' ), true ) ? $raw_action : null;
-				$adopt      = 'adopt' === $row_action;
-				$release    = null;
-				if ( $package instanceof BlueprintPackage && null !== $package->release_configuration && 'install' === $row_action ) {
-					try {
-						$release = $this->parse_release_review( $row_release_reviews[ $row ] ?? null );
-					} catch ( InvalidArgumentException ) {
-						$again     = $this->review_again( $package );
-						$results[] = array(
-							'label'   => $label,
-							'status'  => $again['status'],
-							'message' => $again['message'],
-						);
-						continue;
-					}
-					$raw_nonce = $row_release_review_nonces[ $row ] ?? null;
-					if ( null === $release || ! is_string( $raw_nonce )
-						|| false === wp_verify_nonce( wp_unslash( $raw_nonce ), $this->release_review_nonce_action( $blueprint, $row, $release, $target_credentials[ $row ] ?? null, $decisions ) ) ) {
-						$again     = $this->review_again( $package );
-						$results[] = array(
-							'label'   => $label,
-							'status'  => $again['status'],
-							'message' => $again['message'],
-						);
-						continue;
-					}
-				} elseif ( $package instanceof BlueprintPackage ) {
-					$raw_nonce = $row_review_nonces[ $row ] ?? null;
-					if ( ! is_string( $raw_nonce )
-						|| false === wp_verify_nonce( wp_unslash( $raw_nonce ), $this->row_review_nonce_action( $blueprint, $row, $row_action, $adopt, $target_credentials[ $row ] ?? null, $decisions ) ) ) {
-						$again     = $this->review_again( $package, __( 'The reviewed selection changed or expired. Review the Blueprint again.', 'ran-booster' ) );
-						$results[] = array(
-							'label'   => $label,
-							'status'  => $again['status'],
-							'message' => $again['message'],
-						);
-						continue;
-					}
-				}
-				$can_install = $package instanceof BlueprintPackage
-					&& current_user_can( 'plugin' === $package->type ? 'install_plugins' : 'install_themes' );
+				$row_action = $this->normalize_row_action( $row_actions[ $row ] ?? null );
 				try {
-					$applied = $this->application->apply( $blueprint, $row, $row_action, $decisions, $target_credentials[ $row ] ?? null, $adopt, $can_install, $selected, $release );
-					$this->log_apply_result( $package, $applied['status'], $applied['credential_state'] );
-					$results[] = array(
-						'label'   => $label,
-						'status'  => $applied['status'],
-						'message' => $applied['message'],
-					);
+					$outcome = $this->apply_package_row( $blueprint, $row, $row_action, 'adopt' === $row_action, $decisions, $target_credentials, $selected, $row_release_reviews[ $row ] ?? null, $row_release_review_nonces[ $row ] ?? null, $row_review_nonces[ $row ] ?? null );
 				} catch ( Throwable $failure ) {
-					$failed    = $this->apply_failure( $failure );
-					$results[] = array(
-						'label'   => $label,
-						'status'  => $failed['status'],
-						'message' => $failed['message'],
-					);
+					$outcome = array( 'result' => $this->apply_failure( $failure ) );
 				}
+				$results[] = $this->native_outcome_entry( $label, $outcome );
+			}
+			foreach ( $pending_lookups as $ordinal => $decision ) {
+				$credential = $blueprint->credentials[ $ordinal ] ?? null;
+				/* translators: %s: Blueprint credential label. */
+				$label     = sprintf( __( 'Public repository lookup “%s”', 'ran-booster' ), $credential->label ?? (string) $ordinal );
+				$results[] = $this->native_outcome_entry( $label, $this->apply_lookup_decision( $blueprint, $ordinal, $decision['action'], $decision['target_id'], $decision['expected'] ) );
 			}
 
 			return array( 'portability_native_apply_results' => $results );
@@ -730,37 +617,84 @@ final readonly class PortabilityController {
 		}
 	}
 
+	/** @return array<int|string, mixed> */
+	private function post_array( string $key ): array {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Called only after APPLY_NONCE_ACTION validation.
+		return is_array( $_POST[ $key ] ?? null ) ? $_POST[ $key ] : array();
+	}
+
+	/**
+	 * @param array{error:string,http_status:int}|array{result:array<string, mixed>} $outcome
+	 * @return array{label:string,status:string,message:string}
+	 */
+	private function native_outcome_entry( string $label, array $outcome ): array {
+		return array(
+			'label'   => $label,
+			'status'  => isset( $outcome['error'] ) ? 'failed' : ( is_string( $outcome['result']['status'] ?? null ) ? $outcome['result']['status'] : 'failed' ),
+			'message' => isset( $outcome['error'] ) ? $outcome['error'] : ( is_string( $outcome['result']['message'] ?? null ) ? $outcome['result']['message'] : '' ),
+		);
+	}
+
+	/** @return array{error:string,http_status:int} */
+	private function error_outcome( string $message, int $http_status ): array {
+		return array(
+			'error'       => $message,
+			'http_status' => $http_status,
+		);
+	}
+
 	public function handle_preview(): mixed {
 		RuntimeSupport::assert_managed_operations_allowed();
 
-		$refusal = $this->request_refusal( self::PREVIEW_NONCE_ACTION );
-		if ( null !== $refusal ) {
-			return wp_send_json_error( array( 'message' => $refusal ), 403 );
-		}
+		$preview = $this->evaluate_preview( false );
+		return isset( $preview['error'] )
+			? wp_send_json_error( array( 'message' => $preview['error'] ), $preview['http_status'] )
+			: $this->preview_success( $preview['built']['html'] );
+	}
 
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- isAllowed validates this purpose-specific nonce before reading the native upload.
+	/**
+	 * Validate, read, and render a Blueprint preview shared by AJAX, HTMX, and native HTML flows.
+	 *
+	 * @return array{error:string,http_status:int}|array{built:array{html:string,rows:list<array<string, mixed>>,lookups:array<int, string>}}
+	 */
+	private function evaluate_preview( bool $native_form, string $nonce_field = 'nonce' ): array {
+		$refusal = $this->request_refusal( self::PREVIEW_NONCE_ACTION, $nonce_field );
+		if ( null !== $refusal ) {
+			return $this->error_outcome( $refusal, 403 );
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- request_refusal validates this purpose-specific nonce before reading the native upload.
 		$upload = $this->uploaded_blueprint();
 		if ( null === $upload ) {
-			return wp_send_json_error( array( 'message' => __( 'Choose a valid Blueprint ZIP.', 'ran-booster' ) ), 400 );
+			return $this->error_outcome( __( 'Choose a valid Blueprint ZIP.', 'ran-booster' ), 400 );
 		}
 
 		try {
 			$blueprint = $this->archive->read_from( $upload['tmp_name'], $this->password_from_request( 'password' ), $refusal_code );
 			try {
-				$decisions = $this->credential_decisions( $blueprint );
-				$targets   = $this->target_credential_ids();
+				$decisions        = $this->credential_decisions( $blueprint, $native_form );
+				$targets          = $this->target_credential_ids();
+				$lookup_decisions = $native_form ? $this->lookup_decisions( $blueprint ) : array();
 			} catch ( InvalidArgumentException ) {
-				return wp_send_json_error( array( 'message' => __( 'The repository credential decisions are invalid. Review the Blueprint again.', 'ran-booster' ) ), 400 );
+				return $this->error_outcome( __( 'The repository credential decisions are invalid. Review the Blueprint again.', 'ran-booster' ), 400 );
 			}
 			$refusal = $this->credential_refusal( $decisions, $targets, false );
 			if ( null !== $refusal ) {
-				return $this->credential_refused( $refusal );
+				$this->log_credential_refusal( $refusal );
+				return $this->error_outcome( __( 'You cannot use or import repository credentials on this site. Choose another credential decision.', 'ran-booster' ), 403 );
 			}
-			return $this->preview_success( $this->review_blueprint( $blueprint, $decisions, $targets ) );
+			return array(
+				'built' => $native_form
+					? $this->build_review_data( $blueprint, $decisions, $targets, $lookup_decisions )
+					: array(
+						'html'    => $this->review_blueprint( $blueprint, $decisions, $targets ),
+						'rows'    => array(),
+						'lookups' => array(),
+					),
+			);
 		} catch ( PackageStorageFailure $failure ) {
-			return wp_send_json_error( array( 'message' => $failure->getMessage() ), $failure->is_database_unsupported() ? 503 : 500 );
+			return $this->error_outcome( $failure->getMessage(), $failure->is_database_unsupported() ? 503 : 500 );
 		} catch ( Throwable ) {
-			return wp_send_json_error( array( 'message' => self::archive_refusal_message( $refusal_code ?? null ) ), 400 );
+			return $this->error_outcome( self::archive_refusal_message( $refusal_code ?? null ), 400 );
 		}
 	}
 
@@ -792,52 +726,17 @@ final readonly class PortabilityController {
 
 		try {
 			$blueprint = $this->archive->read_from( $upload['tmp_name'], $this->password_from_request( 'password' ), $refusal_code );
-			$package   = $blueprint->packages[ $row ] ?? null;
-			$ordinal   = $package instanceof BlueprintPackage ? $this->credential_ordinal_for_package( $blueprint, $package ) : null;
 			try {
 				$decisions          = $this->credential_decisions( $blueprint );
 				$target_credentials = $this->target_credential_ids();
-				if ( null !== $ordinal && isset( $target_credentials[ $row ] ) ) {
-					throw new InvalidArgumentException();
-				}
 			} catch ( InvalidArgumentException ) {
 				return fn (): mixed => wp_send_json_error( array( 'message' => __( 'The repository credential decisions are invalid. Review the Blueprint again.', 'ran-booster' ) ), 400 );
 			}
-			// Each Apply submits every row's choices but uses only this row's credential.
-			$refusal = $this->credential_refusal(
-				null === $ordinal ? array() : array_intersect_key( $decisions, array( $ordinal => true ) ),
-				array_intersect_key( $target_credentials, array( $row => true ) ),
-				null !== $ordinal && BlueprintCredentialAction::IMPORT === ( $decisions[ $ordinal ]['action'] ?? null )
-			);
-			if ( null !== $refusal ) {
-				return fn (): mixed => $this->credential_refused( $refusal );
-			}
-			$release_review = null;
-			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- handle_apply validates its purpose-specific nonce before reading adopt.
-			$adopt = '1' === (string) ( $_POST['adopt'] ?? '' );
-			if ( $package instanceof BlueprintPackage && null !== $package->release_configuration && 'install' === $this->requested_action() ) {
-				try {
-					$release_review = $this->release_review_from_request();
-				} catch ( InvalidArgumentException ) {
-					$again = $this->review_again( $package );
-					return fn (): mixed => wp_send_json_success( $again );
-				}
-				if ( null === $release_review || ! $this->valid_release_review_nonce( $blueprint, $row, $release_review, $target_credentials[ $row ] ?? null, $decisions ) ) {
-					$again = $this->review_again( $package );
-					return fn (): mixed => wp_send_json_success( $again );
-				}
-			} elseif ( $package instanceof BlueprintPackage
-				&& ! $this->valid_review_nonce( 'review_nonce', $this->row_review_nonce_action( $blueprint, $row, $this->requested_action(), $adopt, $target_credentials[ $row ] ?? null, $decisions ) ) ) {
-				// Every other row is bound to its review the same stateless way (PT-019): nothing is stored between them.
-				$again = $this->review_again( $package, __( 'The reviewed selection changed or expired. Review the Blueprint again.', 'ran-booster' ) );
-				return fn (): mixed => wp_send_json_success( $again );
-			}
-			$can_install = $package instanceof BlueprintPackage
-				&& current_user_can( 'plugin' === $package->type ? 'install_plugins' : 'install_themes' );
-
-			$result = $this->application->apply( $blueprint, $row, $this->requested_action(), $decisions, $target_credentials[ $row ] ?? null, $adopt, $can_install, $this->selected_rows(), $release_review );
-			$this->log_apply_result( $package, $result['status'], $result['credential_state'] );
-			return fn (): mixed => wp_send_json_success( $result );
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- apply_response validated APPLY_NONCE_ACTION above.
+			$outcome = $this->apply_package_row( $blueprint, $row, $this->requested_action(), '1' === (string) ( $_POST['adopt'] ?? '' ), $decisions, $target_credentials, $this->selected_rows(), $_POST['release_review'] ?? null, $_POST['release_review_nonce'] ?? null, $_POST['review_nonce'] ?? null );
+			return isset( $outcome['error'] )
+				? fn (): mixed => wp_send_json_error( array( 'message' => $outcome['error'] ), $outcome['http_status'] )
+				: fn (): mixed => wp_send_json_success( $outcome['result'] );
 		} catch ( PackageStorageFailure $failure ) {
 			BoosterLogger::log_exception(
 				'portability package apply failed',
@@ -862,65 +761,138 @@ final readonly class PortabilityController {
 		}
 	}
 
+	/**
+	 * Validate review nonces, enforce credential authority, and apply one reviewed package row.
+	 *
+	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string}> $decisions
+	 * @param array<int, string>                                                    $target_credentials
+	 * @param list<int>|null                                                        $selected_rows
+	 * @return array{error:string,http_status:int}|array{result:array<string, mixed>}
+	 */
+	private function apply_package_row( PackageBlueprint $blueprint, int $row, ?string $row_action, bool $adopt, array $decisions, array $target_credentials, ?array $selected_rows, mixed $raw_release_review, mixed $raw_release_review_nonce, mixed $raw_review_nonce ): array {
+		$package = $blueprint->packages[ $row ] ?? null;
+		$ordinal = $package instanceof BlueprintPackage ? $this->credential_ordinal_for_package( $blueprint, $package ) : null;
+		if ( null !== $ordinal && isset( $target_credentials[ $row ] ) ) {
+			return $this->error_outcome( __( 'The repository credential decisions are invalid. Review the Blueprint again.', 'ran-booster' ), 400 );
+		}
+		// Each Apply submits every row's choices but uses only this row's credential.
+		$refusal = $this->credential_refusal(
+			null === $ordinal ? array() : array_intersect_key( $decisions, array( $ordinal => true ) ),
+			array_intersect_key( $target_credentials, array( $row => true ) ),
+			null !== $ordinal && BlueprintCredentialAction::IMPORT === ( $decisions[ $ordinal ]['action'] ?? null )
+		);
+		if ( null !== $refusal ) {
+			$this->log_credential_refusal( $refusal );
+			return $this->error_outcome( __( 'You cannot use or import repository credentials on this site. Choose another credential decision.', 'ran-booster' ), 403 );
+		}
+		$release_review = null;
+		if ( $package instanceof BlueprintPackage && null !== $package->release_configuration && 'install' === $row_action ) {
+			try {
+				$release_review = $this->parse_release_review( $raw_release_review );
+			} catch ( InvalidArgumentException ) {
+				return array( 'result' => $this->review_again( $package ) );
+			}
+			if ( null === $release_review || ! $this->valid_release_review_nonce( $blueprint, $row, $release_review, $target_credentials[ $row ] ?? null, $decisions, $raw_release_review_nonce ) ) {
+				return array( 'result' => $this->review_again( $package ) );
+			}
+		} elseif ( $package instanceof BlueprintPackage
+			&& ! $this->verify_review_nonce_value( $raw_review_nonce, $this->row_review_nonce_action( $blueprint, $row, $row_action, $adopt, $target_credentials[ $row ] ?? null, $decisions ) ) ) {
+			// Every other row is bound to its review the same stateless way (PT-019): nothing is stored between them.
+			return array( 'result' => $this->review_again( $package, __( 'The reviewed selection changed or expired. Review the Blueprint again.', 'ran-booster' ) ) );
+		}
+		$can_install = $package instanceof BlueprintPackage && current_user_can( 'plugin' === $package->type ? 'install_plugins' : 'install_themes' );
+		$result      = $this->application->apply( $blueprint, $row, $row_action, $decisions, $target_credentials[ $row ] ?? null, $adopt, $can_install, $selected_rows, $release_review );
+		$this->log_apply_result( $package, $result['status'], $result['credential_state'] );
+
+		return array( 'result' => $result );
+	}
+
 	/** One reviewed lookup decision, apart from any package row: one codes-only log line and no Activity row. */
 	private function lookup_response( string $path, int $ordinal ): \Closure {
-		$provider = null;
 		try {
-			$blueprint  = $this->archive->read_from( $path, $this->password_from_request( 'password' ), $refusal_code );
-			$credential = $blueprint->credentials[ $ordinal ] ?? null;
-			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- handle_apply validates its purpose-specific nonce first.
-			$action = is_string( $_POST['lookup_action'] ?? null ) ? BlueprintCredentialAction::tryFrom( wp_unslash( $_POST['lookup_action'] ) ) : null;
-			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- handle_apply validates its purpose-specific nonce first.
-			$target = is_string( $_POST['lookup_target_id'] ?? null ) ? wp_unslash( $_POST['lookup_target_id'] ) : null;
-			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- handle_apply validates its purpose-specific nonce first.
-			$expected = is_string( $_POST['lookup_expected'] ?? null ) ? wp_unslash( $_POST['lookup_expected'] ) : null;
-			if ( null === $action || null === $credential || ! $credential->public_lookup || ! is_string( $expected )
-				|| ( '' !== $expected && 1 !== preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/', $expected ) )
-				|| ( BlueprintCredentialAction::TARGET === $action ) !== is_string( $target ) ) {
-				return fn (): mixed => wp_send_json_error( array( 'message' => __( 'The repository credential decisions are invalid. Review the Blueprint again.', 'ran-booster' ) ), 400 );
-			}
-			$refusal = $this->credential_refusal(
-				array(
-					$ordinal => array(
-						'action'    => $action,
-						'target_id' => $target,
-					),
-				),
-				array(),
-				BlueprintCredentialAction::IMPORT === $action
-			);
-			if ( null !== $refusal ) {
-				return fn (): mixed => $this->credential_refused( $refusal );
-			}
-			$provider = $credential->provider;
-			$result   = $this->application->apply_public_lookup( $blueprint, $ordinal, $action, $target, $expected );
-		} catch ( Throwable $failure ) {
+			$blueprint = $this->archive->read_from( $path, $this->password_from_request( 'password' ), $refusal_code );
+		} catch ( Throwable ) {
 			$result = array(
 				'status'  => 'failed',
 				'message' => isset( $refusal_code ) ? self::archive_refusal_message( $refusal_code ) : __( 'Public repository lookup was not changed. Review the Blueprint again.', 'ran-booster' ),
 			);
-			if ( ! isset( $refusal_code ) && $failure instanceof LocalSecretStoreUnavailable ) {
-				$result = array(
+			$this->log_lookup_result( $result['status'] );
+			return fn (): mixed => wp_send_json_success( $result );
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- handle_apply validates its purpose-specific nonce first.
+		$action = is_string( $_POST['lookup_action'] ?? null ) ? BlueprintCredentialAction::tryFrom( wp_unslash( $_POST['lookup_action'] ) ) : null;
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- handle_apply validates its purpose-specific nonce first.
+		$target = is_string( $_POST['lookup_target_id'] ?? null ) ? wp_unslash( $_POST['lookup_target_id'] ) : null;
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- handle_apply validates its purpose-specific nonce first.
+		$expected = is_string( $_POST['lookup_expected'] ?? null ) ? wp_unslash( $_POST['lookup_expected'] ) : null;
+
+		$outcome = $this->apply_lookup_decision( $blueprint, $ordinal, $action, $target, $expected );
+		return isset( $outcome['error'] )
+			? fn (): mixed => wp_send_json_error( array( 'message' => $outcome['error'] ), $outcome['http_status'] )
+			: fn (): mixed => wp_send_json_success( $outcome['result'] );
+	}
+
+	/**
+	 * Validate authority and apply one reviewed public-lookup credential decision.
+	 *
+	 * @return array{error:string,http_status:int}|array{result:array<string, mixed>}
+	 */
+	private function apply_lookup_decision( PackageBlueprint $blueprint, int $ordinal, ?BlueprintCredentialAction $action, ?string $target, ?string $expected ): array {
+		$credential = $blueprint->credentials[ $ordinal ] ?? null;
+		if ( null === $action || null === $credential || ! $credential->public_lookup || ! is_string( $expected )
+			|| ( '' !== $expected && 1 !== preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/', $expected ) )
+			|| ( BlueprintCredentialAction::TARGET === $action ) !== is_string( $target ) ) {
+			return $this->error_outcome( __( 'The repository credential decisions are invalid. Review the Blueprint again.', 'ran-booster' ), 400 );
+		}
+		$refusal = $this->credential_refusal(
+			array(
+				$ordinal => array(
+					'action'    => $action,
+					'target_id' => $target,
+				),
+			),
+			array(),
+			BlueprintCredentialAction::IMPORT === $action
+		);
+		if ( null !== $refusal ) {
+			$this->log_credential_refusal( $refusal );
+			return $this->error_outcome( __( 'You cannot use or import repository credentials on this site. Choose another credential decision.', 'ran-booster' ), 403 );
+		}
+
+		try {
+			$result = $this->application->apply_public_lookup( $blueprint, $ordinal, $action, $target, $expected );
+		} catch ( Throwable $failure ) {
+			$result = $failure instanceof LocalSecretStoreUnavailable
+				? array(
 					'status'           => 'failed',
 					'category'         => LocalSecretStoreUnavailable::CATEGORY,
 					'message'          => __( 'Target credential storage is unavailable. Configure secure storage, then review the Blueprint again.', 'ran-booster' ),
 					'credential_state' => 'unavailable',
+				)
+				: array(
+					'status'  => 'failed',
+					'message' => __( 'Public repository lookup was not changed. Review the Blueprint again.', 'ran-booster' ),
 				);
-			}
 		}
+		$this->log_lookup_result( $result['status'], is_string( $result['category'] ?? null ) ? $result['category'] : null, $credential->provider );
+
+		return array( 'result' => $result );
+	}
+
+	private function log_lookup_result( string $status, ?string $state = null, ?string $provider = null ): void {
 		BoosterLogger::log(
 			'Blueprint lookup credential apply finished.',
 			array_filter(
 				array(
 					'operation'    => 'portability_apply',
 					'step'         => 'public_lookup',
-					'outcome_code' => $result['status'],
-					'state'        => $result['category'] ?? null,
+					'outcome_code' => $status,
+					'state'        => $state,
 					'provider'     => $provider,
 				)
 			)
 		);
-		return fn (): mixed => wp_send_json_success( $result );
 	}
 
 	/**
@@ -934,11 +906,12 @@ final readonly class PortabilityController {
 	/**
 	 * Build the display-safe review HTML and row metadata from one parsed Blueprint.
 	 *
-	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string}> $credential_decisions
-	 * @param array<int, string> $target_credential_ids
-	 * @return array{html: string, rows: list<array<string, mixed>>}
+	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string}>                $credential_decisions
+	 * @param array<int, string>                                                                   $target_credential_ids
+	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string,expected:string}> $lookup_decisions
+	 * @return array{html: string, rows: list<array<string, mixed>>, lookups: array<int, string>}
 	 */
-	private function build_review_data( PackageBlueprint $blueprint, array $credential_decisions, array $target_credential_ids ): array {
+	private function build_review_data( PackageBlueprint $blueprint, array $credential_decisions, array $target_credential_ids, array $lookup_decisions = array() ): array {
 		$items         = $this->application->review( $blueprint, $credential_decisions, $target_credential_ids );
 		$rows          = array();
 		$provider_list = null;
@@ -966,14 +939,25 @@ final readonly class PortabilityController {
 			$rows[] = $row;
 		}
 
+		$credentials = array() === $blueprint->credentials
+			? array()
+			: $this->credential_rows( $blueprint, $credential_decisions, $items, $provider_list, $lookup_decisions );
+		$lookups     = array();
+		foreach ( $credentials as $credential ) {
+			if ( 'lookup' === ( $credential['role'] ?? null ) && ! empty( $credential['decision_required'] ) && is_int( $credential['ordinal'] ?? null ) ) {
+				$lookups[ $credential['ordinal'] ] = is_string( $credential['current_id'] ?? null ) ? $credential['current_id'] : '';
+			}
+		}
+
 		return array(
-			'html' => $this->render_review(
+			'html'    => $this->render_review(
 				$rows,
-				array() === $blueprint->credentials ? array() : $this->credential_rows( $blueprint, $credential_decisions, $items, $provider_list ),
+				$credentials,
 				$local_report['requirements']['summary'],
 				$this->provider_trust_notices( $blueprint )
 			),
-			'rows' => $rows,
+			'rows'    => $rows,
+			'lookups' => $lookups,
 		);
 	}
 
@@ -995,12 +979,6 @@ final readonly class PortabilityController {
 			$result[] = (int) $row;
 		}
 		return $result;
-	}
-
-	/** @return array{release_id:string,tag:string,version:string,channel:string,fingerprint:string,package_root:string,main_file:string}|null */
-	private function release_review_from_request(): ?array {
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- handle_apply validates its operation nonce before accepting bounded review evidence.
-		return $this->parse_release_review( $_POST['release_review'] ?? null );
 	}
 
 	/** @return array{release_id:string,tag:string,version:string,channel:string,fingerprint:string,package_root:string,main_file:string}|null */
@@ -1041,15 +1019,14 @@ final readonly class PortabilityController {
 
 	/** @param array<int, array{action:BlueprintCredentialAction,target_id:?string}> $credential_decisions
 	 * @param array{release_id:string,tag:string,version:string,channel:string,fingerprint:string,package_root:string,main_file:string} $release_review */
-	private function valid_release_review_nonce( PackageBlueprint $blueprint, int $row, array $release_review, ?string $target_credential_id, array $credential_decisions ): bool {
-		return $this->valid_review_nonce( 'release_review_nonce', $this->release_review_nonce_action( $blueprint, $row, $release_review, $target_credential_id, $credential_decisions ) );
+	private function valid_release_review_nonce( PackageBlueprint $blueprint, int $row, array $release_review, ?string $target_credential_id, array $credential_decisions, mixed $nonce = false ): bool {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- This is the purpose-specific review nonce; handle_apply validates its operation nonce.
+		$candidate = false === $nonce ? ( $_POST['release_review_nonce'] ?? null ) : $nonce;
+		return $this->verify_review_nonce_value( $candidate, $this->release_review_nonce_action( $blueprint, $row, $release_review, $target_credential_id, $credential_decisions ) );
 	}
 
 	/** Either tick of a purpose-specific review nonce, bound to the complete apply intent its action hashes. */
-	private function valid_review_nonce( string $field, string $action ): bool {
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- This is the purpose-specific review nonce; handle_apply has validated its operation nonce.
-		$nonce = $_POST[ $field ] ?? null;
-
+	private function verify_review_nonce_value( mixed $nonce, string $action ): bool {
 		return is_string( $nonce ) && false !== wp_verify_nonce( wp_unslash( $nonce ), $action );
 	}
 
@@ -1143,7 +1120,7 @@ final readonly class PortabilityController {
 		return $imports && PackageMutationGuard::file_mods_disabled() ? 'file_mods_disallowed' : null;
 	}
 
-	private function credential_refused( string $code ): mixed {
+	private function log_credential_refusal( string $code ): void {
 		BoosterLogger::log(
 			'Blueprint credential use refused.',
 			array(
@@ -1151,14 +1128,13 @@ final readonly class PortabilityController {
 				'outcome_code' => $code,
 			)
 		);
-		return wp_send_json_error( array( 'message' => __( 'You cannot use or import repository credentials on this site. Choose another credential decision.', 'ran-booster' ) ), 403 );
 	}
 
-	private function request_refusal( string $nonce_action ): ?string {
+	private function request_refusal( string $nonce_action, string $field = 'nonce' ): ?string {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return __( 'You do not have permission to manage Blueprints.', 'ran-booster' );
 		}
-		if ( ! check_ajax_referer( $nonce_action, 'nonce', false ) ) {
+		if ( ! check_ajax_referer( $nonce_action, $field, false ) ) {
 			return __( 'Your session expired. Reload the page and try again.', 'ran-booster' );
 		}
 
@@ -1309,8 +1285,10 @@ final readonly class PortabilityController {
 
 	private function requested_action(): ?string {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- handle_apply validates its purpose-specific nonce first.
-		$value = $_POST['review_action'] ?? null;
+		return $this->normalize_row_action( $_POST['review_action'] ?? null );
+	}
 
+	private function normalize_row_action( mixed $value ): ?string {
 		return is_string( $value ) && in_array( $value, array( 'install', 'adopt', 'managed', 'protected', 'blocked' ), true ) ? $value : null;
 	}
 
@@ -1340,36 +1318,83 @@ final readonly class PortabilityController {
 	}
 
 	/** @return array<int, array{action:BlueprintCredentialAction,target_id:?string}> */
-	private function credential_decisions( PackageBlueprint $blueprint ): array {
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Called only from nonce-guarded Preview and Apply handlers.
-		$input = $_POST['credential_decisions'] ?? array();
-		if ( ! is_array( $input ) || count( $input ) > PackageBlueprint::MAX_CREDENTIALS ) {
-			throw new InvalidArgumentException();
-		}
-
+	private function credential_decisions( PackageBlueprint $blueprint, bool $native_form = false ): array {
 		$decisions = array();
-		foreach ( $input as $ordinal => $value ) {
-			$canonical = is_int( $ordinal ) ? (string) $ordinal : $ordinal;
-			if ( ! ctype_digit( $canonical ) || (string) (int) $canonical !== $canonical
-				|| (int) $canonical >= count( $blueprint->credentials ) || ! is_array( $value ) || array_is_list( $value )
-				|| array_diff( array_keys( $value ), array( 'action', 'target_id' ) ) ) {
-				throw new InvalidArgumentException();
-			}
+		foreach ( $this->credential_decision_entries( $blueprint, 'credential_decisions', array( 'action', 'target_id' ) ) as $ordinal => $value ) {
 			$action_value = $value['action'] ?? null;
-			$action       = is_string( $action_value ) ? BlueprintCredentialAction::tryFrom( wp_unslash( $action_value ) ) : null;
 			$target       = $value['target_id'] ?? null;
+			// Native HTML forms keep the saved-credential <select> enabled without JS, so an untouched card submits only an empty target_id.
+			if ( $native_form && null === $action_value && '' === $target ) {
+				continue;
+			}
+			$action = is_string( $action_value ) ? BlueprintCredentialAction::tryFrom( wp_unslash( $action_value ) ) : null;
+			if ( $native_form && null !== $action && BlueprintCredentialAction::TARGET !== $action ) {
+				if ( null !== $target && ! is_string( $target ) ) {
+					throw new InvalidArgumentException();
+				}
+				$target = null;
+			}
 			if ( null === $action || ( BlueprintCredentialAction::TARGET === $action
-					? ! is_string( $target ) || SecretsFile::CONSTANT_PROFILE === $target || 1 !== preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/', wp_unslash( $target ) )
+					? ! is_string( $target ) || SecretsFile::CONSTANT_PROFILE === wp_unslash( $target ) || 1 !== preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/', wp_unslash( $target ) )
 					: null !== $target ) ) {
 				throw new InvalidArgumentException();
 			}
-			$decisions[ (int) $canonical ] = array(
+			$decisions[ $ordinal ] = array(
 				'action'    => $action,
 				'target_id' => BlueprintCredentialAction::TARGET === $action ? wp_unslash( $target ) : null,
 			);
 		}
 
 		return $decisions;
+	}
+
+	/** @return array<int, array{action:BlueprintCredentialAction,target_id:?string,expected:string}> */
+	private function lookup_decisions( PackageBlueprint $blueprint ): array {
+		$decisions = array();
+		foreach ( $this->credential_decision_entries( $blueprint, 'lookup_decisions', array( 'action', 'target_id', 'expected' ) ) as $ordinal => $value ) {
+			$action   = is_string( $value['action'] ?? null ) ? BlueprintCredentialAction::tryFrom( wp_unslash( $value['action'] ) ) : null;
+			$target   = $value['target_id'] ?? null;
+			$expected = $value['expected'] ?? '';
+			if ( ! $blueprint->credentials[ $ordinal ]->public_lookup || null === $action || ! is_string( $expected )
+				|| ( '' !== $expected && 1 !== preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/', wp_unslash( $expected ) ) )
+				|| ( BlueprintCredentialAction::TARGET === $action
+					? ! is_string( $target ) || 1 !== preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/', wp_unslash( $target ) )
+					: null !== $target && ! is_string( $target ) ) ) {
+				throw new InvalidArgumentException();
+			}
+			$decisions[ $ordinal ] = array(
+				'action'    => $action,
+				'target_id' => BlueprintCredentialAction::TARGET === $action && is_string( $target ) ? wp_unslash( $target ) : null,
+				'expected'  => wp_unslash( $expected ),
+			);
+		}
+
+		return $decisions;
+	}
+
+	/**
+	 * @param list<string> $allowed_keys
+	 * @return array<int, array<string, mixed>>
+	 */
+	private function credential_decision_entries( PackageBlueprint $blueprint, string $key, array $allowed_keys ): array {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Called only from nonce-guarded Preview and Apply handlers.
+		$input = $_POST[ $key ] ?? array();
+		if ( ! is_array( $input ) || count( $input ) > PackageBlueprint::MAX_CREDENTIALS ) {
+			throw new InvalidArgumentException();
+		}
+
+		$entries = array();
+		foreach ( $input as $ordinal => $value ) {
+			$canonical = is_int( $ordinal ) ? (string) $ordinal : $ordinal;
+			if ( ! ctype_digit( $canonical ) || (string) (int) $canonical !== $canonical
+				|| (int) $canonical >= count( $blueprint->credentials ) || ! is_array( $value ) || array_is_list( $value )
+				|| array_diff( array_keys( $value ), $allowed_keys ) ) {
+				throw new InvalidArgumentException();
+			}
+			$entries[ (int) $canonical ] = $value;
+		}
+
+		return $entries;
 	}
 
 	/**
@@ -1547,12 +1572,13 @@ final readonly class PortabilityController {
 	}
 
 	/**
-	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string}> $decisions
-	 * @param list<BlueprintPlanItem> $items
-	 * @param list<PackageProviderChoice>|null $provider_list
+	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string}>                $decisions
+	 * @param list<BlueprintPlanItem>                                                              $items
+	 * @param list<PackageProviderChoice>|null                                                     $provider_list
+	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string,expected:string}> $lookup_decisions
 	 * @return list<array<string, mixed>>
 	 */
-	private function credential_rows( PackageBlueprint $blueprint, array $decisions, array $items, ?array $provider_list = null ): array {
+	private function credential_rows( PackageBlueprint $blueprint, array $decisions, array $items, ?array $provider_list = null, array $lookup_decisions = array() ): array {
 		$providers = array();
 		try {
 
@@ -1580,13 +1606,16 @@ final readonly class PortabilityController {
 			);
 			if ( $credential->public_lookup ) {
 				// A dual-use credential also gets this card; its decision is separate from the package decision.
-				$lookup  = is_array( $provider['public_lookup'] ?? null ) ? $provider['public_lookup'] : array();
-				$current = (string) ( $lookup['configured_id'] ?? '' );
-				$rows[]  = $identity + array(
+				$lookup          = is_array( $provider['public_lookup'] ?? null ) ? $provider['public_lookup'] : array();
+				$current         = (string) ( $lookup['configured_id'] ?? '' );
+				$lookup_decision = $lookup_decisions[ $ordinal ] ?? null;
+				$rows[]          = $identity + array(
 					'role'              => 'lookup',
 					'decision_required' => ! empty( $provider['provider_default_public_lookup_profile'] ),
 					'current_id'        => $current,
 					'current_label'     => (string) ( $lookup['configured_label'] ?? '' ),
+					'action'            => $lookup_decision['action']->value ?? null,
+					'target_id'         => $lookup_decision['target_id'] ?? null,
 					'target_choices'    => array_values(
 						array_filter(
 							$provider['credential_profiles'] ?? array(),

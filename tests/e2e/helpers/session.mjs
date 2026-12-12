@@ -177,8 +177,9 @@ export function readE2eLogs() {
 }
 
 /**
- * Assert that the fail-closed HTTP interceptor actually ran during the journey
- * (heartbeat > 0 and journal files exist) and zero outbound calls were blocked.
+ * Assert that the fail-closed WordPress HTTP API interceptor MU-plugin
+ * (e2e-http-intercept.php) actually ran during the journey (heartbeat > 0 and
+ * journal files exist) and blocked zero outbound WordPress HTTP API calls.
  *
  * @return {{ stub: Object[], intercept: Object[], blockedOutbound: Object[], mail: Object[], heartbeatCount: number }} Verified E2E network and mail journals.
  */
@@ -190,9 +191,81 @@ export function assertZeroBlockedOutbound() {
 	).toBeGreaterThan(0);
 	expect(
 		logs.blockedOutbound,
-		`Blocked outbound HTTP requests detected: ${JSON.stringify(logs.blockedOutbound)}`
+		`Blocked outbound WordPress HTTP API requests detected: ${JSON.stringify(logs.blockedOutbound)}`
 	).toEqual([]);
 	return logs;
+}
+
+/**
+ * Capture the current byte offset of the self-bootstrapped WordPress PHP server
+ * log so a journey can verify zero new PHP errors or warnings were emitted.
+ *
+ * @return {number} Current byte size of wp-server.log, or 0 when unavailable.
+ */
+export function capturePhpLogOffset() {
+	const { wpServerLogPath } = readRuntimeState();
+	if (!wpServerLogPath || !fs.existsSync(wpServerLogPath)) {
+		return 0;
+	}
+	return fs.statSync(wpServerLogPath).size;
+}
+
+const PHP_DIAGNOSTIC_PATTERN =
+	/\bPHP\s+(Fatal error|Parse error|Warning|Notice|Deprecated|Recoverable fatal error):|Uncaught\s+(?:Error|Exception|TypeError|ValueError|RuntimeException)\b/i;
+
+/**
+ * Assert zero PHP errors/warnings in the active page DOM and in any new lines
+ * written to wp-server.log since logOffset. Failure messages classify matches
+ * by diagnostic kind without printing raw filesystem paths or secret payloads.
+ *
+ * @param {import('@playwright/test').Page} page                Active Playwright page.
+ * @param {Object}                          [options]           Optional server-log window.
+ * @param {number}                          [options.logOffset] Byte offset captured before the journey.
+ * @return {Promise<void>} Resolves when no PHP diagnostics are found.
+ */
+export async function assertNoPhpErrors(page, { logOffset = 0 } = {}) {
+	const pageDiagnostics = await page.evaluate(() => {
+		const text = document.body?.innerText || '';
+		const patterns = [
+			['fatal_error', /\bFatal error:/i],
+			['parse_error', /\bParse error:/i],
+			['php_warning', /\bWarning:\s+.*\sin\s+\S+\son\s+line\s+\d+/i],
+			['php_notice', /\bNotice:\s+.*\sin\s+\S+\son\s+line\s+\d+/i],
+			[
+				'php_deprecated',
+				/\bDeprecated:\s+.*\sin\s+\S+\son\s+line\s+\d+/i,
+			],
+			['wp_db_error', /\bWordPress database error\b/i],
+		];
+		return patterns
+			.filter(([, pattern]) => pattern.test(text))
+			.map(([kind]) => kind);
+	});
+
+	expect(
+		pageDiagnostics,
+		`Unexpected PHP diagnostic(s) rendered in page HTML: ${pageDiagnostics.join(', ')}`
+	).toEqual([]);
+
+	const { wpServerLogPath } = readRuntimeState();
+	if (!wpServerLogPath || !fs.existsSync(wpServerLogPath)) {
+		return;
+	}
+
+	const buf = fs.readFileSync(wpServerLogPath);
+	const slice = buf
+		.subarray(Math.min(logOffset, buf.length))
+		.toString('utf8');
+	const matchedKinds = slice
+		.split('\n')
+		.map((line) => line.match(PHP_DIAGNOSTIC_PATTERN))
+		.filter(Boolean)
+		.map((match) => match[0].trim());
+
+	expect(
+		matchedKinds,
+		`Unexpected PHP server log diagnostic(s): ${matchedKinds.join(', ')}`
+	).toEqual([]);
 }
 
 /**

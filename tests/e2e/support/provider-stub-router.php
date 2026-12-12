@@ -328,6 +328,14 @@ return ( static function (): bool {
 	if ( 1 === preg_match( '#\A/zipball/(.+)\z#', $sub_path, $zip_match ) ) {
 		$ref         = rawurldecode( $zip_match[1] );
 		$branch_data = is_array( $branches[ $ref ] ?? null ) ? $branches[ $ref ] : null;
+		if ( null === $branch_data ) {
+			foreach ( $branches as $candidate_branch ) {
+				if ( is_array( $candidate_branch ) && is_string( $candidate_branch['sha'] ?? null ) && 0 === strcasecmp( $candidate_branch['sha'], $ref ) ) {
+					$branch_data = $candidate_branch;
+					break;
+				}
+			}
+		}
 		if ( null !== $branch_data && is_string( $branch_data['zip_path'] ?? null ) ) {
 			return $send_binary( $branch_data['zip_path'], 'application/zip', 'zipball', $fixture_id );
 		}

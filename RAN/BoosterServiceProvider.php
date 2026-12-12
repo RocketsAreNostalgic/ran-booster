@@ -538,7 +538,7 @@ final class BoosterServiceProvider {
 				$container->make( WordPressUpdaterLock::class ),
 				$container->make( ProviderRegistry::class ),
 				source_guard: new \RAN\Storage\RepositorySourceGuard( null, $database ),
-				bulk_forbidden_plugin_identifier: $self_plugin_identifier,
+				self_plugin_identifier: $self_plugin_identifier,
 				activity: $activity,
 				attempts: $container->make( DeploymentAttemptRepository::class )
 			),

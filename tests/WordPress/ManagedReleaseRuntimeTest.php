@@ -2011,63 +2011,371 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		}
 	}
 
-	public function test_self_bulk_update_is_rejected_before_managed_lookup_and_manual_single_is_unaffected(): void {
+	public function test_self_update_succeeds_for_plugins_screen_ajax_and_single_upgrade_and_blocks_repeat_in_same_request(): void {
 		$plugins = $this->createMock( PluginRepository::class );
 		$plugins->expects( self::never() )->method( 'booster_plugin_from_file' );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( array() );
+		$themes = $this->createStub( ThemeRepository::class );
+		$themes->method( 'all_deployment_themes' )->willReturn( array() );
+
 		$registrar = $this->registrar(
 			$plugins,
-			$this->createStub( ThemeRepository::class ),
+			$themes,
 			new RuntimeReleaseStore(),
 			$lock  = new RuntimeUpdaterLock(),
 			$this->release_metadata_registry(),
-			bulk_forbidden_plugin_identifier: 'ran-booster.php'
+			self_plugin_identifier: 'ran-booster/ran-booster.php'
 		);
 
-		$result = $registrar->authorize_native_download(
-			false,
-			'package.zip',
-			(object) array(
-				'bulk'           => true,
-				'update_count'   => 1,
-				'update_current' => 1,
+		// Single-plugin upgrade (update.php?action=upgrade-plugin) passes through before replacement.
+		$single_extra = array(
+			'plugin' => 'ran-booster/ran-booster.php',
+			'action' => 'update',
+			'type'   => 'plugin',
+		);
+		self::assertFalse( $registrar->authorize_native_download( false, 'ran-wp-release-updater:token', new \stdClass(), $single_extra ) );
+
+		// Single-plugin plugins.php AJAX Update now (Plugin_Upgrader::bulk_upgrade([booster]), WP_Ajax_Upgrader_Skin).
+		$ajax_upgrader = (object) array(
+			'bulk'           => true,
+			'update_count'   => 1,
+			'update_current' => 1,
+			'skin'           => new \WP_Ajax_Upgrader_Skin(),
+		);
+		$bulk_extra    = array(
+			'plugin'      => 'ran-booster/ran-booster.php',
+			'temp_backup' => array(
+				'slug' => 'ran-booster',
+				'dir'  => 'plugins',
 			),
+		);
+
+		self::assertFalse( $registrar->authorize_native_download( false, 'ran-wp-release-updater:token', $ajax_upgrader, $bulk_extra ) );
+		self::assertTrue( $registrar->fence_native_mutation( true, $bulk_extra ) );
+		$registrar->complete_native_mutation(
+			$ajax_upgrader,
 			array(
-				'plugin' => 'ran-booster.php',
-				'action' => 'update',
-				'type'   => 'plugin',
+				'action'  => 'update',
+				'type'    => 'plugin',
+				'bulk'    => true,
+				'plugins' => array( 'ran-booster/ran-booster.php' ),
 			)
 		);
-
-		self::assertInstanceOf( \WP_Error::class, $result );
-		self::assertSame( 'ran_booster_native_update_unsupported_context', $result->get_error_code() );
 		self::assertSame( 0, $lock->token_reads );
 		self::assertSame( 0, $lock->acquires );
 
-		$package = $this->package( 'plugin', 'ran-booster.php', 'ran-booster', DeploymentPolicy::MANUAL );
-		$plugins = $this->createMock( PluginRepository::class );
-		$plugins->expects( self::once() )->method( 'booster_plugin_from_file' )->with( 'ran-booster.php' )->willReturn( $package );
+		// A second Booster self-update in the same PHP request fails closed immediately.
+		$repeat_download = $registrar->authorize_native_download( false, 'ran-wp-release-updater:token', $ajax_upgrader, $bulk_extra );
+		$repeat_install  = $registrar->fence_native_mutation( true, $bulk_extra );
+		self::assertInstanceOf( \WP_Error::class, $repeat_download );
+		self::assertSame( 'ran_booster_native_update_unsupported_context', $repeat_download->get_error_code() );
+		self::assertInstanceOf( \WP_Error::class, $repeat_install );
+		self::assertSame( 'ran_booster_native_update_unsupported_context', $repeat_install->get_error_code() );
+	}
+
+	/** @return iterable<string, array{list<string>}> */
+	public static function self_update_bulk_position_provider(): iterable {
+		yield 'booster first' => array(
+			array( 'ran-booster/ran-booster.php', 'ordinary-a/ordinary-a.php', 'ordinary-b/ordinary-b.php' ),
+		);
+		yield 'booster middle' => array(
+			array( 'ordinary-a/ordinary-a.php', 'ran-booster/ran-booster.php', 'ordinary-b/ordinary-b.php' ),
+		);
+		yield 'booster last' => array(
+			array( 'ordinary-a/ordinary-a.php', 'ordinary-b/ordinary-b.php', 'ran-booster/ran-booster.php' ),
+		);
+	}
+
+	/** @param list<string> $order */
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	#[DataProvider( 'self_update_bulk_position_provider' )]
+	public function test_self_update_in_multi_item_bulk_with_ordinary_plugins_succeeds_without_post_replacement_ran_autoloads( array $order ): void {
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( array() );
+		$plugins->method( 'booster_plugin_from_file' )->willThrowException( new PluginNotFound( 'Not managed' ) );
+		$themes = $this->createStub( ThemeRepository::class );
+		$themes->method( 'all_deployment_themes' )->willReturn( array() );
+
+		$lock      = new RuntimeUpdaterLock();
 		$registrar = $this->registrar(
 			$plugins,
-			$this->createStub( ThemeRepository::class ),
+			$themes,
 			new RuntimeReleaseStore(),
-			new RuntimeUpdaterLock(),
+			$lock,
 			$this->release_metadata_registry(),
-			bulk_forbidden_plugin_identifier: 'ran-booster.php'
+			self_plugin_identifier: 'ran-booster/ran-booster.php'
+		);
+		$registrar->register();
+
+		$autoloaded_after_replace = array();
+		$spy                      = static function ( string $class_name ) use ( &$autoloaded_after_replace ): void {
+			if ( str_starts_with( $class_name, 'RAN\\' ) ) {
+				$autoloaded_after_replace[] = $class_name;
+			}
+		};
+		$spy_active               = false;
+
+		$upgrader = (object) array(
+			'bulk'           => true,
+			'update_count'   => count( $order ),
+			'update_current' => 0,
 		);
 
-		$result = $registrar->authorize_native_download(
-			false,
-			'package.zip',
-			new \stdClass(),
+		try {
+			foreach ( $order as $plugin ) {
+				++$upgrader->update_current;
+				$hook_extra = array(
+					'plugin'      => $plugin,
+					'temp_backup' => array(
+						'slug' => dirname( $plugin ),
+						'dir'  => 'plugins',
+					),
+				);
+				self::assertFalse(
+					$registrar->authorize_native_download( false, 'package.zip', $upgrader, $hook_extra ),
+					'Download must be admitted for ' . $plugin
+				);
+				self::assertTrue(
+					$registrar->fence_native_mutation( true, $hook_extra ),
+					'Pre-install fence must allow ' . $plugin
+				);
+				if ( 'ran-booster/ran-booster.php' === $plugin ) {
+					// Arm the tripwire at the exact moment WordPress replaces ran-booster/ on disk.
+					self::assertFalse( class_exists( \RAN\Deployment\PackageMutationGuard::class, false ) );
+					self::assertFalse( class_exists( \RAN\Deployment\PackageInstalledAction::class, false ) );
+					spl_autoload_register( $spy, true, true );
+					$spy_active = true;
+				}
+			}
+
+			// Exercise every post-replacement hook WordPress may fire during/after bulk_upgrade().
+			$registrar->complete_native_mutation(
+				$upgrader,
+				array(
+					'action'  => 'update',
+					'type'    => 'plugin',
+					'bulk'    => true,
+					'plugins' => $order,
+				)
+			);
+			$offers = $registrar->suppress_unauthorized_plugin_offers(
+				(object) array(
+					'response' => array(
+						'ordinary-c/ordinary-c.php' => (object) array( 'plugin' => 'ordinary-c/ordinary-c.php' ),
+					),
+				)
+			);
+			self::assertArrayHasKey( 'ordinary-c/ordinary-c.php', $offers->response );
+			self::assertTrue(
+				$registrar->block_working_copy_plugin_auto_update(
+					true,
+					(object) array( 'plugin' => 'ordinary-c/ordinary-c.php' )
+				)
+			);
+			self::assertFalse(
+				$registrar->block_working_copy_plugin_auto_update(
+					true,
+					(object) array( 'plugin' => 'ran-booster/ran-booster.php' )
+				)
+			);
+			foreach ( $GLOBALS['ran_booster_runtime_actions'] as $entry ) {
+				if ( 'pre_set_site_transient_update_plugins' === $entry['hook'] ) {
+					$transient = (object) array( 'response' => array() );
+					self::assertSame( $transient, $entry['callback']( $transient ) );
+				} elseif ( 'set_site_transient_update_plugins' === $entry['hook'] ) {
+					$entry['callback']();
+				} elseif ( 'shutdown' === $entry['hook'] ) {
+					$entry['callback']();
+				}
+			}
+			// A second self-update after replacement must fail closed with zero RAN\* autoloads.
+			$repeat = $registrar->authorize_native_download(
+				false,
+				'package.zip',
+				$upgrader,
+				array( 'plugin' => 'ran-booster/ran-booster.php' )
+			);
+			self::assertInstanceOf( \WP_Error::class, $repeat );
+			self::assertSame( 'ran_booster_native_update_unsupported_context', $repeat->get_error_code() );
+		} finally {
+			if ( $spy_active ) {
+				spl_autoload_unregister( $spy );
+			}
+		}
+
+		self::assertSame( array(), $autoloaded_after_replace, 'No uncached RAN\\* class may be autoloaded after Booster replaces itself.' );
+		self::assertSame( 0, $lock->acquires );
+	}
+
+	/** @return iterable<string, array{list<string>}> */
+	public static function mixed_bulk_order_provider(): iterable {
+		yield 'booster before managed release' => array(
+			array( 'ran-booster/ran-booster.php', self::NATIVE_PLUGIN ),
+		);
+		yield 'managed release before booster' => array(
+			array( self::NATIVE_PLUGIN, 'ran-booster/ran-booster.php' ),
+		);
+	}
+
+	/** @param list<string> $order */
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	#[DataProvider( 'mixed_bulk_order_provider' )]
+	public function test_mixed_bulk_with_booster_and_managed_release_succeeds_for_booster_and_fails_closed_for_managed( array $order ): void {
+		$managed_release = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
+		$managed_branch  = $this->package( 'plugin', 'branch/branch.php', 'branch', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH, repository_id: '987654321' );
+		$lookup_count    = 0;
+		$plugins         = $this->createStub( PluginRepository::class );
+		$plugins->method( 'all_deployment_plugins' )->willReturnCallback(
+			static function ( ?PackageSource $source = null ) use ( $managed_release, $managed_branch ): array {
+				if ( PackageSource::RELEASE_ASSET === $source ) {
+					return array( self::NATIVE_PLUGIN => $managed_release );
+				}
+
+				return array(
+					self::NATIVE_PLUGIN => $managed_release,
+					'branch/branch.php' => $managed_branch,
+				);
+			}
+		);
+		$plugins->method( 'booster_plugin_from_file' )->willReturnCallback(
+			static function ( string $file ) use ( &$lookup_count, $managed_release, $managed_branch ): Package {
+				++$lookup_count;
+				if ( self::NATIVE_PLUGIN === $file ) {
+					return $managed_release;
+				}
+				if ( 'branch/branch.php' === $file ) {
+					return $managed_branch;
+				}
+				throw new PluginNotFound( 'Not managed' );
+			}
+		);
+		$themes = $this->createStub( ThemeRepository::class );
+		$themes->method( 'all_deployment_themes' )->willReturn( array() );
+
+		$lock      = new RuntimeUpdaterLock();
+		$facade    = new RuntimeUpdaterFacade();
+		$store     = new RuntimeReleaseStore(
 			array(
-				'plugin' => 'ran-booster.php',
-				'action' => 'update',
-				'type'   => 'plugin',
+				"plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ),
 			)
 		);
+		$registrar = $this->registrar(
+			$plugins,
+			$themes,
+			$store,
+			$lock,
+			$this->release_metadata_registry(
+				target_factory: static function ( mixed ...$options ) use ( $facade ): object {
+					unset( $options );
 
-		self::assertInstanceOf( \WP_Error::class, $result );
-		self::assertSame( 'ran_booster_native_update_authority_changed', $result->get_error_code() );
+					return $facade;
+				}
+			),
+			self_plugin_identifier: 'ran-booster/ran-booster.php'
+		);
+		$registrar->register();
+
+		$autoloaded_after_replace = array();
+		$spy                      = static function ( string $class_name ) use ( &$autoloaded_after_replace ): void {
+			if ( str_starts_with( $class_name, 'RAN\\' ) ) {
+				$autoloaded_after_replace[] = $class_name;
+			}
+		};
+		$spy_active               = false;
+		$lookups_at_replace       = null;
+
+		$upgrader = (object) array(
+			'bulk'           => true,
+			'update_count'   => count( $order ),
+			'update_current' => 0,
+		);
+
+		try {
+			foreach ( $order as $plugin ) {
+				++$upgrader->update_current;
+				$hook_extra = array(
+					'plugin'      => $plugin,
+					'temp_backup' => array(
+						'slug' => dirname( $plugin ),
+						'dir'  => 'plugins',
+					),
+				);
+				$download   = $registrar->authorize_native_download( false, 'package.zip', $upgrader, $hook_extra );
+				if ( 'ran-booster/ran-booster.php' === $plugin ) {
+					self::assertFalse( $download, 'Booster self-update must be admitted in mixed bulk runs.' );
+					self::assertTrue( $registrar->fence_native_mutation( true, $hook_extra ) );
+					$lookups_at_replace = $lookup_count;
+					spl_autoload_register( $spy, true, true );
+					$spy_active = true;
+				} else {
+					self::assertInstanceOf( \WP_Error::class, $download, 'Managed Releases package must fail closed in mixed bulk runs.' );
+					self::assertSame( 'ran_booster_native_update_unsupported_context', $download->get_error_code() );
+				}
+			}
+
+			// After Booster self-update, even a non-bulk managed release or branch package attempt fails closed with zero DB/autoload work.
+			$single_managed = $registrar->authorize_native_download(
+				false,
+				'package.zip',
+				new \stdClass(),
+				array(
+					'action' => 'update',
+					'type'   => 'plugin',
+					'plugin' => self::NATIVE_PLUGIN,
+				)
+			);
+			$single_branch  = $registrar->authorize_native_download(
+				false,
+				'package.zip',
+				new \stdClass(),
+				array(
+					'action' => 'update',
+					'type'   => 'plugin',
+					'plugin' => 'branch/branch.php',
+				)
+			);
+			$pre_install    = $registrar->fence_native_mutation(
+				true,
+				array(
+					'action' => 'update',
+					'type'   => 'plugin',
+					'plugin' => self::NATIVE_PLUGIN,
+				)
+			);
+			self::assertInstanceOf( \WP_Error::class, $single_managed );
+			self::assertSame( 'ran_booster_native_update_unsupported_context', $single_managed->get_error_code() );
+			self::assertInstanceOf( \WP_Error::class, $single_branch );
+			self::assertSame( 'ran_booster_native_update_unsupported_context', $single_branch->get_error_code() );
+			self::assertInstanceOf( \WP_Error::class, $pre_install );
+			self::assertSame( 'ran_booster_native_update_unsupported_context', $pre_install->get_error_code() );
+
+			// Offer suppression strips managed packages without DB reads while leaving ordinary plugins untouched.
+			$offers = $registrar->suppress_unauthorized_plugin_offers(
+				(object) array(
+					'response' => array(
+						self::NATIVE_PLUGIN     => (object) array( 'plugin' => self::NATIVE_PLUGIN ),
+						'branch/branch.php'     => (object) array( 'plugin' => 'branch/branch.php' ),
+						'ordinary/ordinary.php' => (object) array( 'plugin' => 'ordinary/ordinary.php' ),
+					),
+				)
+			);
+			self::assertArrayNotHasKey( self::NATIVE_PLUGIN, $offers->response );
+			self::assertArrayNotHasKey( 'branch/branch.php', $offers->response );
+			self::assertArrayHasKey( 'ordinary/ordinary.php', $offers->response );
+			self::assertFalse(
+				$registrar->block_working_copy_plugin_auto_update( true, (object) array( 'plugin' => self::NATIVE_PLUGIN ) )
+			);
+		} finally {
+			if ( $spy_active ) {
+				spl_autoload_unregister( $spy );
+			}
+		}
+
+		self::assertSame( array(), $autoloaded_after_replace );
+		self::assertSame( $lookups_at_replace, $lookup_count, 'No managed repository lookups may run after Booster replaces itself.' );
+		self::assertSame( 0, $lock->acquires );
 	}
 
 	#[RunInSeparateProcess]

@@ -421,9 +421,30 @@ $ran_booster_bulk        = apply_filters(
 		'type'   => 'plugin',
 	)
 );
-if ( ! is_wp_error( $ran_booster_bulk ) || 'ran_booster_native_update_unsupported_context' !== $ran_booster_bulk->get_error_code()
+if ( ! is_wp_error( $ran_booster_bulk ) || 'ran_wp_release_updater_unverified_pre_download' !== $ran_booster_bulk->get_error_code()
 	|| $ran_booster_counts !== $ran_booster_before_bulk || hash_file( 'sha256', WP_PLUGIN_DIR . '/ran-booster/ran-booster.php' ) !== $ran_booster_self_digest ) {
-	throw new RuntimeException( 'The installed Core self bulk guard is unavailable.' );
+	throw new RuntimeException( 'The installed Core bulk self-update did not pass registrar admission to the shared updater fence.' );
+}
+$ran_booster_managed_target = $ran_booster_items[ (int) $ran_booster_index - 1 ];
+$ran_booster_managed_bulk   = apply_filters(
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise the WordPress-owned lifecycle hook consumed by the runtime.
+	'upgrader_pre_download',
+	false,
+	'fixture.zip',
+	(object) array(
+		'bulk'           => true,
+		'update_count'   => 2,
+		'update_current' => 1,
+	),
+	array(
+		$ran_booster_managed_target['type'] => $ran_booster_managed_target['identifier'],
+		'action'                            => 'update',
+		'type'                              => $ran_booster_managed_target['type'],
+	)
+);
+if ( ! is_wp_error( $ran_booster_managed_bulk ) || 'ran_booster_native_update_unsupported_context' !== $ran_booster_managed_bulk->get_error_code()
+	|| $ran_booster_counts !== $ran_booster_before_bulk ) {
+	throw new RuntimeException( 'The installed multi-target managed bulk guard is unavailable.' );
 }
 
 // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Disposable fixture owns exact native files, streams and cleanup paths; WordPress filesystem abstraction would change the proof.

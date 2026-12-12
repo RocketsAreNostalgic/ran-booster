@@ -96,7 +96,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		self::assertFalse( $harness['registrar']->authorize_native_download( false, 'unmanaged.zip', new \stdClass(), $unmanaged_extra ) );
 		self::assertTrue( $harness['registrar']->fence_native_mutation( true, $unmanaged_extra ) );
 
-		// Core self bulk-update guard remains enforced even when target registration was skipped.
+		// Core self single-target bulk update passes through the registrar without triggering managed target registration.
 		$core_bulk = $harness['registrar']->authorize_native_download(
 			false,
 			'ran-booster.zip',
@@ -111,8 +111,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 				'plugin' => 'ran-booster/ran-booster.php',
 			)
 		);
-		self::assertInstanceOf( \WP_Error::class, $core_bulk );
-		self::assertSame( 'ran_booster_native_update_unsupported_context', $core_bulk->get_error_code() );
+		self::assertFalse( $core_bulk );
 
 		// Any managed release target fails closed on download and pre-install if an upgrader runs unexpectedly.
 		if ( 0 < $target_count ) {
@@ -1092,6 +1091,86 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		self::assertSame( 2, $authority_reads, 'Recovered authority snapshot should be read once and cached for subsequent reads.' );
 	}
 
+	public function test_public_frontend_self_update_short_circuits_deferred_hooks_and_fails_closed_for_managed_targets(): void {
+		$this->load_runtime_shims( is_admin: false, doing_cron: false, doing_ajax: false );
+
+		$harness = $this->build_harness( 2 );
+		$harness['registrar']->register();
+
+		$self_extra = array(
+			'plugin'      => 'ran-booster/ran-booster.php',
+			'temp_backup' => array(
+				'slug' => 'ran-booster',
+				'dir'  => 'plugins',
+			),
+		);
+		$upgrader   = (object) array(
+			'bulk'           => true,
+			'update_count'   => 2,
+			'update_current' => 1,
+		);
+
+		self::assertFalse( $harness['registrar']->authorize_native_download( false, 'ran-booster.zip', $upgrader, $self_extra ) );
+		self::assertTrue( $harness['registrar']->fence_native_mutation( true, $self_extra ) );
+
+		$autoloaded_after_replace = array();
+		$spy                      = static function ( string $class_name ) use ( &$autoloaded_after_replace ): void {
+			if ( str_starts_with( $class_name, 'RAN\\' ) ) {
+				$autoloaded_after_replace[] = $class_name;
+			}
+		};
+		spl_autoload_register( $spy, true, true );
+		try {
+			// Ordinary plugin in the same bulk run passes through without autoloading any RAN\* class.
+			$ordinary_extra = array(
+				'plugin'      => 'unmanaged/unmanaged.php',
+				'temp_backup' => array(
+					'slug' => 'unmanaged',
+					'dir'  => 'plugins',
+				),
+			);
+			self::assertFalse( $harness['registrar']->authorize_native_download( false, 'unmanaged.zip', $upgrader, $ordinary_extra ) );
+			self::assertTrue( $harness['registrar']->fence_native_mutation( true, $ordinary_extra ) );
+
+			// Managed plugin and repeated Booster self-update fail closed with zero autoloads.
+			$managed_download = $harness['registrar']->authorize_native_download(
+				false,
+				'managed.zip',
+				$upgrader,
+				array( 'plugin' => 'plugin-1/plugin-1.php' )
+			);
+			$repeat_self      = $harness['registrar']->authorize_native_download( false, 'ran-booster.zip', $upgrader, $self_extra );
+			self::assertInstanceOf( \WP_Error::class, $managed_download );
+			self::assertSame( 'ran_booster_native_update_unsupported_context', $managed_download->get_error_code() );
+			self::assertInstanceOf( \WP_Error::class, $repeat_self );
+			self::assertSame( 'ran_booster_native_update_unsupported_context', $repeat_self->get_error_code() );
+
+			// Deferred transient and REST registration hooks stay short-circuited after self-update.
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress's own REST request constant.
+			define( 'REST_REQUEST', true );
+			$this->hook_entry( 'rest_api_init', 1 )['callback']();
+			$sentinel = new \stdClass();
+			self::assertSame( $sentinel, $this->hook_entry( 'rest_pre_dispatch', PHP_INT_MIN )['callback']( $sentinel ) );
+
+			$filtered = $this->apply_filters_in_priority_order(
+				'site_transient_update_plugins',
+				(object) array(
+					'response' => array(
+						'plugin-1/plugin-1.php'   => (object) array( 'plugin' => 'plugin-1/plugin-1.php' ),
+						'unmanaged/unmanaged.php' => (object) array( 'plugin' => 'unmanaged/unmanaged.php' ),
+					),
+				)
+			);
+			self::assertArrayNotHasKey( 'plugin-1/plugin-1.php', $filtered->response );
+			self::assertArrayHasKey( 'unmanaged/unmanaged.php', $filtered->response );
+		} finally {
+			spl_autoload_unregister( $spy );
+		}
+
+		self::assertSame( array(), $autoloaded_after_replace );
+		self::assertSame( 0, $harness['counts']['created_targets'] );
+	}
+
 	/** @return array{hook:string,callback:callable,priority:int,acceptedArgs:int} */
 	private function hook_entry( string $hook, int $priority ): array {
 		$matches = array_values(
@@ -1369,7 +1448,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			$this->createStub( WordPressUpdaterLock::class ),
 			$providers,
 			new RepositorySourceGuard( $guard_db, $this->createStub( Database::class ) ),
-			bulk_forbidden_plugin_identifier: 'ran-booster/ran-booster.php'
+			self_plugin_identifier: 'ran-booster/ran-booster.php'
 		);
 
 		return array(

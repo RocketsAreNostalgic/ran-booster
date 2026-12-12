@@ -76,15 +76,14 @@ final class DeploymentRequestTest extends TestCase {
 		new DeploymentRequest( 'owner/example', null, false, 'main', 'example', null, DeploymentPolicy::MANUAL, 1, installed_identifier: 'example/main.php', adoption_token: 'gh:42:11111111-1111-4111-8111-111111111111', expected_identifier: 'example/main.php' );
 	}
 
-	public function test_connect_identifier_accepts_supported_mixed_case_special_char_and_255_byte_targets(): void {
+	public function test_connect_identifier_accepts_supported_mixed_case_valid_punctuation_and_255_byte_targets(): void {
 		$long_plugin = 'example/' . str_repeat( 'a', 243 ) . '.php';
 		self::assertSame( 255, strlen( $long_plugin ) );
 
 		foreach ( array(
 			array( 'MixedCase', 'MixedCase/Main.php' ),
 			array( 'MixedTheme', 'MixedTheme' ),
-			array( 'my-plugin', 'my-plugin/a&b.php' ),
-			array( 'my-plugin', 'my-plugin/m%20ain.php' ),
+			array( 'my-plugin', 'my-plugin/v1.0_main-file.php' ),
 			array( 'example', $long_plugin ),
 		) as list( $slug, $identifier ) ) {
 			$request  = new DeploymentRequest( 'owner/example', null, false, 'main', $slug, null, DeploymentPolicy::MANUAL, 1, connect_identifier: $identifier );
@@ -96,6 +95,9 @@ final class DeploymentRequestTest extends TestCase {
 
 		foreach ( array(
 			array( 'example', 'example/' . str_repeat( 'a', 244 ) . '.php' ),
+			array( 'my-plugin', 'my-plugin/a&b.php' ),
+			array( 'my-plugin', 'my-plugin/m%20ain.php' ),
+			array( 'my-plugin', 'my-plugin/_bootstrap.php' ),
 			array( 'example', 'other/main.php' ),
 			array( 'MixedCase', 'mixedcase/main.php' ),
 			array( 'example', 'example/nested/main.php' ),

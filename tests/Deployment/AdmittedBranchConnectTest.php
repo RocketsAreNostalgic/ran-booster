@@ -10,6 +10,7 @@ require_once __DIR__ . '/DeploymentCoordinatorWordPressFunctions.php';
 require_once __DIR__ . '/AdmittedBranchExecutionTest.php';
 
 use DateTimeImmutable;
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Deployment\AdmittedBranchHostAdapter;
@@ -172,13 +173,13 @@ final class AdmittedBranchConnectTest extends TestCase {
 		) as $label => $invalid_identifier ) {
 			$this->database->rows                = array();
 			$this->plugins->installed_identifier = $invalid_identifier;
-			$adapter                             = $this->adapter( static fn (): bool => true, $invalid_identifier );
 			try {
-				$adapter->declaration();
-				self::fail( 'Connect declaration must reject invalid plugin file identifier: ' . $label );
-			} catch ( RuntimeException $failure ) {
-				self::assertSame( 'Invalid installed package identifier.', $failure->getMessage(), $label );
+				$this->attempt( $invalid_identifier );
+				self::fail( 'Connect request must reject invalid plugin file identifier before admission: ' . $label );
+			} catch ( InvalidArgumentException $failure ) {
+				self::assertSame( 'The connect package identity is invalid.', $failure->getMessage(), $label );
 			}
+			self::assertSame( array(), $this->database->rows, 'No deployment attempt may be admitted for ' . $label );
 		}
 	}
 

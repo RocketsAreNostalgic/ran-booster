@@ -8,7 +8,15 @@ require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunc
 
 function wp_tempnam( string $filename = '', string $dir = '' ): string {
 	unset( $filename, $dir );
-	return (string) tempnam( sys_get_temp_dir(), 'ran-extension-' );
+	$temp_dir = is_string( $GLOBALS['ran_booster_extension_test_temp_dir'] ?? null )
+		? $GLOBALS['ran_booster_extension_test_temp_dir']
+		: sys_get_temp_dir();
+	$path     = (string) tempnam( $temp_dir, 'ran-extension-' );
+	if ( is_array( $GLOBALS['ran_booster_extension_test_temp_paths'] ?? null ) ) {
+		$GLOBALS['ran_booster_extension_test_temp_paths'][] = $path;
+	}
+
+	return $path;
 }
 
 /** @param array{filename: string, limit_response_size: int} $args

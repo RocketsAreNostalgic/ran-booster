@@ -28,22 +28,25 @@ if ( ! defined( 'WPINC' ) ) {
 	die;
 }
 
-$manual_provider_code      = $manual_setup['provider_code'];
-$manual_provider_label     = $manual_setup['provider_label'];
-$manual_repository         = $manual_setup['repository'];
-$manual_webhooks_url       = is_string( $manual_setup['webhooks_url'] ) && '' !== $manual_setup['webhooks_url'] ? $manual_setup['webhooks_url'] : null;
-$manual_payload_url        = $manual_setup['payload_url'];
-$manual_event              = '' !== trim( $manual_setup['event'] ) ? $manual_setup['event'] : __( 'Push events', 'ran-booster' );
-$manual_profiles           = $manual_setup['profiles'];
-$manual_selected_id        = $manual_setup['selected_profile_id'];
-$manual_repo_profile       = $manual_setup['repository_profile'];
-$manual_can_save_secret    = $manual_setup['can_save_secret'];
-$manual_disabled_reason    = $manual_setup['save_disabled_reason'];
-$manual_storage_setup      = $manual_setup['storage_setup_on_save'];
-$manual_interaction_values = $manual_setup['interaction_values'];
-$manual_prefix             = $manual_setup['field_prefix'];
-$manual_secret_error       = is_string( $manual_setup['secret_error'] ?? null ) ? trim( $manual_setup['secret_error'] ) : '';
-$manual_form_error         = is_string( $manual_setup['form_error'] ?? null ) ? trim( $manual_setup['form_error'] ) : '';
+$manual_credential_authority = \RAN\Admin\CredentialAuthority::held();
+$manual_provider_code        = $manual_setup['provider_code'];
+$manual_provider_label       = $manual_setup['provider_label'];
+$manual_repository           = $manual_setup['repository'];
+$manual_webhooks_url         = is_string( $manual_setup['webhooks_url'] ) && '' !== $manual_setup['webhooks_url'] ? $manual_setup['webhooks_url'] : null;
+$manual_payload_url          = $manual_setup['payload_url'];
+$manual_event                = '' !== trim( $manual_setup['event'] ) ? $manual_setup['event'] : __( 'Push events', 'ran-booster' );
+$manual_profiles             = $manual_credential_authority ? $manual_setup['profiles'] : array();
+$manual_selected_id          = $manual_credential_authority ? $manual_setup['selected_profile_id'] : '';
+$manual_repo_profile         = $manual_credential_authority ? $manual_setup['repository_profile'] : null;
+$manual_can_save_secret      = $manual_credential_authority && $manual_setup['can_save_secret'];
+$manual_disabled_reason      = ! $manual_credential_authority
+	? __( 'You do not have sufficient permissions to manage Booster credentials.', 'ran-booster' )
+	: $manual_setup['save_disabled_reason'];
+$manual_storage_setup        = $manual_credential_authority && $manual_setup['storage_setup_on_save'];
+$manual_interaction_values   = $manual_setup['interaction_values'];
+$manual_prefix               = $manual_setup['field_prefix'];
+$manual_secret_error         = $manual_credential_authority && is_string( $manual_setup['secret_error'] ?? null ) ? trim( $manual_setup['secret_error'] ) : '';
+$manual_form_error           = $manual_credential_authority && is_string( $manual_setup['form_error'] ?? null ) ? trim( $manual_setup['form_error'] ) : '';
 
 $manual_select_id          = $manual_prefix . '-secret-select';
 $manual_secret_id          = $manual_prefix . '-secret';
@@ -106,9 +109,15 @@ $manual_provider_markup     = null !== $manual_webhooks_url
 			<dd><code>application/json</code></dd>
 		</div>
 		<div class="ran-booster-manual-setup__row">
-			<dt><label for="<?php echo esc_attr( $manual_select_id ); ?>"><?php esc_html_e( 'Secret', 'ran-booster' ); ?></label></dt>
+			<?php if ( $manual_credential_authority ) { ?>
+				<dt><label for="<?php echo esc_attr( $manual_select_id ); ?>"><?php esc_html_e( 'Secret', 'ran-booster' ); ?></label></dt>
+			<?php } else { ?>
+				<dt><?php esc_html_e( 'Secret', 'ran-booster' ); ?></dt>
+			<?php } ?>
 			<dd>
-				<?php if ( $manual_has_editable_option ) { ?>
+				<?php if ( ! $manual_credential_authority ) { ?>
+					<p class="description ran-booster-manual-setup__saved-hint"><?php echo esc_html( $manual_disabled_reason ); ?></p>
+				<?php } elseif ( $manual_has_editable_option ) { ?>
 				<form id="<?php echo esc_attr( $manual_form_id ); ?>" method="post" action="" class="ran-booster-manual-setup__secret-form" autocomplete="off" novalidate data-ran-booster-manual-secret-form data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-manual-webhook-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-request='{"timeout":30000}' hx-vals="<?php echo esc_attr( $manual_interaction_values ); ?>">
 					<div id="ran-booster-manual-webhook-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error tabindex="-1"<?php echo $manual_has_form_error ? ' role="alert"' : ' hidden'; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><?php echo esc_html( $manual_has_form_error ? $manual_form_error : '' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
 					<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-save-secrets' ); ?>

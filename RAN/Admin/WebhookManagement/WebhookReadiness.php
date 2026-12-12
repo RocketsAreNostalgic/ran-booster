@@ -1,4 +1,9 @@
 <?php
+/**
+ * Evaluates local site/repository webhook readiness and credential-gated profile choices.
+ *
+ * @package RAN\Booster
+ */
 
 declare( strict_types = 1 );
 
@@ -6,6 +11,7 @@ namespace RAN\Admin\WebhookManagement;
 
 use Closure;
 use RAN\Admin\AdminRoutes;
+use RAN\Admin\CredentialAuthority;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderCode;
@@ -200,7 +206,7 @@ final class WebhookReadiness {
 	/** @return list<array{id:string,label:string,kind:string,destroy_on:?string}> */
 	public function credential_choices( string $provider_code ): array {
 		$provider_code = ProviderCode::parse( $provider_code )->value;
-		if ( ! ( $this->can_manage )() || ! $this->managed_storage_available() ) {
+		if ( ! $this->can_manage_credentials() || ! $this->managed_storage_available() ) {
 			return array();
 		}
 
@@ -246,7 +252,7 @@ final class WebhookReadiness {
 	/** @return list<array{id:string,label:string,scope:string}> */
 	public function webhook_profile_choices( string $provider_code, string $repository_id ): array {
 		$provider_code = ProviderCode::parse( $provider_code )->value;
-		if ( ! ( $this->can_manage )() || ! $this->managed_storage_available() || ! $this->valid_repository_id( $repository_id ) ) {
+		if ( ! $this->can_manage_credentials() || ! $this->managed_storage_available() || ! $this->valid_repository_id( $repository_id ) ) {
 			return array();
 		}
 
@@ -375,6 +381,10 @@ final class WebhookReadiness {
 		}
 	}
 
+	private function can_manage_credentials(): bool {
+		return ( $this->can_manage )() && CredentialAuthority::held();
+	}
+
 	/**
 	 * Preselect the package credential when the repository's Branch packages
 	 * reference exactly one stored, mutable credential profile (#974).
@@ -382,6 +392,9 @@ final class WebhookReadiness {
 	 * @param list<string> $credential_ids
 	 */
 	private function preselected_credential_id( string $provider_code, array $credential_ids ): ?string {
+		if ( ! $this->can_manage_credentials() ) {
+			return null;
+		}
 		$distinct = array_values(
 			array_unique(
 				array_filter(
@@ -453,8 +466,9 @@ final class WebhookReadiness {
 		}
 
 		ksort( $repositories, SORT_NATURAL | SORT_FLAG_CASE );
-		$states    = $this->read_webhook_states();
-		$readiness = array();
+		$states               = $this->read_webhook_states();
+		$credential_authority = $this->can_manage_credentials();
+		$readiness            = array();
 		foreach ( $repositories as $key => $entry ) {
 			$reasons       = array();
 			$repository_id = $entry['repository_id'];
@@ -470,15 +484,15 @@ final class WebhookReadiness {
 			$coverage                = self::local_secret_coverage( $entry['repository'], $repository_id, $profiles );
 			$record                  = null !== $repository_id ? ( $states[ WebhookStateStore::key( $provider, $repository_id ) ] ?? null ) : null;
 			$last_verified_at        = is_array( $record ) ? $record['last_verified_at'] : null;
-			$last_verified_secret_id = is_array( $record ) ? $record['last_verified_secret_id'] : null;
-			$created_secret_id       = is_array( $record ) ? $record['created_secret_id'] : null;
+			$last_verified_secret_id = $credential_authority && is_array( $record ) ? $record['last_verified_secret_id'] : null;
+			$created_secret_id       = $credential_authority && is_array( $record ) ? $record['created_secret_id'] : null;
 			$readiness[]             = array(
 				'provider_code'           => $provider,
 				'repository_id'           => $repository_id,
 				'repository'              => $entry['repository'],
 				'label'                   => $entry['repository'],
 				'package_references'      => $entry['packages'],
-				'credential_ids'          => $entry['credential_ids'],
+				'credential_ids'          => $credential_authority ? $entry['credential_ids'] : array(),
 				'deployment_policies'     => array(
 					'automatic' => $entry['automatic'],
 					'manual'    => $entry['manual'],

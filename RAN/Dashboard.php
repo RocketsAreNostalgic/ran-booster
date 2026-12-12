@@ -818,12 +818,13 @@ class Dashboard {
 			$private = current_user_can( 'activate_plugins' );
 			try {
 				$recovery = $private && null !== $this->secrets_storage ? $this->secrets_storage->recovery_state( $result ) : null;
-			} catch ( Throwable ) {
+			} catch ( Throwable $failure ) {
+				$this->log_admin_exception( 'Secrets storage recovery state unavailable.', $failure, 'secrets_storage', 'recovery_state' );
 				$recovery = null;
 			}
 			$storage = ( new SecretsStorageSetupPresenter() )->build(
 				$result,
-				admin_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' ),
+				$this->admin_page_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' ),
 				defined( 'ABSPATH' ) ? ABSPATH : '',
 				$private,
 				$recovery
@@ -837,7 +838,7 @@ class Dashboard {
 				array(
 					'general_saved'                        => $this->has_canonical_query_flag( 'general_saved', '1' ),
 					'secrets_storage'                      => $storage,
-					'credential_storage_documentation_url' => admin_url( 'admin.php?page=ran-booster&tab=documentation#ran-booster-credential-storage' ),
+					'credential_storage_documentation_url' => $this->admin_page_url( 'admin.php?page=ran-booster&tab=documentation#ran-booster-credential-storage' ),
 				)
 			)
 		);
@@ -899,7 +900,8 @@ class Dashboard {
 		try {
 			$file   = dirname( __DIR__ ) . '/ran-booster.php';
 			$policy = \RAN\WordPress\CoreSelfUpdatePolicy::detect( $file, $this->plugin_version(), true );
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			$this->log_admin_exception( 'Core self-update policy detection failed.', $failure, 'general_settings', 'self_update_policy' );
 			// Keep the existing notice when fresh policy state is unavailable.
 			return $html;
 		}
@@ -929,7 +931,8 @@ class Dashboard {
 			if ( $snapshot['malformed'] ) {
 				$this->general_feedback = __( 'The saved Settings document is malformed. Runtime safety defaults remain in effect; no values were repaired.', 'ran-booster' );
 			}
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			$this->log_admin_exception( 'General Settings snapshot unavailable.', $failure, 'general_settings', 'view_snapshot' );
 			$projection = array();
 			$token      = '';
 			$tokens     = array();
@@ -941,7 +944,8 @@ class Dashboard {
 		);
 		try {
 			$visibility = $this->github_visibility?->projection() ?? $visibility;
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			$this->log_admin_exception( 'GitHub visibility projection unavailable.', $failure, 'general_settings', 'github_visibility' );
 			$visibility['hidden'] = false;
 			// Unavailable local evidence keeps ordinary GitHub access visible.
 		}
@@ -950,7 +954,7 @@ class Dashboard {
 		$url                         = null;
 		if ( 'enabled' === ( $status['effective_mode'] ?? null ) && 'active' === ( $status['updater_state'] ?? null )
 			&& is_string( $status['offered_version'] ?? null ) && current_user_can( 'update_plugins' ) ) {
-			$url = wp_nonce_url( admin_url( 'update.php?action=upgrade-plugin&plugin=' . rawurlencode( plugin_basename( dirname( __DIR__ ) . '/ran-booster.php' ) ) ), 'upgrade-plugin_' . plugin_basename( dirname( __DIR__ ) . '/ran-booster.php' ) );
+			$url = wp_nonce_url( $this->admin_page_url( 'update.php?action=upgrade-plugin&plugin=' . rawurlencode( plugin_basename( dirname( __DIR__ ) . '/ran-booster.php' ) ) ), 'upgrade-plugin_' . plugin_basename( dirname( __DIR__ ) . '/ran-booster.php' ) );
 		}
 		return array(
 			'general_settings'         => $projection,
@@ -1107,7 +1111,8 @@ class Dashboard {
 				if ( $log_diagnostics ) {
 					$this->log_secrets_storage_diagnostic( $this->secrets_storage_result );
 				}
-			} catch ( Throwable ) {
+			} catch ( Throwable $failure ) {
+				$this->log_admin_exception( 'Secrets storage status unavailable.', $failure, 'secrets_storage', 'storage_status', 'storage_status_unavailable' );
 				$this->secrets_storage_result = SecretsStorageProvisioningResult::unsupported(
 					'storage_status_unavailable',
 					__( 'Storage status is unavailable. No setup or recovery action has been performed.', 'ran-booster' )
@@ -1124,7 +1129,7 @@ class Dashboard {
 			'status'             => $result->status(),
 			'reason_code'        => $result->code(),
 			'message'            => $result->message(),
-			'url'                => admin_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' ),
+			'url'                => $this->admin_page_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' ),
 			'file_mods_disabled' => PackageMutationGuard::file_mods_disabled(),
 		);
 	}
@@ -1148,7 +1153,7 @@ class Dashboard {
 			};
 			$projection['message'] = $result->message();
 			if ( 'actionable' === $projection['state'] ) {
-				$projection['url'] = admin_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' );
+				$projection['url'] = $this->admin_page_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' );
 			}
 		}
 		if ( CredentialAuthority::held() ) {
@@ -2950,5 +2955,23 @@ class Dashboard {
 
 	private function should_show_local_development_notice( bool $eligible, string $surface ): bool {
 		return $eligible && ! DevelopmentSafetyNoticeController::is_surface_dismissed( get_current_user_id(), $surface );
+	}
+
+	private function admin_page_url( string $path ): string {
+		return is_multisite() ? network_admin_url( $path ) : admin_url( $path );
+	}
+
+	private function log_admin_exception( string $message, Throwable $failure, string $operation, string $step, ?string $outcome_code = null ): void {
+		BoosterLogger::log_exception(
+			$message,
+			$failure,
+			array_filter(
+				array(
+					'operation'    => $operation,
+					'outcome_code' => $outcome_code,
+					'step'         => $step,
+				)
+			)
+		);
 	}
 }

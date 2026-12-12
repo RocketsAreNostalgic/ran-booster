@@ -355,13 +355,13 @@ $render_credential_cell    = static function ( array $profile, string $column ) 
 		<?php
 		return;
 	}
+	if ( ! $credential_authority_held ) {
+		return;
+	}
 	if ( $credentials_read_only ) {
 		?>
 		<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Edit', 'ran-booster' ); ?></button><button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button>
 		<?php
-		return;
-	}
-	if ( ! $credential_authority_held ) {
 		return;
 	}
 	$delete_credential_url = add_query_arg(
@@ -427,7 +427,11 @@ $render_push_repositories = static function ( array $repositories, ?string $list
 	</ul>
 	<?php
 };
-$render_webhook_cell      = static function ( array $profile, string $column ) use ( $render_push_repositories, $render_repository_locator, $provider, $secrets_url, $delete_webhook_interaction_values, $provider_mutation_fields, $credentials_read_only, $file_mods_notice_id ): void {
+$render_webhook_cell      = static function ( array $profile, string $column ) use ( $render_push_repositories, $render_repository_locator, $provider, $secrets_url, $delete_webhook_interaction_values, $provider_mutation_fields, $credentials_read_only, $credential_authority_held, $file_mods_notice_id ): void {
+	if ( ! $credential_authority_held ) {
+		return;
+	}
+
 	if ( 'name' === $column ) {
 		$is_config_managed = 'constant' === ( $profile['source'] ?? null ) || empty( $profile['editable'] );
 		?>
@@ -522,7 +526,7 @@ $render_webhook_cell      = static function ( array $profile, string $column ) u
 };
 $is_repository_detail   = 'overview' === $provider_view && 'repositories' === $provider_task && '' !== $requested_repository_id;
 $provider_is_card       = in_array( $provider_view, \RAN\Admin\AdminRoutes::PROVIDER_MANAGEMENT_VIEWS, true );
-$shows_file_mods_notice = $credentials_read_only && ! $is_repository_detail && (
+$shows_file_mods_notice = $credential_authority_held && $credentials_read_only && ! $is_repository_detail && (
 	( 'overview' === $provider_view && ( $has_credential_settings || $has_webhook_settings ) )
 	|| ( 'credentials' === $provider_view && $has_credential_settings )
 	|| ( 'signing-secrets' === $provider_view && $has_webhook_settings )
@@ -560,7 +564,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 
 <div id="ran-booster-provider-profile-region" data-ran-booster-admin-mutation-region="provider-profiles">
 <?php settings_errors(); ?>
-<?php if ( isset( $webhook_rotation_notice ) ) { ?>
+<?php if ( $credential_authority_held && isset( $webhook_rotation_notice ) ) { ?>
 	<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-webhook-rotation-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">
 		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
 			<?php foreach ( $webhook_rotation_notice['sections'] as $rotation_section ) { ?>
@@ -586,7 +590,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 				);
 				?>
 			</p>
-			<?php if ( 'signing-secrets' === $provider_view && $webhook_can_add && $webhook_at_capacity ) { ?>
+			<?php if ( 'signing-secrets' === $provider_view && $webhook_can_add && $webhook_at_capacity && $credential_authority_held ) { ?>
 				<p id="ran-booster-webhook-capacity-note" class="ran-booster-page-heading__description"><?php echo esc_html( $webhook_capacity_note ); ?></p>
 			<?php } ?>
 		</div>
@@ -596,7 +600,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			<?php } else { ?>
 				<a href="<?php echo esc_url( $add_credential_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() . ' ran-booster-open-credential-modal' ); ?>" data-modal="access"><?php esc_html_e( 'Add credential', 'ran-booster' ); ?></a>
 			<?php } ?>
-		<?php } elseif ( 'signing-secrets' === $provider_view && $webhook_can_add ) { ?>
+		<?php } elseif ( 'signing-secrets' === $provider_view && $webhook_can_add && $credential_authority_held ) { ?>
 			<?php if ( $credentials_read_only || $webhook_at_capacity ) { ?>
 				<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( trim( ( $credentials_read_only ? $file_mods_notice_id : '' ) . ( $webhook_at_capacity ? ' ran-booster-webhook-capacity-note' : '' ) ) ); ?>"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
 			<?php } else { ?>
@@ -653,12 +657,12 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 
 	<?php
 	$active_confirm_action = null;
-	if ( $is_repository_detail && is_object( $webhook_management ) && method_exists( $webhook_management, 'confirm_remove_action' ) ) {
+	if ( $credential_authority_held && $is_repository_detail && is_object( $webhook_management ) && method_exists( $webhook_management, 'confirm_remove_action' ) ) {
 		$confirm_repository_label = is_array( $selected_repository_row ) && is_string( $selected_repository_row['repository'] ?? null )
 			? $selected_repository_row['repository']
 			: '';
 		$active_confirm_action    = $webhook_management->confirm_remove_action( $provider['code'], $requested_repository_id, $confirm_repository_label, $provider_return_url );
-	} elseif ( isset( $provider_confirm_action ) && is_array( $provider_confirm_action ) ) {
+	} elseif ( $credential_authority_held && isset( $provider_confirm_action ) && is_array( $provider_confirm_action ) ) {
 		$active_confirm_action = $provider_confirm_action;
 	}
 	?>
@@ -685,7 +689,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 					}
 				}
 			}
-			$repository_webhook_profiles = isset( $webhook_profiles ) && is_array( $webhook_profiles ) ? $webhook_profiles : array();
+			$repository_webhook_profiles = $credential_authority_held && isset( $webhook_profiles ) && is_array( $webhook_profiles ) ? $webhook_profiles : array();
 			$matched_webhook_profiles    = \RAN\Admin\WebhookManagement\WebhookReadiness::applicable_webhook_profiles(
 				$selected_repo_id,
 				$selected_repo_locator,
@@ -695,7 +699,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			$manual_profiles             = $matched_webhook_profiles['profiles'];
 			$editable_repository_profile = $matched_webhook_profiles['replaceable_repository_profile'];
 			$preferred_secret_ids        = array();
-			if ( isset( $webhook_assistance_readiness ) && is_array( $webhook_assistance_readiness ) && is_array( $webhook_assistance_readiness['repositories'] ?? null ) ) {
+			if ( $credential_authority_held && isset( $webhook_assistance_readiness ) && is_array( $webhook_assistance_readiness ) && is_array( $webhook_assistance_readiness['repositories'] ?? null ) ) {
 				$selected_repo_key = \RAN\Admin\WebhookManagement\WebhookReadiness::repository_key( $selected_repo_locator );
 				foreach ( $webhook_assistance_readiness['repositories'] as $readiness_repo ) {
 					if ( ! is_array( $readiness_repo ) ) {
@@ -715,15 +719,16 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 					break;
 				}
 			}
-			$active_repository_secret    = \RAN\Admin\WebhookManagement\WebhookReadiness::active_repository_webhook_secret(
-				$selected_repo_id,
-				$selected_repo_locator,
-				$repository_webhook_profiles,
-				$webhook_scope_labels,
-				$preferred_secret_ids,
-				array() !== $webhook_scope_codes ? $webhook_scope_codes : null
-			);
-			$credential_authority_held   = \RAN\Admin\CredentialAuthority::held();
+			$active_repository_secret    = $credential_authority_held
+				? \RAN\Admin\WebhookManagement\WebhookReadiness::active_repository_webhook_secret(
+					$selected_repo_id,
+					$selected_repo_locator,
+					$repository_webhook_profiles,
+					$webhook_scope_labels,
+					$preferred_secret_ids,
+					array() !== $webhook_scope_codes ? $webhook_scope_codes : null
+				)
+				: null;
 			$repository_editable_webhook = false;
 			if ( $has_webhook_settings && ! $credentials_read_only && $credential_authority_held && array() !== $manual_profiles ) {
 				$applicable_webhook_ids = array_column( $manual_profiles, 'id' );
@@ -780,14 +785,16 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 				}
 			}
 			$manual_save_disabled_reason = '';
-			if ( $credentials_read_only ) {
+			if ( ! $credential_authority_held ) {
+				$manual_save_disabled_reason = __( 'You do not have sufficient permissions to manage Booster credentials.', 'ran-booster' );
+			} elseif ( $credentials_read_only ) {
 				$manual_save_disabled_reason = __( 'This site does not allow file changes, so Booster cannot change saved credentials.', 'ran-booster' );
 			} elseif ( $storage_unavailable ) {
 				$manual_save_disabled_reason = __( 'Saved credentials are unavailable.', 'ran-booster' );
 			} elseif ( null === $editable_repository_profile && ! $manual_has_repo_profile && $webhook_at_capacity ) {
 				$manual_save_disabled_reason = $webhook_capacity_note;
 			}
-			$can_save_manual_secret        = $has_webhook_settings && $has_repository_scope && '' === $manual_save_disabled_reason && ( null !== $editable_repository_profile || ! $manual_has_repo_profile );
+			$can_save_manual_secret        = $credential_authority_held && $has_webhook_settings && $has_repository_scope && '' === $manual_save_disabled_reason && ( null !== $editable_repository_profile || ! $manual_has_repo_profile );
 			$manual_setup_html             = '';
 			$editor_pending_webhook_failed = null;
 			$manual_setup_has_failure      = false;
@@ -869,7 +876,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			}
 			$summary_secret_label = $storage_unavailable
 				? __( 'Unavailable', 'ran-booster' )
-				: ( is_array( $active_repository_secret )
+				: ( $credential_authority_held && is_array( $active_repository_secret )
 					? $active_repository_secret['label'] . ' (' . $active_repository_secret['scope_label'] . ')'
 					: '' );
 			$repository_detail_renderer->render(
@@ -1075,7 +1082,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 														<span class="ran-booster-push-readiness__value"><?php echo esc_html( $secrets_row_value ); ?></span>
 														<?php if ( $has_webhook_settings ) { ?>
 															<div class="ran-booster-push-readiness__actions">
-																<?php if ( 0 === $webhook_row_count && ! $secrets_over_limit && ! $credentials_read_only ) { ?>
+																<?php if ( 0 === $webhook_row_count && ! $secrets_over_limit && ! $credentials_read_only && $credential_authority_held ) { ?>
 																	<a href="<?php echo esc_url( $add_webhook_url ); ?>" class="ran-booster-open-credential-modal" data-modal="webhook"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></a>
 																<?php } else { ?>
 																	<a href="<?php echo esc_url( $secrets_url ); ?>"><?php esc_html_e( 'Manage webhook secrets', 'ran-booster' ); ?></a>
@@ -1246,8 +1253,8 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 												$webhook_summary['tone'],
 												$webhook_summary['heading'],
 												$webhook_summary['description'],
-												static function () use ( $secrets_url, $add_webhook_url, $storage_unavailable, $webhook_row_count, $credentials_read_only, $file_mods_notice_id ): void {
-													if ( 0 === $webhook_row_count ) {
+												static function () use ( $secrets_url, $add_webhook_url, $storage_unavailable, $webhook_row_count, $credentials_read_only, $credential_authority_held, $file_mods_notice_id ): void {
+													if ( 0 === $webhook_row_count && $credential_authority_held ) {
 														if ( $credentials_read_only ) {
 															?>
 															<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
@@ -1371,7 +1378,24 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			?>
 		<?php } ?>
 	<?php } elseif ( 'signing-secrets' === $provider_view ) { ?>
-		<?php if ( $has_webhook_settings ) { ?>
+		<?php if ( $has_webhook_settings && ! $credential_authority_held ) { ?>
+			<div class="notice notice-info inline ran-booster-provider__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-webhook-secrets-restricted data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info">
+				<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+					<p><?php esc_html_e( 'You do not have sufficient permissions to manage Booster credentials.', 'ran-booster' ); ?></p>
+				</div>
+				<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?>
+			</div>
+			<?php
+			$status_summary_renderer->render(
+				$webhook_summary['tone'],
+				$webhook_summary['heading'],
+				$webhook_summary['description'],
+				static function (): void {
+				},
+				$webhook_summary['status']
+			);
+			?>
+		<?php } elseif ( $has_webhook_settings ) { ?>
 			<div id="ran-booster-delete-webhook-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error tabindex="-1" hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
 			<?php
 			$render_secret_toolbar = static function () use ( $provider, $provider_list_action_url, $provider_list_state ): void {

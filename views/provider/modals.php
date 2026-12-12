@@ -313,7 +313,7 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 	<?php
 }
 
-if ( $has_webhook_settings && ! $credentials_read_only && ( ! $is_webhook_modal_only || \RAN\Admin\CredentialAuthority::held() ) ) {
+if ( $has_webhook_settings && ! $credentials_read_only && \RAN\Admin\CredentialAuthority::held() ) {
 	$configured_webhook_targets = array();
 	foreach ( $webhook_profiles as $webhook_profile ) {
 		$scope      = is_string( $webhook_profile['scope'] ?? null ) ? $webhook_profile['scope'] : '';

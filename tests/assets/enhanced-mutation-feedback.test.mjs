@@ -1638,6 +1638,176 @@ test('a package mutation swaps a server-rendered 400 failure instead of navigati
 	assert.equal(detail.shouldSwap, true);
 });
 
+test('a package mutation swaps and focuses a server-rendered 403 refusal without generic fallback', () => {
+	const state = fixture();
+	state.error.textContent = '';
+	state.form.hasAttribute = (name) =>
+		name === 'data-ran-booster-package-mutation';
+	const refusalText =
+		'Package changes are disabled while DISALLOW_FILE_MODS is active.';
+	const refusalNotice = {
+		hidden: false,
+		textContent: refusalText,
+		focusOptions: null,
+		closest: (selector) => (selector === '.ran-booster-admin' ? {} : null),
+		attributes: new Map(),
+		focus(options) {
+			this.focusOptions = options;
+		},
+		hasAttribute(name) {
+			return this.attributes.has(name);
+		},
+		getAttribute(name) {
+			return this.attributes.get(name) ?? null;
+		},
+		setAttribute(name, value) {
+			this.attributes.set(name, String(value));
+		},
+		querySelector(selector) {
+			return selector === 'p' ? { textContent: refusalText } : null;
+		},
+	};
+	state.setRenderedErrors([refusalNotice]);
+	const init = loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	});
+	const detail = {
+		elt: state.swapTarget,
+		requestConfig: { elt: state.form },
+		xhr: { status: 403 },
+	};
+
+	init();
+	state.listeners.get('htmx:beforeRequest')({ detail: { elt: state.form } });
+	state.listeners.get('htmx:beforeSwap')({ detail });
+	assert.equal(detail.shouldSwap, true);
+
+	state.listeners.get('htmx:afterSwap')({ detail });
+	state.listeners.get('htmx:responseError')({
+		detail: { elt: state.form, xhr: detail.xhr },
+	});
+
+	assert.equal(state.error.hidden, true);
+	assert.equal(state.error.textContent, '');
+	assert.equal(refusalNotice.attributes.get('tabindex'), '-1');
+	assert.deepEqual(refusalNotice.focusOptions, { preventScroll: true });
+	assert.deepEqual(state.announcements, [
+		{ message: refusalText, type: 'assertive' },
+	]);
+});
+
+test('a package edit 403 refusal preserves unsaved inputs and focuses the exact server message', () => {
+	const state = fixture();
+	state.error.textContent = '';
+	const refusalText =
+		'You do not have permission to choose a repository credential. Nothing was saved.';
+	const target = {
+		id: 'ran-booster-package-edit-region',
+		getAttribute: () => null,
+		querySelector: (selector) =>
+			selector === '#ran-booster-package-edit-form' ? save : null,
+	};
+	const saveElements = packageEditControls(
+		'plugin',
+		'edit-plugin',
+		'example/example.php'
+	);
+	const save = {
+		...state.form,
+		isConnected: true,
+		dataset: {
+			...state.form.dataset,
+			ranBoosterPackageSettingsSave: 'plugin',
+		},
+		elements: saveElements,
+		form: { elements: saveElements },
+		addEventListener() {},
+		removeEventListener() {},
+		getAttribute: (name) =>
+			name === 'hx-target' ? '#ran-booster-package-edit-region' : null,
+		hasAttribute: (name) =>
+			name === 'data-ran-booster-package-settings-save' ||
+			name === 'data-ran-booster-package-mutation',
+		matches: (selector) =>
+			selector === '[data-ran-booster-enhanced-mutation]' ||
+			selector === '[data-ran-booster-package-settings-save]',
+		closest: () => null,
+	};
+	const refusalNotice = {
+		hidden: false,
+		textContent: refusalText,
+		hasAttribute: () => false,
+		getAttribute: () => null,
+		closest: (selector) => (selector === '.ran-booster-admin' ? {} : null),
+		querySelector: (selector) =>
+			selector === 'p' ? { textContent: refusalText } : null,
+	};
+	const region = {
+		querySelector(selector) {
+			if (selector === '#ran-booster-package-edit-form') {
+				return {
+					hasAttribute: (name) =>
+						name === 'data-ran-booster-attempted',
+					elements: packageEditControls(
+						'plugin',
+						'edit-plugin',
+						'example/example.php'
+					),
+				};
+			}
+			return null;
+		},
+		querySelectorAll: (selector) =>
+			selector.includes('.notice-error') ? [refusalNotice] : [],
+	};
+	state.document.getElementById = (id) => {
+		if (id === 'ran-booster-local-error') {
+			return state.error;
+		}
+		if (id === 'ran-booster-package-edit-region') {
+			return target;
+		}
+		return null;
+	};
+	state.window.DOMParser = class {
+		parseFromString() {
+			return { getElementById: () => region };
+		}
+	};
+
+	loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	})();
+
+	const xhr = {
+		status: 403,
+		responseText: '<div id="ran-booster-package-edit-region"></div>',
+		addEventListener() {},
+		getResponseHeader: () => null,
+	};
+	const detail = {
+		elt: save,
+		target,
+		requestConfig: { elt: save },
+		xhr,
+	};
+	state.listeners.get('htmx:beforeRequest')({ detail });
+	state.listeners.get('htmx:beforeSwap')({ detail });
+	assert.equal(detail.shouldSwap, false);
+
+	state.listeners.get('htmx:responseError')({ detail });
+	state.listeners.get('htmx:afterRequest')({ detail });
+
+	assert.equal(state.error.hidden, false);
+	assert.equal(state.error.textContent, refusalText);
+	assert.deepEqual(state.error.focusOptions, { preventScroll: true });
+	assert.deepEqual(state.announcements, [
+		{ message: refusalText, type: 'assertive' },
+	]);
+});
+
 test('a stale package edit swaps its server-rendered 409 conflict locally', () => {
 	const state = fixture();
 	const init = loadFunction('initEnhancedMutationFeedback', {
@@ -1682,7 +1852,7 @@ test('enhanced mutation feedback also swaps the Core-redacted 500 error locally'
 });
 
 test('source navigation HTTP failures retain the view and announce an error', () => {
-	for (const status of [400, 409, 422, 500]) {
+	for (const status of [400, 403, 409, 422, 500]) {
 		const state = fixture();
 		state.sourceLinkAttributes.set(
 			'data-ran-booster-source-choice',

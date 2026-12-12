@@ -771,6 +771,7 @@
 		function isScopedFailureStatus(status) {
 			return (
 				status === 400 ||
+				status === 403 ||
 				status === 409 ||
 				status === 422 ||
 				status === 500

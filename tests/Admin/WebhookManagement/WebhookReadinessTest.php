@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for local webhook readiness evaluation and credential-gated choices.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -604,6 +609,88 @@ final class WebhookReadinessTest extends TestCase {
 		}
 	}
 
+	public function test_manage_options_only_user_keeps_read_only_readiness_without_leaking_credential_or_secret_choices(): void {
+		$secret_id = 'wh_' . str_repeat( 'c', 24 );
+		$readiness = $this->readiness(
+			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_file_one' ) ),
+			array(),
+			array(
+				'cred_file_one' => array(
+					'id'        => 'cred_file_one',
+					'label'     => 'Primary token',
+					'kind'      => 'fine_grained',
+					'source'    => 'file',
+					'immutable' => false,
+				),
+			),
+			array(
+				$secret_id => array(
+					'label'        => 'Repository secret',
+					'scope'        => 'repository',
+					'target'       => 'owner/repo',
+					'authority_id' => '101',
+					'source'       => 'file',
+					'immutable'    => false,
+					'configured'   => true,
+				),
+			),
+			use_default_can_manage: true
+		);
+
+		$previous_caps         = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		$previous_webhook_caps = $GLOBALS['ran_booster_repository_webhook_management_capabilities'] ?? null;
+		try {
+			$GLOBALS['ran_booster_test_capabilities']                          = array(
+				'manage_options'   => true,
+				'activate_plugins' => false,
+			);
+			$GLOBALS['ran_booster_repository_webhook_management_capabilities'] = array(
+				'manage_options'   => true,
+				'activate_plugins' => false,
+			);
+
+			$projection = $readiness->evaluate( 'gh' );
+			self::assertSame( WebhookReadiness::READY, $projection['site']['status'] );
+			self::assertCount( 1, $projection['repositories'] );
+			self::assertSame( WebhookReadiness::SECRET_REPOSITORY, $projection['repositories'][0]['local_secret_coverage'] );
+			self::assertSame( array(), $projection['repositories'][0]['credential_ids'] );
+			self::assertNull( $projection['repositories'][0]['last_verified_secret_id'] );
+			self::assertNull( $projection['repositories'][0]['created_secret_id'] );
+			self::assertSame( WebhookReadiness::SECRET_REPOSITORY, $readiness->repository_secret_coverage( 'gh', 'owner/repo', '101' ) );
+
+			self::assertSame( array(), $readiness->credential_choices( 'gh' ) );
+			self::assertSame( array(), $readiness->webhook_profile_choices( 'gh', '101' ) );
+			$target = $readiness->target( 'gh', '101' );
+			self::assertIsArray( $target );
+			self::assertNull( $target['preselected_credential_id'] );
+
+			$GLOBALS['ran_booster_test_capabilities']                          = array(
+				'manage_options'   => true,
+				'activate_plugins' => true,
+			);
+			$GLOBALS['ran_booster_repository_webhook_management_capabilities'] = array(
+				'manage_options'   => true,
+				'activate_plugins' => true,
+			);
+			self::assertCount( 1, $readiness->credential_choices( 'gh' ) );
+			self::assertCount( 1, $readiness->webhook_profile_choices( 'gh', '101' ) );
+			$authorized_target = $readiness->target( 'gh', '101' );
+			self::assertIsArray( $authorized_target );
+			self::assertSame( 'cred_file_one', $authorized_target['preselected_credential_id'] );
+		} finally {
+			if ( null === $previous_caps ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $previous_caps;
+			}
+			if ( null === $previous_webhook_caps ) {
+				unset( $GLOBALS['ran_booster_repository_webhook_management_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_repository_webhook_management_capabilities'] = $previous_webhook_caps;
+			}
+		}
+	}
+
 	/**
 	 * @param list<Package>                       $plugins
 	 * @param list<Package>                       $themes
@@ -615,7 +702,8 @@ final class WebhookReadinessTest extends TestCase {
 		array $themes = array(),
 		array $credentials = array(),
 		array $webhook_profiles = array(),
-		string $callback_url = 'https://example.com/wp-json/ran-booster/v1/webhooks/gh'
+		string $callback_url = 'https://example.com/wp-json/ran-booster/v1/webhooks/gh',
+		bool $use_default_can_manage = false
 	): WebhookReadiness {
 		$plugin_repo = $this->createMock( PluginRepository::class );
 		$plugin_repo->method( 'all_deployment_plugins' )->willReturn( $plugins );
@@ -670,7 +758,7 @@ final class WebhookReadinessTest extends TestCase {
 			$theme_repo,
 			$secrets,
 			$database,
-			static fn (): bool => true,
+			$use_default_can_manage ? null : static fn (): bool => true,
 			static fn (): string => $callback_url
 		);
 	}

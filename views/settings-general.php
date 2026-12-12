@@ -170,8 +170,9 @@ foreach ( array( 'history_rows', 'history_days', 'max_download_bytes' ) as $nume
 		$numeric_baseline[] = array( 'ran_booster[preferences][' . ( 'max_download_bytes' === $numeric_key ? 'max_download_mib' : $numeric_key ) . ']', 'max_download_bytes' === $numeric_key ? $mib_value( $download_bytes ) : (string) $field( $numeric_key )['value'] );
 	}
 }
+$general_admin_url = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
 /** @param string $scope Fixed Core-owned preference group. */
-$open_scope = static function ( string $scope ) use ( $general_tokens, $general_feedback, $general_save_succeeded, $general_failed_scope, $general_save_level_error, $general_scope, $github_visibility, $field, $field_error, $general_errors, $global_failure, $mib_value, $download_bytes, $numeric_baseline, $numeric_fields ): void {
+$open_scope = static function ( string $scope ) use ( $general_admin_url, $general_tokens, $general_feedback, $general_save_succeeded, $general_failed_scope, $general_save_level_error, $general_scope, $github_visibility, $field, $field_error, $general_errors, $global_failure, $mib_value, $download_bytes, $numeric_baseline, $numeric_fields ): void {
 	$failed     = ( $general_scope === $scope && false === $general_save_succeeded ) || $general_failed_scope === $scope;
 	$is_numeric = 'numeric' === $scope;
 	$fields     = match ( $scope ) {
@@ -213,16 +214,17 @@ $open_scope = static function ( string $scope ) use ( $general_tokens, $general_
 		}
 		$notice_primary = $failed ? ( $general_feedback ?? '' ) : '';
 	}
-	$form_action = $is_numeric
-		? admin_url( 'admin.php?page=ran-booster-settings' )
-		: admin_url( 'admin.php?page=ran-booster-settings#ran-booster-general-' . $scope );
+	$settings_url = $general_admin_url . '?page=ran-booster-settings';
+	$form_action  = $is_numeric
+		? $settings_url
+		: $settings_url . '#ran-booster-general-' . $scope;
 	?>
 	<div id="ran-booster-general-<?php echo esc_attr( $scope ); ?>" data-ran-booster-general-scope="<?php echo esc_attr( $scope ); ?>"<?php echo ! empty( $general_save_succeeded ) ? ' data-ran-booster-general-saved' : ''; ?>>
 	<?php
 	if ( 'self_update_discovery' === $scope ) {
 		?>
-		<form id="ran-booster-check-core-updates" method="post" action="<?php echo esc_url( admin_url( 'admin.php?page=ran-booster-settings' ) ); ?>"><?php \RAN\Admin\Component\NonceField::print( 'ran-booster-check-core-updates' ); ?><input type="hidden" name="ran_booster[action]" value="check-core-updates"></form><?php } ?>
-	<form method="post" action="<?php echo esc_url( $form_action ); ?>" class="ran-booster-settings__general-form"<?php echo $is_numeric ? ' novalidate' : ''; ?> data-ran-booster-general-form data-ran-booster-settings-scope="<?php echo esc_attr( $scope ); ?>" data-ran-booster-confirmed="<?php echo esc_attr( $is_numeric ? '' : ( $field( $scope )['value'] && ( 'hide_github' !== $scope || $github_visibility['eligible'] ) ? '1' : '0' ) ); ?>" data-ran-booster-baseline="<?php echo esc_attr( (string) wp_json_encode( $numeric_baseline ) ); ?>" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-general-<?php echo esc_attr( $scope ); ?>-error" hx-post="<?php echo esc_url( admin_url( 'admin.php?page=ran-booster-settings' ) ); ?>" hx-target="#ran-booster-general-<?php echo esc_attr( $scope ); ?>" hx-swap="outerHTML show:none" hx-sync="this:drop" hx-request='{"timeout":30000}'>
+		<form id="ran-booster-check-core-updates" method="post" action="<?php echo esc_url( $settings_url ); ?>"><?php \RAN\Admin\Component\NonceField::print( 'ran-booster-check-core-updates' ); ?><input type="hidden" name="ran_booster[action]" value="check-core-updates"></form><?php } ?>
+	<form method="post" action="<?php echo esc_url( $form_action ); ?>" class="ran-booster-settings__general-form"<?php echo $is_numeric ? ' novalidate' : ''; ?> data-ran-booster-general-form data-ran-booster-settings-scope="<?php echo esc_attr( $scope ); ?>" data-ran-booster-confirmed="<?php echo esc_attr( $is_numeric ? '' : ( $field( $scope )['value'] && ( 'hide_github' !== $scope || $github_visibility['eligible'] ) ? '1' : '0' ) ); ?>" data-ran-booster-baseline="<?php echo esc_attr( (string) wp_json_encode( $numeric_baseline ) ); ?>" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-general-<?php echo esc_attr( $scope ); ?>-error" hx-post="<?php echo esc_url( $settings_url ); ?>" hx-target="#ran-booster-general-<?php echo esc_attr( $scope ); ?>" hx-swap="outerHTML show:none" hx-sync="this:drop" hx-request='{"timeout":30000}'>
 		<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-save-general-settings' ); ?>
 		<input type="hidden" name="ran_booster[action]" value="save-general-settings">
 		<input type="hidden" name="ran_booster[scope]" value="<?php echo esc_attr( $scope ); ?>">
@@ -290,7 +292,6 @@ $open_scope = static function ( string $scope ) use ( $general_tokens, $general_
 </div>
 	<?php if ( isset( $general_navigation ) ) { ?>
 <template data-ran-booster-general-navigation>
-		<?php $general_admin_url = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ); ?>
 		<?php foreach ( $general_navigation as $general_tab ) { ?>
 			<?php
 			if ( 'troubleshooting' === $general_tab['key'] ) {
@@ -417,7 +418,7 @@ foreach ( $source_scopes as $source_scope => list( $source_label, $source_develo
 			if ( $paused_count > 0 ) {
 				/* translators: %d: number of paused plugins or themes. */
 				$paused_label   = 'plugin' === $paused_type ? _n( '%d plugin', '%d plugins', $paused_count, 'ran-booster' ) : _n( '%d theme', '%d themes', $paused_count, 'ran-booster' );
-				$paused_parts[] = '<a href="' . esc_url( admin_url( 'admin.php?page=ran-booster-' . $paused_type . 's&attention=paused' ) ) . '">' . esc_html( sprintf( $paused_label, $paused_count ) ) . '</a>';
+				$paused_parts[] = '<a href="' . esc_url( $general_admin_url . '?page=ran-booster-' . $paused_type . 's&attention=paused' ) . '">' . esc_html( sprintf( $paused_label, $paused_count ) ) . '</a>';
 			}
 		}
 		if ( array() !== $paused_parts ) {

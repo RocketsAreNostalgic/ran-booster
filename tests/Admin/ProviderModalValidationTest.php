@@ -1,4 +1,9 @@
 <?php
+/**
+ * Rendered-view validation and authority tests for provider credential and webhook modals.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -1268,7 +1273,7 @@ final class ProviderModalValidationTest extends TestCase {
 				trim( (string) $fallback_xpath->evaluate( 'string(//*[@id="ran-booster-manual-webhook-profile-error"])' ) )
 			);
 
-			// 4. Without activate_plugins (CredentialAuthority::held() === false), both Edit secret and the shared editor mount are omitted.
+			// 4. Without activate_plugins (CredentialAuthority::held() === false), secret metadata, Edit secret, manual Save controls, and the shared editor mount are omitted.
 			$_GET                                     = array();
 			$GLOBALS['ran_booster_test_capabilities'] = array(
 				'manage_options'   => true,
@@ -1279,8 +1284,9 @@ final class ProviderModalValidationTest extends TestCase {
 			$unauth_doc->loadHTML( '<?xml encoding="utf-8" ?>' . $unauth_html, LIBXML_NOERROR | LIBXML_NOWARNING );
 			$unauth_xpath = new \DOMXPath( $unauth_doc );
 
-			self::assertSame( 'Shared org hook', trim( (string) $unauth_xpath->evaluate( 'string(//*[@data-ran-booster-repository-webhook-secret]//strong)' ) ) );
-			self::assertSame( 0.0, $unauth_xpath->evaluate( 'count(//*[@data-ran-booster-repository-webhook-secret]//a[@data-modal="webhook"])' ) );
+			self::assertSame( 0.0, $unauth_xpath->evaluate( 'count(//*[@data-ran-booster-repository-webhook-secret])' ) );
+			self::assertStringNotContainsString( 'Shared org hook', $unauth_html );
+			self::assertStringNotContainsString( 'Save webhook secret', $unauth_html );
 			self::assertSame( 0.0, $unauth_xpath->evaluate( 'count(//*[@id="ran-booster-webhook-editor"])' ) );
 		} finally {
 			$_GET = array();

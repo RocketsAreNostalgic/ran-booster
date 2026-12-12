@@ -144,7 +144,11 @@ final class InstallationFacts {
 			+ ( $this->updates?->diagnostics() ?? array() );
 	}
 
-	/** @return array<string,string> Fixed Core configuration projection; secret/path values never enter it. */
+	/**
+	 * Fixed Core configuration projection; secret and path values never enter it.
+	 *
+	 * @return array<string,string>
+	 */
 	public function core_configuration(): array {
 		$rows                 = array(
 			'RAN_BOOSTER_PROVIDER_API_VERSION'          => self::exact_integer_constant( 'RAN_BOOSTER_PROVIDER_API_VERSION', 15 ),

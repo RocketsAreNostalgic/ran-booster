@@ -1054,6 +1054,44 @@ final class GeneralPreferenceStoreTest extends TestCase {
 		self::assertSame( $before, $GLOBALS['ran_booster_general_preference_raw'] );
 	}
 
+	public function test_malformed_saved_option_preserves_valid_code_constant_projection(): void {
+		define( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS', false );
+		$GLOBALS['ran_booster_general_preference_raw'] = 'not-an-array';
+		$store    = new GeneralPreferenceStore();
+		$snapshot = $store->view_snapshot();
+
+		self::assertTrue( $snapshot['malformed'] );
+		self::assertSame( 'invalid_saved', $snapshot['fields']['hide_github']['error'] );
+		self::assertSame(
+			array(
+				'value'  => false,
+				'source' => 'code',
+				'locked' => true,
+				'error'  => null,
+			),
+			$snapshot['fields']['deployment_failure_emails']
+		);
+	}
+
+	public function test_malformed_saved_option_preserves_invalid_code_constant_error(): void {
+		define( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS', 'yes' );
+		$GLOBALS['ran_booster_general_preference_raw'] = 'not-an-array';
+		$store    = new GeneralPreferenceStore();
+		$snapshot = $store->view_snapshot();
+
+		self::assertTrue( $snapshot['malformed'] );
+		self::assertSame( 'invalid_saved', $snapshot['fields']['hide_github']['error'] );
+		self::assertSame(
+			array(
+				'value'  => true,
+				'source' => 'code',
+				'locked' => true,
+				'error'  => 'invalid_code',
+			),
+			$snapshot['fields']['deployment_failure_emails']
+		);
+	}
+
 	/** @param array<string,mixed> $value */
 	private function seed( array $value ): void {
 		$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize( $value );

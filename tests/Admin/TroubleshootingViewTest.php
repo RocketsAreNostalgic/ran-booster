@@ -5416,6 +5416,46 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'panel=diagnostics', $html );
 	}
 
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_installation_panel_renders_deployment_failure_emails_constant_from_installation_payload(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		define( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS', false );
+		$local                 = new class() extends \RAN\Troubleshooting\LocalTroubleshootingService {
+			public function __construct() {
+			}
+			#[\Override]
+			public function database_installation_status( ?string $recorded_schema_version = null ): ?array {
+				unset( $recorded_schema_version );
+				return null;
+			}
+			#[\Override]
+			public function package_inventory_status(): ?array {
+				return null;
+			}
+		};
+		$service               = new \RAN\Troubleshooting\TroubleshootingService( $local, new \RAN\RepositoryProvider\ProviderRegistry() );
+		$troubleshooting_panel = 'installation';
+		$troubleshooting       = $service->installation_payload(
+			array( 'message' => null ),
+			array(
+				'state'   => 'healthy',
+				'message' => 'Storage is ready.',
+			)
+		);
+		$core_self_update      = array();
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/troubleshooting.php';
+		$html     = (string) ob_get_clean();
+		$document = new \DOMDocument();
+		$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $document );
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//summary[@aria-label="Environment"]/following-sibling::div[@data-ran-booster-ui-disclosure-content]//dt[text()="RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS"]/following-sibling::dd/code[text()="Disabled; source=code; locked"])' )
+		);
+	}
+
 	public function test_activity_detail_renders_retained_activity_after_attempt_journal_pruning(): void {
 		require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
 		require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';

@@ -70,7 +70,9 @@ final class GeneralPreferenceStore {
 		$projection = $this->project( is_array( $state['value'] ) ? $state['value'] : array() );
 		if ( $state['exists'] && ! is_array( $state['value'] ) ) {
 			foreach ( $projection as &$field ) {
-				$field['error'] = 'invalid_saved';
+				if ( 'code' !== $field['source'] ) {
+					$field['error'] = 'invalid_saved';
+				}
 			}
 			unset( $field );
 		}

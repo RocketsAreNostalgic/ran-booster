@@ -70,10 +70,14 @@ final class TroubleshootingService {
 		);
 		$payload = $this->with_installation_context( $payload, $github );
 		unset( $payload['installation_details'][ __( 'Diagnostic Git provider', 'ran-booster' ) ] );
+		$configuration          = $facts->core_configuration();
 		$payload['environment'] = $facts->environment();
-		$payload['storage']     = $storage;
-		$recorded_schema        = function_exists( 'get_option' ) ? get_option( Database::VERSION_OPTION, '' ) : '';
-		$database_status        = $this->local->database_installation_status( is_string( $recorded_schema ) ? $recorded_schema : null );
+		if ( isset( $configuration['RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS'] ) ) {
+			$payload['environment']['RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS'] = $configuration['RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS'];
+		}
+		$payload['storage'] = $storage;
+		$recorded_schema    = function_exists( 'get_option' ) ? get_option( Database::VERSION_OPTION, '' ) : '';
+		$database_status    = $this->local->database_installation_status( is_string( $recorded_schema ) ? $recorded_schema : null );
 		if ( null !== $database_status ) {
 			$payload['database'] = $database_status;
 		}

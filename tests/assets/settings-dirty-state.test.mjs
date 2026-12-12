@@ -55,6 +55,9 @@ function harness({ enhanced = true, initialActive = null } = {}) {
 					region.form.numeric,
 					region.form.save,
 					region.form.error,
+					...(region.form.configDisclosures || []).flatMap(
+						(disclosure) => [disclosure.details, disclosure.summary]
+					),
 				]) {
 					if (element?.id === id) {
 						return element;
@@ -207,6 +210,7 @@ function harness({ enhanced = true, initialActive = null } = {}) {
 			configNotice = false,
 			legacyNotice = false,
 			uiMounted = false,
+			configDisclosureMounted = false,
 			token = 'original',
 		} = {}
 	) {
@@ -227,6 +231,15 @@ function harness({ enhanced = true, initialActive = null } = {}) {
 					return this.form.error.hidden ? null : this.form.error;
 				}
 				return null;
+			},
+			querySelectorAll(selector) {
+				if (
+					selector ===
+					'[data-ran-booster-ui-disclosure="settings-configuration"]'
+				) {
+					return this.form.configDisclosures;
+				}
+				return [];
 			},
 		};
 		const form = {
@@ -348,6 +361,78 @@ function harness({ enhanced = true, initialActive = null } = {}) {
 			scope === 'numeric'
 				? element('ran-booster-save-numeric-bottom')
 				: null;
+		const configId = `ran-booster-configuration-${scope.replaceAll('_', '-')}`;
+		const configDetails = {
+			id: configId,
+			form,
+			open: false,
+		};
+		const configSummary = {
+			...element(`${configId}-summary`),
+			contains: (node) => node === configSummary,
+		};
+		let configExpanded = false;
+		const configTrigger = configDisclosureMounted
+			? {
+					...element(''),
+					getAttribute(name) {
+						return name === 'aria-expanded'
+							? String(configExpanded)
+							: null;
+					},
+					click() {
+						configExpanded = !configExpanded;
+					},
+					contains: (node) => node === configTrigger,
+				}
+			: null;
+		const configDisclosure = {
+			form,
+			details: configDetails,
+			summary: configSummary,
+			trigger: configTrigger,
+			getAttribute(name) {
+				if (name === 'data-ran-booster-ui-disclosure') {
+					return 'settings-configuration';
+				}
+				if (name === 'data-ran-booster-configuration-id') {
+					return configId;
+				}
+				return null;
+			},
+			matches(selector) {
+				return (
+					selector ===
+					'[data-ran-booster-ui-disclosure="settings-configuration"]'
+				);
+			},
+			querySelector(selector) {
+				if (selector === '[role="button"]') {
+					return configTrigger;
+				}
+				if (selector === 'details' || selector === 'details[id]') {
+					return configDisclosureMounted ? null : configDetails;
+				}
+				if (selector === 'details > summary') {
+					return configDisclosureMounted ? null : configSummary;
+				}
+				return null;
+			},
+		};
+		configSummary.closest = (selector) =>
+			selector ===
+			'[data-ran-booster-ui-disclosure="settings-configuration"]'
+				? configDisclosure
+				: form;
+		if (configTrigger) {
+			configTrigger.closest = (selector) =>
+				selector ===
+				'[data-ran-booster-ui-disclosure="settings-configuration"]'
+					? configDisclosure
+					: form;
+		}
+		form.configDisclosure = configDisclosure;
+		form.configDisclosures = [configDisclosure];
 		const primary = {
 			textContent: failed ? 'Settings were not saved.' : '',
 		};
@@ -1971,4 +2056,118 @@ test('a timeout on a queued scope releases the queue instead of leaving it busy'
 	assert.match(t.error.textContent, /unconfirmed/i);
 	assert.match(numeric.error.textContent, /unconfirmed/i);
 	assert.equal(numeric.numeric.disabled, false);
+});
+
+test('mid-flight scoped toggle swap preserves open native Configuration constants disclosure and summary focus', () => {
+	const h = harness();
+	const notifications = h.mount(
+		h.make('deployment_failure_emails', { checked: true, confirmed: true })
+	);
+	h.doc('htmx:afterSwap', { target: { id: 'elsewhere' }, detail: {} });
+	notifications.toggle.checked = false;
+	h.doc('change', { target: notifications.toggle });
+	const xhr = start(h, notifications);
+
+	// Before the autosave response returns, the operator tabs to Configuration constants and opens it.
+	notifications.configDisclosure.details.open = true;
+	h.document.activeElement = notifications.configDisclosure.summary;
+
+	h.doc('htmx:beforeOnLoad', { detail: { xhr } });
+	// Simulate outerHTML swap replacing the region with a freshly rendered closed disclosure and dropping focus to body.
+	const next = h.replace(
+		h.make('deployment_failure_emails', {
+			checked: false,
+			confirmed: false,
+			saved: true,
+			token: 'next',
+		})
+	);
+	h.document.activeElement = h.document.body;
+	h.doc('htmx:afterSwap', { detail: { xhr } });
+
+	assert.equal(
+		next.configDisclosure.details.open,
+		true,
+		'The swapped Configuration constants disclosure stays open.'
+	);
+	assert.equal(
+		h.document.activeElement,
+		next.configDisclosure.summary,
+		'Keyboard focus returns to the replacement summary instead of stranding on body.'
+	);
+});
+
+test('mid-flight scoped toggle swap preserves open mounted Configuration constants disclosure and trigger focus', () => {
+	const h = harness();
+	const notifications = h.mount(
+		h.make('deployment_failure_emails', {
+			checked: true,
+			confirmed: true,
+			configDisclosureMounted: true,
+		})
+	);
+	h.doc('htmx:afterSwap', { target: { id: 'elsewhere' }, detail: {} });
+	notifications.toggle.checked = false;
+	h.doc('change', { target: notifications.toggle });
+	const xhr = start(h, notifications);
+
+	notifications.configDisclosure.trigger.click();
+	assert.equal(
+		notifications.configDisclosure.trigger.getAttribute('aria-expanded'),
+		'true'
+	);
+	h.document.activeElement = notifications.configDisclosure.trigger;
+
+	h.doc('htmx:beforeOnLoad', { detail: { xhr } });
+	const next = h.replace(
+		h.make('deployment_failure_emails', {
+			checked: false,
+			confirmed: false,
+			saved: true,
+			configDisclosureMounted: true,
+			token: 'next',
+		})
+	);
+	h.document.activeElement = h.document.body;
+	h.doc('htmx:afterSwap', { detail: { xhr } });
+
+	assert.equal(
+		next.configDisclosure.trigger.getAttribute('aria-expanded'),
+		'true',
+		'The mounted replacement Configuration constants disclosure re-opens.'
+	);
+	assert.equal(
+		h.document.activeElement,
+		next.configDisclosure.trigger,
+		'Keyboard focus returns to the replacement mounted disclosure trigger.'
+	);
+});
+
+test('mid-flight scoped toggle swap keeps open Configuration constants disclosure without stealing external focus', () => {
+	const h = harness();
+	const notifications = h.mount(
+		h.make('deployment_failure_emails', { checked: true, confirmed: true })
+	);
+	h.doc('htmx:afterSwap', { target: { id: 'elsewhere' }, detail: {} });
+	notifications.toggle.checked = false;
+	h.doc('change', { target: notifications.toggle });
+	const xhr = start(h, notifications);
+
+	notifications.configDisclosure.details.open = true;
+	const outside = { id: 'outside-control' };
+	h.document.activeElement = outside;
+
+	h.doc('htmx:beforeOnLoad', { detail: { xhr } });
+	const next = h.replace(
+		h.make('deployment_failure_emails', {
+			checked: false,
+			confirmed: false,
+			saved: true,
+			token: 'next',
+		})
+	);
+	h.doc('htmx:afterSwap', { detail: { xhr } });
+
+	assert.equal(next.configDisclosure.details.open, true);
+	assert.equal(h.document.activeElement, outside);
 });

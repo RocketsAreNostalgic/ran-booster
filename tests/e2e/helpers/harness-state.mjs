@@ -1,0 +1,799 @@
+/**
+ * Lossless option snapshot/restore, scoped Activity cleanup, and verified
+ * harness-owned Secure Storage lifecycle helpers for Playwright E2E journeys.
+ *
+ * Security invariants:
+ * - Destructive Secure Storage setup/teardown is strictly gated to
+ *   `isHarnessOwnedSite(runtime)` (`mode === 'self-bootstrap' && harnessOwned === true && dbOwned === true`),
+ *   verifies the disposable-site marker and `scratchDir` containment, refuses
+ *   when pre-existing encryption keys or path constants exist, and removes only
+ *   storage leaves proven to have been created during the test run.
+ * - Option snapshots use lossless `base64_encode(serialize(...))` restored with
+ *   `unserialize(base64_decode(..., true), ['allowed_classes' => false])`.
+ * - Never prints or logs secret material or raw filesystem paths.
+ */
+
+import { expect } from '@playwright/test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { wpEval } from './session.mjs';
+import { isHarnessOwnedSite } from './wp-env.mjs';
+
+const DISPOSABLE_MARKER = '.ran-booster-disposable-test-site';
+const DISPOSABLE_MARKER_CONTENT = 'RAN Booster disposable test site';
+
+function isCaseInsensitivePlatform() {
+	return process.platform === 'darwin' || process.platform === 'win32';
+}
+
+function lstatIfExists(filePath) {
+	try {
+		return fs.lstatSync(filePath);
+	} catch (error) {
+		if (error && error.code === 'ENOENT') {
+			return null;
+		}
+		throw error;
+	}
+}
+
+function realpathNative(targetPath) {
+	if (typeof fs.realpathSync?.native === 'function') {
+		return fs.realpathSync.native(targetPath);
+	}
+	return fs.realpathSync(targetPath);
+}
+
+function normalizeForComparison(targetPath) {
+	return isCaseInsensitivePlatform() ? targetPath.toLowerCase() : targetPath;
+}
+
+function isSamePath(left, right) {
+	return normalizeForComparison(left) === normalizeForComparison(right);
+}
+
+function isStrictlyWithin(candidate, container) {
+	const normCandidate = normalizeForComparison(candidate);
+	const normContainer = normalizeForComparison(container);
+	const rel = path.relative(normContainer, normCandidate);
+	return (
+		rel !== '' &&
+		rel !== '..' &&
+		!rel.startsWith(`..${path.sep}`) &&
+		!path.isAbsolute(rel)
+	);
+}
+
+function assertNoSymlinkAlongPath(targetPath, label) {
+	let cursor = path.resolve(targetPath);
+	for (;;) {
+		const stat = lstatIfExists(cursor);
+		if (!stat) {
+			throw new Error(`Refusing ${label}: path component is missing.`);
+		}
+		if (stat.isSymbolicLink()) {
+			throw new Error(`Refusing ${label}: symlink detected in path.`);
+		}
+		const parent = path.dirname(cursor);
+		if (parent === cursor) {
+			return;
+		}
+		cursor = parent;
+	}
+}
+
+function assertNoSymlinkUpToCanonicalRoot(targetPath, canonicalRoot, label) {
+	let cursor = path.resolve(targetPath);
+	for (;;) {
+		const stat = lstatIfExists(cursor);
+		if (stat) {
+			if (stat.isSymbolicLink()) {
+				throw new Error(
+					`Refusing ${label}: symlink detected in target path.`
+				);
+			}
+			if (isSamePath(cursor, canonicalRoot)) {
+				return;
+			}
+		}
+		const parent = path.dirname(cursor);
+		if (parent === cursor) {
+			throw new Error(
+				`Refusing ${label}: path does not descend from verified root.`
+			);
+		}
+		cursor = parent;
+	}
+}
+
+/**
+ * Execute independent teardown rollback steps in isolation so a failure in one
+ * step never skips subsequent rollback steps and never hides errors.
+ *
+ * @param {Array<[string, () => void]>} steps Named synchronous teardown callbacks.
+ */
+export function runTeardownSteps(steps) {
+	const failures = [];
+	for (const [label, step] of steps) {
+		try {
+			step();
+		} catch (error) {
+			failures.push({ label, error });
+		}
+	}
+	if (failures.length === 1) {
+		throw failures[0].error;
+	}
+	if (failures.length > 1) {
+		const summary = failures
+			.map(
+				({ label, error }) =>
+					`${label}: ${error instanceof Error ? error.message : String(error)}`
+			)
+			.join('; ');
+		throw new AggregateError(
+			failures.map(({ error }) => error),
+			`Multiple teardown rollback steps failed (${failures.length}): ${summary}`
+		);
+	}
+}
+
+/**
+ * Populate a secret input without passing the raw secret string through
+ * Playwright's `locator.fill()` action call log (which prints raw fill values
+ * on timeout or action failure).
+ *
+ * @param {import('@playwright/test').Locator} locator           Target secret input locator.
+ * @param {string}                             secretValue       Synthetic secret value to set.
+ * @param {Object}                             [options]         Optional action timeout override.
+ * @param {number}                             [options.timeout] Timeout in milliseconds for visibility, editability, and evaluation checks.
+ * @return {Promise<void>} Resolves once the input value and events have been dispatched.
+ */
+export async function fillSecretInput(locator, secretValue, { timeout } = {}) {
+	const actionOptions = timeout === undefined ? {} : { timeout };
+	await locator.waitFor({ state: 'visible', ...actionOptions });
+	await expect(locator).toBeEditable(actionOptions);
+	await locator.evaluate(
+		(element, value) => {
+			const InputCtor =
+				element.ownerDocument?.defaultView?.HTMLInputElement ||
+				window.HTMLInputElement;
+			if (!InputCtor || !(element instanceof InputCtor)) {
+				throw new TypeError(
+					'Expected an HTMLInputElement for secret input.'
+				);
+			}
+			const setter = Object.getOwnPropertyDescriptor(
+				InputCtor.prototype,
+				'value'
+			)?.set;
+			if (setter) {
+				setter.call(element, value);
+			} else {
+				element.value = value;
+			}
+			element.dispatchEvent(new Event('input', { bubbles: true }));
+			element.dispatchEvent(new Event('change', { bubbles: true }));
+		},
+		secretValue,
+		actionOptions
+	);
+}
+
+/**
+ * Assert that a secret input is uniquely present, visible, and empty using
+ * browser-side DOM evaluation returning only a closed status code so a
+ * prefilled credential value or element HTML preview can never appear in
+ * Playwright timeout or assertion output.
+ *
+ * @param {import('@playwright/test').Page} page              Active Playwright page.
+ * @param {string}                          selector          CSS selector uniquely identifying the target secret `<input>`.
+ * @param {Object}                          [options]         Optional timeout override.
+ * @param {number}                          [options.timeout] Timeout in milliseconds for polling.
+ * @return {Promise<void>} Resolves once the input is uniquely present, visible, and empty.
+ */
+export async function assertSecretInputEmpty(page, selector, { timeout } = {}) {
+	if (typeof selector !== 'string' || selector.trim() === '') {
+		throw new TypeError(
+			'assertSecretInputEmpty requires a non-empty CSS selector.'
+		);
+	}
+	const pollOptions = timeout === undefined ? {} : { timeout };
+	await expect
+		.poll(
+			() =>
+				page.evaluate((cssSelector) => {
+					const matches = Array.from(
+						document.querySelectorAll(cssSelector)
+					);
+					if (matches.length === 0) {
+						return 'missing';
+					}
+					if (matches.length > 1) {
+						return 'ambiguous';
+					}
+					const element = matches[0];
+					const view =
+						element.ownerDocument?.defaultView || globalThis;
+					const InputCtor =
+						view?.HTMLInputElement || globalThis.HTMLInputElement;
+					if (!InputCtor || !(element instanceof InputCtor)) {
+						return 'not_input';
+					}
+					if (
+						element.type === 'hidden' ||
+						element.hidden ||
+						(typeof element.closest === 'function' &&
+							element.closest('[hidden]') !== null)
+					) {
+						return 'hidden';
+					}
+					if (
+						typeof element.checkVisibility === 'function' &&
+						!element.checkVisibility({
+							checkOpacity: true,
+							checkVisibilityCSS: true,
+						})
+					) {
+						return 'hidden';
+					}
+					const style =
+						typeof view?.getComputedStyle === 'function'
+							? view.getComputedStyle(element)
+							: null;
+					if (
+						style &&
+						(style.display === 'none' ||
+							style.visibility === 'hidden' ||
+							style.visibility === 'collapse' ||
+							Number.parseFloat(style.opacity) === 0)
+					) {
+						return 'hidden';
+					}
+					const rect =
+						typeof element.getBoundingClientRect === 'function'
+							? element.getBoundingClientRect()
+							: null;
+					const clientRects =
+						typeof element.getClientRects === 'function'
+							? element.getClientRects()
+							: null;
+					const hasBox = Boolean(
+						rect &&
+						rect.width > 0 &&
+						rect.height > 0 &&
+						(!clientRects || clientRects.length > 0)
+					);
+					const isFixed = Boolean(
+						style && style.position === 'fixed'
+					);
+					if (
+						!hasBox ||
+						(!isFixed && element.offsetParent === null)
+					) {
+						return 'hidden';
+					}
+					const attrValue =
+						typeof element.getAttribute === 'function'
+							? element.getAttribute('value')
+							: null;
+					return element.value === '' && (attrValue ?? '') === ''
+						? 'empty'
+						: 'non_empty';
+				}, selector),
+			{
+				message:
+					'Expected secret input to be uniquely present, visible, and empty (value never printed).',
+				...pollOptions,
+			}
+		)
+		.toBe('empty');
+}
+
+/**
+ * Capture lossless base64-serialized snapshots of WordPress options before mutation.
+ *
+ * @param {string[]} optionNames Option names to snapshot.
+ * @return {Object<string, { exists: boolean, serializedBase64: string | null }>} Snapshot map keyed by option name.
+ */
+export function snapshotOptions(optionNames) {
+	return JSON.parse(
+		wpEval(
+			`
+			$names    = json_decode( (string) getenv( 'E2E_STATE_OPTIONS' ), true );
+			$sentinel = new stdClass();
+			$result   = array();
+			foreach ( is_array( $names ) ? $names : array() as $name ) {
+				if ( ! is_string( $name ) || '' === $name ) {
+					continue;
+				}
+				$existing        = get_option( $name, $sentinel );
+				$exists          = ( $existing !== $sentinel );
+				$result[ $name ] = array(
+					'exists'           => $exists,
+					'serializedBase64' => $exists ? base64_encode( serialize( $existing ) ) : null,
+				);
+			}
+			echo wp_json_encode( $result );
+			`,
+			{ E2E_STATE_OPTIONS: JSON.stringify(optionNames) }
+		)
+	);
+}
+
+/**
+ * Losslessly restore WordPress options captured by `snapshotOptions`.
+ *
+ * @param {Object<string, { exists: boolean, serializedBase64: string | null }> | null} snapshots Snapshot map.
+ */
+export function restoreOptions(snapshots) {
+	if (!snapshots || typeof snapshots !== 'object') {
+		return;
+	}
+	wpEval(
+		`
+		$snapshots = json_decode( (string) getenv( 'E2E_STATE_OPTION_SNAPSHOTS' ), true );
+		if ( ! is_array( $snapshots ) ) {
+			return;
+		}
+		foreach ( $snapshots as $name => $entry ) {
+			if ( ! is_string( $name ) || '' === $name || ! is_array( $entry ) ) {
+				continue;
+			}
+			if ( ! empty( $entry['exists'] ) ) {
+				$encoded = is_string( $entry['serializedBase64'] ?? null ) ? $entry['serializedBase64'] : '';
+				$raw     = base64_decode( $encoded, true );
+				if ( false === $raw ) {
+					throw new RuntimeException( 'Failed to decode snapshotted option payload: ' . $name );
+				}
+				$value = unserialize( $raw, array( 'allowed_classes' => false ) );
+				if ( false === $value && 'b:0;' !== $raw ) {
+					throw new RuntimeException( 'Failed to unserialize snapshotted option payload: ' . $name );
+				}
+				update_option( $name, $value, false );
+			} else {
+				delete_option( $name );
+			}
+		}
+		`,
+		{ E2E_STATE_OPTION_SNAPSHOTS: JSON.stringify(snapshots) }
+	);
+}
+
+/**
+ * Read the current maximum Activity journal row ID so teardown deletes only
+ * rows created by the active journey.
+ *
+ * @return {number} Current max Activity row ID, or 0 when the table is absent.
+ */
+export function readMaxActivityId() {
+	return Number.parseInt(
+		wpEval(`
+			global $wpdb;
+			$activity_table = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
+			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $activity_table ) ) !== $activity_table ) {
+				echo '0';
+				return;
+			}
+			echo (string) (int) $wpdb->get_var( "SELECT COALESCE(MAX(id), 0) FROM {$activity_table}" );
+		`),
+		10
+	);
+}
+
+/**
+ * Delete Activity rows created after `minActivityId` matching an exact Core
+ * operation code (and optional subject identity).
+ *
+ * @param {number}      minActivityId  Exclusive lower bound row ID.
+ * @param {string}      operation      Exact Activity operation name.
+ * @param {string|null} [subject=null] Optional exact subject_identity filter.
+ */
+export function cleanupActivityRows(minActivityId, operation, subject = null) {
+	wpEval(
+		`
+		global $wpdb;
+		$activity_table = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
+		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $activity_table ) ) !== $activity_table ) {
+			return;
+		}
+		$min_id    = (int) getenv( 'E2E_STATE_MIN_ACTIVITY_ID' );
+		$operation = (string) getenv( 'E2E_STATE_OPERATION' );
+		$subject   = (string) getenv( 'E2E_STATE_SUBJECT' );
+		if ( '' === $operation ) {
+			throw new RuntimeException( 'Refusing unfiltered Activity cleanup without an explicit operation.' );
+		}
+		if ( '' !== $subject ) {
+			$wpdb->query(
+				$wpdb->prepare(
+					"DELETE FROM {$activity_table} WHERE id > %d AND operation = %s AND subject_identity = %s",
+					$min_id,
+					$operation,
+					$subject
+				)
+			);
+			return;
+		}
+		$wpdb->query(
+			$wpdb->prepare(
+				"DELETE FROM {$activity_table} WHERE id > %d AND operation = %s",
+				$min_id,
+				$operation
+			)
+		);
+		`,
+		{
+			E2E_STATE_MIN_ACTIVITY_ID: String(minActivityId),
+			E2E_STATE_OPERATION: operation,
+			E2E_STATE_SUBJECT: subject || '',
+		}
+	);
+}
+
+/**
+ * Verify zero pre-existing Secure Storage state on a harness-owned site and
+ * back up `wp-config.php` before any storage provisioning mutation.
+ *
+ * @param {Object} runtime Runtime descriptor from `readRuntimeState()`.
+ * @param {string} prefix  Safe filename prefix for the `wp-config.php` backup.
+ * @return {{ wpConfigPath: string, wpConfigBackup: string, scratchDir: string, baseExisted: boolean, preExistingEntries: string[] }} Teardown snapshot.
+ */
+export function prepareCleanHarnessStorage(runtime, prefix) {
+	if (!isHarnessOwnedSite(runtime)) {
+		throw new Error(
+			'Refusing destructive Secure Storage mutation outside a fresh harness-owned self-bootstrapped site.'
+		);
+	}
+	if (!/^[a-z0-9-]+$/i.test(prefix)) {
+		throw new Error(`Invalid backup prefix: ${prefix}`);
+	}
+
+	const preState = JSON.parse(
+		wpEval(
+			`
+			$site_root    = realpath( ABSPATH );
+			$scratch_root = realpath( (string) getenv( 'E2E_STATE_SCRATCH_DIR' ) );
+			$marker       = false !== $site_root ? $site_root . '/.ran-booster-disposable-test-site' : '';
+			if ( false === $site_root || false === $scratch_root
+				|| ! str_starts_with( $site_root, $scratch_root . DIRECTORY_SEPARATOR )
+				|| '' === $marker || ! is_file( $marker ) || is_link( $marker )
+				|| 'RAN Booster disposable test site' !== trim( (string) file_get_contents( $marker ) ) ) {
+				throw new RuntimeException( 'Refusing Secure Storage setup outside a verified harness-owned site.' );
+			}
+			if ( defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ) || defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' ) ) {
+				throw new RuntimeException( 'Refusing Secure Storage setup: encrypted secrets path constant is already configured.' );
+			}
+			if ( false !== get_option( 'ran_booster_secrets_key_v1', false )
+				|| null !== ( new RAN\\Secrets\\SiteKeyStore() )->load( false ) ) {
+				throw new RuntimeException( 'Refusing Secure Storage setup: pre-existing encryption key detected.' );
+			}
+			$base = dirname( $site_root ) . '/.ran-booster';
+			$base_existed = is_dir( $base ) && ! is_link( $base );
+			$pre_entries  = array();
+			if ( $base_existed ) {
+				foreach ( scandir( $base ) ?: array() as $entry ) {
+					if ( '.' !== $entry && '..' !== $entry ) {
+						$pre_entries[] = $entry;
+					}
+				}
+			}
+			echo wp_json_encode( array(
+				'baseExisted'        => $base_existed,
+				'preExistingEntries' => $pre_entries,
+			) );
+			`,
+			{ E2E_STATE_SCRATCH_DIR: runtime.scratchDir }
+		)
+	);
+
+	const wpConfigPath = path.join(runtime.wpPath, 'wp-config.php');
+	const wpConfigBackup = path.join(
+		runtime.scratchDir,
+		`${prefix}-wp-config.backup.php`
+	);
+	fs.copyFileSync(wpConfigPath, wpConfigBackup);
+
+	return {
+		wpPath: runtime.wpPath,
+		wpConfigPath,
+		wpConfigBackup,
+		scratchDir: runtime.scratchDir,
+		baseExisted: Boolean(preState.baseExisted),
+		preExistingEntries: Array.isArray(preState.preExistingEntries)
+			? preState.preExistingEntries
+			: [],
+	};
+}
+
+/**
+ * Independently verify harness-owned scratch containment, non-symlink canonical
+ * paths, and the disposable-site marker before restoring `wp-config.php` from
+ * its backup and removing the backup file.
+ *
+ * Never logs raw filesystem paths in thrown error messages.
+ *
+ * @param {{ wpPath?: string, wpConfigPath: string, wpConfigBackup: string, scratchDir: string }} snapshot Teardown snapshot.
+ */
+export function restoreVerifiedWpConfigBackup(snapshot) {
+	if (
+		!snapshot ||
+		typeof snapshot.scratchDir !== 'string' ||
+		!snapshot.scratchDir ||
+		typeof snapshot.wpConfigPath !== 'string' ||
+		!snapshot.wpConfigPath ||
+		typeof snapshot.wpConfigBackup !== 'string' ||
+		!snapshot.wpConfigBackup
+	) {
+		throw new Error(
+			'Refusing wp-config.php restore: missing required snapshot paths.'
+		);
+	}
+
+	const resolvedScratchDir = path.resolve(snapshot.scratchDir);
+	const scratchStat = lstatIfExists(resolvedScratchDir);
+	if (
+		!scratchStat ||
+		scratchStat.isSymbolicLink() ||
+		!scratchStat.isDirectory()
+	) {
+		throw new Error(
+			'Refusing wp-config.php restore: scratch directory is missing, symlinked, or not a directory.'
+		);
+	}
+	assertNoSymlinkAlongPath(
+		resolvedScratchDir,
+		'wp-config.php restore scratch directory'
+	);
+	const canonicalScratchDir = realpathNative(resolvedScratchDir);
+	if (
+		!isSamePath(canonicalScratchDir, resolvedScratchDir) ||
+		fs.realpathSync(resolvedScratchDir) !== resolvedScratchDir
+	) {
+		throw new Error(
+			'Refusing wp-config.php restore: scratch directory path is not canonical or traverses a symlink.'
+		);
+	}
+
+	const resolvedWpConfig = path.resolve(snapshot.wpConfigPath);
+	const resolvedSiteRoot = path.resolve(
+		typeof snapshot.wpPath === 'string' && snapshot.wpPath
+			? snapshot.wpPath
+			: path.dirname(resolvedWpConfig)
+	);
+	const siteRootStat = lstatIfExists(resolvedSiteRoot);
+	if (
+		!siteRootStat ||
+		siteRootStat.isSymbolicLink() ||
+		!siteRootStat.isDirectory()
+	) {
+		throw new Error(
+			'Refusing wp-config.php restore: site root is missing, symlinked, or not a directory.'
+		);
+	}
+	const canonicalSiteRoot = realpathNative(resolvedSiteRoot);
+	if (!isStrictlyWithin(canonicalSiteRoot, canonicalScratchDir)) {
+		throw new Error(
+			'Refusing wp-config.php restore: site root escapes verified scratch directory.'
+		);
+	}
+	assertNoSymlinkUpToCanonicalRoot(
+		resolvedSiteRoot,
+		canonicalScratchDir,
+		'wp-config.php restore site root'
+	);
+
+	const markerPath = path.join(canonicalSiteRoot, DISPOSABLE_MARKER);
+	const markerStat = lstatIfExists(markerPath);
+	if (!markerStat || markerStat.isSymbolicLink() || !markerStat.isFile()) {
+		throw new Error(
+			'Refusing wp-config.php restore: disposable-site marker is missing, symlinked, or not a regular file.'
+		);
+	}
+	const canonicalMarkerPath = realpathNative(markerPath);
+	if (
+		!isSamePath(canonicalMarkerPath, markerPath) ||
+		!isStrictlyWithin(canonicalMarkerPath, canonicalSiteRoot)
+	) {
+		throw new Error(
+			'Refusing wp-config.php restore: disposable-site marker path escaped verified site root.'
+		);
+	}
+	const markerContent = fs.readFileSync(canonicalMarkerPath, 'utf8').trim();
+	if (markerContent !== DISPOSABLE_MARKER_CONTENT) {
+		throw new Error(
+			'Refusing wp-config.php restore: disposable-site marker content is invalid.'
+		);
+	}
+
+	if (path.basename(resolvedWpConfig) !== 'wp-config.php') {
+		throw new Error(
+			'Refusing wp-config.php restore: target filename must be wp-config.php.'
+		);
+	}
+	const resolvedConfigParent = path.dirname(resolvedWpConfig);
+	const configParentStat = lstatIfExists(resolvedConfigParent);
+	if (
+		!configParentStat ||
+		configParentStat.isSymbolicLink() ||
+		!configParentStat.isDirectory()
+	) {
+		throw new Error(
+			'Refusing wp-config.php restore: target parent directory is missing, symlinked, or not a directory.'
+		);
+	}
+	const canonicalConfigParent = realpathNative(resolvedConfigParent);
+	if (!isSamePath(canonicalConfigParent, canonicalSiteRoot)) {
+		throw new Error(
+			'Refusing wp-config.php restore: target wp-config.php is outside verified site root.'
+		);
+	}
+	assertNoSymlinkUpToCanonicalRoot(
+		resolvedConfigParent,
+		canonicalScratchDir,
+		'wp-config.php restore target parent'
+	);
+	const targetStat = lstatIfExists(resolvedWpConfig);
+	if (targetStat) {
+		if (targetStat.isSymbolicLink() || !targetStat.isFile()) {
+			throw new Error(
+				'Refusing wp-config.php restore: target wp-config.php is a symlink or non-regular file.'
+			);
+		}
+		if (targetStat.nlink !== 1) {
+			throw new Error(
+				'Refusing wp-config.php restore: target wp-config.php is hard-linked.'
+			);
+		}
+		const canonicalExistingTarget = realpathNative(resolvedWpConfig);
+		if (
+			!isSamePath(
+				canonicalExistingTarget,
+				path.join(canonicalSiteRoot, 'wp-config.php')
+			)
+		) {
+			throw new Error(
+				'Refusing wp-config.php restore: target wp-config.php canonical path escaped verified site root.'
+			);
+		}
+	}
+	const canonicalTarget = path.join(canonicalSiteRoot, 'wp-config.php');
+
+	const resolvedBackup = path.resolve(snapshot.wpConfigBackup);
+	const backupStat = lstatIfExists(resolvedBackup);
+	if (!backupStat || backupStat.isSymbolicLink() || !backupStat.isFile()) {
+		throw new Error(
+			'Refusing wp-config.php restore: backup file is missing, symlinked, or not a regular file.'
+		);
+	}
+	const canonicalBackup = realpathNative(resolvedBackup);
+	if (!isStrictlyWithin(canonicalBackup, canonicalScratchDir)) {
+		throw new Error(
+			'Refusing wp-config.php restore: backup file escapes verified scratch directory.'
+		);
+	}
+	assertNoSymlinkUpToCanonicalRoot(
+		resolvedBackup,
+		canonicalScratchDir,
+		'wp-config.php restore backup'
+	);
+	if (
+		isSamePath(canonicalBackup, canonicalTarget) ||
+		(targetStat &&
+			backupStat.dev === targetStat.dev &&
+			backupStat.ino === targetStat.ino)
+	) {
+		throw new Error(
+			'Refusing wp-config.php restore: backup file must not be the same file as target wp-config.php.'
+		);
+	}
+	if (backupStat.nlink !== 1) {
+		throw new Error(
+			'Refusing wp-config.php restore: backup file is hard-linked.'
+		);
+	}
+
+	fs.copyFileSync(canonicalBackup, canonicalTarget);
+	fs.rmSync(canonicalBackup, { force: true });
+}
+
+/**
+ * Remove only a storage leaf proven to have been created inside the owned
+ * `scratchDir` during the test run, clear the site encryption key option, and
+ * restore the backed-up `wp-config.php`.
+ *
+ * @param {{ wpPath?: string, wpConfigPath: string, wpConfigBackup: string, scratchDir: string, baseExisted: boolean, preExistingEntries: string[] } | null} snapshot Teardown snapshot from `prepareCleanHarnessStorage`.
+ */
+export function restoreHarnessStorage(snapshot) {
+	if (!snapshot) {
+		return;
+	}
+
+	runTeardownSteps([
+		[
+			'php-storage-leaf-rollback',
+			() => {
+				wpEval(
+					`
+					$site_root    = realpath( ABSPATH );
+					$scratch_root = realpath( (string) getenv( 'E2E_STATE_SCRATCH_DIR' ) );
+					$marker       = false !== $site_root ? $site_root . '/.ran-booster-disposable-test-site' : '';
+					if ( false === $site_root || false === $scratch_root
+						|| ! str_starts_with( $site_root, $scratch_root . DIRECTORY_SEPARATOR )
+						|| '' === $marker || ! is_file( $marker ) || is_link( $marker )
+						|| 'RAN Booster disposable test site' !== trim( (string) file_get_contents( $marker ) ) ) {
+						throw new RuntimeException( 'Refusing to clean Secure Storage state outside a verified harness-owned site.' );
+					}
+					delete_option( 'ran_booster_secrets_key_v1' );
+					$pre_entries  = json_decode( (string) getenv( 'E2E_STATE_PRE_ENTRIES' ), true );
+					$pre_entries  = is_array( $pre_entries ) ? $pre_entries : array();
+					$base_existed = '1' === (string) getenv( 'E2E_STATE_BASE_EXISTED' );
+					$configured   = defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' )
+						? constant( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' )
+						: ( defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' )
+							? rtrim( (string) constant( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ), '/' ) . '/ran-booster-store.json'
+							: '' );
+					if ( is_string( $configured ) && '' !== $configured ) {
+						$leaf      = dirname( $configured );
+						$leaf_name = basename( $leaf );
+						$base      = dirname( $leaf );
+						$parent    = dirname( $site_root );
+						$real_leaf = realpath( $leaf );
+						if ( false !== $real_leaf && '.ran-booster' === basename( $base )
+							&& $base === $parent . '/.ran-booster'
+							&& str_starts_with( $real_leaf, $base . DIRECTORY_SEPARATOR )
+							&& str_starts_with( $real_leaf, $scratch_root . DIRECTORY_SEPARATOR )
+							&& ! is_link( $leaf )
+							&& ! in_array( $leaf_name, $pre_entries, true ) ) {
+							foreach ( glob( $real_leaf . '/{,.}[!.,!..]*', GLOB_BRACE ) ?: array() as $entry ) {
+								if ( is_file( $entry ) || is_link( $entry ) ) {
+									unlink( $entry );
+								}
+							}
+							rmdir( $real_leaf );
+							if ( ! $base_existed && is_dir( $base ) && ! is_link( $base ) ) {
+								$remaining = array_diff( scandir( $base ) ?: array(), array( '.', '..' ) );
+								if ( array() === $remaining ) {
+									rmdir( $base );
+								}
+							}
+						}
+					}
+					`,
+					{
+						E2E_STATE_SCRATCH_DIR: snapshot.scratchDir,
+						E2E_STATE_BASE_EXISTED: snapshot.baseExisted
+							? '1'
+							: '0',
+						E2E_STATE_PRE_ENTRIES: JSON.stringify(
+							snapshot.preExistingEntries
+						),
+					}
+				);
+			},
+		],
+		[
+			'wp-config-restore',
+			() => {
+				restoreVerifiedWpConfigBackup(snapshot);
+			},
+		],
+	]);
+}
+
+/**
+ * Wait two animation frames so emulated media changes (e.g. `forcedColors: 'active'`)
+ * settle computed styles before layout or Axe checks run.
+ *
+ * @param {import('@playwright/test').Page} page Active Playwright page.
+ * @return {Promise<void>} Resolves after two animation frames.
+ */
+export async function waitForPaintSettle(page) {
+	await page.evaluate(
+		() =>
+			new Promise((resolve) =>
+				window.requestAnimationFrame(() =>
+					window.requestAnimationFrame(resolve)
+				)
+			)
+	);
+}

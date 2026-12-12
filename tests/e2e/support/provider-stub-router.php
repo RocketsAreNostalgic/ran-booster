@@ -2,9 +2,9 @@
 /**
  * Deterministic loopback HTTP provider stub for Playwright E2E journeys.
  *
- * Serves GitHub JSON metadata and release/branch ZIP fixtures described by the
- * manifest file at RAN_E2E_STUB_MANIFEST, and appends strictly sanitized
- * request metadata (timestamp, method, allowlisted endpoint, allowlisted
+ * Serves GitHub JSON metadata (including `/user` credential validation) and
+ * release/branch ZIP fixtures described by the manifest file at
+ * RAN_E2E_STUB_MANIFEST, and appends strictly sanitized request metadata (timestamp, method, allowlisted endpoint, allowlisted
  * manifest fixture identifier, has_auth_header boolean, status) to
  * RAN_E2E_STUB_LOG. Never records raw paths, query strings, tokens, secrets,
  * cookies, or Authorization header values.
@@ -160,6 +160,27 @@ return ( static function (): bool {
 	$raw_downloads = is_array( $manifest['raw_downloads'] ?? null ) ? $manifest['raw_downloads'] : array();
 	if ( isset( $raw_downloads[ $path ] ) && is_string( $raw_downloads[ $path ] ) ) {
 		return $send_binary( $raw_downloads[ $path ], 'application/zip', 'raw_download', basename( $raw_downloads[ $path ] ) );
+	}
+
+	if ( '/user' === $path ) {
+		if ( ! $has_auth_header ) {
+			return $send_json( 401, array( 'message' => 'Requires authentication' ), 'user_unauthenticated' );
+		}
+		$user = is_array( $manifest['user'] ?? null ) ? $manifest['user'] : null;
+		if ( null === $user ) {
+			return $send_json( 401, array( 'message' => 'Bad credentials' ), 'user_not_configured' );
+		}
+		$status     = is_int( $user['status'] ?? null ) ? $user['status'] : 200;
+		$fixture_id = is_string( $user['fixture'] ?? null ) && '' !== $user['fixture'] ? $user['fixture'] : 'user';
+		if ( is_string( $user['token_expiration'] ?? null ) && '' !== $user['token_expiration'] ) {
+			header( 'github-authentication-token-expiration: ' . $user['token_expiration'] );
+		}
+		$payload = is_array( $user['payload'] ?? null )
+			? $user['payload']
+			: array(
+				'login' => is_string( $user['login'] ?? null ) && '' !== $user['login'] ? $user['login'] : 'e2e-bot',
+			);
+		return $send_json( $status, $payload, 'user', $fixture_id );
 	}
 
 	$repositories = is_array( $manifest['repositories'] ?? null ) ? $manifest['repositories'] : array();

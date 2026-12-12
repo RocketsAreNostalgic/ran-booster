@@ -64,6 +64,63 @@ class ProviderProfileAdminController {
 		return $errors;
 	}
 
+	/**
+	 * Whether a candidate URL string embeds authority userinfo (`user`, `pass`, or `@` before path/query/fragment).
+	 *
+	 * @internal Shared between controller validation, native error drafts, and profile projections.
+	 */
+	public static function url_has_credentials( string $value ): bool {
+		$trimmed = trim( $value );
+		if ( '' === $trimmed ) {
+			return false;
+		}
+		if ( 1 === preg_match( '/\A[a-z][a-z0-9+.-]*:\/\/[^\/?#]*@/i', $trimmed )
+			|| 1 === preg_match( '/\A\/\/[^\/?#]*@/', $trimmed ) ) {
+			return true;
+		}
+		$parts = wp_parse_url( $trimmed );
+
+		return is_array( $parts ) && ( array_key_exists( 'user', $parts ) || array_key_exists( 'pass', $parts ) );
+	}
+
+	/**
+	 * Validate a non-empty HTTP(S) credential field URL without percent-stripping sanitize_text_field().
+	 *
+	 * @internal
+	 */
+	public static function is_valid_credential_url( string $value ): bool {
+		if ( '' === $value
+			|| 1 !== preg_match( '//u', $value )
+			|| 1 === preg_match( '/[\x00-\x1F\x7F\s]/', $value )
+			|| self::url_has_credentials( $value ) ) {
+			return false;
+		}
+		$parts = wp_parse_url( $value );
+
+		return false !== filter_var( $value, FILTER_VALIDATE_URL )
+			&& is_array( $parts )
+			&& in_array( strtolower( (string) ( $parts['scheme'] ?? '' ) ), array( 'http', 'https' ), true )
+			&& '' !== (string) ( $parts['host'] ?? '' );
+	}
+
+	/**
+	 * Sanitize a submitted credential URL for native error-draft echo without stripping percent-escapes
+	 * and while suppressing any credential-bearing or control-character-bearing input.
+	 *
+	 * @internal
+	 */
+	public static function sanitize_draft_url_field( string $value ): string {
+		$trimmed = trim( $value, ' ' );
+		if ( '' === $trimmed
+			|| 1 !== preg_match( '//u', $trimmed )
+			|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $trimmed )
+			|| self::url_has_credentials( $trimmed ) ) {
+			return '';
+		}
+
+		return $trimmed;
+	}
+
 	/** @return array{kind: string, id: string}|null */
 	public static function take_pending_confirm( string $provider ): ?array {
 		$pending = self::$pending_confirm[ $provider ] ?? null;
@@ -496,8 +553,12 @@ class ProviderProfileAdminController {
 			: array();
 		$configuration           = array();
 		foreach ( $kind_metadata->fields as $field ) {
-			$value                        = $submitted_configuration[ $field->key ] ?? '';
-			$configuration[ $field->key ] = is_string( $value ) ? sanitize_text_field( $value ) : '';
+			$value = $submitted_configuration[ $field->key ] ?? '';
+			if ( 'url' === $field->type ) {
+				$configuration[ $field->key ] = is_string( $value ) ? trim( $value, ' ' ) : '';
+			} else {
+				$configuration[ $field->key ] = is_string( $value ) ? sanitize_text_field( $value ) : '';
+			}
 			if ( $field->required && '' === trim( $configuration[ $field->key ] ) ) {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 				throw new CredentialRequestException( __( 'Complete every required credential field.', 'ran-booster' ), field: 'configuration.' . $field->key );
@@ -506,15 +567,9 @@ class ProviderProfileAdminController {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 				throw new CredentialRequestException( __( 'Enter a valid account email address.', 'ran-booster' ), field: 'configuration.' . $field->key );
 			}
-			if ( 'url' === $field->type && '' !== $configuration[ $field->key ] ) {
-				$url_parts = wp_parse_url( $configuration[ $field->key ] );
-				if ( false === filter_var( $configuration[ $field->key ], FILTER_VALIDATE_URL )
-					|| ! is_array( $url_parts )
-					|| ! in_array( strtolower( (string) ( $url_parts['scheme'] ?? '' ) ), array( 'http', 'https' ), true )
-					|| '' === ( $url_parts['host'] ?? '' ) ) {
-					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-					throw new CredentialRequestException( __( 'Enter a valid URL.', 'ran-booster' ), field: 'configuration.' . $field->key );
-				}
+			if ( 'url' === $field->type && '' !== $configuration[ $field->key ] && ! self::is_valid_credential_url( $configuration[ $field->key ] ) ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+				throw new CredentialRequestException( __( 'Enter a valid URL.', 'ran-booster' ), field: 'configuration.' . $field->key );
 			}
 		}
 		$secret         = is_string( $request['secret'] ?? null ) ? trim( wp_unslash( $request['secret'] ) ) : '';
@@ -576,11 +631,22 @@ class ProviderProfileAdminController {
 
 		$saved_id            = '';
 		$message             = $this->updater_lock->run(
-			function () use ( $provider, $admin, $id, $secret, $require_secret, $label, $kind, $configuration, $self_destruct, $manual_expiry_submitted, $manual_expiry, $manual_expiry_is_provider_fallback, &$saved_id ): string {
+			function () use ( $provider, $admin, $kind_metadata, $id, $secret, $require_secret, $label, $kind, $configuration, $self_destruct, $manual_expiry_submitted, $manual_expiry, $manual_expiry_is_provider_fallback, &$saved_id ): string {
 				$existing_profile = null === $id ? null : ( $this->secrets->credential_profiles( $provider )[ $id ] ?? null );
 				if ( $require_secret && ( ! is_array( $existing_profile ) || ! empty( $existing_profile['immutable'] ) || 'file' !== ( $existing_profile['source'] ?? null ) ) ) {
 					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 					throw new CredentialRequestException( __( 'That repository credential is no longer available to replace. Reload the page and choose a saved credential.', 'ran-booster' ) );
+				}
+				if ( is_array( $existing_profile ) && ( $existing_profile['kind'] ?? null ) === $kind ) {
+					$existing_config = is_array( $existing_profile['configuration'] ?? null ) ? $existing_profile['configuration'] : array();
+					foreach ( $kind_metadata->fields as $field ) {
+						if ( $field->host_determining
+							&& ! $field->required
+							&& '' === ( $configuration[ $field->key ] ?? '' )
+							&& ! array_key_exists( $field->key, $existing_config ) ) {
+							unset( $configuration[ $field->key ] );
+						}
+					}
 				}
 				if ( '' === $secret && is_array( $existing_profile ) && $this->host_determining_fields_changed( $admin, $existing_profile, $kind, $configuration ) ) {
 					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
@@ -668,19 +734,26 @@ class ProviderProfileAdminController {
 		string $kind,
 		array $configuration
 	): bool {
-		$existing_kind = is_string( $existing_profile['kind'] ?? null ) ? $existing_profile['kind'] : '';
-		$existing_keys = $this->host_determining_field_keys( $admin, $existing_kind );
-		$next_keys     = $this->host_determining_field_keys( $admin, $kind );
+		$existing_kind   = is_string( $existing_profile['kind'] ?? null ) ? $existing_profile['kind'] : '';
+		$existing_config = is_array( $existing_profile['configuration'] ?? null ) ? $existing_profile['configuration'] : array();
+		$existing_keys   = $this->host_determining_field_keys( $admin, $existing_kind );
+		$next_keys       = $this->host_determining_field_keys( $admin, $kind );
+		if ( null === $existing_keys || null === $next_keys ) {
+			return $existing_kind !== $kind || $existing_config !== $configuration;
+		}
 		if ( $existing_keys !== $next_keys ) {
 			return true;
 		}
-		$existing_config = is_array( $existing_profile['configuration'] ?? null ) ? $existing_profile['configuration'] : array();
+		if ( $existing_kind !== $kind && array() !== $next_keys ) {
+			return true;
+		}
 		foreach ( $next_keys as $key ) {
-			if ( array_key_exists( $key, $existing_config ) && ! is_string( $existing_config[ $key ] ) ) {
+			$had_key = array_key_exists( $key, $existing_config );
+			$has_key = array_key_exists( $key, $configuration );
+			if ( $had_key !== $has_key ) {
 				return true;
 			}
-			$existing_value = is_string( $existing_config[ $key ] ?? null ) ? $existing_config[ $key ] : '';
-			if ( ( $configuration[ $key ] ?? '' ) !== $existing_value ) {
+			if ( $had_key && ( ! is_string( $existing_config[ $key ] ) || $configuration[ $key ] !== $existing_config[ $key ] ) ) {
 				return true;
 			}
 		}
@@ -688,11 +761,11 @@ class ProviderProfileAdminController {
 		return false;
 	}
 
-	/** @return list<string> */
-	private function host_determining_field_keys( ProviderAdminMetadata $admin, string $kind_code ): array {
+	/** @return list<string>|null */
+	private function host_determining_field_keys( ProviderAdminMetadata $admin, string $kind_code ): ?array {
 		$kind = $admin->get_credential_kind( $kind_code );
 		if ( null === $kind ) {
-			return array();
+			return null;
 		}
 		$keys = array();
 		foreach ( $kind->fields as $field ) {
@@ -1481,16 +1554,17 @@ class ProviderProfileAdminController {
 		$error       = $this->record_failure( $exception, $action, 'credential_profile', $actionable_error );
 		$this->dashboard->name_refusing_lock_owner( $lock_holder );
 		$htmx_request = $this->is_htmx_request();
+		$error_field  = $this->failure_field( $exception, $action );
 		// Render the authorized native credential failure in this POST so its
 		// allowlisted draft never needs a redirect, URL payload or persisted store.
 		if ( 'save-access-profile' === $action && ! $htmx_request ) {
-			if ( $provider instanceof ProviderCode && $exception instanceof CredentialRequestException && null !== $exception->field ) {
-				self::$pending_field_errors[ $provider->value ] = array( $exception->field => $error );
+			if ( $provider instanceof ProviderCode && null !== $error_field ) {
+				self::$pending_field_errors[ $provider->value ] = array( $error_field => $error );
 			}
 			return;
 		}
 		if ( 'save-webhook-profile' === $action && ! $htmx_request && $provider instanceof ProviderCode ) {
-			$field = $this->failure_field( $exception );
+			$field = $error_field;
 			if ( null !== $field ) {
 				$form_source                                       = 'manual_setup' === ( $submitted_request['form_source'] ?? null )
 					? 'manual_setup'
@@ -1540,7 +1614,8 @@ class ProviderProfileAdminController {
 				$this->respond_to_htmx_error(
 					null !== $actionable_error ? 422 : 500,
 					$error,
-					$this->profile_error_region( $action, $submitted_request )
+					$this->profile_error_region( $action, $submitted_request ),
+					$error_field
 				);
 			}
 			return;
@@ -1548,7 +1623,8 @@ class ProviderProfileAdminController {
 		if ( null !== $actionable_error ) {
 			$this->interaction->respond_to_provider_profile_validation_failure(
 				$request,
-				$this->bounded_interaction_error( $error, $storage_unavailable )
+				$this->bounded_interaction_error( $error, $storage_unavailable ),
+				$error_field
 			);
 		}
 		$this->interaction->respond_to_provider_profile_unexpected_failure( $request, $lock_holder );
@@ -1603,9 +1679,19 @@ class ProviderProfileAdminController {
 		);
 		return $error;
 	}
-	private function failure_field( \Throwable $exception ): ?string {
+	private function failure_field( \Throwable $exception, string $action = '' ): ?string {
 		if ( $exception instanceof CredentialRequestException ) {
 			return $exception->field;
+		}
+		if ( 'save-access-profile' === $action && $exception instanceof InvalidCredentialInput ) {
+			return match ( $exception->reason ) {
+				InvalidCredentialInput::INVALID_SECRET_SHAPE     => 'secret',
+				InvalidCredentialInput::CREDENTIAL_KIND_MISMATCH => 'kind',
+				InvalidCredentialInput::INVALID_CONFIGURATION    => 'Enter the credential secret again when changing a host setting.' === $exception->getMessage()
+					? 'secret'
+					: null,
+				default                                          => null,
+			};
 		}
 		if ( $exception instanceof InvalidWebhookInput ) {
 			return match ( $exception->reason ) {
@@ -1712,14 +1798,15 @@ class ProviderProfileAdminController {
 		return self::PROFILE_ERROR_REGIONS[ $action ] ?? null;
 	}
 
-	protected function respond_to_htmx_error( int $status, string $message, ?string $error_region_id = null ): never {
+	protected function respond_to_htmx_error( int $status, string $message, ?string $error_region_id = null, ?string $error_field = null ): never {
 		\RAN\Admin\Component\NonceField::respond_htmx_error(
 			$status,
 			$message,
 			$error_region_id,
 			$this->emit_htmx_status( ... ),
 			$this->emit_htmx_header( ... ),
-			$this->terminate_htmx_response( ... )
+			$this->terminate_htmx_response( ... ),
+			$error_field
 		);
 	}
 	protected function emit_htmx_status( int $status ): void {

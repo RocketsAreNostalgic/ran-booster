@@ -68,11 +68,9 @@ final class ProviderSecretPolicyCatalog {
 				}
 				$unique[ $key ] = true;
 			}
-			if ( array() !== $unique ) {
-				$list = array_keys( $unique );
-				sort( $list, SORT_STRING );
-				$normalized_host_fields[ $kind ] = $list;
-			}
+			$list = array_keys( $unique );
+			sort( $list, SORT_STRING );
+			$normalized_host_fields[ $kind ] = $list;
 		}
 
 		$this->policies[ $code ] = array(
@@ -90,14 +88,20 @@ final class ProviderSecretPolicyCatalog {
 	}
 
 	/**
-	 * Return sorted host-determining credential configuration field keys declared for a provider kind.
+	 * Return sorted host-determining credential configuration field keys declared for a provider kind,
+	 * or null when the provider or credential kind has no registered host-determining policy.
 	 *
-	 * @return list<string>
+	 * @return list<string>|null
 	 */
-	public function host_determining_fields( ProviderCode|string $provider, string $kind ): array {
+	public function host_determining_fields( ProviderCode|string $provider, string $kind ): ?array {
 		$provider = $this->normalize_code( $provider );
+		$fields   = $this->policies[ $provider->value ]['host_determining_fields'] ?? null;
 
-		return $this->policies[ $provider->value ]['host_determining_fields'][ $kind ] ?? array();
+		if ( ! is_array( $fields ) || ! array_key_exists( $kind, $fields ) ) {
+			return null;
+		}
+
+		return $fields[ $kind ];
 	}
 
 	public function credential_policy( ProviderCode|string $provider ): ProviderCredentialPolicy {

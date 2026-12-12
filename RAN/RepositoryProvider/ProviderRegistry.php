@@ -1,4 +1,9 @@
 <?php
+/**
+ * Request-local repository provider registry, claim isolation, and policy publication.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -249,9 +254,7 @@ final class ProviderRegistry {
 						$keys[] = $field->key;
 					}
 				}
-				if ( array() !== $keys ) {
-					$host_determining_fields[ $kind->code ] = $keys;
-				}
+				$host_determining_fields[ $kind->code ] = $keys;
 			}
 		}
 

@@ -1001,10 +1001,11 @@ Core enforces this boundary uniformly at `SecretsFile::save_credential()` using
 the host-determining field metadata registered with the provider: editing an
 existing credential profile with a blank or omitted secret refuses secret
 retention whenever any `host_determining` field is added, removed or altered,
-or when changing between credential kinds whose host-determining field sets
-differ. The operator must re-enter the credential secret to save a host change.
-Editing non-host-determining fields without changing host settings retains the
-saved secret as before.
+when switching credential kinds if either kind declares `host_determining`
+fields, or whenever the provider or kind policy is unregistered and `kind` or
+`configuration` changes. The operator must re-enter the credential secret to
+save those changes. Editing non-host-determining fields without changing host
+settings retains the saved secret as before.
 
 ### Transporter credential boundary
 
@@ -1020,9 +1021,9 @@ eligibility remains a Core custody decision made before export. Blueprint
 package records reject URL-form repository locators (`://` or leading `//`),
 and Blueprint credential import never alters an already-saved target
 credential's host-determining configuration: importing a carried credential
-always writes a distinct record with the Blueprint's own secret (or refuses on
-conflict), while selecting an existing target credential uses that saved
-record unchanged.
+writes a distinct record with the Blueprint's own secret, reuses an identical
+already-imported record unchanged on replay, or refuses on conflict, while
+selecting an existing target credential uses that saved record unchanged.
 
 Webhook support remains optional. A webhook-capable provider implements
 `WebhookNormalizer`, whose `get_webhook_policy()` returns its

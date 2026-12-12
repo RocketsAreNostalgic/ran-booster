@@ -204,6 +204,174 @@ final class HostDeterminingCredentialRetentionTest extends TestCase {
 		self::assertNotSame( $original_tag, $secrets->credential_material_tag( 'selfhosted', $id ) );
 	}
 
+	public function test_unknown_provider_or_kind_policy_fails_closed_on_configuration_or_kind_changes(): void {
+		// 1. Unregistered provider: label-only edit preserves secret, but any config or kind edit refuses secret retention.
+		$empty_catalog = new ProviderSecretPolicyCatalog();
+		$unregistered  = SecretsFileTestFactory::create( $this->path, array(), $empty_catalog );
+		$unregistered->save_credential(
+			'offline',
+			'cred_offline',
+			array(
+				'label'         => 'Offline initial',
+				'kind'          => 'pat',
+				'configuration' => array(
+					'instance_url' => 'https://git.one.example',
+					'owner'        => 'acme',
+				),
+			),
+			'offline-secret-canary'
+		);
+
+		$unregistered->save_credential(
+			'offline',
+			'cred_offline',
+			array(
+				'label'         => 'Offline renamed only',
+				'kind'          => 'pat',
+				'configuration' => array(
+					'instance_url' => 'https://git.one.example',
+					'owner'        => 'acme',
+				),
+			),
+			''
+		);
+		self::assertSame( 'Offline renamed only', $unregistered->credential_material( 'offline', 'cred_offline' )['label'] ?? null );
+		self::assertSame( 'offline-secret-canary', $unregistered->credential_material( 'offline', 'cred_offline' )['secret'] ?? null );
+
+		$refused_unregistered = array(
+			'config change on unregistered provider' => array(
+				'label'         => 'Offline config mutated',
+				'kind'          => 'pat',
+				'configuration' => array(
+					'instance_url' => 'https://git.two.example',
+					'owner'        => 'acme',
+				),
+			),
+			'non-host-looking config change on unregistered provider' => array(
+				'label'         => 'Offline owner mutated',
+				'kind'          => 'pat',
+				'configuration' => array(
+					'instance_url' => 'https://git.one.example',
+					'owner'        => 'beta',
+				),
+			),
+			'kind change on unregistered provider'   => array(
+				'label'         => 'Offline kind mutated',
+				'kind'          => 'oauth',
+				'configuration' => array(
+					'instance_url' => 'https://git.one.example',
+					'owner'        => 'acme',
+				),
+			),
+		);
+		foreach ( $refused_unregistered as $case => $metadata ) {
+			foreach ( array( '', null ) as $blank_secret ) {
+				try {
+					$unregistered->save_credential( 'offline', 'cred_offline', $metadata, $blank_secret );
+					self::fail( 'Expected fail-closed secret retention refusal for: ' . $case );
+				} catch ( InvalidCredentialInput $failure ) {
+					self::assertSame( InvalidCredentialInput::INVALID_CONFIGURATION, $failure->reason );
+				}
+			}
+		}
+
+		// 2. Registered provider with an unregistered/legacy kind also fails closed on config or kind change.
+		$secrets = $this->create_registered_secrets();
+		$secrets->save_credential(
+			'selfhosted',
+			'cred_legacy_kind',
+			array(
+				'label'         => 'Legacy kind record',
+				'kind'          => 'legacy-unregistered',
+				'configuration' => array(
+					'endpoint' => 'https://legacy.one.example',
+				),
+			),
+			'legacy-secret-canary'
+		);
+
+		foreach ( array(
+			'config change on unregistered kind' => array(
+				'label'         => 'Legacy mutated',
+				'kind'          => 'legacy-unregistered',
+				'configuration' => array(
+					'endpoint' => 'https://legacy.two.example',
+				),
+			),
+			'switching from unregistered kind to registered fixed-host kind' => array(
+				'label'         => 'Legacy switched to cloud',
+				'kind'          => 'cloud',
+				'configuration' => array(
+					'endpoint' => 'https://legacy.one.example',
+				),
+			),
+		) as $case => $metadata ) {
+			try {
+				$secrets->save_credential( 'selfhosted', 'cred_legacy_kind', $metadata, '' );
+				self::fail( 'Expected fail-closed secret retention refusal for: ' . $case );
+			} catch ( InvalidCredentialInput $failure ) {
+				self::assertSame( InvalidCredentialInput::INVALID_CONFIGURATION, $failure->reason );
+			}
+		}
+	}
+
+	public function test_switching_between_host_determining_kinds_with_identical_field_keys_refuses_secret_retention(): void {
+		$secrets = $this->create_registered_secrets();
+		$secrets->save_credential(
+			'selfhosted',
+			'cred_same_keys',
+			array(
+				'label'         => 'Self-hosted PAT',
+				'kind'          => 'self-hosted',
+				'configuration' => array(
+					'instance_url' => 'https://git.one.example',
+					'owner'        => 'acme',
+				),
+			),
+			'same-keys-secret-canary'
+		);
+
+		foreach ( array( '', null ) as $blank_secret ) {
+			try {
+				$secrets->save_credential(
+					'selfhosted',
+					'cred_same_keys',
+					array(
+						'label'         => 'Self-hosted OAuth',
+						'kind'          => 'self-hosted-oauth',
+						'configuration' => array(
+							'instance_url' => 'https://git.one.example',
+							'owner'        => 'acme',
+						),
+					),
+					$blank_secret
+				);
+				self::fail( 'Switching between host-determining kinds with identical keys must refuse secret retention.' );
+			} catch ( InvalidCredentialInput $failure ) {
+				self::assertSame( InvalidCredentialInput::INVALID_CONFIGURATION, $failure->reason );
+				self::assertSame( 'Enter the credential secret again when changing a host setting.', $failure->getMessage() );
+			}
+		}
+
+		// Supplying a fresh secret permits switching between the two host-determining kinds.
+		$secrets->save_credential(
+			'selfhosted',
+			'cred_same_keys',
+			array(
+				'label'         => 'Self-hosted OAuth',
+				'kind'          => 'self-hosted-oauth',
+				'configuration' => array(
+					'instance_url' => 'https://git.one.example',
+					'owner'        => 'acme',
+				),
+			),
+			'fresh-oauth-secret-canary'
+		);
+		$saved = $secrets->credential_material( 'selfhosted', 'cred_same_keys' );
+		self::assertSame( 'self-hosted-oauth', $saved['kind'] ?? null );
+		self::assertSame( 'fresh-oauth-secret-canary', $saved['secret'] ?? null );
+	}
+
 	public function test_destroyed_record_guard_takes_precedence_over_host_determining_retention_check(): void {
 		$secrets = $this->create_registered_secrets();
 		$secrets->save_credential(
@@ -266,6 +434,31 @@ final class HostDeterminingCredentialRetentionTest extends TestCase {
 										false,
 										'https://git.example',
 										'API host URL for this instance.',
+										true
+									),
+									new CredentialFieldMetadata(
+										'owner',
+										'Owner',
+										'text',
+										false,
+										'acme',
+										'Default owner namespace.'
+									),
+								)
+							),
+							new CredentialKindMetadata(
+								'self-hosted-oauth',
+								'Self-hosted OAuth token',
+								'OAuth token',
+								'oauth_...',
+								array(
+									new CredentialFieldMetadata(
+										'instance_url',
+										'Instance URL',
+										'url',
+										false,
+										'https://git.example',
+										'API host URL for this OAuth instance.',
 										true
 									),
 									new CredentialFieldMetadata(

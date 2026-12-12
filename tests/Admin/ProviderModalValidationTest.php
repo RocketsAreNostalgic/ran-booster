@@ -1842,4 +1842,101 @@ final class ProviderModalValidationTest extends TestCase {
 			trim( (string) $xpath->evaluate( 'string(//p[@id="ran-booster-access-secret-error"])' ) )
 		);
 	}
+
+	public function test_provider_modals_render_active_kind_metadata_for_shared_field_keys(): void {
+		$has_credential_settings = true;
+		$has_webhook_settings    = false;
+		$credentials_url         = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gl&view=credentials';
+		$provider                = array(
+			'code'             => 'gl',
+			'label'            => 'GitLab',
+			'credential_kinds' => array(
+				array(
+					'code'               => 'self-hosted',
+					'label'              => 'Self-hosted token',
+					'secret_label'       => 'Access token',
+					'secret_placeholder' => 'glpat-...',
+					'fields'             => array(
+						array(
+							'key'              => 'endpoint',
+							'label'            => 'Instance URL',
+							'type'             => 'url',
+							'required'         => true,
+							'placeholder'      => 'https://gitlab.example.com',
+							'description'      => 'Base URL for your self-hosted GitLab.',
+							'host_determining' => true,
+						),
+					),
+				),
+				array(
+					'code'               => 'cloud',
+					'label'              => 'Cloud token',
+					'secret_label'       => 'Cloud token',
+					'secret_placeholder' => 'glcloud-...',
+					'fields'             => array(
+						array(
+							'key'              => 'endpoint',
+							'label'            => 'Region label',
+							'type'             => 'text',
+							'required'         => false,
+							'placeholder'      => 'eu-west',
+							'description'      => 'Optional cloud region tag.',
+							'host_determining' => false,
+						),
+					),
+				),
+			),
+			'webhook_scopes'   => array(),
+		);
+		$webhook_profiles        = array();
+		$managed_repositories    = array(
+			'owners'       => array(),
+			'repositories' => array(),
+		);
+		$credential_form         = array(
+			'open'                => true,
+			'draft'               => false,
+			'id'                  => '',
+			'label'               => '',
+			'kind'                => 'self-hosted',
+			'configuration'       => array(),
+			'saved_kind'          => '',
+			'saved_configuration' => array(),
+			'expires_on'          => '',
+			'provider_max'        => '',
+			'self_destruct'       => false,
+			'field_errors'        => array(),
+		);
+		$credential_form_error   = '';
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider/modals.php';
+		$html = (string) ob_get_clean();
+
+		$doc = new \DOMDocument();
+		$doc->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $doc );
+
+		// Active kind is 'self-hosted', not the trailing 'cloud' kind.
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//input[@id="ran-booster-access-config-endpoint"][@type="url"][@required][@placeholder="https://gitlab.example.com"])' )
+		);
+		self::assertSame(
+			'Instance URL (required)',
+			trim( (string) $xpath->evaluate( 'string(//label[@for="ran-booster-access-config-endpoint"])' ) )
+		);
+		self::assertSame(
+			'Base URL for your self-hosted GitLab.',
+			trim( (string) $xpath->evaluate( 'string(//span[@id="ran-booster-access-config-endpoint-help"])' ) )
+		);
+		$raw_meta = (string) $xpath->evaluate( 'string(//div[contains(@class,"ran-booster-credential-config-field")]/@data-kind-meta)' );
+		$decoded  = json_decode( $raw_meta, true );
+		self::assertIsArray( $decoded );
+		self::assertSame( 'url', $decoded['self-hosted']['type'] ?? null );
+		self::assertTrue( $decoded['self-hosted']['required'] ?? false );
+		self::assertSame( 'text', $decoded['cloud']['type'] ?? null );
+		self::assertFalse( $decoded['cloud']['required'] ?? true );
+		self::assertSame( 'Optional cloud region tag.', $decoded['cloud']['description'] ?? null );
+	}
 }

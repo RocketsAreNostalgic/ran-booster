@@ -1167,6 +1167,8 @@ final class ProviderContractsTest extends TestCase {
 		};
 		$registry->register( $fixed_host );
 		self::assertSame( array(), $catalog->host_determining_fields( 'fixed', 'pat' ) );
+		self::assertNull( $catalog->host_determining_fields( 'fixed', 'unknown-kind' ) );
+		self::assertNull( $catalog->host_determining_fields( 'unregistered', 'pat' ) );
 
 		// 2. A self-hosted provider declaring host_determining fields registers them in the policy catalog.
 		$self_hosted = new class() implements RepositoryProvider, ProviderCredentialPolicySupplier {

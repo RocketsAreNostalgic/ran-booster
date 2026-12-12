@@ -1157,11 +1157,17 @@
 	}
 
 	function isValidHttpUrl(value) {
+		if (/[\x00-\x1f\x7f\s]/.test(value)) {
+			return false;
+		}
 		try {
 			const parsed = new URL(value);
 			return (
 				(parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
-				Boolean(parsed.hostname)
+				Boolean(parsed.hostname) &&
+				parsed.username === '' &&
+				parsed.password === '' &&
+				!/^https?:\/\/[^/?#]*@/i.test(value)
 			);
 		} catch {
 			return false;
@@ -1195,6 +1201,10 @@
 				return;
 			}
 			if (isHostCurrent) {
+				if (originalKind !== '' && currentKind !== originalKind) {
+					changed = true;
+					return;
+				}
 				const input = field.querySelector('input');
 				const currentValue = (input?.value || '').trim();
 				const originalValue = (
@@ -2846,11 +2856,75 @@
 				);
 				const active = kinds.includes(kind);
 				const input = field.querySelector('input');
+				let required = field.getAttribute('data-required') === '1';
+				const rawMeta = field.getAttribute('data-kind-meta');
+				if (active && rawMeta) {
+					try {
+						const kindMeta = JSON.parse(rawMeta);
+						const meta = kindMeta?.[kind];
+						if (meta && typeof meta === 'object') {
+							required = Boolean(meta.required);
+							if (
+								meta.type === 'text' ||
+								meta.type === 'email' ||
+								meta.type === 'url'
+							) {
+								input.type = meta.type;
+							}
+							if (typeof meta.placeholder === 'string') {
+								input.placeholder = meta.placeholder;
+							}
+							if (typeof meta.label === 'string') {
+								const label = field.querySelector?.('label');
+								const firstNode =
+									label?.firstChild ?? label?.childNodes?.[0];
+								if (firstNode?.nodeType === 3) {
+									firstNode.textContent = meta.label + ' ';
+								}
+							}
+							const helpId = input.id ? input.id + '-help' : '';
+							const help = helpId
+								? field.querySelector?.('#' + helpId) ||
+									(
+										field.ownerDocument || document
+									)?.getElementById?.(helpId)
+								: null;
+							if (help) {
+								const desc =
+									typeof meta.description === 'string'
+										? meta.description
+										: '';
+								help.textContent = desc;
+								help.hidden = desc === '';
+								const tokens = (
+									input.getAttribute?.('aria-describedby') ||
+									''
+								)
+									.split(/\s+/)
+									.filter(
+										(token) => token && token !== helpId
+									);
+								if (desc !== '') {
+									tokens.push(helpId);
+								}
+								if (tokens.length) {
+									input.setAttribute?.(
+										'aria-describedby',
+										tokens.join(' ')
+									);
+								} else {
+									input.removeAttribute?.('aria-describedby');
+								}
+							}
+						}
+					} catch {
+						// Ignore malformed metadata and keep rendered defaults.
+					}
+				}
 
 				field.toggleAttribute('hidden', !active);
 				input.disabled = !active;
-				input.required =
-					active && field.getAttribute('data-required') === '1';
+				input.required = active && required;
 			});
 	}
 

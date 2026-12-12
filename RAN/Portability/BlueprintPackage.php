@@ -1,4 +1,9 @@
 <?php
+/**
+ * Immutable validated managed-package record carried inside a Transporter Blueprint.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 

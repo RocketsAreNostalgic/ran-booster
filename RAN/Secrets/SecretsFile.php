@@ -1,4 +1,9 @@
 <?php
+/**
+ * Encrypted sidecar credential and webhook secret storage outside WordPress options.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -360,10 +365,7 @@ class SecretsFile {
 		$record = $this->documents->validate_credential( $provider_code, $metadata, $secret, $submitted && ! $retain_secret );
 		if ( $retain_secret && is_array( $existing ) && $this->host_determining_fields_changed( $provider_code, $existing, $record ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed administrator-safe copy verified by InvalidCredentialInput.
-			throw new InvalidCredentialInput(
-				InvalidCredentialInput::INVALID_CONFIGURATION,
-				'Enter the credential secret again when changing a host setting.'
-			);
+			throw new InvalidCredentialInput( InvalidCredentialInput::INVALID_CONFIGURATION, 'Enter the credential secret again when changing a host setting.' );
 		}
 		$record['material_tag'] = $retain_secret && is_string( $existing['material_tag'] ?? null ) ? $existing['material_tag'] : SecretsDocumentCodec::new_material_tag();
 
@@ -389,7 +391,13 @@ class SecretsFile {
 	private function host_determining_fields_changed( string $provider_code, #[\SensitiveParameter] array $existing, #[\SensitiveParameter] array $record ): bool {
 		$existing_keys = $this->provider_policies->host_determining_fields( $provider_code, $existing['kind'] );
 		$record_keys   = $this->provider_policies->host_determining_fields( $provider_code, $record['kind'] );
+		if ( null === $existing_keys || null === $record_keys ) {
+			return $existing['kind'] !== $record['kind'] || $existing['configuration'] !== $record['configuration'];
+		}
 		if ( $existing_keys !== $record_keys ) {
+			return true;
+		}
+		if ( $existing['kind'] !== $record['kind'] && array() !== $record_keys ) {
 			return true;
 		}
 		foreach ( $record_keys as $key ) {

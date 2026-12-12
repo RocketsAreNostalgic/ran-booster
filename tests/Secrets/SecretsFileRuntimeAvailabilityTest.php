@@ -496,28 +496,24 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		}
 	}
 
-	public function test_initial_lock_creation_starts_private_and_cleans_up_on_chmod_failure_for_retry(): void {
-		$root      = (string) realpath( sys_get_temp_dir() ) . '/ran-booster-lock-init-retry-' . bin2hex( random_bytes( 8 ) );
+	public function test_initial_lock_creation_skips_chmod_when_already_0600_and_never_unlinks(): void {
+		$root      = (string) realpath( sys_get_temp_dir() ) . '/ran-booster-lock-init-private-' . bin2hex( random_bytes( 8 ) );
 		$directory = $root . '/private';
 		$path      = $directory . '/ran-booster-store.json';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable private directory fixture.
 		self::assertTrue( mkdir( $directory, 0700, true ) );
 
-		$key_store          = new InMemorySiteKeyStore( $path );
-		$fail_lock_chmod    = true;
-		$observed_init_mode = null;
-		$secrets            = new class( $path, $key_store, $fail_lock_chmod, $observed_init_mode ) extends SecretsFile {
-			private bool $fail_lock_chmod;
-			private ?int $observed_init_mode;
+		$key_store = new InMemorySiteKeyStore( $path );
+		$secrets   = new class( $path, $key_store ) extends SecretsFile {
+			public ?int $observed_init_mode = null;
 
-			public function __construct(
-				string $path,
-				SiteKeyStore $key_store,
-				bool &$fail_lock_chmod,
-				?int &$observed_init_mode
-			) {
-				$this->fail_lock_chmod    = &$fail_lock_chmod;
-				$this->observed_init_mode = &$observed_init_mode;
+			/** @var array{dev:int,ino:int}|null */
+			public ?array $observed_inode  = null;
+			public bool $concurrent_locked = false;
+			public int $lock_chmod_calls   = 0;
+			public int $lock_unlink_calls  = 0;
+
+			public function __construct( string $path, SiteKeyStore $key_store ) {
 				parent::__construct(
 					$path,
 					array(),
@@ -528,12 +524,154 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 				);
 			}
 
+			protected function effective_user_id(): ?int {
+				$lock_path = (string) $this->path() . '.lock';
+				if ( null === $this->observed_init_mode && is_file( $lock_path ) ) {
+					// Simulate a concurrent request opening the newly created 0600 lock immediately after fopen('x+b').
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Probe the newly created lock before fstat/flock to verify it is immediately usable at 0600.
+					$peer = fopen( $lock_path, 'r+b' );
+					if ( false !== $peer ) {
+						$stat = fstat( $peer );
+						if ( false !== $stat ) {
+							$this->observed_init_mode = $stat['mode'] & 07777;
+							$this->observed_inode     = array(
+								'dev' => $stat['dev'],
+								'ino' => $stat['ino'],
+							);
+						}
+						if ( flock( $peer, LOCK_EX | LOCK_NB ) ) {
+							$this->concurrent_locked = true;
+							flock( $peer, LOCK_UN );
+						}
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close concurrent probe handle after observing 0600 mode and lockability.
+						fclose( $peer );
+					}
+				}
+
+				return parent::effective_user_id();
+			}
+
 			protected function change_permissions( string $path, int $mode ): bool {
 				if ( $path === (string) $this->path() . '.lock' ) {
-					clearstatcache( true, $path );
-					$stat = lstat( $path );
-					if ( null === $this->observed_init_mode && false !== $stat ) {
-						$this->observed_init_mode = $stat['mode'] & 0777;
+					++$this->lock_chmod_calls;
+
+					return false;
+				}
+
+				return parent::change_permissions( $path, $mode );
+			}
+
+			protected function remove_file( string $path ): bool {
+				if ( $path === (string) $this->path() . '.lock' ) {
+					++$this->lock_unlink_calls;
+				}
+
+				return parent::remove_file( $path );
+			}
+		};
+
+		$previous_umask = umask( 0022 );
+		try {
+			$secrets->save_credential(
+				'gh',
+				'init_private_cred',
+				array(
+					'label'         => 'Init private',
+					'kind'          => 'classic',
+					'configuration' => array(),
+				),
+				'init-private-secret-canary'
+			);
+
+			self::assertSame( 0600, $secrets->observed_init_mode );
+			self::assertTrue( $secrets->concurrent_locked );
+			self::assertSame( 0, $secrets->lock_chmod_calls );
+			self::assertSame( 0, $secrets->lock_unlink_calls );
+			self::assertFileExists( $path . '.lock' );
+			clearstatcache( true, $path . '.lock' );
+			$final_stat = lstat( $path . '.lock' );
+			self::assertIsArray( $final_stat );
+			self::assertIsArray( $secrets->observed_inode );
+			self::assertSame( 0600, $final_stat['mode'] & 07777 );
+			self::assertSame( $secrets->observed_inode['dev'], $final_stat['dev'] );
+			self::assertSame( $secrets->observed_inode['ino'], $final_stat['ino'] );
+			self::assertSame( 'init-private-secret-canary', $secrets->credential_material( 'gh', 'init_private_cred' )['secret'] ?? null );
+		} finally {
+			umask( $previous_umask );
+			InMemorySiteKeyStore::reset( $path );
+			$this->remove_tree( $root );
+		}
+	}
+
+	public function test_non_0600_created_lock_cleanup_requires_lock_ex_and_absent_ciphertext(): void {
+		$root      = (string) realpath( sys_get_temp_dir() ) . '/ran-booster-lock-init-cleanup-' . bin2hex( random_bytes( 8 ) );
+		$directory = $root . '/private';
+		$path      = $directory . '/ran-booster-store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable private directory fixture.
+		self::assertTrue( mkdir( $directory, 0700, true ) );
+
+		$key_store               = new InMemorySiteKeyStore( $path );
+		$widen_created_lock      = true;
+		$fail_lock_chmod         = true;
+		$lock_chmod_calls        = 0;
+		$lock_unlink_calls       = 0;
+		$unlink_observed_lock_ex = false;
+		$on_lock_chmod           = null;
+		$secrets                 = new class( $path, $key_store, $widen_created_lock, $fail_lock_chmod, $lock_chmod_calls, $lock_unlink_calls, $unlink_observed_lock_ex, $on_lock_chmod ) extends SecretsFile {
+			private bool $widen_created_lock;
+			private bool $fail_lock_chmod;
+			private int $lock_chmod_calls;
+			private int $lock_unlink_calls;
+			private bool $unlink_observed_lock_ex;
+
+			/** @var (\Closure(string): void)|null */
+			private ?\Closure $on_lock_chmod;
+
+			/** @param (\Closure(string): void)|null $on_lock_chmod */
+			public function __construct(
+				string $path,
+				SiteKeyStore $key_store,
+				bool &$widen_created_lock,
+				bool &$fail_lock_chmod,
+				int &$lock_chmod_calls,
+				int &$lock_unlink_calls,
+				bool &$unlink_observed_lock_ex,
+				?\Closure &$on_lock_chmod
+			) {
+				$this->widen_created_lock      = &$widen_created_lock;
+				$this->fail_lock_chmod         = &$fail_lock_chmod;
+				$this->lock_chmod_calls        = &$lock_chmod_calls;
+				$this->lock_unlink_calls       = &$lock_unlink_calls;
+				$this->unlink_observed_lock_ex = &$unlink_observed_lock_ex;
+				$this->on_lock_chmod           = &$on_lock_chmod;
+				parent::__construct(
+					$path,
+					array(),
+					ShippedSecretPolicyCatalog::create(),
+					$key_store,
+					new EncryptedSecretsEnvelopeCodec(),
+					availability: new SecretsRuntimeAvailability( true, false )
+				);
+			}
+
+			protected function effective_user_id(): ?int {
+				$lock_path = (string) $this->path() . '.lock';
+				if ( $this->widen_created_lock && is_file( $lock_path ) ) {
+					$this->widen_created_lock = false;
+					// Simulate a POSIX default-ACL/host quirk where fopen('x+b') under umask 0077 did not produce 0600.
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Widen newly created lock before fstat() to exercise the non-0600 repair/cleanup path.
+					chmod( $lock_path, 0644 );
+					clearstatcache( true, $lock_path );
+				}
+
+				return parent::effective_user_id();
+			}
+
+			protected function change_permissions( string $path, int $mode ): bool {
+				if ( $path === (string) $this->path() . '.lock' ) {
+					++$this->lock_chmod_calls;
+					if ( null !== $this->on_lock_chmod ) {
+						( $this->on_lock_chmod )( $path );
 					}
 					if ( $this->fail_lock_chmod ) {
 						return false;
@@ -542,47 +680,157 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 
 				return parent::change_permissions( $path, $mode );
 			}
+
+			protected function remove_file( string $path ): bool {
+				if ( $path === (string) $this->path() . '.lock' ) {
+					++$this->lock_unlink_calls;
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Probe non-blocking flock to prove LOCK_EX is held during failed-init lock cleanup.
+					$probe = is_file( $path ) ? fopen( $path, 'r+b' ) : false;
+					if ( false !== $probe ) {
+						$this->unlink_observed_lock_ex = ! flock( $probe, LOCK_EX | LOCK_NB );
+						if ( ! $this->unlink_observed_lock_ex ) {
+							flock( $probe, LOCK_UN );
+						}
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close non-blocking flock probe handle.
+						fclose( $probe );
+					}
+				}
+
+				return parent::remove_file( $path );
+			}
 		};
 
-		$previous_umask = umask( 0022 );
+		$contender = false;
 		try {
+			// 1. Uncontended non-0600 lock with failed chmod acquires LOCK_EX before unlinking cleanly.
 			try {
 				$secrets->save_credential(
 					'gh',
-					'init_retry_cred',
+					'init_cleanup_cred',
 					array(
-						'label'         => 'Init retry',
+						'label'         => 'Init cleanup',
 						'kind'          => 'classic',
 						'configuration' => array(),
 					),
-					'init-retry-secret-canary'
+					'init-cleanup-secret-canary'
 				);
-				self::fail( 'Failed lock chmod during initial lock creation must abort.' );
+				self::fail( 'Failed chmod on a non-0600 created lock must abort.' );
 			} catch ( SecretsStorageUnavailable $failure ) {
 				self::assertSame( SecretsStorageUnavailable::REASON_LOCK_UNUSABLE, $failure->reason() );
 			}
-
-			// Under umask 0022 the new lock still started 0600 atomically, and failed init unlinked it cleanly.
-			self::assertSame( 0600, $observed_init_mode );
+			self::assertSame( 1, $lock_chmod_calls );
+			self::assertSame( 1, $lock_unlink_calls );
+			self::assertTrue( $unlink_observed_lock_ex );
 			self::assertFileDoesNotExist( $path . '.lock' );
 			self::assertFileDoesNotExist( $path );
 
-			// Restoring chmod lets the retry create and use the lock cleanly.
-			$fail_lock_chmod = false;
+			// 2. When another request holds LOCK_EX on the non-0600 lock, failed chmod cleanup must NOT unlink it.
+			$widen_created_lock = true;
+			$lock_unlink_calls  = 0;
+			$contender_stat     = null;
+			$on_lock_chmod      = static function ( string $lock_path ) use ( &$contender, &$contender_stat ): void {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Simulate a concurrent request holding LOCK_EX on the lock inode.
+				$contender = fopen( $lock_path, 'r+b' );
+				self::assertNotFalse( $contender );
+				self::assertTrue( flock( $contender, LOCK_EX | LOCK_NB ) );
+				$stat = fstat( $contender );
+				self::assertIsArray( $stat );
+				$contender_stat = $stat;
+			};
+			try {
+				$secrets->save_credential(
+					'gh',
+					'init_cleanup_cred',
+					array(
+						'label'         => 'Init cleanup',
+						'kind'          => 'classic',
+						'configuration' => array(),
+					),
+					'init-cleanup-secret-canary'
+				);
+				self::fail( 'Failed chmod while contended must still abort.' );
+			} catch ( SecretsStorageUnavailable $failure ) {
+				self::assertSame( SecretsStorageUnavailable::REASON_LOCK_UNUSABLE, $failure->reason() );
+			}
+			self::assertSame( 0, $lock_unlink_calls );
+			self::assertFileExists( $path . '.lock' );
+			clearstatcache( true, $path . '.lock' );
+			$remaining_stat = lstat( $path . '.lock' );
+			self::assertIsArray( $remaining_stat );
+			self::assertIsArray( $contender_stat );
+			self::assertSame( $contender_stat['dev'], $remaining_stat['dev'] );
+			self::assertSame( $contender_stat['ino'], $remaining_stat['ino'] );
+
+			if ( is_resource( $contender ) ) {
+				flock( $contender, LOCK_UN );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release simulated concurrent lock handle before next scenario.
+				fclose( $contender );
+				$contender = false;
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Reset disposable lock fixture between scenarios.
+			self::assertTrue( unlink( $path . '.lock' ) );
+
+			// 3. When ciphertext already exists, failed chmod cleanup must NOT unlink the lock.
+			$widen_created_lock = true;
+			$lock_unlink_calls  = 0;
+			$on_lock_chmod      = static function () use ( $path ): void {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed ciphertext to verify failed-init lock cleanup preserves locks whenever ciphertext exists.
+				self::assertNotFalse( file_put_contents( $path, 'concurrent-ciphertext' ) );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Match private 0600 ciphertext mode.
+				self::assertTrue( chmod( $path, 0600 ) );
+			};
+			try {
+				$secrets->save_credential(
+					'gh',
+					'init_cleanup_cred',
+					array(
+						'label'         => 'Init cleanup',
+						'kind'          => 'classic',
+						'configuration' => array(),
+					),
+					'init-cleanup-secret-canary'
+				);
+				self::fail( 'Failed chmod when ciphertext exists must still abort.' );
+			} catch ( SecretsStorageUnavailable $failure ) {
+				self::assertSame( SecretsStorageUnavailable::REASON_LOCK_UNUSABLE, $failure->reason() );
+			}
+			self::assertSame( 0, $lock_unlink_calls );
+			self::assertFileExists( $path . '.lock' );
+			self::assertFileExists( $path );
+
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Reset disposable ciphertext fixture before recovery assertion.
+			self::assertTrue( unlink( $path ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Reset disposable lock fixture before recovery assertion.
+			self::assertTrue( unlink( $path . '.lock' ) );
+
+			// 4. When chmod succeeds on a non-0600 created lock, repair to 0600 completes and retry succeeds.
+			$widen_created_lock = true;
+			$fail_lock_chmod    = false;
+			$on_lock_chmod      = null;
+			$lock_chmod_calls   = 0;
 			$secrets->save_credential(
 				'gh',
-				'init_retry_cred',
+				'init_cleanup_cred',
 				array(
-					'label'         => 'Init retry',
+					'label'         => 'Init cleanup',
 					'kind'          => 'classic',
 					'configuration' => array(),
 				),
-				'init-retry-secret-canary'
+				'init-cleanup-secret-canary'
 			);
+			self::assertSame( 1, $lock_chmod_calls );
 			self::assertFileExists( $path . '.lock' );
-			self::assertSame( 'init-retry-secret-canary', $secrets->credential_material( 'gh', 'init_retry_cred' )['secret'] ?? null );
+			clearstatcache( true, $path . '.lock' );
+			$repaired_stat = lstat( $path . '.lock' );
+			self::assertIsArray( $repaired_stat );
+			self::assertSame( 0600, $repaired_stat['mode'] & 07777 );
+			self::assertSame( 'init-cleanup-secret-canary', $secrets->credential_material( 'gh', 'init_cleanup_cred' )['secret'] ?? null );
 		} finally {
-			umask( $previous_umask );
+			if ( is_resource( $contender ) ) {
+				flock( $contender, LOCK_UN );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Ensure simulated concurrent lock handle is always closed on failure.
+				fclose( $contender );
+			}
 			InMemorySiteKeyStore::reset( $path );
 			$this->remove_tree( $root );
 		}

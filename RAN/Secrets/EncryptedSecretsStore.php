@@ -534,6 +534,7 @@ final class EncryptedSecretsStore {
 		$lock_path = $superseded_path . '.lock';
 		self::with_locked_path(
 			$lock_path,
+			$superseded_path,
 			LOCK_EX,
 			true,
 			static function ( mixed $lock ) use ( $superseded_path, $leaf, $leaf_stat, $lock_path, $remove_file, $effective_user_id ): void {
@@ -757,6 +758,7 @@ final class EncryptedSecretsStore {
 
 		return self::with_locked_path(
 			$this->lock_path(),
+			$this->path,
 			$operation,
 			$create,
 			$callback,
@@ -770,8 +772,9 @@ final class EncryptedSecretsStore {
 	 * Run $callback while holding a verified, non-symlink POSIX flock on $lock_path.
 	 *
 	 * When $create is true, exclusive creation ('x+b') runs under umask 0077 so the lock
-	 * starts 0600 atomically; chmod(0600) and failure cleanup run only on a lock created
-	 * by this call, while any pre-existing lock must already be 0600.
+	 * starts 0600 atomically and skips chmod(0600); chmod(0600) and LOCK_EX-guarded
+	 * cleanup run only when a lock created by this call does not start 0600, while any
+	 * pre-existing lock must already be 0600.
 	 *
 	 * @template TResult
 	 * @param LOCK_EX|LOCK_SH                    $operation
@@ -783,6 +786,7 @@ final class EncryptedSecretsStore {
 	 */
 	private static function with_locked_path(
 		string $lock_path,
+		string $store_path,
 		int $operation,
 		bool $create,
 		#[\SensitiveParameter] callable $callback,
@@ -824,20 +828,22 @@ final class EncryptedSecretsStore {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 				throw new SecretsStorageUnavailable( 'Could not inspect the encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
 			}
-			if ( $created ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod, WordPress.PHP.NoSilencedErrors.Discouraged -- Secure only a newly created native lock file before exposing it to flock callers without leaking paths if raced.
-				$secured = null !== $change_permissions ? $change_permissions( $lock_path, 0600 ) : @chmod( $lock_path, 0600 );
-				if ( ! $secured ) {
-					$current_stat = fstat( $lock );
-					PosixLockedFile::unlink_exact( $lock_path, false !== $current_stat ? $current_stat : $lock_stat, $remove_file );
-					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
-					throw new SecretsStorageUnavailable( 'Could not secure the encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
-				}
-				$lock_stat = fstat( $lock );
+			$needs_chmod = $created
+				&& PosixLockedFile::is_regular_single_link( $lock_stat )
+				&& PosixLockedFile::owned_by_process( $lock_stat, false, $uid )
+				&& 0600 !== ( $lock_stat['mode'] & 07777 );
+			if ( $needs_chmod ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod, WordPress.PHP.NoSilencedErrors.Discouraged -- Repair a newly created lock only when umask 0077 did not yield 0600 without leaking paths if raced.
+				$secured   = null !== $change_permissions ? $change_permissions( $lock_path, 0600 ) : @chmod( $lock_path, 0600 );
+				$lock_stat = $secured ? fstat( $lock ) : false;
 			}
-			if ( false === $lock_stat || 0600 !== ( $lock_stat['mode'] & 0777 ) || ! PosixLockedFile::owned_by_process( $lock_stat, false, $uid ) ) {
-				if ( $created && false !== $lock_stat ) {
-					PosixLockedFile::unlink_exact( $lock_path, $lock_stat, $remove_file );
+			if ( false === $lock_stat
+				|| ! PosixLockedFile::is_regular_single_link( $lock_stat )
+				|| 0600 !== ( $lock_stat['mode'] & 07777 )
+				|| ! PosixLockedFile::owned_by_process( $lock_stat, false, $uid )
+			) {
+				if ( $needs_chmod ) {
+					self::cleanup_unsecured_created_lock( $lock, $lock_path, $store_path, $uid, $remove_file );
 				}
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 				throw new SecretsStorageUnavailable( 'Could not secure the encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
@@ -854,6 +860,36 @@ final class EncryptedSecretsStore {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the native handle acquired for exclusive or shared locking.
 			fclose( $lock );
 		}
+	}
+
+	/**
+	 * Unlink a newly created non-0600 lock only while holding LOCK_EX on its exact inode with no ciphertext present.
+	 *
+	 * @param resource                      $lock
+	 * @param (\Closure(string): bool)|null $remove_file
+	 */
+	private static function cleanup_unsecured_created_lock(
+		mixed $lock,
+		string $lock_path,
+		string $store_path,
+		?int $uid,
+		?\Closure $remove_file
+	): void {
+		if ( ! flock( $lock, LOCK_EX | LOCK_NB ) ) {
+			return;
+		}
+		clearstatcache( true, $store_path );
+		if ( file_exists( $store_path ) || is_link( $store_path ) ) {
+			return;
+		}
+		if ( ! PosixLockedFile::handle_matches_path( $lock, $lock_path, true, false, $uid ) ) {
+			return;
+		}
+		$current_stat = fstat( $lock );
+		if ( false === $current_stat || 0600 === ( $current_stat['mode'] & 07777 ) ) {
+			return;
+		}
+		PosixLockedFile::unlink_exact( $lock_path, $current_stat, $remove_file );
 	}
 
 	/** @phpstan-assert non-empty-string $this->path */

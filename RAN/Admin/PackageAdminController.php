@@ -93,8 +93,22 @@ final class PackageAdminController {
 		);
 	}
 
-	/** @param array<string, mixed> $request */
+	/**
+	 * Build the target-bound WordPress nonce action for an existing-package admin mutation.
+	 *
+	 * Binds edit, update, unlink, and unlink-delete operations to both the action slug and the
+	 * exact target package identifier so a nonce minted for one package cannot be replayed against
+	 * another.
+	 */
+	public static function package_nonce_action( string $action, string $identifier ): string {
+		return $action . '|' . $identifier;
+	}
 
+	/**
+	 * Dispatch and authorize a single-package admin POST mutation (install, edit, update, unlink, or recovery).
+	 *
+	 * @param array<string, mixed> $request
+	 */
 	public function manage( Dashboard $dashboard, string $action, array $request, bool $post_request ): bool|string {
 
 		if ( ! $post_request ) {
@@ -121,8 +135,24 @@ final class PackageAdminController {
 			}
 		}
 
-		$this->assert_htmx_nonce( $action );
-		check_admin_referer( $action );
+		$is_target_action  = ! in_array( $action, array( 'install-plugin', 'install-theme' ), true );
+		$identifier_field  = '';
+		$target_identifier = '';
+		if ( $is_target_action ) {
+			$identifier_field  = str_ends_with( $action, '-plugin' ) ? 'file' : 'stylesheet';
+			$target_identifier = self::canonical_target_identifier( $request[ $identifier_field ] ?? null );
+			if ( '' !== $target_identifier ) {
+				$request[ $identifier_field ] = $target_identifier;
+			} else {
+				unset( $request[ $identifier_field ] );
+			}
+		}
+		$nonce_action = $is_target_action
+			? self::package_nonce_action( $action, $target_identifier )
+			: $action;
+
+		$this->assert_htmx_nonce( $nonce_action );
+		check_admin_referer( $nonce_action );
 		if ( in_array( $action, array( 'install-plugin', 'install-theme' ), true ) ) {
 			$package_type = 'install-plugin' === $action ? 'plugin' : 'theme';
 			PackagePagePresenter::record_install_subdirectory_error( $package_type, null );
@@ -142,7 +172,7 @@ final class PackageAdminController {
 			$package_type = 'edit-plugin' === $action ? 'plugin' : 'theme';
 			self::record_branch_field_result( 'edit:' . $package_type, null );
 			self::record_form_field_errors( 'edit:' . $package_type, array() );
-			if ( $this->handle_no_js_branch_action( 'edit', $package_type, $request ) ) {
+			if ( $this->handle_no_js_branch_action( 'edit', $package_type, $request, $target_identifier ) ) {
 				return false;
 			}
 		}
@@ -151,7 +181,7 @@ final class PackageAdminController {
 		$reinstall = in_array( $action, array( 'edit-plugin', 'edit-theme' ), true )
 			&& $this->enabled( $request, 'reinstall_after_save' );
 		if ( $reinstall ) {
-			$reinstall_action = str_replace( 'edit-', 'update-', $action );
+			$reinstall_action = self::package_nonce_action( str_replace( 'edit-', 'update-', $action ), $target_identifier );
 			$this->assert_htmx_nonce( $reinstall_action, '_ran_booster_reinstall_nonce' );
 			check_admin_referer( $reinstall_action, '_ran_booster_reinstall_nonce' );
 		}
@@ -171,7 +201,7 @@ final class PackageAdminController {
 		}
 		$stored_package = null;
 		if ( in_array( $action, array( 'edit-plugin', 'edit-theme' ), true ) ) {
-			$stored_package = $this->stored_package_with_available_provider( $dashboard, $action, $request );
+			$stored_package = $this->stored_package_with_available_provider( $dashboard, $action, $request, $target_identifier );
 			if ( ! $stored_package instanceof Package ) {
 				return false;
 			}
@@ -232,6 +262,13 @@ final class PackageAdminController {
 		foreach ( self::EXPECTED_PACKAGE_FIELDS as $field ) {
 			if ( is_string( $request[ $field ] ?? null ) ) {
 				$request[ $field ] = wp_unslash( $request[ $field ] );
+			}
+		}
+		if ( $is_target_action ) {
+			if ( '' !== $target_identifier ) {
+				$request[ $identifier_field ] = $target_identifier;
+			} else {
+				unset( $request[ $identifier_field ] );
 			}
 		}
 
@@ -933,11 +970,20 @@ final class PackageAdminController {
 		);
 	}
 
+	/**
+	 * Decode and normalize an existing-package target identifier once at the HTTP controller boundary.
+	 *
+	 * Keeps target-bound nonce verification, stored-package lookup, and PackageOperation parsing
+	 * bound to the exact same canonical identifier under WordPress magic quotes.
+	 */
+	private static function canonical_target_identifier( mixed $raw_identifier ): string {
+		return is_string( $raw_identifier ) ? trim( wp_unslash( $raw_identifier ) ) : '';
+	}
+
 	/** @param array<string, mixed> $request */
-	private function stored_package_with_available_provider( Dashboard $dashboard, string $action, array $request ): ?Package {
+	private function stored_package_with_available_provider( Dashboard $dashboard, string $action, array $request, string $identifier ): ?Package {
 		try {
-			$identifier = $request[ 'edit-plugin' === $action ? 'file' : 'stylesheet' ] ?? null;
-			if ( ! is_string( $identifier ) || '' === trim( $identifier ) ) {
+			if ( '' === $identifier ) {
 				throw new InvalidArgumentException( 'The managed package identifier is required.' );
 			}
 			if ( null === $this->providers ) {
@@ -1703,7 +1749,7 @@ final class PackageAdminController {
 	 * @param array<string, mixed> $request
 	 * @return array{success: bool, status: int, data: array<string, mixed>}
 	 */
-	public function dispatch_branch_operation( string $operation, array $request ): array {
+	public function dispatch_branch_operation( string $operation, array $request, ?string $verified_identifier = null ): array {
 		if ( ! in_array( $operation, array( 'list', 'lookup', 'switch_preflight' ), true ) ) {
 			return array(
 				'success' => false,
@@ -1747,9 +1793,11 @@ final class PackageAdminController {
 		$stored_package = null;
 		if ( 'edit' === $context ) {
 			$identifier_key = 'plugin' === $package_type ? 'file' : 'stylesheet';
-			$identifier     = is_string( $request[ $identifier_key ] ?? null )
-				? trim( wp_unslash( $request[ $identifier_key ] ) )
-				: ( is_string( $request['package'] ?? null ) ? trim( wp_unslash( $request['package'] ) ) : '' );
+			$identifier     = null !== $verified_identifier
+				? $verified_identifier
+				: ( is_string( $request[ $identifier_key ] ?? null )
+					? trim( wp_unslash( $request[ $identifier_key ] ) )
+					: ( is_string( $request['package'] ?? null ) ? trim( wp_unslash( $request['package'] ) ) : '' ) );
 			if ( '' === $identifier ) {
 				return array(
 					'success' => false,
@@ -2485,7 +2533,7 @@ final class PackageAdminController {
 	 *
 	 * @param array<string, mixed> $request
 	 */
-	private function handle_no_js_branch_action( string $context, string $package_type, array $request ): bool {
+	private function handle_no_js_branch_action( string $context, string $package_type, array $request, ?string $verified_identifier = null ): bool {
 		$result_key   = $context . ':' . $package_type;
 		$select       = is_string( $request['select_branch'] ?? null ) ? trim( wp_unslash( $request['select_branch'] ) ) : '';
 		$do_list      = $this->enabled( $request, 'branch_list' );
@@ -2544,7 +2592,7 @@ final class PackageAdminController {
 		$dispatch_request['package_type'] = $package_type;
 
 		if ( $do_list ) {
-			$result = $this->dispatch_branch_operation( 'list', $dispatch_request );
+			$result = $this->dispatch_branch_operation( 'list', $dispatch_request, $verified_identifier );
 			self::record_branch_field_result(
 				$result_key,
 				array(
@@ -2559,7 +2607,7 @@ final class PackageAdminController {
 		}
 
 		if ( $do_lookup ) {
-			$result = $this->dispatch_branch_operation( 'lookup', $dispatch_request );
+			$result = $this->dispatch_branch_operation( 'lookup', $dispatch_request, $verified_identifier );
 			self::record_branch_field_result(
 				$result_key,
 				array(
@@ -2573,7 +2621,7 @@ final class PackageAdminController {
 		}
 
 		// $do_switch: run preflight and show inline no-JS confirmation step with consent checkbox.
-		$preflight = $this->dispatch_branch_operation( 'switch_preflight', $dispatch_request );
+		$preflight = $this->dispatch_branch_operation( 'switch_preflight', $dispatch_request, $verified_identifier );
 		self::record_branch_field_result(
 			$result_key,
 			array(

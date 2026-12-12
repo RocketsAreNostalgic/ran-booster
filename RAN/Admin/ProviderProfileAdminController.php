@@ -158,11 +158,70 @@ class ProviderProfileAdminController {
 		$this->branch_check_evidence = $branch_check_evidence ?? new RepositoryBranchCheckEvidenceStore();
 		$this->expiry_observations->read_material_tags_with( $this->secrets->credential_material_tag( ... ) );
 	}
-	/** @param array<string, mixed> $request Untrusted request fields, validated before use. */
+	/**
+	 * Build the target-bound WordPress nonce action for a credential or webhook mutation/validation.
+	 *
+	 * Binds every operation to its action kind, provider code, and (when targeting an existing
+	 * profile) profile ID so a nonce minted for one operation, provider, or profile cannot be
+	 * replayed against another.
+	 */
+	public static function nonce_action( string $action, string $provider, ?string $profile_id = null ): string {
+		$normalized_id = is_string( $profile_id ) ? trim( $profile_id ) : '';
+		$operation     = match ( $action ) {
+			'save-access-profile'     => '' === $normalized_id ? 'create-access-profile' : 'replace-access-profile',
+			'swap-access-profile'     => 'swap-access-profile',
+			'delete-access-profile'   => 'delete-access-profile',
+			'validate-access-profile' => 'validate-access-profile',
+			'save-webhook-profile'    => '' === $normalized_id ? 'create-webhook-profile' : 'replace-webhook-profile',
+			'delete-webhook-profile'  => 'delete-webhook-profile',
+			default                   => 'invalid-operation',
+		};
+		if ( 'invalid-operation' === $operation
+			|| 1 !== preg_match( '/\A[a-z][a-z0-9-]{0,31}\z/D', $provider )
+			|| ( '' !== $normalized_id && 1 !== preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/D', $normalized_id ) ) ) {
+			return 'ran-booster-credential|invalid|' . hash(
+				'sha256',
+				implode( "\0", array( $action, $provider, $normalized_id ) )
+			);
+		}
+		$parts = array( 'ran-booster-credential', $operation, $provider );
+		if ( '' !== $normalized_id ) {
+			$parts[] = $normalized_id;
+		}
+
+		return implode( '|', $parts );
+	}
+
+	/**
+	 * Derive the expected target-bound nonce action from an untrusted admin request.
+	 *
+	 * @param array<string, mixed> $request Untrusted request fields.
+	 */
+	private static function request_nonce_action( string $action, array $request ): string {
+		$provider = is_string( $request['provider'] ?? null )
+			? wp_unslash( $request['provider'] )
+			: '';
+		if ( ! array_key_exists( 'id', $request ) ) {
+			$profile_id = null;
+		} elseif ( is_string( $request['id'] ) ) {
+			$trimmed    = trim( wp_unslash( $request['id'] ) );
+			$profile_id = '' === $trimmed ? null : $trimmed;
+		} else {
+			return 'ran-booster-credential|invalid|non-string-id';
+		}
+
+		return self::nonce_action( $action, $provider, $profile_id );
+	}
+
+	/**
+	 * Handle create, replace, swap, and delete requests for repository credentials and webhook secrets.
+	 *
+	 * @param array<string, mixed> $request Untrusted request fields, validated before use.
+	 */
 	public function manage_credential_profiles( array $request ): void {
 		$action       = is_string( $request['action'] ?? null ) ? $request['action'] : '';
 		$error_region = $this->profile_error_region( $action, $request );
-		$this->authorize( 'ran-booster-save-secrets', $error_region );
+		$this->authorize( self::request_nonce_action( $action, $request ), $error_region );
 		$interaction_request = null;
 		$rotated_webhook     = null;
 		$saved_credential_id = null;
@@ -252,11 +311,15 @@ class ProviderProfileAdminController {
 		$this->complete_mutation( $message, $interaction_request );
 	}
 
-	/** @param array<string, mixed> $request Untrusted request fields, validated before use. */
+	/**
+	 * Validate a saved repository credential against its Git provider and report bounded feedback.
+	 *
+	 * @param array<string, mixed> $request Untrusted request fields, validated before use.
+	 */
 	public function manage_credential_validation( array $request, bool $htmx_request ): void {
 		$validation_id = $this->validation_error_credential_id( $request );
 		$this->authorize(
-			'ran-booster-save-secrets',
+			self::request_nonce_action( 'validate-access-profile', $request ),
 			null !== $validation_id ? 'ran-booster-credential-validation-error-' . $validation_id : null,
 			null !== $validation_id
 				? fn ( string $message ): never => $this->respond_to_htmx_credential_validation_expired( $validation_id, $message )

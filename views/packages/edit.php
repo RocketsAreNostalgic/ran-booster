@@ -257,9 +257,9 @@ if ( count( $package_field_errors ) > 1 ) {
 								<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?>
 							</div>
 						<?php } ?>
-						<?php \RAN\Admin\Component\NonceField::print( $package_view->get_action( 'edit' ) ); ?>
+						<?php \RAN\Admin\Component\NonceField::print( \RAN\Admin\PackageAdminController::package_nonce_action( $package_view->get_action( 'edit' ), $identifier_value ) ); ?>
 						<?php if ( $show_branch_operations ) { ?>
-							<input type="hidden" name="_ran_booster_reinstall_nonce" value="<?php echo esc_attr( wp_create_nonce( $package_view->get_action( 'update' ) ) ); ?>">
+							<input type="hidden" name="_ran_booster_reinstall_nonce" value="<?php echo esc_attr( wp_create_nonce( \RAN\Admin\PackageAdminController::package_nonce_action( $package_view->get_action( 'update' ), $identifier_value ) ) ); ?>">
 						<?php } ?>
 						<input type="hidden" name="ran_booster[action]" value="<?php echo esc_attr( $package_view->get_action( 'edit' ) ); ?>">
 						<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo htmlspecialchars( $identifier_value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like package identifiers such as my-plugin/a&amp;b.php or repo&#65;id survive browser attribute round-trip. ?>">

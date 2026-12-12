@@ -1070,7 +1070,10 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 
 		self::assertStringContainsString( '<span>1 of 16 secrets</span>', $html, 'The read-only constant secret sits outside the stored limit.' );
 		self::assertStringNotContainsString( 'ran-booster-secret-page-size', $html );
-		self::assertStringContainsString( 'data-modal="webhook">Add webhook secret</a>', $html );
+		self::assertStringContainsString(
+			'data-modal="webhook" data-nonce="' . wp_create_nonce( ProviderProfileAdminController::nonce_action( 'save-webhook-profile', 'fixture' ) ) . '">Add webhook secret</a>',
+			$html
+		);
 		self::assertStringNotContainsString( 'ran-booster-webhook-capacity-note', $html );
 	}
 
@@ -1248,7 +1251,10 @@ final class ProviderFileModsUnavailableViewTest extends TestCase {
 		self::assertStringContainsString( '<span>21 of 25 secrets</span>', $html );
 		self::assertStringContainsString( '<label for="ran-booster-secret-page-size">Rows</label>', $html );
 		self::assertStringContainsString( 'Page 1 of 2', $html );
-		self::assertStringContainsString( 'data-modal="webhook">Add webhook secret</a>', $html );
+		self::assertStringContainsString(
+			'data-modal="webhook" data-nonce="' . wp_create_nonce( ProviderProfileAdminController::nonce_action( 'save-webhook-profile', 'fixture' ) ) . '">Add webhook secret</a>',
+			$html
+		);
 	}
 
 	public function test_dashboard_storage_summary_reports_file_mods_policy_without_overview_provisioning_keys(): void {

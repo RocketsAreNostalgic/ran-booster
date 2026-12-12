@@ -645,3 +645,676 @@ test('delete credential modal guards other Delete triggers while a shared reques
 	assert.equal(confirmCalls.length, 2);
 	assert.equal(confirmCalls[1].trigger, triggerB);
 });
+
+test('access, webhook, delete, and swap modals hand off each trigger target-bound nonce and reset cleanly', () => {
+	// Emulate HTML <input type="hidden"> semantics where mutating .value ALSO updates .defaultValue
+	// (the value content attribute), and HTMLFormElement.reset() does not reset hidden inputs.
+	const makeHiddenInput = (initialValue) => {
+		let current = String(initialValue);
+		return {
+			type: 'hidden',
+			get value() {
+				return current;
+			},
+			set value(next) {
+				current = String(next);
+			},
+			get defaultValue() {
+				return current;
+			},
+			set defaultValue(next) {
+				current = String(next);
+			},
+		};
+	};
+	const makeButton = (attrs) => {
+		const listeners = new Map();
+		return {
+			dataset: {},
+			isConnected: true,
+			href: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh',
+			classList: {
+				add() {},
+				remove() {},
+				contains: () => false,
+			},
+			hasAttribute(name) {
+				return Object.prototype.hasOwnProperty.call(attrs, name);
+			},
+			getAttribute(name) {
+				return Object.prototype.hasOwnProperty.call(attrs, name)
+					? attrs[name]
+					: null;
+			},
+			setAttribute(name, value) {
+				attrs[name] = String(value);
+			},
+			removeAttribute(name) {
+				delete attrs[name];
+			},
+			addEventListener(type, fn) {
+				listeners.set(type, fn);
+			},
+			click() {
+				const event = {
+					button: 0,
+					defaultPrevented: false,
+					preventDefault() {
+						this.defaultPrevented = true;
+					},
+				};
+				listeners.get('click')?.(event);
+				return event;
+			},
+		};
+	};
+	const makeToggleNode = () => ({
+		hidden: false,
+		textContent: '',
+		toggleAttribute(name, force) {
+			if (name === 'hidden') {
+				this.hidden = Boolean(force);
+			}
+		},
+	});
+
+	const modalHiddenDefaults = new WeakMap();
+	const captureModalHiddenDefaults = loadFunction(
+		'captureModalHiddenDefaults',
+		{ modalHiddenDefaults }
+	);
+	const restoreModalHiddenDefaults = loadFunction(
+		'restoreModalHiddenDefaults',
+		{ captureModalHiddenDefaults }
+	);
+	const resetCredentialModal = loadFunction('resetCredentialModal', {
+		accessSecretToolResets: new WeakMap(),
+		resetWebhookSecretTools() {},
+		captureModalHiddenDefaults,
+		restoreModalHiddenDefaults,
+	});
+	const populateCredentialModal = loadFunction('populateCredentialModal', {
+		__: (text) => text,
+		sprintf: (format, value) => format.replace('%s', value),
+		captureModalHiddenDefaults,
+		resetCredentialModal,
+		updateCredentialFields() {},
+		updateCredentialSelfDestructFields() {},
+		ensureWebhookTargetOption() {},
+		updateWebhookFields() {},
+	});
+	const populateDeleteCredentialModal = loadFunction(
+		'populateDeleteCredentialModal',
+		{
+			__: (text) => text,
+			_n: (s, p, n) => (n === 1 ? s : p),
+			sprintf: (format, value) =>
+				format.replace('%s', value).replace('%d', String(value)),
+			captureModalHiddenDefaults,
+		}
+	);
+	const populateSwapCredentialModal = loadFunction(
+		'populateSwapCredentialModal',
+		{
+			__: (text) => text,
+			_n: (s, p, n) => (n === 1 ? s : p),
+			sprintf: (format, value) =>
+				format.replace('%s', value).replace('%d', String(value)),
+			captureModalHiddenDefaults,
+		}
+	);
+
+	// 1. Access credential modal snapshots initial hidden profile ID & nonce at init, hands off
+	//    Profile A/B/Add nonces, and restores initial rendered values on close/cancel even though
+	//    mutating hidden .value overwrites .defaultValue.
+	const accessNonce = makeHiddenInput('nonce-create-default');
+	const accessId = makeHiddenInput('');
+	const accessLabel = { value: '' };
+	const accessKind = {
+		value: 'pat',
+		dataset: {},
+		options: [{ value: 'pat' }],
+		addEventListener() {},
+	};
+	const accessExpiry = { value: '', dataset: {}, max: '' };
+	const accessSelfDestruct = { checked: false, addEventListener() {} };
+	const accessSecret = { required: true, dataset: {} };
+	const accessCancel = { addEventListener() {} };
+	const accessFooter = {};
+	const accessForm = {
+		elements: {
+			_wpnonce: accessNonce,
+			'ran_booster[id]': accessId,
+			'ran_booster[label]': accessLabel,
+			'ran_booster[kind]': accessKind,
+			'ran_booster[expires_on]': accessExpiry,
+			'ran_booster[self_destruct]': accessSelfDestruct,
+		},
+		reset() {},
+		addEventListener() {},
+		getAttribute: () => null,
+		removeAttribute() {},
+		querySelector(selector) {
+			return (
+				{
+					'[data-dialog-footer]': accessFooter,
+					'[data-credential-cancel]': accessCancel,
+				}[selector] || null
+			);
+		},
+	};
+	const accessModal = {
+		dataset: {},
+		hidden: true,
+		contains: () => true,
+		getAttribute(name) {
+			return {
+				'data-credential-modal': 'access',
+				'data-provider-label': 'GitHub',
+			}[name];
+		},
+		querySelector(selector) {
+			return (
+				{
+					form: accessForm,
+					'.ran-booster-dialog__title': { textContent: '' },
+					'.ran-booster-secret-input': accessSecret,
+					'.ran-booster-credential-kind': accessKind,
+					'.ran-booster-credential-self-destruct': accessSelfDestruct,
+					'[data-credential-native-help]': { hidden: false },
+					'[data-access-secret-help]': {
+						dataset: {},
+						textContent: '',
+					},
+					'[data-access-secret-tools]': null,
+					'[data-webhook-secret-tools]': null,
+				}[selector] || null
+			);
+		},
+		querySelectorAll() {
+			return [];
+		},
+	};
+	const accessTriggerA = makeButton({
+		'data-id': 'cred_a',
+		'data-label': 'Token A',
+		'data-kind': 'pat',
+		'data-nonce': 'nonce-replace-cred-a',
+	});
+	const accessTriggerB = makeButton({
+		'data-id': 'cred_b',
+		'data-label': 'Token B',
+		'data-kind': 'pat',
+		'data-nonce': 'nonce-replace-cred-b',
+	});
+	const accessTriggerAdd = makeButton({
+		'data-nonce': 'nonce-create-access',
+	});
+	let accessDialogClose = null;
+	const initCredentialEditor = loadFunction('initCredentialEditor', {
+		document: {
+			querySelector(selector) {
+				return selector === '#ran-booster-credential-editor'
+					? accessModal
+					: null;
+			},
+			querySelectorAll(selector) {
+				return selector ===
+					'.ran-booster-open-credential-modal[data-modal="access"]'
+					? [accessTriggerA, accessTriggerB, accessTriggerAdd]
+					: [];
+			},
+		},
+		window: {
+			location: {
+				href: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh',
+				assign() {},
+			},
+			ranBoosterOpenDialog(_trigger, _content, options) {
+				accessDialogClose = () => options.onClose?.();
+				return { close: accessDialogClose };
+			},
+		},
+		__: (text) => text,
+		captureModalHiddenDefaults,
+		resetCredentialModal,
+		populateCredentialModal,
+		updateCredentialFields() {},
+		updateCredentialSelfDestructFields() {},
+	});
+	initCredentialEditor();
+
+	accessTriggerA.click();
+	assert.equal(accessId.value, 'cred_a');
+	assert.equal(accessId.defaultValue, 'cred_a');
+	assert.equal(accessNonce.value, 'nonce-replace-cred-a');
+	assert.equal(accessNonce.defaultValue, 'nonce-replace-cred-a');
+
+	// Closing/cancelling the dialog restores initial rendered profile ID & nonce, not .defaultValue.
+	accessDialogClose();
+	assert.equal(accessId.value, '');
+	assert.equal(accessNonce.value, 'nonce-create-default');
+
+	accessTriggerB.click();
+	assert.equal(accessId.value, 'cred_b');
+	assert.equal(accessNonce.value, 'nonce-replace-cred-b');
+
+	accessDialogClose();
+	assert.equal(accessId.value, '');
+	assert.equal(accessNonce.value, 'nonce-create-default');
+
+	accessTriggerAdd.click();
+	assert.equal(accessId.value, '');
+	assert.equal(accessNonce.value, 'nonce-create-access');
+
+	// Missing data-nonce on a subsequent trigger falls back to initial rendered nonce, never stale Profile B.
+	populateCredentialModal(accessModal, makeButton({}));
+	assert.equal(accessId.value, '');
+	assert.equal(accessNonce.value, 'nonce-create-default');
+
+	// 2. Delete credential modal snapshots initial empty hidden profile ID & nonce, hands off
+	//    per-profile delete nonces, and restores both hidden inputs on AlertDialog cancel / close.
+	const deleteNonce = makeHiddenInput('');
+	const deleteId = makeHiddenInput('');
+	const deleteCancel = { addEventListener() {} };
+	const deleteFooter = {
+		querySelector(selector) {
+			return selector === '[data-delete-credential-cancel]'
+				? deleteCancel
+				: null;
+		},
+	};
+	const deleteForm = {
+		elements: {
+			_wpnonce: deleteNonce,
+			'ran_booster[id]': deleteId,
+		},
+		reset() {},
+		addEventListener() {},
+		querySelector(selector) {
+			return (
+				{
+					'[data-dialog-footer]': deleteFooter,
+					'[data-delete-credential-confirm]': { disabled: false },
+					'[data-delete-credential-replacement-field]': {
+						hidden: true,
+					},
+					'#ran-booster-delete-access-modal-description': {
+						textContent: 'Delete this credential?',
+					},
+				}[selector] || null
+			);
+		},
+	};
+	const deleteModal = {
+		hidden: true,
+		dataset: {},
+		ownerDocument: { getElementById: () => null },
+		querySelector(selector) {
+			return (
+				{
+					form: deleteForm,
+					'.ran-booster-dialog__title': {
+						textContent: 'Delete repository credential?',
+					},
+					'[data-delete-credential-in-use]': makeToggleNode(),
+					'[data-delete-credential-unused]': makeToggleNode(),
+					'[data-delete-credential-public-default]': makeToggleNode(),
+					'[data-delete-credential-public-transfer]':
+						makeToggleNode(),
+					'[data-delete-credential-public-transfer-input]': {
+						disabled: false,
+						checked: false,
+					},
+					'[data-delete-credential-packages]': makeToggleNode(),
+					'[data-delete-credential-package-list]': {
+						replaceChildren() {},
+					},
+					'[data-delete-credential-confirm]': { disabled: false },
+					'[data-delete-credential-replacement-field]':
+						makeToggleNode(),
+					'[data-delete-credential-replacement]': {
+						options: [],
+						value: '',
+						disabled: false,
+						required: false,
+					},
+					'[data-delete-credential-label]': { textContent: '' },
+				}[selector] || null
+			);
+		},
+	};
+	const deleteTriggerA = makeButton({
+		'data-id': 'cred_a',
+		'data-label': 'Token A',
+		'data-usage-total': '0',
+		'data-nonce': 'nonce-delete-cred-a',
+	});
+	const deleteTriggerB = makeButton({
+		'data-id': 'cred_b',
+		'data-label': 'Token B',
+		'data-usage-total': '0',
+		'data-nonce': 'nonce-delete-cred-b',
+	});
+	let deleteConfirmCancel = null;
+	const initDeleteCredentialDialog = loadFunction(
+		'initDeleteCredentialDialog',
+		{
+			document: {
+				querySelector(selector) {
+					return selector === '[data-credential-delete-modal]'
+						? deleteModal
+						: null;
+				},
+				querySelectorAll(selector) {
+					return selector ===
+						'.ran-booster-open-delete-credential-modal'
+						? [deleteTriggerA, deleteTriggerB]
+						: [];
+				},
+			},
+			window: {
+				ranBoosterOpenDialog: Object.assign(() => null, {
+					confirm(_trigger, _title, _desc, _onConfirm, onCancel) {
+						deleteConfirmCancel = onCancel;
+						return true;
+					},
+				}),
+			},
+			__: (text) => text,
+			deleteCredentialModalStates: new WeakMap(),
+			captureModalHiddenDefaults,
+			restoreModalHiddenDefaults,
+			populateDeleteCredentialModal,
+			clearAllFieldErrors() {},
+			clearFormSummaryError() {},
+			bindFieldErrorValidation() {},
+			validateDeleteCredentialForm: () => true,
+		}
+	);
+	initDeleteCredentialDialog();
+
+	deleteTriggerA.click();
+	assert.equal(deleteId.value, 'cred_a');
+	assert.equal(deleteNonce.value, 'nonce-delete-cred-a');
+	assert.equal(deleteNonce.defaultValue, 'nonce-delete-cred-a');
+
+	deleteConfirmCancel();
+	assert.equal(deleteId.value, '');
+	assert.equal(deleteNonce.value, '');
+
+	deleteTriggerB.click();
+	assert.equal(deleteId.value, 'cred_b');
+	assert.equal(deleteNonce.value, 'nonce-delete-cred-b');
+
+	// A trigger missing data-nonce must clear back to initial rendered value, never Profile B's nonce.
+	populateDeleteCredentialModal(
+		deleteModal,
+		makeButton({
+			'data-id': 'cred_c',
+			'data-label': 'Token C',
+			'data-usage-total': '0',
+		})
+	);
+	assert.equal(deleteId.value, 'cred_c');
+	assert.equal(deleteNonce.value, '');
+
+	// 3. Swap credential modal snapshots initial empty hidden profile ID & nonce, hands off
+	//    per-profile swap nonces, and restores both hidden inputs on close/cancel.
+	const swapNonce = makeHiddenInput('');
+	const swapId = makeHiddenInput('');
+	const swapCancel = { addEventListener() {} };
+	const swapFooter = {
+		querySelector(selector) {
+			return selector === '[data-swap-credential-cancel]'
+				? swapCancel
+				: null;
+		},
+	};
+	const swapForm = {
+		elements: {
+			_wpnonce: swapNonce,
+			'ran_booster[id]': swapId,
+		},
+		reset() {},
+		addEventListener() {},
+		querySelector(selector) {
+			return (
+				{
+					'[data-dialog-footer]': swapFooter,
+				}[selector] || null
+			);
+		},
+	};
+	const swapModal = {
+		dataset: {},
+		ownerDocument: { getElementById: () => null },
+		querySelector(selector) {
+			return (
+				{
+					form: swapForm,
+					'.ran-booster-dialog__title': {
+						textContent: 'Swap credential consumers',
+					},
+					'[data-swap-credential-in-use]': makeToggleNode(),
+					'[data-swap-credential-packages]': makeToggleNode(),
+					'[data-swap-credential-package-list]': {
+						replaceChildren() {},
+					},
+					'[data-swap-credential-replacement]': {
+						options: [],
+						value: '',
+						disabled: false,
+						required: false,
+					},
+					'[data-swap-credential-replacement-help]': {
+						dataset: {},
+						textContent: '',
+					},
+					'[data-swap-credential-public-only]': makeToggleNode(),
+					'[data-swap-credential-public-transfer]': makeToggleNode(),
+					'[data-swap-credential-public-transfer-input]': {
+						disabled: false,
+						checked: false,
+					},
+					'[data-swap-credential-confirm]': { disabled: false },
+					'[data-swap-credential-label]': { textContent: '' },
+				}[selector] || null
+			);
+		},
+	};
+	const swapTriggerA = makeButton({
+		'data-id': 'cred_a',
+		'data-label': 'Token A',
+		'data-usage-total': '1',
+		'data-nonce': 'nonce-swap-cred-a',
+	});
+	const swapTriggerB = makeButton({
+		'data-id': 'cred_b',
+		'data-label': 'Token B',
+		'data-usage-total': '1',
+		'data-nonce': 'nonce-swap-cred-b',
+	});
+	let swapDialogClose = null;
+	const initSwapCredentialDialog = loadFunction('initSwapCredentialDialog', {
+		document: {
+			querySelector(selector) {
+				return selector === '[data-credential-swap-modal]'
+					? swapModal
+					: null;
+			},
+			querySelectorAll(selector) {
+				return selector === '.ran-booster-open-swap-credential-modal'
+					? [swapTriggerA, swapTriggerB]
+					: [];
+			},
+		},
+		window: {
+			ranBoosterOpenDialog(_trigger, _content, options) {
+				swapDialogClose = () => options.onClose?.();
+				return { close: swapDialogClose };
+			},
+		},
+		__: (text) => text,
+		activeSwapDialogs: new WeakMap(),
+		captureModalHiddenDefaults,
+		restoreModalHiddenDefaults,
+		populateSwapCredentialModal,
+		clearAllFieldErrors() {},
+		clearFormSummaryError() {},
+		bindFieldErrorValidation() {},
+		validateSwapCredentialForm: () => true,
+	});
+	initSwapCredentialDialog();
+
+	swapTriggerA.click();
+	assert.equal(swapId.value, 'cred_a');
+	assert.equal(swapNonce.value, 'nonce-swap-cred-a');
+	assert.equal(swapNonce.defaultValue, 'nonce-swap-cred-a');
+
+	swapDialogClose();
+	assert.equal(swapId.value, '');
+	assert.equal(swapNonce.value, '');
+
+	swapTriggerB.click();
+	assert.equal(swapId.value, 'cred_b');
+	assert.equal(swapNonce.value, 'nonce-swap-cred-b');
+
+	// 4. Webhook secret modal snapshots initial rendered profile ID & nonce, hands off
+	//    Secret A, Secret B, and Add webhook nonces, and restores initial rendered state on close.
+	const webhookNonce = makeHiddenInput('nonce-create-webhook-default');
+	const webhookId = makeHiddenInput('');
+	const webhookLabel = { value: '' };
+	const webhookScope = {
+		value: 'repository',
+		options: [{ value: 'repository' }],
+		addEventListener() {},
+	};
+	const webhookTarget = { value: '' };
+	const webhookSecret = { required: true, dataset: {}, placeholder: '' };
+	const webhookCancel = { addEventListener() {} };
+	const webhookFooter = {
+		querySelector(selector) {
+			return selector === '[data-webhook-cancel]' ? webhookCancel : null;
+		},
+	};
+	const webhookForm = {
+		dataset: {},
+		elements: {
+			_wpnonce: webhookNonce,
+			'ran_booster[id]': webhookId,
+			'ran_booster[label]': webhookLabel,
+			'ran_booster[scope]': webhookScope,
+			'ran_booster[target]': webhookTarget,
+		},
+		reset() {},
+		querySelector(selector) {
+			return (
+				{
+					'[data-dialog-footer]': webhookFooter,
+					'.ran-booster-webhook-scope': webhookScope,
+				}[selector] || null
+			);
+		},
+	};
+	const webhookModal = {
+		hidden: true,
+		dataset: {},
+		getAttribute(name) {
+			return {
+				'data-credential-modal': 'webhook',
+				'data-provider-label': 'GitHub',
+			}[name];
+		},
+		querySelector(selector) {
+			return (
+				{
+					form: webhookForm,
+					'.ran-booster-dialog__title': { textContent: '' },
+					'.ran-booster-secret-input': webhookSecret,
+					'[data-webhook-secret-input]': webhookSecret,
+					'[data-ran-booster-webhook-in-use-warning]':
+						makeToggleNode(),
+					'[data-access-secret-tools]': null,
+					'[data-webhook-secret-tools]': null,
+				}[selector] || null
+			);
+		},
+		querySelectorAll() {
+			return [];
+		},
+	};
+	const webhookTriggerA = makeButton({
+		'data-id': 'hook_a',
+		'data-label': 'Hook A',
+		'data-scope': 'repository',
+		'data-target': 'acme/a',
+		'data-nonce': 'nonce-replace-hook-a',
+	});
+	const webhookTriggerB = makeButton({
+		'data-id': 'hook_b',
+		'data-label': 'Hook B',
+		'data-scope': 'repository',
+		'data-target': 'acme/b',
+		'data-nonce': 'nonce-replace-hook-b',
+	});
+	const webhookTriggerAdd = makeButton({
+		'data-nonce': 'nonce-create-webhook',
+	});
+	let webhookDialogClose = null;
+	const initWebhookSecretDialog = loadFunction('initWebhookSecretDialog', {
+		document: {
+			querySelector(selector) {
+				return selector === '[data-credential-modal="webhook"]'
+					? webhookModal
+					: null;
+			},
+			querySelectorAll(selector) {
+				return selector ===
+					'.ran-booster-open-credential-modal[data-modal="webhook"]'
+					? [webhookTriggerA, webhookTriggerB, webhookTriggerAdd]
+					: [];
+			},
+		},
+		window: {
+			ranBoosterOpenDialog(_trigger, _content, options) {
+				webhookDialogClose = () => options.onClose?.();
+				return { close: webhookDialogClose };
+			},
+		},
+		__: (text) => text,
+		webhookSecretModalStates: new WeakMap(),
+		captureModalHiddenDefaults,
+		resetCredentialModal,
+		populateCredentialModal,
+		clearAllFieldErrors() {},
+		clearFieldError() {},
+		clearFormSummaryError() {},
+		bindFieldErrorValidation() {},
+		validateWebhookForm: () => true,
+		updateWebhookFields() {},
+	});
+	initWebhookSecretDialog();
+
+	webhookTriggerA.click();
+	assert.equal(webhookId.value, 'hook_a');
+	assert.equal(webhookId.defaultValue, 'hook_a');
+	assert.equal(webhookNonce.value, 'nonce-replace-hook-a');
+	assert.equal(webhookNonce.defaultValue, 'nonce-replace-hook-a');
+
+	webhookDialogClose();
+	assert.equal(webhookId.value, '');
+	assert.equal(webhookNonce.value, 'nonce-create-webhook-default');
+
+	webhookTriggerB.click();
+	assert.equal(webhookId.value, 'hook_b');
+	assert.equal(webhookNonce.value, 'nonce-replace-hook-b');
+
+	webhookDialogClose();
+	assert.equal(webhookId.value, '');
+	assert.equal(webhookNonce.value, 'nonce-create-webhook-default');
+
+	webhookTriggerAdd.click();
+	assert.equal(webhookId.value, '');
+	assert.equal(webhookNonce.value, 'nonce-create-webhook');
+});

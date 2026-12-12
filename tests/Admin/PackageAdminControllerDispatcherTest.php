@@ -2052,8 +2052,9 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 
 		$previous_server = $_SERVER;
 		try {
-			$_POST['_wpnonce']          = wp_create_nonce( 'edit-plugin' );
-			$_POST['ran_booster']       = $this->unchanged_edit_request();
+			$edit_request               = $this->unchanged_edit_request();
+			$_POST['_wpnonce']          = wp_create_nonce( PackageAdminController::package_nonce_action( 'edit-plugin', $edit_request['file'] ) );
+			$_POST['ran_booster']       = $edit_request;
 			$_SERVER['REQUEST_METHOD']  = 'POST';
 			$_SERVER['HTTP_HX_REQUEST'] = 'true';
 			$_SERVER['HTTP_HX_TARGET']  = 'ran-booster-package-edit-region';
@@ -2154,7 +2155,10 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			} catch ( \RuntimeException $native_failure ) {
 				self::assertSame( 'Invalid nonce.', $native_failure->getMessage() );
 			}
-			self::assertSame( array( 'edit-plugin' ), $GLOBALS['ran_booster_test_nonce_checks'] );
+			self::assertSame(
+				array( PackageAdminController::package_nonce_action( 'edit-plugin', $this->unchanged_edit_request()['file'] ) ),
+				$GLOBALS['ran_booster_test_nonce_checks']
+			);
 
 			// A capability failure over HTMX keeps its permission denial and never shows the expired-session message.
 			$_SERVER['HTTP_HX_REQUEST']               = 'true';

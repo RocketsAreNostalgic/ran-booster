@@ -378,11 +378,12 @@ final class PackageFormValidationTest extends TestCase {
 		$dashboard->expects( self::never() )->method( 'post_package_operation' );
 
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
-		$_POST['_wpnonce']          = wp_create_nonce( 'edit-' . $type );
 		$request                    = $this->edit_request(
 			$type,
 			array( 'branch' => 'ghp_' . str_repeat( 'a', 36 ) )
 		);
+		$identifier                 = (string) ( $request[ 'plugin' === $type ? 'file' : 'stylesheet' ] ?? '' );
+		$_POST['_wpnonce']          = wp_create_nonce( PackageAdminController::package_nonce_action( 'edit-' . $type, $identifier ) );
 		$result                     = $controller->manage( $dashboard, 'edit-' . $type, $request, true );
 
 		self::assertFalse( $result );

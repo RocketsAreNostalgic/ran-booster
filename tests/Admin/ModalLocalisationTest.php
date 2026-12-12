@@ -90,7 +90,10 @@ final class ModalLocalisationTest extends TestCase {
 		self::assertStringContainsString( 'name="ran_booster[action]" value="swap-access-profile"', $html );
 		self::assertStringContainsString( 'name="ran_booster[action]" value="delete-access-profile"', $html );
 		self::assertStringContainsString( 'name="ran_booster[action]" value="save-webhook-profile"', $html );
-		self::assertSame( 4, substr_count( $html, 'name="_wpnonce" value="ran-booster-save-secrets"' ) );
+		self::assertStringNotContainsString( 'ran-booster-save-secrets', $html );
+		self::assertStringContainsString( 'name="_wpnonce" value="ran-booster-credential|create-access-profile|provider-code"', $html );
+		self::assertStringContainsString( 'name="_wpnonce" value="ran-booster-credential|create-webhook-profile|provider-code"', $html );
+		self::assertSame( 2, substr_count( $html, 'name="_wpnonce" value=""' ) );
 		self::assertStringContainsString( 'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:save-access-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"', $html );
 		self::assertStringContainsString( 'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:swap-access-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"', $html );
 		self::assertStringContainsString( 'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:delete-access-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"', $html );

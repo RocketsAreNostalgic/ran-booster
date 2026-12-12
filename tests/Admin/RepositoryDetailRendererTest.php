@@ -517,8 +517,11 @@ final class RepositoryDetailRendererTest extends TestCase {
 		$manual_setup['selected_profile_id'] = '';
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/provider/manual-setup.php';
-		$empty_html = (string) ob_get_clean();
-		self::assertStringContainsString( 'value="__new__" data-profile-id="" data-profile-label="owner/repo" data-profile-target="owner/repo" selected="selected">New repository secret</option>', $empty_html );
+		$empty_html            = (string) ob_get_clean();
+		$expected_create_nonce = wp_create_nonce(
+			\RAN\Admin\ProviderProfileAdminController::nonce_action( 'save-webhook-profile', 'gh' )
+		);
+		self::assertStringContainsString( 'value="__new__" data-profile-id="" data-profile-nonce="' . $expected_create_nonce . '" data-profile-label="owner/repo" data-profile-target="owner/repo" selected="selected">New repository secret</option>', $empty_html );
 		self::assertStringContainsString( 'data-ran-booster-manual-saved-hint hidden>Saved secrets can’t be shown again.</p>', $empty_html );
 		self::assertStringContainsString( 'data-ran-booster-manual-secret-editor data-webhook-secret-tools data-copy-value-tools>', $empty_html );
 		self::assertStringContainsString( 'class="' . ButtonClasses::for( 'neutral', 'outline' ) . '" data-ran-booster-manual-secret-cancel>Cancel</button>', $empty_html );

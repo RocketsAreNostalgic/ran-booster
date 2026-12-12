@@ -134,7 +134,15 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 			</div>
 			<form id="ran-booster-access-profile-form" method="post" action="#ran-booster-credential-editor" class="ran-booster-credential-modal__form" autocomplete="off" novalidate hx-history="false"<?php echo $has_top_credential_error ? ' aria-describedby="ran-booster-access-profile-error"' : ''; ?> data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-access-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-request='{"timeout":30000}' hx-vals="<?php echo esc_attr( $provider_profile_interaction_values( 'save-access-profile' ) ); ?>">
 				<div id="ran-booster-access-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error tabindex="-1"<?php echo $has_top_credential_error ? ' role="alert"' : ' hidden'; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><?php echo esc_html( $has_top_credential_error ? $credential_form_error : '' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
-				<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-save-secrets' ); ?>
+				<?php
+				\RAN\Admin\Component\NonceField::print(
+					\RAN\Admin\ProviderProfileAdminController::nonce_action(
+						'save-access-profile',
+						(string) $provider['code'],
+						'' !== (string) $credential_form['id'] ? (string) $credential_form['id'] : null
+					)
+				);
+				?>
 				<input type="hidden" name="ran_booster[action]" value="save-access-profile">
 				<input type="hidden" name="ran_booster[provider]" value="<?php echo esc_attr( $provider['code'] ); ?>">
 				<input type="hidden" name="ran_booster[id]" value="<?php echo esc_attr( $credential_form['id'] ); ?>">
@@ -270,7 +278,12 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 	<div id="ran-booster-delete-access-modal" class="ran-booster-credential-dialog-host" data-credential-delete-modal hidden>
 		<h2 id="ran-booster-delete-access-modal-title" class="ran-booster-dialog__title"><?php esc_html_e( 'Delete repository credential?', 'ran-booster' ); ?></h2>
 		<form id="ran-booster-delete-access-profile-form" method="post" action="" class="ran-booster-credential-modal__form" novalidate aria-describedby="ran-booster-delete-access-modal-description" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-delete-access-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-vals="<?php echo esc_attr( $provider_profile_interaction_values( 'delete-access-profile' ) ); ?>">
-			<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-save-secrets' ); ?>
+			<input type="hidden" name="_wpnonce" value="" />
+			<?php
+			if ( function_exists( 'wp_referer_field' ) ) {
+				wp_referer_field();
+			}
+			?>
 			<input type="hidden" name="ran_booster[action]" value="delete-access-profile">
 			<input type="hidden" name="ran_booster[provider]" value="<?php echo esc_attr( $provider['code'] ); ?>">
 			<input type="hidden" name="ran_booster[id]" value="">
@@ -311,7 +324,12 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 	<div id="ran-booster-swap-access-modal" class="ran-booster-credential-dialog-host" data-credential-swap-modal hidden>
 		<h2 id="ran-booster-swap-access-modal-title" class="ran-booster-dialog__title"><?php esc_html_e( 'Swap credential consumers', 'ran-booster' ); ?></h2>
 		<form id="ran-booster-swap-access-profile-form" method="post" action="" class="ran-booster-credential-modal__form" novalidate aria-describedby="ran-booster-swap-access-modal-description" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-swap-access-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-vals="<?php echo esc_attr( $provider_profile_interaction_values( 'swap-access-profile' ) ); ?>">
-			<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-save-secrets' ); ?>
+			<input type="hidden" name="_wpnonce" value="" />
+			<?php
+			if ( function_exists( 'wp_referer_field' ) ) {
+				wp_referer_field();
+			}
+			?>
 			<input type="hidden" name="ran_booster[action]" value="swap-access-profile">
 			<input type="hidden" name="ran_booster[provider]" value="<?php echo esc_attr( $provider['code'] ); ?>">
 			<input type="hidden" name="ran_booster[id]" value="">
@@ -531,7 +549,15 @@ if ( $has_webhook_settings && ! $credentials_read_only && \RAN\Admin\CredentialA
 		<h2 id="ran-booster-webhook-modal-title" class="ran-booster-dialog__title"><?php echo esc_html( '' === $webhook_form_id ? __( 'Add webhook secret', 'ran-booster' ) : __( 'Edit webhook secret', 'ran-booster' ) ); ?></h2>
 		<form id="ran-booster-webhook-profile-form" method="post" action="#ran-booster-webhook-editor" class="ran-booster-credential-modal__form" autocomplete="off" novalidate<?php echo $has_top_webhook_error ? ' aria-describedby="ran-booster-webhook-profile-error"' : ''; ?> data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-webhook-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-request='{"timeout":30000}' hx-vals="<?php echo esc_attr( $provider_profile_interaction_values( 'save-webhook-profile' ) ); ?>">
 			<div id="ran-booster-webhook-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error tabindex="-1"<?php echo $has_top_webhook_error ? ' role="alert"' : ' hidden'; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><?php echo esc_html( $has_top_webhook_error ? $webhook_form_error : '' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
-			<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-save-secrets' ); ?>
+			<?php
+			\RAN\Admin\Component\NonceField::print(
+				\RAN\Admin\ProviderProfileAdminController::nonce_action(
+					'save-webhook-profile',
+					$webhook_provider_code,
+					'' !== $webhook_form_id ? $webhook_form_id : null
+				)
+			);
+			?>
 			<input type="hidden" name="ran_booster[action]" value="save-webhook-profile">
 			<input type="hidden" name="ran_booster[form_source]" value="webhook_editor">
 			<input type="hidden" name="ran_booster[provider]" value="<?php echo esc_attr( $provider['code'] ); ?>">

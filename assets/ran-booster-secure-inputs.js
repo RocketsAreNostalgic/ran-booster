@@ -14,6 +14,7 @@
 	const deleteCredentialModalStates = new WeakMap();
 	const activeSwapDialogs = new WeakMap();
 	const webhookSecretModalStates = new WeakMap();
+	const modalHiddenDefaults = new WeakMap();
 	let activeManualSetupDialog = null;
 
 	function onDomReady(callback) {
@@ -722,9 +723,76 @@
 		}
 	}
 
+	/**
+	 * Capture the initial server-rendered values of hidden profile ID and nonce inputs once
+	 * before any trigger assigns `.value` (which per HTML spec also updates `.defaultValue`
+	 * on `<input type="hidden">`).
+	 *
+	 * @param {Element|null} form Modal form element.
+	 * @return {{ initialProfileId: string|null, initialNonce: string|null }} Captured initial hidden values.
+	 */
+	function captureModalHiddenDefaults(form) {
+		if (!form || typeof form !== 'object') {
+			return { initialProfileId: null, initialNonce: null };
+		}
+		const existing = modalHiddenDefaults.get(form);
+		if (existing) {
+			return existing;
+		}
+		const idInput =
+			form.elements?.['ran_booster[id]'] ||
+			form.querySelector?.('input[name="ran_booster[id]"]');
+		const nonceInput =
+			form.elements?._wpnonce ||
+			form.querySelector?.('input[name="_wpnonce"]');
+		const snapshot = {
+			initialProfileId:
+				idInput && typeof idInput.value === 'string'
+					? idInput.value
+					: null,
+			initialNonce:
+				nonceInput && typeof nonceInput.value === 'string'
+					? nonceInput.value
+					: null,
+		};
+		modalHiddenDefaults.set(form, snapshot);
+		return snapshot;
+	}
+
+	/**
+	 * Restore hidden profile ID and nonce inputs to their captured initial server-rendered values.
+	 *
+	 * @param {Element|null}                                                        form       Modal form element.
+	 * @param {{ initialProfileId?: string|null, initialNonce?: string|null }|null} [snapshot] Optional captured snapshot.
+	 */
+	function restoreModalHiddenDefaults(form, snapshot = null) {
+		if (!form || typeof form !== 'object') {
+			return;
+		}
+		const defaults = snapshot || captureModalHiddenDefaults(form);
+		const idInput =
+			form.elements?.['ran_booster[id]'] ||
+			form.querySelector?.('input[name="ran_booster[id]"]');
+		if (idInput && typeof defaults.initialProfileId === 'string') {
+			idInput.value = defaults.initialProfileId;
+		}
+		const nonceInput =
+			form.elements?._wpnonce ||
+			form.querySelector?.('input[name="_wpnonce"]');
+		if (nonceInput && typeof defaults.initialNonce === 'string') {
+			nonceInput.value = defaults.initialNonce;
+		}
+	}
+
 	function resetCredentialModal(modal) {
 		const form = modal.querySelector('form');
+		if (typeof captureModalHiddenDefaults === 'function') {
+			captureModalHiddenDefaults(form);
+		}
 		form?.reset();
+		if (typeof restoreModalHiddenDefaults === 'function') {
+			restoreModalHiddenDefaults(form);
+		}
 		if (modal.dataset) {
 			delete modal.dataset.webhookProfileId;
 		}
@@ -1378,6 +1446,17 @@
 		}
 		editor.dataset.bound = 'true';
 		const form = editor.querySelector('form');
+		const initialHiddenDefaults =
+			typeof captureModalHiddenDefaults === 'function'
+				? captureModalHiddenDefaults(form)
+				: null;
+		const restoreEditorHiddenDefaults = () => {
+			if (typeof resetCredentialModal === 'function') {
+				resetCredentialModal(editor);
+			} else if (typeof restoreModalHiddenDefaults === 'function') {
+				restoreModalHiddenDefaults(form, initialHiddenDefaults);
+			}
+		};
 		const footer = form.querySelector('[data-dialog-footer]');
 		const cancel = form.querySelector('[data-credential-cancel]');
 		let dialog = null;
@@ -1524,6 +1603,12 @@
 									],
 								disablePointerDismissal: true,
 								closeLabel: __('Close', 'ran-booster'),
+								onClose: () => {
+									dialog = null;
+									if (!dirty) {
+										restoreEditorHiddenDefaults();
+									}
+								},
 							});
 						} catch {
 							dialog = null;
@@ -1627,6 +1712,9 @@
 					closeLabel: __('Close', 'ran-booster'),
 					onClose: () => {
 						dialog = null;
+						if (!dirty) {
+							restoreEditorHiddenDefaults();
+						}
 					},
 				});
 			} catch {
@@ -1685,6 +1773,10 @@
 		const publicDefaultMessage = form.querySelector(
 			'[data-delete-credential-public-default]'
 		);
+		const initialHiddenDefaults =
+			typeof captureModalHiddenDefaults === 'function'
+				? captureModalHiddenDefaults(form)
+				: null;
 		// Share modal state across HTMX re-inits so persistent modal listeners
 		// and newly swapped triggers reference the same active dialog and trigger.
 		let state = deleteCredentialModalStates.get(modal);
@@ -1694,6 +1786,7 @@
 				activeTrigger: null,
 				activeTitle: __('Delete repository credential?', 'ran-booster'),
 				pendingAlertSubmit: null,
+				initialHiddenDefaults,
 			};
 			deleteCredentialModalStates.set(modal, state);
 		}
@@ -1764,6 +1857,13 @@
 			region.focus?.();
 		};
 
+		const resetDeleteForm = () => {
+			form.reset();
+			if (typeof restoreModalHiddenDefaults === 'function') {
+				restoreModalHiddenDefaults(form, state.initialHiddenDefaults);
+			}
+		};
+
 		const openDeleteDialog = (button, title, focusErrorRegion = false) => {
 			const errorTarget = () =>
 				form.querySelector('#ran-booster-delete-access-profile-error');
@@ -1779,7 +1879,7 @@
 						closeLabel: __('Close', 'ran-booster'),
 						onClose: () => {
 							state.dialog = null;
-							form.reset();
+							resetDeleteForm();
 							clearAllFieldErrors(form);
 							clearFormSummaryError(
 								form,
@@ -1881,7 +1981,7 @@
 				}
 				if (!modal.hidden) {
 					modal.hidden = true;
-					form.reset();
+					resetDeleteForm();
 					clearAllFieldErrors(form);
 					clearFormSummaryError(
 						form,
@@ -1987,7 +2087,7 @@
 									submitDeleteForm();
 								},
 								() => {
-									form.reset();
+									resetDeleteForm();
 								},
 								{
 									confirmButtonText: __(
@@ -2016,7 +2116,7 @@
 							if (window.confirm(fallbackMessage)) {
 								submitDeleteForm();
 							} else {
-								form.reset();
+								resetDeleteForm();
 							}
 							return;
 						}
@@ -2038,6 +2138,16 @@
 		if (!form) {
 			return;
 		}
+		const initialHiddenDefaults =
+			typeof captureModalHiddenDefaults === 'function'
+				? captureModalHiddenDefaults(form)
+				: null;
+		const resetSwapForm = () => {
+			form.reset();
+			if (typeof restoreModalHiddenDefaults === 'function') {
+				restoreModalHiddenDefaults(form, initialHiddenDefaults);
+			}
+		};
 		const footer = form.querySelector('[data-dialog-footer]');
 		const cancel = footer?.querySelector('[data-swap-credential-cancel]');
 		const replacementSelect = form.querySelector(
@@ -2189,7 +2299,7 @@
 							closeLabel: __('Close', 'ran-booster'),
 							onClose: () => {
 								activeSwapDialogs.delete(modal);
-								form.reset();
+								resetSwapForm();
 								clearAllFieldErrors(form);
 								clearFormSummaryError(
 									form,
@@ -2218,6 +2328,9 @@
 		const form = modal.querySelector('form');
 		if (!form) {
 			return;
+		}
+		if (typeof captureModalHiddenDefaults === 'function') {
+			captureModalHiddenDefaults(form);
 		}
 		const footer = form.querySelector('[data-dialog-footer]');
 		const cancel = footer?.querySelector('[data-webhook-cancel]');
@@ -2390,8 +2503,28 @@
 			listedPackageCount > 0 &&
 			Boolean(usageTemplate);
 
+		const hiddenDefaults =
+			typeof captureModalHiddenDefaults === 'function'
+				? captureModalHiddenDefaults(form)
+				: null;
 		form.reset();
 		form.elements['ran_booster[id]'].value = deletedId;
+		const deleteNonceInput =
+			form?.elements?._wpnonce ||
+			form?.querySelector?.('input[name="_wpnonce"]');
+		if (deleteNonceInput) {
+			if (button.hasAttribute?.('data-nonce')) {
+				deleteNonceInput.value =
+					button.getAttribute('data-nonce') || '';
+			} else if (
+				hiddenDefaults &&
+				typeof hiddenDefaults.initialNonce === 'string'
+			) {
+				deleteNonceInput.value = hiddenDefaults.initialNonce;
+			} else {
+				deleteNonceInput.value = '';
+			}
+		}
 		modal.querySelector('[data-delete-credential-label]').textContent =
 			sprintf(
 				/* translators: %s: credential label. */
@@ -2520,8 +2653,27 @@
 			listedPackageCount > 0 &&
 			Boolean(usageTemplate);
 
+		const hiddenDefaults =
+			typeof captureModalHiddenDefaults === 'function'
+				? captureModalHiddenDefaults(form)
+				: null;
 		form.reset();
 		form.elements['ran_booster[id]'].value = sourceId;
+		const swapNonceInput =
+			form?.elements?._wpnonce ||
+			form?.querySelector?.('input[name="_wpnonce"]');
+		if (swapNonceInput) {
+			if (button.hasAttribute?.('data-nonce')) {
+				swapNonceInput.value = button.getAttribute('data-nonce') || '';
+			} else if (
+				hiddenDefaults &&
+				typeof hiddenDefaults.initialNonce === 'string'
+			) {
+				swapNonceInput.value = hiddenDefaults.initialNonce;
+			} else {
+				swapNonceInput.value = '';
+			}
+		}
 		if (modal.dataset) {
 			modal.dataset.publicLookupDefault = isPublicDefault ? '1' : '0';
 			modal.dataset.swapUsageTotal = usageKnown ? String(usageTotal) : '';
@@ -2601,6 +2753,10 @@
 		const providerLabel = modal.getAttribute('data-provider-label') || '';
 		const labelInput = form.elements['ran_booster[label]'];
 
+		const hiddenDefaults =
+			typeof captureModalHiddenDefaults === 'function'
+				? captureModalHiddenDefaults(form)
+				: null;
 		resetCredentialModal(modal);
 		const storageSetupNote =
 			form?.querySelector?.('[data-ran-booster-storage-setup-note]') ||
@@ -2610,6 +2766,19 @@
 		}
 		form.elements['ran_booster[id]'].value =
 			button.getAttribute('data-id') || '';
+		const modalNonceInput =
+			form?.elements?._wpnonce ||
+			form?.querySelector?.('input[name="_wpnonce"]');
+		if (modalNonceInput) {
+			if (button.hasAttribute?.('data-nonce')) {
+				modalNonceInput.value = button.getAttribute('data-nonce') || '';
+			} else if (
+				hiddenDefaults &&
+				typeof hiddenDefaults.initialNonce === 'string'
+			) {
+				modalNonceInput.value = hiddenDefaults.initialNonce;
+			}
+		}
 		labelInput.value = button.getAttribute('data-label') || '';
 		const requireSecret =
 			isEdit &&
@@ -3107,6 +3276,14 @@
 		const targetInput = form.querySelector(
 			'[data-ran-booster-manual-secret-target]'
 		);
+		const initialLabel =
+			labelInput && typeof labelInput.value === 'string'
+				? labelInput.value
+				: '';
+		const initialTarget =
+			targetInput && typeof targetInput.value === 'string'
+				? targetInput.value
+				: '';
 		const inlineActions = form.querySelector(
 			'[data-ran-booster-manual-secret-actions]'
 		);
@@ -3149,16 +3326,25 @@
 				if (idInput) {
 					idInput.value = selectedOption?.dataset?.profileId || '';
 				}
+				if (selectedOption?.dataset?.profileNonce !== undefined) {
+					const manualNonceInput =
+						form?.elements?._wpnonce ||
+						form?.querySelector?.('input[name="_wpnonce"]');
+					if (manualNonceInput) {
+						manualNonceInput.value =
+							selectedOption.dataset.profileNonce;
+					}
+				}
 				if (labelInput) {
 					labelInput.value =
 						selectedOption?.dataset?.profileLabel ||
-						labelInput.defaultValue ||
+						initialLabel ||
 						'';
 				}
 				if (targetInput) {
 					targetInput.value =
 						selectedOption?.dataset?.profileTarget ||
-						targetInput.defaultValue ||
+						initialTarget ||
 						'';
 				}
 				toolRoot.hidden = false;

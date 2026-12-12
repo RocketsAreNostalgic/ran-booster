@@ -87,9 +87,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		parent::setUp();
 
 		$_GET                      = array();
-		$_POST                     = array(
-			'_wpnonce' => wp_create_nonce( 'ran-booster-save-secrets' ),
-		);
+		$_POST                     = array();
 		$_SERVER['REQUEST_METHOD'] = 'POST';
 		$GLOBALS['ran_booster_test_capability_checks'] = array();
 		$GLOBALS['ran_booster_test_nonce_checks']      = array();
@@ -379,7 +377,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 		$expected_nonce = 'save-public-lookup-profile' === $action
 			? 'ran-booster-save-public-lookup-profile'
-			: 'ran-booster-save-secrets';
+			: ProviderProfileAdminController::nonce_action( $action, 'fixture', 'credential_existing' );
 		self::assertSame( array( 'manage_options', 'activate_plugins' ), $GLOBALS['ran_booster_test_capability_checks'] );
 		self::assertSame( array( $expected_nonce ), $GLOBALS['ran_booster_test_nonce_checks'] );
 	}
@@ -556,7 +554,16 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertStringNotContainsString( 'secret-canary', $response->request->canonical_url );
 
 		self::assertSame( array( 'manage_options', 'activate_plugins' ), $GLOBALS['ran_booster_test_capability_checks'] );
-		self::assertSame( array( 'ran-booster-save-secrets' ), $GLOBALS['ran_booster_test_nonce_checks'] );
+		self::assertSame(
+			array(
+				ProviderProfileAdminController::nonce_action(
+					$request['action'],
+					$request['provider'],
+					is_string( $request['id'] ?? null ) ? $request['id'] : null
+				),
+			),
+			$GLOBALS['ran_booster_test_nonce_checks']
+		);
 
 		if ( 'save-access-profile' === $request['action'] ) {
 			self::assertContains(
@@ -820,6 +827,9 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 		unset( $_SERVER['HTTP_HX_REQUEST'], $_SERVER['HTTP_HX_TARGET'], $_POST['ran_booster_interaction'] );
 		if ( $enhanced ) {
+			$_POST['_wpnonce']                = wp_create_nonce(
+				ProviderProfileAdminController::nonce_action( 'save-webhook-profile', 'fixture', $id )
+			);
 			$_SERVER['HTTP_HX_REQUEST']       = 'true';
 			$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
 			$_POST['ran_booster_interaction'] = array(
@@ -1187,6 +1197,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		};
 
 		// 1. Add a credential over HTMX returns HX-Redirect with credential_saved and retry_lookup=1.
+		$_POST['_wpnonce']          = wp_create_nonce( ProviderProfileAdminController::nonce_action( 'save-access-profile', 'fixture' ) );
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
 		$_GET['view']               = 'credentials';
 		try {
@@ -1214,6 +1225,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertStringNotContainsString( 'return_mode=replace', $add_redirect );
 
 		// 2. Replace a credential (e.g. site Lookup credential) sets return_mode=replace and OMITS credential_saved.
+		$_POST['_wpnonce'] = wp_create_nonce( ProviderProfileAdminController::nonce_action( 'save-access-profile', 'fixture', 'credential_existing' ) );
 		$captured->exchangeArray( array() );
 		try {
 			$controller->manage_credential_profiles(
@@ -1258,6 +1270,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		}
 
 		// 4. Connect and relink targets survive the credential save redirect, while invalid identifiers are dropped.
+		$_POST['_wpnonce']          = wp_create_nonce( ProviderProfileAdminController::nonce_action( 'save-access-profile', 'fixture' ) );
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
 		$captured->exchangeArray( array() );
 		try {
@@ -1283,6 +1296,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertStringContainsString( 'repository=acme%2Fprivate-plugin', $connect_redirect );
 		self::assertStringNotContainsString( 'connect-secret-canary', $connect_redirect );
 
+		$_POST['_wpnonce'] = wp_create_nonce( ProviderProfileAdminController::nonce_action( 'save-access-profile', 'fixture', 'credential_existing' ) );
 		$captured->exchangeArray( array() );
 		try {
 			$controller->manage_credential_profiles(
@@ -1894,6 +1908,13 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			return;
 		}
 
+		$_POST['_wpnonce']                = wp_create_nonce(
+			ProviderProfileAdminController::nonce_action(
+				$action,
+				is_string( $request['provider'] ?? null ) ? $request['provider'] : 'fixture',
+				is_string( $request['id'] ?? null ) ? $request['id'] : null
+			)
+		);
 		$_SERVER['HTTP_HX_REQUEST']       = 'true';
 		$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
 		$_POST['ran_booster_interaction'] = array(
@@ -2010,6 +2031,13 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				$request     = $valid[ $name ][0];
 				$action      = $request['action'];
 				self::assertIsString( $action );
+				$_POST['_wpnonce']                = wp_create_nonce(
+					ProviderProfileAdminController::nonce_action(
+						$action,
+						is_string( $request['provider'] ?? null ) ? $request['provider'] : 'fixture',
+						is_string( $request['id'] ?? null ) ? $request['id'] : null
+					)
+				);
 				$_POST['ran_booster']             = $request;
 				$_GET['view']                     = str_contains( $action, 'access' ) ? 'credentials' : 'signing-secrets';
 				$_SERVER['HTTP_HX_REQUEST']       = 'true';
@@ -2095,6 +2123,13 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				$request     = $valid[ $name ][0];
 				$action      = $request['action'];
 				self::assertIsString( $action );
+				$_POST['_wpnonce']                = wp_create_nonce(
+					ProviderProfileAdminController::nonce_action(
+						$action,
+						is_string( $request['provider'] ?? null ) ? $request['provider'] : 'fixture',
+						is_string( $request['id'] ?? null ) ? $request['id'] : null
+					)
+				);
 				$_POST['ran_booster']             = $request;
 				$_GET['view']                     = str_contains( $action, 'access' ) ? 'credentials' : 'signing-secrets';
 				$_SERVER['HTTP_HX_REQUEST']       = 'true';
@@ -2438,7 +2473,10 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertTrue( $fiber->isTerminated(), 'Native failure must continue rendering this POST, not terminate with a redirect.' );
 		self::assertNull( $interaction->response );
 		self::assertSame( array( 'manage_options', 'activate_plugins' ), $GLOBALS['ran_booster_test_capability_checks'] );
-		self::assertSame( array( 'ran-booster-save-secrets' ), $GLOBALS['ran_booster_test_nonce_checks'] );
+		self::assertSame(
+			array( ProviderProfileAdminController::nonce_action( 'save-access-profile', 'fixture', $id ) ),
+			$GLOBALS['ran_booster_test_nonce_checks']
+		);
 		$draft = ( new \ReflectionMethod( Dashboard::class, 'requested_credential_form' ) )->invoke(
 			$dashboard,
 			array(
@@ -2613,8 +2651,16 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		// The in-POST page names the same owner, so a native render keeps the #1331 notice.
 		$dashboard->expects( self::once() )->method( 'name_refusing_lock_owner' )->with( $token );
 		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->lock_refused_request( $action );
+		$lock_request         = $this->lock_refused_request( $action );
+		$_POST['ran_booster'] = $lock_request;
 		if ( $enhanced ) {
+			$_POST['_wpnonce']                = wp_create_nonce(
+				ProviderProfileAdminController::nonce_action(
+					$action,
+					is_string( $lock_request['provider'] ?? null ) ? $lock_request['provider'] : 'fixture',
+					is_string( $lock_request['id'] ?? null ) ? $lock_request['id'] : null
+				)
+			);
 			$_SERVER['HTTP_HX_REQUEST']       = 'true';
 			$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
 			$_POST['ran_booster_interaction'] = array(
@@ -2775,6 +2821,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 
 		// HTMX unconfirmed delete refuses deletion with a 422 validation error.
+		$_POST['_wpnonce']                = wp_create_nonce( ProviderProfileAdminController::nonce_action( 'delete-webhook-profile', 'fixture', 'webhook_existing' ) );
 		$_SERVER['HTTP_HX_REQUEST']       = 'true';
 		$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
 		$_POST['ran_booster_interaction'] = array(
@@ -3143,6 +3190,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			new InMemoryPublicRepositoryLookupProfileStore(),
 			usage_database: $usage_db
 		);
+		$_POST['_wpnonce']                = wp_create_nonce( ProviderProfileAdminController::nonce_action( 'swap-access-profile', 'fixture', 'credential_existing' ) );
 		$_SERVER['HTTP_HX_REQUEST']       = 'true';
 		$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
 		$_POST['ran_booster_interaction'] = array(
@@ -3526,6 +3574,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			$htmx_interaction                 = new CapturingProviderProfileInteraction();
 			$htmx_dashboard                   = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
 			$htmx_dispatcher                  = $this->dispatcher( $htmx_dashboard, $this->secrets, $htmx_interaction, new InMemoryPublicRepositoryLookupProfileStore(), usage_database: $usage_db );
+			$_POST['_wpnonce']                = wp_create_nonce( ProviderProfileAdminController::nonce_action( 'delete-access-profile', 'fixture', 'credential_existing' ) );
 			$_SERVER['HTTP_HX_REQUEST']       = 'true';
 			$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
 			$_POST['ran_booster_interaction'] = array(
@@ -3832,6 +3881,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				return;
 			}
 
+			$_POST['_wpnonce']                = wp_create_nonce( ProviderProfileAdminController::nonce_action( 'save-access-profile', 'fixture' ) );
 			$_SERVER['HTTP_HX_REQUEST']       = 'true';
 			$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
 			$_POST['ran_booster_interaction'] = array(
@@ -4157,6 +4207,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				$interaction,
 				new InMemoryPublicRepositoryLookupProfileStore()
 			);
+			$_POST['_wpnonce']                = wp_create_nonce( ProviderProfileAdminController::nonce_action( 'save-webhook-profile', 'fixture' ) );
 			$_SERVER['HTTP_HX_REQUEST']       = 'true';
 			$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
 			$_POST['ran_booster_interaction'] = array(
@@ -4367,6 +4418,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame( array(), $secrets->credential_profiles( 'selfhosted' ) );
 
 		// 2b. Signed HTMX refusal for a credential-bearing URL carries data-ran-booster-error-field="configuration.instance_url".
+		$_POST['_wpnonce']                = wp_create_nonce( ProviderProfileAdminController::nonce_action( 'save-access-profile', 'selfhosted' ) );
 		$_SERVER['HTTP_HX_REQUEST']       = 'true';
 		$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
 		$_POST['ran_booster_interaction'] = array(
@@ -4490,6 +4542,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame( 'initial-secret-canary', $secrets->credential_material( 'selfhosted', $saved_id )['secret'] ?? null );
 
 		// 5. Signed HTMX POST editing the host-determining URL with blank secret returns 422 without mutating storage.
+		$_POST['_wpnonce']                = wp_create_nonce( ProviderProfileAdminController::nonce_action( 'save-access-profile', 'selfhosted', $saved_id ) );
 		$_SERVER['HTTP_HX_REQUEST']       = 'true';
 		$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
 		$_POST['ran_booster_interaction'] = array(
@@ -4711,6 +4764,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 
 		// Routine label + non-host edit leaving the optional host field blank must succeed without secret re-entry.
+		$_POST['_wpnonce']                = wp_create_nonce( ProviderProfileAdminController::nonce_action( 'save-access-profile', 'optself', $saved_id ) );
 		$_SERVER['HTTP_HX_REQUEST']       = 'true';
 		$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
 		$_POST['ran_booster_interaction'] = array(

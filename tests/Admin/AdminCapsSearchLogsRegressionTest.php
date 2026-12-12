@@ -369,7 +369,7 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 		);
 
 		$_POST                                     = array(
-			'_wpnonce'    => wp_create_nonce( 'ran-booster-save-secrets' ),
+			'_wpnonce'    => wp_create_nonce( ProviderProfileAdminController::nonce_action( 'save-access-profile', 'fixture' ) ),
 			'ran_booster' => array(
 				'action'        => 'save-access-profile',
 				'provider'      => 'fixture',

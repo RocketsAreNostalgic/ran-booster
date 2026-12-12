@@ -120,7 +120,15 @@ $manual_provider_markup     = null !== $manual_webhooks_url
 				<?php } elseif ( $manual_has_editable_option ) { ?>
 				<form id="<?php echo esc_attr( $manual_form_id ); ?>" method="post" action="" class="ran-booster-manual-setup__secret-form" autocomplete="off" novalidate data-ran-booster-manual-secret-form data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-manual-webhook-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-request='{"timeout":30000}' hx-vals="<?php echo esc_attr( $manual_interaction_values ); ?>">
 					<div id="ran-booster-manual-webhook-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error tabindex="-1"<?php echo $manual_has_form_error ? ' role="alert"' : ' hidden'; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><?php echo esc_html( $manual_has_form_error ? $manual_form_error : '' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
-					<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-save-secrets' ); ?>
+					<?php
+					\RAN\Admin\Component\NonceField::print(
+						\RAN\Admin\ProviderProfileAdminController::nonce_action(
+							'save-webhook-profile',
+							$manual_provider_code,
+							'' !== $manual_default_id ? $manual_default_id : null
+						)
+					);
+					?>
 					<input type="hidden" name="ran_booster[action]" value="save-webhook-profile">
 					<input type="hidden" name="ran_booster[form_source]" value="manual_setup">
 					<input type="hidden" name="ran_booster[provider]" value="<?php echo esc_attr( $manual_provider_code ); ?>">
@@ -133,9 +141,11 @@ $manual_provider_markup     = null !== $manual_webhooks_url
 							<option value="<?php echo esc_attr( 'saved:' . $manual_profile['id'] ); ?>"<?php selected( $manual_initial_select, 'saved:' . $manual_profile['id'] ); ?>><?php echo esc_html( $manual_profile['label'] . ' (' . $manual_profile['scope_label'] . ')' ); ?></option>
 						<?php } ?>
 						<?php if ( is_array( $manual_repo_profile ) ) { ?>
-							<option value="__replace__" data-profile-id="<?php echo esc_attr( $manual_repo_profile['id'] ); ?>" data-profile-label="<?php echo esc_attr( $manual_repo_profile['label'] ); ?>" data-profile-target="<?php echo esc_attr( $manual_default_target ); ?>"<?php selected( $manual_initial_select, '__replace__' ); ?>><?php echo esc_html( sprintf( /* translators: %s: saved webhook secret label. */ __( 'Replace "%s" with a new value', 'ran-booster' ), $manual_repo_profile['label'] ) ); ?></option>
+							<?php $manual_replace_nonce = wp_create_nonce( \RAN\Admin\ProviderProfileAdminController::nonce_action( 'save-webhook-profile', $manual_provider_code, (string) $manual_repo_profile['id'] ) ); ?>
+							<option value="__replace__" data-profile-id="<?php echo esc_attr( $manual_repo_profile['id'] ); ?>" data-profile-nonce="<?php echo esc_attr( $manual_replace_nonce ); ?>" data-profile-label="<?php echo esc_attr( $manual_repo_profile['label'] ); ?>" data-profile-target="<?php echo esc_attr( $manual_default_target ); ?>"<?php selected( $manual_initial_select, '__replace__' ); ?>><?php echo esc_html( sprintf( /* translators: %s: saved webhook secret label. */ __( 'Replace "%s" with a new value', 'ran-booster' ), $manual_repo_profile['label'] ) ); ?></option>
 						<?php } elseif ( $manual_has_new_option ) { ?>
-							<option value="__new__" data-profile-id="" data-profile-label="<?php echo esc_attr( $manual_repository ); ?>" data-profile-target="<?php echo esc_attr( $manual_repository ); ?>"<?php selected( $manual_initial_select, '__new__' ); ?>><?php esc_html_e( 'New repository secret', 'ran-booster' ); ?></option>
+							<?php $manual_create_nonce = wp_create_nonce( \RAN\Admin\ProviderProfileAdminController::nonce_action( 'save-webhook-profile', $manual_provider_code ) ); ?>
+							<option value="__new__" data-profile-id="" data-profile-nonce="<?php echo esc_attr( $manual_create_nonce ); ?>" data-profile-label="<?php echo esc_attr( $manual_repository ); ?>" data-profile-target="<?php echo esc_attr( $manual_repository ); ?>"<?php selected( $manual_initial_select, '__new__' ); ?>><?php esc_html_e( 'New repository secret', 'ran-booster' ); ?></option>
 						<?php } ?>
 					</select>
 					<p class="description ran-booster-manual-setup__saved-hint" data-ran-booster-manual-saved-hint<?php echo $manual_initial_saved ? '' : ' hidden'; ?>><?php esc_html_e( 'Saved secrets can’t be shown again.', 'ran-booster' ); ?></p>

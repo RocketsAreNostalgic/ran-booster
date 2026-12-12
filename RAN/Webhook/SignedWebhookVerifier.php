@@ -1,30 +1,178 @@
 <?php
+/**
+ * Core-owned cryptographic webhook signature verifier and replay guard.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Webhook;
 
+use Closure;
 use RAN\RepositoryProvider\InvalidWebhookInput;
+use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderWebhookPolicy;
 use RAN\RepositoryProvider\SignedWebhookVerification;
 use RAN\RepositoryProvider\WebhookRejected;
 use RAN\RepositoryProvider\WebhookRequest;
+use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
 use RAN\Secrets\SecretsFile;
 use Throwable;
 
+/**
+ * Verifies inbound provider webhooks under Core-owned verification schemes.
+ *
+ * Supports hub-hmac-sha256 (default) and standard-webhooks (v1) with constant-time
+ * signature checks, timestamp window validation, and post-authentication replay protection.
+ */
 final readonly class SignedWebhookVerifier {
 
-	private const MIN_SECRET_BYTES = 32;
-	private const MAX_SECRET_BYTES = 512;
+	private const MIN_SECRET_BYTES                     = 32;
+	private const MAX_SECRET_BYTES                     = 512;
+	private const STANDARD_WEBHOOKS_KEY_PREFIX         = 'whsec_';
+	private const MIN_STANDARD_WEBHOOKS_KEY_BYTES      = 24;
+	private const MAX_STANDARD_WEBHOOKS_ID_BYTES       = 191;
+	private const MAX_STANDARD_WEBHOOKS_SIGNATURES     = 16;
+	private const STANDARD_WEBHOOKS_TOLERANCE_SECONDS  = 300;
+	private const STANDARD_WEBHOOKS_REPLAY_TTL_SECONDS = 660;
+	private const REPLAY_CACHE_GROUP                   = 'ran_booster_webhook_replay';
+	private const REPLAY_KEY_PREFIX                    = 'ran_booster_whr_';
 
-	public function __construct( private SecretsFile $secrets ) {
+	private Closure $clock;
+	private Closure $replay_guard;
+
+	/**
+	 * @param (callable(): int)|null                     $clock        Optional Unix-second clock override for deterministic verification tests.
+	 * @param (callable(string, string, int): bool)|null $replay_guard Optional replay-claim callback returning true once per delivery ID.
+	 */
+	public function __construct(
+		private SecretsFile $secrets,
+		?callable $clock = null,
+		?callable $replay_guard = null
+	) {
+		$this->clock        = null === $clock ? static fn (): int => time() : $clock( ... );
+		$this->replay_guard = null === $replay_guard ? $this->claim_replay_id( ... ) : $replay_guard( ... );
 	}
 
+	/**
+	 * Verify an inbound webhook request against the provider's declared Core scheme and stored secrets.
+	 *
+	 * @throws WebhookRejected When verification headers, timestamp, signature, secret set, scheme, or replay checks fail.
+	 */
 	public function verify( WebhookRequest $request, ProviderWebhookPolicy $policy ): SignedWebhookVerification {
-		$signature = $this->signature( $request, $policy );
+		$matches = match ( $this->resolve_scheme( $policy ) ) {
+			WebhookVerificationSchemePolicy::HUB_HMAC_SHA256   => $this->verify_hub_hmac_sha256( $request, $policy ),
+			WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS => $this->verify_standard_webhooks( $request ),
+			default                                            => throw $this->authentication_failed( 'verification_scheme_unsupported' ),
+		};
+
+		return new SignedWebhookVerification( $request->get_provider(), $this->sort_matches( $matches ) );
+	}
+
+	private function resolve_scheme( ProviderWebhookPolicy $policy ): string {
+		if ( ! $policy instanceof WebhookVerificationSchemePolicy ) {
+			return WebhookVerificationSchemePolicy::HUB_HMAC_SHA256;
+		}
 
 		try {
-			$materials = $this->secrets->webhook_materials( $request->get_provider(), intake: true );
+			$scheme = $policy->get_verification_scheme();
+		} catch ( Throwable ) {
+			throw $this->authentication_failed( 'verification_scheme_unsupported' );
+		}
+
+		if ( ! in_array( $scheme, WebhookVerificationSchemePolicy::SCHEMES, true ) ) {
+			throw $this->authentication_failed( 'verification_scheme_unsupported' );
+		}
+
+		return $scheme;
+	}
+
+	/**
+	 * @return non-empty-list<array{id: string, scope: string, target: string, authority_id: string}>
+	 */
+	private function verify_hub_hmac_sha256( WebhookRequest $request, ProviderWebhookPolicy $policy ): array {
+		$signature = $this->hub_signature( $request, $policy );
+		$materials = $this->load_materials( $request->get_provider() );
+
+		$matches = array();
+		foreach ( $materials as $id => $material ) {
+			$profile  = $this->profile( $id, $material );
+			$expected = 'sha256=' . hash_hmac( 'sha256', $request->get_body(), $profile['secret'] );
+			if ( hash_equals( $expected, $signature ) ) {
+				unset( $profile['secret'] );
+				$matches[] = $profile;
+			}
+		}
+
+		if ( array() === $matches ) {
+			throw $this->authentication_failed( 'signature_mismatch' );
+		}
+
+		return $matches;
+	}
+
+	/**
+	 * @return non-empty-list<array{id: string, scope: string, target: string, authority_id: string}>
+	 */
+	private function verify_standard_webhooks( WebhookRequest $request ): array {
+		$webhook_id = $this->standard_webhooks_id( $request );
+		$timestamp  = $this->standard_webhooks_timestamp( $request );
+		$signatures = $this->standard_webhooks_signatures( $request );
+
+		$now = ( $this->clock )();
+		if ( $timestamp['value'] < $now - self::STANDARD_WEBHOOKS_TOLERANCE_SECONDS
+			|| $timestamp['value'] > $now + self::STANDARD_WEBHOOKS_TOLERANCE_SECONDS
+		) {
+			throw $this->authentication_failed( 'timestamp_expired' );
+		}
+
+		$materials      = $this->load_materials( $request->get_provider() );
+		$signed_content = $webhook_id . '.' . $timestamp['raw'] . '.' . $request->get_body();
+		$matches        = array();
+
+		foreach ( $materials as $id => $material ) {
+			$profile = $this->profile( $id, $material );
+			$raw_key = $this->decode_standard_webhooks_key( $profile['secret'] );
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Standard Webhooks v1 defines signatures as base64-encoded HMAC-SHA256 digests; this is not obfuscation.
+			$expected = base64_encode( hash_hmac( 'sha256', $signed_content, $raw_key, true ) );
+
+			foreach ( $signatures as $candidate ) {
+				if ( hash_equals( $expected, $candidate ) ) {
+					unset( $profile['secret'] );
+					$matches[] = $profile;
+					break;
+				}
+			}
+		}
+
+		if ( array() === $matches ) {
+			throw $this->authentication_failed( 'signature_mismatch' );
+		}
+
+		// Consume webhook-id only after cryptographic signature and timestamp validation succeed.
+		try {
+			$claimed = ( $this->replay_guard )(
+				$request->get_provider()->value,
+				$webhook_id,
+				self::STANDARD_WEBHOOKS_REPLAY_TTL_SECONDS
+			);
+		} catch ( Throwable ) {
+			$claimed = false;
+		}
+		if ( ! $claimed ) {
+			throw $this->authentication_failed( 'delivery_replayed' );
+		}
+
+		return $matches;
+	}
+
+	/**
+	 * @return array<array-key, mixed>
+	 */
+	private function load_materials( ProviderCode $provider ): array {
+		try {
+			$materials = $this->secrets->webhook_materials( $provider, intake: true );
 		} catch ( InvalidWebhookInput $failure ) {
 			// The store refuses an over-limit set before any provider policy runs.
 			throw $this->authentication_failed( InvalidWebhookInput::CAPACITY === $failure->reason ? 'profiles_over_limit' : 'secret_store_unavailable' );
@@ -42,19 +190,145 @@ final readonly class SignedWebhookVerifier {
 			throw $this->authentication_failed( 'profiles_over_limit' );
 		}
 
-		$matches = array();
-		foreach ( $materials as $id => $material ) {
-			$profile  = $this->profile( $id, $material );
-			$expected = 'sha256=' . hash_hmac( 'sha256', $request->get_body(), $profile['secret'] );
-			if ( hash_equals( $expected, $signature ) ) {
-				unset( $profile['secret'] );
-				$matches[] = $profile;
-			}
+		return $materials;
+	}
+
+	private function hub_signature( WebhookRequest $request, ProviderWebhookPolicy $policy ): string {
+		$value = $this->single_raw_header( $request, $policy->get_signature_header() );
+		if ( 1 !== preg_match( '/\Asha256=[a-f0-9]{64}\z/D', $value ) ) {
+			throw $this->authentication_failed( 'signature_malformed' );
 		}
 
-		if ( array() === $matches ) {
-			throw $this->authentication_failed( 'signature_mismatch' );
+		return $value;
+	}
+
+	private function standard_webhooks_id( WebhookRequest $request ): string {
+		$value = $this->single_raw_header( $request, 'webhook-id' );
+		// Reject whitespace, control characters, and '.' to prevent delimiter ambiguity in id.timestamp.body.
+		if ( strlen( $value ) > self::MAX_STANDARD_WEBHOOKS_ID_BYTES
+			|| 1 !== preg_match( '/\A[\x21-\x2D\x2F-\x7E]+\z/D', $value )
+		) {
+			throw $this->authentication_failed( 'signature_malformed' );
 		}
+
+		return $value;
+	}
+
+	/**
+	 * @return array{raw: string, value: int}
+	 */
+	private function standard_webhooks_timestamp( WebhookRequest $request ): array {
+		$value = $this->single_raw_header( $request, 'webhook-timestamp' );
+		if ( 1 !== preg_match( '/\A(?:0|[1-9][0-9]{0,18})\z/D', $value ) ) {
+			throw $this->authentication_failed( 'signature_malformed' );
+		}
+		$timestamp = (int) $value;
+		if ( (string) $timestamp !== $value ) {
+			throw $this->authentication_failed( 'signature_malformed' );
+		}
+
+		return array(
+			'raw'   => $value,
+			'value' => $timestamp,
+		);
+	}
+
+	/**
+	 * @return non-empty-list<string>
+	 */
+	private function standard_webhooks_signatures( WebhookRequest $request ): array {
+		$tokens = explode( ' ', $this->single_raw_header( $request, 'webhook-signature' ) );
+		if ( count( $tokens ) > self::MAX_STANDARD_WEBHOOKS_SIGNATURES ) {
+			throw $this->authentication_failed( 'signature_malformed' );
+		}
+
+		$v1_signatures = array();
+		foreach ( $tokens as $token ) {
+			if ( 1 !== substr_count( $token, ',' ) ) {
+				throw $this->authentication_failed( 'signature_malformed' );
+			}
+			list( $version, $digest ) = explode( ',', $token, 2 );
+			if ( 1 !== preg_match( '/\A[a-z][a-z0-9]{0,15}\z/D', $version )
+				|| 1 !== preg_match( '/\A[A-Za-z0-9+\/_=-]{1,128}\z/D', $digest )
+			) {
+				throw $this->authentication_failed( 'signature_malformed' );
+			}
+			if ( 'v1' !== $version ) {
+				continue;
+			}
+			if ( 1 !== preg_match( '/\A[A-Za-z0-9+\/]{43}=\z/D', $digest ) ) {
+				throw $this->authentication_failed( 'signature_malformed' );
+			}
+			$v1_signatures[] = $digest;
+		}
+
+		if ( array() === $v1_signatures ) {
+			throw $this->authentication_failed( 'signature_malformed' );
+		}
+
+		return $v1_signatures;
+	}
+
+	private function single_raw_header( WebhookRequest $request, string $header_name ): string {
+		$values = $request->get_raw_header_values( $header_name );
+		if ( array() === $values ) {
+			throw $this->authentication_failed( 'signature_missing' );
+		}
+		if ( 1 !== count( $values ) ) {
+			throw $this->authentication_failed( 'signature_malformed' );
+		}
+
+		return $values[0];
+	}
+
+	private function decode_standard_webhooks_key( #[\SensitiveParameter] string $secret ): string {
+		$encoded = str_starts_with( $secret, self::STANDARD_WEBHOOKS_KEY_PREFIX )
+			? substr( $secret, strlen( self::STANDARD_WEBHOOKS_KEY_PREFIX ) )
+			: $secret;
+
+		if ( '' === $encoded
+			|| 0 !== strlen( $encoded ) % 4
+			|| 1 !== preg_match( '/\A[A-Za-z0-9+\/]+={0,2}\z/D', $encoded )
+		) {
+			throw $this->authentication_failed( 'secret_invalid' );
+		}
+
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Standard Webhooks symmetric secrets are strict base64-encoded key bytes; this is not obfuscation.
+		$decoded = base64_decode( $encoded, true );
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Canonical base64 verification prevents accepting malformed or non-canonical secret encodings.
+		if ( false === $decoded || strlen( $decoded ) < self::MIN_STANDARD_WEBHOOKS_KEY_BYTES || ! hash_equals( base64_encode( $decoded ), $encoded ) ) {
+			throw $this->authentication_failed( 'secret_invalid' );
+		}
+
+		return $decoded;
+	}
+
+	private function claim_replay_id( string $provider, string $webhook_id, int $ttl_seconds ): bool {
+		$key        = self::REPLAY_KEY_PREFIX . substr( hash( 'sha256', $provider . "\0" . $webhook_id ), 0, 40 );
+		$now        = ( $this->clock )();
+		$expires_at = $now + $ttl_seconds;
+
+		if ( function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache() && function_exists( 'wp_cache_add' ) ) {
+			return (bool) wp_cache_add( $key, $expires_at, self::REPLAY_CACHE_GROUP, $ttl_seconds );
+		}
+
+		if ( ! function_exists( 'get_transient' ) || ! function_exists( 'set_transient' ) ) {
+			return false;
+		}
+
+		$existing = get_transient( $key );
+		if ( false !== $existing && ( ! is_int( $existing ) || $existing > $now ) ) {
+			return false;
+		}
+
+		return (bool) set_transient( $key, $expires_at, $ttl_seconds );
+	}
+
+	/**
+	 * @param non-empty-list<array{id: string, scope: string, target: string, authority_id: string}> $matches
+	 * @return non-empty-list<array{id: string, scope: string, target: string, authority_id: string}>
+	 */
+	private function sort_matches( array $matches ): array {
 		usort(
 			$matches,
 			static function ( array $left, array $right ): int {
@@ -69,19 +343,7 @@ final readonly class SignedWebhookVerifier {
 			}
 		);
 
-		return new SignedWebhookVerification( $request->get_provider(), $matches );
-	}
-
-	private function signature( WebhookRequest $request, ProviderWebhookPolicy $policy ): string {
-		$values = $request->get_raw_header_values( $policy->get_signature_header() );
-		if ( array() === $values ) {
-			throw $this->authentication_failed( 'signature_missing' );
-		}
-		if ( 1 !== count( $values ) || 1 !== preg_match( '/\Asha256=[a-f0-9]{64}\z/D', $values[0] ) ) {
-			throw $this->authentication_failed( 'signature_malformed' );
-		}
-
-		return $values[0];
+		return $matches;
 	}
 
 	/**

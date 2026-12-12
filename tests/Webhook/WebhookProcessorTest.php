@@ -2,7 +2,7 @@
 /**
  * Unit tests for inbound webhook intake, authentication, and log/warning isolation.
  *
- * @package RAN\Booster
+ * @package RAN\Booster\Tests
  */
 
 declare(strict_types=1);
@@ -27,6 +27,7 @@ use RAN\RepositoryProvider\WebhookEnvelope;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\RepositoryProvider\WebhookRejected;
 use RAN\RepositoryProvider\WebhookRequest;
+use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
@@ -1800,6 +1801,202 @@ final class WebhookProcessorTest extends TestCase {
 		return array(
 			'X-Hub-Signature-256' => 'sha256=' . hash_hmac( 'sha256', $body, $secret ),
 		);
+	}
+
+	public function test_standard_webhooks_processor_keeps_failures_indistinguishable_and_prevents_replay_poisoning(): void {
+		$GLOBALS['ran_booster_dashboard_test_transients']              = array();
+		$GLOBALS['ran_booster_dashboard_test_transient_write_failure'] = false;
+
+		$now          = 1700000000;
+		$secret       = 'whsec_MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
+		$wrong_secret = 'whsec_ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA=';
+		$body         = '{"object_kind":"push"}';
+		$webhook_id   = 'msg_processor_01';
+		$sign         = static function ( string $id, string $ts, string $payload, string $key ): string {
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Decode test signing fixture key.
+			$raw = base64_decode( substr( $key, 6 ), true );
+			self::assertIsString( $raw );
+
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Standard Webhooks v1 signature fixture.
+			return 'v1,' . base64_encode( hash_hmac( 'sha256', $id . '.' . $ts . '.' . $payload, $raw, true ) );
+		};
+
+		$standard_policy = $this->scheme_policy( 'gh', WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS );
+		$normalizer_runs = 0;
+		$provider        = new WebhookProcessorProvider(
+			static function ( WebhookRequest $request ) use ( &$normalizer_runs ): WebhookEnvelope {
+				++$normalizer_runs;
+
+				return WebhookEnvelope::events(
+					new PushEvent(
+						ProviderCode::parse( 'gh' ),
+						'owner/repository',
+						'1001',
+						'main',
+						str_repeat( 'a', 40 ),
+						(string) $request->get_header( 'webhook-id' )
+					)
+				);
+			},
+			$standard_policy
+		);
+		$secrets         = $this->createMock( SecretsFile::class );
+		$secrets->method( 'webhook_materials' )->willReturn(
+			array(
+				'repo-profile' => array(
+					'scope'        => 'repository',
+					'target'       => 'owner/repository',
+					'authority_id' => '1001',
+					'secret'       => $secret,
+				),
+			)
+		);
+		$spy       = new WebhookProcessorCoordinatorSpy();
+		$processor = new WebhookProcessor(
+			new ProviderRegistry( array( $provider ) ),
+			new WebhookProcessorCoordinator( null, $spy ),
+			new SignedWebhookVerifier( $secrets, static fn (): int => $now )
+		);
+
+		// 1. Unauthenticated (wrong signature) request with webhook_id fails with 401 and must NOT poison webhook_id.
+		$wrong = $processor->handle(
+			'gh',
+			$this->request(
+				$body,
+				array(
+					'webhook-id'        => $webhook_id,
+					'webhook-timestamp' => (string) $now,
+					'webhook-signature' => $sign( $webhook_id, (string) $now, $body, $wrong_secret ),
+				)
+			)
+		);
+		// 2. Expired timestamp fails identically without poisoning webhook_id.
+		$expired_ts = (string) ( $now - 301 );
+		$expired    = $processor->handle(
+			'gh',
+			$this->request(
+				$body,
+				array(
+					'webhook-id'        => $webhook_id,
+					'webhook-timestamp' => $expired_ts,
+					'webhook-signature' => $sign( $webhook_id, $expired_ts, $body, $secret ),
+				)
+			)
+		);
+		// 3. Missing header fails identically.
+		$missing = $processor->handle(
+			'gh',
+			$this->request(
+				$body,
+				array(
+					'webhook-id'        => $webhook_id,
+					'webhook-timestamp' => (string) $now,
+				)
+			)
+		);
+
+		self::assertSame( 0, $normalizer_runs );
+		self::assertSame( 0, $spy->calls );
+
+		// 4. Genuine signed delivery with the SAME webhook_id succeeds because unauthenticated attempts did not poison it.
+		$valid_headers = array(
+			'webhook-id'        => $webhook_id,
+			'webhook-timestamp' => (string) $now,
+			'webhook-signature' => $sign( $webhook_id, (string) $now, $body, $secret ),
+		);
+		$accepted      = $processor->handle( 'gh', $this->request( $body, $valid_headers ) );
+		self::assertSame( 202, $accepted->get_status() );
+		self::assertSame( 1, $normalizer_runs );
+		self::assertSame( 1, $spy->calls );
+
+		// 5. Replaying the valid signed delivery fails with the exact same indistinguishable 401 response.
+		$replayed = $processor->handle( 'gh', $this->request( $body, $valid_headers ) );
+		self::assertSame( 1, $normalizer_runs );
+		self::assertSame( 1, $spy->calls );
+
+		// 6. Provider declaring an unsupported scheme fails with the exact same indistinguishable 401 response.
+		$unsupported_processor = new WebhookProcessor(
+			new ProviderRegistry(
+				array(
+					new WebhookProcessorProvider(
+						static fn (): WebhookEnvelope => WebhookEnvelope::probe(),
+						$this->scheme_policy( 'gh', 'shared-token' )
+					),
+				)
+			),
+			new WebhookProcessorCoordinator( null, $spy ),
+			new SignedWebhookVerifier( $secrets, static fn (): int => $now )
+		);
+		$unsupported           = $unsupported_processor->handle( 'gh', $this->request( $body, $valid_headers ) );
+
+		foreach ( array( $wrong, $expired, $missing, $replayed, $unsupported ) as $rejected_response ) {
+			self::assertSame( 401, $rejected_response->get_status() );
+			self::assertSame( array( 'message' => 'Webhook authentication failed.' ), $rejected_response->get_data() );
+		}
+
+		$GLOBALS['ran_booster_dashboard_test_transients'] = array();
+	}
+
+	private function scheme_policy( string $provider, string $scheme ): ProviderWebhookPolicy&WebhookVerificationSchemePolicy {
+		return new class( $provider, $scheme ) implements ProviderWebhookPolicy, WebhookVerificationSchemePolicy {
+			public function __construct(
+				private string $provider,
+				private string $scheme
+			) {
+			}
+
+			public function get_provider(): ProviderCode {
+				return ProviderCode::parse( $this->provider );
+			}
+
+			public function get_retained_headers(): array {
+				return array( 'webhook-id', 'webhook-timestamp', 'webhook-signature' );
+			}
+
+			public function get_signature_header(): string {
+				return 'webhook-signature';
+			}
+
+			public function get_verification_scheme(): string {
+				return $this->scheme;
+			}
+
+			public function normalize_webhook( array $metadata, mixed $secret ): array {
+				unset( $metadata, $secret );
+
+				return array(
+					'label'        => '',
+					'scope'        => 'repository',
+					'target'       => '',
+					'authority_id' => '',
+					'secret'       => '',
+				);
+			}
+
+			public function get_constant_names(): array {
+				return array();
+			}
+
+			public function webhook_from_constants( array $constants ): ?array {
+				unset( $constants );
+
+				return null;
+			}
+
+			public function authorize_webhook( \RAN\RepositoryProvider\SignedWebhookVerification $verification, string $repository_authority_id, string $repository ): bool {
+				foreach ( $verification->get_profiles() as $profile ) {
+					if ( 'repository' === $profile['scope'] && $profile['authority_id'] === $repository_authority_id && $profile['target'] === $repository ) {
+						return true;
+					}
+				}
+
+				return false;
+			}
+
+			public function repository_target_matches( string $target, string $repository_locator ): bool {
+				return 0 === strcasecmp( $target, $repository_locator );
+			}
+		};
 	}
 }
 

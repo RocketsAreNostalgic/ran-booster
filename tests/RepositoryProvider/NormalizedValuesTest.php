@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for normalized repository provider value objects and webhook request budgets.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -423,6 +428,27 @@ final class NormalizedValuesTest extends TestCase {
 			'{}',
 			array( 'X-GitHub-Event' => str_repeat( 'e', 257 ) ),
 			self::GITHUB_HEADERS
+		);
+	}
+
+	public function test_webhook_request_allows_multi_signature_standard_webhook_header_within_ceiling(): void {
+		$sixteen_signatures = implode( ' ', array_fill( 0, 16, 'v1,' . str_repeat( 'A', 43 ) . '=' ) );
+		$request            = new WebhookRequest(
+			ProviderCode::parse( 'gl' ),
+			'{}',
+			array( 'Webhook-Signature' => $sixteen_signatures ),
+			array( 'webhook-id', 'webhook-timestamp', 'webhook-signature' )
+		);
+
+		self::assertSame( $sixteen_signatures, $request->get_header( 'webhook-signature' ) );
+		self::assertSame( array( $sixteen_signatures ), $request->get_raw_header_values( 'webhook-signature' ) );
+
+		$this->expectException( InvalidArgumentException::class );
+		new WebhookRequest(
+			ProviderCode::parse( 'gl' ),
+			'{}',
+			array( 'Webhook-Signature' => str_repeat( 's', 1025 ) ),
+			array( 'webhook-signature' )
 		);
 	}
 

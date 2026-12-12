@@ -1,4 +1,9 @@
 <?php
+/**
+ * Immutable inbound webhook request value with strict body and retained-header budgets.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -6,13 +11,15 @@ namespace RAN\RepositoryProvider;
 
 use InvalidArgumentException;
 
+/** Holds a provider-scoped inbound webhook body, allowlisted headers, and Core verification proof. */
 final class WebhookRequest {
 
-	private const MAX_RETAINED_HEADERS = 16;
-	private const MAX_BODY_BYTES       = 262144;
-	private const MAX_HEADER_BYTES     = 256;
-	private const MAX_RETAINED_BYTES   = 2048;
-	private const SENSITIVE_HEADERS    = array(
+	private const MAX_RETAINED_HEADERS       = 16;
+	private const MAX_BODY_BYTES             = 262144;
+	private const MAX_HEADER_BYTES           = 256;
+	private const MAX_SIGNATURE_HEADER_BYTES = 1024;
+	private const MAX_RETAINED_BYTES         = 2048;
+	private const SENSITIVE_HEADERS          = array(
 		'authorization',
 		'proxy-authorization',
 		'cookie',
@@ -59,9 +66,10 @@ final class WebhookRequest {
 				continue;
 			}
 
-			$values = is_array( $value ) ? $value : array( $value );
+			$values          = is_array( $value ) ? $value : array( $value );
+			$max_header_size = 'webhook-signature' === $name ? self::MAX_SIGNATURE_HEADER_BYTES : self::MAX_HEADER_BYTES;
 			foreach ( $values as $raw_value ) {
-				if ( ! is_string( $raw_value ) || strlen( $raw_value ) > self::MAX_HEADER_BYTES ) {
+				if ( ! is_string( $raw_value ) || strlen( $raw_value ) > $max_header_size ) {
 					throw new InvalidArgumentException( 'Webhook header values are too large.' );
 				}
 

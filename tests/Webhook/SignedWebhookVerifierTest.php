@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for Core-owned signed webhook verification schemes and replay protection.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -9,14 +14,37 @@ use PHPUnit\Framework\TestCase;
 use RAN\BoosterGitHubProvider\V1\WebhookPolicy as GitHubWebhookPolicy;
 use RAN\RepositoryProvider\InvalidWebhookInput;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderWebhookPolicy;
+use RAN\RepositoryProvider\SignedWebhookVerification;
 use RAN\RepositoryProvider\WebhookRejected;
 use RAN\RepositoryProvider\WebhookRequest;
+use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
 use RAN\Secrets\SecretsFile;
 use RAN\Webhook\SignedWebhookVerifier;
 
 final class SignedWebhookVerifierTest extends TestCase {
 
-	private const SECRET = 'signed-webhook-verifier-secret-0001';
+	private const SECRET                   = 'signed-webhook-verifier-secret-0001';
+	private const STANDARD_NOW             = 1700000000;
+	private const STANDARD_SECRET_24_BYTES = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw';
+	private const STANDARD_SECRET_32_BYTES = 'whsec_MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
+	private const STANDARD_SECRET_RAW_B64  = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
+	private const STANDARD_SECRET_OWNER    = 'whsec_ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA=';
+	private const STANDARD_HEADERS         = array( 'webhook-id', 'webhook-timestamp', 'webhook-signature' );
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
+	protected function setUp(): void {
+		parent::setUp();
+		$GLOBALS['ran_booster_dashboard_test_transients']              = array();
+		$GLOBALS['ran_booster_dashboard_test_transient_write_failure'] = false;
+	}
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
+	protected function tearDown(): void {
+		$GLOBALS['ran_booster_dashboard_test_transients']              = array();
+		$GLOBALS['ran_booster_dashboard_test_transient_write_failure'] = false;
+		parent::tearDown();
+	}
 
 	public function test_exact_raw_body_produces_only_safe_matched_profile_data(): void {
 		$body         = "{\n\t\"message\": \"José 🚀\"\n}";
@@ -247,13 +275,602 @@ final class SignedWebhookVerifierTest extends TestCase {
 		new WebhookRequest( ProviderCode::parse( 'gh' ), str_repeat( 'x', 262145 ), array(), array() );
 	}
 
-	/** @param array<int|string, array<string, mixed>>|null $profiles */
-	private function verifier( ?array $profiles = null ): SignedWebhookVerifier {
+	public function test_explicit_hub_hmac_scheme_and_custom_header_keep_existing_behavior(): void {
+		$body   = '{"event":"repo:push"}';
+		$policy = $this->scheme_policy( 'bb', WebhookVerificationSchemePolicy::HUB_HMAC_SHA256, 'x-hub-signature', array( 'x-hub-signature' ) );
+		$req    = new WebhookRequest(
+			ProviderCode::parse( 'bb' ),
+			$body,
+			array( 'X-Hub-Signature' => 'sha256=' . hash_hmac( 'sha256', $body, self::SECRET ) ),
+			$policy->get_retained_headers()
+		);
+
+		$verification = $this->verifier()->verify( $req, $policy );
+
+		self::assertSame( 'bb', $verification->get_provider()->value );
+		self::assertSame( array( 'profile-one' ), array_column( $verification->get_profiles(), 'id' ) );
+	}
+
+	#[DataProvider( 'valid_standard_webhooks_secret_provider' )]
+	public function test_standard_webhooks_verifies_valid_whsec_and_raw_base64_secrets_case_insensitively( string $secret ): void {
+		$body         = "{\n\t\"object_kind\": \"push\",\n\t\"message\": \"José 🚀\"\n}";
+		$webhook_id   = 'msg_2KWPBgLlAfxdpx2AI54pPJ85f4W';
+		$timestamp    = (string) self::STANDARD_NOW;
+		$signature    = $this->standard_signature( $webhook_id, $timestamp, $body, $secret );
+		$policy       = $this->standard_policy();
+		$request      = new WebhookRequest(
+			ProviderCode::parse( 'gl' ),
+			$body,
+			array(
+				'Webhook_Id'        => $webhook_id,
+				'WEBHOOK-TIMESTAMP' => $timestamp,
+				'Webhook-Signature' => 'v1,' . $signature,
+			),
+			$policy->get_retained_headers()
+		);
+		$profile      = $this->profile( 'repository', 'group/subgroup/repo', '42', $secret );
+		$verifier     = $this->verifier( array( 'repo-secret' => $profile ), static fn (): int => self::STANDARD_NOW );
+		$verification = $verifier->verify( $request, $policy );
+
+		self::assertSame( 'gl', $verification->get_provider()->value );
+		self::assertSame(
+			array(
+				array(
+					'id'           => 'repo-secret',
+					'scope'        => 'repository',
+					'target'       => 'group/subgroup/repo',
+					'authority_id' => '42',
+				),
+			),
+			$verification->get_profiles()
+		);
+		self::assertArrayNotHasKey( 'secret', $verification->get_profiles()[0] );
+	}
+
+	/** @return iterable<string, array{string}> */
+	public static function valid_standard_webhooks_secret_provider(): iterable {
+		yield 'whsec 24-byte spec example' => array( self::STANDARD_SECRET_24_BYTES );
+		yield 'whsec 32-byte key' => array( self::STANDARD_SECRET_32_BYTES );
+		yield 'raw base64 32-byte key' => array( self::STANDARD_SECRET_RAW_B64 );
+	}
+
+	public function test_standard_webhooks_supports_key_rotation_unknown_versions_and_max_sixteen_entries(): void {
+		$body       = '{"ref":"refs/heads/main"}';
+		$webhook_id = 'msg_rotation_01';
+		$timestamp  = (string) self::STANDARD_NOW;
+		$valid_sig  = $this->standard_signature( $webhook_id, $timestamp, $body, self::STANDARD_SECRET_32_BYTES );
+		$wrong_sig  = $this->standard_signature( $webhook_id, $timestamp, $body, self::STANDARD_SECRET_OWNER );
+		// Fill up to exactly 16 total entries including a duplicate valid signature to verify no duplicate match rows.
+		$entries = array_merge(
+			array(
+				'v2,' . str_repeat( 'B', 64 ),
+				'v1a,' . str_repeat( 'C', 88 ),
+				'v1,' . $wrong_sig,
+			),
+			array_fill( 0, 11, 'v1,' . $wrong_sig ),
+			array( 'v1,' . $valid_sig, 'v1,' . $valid_sig )
+		);
+		self::assertCount( 16, $entries );
+
+		$policy   = $this->standard_policy();
+		$request  = $this->standard_request( $body, $webhook_id, $timestamp, implode( ' ', $entries ) );
+		$profile  = $this->profile( 'repository', 'group/repo', '100', self::STANDARD_SECRET_32_BYTES );
+		$verifier = $this->verifier( array( 'repo-profile' => $profile ), static fn (): int => self::STANDARD_NOW );
+
+		$profiles = $verifier->verify( $request, $policy )->get_profiles();
+		self::assertSame( array( 'repo-profile' ), array_column( $profiles, 'id' ) );
+	}
+
+	public function test_standard_webhooks_preserves_repository_before_owner_secret_priority_and_fallback(): void {
+		$body      = '{"ref":"refs/heads/main"}';
+		$timestamp = (string) self::STANDARD_NOW;
+		$policy    = $this->standard_policy();
+		$materials = array(
+			'owner-profile' => $this->profile( 'owner', 'group', '', self::STANDARD_SECRET_OWNER ),
+			'repo-profile'  => $this->profile( 'repository', 'group/repo', '100', self::STANDARD_SECRET_32_BYTES ),
+		);
+		$verifier  = $this->verifier( $materials, static fn (): int => self::STANDARD_NOW );
+
+		// Both secrets match during rotation -> repository scope takes priority over owner scope.
+		$both_sig     = 'v1,' . $this->standard_signature( 'msg_both', $timestamp, $body, self::STANDARD_SECRET_OWNER )
+			. ' v1,' . $this->standard_signature( 'msg_both', $timestamp, $body, self::STANDARD_SECRET_32_BYTES );
+		$both_matches = $verifier->verify( $this->standard_request( $body, 'msg_both', $timestamp, $both_sig ), $policy )->get_profiles();
+		self::assertSame( array( 'repo-profile', 'owner-profile' ), array_column( $both_matches, 'id' ) );
+
+		// Owner-only fallback works when repository secret does not match.
+		$owner_sig     = 'v1,' . $this->standard_signature( 'msg_owner_only', $timestamp, $body, self::STANDARD_SECRET_OWNER );
+		$owner_matches = $verifier->verify( $this->standard_request( $body, 'msg_owner_only', $timestamp, $owner_sig ), $policy )->get_profiles();
+		self::assertSame( array( 'owner-profile' ), array_column( $owner_matches, 'id' ) );
+	}
+
+	public function test_standard_webhooks_accepts_exact_timestamp_tolerance_boundaries_and_rejects_outside(): void {
+		$body     = '{}';
+		$policy   = $this->standard_policy();
+		$profile  = $this->profile( 'repository', 'group/repo', '100', self::STANDARD_SECRET_32_BYTES );
+		$verifier = $this->verifier( array( 'repo' => $profile ), static fn (): int => self::STANDARD_NOW );
+
+		foreach ( array(
+			'lower_boundary' => self::STANDARD_NOW - 300,
+			'upper_boundary' => self::STANDARD_NOW + 300,
+		) as $id => $ts ) {
+			$sig    = 'v1,' . $this->standard_signature( $id, (string) $ts, $body, self::STANDARD_SECRET_32_BYTES );
+			$result = $verifier->verify( $this->standard_request( $body, $id, (string) $ts, $sig ), $policy );
+			self::assertSame( array( 'repo' ), array_column( $result->get_profiles(), 'id' ) );
+		}
+
+		foreach ( array(
+			'expired_301s' => self::STANDARD_NOW - 301,
+			'future_301s'  => self::STANDARD_NOW + 301,
+		) as $id => $ts ) {
+			$calls   = 0;
+			$secrets = $this->counting_secrets( array( 'repo' => $profile ), $calls );
+			$sig     = 'v1,' . $this->standard_signature( $id, (string) $ts, $body, self::STANDARD_SECRET_32_BYTES );
+			$v       = new SignedWebhookVerifier( $secrets, static fn (): int => self::STANDARD_NOW );
+
+			$this->assert_authentication_failed(
+				fn () => $v->verify( $this->standard_request( $body, $id, (string) $ts, $sig ), $policy ),
+				'timestamp_expired'
+			);
+			self::assertSame( 0, $calls );
+		}
+	}
+
+	/** @param array<string, string|list<string>> $headers */
+	#[DataProvider( 'invalid_standard_webhooks_headers_provider' )]
+	public function test_standard_webhooks_rejects_missing_and_malformed_headers_before_secret_reads(
+		array $headers,
+		string $expected_reason
+	): void {
+		$policy  = $this->standard_policy();
+		$calls   = 0;
+		$secrets = $this->counting_secrets(
+			array( 'repo' => $this->profile( 'repository', 'group/repo', '100', self::STANDARD_SECRET_32_BYTES ) ),
+			$calls
+		);
+		$v       = new SignedWebhookVerifier( $secrets, static fn (): int => self::STANDARD_NOW );
+		$request = new WebhookRequest( ProviderCode::parse( 'gl' ), '{}', $headers, $policy->get_retained_headers() );
+
+		$this->assert_authentication_failed( fn () => $v->verify( $request, $policy ), $expected_reason );
+		self::assertSame( 0, $calls );
+	}
+
+	/** @return iterable<string, array{array<string, string|list<string>>, string}> */
+	public static function invalid_standard_webhooks_headers_provider(): iterable {
+		$ts  = (string) self::STANDARD_NOW;
+		$sig = 'v1,' . str_repeat( 'A', 43 ) . '=';
+
+		yield 'missing webhook-id' => array(
+			array(
+				'webhook-timestamp' => $ts,
+				'webhook-signature' => $sig,
+			),
+			'signature_missing',
+		);
+		yield 'missing webhook-timestamp' => array(
+			array(
+				'webhook-id'        => 'msg_1',
+				'webhook-signature' => $sig,
+			),
+			'signature_missing',
+		);
+		yield 'missing webhook-signature' => array(
+			array(
+				'webhook-id'        => 'msg_1',
+				'webhook-timestamp' => $ts,
+			),
+			'signature_missing',
+		);
+		yield 'webhook-id with dot delimiter' => array(
+			array(
+				'webhook-id'        => 'msg.1',
+				'webhook-timestamp' => $ts,
+				'webhook-signature' => $sig,
+			),
+			'signature_malformed',
+		);
+		yield 'webhook-id with spaces' => array(
+			array(
+				'webhook-id'        => 'msg 1',
+				'webhook-timestamp' => $ts,
+				'webhook-signature' => $sig,
+			),
+			'signature_malformed',
+		);
+		yield 'webhook-id with control char' => array(
+			array(
+				'webhook-id'        => "msg\t1",
+				'webhook-timestamp' => $ts,
+				'webhook-signature' => $sig,
+			),
+			'signature_malformed',
+		);
+		yield 'webhook-id over 191 bytes' => array(
+			array(
+				'webhook-id'        => str_repeat( 'a', 192 ),
+				'webhook-timestamp' => $ts,
+				'webhook-signature' => $sig,
+			),
+			'signature_malformed',
+		);
+		yield 'duplicate raw webhook-id header values' => array(
+			array(
+				'webhook-id'        => array( 'msg_1', ' msg_1 ' ),
+				'webhook-timestamp' => $ts,
+				'webhook-signature' => $sig,
+			),
+			'signature_malformed',
+		);
+		yield 'float timestamp' => array(
+			array(
+				'webhook-id'        => 'msg_1',
+				'webhook-timestamp' => $ts . '.5',
+				'webhook-signature' => $sig,
+			),
+			'signature_malformed',
+		);
+		yield 'hex timestamp' => array(
+			array(
+				'webhook-id'        => 'msg_1',
+				'webhook-timestamp' => sprintf( '0x%x', self::STANDARD_NOW ),
+				'webhook-signature' => $sig,
+			),
+			'signature_malformed',
+		);
+		yield 'spaced timestamp' => array(
+			array(
+				'webhook-id'        => 'msg_1',
+				'webhook-timestamp' => ' ' . $ts . ' ',
+				'webhook-signature' => $sig,
+			),
+			'signature_malformed',
+		);
+		yield 'negative timestamp' => array(
+			array(
+				'webhook-id'        => 'msg_1',
+				'webhook-timestamp' => '-' . $ts,
+				'webhook-signature' => $sig,
+			),
+			'signature_malformed',
+		);
+		yield 'plus-signed timestamp' => array(
+			array(
+				'webhook-id'        => 'msg_1',
+				'webhook-timestamp' => '+' . $ts,
+				'webhook-signature' => $sig,
+			),
+			'signature_malformed',
+		);
+		yield 'leading-zero timestamp' => array(
+			array(
+				'webhook-id'        => 'msg_1',
+				'webhook-timestamp' => '0' . $ts,
+				'webhook-signature' => $sig,
+			),
+			'signature_malformed',
+		);
+		yield 'overflow timestamp' => array(
+			array(
+				'webhook-id'        => 'msg_1',
+				'webhook-timestamp' => '9999999999999999999',
+				'webhook-signature' => $sig,
+			),
+			'signature_malformed',
+		);
+		yield 'signature missing comma' => array(
+			array(
+				'webhook-id'        => 'msg_1',
+				'webhook-timestamp' => $ts,
+				'webhook-signature' => 'v1' . str_repeat( 'A', 43 ) . '=',
+			),
+			'signature_malformed',
+		);
+		yield 'signature with double space' => array(
+			array(
+				'webhook-id'        => 'msg_1',
+				'webhook-timestamp' => $ts,
+				'webhook-signature' => $sig . '  ' . $sig,
+			),
+			'signature_malformed',
+		);
+		yield 'signature with only unknown version v2' => array(
+			array(
+				'webhook-id'        => 'msg_1',
+				'webhook-timestamp' => $ts,
+				'webhook-signature' => 'v2,' . str_repeat( 'A', 43 ) . '=',
+			),
+			'signature_malformed',
+		);
+		yield 'signature with malformed v1 digest' => array(
+			array(
+				'webhook-id'        => 'msg_1',
+				'webhook-timestamp' => $ts,
+				'webhook-signature' => 'v1,short-bad-digest',
+			),
+			'signature_malformed',
+		);
+		yield 'signature with excessive 17 entries' => array(
+			array(
+				'webhook-id'        => 'msg_1',
+				'webhook-timestamp' => $ts,
+				'webhook-signature' => implode( ' ', array_fill( 0, 17, $sig ) ),
+			),
+			'signature_malformed',
+		);
+	}
+
+	public function test_standard_webhooks_rejects_wrong_signature_and_tampered_inputs(): void {
+		$body      = '{"ref":"refs/heads/main"}';
+		$id        = 'msg_tamper_01';
+		$timestamp = (string) self::STANDARD_NOW;
+		$valid_sig = 'v1,' . $this->standard_signature( $id, $timestamp, $body, self::STANDARD_SECRET_32_BYTES );
+		$wrong_sig = 'v1,' . $this->standard_signature( $id, $timestamp, $body, self::STANDARD_SECRET_OWNER );
+		$policy    = $this->standard_policy();
+		$verifier  = $this->verifier(
+			array( 'repo' => $this->profile( 'repository', 'group/repo', '100', self::STANDARD_SECRET_32_BYTES ) ),
+			static fn (): int => self::STANDARD_NOW
+		);
+
+		$this->assert_authentication_failed( fn () => $verifier->verify( $this->standard_request( $body, $id, $timestamp, $wrong_sig ), $policy ), 'signature_mismatch' );
+		$this->assert_authentication_failed( fn () => $verifier->verify( $this->standard_request( '{"ref":"refs/heads/evil"}', $id, $timestamp, $valid_sig ), $policy ), 'signature_mismatch' );
+		$this->assert_authentication_failed( fn () => $verifier->verify( $this->standard_request( $body, 'msg_tamper_02', $timestamp, $valid_sig ), $policy ), 'signature_mismatch' );
+		$this->assert_authentication_failed( fn () => $verifier->verify( $this->standard_request( $body, $id, (string) ( self::STANDARD_NOW + 1 ), $valid_sig ), $policy ), 'signature_mismatch' );
+	}
+
+	#[DataProvider( 'malformed_standard_webhooks_secret_provider' )]
+	public function test_standard_webhooks_rejects_malformed_whsec_secrets_without_plaintext_fallback( string $bad_secret ): void {
+		$body      = '{}';
+		$id        = 'msg_bad_secret';
+		$timestamp = (string) self::STANDARD_NOW;
+		// Even if an attacker signs with the literal plaintext string, Core must never fall back to plaintext.
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Deterministic test signature fixture.
+		$plaintext_sig = 'v1,' . base64_encode( hash_hmac( 'sha256', $id . '.' . $timestamp . '.' . $body, $bad_secret, true ) );
+		$policy        = $this->standard_policy();
+		$verifier      = $this->verifier(
+			array( 'bad' => $this->profile( 'repository', 'group/repo', '100', $bad_secret ) ),
+			static fn (): int => self::STANDARD_NOW
+		);
+
+		$this->assert_authentication_failed(
+			fn () => $verifier->verify( $this->standard_request( $body, $id, $timestamp, $plaintext_sig ), $policy ),
+			'secret_invalid'
+		);
+	}
+
+	/** @return iterable<string, array{string}> */
+	public static function malformed_standard_webhooks_secret_provider(): iterable {
+		yield 'whsec with invalid base64 chars' => array( 'whsec_not!valid!base64!secret!value!!' );
+		yield 'whsec with embedded space' => array( 'whsec_MfKQ9r8GKYqrTwjU PD8ILPZIo2LaLaSw' );
+		// Non-zero trailing unused pad bits in the character before '='.
+		yield 'whsec with non-canonical padding bits' => array( 'whsec_MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZVf=' );
+		// 20 raw bytes (< 24-byte minimum) encoded to 28 base64 chars (34 chars total with whsec_).
+		yield 'whsec decoding to fewer than 24 bytes' => array( 'whsec_MDEyMzQ1Njc4OWFiY2RlZjAxMjM=' );
+		yield 'plaintext non-base64 secret without whsec prefix' => array( 'plain-text-secret-with-dashes-123456' );
+	}
+
+	public function test_standard_webhooks_replay_protection_consumes_only_after_authentication_and_scopes_by_provider(): void {
+		$body      = '{"ref":"refs/heads/main"}';
+		$id        = 'msg_replay_guard_01';
+		$timestamp = (string) self::STANDARD_NOW;
+		$valid_sig = 'v1,' . $this->standard_signature( $id, $timestamp, $body, self::STANDARD_SECRET_32_BYTES );
+		$wrong_sig = 'v1,' . $this->standard_signature( $id, $timestamp, $body, self::STANDARD_SECRET_OWNER );
+		$policy    = $this->standard_policy();
+		$seen      = array();
+		$ttls      = array();
+		$guard     = static function ( string $provider, string $webhook_id, int $ttl ) use ( &$seen, &$ttls ): bool {
+			$ttls[] = $ttl;
+			$key    = $provider . "\0" . $webhook_id;
+			if ( isset( $seen[ $key ] ) ) {
+				return false;
+			}
+			$seen[ $key ] = true;
+
+			return true;
+		};
+		$verifier  = $this->verifier(
+			array( 'repo' => $this->profile( 'repository', 'group/repo', '100', self::STANDARD_SECRET_32_BYTES ) ),
+			static fn (): int => self::STANDARD_NOW,
+			$guard
+		);
+
+		// Unauthenticated / invalid-signature and expired attempts with the same webhook-id must NOT poison it.
+		$this->assert_authentication_failed( fn () => $verifier->verify( $this->standard_request( $body, $id, $timestamp, $wrong_sig ), $policy ), 'signature_mismatch' );
+		$expired_ts  = (string) ( self::STANDARD_NOW - 301 );
+		$expired_sig = 'v1,' . $this->standard_signature( $id, $expired_ts, $body, self::STANDARD_SECRET_32_BYTES );
+		$this->assert_authentication_failed( fn () => $verifier->verify( $this->standard_request( $body, $id, $expired_ts, $expired_sig ), $policy ), 'timestamp_expired' );
+		self::assertSame( array(), $seen );
+
+		// First genuine signed delivery succeeds and records webhook-id with TTL >= 600s.
+		$first = $verifier->verify( $this->standard_request( $body, $id, $timestamp, $valid_sig ), $policy );
+		self::assertSame( array( 'repo' ), array_column( $first->get_profiles(), 'id' ) );
+		self::assertCount( 1, $ttls );
+		self::assertGreaterThanOrEqual( 600, $ttls[0] );
+
+		// Second delivery with the same provider + webhook-id is rejected.
+		$this->assert_authentication_failed( fn () => $verifier->verify( $this->standard_request( $body, $id, $timestamp, $valid_sig ), $policy ), 'delivery_replayed' );
+
+		// Same webhook-id on a different provider is scoped separately and succeeds.
+		$other_policy = $this->scheme_policy( 'other', WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS, 'webhook-signature', self::STANDARD_HEADERS );
+		$other_req    = $this->standard_request( $body, $id, $timestamp, $valid_sig, 'other' );
+		self::assertSame( array( 'repo' ), array_column( $verifier->verify( $other_req, $other_policy )->get_profiles(), 'id' ) );
+	}
+
+	public function test_standard_webhooks_default_transient_replay_guard_rejects_replay_and_fails_closed_on_storage_error(): void {
+		$body      = '{}';
+		$id        = 'msg_transient_01';
+		$timestamp = (string) self::STANDARD_NOW;
+		$sig       = 'v1,' . $this->standard_signature( $id, $timestamp, $body, self::STANDARD_SECRET_32_BYTES );
+		$policy    = $this->standard_policy();
+		$verifier  = $this->verifier(
+			array( 'repo' => $this->profile( 'repository', 'group/repo', '100', self::STANDARD_SECRET_32_BYTES ) ),
+			static fn (): int => self::STANDARD_NOW
+		);
+
+		self::assertSame( array( 'repo' ), array_column( $verifier->verify( $this->standard_request( $body, $id, $timestamp, $sig ), $policy )->get_profiles(), 'id' ) );
+		$this->assert_authentication_failed( fn () => $verifier->verify( $this->standard_request( $body, $id, $timestamp, $sig ), $policy ), 'delivery_replayed' );
+
+		// Transient write failure fails closed rather than silently bypassing replay protection.
+		$GLOBALS['ran_booster_dashboard_test_transient_write_failure'] = true;
+		$sig2 = 'v1,' . $this->standard_signature( 'msg_transient_02', $timestamp, $body, self::STANDARD_SECRET_32_BYTES );
+		$this->assert_authentication_failed( fn () => $verifier->verify( $this->standard_request( $body, 'msg_transient_02', $timestamp, $sig2 ), $policy ), 'delivery_replayed' );
+	}
+
+	#[DataProvider( 'unsupported_scheme_provider' )]
+	public function test_unknown_or_throwing_declared_scheme_fails_closed_before_secret_reads( ?string $scheme ): void {
+		$policy  = $this->scheme_policy( 'gl', $scheme, 'webhook-signature', self::STANDARD_HEADERS );
+		$calls   = 0;
+		$secrets = $this->counting_secrets(
+			array( 'repo' => $this->profile( 'repository', 'group/repo', '100', self::STANDARD_SECRET_32_BYTES ) ),
+			$calls
+		);
+		$v       = new SignedWebhookVerifier( $secrets, static fn (): int => self::STANDARD_NOW );
+		$request = new WebhookRequest( ProviderCode::parse( 'gl' ), '{}', array(), $policy->get_retained_headers() );
+
+		$this->assert_authentication_failed( fn () => $v->verify( $request, $policy ), 'verification_scheme_unsupported' );
+		self::assertSame( 0, $calls );
+	}
+
+	/** @return iterable<string, array{?string}> */
+	public static function unsupported_scheme_provider(): iterable {
+		yield 'shared-token deferred' => array( 'shared-token' );
+		yield 'unknown scheme' => array( 'rsa-sha256' );
+		yield 'uppercase scheme' => array( 'STANDARD-WEBHOOKS' );
+		yield 'empty scheme' => array( '' );
+		yield 'throwing policy' => array( null );
+	}
+
+	/**
+	 * @param array<int|string, array<string, mixed>>|null $profiles
+	 * @param (callable(): int)|null                       $clock
+	 * @param (callable(string, string, int): bool)|null   $replay_guard
+	 */
+	private function verifier(
+		?array $profiles = null,
+		?callable $clock = null,
+		?callable $replay_guard = null
+	): SignedWebhookVerifier {
 		$profiles ??= array( 'profile-one' => $this->profile() );
 		$secrets    = $this->createMock( SecretsFile::class );
 		$secrets->method( 'webhook_materials' )->willReturn( $profiles );
 
-		return new SignedWebhookVerifier( $secrets );
+		return new SignedWebhookVerifier( $secrets, $clock, $replay_guard );
+	}
+
+	/** @param array<string, array<string, mixed>> $profiles */
+	private function counting_secrets( array $profiles, int &$calls ): SecretsFile {
+		$secrets = $this->createMock( SecretsFile::class );
+		$secrets->method( 'webhook_materials' )->willReturnCallback(
+			static function () use ( $profiles, &$calls ): array {
+				++$calls;
+
+				return $profiles;
+			}
+		);
+
+		return $secrets;
+	}
+
+	private function standard_policy(): ProviderWebhookPolicy&WebhookVerificationSchemePolicy {
+		return $this->scheme_policy( 'gl', WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS, 'webhook-signature', self::STANDARD_HEADERS );
+	}
+
+	/** @param list<string> $retained_headers */
+	private function scheme_policy(
+		string $provider,
+		?string $scheme,
+		string $signature_header,
+		array $retained_headers
+	): ProviderWebhookPolicy&WebhookVerificationSchemePolicy {
+		return new class( $provider, $scheme, $signature_header, $retained_headers ) implements ProviderWebhookPolicy, WebhookVerificationSchemePolicy {
+			/** @param list<string> $retained_headers */
+			public function __construct(
+				private string $provider,
+				private ?string $scheme,
+				private string $signature_header,
+				private array $retained_headers
+			) {
+			}
+
+			public function get_provider(): ProviderCode {
+				return ProviderCode::parse( $this->provider );
+			}
+
+			public function get_retained_headers(): array {
+				return $this->retained_headers;
+			}
+
+			public function get_signature_header(): string {
+				return $this->signature_header;
+			}
+
+			public function get_verification_scheme(): string {
+				if ( null === $this->scheme ) {
+					throw new \RuntimeException( 'Scheme lookup failed.' );
+				}
+
+				return $this->scheme;
+			}
+
+			public function normalize_webhook( array $metadata, mixed $secret ): array {
+				unset( $metadata, $secret );
+
+				return array(
+					'label'        => '',
+					'scope'        => 'repository',
+					'target'       => '',
+					'authority_id' => '',
+					'secret'       => '',
+				);
+			}
+
+			public function get_constant_names(): array {
+				return array();
+			}
+
+			public function webhook_from_constants( array $constants ): ?array {
+				unset( $constants );
+
+				return null;
+			}
+
+			public function authorize_webhook( SignedWebhookVerification $verification, string $repository_authority_id, string $repository ): bool {
+				unset( $verification, $repository_authority_id, $repository );
+
+				return true;
+			}
+
+			public function repository_target_matches( string $target, string $repository_locator ): bool {
+				return 0 === strcasecmp( $target, $repository_locator );
+			}
+		};
+	}
+
+	private function standard_signature( string $webhook_id, string $timestamp, string $body, string $secret ): string {
+		$encoded = str_starts_with( $secret, 'whsec_' ) ? substr( $secret, 6 ) : $secret;
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Decode test signing fixture key.
+		$raw_key = base64_decode( $encoded, true );
+		self::assertIsString( $raw_key );
+
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Standard Webhooks v1 signature fixture.
+		return base64_encode( hash_hmac( 'sha256', $webhook_id . '.' . $timestamp . '.' . $body, $raw_key, true ) );
+	}
+
+	private function standard_request(
+		string $body,
+		string $webhook_id,
+		string $timestamp,
+		string $signature_header,
+		string $provider = 'gl'
+	): WebhookRequest {
+		return new WebhookRequest(
+			ProviderCode::parse( $provider ),
+			$body,
+			array(
+				'webhook-id'        => $webhook_id,
+				'webhook-timestamp' => $timestamp,
+				'webhook-signature' => $signature_header,
+			),
+			self::STANDARD_HEADERS
+		);
 	}
 
 	private function request( string $body ): WebhookRequest {
@@ -271,13 +888,14 @@ final class SignedWebhookVerifierTest extends TestCase {
 	private function profile(
 		string $scope = 'repository',
 		string $target = 'owner/repository',
-		string $authority_id = 'authority-1001'
+		string $authority_id = 'authority-1001',
+		string $secret = self::SECRET
 	): array {
 		return array(
 			'scope'        => $scope,
 			'target'       => $target,
 			'authority_id' => $authority_id,
-			'secret'       => self::SECRET,
+			'secret'       => $secret,
 		);
 	}
 

@@ -107,6 +107,239 @@ function assertNoSymlinkUpToCanonicalRoot(targetPath, canonicalRoot, label) {
 }
 
 /**
+ * Verify that `runtime` describes a fresh harness-owned disposable site on disk
+ * (canonical non-symlink paths inside `scratchDir`, valid disposable marker,
+ * and loopback site/home URLs) and return custody environment bindings for
+ * `OWNED_SITE_CUSTODY_GUARD_PHP`.
+ *
+ * @param {Object} runtime Runtime descriptor from `readRuntimeState()`.
+ * @return {{ E2E_CUSTODY_WP_PATH: string, E2E_CUSTODY_SCRATCH_DIR: string, E2E_CUSTODY_SITE_URL: string, E2E_CUSTODY_HOME_URL: string }} Custody env variables.
+ */
+export function buildOwnedSiteCustodyEnv(runtime) {
+	if (!isHarnessOwnedSite(runtime)) {
+		throw new Error(
+			'Refusing destructive E2E operation outside a fresh harness-owned self-bootstrapped site.'
+		);
+	}
+	if (
+		typeof runtime.scratchDir !== 'string' ||
+		runtime.scratchDir === '' ||
+		typeof runtime.wpPath !== 'string' ||
+		runtime.wpPath === ''
+	) {
+		throw new Error(
+			'Refusing destructive E2E operation: runtime scratchDir or wpPath is missing.'
+		);
+	}
+
+	const resolvedScratchDir = path.resolve(runtime.scratchDir);
+	const scratchStat = lstatIfExists(resolvedScratchDir);
+	if (
+		!scratchStat ||
+		scratchStat.isSymbolicLink() ||
+		!scratchStat.isDirectory()
+	) {
+		throw new Error(
+			'Refusing destructive E2E operation: scratch directory is missing, symlinked, or not a directory.'
+		);
+	}
+	assertNoSymlinkAlongPath(
+		resolvedScratchDir,
+		'destructive E2E scratch directory'
+	);
+	const canonicalScratchDir = realpathNative(resolvedScratchDir);
+
+	const resolvedWpPath = path.resolve(runtime.wpPath);
+	const wpStat = lstatIfExists(resolvedWpPath);
+	if (!wpStat || wpStat.isSymbolicLink() || !wpStat.isDirectory()) {
+		throw new Error(
+			'Refusing destructive E2E operation: WordPress root is missing, symlinked, or not a directory.'
+		);
+	}
+	const canonicalWpPath = realpathNative(resolvedWpPath);
+	if (!isStrictlyWithin(canonicalWpPath, canonicalScratchDir)) {
+		throw new Error(
+			'Refusing destructive E2E operation: WordPress root escapes verified scratch directory.'
+		);
+	}
+	assertNoSymlinkUpToCanonicalRoot(
+		resolvedWpPath,
+		canonicalScratchDir,
+		'destructive E2E WordPress root'
+	);
+
+	const markerPath = path.join(canonicalWpPath, DISPOSABLE_MARKER);
+	const markerStat = lstatIfExists(markerPath);
+	if (!markerStat || markerStat.isSymbolicLink() || !markerStat.isFile()) {
+		throw new Error(
+			'Refusing destructive E2E operation: disposable-site marker is missing, symlinked, or not a regular file.'
+		);
+	}
+	const canonicalMarkerPath = realpathNative(markerPath);
+	if (
+		!isSamePath(canonicalMarkerPath, markerPath) ||
+		!isStrictlyWithin(canonicalMarkerPath, canonicalWpPath)
+	) {
+		throw new Error(
+			'Refusing destructive E2E operation: disposable-site marker escaped verified WordPress root.'
+		);
+	}
+	if (
+		fs.readFileSync(canonicalMarkerPath, 'utf8').trim() !==
+		DISPOSABLE_MARKER_CONTENT
+	) {
+		throw new Error(
+			'Refusing destructive E2E operation: disposable-site marker content is invalid.'
+		);
+	}
+
+	const rawSiteUrl =
+		typeof runtime.siteUrl === 'string' && runtime.siteUrl !== ''
+			? runtime.siteUrl
+			: runtime.baseUrl;
+	const rawHomeUrl =
+		typeof runtime.baseUrl === 'string' && runtime.baseUrl !== ''
+			? runtime.baseUrl
+			: runtime.siteUrl;
+	const normalizeLoopbackUrl = (rawUrl, label) => {
+		if (typeof rawUrl !== 'string' || rawUrl.trim() === '') {
+			throw new Error(
+				`Refusing destructive E2E operation: missing ${label}.`
+			);
+		}
+		let parsed;
+		try {
+			parsed = new URL(rawUrl);
+		} catch {
+			throw new Error(
+				`Refusing destructive E2E operation: invalid ${label}.`
+			);
+		}
+		if (
+			(parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+			!['127.0.0.1', 'localhost', '[::1]', '::1'].includes(
+				parsed.hostname.toLowerCase()
+			)
+		) {
+			throw new Error(
+				`Refusing destructive E2E operation: ${label} is not a loopback URL.`
+			);
+		}
+		return rawUrl.replace(/\/+$/, '');
+	};
+
+	const expectedSiteUrl = normalizeLoopbackUrl(
+		rawSiteUrl,
+		'runtime.siteUrl/baseUrl'
+	);
+	const expectedHomeUrl = normalizeLoopbackUrl(
+		rawHomeUrl,
+		'runtime.baseUrl/siteUrl'
+	);
+
+	return {
+		E2E_CUSTODY_WP_PATH: canonicalWpPath,
+		E2E_CUSTODY_SCRATCH_DIR: canonicalScratchDir,
+		E2E_CUSTODY_SITE_URL: expectedSiteUrl,
+		E2E_CUSTODY_HOME_URL: expectedHomeUrl,
+	};
+}
+
+/**
+ * PHP guard preamble that binds the resolved WordPress runtime (`ABSPATH`,
+ * `WP_CONTENT_DIR`, `WP_PLUGIN_DIR`, `site_url()`, `home_url()`, and the
+ * disposable-site marker) to the pinned `runtime` custody env variables before
+ * any destructive setup or cleanup mutation, and provides zero-symlink fixture
+ * tree verification and removal helpers.
+ */
+export const OWNED_SITE_CUSTODY_GUARD_PHP = `
+	$expected_wp_raw      = (string) getenv( 'E2E_CUSTODY_WP_PATH' );
+	$expected_scratch_raw = (string) getenv( 'E2E_CUSTODY_SCRATCH_DIR' );
+	$expected_site_url    = rtrim( (string) getenv( 'E2E_CUSTODY_SITE_URL' ), '/' );
+	$expected_home_url    = rtrim( (string) getenv( 'E2E_CUSTODY_HOME_URL' ), '/' );
+	$expected_wp_path     = '' !== $expected_wp_raw ? realpath( $expected_wp_raw ) : false;
+	$expected_scratch     = '' !== $expected_scratch_raw ? realpath( $expected_scratch_raw ) : false;
+	$abspath_raw          = rtrim( (string) ABSPATH, '/\\\\' );
+	$site_root            = realpath( $abspath_raw );
+	$content_raw          = rtrim( (string) WP_CONTENT_DIR, '/\\\\' );
+	$content_root         = realpath( $content_raw );
+	$plugin_raw           = rtrim( (string) WP_PLUGIN_DIR, '/\\\\' );
+	$plugin_root          = realpath( $plugin_raw );
+	$marker               = false !== $site_root ? $site_root . DIRECTORY_SEPARATOR . '.ran-booster-disposable-test-site' : '';
+	$actual_site_url      = rtrim( (string) site_url(), '/' );
+	$actual_home_url      = rtrim( (string) home_url(), '/' );
+	if ( false === $expected_wp_path || false === $expected_scratch
+		|| '' === $expected_site_url || '' === $expected_home_url
+		|| false === $site_root || is_link( $abspath_raw ) || $site_root !== $expected_wp_path
+		|| ! str_starts_with( $site_root, $expected_scratch . DIRECTORY_SEPARATOR )
+		|| false === $content_root || is_link( $content_raw )
+		|| ! str_starts_with( $content_root, $site_root . DIRECTORY_SEPARATOR )
+		|| $content_root !== $site_root . DIRECTORY_SEPARATOR . 'wp-content'
+		|| false === $plugin_root || is_link( $plugin_raw )
+		|| ! str_starts_with( $plugin_root, $content_root . DIRECTORY_SEPARATOR )
+		|| $plugin_root !== $content_root . DIRECTORY_SEPARATOR . 'plugins'
+		|| $actual_site_url !== $expected_site_url
+		|| $actual_home_url !== $expected_home_url
+		|| '' === $marker || ! is_file( $marker ) || is_link( $marker ) || realpath( $marker ) !== $marker
+		|| 'RAN Booster disposable test site' !== trim( (string) file_get_contents( $marker ) ) ) {
+		throw new RuntimeException( 'Refusing destructive E2E mutation: WordPress runtime custody verification failed.' );
+	}
+	$assert_fixture_tree_safe = static function ( string $dir, string $slug, string $slug_pattern ) use ( $plugin_root ): ?string {
+		if ( 1 !== preg_match( $slug_pattern, $slug ) ) {
+			throw new RuntimeException( 'Refusing fixture mutation for disallowed slug: ' . $slug );
+		}
+		$expected_dir = $plugin_root . DIRECTORY_SEPARATOR . $slug;
+		if ( $dir !== $expected_dir ) {
+			throw new RuntimeException( 'Fixture path does not match canonical WP_PLUGIN_DIR child.' );
+		}
+		if ( ! file_exists( $dir ) && ! is_link( $dir ) ) {
+			return null;
+		}
+		if ( is_link( $dir ) || ! is_dir( $dir ) ) {
+			throw new RuntimeException( 'Refusing to mutate symlinked or non-directory fixture path.' );
+		}
+		$real_dir = realpath( $dir );
+		if ( false === $real_dir || $real_dir !== $expected_dir || ! str_starts_with( $real_dir, $plugin_root . DIRECTORY_SEPARATOR ) ) {
+			throw new RuntimeException( 'Fixture directory escaped verified canonical WP_PLUGIN_DIR.' );
+		}
+		$check_it = new RecursiveIteratorIterator(
+			new RecursiveDirectoryIterator( $real_dir, FilesystemIterator::SKIP_DOTS ),
+			RecursiveIteratorIterator::SELF_FIRST
+		);
+		foreach ( $check_it as $entry ) {
+			$entry_path = $entry->getPathname();
+			if ( $entry->isLink() || is_link( $entry_path ) ) {
+				throw new RuntimeException( 'Refusing to mutate fixture directory containing a symlink.' );
+			}
+			$real_entry = realpath( $entry_path );
+			if ( false === $real_entry || ! str_starts_with( $real_entry, $real_dir . DIRECTORY_SEPARATOR ) ) {
+				throw new RuntimeException( 'Fixture entry escaped verified fixture directory.' );
+			}
+		}
+		return $real_dir;
+	};
+	$remove_verified_fixture_dir = static function ( string $slug, string $slug_pattern ) use ( $plugin_root, $assert_fixture_tree_safe ): void {
+		$dir      = $plugin_root . DIRECTORY_SEPARATOR . $slug;
+		$real_dir = $assert_fixture_tree_safe( $dir, $slug, $slug_pattern );
+		if ( null === $real_dir ) {
+			return;
+		}
+		$it = new RecursiveIteratorIterator(
+			new RecursiveDirectoryIterator( $real_dir, FilesystemIterator::SKIP_DOTS ),
+			RecursiveIteratorIterator::CHILD_FIRST
+		);
+		foreach ( $it as $entry ) {
+			$entry_path = $entry->getPathname();
+			if ( $entry->isLink() || is_link( $entry_path ) ) {
+				throw new RuntimeException( 'Refusing to unlink symlink inside fixture directory.' );
+			}
+			$entry->isDir() ? rmdir( $entry_path ) : unlink( $entry_path );
+		}
+		rmdir( $real_dir );
+	};
+`;
+
+/**
  * Execute independent teardown rollback steps in isolation so a failure in one
  * step never skips subsequent rollback steps and never hides errors.
  *
@@ -293,10 +526,12 @@ export async function assertSecretInputEmpty(page, selector, { timeout } = {}) {
 /**
  * Capture lossless base64-serialized snapshots of WordPress options before mutation.
  *
- * @param {string[]} optionNames Option names to snapshot.
+ * @param {string[]}    optionNames       Option names to snapshot.
+ * @param {Object}      [options]         Optional runtime pinning override.
+ * @param {Object|null} [options.runtime] Optional pinned runtime descriptor.
  * @return {Object<string, { exists: boolean, serializedBase64: string | null }>} Snapshot map keyed by option name.
  */
-export function snapshotOptions(optionNames) {
+export function snapshotOptions(optionNames, { runtime = null } = {}) {
 	return JSON.parse(
 		wpEval(
 			`
@@ -316,7 +551,8 @@ export function snapshotOptions(optionNames) {
 			}
 			echo wp_json_encode( $result );
 			`,
-			{ E2E_STATE_OPTIONS: JSON.stringify(optionNames) }
+			{ E2E_STATE_OPTIONS: JSON.stringify(optionNames) },
+			runtime ? { runtime } : {}
 		)
 	);
 }
@@ -324,9 +560,11 @@ export function snapshotOptions(optionNames) {
 /**
  * Losslessly restore WordPress options captured by `snapshotOptions`.
  *
- * @param {Object<string, { exists: boolean, serializedBase64: string | null }> | null} snapshots Snapshot map.
+ * @param {Object<string, { exists: boolean, serializedBase64: string | null }> | null} snapshots         Snapshot map.
+ * @param {Object}                                                                      [options]         Optional runtime pinning override.
+ * @param {Object|null}                                                                 [options.runtime] Optional pinned runtime descriptor.
  */
-export function restoreOptions(snapshots) {
+export function restoreOptions(snapshots, { runtime = null } = {}) {
 	if (!snapshots || typeof snapshots !== 'object') {
 		return;
 	}
@@ -356,7 +594,8 @@ export function restoreOptions(snapshots) {
 			}
 		}
 		`,
-		{ E2E_STATE_OPTION_SNAPSHOTS: JSON.stringify(snapshots) }
+		{ E2E_STATE_OPTION_SNAPSHOTS: JSON.stringify(snapshots) },
+		runtime ? { runtime } : {}
 	);
 }
 
@@ -364,11 +603,14 @@ export function restoreOptions(snapshots) {
  * Read the current maximum Activity journal row ID so teardown deletes only
  * rows created by the active journey.
  *
+ * @param {Object}      [options]         Optional runtime pinning override.
+ * @param {Object|null} [options.runtime] Optional pinned runtime descriptor.
  * @return {number} Current max Activity row ID, or 0 when the table is absent.
  */
-export function readMaxActivityId() {
+export function readMaxActivityId({ runtime = null } = {}) {
 	return Number.parseInt(
-		wpEval(`
+		wpEval(
+			`
 			global $wpdb;
 			$activity_table = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
 			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $activity_table ) ) !== $activity_table ) {
@@ -376,7 +618,10 @@ export function readMaxActivityId() {
 				return;
 			}
 			echo (string) (int) $wpdb->get_var( "SELECT COALESCE(MAX(id), 0) FROM {$activity_table}" );
-		`),
+		`,
+			{},
+			runtime ? { runtime } : {}
+		),
 		10
 	);
 }
@@ -385,11 +630,18 @@ export function readMaxActivityId() {
  * Delete Activity rows created after `minActivityId` matching an exact Core
  * operation code (and optional subject identity).
  *
- * @param {number}      minActivityId  Exclusive lower bound row ID.
- * @param {string}      operation      Exact Activity operation name.
- * @param {string|null} [subject=null] Optional exact subject_identity filter.
+ * @param {number}      minActivityId     Exclusive lower bound row ID.
+ * @param {string}      operation         Exact Activity operation name.
+ * @param {string|null} [subject=null]    Optional exact subject_identity filter.
+ * @param {Object}      [options]         Optional runtime pinning override.
+ * @param {Object|null} [options.runtime] Optional pinned runtime descriptor.
  */
-export function cleanupActivityRows(minActivityId, operation, subject = null) {
+export function cleanupActivityRows(
+	minActivityId,
+	operation,
+	subject = null,
+	{ runtime = null } = {}
+) {
 	wpEval(
 		`
 		global $wpdb;
@@ -426,7 +678,8 @@ export function cleanupActivityRows(minActivityId, operation, subject = null) {
 			E2E_STATE_MIN_ACTIVITY_ID: String(minActivityId),
 			E2E_STATE_OPERATION: operation,
 			E2E_STATE_SUBJECT: subject || '',
-		}
+		},
+		runtime ? { runtime } : {}
 	);
 }
 
@@ -436,30 +689,18 @@ export function cleanupActivityRows(minActivityId, operation, subject = null) {
  *
  * @param {Object} runtime Runtime descriptor from `readRuntimeState()`.
  * @param {string} prefix  Safe filename prefix for the `wp-config.php` backup.
- * @return {{ wpConfigPath: string, wpConfigBackup: string, scratchDir: string, baseExisted: boolean, preExistingEntries: string[] }} Teardown snapshot.
+ * @return {{ wpPath: string, wpConfigPath: string, wpConfigBackup: string, scratchDir: string, baseExisted: boolean, preExistingEntries: string[], runtime: Object }} Teardown snapshot.
  */
 export function prepareCleanHarnessStorage(runtime, prefix) {
-	if (!isHarnessOwnedSite(runtime)) {
-		throw new Error(
-			'Refusing destructive Secure Storage mutation outside a fresh harness-owned self-bootstrapped site.'
-		);
-	}
 	if (!/^[a-z0-9-]+$/i.test(prefix)) {
 		throw new Error(`Invalid backup prefix: ${prefix}`);
 	}
+	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
 
 	const preState = JSON.parse(
 		wpEval(
 			`
-			$site_root    = realpath( ABSPATH );
-			$scratch_root = realpath( (string) getenv( 'E2E_STATE_SCRATCH_DIR' ) );
-			$marker       = false !== $site_root ? $site_root . '/.ran-booster-disposable-test-site' : '';
-			if ( false === $site_root || false === $scratch_root
-				|| ! str_starts_with( $site_root, $scratch_root . DIRECTORY_SEPARATOR )
-				|| '' === $marker || ! is_file( $marker ) || is_link( $marker )
-				|| 'RAN Booster disposable test site' !== trim( (string) file_get_contents( $marker ) ) ) {
-				throw new RuntimeException( 'Refusing Secure Storage setup outside a verified harness-owned site.' );
-			}
+			${OWNED_SITE_CUSTODY_GUARD_PHP}
 			if ( defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ) || defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' ) ) {
 				throw new RuntimeException( 'Refusing Secure Storage setup: encrypted secrets path constant is already configured.' );
 			}
@@ -482,7 +723,8 @@ export function prepareCleanHarnessStorage(runtime, prefix) {
 				'preExistingEntries' => $pre_entries,
 			) );
 			`,
-			{ E2E_STATE_SCRATCH_DIR: runtime.scratchDir }
+			custodyEnv,
+			{ runtime }
 		)
 	);
 
@@ -502,6 +744,7 @@ export function prepareCleanHarnessStorage(runtime, prefix) {
 		preExistingEntries: Array.isArray(preState.preExistingEntries)
 			? preState.preExistingEntries
 			: [],
+		runtime,
 	};
 }
 
@@ -701,12 +944,17 @@ export function restoreVerifiedWpConfigBackup(snapshot) {
  * `scratchDir` during the test run, clear the site encryption key option, and
  * restore the backed-up `wp-config.php`.
  *
- * @param {{ wpPath?: string, wpConfigPath: string, wpConfigBackup: string, scratchDir: string, baseExisted: boolean, preExistingEntries: string[] } | null} snapshot Teardown snapshot from `prepareCleanHarnessStorage`.
+ * @param {{ wpPath?: string, wpConfigPath: string, wpConfigBackup: string, scratchDir: string, baseExisted: boolean, preExistingEntries: string[], runtime?: Object } | null} snapshot Teardown snapshot from `prepareCleanHarnessStorage`.
  */
 export function restoreHarnessStorage(snapshot) {
 	if (!snapshot) {
 		return;
 	}
+
+	const pinnedRuntime = snapshot.runtime ?? null;
+	const custodyEnv = pinnedRuntime
+		? buildOwnedSiteCustodyEnv(pinnedRuntime)
+		: null;
 
 	runTeardownSteps([
 		[
@@ -714,6 +962,10 @@ export function restoreHarnessStorage(snapshot) {
 			() => {
 				wpEval(
 					`
+					${
+						custodyEnv
+							? OWNED_SITE_CUSTODY_GUARD_PHP
+							: `
 					$site_root    = realpath( ABSPATH );
 					$scratch_root = realpath( (string) getenv( 'E2E_STATE_SCRATCH_DIR' ) );
 					$marker       = false !== $site_root ? $site_root . '/.ran-booster-disposable-test-site' : '';
@@ -722,7 +974,9 @@ export function restoreHarnessStorage(snapshot) {
 						|| '' === $marker || ! is_file( $marker ) || is_link( $marker )
 						|| 'RAN Booster disposable test site' !== trim( (string) file_get_contents( $marker ) ) ) {
 						throw new RuntimeException( 'Refusing to clean Secure Storage state outside a verified harness-owned site.' );
+					}`
 					}
+					$scratch_root = realpath( (string) getenv( 'E2E_STATE_SCRATCH_DIR' ) );
 					delete_option( 'ran_booster_secrets_key_v1' );
 					$pre_entries  = json_decode( (string) getenv( 'E2E_STATE_PRE_ENTRIES' ), true );
 					$pre_entries  = is_array( $pre_entries ) ? $pre_entries : array();
@@ -738,7 +992,7 @@ export function restoreHarnessStorage(snapshot) {
 						$base      = dirname( $leaf );
 						$parent    = dirname( $site_root );
 						$real_leaf = realpath( $leaf );
-						if ( false !== $real_leaf && '.ran-booster' === basename( $base )
+						if ( false !== $real_leaf && false !== $scratch_root && '.ran-booster' === basename( $base )
 							&& $base === $parent . '/.ran-booster'
 							&& str_starts_with( $real_leaf, $base . DIRECTORY_SEPARATOR )
 							&& str_starts_with( $real_leaf, $scratch_root . DIRECTORY_SEPARATOR )
@@ -760,6 +1014,7 @@ export function restoreHarnessStorage(snapshot) {
 					}
 					`,
 					{
+						...(custodyEnv || {}),
 						E2E_STATE_SCRATCH_DIR: snapshot.scratchDir,
 						E2E_STATE_BASE_EXISTED: snapshot.baseExisted
 							? '1'
@@ -767,7 +1022,8 @@ export function restoreHarnessStorage(snapshot) {
 						E2E_STATE_PRE_ENTRIES: JSON.stringify(
 							snapshot.preExistingEntries
 						),
-					}
+					},
+					pinnedRuntime ? { runtime: pinnedRuntime } : {}
 				);
 			},
 		],

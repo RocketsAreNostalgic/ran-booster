@@ -436,14 +436,40 @@ return ( static function (): bool {
 			);
 		};
 
-		$with_hooks_state = static function ( callable $callback ) use ( $hooks_state_file, $full_name, $repo, $encode_json ): mixed {
-			$initial_hooks = is_array( $repo['hooks'] ?? null ) ? array_values( array_filter( $repo['hooks'], 'is_array' ) ) : array();
+		$sanitize_stored_hook = static function ( array $hook, int &$next_id ) use ( $sanitize_hook ): array {
+			$raw_id  = $hook['id'] ?? null;
+			$hook_id = is_int( $raw_id ) && $raw_id > 0
+				? $raw_id
+				: ( is_numeric( $raw_id ) && (int) $raw_id > 0 ? (int) $raw_id : 0 );
+			if ( $hook_id <= 0 ) {
+				$hook_id = $next_id;
+				++$next_id;
+			} elseif ( $hook_id >= $next_id ) {
+				$next_id = $hook_id + 1;
+			}
+			return $sanitize_hook( $hook_id, $hook );
+		};
+
+		$sanitize_hook_list = static function ( array $raw_hooks, int &$next_id ) use ( $sanitize_stored_hook ): array {
+			$sanitized = array();
+			foreach ( $raw_hooks as $candidate ) {
+				if ( is_array( $candidate ) ) {
+					$sanitized[] = $sanitize_stored_hook( $candidate, $next_id );
+				}
+			}
+			return $sanitized;
+		};
+
+		$with_hooks_state = static function ( callable $callback ) use ( $hooks_state_file, $full_name, $repo, $encode_json, $sanitize_hook_list ): mixed {
+			$raw_initial = is_array( $repo['hooks'] ?? null ) ? array_values( array_filter( $repo['hooks'], 'is_array' ) ) : array();
 			if ( '' === $hooks_state_file ) {
-				$state   = array(
-					'next_id' => 5001,
+				$next_id       = 5001;
+				$initial_hooks = $sanitize_hook_list( $raw_initial, $next_id );
+				$state         = array(
+					'next_id' => $next_id,
 					'repos'   => array( $full_name => $initial_hooks ),
 				);
-				$outcome = $callback( $state );
+				$outcome       = $callback( $state );
 				return $outcome['result'];
 			}
 
@@ -461,25 +487,36 @@ return ( static function (): bool {
 					}
 					$raw .= $chunk;
 				}
-				$decoded = '' !== trim( $raw ) ? json_decode( $raw, true ) : null;
-				$state   = is_array( $decoded )
+				$decoded     = '' !== trim( $raw ) ? json_decode( $raw, true ) : null;
+				$state       = is_array( $decoded )
 					? $decoded
 					: array(
 						'next_id' => 5001,
 						'repos'   => array(),
 					);
-				if ( ! is_int( $state['next_id'] ?? null ) || $state['next_id'] < 5001 ) {
-					$state['next_id'] = 5001;
+				$next_id     = is_int( $state['next_id'] ?? null ) && $state['next_id'] >= 5001 ? $state['next_id'] : 5001;
+				$repos       = is_array( $state['repos'] ?? null ) ? $state['repos'] : array();
+				$scrubbed    = false;
+				$clean_repos = array();
+				foreach ( $repos as $repo_key => $repo_hooks ) {
+					if ( ! is_string( $repo_key ) || ! is_array( $repo_hooks ) ) {
+						$scrubbed = true;
+						continue;
+					}
+					$clean_list               = $sanitize_hook_list( $repo_hooks, $next_id );
+					$clean_repos[ $repo_key ] = $clean_list;
+					if ( $clean_list !== $repo_hooks ) {
+						$scrubbed = true;
+					}
 				}
-				if ( ! is_array( $state['repos'] ?? null ) ) {
-					$state['repos'] = array();
-				}
+				$state['repos'] = $clean_repos;
 				if ( ! array_key_exists( $full_name, $state['repos'] ) ) {
-					$state['repos'][ $full_name ] = $initial_hooks;
+					$state['repos'][ $full_name ] = $sanitize_hook_list( $raw_initial, $next_id );
 				}
+				$state['next_id'] = $next_id;
 
 				$outcome = $callback( $state );
-				if ( ! empty( $outcome['dirty'] ) ) {
+				if ( ! empty( $outcome['dirty'] ) || $scrubbed ) {
 					$file->ftruncate( 0 );
 					$file->rewind();
 					$file->fwrite( $encode_json( $state ) );
@@ -497,10 +534,19 @@ return ( static function (): bool {
 				return $send_json( 200, array(), 'hooks_list', $fixture_id );
 			}
 			$hooks = $with_hooks_state(
-				static fn ( array &$state ): array => array(
-					'dirty'  => false,
-					'result' => is_array( $state['repos'][ $full_name ] ?? null ) ? array_values( $state['repos'][ $full_name ] ) : array(),
-				)
+				static function ( array &$state ) use ( $full_name, $sanitize_hook ): array {
+					$raw_list  = is_array( $state['repos'][ $full_name ] ?? null ) ? $state['repos'][ $full_name ] : array();
+					$sanitized = array();
+					foreach ( $raw_list as $entry ) {
+						if ( is_array( $entry ) ) {
+							$sanitized[] = $sanitize_hook( (int) ( $entry['id'] ?? 0 ), $entry );
+						}
+					}
+					return array(
+						'dirty'  => false,
+						'result' => $sanitized,
+					);
+				}
 			);
 			return $send_json( 200, $hooks, 'hooks_list', $fixture_id );
 		}
@@ -560,7 +606,7 @@ return ( static function (): bool {
 			if ( ! $is_ping && 'GET' === $method ) {
 				$hook = $with_hooks_state( $find_hook_by_id );
 				return is_array( $hook )
-					? $send_json( 200, $hook, 'hook_get', $fixture_id )
+					? $send_json( 200, $sanitize_hook( $target_hook_id, $hook ), 'hook_get', $fixture_id )
 					: $send_json( 404, array( 'message' => 'Not Found' ), 'hook_not_found', $fixture_id );
 			}
 

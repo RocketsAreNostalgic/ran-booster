@@ -11,9 +11,12 @@ import test from 'node:test';
 import vm from 'node:vm';
 import {
 	assertSecretInputEmpty,
+	buildOwnedSiteCustodyEnv,
 	restoreVerifiedWpConfigBackup,
 	runTeardownSteps,
 } from './harness-state.mjs';
+import { wpEval } from './session.mjs';
+import { resolvePhpBin } from './wp-env.mjs';
 
 const DISPOSABLE_MARKER = '.ran-booster-disposable-test-site';
 const DISPOSABLE_MARKER_CONTENT = 'RAN Booster disposable test site';
@@ -635,4 +638,103 @@ test('runTeardownSteps executes independent steps even when an earlier step thro
 		}
 	);
 	assert.deepEqual(executed, ['first', 'second']);
+});
+
+test('buildOwnedSiteCustodyEnv enforces harness ownership, canonical non-symlink paths, marker, and loopback URLs', () => {
+	const fixture = createFixtureSite();
+	try {
+		const validRuntime = {
+			mode: 'self-bootstrap',
+			harnessOwned: true,
+			dbOwned: true,
+			scratchDir: fixture.scratchDir,
+			wpPath: fixture.wpPath,
+			baseUrl: 'http://127.0.0.1:41234/',
+		};
+		const env = buildOwnedSiteCustodyEnv(validRuntime);
+		assert.equal(env.E2E_CUSTODY_WP_PATH, fixture.wpPath);
+		assert.equal(env.E2E_CUSTODY_SCRATCH_DIR, fixture.scratchDir);
+		assert.equal(env.E2E_CUSTODY_SITE_URL, 'http://127.0.0.1:41234');
+		assert.equal(env.E2E_CUSTODY_HOME_URL, 'http://127.0.0.1:41234');
+
+		// Non-owned runtime is rejected.
+		assert.throws(
+			() =>
+				buildOwnedSiteCustodyEnv({
+					...validRuntime,
+					harnessOwned: false,
+				}),
+			/harness-owned/i
+		);
+
+		// Non-loopback URL is rejected.
+		assert.throws(
+			() =>
+				buildOwnedSiteCustodyEnv({
+					...validRuntime,
+					baseUrl: 'https://example.com',
+				}),
+			/loopback/i
+		);
+
+		// Escaped wpPath is rejected even with a valid marker.
+		const outsideWp = path.join(fixture.root, 'outside-wp');
+		fs.mkdirSync(outsideWp, { recursive: true });
+		fs.writeFileSync(
+			path.join(outsideWp, DISPOSABLE_MARKER),
+			`${DISPOSABLE_MARKER_CONTENT}\n`,
+			'utf8'
+		);
+		assert.throws(
+			() =>
+				buildOwnedSiteCustodyEnv({
+					...validRuntime,
+					wpPath: outsideWp,
+				}),
+			/escapes verified scratch directory/i
+		);
+
+		// Symlinked wpPath is rejected.
+		const symlinkWp = path.join(fixture.scratchDir, 'wp-link');
+		fs.symlinkSync(fixture.wpPath, symlinkWp);
+		assert.throws(
+			() =>
+				buildOwnedSiteCustodyEnv({
+					...validRuntime,
+					wpPath: symlinkWp,
+				}),
+			/symlink/i
+		);
+	} finally {
+		fixture.cleanup();
+	}
+});
+
+test('wpEval pins an explicit runtime without reading the shared runtime state file', () => {
+	const fixture = createFixtureSite();
+	try {
+		const fakeWpCli = path.join(fixture.scratchDir, 'fake-wp.php');
+		fs.writeFileSync(
+			fakeWpCli,
+			`${String.fromCharCode(60)}?php echo json_encode( array_slice( $argv, 1 ) );\n`,
+			'utf8'
+		);
+		const output = wpEval(
+			'echo "ok";',
+			{},
+			{
+				runtime: {
+					wpPath: fixture.wpPath,
+					phpBin: resolvePhpBin(),
+					wpCliBin: fakeWpCli,
+				},
+			}
+		);
+		const args = JSON.parse(output);
+		assert.equal(args[0], 'eval');
+		assert.equal(args[1], 'echo "ok";');
+		assert.equal(args[2], `--path=${fixture.wpPath}`);
+	} finally {
+		fixture.cleanup();
+	}
 });

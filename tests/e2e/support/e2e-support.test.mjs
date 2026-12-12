@@ -1,0 +1,425 @@
+/**
+ * Focused tests for E2E loopback support scripts:
+ * - provider-stub-router.php webhook secret sanitization across manifest-seeded
+ *   hooks, disk-loaded hooks state, GET list/item responses, POST/PATCH, and
+ *   sanitized request logs.
+ * - e2e-http-intercept.php strict HTTPS origin validation on
+ *   `ran_e2e_webhook_public_origin`.
+ */
+
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+	allocatePort,
+	killProcessGroup,
+	resolvePhpBin,
+	spawnProcessGroup,
+} from '../helpers/wp-env.mjs';
+
+const SUPPORT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const STUB_ROUTER_PATH = path.join(SUPPORT_DIR, 'provider-stub-router.php');
+const INTERCEPT_MU_PATH = path.join(SUPPORT_DIR, 'e2e-http-intercept.php');
+
+async function waitForStubReady(baseUrl, timeoutMs = 10_000) {
+	const deadline = Date.now() + timeoutMs;
+	for (;;) {
+		try {
+			const res = await fetch(`${baseUrl}/__e2e/ready`);
+			if (res.ok) {
+				return;
+			}
+		} catch {
+			// Server still booting.
+		}
+		if (Date.now() > deadline) {
+			throw new Error(
+				`Timed out waiting for provider stub at ${baseUrl}`
+			);
+		}
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+}
+
+test('provider-stub-router strips config.secret from manifest-seeded hooks, disk-loaded hooks, GET list/item responses, POST/PATCH, and logs', async () => {
+	const root = fs.mkdtempSync(
+		path.join(os.tmpdir(), 'ran-e2e-stub-sanitize-')
+	);
+	const manifestPath = path.join(root, 'manifest.json');
+	const hooksStatePath = path.join(root, 'hooks-state.json');
+	const stubLogPath = path.join(root, 'stub.jsonl');
+	const serverLogPath = path.join(root, 'stub-server.log');
+	fs.writeFileSync(stubLogPath, '', 'utf8');
+
+	const seededSecret = 'seeded_manifest_secret_canary_9911';
+	const diskSecret = 'disk_loaded_secret_canary_8822';
+	const postedSecret = 'posted_hook_secret_canary_7733';
+	const patchedSecret = 'patched_hook_secret_canary_6644';
+
+	const writeManifest = (manifest) => {
+		fs.writeFileSync(
+			manifestPath,
+			JSON.stringify(manifest, null, 2),
+			'utf8'
+		);
+	};
+
+	// 1. Seed manifest hook with config.secret (no hooks_state_file first).
+	writeManifest({
+		repositories: {
+			'e2e-fixtures/seeded-repo': {
+				id: 9901,
+				name: 'seeded-repo',
+				full_name: 'e2e-fixtures/seeded-repo',
+				hooks: [
+					{
+						id: 5101,
+						name: 'web',
+						active: true,
+						events: ['push'],
+						config: {
+							url: 'https://booster-e2e.example.com/wp-json/ran-booster/v1/webhooks/gh',
+							content_type: 'json',
+							insecure_ssl: '0',
+							secret: seededSecret,
+						},
+					},
+				],
+			},
+			'e2e-fixtures/disk-repo': {
+				id: 9902,
+				name: 'disk-repo',
+				full_name: 'e2e-fixtures/disk-repo',
+				hooks: [],
+			},
+		},
+	});
+
+	const port = await allocatePort();
+	const baseUrl = `http://127.0.0.1:${port}`;
+	const proc = await spawnProcessGroup(
+		resolvePhpBin(),
+		['-S', `127.0.0.1:${port}`, STUB_ROUTER_PATH],
+		{
+			cwd: root,
+			env: {
+				...process.env,
+				RAN_E2E_STUB_MANIFEST: manifestPath,
+				RAN_E2E_STUB_LOG: stubLogPath,
+			},
+			logFile: serverLogPath,
+		}
+	);
+
+	try {
+		await waitForStubReady(baseUrl);
+		const authHeaders = { Authorization: 'Bearer synthetic-test-token' };
+
+		// GET /hooks for manifest-seeded repo must strip config.secret.
+		const seededListRes = await fetch(
+			`${baseUrl}/repos/e2e-fixtures/seeded-repo/hooks`,
+			{ headers: authHeaders }
+		);
+		assert.equal(seededListRes.status, 200);
+		const seededListRaw = await seededListRes.text();
+		assert.equal(seededListRaw.includes(seededSecret), false);
+		const seededList = JSON.parse(seededListRaw);
+		assert.equal(seededList.length, 1);
+		assert.equal(seededList[0].id, 5101);
+		assert.equal(
+			Object.prototype.hasOwnProperty.call(
+				seededList[0].config,
+				'secret'
+			),
+			false
+		);
+
+		// GET /hooks/{id} for manifest-seeded repo must also strip config.secret.
+		const seededItemRes = await fetch(
+			`${baseUrl}/repos/e2e-fixtures/seeded-repo/hooks/5101`,
+			{ headers: authHeaders }
+		);
+		assert.equal(seededItemRes.status, 200);
+		const seededItemRaw = await seededItemRes.text();
+		assert.equal(seededItemRaw.includes(seededSecret), false);
+		const seededItem = JSON.parse(seededItemRaw);
+		assert.equal(seededItem.id, 5101);
+		assert.equal(
+			Object.prototype.hasOwnProperty.call(seededItem.config, 'secret'),
+			false
+		);
+
+		// 2. Now enable disk-backed hooks_state_file pre-populated with a raw config.secret.
+		fs.writeFileSync(
+			hooksStatePath,
+			JSON.stringify({
+				next_id: 5200,
+				repos: {
+					'e2e-fixtures/disk-repo': [
+						{
+							id: 5201,
+							name: 'web',
+							active: true,
+							events: ['push'],
+							config: {
+								url: 'https://booster-e2e.example.com/wp-json/ran-booster/v1/webhooks/gh',
+								content_type: 'json',
+								insecure_ssl: '0',
+								secret: diskSecret,
+							},
+						},
+					],
+				},
+			}),
+			'utf8'
+		);
+		writeManifest({
+			hooks_state_file: hooksStatePath,
+			repositories: {
+				'e2e-fixtures/seeded-repo': {
+					id: 9901,
+					name: 'seeded-repo',
+					full_name: 'e2e-fixtures/seeded-repo',
+					hooks: [
+						{
+							id: 5101,
+							name: 'web',
+							active: true,
+							events: ['push'],
+							config: {
+								url: 'https://booster-e2e.example.com/wp-json/ran-booster/v1/webhooks/gh',
+								content_type: 'json',
+								insecure_ssl: '0',
+								secret: seededSecret,
+							},
+						},
+					],
+				},
+				'e2e-fixtures/disk-repo': {
+					id: 9902,
+					name: 'disk-repo',
+					full_name: 'e2e-fixtures/disk-repo',
+					hooks: [],
+				},
+			},
+		});
+
+		const diskListRes = await fetch(
+			`${baseUrl}/repos/e2e-fixtures/disk-repo/hooks`,
+			{ headers: authHeaders }
+		);
+		assert.equal(diskListRes.status, 200);
+		const diskListRaw = await diskListRes.text();
+		assert.equal(diskListRaw.includes(diskSecret), false);
+		const diskList = JSON.parse(diskListRaw);
+		assert.equal(diskList.length, 1);
+		assert.equal(diskList[0].id, 5201);
+		assert.equal(
+			Object.prototype.hasOwnProperty.call(diskList[0].config, 'secret'),
+			false
+		);
+
+		const diskItemRes = await fetch(
+			`${baseUrl}/repos/e2e-fixtures/disk-repo/hooks/5201`,
+			{ headers: authHeaders }
+		);
+		assert.equal(diskItemRes.status, 200);
+		const diskItemRaw = await diskItemRes.text();
+		assert.equal(diskItemRaw.includes(diskSecret), false);
+		assert.equal(
+			Object.prototype.hasOwnProperty.call(
+				JSON.parse(diskItemRaw).config,
+				'secret'
+			),
+			false
+		);
+
+		// POST + PATCH with config.secret must never echo or store config.secret.
+		const postRes = await fetch(
+			`${baseUrl}/repos/e2e-fixtures/disk-repo/hooks`,
+			{
+				method: 'POST',
+				headers: {
+					...authHeaders,
+					'Content-Type': 'application/json',
+				},
+				body: JSON.stringify({
+					name: 'web',
+					active: true,
+					events: ['push'],
+					config: {
+						url: 'https://booster-e2e.example.com/wp-json/ran-booster/v1/webhooks/gh',
+						content_type: 'json',
+						secret: postedSecret,
+					},
+				}),
+			}
+		);
+		assert.equal(postRes.status, 201);
+		const postRaw = await postRes.text();
+		assert.equal(postRaw.includes(postedSecret), false);
+		const createdHook = JSON.parse(postRaw);
+		assert.equal(
+			Object.prototype.hasOwnProperty.call(createdHook.config, 'secret'),
+			false
+		);
+
+		const patchRes = await fetch(
+			`${baseUrl}/repos/e2e-fixtures/disk-repo/hooks/${createdHook.id}`,
+			{
+				method: 'PATCH',
+				headers: {
+					...authHeaders,
+					'Content-Type': 'application/json',
+				},
+				body: JSON.stringify({
+					config: {
+						url: 'https://booster-e2e.example.com/wp-json/ran-booster/v1/webhooks/gh',
+						secret: patchedSecret,
+					},
+				}),
+			}
+		);
+		assert.equal(patchRes.status, 200);
+		const patchRaw = await patchRes.text();
+		assert.equal(patchRaw.includes(patchedSecret), false);
+
+		// Verify disk state file and stub log contain ZERO secrets.
+		const persistedDiskState = fs.readFileSync(hooksStatePath, 'utf8');
+		const stubLogRaw = fs.readFileSync(stubLogPath, 'utf8');
+		for (const secret of [
+			seededSecret,
+			diskSecret,
+			postedSecret,
+			patchedSecret,
+		]) {
+			assert.equal(persistedDiskState.includes(secret), false);
+			assert.equal(stubLogRaw.includes(secret), false);
+		}
+		assert.equal(persistedDiskState.includes('"secret"'), false);
+	} finally {
+		await killProcessGroup(proc.pid, port);
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test('e2e-http-intercept strictly validates ran_e2e_webhook_public_origin as https://<host>[:<port>] only', () => {
+	const root = fs.mkdtempSync(
+		path.join(os.tmpdir(), 'ran-e2e-origin-validate-')
+	);
+	try {
+		const heartbeatPath = path.join(root, 'heartbeat.txt');
+		const harnessScript = `
+			define( 'ABSPATH', ${JSON.stringify(`${root}/`)} );
+			define( 'RAN_E2E_HEARTBEAT_FILE', ${JSON.stringify(heartbeatPath)} );
+			$GLOBALS['e2e_filters'] = array();
+			$GLOBALS['e2e_options'] = array( 'siteurl' => 'http://127.0.0.1:41234' );
+			function get_option( $name, $default = false ) {
+				return array_key_exists( $name, $GLOBALS['e2e_options'] ) ? $GLOBALS['e2e_options'][ $name ] : $default;
+			}
+			function add_filter( $tag, $callback, $priority = 10, $accepted_args = 1 ) {
+				$GLOBALS['e2e_filters'][ $tag ][] = $callback;
+			}
+			function wp_parse_url( $url, $component = -1 ) {
+				return parse_url( $url, $component );
+			}
+			function wp_json_encode( $data ) {
+				return json_encode( $data );
+			}
+			require ${JSON.stringify(INTERCEPT_MU_PATH)};
+			$rest_url_filters = $GLOBALS['e2e_filters']['rest_url'] ?? array();
+			if ( 1 !== count( $rest_url_filters ) ) {
+				throw new RuntimeException( 'Expected rest_url filter to register.' );
+			}
+			$filter = $rest_url_filters[0];
+			$cases  = json_decode( file_get_contents( 'php://stdin' ), true );
+			$out    = array();
+			foreach ( $cases as $case ) {
+				$GLOBALS['e2e_options']['ran_e2e_webhook_public_origin'] = $case['origin'];
+				$out[] = $filter( $case['fallback'], $case['path'] );
+			}
+			echo json_encode( $out );
+		`;
+
+		const fallback =
+			'http://127.0.0.1:41234/wp-json/ran-booster/v1/webhooks/gh';
+		const cases = [
+			// Valid strict HTTPS origins.
+			{
+				origin: 'https://booster-e2e.example.com',
+				path: 'ran-booster/v1/webhooks/gh',
+				fallback,
+				expected:
+					'https://booster-e2e.example.com/wp-json/ran-booster/v1/webhooks/gh',
+			},
+			{
+				origin: 'https://booster-e2e.example.com/',
+				path: '/ran-booster/v1/webhooks/gh',
+				fallback,
+				expected:
+					'https://booster-e2e.example.com/wp-json/ran-booster/v1/webhooks/gh',
+			},
+			{
+				origin: 'https://booster-e2e.example.com:8443',
+				path: 'ran-booster/v1/webhooks/gh',
+				fallback,
+				expected:
+					'https://booster-e2e.example.com:8443/wp-json/ran-booster/v1/webhooks/gh',
+			},
+			{
+				origin: 'https://booster-e2e.example.com:8443/',
+				path: 'ran-booster/v1/webhooks/gh',
+				fallback,
+				expected:
+					'https://booster-e2e.example.com:8443/wp-json/ran-booster/v1/webhooks/gh',
+			},
+			// Non-webhook path must remain untouched.
+			{
+				origin: 'https://booster-e2e.example.com',
+				path: 'wp/v2/posts',
+				fallback: 'http://127.0.0.1:41234/wp-json/wp/v2/posts',
+				expected: 'http://127.0.0.1:41234/wp-json/wp/v2/posts',
+			},
+			// Rejected origins: userinfo, paths, double slash, query, fragment, http, whitespace, backslash.
+			...[
+				'http://booster-e2e.example.com',
+				'https://user:pass@booster-e2e.example.com',
+				'https://user@booster-e2e.example.com',
+				'https://@booster-e2e.example.com',
+				'https://booster-e2e.example.com/subpath',
+				'https://booster-e2e.example.com//',
+				'https://booster-e2e.example.com?foo=bar',
+				'https://booster-e2e.example.com?',
+				'https://booster-e2e.example.com#frag',
+				'https://booster-e2e.example.com#',
+				'https://booster-e2e.example.com/sub?a=1#b',
+				'https://booster-e2e.example.com\\evil',
+				'https://booster-e2e.example.com ',
+			].map((origin) => ({
+				origin,
+				path: 'ran-booster/v1/webhooks/gh',
+				fallback,
+				expected: fallback,
+			})),
+		];
+
+		const stdout = execFileSync(resolvePhpBin(), ['-r', harnessScript], {
+			encoding: 'utf8',
+			input: JSON.stringify(cases),
+		});
+		const actuals = JSON.parse(stdout);
+		cases.forEach((testCase, idx) => {
+			assert.equal(
+				actuals[idx],
+				testCase.expected,
+				`Origin ${JSON.stringify(testCase.origin)} on path ${JSON.stringify(testCase.path)} returned unexpected URL`
+			);
+		});
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});

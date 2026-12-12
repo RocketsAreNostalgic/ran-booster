@@ -343,7 +343,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	// Opt-in public HTTPS callback origin for disposable webhook-management E2E tests.
 	add_filter(
 		'rest_url',
-		static function ( string $url, string $path ) use ( $parse_url_parts ): string {
+		static function ( string $url, string $path ): string {
 			$origin = get_option( 'ran_e2e_webhook_public_origin', '' );
 			if ( ! is_string( $origin ) || '' === $origin || ! str_starts_with( $origin, 'https://' ) ) {
 				return $url;
@@ -352,11 +352,40 @@ if ( ! defined( 'ABSPATH' ) ) {
 			if ( ! str_starts_with( $normalized_path, 'ran-booster/v1/webhooks/' ) ) {
 				return $url;
 			}
-			$parts = $parse_url_parts( $origin );
-			if ( 'https' !== $parts['scheme'] || '' === $parts['host'] ) {
+			if ( str_contains( $origin, '?' ) || str_contains( $origin, '#' ) || str_contains( $origin, '@' )
+				|| str_contains( $origin, '\\' ) || 1 === preg_match( '/\s/', $origin ) ) {
 				return $url;
 			}
-			return rtrim( $origin, '/' ) . '/wp-json/' . $normalized_path;
+			$parsed = wp_parse_url( $origin );
+			if ( ! is_array( $parsed ) ) {
+				return $url;
+			}
+			$scheme = is_string( $parsed['scheme'] ?? null ) ? strtolower( $parsed['scheme'] ) : '';
+			$host   = is_string( $parsed['host'] ?? null ) ? $parsed['host'] : '';
+			if ( 'https' !== $scheme || '' === $host ) {
+				return $url;
+			}
+			if ( array_key_exists( 'user', $parsed ) || array_key_exists( 'pass', $parsed )
+				|| array_key_exists( 'query', $parsed ) || array_key_exists( 'fragment', $parsed ) ) {
+				return $url;
+			}
+			$origin_path = $parsed['path'] ?? '';
+			if ( ! is_string( $origin_path ) || ( '' !== $origin_path && '/' !== $origin_path ) ) {
+				return $url;
+			}
+			$port = $parsed['port'] ?? null;
+			if ( null !== $port && ( ! is_int( $port ) || $port < 1 || $port > 65535 ) ) {
+				return $url;
+			}
+			$reconstructed = 'https://' . $host . ( null !== $port ? ':' . (string) $port : '' );
+			$trimmed       = rtrim( $origin, '/' );
+			if ( $trimmed !== $origin && $trimmed . '/' !== $origin ) {
+				return $url;
+			}
+			if ( strtolower( $trimmed ) !== strtolower( $reconstructed ) ) {
+				return $url;
+			}
+			return $reconstructed . '/wp-json/' . $normalized_path;
 		},
 		10,
 		2

@@ -103,6 +103,11 @@ final class DeploymentStorageFailure extends RuntimeException {
 		);
 	}
 
+	/** Whether the failure occurred during or after COMMIT so durable admission is uncertain. */
+	public function is_commit_failure(): bool {
+		return self::COMMIT_FAILURE_CODE === $this->getCode();
+	}
+
 	public function is_delivery_conflict(): bool {
 		return self::DELIVERY_CONFLICT_CODE === $this->getCode();
 	}

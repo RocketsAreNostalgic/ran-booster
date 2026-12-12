@@ -733,8 +733,9 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 	public function test_ephemeral_cas_lease_options_do_not_block_fresh_install_onboarding(): void {
 		global $ran_booster_storage_test_options, $wpdb;
 
-		$ran_booster_storage_test_options[ \RAN\Storage\AtomicStorage::WEBHOOK_LOCK_PREFIX . str_repeat( 'a', 32 ) ] = '1796212920|' . str_repeat( 'b', 32 );
-		$ran_booster_storage_test_options[ \RAN\Storage\AtomicStorage::NOTICE_LOCK_PREFIX . str_repeat( 'c', 32 ) ]  = '1796212920|' . str_repeat( 'd', 32 );
+		$ran_booster_storage_test_options[ \RAN\Storage\AtomicStorage::WEBHOOK_LOCK_PREFIX . str_repeat( 'a', 32 ) ]   = '1796212920|' . str_repeat( 'b', 32 );
+		$ran_booster_storage_test_options[ \RAN\Storage\AtomicStorage::NOTICE_LOCK_PREFIX . str_repeat( 'c', 32 ) ]    = '1796212920|' . str_repeat( 'd', 32 );
+		$ran_booster_storage_test_options[ \RAN\Storage\AtomicStorage::WEBHOOK_REPLAY_PREFIX . str_repeat( 'e', 40 ) ] = '1796212920|' . str_repeat( 'f', 32 );
 
 		( new Database( $wpdb ) )->install();
 		self::assertSame( 'automatic', $ran_booster_storage_test_options[ OnboardingPresenter::PRESENTATION_OPTION ] ?? null );

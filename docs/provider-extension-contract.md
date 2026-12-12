@@ -1025,16 +1025,25 @@ bytes without whitespace, control characters or `.`), `webhook-timestamp`
 time) and `webhook-signature` (up to 16 space-delimited `<version>,<digest>`
 entries, ignoring non-`v1` entries and accepting up to 1,024 bytes on
 `webhook-signature` while keeping the 256-byte limit on other headers and the
-2,048-byte aggregate cap). Stored signing secrets for `standard-webhooks` use
-strict canonical base64 key bytes of at least 24 decoded bytes, with an optional
-leading `whsec_` prefix stripped before base64 decoding; malformed or
-non-canonical secrets fail closed as `secret_invalid` without falling back to
-plaintext. Core computes base64-encoded HMAC-SHA256 over
+2,048-byte aggregate cap). Missing, empty, whitespace-only, duplicate or
+malformed Standard Webhooks authentication headers within those size budgets
+route to the same 401 authentication failure response. Stored signing secrets
+for `standard-webhooks` use strict canonical base64 key bytes of at least 24
+decoded bytes, with an optional leading `whsec_` prefix stripped before base64
+decoding; malformed or non-canonical secrets fail closed as `secret_invalid`
+without falling back to plaintext. Core computes base64-encoded HMAC-SHA256 over
 `"{webhook-id}.{webhook-timestamp}.{raw_body}"` against each stored secret,
-compares every `v1` candidate in constant time, preserves repository-before-owner
-secret priority, and records `(provider, webhook-id)` for 660 seconds only after
-both cryptographic signature and timestamp validation succeed so unauthenticated
-requests cannot pre-consume or poison a legitimate delivery ID. Invalid,
+compares `v1` candidates in constant time (stopping further candidate checks for
+a secret once that secret matches), and preserves repository-before-owner secret
+priority. Only after both cryptographic signature and timestamp validation
+succeed, Core atomically claims `(provider, webhook-id)` in durable
+non-autoloaded option storage for 660 seconds so unauthenticated requests cannot
+pre-consume or poison a legitimate delivery ID, concurrent deliveries cannot
+both succeed, and object-cache flushes cannot clear active claims. Confirmed
+pre-commit retryable intake failures (`500`/`503`) release only that request's
+claim token via byte-exact CAS so legitimate Standard Webhooks retries can
+succeed; admitted, ignored, rejected and uncertain-commit outcomes keep the
+claim intact, and replay-store failures fail closed. Invalid, malformed,
 expired, replayed and unsupported-scheme deliveries all return the same 401
 authentication failure response to the sender.
 

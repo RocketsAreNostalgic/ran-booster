@@ -12,6 +12,7 @@ namespace RAN\Tests\Webhook;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\BoosterGitHubProvider\V1\WebhookPolicy as GitHubWebhookPolicy;
+use RAN\Deployment\DeploymentStorageFailure;
 use RAN\RepositoryProvider\InvalidWebhookInput;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderWebhookPolicy;
@@ -20,6 +21,8 @@ use RAN\RepositoryProvider\WebhookRejected;
 use RAN\RepositoryProvider\WebhookRequest;
 use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
 use RAN\Secrets\SecretsFile;
+use RAN\Storage\AtomicStorage;
+use RAN\Tests\Support\OptionsLeaseDatabase;
 use RAN\Webhook\SignedWebhookVerifier;
 
 final class SignedWebhookVerifierTest extends TestCase {
@@ -28,15 +31,31 @@ final class SignedWebhookVerifierTest extends TestCase {
 	private const STANDARD_NOW     = 1700000000;
 	private const STANDARD_HEADERS = array( 'webhook-id', 'webhook-timestamp', 'webhook-signature' );
 
+	private OptionsLeaseDatabase $replay_database;
+	private mixed $previous_wpdb = null;
+	private bool $had_wpdb       = false;
+
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
 		parent::setUp();
+		$this->had_wpdb        = array_key_exists( 'wpdb', $GLOBALS );
+		$this->previous_wpdb   = $GLOBALS['wpdb'] ?? null;
+		$this->replay_database = new OptionsLeaseDatabase();
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Install the isolated wp_options CAS lease database double for this test.
+		$GLOBALS['wpdb'] = $this->replay_database;
+
 		$GLOBALS['ran_booster_dashboard_test_transients']              = array();
 		$GLOBALS['ran_booster_dashboard_test_transient_write_failure'] = false;
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
+		if ( $this->had_wpdb ) {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the previous WordPress database double saved in setUp().
+			$GLOBALS['wpdb'] = $this->previous_wpdb;
+		} else {
+			unset( $GLOBALS['wpdb'] );
+		}
 		$GLOBALS['ran_booster_dashboard_test_transients']              = array();
 		$GLOBALS['ran_booster_dashboard_test_transient_write_failure'] = false;
 		parent::tearDown();
@@ -501,6 +520,86 @@ final class SignedWebhookVerifierTest extends TestCase {
 			),
 			'signature_malformed',
 		);
+		yield 'empty webhook-id' => array(
+			array(
+				'webhook-id'        => '',
+				'webhook-timestamp' => $ts,
+				'webhook-signature' => $sig,
+			),
+			'signature_malformed',
+		);
+		yield 'whitespace webhook-id' => array(
+			array(
+				'webhook-id'        => '   ',
+				'webhook-timestamp' => $ts,
+				'webhook-signature' => $sig,
+			),
+			'signature_malformed',
+		);
+		yield 'empty-array webhook-id' => array(
+			array(
+				'webhook-id'        => array(),
+				'webhook-timestamp' => $ts,
+				'webhook-signature' => $sig,
+			),
+			'signature_malformed',
+		);
+		yield 'conflicting duplicate webhook-id' => array(
+			array(
+				'webhook-id'        => array( 'msg_1', 'msg_2' ),
+				'webhook-timestamp' => $ts,
+				'webhook-signature' => $sig,
+			),
+			'signature_malformed',
+		);
+		yield 'empty webhook-timestamp' => array(
+			array(
+				'webhook-id'        => 'msg_1',
+				'webhook-timestamp' => '',
+				'webhook-signature' => $sig,
+			),
+			'signature_malformed',
+		);
+		yield 'whitespace webhook-timestamp' => array(
+			array(
+				'webhook-id'        => 'msg_1',
+				'webhook-timestamp' => "\t ",
+				'webhook-signature' => $sig,
+			),
+			'signature_malformed',
+		);
+		yield 'conflicting duplicate webhook-timestamp' => array(
+			array(
+				'webhook-id'        => 'msg_1',
+				'webhook-timestamp' => array( $ts, (string) ( self::STANDARD_NOW + 1 ) ),
+				'webhook-signature' => $sig,
+			),
+			'signature_malformed',
+		);
+		yield 'empty webhook-signature' => array(
+			array(
+				'webhook-id'        => 'msg_1',
+				'webhook-timestamp' => $ts,
+				'webhook-signature' => '',
+			),
+			'signature_malformed',
+		);
+		yield 'whitespace webhook-signature' => array(
+			array(
+				'webhook-id'        => 'msg_1',
+				'webhook-timestamp' => $ts,
+				'webhook-signature' => '   ',
+			),
+			'signature_malformed',
+		);
+		yield 'conflicting duplicate webhook-signature' => array(
+			array(
+				'webhook-id'        => 'msg_1',
+				'webhook-timestamp' => $ts,
+				'webhook-signature' => array( $sig, 'v1,' . str_repeat( 'B', 43 ) . '=' ),
+			),
+			'signature_malformed',
+		);
 		yield 'float timestamp' => array(
 			array(
 				'webhook-id'        => 'msg_1',
@@ -703,9 +802,9 @@ final class SignedWebhookVerifierTest extends TestCase {
 		self::assertSame( array( 'repo' ), array_column( $verifier->verify( $other_req, $other_policy )->get_profiles(), 'id' ) );
 	}
 
-	public function test_standard_webhooks_default_transient_replay_guard_rejects_replay_and_fails_closed_on_storage_error(): void {
+	public function test_standard_webhooks_durable_atomic_replay_claim_ignores_volatile_cache_and_fails_closed_on_db_error(): void {
 		$body        = '{}';
-		$id          = 'msg_transient_01';
+		$id          = 'msg_durable_01';
 		$timestamp   = (string) self::STANDARD_NOW;
 		$repo_secret = self::fixture_standard_secret( 'standard-webhook-key-00000000032', true );
 		$sig         = 'v1,' . $this->standard_signature( $id, $timestamp, $body, $repo_secret );
@@ -716,12 +815,155 @@ final class SignedWebhookVerifierTest extends TestCase {
 		);
 
 		self::assertSame( array( 'repo' ), array_column( $verifier->verify( $this->standard_request( $body, $id, $timestamp, $sig ), $policy )->get_profiles(), 'id' ) );
+
+		$option_name = AtomicStorage::WEBHOOK_REPLAY_PREFIX . substr( hash( 'sha256', "gl\0" . $id ), 0, 40 );
+		self::assertLessThanOrEqual( 64, strlen( $option_name ) );
+		self::assertArrayHasKey( $option_name, $this->replay_database->rows );
+		self::assertSame( 'no', $this->replay_database->rows[ $option_name ]['autoload'] );
+		self::assertSame( array(), $GLOBALS['ran_booster_dashboard_test_transients'], 'Replay claims must not rely on transients.' );
+
+		// Flushing volatile transients/cache cannot erase an active durable DB claim.
+		$GLOBALS['ran_booster_dashboard_test_transients'] = array();
+		if ( function_exists( 'wp_cache_flush' ) ) {
+			wp_cache_flush();
+		}
 		$this->assert_authentication_failed( fn () => $verifier->verify( $this->standard_request( $body, $id, $timestamp, $sig ), $policy ), 'delivery_replayed' );
 
-		// Transient write failure fails closed rather than silently bypassing replay protection.
-		$GLOBALS['ran_booster_dashboard_test_transient_write_failure'] = true;
-		$sig2 = 'v1,' . $this->standard_signature( 'msg_transient_02', $timestamp, $body, $repo_secret );
-		$this->assert_authentication_failed( fn () => $verifier->verify( $this->standard_request( $body, 'msg_transient_02', $timestamp, $sig2 ), $policy ), 'delivery_replayed' );
+		// Database write failure fails closed with DeploymentStorageFailure rather than silently bypassing replay protection.
+		$this->replay_database->fail_writes = true;
+		$sig2                               = 'v1,' . $this->standard_signature( 'msg_durable_02', $timestamp, $body, $repo_secret );
+		try {
+			$verifier->verify( $this->standard_request( $body, 'msg_durable_02', $timestamp, $sig2 ), $policy );
+			self::fail( 'Replay claim storage failure must fail closed.' );
+		} catch ( DeploymentStorageFailure ) {
+			$this->addToAssertionCount( 1 );
+		}
+		$this->replay_database->fail_writes = false;
+		$this->replay_database->last_error  = '';
+
+		// Missing $wpdb also fails closed.
+		unset( $GLOBALS['wpdb'] );
+		try {
+			$verifier->verify( $this->standard_request( $body, 'msg_durable_02', $timestamp, $sig2 ), $policy );
+			self::fail( 'Missing database connection must fail closed.' );
+		} catch ( DeploymentStorageFailure ) {
+			$this->addToAssertionCount( 1 );
+		}
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the isolated wp_options CAS lease database double after the missing-wpdb check.
+		$GLOBALS['wpdb'] = $this->replay_database;
+	}
+
+	public function test_standard_webhooks_concurrent_atomic_claims_allow_only_one_winner(): void {
+		$body        = '{"ref":"refs/heads/main"}';
+		$id          = 'msg_concurrent_01';
+		$timestamp   = (string) self::STANDARD_NOW;
+		$repo_secret = self::fixture_standard_secret( 'standard-webhook-key-00000000032', true );
+		$sig         = 'v1,' . $this->standard_signature( $id, $timestamp, $body, $repo_secret );
+		$policy      = $this->standard_policy();
+		$verifier    = $this->verifier(
+			array( 'repo' => $this->profile( 'repository', 'group/repo', '100', $repo_secret ) ),
+			static fn (): int => self::STANDARD_NOW
+		);
+		$request     = $this->standard_request( $body, $id, $timestamp, $sig );
+
+		$nested_winner                        = false;
+		$this->replay_database->before_insert = static function () use ( $verifier, $request, $policy, &$nested_winner ): void {
+			$verifier->verify( $request, $policy );
+			$nested_winner = true;
+		};
+
+		// Nested request wins INSERT IGNORE first; the outer concurrent request must fail with delivery_replayed.
+		$this->assert_authentication_failed( fn () => $verifier->verify( $request, $policy ), 'delivery_replayed' );
+		self::assertTrue( $nested_winner );
+	}
+
+	public function test_standard_webhooks_reclaims_expired_claim_atomically_and_prunes_expired_rows(): void {
+		$now         = self::STANDARD_NOW;
+		$body        = '{"ref":"refs/heads/main"}';
+		$id          = 'msg_expire_01';
+		$repo_secret = self::fixture_standard_secret( 'standard-webhook-key-00000000032', true );
+		$policy      = $this->standard_policy();
+		$verifier    = $this->verifier(
+			array( 'repo' => $this->profile( 'repository', 'group/repo', '100', $repo_secret ) ),
+			static function () use ( &$now ): int {
+				return $now;
+			}
+		);
+
+		$sig1 = 'v1,' . $this->standard_signature( $id, (string) $now, $body, $repo_secret );
+		self::assertSame( array( 'repo' ), array_column( $verifier->verify( $this->standard_request( $body, $id, (string) $now, $sig1 ), $policy )->get_profiles(), 'id' ) );
+
+		// At TTL - 1s the existing claim is still active and rejects replay.
+		$now  = self::STANDARD_NOW + 659;
+		$sig2 = 'v1,' . $this->standard_signature( $id, (string) $now, $body, $repo_secret );
+		$this->assert_authentication_failed( fn () => $verifier->verify( $this->standard_request( $body, $id, (string) $now, $sig2 ), $policy ), 'delivery_replayed' );
+
+		// At TTL (+660s), the expired row is atomically reclaimed; a concurrent reclaim loser fails with delivery_replayed.
+		$now            = self::STANDARD_NOW + 660;
+		$expired_option = AtomicStorage::WEBHOOK_REPLAY_PREFIX . str_repeat( '1', 40 );
+		$active_option  = AtomicStorage::WEBHOOK_REPLAY_PREFIX . str_repeat( '2', 40 );
+		$this->replay_database->rows[ $expired_option ]  = array(
+			'value'    => ( $now - 10 ) . '|' . str_repeat( 'a', 32 ),
+			'autoload' => 'no',
+		);
+		$this->replay_database->rows[ $active_option ]   = array(
+			'value'    => ( $now + 300 ) . '|' . str_repeat( 'b', 32 ),
+			'autoload' => 'no',
+		);
+		$this->replay_database->rows['unrelated_option'] = array(
+			'value'    => ( $now - 10 ) . '|' . str_repeat( 'c', 32 ),
+			'autoload' => 'no',
+		);
+
+		$sig3                                 = 'v1,' . $this->standard_signature( $id, (string) $now, $body, $repo_secret );
+		$reclaim_request                      = $this->standard_request( $body, $id, (string) $now, $sig3 );
+		$concurrent_reclaim_won               = false;
+		$this->replay_database->before_update = static function () use ( $verifier, $reclaim_request, $policy, &$concurrent_reclaim_won ): void {
+			$verifier->verify( $reclaim_request, $policy );
+			$concurrent_reclaim_won = true;
+		};
+
+		$this->assert_authentication_failed( fn () => $verifier->verify( $reclaim_request, $policy ), 'delivery_replayed' );
+		self::assertTrue( $concurrent_reclaim_won );
+		// Opportunistic sweep deleted the expired replay row while preserving active replay rows and unrelated options.
+		self::assertArrayNotHasKey( $expired_option, $this->replay_database->rows );
+		self::assertArrayHasKey( $active_option, $this->replay_database->rows );
+		self::assertArrayHasKey( 'unrelated_option', $this->replay_database->rows );
+	}
+
+	public function test_standard_webhooks_scoped_claim_release_deletes_only_its_own_token(): void {
+		$now         = self::STANDARD_NOW;
+		$body        = '{}';
+		$id          = 'msg_scoped_release_01';
+		$repo_secret = self::fixture_standard_secret( 'standard-webhook-key-00000000032', true );
+		$policy      = $this->standard_policy();
+		$verifier    = $this->verifier(
+			array( 'repo' => $this->profile( 'repository', 'group/repo', '100', $repo_secret ) ),
+			static function () use ( &$now ): int {
+				return $now;
+			}
+		);
+
+		$sig1     = 'v1,' . $this->standard_signature( $id, (string) $now, $body, $repo_secret );
+		$first    = $verifier->verify_with_claim( $this->standard_request( $body, $id, (string) $now, $sig1 ), $policy );
+		$release1 = $first['release_claim'];
+		self::assertNotNull( $release1 );
+
+		// Advance past TTL so a second request claims the same key with a new token.
+		$now      = self::STANDARD_NOW + 660;
+		$sig2     = 'v1,' . $this->standard_signature( $id, (string) $now, $body, $repo_secret );
+		$second   = $verifier->verify_with_claim( $this->standard_request( $body, $id, (string) $now, $sig2 ), $policy );
+		$release2 = $second['release_claim'];
+		self::assertNotNull( $release2 );
+
+		// Request 1's stale release handle must NOT delete Request 2's active claim.
+		self::assertFalse( $release1() );
+		$this->assert_authentication_failed( fn () => $verifier->verify( $this->standard_request( $body, $id, (string) $now, $sig2 ), $policy ), 'delivery_replayed' );
+
+		// Request 2's own release handle deletes its claim once, allowing a clean retry.
+		self::assertTrue( $release2() );
+		self::assertFalse( $release2(), 'Release handle must be one-shot.' );
+		self::assertSame( array( 'repo' ), array_column( $verifier->verify( $this->standard_request( $body, $id, (string) $now, $sig2 ), $policy )->get_profiles(), 'id' ) );
 	}
 
 	#[DataProvider( 'unsupported_scheme_provider' )]

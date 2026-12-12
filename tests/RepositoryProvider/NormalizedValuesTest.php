@@ -452,6 +452,26 @@ final class NormalizedValuesTest extends TestCase {
 		);
 	}
 
+	public function test_webhook_request_retains_malformed_standard_webhooks_auth_headers_for_401_verification(): void {
+		$request = new WebhookRequest(
+			ProviderCode::parse( 'gl' ),
+			'{}',
+			array(
+				'webhook-id'        => array( 'msg_1', 'msg_2' ),
+				'webhook-timestamp' => '   ',
+				'webhook-signature' => array(),
+			),
+			array( 'webhook-id', 'webhook-timestamp', 'webhook-signature' )
+		);
+
+		self::assertNull( $request->get_header( 'webhook-id' ) );
+		self::assertNull( $request->get_header( 'webhook-timestamp' ) );
+		self::assertNull( $request->get_header( 'webhook-signature' ) );
+		self::assertSame( array( 'msg_1', 'msg_2' ), $request->get_raw_header_values( 'webhook-id' ) );
+		self::assertSame( array( '   ' ), $request->get_raw_header_values( 'webhook-timestamp' ) );
+		self::assertSame( array( '' ), $request->get_raw_header_values( 'webhook-signature' ) );
+	}
+
 	public function test_webhook_request_rejects_oversized_aggregate_retained_headers(): void {
 		$headers = array();
 		$policy  = array();

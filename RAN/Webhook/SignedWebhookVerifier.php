@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace RAN\Webhook;
 
 use Closure;
+use RAN\Deployment\DeploymentStorageFailure;
 use RAN\RepositoryProvider\InvalidWebhookInput;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderWebhookPolicy;
@@ -18,6 +19,7 @@ use RAN\RepositoryProvider\WebhookRejected;
 use RAN\RepositoryProvider\WebhookRequest;
 use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
 use RAN\Secrets\SecretsFile;
+use RAN\Storage\AtomicStorage;
 use Throwable;
 
 /**
@@ -36,38 +38,57 @@ final readonly class SignedWebhookVerifier {
 	private const MAX_STANDARD_WEBHOOKS_SIGNATURES     = 16;
 	private const STANDARD_WEBHOOKS_TOLERANCE_SECONDS  = 300;
 	private const STANDARD_WEBHOOKS_REPLAY_TTL_SECONDS = 660;
-	private const REPLAY_CACHE_GROUP                   = 'ran_booster_webhook_replay';
-	private const REPLAY_KEY_PREFIX                    = 'ran_booster_whr_';
+	private const REPLAY_PRUNE_LIMIT                   = 32;
 
 	private Closure $clock;
-	private Closure $replay_guard;
+	private ?Closure $replay_guard;
+	private ?Closure $replay_release;
 
 	/**
-	 * @param (callable(): int)|null                     $clock        Optional Unix-second clock override for deterministic verification tests.
-	 * @param (callable(string, string, int): bool)|null $replay_guard Optional replay-claim callback returning true once per delivery ID.
+	 * @param (callable(): int)|null                     $clock          Optional Unix-second clock override for deterministic verification tests.
+	 * @param (callable(string, string, int): bool)|null $replay_guard   Optional replay-claim callback returning true once per delivery ID.
+	 * @param (callable(string, string): bool)|null      $replay_release Optional release callback paired with a custom `$replay_guard`.
 	 */
 	public function __construct(
 		private SecretsFile $secrets,
 		?callable $clock = null,
-		?callable $replay_guard = null
+		?callable $replay_guard = null,
+		?callable $replay_release = null
 	) {
-		$this->clock        = null === $clock ? static fn (): int => time() : $clock( ... );
-		$this->replay_guard = null === $replay_guard ? $this->claim_replay_id( ... ) : $replay_guard( ... );
+		$this->clock          = null === $clock ? static fn (): int => time() : $clock( ... );
+		$this->replay_guard   = null === $replay_guard ? null : $replay_guard( ... );
+		$this->replay_release = null === $replay_release ? null : $replay_release( ... );
 	}
 
 	/**
 	 * Verify an inbound webhook request against the provider's declared Core scheme and stored secrets.
 	 *
-	 * @throws WebhookRejected When verification headers, timestamp, signature, secret set, scheme, or replay checks fail.
+	 * @throws WebhookRejected          When verification headers, timestamp, signature, secret set, scheme, or replay checks fail.
+	 * @throws DeploymentStorageFailure When durable replay-claim storage is unavailable.
 	 */
 	public function verify( WebhookRequest $request, ProviderWebhookPolicy $policy ): SignedWebhookVerification {
-		$matches = match ( $this->resolve_scheme( $policy ) ) {
+		return $this->verify_with_claim( $request, $policy )['verification'];
+	}
+
+	/**
+	 * Verify an inbound webhook request and return an optional one-shot release callback scoped to this request's replay claim token.
+	 *
+	 * @return array{verification: SignedWebhookVerification, release_claim: (Closure(): bool)|null}
+	 * @throws WebhookRejected          When verification headers, timestamp, signature, secret set, scheme, or replay checks fail.
+	 * @throws DeploymentStorageFailure When durable replay-claim storage is unavailable.
+	 */
+	public function verify_with_claim( WebhookRequest $request, ProviderWebhookPolicy $policy ): array {
+		$release_claim = null;
+		$matches       = match ( $this->resolve_scheme( $policy ) ) {
 			WebhookVerificationSchemePolicy::HUB_HMAC_SHA256   => $this->verify_hub_hmac_sha256( $request, $policy ),
-			WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS => $this->verify_standard_webhooks( $request ),
+			WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS => $this->verify_standard_webhooks( $request, $release_claim ),
 			default                                            => throw $this->authentication_failed( 'verification_scheme_unsupported' ),
 		};
 
-		return new SignedWebhookVerification( $request->get_provider(), $this->sort_matches( $matches ) );
+		return array(
+			'verification'  => new SignedWebhookVerification( $request->get_provider(), $this->sort_matches( $matches ) ),
+			'release_claim' => $release_claim,
+		);
 	}
 
 	private function resolve_scheme( ProviderWebhookPolicy $policy ): string {
@@ -113,9 +134,10 @@ final readonly class SignedWebhookVerifier {
 	}
 
 	/**
+	 * @param (Closure(): bool)|null $release_claim Populated with a one-shot release callback scoped to this delivery's replay claim.
 	 * @return non-empty-list<array{id: string, scope: string, target: string, authority_id: string}>
 	 */
-	private function verify_standard_webhooks( WebhookRequest $request ): array {
+	private function verify_standard_webhooks( WebhookRequest $request, ?Closure &$release_claim ): array {
 		$webhook_id = $this->standard_webhooks_id( $request );
 		$timestamp  = $this->standard_webhooks_timestamp( $request );
 		$signatures = $this->standard_webhooks_signatures( $request );
@@ -151,18 +173,11 @@ final readonly class SignedWebhookVerifier {
 		}
 
 		// Consume webhook-id only after cryptographic signature and timestamp validation succeed.
-		try {
-			$claimed = ( $this->replay_guard )(
-				$request->get_provider()->value,
-				$webhook_id,
-				self::STANDARD_WEBHOOKS_REPLAY_TTL_SECONDS
-			);
-		} catch ( Throwable ) {
-			$claimed = false;
-		}
-		if ( ! $claimed ) {
-			throw $this->authentication_failed( 'delivery_replayed' );
-		}
+		$release_claim = $this->claim_replay_id(
+			$request->get_provider()->value,
+			$webhook_id,
+			self::STANDARD_WEBHOOKS_REPLAY_TTL_SECONDS
+		);
 
 		return $matches;
 	}
@@ -303,25 +318,71 @@ final readonly class SignedWebhookVerifier {
 		return $decoded;
 	}
 
-	private function claim_replay_id( string $provider, string $webhook_id, int $ttl_seconds ): bool {
-		$key        = self::REPLAY_KEY_PREFIX . substr( hash( 'sha256', $provider . "\0" . $webhook_id ), 0, 40 );
-		$now        = ( $this->clock )();
-		$expires_at = $now + $ttl_seconds;
+	/**
+	 * Atomically claim `(provider, webhook_id)` in durable option storage and return a scoped one-shot release callback.
+	 *
+	 * @return (Closure(): bool)|null
+	 * @throws WebhookRejected          When an active replay claim already exists.
+	 * @throws DeploymentStorageFailure When durable replay-claim storage is unavailable.
+	 */
+	private function claim_replay_id( string $provider, string $webhook_id, int $ttl_seconds ): ?Closure {
+		if ( null !== $this->replay_guard ) {
+			try {
+				$claimed = ( $this->replay_guard )( $provider, $webhook_id, $ttl_seconds );
+			} catch ( Throwable $failure ) {
+				throw DeploymentStorageFailure::unavailable( $failure );
+			}
+			if ( ! $claimed ) {
+				throw $this->authentication_failed( 'delivery_replayed' );
+			}
+			if ( null === $this->replay_release ) {
+				return null;
+			}
+			$release_callback = $this->replay_release;
+			$released         = false;
 
-		if ( function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache() && function_exists( 'wp_cache_add' ) ) {
-			return (bool) wp_cache_add( $key, $expires_at, self::REPLAY_CACHE_GROUP, $ttl_seconds );
+			return static function () use ( $release_callback, $provider, $webhook_id, &$released ): bool {
+				if ( $released ) {
+					return false;
+				}
+				$released = true;
+
+				return (bool) $release_callback( $provider, $webhook_id );
+			};
 		}
 
-		if ( ! function_exists( 'get_transient' ) || ! function_exists( 'set_transient' ) ) {
-			return false;
+		$option = AtomicStorage::WEBHOOK_REPLAY_PREFIX . substr( hash( 'sha256', $provider . "\0" . $webhook_id ), 0, 40 );
+		$now    = ( $this->clock )();
+		try {
+			$claim = AtomicStorage::claim_option_lease( $option, $ttl_seconds, $now );
+		} catch ( Throwable $failure ) {
+			throw DeploymentStorageFailure::unavailable( $failure );
+		}
+		if ( 'error' === $claim['status'] ) {
+			throw DeploymentStorageFailure::unavailable();
+		}
+		if ( 'claimed' !== $claim['status'] || null === $claim['lease'] ) {
+			throw $this->authentication_failed( 'delivery_replayed' );
 		}
 
-		$existing = get_transient( $key );
-		if ( false !== $existing && ( ! is_int( $existing ) || $existing > $now ) ) {
-			return false;
+		try {
+			AtomicStorage::prune_expired_option_leases( AtomicStorage::WEBHOOK_REPLAY_PREFIX, $now, self::REPLAY_PRUNE_LIMIT );
+		} catch ( Throwable $failure ) {
+			// Opportunistic expired-row cleanup must never interrupt an already-claimed delivery.
+			unset( $failure );
 		}
 
-		return (bool) set_transient( $key, $expires_at, $ttl_seconds );
+		$lease    = $claim['lease'];
+		$released = false;
+
+		return static function () use ( $option, $lease, &$released ): bool {
+			if ( $released ) {
+				return false;
+			}
+			$released = true;
+
+			return AtomicStorage::release_option_lease( $option, $lease );
+		};
 	}
 
 	/**

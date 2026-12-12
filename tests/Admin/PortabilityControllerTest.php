@@ -2078,6 +2078,356 @@ final class PortabilityControllerTest extends TestCase {
 		}
 	}
 
+	public function test_native_no_js_apply_refuses_mixed_submission_with_unreviewed_lookup_or_row_before_any_writes(): void {
+		$original_method = $_SERVER['REQUEST_METHOD'] ?? null;
+		$password        = 'correct-horse-battery-staple';
+		$public_package  = new BlueprintPackage( 'plugin', 'alpha/alpha.php', 'Public Plugin', 'gh', 'repo-public', 'owner/public', 'main', null );
+		$managed_package = new BlueprintPackage( 'plugin', 'zeta/zeta.php', 'Managed Plugin', 'gh', 'repo-managed', 'owner/managed', 'main', null );
+		$credential      = new BlueprintCredential(
+			'gh',
+			'Mixed PAT',
+			'classic',
+			array( 'owner' => '' ),
+			'ghp_' . str_repeat( 'b', 36 ),
+			array(
+				array(
+					'type'       => 'plugin',
+					'identifier' => 'zeta/zeta.php',
+				),
+			),
+			true
+		);
+		$file            = $this->blueprint_archive( new PackageBlueprint( array( $public_package, $managed_package ), array( $credential ) ), $password );
+
+		$secrets = new class() extends SecretsFile {
+			public int $import_calls = 0;
+
+			public function __construct() {
+				parent::__construct( null, array(), new ProviderSecretPolicyCatalog() );
+			}
+
+			public function assert_managed_storage_ready(): void {
+			}
+
+			public function credential_profiles( ProviderCode|string $provider ): array {
+				return 'gh' === (string) $provider
+					? array(
+						'saved-profile' => array(
+							'id'            => 'saved-profile',
+							'provider'      => 'gh',
+							'label'         => 'Saved profile',
+							'kind'          => 'classic',
+							'configuration' => array(),
+							'source'        => 'file',
+							'immutable'     => false,
+							'configured'    => true,
+							'self_destruct' => false,
+							'destroy_on'    => null,
+						),
+					)
+					: array();
+			}
+
+			public function has_available_credential( ProviderCode|string $provider, ?string $id = null ): bool {
+				return 'gh' === (string) $provider && 'saved-profile' === $id;
+			}
+
+			/** @return list<string> */
+			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassBeforeLastUsed -- Fixture keeps the production SecretsFile contract and only counts imported credentials.
+			public function import_credentials_if_absent( #[\SensitiveParameter] PackageBlueprint $blueprint, #[\SensitiveParameter] BlueprintCredential ...$credentials ): array {
+				++$this->import_calls;
+
+				return array_fill( 0, count( $credentials ), 'imported-profile-id' );
+			}
+		};
+		$lookups = new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore();
+		$managed = Plugin::from_wp_array(
+			'zeta/zeta.php',
+			array(
+				'Name'        => 'Managed Plugin',
+				'PluginURI'   => '',
+				'Version'     => '1.0.0',
+				'Description' => '',
+				'Author'      => '',
+				'AuthorURI'   => '',
+				'TextDomain'  => '',
+				'DomainPath'  => '',
+				'Network'     => false,
+				'Title'       => 'Managed Plugin',
+				'AuthorName'  => '',
+			)
+		);
+		$managed->set_repository( new ManagedRepository( 'gh', 'owner/managed', 'repo-managed', 'main', true, null ) );
+		$managed->set_deployment_policy( DeploymentPolicy::DISABLED );
+
+		$plugins = $this->createMock( PluginRepository::class );
+		$plugins->method( 'is_installed' )->willReturnCallback(
+			static fn ( string $id ): bool => in_array( $id, array( 'alpha/alpha.php', 'zeta/zeta.php' ), true )
+		);
+		$plugins->method( 'has_management_record' )->willReturnCallback(
+			static fn ( string $id ): bool => 'zeta/zeta.php' === $id
+		);
+		$plugins->method( 'booster_plugin_from_file' )->willReturnCallback(
+			static fn ( string $id ): ?Plugin => 'zeta/zeta.php' === $id ? $managed : null
+		);
+		$plugins->expects( self::never() )->method( 'store' );
+		$plugins->expects( self::never() )->method( 'adopt' );
+		$plugins->expects( self::never() )->method( 'adopt_release' );
+		$plugins->expects( self::never() )->method( 'edit_plugin' );
+		$themes = $this->createMock( ThemeRepository::class );
+		$themes->expects( self::never() )->method( 'store' );
+		$themes->expects( self::never() )->method( 'adopt' );
+		$coordinator = $this->createMock( \RAN\Deployment\DeploymentCoordinator::class );
+		$coordinator->expects( self::never() )->method( 'execute_manual' );
+		$operations = new PackageOperationService(
+			$plugins,
+			$themes,
+			$coordinator,
+			( new ReflectionClass( \RAN\PackageRemoval\PackageRemovalService::class ) )->newInstanceWithoutConstructor(),
+			$this->createStub( WordPressUpdaterLock::class ),
+			new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) )
+		);
+
+		$policy   = ( new TemporaryCredentialProvider( $secrets->credentials_for( 'gh' ), 0, 'repo-public' ) )->get_credential_policy();
+		$provider = new class( $policy ) implements \RAN\RepositoryProvider\RepositoryProvider, \RAN\RepositoryProvider\ProviderCredentialPolicySupplier, \RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			public function __construct( private readonly \RAN\RepositoryProvider\ProviderCredentialPolicy $policy ) {
+			}
+
+			public function get_metadata(): \RAN\RepositoryProvider\ProviderMetadata {
+				return new \RAN\RepositoryProvider\ProviderMetadata(
+					ProviderCode::parse( 'gh' ),
+					'GitHub',
+					'https://example.test/',
+					'Owner',
+					new \RAN\RepositoryProvider\Admin\ProviderAdminMetadata(
+						array(
+							new \RAN\RepositoryProvider\Admin\CredentialKindMetadata(
+								'classic',
+								'Classic personal access token',
+								'Classic',
+								'',
+								array()
+							),
+						),
+						array()
+					)
+				);
+			}
+
+			public function get_credential_policy(): \RAN\RepositoryProvider\ProviderCredentialPolicy {
+				return $this->policy;
+			}
+
+			public function get_public_repository_browse_metadata(): \RAN\RepositoryProvider\PublicRepositoryBrowseMetadata {
+				return new \RAN\RepositoryProvider\PublicRepositoryBrowseMetadata( true );
+			}
+
+			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Fixture keeps the production browse contract.
+			public function browse_repositories( \RAN\RepositoryProvider\RepositoryBrowseRequest $request ): \RAN\RepositoryProvider\RepositoryBrowseResult {
+				return new \RAN\RepositoryProvider\RepositoryBrowseResult( array() );
+			}
+
+			public function resolve_repository( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): \RAN\RepositoryProvider\RepositoryDescriptor {
+				$repo_id = 'owner/public' === $request->locator ? 'repo-public' : 'repo-managed';
+				return new \RAN\RepositoryProvider\RepositoryDescriptor(
+					ProviderCode::parse( 'gh' ),
+					$request->locator,
+					'example',
+					$repo_id,
+					'owner/managed' === $request->locator,
+					'main',
+					$request->credential_id
+				);
+			}
+
+			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Fixture keeps the production provider contract.
+			public function prepare_archive( \RAN\RepositoryProvider\ArchiveRequest $request ): \RAN\RepositoryProvider\PreparedArchive {
+				throw new RuntimeException( 'Archive preparation is not used by this test.' );
+			}
+		};
+		$registry = new ProviderRegistry( array( $provider ), new ProviderSecretPolicyCatalog() );
+
+		$controller = new PortabilityController(
+			( new ReflectionClass( ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
+			new BlueprintArchive(),
+			new PortabilityApplicationService(
+				new BlueprintReviewer( $plugins, $themes ),
+				new BlueprintRepositoryVerifier( $registry, $secrets ),
+				$operations,
+				$secrets,
+				providers: $registry,
+				public_lookup_profiles: $lookups
+			),
+			new ProviderSettingsPresenter(
+				$registry,
+				$secrets,
+				new \RAN\Storage\CredentialUsageReader( new \RAN\Tests\Support\CredentialUsageDatabase(), 'wp_ran_booster_packages' ),
+				$lookups,
+				new \RAN\Tests\Support\InMemoryCredentialExpiryObservationStore()
+			)
+		);
+
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$this->set_uploaded_blueprint( $file );
+
+		try {
+			// Review with credential import (Row 1 recovery) + adoptable Row 0 + public lookup target on the SAME ZIP.
+			$_POST       = array(
+				'action'                  => PortabilityController::PREVIEW_ACTION,
+				'preview_nonce'           => 'preview-nonce',
+				'password'                => $password,
+				'selected_rows_submitted' => '1',
+				'selected_rows'           => array( '0', '1' ),
+				'credential_decisions'    => array(
+					0 => array(
+						'action'    => 'import',
+						'target_id' => '',
+					),
+				),
+				'lookup_decisions'        => array(
+					0 => array(
+						'action'    => 'target',
+						'target_id' => 'saved-profile',
+						'expected'  => '',
+					),
+				),
+			);
+			$reviewed    = $controller->handle_native_request();
+			$review_rows = is_array( $reviewed['portability_native_review_rows'] ?? null ) ? $reviewed['portability_native_review_rows'] : array();
+			$review_html = (string) ( $reviewed['portability_native_review_html'] ?? '' );
+			$row_0_nonce = is_string( $review_rows[0]['review_nonce'] ?? null ) ? $review_rows[0]['review_nonce'] : '';
+			$row_1_nonce = is_string( $review_rows[1]['review_nonce'] ?? null ) ? $review_rows[1]['review_nonce'] : '';
+			self::assertNotSame( '', $row_0_nonce );
+			self::assertNotSame( '', $row_1_nonce );
+			self::assertSame( 1, preg_match( '/name="lookup_decisions\[0\]\[review_nonce\]" value="([^"]+)"/', $review_html, $lookup_nonce_match ) );
+			$lookup_nonce = $lookup_nonce_match[1] ?? '';
+			self::assertNotSame( '', $lookup_nonce );
+
+			// 1. Valid credential-import package row (+ adoptable row) paired with a changed, missing, or invalid lookup review nonce on the SAME ZIP.
+			foreach ( array(
+				'changed lookup choice' => array(
+					'selected_rows' => array( '1' ),
+					'lookup'        => array(
+						'action'       => 'import',
+						'target_id'    => '',
+						'expected'     => '',
+						'review_nonce' => $lookup_nonce,
+					),
+				),
+				'missing lookup nonce'  => array(
+					'selected_rows' => array( '1' ),
+					'lookup'        => array(
+						'action'    => 'target',
+						'target_id' => 'saved-profile',
+						'expected'  => '',
+					),
+				),
+				'invalid lookup nonce'  => array(
+					'selected_rows' => array( '0', '1' ),
+					'lookup'        => array(
+						'action'       => 'target',
+						'target_id'    => 'saved-profile',
+						'expected'     => '',
+						'review_nonce' => 'invalid-lookup-review-nonce',
+					),
+				),
+			) as $case => $input ) {
+				$_POST    = array(
+					'action'               => PortabilityController::APPLY_ACTION,
+					'nonce'                => 'apply-nonce',
+					'password'             => $password,
+					'selected_rows'        => $input['selected_rows'],
+					'row_actions'          => array(
+						0 => 'adopt',
+						1 => 'managed',
+					),
+					'row_review_nonces'    => array(
+						0 => $row_0_nonce,
+						1 => $row_1_nonce,
+					),
+					'credential_decisions' => array(
+						0 => array(
+							'action'    => 'import',
+							'target_id' => '',
+						),
+					),
+					'lookup_decisions'     => array( 0 => $input['lookup'] ),
+				);
+				$response = $controller->handle_native_request();
+				$results  = is_array( $response['portability_native_apply_results'] ?? null ) ? $response['portability_native_apply_results'] : array();
+				self::assertCount( 1, $results, $case );
+				self::assertSame( 'Public repository lookup “Mixed PAT”', $results[0]['label'] ?? null, $case );
+				self::assertSame( 'skipped', $results[0]['status'] ?? null, $case );
+				self::assertStringContainsString( 'No changes were applied. Update the review before applying.', (string) ( $results[0]['message'] ?? '' ), $case );
+				self::assertSame( 0, $secrets->import_calls, $case );
+				self::assertNull( $lookups->get( 'gh' ), $case );
+			}
+
+			// 2. Reverse mixed submission: invalid or missing package row review nonce paired with a VALID pending lookup choice on the SAME ZIP.
+			foreach ( array(
+				'invalid row nonce with valid lookup' => array(
+					'selected_rows'     => array( '1' ),
+					'row_review_nonces' => array(
+						0 => $row_0_nonce,
+						1 => 'invalid-row-review-nonce',
+					),
+					'expected_label'    => 'Managed Plugin (zeta/zeta.php)',
+				),
+				'missing row nonce with valid sibling row and valid lookup' => array(
+					'selected_rows'     => array( '0', '1' ),
+					'row_review_nonces' => array(
+						1 => $row_1_nonce,
+					),
+					'expected_label'    => 'Public Plugin (alpha/alpha.php)',
+				),
+			) as $case => $input ) {
+				$_POST    = array(
+					'action'               => PortabilityController::APPLY_ACTION,
+					'nonce'                => 'apply-nonce',
+					'password'             => $password,
+					'selected_rows'        => $input['selected_rows'],
+					'row_actions'          => array(
+						0 => 'adopt',
+						1 => 'managed',
+					),
+					'row_review_nonces'    => $input['row_review_nonces'],
+					'credential_decisions' => array(
+						0 => array(
+							'action'    => 'import',
+							'target_id' => '',
+						),
+					),
+					'lookup_decisions'     => array(
+						0 => array(
+							'action'       => 'target',
+							'target_id'    => 'saved-profile',
+							'expected'     => '',
+							'review_nonce' => $lookup_nonce,
+						),
+					),
+				);
+				$response = $controller->handle_native_request();
+				$results  = is_array( $response['portability_native_apply_results'] ?? null ) ? $response['portability_native_apply_results'] : array();
+				self::assertCount( 1, $results, $case );
+				self::assertSame( $input['expected_label'], $results[0]['label'] ?? null, $case );
+				self::assertSame( 'skipped', $results[0]['status'] ?? null, $case );
+				self::assertStringContainsString( 'No changes were applied. Update the review before applying.', (string) ( $results[0]['message'] ?? '' ), $case );
+				self::assertSame( 0, $secrets->import_calls, $case );
+				self::assertNull( $lookups->get( 'gh' ), $case );
+			}
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test temporary archive is outside WordPress media handling.
+			unlink( $file );
+			if ( null === $original_method ) {
+				unset( $_SERVER['REQUEST_METHOD'] );
+			} else {
+				$_SERVER['REQUEST_METHOD'] = $original_method;
+			}
+		}
+	}
+
 	public function test_preview_success_preserves_json_for_non_htmx_requests(): void {
 		$method = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'preview_success' );
 

@@ -589,40 +589,57 @@ final readonly class PortabilityController {
 			$row_review_nonces         = $this->post_array( 'row_review_nonces' );
 			$row_release_reviews       = $this->post_array( 'row_release_reviews' );
 			$row_release_review_nonces = $this->post_array( 'row_release_review_nonces' );
-			$results                   = array();
+			$unreviewed                = array();
+			$unreviewed_message        = __( 'The reviewed selection changed or expired. No changes were applied. Update the review before applying.', 'ran-booster' );
 			foreach ( $selected as $row ) {
 				$package    = $blueprint->packages[ $row ] ?? null;
-				$label      = $package instanceof BlueprintPackage
-					? $package->display_name . ' (' . $package->identifier . ')'
-					: sprintf( /* translators: %d: 1-based row number. */ __( 'Row %d', 'ran-booster' ), $row + 1 );
+				$row_action = $this->normalize_row_action( $row_actions[ $row ] ?? null );
+				if ( $package instanceof BlueprintPackage
+					&& false !== $this->verified_row_review( $blueprint, $row, $package, $row_action, 'adopt' === $row_action, $decisions, $target_credentials[ $row ] ?? null, $row_release_reviews[ $row ] ?? null, $row_release_review_nonces[ $row ] ?? null, $row_review_nonces[ $row ] ?? null ) ) {
+					continue;
+				}
+				$this->log_apply_result( $package, 'skipped', 'none' );
+				$unreviewed[] = array(
+					'label'   => $this->native_row_label( $package, $row ),
+					'status'  => 'skipped',
+					'message' => $unreviewed_message,
+				);
+			}
+			foreach ( $pending_lookups as $ordinal => $decision ) {
+				$credential = $blueprint->credentials[ $ordinal ] ?? null;
+				if ( $credential instanceof BlueprintCredential
+					&& $this->verify_review_nonce_value( $decision['review_nonce'], $this->lookup_review_nonce_action( $blueprint, $ordinal, $credential, $decision['action'], $decision['target_id'], $decision['expected'] ) ) ) {
+					continue;
+				}
+				$this->log_lookup_result( 'skipped', null, $credential instanceof BlueprintCredential ? $credential->provider : null );
+				/* translators: %s: Blueprint credential label. */
+				$label        = sprintf( __( 'Public repository lookup “%s”', 'ran-booster' ), $credential->label ?? (string) $ordinal );
+				$unreviewed[] = array(
+					'label'   => $label,
+					'status'  => 'skipped',
+					'message' => $unreviewed_message,
+				);
+			}
+			if ( array() !== $unreviewed ) {
+				return array( 'portability_native_apply_results' => $unreviewed );
+			}
+
+			$results = array();
+			foreach ( $selected as $row ) {
+				$package    = $blueprint->packages[ $row ] ?? null;
 				$row_action = $this->normalize_row_action( $row_actions[ $row ] ?? null );
 				try {
 					$outcome = $this->apply_package_row( $blueprint, $row, $row_action, 'adopt' === $row_action, $decisions, $target_credentials, $selected, $row_release_reviews[ $row ] ?? null, $row_release_review_nonces[ $row ] ?? null, $row_review_nonces[ $row ] ?? null );
 				} catch ( Throwable $failure ) {
 					$outcome = array( 'result' => $this->apply_failure( $failure ) );
 				}
-				$results[] = $this->native_outcome_entry( $label, $outcome );
+				$results[] = $this->native_outcome_entry( $this->native_row_label( $package, $row ), $outcome );
 			}
 			foreach ( $pending_lookups as $ordinal => $decision ) {
 				$credential = $blueprint->credentials[ $ordinal ] ?? null;
 				/* translators: %s: Blueprint credential label. */
-				$label = sprintf( __( 'Public repository lookup “%s”', 'ran-booster' ), $credential->label ?? (string) $ordinal );
-				if ( ! $credential instanceof BlueprintCredential
-					|| ! $this->verify_review_nonce_value(
-						$decision['review_nonce'],
-						$this->lookup_review_nonce_action( $blueprint, $ordinal, $credential, $decision['action'], $decision['target_id'], $decision['expected'] )
-					) ) {
-					$this->log_lookup_result( 'skipped', null, $credential instanceof BlueprintCredential ? $credential->provider : null );
-					$outcome = array(
-						'result' => array(
-							'status'  => 'skipped',
-							'message' => __( 'The reviewed selection changed or expired. Review the Blueprint again.', 'ran-booster' ),
-						),
-					);
-				} else {
-					$outcome = $this->apply_lookup_decision( $blueprint, $ordinal, $decision['action'], $decision['target_id'], $decision['expected'] );
-				}
-				$results[] = $this->native_outcome_entry( $label, $outcome );
+				$label     = sprintf( __( 'Public repository lookup “%s”', 'ran-booster' ), $credential->label ?? (string) $ordinal );
+				$results[] = $this->native_outcome_entry( $label, $this->apply_lookup_decision( $blueprint, $ordinal, $decision['action'], $decision['target_id'], $decision['expected'] ) );
 			}
 
 			return array( 'portability_native_apply_results' => $results );
@@ -631,6 +648,12 @@ final readonly class PortabilityController {
 		} catch ( Throwable ) {
 			return array( 'portability_native_apply_error' => self::archive_refusal_message( $refusal_code ?? null ) );
 		}
+	}
+
+	private function native_row_label( ?BlueprintPackage $package, int $row ): string {
+		return $package instanceof BlueprintPackage
+			? $package->display_name . ' (' . $package->identifier . ')'
+			: sprintf( /* translators: %d: 1-based row number. */ __( 'Row %d', 'ran-booster' ), $row + 1 );
 	}
 
 	/** @return array<int|string, mixed> */
@@ -803,25 +826,45 @@ final readonly class PortabilityController {
 			return $this->error_outcome( __( 'You cannot use or import repository credentials on this site. Choose another credential decision.', 'ran-booster' ), 403 );
 		}
 		$release_review = null;
-		if ( $package instanceof BlueprintPackage && null !== $package->release_configuration && 'install' === $row_action ) {
-			try {
-				$release_review = $this->parse_release_review( $raw_release_review );
-			} catch ( InvalidArgumentException ) {
-				return array( 'result' => $this->review_again( $package ) );
+		if ( $package instanceof BlueprintPackage ) {
+			$verified = $this->verified_row_review( $blueprint, $row, $package, $row_action, $adopt, $decisions, $target_credentials[ $row ] ?? null, $raw_release_review, $raw_release_review_nonce, $raw_review_nonce );
+			if ( false === $verified ) {
+				$message = null !== $package->release_configuration && 'install' === $row_action
+					? null
+					: __( 'The reviewed selection changed or expired. Review the Blueprint again.', 'ran-booster' );
+				return array( 'result' => $this->review_again( $package, $message ) );
 			}
-			if ( null === $release_review || ! $this->valid_release_review_nonce( $blueprint, $row, $release_review, $target_credentials[ $row ] ?? null, $decisions, $raw_release_review_nonce ) ) {
-				return array( 'result' => $this->review_again( $package ) );
-			}
-		} elseif ( $package instanceof BlueprintPackage
-			&& ! $this->verify_review_nonce_value( $raw_review_nonce, $this->row_review_nonce_action( $blueprint, $row, $row_action, $adopt, $target_credentials[ $row ] ?? null, $decisions ) ) ) {
-			// Every other row is bound to its review the same stateless way (PT-019): nothing is stored between them.
-			return array( 'result' => $this->review_again( $package, __( 'The reviewed selection changed or expired. Review the Blueprint again.', 'ran-booster' ) ) );
+			$release_review = $verified;
 		}
 		$can_install = $package instanceof BlueprintPackage && current_user_can( 'plugin' === $package->type ? 'install_plugins' : 'install_themes' );
 		$result      = $this->application->apply( $blueprint, $row, $row_action, $decisions, $target_credentials[ $row ] ?? null, $adopt, $can_install, $selected_rows, $release_review );
 		$this->log_apply_result( $package, $result['status'], $result['credential_state'] );
 
 		return array( 'result' => $result );
+	}
+
+	/**
+	 * Verify the stateless review nonce for one package row, returning parsed release evidence when required.
+	 *
+	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string}> $decisions
+	 * @return array{release_id:string,tag:string,version:string,channel:string,fingerprint:string,package_root:string,main_file:string}|null|false
+	 */
+	private function verified_row_review( PackageBlueprint $blueprint, int $row, BlueprintPackage $package, ?string $row_action, bool $adopt, array $decisions, ?string $target_credential_id, mixed $raw_release_review, mixed $raw_release_review_nonce, mixed $raw_review_nonce ): array|null|false {
+		if ( null !== $package->release_configuration && 'install' === $row_action ) {
+			try {
+				$release_review = $this->parse_release_review( $raw_release_review );
+			} catch ( InvalidArgumentException ) {
+				return false;
+			}
+			return null !== $release_review && $this->valid_release_review_nonce( $blueprint, $row, $release_review, $target_credential_id, $decisions, $raw_release_review_nonce )
+				? $release_review
+				: false;
+		}
+
+		// Every other row is bound to its review the same stateless way (PT-019): nothing is stored between them.
+		return $this->verify_review_nonce_value( $raw_review_nonce, $this->row_review_nonce_action( $blueprint, $row, $row_action, $adopt, $target_credential_id, $decisions ) )
+			? null
+			: false;
 	}
 
 	/** One reviewed lookup decision, apart from any package row: one codes-only log line and no Activity row. */

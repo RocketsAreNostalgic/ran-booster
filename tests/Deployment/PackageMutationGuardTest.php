@@ -404,4 +404,26 @@ final class PackageMutationGuardTest extends TestCase {
 			self::assertFalse( PackageSnapshotMatcher::matches_database_row( $mutated_row, 'gh', '42', $request, 'branch', 3 ), 'row column ' . $column );
 		}
 	}
+
+	public function test_is_package_active_reads_raw_plugin_and_theme_options(): void {
+		$previous = $GLOBALS['ran_booster_prospective_options'] ?? null;
+		try {
+			$GLOBALS['ran_booster_prospective_options'] = array(
+				'active_plugins' => array( 'active-plugin/active-plugin.php' ),
+				'stylesheet'     => 'child-theme',
+				'template'       => 'parent-theme',
+			);
+			self::assertTrue( PackageMutationGuard::is_package_active( 'plugin', 'active-plugin/active-plugin.php' ) );
+			self::assertFalse( PackageMutationGuard::is_package_active( 'plugin', 'inactive-plugin/inactive-plugin.php' ) );
+			self::assertTrue( PackageMutationGuard::is_package_active( 'theme', 'child-theme' ) );
+			self::assertTrue( PackageMutationGuard::is_package_active( 'theme', 'parent-theme' ) );
+			self::assertFalse( PackageMutationGuard::is_package_active( 'theme', 'other-theme' ) );
+		} finally {
+			if ( null === $previous ) {
+				unset( $GLOBALS['ran_booster_prospective_options'] );
+			} else {
+				$GLOBALS['ran_booster_prospective_options'] = $previous;
+			}
+		}
+	}
 }

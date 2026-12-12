@@ -1,4 +1,9 @@
 <?php
+/**
+ * Presents provider settings, branch check evidence, and package readiness state.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -565,7 +570,8 @@ final readonly class ProviderSettingsPresenter {
 					return $this->check_package_repository_branch_while_locked( $package, $profile_id, $progress );
 				},
 				'Another package operation is in progress.',
-				'The package operation lock could not be released.'
+				'The package operation lock could not be released.',
+				'branch_check'
 			);
 		} catch ( Throwable ) {
 			$result = 'unable_to_check';

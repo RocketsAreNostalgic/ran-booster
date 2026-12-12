@@ -42,14 +42,14 @@ final class CoreSelfUpdateCheckTest extends TestCase {
 				if ( $GLOBALS['ran_booster_core_check_write_fails'] ) {
 					return 0; }
 				if ( str_starts_with( $query, 'INSERT' ) ) {
-					[ $name, $new ] = $arguments;
-					if ( isset( $GLOBALS['ran_booster_core_check_options'][ $name ] ) ) {
+					[ $table, $name, $new ] = $arguments;
+					if ( $this->options !== $table || isset( $GLOBALS['ran_booster_core_check_options'][ $name ] ) ) {
 						return 0; }
 					$GLOBALS['ran_booster_core_check_options'][ $name ] = $new;
 					return 1;
 				}
-				[ $new, $name, $old ] = $arguments;
-				if ( ( $GLOBALS['ran_booster_core_check_options'][ $name ] ?? null ) !== $old ) {
+				[ $table, $new, $name, $old ] = $arguments;
+				if ( $this->options !== $table || ( $GLOBALS['ran_booster_core_check_options'][ $name ] ?? null ) !== $old ) {
 					return 0; }
 				$GLOBALS['ran_booster_core_check_options'][ $name ] = $new;
 				return 1;

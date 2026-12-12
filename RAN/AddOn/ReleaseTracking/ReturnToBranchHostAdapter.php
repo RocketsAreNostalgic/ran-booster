@@ -1,4 +1,9 @@
 <?php
+/**
+ * In-memory BranchUpdater host adapter for Return-to-Branch execution.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -280,14 +285,11 @@ final class ReturnToBranchHostAdapter implements AdmittedAttemptJournal, Admitte
 	/** @return array{identifier:string,version:string,active:bool} */
 	private function package_state( Package $package ): array {
 		$identifier = (string) $package->get_identifier();
-		$active     = $package instanceof Plugin
-			? in_array( $identifier, (array) get_option( 'active_plugins', array() ), true )
-			: in_array( $identifier, array( (string) get_option( 'stylesheet', '' ), (string) get_option( 'template', '' ) ), true );
 
 		return array(
 			'identifier' => $identifier,
 			'version'    => $package->get_version(),
-			'active'     => $active,
+			'active'     => PackageMutationGuard::is_package_active( $package instanceof Plugin ? 'plugin' : 'theme', $identifier ),
 		);
 	}
 }

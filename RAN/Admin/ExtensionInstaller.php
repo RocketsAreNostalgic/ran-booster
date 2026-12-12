@@ -1,4 +1,9 @@
 <?php
+/**
+ * Installs verified first-party Booster extensions from Core's fixed catalogue.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -108,7 +113,8 @@ final class ExtensionInstaller {
 								return 'uncertain';
 							}
 							return 'installed';
-						}
+						},
+						owner_operation: 'extension_install'
 					);
 				},
 				$maximum_bytes,

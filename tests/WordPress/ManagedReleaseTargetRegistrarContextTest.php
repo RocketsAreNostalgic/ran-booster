@@ -789,7 +789,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		};
 		$guard    = new RepositorySourceGuard( $guard_db, $this->createStub( Database::class ) );
 		$lock     = $this->createStub( WordPressUpdaterLock::class );
-		$lock->method( 'try_acquire_without_reclaim' )->willReturn( 'lock-token' );
+		$lock->method( 'acquire' )->willReturn( 'lock-token' );
 		$lock->method( 'release' )->willReturn( true );
 
 		$providers = new ProviderRegistry( array( new RuntimeReleaseProvider() ) );

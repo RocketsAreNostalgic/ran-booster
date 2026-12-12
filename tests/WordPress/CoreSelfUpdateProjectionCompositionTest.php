@@ -273,16 +273,16 @@ final class CoreSelfUpdateProjectionDatabase {
 	public function query( string $prepared ): int {
 		[ $query, $arguments ] = unserialize( $prepared ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Decode only the database double's own prepared tuple.
 		if ( str_starts_with( $query, 'INSERT' ) ) {
-			[ $name, $new ] = $arguments;
-			if ( isset( $GLOBALS['ran_booster_core_check_options'][ $name ] ) ) {
+			[ $table, $name, $new ] = $arguments;
+			if ( $this->options !== $table || isset( $GLOBALS['ran_booster_core_check_options'][ $name ] ) ) {
 				return 0;
 			}
 			$GLOBALS['ran_booster_core_check_options'][ $name ] = $new;
 
 			return 1;
 		}
-		[ $new, $name, $old ] = $arguments;
-		if ( ( $GLOBALS['ran_booster_core_check_options'][ $name ] ?? null ) !== $old ) {
+		[ $table, $new, $name, $old ] = $arguments;
+		if ( $this->options !== $table || ( $GLOBALS['ran_booster_core_check_options'][ $name ] ?? null ) !== $old ) {
 			return 0;
 		}
 		$GLOBALS['ran_booster_core_check_options'][ $name ] = $new;

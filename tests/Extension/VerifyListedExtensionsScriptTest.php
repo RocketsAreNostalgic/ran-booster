@@ -368,6 +368,100 @@ final class VerifyListedExtensionsScriptTest extends TestCase {
 
 		self::assertSame( 0, $c1_pass['exit'], $c1_pass['stderr'] );
 		self::assertStringContainsString( 'PASS ran-booster-example 0.1.0-beta.1', $c1_pass['stdout'] );
+
+		$iife_positive_cases = array(
+			'static_iife_autoload_php'     => array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+					. "\nrequire_once __DIR__ . '/vendor/autoload.php';\n"
+					. "add_action( 'plugins_loaded', \\RAN\\Example\\check_provider_api(...) );\n",
+				'ran-booster-example/vendor/autoload.php' => "<?php\n(static function () {\n\t\$filesToLoad = require __DIR__ . '/composer/autoload_files.php';\n\tforeach ( \$filesToLoad as \$fileIdentifier => \$file ) {\n\t\trequire \$file;\n\t}\n})();\n",
+				'ran-booster-example/vendor/composer/autoload_files.php' => $autoload_files_php,
+				'ran-booster-example/includes/guard.php'  => $guard_php,
+			),
+			'static_iife_use_captured_map' => array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+					. "\nrequire_once __DIR__ . '/vendor/autoload.php';\n"
+					. "add_action( 'plugins_loaded', \\RAN\\Example\\check_provider_api(...) );\n",
+				'ran-booster-example/vendor/autoload.php' => "<?php\n\$filesToLoad = require __DIR__ . '/composer/autoload_files.php';\n(static function () use ( \$filesToLoad ) {\n\tforeach ( \$filesToLoad as \$fileIdentifier => \$file ) {\n\t\trequire \$file;\n\t}\n})();\n",
+				'ran-booster-example/vendor/composer/autoload_files.php' => $autoload_files_php,
+				'ran-booster-example/includes/guard.php'  => $guard_php,
+			),
+			'call_user_func_static_iife'   => array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+					. "\nrequire_once __DIR__ . '/vendor/autoload.php';\n"
+					. "add_action( 'plugins_loaded', \\RAN\\Example\\check_provider_api(...) );\n",
+				'ran-booster-example/vendor/autoload.php' => "<?php\ncall_user_func( static function () {\n\t\$filesToLoad = require __DIR__ . '/composer/autoload_files.php';\n\tforeach ( \$filesToLoad as \$fileIdentifier => \$file ) {\n\t\trequire \$file;\n\t}\n} );\n",
+				'ran-booster-example/vendor/composer/autoload_files.php' => $autoload_files_php,
+				'ran-booster-example/includes/guard.php'  => $guard_php,
+			),
+		);
+
+		foreach ( $iife_positive_cases as $case_name => $files ) {
+			$iife_dir  = $this->create_temp_dir();
+			$iife_zip  = $this->build_zip( $iife_dir . '/ran-booster-example.zip', $files );
+			$iife_pass = $this->run_script(
+				$iife_dir,
+				array( $this->declaration( $iife_zip, array( 'RAN_BOOSTER_PROVIDER_API_VERSION' => 15 ) ) ),
+				array(),
+				array( 'ran-booster-example' => $iife_zip ),
+				'1.0.0-beta.55'
+			);
+
+			self::assertSame( 0, $iife_pass['exit'], "Expected {$case_name} to pass: {$iife_pass['stderr']}" );
+			self::assertStringContainsString( 'PASS ran-booster-example 0.1.0-beta.1', $iife_pass['stdout'], $case_name );
+		}
+
+		$iife_negative_cases = array(
+			'iife_requires_unrelated_file' => array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+					. "\nrequire_once __DIR__ . '/vendor/autoload.php';\n"
+					. "add_action( 'plugins_loaded', \\RAN\\Example\\check_provider_api(...) );\n",
+				'ran-booster-example/vendor/autoload.php' => "<?php\n(static function () {\n\t\$filesToLoad = require __DIR__ . '/composer/autoload_files.php';\n\tforeach ( \$filesToLoad as \$fileIdentifier => \$file ) {\n\t\trequire __DIR__ . '/composer/unrelated.php';\n\t}\n})();\n",
+				'ran-booster-example/vendor/composer/unrelated.php' => "<?php\n",
+				'ran-booster-example/vendor/composer/autoload_files.php' => $autoload_files_php,
+				'ran-booster-example/includes/guard.php'  => $guard_php,
+			),
+			'iife_empty_files_map'         => array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+					. "\nrequire_once __DIR__ . '/vendor/autoload.php';\n"
+					. "add_action( 'plugins_loaded', \\RAN\\Example\\check_provider_api(...) );\n",
+				'ran-booster-example/vendor/autoload.php' => "<?php\n(static function () {\n\t\$filesToLoad = array();\n\tforeach ( \$filesToLoad as \$fileIdentifier => \$file ) {\n\t\trequire \$file;\n\t}\n})();\n",
+				'ran-booster-example/vendor/composer/autoload_files.php' => $autoload_files_php,
+				'ran-booster-example/includes/guard.php'  => $guard_php,
+			),
+			'iife_missing_use_capture'     => array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+					. "\nrequire_once __DIR__ . '/vendor/autoload.php';\n"
+					. "add_action( 'plugins_loaded', \\RAN\\Example\\check_provider_api(...) );\n",
+				'ran-booster-example/vendor/autoload.php' => "<?php\n\$filesToLoad = require __DIR__ . '/composer/autoload_files.php';\n(static function () {\n\tforeach ( \$filesToLoad as \$fileIdentifier => \$file ) {\n\t\trequire \$file;\n\t}\n})();\n",
+				'ran-booster-example/vendor/composer/autoload_files.php' => $autoload_files_php,
+				'ran-booster-example/includes/guard.php'  => $guard_php,
+			),
+			'uninvoked_closure_autoload'   => array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+					. "\nrequire_once __DIR__ . '/vendor/autoload.php';\n"
+					. "add_action( 'plugins_loaded', \\RAN\\Example\\check_provider_api(...) );\n",
+				'ran-booster-example/vendor/autoload.php' => "<?php\n\$loader = static function () {\n\t\$filesToLoad = require __DIR__ . '/composer/autoload_files.php';\n\tforeach ( \$filesToLoad as \$fileIdentifier => \$file ) {\n\t\trequire \$file;\n\t}\n};\n",
+				'ran-booster-example/vendor/composer/autoload_files.php' => $autoload_files_php,
+				'ran-booster-example/includes/guard.php'  => $guard_php,
+			),
+		);
+
+		foreach ( $iife_negative_cases as $case_name => $files ) {
+			$iife_dir  = $this->create_temp_dir();
+			$iife_zip  = $this->build_zip( $iife_dir . '/ran-booster-example.zip', $files );
+			$iife_fail = $this->run_script(
+				$iife_dir,
+				array( $this->declaration( $iife_zip, array( 'RAN_BOOSTER_PROVIDER_API_VERSION' => 15 ) ) ),
+				array(),
+				array( 'ran-booster-example' => $iife_zip ),
+				'1.0.0-beta.55'
+			);
+
+			self::assertSame( 1, $iife_fail['exit'], "Expected {$case_name} to fail closed." );
+			self::assertStringContainsString( 'declares no authoritative Booster API requirements', $iife_fail['stderr'], $case_name );
+			self::assertStringContainsString( 'uncalled/unreachable PHP checks', $iife_fail['stderr'], $case_name );
+		}
 	}
 
 	public function test_manifest_free_zip_hook_callback_in_unreferenced_file_fails_closed(): void {
@@ -540,9 +634,10 @@ final class VerifyListedExtensionsScriptTest extends TestCase {
 
 	public function test_unsupported_api_constant_comparisons_fail_closed_with_and_without_manifest(): void {
 		$unsupported_guards = array(
-			'arithmetic_rhs' => 'if ( RAN_BOOSTER_PROVIDER_API_VERSION !== (14) + 0 ) { return; }',
-			'float_cast_lhs' => 'if ( (float) (RAN_BOOSTER_PROVIDER_API_VERSION) !== 14 ) { return; }',
-			'bitshift_rhs'   => 'if ( RAN_BOOSTER_PROVIDER_API_VERSION === 15 << 1 ) { return; }',
+			'arithmetic_rhs'         => 'if ( RAN_BOOSTER_PROVIDER_API_VERSION !== (14) + 0 ) { return; }',
+			'float_cast_lhs'         => 'if ( (float) (RAN_BOOSTER_PROVIDER_API_VERSION) !== 14 ) { return; }',
+			'bitshift_rhs'           => 'if ( RAN_BOOSTER_PROVIDER_API_VERSION === 15 << 1 ) { return; }',
+			'wrapped_arithmetic_rhs' => "if ( ( defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) && RAN_BOOSTER_PROVIDER_API_VERSION !== (14) + 0 ) === true ) { return; }",
 		);
 		$modes              = array(
 			'manifest_backed' => true,
@@ -570,6 +665,44 @@ final class VerifyListedExtensionsScriptTest extends TestCase {
 
 				self::assertSame( 1, $result['exit'], "Expected {$case_name} ({$mode}) to fail closed." );
 				self::assertStringContainsString( 'unsupported comparison', $result['stderr'], "{$case_name} ({$mode})" );
+			}
+		}
+	}
+
+	public function test_valid_guards_after_preceding_block_and_inside_boolean_wrapper_pass_with_and_without_manifest(): void {
+		$valid_guards = array(
+			'guard_after_preceding_if_block'        => "if ( ! defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) ) {\n\treturn;\n}\nRAN_BOOSTER_PROVIDER_API_VERSION === 15 && function_exists( 'add_action' );",
+			'parenthesized_guard_after_if_block'    => "if ( ! defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) ) {\n\treturn;\n}\n( RAN_BOOSTER_PROVIDER_API_VERSION ) === 15 ? null : add_action( 'init', '__return_null' );",
+			'boolean_wrapper_identical_true'        => "if ( ( defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) && RAN_BOOSTER_PROVIDER_API_VERSION === 15 ) === true ) { return; }",
+			'boolean_wrapper_not_identical_false'   => "if ( ( defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) && RAN_BOOSTER_PROVIDER_API_VERSION === 15 ) !== false ) { return; }",
+			'boolean_wrapper_yoda_true_and_vc_call' => "if ( true === ( defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) && version_compare( RAN_BOOSTER_PROVIDER_API_VERSION, '15', '>=' ) ) ) { return; }",
+		);
+		$modes        = array(
+			'manifest_backed' => true,
+			'manifest_free'   => false,
+		);
+
+		foreach ( $valid_guards as $case_name => $guard_expression ) {
+			foreach ( $modes as $mode => $with_manifest ) {
+				$dir   = $this->create_temp_dir();
+				$files = array(
+					'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.3', '7.0' )
+						. "\n{$guard_expression}\n",
+				);
+				if ( $with_manifest ) {
+					$files['ran-booster-example/composer.json'] = $this->valid_composer_json();
+				}
+				$zip    = $this->build_zip( $dir . '/ran-booster-example.zip', $files );
+				$result = $this->run_script(
+					$dir,
+					array( $this->declaration( $zip, array( 'RAN_BOOSTER_PROVIDER_API_VERSION' => 15 ) ) ),
+					array(),
+					array( 'ran-booster-example' => $zip ),
+					'1.0.0-beta.55'
+				);
+
+				self::assertSame( 0, $result['exit'], "Expected {$case_name} ({$mode}) to pass: {$result['stderr']}" );
+				self::assertStringContainsString( 'PASS ran-booster-example 0.1.0-beta.1', $result['stdout'], "{$case_name} ({$mode})" );
 			}
 		}
 	}

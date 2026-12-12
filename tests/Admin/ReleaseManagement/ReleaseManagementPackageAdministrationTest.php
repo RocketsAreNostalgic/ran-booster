@@ -492,7 +492,8 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	public function test_release_check_failure_notice_renders_summary_in_title_part_and_detail_in_description(): void {
 		$display = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
 		foreach ( array( 'refresh_check_failed', 'refresh_rejected', 'refresh_skipped_disabled', 'refresh_skipped_forced_off' ) as $code ) {
-			$expected = \RAN\Admin\Feedback\FeedbackFlash::check_result( $code );
+			$expected             = \RAN\Admin\Feedback\FeedbackFlash::check_result( $code );
+			$expected_detail_html = \RAN\Admin\Feedback\FeedbackFlash::check_result_detail_html( $code );
 			self::assertIsArray( $expected );
 			self::assertNotSame( '', $expected[2] );
 
@@ -506,12 +507,58 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 				$code
 			);
 			self::assertMatchesRegularExpression(
-				'/<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>' . preg_quote( esc_html( $expected[2] ), '/' ) . '<\/p>\s*<\/div>/',
+				'/<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>' . preg_quote( $expected_detail_html, '/' ) . '<\/p>\s*<\/div>/',
 				$html,
 				$code
 			);
 			self::assertStringNotContainsString( '<p>' . $expected[1] . '</p>', $html, $code );
 		}
+	}
+
+	public function test_release_check_and_credential_failure_notices_link_activity_and_provider_credentials_only_with_authority(): void {
+		$display = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
+
+		// Package-filtered Activity link for release check failures.
+		ob_start();
+		$display->render_operation_notice( 'refresh_check_failed', false, 'plugin', 'example/example.php', provider_code: 'gh' );
+		$activity_html = (string) ob_get_clean();
+		self::assertStringContainsString(
+			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity&amp;activity_package=' . rawurlencode( (string) wp_json_encode( array( 'gh', 'plugin', 'example/example.php' ) ) ) . '">Activity</a>',
+			$activity_html
+		);
+
+		// Provider Credentials link for rejected-credential notices when CredentialAuthority::held() is true.
+		foreach ( array( 'provider_credential_unavailable', 'provider_credential_rejected', 'provider_access_denied' ) as $code ) {
+			ob_start();
+			$display->render_operation_notice( $code, false, 'plugin', 'example/example.php', provider_code: 'gh', credential_id: 'cred-99' );
+			$linked = (string) ob_get_clean();
+			self::assertStringContainsString(
+				'Check the <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials&amp;replace_credential=cred-99">saved credential</a> and try again.',
+				$linked,
+				$code
+			);
+		}
+
+		// Without activate_plugins, credential failure notices stay plain text and never leak credential IDs.
+		$previous_caps                            = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => true,
+			'activate_plugins' => false,
+		);
+		try {
+			ob_start();
+			$display->render_operation_notice( 'provider_credential_rejected', false, 'plugin', 'example/example.php', provider_code: 'gh', credential_id: 'cred-99' );
+			$unlinked = (string) ob_get_clean();
+		} finally {
+			if ( null === $previous_caps ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $previous_caps;
+			}
+		}
+		self::assertStringContainsString( 'Check the saved credential and try again.', $unlinked );
+		self::assertStringNotContainsString( '<a ', $unlinked );
+		self::assertStringNotContainsString( 'cred-99', $unlinked );
 	}
 
 	/** @return list<array{string, string, string}> */
@@ -3010,7 +3057,10 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertSame( 1, substr_count( $inline, 'data-feedback-key' ) );
 		self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="' . $intent . '"', $inline );
 		self::assertStringContainsString( $text, $inline );
-		self::assertStringContainsString( $detail, $inline );
+		self::assertStringContainsString( $detail, wp_strip_all_tags( $inline ) );
+		if ( in_array( $code, array( 'refresh_rejected', 'refresh_check_failed' ), true ) ) {
+			self::assertStringContainsString( 'panel=activity">Activity</a>', $inline );
+		}
 		self::assertStringNotContainsString( 'notice-success', $inline );
 	}
 

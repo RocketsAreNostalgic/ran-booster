@@ -1,4 +1,9 @@
 <?php
+/**
+ * Core WordPress admin screen rendering, routing, and request-scoped notice coordination.
+ *
+ * @package RAN\Booster
+ */
 
 namespace RAN; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedNamespaceFound -- Core owns the established three-character RAN namespace; WPCS requires four characters.
 
@@ -204,7 +209,7 @@ class Dashboard {
 		);
 
 		// The registry names the provider in result notices this controller shows; repositories capture verified re-adopt targets before unlink.
-		$this->package_admin = $package_admin ?? new PackageAdminController( $package_operations, plugins: $plugins, themes: $themes, providers: $providers, deployments: $this->deployment_admin, removals: $this->removals, repository_picker: $repository_picker );
+		$this->package_admin = $package_admin ?? new PackageAdminController( $package_operations, plugins: $plugins, themes: $themes, providers: $providers, deployments: $this->deployment_admin, removals: $this->removals, repository_picker: $repository_picker, links: $this->tab_links() );
 		$this->plugin_pages  = PackagePagePresenter::plugin();
 		$this->theme_pages   = PackagePagePresenter::theme();
 
@@ -1272,7 +1277,7 @@ class Dashboard {
 						foreach ( $this->package_return_context( $type ) as $key => $value ) {
 							$return_args[ 'return_' . $key ] = $value;
 						}
-						$card_url = add_query_arg(
+						$card_url          = add_query_arg(
 							array_map(
 								'rawurlencode',
 								array(
@@ -1286,13 +1291,24 @@ class Dashboard {
 							),
 							$package_view->get_admin_url()
 						);
+						$save_check_lead   = array_shift( $save_check_sentences );
+						$save_check_tail   = implode( ' ', $save_check_sentences );
+						$save_check_html   = '<a href="' . esc_url( $card_url . '#ran-booster-branch-readiness' ) . '">' . esc_html( $save_check_lead ) . '</a>';
+						$save_check_follow = $this->branch_check_tail_html(
+							$repository_branch_check_outcome,
+							$save_check_tail,
+							$package,
+							$package_provider_settings
+						);
+						if ( '' !== $save_check_follow ) {
+							$save_check_html .= ' ' . $save_check_follow;
+						}
 						$this->add_message(
 							array(
 								'type'     => 'warning',
 								'code'     => 'ran_booster_package_branch_check',
 								'feedback' => 'package_branch_check',
-								'message'  => '<a href="' . esc_url( $card_url . '#ran-booster-branch-readiness' ) . '">' . esc_html( array_shift( $save_check_sentences ) ) . '</a>'
-									. ( array() === $save_check_sentences ? '' : ' ' . esc_html( implode( ' ', $save_check_sentences ) ) ),
+								'message'  => $save_check_html,
 							)
 						);
 					}
@@ -1332,13 +1348,21 @@ class Dashboard {
 								$package_view->get_admin_url()
 							);
 							$release_lead_link = '<a href="' . esc_url( $card_url . '#ran-booster-advanced-source-settings' ) . '">' . esc_html( $release_notice_lead ) . '</a>';
+							$release_tail_html = '' !== $release_notice_tail
+								? \RAN\Admin\Feedback\FeedbackFlash::check_result_detail_html(
+									$release_save_check_code,
+									(string) ( $package->get_provider_code() ?? '' ),
+									$type,
+									$identifier
+								)
+								: '';
 							$release_message   = array(
 								'type'     => $release_notice_type,
 								'code'     => 'ran_booster_package_release_check',
 								'feedback' => 'package_release_check',
-								'message'  => '' === $release_notice_tail ? $release_lead_link : esc_html( $release_notice_tail ),
+								'message'  => '' === $release_tail_html ? $release_lead_link : $release_tail_html,
 							);
-							if ( '' !== $release_notice_tail ) {
+							if ( '' !== $release_tail_html ) {
 								$release_message['title'] = $release_lead_link;
 							}
 							$this->add_message( $release_message );
@@ -1554,6 +1578,36 @@ class Dashboard {
 		}
 
 		return PackageStatusProjection::branch_check_credential_context( $package, $selected_provider_option, false );
+	}
+
+	/**
+	 * Format the follow-up text on a failed post-save branch check, appending a translation-safe
+	 * Credentials link only when the current user holds credential authority.
+	 *
+	 * @param array{providers: list<array<string, mixed>>} $package_provider_settings
+	 */
+	private function branch_check_tail_html( ?string $outcome, string $tail, Package $package, array $package_provider_settings ): string {
+		$tail_html = esc_html( $tail );
+		if ( ! in_array( $outcome, array( 'credential_rejected', 'credential_expired', 'credential_unavailable', 'provider_credential_unavailable', 'access_denied' ), true ) ) {
+			return $tail_html;
+		}
+		$provider_code = (string) ( $package->get_provider_code() ?? '' );
+		$credential_id = trim( $package->get_credential_id() );
+		if ( '' === $credential_id && ! $package->is_private() ) {
+			foreach ( $package_provider_settings['providers'] as $provider_option ) {
+				if ( ( $provider_option['code'] ?? null ) === $provider_code && is_string( $provider_option['public_lookup']['profile_id'] ?? null ) ) {
+					$credential_id = $provider_option['public_lookup']['profile_id'];
+					break;
+				}
+			}
+		}
+		$credential_link = ProviderTabLinks::credential_link( $this->tab_links(), $provider_code, $credential_id );
+		if ( null === $credential_link ) {
+			return $tail_html;
+		}
+		$link_html = '<a href="' . esc_url( $credential_link['url'] ) . '">' . esc_html( $credential_link['label'] ) . '</a>';
+
+		return '' === $tail_html ? $link_html : $tail_html . ' ' . $link_html;
 	}
 
 	/**

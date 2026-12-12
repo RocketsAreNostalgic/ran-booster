@@ -1689,3 +1689,305 @@ test('Switch to branch List branches renders tinted names-only list with Default
 	assert.equal(targetInput.value, 'staging');
 	assert.equal(pickerPanel.hidden, true);
 });
+
+test('repository-picker branch lookup and list errors render same-origin credential_link via DOM APIs and reject unsafe URLs', async () => {
+	const { doc, makeEvent } = createMiniDom();
+	const form = doc.createElement('form');
+	const providerInput = doc.createElement('input');
+	providerInput.name = 'ran_booster[provider]';
+	providerInput.className = 'ran-booster-provider-input';
+	providerInput.value = 'gh';
+	const repoInput = doc.createElement('input');
+	repoInput.name = 'ran_booster[repository]';
+	repoInput.className = 'ran-booster-repository-input';
+	repoInput.value = 'owner/repo';
+
+	const field = doc.createElement('div');
+	field.setAttribute('data-ran-booster-branch-field', '');
+	field.setAttribute('data-ran-booster-branch-context', 'edit');
+	field.setAttribute('data-ran-booster-branch-package-type', 'plugin');
+
+	const branchInput = doc.createElement('input');
+	branchInput.className = 'ran-booster-branch-input';
+	branchInput.value = 'main';
+	const lookupBtn = doc.createElement('button');
+	lookupBtn.setAttribute('data-ran-booster-branch-lookup', '');
+	lookupBtn.textContent = 'Look up';
+	const listBtn = doc.createElement('button');
+	listBtn.setAttribute('data-ran-booster-branch-list', '');
+	listBtn.textContent = 'List branches';
+	const lookupStatus = doc.createElement('p');
+	lookupStatus.setAttribute('data-ran-booster-branch-lookup-status', '');
+	lookupStatus.hidden = true;
+
+	const panel = doc.createElement('div');
+	panel.setAttribute('data-ran-booster-branch-picker-panel', '');
+	panel.hidden = true;
+	const listStatus = doc.createElement('div');
+	listStatus.setAttribute('data-ran-booster-branch-picker-status', '');
+	listStatus.hidden = true;
+	const listEl = doc.createElement('ul');
+	listEl.setAttribute('data-ran-booster-branch-picker-list', '');
+	listEl.hidden = true;
+	panel.append(listStatus, listEl);
+
+	field.append(branchInput, lookupBtn, listBtn, lookupStatus, panel);
+	form.append(providerInput, repoInput, field);
+	doc.body.appendChild(form);
+
+	let nextPayload = {
+		success: false,
+		data: {
+			reason: 'credential_rejected',
+			message:
+				'The Git provider rejected the selected credential. Replace or update it.',
+			credential_link: {
+				url: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-42',
+				label: 'Check saved credentials',
+			},
+		},
+	};
+
+	const win = {
+		location: {
+			href: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
+			origin: 'https://example.test',
+		},
+		ranBoosterRepoPicker: {
+			ajaxUrl: 'https://example.test/wp-admin/admin-ajax.php',
+			branchNonce: 'nonce-1',
+			branchLookupAction: 'ran_booster_lookup_branch',
+			branchListAction: 'ran_booster_list_branches',
+		},
+		wp: { i18n: makeWpI18n() },
+		addEventListener() {},
+		removeEventListener() {},
+		async fetch() {
+			return {
+				ok: false,
+				async json() {
+					return nextPayload;
+				},
+			};
+		},
+	};
+
+	vm.runInNewContext(pickerSource, {
+		window: win,
+		document: doc,
+		wp: win.wp,
+		URL,
+		URLSearchParams,
+		AbortController,
+		Event: class {
+			constructor(type, init = {}) {
+				this.type = type;
+				this.bubbles = Boolean(init.bubbles);
+			}
+		},
+	});
+
+	// 1. Authorized same-origin link on Look up error.
+	lookupBtn.click();
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(lookupStatus.hidden, false);
+	assert.equal(lookupStatus.classList.contains('is-error'), true);
+	const lookupAnchor = lookupStatus.querySelector('a');
+	assert.ok(lookupAnchor);
+	assert.equal(
+		lookupAnchor.getAttribute('href'),
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-42'
+	);
+	assert.equal(lookupAnchor.textContent, 'Check saved credentials');
+	assert.equal(
+		lookupStatus.textContent,
+		'The Git provider rejected the selected credential. Replace or update it. Check saved credentials'
+	);
+
+	// 2. Authorized same-origin link on List branches error.
+	listBtn.click();
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(listStatus.hidden, false);
+	assert.equal(listStatus.classList.contains('is-error'), true);
+	const listAnchor = listStatus.querySelector('a');
+	assert.ok(listAnchor);
+	assert.equal(
+		listAnchor.getAttribute('href'),
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-42'
+	);
+
+	// 3. Cross-origin and javascript: URLs are dropped; plain text remains intact.
+	for (const unsafeUrl of [
+		'https://evil.example/wp-admin/admin.php?page=ran-booster',
+		'javascript:alert(1)',
+		'data:text/html,<script>alert(1)</script>',
+	]) {
+		nextPayload = {
+			success: false,
+			data: {
+				reason: 'credential_rejected',
+				message:
+					'The Git provider rejected the selected credential. Replace or update it.',
+				credential_link: {
+					url: unsafeUrl,
+					label: 'Check saved credentials',
+				},
+			},
+		};
+		lookupBtn.click();
+		await new Promise((r) => setTimeout(r, 0));
+		assert.equal(lookupStatus.querySelector('a'), null);
+		assert.equal(
+			lookupStatus.textContent,
+			'The Git provider rejected the selected credential. Replace or update it.'
+		);
+	}
+
+	// 4. Unauthorized payload omitting credential_link renders plain text with no link.
+	nextPayload = {
+		success: false,
+		data: {
+			reason: 'credential_expired',
+			message:
+				'The selected credential has expired. Replace or update it.',
+		},
+	};
+	listBtn.click();
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(listStatus.querySelector('a'), null);
+	assert.equal(
+		listStatus.textContent,
+		'The selected credential has expired. Replace or update it.'
+	);
+
+	// Make sure makeEvent stays used cleanly.
+	assert.equal(makeEvent('click').type, 'click');
+});
+
+test('Switch to branch List branches renders same-origin credential_link on error and drops unsafe URLs', async () => {
+	const { doc, makeEvent } = createMiniDom();
+	const panel = doc.createElement('div');
+	panel.setAttribute('data-ran-booster-switch-to-branch-panel', '');
+	const form = doc.createElement('form');
+	form.className = 'ran-booster-release-return-form';
+	form.setAttribute(
+		'data-ran-booster-return-preflight-url',
+		'https://example.test/wp-admin/admin-ajax.php'
+	);
+	form.setAttribute('data-ran-booster-return-preflight-nonce', 'ret-nonce');
+	form.setAttribute(
+		'data-ran-booster-return-list-action',
+		'ran_booster_branch_return_list'
+	);
+	const expectedType = doc.createElement('input');
+	expectedType.name = 'expected_type';
+	expectedType.value = 'plugin';
+	const expectedId = doc.createElement('input');
+	expectedId.name = 'expected_identifier';
+	expectedId.value = 'example/example.php';
+	const expectedRev = doc.createElement('input');
+	expectedRev.name = 'expected_source_revision';
+	expectedRev.value = '3';
+	const listBtn = doc.createElement('button');
+	listBtn.setAttribute('data-ran-booster-return-branch-list', '');
+	listBtn.textContent = 'List branches';
+
+	const pickerPanel = doc.createElement('div');
+	pickerPanel.setAttribute('data-ran-booster-return-branch-picker-panel', '');
+	pickerPanel.hidden = true;
+	const statusEl = doc.createElement('div');
+	statusEl.setAttribute('data-ran-booster-branch-picker-status', '');
+	statusEl.hidden = true;
+	const listEl = doc.createElement('ul');
+	listEl.setAttribute('data-ran-booster-branch-picker-list', '');
+	listEl.hidden = true;
+	pickerPanel.append(statusEl, listEl);
+	form.append(expectedType, expectedId, expectedRev, listBtn, pickerPanel);
+	panel.appendChild(form);
+	doc.body.appendChild(panel);
+
+	let responsePayload = {
+		successful: false,
+		code: 'credential_rejected',
+		data: {
+			reason: 'credential_rejected',
+			message:
+				'The Git provider rejected the selected credential. Replace or update it.',
+			credential_link: {
+				url: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-55',
+				label: 'Check saved credentials',
+			},
+		},
+	};
+
+	const win = {
+		location: {
+			href: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
+			origin: 'https://example.test',
+		},
+		wp: { i18n: makeWpI18n() },
+		addEventListener() {},
+		removeEventListener() {},
+		async fetch() {
+			return {
+				ok: true,
+				async json() {
+					return responsePayload;
+				},
+			};
+		},
+	};
+
+	vm.runInNewContext(releaseSource, {
+		window: win,
+		document: doc,
+		wp: win.wp,
+		URL,
+		URLSearchParams,
+		WeakSet,
+		WeakMap,
+		Set,
+		JSON,
+		setTimeout,
+		Event: class {
+			constructor(type, init = {}) {
+				this.type = type;
+				this.bubbles = Boolean(init.bubbles);
+			}
+		},
+		CustomEvent: class {
+			constructor(type, init = {}) {
+				this.type = type;
+				this.bubbles = Boolean(init.bubbles);
+			}
+		},
+	});
+
+	form.dispatchEvent(makeEvent('submit', { submitter: listBtn }));
+	await new Promise((r) => setTimeout(r, 0));
+	const anchor = statusEl.querySelector('a');
+	assert.ok(anchor);
+	assert.equal(
+		anchor.getAttribute('href'),
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-55'
+	);
+	assert.equal(anchor.textContent, 'Check saved credentials');
+
+	// Cross-origin URL is dropped.
+	responsePayload = {
+		successful: false,
+		code: 'credential_rejected',
+		data: {
+			reason: 'credential_rejected',
+			message:
+				'The Git provider rejected the selected credential. Replace or update it.',
+			credential_link: {
+				url: 'https://attacker.example/wp-admin/admin.php',
+				label: 'Check saved credentials',
+			},
+		},
+	};
+	form.dispatchEvent(makeEvent('submit', { submitter: listBtn }));
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(statusEl.querySelector('a'), null);
+});

@@ -185,6 +185,72 @@ the value in Settings. The old saved key remains inert; existing queued branch
 operations retain their admitted byte snapshots. Newly admitted work uses the
 new constant, saved value, or 50 MiB default, in that order.
 
+## Credential storage security model and lifecycle
+
+### Local deletion, replacement, and provider revocation
+
+Deleting or replacing a credential removes the previous value from Booster's
+live encrypted store on this site only. **Revoking the token at the Git provider
+is the actual revocation control.** Copies retained in filesystem or database
+backups, Transporter Blueprints, or external password managers are not
+invalidated locally, and full-site backups restore the database and files
+together.
+
+Replacing a provider token is distinct from rotating the local store's
+encryption key. Replacing a token updates the credential record in place,
+preserves the profile ID and package associations, and issues a new material
+tag. A retired or past-self-destruct credential value can never silently become
+active again: reads withhold expired records, and saving without a fresh
+replacement secret refuses to retain secret material from a record past its
+self-destruct date. Booster does not rotate the database-held site encryption
+key on credential deletion or maintain an envelope rollback counter.
+
+Booster writes the encrypted store via exclusive POSIX locking, atomic
+same-directory replacement, and post-write read-back authentication. If a
+retirement or replacement write is interrupted before replacement completes, the
+live file remains unchanged; if verification fails after replacement, Booster
+attempts to restore the prior authenticated ciphertext and otherwise fails
+closed as unavailable. If a restore reintroduces an unmatching file or database
+key, authenticated decryption fails closed; if a full backup restores an earlier
+matching file-and-key pair, Booster cannot detect that rollback locally, which
+is why revoking retired tokens at the Git provider remains mandatory.
+
+### Crash temporary files and earlier automatic storage sets
+
+Stale `.ran-booster-<hex>` temporary files left behind by crashed writes are
+swept automatically under the exclusive POSIX lock during store write and
+maintenance operations (fresh files, symlinks, hard links, and unrelated files
+are never touched). Verified `.ran-booster-<hex>` temporary files of any age
+are also swept on uninstall.
+
+After a confirmed automatic storage recovery, Booster removes the superseded
+automatic `.ran-booster/` leaf directory along with its lock and crash
+temporary files (preserving any unrelated files). On uninstall of a site using
+Booster-created automatic `.ran-booster/` storage, Booster removes the active
+storage set, any earlier automatic `.ran-booster/` sibling sets authenticated
+with this site's database key, crash temporary files, and — when no other
+site's storage or custom files remain — Booster's unmodified deny stubs
+(`.htaccess`, `index.php`) and the empty `.ran-booster` directory.
+Operator-configured custom directories (`RAN_BOOSTER_ENCRYPTED_SECRETS_DIR`)
+and non-Booster parent directories are never removed or modified beyond
+Booster's own managed files.
+
+### Automatic sidecar placement boundaries
+
+Automatic placement checks ancestor directories above the site root for
+symlinks, world-writable (`0002`) permissions, and PHP-accessible
+group-writable (`0020`) permissions. Booster assumes parent directories above
+the site root are host-controlled rather than owned by untrusted local tenants.
+
+Automatic placement supports standard hosting layouts where `DOCUMENT_ROOT` and
+`ABSPATH` identify the served root, and refuses placement inside ancestors
+matching the seven standard public webroot basenames (`public_html`, `htdocs`,
+`www`, `httpdocs`, `public`, `web`, `html`), version-control working copies, or
+operating-system temporary directories. Operators hosting WordPress inside a
+subdirectory of a custom-named nested virtual host must configure
+`RAN_BOOSTER_ENCRYPTED_SECRETS_DIR` explicitly to a verified private directory
+outside every served web root.
+
 ## Signing-secret limit
 
 Each Git provider stores at most 16 signing secrets by default. Webhook

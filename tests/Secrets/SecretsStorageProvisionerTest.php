@@ -229,7 +229,6 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		$cases                       = array(
 			array( \RAN\Secrets\SecretsStorageUnavailable::REASON_KEY_MISSING, 'Fixture storage failure.', 'storage_key_missing' ),
 			array( \RAN\Secrets\SecretsStorageUnavailable::REASON_FILE_MISSING, 'Fixture storage failure.', 'storage_file_missing' ),
-			array( \RAN\Secrets\SecretsStorageUnavailable::REASON_ORPHAN_LOCK, 'Fixture storage failure.', 'storage_orphan_lock' ),
 			array( \RAN\Secrets\SecretsStorageUnavailable::REASON_LOCK_MISSING, 'Fixture storage failure.', 'storage_lock_missing' ),
 			array( 'unexpected_reason', 'Fixture storage failure.', 'unexpected_reason' ),
 			array( \RAN\Secrets\SecretsStorageUnavailable::REASON_AUTHENTICATION_FAILED, 'Fixture storage failure.', 'storage_authentication_failed' ),
@@ -1112,6 +1111,149 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		self::assertSame( array( $old, $old ), $provisioner->authenticated_candidates );
 	}
 
+	public function test_lock_only_storage_is_treated_as_empty_path_configured_and_orphan_lock_reason_is_removed(): void {
+		self::assertFalse( defined( \RAN\Secrets\SecretsStorageUnavailable::class . '::REASON_ORPHAN_LOCK' ) );
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
+		self::assertTrue( mkdir( dirname( $this->candidate ), 0700, true ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed a lock-only store without ciphertext or database key.
+		self::assertNotFalse( file_put_contents( $this->candidate . '.lock', '' ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set native POSIX permission bits required by the private-path security assertion.
+		self::assertTrue( chmod( $this->candidate . '.lock', 0600 ) );
+		( new WpConfigSecretsPathWriter() )->write( $this->config_path, $this->candidate );
+
+		$provisioner = new class( $this->temporary_boundary, SecretsFileTestFactory::create( $this->candidate ), $this->wordpress_root, $this->config_path, $this->candidate ) extends SecretsStorageProvisioner {
+
+			public function __construct(
+				string $temporary_boundary,
+				SecretsFile $secrets,
+				private readonly string $root,
+				private readonly string $config_path,
+				private readonly string $configured_path
+			) {
+				parent::__construct(
+					new PrivateLocationCandidateResolver( $temporary_boundary ),
+					new PosixFilesystemProbe(),
+					new WpConfigSecretsPathWriter(),
+					$secrets
+				);
+			}
+
+			protected function wordpress_root(): string {
+				return $this->root;
+			}
+
+			protected function content_directory(): string {
+				return $this->root . '/wp-content';
+			}
+
+			protected function plugin_directory(): string {
+				return $this->root . '/wp-content/plugins/ran-booster';
+			}
+
+			protected function document_root(): string {
+				return $this->root;
+			}
+
+			protected function included_files(): array {
+				return array( $this->config_path );
+			}
+
+			protected function configured_path(): string {
+				return $this->configured_path;
+			}
+
+			protected function is_multisite_installation(): bool {
+				return false;
+			}
+
+			protected function sodium_available(): bool {
+				return true;
+			}
+
+			protected function supported_local_platform(): bool {
+				return true;
+			}
+		};
+
+		try {
+			$status = $provisioner->status();
+			self::assertSame( SecretsStorageProvisioningResult::PATH_CONFIGURED, $status->status() );
+			self::assertSame( 'path_configured', $status->code() );
+			self::assertSame( $this->candidate, $status->candidate_path() );
+		} finally {
+			InMemorySiteKeyStore::reset( $this->candidate );
+		}
+	}
+
+	public function test_confirmed_recovery_removes_superseded_automatic_leaf_and_preserves_unrelated_files(): void {
+		$old            = $this->recovery_store( 'abcdef0123456789' );
+		$superseded_dir = dirname( $this->candidate );
+		$temp_file      = $superseded_dir . '/.ran-booster-0123456789abcdef01234567';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the superseded automatic leaf directory for recovery cleanup proof.
+		self::assertTrue( mkdir( $superseded_dir, 0700, true ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed lock and crash temp files in the superseded automatic leaf.
+		self::assertNotFalse( file_put_contents( $this->candidate . '.lock', '' ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set native POSIX permission bits required by the private-path security assertion.
+		self::assertTrue( chmod( $this->candidate . '.lock', 0600 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed crash temp file in the superseded automatic leaf.
+		self::assertNotFalse( file_put_contents( $temp_file, 'crashed-write' ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set native POSIX permission bits required by the private-path security assertion.
+		self::assertTrue( chmod( $temp_file, 0600 ) );
+
+		( new WpConfigSecretsPathWriter() )->write( $this->config_path, $this->candidate );
+		$provisioner                        = $this->provisioner();
+		$provisioner->configured            = $this->candidate;
+		$provisioner->health_failure        = true;
+		$provisioner->health_failure_reason = 'storage_file_missing';
+		$recovery                           = $provisioner->recovery_state( $provisioner->status() );
+		self::assertIsArray( $recovery );
+		self::assertSame( 'available', $recovery['state'] );
+
+		// Refused retargeting must leave the superseded leaf intact.
+		$provisioner->retarget_refused = true;
+		$refused                       = $provisioner->adopt_recovery( (string) $recovery['token'] );
+		self::assertSame( 'wp_config_verification_unavailable', $refused->code() );
+		self::assertDirectoryExists( $superseded_dir );
+		self::assertFileExists( $this->candidate . '.lock' );
+		self::assertFileExists( $temp_file );
+
+		// Confirmed retargeting removes the superseded automatic leaf, its lock, and its crash temp file.
+		$provisioner->retarget_refused = false;
+		$adopted                       = $provisioner->adopt_recovery( (string) $recovery['token'] );
+		self::assertTrue( $adopted->requires_next_request_verification() );
+		self::assertDirectoryDoesNotExist( $superseded_dir );
+		self::assertFileExists( $old );
+		self::assertFileExists( $old . '.lock' );
+		self::assertDirectoryExists( dirname( dirname( $old ) ) );
+
+		// Unrelated files inside a superseded automatic leaf are never deleted and keep the leaf directory in place.
+		$second_superseded = dirname( dirname( $this->candidate ) ) . '/1122334455667788/ran-booster-store.json';
+		$second_dir        = dirname( $second_superseded );
+		$keep_file         = $second_dir . '/operator-keep.txt';
+		$second_temp       = $second_dir . '/.ran-booster-fedcba9876543210fedcba98';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create a second superseded leaf holding an unrelated operator file.
+		self::assertTrue( mkdir( $second_dir, 0700, true ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed unrelated operator file and crash temp file.
+		self::assertNotFalse( file_put_contents( $keep_file, 'keep-me' ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed crash temp file alongside unrelated operator file.
+		self::assertNotFalse( file_put_contents( $second_temp, 'crashed-write' ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Reset wp-config.php to point to the second superseded leaf.
+		self::assertNotFalse( file_put_contents( $this->config_path, "<?php\n\ndefine( 'DB_NAME', 'example' );\n\n/* That's all, stop editing! Happy publishing. */\n" ) );
+		( new WpConfigSecretsPathWriter() )->write( $this->config_path, $second_superseded );
+
+		$second_provisioner                        = $this->provisioner();
+		$second_provisioner->configured            = $second_superseded;
+		$second_provisioner->health_failure        = true;
+		$second_provisioner->health_failure_reason = 'storage_file_missing';
+		$second_recovery                           = $second_provisioner->recovery_state( $second_provisioner->status() );
+		self::assertIsArray( $second_recovery );
+		self::assertTrue( $second_provisioner->adopt_recovery( (string) $second_recovery['token'] )->requires_next_request_verification() );
+		self::assertFileDoesNotExist( $second_temp );
+		self::assertFileExists( $keep_file );
+		self::assertDirectoryExists( $second_dir );
+	}
+
 	public function test_recovery_retarget_refusal_requires_attention(): void {
 		$old = $this->recovery_store( 'abcdef0123456789' );
 		( new WpConfigSecretsPathWriter() )->write( $this->config_path, $this->candidate );
@@ -1730,7 +1872,6 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		return array(
 			'storage_key_missing'           => 'ran-booster-store.json and ran-booster-store.json.lock exist, but the matching database encryption key is missing. Restore the file and database key from the same backup; Booster will not delete unauthenticated ciphertext automatically.',
 			'storage_file_missing'          => 'The database encryption key exists, but no ran-booster-store.json file was found at the configured path. Verify the configured path or restore the matching encrypted file from the same backup before using or uninstalling Booster.',
-			'storage_orphan_lock'           => 'Only ran-booster-store.json.lock remains; no secrets file or database encryption key was found.',
 			'storage_lock_missing'          => 'Managed secrets material exists, but ran-booster-store.json.lock is missing. Restore the matching storage set from one backup.',
 			'unexpected_reason'             => 'Booster could not safely use the encrypted secrets store.',
 			'storage_authentication_failed' => 'The secrets file could not be authenticated with this site\'s database key. Restore both from the same backup.',

@@ -320,6 +320,9 @@ class SecretsFile {
 	/**
 	 * Persist a provider credential record, optionally requiring an existing editable record.
 	 *
+	 * Refuses to retain secret material from a record past its self-destruct date;
+	 * supplying a fresh secret replaces the record while preserving its profile ID.
+	 *
 	 * @param array<string, mixed> $metadata
 	 */
 	public function save_credential(
@@ -342,21 +345,24 @@ class SecretsFile {
 		}
 		$retain_secret = null === $secret || '' === $secret;
 		if ( $retain_secret && is_array( $existing ) ) {
+			if ( $this->documents->credential_destroyed( $existing ) ) {
+				throw new RuntimeException( 'A destroyed repository credential secret cannot be retained.' );
+			}
 			$secret = $existing['secret'];
 			if ( ! array_key_exists( 'provider_destroy_on', $metadata ) && isset( $existing['provider_destroy_on'] ) ) {
 				$metadata['provider_destroy_on'] = $existing['provider_destroy_on'];
 			}
 		}
-		if ( 'gh' === $provider_code && 'classic' === ( $metadata['kind'] ?? null ) && array() === ( $metadata['configuration'] ?? null ) ) {
-			$metadata['configuration'] = array( 'owner' => '' );
-		}
 		$record                 = $this->documents->validate_credential( $provider_code, $metadata, $secret, $submitted && ! $retain_secret );
 		$record['material_tag'] = $retain_secret && is_string( $existing['material_tag'] ?? null ) ? $existing['material_tag'] : SecretsDocumentCodec::new_material_tag();
 
 		return $this->mutate(
-			static function ( #[\SensitiveParameter] array $document ) use ( $provider_code, $id, $record, $existing ): array {
+			function ( #[\SensitiveParameter] array $document ) use ( $provider_code, $id, $record, $existing, $retain_secret ): array {
 				if ( ( $document[ self::CREDENTIALS ][ $provider_code ][ $id ] ?? null ) !== $existing ) {
 					throw new RuntimeException( 'Credential material changed while it was being validated.' );
+				}
+				if ( $retain_secret && is_array( $existing ) && $this->documents->credential_destroyed( $existing ) ) {
+					throw new RuntimeException( 'A destroyed repository credential secret cannot be retained.' );
 				}
 				$document[ self::CREDENTIALS ][ $provider_code ][ $id ] = $record;
 
@@ -598,8 +604,11 @@ class SecretsFile {
 		$this->store->assert_managed_storage_deletable();
 	}
 
-	public function delete_managed_storage(): void {
-		$this->store->delete_managed_storage();
+	/**
+	 * Delete Booster-managed secrets files, key and temporary files; optionally removes Booster-created automatic .ran-booster/ sets.
+	 */
+	public function delete_managed_storage( bool $remove_automatic_storage = false ): void {
+		$this->store->delete_managed_storage( $remove_automatic_storage );
 	}
 
 	/** @internal Prove that neither managed entry is present before reporting absence. */

@@ -6228,6 +6228,85 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		}
 	}
 
+	public function test_two_credential_branch_preflight_resets_lookup_failure_before_each_attempt(): void {
+		$package = $this->package(
+			'plugin',
+			'example/example.php',
+			'example',
+			DeploymentPolicy::MANUAL,
+			credential_id: 'package-profile',
+			source: PackageSource::BRANCH,
+			source_revision: 2
+		);
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+		$themes = $this->createStub( ThemeRepository::class );
+		$store  = new RuntimeReleaseStore();
+		$lock   = new RuntimeUpdaterLock();
+		$state  = new class() {
+			/** @var list<string|null> */
+			public array $attempts             = array();
+			public bool $succeed_second_lookup = false;
+		};
+
+		$providers = $this->release_metadata_registry(
+			list_releases: static function ( string $type, RepositoryReference $repository, string $channel ) use ( $state ): RepositoryReleaseCandidateList {
+				unset( $type, $channel );
+				$state->attempts[] = $repository->credential_id;
+				if ( 'package-profile' === $repository->credential_id ) {
+					throw new \RuntimeException( 'Upstream', 503 );
+				}
+				if ( ! $state->succeed_second_lookup ) {
+					throw new \RuntimeException( 'Unexpected', 0 );
+				}
+				return new RepositoryReleaseCandidateList(
+					array(
+						new RepositoryReleaseCandidate( '101', 'v2.0.0', '2.0.0', false, '2026-01-01T00:00:00Z', array( 'example.zip' ) ),
+					)
+				);
+			},
+			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The release-runtime fixture callback retains the registered inspect callable signature.
+			inspect: static function ( string $type, RepositoryReference $repository, string $release_id, string $tag ): RepositoryReleaseInspection {
+				unset( $type, $repository );
+				return new RepositoryReleaseInspection( $release_id, $tag, '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v2:' . str_repeat( 'b', 64 ) );
+			}
+		);
+		$facade = $this->facade(
+			$plugins,
+			$themes,
+			$store,
+			$this->registrar( $plugins, $themes, $store, $lock, $providers ),
+			$lock,
+			$providers,
+			static fn (): bool => true,
+			static fn ( string $nonce_value, string $action ): bool => hash_equals( $action, $nonce_value ),
+			metadata_eligible: static fn (): bool => true,
+			public_lookup_profile: static fn (): string => 'public-profile'
+		);
+		$nonce  = $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 2, 'stable' );
+
+		// Attempt 1 fails with legacy HTTP 503, Attempt 2 fails with unclassified code-0 exception -> lookup_provider_failure() is cleared to null.
+		$preflight = $facade->preflight( 'plugin', 'example/example.php', 2, 'stable', $nonce );
+		self::assertNotNull( $preflight );
+		self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $preflight->code() );
+		self::assertSame( 'provider_unavailable', $preflight->reason_code() );
+		self::assertNull( $facade->lookup_provider_failure() );
+		self::assertNull( $facade->lookup_rate_limit() );
+		self::assertNull( $facade->anonymous_rate_limit_provider() );
+		self::assertSame( array( 'package-profile', 'public-profile' ), $state->attempts );
+
+		// Attempt 1 fails with legacy HTTP 503, Attempt 2 succeeds -> READY with cleared lookup failure state.
+		$state->attempts              = array();
+		$state->succeed_second_lookup = true;
+		$recovered                    = $facade->preflight( 'plugin', 'example/example.php', 2, 'stable', $nonce );
+		self::assertNotNull( $recovered );
+		self::assertTrue( $recovered->ready() );
+		self::assertNull( $facade->lookup_provider_failure() );
+		self::assertNull( $facade->lookup_rate_limit() );
+		self::assertNull( $facade->anonymous_rate_limit_provider() );
+		self::assertSame( array( 'package-profile', 'public-profile' ), $state->attempts );
+	}
+
 	public function test_native_download_and_mutation_fence_catches_log_secret_free_exceptions(): void {
 		$directory = sys_get_temp_dir() . '/ran-registrar-catches-' . bin2hex( random_bytes( 8 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.

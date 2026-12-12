@@ -188,99 +188,102 @@ const managedInspectionRejectionMessage = (reason, responseCode = '') => {
 	switch (reason) {
 		case 'digest_missing':
 			return __(
-				'The release ZIP has no published digest.',
+				'The release ZIP has no published digest. Republish the release ZIP so its digest is available, then check again.',
 				'ran-booster'
 			);
 		case 'download_digest_mismatch':
 			return __(
-				'The downloaded ZIP does not match the published digest.',
+				'The downloaded ZIP does not match the published digest. Verify or re-upload the release ZIP, then check again.',
 				'ran-booster'
 			);
 		case 'package_asset_missing':
-			return __('This release has no qualifying ZIP.', 'ran-booster');
+			return __(
+				'This release has no qualifying ZIP. Attach one qualifying package ZIP to the release, then check again.',
+				'ran-booster'
+			);
 		case 'package_asset_ambiguous':
 			return __(
-				'This release has multiple qualifying ZIP assets.',
+				'This release has multiple qualifying ZIP assets. Remove extra ZIP assets so only one qualifying package ZIP remains, then check again.',
 				'ran-booster'
 			);
 		case 'package_type_mismatch':
 			return __(
-				'The release ZIP holds the other package type: a theme instead of a plugin, or a plugin instead of a theme.',
+				'The release ZIP holds the other package type: a theme instead of a plugin, or a plugin instead of a theme. Upload a matching plugin or theme ZIP, then check again.',
 				'ran-booster'
 			);
 		case 'package_header_missing':
 			return __(
-				'The published package is missing its WordPress version header.',
+				'The published package is missing its WordPress version header. Add a valid Version header to the main plugin file or theme style.css, republish the ZIP, then check again.',
 				'ran-booster'
 			);
 		case 'package_header_invalid':
 			return __(
-				'The published package has an invalid WordPress version header.',
+				'The published package has an invalid WordPress version header. Fix the Version header format in the main plugin file or theme style.css, republish the ZIP, then check again.',
 				'ran-booster'
 			);
 		case 'package_header_ambiguous':
 			return __(
-				'The published ZIP contains more than one possible WordPress package header.',
+				'The published ZIP contains more than one possible WordPress package header. Keep only one plugin or theme header file in the ZIP, republish it, then check again.',
 				'ran-booster'
 			);
 		case 'release_version_mismatch':
 			return __(
-				'The release ZIP version does not match the release tag.',
+				'The release ZIP version does not match the release tag. Align the packaged Version header with the release tag, republish the ZIP, then check again.',
 				'ran-booster'
 			);
 		case 'release_version_invalid':
 			return __(
-				'The published release tag does not contain a valid package version.',
+				'The published release tag does not contain a valid package version. Publish the release using a valid version tag, then check again.',
 				'ran-booster'
 			);
 		case 'package_update_uri_missing':
 			return __(
-				'The published ZIP is missing the required Update URI header.',
+				'The published ZIP is missing the required Update URI header. Add the repository’s Update URI header to the main plugin file or theme style.css, republish the ZIP, then check again.',
 				'ran-booster'
 			);
 		case 'package_update_uri_invalid':
 			return __(
-				'The published ZIP’s Update URI does not match its configured repository.',
+				'The published ZIP’s Update URI does not match its configured repository. Update the Update URI header to match this repository, republish the ZIP, then check again.',
 				'ran-booster'
 			);
 		case 'package_compatibility_invalid':
 			return __(
-				'The published release is not compatible with this WordPress site.',
+				'The published release is not compatible with this WordPress site. Adjust the package’s Requires at least or Requires PHP headers, or upgrade this site before checking again.',
 				'ran-booster'
 			);
 		case 'package_archive_unreadable':
 			return __(
-				'The published release archive could not be inspected.',
+				'The published release archive could not be inspected. Rebuild and re-upload a valid, readable ZIP asset, then check again.',
 				'ran-booster'
 			);
 		case 'package_archive_size_invalid':
 			return __(
-				'The published ZIP has an invalid uncompressed size.',
+				'The published ZIP has an invalid uncompressed size. Repackage the release with a standard ZIP tool so entry sizes are valid, then check again.',
 				'ran-booster'
 			);
 		case 'package_archive_too_large':
 			return __(
-				'The published ZIP exceeds the maximum allowed size.',
+				'The published ZIP exceeds the maximum allowed size. Remove unnecessary files to shrink the ZIP and re-upload it, then check again.',
 				'ran-booster'
 			);
 		case 'package_archive_path_unsafe':
 			return __(
-				'The published ZIP contains an unsafe file path.',
+				'The published ZIP contains an unsafe file path. Remove symlinks, absolute paths, or parent-directory segments from the ZIP, re-upload it, then check again.',
 				'ran-booster'
 			);
 		case 'package_archive_path_duplicate':
 			return __(
-				'The published ZIP contains duplicate file paths.',
+				'The published ZIP contains duplicate file paths. Remove colliding or case-duplicate entries from the ZIP, re-upload it, then check again.',
 				'ran-booster'
 			);
 		case 'package_archive_root_invalid':
 			return __(
-				'The published ZIP does not have a single top-level package folder.',
+				'The published ZIP does not have a single top-level package folder. Package all files inside one matching top-level directory, re-upload the ZIP, then check again.',
 				'ran-booster'
 			);
 		case 'package_archive_entry_limit':
 			return __(
-				'The published ZIP exceeds the maximum allowed number of files.',
+				'The published ZIP exceeds the maximum allowed number of files. Reduce the file count in the ZIP (for example by excluding development or build files), re-upload it, then check again.',
 				'ran-booster'
 			);
 		default:

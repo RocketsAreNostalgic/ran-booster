@@ -443,10 +443,8 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		string $channel,
 		string $nonce
 	): ?\RAN\RepositoryProvider\RepositoryReleaseCandidateList {
-		$this->anonymous_rate_limit_provider = null;
-		$this->lookup_rate_limit             = null;
-		$this->lookup_provider_failure       = null;
-		$package                             = $this->authorized( 'list_candidates', $type, $identifier, $expected_source_revision, $nonce, $channel );
+		$this->reset_lookup_failure();
+		$package = $this->authorized( 'list_candidates', $type, $identifier, $expected_source_revision, $nonce, $channel );
 		if ( ! RuntimeSupport::current()->allows_managed_operations()
 			|| ! $this->valid_channel( $channel )
 
@@ -464,17 +462,13 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			$listing = $this->providers->require_capability( (string) $package->get_provider_code(), RepositoryReleaseCandidateListing::class );
 
 			foreach ( $this->release_browser_repositories( $package ) as $repository ) {
-				$this->lookup_rate_limit             = null;
-				$this->lookup_provider_failure       = null;
-				$this->anonymous_rate_limit_provider = null;
+				$this->reset_lookup_failure();
 				if ( $this->cooling_down( $repository, (string) $package->get_provider_code(), 'list_release_candidates' ) ) {
 					continue;
 				}
 				try {
-					$candidates                          = $listing->list_release_candidates( $type, $repository, $channel );
-					$this->lookup_rate_limit             = null;
-					$this->lookup_provider_failure       = null;
-					$this->anonymous_rate_limit_provider = null;
+					$candidates = $listing->list_release_candidates( $type, $repository, $channel );
+					$this->reset_lookup_failure();
 					return $candidates;
 				} catch ( Throwable $unavailable ) {
 					if ( ! self::is_provider_read_failure( $unavailable ) ) {
@@ -534,6 +528,12 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			|| null !== ProviderFailure::within( ProviderFailure::from_throwable( $failure ), ProviderFailure::REQUEST_REASONS );
 	}
 
+	private function reset_lookup_failure(): void {
+		$this->lookup_rate_limit             = null;
+		$this->lookup_provider_failure       = null;
+		$this->anonymous_rate_limit_provider = null;
+	}
+
 	private function record_lookup_failure( Throwable $unavailable, RepositoryReference $repository, string $provider ): void {
 		$failure                       = ProviderFailure::from_throwable( $unavailable );
 		$this->lookup_provider_failure = $failure?->reason;
@@ -581,10 +581,8 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		string $channel,
 		string $nonce
 	): ?ReleaseTrackingPreflight {
-		$this->anonymous_rate_limit_provider = null;
-		$this->lookup_rate_limit             = null;
-		$this->lookup_provider_failure       = null;
-		$package                             = $this->authorized( 'inspect_candidate', $type, $identifier, $expected_source_revision, $nonce, $channel );
+		$this->reset_lookup_failure();
+		$package = $this->authorized( 'inspect_candidate', $type, $identifier, $expected_source_revision, $nonce, $channel );
 		if ( ! RuntimeSupport::current()->allows_managed_operations()
 
 			|| '' === $release_id
@@ -611,9 +609,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			$inspection = null;
 			$repository = null;
 			foreach ( $this->release_browser_repositories( $package ) as $repository ) {
-				$this->lookup_rate_limit             = null;
-				$this->lookup_provider_failure       = null;
-				$this->anonymous_rate_limit_provider = null;
+				$this->reset_lookup_failure();
 				if ( $this->cooling_down( $repository, $provider, 'inspect_release' ) ) {
 					continue;
 				}
@@ -1465,11 +1461,10 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		string $channel,
 		string $nonce
 	): array {
-		$this->anonymous_rate_limit_provider = null;
-		$this->lookup_rate_limit             = null;
-		$now                                 = time();
-		$normalized_channel                  = 'prerelease' === $channel ? 'prerelease' : 'stable';
-		$base                                = array(
+		$this->reset_lookup_failure();
+		$now                = time();
+		$normalized_channel = 'prerelease' === $channel ? 'prerelease' : 'stable';
+		$base               = array(
 			'successful'             => false,
 			'code'                   => 'unable_to_check',
 			'checked'                => false,
@@ -1612,19 +1607,15 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			$list_failure_code = '';
 			$list_failure_rsn  = 'release_list_failed';
 			foreach ( $repositories as $repository ) {
-				$this->lookup_rate_limit             = null;
-				$this->lookup_provider_failure       = null;
-				$this->anonymous_rate_limit_provider = null;
+				$this->reset_lookup_failure();
 				if ( $this->cooling_down( $repository, $provider_code, 'switch_readiness_check' ) ) {
 					$list_failure_rsn = 'rate_limited';
 					continue;
 				}
 				try {
-					$listed_candidates                   = $listing->list_release_candidates( $type, $repository, $channel )->candidates;
-					$used_repository                     = $repository;
-					$this->lookup_rate_limit             = null;
-					$this->lookup_provider_failure       = null;
-					$this->anonymous_rate_limit_provider = null;
+					$listed_candidates = $listing->list_release_candidates( $type, $repository, $channel )->candidates;
+					$used_repository   = $repository;
+					$this->reset_lookup_failure();
 					break;
 				} catch ( RepositoryReleaseReadUnavailable $unavailable ) {
 					BoosterLogger::log_provider_failure(
@@ -2790,6 +2781,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		string $channel,
 		bool $allow_public_lookup_profile = true
 	): ReleaseTrackingPreflight {
+		$this->reset_lookup_failure();
 		$provider_code = $package->get_provider_code();
 		if ( null === $provider_code ) {
 			return new ReleaseTrackingPreflight( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $package_root, reason_code: 'provider_unavailable' );
@@ -2804,10 +2796,8 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 				? $this->release_browser_repositories( $package )
 				: array( $package->get_repository()->reference );
 
-			$this->lookup_rate_limit             = null;
-			$this->lookup_provider_failure       = null;
-			$this->anonymous_rate_limit_provider = null;
 			foreach ( $repositories as $repository ) {
+				$this->reset_lookup_failure();
 				try {
 					return $this->repository_preflight( $type, $repository, $package_root, $header_file, $channel, $package, $listing, $inspector, $metadata );
 				} catch ( Throwable $unavailable ) {

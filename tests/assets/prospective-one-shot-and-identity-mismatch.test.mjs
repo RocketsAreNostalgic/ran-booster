@@ -1044,51 +1044,73 @@ test('Review release renders specific copy for all 20 concrete GitHub rejection 
 	const generic =
 		'Booster could not check the selected release. Use Check now and try again.';
 	const expectedRejections = {
-		digest_missing: 'The release ZIP has no published digest.',
+		digest_missing:
+			'The release ZIP has no published digest. Republish the release ZIP so its digest is available, then check again.',
 		download_digest_mismatch:
-			'The downloaded ZIP does not match the published digest.',
-		package_asset_missing: 'This release has no qualifying ZIP.',
+			'The downloaded ZIP does not match the published digest. Verify or re-upload the release ZIP, then check again.',
+		package_asset_missing:
+			'This release has no qualifying ZIP. Attach one qualifying package ZIP to the release, then check again.',
 		package_asset_ambiguous:
-			'This release has multiple qualifying ZIP assets.',
+			'This release has multiple qualifying ZIP assets. Remove extra ZIP assets so only one qualifying package ZIP remains, then check again.',
 		package_type_mismatch:
-			'The release ZIP holds the other package type: a theme instead of a plugin, or a plugin instead of a theme.',
+			'The release ZIP holds the other package type: a theme instead of a plugin, or a plugin instead of a theme. Upload a matching plugin or theme ZIP, then check again.',
 		package_header_missing:
-			'The published package is missing its WordPress version header.',
+			'The published package is missing its WordPress version header. Add a valid Version header to the main plugin file or theme style.css, republish the ZIP, then check again.',
 		package_header_invalid:
-			'The published package has an invalid WordPress version header.',
+			'The published package has an invalid WordPress version header. Fix the Version header format in the main plugin file or theme style.css, republish the ZIP, then check again.',
 		package_header_ambiguous:
-			'The published ZIP contains more than one possible WordPress package header.',
+			'The published ZIP contains more than one possible WordPress package header. Keep only one plugin or theme header file in the ZIP, republish it, then check again.',
 		release_version_mismatch:
-			'The release ZIP version does not match the release tag.',
+			'The release ZIP version does not match the release tag. Align the packaged Version header with the release tag, republish the ZIP, then check again.',
 		release_version_invalid:
-			'The published release tag does not contain a valid package version.',
+			'The published release tag does not contain a valid package version. Publish the release using a valid version tag, then check again.',
 		package_update_uri_missing:
-			'The published ZIP is missing the required Update URI header.',
+			'The published ZIP is missing the required Update URI header. Add the repository’s Update URI header to the main plugin file or theme style.css, republish the ZIP, then check again.',
 		package_update_uri_invalid:
-			'The published ZIP’s Update URI does not match its configured repository.',
+			'The published ZIP’s Update URI does not match its configured repository. Update the Update URI header to match this repository, republish the ZIP, then check again.',
 		package_compatibility_invalid:
-			'The published release is not compatible with this WordPress site.',
+			'The published release is not compatible with this WordPress site. Adjust the package’s Requires at least or Requires PHP headers, or upgrade this site before checking again.',
 		package_archive_unreadable:
-			'The published release archive could not be inspected.',
+			'The published release archive could not be inspected. Rebuild and re-upload a valid, readable ZIP asset, then check again.',
 		package_archive_size_invalid:
-			'The published ZIP has an invalid uncompressed size.',
+			'The published ZIP has an invalid uncompressed size. Repackage the release with a standard ZIP tool so entry sizes are valid, then check again.',
 		package_archive_too_large:
-			'The published ZIP exceeds the maximum allowed size.',
+			'The published ZIP exceeds the maximum allowed size. Remove unnecessary files to shrink the ZIP and re-upload it, then check again.',
 		package_archive_path_unsafe:
-			'The published ZIP contains an unsafe file path.',
+			'The published ZIP contains an unsafe file path. Remove symlinks, absolute paths, or parent-directory segments from the ZIP, re-upload it, then check again.',
 		package_archive_path_duplicate:
-			'The published ZIP contains duplicate file paths.',
+			'The published ZIP contains duplicate file paths. Remove colliding or case-duplicate entries from the ZIP, re-upload it, then check again.',
 		package_archive_root_invalid:
-			'The published ZIP does not have a single top-level package folder.',
+			'The published ZIP does not have a single top-level package folder. Package all files inside one matching top-level directory, re-upload the ZIP, then check again.',
 		package_archive_entry_limit:
-			'The published ZIP exceeds the maximum allowed number of files.',
+			'The published ZIP exceeds the maximum allowed number of files. Reduce the file count in the ZIP (for example by excluding development or build files), re-upload it, then check again.',
 	};
 
 	assert.equal(Object.keys(expectedRejections).length, 20);
 	assert.equal(
 		new Set(Object.values(expectedRejections)).size,
 		20,
-		'Every concrete rejection reason must map to its own distinct operator sentence'
+		'Every concrete rejection reason must map to its own distinct operator message'
+	);
+	const remedySentences = new Set();
+	for (const [reason, expected] of Object.entries(expectedRejections)) {
+		const sentences = expected.split('. ').filter(Boolean);
+		assert.equal(
+			sentences.length,
+			2,
+			`${reason}: expected diagnosis sentence plus actionable next-step sentence`
+		);
+		assert.match(
+			sentences[1],
+			/\b(?:check again|checking again)\.$/,
+			`${reason}: expected explicit next-step guidance`
+		);
+		remedySentences.add(sentences[1]);
+	}
+	assert.equal(
+		remedySentences.size,
+		20,
+		'Every concrete rejection reason must provide its own distinct actionable remedy'
 	);
 	for (const [reason, expected] of Object.entries(expectedRejections)) {
 		const { nodes, dialogs } = createManagedReviewHarness({

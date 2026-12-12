@@ -6803,31 +6803,55 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		);
 
 		self::assertCount( 20, $reasons );
-		$tagless_messages = array();
+		$tagless_messages    = array();
+		$actions_with_tag    = array();
+		$actions_without_tag = array();
 		foreach ( $reasons as $reason ) {
 			$with_tag    = $display->preflight_failure_message( 'release_unavailable', $reason, 'v2.0.0' );
 			$without_tag = $display->preflight_failure_message( 'release_unavailable', $reason, '' );
 			$modes       = array(
-				'with_tag'    => $with_tag,
-				'without_tag' => $without_tag,
+				'with_tag'    => array(
+					'detail'  => 'v2.0.0',
+					'message' => $with_tag,
+				),
+				'without_tag' => array(
+					'detail'  => '',
+					'message' => $without_tag,
+				),
 			);
-			foreach ( $modes as $mode => $message ) {
+			foreach ( $modes as $mode => $spec ) {
+				$message = $spec['message'];
 				self::assertNotSame( $fallback, $message, $reason . ' (' . $mode . ')' );
 				self::assertNotSame( $generic, $message, $reason . ' (' . $mode . ')' );
 				self::assertNotSame( 'Published release status needs attention.', $message, $reason . ' (' . $mode . ')' );
+
+				ob_start();
+				$display->render_operation_notice( 'release_unavailable', false, 'plugin', 'example/example.php', 'stable', null, $reason, $spec['detail'] );
+				$notice_html = (string) ob_get_clean();
+				self::assertStringContainsString( esc_html( $message ), $notice_html, $reason . ' (' . $mode . ')' );
+				self::assertStringNotContainsString( 'Publish a release for the selected Stable or Preview track', $notice_html, $reason . ' generic action (' . $mode . ')' );
+				self::assertStringNotContainsString( 'Make sure the release has exactly one package ZIP asset, and that its plugin or theme header', $notice_html, $reason . ' collapsed compatibility action (' . $mode . ')' );
+				self::assertSame(
+					1,
+					preg_match( '/<strong>What to do:<\/strong>\s*([^<]+)<\/p>/', $notice_html, $action_match ),
+					$reason . ' missing What to do remedy (' . $mode . ')'
+				);
+				$action = trim( html_entity_decode( $action_match[1] ?? '', ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+				self::assertNotSame( '', $action, $reason . ' empty remedy (' . $mode . ')' );
+				if ( 'with_tag' === $mode ) {
+					$actions_with_tag[ $reason ] = $action;
+				} else {
+					$actions_without_tag[ $reason ] = $action;
+				}
 			}
 			$tagless_messages[ $reason ] = $without_tag;
-
-			ob_start();
-			$display->render_operation_notice( 'release_unavailable', false, 'plugin', 'example/example.php', 'stable', null, $reason, '' );
-			$notice_html = (string) ob_get_clean();
-			self::assertStringContainsString( esc_html( $without_tag ), $notice_html, $reason );
-			self::assertStringNotContainsString( 'Publish a release for the selected Stable or Preview track', $notice_html, $reason . ' generic action' );
-			self::assertStringNotContainsString( 'Make sure the release has exactly one package ZIP asset, and that its plugin or theme header', $notice_html, $reason . ' collapsed compatibility action' );
 		}
 
-		// All 20 rejection reasons produce distinct tagless messages (no unrelated fixes collapsed together).
+		// All 20 rejection reasons produce distinct tagless messages and distinct remedies (with and without a release tag).
 		self::assertCount( 20, array_unique( $tagless_messages ) );
+		self::assertCount( 20, array_unique( $actions_with_tag ) );
+		self::assertCount( 20, array_unique( $actions_without_tag ) );
+		self::assertSame( $actions_without_tag, $actions_with_tag );
 		self::assertSame( 'The published release has no .zip package asset.', $tagless_messages['package_asset_missing'] ?? null );
 		self::assertSame( 'The published release has more than one .zip package asset.', $tagless_messages['package_asset_ambiguous'] ?? null );
 		self::assertSame( 'The published package is missing its WordPress version header.', $tagless_messages['package_header_missing'] ?? null );
@@ -6835,5 +6859,18 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertSame( 'The published ZIP contains more than one possible WordPress package header.', $tagless_messages['package_header_ambiguous'] ?? null );
 		self::assertSame( 'Release version mismatch — check published releases.', $tagless_messages['release_version_mismatch'] ?? null );
 		self::assertSame( 'The published release tag does not contain a valid package version.', $tagless_messages['release_version_invalid'] ?? null );
+		self::assertStringContainsString( 'Reduce the number of files', $actions_without_tag['package_archive_entry_limit'] ?? '' );
+		self::assertStringContainsString( 'Reduce the release ZIP size', $actions_without_tag['package_archive_too_large'] ?? '' );
+		self::assertStringContainsString( 'standard ZIP tool', $actions_without_tag['package_archive_size_invalid'] ?? '' );
+		self::assertStringContainsString( 'symlinks', $actions_without_tag['package_archive_path_unsafe'] ?? '' );
+		self::assertStringContainsString( 'duplicate or case-colliding', $actions_without_tag['package_archive_path_duplicate'] ?? '' );
+		self::assertStringContainsString( 'single matching top-level directory', $actions_without_tag['package_archive_root_invalid'] ?? '' );
+		self::assertStringContainsString( 'Add a valid WordPress Version header', $actions_without_tag['package_header_missing'] ?? '' );
+		self::assertStringContainsString( 'Fix the malformed WordPress Version header', $actions_without_tag['package_header_invalid'] ?? '' );
+		self::assertStringContainsString( 'Remove duplicate plugin or theme headers', $actions_without_tag['package_header_ambiguous'] ?? '' );
+		self::assertStringContainsString( 'Add the exact Update URI:', $actions_without_tag['package_update_uri_missing'] ?? '' );
+		self::assertStringContainsString( 'Change the Update URI header', $actions_without_tag['package_update_uri_invalid'] ?? '' );
+		self::assertStringContainsString( 'Align the packaged WordPress Version header', $actions_without_tag['release_version_mismatch'] ?? '' );
+		self::assertStringContainsString( 'valid version tag', $actions_without_tag['release_version_invalid'] ?? '' );
 	}
 }

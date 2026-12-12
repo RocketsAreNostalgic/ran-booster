@@ -1,4 +1,9 @@
 <?php
+/**
+ * Per-request catalog of registered provider secret policies and host-determining field metadata.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -10,13 +15,20 @@ use RuntimeException;
  * Per-request catalog of validated provider credential and webhook secret policies.
  */
 final class ProviderSecretPolicyCatalog {
-	/** @var array<string, array{credential: ProviderCredentialPolicy|null, webhook: ProviderWebhookPolicy|null}> */
+	/** @var array<string, array{credential: ProviderCredentialPolicy|null, webhook: ProviderWebhookPolicy|null, host_determining_fields: array<string, list<string>>}> */
 	private array $policies = array();
 
+	/**
+	 * Register validated secret policies and host-determining credential field keys for a provider.
+	 *
+	 * @param array<string, list<string>> $host_determining_fields Credential kind code to host-determining field keys.
+	 * @throws InvalidProviderPolicy When the provider is already registered or any policy/field mapping is invalid.
+	 */
 	public function register(
 		ProviderCode $provider,
 		?ProviderCredentialPolicy $credential_policy,
-		?ProviderWebhookPolicy $webhook_policy
+		?ProviderWebhookPolicy $webhook_policy,
+		array $host_determining_fields = array()
 	): void {
 		$code = $provider->value;
 
@@ -44,9 +56,27 @@ final class ProviderSecretPolicyCatalog {
 			throw InvalidProviderPolicy::mismatched_provider();
 		}
 
+		$normalized_host_fields = array();
+		foreach ( $host_determining_fields as $kind => $keys ) {
+			if ( ! is_string( $kind ) || '' === $kind || ! is_array( $keys ) ) {
+				throw InvalidProviderPolicy::unavailable_credential_policy();
+			}
+			$unique = array();
+			foreach ( $keys as $key ) {
+				if ( ! is_string( $key ) || '' === $key ) {
+					throw InvalidProviderPolicy::unavailable_credential_policy();
+				}
+				$unique[ $key ] = true;
+			}
+			$list = array_keys( $unique );
+			sort( $list, SORT_STRING );
+			$normalized_host_fields[ $kind ] = $list;
+		}
+
 		$this->policies[ $code ] = array(
-			'credential' => $credential_policy,
-			'webhook'    => $webhook_policy,
+			'credential'              => $credential_policy,
+			'webhook'                 => $webhook_policy,
+			'host_determining_fields' => $normalized_host_fields,
 		);
 	}
 
@@ -55,6 +85,23 @@ final class ProviderSecretPolicyCatalog {
 	 */
 	public function remove( ProviderCode $provider ): void {
 		unset( $this->policies[ $provider->value ] );
+	}
+
+	/**
+	 * Return sorted host-determining credential configuration field keys declared for a provider kind,
+	 * or null when the provider or credential kind has no registered host-determining policy.
+	 *
+	 * @return list<string>|null
+	 */
+	public function host_determining_fields( ProviderCode|string $provider, string $kind ): ?array {
+		$provider = $this->normalize_code( $provider );
+		$fields   = $this->policies[ $provider->value ]['host_determining_fields'] ?? null;
+
+		if ( ! is_array( $fields ) || ! array_key_exists( $kind, $fields ) ) {
+			return null;
+		}
+
+		return $fields[ $kind ];
 	}
 
 	public function credential_policy( ProviderCode|string $provider ): ProviderCredentialPolicy {

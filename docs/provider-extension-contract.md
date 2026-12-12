@@ -405,7 +405,11 @@ defaulting to `null` as additive Provider API 16 prep while
 `RAN_BOOSTER_PROVIDER_API_VERSION` remains `15`) to 500 bytes. Credential-kind,
 credential-field and webhook-scope
 identifiers retain their lowercase letters, numbers, underscores and hyphens
-syntax and are limited to 64 bytes. Required text must be non-empty; optional
+syntax and are limited to 64 bytes. `CredentialFieldMetadata` accepts `'text'`,
+`'email'` and `'url'` input types (rendered as `<input type="text">`,
+`<input type="email">` and `<input type="url">`) and an optional trailing
+`bool $host_determining = false` flag identifying fields that determine the
+provider's API host. Required text must be non-empty; optional
 text may be empty. All raw display text and URLs must be single-line and free
 of control characters, including before surrounding whitespace is trimmed.
 Documentation links are limited to 2,048 bytes and must be public HTTPS URLs
@@ -985,6 +989,24 @@ material. An invalid bounded failure or any other exception collapses to Core's
 one generic administrator-safe message. Core reconstructs an accepted failure
 at its secret-custody boundary, so provider exception arguments never cross it.
 
+### Provider API host boundary
+
+A provider's API host must either be fixed in provider code (with HTTP
+redirects disabled on credential-bearing requests, as in the bundled GitHub
+provider) or come solely from credential configuration field(s) explicitly
+declared with `host_determining: true` on `CredentialFieldMetadata`. A provider
+must never derive its API host from a repository locator or Blueprint payload.
+
+Core enforces this boundary uniformly at `SecretsFile::save_credential()` using
+the host-determining field metadata registered with the provider: editing an
+existing credential profile with a blank or omitted secret refuses secret
+retention whenever any `host_determining` field is added, removed or altered,
+when switching credential kinds if either kind declares `host_determining`
+fields, or whenever the provider or kind policy is unregistered and `kind` or
+`configuration` changes. The operator must re-enter the credential secret to
+save those changes. Editing non-host-determining fields without changing host
+settings retains the saved secret as before.
+
 ### Transporter credential boundary
 
 Core owns Transporter package and credential selection, password-protected
@@ -995,7 +1017,13 @@ request. It receives no archive password, Blueprint parser, source profile ID,
 cross-provider credential access, persistence authority or fallback choice.
 Provider-native expiry may inform ordinary provider validation, but it is not a
 Transporter transfer gate or permission-fitness claim. Local self-destruct
-eligibility remains a Core custody decision made before export.
+eligibility remains a Core custody decision made before export. Blueprint
+package records reject URL-form repository locators (`://` or leading `//`),
+and Blueprint credential import never alters an already-saved target
+credential's host-determining configuration: importing a carried credential
+writes a distinct record with the Blueprint's own secret, reuses an identical
+already-imported record unchanged on replay, or refuses on conflict, while
+selecting an existing target credential uses that saved record unchanged.
 
 Webhook support remains optional. A webhook-capable provider implements
 `WebhookNormalizer`, whose `get_webhook_policy()` returns its

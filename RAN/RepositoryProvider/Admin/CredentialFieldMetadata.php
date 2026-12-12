@@ -1,4 +1,9 @@
 <?php
+/**
+ * Declares one provider-owned non-secret credential configuration field.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -6,9 +11,15 @@ namespace RAN\RepositoryProvider\Admin;
 
 use InvalidArgumentException;
 
+/**
+ * Immutable metadata for one non-secret credential configuration input rendered by Core.
+ *
+ * Fields marked `$host_determining` identify values that determine a provider's API host;
+ * changing any such field on a saved credential refuses secret retention until a secret is re-entered.
+ */
 final readonly class CredentialFieldMetadata {
 
-	private const TYPES = array( 'text', 'email' );
+	private const TYPES = array( 'text', 'email', 'url' );
 	public string $key;
 	public string $label;
 	public string $placeholder;
@@ -20,7 +31,8 @@ final readonly class CredentialFieldMetadata {
 		public string $type = 'text',
 		public bool $required = false,
 		string $placeholder = '',
-		string $description = ''
+		string $description = '',
+		public bool $host_determining = false
 	) {
 		$key         = MetadataRules::identifier( $key );
 		$label       = MetadataRules::required_text( $label, MetadataRules::LABEL_LENGTH );
@@ -28,7 +40,7 @@ final readonly class CredentialFieldMetadata {
 		$description = MetadataRules::optional_text( $description, MetadataRules::DETAIL_LENGTH );
 
 		if ( ! in_array( $this->type, self::TYPES, true ) ) {
-			throw new InvalidArgumentException( 'Credential field types must be text or email.' );
+			throw new InvalidArgumentException( 'Credential field types must be text, email or url.' );
 		}
 
 		$this->key         = $key;

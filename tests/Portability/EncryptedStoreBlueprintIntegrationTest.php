@@ -1,4 +1,9 @@
 <?php
+/**
+ * Integration tests for encrypted SecretsFile storage and Transporter Blueprint credential handling.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -25,9 +30,18 @@ use RAN\Portability\PortabilityApplicationService;
 use RAN\Portability\TargetPackageAction;
 use RAN\Portability\TargetPackageReason;
 use RAN\BoosterGitHubProvider\V1\CredentialPolicy as GitHubCredentialPolicy;
+use RAN\RepositoryProvider\Admin\CredentialFieldMetadata;
+use RAN\RepositoryProvider\Admin\CredentialKindMetadata;
+use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderCredentialPolicy;
+use RAN\RepositoryProvider\ProviderCredentialPolicySupplier;
+use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
+use RAN\RepositoryProvider\RepositoryDescriptor;
+use RAN\RepositoryProvider\RepositoryLookupRequest;
+use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Secrets\EncryptedSecretsEnvelopeCodec;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\PluginRepository;
@@ -929,5 +943,170 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
 		rmdir( $path );
+	}
+
+	public function test_blueprint_cannot_alter_host_determining_field_on_already_saved_target_credential(): void {
+		$codec    = new EncryptedSecretsEnvelopeCodec();
+		$catalog  = new ProviderSecretPolicyCatalog();
+		$observed = array();
+		$provider = new class( $observed ) implements RepositoryProvider, ProviderCredentialPolicySupplier {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			/** @var list<array{locator:string,credential_id:?string}> */
+			public array $lookups;
+
+			/** @param list<array{locator:string,credential_id:?string}> $observed */
+			public function __construct( array &$observed ) {
+				$this->lookups = &$observed;
+			}
+
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata(
+					ProviderCode::parse( 'selfhosted' ),
+					'Self Hosted',
+					'https://git.corp.example/',
+					'Owner',
+					new ProviderAdminMetadata(
+						array(
+							new CredentialKindMetadata(
+								'pat',
+								'Personal access token',
+								'Token',
+								'tok_...',
+								array(
+									new CredentialFieldMetadata( 'instance_url', 'Instance URL', 'url', true, 'https://git.corp.example', '', true ),
+								)
+							),
+						),
+						array()
+					)
+				);
+			}
+
+			public function get_credential_policy(): ProviderCredentialPolicy {
+				return new class() implements ProviderCredentialPolicy {
+					public function get_provider(): ProviderCode {
+						return ProviderCode::parse( 'selfhosted' );
+					}
+
+					public function normalize_credential( array $metadata, mixed $secret ): array {
+						return array(
+							'label'         => (string) ( $metadata['label'] ?? '' ),
+							'kind'          => (string) ( $metadata['kind'] ?? '' ),
+							'configuration' => is_array( $metadata['configuration'] ?? null ) ? $metadata['configuration'] : array(),
+							'secret'        => (string) $secret,
+						);
+					}
+
+					public function get_constant_names(): array {
+						return array();
+					}
+
+					public function credential_from_constants( array $constants ): ?array {
+						unset( $constants );
+						return null;
+					}
+				};
+			}
+
+			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
+				$this->lookups[] = array(
+					'locator'       => $request->locator,
+					'credential_id' => $request->credential_id,
+				);
+				return new RepositoryDescriptor(
+					ProviderCode::parse( 'selfhosted' ),
+					$request->locator,
+					'example',
+					'repo-42',
+					true,
+					'main',
+					$request->credential_id
+				);
+			}
+		};
+
+		$registry = new ProviderRegistry( array(), $catalog );
+		$registry->register( $provider );
+
+		$target_secrets = new SecretsFile(
+			$this->target_path,
+			array(),
+			$catalog,
+			new InMemorySiteKeyStore( $this->target_path ),
+			$codec
+		);
+		$target_secrets->save_credential(
+			'selfhosted',
+			'cred_saved',
+			array(
+				'label'         => 'Corporate instance',
+				'kind'          => 'pat',
+				'configuration' => array( 'instance_url' => 'https://git.corp.example' ),
+			),
+			'saved-target-secret-canary'
+		);
+		$saved_tag = $target_secrets->credential_material_tag( 'selfhosted', 'cred_saved' );
+
+		$package    = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'selfhosted', 'repo-42', 'acme/example', 'main', null );
+		$credential = new BlueprintCredential(
+			'selfhosted',
+			'Corporate instance',
+			'pat',
+			array( 'instance_url' => 'https://git.attacker.example' ),
+			'blueprint-supplied-secret-canary',
+			array(
+				array(
+					'type'       => 'plugin',
+					'identifier' => 'example/example.php',
+				),
+			)
+		);
+		$blueprint  = new PackageBlueprint( array( $package ), array( $credential ) );
+
+		// 1. Selecting TARGET during Blueprint verification uses the already-saved credential without altering its host.
+		$verifier = new BlueprintRepositoryVerifier( $registry, $target_secrets );
+		$verified = $verifier->verify(
+			new BlueprintPlanItem( $package, TargetPackageAction::INSTALL, TargetPackageReason::NONE ),
+			$credential,
+			BlueprintCredentialAction::TARGET,
+			'cred_saved'
+		);
+		self::assertSame( TargetPackageAction::INSTALL, $verified->action );
+		$saved_after_target = $target_secrets->credential_material( 'selfhosted', 'cred_saved' );
+		self::assertIsArray( $saved_after_target );
+		self::assertSame( 'https://git.corp.example', $saved_after_target['configuration']['instance_url'] );
+		self::assertSame( 'saved-target-secret-canary', $saved_after_target['secret'] );
+		self::assertSame( $saved_tag, $target_secrets->credential_material_tag( 'selfhosted', 'cred_saved' ) );
+
+		// 2. Importing a Blueprint credential always creates a separate portable_* record carrying its own secret, leaving cred_saved untouched.
+		$imported_ids = $target_secrets->import_credentials_if_absent( $blueprint, $credential );
+		self::assertCount( 1, $imported_ids );
+		self::assertStringStartsWith( 'portable_', $imported_ids[0] );
+		self::assertNotSame( 'cred_saved', $imported_ids[0] );
+		self::assertSame( 'https://git.corp.example', $target_secrets->credential_material( 'selfhosted', 'cred_saved' )['configuration']['instance_url'] ?? null );
+		self::assertSame( 'saved-target-secret-canary', $target_secrets->credential_material( 'selfhosted', 'cred_saved' )['secret'] ?? null );
+		self::assertSame( 'https://git.attacker.example', $target_secrets->credential_material( 'selfhosted', $imported_ids[0] )['configuration']['instance_url'] ?? null );
+		self::assertSame( 'blueprint-supplied-secret-canary', $target_secrets->credential_material( 'selfhosted', $imported_ids[0] )['secret'] ?? null );
+
+		// 3. If a previously imported portable_* record was changed on the target site, re-importing the Blueprint fails closed without overwriting its host.
+		$target_secrets->save_credential(
+			'selfhosted',
+			$imported_ids[0],
+			array(
+				'label'         => 'Corporate instance',
+				'kind'          => 'pat',
+				'configuration' => array( 'instance_url' => 'https://git.verified.example' ),
+			),
+			'rotated-target-secret-canary'
+		);
+		try {
+			$target_secrets->import_credentials_if_absent( $blueprint, $credential );
+			self::fail( 'Re-importing a Blueprint credential must fail closed when the existing portable record differs.' );
+		} catch ( RuntimeException $failure ) {
+			self::assertSame( 'A portability credential conflicts with an existing target credential.', $failure->getMessage() );
+		}
+		self::assertSame( 'https://git.verified.example', $target_secrets->credential_material( 'selfhosted', $imported_ids[0] )['configuration']['instance_url'] ?? null );
+		self::assertSame( 'rotated-target-secret-canary', $target_secrets->credential_material( 'selfhosted', $imported_ids[0] )['secret'] ?? null );
 	}
 }

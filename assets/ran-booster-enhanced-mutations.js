@@ -1570,6 +1570,105 @@
 			}
 		}
 
+		function clearInlineFieldErrors(form) {
+			form?.querySelectorAll?.('[data-error-target]')?.forEach(
+				(control) => {
+					control.removeAttribute?.('aria-invalid');
+					const targetId =
+						control.getAttribute?.('data-error-target') || '';
+					if (!targetId) {
+						return;
+					}
+					const indicator =
+						(form.ownerDocument || document)?.getElementById?.(
+							targetId
+						) || null;
+					const remaining = (
+						control.getAttribute?.('aria-describedby') || ''
+					)
+						.split(/\s+/)
+						.filter((token) => token && token !== targetId);
+					if (remaining.length) {
+						control.setAttribute?.(
+							'aria-describedby',
+							remaining.join(' ')
+						);
+					} else {
+						control.removeAttribute?.('aria-describedby');
+					}
+					if (indicator) {
+						const text = indicator.querySelector?.('span');
+						if (text) {
+							text.textContent = '';
+						} else {
+							indicator.textContent = '';
+						}
+						indicator.hidden = true;
+					}
+				}
+			);
+		}
+
+		function applyInlineFieldError(form, region, message) {
+			const errorField =
+				region?.getAttribute?.('data-ran-booster-error-field') || '';
+			if (!errorField || !form) {
+				return false;
+			}
+			const indicator = Array.from(
+				form.querySelectorAll?.('[data-ran-booster-field-error]') || []
+			).find(
+				(candidate) =>
+					candidate.getAttribute?.('data-ran-booster-field-error') ===
+					errorField
+			);
+			const indicatorId = indicator?.id || '';
+			if (!indicator || !indicatorId) {
+				return false;
+			}
+			const control = Array.from(
+				form.querySelectorAll?.('[data-error-target]') || []
+			).find(
+				(candidate) =>
+					!candidate.disabled &&
+					candidate.getAttribute?.('data-error-target') ===
+						indicatorId
+			);
+			if (!control) {
+				return false;
+			}
+			clearInlineFieldErrors(form);
+			const text = indicator.querySelector?.('span');
+			if (text) {
+				text.textContent = message;
+			} else {
+				indicator.textContent = message;
+			}
+			indicator.hidden = false;
+			control.setAttribute?.('aria-invalid', 'true');
+			const existing = (control.getAttribute?.('aria-describedby') || '')
+				.split(/\s+/)
+				.filter(Boolean);
+			if (!existing.includes(indicatorId)) {
+				control.setAttribute?.(
+					'aria-describedby',
+					[indicatorId, ...existing].join(' ')
+				);
+			}
+			region.hidden = true;
+			region.removeAttribute?.('role');
+			if (form.getAttribute?.('aria-describedby') === region.id) {
+				form.removeAttribute?.('aria-describedby');
+			}
+			window.ranBoosterAnnounce?.(message, 'assertive');
+			if (pendingInteractionState) {
+				pendingInteractionState.scrollY = null;
+			}
+			control.focus?.({ preventScroll: true });
+			control.scrollIntoView?.({ block: 'nearest' });
+			return true;
+		}
+
 		function focusError(form, fallbackMessage, region = errorRegion(form)) {
 			if (!region) {
 				return;
@@ -1672,6 +1771,12 @@
 				// Scroll-margin keeps the failure clear of the sticky Admin Shell.
 				region.scrollIntoView?.({ block: 'nearest' });
 				window.ranBoosterAnnounce(message, 'assertive');
+				return;
+			}
+			if (
+				!fallbackMessage &&
+				applyInlineFieldError(form, region, message)
+			) {
 				return;
 			}
 			if (!region.hasAttribute('tabindex')) {

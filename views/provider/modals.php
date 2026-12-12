@@ -160,7 +160,7 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 				<p class="description" data-credential-native-help><?php esc_html_e( 'Complete the fields for your chosen credential type. Other credential fields are ignored.', 'ran-booster' ); ?></p>
 				<div class="ran-booster-credential-modal__field-row">
 					<div class="ran-booster-credential-modal__field">
-						<label for="ran-booster-access-kind"><?php esc_html_e( 'Credential type', 'ran-booster' ); ?> <select id="ran-booster-access-kind" name="ran_booster[kind]" class="ran-booster-credential-kind" data-error-target="ran-booster-access-kind-error"<?php echo '' !== $access_kind_error ? ' aria-invalid="true" aria-describedby="ran-booster-access-kind-error"' : ''; ?><?php echo 'kind' === $credential_first_error_field ? ' autofocus' : ''; ?>>
+						<label for="ran-booster-access-kind"><?php esc_html_e( 'Credential type', 'ran-booster' ); ?> <select id="ran-booster-access-kind" name="ran_booster[kind]" class="ran-booster-credential-kind" data-original-kind="<?php echo esc_attr( is_string( $credential_form['saved_kind'] ?? null ) ? $credential_form['saved_kind'] : '' ); ?>" data-error-target="ran-booster-access-kind-error"<?php echo '' !== $access_kind_error ? ' aria-invalid="true" aria-describedby="ran-booster-access-kind-error"' : ''; ?><?php echo 'kind' === $credential_first_error_field ? ' autofocus' : ''; ?>>
 							<?php foreach ( $provider['credential_kinds'] as $kind ) { ?>
 								<option value="<?php echo esc_attr( $kind['code'] ); ?>" <?php selected( $credential_form['kind'], $kind['code'] ); ?> data-secret-label="<?php echo esc_attr( $kind['secret_label'] ); ?>" data-secret-placeholder="<?php echo esc_attr( $kind['secret_placeholder'] ); ?>"><?php echo esc_html( $kind['short_label'] ?? $kind['label'] ); ?></option>
 							<?php } ?>
@@ -173,25 +173,61 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 					</div>
 				</div>
 				<?php
-				$field_kinds = array();
-				$field_data  = array();
+				$field_kinds      = array();
+				$field_host_kinds = array();
+				$field_by_kind    = array();
 				foreach ( $provider['credential_kinds'] as $kind ) {
 					foreach ( $kind['fields'] as $field ) {
 						$field_kinds[ $field['key'] ][] = $kind['code'];
-						$field_data[ $field['key'] ]    = $field;
+						if ( ! empty( $field['host_determining'] ) ) {
+							$field_host_kinds[ $field['key'] ][] = $kind['code'];
+						}
+						$field_by_kind[ $field['key'] ][ $kind['code'] ] = $field;
 					}
 				}
-				foreach ( $field_data as $field ) {
-					$kinds            = implode( ',', $field_kinds[ $field['key'] ] );
-					$config_active    = in_array( $credential_form['kind'], $field_kinds[ $field['key'] ], true );
-					$config_required  = $config_active && ! empty( $field['required'] );
-					$config_error_key = 'configuration.' . $field['key'];
-					$config_error     = is_string( $credential_field_errors[ $config_error_key ] ?? null ) ? $credential_field_errors[ $config_error_key ] : '';
-					$config_id        = 'ran-booster-access-config-' . strtolower( (string) preg_replace( '/[^a-zA-Z0-9_-]/', '', $field['key'] ) );
-					$config_error_id  = $config_id . '-error';
-					$config_help_id   = '' !== $field['description'] ? $config_id . '-help' : '';
-					$config_described = trim( ( '' !== $config_error ? $config_error_id . ' ' : '' ) . $config_help_id );
-					$config_label     = $field['required']
+				foreach ( $field_by_kind as $field_key => $kind_fields ) {
+					$field              = $kind_fields[ $credential_form['kind'] ] ?? reset( $kind_fields );
+					$kinds              = implode( ',', $field_kinds[ $field_key ] );
+					$host_kinds         = implode( ',', $field_host_kinds[ $field_key ] ?? array() );
+					$field_type         = in_array( $field['type'] ?? '', array( 'text', 'email', 'url' ), true ) ? (string) $field['type'] : 'text';
+					$saved_value        = is_string( $credential_form['saved_configuration'][ $field_key ] ?? null ) ? $credential_form['saved_configuration'][ $field_key ] : '';
+					$config_active      = in_array( $credential_form['kind'], $field_kinds[ $field_key ], true );
+					$config_required    = $config_active && ! empty( $field['required'] );
+					$config_error_key   = 'configuration.' . $field_key;
+					$config_error       = is_string( $credential_field_errors[ $config_error_key ] ?? null ) ? $credential_field_errors[ $config_error_key ] : '';
+					$config_id          = 'ran-booster-access-config-' . strtolower( (string) preg_replace( '/[^a-zA-Z0-9_-]/', '', $field_key ) );
+					$config_error_id    = $config_id . '-error';
+					$active_description = (string) ( $field['description'] ?? '' );
+					$has_any_help       = '' !== $active_description;
+					$encoded_kind_meta  = '';
+					if ( count( $kind_fields ) > 1 ) {
+						$kind_meta = array();
+						foreach ( $kind_fields as $kind_code => $kind_field ) {
+							$kind_desc = (string) ( $kind_field['description'] ?? '' );
+							if ( '' !== $kind_desc ) {
+								$has_any_help = true;
+							}
+							$kind_meta[ $kind_code ] = array(
+								'label'       => ! empty( $kind_field['required'] )
+									? sprintf(
+										/* translators: %s: required field label. */
+										__( '%s (required)', 'ran-booster' ),
+										$kind_field['label']
+									)
+									: $kind_field['label'],
+								'type'        => in_array( $kind_field['type'] ?? '', array( 'text', 'email', 'url' ), true ) ? (string) $kind_field['type'] : 'text',
+								'required'    => ! empty( $kind_field['required'] ),
+								'placeholder' => (string) ( $kind_field['placeholder'] ?? '' ),
+								'description' => $kind_desc,
+							);
+						}
+						$encoded_json      = wp_json_encode( $kind_meta, JSON_HEX_AMP | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_APOS );
+						$encoded_kind_meta = is_string( $encoded_json ) ? $encoded_json : '';
+					}
+					$config_help_id   = $has_any_help ? $config_id . '-help' : '';
+					$active_help_id   = '' !== $active_description ? $config_help_id : '';
+					$config_described = trim( ( '' !== $config_error ? $config_error_id . ' ' : '' ) . $active_help_id );
+					$config_label     = ! empty( $field['required'] )
 						? sprintf(
 							/* translators: %s: required field label. */
 							__( '%s (required)', 'ran-booster' ),
@@ -199,11 +235,11 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 						)
 						: $field['label'];
 					?>
-					<div class="ran-booster-credential-modal__field ran-booster-credential-config-field" data-kinds="<?php echo esc_attr( $kinds ); ?>" data-required="<?php echo $field['required'] ? '1' : '0'; ?>">
-						<label for="<?php echo esc_attr( $config_id ); ?>"><?php echo esc_html( $config_label ); ?> <input id="<?php echo esc_attr( $config_id ); ?>" type="<?php echo esc_attr( $field['type'] ); ?>" name="ran_booster[configuration][<?php echo esc_attr( $field['key'] ); ?>]" class="regular-text" autocapitalize="none" spellcheck="false" placeholder="<?php echo esc_attr( $field['placeholder'] ); ?>" value="<?php echo esc_attr( $credential_form['configuration'][ $field['key'] ] ?? '' ); ?>" data-error-target="<?php echo esc_attr( $config_error_id ); ?>"<?php echo $config_required ? ' required' : ''; ?><?php echo '' !== $config_described ? ' aria-describedby="' . esc_attr( $config_described ) . '"' : ''; ?><?php echo '' !== $config_error ? ' aria-invalid="true"' : ''; ?><?php echo $config_error_key === $credential_first_error_field ? ' autofocus' : ''; ?>></label>
+					<div class="ran-booster-credential-modal__field ran-booster-credential-config-field" data-kinds="<?php echo esc_attr( $kinds ); ?>" data-required="<?php echo ! empty( $field['required'] ) ? '1' : '0'; ?>"<?php echo '' !== $host_kinds ? ' data-host-determining-kinds="' . esc_attr( $host_kinds ) . '"' : ''; ?><?php echo '' !== $encoded_kind_meta ? ' data-kind-meta="' . esc_attr( $encoded_kind_meta ) . '"' : ''; ?>>
+						<label for="<?php echo esc_attr( $config_id ); ?>"><?php echo esc_html( $config_label ); ?> <input id="<?php echo esc_attr( $config_id ); ?>" type="<?php echo esc_attr( $field_type ); ?>" name="ran_booster[configuration][<?php echo esc_attr( $field_key ); ?>]" class="regular-text" autocapitalize="none" spellcheck="false" placeholder="<?php echo esc_attr( $field['placeholder'] ); ?>" value="<?php echo esc_attr( $credential_form['configuration'][ $field_key ] ?? '' ); ?>" data-original-value="<?php echo esc_attr( $saved_value ); ?>" data-error-target="<?php echo esc_attr( $config_error_id ); ?>"<?php echo $config_required ? ' required' : ''; ?><?php echo '' !== $config_described ? ' aria-describedby="' . esc_attr( $config_described ) . '"' : ''; ?><?php echo '' !== $config_error ? ' aria-invalid="true"' : ''; ?><?php echo $config_error_key === $credential_first_error_field ? ' autofocus' : ''; ?>></label>
 						<?php $render_validity_indicator( $config_error_id, $config_error_key, $config_error ); ?>
-						<?php if ( '' !== $field['description'] ) { ?>
-							<span id="<?php echo esc_attr( $config_help_id ); ?>" class="description"><?php echo esc_html( $field['description'] ); ?></span>
+						<?php if ( $has_any_help ) { ?>
+							<span id="<?php echo esc_attr( $config_help_id ); ?>" class="description"<?php echo '' === $active_description ? ' hidden' : ''; ?>><?php echo esc_html( $active_description ); ?></span>
 						<?php } ?>
 					</div>
 				<?php } ?>

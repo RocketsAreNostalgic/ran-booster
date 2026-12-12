@@ -1,4 +1,9 @@
 <?php
+/**
+ * WordPress nonce field rendering and scoped HTMX error-response helper.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -154,7 +159,8 @@ final class NonceField {
 		?string $error_region_id = null,
 		?callable $emit_status = null,
 		?callable $emit_header = null,
-		?callable $terminate = null
+		?callable $terminate = null,
+		?string $error_field = null
 	): never {
 		$status_fn = $emit_status ?? static function ( int $code ): void {
 			status_header( $code );
@@ -171,7 +177,7 @@ final class NonceField {
 			$header_fn( 'HX-Retarget', '#' . $error_region_id );
 			$header_fn( 'HX-Reselect', 'unset' );
 			$header_fn( 'HX-Reswap', 'outerHTML' );
-			echo self::scoped_error_notice_markup( $error_region_id, $message ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- scoped_error_notice_markup() escapes every value.
+			echo self::scoped_error_notice_markup( $error_region_id, $message, $error_field ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- scoped_error_notice_markup() escapes every value.
 			$end_fn();
 		}
 
@@ -180,10 +186,13 @@ final class NonceField {
 	}
 
 	/** Build the escaped inline notice fragment for a retargeted HTMX error region. */
-	public static function scoped_error_notice_markup( string $error_region_id, string $message ): string {
-		$role_attr = in_array( $error_region_id, self::JS_ANNOUNCED_ERROR_REGIONS, true ) ? '' : ' role="alert"';
+	public static function scoped_error_notice_markup( string $error_region_id, string $message, ?string $error_field = null ): string {
+		$field_attr = is_string( $error_field ) && 1 === preg_match( '/\A[a-zA-Z0-9_.-]{1,128}\z/D', $error_field )
+			? ' data-ran-booster-error-field="' . esc_attr( $error_field ) . '"'
+			: '';
+		$role_attr  = '' !== $field_attr || in_array( $error_region_id, self::JS_ANNOUNCED_ERROR_REGIONS, true ) ? '' : ' role="alert"';
 
-		return '<div id="' . esc_attr( $error_region_id ) . '" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"' . $role_attr . ' tabindex="-1"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary>' . esc_html( $message ) . '</p></div>' . NoticeIcon::markup( 'error' ) . '</div>';
+		return '<div id="' . esc_attr( $error_region_id ) . '" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error' . $field_attr . ' data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"' . $role_attr . ' tabindex="-1"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary>' . esc_html( $message ) . '</p></div>' . NoticeIcon::markup( 'error' ) . '</div>';
 	}
 
 	public static function expired_notice_markup( string $error_region_id, string $message ): string {

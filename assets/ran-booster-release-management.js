@@ -213,17 +213,17 @@ const managedInspectionRejectionMessage = (reason, responseCode = '') => {
 			);
 		case 'package_header_missing':
 			return __(
-				'The published package is missing its WordPress version header. Add a valid Version header to the main plugin file or theme style.css, republish the ZIP, then check again.',
+				'The published package is missing a required WordPress plugin or theme header. Add the required header fields (such as Plugin Name or Theme Name and Version) to the main plugin file or theme style.css, republish the ZIP, then check again.',
 				'ran-booster'
 			);
 		case 'package_header_invalid':
 			return __(
-				'The published package has an invalid WordPress version header. Fix the Version header format in the main plugin file or theme style.css, republish the ZIP, then check again.',
+				'The published package has an invalid WordPress plugin or theme header. Fix malformed header values (such as Version, Template, or compatibility fields) in the main plugin file or theme style.css, republish the ZIP, then check again.',
 				'ran-booster'
 			);
 		case 'package_header_ambiguous':
 			return __(
-				'The published ZIP contains more than one possible WordPress package header. Keep only one plugin or theme header file in the ZIP, republish it, then check again.',
+				'The published ZIP contains multiple or duplicate WordPress package headers. Keep only one plugin or theme header file with no duplicate header declarations, republish the ZIP, then check again.',
 				'ran-booster'
 			);
 		case 'release_version_mismatch':
@@ -258,7 +258,7 @@ const managedInspectionRejectionMessage = (reason, responseCode = '') => {
 			);
 		case 'package_archive_size_invalid':
 			return __(
-				'The published ZIP has an invalid uncompressed size. Repackage the release with a standard ZIP tool so entry sizes are valid, then check again.',
+				'The downloaded release ZIP size does not match the size reported by the release. Verify the published release asset is intact or re-upload the ZIP if truncated or corrupted, then check again.',
 				'ran-booster'
 			);
 		case 'package_archive_too_large':
@@ -8624,33 +8624,33 @@ function initializeCreateReleaseWorkflow() {
 			case 'package_header_missing':
 				detail = isTheme
 					? wp.i18n.__(
-							'The release ZIP does not contain a valid theme header.',
+							'The release ZIP is missing a required theme header.',
 							'ran-booster'
 						)
 					: wp.i18n.__(
-							'The release ZIP does not contain a valid plugin header.',
+							'The release ZIP is missing a required plugin header.',
 							'ran-booster'
 						);
 				break;
 			case 'package_header_invalid':
 				detail = isTheme
 					? wp.i18n.__(
-							'The release ZIP has an unreadable theme header.',
+							'The release ZIP has an invalid theme header.',
 							'ran-booster'
 						)
 					: wp.i18n.__(
-							'The release ZIP has an unreadable plugin header.',
+							'The release ZIP has an invalid plugin header.',
 							'ran-booster'
 						);
 				break;
 			case 'package_header_ambiguous':
 				detail = isTheme
 					? wp.i18n.__(
-							'The release ZIP contains multiple theme headers.',
+							'The release ZIP contains multiple or duplicate theme headers.',
 							'ran-booster'
 						)
 					: wp.i18n.__(
-							'The release ZIP contains multiple plugin headers.',
+							'The release ZIP contains multiple or duplicate plugin headers.',
 							'ran-booster'
 						);
 				break;
@@ -8692,7 +8692,7 @@ function initializeCreateReleaseWorkflow() {
 				break;
 			case 'package_archive_size_invalid':
 				detail = wp.i18n.__(
-					'The published ZIP has an invalid uncompressed size.',
+					'The downloaded release ZIP size does not match the size reported by the release.',
 					'ran-booster'
 				);
 				break;

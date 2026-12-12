@@ -1055,11 +1055,11 @@ test('Review release renders specific copy for all 20 concrete GitHub rejection 
 		package_type_mismatch:
 			'The release ZIP holds the other package type: a theme instead of a plugin, or a plugin instead of a theme. Upload a matching plugin or theme ZIP, then check again.',
 		package_header_missing:
-			'The published package is missing its WordPress version header. Add a valid Version header to the main plugin file or theme style.css, republish the ZIP, then check again.',
+			'The published package is missing a required WordPress plugin or theme header. Add the required header fields (such as Plugin Name or Theme Name and Version) to the main plugin file or theme style.css, republish the ZIP, then check again.',
 		package_header_invalid:
-			'The published package has an invalid WordPress version header. Fix the Version header format in the main plugin file or theme style.css, republish the ZIP, then check again.',
+			'The published package has an invalid WordPress plugin or theme header. Fix malformed header values (such as Version, Template, or compatibility fields) in the main plugin file or theme style.css, republish the ZIP, then check again.',
 		package_header_ambiguous:
-			'The published ZIP contains more than one possible WordPress package header. Keep only one plugin or theme header file in the ZIP, republish it, then check again.',
+			'The published ZIP contains multiple or duplicate WordPress package headers. Keep only one plugin or theme header file with no duplicate header declarations, republish the ZIP, then check again.',
 		release_version_mismatch:
 			'The release ZIP version does not match the release tag. Align the packaged Version header with the release tag, republish the ZIP, then check again.',
 		release_version_invalid:
@@ -1073,7 +1073,7 @@ test('Review release renders specific copy for all 20 concrete GitHub rejection 
 		package_archive_unreadable:
 			'The published release archive could not be inspected. Rebuild and re-upload a valid, readable ZIP asset, then check again.',
 		package_archive_size_invalid:
-			'The published ZIP has an invalid uncompressed size. Repackage the release with a standard ZIP tool so entry sizes are valid, then check again.',
+			'The downloaded release ZIP size does not match the size reported by the release. Verify the published release asset is intact or re-upload the ZIP if truncated or corrupted, then check again.',
 		package_archive_too_large:
 			'The published ZIP exceeds the maximum allowed size. Remove unnecessary files to shrink the ZIP and re-upload it, then check again.',
 		package_archive_path_unsafe:
@@ -1092,6 +1092,7 @@ test('Review release renders specific copy for all 20 concrete GitHub rejection 
 		20,
 		'Every concrete rejection reason must map to its own distinct operator message'
 	);
+	const diagnosisSentences = new Set();
 	const remedySentences = new Set();
 	for (const [reason, expected] of Object.entries(expectedRejections)) {
 		const sentences = expected.split('. ').filter(Boolean);
@@ -1105,13 +1106,79 @@ test('Review release renders specific copy for all 20 concrete GitHub rejection 
 			/\b(?:check again|checking again)\.$/,
 			`${reason}: expected explicit next-step guidance`
 		);
+		diagnosisSentences.add(sentences[0]);
 		remedySentences.add(sentences[1]);
 	}
+	assert.equal(
+		diagnosisSentences.size,
+		20,
+		'Every concrete rejection reason must provide its own distinct diagnosis'
+	);
 	assert.equal(
 		remedySentences.size,
 		20,
 		'Every concrete rejection reason must provide its own distinct actionable remedy'
 	);
+
+	// releaseFieldErrorMessage() also preserves 20/20 distinct diagnoses for plugin and theme packages.
+	for (const type of ['plugin', 'theme']) {
+		const fieldFn = Function(
+			'config',
+			'wp',
+			'selectedRelease',
+			'isBranchPaused',
+			'rateLimitMessage',
+			`"use strict";
+			${declaration('releaseFieldErrorMessage')}
+			return releaseFieldErrorMessage;`
+		)(
+			{ type },
+			{
+				i18n: {
+					__: (text) => text,
+					sprintf: (tpl, ...args) => {
+						let i = 0;
+						return tpl.replace(/%(?:\d+\$)?s/g, (match) => {
+							const numbered = /^%(\d+)\$s$/.exec(match);
+							if (numbered) {
+								return String(
+									args[Number(numbered[1]) - 1] ?? ''
+								);
+							}
+							return String(args[i++] ?? '');
+						});
+					},
+				},
+			},
+			{ id: '42', tag: 'v1.2.3', version: '1.2.3' },
+			() => false,
+			() => ''
+		);
+		const fieldMessages = Object.keys(expectedRejections).map((reason) =>
+			fieldFn(reason)
+		);
+		assert.equal(
+			new Set(fieldMessages).size,
+			20,
+			`${type}: releaseFieldErrorMessage() must return 20 distinct messages`
+		);
+		assert.match(
+			fieldFn('package_header_missing'),
+			new RegExp(`missing a required ${type} header`)
+		);
+		assert.match(
+			fieldFn('package_header_invalid'),
+			new RegExp(`has an invalid ${type} header`)
+		);
+		assert.match(
+			fieldFn('package_header_ambiguous'),
+			new RegExp(`multiple or duplicate ${type} headers`)
+		);
+		assert.match(
+			fieldFn('package_archive_size_invalid'),
+			/downloaded release ZIP size does not match the size reported by the release/
+		);
+	}
 	for (const [reason, expected] of Object.entries(expectedRejections)) {
 		const { nodes, dialogs } = createManagedReviewHarness({
 			successful: false,

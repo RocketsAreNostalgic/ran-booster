@@ -1040,6 +1040,233 @@ test('Review release keeps failing closed with the generic failure message on un
 	);
 });
 
+test('Review release renders specific copy for all 20 concrete GitHub rejection reasons and carried provider_failure reasons', async () => {
+	const generic =
+		'Booster could not check the selected release. Use Check now and try again.';
+	const expectedRejections = {
+		digest_missing:
+			'The release ZIP has no published digest. Republish the release ZIP so its digest is available, then check again.',
+		download_digest_mismatch:
+			'The downloaded ZIP does not match the published digest. Verify or re-upload the release ZIP, then check again.',
+		package_asset_missing:
+			'This release has no qualifying ZIP. Attach one qualifying package ZIP to the release, then check again.',
+		package_asset_ambiguous:
+			'This release has multiple qualifying ZIP assets. Remove extra ZIP assets so only one qualifying package ZIP remains, then check again.',
+		package_type_mismatch:
+			'The release ZIP holds the other package type: a theme instead of a plugin, or a plugin instead of a theme. Upload a matching plugin or theme ZIP, then check again.',
+		package_header_missing:
+			'The published package is missing its WordPress version header. Add a valid Version header to the main plugin file or theme style.css, republish the ZIP, then check again.',
+		package_header_invalid:
+			'The published package has an invalid WordPress version header. Fix the Version header format in the main plugin file or theme style.css, republish the ZIP, then check again.',
+		package_header_ambiguous:
+			'The published ZIP contains more than one possible WordPress package header. Keep only one plugin or theme header file in the ZIP, republish it, then check again.',
+		release_version_mismatch:
+			'The release ZIP version does not match the release tag. Align the packaged Version header with the release tag, republish the ZIP, then check again.',
+		release_version_invalid:
+			'The published release tag does not contain a valid package version. Publish the release using a valid version tag, then check again.',
+		package_update_uri_missing:
+			'The published ZIP is missing the required Update URI header. Add the repository’s Update URI header to the main plugin file or theme style.css, republish the ZIP, then check again.',
+		package_update_uri_invalid:
+			'The published ZIP’s Update URI does not match its configured repository. Update the Update URI header to match this repository, republish the ZIP, then check again.',
+		package_compatibility_invalid:
+			'The published release is not compatible with this WordPress site. Adjust the package’s Requires at least or Requires PHP headers, or upgrade this site before checking again.',
+		package_archive_unreadable:
+			'The published release archive could not be inspected. Rebuild and re-upload a valid, readable ZIP asset, then check again.',
+		package_archive_size_invalid:
+			'The published ZIP has an invalid uncompressed size. Repackage the release with a standard ZIP tool so entry sizes are valid, then check again.',
+		package_archive_too_large:
+			'The published ZIP exceeds the maximum allowed size. Remove unnecessary files to shrink the ZIP and re-upload it, then check again.',
+		package_archive_path_unsafe:
+			'The published ZIP contains an unsafe file path. Remove symlinks, absolute paths, or parent-directory segments from the ZIP, re-upload it, then check again.',
+		package_archive_path_duplicate:
+			'The published ZIP contains duplicate file paths. Remove colliding or case-duplicate entries from the ZIP, re-upload it, then check again.',
+		package_archive_root_invalid:
+			'The published ZIP does not have a single top-level package folder. Package all files inside one matching top-level directory, re-upload the ZIP, then check again.',
+		package_archive_entry_limit:
+			'The published ZIP exceeds the maximum allowed number of files. Reduce the file count in the ZIP (for example by excluding development or build files), re-upload it, then check again.',
+	};
+
+	assert.equal(Object.keys(expectedRejections).length, 20);
+	assert.equal(
+		new Set(Object.values(expectedRejections)).size,
+		20,
+		'Every concrete rejection reason must map to its own distinct operator message'
+	);
+	const remedySentences = new Set();
+	for (const [reason, expected] of Object.entries(expectedRejections)) {
+		const sentences = expected.split('. ').filter(Boolean);
+		assert.equal(
+			sentences.length,
+			2,
+			`${reason}: expected diagnosis sentence plus actionable next-step sentence`
+		);
+		assert.match(
+			sentences[1],
+			/\b(?:check again|checking again)\.$/,
+			`${reason}: expected explicit next-step guidance`
+		);
+		remedySentences.add(sentences[1]);
+	}
+	assert.equal(
+		remedySentences.size,
+		20,
+		'Every concrete rejection reason must provide its own distinct actionable remedy'
+	);
+	for (const [reason, expected] of Object.entries(expectedRejections)) {
+		const { nodes, dialogs } = createManagedReviewHarness({
+			successful: false,
+			code: 'unable_to_check',
+			data: { rejection_reason: reason },
+		});
+		await flush();
+		await nodes.get('review').dispatch('click');
+		await flush();
+
+		const paragraphs = descendants(dialogs[0].body)
+			.filter((n) => n.tagName === 'p')
+			.map((n) => n.textContent);
+		assert.ok(
+			paragraphs.includes(expected),
+			`${reason}: expected "${expected}" in ${JSON.stringify(paragraphs)}`
+		);
+		assert.ok(!paragraphs.includes(generic), `${reason}: generic fallback`);
+	}
+
+	for (const [failure, expected] of Object.entries({
+		credential_expired: 'The credential has expired.',
+		permission_denied: 'The credential lacks permission for this request.',
+		http_5xx: 'The Git provider reported an error.',
+	})) {
+		const { nodes, dialogs } = createManagedReviewHarness({
+			successful: false,
+			code: 'unable_to_check',
+			data: { provider_failure: failure },
+		});
+		await flush();
+		await nodes.get('review').dispatch('click');
+		await flush();
+
+		const paragraphs = descendants(dialogs[0].body)
+			.filter((n) => n.tagName === 'p')
+			.map((n) => n.textContent);
+		assert.ok(
+			paragraphs.includes(expected),
+			`${failure}: expected "${expected}" in ${JSON.stringify(paragraphs)}`
+		);
+		assert.ok(
+			!paragraphs.includes(generic),
+			`${failure}: generic fallback`
+		);
+	}
+});
+
+test('Prospective AJAX notices surface carried provider_failure reasons and rate-limit retry times with assertive live announcements', async () => {
+	const retryAt = Math.floor(Date.now() / 1000) + 180;
+	const cases = [
+		{
+			name: 'credential_expired',
+			data: { provider_failure: 'credential_expired' },
+			expected: 'The credential has expired.',
+		},
+		{
+			name: 'permission_denied',
+			data: { provider_failure: 'permission_denied' },
+			expected: 'The credential lacks permission for this request.',
+		},
+		{
+			name: 'rate_limited with retry time',
+			data: {
+				provider_failure: 'rate_limited',
+				rate_limit: { provider: 'GitHub', retry_at: retryAt },
+			},
+			expected: 'GitHub is limiting lookups from this site.',
+		},
+	];
+
+	for (const scenario of cases) {
+		const announcements = [];
+		const contentNode = new FakeNode('div');
+		const noticeNode = new FakeNode('div');
+		noticeNode.hidden = true;
+		noticeNode.querySelector = (selector) =>
+			selector === '[data-ran-booster-ui-notice-content]'
+				? contentNode
+				: null;
+
+		const context = {
+			wp: {
+				i18n: {
+					__: (text) => text,
+					sprintf: (template, ...values) => {
+						let i = 0;
+						return template.replace(/%(?:(\d+)\$)?s/g, (_, idx) =>
+							String(
+								idx !== undefined
+									? values[Number(idx) - 1]
+									: values[i++]
+							)
+						);
+					},
+				},
+			},
+			document: {
+				readyState: 'complete',
+				createElement: (tag) => new FakeNode(tag),
+				querySelectorAll: () => [],
+				addEventListener: () => {},
+			},
+			window: {
+				location: {
+					href: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create',
+					origin: 'https://example.test',
+				},
+				ranBoosterAnnounce(text, politeness) {
+					announcements.push({ text, politeness });
+				},
+			},
+		};
+		context.window.document = context.document;
+		context.window.wp = context.wp;
+		context.globalThis = context;
+		vm.runInNewContext(
+			`${rateLimitSource}
+			const config = { type: 'plugin' };
+			const installErrorNotice = globalThis.__notice;
+			const releaseFieldError = null;
+			const releaseFieldErrorText = null;
+			const releaseFieldActions = null;
+			const releaseSelect = null;
+			const candidates = null;
+			const selectedRelease = null;
+			const isBranchPaused = () => false;
+			const revealReleaseAdvancedDisclosure = () => {};
+			const setHidden = () => {};
+			const appendLookupHint = () => {};
+			const rateLimitMessage = (facts) => window.ranBoosterRateLimit.message(facts);
+			${source.slice(source.indexOf('const providerFailureMessage = '), source.indexOf('const managedInspectionRejectionMessage = '))}
+			${declaration('showInstallErrorNotice')}
+			${declaration('releaseFieldErrorMessage')}
+			${declaration('showCandidateUnavailable')}
+			globalThis.__showCandidateUnavailable = showCandidateUnavailable;`,
+			Object.assign(context, { __notice: noticeNode })
+		);
+
+		context.__showCandidateUnavailable('unable_to_check', scenario.data);
+		assert.equal(noticeNode.hidden, false, scenario.name);
+		const text = contentNode.children.map((n) => n.textContent).join(' ');
+		assert.ok(
+			text.includes(scenario.expected),
+			`${scenario.name}: expected "${scenario.expected}" in "${text}"`
+		);
+		assert.equal(announcements.length, 1, scenario.name);
+		assert.equal(announcements[0].politeness, 'assertive', scenario.name);
+		assert.ok(
+			announcements[0].text.includes(scenario.expected),
+			scenario.name
+		);
+	}
+});
+
 test('one-shot install forwards listed artifact identity, sha256, and listing proof and clears them on restore', async () => {
 	const sha = 'a'.repeat(64);
 	const proof = 'f'.repeat(64);

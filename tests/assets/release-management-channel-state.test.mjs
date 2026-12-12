@@ -39,6 +39,37 @@ function declaration(name) {
 	return source.slice(start, end);
 }
 
+function topLevelDeclaration(name) {
+	const start = source.indexOf(`const ${name} = `);
+	assert.notEqual(start, -1, `The top-level ${name} declaration must exist.`);
+
+	let depth = 0;
+	let end = -1;
+	for (
+		let index = source.indexOf('{', start);
+		index < source.length;
+		index++
+	) {
+		if (source[index] === '{') {
+			depth += 1;
+		} else if (source[index] === '}') {
+			depth -= 1;
+			if (depth === 0) {
+				end = source.indexOf(';', index) + 1;
+				break;
+			}
+		}
+	}
+
+	assert.notEqual(
+		end,
+		-1,
+		`The top-level ${name} declaration must be complete.`
+	);
+
+	return source.slice(start, end);
+}
+
 function deferred() {
 	let resolve;
 	const promise = new Promise((next) => {
@@ -606,6 +637,7 @@ test('a failed check-at-Install names the version, says no files were changed, f
 			'showInstallErrorNotice',
 			'rateLimitMessage',
 			`"use strict";
+			${topLevelDeclaration('providerFailureMessage')}
 			${declaration('releaseFieldErrorMessage')}
 			${declaration('showCandidateUnavailable')}
 			return showCandidateUnavailable;`
@@ -1319,6 +1351,7 @@ test('the Add Releases failure adds the lookup-credential hint only for a retrya
 			let selectedRelease = null, userSelectedReleaseId = '', loadedCandidates = [], loadedCandidatesKey = '', loadedRepositoryKey = '', releaseSelected = true;
 			const setStatus = noop;
 			${declaration('setReleaseSelectBusy')}
+			${topLevelDeclaration('providerFailureMessage')}
 			${earlierDisclosureHelpers.slice(earlierDisclosureHelpers.indexOf('const appendLookupHint ='))}
 			${declaration('showUnavailable')}
 			return showUnavailable;
@@ -2184,6 +2217,7 @@ function createInPlaceRefreshHarness() {
 		};
 		const appendLookupHint = () => {};
 		const rateLimitMessage = () => 'Rate limited.';
+		${topLevelDeclaration('providerFailureMessage')}
 		${declaration('currentRepositoryKey')}
 		${declaration('currentCandidatesKey')}
 		${declaration('setReleaseSelectBusy')}

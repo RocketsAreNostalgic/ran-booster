@@ -1,4 +1,9 @@
 <?php
+/**
+ * Stateless Core reader for prospective release candidate listings.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -173,19 +178,37 @@ final class ProspectiveReleaseCandidateReader {
 				'provider'  => $provider,
 			)
 		);
-		// A rate-limited repository resolution counts as much as a rate-limited listing.
-		$rate_limit = ProviderFailure::from_throwable( $failure )?->rate_limit( $this->providers->metadata()[ $provider ]->label ?? '', time() );
-		if ( null === $rate_limit ) {
-			return ProspectiveReleaseResult::failure( 'unable_to_check' );
-		}
-		// Only an anonymous public lookup that was rate-limited can be helped by a lookup credential.
-		if ( $anonymous ) {
-			AnonymousLookupCooldown::record( $provider, $rate_limit );
-		}
 
-		return ProspectiveReleaseResult::failure( 'unable_to_check', array( 'rate_limit' => $rate_limit ) + ( $anonymous ? array( 'rate_limited_provider' => $provider ) : array() ) );
+		return $this->provider_failure_result( $provider, $failure, $anonymous );
 	}
 
+	/**
+	 * Project a caught provider failure into an unable-to-check result without stripping its closed reason or cooldown metadata.
+	 *
+	 * @internal
+	 */
+	public function provider_failure_result( string $provider, Throwable $failure, bool $anonymous ): ProspectiveReleaseResult {
+		$provider_failure = ProviderFailure::from_throwable( $failure );
+		if ( null === $provider_failure ) {
+			return ProspectiveReleaseResult::failure( 'unable_to_check' );
+		}
+
+		$data = array( 'provider_failure' => $provider_failure->reason );
+		// A rate-limited repository resolution counts as much as a rate-limited listing, inspection, or acquisition.
+		$rate_limit = $provider_failure->rate_limit( $this->providers->metadata()[ $provider ]->label ?? '', time() );
+		if ( null !== $rate_limit ) {
+			// Only an anonymous public lookup that was rate-limited can be helped by a lookup credential.
+			if ( $anonymous ) {
+				AnonymousLookupCooldown::record( $provider, $rate_limit );
+			}
+			$data['rate_limit'] = $rate_limit;
+			if ( $anonymous ) {
+				$data['rate_limited_provider'] = $provider;
+			}
+		}
+
+		return ProspectiveReleaseResult::failure( 'unable_to_check', $data );
+	}
 
 	/** The rate-limit failure for an anonymous lookup while the provider's anonymous limit lasts, else null. */
 	private function cooldown_failure( string $provider ): ?ProspectiveReleaseResult {
@@ -205,6 +228,7 @@ final class ProspectiveReleaseCandidateReader {
 		return ProspectiveReleaseResult::failure(
 			'unable_to_check',
 			array(
+				'provider_failure'      => 'rate_limited',
 				'rate_limit'            => array(
 					'provider' => $this->providers->metadata()[ $provider ]->label ?? '',
 					'retry_at' => $retry_at,

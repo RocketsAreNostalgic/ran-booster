@@ -39,6 +39,258 @@ const switchToReleasesLockReason = () => {
 	);
 };
 
+/**
+ * Closed operator-facing copy for Core-projected ProviderFailure request reasons.
+ *
+ * @param {unknown} reason Closed ProviderFailure reason identifier.
+ * @return {string} Localized operator sentence, or empty string when unrecognized.
+ */
+const providerFailureMessage = (reason) => {
+	if (typeof reason !== 'string' || !reason) {
+		return '';
+	}
+	const __ = (typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
+	switch (reason) {
+		case 'credential_missing':
+			return __(
+				'No credential is saved for this request.',
+				'ran-booster'
+			);
+		case 'credential_store_unavailable':
+			return __(
+				'Booster could not read the saved credential.',
+				'ran-booster'
+			);
+		case 'credential_format_invalid':
+			return __(
+				'The saved credential is not in a format the provider accepts.',
+				'ran-booster'
+			);
+		case 'credential_rejected':
+			return __(
+				'The Git provider rejected the credential.',
+				'ran-booster'
+			);
+		case 'credential_expired':
+			return __('The credential has expired.', 'ran-booster');
+		case 'permission_denied':
+			return __(
+				'The credential lacks permission for this request.',
+				'ran-booster'
+			);
+		case 'rate_limited':
+			return __(
+				'The Git provider rate limit has been reached.',
+				'ran-booster'
+			);
+		case 'rate_limited_secondary':
+			return __(
+				'The Git provider is throttling requests.',
+				'ran-booster'
+			);
+		case 'repository_not_found_or_no_access':
+			return __(
+				'The repository was not found, or the credential cannot access it.',
+				'ran-booster'
+			);
+		case 'repository_not_found':
+			return __('The repository does not exist.', 'ran-booster');
+		case 'ref_not_found':
+			return __(
+				'The requested revision is not available.',
+				'ran-booster'
+			);
+		case 'owner_not_found':
+			return __(
+				'The repository owner could not be found.',
+				'ran-booster'
+			);
+		case 'repository_identity_changed':
+			return __(
+				'The repository changed identity. Review the package source.',
+				'ran-booster'
+			);
+		case 'repository_no_default_branch':
+			return __('The repository has no default branch.', 'ran-booster');
+		case 'http_timeout':
+			return __(
+				'The Git provider took too long to respond.',
+				'ran-booster'
+			);
+		case 'dns_failed':
+			return __(
+				'This site could not look up the Git provider host.',
+				'ran-booster'
+			);
+		case 'tls_failed':
+			return __(
+				'This site could not make a secure connection to the Git provider.',
+				'ran-booster'
+			);
+		case 'blocked_by_site':
+			return __(
+				'This site blocks outbound requests to the Git provider.',
+				'ran-booster'
+			);
+		case 'redirect_blocked':
+			return __(
+				'The Git provider redirected the request somewhere that is not allowed.',
+				'ran-booster'
+			);
+		case 'transport_other':
+			return __('The Git provider could not be reached.', 'ran-booster');
+		case 'http_4xx_other':
+			return __('The Git provider refused the request.', 'ran-booster');
+		case 'http_5xx':
+			return __('The Git provider reported an error.', 'ran-booster');
+		case 'response_invalid':
+			return __(
+				'The Git provider returned an invalid response.',
+				'ran-booster'
+			);
+		case 'response_too_large':
+			return __(
+				'The Git provider returned too much data.',
+				'ran-booster'
+			);
+		case 'site_filesystem_unsupported':
+			return __(
+				'This site’s filesystem method does not support the operation.',
+				'ran-booster'
+			);
+		case 'site_zip_unavailable':
+			return __('This server cannot read ZIP packages.', 'ran-booster');
+		case 'operation_superseded':
+			return __('A newer operation replaced this one.', 'ran-booster');
+		default:
+			return '';
+	}
+};
+
+/**
+ * Closed operator-facing copy for managed release inspection rejections.
+ *
+ * @param {unknown} reason       Closed rejection_reason identifier.
+ * @param {unknown} responseCode Response code for identity-mismatch parity.
+ * @return {string} Localized rejection sentence, or empty string when unrecognized.
+ */
+const managedInspectionRejectionMessage = (reason, responseCode = '') => {
+	const __ = (typeof wp !== 'undefined' && wp?.i18n?.__) || ((text) => text);
+	if (
+		reason === 'repository_identity_changed' ||
+		responseCode === 'provider_repository_changed'
+	) {
+		return __(
+			'The live repository no longer matches the saved repository identity. No files were changed.',
+			'ran-booster'
+		);
+	}
+	switch (reason) {
+		case 'digest_missing':
+			return __(
+				'The release ZIP has no published digest. Republish the release ZIP so its digest is available, then check again.',
+				'ran-booster'
+			);
+		case 'download_digest_mismatch':
+			return __(
+				'The downloaded ZIP does not match the published digest. Verify or re-upload the release ZIP, then check again.',
+				'ran-booster'
+			);
+		case 'package_asset_missing':
+			return __(
+				'This release has no qualifying ZIP. Attach one qualifying package ZIP to the release, then check again.',
+				'ran-booster'
+			);
+		case 'package_asset_ambiguous':
+			return __(
+				'This release has multiple qualifying ZIP assets. Remove extra ZIP assets so only one qualifying package ZIP remains, then check again.',
+				'ran-booster'
+			);
+		case 'package_type_mismatch':
+			return __(
+				'The release ZIP holds the other package type: a theme instead of a plugin, or a plugin instead of a theme. Upload a matching plugin or theme ZIP, then check again.',
+				'ran-booster'
+			);
+		case 'package_header_missing':
+			return __(
+				'The published package is missing its WordPress version header. Add a valid Version header to the main plugin file or theme style.css, republish the ZIP, then check again.',
+				'ran-booster'
+			);
+		case 'package_header_invalid':
+			return __(
+				'The published package has an invalid WordPress version header. Fix the Version header format in the main plugin file or theme style.css, republish the ZIP, then check again.',
+				'ran-booster'
+			);
+		case 'package_header_ambiguous':
+			return __(
+				'The published ZIP contains more than one possible WordPress package header. Keep only one plugin or theme header file in the ZIP, republish it, then check again.',
+				'ran-booster'
+			);
+		case 'release_version_mismatch':
+			return __(
+				'The release ZIP version does not match the release tag. Align the packaged Version header with the release tag, republish the ZIP, then check again.',
+				'ran-booster'
+			);
+		case 'release_version_invalid':
+			return __(
+				'The published release tag does not contain a valid package version. Publish the release using a valid version tag, then check again.',
+				'ran-booster'
+			);
+		case 'package_update_uri_missing':
+			return __(
+				'The published ZIP is missing the required Update URI header. Add the repository’s Update URI header to the main plugin file or theme style.css, republish the ZIP, then check again.',
+				'ran-booster'
+			);
+		case 'package_update_uri_invalid':
+			return __(
+				'The published ZIP’s Update URI does not match its configured repository. Update the Update URI header to match this repository, republish the ZIP, then check again.',
+				'ran-booster'
+			);
+		case 'package_compatibility_invalid':
+			return __(
+				'The published release is not compatible with this WordPress site. Adjust the package’s Requires at least or Requires PHP headers, or upgrade this site before checking again.',
+				'ran-booster'
+			);
+		case 'package_archive_unreadable':
+			return __(
+				'The published release archive could not be inspected. Rebuild and re-upload a valid, readable ZIP asset, then check again.',
+				'ran-booster'
+			);
+		case 'package_archive_size_invalid':
+			return __(
+				'The published ZIP has an invalid uncompressed size. Repackage the release with a standard ZIP tool so entry sizes are valid, then check again.',
+				'ran-booster'
+			);
+		case 'package_archive_too_large':
+			return __(
+				'The published ZIP exceeds the maximum allowed size. Remove unnecessary files to shrink the ZIP and re-upload it, then check again.',
+				'ran-booster'
+			);
+		case 'package_archive_path_unsafe':
+			return __(
+				'The published ZIP contains an unsafe file path. Remove symlinks, absolute paths, or parent-directory segments from the ZIP, re-upload it, then check again.',
+				'ran-booster'
+			);
+		case 'package_archive_path_duplicate':
+			return __(
+				'The published ZIP contains duplicate file paths. Remove colliding or case-duplicate entries from the ZIP, re-upload it, then check again.',
+				'ran-booster'
+			);
+		case 'package_archive_root_invalid':
+			return __(
+				'The published ZIP does not have a single top-level package folder. Package all files inside one matching top-level directory, re-upload the ZIP, then check again.',
+				'ran-booster'
+			);
+		case 'package_archive_entry_limit':
+			return __(
+				'The published ZIP exceeds the maximum allowed number of files. Reduce the file count in the ZIP (for example by excluding development or build files), re-upload it, then check again.',
+				'ran-booster'
+			);
+		default:
+			return '';
+	}
+};
+
 const syncPreviewToggleBadge = (input, checked, saving = false) => {
 	const badge = input
 		?.closest?.('.ran-booster-settings__switch-row')
@@ -1175,45 +1427,22 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 					body.replaceChildren(host);
 					return;
 				}
-				let rejection;
-				if (
-					reason === 'repository_identity_changed' ||
-					response.code === 'provider_repository_changed'
-				) {
-					rejection = __(
-						'The live repository no longer matches the saved repository identity. No files were changed.',
-						'ran-booster'
-					);
-				} else if (reason === 'digest_missing') {
-					rejection = __(
-						'The release ZIP has no published digest.',
-						'ran-booster'
-					);
-				} else if (
-					[
-						'package_asset_missing',
-						'package_asset_ambiguous',
-					].includes(reason)
-				) {
-					rejection = __(
-						'This release has no qualifying ZIP.',
-						'ran-booster'
-					);
-				} else if (
-					[
-						'package_header_missing',
-						'package_header_invalid',
-						'package_header_ambiguous',
-						'release_version_mismatch',
-					].includes(reason)
-				) {
-					rejection = __(
-						'The release ZIP has no matching package version header.',
-						'ran-booster'
-					);
-				}
+				const rejection = managedInspectionRejectionMessage(
+					reason,
+					response.code
+				);
 				if (rejection) {
 					outcome.textContent = rejection;
+					return;
+				}
+				const providerFailureText =
+					response.code === 'unable_to_check'
+						? providerFailureMessage(
+								response.data?.provider_failure
+							)
+						: '';
+				if (providerFailureText) {
+					outcome.textContent = providerFailureText;
 					return;
 				}
 				throw new Error('inspection_failed');
@@ -1480,11 +1709,15 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			if (response.successful === false) {
 				if (response.code === 'unable_to_check') {
 					lookupHint = response.data?.lookup_hint;
+					const providerFailureText = providerFailureMessage(
+						response.data?.provider_failure
+					);
 					failureMessage =
 						lookupHint ||
 						response.data?.rejection_reason === 'rate_limited'
 							? rateLimitMessage(response.data?.rate_limit)
-							: wp.i18n.__(
+							: providerFailureText ||
+								wp.i18n.__(
 									'Booster could not list releases for this package. Try again.',
 									'ran-booster'
 								);
@@ -8199,7 +8432,7 @@ function initializeCreateReleaseWorkflow() {
 		installErrorNotice.hidden = true;
 	};
 
-	const showInstallErrorNotice = (errorMessage) => {
+	const showInstallErrorNotice = (errorMessage, hint = null) => {
 		if (!installErrorNotice) {
 			return;
 		}
@@ -8209,6 +8442,7 @@ function initializeCreateReleaseWorkflow() {
 		if (content) {
 			const p = document.createElement('p');
 			p.textContent = errorMessage;
+			appendLookupHint(p, hint);
 			content.replaceChildren(p);
 		}
 		installErrorNotice.hidden = false;
@@ -8369,6 +8603,12 @@ function initializeCreateReleaseWorkflow() {
 					'ran-booster'
 				);
 				break;
+			case 'download_digest_mismatch':
+				detail = wp.i18n.__(
+					'The downloaded ZIP does not match the published digest.',
+					'ran-booster'
+				);
+				break;
 			case 'package_asset_missing':
 				detail = wp.i18n.__(
 					'It has no installable ZIP asset.',
@@ -8417,6 +8657,72 @@ function initializeCreateReleaseWorkflow() {
 			case 'release_version_mismatch':
 				detail = wp.i18n.__(
 					'The release ZIP version does not match the release tag.',
+					'ran-booster'
+				);
+				break;
+			case 'release_version_invalid':
+				detail = wp.i18n.__(
+					'The published release tag does not contain a valid package version.',
+					'ran-booster'
+				);
+				break;
+			case 'package_update_uri_missing':
+				detail = wp.i18n.__(
+					'The published ZIP is missing the required Update URI header.',
+					'ran-booster'
+				);
+				break;
+			case 'package_update_uri_invalid':
+				detail = wp.i18n.__(
+					'The published ZIP’s Update URI does not match its configured repository.',
+					'ran-booster'
+				);
+				break;
+			case 'package_compatibility_invalid':
+				detail = wp.i18n.__(
+					'The published release is not compatible with this WordPress site.',
+					'ran-booster'
+				);
+				break;
+			case 'package_archive_unreadable':
+				detail = wp.i18n.__(
+					'The published release archive could not be inspected.',
+					'ran-booster'
+				);
+				break;
+			case 'package_archive_size_invalid':
+				detail = wp.i18n.__(
+					'The published ZIP has an invalid uncompressed size.',
+					'ran-booster'
+				);
+				break;
+			case 'package_archive_too_large':
+				detail = wp.i18n.__(
+					'The published ZIP exceeds the maximum allowed size.',
+					'ran-booster'
+				);
+				break;
+			case 'package_archive_path_unsafe':
+				detail = wp.i18n.__(
+					'The published ZIP contains an unsafe file path.',
+					'ran-booster'
+				);
+				break;
+			case 'package_archive_path_duplicate':
+				detail = wp.i18n.__(
+					'The published ZIP contains duplicate file paths.',
+					'ran-booster'
+				);
+				break;
+			case 'package_archive_root_invalid':
+				detail = wp.i18n.__(
+					'The published ZIP does not have a single top-level package folder.',
+					'ran-booster'
+				);
+				break;
+			case 'package_archive_entry_limit':
+				detail = wp.i18n.__(
+					'The published ZIP exceeds the maximum allowed number of files.',
 					'ran-booster'
 				);
 				break;
@@ -8788,7 +9094,13 @@ function initializeCreateReleaseWorkflow() {
 		return response.json();
 	};
 
-	const showUnavailable = (code, hint = null, rateLimit = null, options) => {
+	const showUnavailable = (
+		code,
+		hint = null,
+		rateLimit = null,
+		options,
+		providerFailure = ''
+	) => {
 		const opts = options || {};
 		if (code === 'unsupported_provider') {
 			forceBranchForUnsupportedProvider(false);
@@ -8803,6 +9115,7 @@ function initializeCreateReleaseWorkflow() {
 			'Repository access or the Git provider may be temporarily unavailable.',
 			'ran-booster'
 		);
+		const providerFailureText = providerFailureMessage(providerFailure);
 		if (noRelease && includesPrereleases()) {
 			statusHeading = wp.i18n.__(
 				'No eligible stable release or pre-release found',
@@ -8823,6 +9136,8 @@ function initializeCreateReleaseWorkflow() {
 			);
 		} else if (rateLimit && typeof rateLimit === 'object') {
 			statusMessage = rateLimitMessage(rateLimit);
+		} else if (providerFailureText) {
+			statusMessage = providerFailureText;
 		}
 		selectedRelease = null;
 		userSelectedReleaseId = '';
@@ -8940,8 +9255,13 @@ function initializeCreateReleaseWorkflow() {
 			'The selected release could not be checked. Try again or choose another release.',
 			'ran-booster'
 		);
+		const providerFailureText = providerFailureMessage(
+			data?.provider_failure
+		);
 		if (data?.rate_limit && typeof data.rate_limit === 'object') {
 			noticeText = rateLimitMessage(data.rate_limit);
+		} else if (providerFailureText) {
+			noticeText = providerFailureText;
 		} else if (code === 'source_paused') {
 			noticeText = wp.i18n.__(
 				'Release installs are paused by a site setting.',
@@ -8969,7 +9289,7 @@ function initializeCreateReleaseWorkflow() {
 				'ran-booster'
 			);
 		}
-		showInstallErrorNotice(noticeText);
+		showInstallErrorNotice(noticeText, data?.lookup_hint);
 	};
 
 	const formatCandidateOptionLabel = (
@@ -9134,7 +9454,8 @@ function initializeCreateReleaseWorkflow() {
 					response.code,
 					response.data?.lookup_hint,
 					response.data?.rate_limit,
-					opts
+					opts,
+					response.data?.provider_failure
 				);
 			}
 		} catch {

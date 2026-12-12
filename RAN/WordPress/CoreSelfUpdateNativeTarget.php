@@ -1,9 +1,15 @@
 <?php
+/**
+ * Adapter around Booster Core's own native self-update target handle.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
 namespace RAN\WordPress;
 
+use RAN\Logging\BoosterLogger;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTargetStatus;
 use Throwable;
@@ -24,7 +30,15 @@ final class CoreSelfUpdateNativeTarget implements RepositoryReleaseNativeTarget 
 
 		try {
 			return true === $this->updater->register();
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'Core self-update target registration failed.',
+				$failure,
+				array(
+					'operation' => 'register',
+					'step'      => 'core_self_update_target',
+				)
+			);
 			return false;
 		}
 	}
@@ -36,7 +50,15 @@ final class CoreSelfUpdateNativeTarget implements RepositoryReleaseNativeTarget 
 
 		try {
 			return RepositoryReleaseNativeTargetStatus::from_broker_status( $this->updater->status() );
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'Core self-update target status read failed.',
+				$failure,
+				array(
+					'operation' => 'status',
+					'step'      => 'core_self_update_target',
+				)
+			);
 			return new RepositoryReleaseNativeTargetStatus( false, failure_code: 'github_updater_status_unavailable' );
 		}
 	}
@@ -48,7 +70,15 @@ final class CoreSelfUpdateNativeTarget implements RepositoryReleaseNativeTarget 
 
 		try {
 			return true === $this->updater->refresh();
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'Core self-update target refresh failed.',
+				$failure,
+				array(
+					'operation' => 'refresh',
+					'step'      => 'core_self_update_target',
+				)
+			);
 			return false;
 		}
 	}

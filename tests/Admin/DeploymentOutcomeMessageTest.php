@@ -2,7 +2,7 @@
 /**
  * Unit tests for closed deployment and Activity outcome copy formatting.
  *
- * @package RAN\Booster
+ * @package RAN\Booster\Tests
  */
 
 declare(strict_types=1);
@@ -38,6 +38,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		);
 		$copy  = 'This package is a version-controlled working copy, so the update was blocked; update it through its version-control workflow.';
 		self::assertSame( $copy, DeploymentOutcomeMessage::for_code( 'policy_blocked', wp_json_encode( $facts ) ) );
+		self::assertSame( $copy, DeploymentOutcomeMessage::for_code( 'target_is_working_copy' ) );
 		$generic = DeploymentOutcomeMessage::for_code( 'policy_blocked' );
 		foreach ( array(
 			array( 'branch_refusal' => 'future_reason' ),

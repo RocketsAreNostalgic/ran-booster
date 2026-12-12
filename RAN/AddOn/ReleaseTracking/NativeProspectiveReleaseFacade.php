@@ -31,6 +31,7 @@ use RAN\Package;
 use RAN\PackageSource;
 use RAN\Plugin;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryReference;
@@ -72,15 +73,27 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	 */
 	public const INSPECTION_REJECTION_REASONS = array(
 		'digest_missing',
+		'download_digest_mismatch',
 		'package_asset_missing',
 		'package_asset_ambiguous',
 		'package_header_missing',
 		'package_header_invalid',
 		'package_header_ambiguous',
 		'release_version_mismatch',
+		'release_version_invalid',
 		'package_identity_mismatch',
 		'release_identity_mismatch',
 		'package_type_mismatch',
+		'package_update_uri_missing',
+		'package_update_uri_invalid',
+		'package_compatibility_invalid',
+		'package_archive_too_large',
+		'package_archive_size_invalid',
+		'package_archive_unreadable',
+		'package_archive_entry_limit',
+		'package_archive_path_unsafe',
+		'package_archive_path_duplicate',
+		'package_archive_root_invalid',
 		'connect_folder_mismatch',
 		'installed_update_uri_missing',
 		'installed_update_uri_mismatch',
@@ -92,21 +105,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	 * @internal
 	 * @var list<string>
 	 */
-	public const ONE_SHOT_REJECTION_REASONS = array(
-		...self::INSPECTION_REJECTION_REASONS,
-		'download_digest_mismatch',
-		'package_archive_too_large',
-		'package_archive_size_invalid',
-		'package_archive_unreadable',
-		'package_archive_entry_limit',
-		'package_archive_path_unsafe',
-		'package_archive_path_duplicate',
-		'package_archive_root_invalid',
-		'package_update_uri_missing',
-		'package_update_uri_invalid',
-		'package_compatibility_invalid',
-		'release_version_invalid',
-	);
+	public const ONE_SHOT_REJECTION_REASONS = self::INSPECTION_REJECTION_REASONS;
 
 	private readonly ProspectiveReleaseCandidateReader $candidate_reader;
 	private RepositorySourceGuard $source_guard;
@@ -278,7 +277,15 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		}
 		try {
 			return $this->candidate_reader->read( $type, $repository_request, $channel );
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'prospective release candidate read failed',
+				$failure,
+				array(
+					'operation' => 'list_release_candidates',
+					'step'      => 'prospective_release_list',
+				)
+			);
 			return ProspectiveReleaseResult::failure( 'unable_to_check' );
 		}
 	}
@@ -304,7 +311,16 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		}
 		try {
 			return $this->candidate_reader->read_repository( $type, $provider, $repository, $channel, $credential_id, $expected_repository_id, $public_picker );
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'prospective release candidate read failed',
+				$failure,
+				array(
+					'operation' => 'list_release_candidates',
+					'provider'  => $provider,
+					'step'      => 'prospective_release_list',
+				)
+			);
 			return ProspectiveReleaseResult::failure( 'unable_to_check' );
 		}
 	}
@@ -343,7 +359,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 					'provider'  => $provider,
 				)
 			);
-			return ProspectiveReleaseResult::failure( 'unable_to_check' );
+			return $this->candidate_reader->provider_failure_result( $provider, $failure, PackageRepositoryRequestResolver::anonymous_lookup( $repository_request ) );
 		}
 
 		return $this->run_inspect( $capabilities, $type, $decoded, $release_id, $tag, $channel, true, $connect_identifier, $initial_policy );
@@ -395,6 +411,8 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		?string $connect_identifier = null,
 		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL
 	): ProspectiveReleaseResult {
+		$anonymous = null === $target['credential_id'] || '' === trim( $target['credential_id'] );
+
 		try {
 			$descriptor    = $this->repositories->resolve_repository(
 				$target['provider'],
@@ -405,6 +423,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				$target['public_picker']
 			);
 			$reference     = RepositoryReference::from_descriptor( $descriptor );
+			$anonymous     = ! $reference->private && null === $reference->credential_id;
 			$connect_facts = null;
 			if ( null !== $connect_identifier ) {
 				$precheck = $this->precheck_connect_target(
@@ -506,7 +525,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 					'provider'  => $target['provider'],
 				)
 			);
-			return ProspectiveReleaseResult::failure( 'unable_to_check' );
+			return $this->candidate_reader->provider_failure_result( $target['provider'], $failure, $anonymous );
 		}
 	}
 
@@ -708,7 +727,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 					'provider'  => $target['provider'],
 				)
 			);
-			$result = ProspectiveReleaseResult::failure( 'unable_to_check' );
+			$result = $this->candidate_reader->provider_failure_result( $target['provider'], $failure, ! $descriptor->private && null === $descriptor->credential_id );
 			if ( null !== $expected_identifier ) {
 				$this->record_target_install_activity( $type, $descriptor->provider->value, $expected_identifier, $result );
 			}
@@ -766,7 +785,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 					'provider'  => $target['provider'],
 				)
 			);
-			$result = ProspectiveReleaseResult::failure( 'unable_to_check' );
+			$result = $this->candidate_reader->provider_failure_result( $target['provider'], $failure, ! $repository_reference->private && null === $repository_reference->credential_id );
 			if ( null !== $expected_identifier ) {
 				$this->record_target_install_activity( $type, $descriptor->provider->value, $expected_identifier, $result );
 			}
@@ -816,6 +835,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL,
 		bool $confirm_replace = false
 	): RepositoryDescriptor|ProspectiveReleaseResult {
+		$anonymous = null === $target['credential_id'] || '' === trim( $target['credential_id'] );
 		try {
 			$working_copy = false;
 			$facts        = null;
@@ -866,6 +886,17 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				}
 			}
 		} catch ( Throwable $failure ) {
+			if ( null !== ProviderFailure::from_throwable( $failure ) ) {
+				BoosterLogger::log_provider_failure(
+					'prospective release repository resolution failed',
+					$failure,
+					array(
+						'operation' => 'resolve_repository',
+						'provider'  => $target['provider'],
+					)
+				);
+				return $this->candidate_reader->provider_failure_result( $target['provider'], $failure, $anonymous );
+			}
 			BoosterLogger::log_exception( 'prospective release install failed', $failure, array( 'step' => 'prospective_release_admission' ) );
 			return ProspectiveReleaseResult::failure( 'install_failed' );
 		}

@@ -10,12 +10,14 @@ declare(strict_types=1);
 namespace RAN\Admin\ReleaseManagement;
 
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
+use RAN\Admin\DeploymentOutcomeMessage;
 use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\PackageDisplayProjection;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\PackageStatusProjection;
 use RAN\Admin\ProviderTabLinks;
 use RAN\Deployment\PackageSourceGate;
+use RAN\RepositoryProvider\ProviderFailure;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use Throwable;
 
@@ -2501,7 +2503,17 @@ final class ReleaseManagementDisplay {
 			return;
 		}
 
-		$message_html      = $this->linked_switch_result_html( $code, $successful, $type, $identifier, $reload_url, $provider_code, $credential_id, $links );
+		$message_html = $this->linked_switch_result_html( $code, $successful, $type, $identifier, $reload_url, $provider_code, $credential_id, $links );
+		if ( null === $message_html
+			&& ! $successful
+			&& ( ( in_array( $code, array( 'unable_to_check', 'preflight_unavailable' ), true )
+					&& in_array( $reason, array( 'rate_limited', 'rate_limited_secondary' ), true ) )
+				|| in_array( $code, array( 'rate_limited', 'lookup_rate_limited' ), true ) ) ) {
+			$message_html = ProviderFailure::rate_limit_html( $this->rate_limit_from_detail( $detail ) );
+			if ( 'lookup_rate_limited' === $code ) {
+				$message_html .= ' ' . esc_html__( 'Or choose a dedicated lookup credential in provider settings.', 'ran-booster' );
+			}
+		}
 		$review            = ! $successful && in_array( $code, array( 'installed_but_unmanaged', 'management_state_uncertain', 'installation_cleanup_failed', 'wordpress_uncertain' ), true );
 		$check             = $successful ? null : FeedbackFlash::check_result( $code, $detail );
 		$check_detail_html = null !== $check && '' !== $check[2]
@@ -2760,9 +2772,14 @@ final class ReleaseManagementDisplay {
 			'no_releases' => __( 'No eligible published release is available for the selected track. No package was installed.', 'ran-booster' ),
 			'release_invalid' => __( 'The selected release does not satisfy the selected track requirements. No package was installed.', 'ran-booster' ),
 			'release_changed' => __( 'The release changed after it was inspected. No package was installed. Use Check releases and try again.', 'ran-booster' ),
-			'rate_limited' => __( 'The Git provider rate-limited this lookup. Try again later.', 'ran-booster' ),
+			'rate_limited' => ProviderFailure::rate_limit_message( $this->rate_limit_from_detail( $detail ) ),
+			'lookup_rate_limited' => trim(
+				ProviderFailure::rate_limit_message( $this->rate_limit_from_detail( $detail ) )
+				. ' '
+				. __( 'Or choose a dedicated lookup credential in provider settings.', 'ran-booster' )
+			),
 			'version_comparison_unavailable' => __( 'Booster could not compare the installed version with the published release version. No package was installed.', 'ran-booster' ),
-			'unable_to_check' => __( 'Published releases could not be checked. No package was installed and no package settings were changed.', 'ran-booster' ),
+			'unable_to_check' => $this->unable_to_check_message( $reason, $detail ),
 			default => $successful
 				? __( 'The published release operation completed.', 'ran-booster' )
 				: __( 'The published release operation could not be completed.', 'ran-booster' ),
@@ -2797,25 +2814,47 @@ final class ReleaseManagementDisplay {
 	}
 
 	private function diagnostic_message( string $code, string $reason = '', string $detail = '', ?string $default_message = null ): string {
-		// The release or file name is only a fact the reason may carry. Without it the generic copy stays true.
-		if ( '' === $detail && in_array( $reason, array( 'package_asset_missing', 'package_asset_ambiguous' ), true ) ) {
-			$reason = 'release_incompatible';
-		}
+		$code = $this->normalize_diagnostic_code( $code );
 		if ( 'release_unavailable' === $code ) {
 			return match ( $reason ) {
 				'no_releases' => __( 'No eligible releases were found in this search.', 'ran-booster' ),
 				'digest_missing' => __( 'The release ZIP has no published digest.', 'ran-booster' ),
-				/* translators: %s: release tag, for example v1.2.0. */
-				'package_asset_missing' => sprintf( __( 'Release %s has no .zip package asset.', 'ran-booster' ), $detail ),
-				/* translators: %s: release tag, for example v1.2.0. */
-				'package_asset_ambiguous' => sprintf( __( 'Release %s has more than one .zip package asset.', 'ran-booster' ), $detail ),
+				'package_asset_missing' => '' !== $detail
+					/* translators: %s: release tag, for example v1.2.0. */
+					? sprintf( __( 'Release %s has no .zip package asset.', 'ran-booster' ), $detail )
+					: __( 'The published release has no .zip package asset.', 'ran-booster' ),
+				'package_asset_ambiguous' => '' !== $detail
+					/* translators: %s: release tag, for example v1.2.0. */
+					? sprintf( __( 'Release %s has more than one .zip package asset.', 'ran-booster' ), $detail )
+					: __( 'The published release has more than one .zip package asset.', 'ran-booster' ),
 				'release_incompatible' => __( 'A published release was found, but it does not have exactly one package ZIP, or its header or Update URI does not match.', 'ran-booster' ),
+				'package_type_mismatch' => DeploymentOutcomeMessage::for_code( 'package_type_mismatch' ),
+				'download_digest_mismatch',
+				'package_archive_unreadable',
+				'package_archive_size_invalid',
+				'package_archive_too_large',
+				'package_archive_path_unsafe',
+				'package_archive_path_duplicate',
+				'package_archive_root_invalid',
+				'package_archive_entry_limit',
+				'package_header_missing',
+				'package_header_invalid',
+				'package_header_ambiguous',
+				'package_update_uri_missing',
+				'package_update_uri_invalid',
+				'package_compatibility_invalid',
+				'release_version_mismatch',
+				'release_version_invalid' => $this->diagnostic_message( $reason ),
 				default => __( 'Booster could not confirm an eligible published release for this track.', 'ran-booster' ),
 			};
 		}
 		if ( 'invalid_release_assets' === $code && 'release_identity_mismatch' === $reason && '' !== $detail ) {
 			/* translators: %s: package folder and main file name found in the ZIP, for example example/example.php. */
 			return sprintf( __( 'The ZIP’s folder or main file (%s) does not match this package.', 'ran-booster' ), $detail );
+		}
+		$outcome_code = $this->native_failure_outcome_code( $code );
+		if ( null !== $outcome_code ) {
+			return DeploymentOutcomeMessage::for_code( $outcome_code );
 		}
 
 		return match ( $code ) {
@@ -2825,13 +2864,19 @@ final class ReleaseManagementDisplay {
 			'release_configuration_invalid',
 			'target_registration_failed' => __( 'This package uses retired published-release settings, so Booster could not start its release checker. Return it to Branch, then validate and switch it back to Published releases.', 'ran-booster' ),
 			'release_version_mismatch' => __( 'Release version mismatch — check published releases.', 'ran-booster' ),
-			'release_header_missing' => __( 'The published package is missing its WordPress version header.', 'ran-booster' ),
-			'release_header_invalid' => __( 'The published package has an invalid WordPress version header.', 'ran-booster' ),
-			'release_archive_unreadable' => __( 'The published release archive could not be inspected.', 'ran-booster' ),
+			'release_header_missing',
+			'package_header_missing' => __( 'The published package is missing its WordPress version header.', 'ran-booster' ),
+			'release_header_invalid',
+			'package_header_invalid' => __( 'The published package has an invalid WordPress version header.', 'ran-booster' ),
+			'release_archive_unreadable',
+			'package_archive_unreadable' => __( 'The published release archive could not be inspected.', 'ran-booster' ),
 			'invalid_release_assets' => __( 'The published release assets could not be validated.', 'ran-booster' ),
-			'preflight_unavailable' => 'operation_in_progress' === $reason
-				? __( 'Another deployment is still running or needs attention. No package was installed.', 'ran-booster' )
-				: __( 'Published release validation is temporarily unavailable.', 'ran-booster' ),
+			'preflight_unavailable' => match ( true ) {
+				'operation_in_progress' === $reason => __( 'Another deployment is still running or needs attention. No package was installed.', 'ran-booster' ),
+				in_array( $reason, array( 'rate_limited', 'rate_limited_secondary' ), true ) => ProviderFailure::rate_limit_message( $this->rate_limit_from_detail( $detail ) ),
+				in_array( $reason, ProviderFailure::REQUEST_REASONS, true ) => ( new ProviderFailure( $reason ) )->message(),
+				default => __( 'Published release validation is temporarily unavailable.', 'ran-booster' ),
+			},
 			'release_runtime_unavailable' => __( 'This server cannot currently run the published-release validator.', 'ran-booster' ),
 			'package_update_uri_missing' => __( 'The published ZIP is missing the required Update URI header.', 'ran-booster' ),
 			'package_update_uri_invalid' => __( 'The published ZIP’s Update URI does not match its configured repository.', 'ran-booster' ),
@@ -2842,13 +2887,13 @@ final class ReleaseManagementDisplay {
 			'archive_php_requirement_incompatible' => __( 'The release ZIP requires a different PHP version.', 'ran-booster' ),
 			'archive_wordpress_requirement_incompatible' => __( 'The release ZIP requires a different WordPress version.', 'ran-booster' ),
 			'package_zip_extension_unavailable' => __( 'This server cannot inspect ZIP packages because its ZIP extension is unavailable.', 'ran-booster' ),
-			'package_archive_size_invalid',
-			'package_archive_too_large' => __( 'The published ZIP has an invalid or excessive uncompressed size.', 'ran-booster' ),
-			'package_archive_path_unsafe',
+			'package_archive_size_invalid' => __( 'The published ZIP has an invalid uncompressed size.', 'ran-booster' ),
+			'package_archive_too_large' => __( 'The published ZIP exceeds the maximum allowed size.', 'ran-booster' ),
+			'package_archive_path_unsafe' => __( 'The published ZIP contains an unsafe file path.', 'ran-booster' ),
 			'package_archive_path_duplicate',
-			'package_archive_root_invalid',
-			'package_archive_entry_duplicate',
-			'package_archive_entry_limit' => __( 'The published ZIP has an unsafe or unsupported archive structure.', 'ran-booster' ),
+			'package_archive_entry_duplicate' => __( 'The published ZIP contains duplicate file paths.', 'ran-booster' ),
+			'package_archive_root_invalid' => __( 'The published ZIP does not have a single top-level package folder.', 'ran-booster' ),
+			'package_archive_entry_limit' => __( 'The published ZIP exceeds the maximum allowed number of files.', 'ran-booster' ),
 			'package_header_ambiguous' => __( 'The published ZIP contains more than one possible WordPress package header.', 'ran-booster' ),
 			'release_version_invalid' => __( 'The published release tag does not contain a valid package version.', 'ran-booster' ),
 			// Grouped operator-actionable buckets for the 35 github_updater_* status and registration codes (#1134).
@@ -2895,17 +2940,78 @@ final class ReleaseManagementDisplay {
 		if ( in_array( $code, array( 'release_repository_conflict', 'repository_release_owner_exists', 'release_changed', 'release_selection_changed', 'release_invalid', 'release_older', 'package_already_exists', 'package_type_mismatch' ), true ) ) {
 			return false;
 		}
-		return str_starts_with( $code, 'package_' )
-			|| str_starts_with( $code, 'release_' )
-			|| str_starts_with( $code, 'github_updater_' )
-			|| in_array( $code, array( 'invalid_release_assets', 'preflight_unavailable', 'subdirectory_not_supported', 'target_registration_failed', 'download_digest_mismatch', 'download_size_mismatch', 'archive_php_requirement_incompatible', 'archive_wordpress_requirement_incompatible' ), true );
+		$normalized = $this->normalize_diagnostic_code( $code );
+		return str_starts_with( $normalized, 'package_' )
+			|| str_starts_with( $normalized, 'release_' )
+			|| str_starts_with( $normalized, 'github_updater_' )
+			|| null !== $this->native_failure_outcome_code( $normalized )
+			|| in_array( $normalized, array( 'invalid_release_assets', 'preflight_unavailable', 'subdirectory_not_supported', 'target_registration_failed', 'download_digest_mismatch', 'download_size_mismatch', 'archive_php_requirement_incompatible', 'archive_wordpress_requirement_incompatible' ), true );
+	}
+
+	/**
+	 * Normalize bare native release-updater codes onto their canonical single-source diagnostic keys.
+	 */
+	private function normalize_diagnostic_code( string $code ): string {
+		return match ( $code ) {
+			'installed_file_changed',
+			'installed_file_missing',
+			'installed_file_not_regular',
+			'installed_file_outside_root',
+			'installed_file_symlink',
+			'installed_file_unreadable',
+			'installed_header_ambiguous',
+			'installed_header_invalid',
+			'installed_header_missing',
+			'installed_requirement_incompatible',
+			'installed_update_uri_mismatch' => 'github_updater_' . $code,
+			'archive_header_duplicate' => 'package_header_ambiguous',
+			'archive_update_uri_mismatch' => 'package_update_uri_invalid',
+			'archive_version_mismatch' => 'release_version_mismatch',
+			default => $code,
+		};
+	}
+
+	/**
+	 * Map native release-updater failure codes onto their single-source DeploymentOutcomeMessage buckets.
+	 */
+	private function native_failure_outcome_code( string $code ): ?string {
+		return match ( $code ) {
+			'acquisition_failed',
+			'acquisition_identity_invalid' => 'archive_download_failed',
+			'archive_changed_before_extraction',
+			'binding_fence_lost',
+			'remote_release_changed' => 'deployment_snapshot_changed',
+			'archive_encrypted' => 'archive_encrypted',
+			'archive_entry_limit' => 'archive_entry_limit',
+			'archive_entry_unreadable',
+			'archive_unreadable' => 'archive_zip_invalid',
+			'archive_file_identity_mismatch',
+			'archive_metadata_identity_mismatch',
+			'runtime_package_identity_invalid',
+			'staged_package_identity_invalid' => 'package_identity_mismatch',
+			'archive_header_missing' => 'package_header_missing',
+			'archive_header_unreadable' => 'package_header_unreadable',
+			'archive_path_duplicate' => 'archive_path_collision',
+			'archive_path_unsafe' => 'archive_path_unsafe',
+			'archive_root_mismatch' => 'archive_layout_invalid',
+			'archive_size_limit' => 'archive_expanded_too_large',
+			'archive_target_policy_invalid',
+			'policy_blocked' => 'policy_blocked',
+			'archive_zip_extension_unavailable' => 'deployment_zip_extension_missing',
+			'descriptor_admission_rejected',
+			'outcome_uncertain',
+			'runtime_liveness_lost',
+			'unverified_install_result' => 'restoration_uncertain',
+			'target_is_working_copy' => 'target_is_working_copy',
+			'unverified_pre_download',
+			'unverified_pre_download_result',
+			'unverified_pre_install' => 'worker_stopped',
+			default => null,
+		};
 	}
 
 	private function diagnostic_action( string $code, string $reason = '', string $detail = '' ): string {
-		// Keep the action in step with the message: without the release tag the generic copy is used for both.
-		if ( '' === $detail && in_array( $reason, array( 'package_asset_missing', 'package_asset_ambiguous' ), true ) ) {
-			$reason = 'release_incompatible';
-		}
+		$code = $this->normalize_diagnostic_code( $code );
 		if ( 'release_unavailable' === $code ) {
 			return match ( $reason ) {
 				'digest_missing' => __( 'Publish the release ZIP again so its digest is available, then use Check releases.', 'ran-booster' ),
@@ -2913,6 +3019,23 @@ final class ReleaseManagementDisplay {
 				'package_asset_missing' => __( 'Attach exactly one .zip package to the release, then use Check releases.', 'ran-booster' ),
 				'package_asset_ambiguous' => __( 'Keep exactly one .zip package on the release, then use Check releases.', 'ran-booster' ),
 				'release_incompatible' => __( 'Make sure the release has exactly one package ZIP asset, and that its plugin or theme header and Update URI match this repository. Then use Check releases.', 'ran-booster' ),
+				'package_type_mismatch' => __( 'Attach a plugin ZIP for a plugin repository or a theme ZIP for a theme repository, then use Check releases.', 'ran-booster' ),
+				'download_digest_mismatch',
+				'package_archive_unreadable',
+				'package_archive_size_invalid',
+				'package_archive_too_large',
+				'package_archive_path_unsafe',
+				'package_archive_path_duplicate',
+				'package_archive_root_invalid',
+				'package_archive_entry_limit',
+				'package_header_missing',
+				'package_header_invalid',
+				'package_header_ambiguous',
+				'package_update_uri_missing',
+				'package_update_uri_invalid',
+				'package_compatibility_invalid',
+				'release_version_mismatch',
+				'release_version_invalid' => $this->diagnostic_action( $reason ),
 				default => __( 'Publish a release for the selected Stable or Preview track, make sure it has one package ZIP whose header and Update URI match this repository, then use Check releases.', 'ran-booster' ),
 			};
 		}
@@ -2925,23 +3048,33 @@ final class ReleaseManagementDisplay {
 			'release_repository_conflict',
 			'repository_release_owner_exists' => __( 'Stop managing the other packages in Booster before switching this package to releases. Their files can stay installed.', 'ran-booster' ),
 			'subdirectory_not_supported' => __( 'Return the package to Branch to keep its configured repository subdirectory.', 'ran-booster' ),
-			'package_update_uri_missing',
-			'package_update_uri_invalid' => __( 'Add or update the exact Update URI: https://github.com/owner/repo line in the main plugin file or theme style.css, publish a new ZIP, then recheck.', 'ran-booster' ),
+			'package_update_uri_missing' => __( 'Add the exact Update URI: https://github.com/owner/repo line to the main plugin file or theme style.css, publish a new release ZIP, then use Check releases.', 'ran-booster' ),
+			'package_update_uri_invalid' => __( 'Change the Update URI header in the main plugin file or theme style.css to match this repository (Update URI: https://github.com/owner/repo), publish a new release ZIP, then use Check releases.', 'ran-booster' ),
 			'download_digest_mismatch',
 			'download_size_mismatch' => __( 'Check the uploaded ZIP on the release, then use Check releases to get a fresh offer.', 'ran-booster' ),
 			'archive_php_requirement_incompatible',
 			'archive_wordpress_requirement_incompatible',
 			'package_compatibility_missing',
 			'package_compatibility_invalid' => __( 'Publish a package whose WordPress and PHP compatibility headers include this site, or choose a compatible release track.', 'ran-booster' ),
-			'release_version_mismatch',
-			'release_version_invalid' => __( 'Make the release tag and packaged WordPress Version header describe the same valid version, then publish a corrected ZIP.', 'ran-booster' ),
+			'release_version_mismatch' => __( 'Align the packaged WordPress Version header with the release tag, publish a corrected ZIP, then use Check releases.', 'ran-booster' ),
+			'release_version_invalid' => __( 'Publish the release under a valid version tag (for example v1.2.0) with a matching packaged Version header, then use Check releases.', 'ran-booster' ),
+			'package_archive_unreadable',
+			'release_archive_unreadable' => __( 'Rebuild and upload a valid, readable release .zip asset, then use Check releases.', 'ran-booster' ),
+			'package_archive_size_invalid' => __( 'Repackage and upload the release ZIP with a standard ZIP tool so every entry reports a valid uncompressed size, then use Check releases.', 'ran-booster' ),
+			'package_archive_too_large' => __( 'Reduce the release ZIP size by removing unneeded files so it fits within the allowed limit, re-upload the asset, then use Check releases.', 'ran-booster' ),
+			'package_archive_path_unsafe' => __( 'Rebuild the release ZIP without symlinks, absolute paths, or parent-directory segments (..), re-upload the asset, then use Check releases.', 'ran-booster' ),
+			'package_archive_path_duplicate',
+			'package_archive_entry_duplicate' => __( 'Rebuild the release ZIP without duplicate or case-colliding file paths, re-upload the asset, then use Check releases.', 'ran-booster' ),
+			'package_archive_root_invalid' => __( 'Repackage the release ZIP so all package files live inside a single matching top-level directory, re-upload the asset, then use Check releases.', 'ran-booster' ),
+			'package_archive_entry_limit' => __( 'Reduce the number of files packaged in the release ZIP (for example by excluding development or build files), re-upload the asset, then use Check releases.', 'ran-booster' ),
 			'release_header_missing',
-			'release_header_invalid',
-			'package_header_missing',
-			'package_header_invalid',
-			'package_header_ambiguous' => __( 'Correct the plugin or theme header in the distributable ZIP, publish a new release asset, then recheck.', 'ran-booster' ),
+			'release_header_invalid' => __( 'Correct the plugin or theme header in the distributable ZIP, publish a new release asset, then recheck.', 'ran-booster' ),
+			'package_header_missing' => __( 'Add a valid WordPress Version header to the main plugin file or theme style.css in the distributable ZIP, publish a new release asset, then use Check releases.', 'ran-booster' ),
+			'package_header_invalid' => __( 'Fix the malformed WordPress Version header in the main plugin file or theme style.css, publish a new release ZIP, then use Check releases.', 'ran-booster' ),
+			'package_header_ambiguous' => __( 'Remove duplicate plugin or theme headers so the distributable ZIP declares only one WordPress package header, publish a new release asset, then use Check releases.', 'ran-booster' ),
 			'release_runtime_unavailable',
-			'package_zip_extension_unavailable' => __( 'Enable the PHP ZIP extension and confirm temporary-file storage is writable on this server, then retry.', 'ran-booster' ),
+			'package_zip_extension_unavailable',
+			'archive_zip_extension_unavailable' => __( 'Enable the PHP ZIP extension and confirm temporary-file storage is writable on this server, then retry.', 'ran-booster' ),
 			'release_configuration_invalid',
 			'target_registration_failed' => __( 'Return the package to Branch, verify its repository settings, then validate and switch it back to Published releases.', 'ran-booster' ),
 			'github_updater_installed_header_missing' => __( 'Check that the main plugin file or theme style.css declares a valid Plugin Name or Theme Name, Version and Update URI header, deploy the corrected package, then run Check now.', 'ran-booster' ),
@@ -2979,11 +3112,51 @@ final class ReleaseManagementDisplay {
 			'github_updater_runtime_handoff_invalid',
 			'github_updater_protocol_conflict_inactive',
 			'github_updater_status_unavailable' => __( 'No package-level fix applies here. Review Published release runtime and protocol conflicts in Documentation and Troubleshooting → Installation.', 'ran-booster' ),
+			'descriptor_admission_rejected',
+			'outcome_uncertain',
+			'runtime_liveness_lost',
+			'unverified_install_result' => __( 'Inspect the installed plugin or theme version and activation state on Plugins or Themes and review Activity before allowing another update. If it still needs attention, open Troubleshooting with the error code below.', 'ran-booster' ),
 			'preflight_unavailable' => 'operation_in_progress' === $reason
 				? __( 'Wait for the running deployment to finish or resolve it before switching this package to releases.', 'ran-booster' )
 				: __( 'Review the release, repository access and packaged WordPress headers, then retry. If it still fails, open Troubleshooting with the error code below.', 'ran-booster' ),
 			default => __( 'Review the release, repository access and packaged WordPress headers, then retry. If it still fails, open Troubleshooting with the error code below.', 'ran-booster' ),
 		};
+	}
+
+	private function unable_to_check_message( string $reason, string $detail ): string {
+		if ( in_array( $reason, array( 'rate_limited', 'rate_limited_secondary' ), true ) ) {
+			return ProviderFailure::rate_limit_message( $this->rate_limit_from_detail( $detail ) );
+		}
+		if ( in_array( $reason, ProviderFailure::REQUEST_REASONS, true ) ) {
+			return ( new ProviderFailure( $reason ) )->message();
+		}
+
+		return __( 'Published releases could not be checked. No package was installed and no package settings were changed.', 'ran-booster' );
+	}
+
+	/**
+	 * Parse a bounded PRG detail payload (`<retry_at>`, `<retry_at>:<provider>`, or `:<provider>`) back into rate-limit facts.
+	 *
+	 * @return array{provider:string,retry_at:int|null}|null
+	 */
+	private function rate_limit_from_detail( string $detail ): ?array {
+		if ( '' === $detail ) {
+			return null;
+		}
+		if ( 1 === preg_match( '/\A([1-9][0-9]{0,14})(?::(.*))?\z/D', $detail, $matches ) ) {
+			return array(
+				'provider' => $matches[2] ?? '',
+				'retry_at' => (int) $matches[1],
+			);
+		}
+		if ( str_starts_with( $detail, ':' ) ) {
+			return array(
+				'provider' => substr( $detail, 1 ),
+				'retry_at' => null,
+			);
+		}
+
+		return null;
 	}
 
 	private function refreshed_result_message( ?ReleaseTrackingStatus $status ): string {
@@ -3038,17 +3211,19 @@ final class ReleaseManagementDisplay {
 
 	/** Map a release diagnostic code to its matching Documentation anchor. */
 	private function diagnostic_docs_anchor( string $code ): string {
-		return match ( $code ) {
+		return match ( $this->normalize_diagnostic_code( $code ) ) {
 			'github_updater_activation_boundary_missed',
 			'github_updater_runtime_environment_invalid',
 			'github_updater_runtime_selection_inactive',
 			'github_updater_runtime_load_failed',
 			'github_updater_runtime_handoff_invalid',
 			'github_updater_protocol_conflict_inactive',
-			'github_updater_status_unavailable' => 'ran-booster-release-runtime',
+			'github_updater_status_unavailable',
+			'runtime_liveness_lost' => 'ran-booster-release-runtime',
 			'github_updater_installed_requirement_incompatible',
 			'release_runtime_unavailable',
 			'package_zip_extension_unavailable',
+			'archive_zip_extension_unavailable',
 			'archive_php_requirement_incompatible',
 			'archive_wordpress_requirement_incompatible' => 'ran-booster-requirements',
 			'github_updater_installed_file_invalid',
@@ -3122,7 +3297,7 @@ final class ReleaseManagementDisplay {
 
 	/** A status failure whose condition the package's own eligibility check already states, in its own sentence. */
 	private function eligibility_explains_failure( ReleaseTrackingStatus $status ): bool {
-		return match ( $status->failure_code() ) {
+		return match ( $this->normalize_diagnostic_code( $status->failure_code() ) ) {
 			'github_updater_installed_header_missing' => 'missing_update_uri' === $status->eligibility()->code(),
 			'github_updater_installed_update_uri_mismatch' => 'mismatched_update_uri' === $status->eligibility()->code(),
 			default => false,

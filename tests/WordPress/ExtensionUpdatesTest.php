@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for ExtensionUpdates registration, descriptor admission, offer suppression, and logging.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -6,6 +11,8 @@ namespace RAN\Tests\WordPress;
 
 use PHPUnit\Framework\TestCase;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use RAN\Logging\BoosterLogger;
+use RAN\Logging\TemporaryDebugCapture;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\Admin\BoosterNoticeScope;
 use RAN\WordPress\ExtensionUpdates;
@@ -162,6 +169,105 @@ final class ExtensionUpdatesTest extends TestCase {
 		$sibling = array( 'other/other.php' => $offer );
 		self::assertSame( $sibling, $this->read_offers( $sibling + array( 'example/example.php' => $offer ) ) );
 		self::assertSame( array( 'example/example.php' ), $checked );
+	}
+
+	#[RunInSeparateProcess]
+	public function test_throwing_register_admits_and_suppress_callbacks_log_secret_free_diagnostics(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
+			define( 'WP_PLUGIN_DIR', '/tmp/wp-plugins' );
+		}
+		$GLOBALS['ran_booster_extension_update_filters'] = array();
+
+		$directory = sys_get_temp_dir() . '/ran-extension-updates-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$capture = new TemporaryDebugCapture( $directory . '/secrets.json' );
+		$capture->start();
+		BoosterLogger::configure_capture( $capture );
+		try {
+			// 1. Throwing in register() logs and suppresses the extension offer.
+			$register_updates = new ExtensionUpdates(
+				new ManagedReleaseUpdaterRegistrar( new \stdClass() ),
+				static function ( string $plugin ): bool {
+					unset( $plugin );
+					throw new \RuntimeException( 'ghp_secret_register_extension_1234567890' );
+				},
+				fn (): array => array( $this->extension( 'Active' ) )
+			);
+			$register_updates->register();
+
+			// 2. Throwing in admits() logs and returns false.
+			$runtime = new class() {
+				public mixed $admission = null;
+
+				public function with_descriptor_admission( callable $admission ): object {
+					$this->admission = $admission;
+					return new class() {
+						public function plugin( mixed ...$arguments ): object {
+							unset( $arguments );
+							return new class() {
+								public function register(): bool {
+									return true;
+								}
+							};
+						}
+					};
+				}
+			};
+
+			$state          = new class() {
+				public bool $throw_in_admits = false;
+			};
+			$admits_updates = new ExtensionUpdates(
+				new ManagedReleaseUpdaterRegistrar( $runtime ),
+				static function ( string $plugin ) use ( $state ): bool {
+					unset( $plugin );
+					if ( $state->throw_in_admits ) {
+						throw new \RuntimeException( 'ghp_secret_admits_extension_1234567890' );
+					}
+					return false;
+				},
+				fn (): array => array( $this->extension( 'Active' ) )
+			);
+			$admits_updates->register();
+			$state->throw_in_admits = true;
+			self::assertFalse( ( $runtime->admission )( $this->descriptor() ) );
+
+			// 3. Throwing in suppress() ownership check logs and suppresses the offer.
+			$ineligible               = $this->extension( 'Active' );
+			$ineligible['plugin']     = 'ineligible/ineligible.php';
+			$ineligible['compatible'] = false;
+			$suppress_updates         = new ExtensionUpdates(
+				new ManagedReleaseUpdaterRegistrar( new \stdClass() ),
+				static function ( string $plugin ): bool {
+					unset( $plugin );
+					throw new \RuntimeException( 'ghp_secret_suppress_extension_1234567890' );
+				},
+				static fn (): array => array( $ineligible )
+			);
+			$suppress_updates->register();
+			self::assertSame( array(), $this->read_offers( array( 'ineligible/ineligible.php' => (object) array( 'new_version' => '1.2.4' ) ) ) );
+
+			$lines = array_column( $capture->snapshot()['entries'], 'line' );
+			self::assertCount( 3, $lines );
+			self::assertStringContainsString( '"operation":"register_extension_updates"', $lines[0] );
+			self::assertStringContainsString( '"operation":"admit_extension_update"', $lines[1] );
+			self::assertStringContainsString( '"operation":"check_extension_ownership"', $lines[2] );
+			foreach ( $lines as $line ) {
+				self::assertStringContainsString( '"step":"extension_updates"', $line );
+				self::assertStringContainsString( '"exception_class":"RuntimeException"', $line );
+				self::assertStringNotContainsString( 'ghp_secret_', $line );
+			}
+		} finally {
+			BoosterLogger::configure_capture( null );
+			foreach ( (array) glob( $directory . '/*' ) as $file ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+				unlink( (string) $file );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+			rmdir( $directory );
+		}
 	}
 
 	/**

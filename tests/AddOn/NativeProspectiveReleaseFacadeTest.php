@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for NativeProspectiveReleaseFacade and ProspectiveReleaseCandidateReader.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -796,11 +801,17 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			self::assertFalse( $result->successful(), $name );
 			self::assertSame( 'unable_to_check', $result->code(), $name );
 			if ( false === $delay ) {
-				self::assertSame( array(), $result->data(), $name );
+				self::assertSame(
+					null === $failure ? array() : array( 'provider_failure' => $failure->reason ),
+					$result->data(),
+					$name
+				);
 				continue;
 			}
 			$data = $result->data();
-			self::assertSame( array( 'rate_limit', 'rate_limited_provider' ), array_keys( $data ), $name );
+			self::assertInstanceOf( ProviderFailure::class, $failure, $name );
+			self::assertSame( array( 'provider_failure', 'rate_limit', 'rate_limited_provider' ), array_keys( $data ), $name );
+			self::assertSame( $failure->reason, $data['provider_failure'], $name );
 			self::assertSame( 'gh', $data['rate_limited_provider'], $name );
 			self::assertSame( 'Prospective provider', $data['rate_limit']['provider'], $name );
 			if ( null === $delay ) {
@@ -809,6 +820,173 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			}
 			self::assertGreaterThanOrEqual( $before + $delay, $data['rate_limit']['retry_at'], $name );
 			self::assertLessThanOrEqual( $after + $delay, $data['rate_limit']['retry_at'], $name );
+		}
+	}
+
+	public function test_candidate_reader_preserves_every_carried_provider_failure_reason(): void {
+		$reasons = array(
+			'credential_rejected',
+			'credential_expired',
+			'permission_denied',
+			'repository_not_found_or_no_access',
+			'http_timeout',
+			'dns_failed',
+			'tls_failed',
+			'blocked_by_site',
+			'site_filesystem_unsupported',
+		);
+
+		foreach ( $reasons as $reason ) {
+			$provider = new ProspectiveRepositoryProvider(
+				candidate_list: new RepositoryReleaseReadUnavailable( 'provider-error', 0, null, new ProviderFailure( $reason ) )
+			);
+			$facade   = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $provider );
+			$result   = $facade->list_candidates( 'plugin', $this->repository_request(), 'stable', 'valid-nonce' );
+
+			self::assertFalse( $result->successful(), $reason );
+			self::assertSame( 'unable_to_check', $result->code(), $reason );
+			self::assertSame( array( 'provider_failure' => $reason ), $result->data(), $reason );
+		}
+	}
+
+	public function test_prospective_facade_preserves_carried_provider_failure_and_rate_limit_across_inspect_and_install(): void {
+		$GLOBALS['ran_booster_cooldown_transients'] = array();
+		try {
+			// 1. run_inspect() preserves non-rate-limit ProviderFailure reasons.
+			$inspect_provider = new ProspectiveRepositoryProvider(
+				inspection: new RepositoryReleaseReadUnavailable( 'provider-error', 0, null, new ProviderFailure( 'site_filesystem_unsupported' ) )
+			);
+			$inspect_facade   = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $inspect_provider );
+			$inspect_result   = $inspect_facade->inspect( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+			self::assertSame( 'unable_to_check', $inspect_result->code() );
+			self::assertSame( array( 'provider_failure' => 'site_filesystem_unsupported' ), $inspect_result->data() );
+
+			// 2. run_inspect() preserves rate_limited cooldown metadata and records anonymous cooldown.
+			$rate_provider = new ProspectiveRepositoryProvider(
+				inspection: new RepositoryReleaseReadUnavailable( 'provider-error', 0, null, new ProviderFailure( 'rate_limited', 429, 300 ) )
+			);
+			$rate_facade   = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $rate_provider );
+			$rate_result   = $rate_facade->inspect( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+			self::assertSame( 'unable_to_check', $rate_result->code() );
+			self::assertSame( 'rate_limited', $rate_result->data()['provider_failure'] ?? null );
+			self::assertSame( 'gh', $rate_result->data()['rate_limited_provider'] ?? null );
+			self::assertSame( 'Prospective provider', $rate_result->data()['rate_limit']['provider'] ?? null );
+			self::assertIsInt( $rate_result->data()['rate_limit']['retry_at'] ?? null );
+			self::assertSame(
+				$rate_result->data()['rate_limit']['retry_at'],
+				$GLOBALS['ran_booster_cooldown_transients']['ran_booster_anonymous_cooldown_gh']['value'] ?? null
+			);
+
+			// 3. inspect() decode_request() failure path preserves derived HTTP ProviderFailure reason.
+			$decode_result = $inspect_facade->inspect(
+				'plugin',
+				array(
+					'provider'   => 'gh',
+					'repository' => array( 'not-a-string' ),
+				),
+				'42',
+				'v1.2.3',
+				'stable',
+				'valid-nonce'
+			);
+			self::assertSame( 'unable_to_check', $decode_result->code() );
+			self::assertSame( array(), $decode_result->data() );
+
+			// 4. run_install() preserves carried ProviderFailure (including rate_limited cooldown metadata).
+			ProspectiveRepositoryProvider::$acquisition = new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 180 ) );
+			$install_facade                             = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor() );
+			$install_result                             = $install_facade->install(
+				'plugin',
+				$this->repository_request(),
+				'42',
+				'v1.2.3',
+				self::FINGERPRINT,
+				'stable',
+				'valid-nonce'
+			);
+			self::assertSame( 'unable_to_check', $install_result->code() );
+			self::assertSame( 'rate_limited', $install_result->data()['provider_failure'] ?? null );
+			self::assertSame( 'gh', $install_result->data()['rate_limited_provider'] ?? null );
+			self::assertIsInt( $install_result->data()['rate_limit']['retry_at'] ?? null );
+
+			ProspectiveRepositoryProvider::$acquisition = new ProviderRequestFailed( new ProviderFailure( 'credential_expired' ) );
+			$expired_result                             = $install_facade->install(
+				'plugin',
+				$this->repository_request(),
+				'42',
+				'v1.2.3',
+				self::FINGERPRINT,
+				'stable',
+				'valid-nonce'
+			);
+			self::assertSame( 'unable_to_check', $expired_result->code() );
+			self::assertSame( array( 'provider_failure' => 'credential_expired' ), $expired_result->data() );
+
+			// 5. Repository resolution during install() and install_one_shot() preserves closed ProviderFailure and rate-limit metadata.
+			ProspectiveRepositoryProvider::$acquisition = null;
+			$rate_resolve_facade                        = $this->facade(
+				new ProspectivePluginRepository(),
+				new ProspectiveExecutor(),
+				provider: new ProspectiveRepositoryProvider( resolve_failure: new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 240 ) ) )
+			);
+			$resolve_rate_result                        = $rate_resolve_facade->install(
+				'plugin',
+				$this->repository_request(),
+				'42',
+				'v1.2.3',
+				self::FINGERPRINT,
+				'stable',
+				'valid-nonce'
+			);
+			self::assertSame( 'unable_to_check', $resolve_rate_result->code() );
+			self::assertSame( 'rate_limited', $resolve_rate_result->data()['provider_failure'] ?? null );
+			self::assertSame( 'gh', $resolve_rate_result->data()['rate_limited_provider'] ?? null );
+			self::assertIsInt( $resolve_rate_result->data()['rate_limit']['retry_at'] ?? null );
+
+			$expired_resolve_facade = $this->facade(
+				new ProspectivePluginRepository(),
+				new ProspectiveExecutor(),
+				provider: new ProspectiveRepositoryProvider( resolve_failure: new ProviderRequestFailed( new ProviderFailure( 'credential_expired' ) ) )
+			);
+			$resolve_expired_result = $expired_resolve_facade->install(
+				'plugin',
+				$this->repository_request(),
+				'42',
+				'v1.2.3',
+				self::FINGERPRINT,
+				'stable',
+				'valid-nonce'
+			);
+			self::assertSame( 'unable_to_check', $resolve_expired_result->code() );
+			self::assertSame( array( 'provider_failure' => 'credential_expired' ), $resolve_expired_result->data() );
+		} finally {
+			unset( $GLOBALS['ran_booster_cooldown_transients'] );
+		}
+	}
+
+	public function test_candidate_list_catches_log_unexpected_throwables_without_leaking_secrets(): void {
+		$secret   = 'ghp_secret_listing_token_1234567890';
+		$provider = new ProspectiveRepositoryProvider( candidate_list: new RuntimeException( 'upstream failed with ' . $secret ) );
+		$facade   = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $provider );
+
+		$browser_result = $facade->list_candidates( 'plugin', $this->repository_request(), 'stable', 'valid-nonce' );
+		$repo_result    = $facade->list_candidates_for_repository( 'plugin', 'gh', 'owner/example', 'stable' );
+
+		self::assertSame( 'unable_to_check', $browser_result->code() );
+		self::assertSame( 'unable_to_check', $repo_result->code() );
+		$lines  = $this->captured_log_lines();
+		$logged = array_values(
+			array_filter(
+				$lines,
+				static fn ( string $line ): bool => str_contains( $line, 'release candidate read failed' )
+			)
+		);
+		self::assertCount( 2, $logged );
+		foreach ( $logged as $line ) {
+			self::assertStringContainsString( '"operation":"list_release_candidates"', $line );
+			self::assertStringContainsString( '"provider":"gh"', $line );
+			self::assertStringContainsString( '"exception_class":"RuntimeException"', $line );
+			self::assertStringNotContainsString( $secret, $line );
 		}
 	}
 
@@ -829,6 +1007,7 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			self::assertSame( 'unable_to_check', $second->code() );
 			self::assertSame(
 				array(
+					'provider_failure'      => 'rate_limited',
 					'rate_limit'            => array(
 						'provider' => 'Prospective provider',
 						'retry_at' => $retry_at,
@@ -1384,14 +1563,26 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			array( 'release_invalid', RepositoryReleaseInspectionRejected::invalid_release(), array() ),
 			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible(), array() ),
 			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'digest_missing' ), array( 'rejection_reason' => 'digest_missing' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'download_digest_mismatch' ), array( 'rejection_reason' => 'download_digest_mismatch' ) ),
 			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_asset_missing' ), array( 'rejection_reason' => 'package_asset_missing' ) ),
 			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_asset_ambiguous' ), array( 'rejection_reason' => 'package_asset_ambiguous' ) ),
 			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_header_missing' ), array( 'rejection_reason' => 'package_header_missing' ) ),
 			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_header_invalid' ), array( 'rejection_reason' => 'package_header_invalid' ) ),
 			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_header_ambiguous' ), array( 'rejection_reason' => 'package_header_ambiguous' ) ),
 			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'release_version_mismatch' ), array( 'rejection_reason' => 'release_version_mismatch' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'release_version_invalid' ), array( 'rejection_reason' => 'release_version_invalid' ) ),
 			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_identity_mismatch' ), array( 'rejection_reason' => 'package_identity_mismatch' ) ),
 			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'release_identity_mismatch' ), array( 'rejection_reason' => 'release_identity_mismatch' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_update_uri_missing' ), array( 'rejection_reason' => 'package_update_uri_missing' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_update_uri_invalid' ), array( 'rejection_reason' => 'package_update_uri_invalid' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_compatibility_invalid' ), array( 'rejection_reason' => 'package_compatibility_invalid' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_archive_too_large' ), array( 'rejection_reason' => 'package_archive_too_large' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_archive_size_invalid' ), array( 'rejection_reason' => 'package_archive_size_invalid' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_archive_unreadable' ), array( 'rejection_reason' => 'package_archive_unreadable' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_archive_entry_limit' ), array( 'rejection_reason' => 'package_archive_entry_limit' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_archive_path_unsafe' ), array( 'rejection_reason' => 'package_archive_path_unsafe' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_archive_path_duplicate' ), array( 'rejection_reason' => 'package_archive_path_duplicate' ) ),
+			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'package_archive_root_invalid' ), array( 'rejection_reason' => 'package_archive_root_invalid' ) ),
 			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'future_reason' ), array() ),
 			array( 'release_invalid', RepositoryReleaseInspectionRejected::incompatible( 'digest_missing_remote_suffix' ), array() ),
 			array( 'unable_to_check', new RuntimeException( 'provider-secret-message' ), array() ),

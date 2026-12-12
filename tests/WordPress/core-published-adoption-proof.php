@@ -200,7 +200,8 @@ return static function ( CoreContainer $container, string $type, string $identif
 						$assert( array() === $wire->reads && 'unable_to_check' === $repeat['code'] && ! $repeat['successful'] && ( $repeat['data']['lookup_hint'] ?? null ) === $hint, 'The anonymous cooldown did not skip the provider.' );
 						delete_site_transient( 'ran_booster_anonymous_cooldown_gh' );
 					} else {
-						$assert( array() === $data, 'A service failure inherited the rate-limit hint.' );
+						$assert( ! isset( $data['rate_limit'], $data['rate_limited_provider'], $data['lookup_hint'] ) && false === get_site_transient( 'ran_booster_anonymous_cooldown_gh' ), 'A service failure inherited a rate-limit hint or cooldown.' );
+						$assert( array( 'provider_failure' => 'http_5xx' ) === $data, 'A service failure lost its closed failure reason.' );
 					}
 					continue;
 				}

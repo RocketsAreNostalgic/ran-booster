@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace RAN\WordPress;
 
 use Closure;
+use RAN\Logging\BoosterLogger;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
 use RAN\Storage\AtomicStorage;
 use Throwable;
@@ -94,7 +95,15 @@ final class CoreSelfUpdateCheck {
 				return $this->finish( $claim, 'skipped', 'native_discovery_disabled' );
 			}
 			( $this->update_plugins )();
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'Core self-update check orchestration failed.',
+				$failure,
+				array(
+					'operation' => 'core_self_update_check',
+					'step'      => 'core_self_update_orchestration',
+				)
+			);
 			return $this->finish( $claim, 'failed', 'orchestration_failed' );
 		} finally {
 			remove_action( 'ran_wp_release_updater_check_started_v1', $begin, PHP_INT_MAX );

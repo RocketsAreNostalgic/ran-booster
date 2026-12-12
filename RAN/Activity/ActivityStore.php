@@ -1088,6 +1088,211 @@ final class ActivityStore {
 	}
 
 	/**
+	 * Batch read exact-context check summaries in two bounded queries per chunk of 50 targets.
+	 *
+	 * @param list<array{subject_type:string,subject_identity:string,adoption_token:string,context:string,purpose:string}> $targets
+	 * @return array{available:bool,summaries:list<array{available:bool,latest:?Record,observation:?Record}>}
+	 */
+	public function summaries( array $targets ): array {
+		if ( array() === $targets ) {
+			return array(
+				'available' => true,
+				'summaries' => array(),
+			);
+		}
+		if ( 1 === count( $targets ) ) {
+			$only = $this->summary(
+				$targets[0]['subject_type'],
+				$targets[0]['subject_identity'],
+				$targets[0]['adoption_token'],
+				$targets[0]['context'],
+				$targets[0]['purpose']
+			);
+
+			return array(
+				'available' => $only['available'],
+				'summaries' => array( $only ),
+			);
+		}
+		$unavailable_entry = array(
+			'available'   => false,
+			'latest'      => null,
+			'observation' => null,
+		);
+		$unavailable       = array(
+			'available' => false,
+			'summaries' => array_fill( 0, count( $targets ), $unavailable_entry ),
+		);
+		if ( ! $this->available() ) {
+			return $unavailable;
+		}
+		$keys      = array();
+		$summaries = array();
+		foreach ( $targets as $index => $target ) {
+			if ( self::ADDON_REPORT_PURPOSE === $target['purpose'] || ! in_array( $target['purpose'], self::PURPOSES, true ) ) {
+				return $unavailable;
+			}
+			try {
+				AdoptionIdentity::parse( $target['adoption_token'] );
+			} catch ( InvalidArgumentException ) {
+				return $unavailable;
+			}
+			$keys[ $index ]      = hash( 'sha256', $target['subject_type'] . "\0" . $target['subject_identity'] . "\0" . $target['adoption_token'] . "\0" . $target['context'] );
+			$summaries[ $index ] = array(
+				'available'   => true,
+				'latest'      => null,
+				'observation' => null,
+			);
+		}
+
+		$all_available = true;
+		foreach ( array_chunk( array_keys( $targets ), 50 ) as $chunk ) {
+			$chunk_keys     = array();
+			$chunk_purposes = array();
+			foreach ( $chunk as $index ) {
+				$chunk_keys[ $keys[ $index ] ]                   = true;
+				$chunk_purposes[ $targets[ $index ]['purpose'] ] = true;
+			}
+			$unique_keys     = array_keys( $chunk_keys );
+			$unique_purposes = array_keys( $chunk_purposes );
+			$key_holders     = implode( ',', array_fill( 0, count( $unique_keys ), '%s' ) );
+			$purpose_holders = implode( ',', array_fill( 0, count( $unique_purposes ), 'CAST(%s AS BINARY)' ) );
+			$where           = $this->prepare(
+				"context_key IN ($key_holders) AND CAST(purpose AS BINARY) IN ($purpose_holders)",
+				...$unique_keys,
+				...$unique_purposes
+			);
+			$latest          = null === $where ? null : $this->rows( "SELECT * FROM {$this->table} WHERE id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY context_key, purpose ORDER BY status = 'skipped', id DESC) AS rn FROM {$this->table} WHERE $where) AS ranked WHERE rn = 1)" );
+			$observed        = null === $where || null === $latest ? null : $this->rows( "SELECT * FROM {$this->table} WHERE id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY context_key, purpose ORDER BY id DESC) AS rn FROM {$this->table} WHERE $where AND effect <> 'none') AS ranked WHERE rn = 1)" );
+			if ( null === $latest || null === $observed ) {
+				$all_available = false;
+				foreach ( $chunk as $index ) {
+					$summaries[ $index ] = $unavailable_entry;
+				}
+				continue;
+			}
+			foreach ( array(
+				'latest'      => $latest,
+				'observation' => $observed,
+			) as $field => $rows ) {
+				foreach ( $rows as $row ) {
+					foreach ( $chunk as $index ) {
+						$target = $targets[ $index ];
+						if ( null === $summaries[ $index ][ $field ]
+							&& ( $row['context_key'] ?? null ) === $keys[ $index ]
+							&& ( $row['subject_type'] ?? null ) === $target['subject_type']
+							&& ( $row['subject_identity'] ?? null ) === $target['subject_identity']
+							&& ( $row['adoption_token'] ?? null ) === $target['adoption_token']
+							&& ( $row['context'] ?? null ) === $target['context']
+							&& ( $row['purpose'] ?? null ) === $target['purpose'] ) {
+							$summaries[ $index ][ $field ] = $row;
+						}
+					}
+				}
+			}
+		}
+
+		return array(
+			'available' => $all_available,
+			'summaries' => array_values( $summaries ),
+		);
+	}
+
+	/**
+	 * Batch passive display read across settings revisions in one bounded query per chunk of 50 targets.
+	 *
+	 * @param list<array{subject_type:string,subject_identity:string,adoption_token:string,purpose:string}> $targets
+	 * @return array{available:bool,results:list<array{available:bool,record:?Record}>}
+	 */
+	public function latest_for_adoptions( array $targets, bool $established_only = false ): array {
+		if ( array() === $targets ) {
+			return array(
+				'available' => true,
+				'results'   => array(),
+			);
+		}
+		if ( 1 === count( $targets ) ) {
+			$only = $this->latest_for_adoption(
+				$targets[0]['subject_type'],
+				$targets[0]['subject_identity'],
+				$targets[0]['adoption_token'],
+				$targets[0]['purpose'],
+				$established_only
+			);
+
+			return array(
+				'available' => $only['available'],
+				'results'   => array( $only ),
+			);
+		}
+		$unavailable_entry = array(
+			'available' => false,
+			'record'    => null,
+		);
+		$unavailable       = array(
+			'available' => false,
+			'results'   => array_fill( 0, count( $targets ), $unavailable_entry ),
+		);
+		if ( ! $this->available() ) {
+			return $unavailable;
+		}
+		foreach ( $targets as $target ) {
+			if ( self::ADDON_REPORT_PURPOSE === $target['purpose'] || ! in_array( $target['purpose'], self::PURPOSES, true ) ) {
+				return $unavailable;
+			}
+		}
+		$results       = array_fill(
+			0,
+			count( $targets ),
+			array(
+				'available' => true,
+				'record'    => null,
+			)
+		);
+		$all_available = true;
+		foreach ( array_chunk( array_keys( $targets ), 50 ) as $chunk ) {
+			$clauses = array();
+			foreach ( $chunk as $index ) {
+				$target    = $targets[ $index ];
+				$clauses[] = $this->prepare(
+					'(CAST(subject_type AS BINARY) = CAST(%s AS BINARY) AND subject_identity = %s AND adoption_token = %s AND CAST(purpose AS BINARY) = CAST(%s AS BINARY))',
+					$target['subject_type'],
+					$target['subject_identity'],
+					$target['adoption_token'],
+					$target['purpose']
+				);
+			}
+			$rows = in_array( null, $clauses, true )
+				? null
+				: $this->rows( "SELECT * FROM {$this->table} WHERE id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY subject_type, subject_identity, adoption_token, purpose ORDER BY id DESC) AS rn FROM {$this->table} WHERE (" . implode( ' OR ', $clauses ) . ')' . ( $established_only ? " AND effect <> 'none'" : '' ) . ') AS ranked WHERE rn = 1)' );
+			if ( null === $rows ) {
+				$all_available = false;
+				foreach ( $chunk as $index ) {
+					$results[ $index ] = $unavailable_entry;
+				}
+				continue;
+			}
+			foreach ( $rows as $row ) {
+				foreach ( $chunk as $index ) {
+					$target = $targets[ $index ];
+					if ( null === $results[ $index ]['record']
+						&& ( $row['subject_type'] ?? null ) === $target['subject_type']
+						&& ( $row['subject_identity'] ?? null ) === $target['subject_identity']
+						&& ( $row['adoption_token'] ?? null ) === $target['adoption_token']
+						&& ( $row['purpose'] ?? null ) === $target['purpose'] ) {
+						$results[ $index ]['record'] = $row;
+					}
+				}
+			}
+		}
+
+		return array(
+			'available' => $all_available,
+			'results'   => array_values( $results ),
+		);
+	}
+
+	/**
 	 * The one reading of each managed package's update state for its current adoption: an unresolved
 	 * deployment or a running deployment older than STUCK_RUNNING_SECONDS needs review; otherwise the
 	 * newest decisive outcome by completion time decides failed or clear. Unavailable storage is never

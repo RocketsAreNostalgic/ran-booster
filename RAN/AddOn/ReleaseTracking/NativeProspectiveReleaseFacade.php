@@ -52,6 +52,7 @@ use RAN\Theme;
 use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\ManagedReleaseConfiguration;
+use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
@@ -1410,10 +1411,18 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		int $user_id
 	): bool {
 		if ( 'plugin' === $type && $package instanceof Plugin ) {
-			return $this->plugins->adopt_release( $package, $configuration, $user_id )->is_successful();
+			$adopted = $this->plugins->adopt_release( $package, $configuration, $user_id )->is_successful();
+			if ( $adopted ) {
+				ManagedReleaseTargetRegistrar::invalidate_cached_offers( 'plugin' );
+			}
+			return $adopted;
 		}
 		if ( 'theme' === $type && $package instanceof Theme ) {
-			return $this->themes->adopt_release( $package, $configuration, $user_id )->is_successful();
+			$adopted = $this->themes->adopt_release( $package, $configuration, $user_id )->is_successful();
+			if ( $adopted ) {
+				ManagedReleaseTargetRegistrar::invalidate_cached_offers( 'theme' );
+			}
+			return $adopted;
 		}
 
 		return false;

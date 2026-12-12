@@ -15,6 +15,7 @@ use RAN\PackageOperation;
 use RAN\Runtime\RuntimeSupport;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
 use Throwable;
 
@@ -145,6 +146,7 @@ final readonly class PackageRemovalService {
 					$this->clear_observations( $type, $identifier, $token );
 				}
 			)->require_success();
+			ManagedReleaseTargetRegistrar::invalidate_cached_offers( $type );
 			return $folder_absent;
 		} finally {
 			if ( ! $this->updater_lock->release( $lock_token ) ) {
@@ -180,6 +182,7 @@ final readonly class PackageRemovalService {
 				$this->clear_observations( $type, $identifier, $token );
 			}
 		)->require_success();
+		ManagedReleaseTargetRegistrar::invalidate_cached_offers( $type );
 	}
 
 	private function clear_observations( string $type, string $identifier, string $token ): void {
@@ -337,6 +340,7 @@ final readonly class PackageRemovalService {
 			? $this->plugins->disable_plugin_for_removal( $package )
 			: $this->themes->disable_theme_for_removal( $package );
 		$result->require_success();
+		ManagedReleaseTargetRegistrar::invalidate_cached_offers( $package instanceof \RAN\Plugin ? 'plugin' : 'theme' );
 	}
 
 	private function deletion_blocker( string $type, string $identifier ): ?string {
@@ -385,6 +389,7 @@ final readonly class PackageRemovalService {
 				$this->clear_observations( $type, $identifier, $token );
 			}
 		)->require_success();
+		ManagedReleaseTargetRegistrar::invalidate_cached_offers( $type );
 	}
 
 

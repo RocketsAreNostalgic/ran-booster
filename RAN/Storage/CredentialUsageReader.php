@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN\Storage;
 
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RuntimeException;
 
 /**
@@ -183,7 +184,7 @@ final class CredentialUsageReader {
 		}
 
 		try {
-			return AtomicStorage::serializable_transaction(
+			$updated = AtomicStorage::serializable_transaction(
 				$database,
 				function () use ( $database, $update_query, $count_query ): int {
 					$updated = $database->query( $update_query );
@@ -211,6 +212,12 @@ final class CredentialUsageReader {
 					return true;
 				}
 			);
+			if ( $updated > 0 ) {
+				ManagedReleaseTargetRegistrar::invalidate_cached_offers( 'plugin' );
+				ManagedReleaseTargetRegistrar::invalidate_cached_offers( 'theme' );
+			}
+
+			return $updated;
 		} catch ( \Throwable $failure ) {
 			if ( $failure instanceof RuntimeException ) {
 				throw $failure;

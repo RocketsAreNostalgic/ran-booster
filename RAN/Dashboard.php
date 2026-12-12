@@ -51,6 +51,8 @@ use Throwable;
 use WP_Error;
 
 /**
+ * Renders Core WordPress admin screens and coordinates request-scoped admin feedback state.
+ *
  * @phpstan-import-type BranchCheckOutcome from RepositoryBranchCheckEvidenceStore
  * @phpstan-import-type PackageProviderSettings from ProviderSettingsPresenter
  */
@@ -173,7 +175,9 @@ class Dashboard {
 		private ?\RAN\RepositoryProvider\ProviderRegistry $providers = null,
 		private ?\RAN\Admin\WebhookManagement\WebhookReadiness $webhook_readiness = null,
 		private ?\RAN\Admin\ReleaseManagement\ReleaseManagementControls $release_management = null,
-		?\RAN\Admin\RepositoryPickerController $repository_picker = null
+		?\RAN\Admin\RepositoryPickerController $repository_picker = null,
+		?DeploymentAdminPresenter $deployment_admin = null,
+		?PackageAdminController $package_admin = null
 	) {
 		$this->overview_activity   = $activity;
 		$this->general_preferences = $general_preferences;
@@ -191,7 +195,7 @@ class Dashboard {
 
 		$this->provider_documentation = $provider_documentation;
 		$this->deployment_attempts    = $deployment_attempts;
-		$this->deployment_admin       = new DeploymentAdminPresenter(
+		$this->deployment_admin       = $deployment_admin ?? new DeploymentAdminPresenter(
 			attempts: $deployment_attempts,
 			plugins: $plugins,
 			themes: $themes,
@@ -200,7 +204,7 @@ class Dashboard {
 		);
 
 		// The registry names the provider in result notices this controller shows; repositories capture verified re-adopt targets before unlink.
-		$this->package_admin = new PackageAdminController( $package_operations, plugins: $plugins, themes: $themes, providers: $providers, deployments: $this->deployment_admin, removals: $this->removals, repository_picker: $repository_picker );
+		$this->package_admin = $package_admin ?? new PackageAdminController( $package_operations, plugins: $plugins, themes: $themes, providers: $providers, deployments: $this->deployment_admin, removals: $this->removals, repository_picker: $repository_picker );
 		$this->plugin_pages  = PackagePagePresenter::plugin();
 		$this->theme_pages   = PackagePagePresenter::theme();
 

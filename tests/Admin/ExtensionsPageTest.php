@@ -84,7 +84,7 @@ final class ExtensionsPageTest extends TestCase {
 			),
 			array_diff_key( $GLOBALS['ran_booster_extensions_page_submenus'][0], array( 'callback' => true ) )
 		);
-		self::assertSame( 'get_index', $GLOBALS['ran_booster_extensions_page_submenus'][0]['callback'][1] );
+		self::assertSame( 'get_index', ( $GLOBALS['ran_booster_extensions_page_submenus'][0]['callback'] )() );
 		self::assertSame( '', $GLOBALS['ran_booster_extensions_page_menus'][0]['callback'] );
 		self::assertSame(
 			array(
@@ -96,7 +96,7 @@ final class ExtensionsPageTest extends TestCase {
 			),
 			array_diff_key( $GLOBALS['ran_booster_extensions_page_submenus'][5], array( 'callback' => true ) )
 		);
-		self::assertSame( 'get_transporter', $GLOBALS['ran_booster_extensions_page_submenus'][5]['callback'][1] );
+		self::assertSame( 'get_transporter', ( $GLOBALS['ran_booster_extensions_page_submenus'][5]['callback'] )() );
 		self::assertSame(
 			array(
 				'parent_slug' => 'ran-booster',
@@ -164,7 +164,9 @@ final class ExtensionsPageTest extends TestCase {
 					$submenu['menu_title'],
 					$submenu['capability'],
 					$submenu['menu_slug'],
-					$submenu['callback'][1] ?? null,
+					is_array( $submenu['callback'] )
+						? ( $submenu['callback'][1] ?? null )
+						: ( is_callable( $submenu['callback'] ) ? ( $submenu['callback'] )() : null ),
 				),
 				$GLOBALS['ran_booster_extensions_page_submenus']
 			)
@@ -908,13 +910,27 @@ final class ExtensionsPageTest extends TestCase {
 		$container->bind(
 			'RAN\\Dashboard',
 			new class() {
-				public function get_index(): void {}
-				public function get_transporter(): void {}
-				public function get_settings(): void {}
-				public function get_plugins_create(): void {}
-				public function get_plugins(): void {}
-				public function get_themes_create(): void {}
-				public function get_themes(): void {}
+				public function get_index(): string {
+					return 'get_index';
+				}
+				public function get_transporter(): string {
+					return 'get_transporter';
+				}
+				public function get_settings(): string {
+					return 'get_settings';
+				}
+				public function get_plugins_create(): string {
+					return 'get_plugins_create';
+				}
+				public function get_plugins(): string {
+					return 'get_plugins';
+				}
+				public function get_themes_create(): string {
+					return 'get_themes_create';
+				}
+				public function get_themes(): string {
+					return 'get_themes';
+				}
 				/** @param list<array<string, mixed>> $extensions */
 				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassAfterLastUsed -- The get_extensions override preserves the View contract; the included extensions.php template reads both parameters as local variables.
 				public function get_extensions( array $extensions, string $plugins_url ): void {

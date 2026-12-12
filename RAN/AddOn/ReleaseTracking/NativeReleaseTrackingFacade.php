@@ -951,6 +951,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 						$token
 					);
 					if ( $changed ) {
+						ManagedReleaseTargetRegistrar::invalidate_cached_offers( $type );
 						try {
 							( $this->invalidate_native )( $type, $identifier );
 						// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed channel change is authoritative; cache cleanup is best effort.
@@ -1058,6 +1059,9 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 				$saved    = 'plugin' === $type
 					? $this->plugins->set_plugin_deployment_policies( array( $snapshot ), DeploymentPolicy::MANUAL )
 					: $this->themes->set_theme_deployment_policies( array( $snapshot ), DeploymentPolicy::MANUAL );
+				if ( $saved['changed'] > 0 ) {
+					ManagedReleaseTargetRegistrar::invalidate_cached_offers( $type );
+				}
 				if ( $saved['changed'] > 0 && ReleaseRecheck::would_reset( $package->get_source(), $previous_policy, DeploymentPolicy::MANUAL ) ) {
 					try {
 						( $this->invalidate_native )( $type, $identifier );

@@ -8,7 +8,8 @@
  * validation, strict WordPress plugin header and Composer floor checks, and authoritative
  * manifest / bootstrap-reachable PHP API requirement verification).
  *
- * Standalone CLI tool: runs without WordPress or Composer dev dependencies.
+ * Standalone CLI tool: runs without WordPress or Composer dev dependencies; uses Composer 2's
+ * bundled Composer\Semver implementation when evaluating require.php constraints.
  */
 
 declare(strict_types=1);
@@ -16,6 +17,7 @@ declare(strict_types=1);
 namespace RAN\Tooling;
 
 use JsonException;
+use Phar;
 use RAN\PackageArtifactLimit;
 use RAN\UpdaterSupport\V1\ArchiveSafety;
 use RAN\UpdaterSupport\V1\WordPressHeaders;
@@ -49,6 +51,8 @@ final class ListedExtensionVerifier {
 		'Update URI'        => 'Update URI',
 		'Requires Plugins'  => 'Requires Plugins',
 	);
+
+	private static bool $composer_semver_loaded = false;
 
 	/**
 	 * Run the CLI verifier from argv and return an exit status code (0 pass, 1 fail, 2 usage).
@@ -296,21 +300,26 @@ final class ListedExtensionVerifier {
 	/**
 	 * Classify whether a failed HTTPS download attempt is transient and eligible for retry.
 	 *
-	 * Retries only transport errors, HTTP 429, and HTTP 5xx responses; never retries
-	 * byte-limit aborts or deterministic client errors (e.g. 403/404).
+	 * Never retries byte-limit aborts or deterministic HTTP 4xx client errors (except 408/429),
+	 * even when cURL also reports a transfer error (e.g. truncated 403/404 response body).
+	 * Retries transport errors, HTTP 408/429, and HTTP 5xx responses.
 	 */
-	public static function is_retryable_download_failure( bool $exec_ok, int $status, bool $exceeded_byte_limit ): bool {
+	public static function is_retryable_download_failure( bool $exec_ok, int $status, bool $exceeded_byte_limit, int $curl_errno = 0 ): bool {
 		if ( $exceeded_byte_limit ) {
 			return false;
 		}
+		if ( $status >= 400 && $status < 500 && 408 !== $status && 429 !== $status ) {
+			return false;
+		}
 
-		return ! $exec_ok || 429 === $status || ( $status >= 500 && $status <= 599 );
+		return ! $exec_ok || 0 !== $curl_errno || 408 === $status || 429 === $status || ( $status >= 500 && $status <= 599 );
 	}
 
 	/**
-	 * Evaluate whether a normalized `X.Y.Z` version satisfies a strict Composer version constraint.
+	 * Evaluate whether a normalized `X.Y.Z` version satisfies a Composer version constraint
+	 * using Composer's own `Composer\Semver\Semver::satisfies()` implementation.
 	 *
-	 * @throws RuntimeException When the version or constraint syntax is invalid or unsupported.
+	 * @throws RuntimeException When the version or constraint syntax is invalid or Composer\Semver is unavailable.
 	 */
 	public static function satisfies_composer_version_constraint( string $version, string $constraint ): bool {
 		$normalized_version = self::normalize_floor_version( $version, 'Target PHP' );
@@ -319,22 +328,26 @@ final class ListedExtensionVerifier {
 			throw new RuntimeException( 'Composer version constraint must be non-empty.' );
 		}
 
-		$or_branches = preg_split( '/\s*\|\|?\s*/', $trimmed );
-		if ( ! is_array( $or_branches ) || array() === $or_branches ) {
-			throw new RuntimeException( "Malformed Composer version constraint: '{$constraint}'." );
+		self::ensure_composer_semver_loaded();
+		$callable = array( 'Composer\\Semver\\Semver', 'satisfies' );
+		if ( ! is_callable( $callable ) ) {
+			throw new RuntimeException( 'Composer\\Semver\\Semver::satisfies() is not callable.' );
 		}
 
-		foreach ( $or_branches as $branch ) {
-			$branch = trim( $branch );
-			if ( '' === $branch ) {
-				throw new RuntimeException( "Malformed Composer version constraint (empty OR branch): '{$constraint}'." );
-			}
-			if ( self::satisfies_composer_and_branch( $normalized_version, $branch, $constraint ) ) {
-				return true;
-			}
+		try {
+			$satisfied = $callable( $normalized_version, $trimmed );
+		} catch ( Throwable $exception ) {
+			throw new RuntimeException(
+				"Malformed Composer version constraint '{$constraint}': {$exception->getMessage()}",
+				0,
+				$exception
+			);
+		}
+		if ( ! is_bool( $satisfied ) ) {
+			throw new RuntimeException( "Composer\\Semver\\Semver::satisfies() returned a non-boolean result for '{$constraint}'." );
 		}
 
-		return false;
+		return $satisfied;
 	}
 
 	/**
@@ -940,74 +953,158 @@ final class ListedExtensionVerifier {
 		$reachable_apis = array();
 		$errors         = array();
 
-		/** @var array<string, array{path: string, short_name: string, namespace: string, imports: array<string, string>, constants: array<string, int>, methods: array<string, list<array{id: int|null, text: string}>>}> $classes */
+		/** @var array<string, array{path: string, short_name: string, namespace: string, imports: array<string, string>, function_imports: array<string, string>, constants: array<string, int>, methods: array<string, list<array{id: int|null, text: string}>>}> $classes */
 		$classes = array();
+		/** @var array<string, array{path: string, namespace: string, imports: array<string, string>, function_imports: array<string, string>, constants: array<string, int>, tokens: list<array{id: int|null, text: string}>}> $functions */
+		$functions = array();
+		/** @var array<string, list<array{id: int|null, text: string}>> $tokens_by_path */
+		$tokens_by_path = array();
+
 		foreach ( $php_files as $path => $source ) {
+			$needs_tokens = ( str_contains( $source, 'RAN_BOOSTER_' ) && str_contains( $source, '_API_VERSION' ) )
+				|| str_contains( $source, 'class ' )
+				|| str_contains( $source, 'function' )
+				|| $path === $plugin_basename;
+			if ( ! $needs_tokens ) {
+				continue;
+			}
+			$tokens                  = self::significant_tokens( $source );
+			$tokens_by_path[ $path ] = $tokens;
 			if ( str_contains( $source, 'RAN_BOOSTER_' ) && str_contains( $source, '_API_VERSION' ) ) {
-				$tokens      = self::significant_tokens( $source );
 				$file_checks = self::extract_api_checks_from_tokens( $tokens, self::extract_integer_constants( $tokens ) );
 				foreach ( $file_checks['conflicts'] as $conflict ) {
 					$errors[] = "Extension {$id} ({$path}): {$conflict}";
 				}
 				self::merge_api_map( $all_apis, $errors, $id, $path, $file_checks['apis'] );
 			}
-			foreach ( self::extract_class_definitions( $path, $source ) as $fqcn_lower => $class_def ) {
+			foreach ( self::extract_class_definitions( $path, $tokens ) as $fqcn_lower => $class_def ) {
 				$classes[ $fqcn_lower ] = $class_def;
+			}
+			foreach ( self::extract_function_definitions( $path, $tokens ) as $fqfn_lower => $function_def ) {
+				$functions[ $fqfn_lower ] = $function_def;
 			}
 		}
 
-		// Seed reachability strictly from the plugin main file and static relative requires.
-		$work_queue    = array();
+		// Seed reachability strictly from the plugin main file, static relative requires, named functions, and class methods.
+		/** @var list<string> $file_queue */
+		$file_queue = isset( $php_files[ $plugin_basename ] ) ? array( $plugin_basename ) : array();
+		/** @var list<string> $function_queue */
+		$function_queue = array();
+		/** @var list<array{0: string, 1: string}> $method_queue */
+		$method_queue = array();
+		/** @var array<string, bool> $visited_files */
 		$visited_files = array();
-		$file_queue    = isset( $php_files[ $plugin_basename ] ) ? array( $plugin_basename ) : array();
-		while ( array() !== $file_queue ) {
-			$current_path = array_shift( $file_queue );
-			if ( isset( $visited_files[ $current_path ] ) || ! isset( $php_files[ $current_path ] ) ) {
-				continue;
-			}
-			$visited_files[ $current_path ] = true;
+		/** @var array<string, bool> $visited_functions */
+		$visited_functions = array();
+		/** @var array<string, bool> $visited_methods */
+		$visited_methods = array();
 
-			$tokens           = self::significant_tokens( $php_files[ $current_path ] );
-			$namespace_prefix = self::extract_namespace( $tokens );
-			$imports          = self::extract_use_imports( $tokens );
-			$top_level        = self::extract_top_level_tokens( $tokens );
-			$top_checks       = self::extract_api_checks_from_tokens( $top_level, self::extract_integer_constants( $top_level ) );
-			foreach ( $top_checks['conflicts'] as $conflict ) {
-				$errors[] = "Extension {$id} ({$current_path}): {$conflict}";
+		$process_executable = static function (
+			string $source_path,
+			array $executable,
+			string $namespace_prefix,
+			array $imports,
+			array $function_imports,
+			array $constants,
+			?string $self_fqcn = null,
+			?string $self_short = null
+		) use (
+			$id,
+			$php_files,
+			$functions,
+			&$reachable_apis,
+			&$errors,
+			&$file_queue,
+			&$function_queue,
+			&$method_queue,
+			&$visited_files,
+			&$visited_functions,
+			&$visited_methods
+		): void {
+			/** @var list<array{id: int|null, text: string}> $executable */
+			/** @var array<string, string> $imports */
+			/** @var array<string, string> $function_imports */
+			/** @var array<string, int> $constants */
+			$checks = self::extract_api_checks_from_tokens( $executable, $constants );
+			foreach ( $checks['conflicts'] as $conflict ) {
+				$errors[] = "Extension {$id} ({$source_path}): {$conflict}";
 			}
-			self::merge_api_map( $reachable_apis, $errors, $id, $current_path, $top_checks['apis'] );
+			self::merge_api_map( $reachable_apis, $errors, $id, $source_path, $checks['apis'] );
 
-			foreach ( self::extract_called_methods( $top_level, $namespace_prefix, $imports ) as $call ) {
-				$work_queue[] = $call;
+			foreach ( self::extract_called_methods( $executable, $namespace_prefix, $imports, $self_fqcn, $self_short ) as $call ) {
+				if ( ! isset( $visited_methods[ $call[0] . '::' . $call[1] ] ) ) {
+					$method_queue[] = $call;
+				}
 			}
-			foreach ( self::extract_static_dir_requires( $top_level, dirname( $current_path ) ) as $required_path ) {
+			foreach ( self::extract_called_functions( $executable, $namespace_prefix, $imports, $function_imports, $functions ) as $fn_call ) {
+				if ( ! isset( $visited_functions[ $fn_call ] ) ) {
+					$function_queue[] = $fn_call;
+				}
+			}
+			foreach ( self::extract_static_dir_requires( $executable, dirname( $source_path ) ) as $required_path ) {
 				if ( isset( $php_files[ $required_path ] ) && ! isset( $visited_files[ $required_path ] ) ) {
 					$file_queue[] = $required_path;
 				}
 			}
-		}
+		};
 
-		$visited_methods = array();
-		while ( array() !== $work_queue ) {
-			list( $fqcn_lower, $method_lower ) = array_shift( $work_queue );
-			$visit_key                         = $fqcn_lower . '::' . $method_lower;
-			if ( isset( $visited_methods[ $visit_key ] ) || ! isset( $classes[ $fqcn_lower ]['methods'][ $method_lower ] ) ) {
-				continue;
-			}
-			$visited_methods[ $visit_key ] = true;
-
-			$class_def     = $classes[ $fqcn_lower ];
-			$method_tokens = $class_def['methods'][ $method_lower ];
-			$checks        = self::extract_api_checks_from_tokens( $method_tokens, $class_def['constants'] );
-			foreach ( $checks['conflicts'] as $conflict ) {
-				$errors[] = "Extension {$id} ({$class_def['path']}): {$conflict}";
-			}
-			self::merge_api_map( $reachable_apis, $errors, $id, $class_def['path'], $checks['apis'] );
-
-			foreach ( self::extract_called_methods( $method_tokens, $class_def['namespace'], $class_def['imports'], $fqcn_lower, $class_def['short_name'] ) as $call ) {
-				if ( ! isset( $visited_methods[ $call[0] . '::' . $call[1] ] ) ) {
-					$work_queue[] = $call;
+		while ( array() !== $file_queue || array() !== $function_queue || array() !== $method_queue ) {
+			while ( array() !== $file_queue ) {
+				$current_path = array_shift( $file_queue );
+				if ( isset( $visited_files[ $current_path ] ) || ! isset( $php_files[ $current_path ] ) ) {
+					continue;
 				}
+				$visited_files[ $current_path ] = true;
+
+				$tokens     = $tokens_by_path[ $current_path ] ?? self::significant_tokens( $php_files[ $current_path ] );
+				$executable = self::extract_executable_tokens( $tokens, true );
+				$process_executable(
+					$current_path,
+					$executable,
+					self::extract_namespace( $tokens ),
+					self::extract_use_imports( $tokens ),
+					self::extract_use_function_imports( $tokens ),
+					self::extract_integer_constants( $executable )
+				);
+			}
+
+			while ( array() !== $function_queue ) {
+				$fqfn_lower = array_shift( $function_queue );
+				if ( isset( $visited_functions[ $fqfn_lower ] ) || ! isset( $functions[ $fqfn_lower ] ) ) {
+					continue;
+				}
+				$visited_functions[ $fqfn_lower ] = true;
+
+				$function_def = $functions[ $fqfn_lower ];
+				$process_executable(
+					$function_def['path'],
+					self::extract_executable_tokens( $function_def['tokens'], false ),
+					$function_def['namespace'],
+					$function_def['imports'],
+					$function_def['function_imports'],
+					$function_def['constants']
+				);
+			}
+
+			while ( array() !== $method_queue ) {
+				list( $fqcn_lower, $method_lower ) = array_shift( $method_queue );
+				$visit_key                         = $fqcn_lower . '::' . $method_lower;
+				if ( isset( $visited_methods[ $visit_key ] ) || ! isset( $classes[ $fqcn_lower ]['methods'][ $method_lower ] ) ) {
+					continue;
+				}
+				$visited_methods[ $visit_key ] = true;
+
+				$class_def = $classes[ $fqcn_lower ];
+				$process_executable(
+					$class_def['path'],
+					self::extract_executable_tokens( $class_def['methods'][ $method_lower ], false ),
+					$class_def['namespace'],
+					$class_def['imports'],
+					$class_def['function_imports'],
+					$class_def['constants'],
+					$fqcn_lower,
+					$class_def['short_name']
+				);
 			}
 		}
 
@@ -1039,26 +1136,57 @@ final class ListedExtensionVerifier {
 	 * @return array{apis: array<string, int>, conflicts: list<string>}
 	 */
 	private static function extract_api_checks_from_tokens( array $tokens, array $constants ): array {
-		$apis        = array();
-		$conflicts   = array();
-		$count       = count( $tokens );
-		$comparators = array( T_IS_IDENTICAL, T_IS_NOT_IDENTICAL, T_IS_EQUAL, T_IS_NOT_EQUAL );
+		$apis      = array();
+		$conflicts = array();
+		$count     = count( $tokens );
 
 		for ( $i = 0; $i < $count; $i++ ) {
-			if ( ! in_array( $tokens[ $i ]['id'], $comparators, true ) ) {
-				continue;
-			}
-			$lhs_const = self::match_api_constant_before( $tokens, $i );
-			$rhs_int   = self::match_int_operand( $tokens, $i, 1, $constants );
-			if ( null !== $lhs_const && null !== $rhs_int ) {
-				self::record_api_check( $apis, $conflicts, $lhs_const, $rhs_int );
+			if ( self::is_comparison_operator( $tokens[ $i ] ) ) {
+				$lhs = self::extract_operand_before( $tokens, $i );
+				$rhs = self::extract_operand_after( $tokens, $i );
+				if ( null === $lhs || null === $rhs ) {
+					continue;
+				}
+				$lhs_const = self::match_api_constant_tokens( $lhs );
+				$rhs_int   = self::match_int_operand_tokens( $rhs, $constants );
+				if ( null !== $lhs_const && null !== $rhs_int ) {
+					self::record_api_check( $apis, $conflicts, $lhs_const, $rhs_int );
+					continue;
+				}
+
+				$lhs_int   = self::match_int_operand_tokens( $lhs, $constants );
+				$rhs_const = self::match_api_constant_tokens( $rhs );
+				if ( null !== $lhs_int && null !== $rhs_const ) {
+					self::record_api_check( $apis, $conflicts, $rhs_const, $lhs_int );
+				}
 				continue;
 			}
 
-			$lhs_int   = self::match_int_operand( $tokens, $i, -1, $constants );
-			$rhs_const = self::match_api_constant_after( $tokens, $i );
-			if ( null !== $lhs_int && null !== $rhs_const ) {
-				self::record_api_check( $apis, $conflicts, $rhs_const, $lhs_int );
+			if (
+				self::is_global_function_token( $tokens[ $i ], 'version_compare' )
+				&& ( 0 === $i || ! in_array( $tokens[ $i - 1 ]['id'], array( T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_FUNCTION ), true ) )
+				&& isset( $tokens[ $i + 1 ] )
+				&& '(' === $tokens[ $i + 1 ]['text']
+			) {
+				$close = self::find_matching_delimiter( $tokens, $i + 1, '(', ')' );
+				if ( null === $close ) {
+					continue;
+				}
+				$args = self::split_top_level_arguments( array_slice( $tokens, $i + 2, $close - $i - 2 ) );
+				if ( count( $args ) < 2 ) {
+					continue;
+				}
+				$arg0_const = self::match_api_constant_tokens( $args[0] );
+				$arg1_int   = self::match_int_operand_tokens( $args[1], $constants, true );
+				if ( null !== $arg0_const && null !== $arg1_int ) {
+					self::record_api_check( $apis, $conflicts, $arg0_const, $arg1_int );
+					continue;
+				}
+				$arg0_int   = self::match_int_operand_tokens( $args[0], $constants, true );
+				$arg1_const = self::match_api_constant_tokens( $args[1] );
+				if ( null !== $arg0_int && null !== $arg1_const ) {
+					self::record_api_check( $apis, $conflicts, $arg1_const, $arg0_int );
+				}
 			}
 		}
 
@@ -1105,19 +1233,23 @@ final class ListedExtensionVerifier {
 	}
 
 	/**
-	 * @return array<string, array{path: string, short_name: string, namespace: string, imports: array<string, string>, constants: array<string, int>, methods: array<string, list<array{id: int|null, text: string}>>}>
+	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
+	 * @return array<string, array{path: string, short_name: string, namespace: string, imports: array<string, string>, function_imports: array<string, string>, constants: array<string, int>, methods: array<string, list<array{id: int|null, text: string}>>}>
 	 */
-	private static function extract_class_definitions( string $path, string $source ): array {
-		if ( ! str_contains( $source, 'class ' ) ) {
-			return array();
-		}
-		$tokens           = self::significant_tokens( $source );
+	private static function extract_class_definitions( string $path, array $tokens ): array {
 		$count            = count( $tokens );
-		$namespace_prefix = self::extract_namespace( $tokens );
+		$namespace_prefix = '';
 		$imports          = self::extract_use_imports( $tokens );
+		$function_imports = self::extract_use_function_imports( $tokens );
 		$classes          = array();
 
 		for ( $i = 0; $i < $count; $i++ ) {
+			if ( T_NAMESPACE === $tokens[ $i ]['id'] ) {
+				$namespace_prefix = isset( $tokens[ $i + 1 ] ) && self::is_class_name_token( $tokens[ $i + 1 ] )
+					? ltrim( $tokens[ $i + 1 ]['text'], '\\' )
+					: '';
+				continue;
+			}
 			if ( T_CLASS !== $tokens[ $i ]['id'] || ( $i > 0 && in_array( $tokens[ $i - 1 ]['id'], array( T_DOUBLE_COLON, T_NEW ), true ) ) ) {
 				continue;
 			}
@@ -1134,17 +1266,84 @@ final class ListedExtensionVerifier {
 			$body_tokens                    = array_slice( $tokens, $open_brace + 1, $close_brace - $open_brace - 1 );
 			$fqcn                           = '' !== $namespace_prefix ? $namespace_prefix . '\\' . $short_name : $short_name;
 			$classes[ strtolower( $fqcn ) ] = array(
-				'path'       => $path,
-				'short_name' => $short_name,
-				'namespace'  => $namespace_prefix,
-				'imports'    => $imports,
-				'constants'  => self::extract_integer_constants( $body_tokens ),
-				'methods'    => self::extract_class_methods( $body_tokens ),
+				'path'             => $path,
+				'short_name'       => $short_name,
+				'namespace'        => $namespace_prefix,
+				'imports'          => $imports,
+				'function_imports' => $function_imports,
+				'constants'        => self::extract_integer_constants( $body_tokens ),
+				'methods'          => self::extract_class_methods( $body_tokens ),
 			);
 			$i                              = $close_brace;
 		}
 
 		return $classes;
+	}
+
+	/**
+	 * Index top-level and namespaced named `function` declarations outside class/trait/interface/enum bodies.
+	 *
+	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
+	 * @return array<string, array{path: string, namespace: string, imports: array<string, string>, function_imports: array<string, string>, constants: array<string, int>, tokens: list<array{id: int|null, text: string}>}>
+	 */
+	private static function extract_function_definitions( string $path, array $tokens ): array {
+		$count            = count( $tokens );
+		$namespace_prefix = '';
+		$imports          = self::extract_use_imports( $tokens );
+		$function_imports = self::extract_use_function_imports( $tokens );
+		$file_constants   = self::extract_integer_constants( $tokens );
+		$functions        = array();
+
+		for ( $i = 0; $i < $count; $i++ ) {
+			$id = $tokens[ $i ]['id'];
+			if ( T_NAMESPACE === $id ) {
+				$namespace_prefix = isset( $tokens[ $i + 1 ] ) && self::is_class_name_token( $tokens[ $i + 1 ] )
+					? ltrim( $tokens[ $i + 1 ]['text'], '\\' )
+					: '';
+				continue;
+			}
+			if ( in_array( $id, array( T_CLASS, T_INTERFACE, T_TRAIT, T_ENUM ), true )
+				&& ( ! isset( $tokens[ $i - 1 ] ) || ! in_array( $tokens[ $i - 1 ]['id'], array( T_DOUBLE_COLON, T_NEW ), true ) )
+			) {
+				$open  = self::find_next_char( $tokens, $i + 1, '{' );
+				$close = null !== $open ? self::find_matching_delimiter( $tokens, $open, '{', '}' ) : null;
+				if ( null !== $close ) {
+					$i = $close;
+				}
+				continue;
+			}
+			if ( T_FUNCTION !== $id || ( $i > 0 && T_USE === $tokens[ $i - 1 ]['id'] ) ) {
+				continue;
+			}
+			$name_index = $i + 1;
+			if ( isset( $tokens[ $name_index ] ) && '&' === $tokens[ $name_index ]['text'] ) {
+				++$name_index;
+			}
+			if ( ! isset( $tokens[ $name_index ] ) || T_STRING !== $tokens[ $name_index ]['id'] ) {
+				continue;
+			}
+			$short_name = $tokens[ $name_index ]['text'];
+			$open_paren = self::find_next_char( $tokens, $name_index + 1, '(' );
+			$end_paren  = null !== $open_paren ? self::find_matching_delimiter( $tokens, $open_paren, '(', ')' ) : null;
+			$open_brace = null !== $end_paren ? self::find_next_char( $tokens, $end_paren + 1, '{' ) : null;
+			$close      = null !== $open_brace ? self::find_matching_delimiter( $tokens, $open_brace, '{', '}' ) : null;
+			if ( null === $open_brace || null === $close ) {
+				continue;
+			}
+
+			$fqfn                             = '' !== $namespace_prefix ? $namespace_prefix . '\\' . $short_name : $short_name;
+			$functions[ strtolower( $fqfn ) ] = array(
+				'path'             => $path,
+				'namespace'        => $namespace_prefix,
+				'imports'          => $imports,
+				'function_imports' => $function_imports,
+				'constants'        => $file_constants,
+				'tokens'           => array_slice( $tokens, $open_brace + 1, $close - $open_brace - 1 ),
+			);
+			$i                                = $close;
+		}
+
+		return $functions;
 	}
 
 	/**
@@ -1187,18 +1386,30 @@ final class ListedExtensionVerifier {
 	}
 
 	/**
-	 * Return tokens outside named `class` and named `function` bodies (keeping top-level code and closures).
+	 * Extract executable tokens while excluding declarations and unregistered closures/arrow functions.
 	 *
-	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
+	 * Anonymous `function (...) { ... }` and `fn(...) => ...` bodies are retained ONLY when
+	 * passed directly as a WordPress hook callback (`add_action`/`add_filter`) or immediately
+	 * invoked (`(function(){...})()` / `(fn()=>...)()`).
+	 *
+	 * @param list<array{id: int|null, text: string}> $tokens            Significant tokens.
+	 * @param bool                                    $skip_declarations Skip class/interface/trait/enum declarations.
 	 * @return list<array{id: int|null, text: string}>
 	 */
-	private static function extract_top_level_tokens( array $tokens ): array {
-		$top   = array();
-		$count = count( $tokens );
+	private static function extract_executable_tokens( array $tokens, bool $skip_declarations ): array {
+		$executable = array();
+		$count      = count( $tokens );
+		$separator  = array(
+			'id'   => null,
+			'text' => ';',
+		);
 
 		for ( $i = 0; $i < $count; $i++ ) {
 			$id = $tokens[ $i ]['id'];
-			if ( in_array( $id, array( T_CLASS, T_INTERFACE, T_TRAIT, T_ENUM ), true )
+
+			// Skip top-level type declarations when requested.
+			if ( $skip_declarations
+				&& in_array( $id, array( T_CLASS, T_INTERFACE, T_TRAIT, T_ENUM ), true )
 				&& ( ! isset( $tokens[ $i - 1 ] ) || ! in_array( $tokens[ $i - 1 ]['id'], array( T_DOUBLE_COLON, T_NEW ), true ) )
 			) {
 				$open  = self::find_next_char( $tokens, $i + 1, '{' );
@@ -1208,25 +1419,207 @@ final class ListedExtensionVerifier {
 					continue;
 				}
 			}
-			if ( T_FUNCTION === $id ) {
-				$name_index = $i + 1;
+
+			// Retain closure callbacks passed directly to add_action() / add_filter().
+			if ( self::is_hook_registration_call( $tokens, $i ) ) {
+				$close = self::find_matching_delimiter( $tokens, $i + 1, '(', ')' );
+				if ( null !== $close ) {
+					$args         = self::split_top_level_arguments( array_slice( $tokens, $i + 2, $close - $i - 2 ) );
+					$closure_body = isset( $args[1] ) ? self::extract_closure_body_tokens( $args[1] ) : null;
+					if ( null !== $closure_body ) {
+						foreach ( $args as $arg_idx => $arg_tokens ) {
+							if ( 1 === $arg_idx ) {
+								continue;
+							}
+							$executable[] = $separator;
+							array_push( $executable, ...self::extract_executable_tokens( $arg_tokens, false ) );
+						}
+						$executable[] = $separator;
+						array_push( $executable, ...self::extract_executable_tokens( $closure_body, false ) );
+						$executable[] = $separator;
+					} else {
+						$executable[] = $tokens[ $i ];
+						$executable[] = $tokens[ $i + 1 ];
+						foreach ( $args as $arg_idx => $arg_tokens ) {
+							if ( $arg_idx > 0 ) {
+								$executable[] = array(
+									'id'   => null,
+									'text' => ',',
+								);
+							}
+							array_push( $executable, ...self::extract_executable_tokens( $arg_tokens, false ) );
+						}
+						$executable[] = $tokens[ $close ];
+					}
+					$i = $close;
+					continue;
+				}
+			}
+
+			// Retain immediately invoked function/arrow expressions: `(function(){...})()` / `(fn()=>...)()`.
+			if ( '(' === $tokens[ $i ]['text'] && self::is_grouping_open_paren( $tokens, $i ) ) {
+				$close = self::find_matching_delimiter( $tokens, $i, '(', ')' );
+				if ( null !== $close && isset( $tokens[ $close + 1 ] ) && '(' === $tokens[ $close + 1 ]['text'] ) {
+					$closure_body = self::extract_closure_body_tokens( array_slice( $tokens, $i + 1, $close - $i - 1 ) );
+					$call_close   = null !== $closure_body ? self::find_matching_delimiter( $tokens, $close + 1, '(', ')' ) : null;
+					if ( null !== $closure_body && null !== $call_close ) {
+						$executable[] = $separator;
+						array_push( $executable, ...self::extract_executable_tokens( $closure_body, false ) );
+						$executable[] = $separator;
+						array_push( $executable, ...self::extract_executable_tokens( array_slice( $tokens, $close + 2, $call_close - $close - 2 ), false ) );
+						$executable[] = $separator;
+						$i            = $call_close;
+						continue;
+					}
+				}
+			}
+
+			// Skip `static` modifier immediately preceding an unregistered closure or arrow function.
+			$closure_index = $i;
+			if ( T_STATIC === $id && isset( $tokens[ $i + 1 ] ) && in_array( $tokens[ $i + 1 ]['id'], array( T_FUNCTION, T_FN ), true ) ) {
+				$closure_index = $i + 1;
+			}
+
+			// Skip named function declarations and unregistered anonymous `function (...) { ... }` closures.
+			if ( T_FUNCTION === $tokens[ $closure_index ]['id'] && ( ! isset( $tokens[ $closure_index - 1 ] ) || T_USE !== $tokens[ $closure_index - 1 ]['id'] ) ) {
+				$name_index = $closure_index + 1;
 				if ( isset( $tokens[ $name_index ] ) && '&' === $tokens[ $name_index ]['text'] ) {
 					++$name_index;
 				}
-				// Skip named functions while keeping anonymous bootstrap closures.
 				if ( isset( $tokens[ $name_index ] ) && T_STRING === $tokens[ $name_index ]['id'] ) {
-					$open  = self::find_next_char( $tokens, $name_index + 1, '{' );
-					$close = null !== $open ? self::find_matching_delimiter( $tokens, $open, '{', '}' ) : null;
+					$open_paren = self::find_next_char( $tokens, $name_index + 1, '(' );
+					$end_paren  = null !== $open_paren ? self::find_matching_delimiter( $tokens, $open_paren, '(', ')' ) : null;
+					$open       = null !== $end_paren ? self::find_next_char( $tokens, $end_paren + 1, '{' ) : null;
+					$close      = null !== $open ? self::find_matching_delimiter( $tokens, $open, '{', '}' ) : null;
+					if ( null !== $close ) {
+						$i = $close;
+						continue;
+					}
+				} else {
+					$close = self::skip_anonymous_closure_end( $tokens, $closure_index );
 					if ( null !== $close ) {
 						$i = $close;
 						continue;
 					}
 				}
 			}
-			$top[] = $tokens[ $i ];
+
+			// Skip unregistered arrow functions `fn (...) => ...`.
+			if ( T_FN === $tokens[ $closure_index ]['id'] ) {
+				$end = self::skip_arrow_function_end( $tokens, $closure_index );
+				if ( null !== $end ) {
+					$i = $end;
+					continue;
+				}
+			}
+
+			$executable[] = $tokens[ $i ];
 		}
 
-		return $top;
+		return $executable;
+	}
+
+	/**
+	 * Extract invoked or WordPress hook-registered named functions from an executable token slice.
+	 *
+	 * @param list<array{id: int|null, text: string}>                                                                                                                               $tokens           Executable tokens.
+	 * @param array<string, string>                                                                                                                                                 $imports          Class/namespace use-import map.
+	 * @param array<string, string>                                                                                                                                                 $function_imports Function use-import map.
+	 * @param array<string, array{path: string, namespace: string, imports: array<string, string>, function_imports: array<string, string>, constants: array<string, int>, tokens: list<array{id: int|null, text: string}>}> $known_functions  Indexed named functions.
+	 * @return list<string> Lowercased FQFNs.
+	 */
+	private static function extract_called_functions(
+		array $tokens,
+		string $namespace_prefix,
+		array $imports,
+		array $function_imports,
+		array $known_functions
+	): array {
+		$calls  = array();
+		$count  = count( $tokens );
+		$record = static function ( string $fqfn ) use ( &$calls ): void {
+			$normalized = strtolower( ltrim( $fqfn, '\\' ) );
+			if ( '' !== $normalized && ! str_contains( $normalized, '::' ) ) {
+				$calls[ $normalized ] = $normalized;
+			}
+		};
+
+		for ( $i = 0; $i < $count; $i++ ) {
+			// Detect string and `__NAMESPACE__ . '\\fn'` callbacks registered via add_action/add_filter.
+			if ( self::is_hook_registration_call( $tokens, $i ) ) {
+				$close = self::find_matching_delimiter( $tokens, $i + 1, '(', ')' );
+				if ( null !== $close ) {
+					$args = self::split_top_level_arguments( array_slice( $tokens, $i + 2, $close - $i - 2 ) );
+					if ( isset( $args[1] ) ) {
+						$cb = self::unwrap_parenthesized_tokens( $args[1] );
+						if ( 1 === count( $cb ) && T_CONSTANT_ENCAPSED_STRING === $cb[0]['id'] ) {
+							$callable_name = self::unquote_php_callable_string( $cb[0]['text'] );
+							if ( null !== $callable_name ) {
+								$record( $callable_name );
+							}
+						} elseif (
+							3 === count( $cb )
+							&& T_NS_C === $cb[0]['id']
+							&& '.' === $cb[1]['text']
+							&& T_CONSTANT_ENCAPSED_STRING === $cb[2]['id']
+						) {
+							$suffix = self::unquote_php_callable_string( $cb[2]['text'] );
+							if ( null !== $suffix ) {
+								$record( $namespace_prefix . $suffix );
+							}
+						}
+					}
+				}
+			}
+
+			$tok = $tokens[ $i ];
+			if (
+				! in_array( $tok['id'], array( T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED, T_NAME_RELATIVE ), true )
+				|| ! isset( $tokens[ $i + 1 ] )
+				|| '(' !== $tokens[ $i + 1 ]['text']
+			) {
+				continue;
+			}
+			if ( $i > 0 && in_array( $tokens[ $i - 1 ]['id'], array( T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_NEW, T_FUNCTION, T_CLASS, T_INTERFACE, T_TRAIT, T_ENUM, T_EXTENDS, T_IMPLEMENTS, T_USE, T_CONST ), true ) ) {
+				continue;
+			}
+			if ( $i >= 2 && '&' === $tokens[ $i - 1 ]['text'] && T_FUNCTION === $tokens[ $i - 2 ]['id'] ) {
+				continue;
+			}
+
+			$raw = $tok['text'];
+			if ( T_NAME_FULLY_QUALIFIED === $tok['id'] ) {
+				$record( $raw );
+				continue;
+			}
+			if ( T_NAME_RELATIVE === $tok['id'] ) {
+				$relative = substr( $raw, strlen( 'namespace\\' ) );
+				$record( '' !== $namespace_prefix ? $namespace_prefix . '\\' . $relative : $relative );
+				continue;
+			}
+			if ( T_NAME_QUALIFIED === $tok['id'] ) {
+				$first = substr( $raw, 0, (int) strpos( $raw, '\\' ) );
+				$rest  = substr( $raw, (int) strpos( $raw, '\\' ) );
+				if ( isset( $imports[ $first ] ) ) {
+					$record( $imports[ $first ] . $rest );
+				} else {
+					$record( '' !== $namespace_prefix ? $namespace_prefix . '\\' . $raw : $raw );
+				}
+				continue;
+			}
+
+			$lower = strtolower( $raw );
+			if ( isset( $function_imports[ $lower ] ) ) {
+				$record( $function_imports[ $lower ] );
+			} elseif ( '' !== $namespace_prefix ) {
+				$ns_candidate = strtolower( $namespace_prefix . '\\' . $raw );
+				$record( isset( $known_functions[ $ns_candidate ] ) ? $ns_candidate : $lower );
+			} else {
+				$record( $lower );
+			}
+		}
+
+		return array_values( $calls );
 	}
 
 	/**
@@ -1456,79 +1849,92 @@ final class ListedExtensionVerifier {
 			: array();
 	}
 
-	private static function satisfies_composer_and_branch( string $version, string $branch, string $full_constraint ): bool {
-		if ( 1 === preg_match( '/\A([0-9]+(?:\.[0-9]+){0,2})\s+-\s+([0-9]+(?:\.[0-9]+){0,2})\z/D', $branch, $hyphen ) ) {
-			$lower = self::parse_composer_version_tuple( $hyphen[1], $full_constraint );
-			$upper = self::parse_composer_version_tuple( $hyphen[2], $full_constraint );
-			if ( version_compare( $version, "{$lower[0]}.{$lower[1]}.{$lower[2]}", '<' ) ) {
-				return false;
+	/**
+	 * Ensure Composer's real `Composer\Semver\Semver` class is autoloadable from vendor or Composer's PHAR.
+	 *
+	 * @throws RuntimeException When Composer\Semver cannot be located.
+	 */
+	private static function ensure_composer_semver_loaded(): void {
+		if ( self::$composer_semver_loaded || class_exists( 'Composer\\Semver\\Semver' ) ) {
+			self::$composer_semver_loaded = true;
+			return;
+		}
+
+		$repo_root = dirname( __DIR__ );
+		$dir_roots = array(
+			$repo_root . '/vendor/composer/semver/src/',
+			'/usr/share/php/Composer/Semver/',
+		);
+		foreach ( $dir_roots as $base_dir ) {
+			if ( is_file( $base_dir . 'Semver.php' ) ) {
+				self::register_composer_semver_autoloader( $base_dir );
+				self::$composer_semver_loaded = true;
+				return;
 			}
-			if ( 3 === $upper[3] ) {
-				return version_compare( $version, "{$upper[0]}.{$upper[1]}.{$upper[2]}", '<=' );
+		}
+
+		foreach ( self::discover_composer_binaries() as $binary_path ) {
+			$real_path = realpath( $binary_path );
+			if ( false === $real_path || ! is_file( $real_path ) || ! is_readable( $real_path ) ) {
+				continue;
 			}
-			$upper_exclusive = 1 === $upper[3] ? ( $upper[0] + 1 ) . '.0.0' : $upper[0] . '.' . ( $upper[1] + 1 ) . '.0';
-			return version_compare( $version, $upper_exclusive, '<' );
-		}
-
-		$normalized_ops = preg_replace( '/(>=|<=|!=|<>|==|=|>|<|\^|~)\s+/', '$1', $branch );
-		$parts          = is_string( $normalized_ops ) ? preg_split( '/[\s,]+/', trim( $normalized_ops ) ) : false;
-		if ( ! is_array( $parts ) || array() === $parts ) {
-			throw new RuntimeException( "Malformed Composer version constraint: '{$full_constraint}'." );
-		}
-		foreach ( $parts as $token ) {
-			if ( '' !== $token && ! self::satisfies_composer_comparator( $version, $token, $full_constraint ) ) {
-				return false;
+			try {
+				Phar::loadPhar( $real_path );
+			} catch ( Throwable ) {
+				continue;
+			}
+			$phar_src = 'phar://' . $real_path . '/vendor/composer/semver/src/';
+			if ( is_file( $phar_src . 'Semver.php' ) ) {
+				self::register_composer_semver_autoloader( $phar_src );
+				self::$composer_semver_loaded = true;
+				return;
 			}
 		}
 
-		return true;
-	}
-
-	private static function satisfies_composer_comparator( string $version, string $token, string $full_constraint ): bool {
-		if ( in_array( $token, array( '*', 'x', 'X' ), true ) ) {
-			return true;
-		}
-		if ( 1 === preg_match( '/\A(0|[1-9][0-9]*)\.(?:\*|x|X)(?:\.(?:\*|x|X))?\z/D', $token, $wildcard ) ) {
-			$major = (int) $wildcard[1];
-			return version_compare( $version, "{$major}.0.0", '>=' ) && version_compare( $version, ( $major + 1 ) . '.0.0', '<' );
-		}
-		if ( 1 === preg_match( '/\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(?:\*|x|X)\z/D', $token, $wildcard ) ) {
-			$major = (int) $wildcard[1];
-			$minor = (int) $wildcard[2];
-			return version_compare( $version, "{$major}.{$minor}.0", '>=' ) && version_compare( $version, "{$major}." . ( $minor + 1 ) . '.0', '<' );
-		}
-		if ( str_starts_with( $token, '^' ) ) {
-			list( $major, $minor, $patch, $parts ) = self::parse_composer_version_tuple( substr( $token, 1 ), $full_constraint );
-			$upper                                 = $major > 0 || 1 === $parts
-				? ( $major + 1 ) . '.0.0'
-				: ( $minor > 0 || 2 === $parts ? '0.' . ( $minor + 1 ) . '.0' : '0.0.' . ( $patch + 1 ) );
-			return version_compare( $version, "{$major}.{$minor}.{$patch}", '>=' ) && version_compare( $version, $upper, '<' );
-		}
-		if ( str_starts_with( $token, '~' ) ) {
-			list( $major, $minor, $patch, $parts ) = self::parse_composer_version_tuple( substr( $token, 1 ), $full_constraint );
-			$upper                                 = $parts <= 2 ? ( $major + 1 ) . '.0.0' : "{$major}." . ( $minor + 1 ) . '.0';
-			return version_compare( $version, "{$major}.{$minor}.{$patch}", '>=' ) && version_compare( $version, $upper, '<' );
-		}
-		if ( 1 === preg_match( '/\A(>=|<=|!=|<>|==|=|>|<)?v?([0-9]+(?:\.[0-9]+){0,2})\z/D', $token, $cmp ) ) {
-			$op                            = '' !== $cmp[1] ? $cmp[1] : '==';
-			$op                            = '=' === $op ? '==' : $op;
-			list( $major, $minor, $patch ) = self::parse_composer_version_tuple( $cmp[2], $full_constraint );
-			return version_compare( $version, "{$major}.{$minor}.{$patch}", $op );
-		}
-
-		throw new RuntimeException( "Unsupported or malformed Composer version constraint token '{$token}' in '{$full_constraint}'." );
+		throw new RuntimeException( 'Composer\\Semver could not be loaded from vendor or a Composer PHAR on PATH.' );
 	}
 
 	/**
-	 * @return array{0: int, 1: int, 2: int, 3: int}
+	 * Discover candidate Composer PHAR executable paths from `COMPOSER_BINARY` and `PATH`.
+	 *
+	 * @return list<string>
 	 */
-	private static function parse_composer_version_tuple( string $raw, string $full_constraint ): array {
-		if ( 1 !== preg_match( '/\A(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){0,2}\z/D', $raw ) ) {
-			throw new RuntimeException( "Malformed version '{$raw}' in Composer constraint '{$full_constraint}'." );
+	private static function discover_composer_binaries(): array {
+		$candidates = array();
+		$explicit   = getenv( 'COMPOSER_BINARY' );
+		if ( is_string( $explicit ) && '' !== trim( $explicit ) ) {
+			$candidates[] = trim( $explicit );
 		}
-		$segments = explode( '.', $raw );
 
-		return array( (int) $segments[0], (int) ( $segments[1] ?? 0 ), (int) ( $segments[2] ?? 0 ), count( $segments ) );
+		$path_env = getenv( 'PATH' );
+		if ( is_string( $path_env ) && '' !== $path_env ) {
+			foreach ( explode( PATH_SEPARATOR, $path_env ) as $dir ) {
+				$dir = rtrim( trim( $dir ), '/\\' );
+				if ( '' === $dir ) {
+					continue;
+				}
+				$candidates[] = $dir . '/composer';
+				$candidates[] = $dir . '/composer.phar';
+			}
+		}
+
+		return $candidates;
+	}
+
+	private static function register_composer_semver_autoloader( string $base_dir ): void {
+		spl_autoload_register(
+			static function ( string $class_name ) use ( $base_dir ): void {
+				$prefix = 'Composer\\Semver\\';
+				if ( ! str_starts_with( $class_name, $prefix ) ) {
+					return;
+				}
+				$relative = str_replace( '\\', '/', substr( $class_name, strlen( $prefix ) ) ) . '.php';
+				$file     = $base_dir . $relative;
+				if ( is_file( $file ) ) {
+					require_once $file;
+				}
+			}
+		);
 	}
 
 	/**
@@ -1616,6 +2022,8 @@ final class ListedExtensionVerifier {
 				$exec_ok = curl_exec( $ch );
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_getinfo -- Read exact HTTP status code for fail-closed verification.
 				$status = (int) curl_getinfo( $ch, CURLINFO_RESPONSE_CODE );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_errno -- Capture transport error code for fail-closed retry classification.
+				$curl_errno = curl_errno( $ch );
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_error -- Capture transport error message without printing credentials.
 				$curl_error = curl_error( $ch );
 			} finally {
@@ -1637,7 +2045,7 @@ final class ListedExtensionVerifier {
 
 			$detail     = '' !== $curl_error ? " ({$curl_error})" : '';
 			$last_error = "Extension {$id} archive download failed from {$url} with HTTP {$status}{$detail}.";
-			if ( $attempt < self::DOWNLOAD_MAX_ATTEMPTS && self::is_retryable_download_failure( true === $exec_ok, $status, false ) ) {
+			if ( $attempt < self::DOWNLOAD_MAX_ATTEMPTS && self::is_retryable_download_failure( true === $exec_ok, $status, false, $curl_errno ) ) {
 				usleep( self::DOWNLOAD_RETRY_DELAY_USEC * $attempt );
 				continue;
 			}
@@ -1899,6 +2307,60 @@ final class ListedExtensionVerifier {
 	}
 
 	/**
+	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
+	 * @return array<string, string> Lowercased alias => lowercased FQFN.
+	 */
+	private static function extract_use_function_imports( array $tokens ): array {
+		$imports = array();
+		$count   = count( $tokens );
+		for ( $i = 0; $i < $count; $i++ ) {
+			if ( T_USE !== $tokens[ $i ]['id'] || ! isset( $tokens[ $i + 2 ] ) || T_FUNCTION !== $tokens[ $i + 1 ]['id'] ) {
+				continue;
+			}
+			$cursor = $i + 2;
+			while ( $cursor < $count && ';' !== $tokens[ $cursor ]['text'] ) {
+				if ( ! self::is_class_name_token( $tokens[ $cursor ] ) ) {
+					++$cursor;
+					continue;
+				}
+				$name = ltrim( $tokens[ $cursor ]['text'], '\\' );
+				if ( isset( $tokens[ $cursor + 1 ] ) && '{' === $tokens[ $cursor + 1 ]['text'] ) {
+					$group_close = self::find_matching_delimiter( $tokens, $cursor + 1, '{', '}' );
+					if ( null === $group_close ) {
+						break;
+					}
+					$prefix = rtrim( $name, '\\' ) . '\\';
+					for ( $g = $cursor + 2; $g < $group_close; $g++ ) {
+						if ( ! self::is_class_name_token( $tokens[ $g ] ) ) {
+							continue;
+						}
+						$fqfn  = $prefix . ltrim( $tokens[ $g ]['text'], '\\' );
+						$alias = str_contains( $fqfn, '\\' ) ? substr( $fqfn, (int) strrpos( $fqfn, '\\' ) + 1 ) : $fqfn;
+						if ( $g + 2 < $group_close && T_AS === $tokens[ $g + 1 ]['id'] && T_STRING === $tokens[ $g + 2 ]['id'] ) {
+							$alias = $tokens[ $g + 2 ]['text'];
+							$g    += 2;
+						}
+						$imports[ strtolower( $alias ) ] = strtolower( $fqfn );
+					}
+					$cursor = $group_close + 1;
+					continue;
+				}
+
+				$alias = str_contains( $name, '\\' ) ? substr( $name, (int) strrpos( $name, '\\' ) + 1 ) : $name;
+				if ( isset( $tokens[ $cursor + 2 ] ) && T_AS === $tokens[ $cursor + 1 ]['id'] && T_STRING === $tokens[ $cursor + 2 ]['id'] ) {
+					$alias   = $tokens[ $cursor + 2 ]['text'];
+					$cursor += 2;
+				}
+				$imports[ strtolower( $alias ) ] = strtolower( $name );
+				++$cursor;
+			}
+			$i = $cursor;
+		}
+
+		return $imports;
+	}
+
+	/**
 	 * @param array{id: int|null, text: string} $token Token record.
 	 */
 	private static function is_class_name_token( array $token ): bool {
@@ -1919,6 +2381,20 @@ final class ListedExtensionVerifier {
 		$lower = strtolower( $token['text'] );
 		return ( T_STRING === $token['id'] && $name === $lower )
 			|| ( T_NAME_FULLY_QUALIFIED === $token['id'] && '\\' . $name === $lower );
+	}
+
+	/**
+	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
+	 */
+	private static function is_hook_registration_call( array $tokens, int $index ): bool {
+		if ( ! isset( $tokens[ $index ], $tokens[ $index + 1 ] ) || '(' !== $tokens[ $index + 1 ]['text'] ) {
+			return false;
+		}
+		if ( ! self::is_global_function_token( $tokens[ $index ], 'add_action' ) && ! self::is_global_function_token( $tokens[ $index ], 'add_filter' ) ) {
+			return false;
+		}
+
+		return 0 === $index || ! in_array( $tokens[ $index - 1 ]['id'], array( T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_FUNCTION ), true );
 	}
 
 	/**
@@ -1988,47 +2464,441 @@ final class ListedExtensionVerifier {
 	/**
 	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
 	 */
-	private static function match_api_constant_before( array $tokens, int $op ): ?string {
-		if ( $op >= 1 ) {
-			$bare = self::match_bare_api_constant( $tokens[ $op - 1 ], $op >= 2 ? $tokens[ $op - 2 ] : null );
-			if ( null !== $bare ) {
-				return $bare;
+	private static function find_matching_open_delimiter( array $tokens, int $close_index, string $open_char, string $close_char ): ?int {
+		$depth = 0;
+		for ( $i = $close_index; $i >= 0; --$i ) {
+			$text = $tokens[ $i ]['text'];
+			if ( $close_char === $text ) {
+				++$depth;
+			} elseif ( $open_char === $text || ( '{' === $open_char && in_array( $tokens[ $i ]['id'], array( T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES ), true ) ) ) {
+				--$depth;
+				if ( 0 === $depth ) {
+					return $i;
+				}
 			}
-		}
-		if (
-			$op >= 4
-			&& ')' === $tokens[ $op - 1 ]['text']
-			&& T_CONSTANT_ENCAPSED_STRING === $tokens[ $op - 2 ]['id']
-			&& '(' === $tokens[ $op - 3 ]['text']
-			&& self::is_global_function_token( $tokens[ $op - 4 ], 'constant' )
-			&& ( $op < 5 || ! in_array( $tokens[ $op - 5 ]['id'], array( T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR ), true ) )
-		) {
-			$name = self::unquote_php_string( $tokens[ $op - 2 ]['text'] );
-			return null !== $name && 1 === preg_match( self::API_CONSTANT_PATTERN, $name ) ? $name : null;
 		}
 
 		return null;
 	}
 
 	/**
-	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
+	 * Split a call argument token slice by top-level commas (outside nested `()`, `[]`, `{}`).
+	 *
+	 * @param list<array{id: int|null, text: string}> $tokens Tokens inside a call's `(...)`.
+	 * @return list<list<array{id: int|null, text: string}>>
 	 */
-	private static function match_api_constant_after( array $tokens, int $op ): ?string {
-		if ( isset( $tokens[ $op + 1 ] ) ) {
-			$bare = self::match_bare_api_constant( $tokens[ $op + 1 ], null );
-			if ( null !== $bare ) {
-				return $bare;
+	private static function split_top_level_arguments( array $tokens ): array {
+		$args    = array();
+		$current = array();
+		$paren   = 0;
+		$bracket = 0;
+		$brace   = 0;
+
+		foreach ( $tokens as $token ) {
+			$text = $token['text'];
+			if ( '(' === $text ) {
+				++$paren;
+			} elseif ( ')' === $text ) {
+				$paren = max( 0, $paren - 1 );
+			} elseif ( '[' === $text ) {
+				++$bracket;
+			} elseif ( ']' === $text ) {
+				$bracket = max( 0, $bracket - 1 );
+			} elseif ( '{' === $text || in_array( $token['id'], array( T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES ), true ) ) {
+				++$brace;
+			} elseif ( '}' === $text ) {
+				$brace = max( 0, $brace - 1 );
+			} elseif ( ',' === $text && 0 === $paren && 0 === $bracket && 0 === $brace ) {
+				$args[]  = $current;
+				$current = array();
+				continue;
+			}
+			$current[] = $token;
+		}
+		if ( array() !== $current ) {
+			$args[] = $current;
+		}
+
+		return $args;
+	}
+
+	/**
+	 * Extract the executable body tokens of an anonymous `function` or `fn` expression slice, or null if not a closure.
+	 *
+	 * @param list<array{id: int|null, text: string}> $expr_tokens Expression tokens.
+	 * @return list<array{id: int|null, text: string}>|null
+	 */
+	private static function extract_closure_body_tokens( array $expr_tokens ): ?array {
+		$expr = self::unwrap_parenthesized_tokens( $expr_tokens );
+		$idx  = isset( $expr[0] ) && T_STATIC === $expr[0]['id'] ? 1 : 0;
+		if ( ! isset( $expr[ $idx ] ) ) {
+			return null;
+		}
+
+		$count = count( $expr );
+		if ( T_FUNCTION === $expr[ $idx ]['id'] ) {
+			$braces = self::find_anonymous_closure_braces( $expr, $idx );
+			if ( null === $braces || $count - 1 !== $braces[1] ) {
+				return null;
+			}
+
+			return array_slice( $expr, $braces[0] + 1, $braces[1] - $braces[0] - 1 );
+		}
+
+		if ( T_FN === $expr[ $idx ]['id'] ) {
+			$cursor = $idx + 1;
+			if ( isset( $expr[ $cursor ] ) && '&' === $expr[ $cursor ]['text'] ) {
+				++$cursor;
+			}
+			if ( ! isset( $expr[ $cursor ] ) || '(' !== $expr[ $cursor ]['text'] ) {
+				return null;
+			}
+			$params_close = self::find_matching_delimiter( $expr, $cursor, '(', ')' );
+			if ( null === $params_close ) {
+				return null;
+			}
+			for ( $j = $params_close + 1; $j < $count; $j++ ) {
+				if ( T_DOUBLE_ARROW === $expr[ $j ]['id'] ) {
+					return array_slice( $expr, $j + 1 );
+				}
 			}
 		}
+
+		return null;
+	}
+
+	/**
+	 * Find `[open_brace_index, close_brace_index]` of an anonymous `function (...) { ... }` closure.
+	 *
+	 * @param list<array{id: int|null, text: string}> $tokens   Significant tokens.
+	 * @param int                                     $fn_index Index of the `T_FUNCTION` token.
+	 * @return array{0: int, 1: int}|null
+	 */
+	private static function find_anonymous_closure_braces( array $tokens, int $fn_index ): ?array {
+		$cursor = $fn_index + 1;
+		if ( isset( $tokens[ $cursor ] ) && '&' === $tokens[ $cursor ]['text'] ) {
+			++$cursor;
+		}
+		if ( ! isset( $tokens[ $cursor ] ) || '(' !== $tokens[ $cursor ]['text'] ) {
+			return null;
+		}
+		$params_close = self::find_matching_delimiter( $tokens, $cursor, '(', ')' );
+		if ( null === $params_close ) {
+			return null;
+		}
+		$cursor = $params_close + 1;
+		if ( isset( $tokens[ $cursor ], $tokens[ $cursor + 1 ] ) && T_USE === $tokens[ $cursor ]['id'] && '(' === $tokens[ $cursor + 1 ]['text'] ) {
+			$use_close = self::find_matching_delimiter( $tokens, $cursor + 1, '(', ')' );
+			if ( null === $use_close ) {
+				return null;
+			}
+			$cursor = $use_close + 1;
+		}
+		$open_brace  = self::find_next_char( $tokens, $cursor, '{' );
+		$close_brace = null !== $open_brace ? self::find_matching_delimiter( $tokens, $open_brace, '{', '}' ) : null;
+
+		return null !== $open_brace && null !== $close_brace ? array( $open_brace, $close_brace ) : null;
+	}
+
+	/**
+	 * Find the closing `}` index of an anonymous `function (...) { ... }` closure.
+	 *
+	 * @param list<array{id: int|null, text: string}> $tokens   Significant tokens.
+	 * @param int                                     $fn_index Index of the `T_FUNCTION` token.
+	 */
+	private static function skip_anonymous_closure_end( array $tokens, int $fn_index ): ?int {
+		$braces = self::find_anonymous_closure_braces( $tokens, $fn_index );
+
+		return null !== $braces ? $braces[1] : null;
+	}
+
+	/**
+	 * Find the last token index belonging to an arrow function `fn (...) => <expr>`.
+	 *
+	 * @param list<array{id: int|null, text: string}> $tokens   Significant tokens.
+	 * @param int                                     $fn_index Index of the `T_FN` token.
+	 */
+	private static function skip_arrow_function_end( array $tokens, int $fn_index ): ?int {
+		$count  = count( $tokens );
+		$cursor = $fn_index + 1;
+		if ( isset( $tokens[ $cursor ] ) && '&' === $tokens[ $cursor ]['text'] ) {
+			++$cursor;
+		}
+		if ( ! isset( $tokens[ $cursor ] ) || '(' !== $tokens[ $cursor ]['text'] ) {
+			return null;
+		}
+		$params_close = self::find_matching_delimiter( $tokens, $cursor, '(', ')' );
+		if ( null === $params_close ) {
+			return null;
+		}
+		$arrow_idx = null;
+		for ( $j = $params_close + 1; $j < $count; $j++ ) {
+			if ( T_DOUBLE_ARROW === $tokens[ $j ]['id'] ) {
+				$arrow_idx = $j;
+				break;
+			}
+		}
+		if ( null === $arrow_idx ) {
+			return null;
+		}
+
+		$paren   = 0;
+		$bracket = 0;
+		$brace   = 0;
+		$ternary = 0;
+		for ( $j = $arrow_idx + 1; $j < $count; $j++ ) {
+			$text = $tokens[ $j ]['text'];
+			$id   = $tokens[ $j ]['id'];
+			if ( '(' === $text ) {
+				++$paren;
+			} elseif ( ')' === $text ) {
+				if ( 0 === $paren ) {
+					return $j - 1;
+				}
+				--$paren;
+			} elseif ( '[' === $text ) {
+				++$bracket;
+			} elseif ( ']' === $text ) {
+				if ( 0 === $bracket ) {
+					return $j - 1;
+				}
+				--$bracket;
+			} elseif ( '{' === $text || in_array( $id, array( T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES ), true ) ) {
+				++$brace;
+			} elseif ( '}' === $text ) {
+				if ( 0 === $brace ) {
+					return $j - 1;
+				}
+				--$brace;
+			} elseif ( 0 === $paren && 0 === $bracket && 0 === $brace ) {
+				if ( '?' === $text ) {
+					++$ternary;
+				} elseif ( ':' === $text ) {
+					if ( $ternary > 0 ) {
+						--$ternary;
+					} else {
+						return $j - 1;
+					}
+				} elseif ( ';' === $text || ',' === $text || T_CLOSE_TAG === $id ) {
+					return $j - 1;
+				}
+			}
+		}
+
+		return $count - 1;
+	}
+
+	/**
+	 * Return true when `(` at `$open_index` begins a grouping parenthesis rather than a call or control construct.
+	 *
+	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
+	 */
+	private static function is_grouping_open_paren( array $tokens, int $open_index ): bool {
+		if ( ! isset( $tokens[ $open_index ] ) || '(' !== $tokens[ $open_index ]['text'] ) {
+			return false;
+		}
+		if ( 0 === $open_index ) {
+			return true;
+		}
+		$prev = $tokens[ $open_index - 1 ];
+		if ( in_array( $prev['text'], array( ')', ']', '+', '-', '*', '/', '%', '.' ), true ) ) {
+			return false;
+		}
+
+		return ! in_array(
+			$prev['id'],
+			array(
+				T_STRING,
+				T_NAME_QUALIFIED,
+				T_NAME_FULLY_QUALIFIED,
+				T_NAME_RELATIVE,
+				T_VARIABLE,
+				T_ARRAY,
+				T_ISSET,
+				T_EMPTY,
+				T_UNSET,
+				T_EVAL,
+				T_FN,
+				T_FUNCTION,
+				T_LIST,
+				T_MATCH,
+				T_IF,
+				T_ELSEIF,
+				T_WHILE,
+				T_FOR,
+				T_FOREACH,
+				T_SWITCH,
+				T_CATCH,
+				T_DECLARE,
+				T_POW,
+			),
+			true
+		);
+	}
+
+	/**
+	 * Strip arbitrary balanced outer grouping parentheses `(...)` from an expression token slice.
+	 *
+	 * @param list<array{id: int|null, text: string}> $slice Expression tokens.
+	 * @return list<array{id: int|null, text: string}>
+	 */
+	private static function unwrap_parenthesized_tokens( array $slice ): array {
+		$length = count( $slice );
+		while ( $length >= 2 && '(' === $slice[0]['text'] && ')' === $slice[ $length - 1 ]['text'] ) {
+			$close = self::find_matching_delimiter( $slice, 0, '(', ')' );
+			if ( $length - 1 !== $close ) {
+				break;
+			}
+			$slice  = array_slice( $slice, 1, -1 );
+			$length = count( $slice );
+		}
+
+		return $slice;
+	}
+
+	/**
+	 * @param array{id: int|null, text: string} $token Token record.
+	 */
+	private static function is_comparison_operator( array $token ): bool {
+		return in_array(
+			$token['id'],
+			array( T_IS_IDENTICAL, T_IS_NOT_IDENTICAL, T_IS_EQUAL, T_IS_NOT_EQUAL, T_IS_SMALLER_OR_EQUAL, T_IS_GREATER_OR_EQUAL ),
+			true
+		) || in_array( $token['text'], array( '<', '>' ), true );
+	}
+
+	/**
+	 * Extract the left-hand operand token slice immediately preceding comparison operator `$op`.
+	 *
+	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
+	 * @return list<array{id: int|null, text: string}>|null
+	 */
+	private static function extract_operand_before( array $tokens, int $op ): ?array {
+		$end = $op - 1;
+		if ( $end < 0 ) {
+			return null;
+		}
+		if ( ')' === $tokens[ $end ]['text'] ) {
+			$open = self::find_matching_open_delimiter( $tokens, $end, '(', ')' );
+			if ( null === $open ) {
+				return null;
+			}
+			if ( self::is_grouping_open_paren( $tokens, $open ) ) {
+				return array_slice( $tokens, $open, $end - $open + 1 );
+			}
+			if (
+				$open >= 1
+				&& self::is_global_function_token( $tokens[ $open - 1 ], 'constant' )
+				&& ( $open < 2 || ! in_array( $tokens[ $open - 2 ]['id'], array( T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR ), true ) )
+			) {
+				return array_slice( $tokens, $open - 1, $end - ( $open - 1 ) + 1 );
+			}
+
+			return null;
+		}
 		if (
-			isset( $tokens[ $op + 4 ] )
-			&& self::is_global_function_token( $tokens[ $op + 1 ], 'constant' )
-			&& '(' === $tokens[ $op + 2 ]['text']
-			&& T_CONSTANT_ENCAPSED_STRING === $tokens[ $op + 3 ]['id']
-			&& ')' === $tokens[ $op + 4 ]['text']
+			$end >= 2
+			&& T_DOUBLE_COLON === $tokens[ $end - 1 ]['id']
+			&& in_array( $tokens[ $end - 2 ]['id'], array( T_STRING, T_STATIC ), true )
+			&& T_STRING === $tokens[ $end ]['id']
 		) {
-			$name = self::unquote_php_string( $tokens[ $op + 3 ]['text'] );
-			return null !== $name && 1 === preg_match( self::API_CONSTANT_PATTERN, $name ) ? $name : null;
+			return array_slice( $tokens, $end - 2, 3 );
+		}
+		if ( $end >= 1 && ( in_array( $tokens[ $end - 1 ]['id'], array( T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_POW ), true ) || in_array( $tokens[ $end - 1 ]['text'], array( '+', '-', '*', '/', '%', '.' ), true ) ) ) {
+			return null;
+		}
+
+		return array( $tokens[ $end ] );
+	}
+
+	/**
+	 * Extract the right-hand operand token slice immediately following comparison operator `$op`.
+	 *
+	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
+	 * @return list<array{id: int|null, text: string}>|null
+	 */
+	private static function extract_operand_after( array $tokens, int $op ): ?array {
+		$start = $op + 1;
+		while ( isset( $tokens[ $start ] ) && in_array( $tokens[ $start ]['id'], array( T_INT_CAST, T_STRING_CAST ), true ) ) {
+			++$start;
+		}
+		if ( ! isset( $tokens[ $start ] ) ) {
+			return null;
+		}
+		if ( '(' === $tokens[ $start ]['text'] ) {
+			$close = self::find_matching_delimiter( $tokens, $start, '(', ')' );
+			return null !== $close ? array_slice( $tokens, $start, $close - $start + 1 ) : null;
+		}
+		if (
+			self::is_global_function_token( $tokens[ $start ], 'constant' )
+			&& isset( $tokens[ $start + 1 ] )
+			&& '(' === $tokens[ $start + 1 ]['text']
+		) {
+			$close = self::find_matching_delimiter( $tokens, $start + 1, '(', ')' );
+			return null !== $close ? array_slice( $tokens, $start, $close - $start + 1 ) : null;
+		}
+		if (
+			isset( $tokens[ $start + 2 ] )
+			&& in_array( $tokens[ $start ]['id'], array( T_STRING, T_STATIC ), true )
+			&& T_DOUBLE_COLON === $tokens[ $start + 1 ]['id']
+			&& T_STRING === $tokens[ $start + 2 ]['id']
+		) {
+			return array_slice( $tokens, $start, 3 );
+		}
+		if (
+			isset( $tokens[ $start + 1 ] )
+			&& ( '(' === $tokens[ $start + 1 ]['text'] || in_array( $tokens[ $start + 1 ]['id'], array( T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR ), true ) )
+		) {
+			return null;
+		}
+
+		return array( $tokens[ $start ] );
+	}
+
+	/**
+	 * Strip balanced outer parentheses and scalar casts `(int)`/`(string)` from an operand slice.
+	 *
+	 * @param list<array{id: int|null, text: string}> $slice Operand tokens.
+	 * @return list<array{id: int|null, text: string}>
+	 */
+	private static function normalize_operand_tokens( array $slice ): array {
+		$after = count( $slice );
+		do {
+			$before = $after;
+			$slice  = self::unwrap_parenthesized_tokens( $slice );
+			while ( isset( $slice[0] ) && in_array( $slice[0]['id'], array( T_INT_CAST, T_STRING_CAST ), true ) ) {
+				$slice = array_slice( $slice, 1 );
+			}
+			$after = count( $slice );
+		} while ( $after < $before && $after > 0 );
+
+		return $slice;
+	}
+
+	/**
+	 * Match an API constant reference (`RAN_BOOSTER_*_API_VERSION` or `constant('RAN_BOOSTER_*_API_VERSION')`)
+	 * inside a normalized operand slice after unwrapping arbitrary balanced parentheses.
+	 *
+	 * @param list<array{id: int|null, text: string}> $slice Operand tokens.
+	 */
+	private static function match_api_constant_tokens( array $slice ): ?string {
+		$slice = self::normalize_operand_tokens( $slice );
+		$count = count( $slice );
+		if ( 1 === $count ) {
+			return self::match_bare_api_constant( $slice[0], null );
+		}
+		if (
+			$count >= 4
+			&& self::is_global_function_token( $slice[0], 'constant' )
+			&& '(' === $slice[1]['text']
+			&& ')' === $slice[ $count - 1 ]['text']
+			&& self::find_matching_delimiter( $slice, 1, '(', ')' ) === $count - 1
+		) {
+			$arg = self::unwrap_parenthesized_tokens( array_slice( $slice, 2, -1 ) );
+			if ( 1 === count( $arg ) && T_CONSTANT_ENCAPSED_STRING === $arg[0]['id'] ) {
+				$name = self::unquote_php_string( $arg[0]['text'] );
+				return null !== $name && 1 === preg_match( self::API_CONSTANT_PATTERN, $name ) ? $name : null;
+			}
 		}
 
 		return null;
@@ -2051,30 +2921,35 @@ final class ListedExtensionVerifier {
 	}
 
 	/**
-	 * Match a positive integer literal or `self::CONST` adjacent to comparator `$op` (`$dir` = -1 left, +1 right).
+	 * Match a positive integer literal, `self::CONST`, or (for `version_compare`) numeric string literal
+	 * inside a normalized operand slice after unwrapping arbitrary balanced parentheses.
 	 *
-	 * @param list<array{id: int|null, text: string}> $tokens    Significant tokens.
-	 * @param array<string, int>                      $constants Local integer constants.
+	 * @param list<array{id: int|null, text: string}> $slice                Operand tokens.
+	 * @param array<string, int>                      $constants            Local integer constants.
+	 * @param bool                                    $allow_numeric_string Allow positive integer string literals (e.g. `'14'`).
 	 */
-	private static function match_int_operand( array $tokens, int $op, int $dir, array $constants ): ?int {
-		$adj = $op + $dir;
-		if ( isset( $tokens[ $adj ] ) && T_LNUMBER === $tokens[ $adj ]['id'] ) {
-			$value = (int) $tokens[ $adj ]['text'];
-			return $value > 0 ? $value : null;
+	private static function match_int_operand_tokens( array $slice, array $constants, bool $allow_numeric_string = false ): ?int {
+		$slice = self::normalize_operand_tokens( $slice );
+		$count = count( $slice );
+		if ( 1 === $count ) {
+			if ( T_LNUMBER === $slice[0]['id'] ) {
+				$value = (int) $slice[0]['text'];
+				return $value > 0 ? $value : null;
+			}
+			if ( $allow_numeric_string && T_CONSTANT_ENCAPSED_STRING === $slice[0]['id'] ) {
+				$raw = self::unquote_php_string( $slice[0]['text'] );
+				return null !== $raw && 1 === preg_match( '/\A[1-9][0-9]*\z/D', $raw ) ? (int) $raw : null;
+			}
+			return null;
 		}
-
-		$class_idx = -1 === $dir ? $op - 3 : $op + 1;
-		$colon_idx = $class_idx + 1;
-		$name_idx  = $class_idx + 2;
 		if (
-			$class_idx >= 0
-			&& isset( $tokens[ $name_idx ] )
-			&& in_array( $tokens[ $class_idx ]['id'], array( T_STRING, T_STATIC ), true )
-			&& T_DOUBLE_COLON === $tokens[ $colon_idx ]['id']
-			&& T_STRING === $tokens[ $name_idx ]['id']
-			&& isset( $constants[ $tokens[ $name_idx ]['text'] ] )
+			3 === $count
+			&& in_array( $slice[0]['id'], array( T_STRING, T_STATIC ), true )
+			&& T_DOUBLE_COLON === $slice[1]['id']
+			&& T_STRING === $slice[2]['id']
+			&& isset( $constants[ $slice[2]['text'] ] )
 		) {
-			return $constants[ $tokens[ $name_idx ]['text'] ];
+			return $constants[ $slice[2]['text'] ];
 		}
 
 		return null;
@@ -2088,6 +2963,15 @@ final class ListedExtensionVerifier {
 		return ( "'" === $quote || '"' === $quote ) && $literal[ strlen( $literal ) - 1 ] === $quote
 			? substr( $literal, 1, -1 )
 			: null;
+	}
+
+	private static function unquote_php_callable_string( string $literal ): ?string {
+		$unquoted = self::unquote_php_string( $literal );
+		if ( null === $unquoted ) {
+			return null;
+		}
+
+		return str_replace( '\\\\', '\\', $unquoted );
 	}
 
 	private static function read_file_bytes( string $path, string $label ): string {

@@ -206,7 +206,7 @@ final class ListedExtensionCompatibilityTest extends TestCase {
 	}
 
 	public function test_composer_php_constraint_evaluation_handles_standard_ranges_and_rejects_malformed(): void {
-		foreach ( array( '^8.2', '^8.3', '>=8.2', '>=8.3 <9.0', '>=8.2, <8.6', '~8.2', '~8.3.0', '8.3.*', '8.*', '*', '8.2 - 8.4', '^8.4 || ^8.3' ) as $compatible ) {
+		foreach ( array( '^8.2', '^8.3', '^8.3@stable', '>=8.3@dev', '>=8.2', '>=8.3 <8.4', '>=8.3 <9.0', '>=8.2, <8.6', '~8.2', '~8.3.0', '8.3.*', '8.*', '*', '8.2 - 8.4', '^8.2 || ^8.3', '^8.4 || ^8.3' ) as $compatible ) {
 			self::assertTrue(
 				ListedExtensionVerifier::satisfies_composer_version_constraint( '8.3.0', $compatible ),
 				"Expected 8.3.0 to satisfy {$compatible}"
@@ -220,7 +220,7 @@ final class ListedExtensionCompatibilityTest extends TestCase {
 			);
 		}
 
-		foreach ( array( '', '   ', 'invalid', '^08.3', '^8.3 || ', '>=8.3@dev' ) as $malformed ) {
+		foreach ( array( '', '   ', 'invalid', '^8.3 || ', '^8.3 || invalid', 'invalid || ^8.3', '>=8.3@unknown' ) as $malformed ) {
 			try {
 				ListedExtensionVerifier::satisfies_composer_version_constraint( '8.3.0', $malformed );
 				self::fail( "Expected RuntimeException for malformed Composer constraint '{$malformed}'." );
@@ -232,7 +232,11 @@ final class ListedExtensionCompatibilityTest extends TestCase {
 
 	public function test_download_retry_classification_retries_only_transient_failures(): void {
 		self::assertTrue( ListedExtensionVerifier::is_retryable_download_failure( false, 0, false ) );
+		self::assertTrue( ListedExtensionVerifier::is_retryable_download_failure( false, 0, false, 28 ) );
+		self::assertTrue( ListedExtensionVerifier::is_retryable_download_failure( true, 408, false ) );
+		self::assertTrue( ListedExtensionVerifier::is_retryable_download_failure( false, 408, false, 28 ) );
 		self::assertTrue( ListedExtensionVerifier::is_retryable_download_failure( true, 429, false ) );
+		self::assertTrue( ListedExtensionVerifier::is_retryable_download_failure( false, 429, false, 18 ) );
 		self::assertTrue( ListedExtensionVerifier::is_retryable_download_failure( true, 500, false ) );
 		self::assertTrue( ListedExtensionVerifier::is_retryable_download_failure( true, 502, false ) );
 		self::assertTrue( ListedExtensionVerifier::is_retryable_download_failure( true, 503, false ) );
@@ -240,6 +244,11 @@ final class ListedExtensionCompatibilityTest extends TestCase {
 		self::assertFalse( ListedExtensionVerifier::is_retryable_download_failure( true, 404, false ) );
 		self::assertFalse( ListedExtensionVerifier::is_retryable_download_failure( true, 403, false ) );
 		self::assertFalse( ListedExtensionVerifier::is_retryable_download_failure( true, 400, false ) );
+		// Deterministic 4xx client errors must take precedence over cURL transfer errors (e.g. partial 403/404 body).
+		self::assertFalse( ListedExtensionVerifier::is_retryable_download_failure( false, 403, false, 18 ) );
+		self::assertFalse( ListedExtensionVerifier::is_retryable_download_failure( false, 404, false, 56 ) );
+		self::assertFalse( ListedExtensionVerifier::is_retryable_download_failure( true, 403, false, 18 ) );
+		self::assertFalse( ListedExtensionVerifier::is_retryable_download_failure( true, 404, false, 56 ) );
 		self::assertFalse( ListedExtensionVerifier::is_retryable_download_failure( false, 0, true ) );
 		self::assertFalse( ListedExtensionVerifier::is_retryable_download_failure( true, 503, true ) );
 	}

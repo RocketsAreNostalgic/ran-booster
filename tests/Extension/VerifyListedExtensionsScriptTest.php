@@ -146,6 +146,175 @@ final class VerifyListedExtensionsScriptTest extends TestCase {
 		self::assertStringContainsString( 'uncalled/unreachable PHP checks', $result['stderr'] );
 	}
 
+	public function test_unregistered_closures_and_arrow_functions_without_manifest_fail_closed(): void {
+		$cases = array(
+			'unregistered_closure'        => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+				. "\n\$unused = function (): bool {\n\treturn 15 === RAN_BOOSTER_PROVIDER_API_VERSION;\n};\n",
+			'unregistered_arrow_function' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+				. "\n\$unused = static fn(): bool => 15 === RAN_BOOSTER_PROVIDER_API_VERSION;\n",
+			'unregistered_inside_hook'    => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+				. "\nadd_action( 'plugins_loaded', static function (): void {\n\t\$dead = function (): bool {\n\t\treturn 15 === RAN_BOOSTER_PROVIDER_API_VERSION;\n\t};\n} );\n",
+		);
+
+		foreach ( $cases as $case_name => $bootstrap_php ) {
+			$dir    = $this->create_temp_dir();
+			$zip    = $this->build_zip(
+				$dir . '/ran-booster-example.zip',
+				array(
+					'ran-booster-example/ran-booster-example.php' => $bootstrap_php,
+				)
+			);
+			$result = $this->run_script(
+				$dir,
+				array( $this->declaration( $zip, array( 'RAN_BOOSTER_PROVIDER_API_VERSION' => 15 ) ) ),
+				array(),
+				array( 'ran-booster-example' => $zip ),
+				'1.0.0-beta.55'
+			);
+
+			self::assertSame( 1, $result['exit'], "Expected {$case_name} to fail closed." );
+			self::assertStringContainsString( 'declares no authoritative Booster API requirements', $result['stderr'], $case_name );
+			self::assertStringContainsString( 'uncalled/unreachable PHP checks', $result['stderr'], $case_name );
+		}
+	}
+
+	public function test_manifest_free_zip_bootstrap_calling_named_functions_hook_closures_and_iife_passes(): void {
+		$dir = $this->create_temp_dir();
+		$zip = $this->build_zip(
+			$dir . '/ran-booster-example.zip',
+			array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+					. "\nrequire_once __DIR__ . '/includes/bootstrap.php';\n"
+					. "ran_example_boot();\n"
+					. "add_action( 'plugins_loaded', 'RAN\\\\Example\\\\check_addon_api' );\n"
+					. "(static function (): void {\n\t\\RAN\\Example\\check_portability_api();\n})();\n"
+					. "add_filter( 'ran_example_ready', static fn( bool \$ok ): bool => \$ok && 3 === RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION );\n",
+				'ran-booster-example/includes/bootstrap.php' => "<?php\nfunction ran_example_boot(): void {\n\tif ( 15 !== RAN_BOOSTER_PROVIDER_API_VERSION ) {\n\t\treturn;\n\t}\n}\n",
+				'ran-booster-example/includes/namespaced.php' => "<?php\nnamespace RAN\\Example;\nfunction check_addon_api(): bool {\n\treturn 17 === \\RAN_BOOSTER_ADDON_API_VERSION;\n}\nfunction check_portability_api(): bool {\n\treturn 5 === \\constant( 'RAN_BOOSTER_PORTABILITY_API_VERSION' );\n}\n",
+			)
+		);
+
+		$result = $this->run_script(
+			$dir,
+			array(
+				$this->declaration(
+					$zip,
+					array(
+						'RAN_BOOSTER_PROVIDER_API_VERSION' => 15,
+						'RAN_BOOSTER_ADDON_API_VERSION'    => 17,
+						'RAN_BOOSTER_PORTABILITY_API_VERSION' => 5,
+						'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION' => 3,
+					)
+				),
+			),
+			array(),
+			array( 'ran-booster-example' => $zip ),
+			'1.0.0-beta.55'
+		);
+
+		self::assertSame( 0, $result['exit'], $result['stderr'] );
+		self::assertStringContainsString( 'PASS ran-booster-example 0.1.0-beta.1', $result['stdout'] );
+	}
+
+	public function test_parenthesized_php_guards_and_version_compare_mismatches_fail_closed(): void {
+		$cases = array(
+			'parenthesized_constant_not_identical' => "if ( (\\constant('RAN_BOOSTER_PROVIDER_API_VERSION')) !== 14 ) { return; }",
+			'double_parenthesized_both_sides'      => "if ( ((\\constant('RAN_BOOSTER_PROVIDER_API_VERSION'))) === (14) ) { return; }",
+			'parenthesized_less_than'              => 'if ( (RAN_BOOSTER_PROVIDER_API_VERSION) < 14 ) { return; }',
+			'version_compare_parenthesized'        => "if ( version_compare( (\\constant('RAN_BOOSTER_PROVIDER_API_VERSION')), ('14'), '<' ) ) { return; }",
+		);
+
+		foreach ( $cases as $case_name => $guard_expression ) {
+			$dir    = $this->create_temp_dir();
+			$zip    = $this->build_zip(
+				$dir . '/ran-booster-example.zip',
+				array(
+					'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.3', '7.0' )
+						. "\n{$guard_expression}\n",
+					'ran-booster-example/composer.json' => $this->valid_composer_json(),
+				)
+			);
+			$result = $this->run_script(
+				$dir,
+				array( $this->declaration( $zip, array( 'RAN_BOOSTER_PROVIDER_API_VERSION' => 15 ) ) ),
+				array(),
+				array( 'ran-booster-example' => $zip ),
+				'1.0.0'
+			);
+
+			self::assertSame( 1, $result['exit'], "Expected {$case_name} to fail closed." );
+			self::assertStringContainsString( 'shipped PHP source requires RAN_BOOSTER_PROVIDER_API_VERSION=14', $result['stderr'], $case_name );
+		}
+	}
+
+	public function test_composer_require_php_stability_flag_passes_and_malformed_or_branch_fails_closed(): void {
+		$dir         = $this->create_temp_dir();
+		$valid_zip   = $this->build_zip(
+			$dir . '/valid.zip',
+			array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.3', '7.0' ),
+				'ran-booster-example/composer.json' => $this->encode_json(
+					array(
+						'require' => array(
+							'php' => '^8.3@stable',
+						),
+						'extra'   => array(
+							'ran-booster-extension' => array(
+								'id'           => 'ran-booster-example',
+								'booster-apis' => array(
+									'required' => array(
+										'provider' => 15,
+									),
+								),
+							),
+						),
+					)
+				),
+			)
+		);
+		$pass_result = $this->run_script(
+			$dir,
+			array( $this->declaration( $valid_zip, array( 'RAN_BOOSTER_PROVIDER_API_VERSION' => 15 ) ) ),
+			array(),
+			array( 'ran-booster-example' => $valid_zip ),
+			'1.0.0'
+		);
+		self::assertSame( 0, $pass_result['exit'], $pass_result['stderr'] );
+
+		$malformed_zip = $this->build_zip(
+			$dir . '/malformed.zip',
+			array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.3', '7.0' ),
+				'ran-booster-example/composer.json' => $this->encode_json(
+					array(
+						'require' => array(
+							'php' => '^8.3 || invalid',
+						),
+						'extra'   => array(
+							'ran-booster-extension' => array(
+								'id'           => 'ran-booster-example',
+								'booster-apis' => array(
+									'required' => array(
+										'provider' => 15,
+									),
+								),
+							),
+						),
+					)
+				),
+			)
+		);
+		$fail_result   = $this->run_script(
+			$dir,
+			array( $this->declaration( $malformed_zip, array( 'RAN_BOOSTER_PROVIDER_API_VERSION' => 15 ) ) ),
+			array(),
+			array( 'ran-booster-example' => $malformed_zip ),
+			'1.0.0'
+		);
+		self::assertSame( 1, $fail_result['exit'] );
+		self::assertStringContainsString( 'composer.json require.php is invalid', $fail_result['stderr'] );
+	}
+
 	public function test_zip_with_manifest_and_disagreeing_fully_qualified_constant_call_fails_closed(): void {
 		$dir      = $this->create_temp_dir();
 		$composer = $this->encode_json(
@@ -613,6 +782,7 @@ final class VerifyListedExtensionsScriptTest extends TestCase {
 		self::assertSame( 1, substr_count( $workflow, 'php scripts/verify-listed-extensions.php' ) );
 		self::assertSame( 1, preg_match( '/^  wordpress-release-candidate:\n(?:(?!^  [a-z]).)*/ms', $workflow, $candidate_job ) );
 		self::assertStringContainsString( "if: \${{ needs.runtime-archive.outputs.lane == 'release-candidate' }}", $candidate_job[0] ?? '' );
+		self::assertStringContainsString( 'tools: composer:v2, wp-cli:2.12.0', $candidate_job[0] ?? '' );
 		self::assertStringContainsString( 'php scripts/verify-listed-extensions.php', $candidate_job[0] ?? '' );
 
 		self::assertSame( 1, preg_match( '/^  repository-quality:\n(?:(?!^  [a-z]).)*/ms', $workflow, $repo_job ) );

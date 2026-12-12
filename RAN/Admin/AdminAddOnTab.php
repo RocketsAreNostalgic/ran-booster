@@ -1,4 +1,9 @@
 <?php
+/**
+ * Add-on dashboard tab registration value object.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -7,9 +12,10 @@ namespace RAN\Admin;
 use Closure;
 use InvalidArgumentException;
 use LogicException;
+use RAN\Extension\ExtensionMetadata;
 
 /**
- * A trusted add-on's self-contained Booster dashboard tab.
+ * A trusted add-on's self-contained Booster dashboard tab with bounded identifiers and optional extension metadata.
  */
 final readonly class AdminAddOnTab {
 
@@ -32,7 +38,8 @@ final readonly class AdminAddOnTab {
 		private ?int $maximum_core_api_version = null,
 		private int $minimum_add_on_api_version = 1,
 		private ?int $maximum_add_on_api_version = null,
-		private ?string $facade_name = null
+		private ?string $facade_name = null,
+		private ?ExtensionMetadata $extension = null
 	) {
 		$add_on_slug = trim( $add_on_slug );
 		$key         = trim( $key );
@@ -92,6 +99,11 @@ final readonly class AdminAddOnTab {
 
 	public function facade_name(): ?string {
 		return $this->facade_name;
+	}
+
+	/** Returns optional extension metadata declared when registering this tab, or null when omitted. */
+	public function extension(): ?ExtensionMetadata {
+		return $this->extension;
 	}
 
 	public function render( AdminAddOnContext $context ): void {

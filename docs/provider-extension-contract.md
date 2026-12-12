@@ -401,28 +401,98 @@ constructors enforce the display-safety boundary. Labels are limited to 160
 bytes, summaries to 2,000 bytes, and placeholders, descriptions, webhook
 guidance and optional `ProviderSetupMetadata` credential hints
 (`credential_example` and `credential_permission_hint`, both nullable and
-defaulting to `null` as additive Provider API 16 prep while
-`RAN_BOOSTER_PROVIDER_API_VERSION` remains `15`) to 500 bytes. Credential-kind,
-credential-field and webhook-scope
+defaulting to `null`) to 500 bytes. `ProviderSetupMetadata` also accepts an
+optional trailing `releases_documentation_url` (`?string = null`, remaining
+`null` for Branch-only providers) validated with the same HTTPS documentation
+link rule as `webhook_documentation_url` and `delivery_documentation_url`.
+Credential-kind, credential-field and webhook-scope
 identifiers retain their lowercase letters, numbers, underscores and hyphens
 syntax and are limited to 64 bytes. `CredentialFieldMetadata` accepts `'text'`,
 `'email'` and `'url'` input types (rendered as `<input type="text">`,
 `<input type="email">` and `<input type="url">`) and an optional trailing
 `bool $host_determining = false` flag identifying fields that determine the
 provider's API host. Required text must be non-empty; optional
-text may be empty. All raw display text and URLs must be single-line and free
-of control characters, including before surrounding whitespace is trimmed.
-Documentation links are limited to 2,048 bytes and must be public HTTPS URLs
-without username or password components; query strings and fragments are
-allowed. The repository URL base remains stricter and permits neither query
-strings nor fragments. Providers should treat constructor rejection as a
-registration-time metadata error rather than attempting to sanitize unsafe
-content later.
+text may be empty. All raw display text must be single-line and free of control characters,
+including before surrounding whitespace is trimmed. Documentation links are
+validated on the raw supplied string (without trimming), limited to 2,048 bytes,
+and must use the same strict public HTTPS URL rule as `ExtensionMetadata`
+(canonical `https://` scheme, public multi-label DNS hostname with all raw IPv4
+and IPv6 literals rejected, valid port `1..65535` when present, no whitespace,
+control characters, backslashes, or username/password components); query strings
+and fragments are allowed. The
+repository URL base remains stricter and permits neither query strings nor
+fragments. Providers should treat constructor rejection as a registration-time
+metadata error rather than attempting to sanitize unsafe content later.
 
 Each provider translates its visible metadata, including labels, descriptions,
 and setup or webhook guidance, through its own distributed plugin's text domain
 before constructing metadata. Core projects and escapes that already localized
 data but never translates provider copy through the `ran-booster` domain.
+
+### Shared extension metadata (`RAN\Extension\ExtensionMetadata`)
+
+`RAN\Extension\*` is a WordPress-free public contract namespace with zero
+dependencies on WordPress, `RAN\Admin\*` or `RAN\RepositoryProvider\*`.
+`RAN\Extension\ExtensionMetadata` is one `final readonly` value object shared
+across existing registration seams—`ProviderMetadata::$extension` (trailing
+optional `?ExtensionMetadata = null`; `ProviderMetadata::to_array()` stays
+unchanged) and `AdminAddOnTab::extension()` (trailing optional
+`?ExtensionMetadata = null`)—without introducing a new extension registry.
+
+All constructor parameters are optional and default to `null` except
+`icon_view_box`, which defaults to `'0 0 24 24'`. Invalid inputs throw
+`InvalidArgumentException`:
+
+- `version` (`?string = null`): bounded display version validated on the raw
+  supplied string (without trimming) against
+  `/\A[0-9A-Za-z][0-9A-Za-z.+_-]{0,79}\z/D` (matching
+  `InstalledPackageVersion`). Leave `null` when an extension's version cannot be
+  verified.
+- `homepage_url` and `support_url` (`?string = null`): bounded public HTTPS
+  URLs validated on the raw supplied string before canonicalizing the `https://`
+  scheme—at most 2,048 bytes, no leading/trailing/internal whitespace or control
+  characters, no backslashes, no embedded `user` or `pass` credentials, valid
+  port `1..65535` when present, and a public multi-label DNS hostname within RFC
+  hostname and label bounds (rejecting all raw IPv4 and IPv6 literals,
+  `localhost`, `*.localhost`, `*.local`, `*.internal`, `*.invalid`, single-label
+  hosts, leading/trailing/empty labels, numeric or non-DNS TLDs, and malformed
+  or unvalidatable `xn--` Punycode labels; valid IDNA/Punycode A-labels must
+  round-trip cleanly without errors).
+- `short_label` (`?string = null`): non-empty single-line UTF-8 text of at most
+  24 characters after trimming leading/trailing ASCII and Unicode whitespace,
+  without control characters or Unicode line/paragraph separators, for compact
+  UI slots; falls back to `ProviderMetadata::$label` or `AdminAddOnTab::label()`.
+- `icon_paths` (`list<string|array{d: string, fill_rule?: 'nonzero'|'evenodd'}>|null = null`):
+  nullable so trademark-safe extensions can omit external artwork and inherit
+  Core's category fallback glyph. When non-null, it must be a non-empty list of
+  1 to 8 path entries totaling at most 4,096 bytes of raw supplied path data
+  (counted before trimming). Each entry is either a path `d` string or an array
+  with a required string `'d'` key, an optional `'fill_rule'` key (`'nonzero'`
+  or `'evenodd'`), and no other keys. Every `d` value must match
+  `/\A[0-9A-Za-z., +-]+\z/D` with no control characters; raw `<svg>` markup is
+  never accepted.
+- `icon_view_box` (`string = '0 0 24 24'`): strict square integer box
+  `0 0 N N` matching `/\A0 0 ([1-9][0-9]{1,2}) \1\z/D` with `12 <= N <= 512`.
+- `primary_color` and `secondary_color` (`?string = null`): strict 6-digit hex
+  `/\A#[0-9a-fA-F]{6}\z/D`, normalized to lowercase. CSS expressions, `var()`,
+  `url()`, alpha channels, 3-digit shorthand and named colors are rejected.
+  Colors are decorative accent inputs only; Core renderers must never rely on
+  color alone or pair accent colors without contrast verification and must
+  suppress custom colors under `forced-colors: active`.
+
+In Troubleshooting (`RAN\Troubleshooting\InstallationFacts::components()`),
+Core resolves each admitted component's runtime `Version` with one deterministic
+precedence order:
+
+1. the catalogued WordPress plugin header (`get_file_data()`) when Core knows
+   the installed plugin file and its header matches the bounded display-version
+   grammar `/\A[0-9A-Za-z][0-9A-Za-z.+_-]{0,79}\z/D` (`SupportReport` still
+   applies its own stricter `InstallationFacts::version()` sharing policy);
+2. else the extension's validated runtime `ExtensionMetadata::$version` (from
+   `ProviderMetadata::$extension?->version` or
+   `AdminAddOnTab::extension()?->version`), preserved verbatim without
+   narrowing valid Composer pretty versions such as `dev-main`;
+3. else `'Unknown'`.
 
 Admin metadata may include an ordinary `ProviderNavigationPlacement`. Its group
 is `git-host` or `other-provider` and its slot is an integer from 1 through

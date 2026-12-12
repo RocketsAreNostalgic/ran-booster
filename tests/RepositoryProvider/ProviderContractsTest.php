@@ -11,6 +11,7 @@ namespace RAN\Tests\RepositoryProvider;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RAN\Extension\ExtensionMetadata;
 use RAN\RepositoryProvider\Admin\CredentialFieldMetadata;
 use RAN\RepositoryProvider\Admin\CredentialKindMetadata;
 use RAN\RepositoryProvider\Admin\MetadataRules;
@@ -886,6 +887,7 @@ final class ProviderContractsTest extends TestCase {
 
 		self::assertNull( $default->credential_example );
 		self::assertNull( $default->credential_permission_hint );
+		self::assertNull( $default->releases_documentation_url );
 
 		$with_hints = new ProviderSetupMetadata(
 			'Create a read-only token.',
@@ -895,11 +897,56 @@ final class ProviderContractsTest extends TestCase {
 			'https://example.test/webhooks',
 			'https://example.test/deliveries',
 			' a personal access token ',
-			' Reads the repository. Needs Contents: read. '
+			' Reads the repository. Needs Contents: read. ',
+			'HTTPS://example.test/releases?format=zip#guide'
 		);
 
 		self::assertSame( 'a personal access token', $with_hints->credential_example );
 		self::assertSame( 'Reads the repository. Needs Contents: read.', $with_hints->credential_permission_hint );
+		self::assertSame( 'https://example.test/releases?format=zip#guide', $with_hints->releases_documentation_url );
+
+		$base_url     = 'https://example.test/';
+		$max_len_url  = $base_url . str_repeat( 'r', MetadataRules::URL_LENGTH - strlen( $base_url ) );
+		$with_dns_url = new ProviderSetupMetadata(
+			'Create a read-only token.',
+			$links,
+			'Repository settings',
+			'Push',
+			'https://docs.github.com/en/webhooks',
+			'https://example.test:8443/deliveries',
+			null,
+			null,
+			$max_len_url
+		);
+		self::assertSame( 'https://docs.github.com/en/webhooks', $with_dns_url->webhook_documentation_url );
+		self::assertSame( 'https://example.test:8443/deliveries', $with_dns_url->delivery_documentation_url );
+		self::assertSame( $max_len_url, $with_dns_url->releases_documentation_url );
+
+		$has_idna = function_exists( 'idn_to_utf8' )
+			&& function_exists( 'idn_to_ascii' )
+			&& defined( 'IDNA_CHECK_BIDI' )
+			&& defined( 'IDNA_CHECK_CONTEXTJ' )
+			&& defined( 'IDNA_USE_STD3_RULES' )
+			&& defined( 'IDNA_NONTRANSITIONAL_TO_UNICODE' )
+			&& defined( 'IDNA_NONTRANSITIONAL_TO_ASCII' )
+			&& defined( 'INTL_IDNA_VARIANT_UTS46' );
+
+		if ( $has_idna ) {
+			$with_punycode_urls = new ProviderSetupMetadata(
+				'Create a read-only token.',
+				$links,
+				'Repository settings',
+				'Push',
+				'https://example.xn--p1ai/docs',
+				'https://xn--bcher-kva.example.test/docs',
+				null,
+				null,
+				'https://xn--bcher-kva.example.test/docs'
+			);
+			self::assertSame( 'https://example.xn--p1ai/docs', $with_punycode_urls->webhook_documentation_url );
+			self::assertSame( 'https://xn--bcher-kva.example.test/docs', $with_punycode_urls->delivery_documentation_url );
+			self::assertSame( 'https://xn--bcher-kva.example.test/docs', $with_punycode_urls->releases_documentation_url );
+		}
 
 		$invalid_values = array(
 			'',
@@ -942,6 +989,165 @@ final class ProviderContractsTest extends TestCase {
 				self::addToAssertionCount( 1 );
 			}
 		}
+
+		foreach ( array(
+			'',
+			'   ',
+			' https://example.test/releases',
+			'https://example.test/releases ',
+			' https://example.test/releases ',
+			' ' . $base_url . str_repeat( 'r', MetadataRules::URL_LENGTH - strlen( $base_url ) ),
+			'http://example.test/releases',
+			'https://localhost/releases',
+			'https://app.localhost/releases',
+			'https://site.local/releases',
+			'https://service.internal/releases',
+			'https://site.invalid/releases',
+			'https://intranet/releases',
+			'https://example.test./releases',
+			'https://.example.test/releases',
+			'https://a..b.test/releases',
+			'https://-bad.example.test/docs',
+			'https://bad-.example.test/docs',
+			'https://' . str_repeat( 'a', 64 ) . '.example.test/docs',
+			'https://example.123/releases',
+			'https://example.xn--9999/docs',
+			'https://xn--9999.example.test/docs',
+			'https://example.xn--/docs',
+			'https://example.xn--a-/docs',
+			'https://xn--.example.test/docs',
+			'https://xn--a-.example.test/docs',
+			'https://xn--a-0hc.example.test/docs',
+			'https://xn--ab-j1t.example.test/docs',
+			'https://0x7f.0x0.0x0.0x1/releases',
+			'https://93.184.216.34/releases',
+			'https://1.1.1.1/releases',
+			'https://127.0.0.1/releases',
+			'https://127.1/releases',
+			'https://10.0.0.1/releases',
+			'https://100.64.0.1/releases',
+			'https://192.0.0.1/releases',
+			'https://192.0.2.1/releases',
+			'https://192.88.99.1/releases',
+			'https://192.168.1.1/releases',
+			'https://198.18.0.1/releases',
+			'https://198.51.100.1/releases',
+			'https://203.0.113.1/releases',
+			'https://224.0.0.1/releases',
+			'https://240.0.0.1/releases',
+			'https://255.255.255.255/releases',
+			'https://0.0.0.0/releases',
+			'https://[2606:2800:220:1:248:1893:25c8:1946]/releases',
+			'https://[2606:4700:4700::1111]/releases',
+			'https://[::1]/releases',
+			'https://[::]/releases',
+			'https://[100::1]/releases',
+			'https://[64:ff9b::1]/releases',
+			'https://[64:ff9b:1::1]/releases',
+			'https://[2001:2::1]/releases',
+			'https://[2001:db8::1]/releases',
+			'https://[2d00::1]/releases',
+			'https://[3000::1]/releases',
+			'https://[3ffe::1]/releases',
+			'https://[3fff::1]/releases',
+			'https://[fec0::1]/releases',
+			'https://[ff02::1]/releases',
+			'https://[::ffff:127.0.0.1]/releases',
+			'https://[::ffff:192.0.2.1]/releases',
+			'https://[::ffff:100.64.0.1]/releases',
+			'https://[::ffff:224.0.0.1]/releases',
+			'https://[0:0:0:0:0:ffff:c000:0201]/releases',
+			'https://[::ffff:93.184.216.34]/releases',
+			'https://example.test:0/releases',
+			'https://example.test/foo\\bar',
+			'https://user:pass@example.test/releases',
+			'https://user@example.test/releases',
+			"https://example.test/releases\n",
+			"https://example.test/\0releases",
+			$base_url . str_repeat( 'r', MetadataRules::URL_LENGTH - strlen( $base_url ) + 1 ),
+		) as $invalid_url ) {
+			try {
+				new ProviderSetupMetadata(
+					'Create a read-only token.',
+					$links,
+					'Repository settings',
+					'Push',
+					'https://example.test/webhooks',
+					'https://example.test/deliveries',
+					null,
+					null,
+					$invalid_url
+				);
+				self::fail( 'Invalid releases_documentation_url must be rejected.' );
+			} catch ( \InvalidArgumentException ) {
+				self::addToAssertionCount( 1 );
+			}
+		}
+
+		foreach ( array( 'https://93.184.216.34/webhooks', 'https://[2606:2800:220:1:248:1893:25c8:1946]/webhooks' ) as $ip_url ) {
+			try {
+				new ProviderSetupMetadata(
+					'Create a read-only token.',
+					$links,
+					'Repository settings',
+					'Push',
+					$ip_url,
+					'https://example.test/deliveries'
+				);
+				self::fail( 'Raw IP webhook_documentation_url must be rejected.' );
+			} catch ( \InvalidArgumentException ) {
+				self::addToAssertionCount( 1 );
+			}
+
+			try {
+				new ProviderSetupMetadata(
+					'Create a read-only token.',
+					$links,
+					'Repository settings',
+					'Push',
+					'https://example.test/webhooks',
+					$ip_url
+				);
+				self::fail( 'Raw IP delivery_documentation_url must be rejected.' );
+			} catch ( \InvalidArgumentException ) {
+				self::addToAssertionCount( 1 );
+			}
+		}
+	}
+
+	public function test_provider_metadata_supports_optional_extension_metadata_without_changing_to_array(): void {
+		$legacy = new ProviderMetadata(
+			ProviderCode::parse( 'fixture' ),
+			'Fixture',
+			'https://example.test',
+			'Owner'
+		);
+
+		self::assertNull( $legacy->extension );
+
+		$extension = new ExtensionMetadata(
+			version: '1.2.3-beta.1',
+			homepage_url: 'https://example.test/extension',
+			short_label: 'Fixture',
+			icon_paths: array( 'M0 0L24 24' ),
+			primary_color: '#123456'
+		);
+		$extended  = new ProviderMetadata(
+			ProviderCode::parse( 'fixture' ),
+			'Fixture',
+			'https://example.test',
+			'Owner',
+			null,
+			2,
+			$extension
+		);
+
+		self::assertSame( $extension, $extended->extension );
+		self::assertSame( $legacy->to_array(), $extended->to_array() );
+		self::assertSame(
+			array( 'code', 'label', 'repository_url_base', 'owner_label' ),
+			array_keys( $extended->to_array() )
+		);
 	}
 
 	public function test_repository_provider_has_the_exact_mandatory_api_four_surface(): void {

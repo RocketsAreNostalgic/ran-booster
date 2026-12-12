@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for InstallationFacts environment, configuration, and component observations.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -7,9 +12,17 @@ namespace RAN\Tests\Troubleshooting;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\AdminAddOnRegistry;
 use RAN\Admin\AdminAddOnTab;
+use RAN\Extension\ExtensionMetadata;
+use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderDiagnosticRequest;
+use RAN\RepositoryProvider\ProviderDiagnostics;
+use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Tests\Admin\Support\GitHubSupplierState;
+use RAN\Tests\RepositoryProvider\Support\SuppliesProviderManualCapabilities;
 use RAN\Troubleshooting\InstallationFacts;
+use RAN\Troubleshooting\SupportReport;
 
 require_once __DIR__ . '/SupportReportWordPressFunctions.php';
 require_once __DIR__ . '/SupportReportProvider.php';
@@ -312,5 +325,157 @@ final class InstallationFactsTest extends TestCase {
 		self::assertSame( 'Unknown', $components[0]['Version'] );
 		self::assertSame( 'Admitted', $components[0]['Admission'] );
 		self::assertFalse( ( new InstallationFacts( new ProviderRegistry(), add_ons: new AdminAddOnRegistry() ) )->components_truncated() );
+	}
+
+	public function test_components_resolve_declared_extension_metadata_versions_without_narrowing_composer_versions(): void {
+		$bundled_github = $this->provider_with_extension( 'gh', 'GitHub', new ExtensionMetadata( version: 'v1.0.0-beta.34' ) );
+		$composer_dev   = $this->provider_with_extension( 'gl', 'GitLab', new ExtensionMetadata( version: 'dev-main' ) );
+		$build_meta     = $this->provider_with_extension( 'gt', 'Gitea', new ExtensionMetadata( version: '1.2.3+build.42' ) );
+		$versionless    = $this->provider_with_extension( 'cb', 'Codeberg', new ExtensionMetadata() );
+		$legacy         = $this->provider_with_extension( 'sf', 'SourceForge', null );
+
+		$registry = new ProviderRegistry( array( $bundled_github, $composer_dev, $build_meta, $versionless, $legacy ) );
+		GitHubSupplierState::apply( $registry, ProviderRegistry::GITHUB_BUNDLED );
+
+		$addons = new AdminAddOnRegistry();
+		$addons->register(
+			new AdminAddOnTab(
+				'ran-addon-declared',
+				'declared',
+				'Declared Add-on',
+				static function (): void {},
+				extension: new ExtensionMetadata( version: 'dev-feature_1' )
+			)
+		);
+		$addons->register(
+			new AdminAddOnTab(
+				'ran-addon-empty',
+				'empty',
+				'Versionless Add-on',
+				static function (): void {},
+				extension: new ExtensionMetadata()
+			)
+		);
+
+		$rows = ( new InstallationFacts( $registry, add_ons: $addons ) )->components();
+
+		$by_name = array_column( $rows, null, 'Name' );
+		self::assertSame( 'v1.0.0-beta.34', $by_name['GitHub']['Version'] ?? null );
+		self::assertSame( 'Included with Booster', $by_name['GitHub']['Supplier'] ?? null );
+		self::assertSame( 'dev-main', $by_name['GitLab']['Version'] ?? null );
+		self::assertSame( '1.2.3+build.42', $by_name['Gitea']['Version'] ?? null );
+		self::assertSame( 'Unknown', $by_name['Codeberg']['Version'] ?? null );
+		self::assertSame( 'Unknown', $by_name['SourceForge']['Version'] ?? null );
+		self::assertSame( 'dev-feature_1', $by_name['Declared Add-on']['Version'] ?? null );
+		self::assertSame( 'Unknown', $by_name['Versionless Add-on']['Version'] ?? null );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_components_precedence_prefers_valid_plugin_header_then_extension_metadata_then_unknown(): void {
+		require_once __DIR__ . '/ExtensionDeclarationFunctions.php';
+		require_once __DIR__ . '/InactivePluginFunction.php';
+		require_once __DIR__ . '/OfficialBitbucketProviderFixture.php';
+		$root = sys_get_temp_dir() . '/booster-version-precedence-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary fixture without WordPress filesystem services.
+		mkdir( $root . '/ran-booster-bitbucket', 0777, true );
+		$file = $root . '/ran-booster-bitbucket/ran-booster-bitbucket.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Inert plugin file for version precedence verification.
+		file_put_contents( $file, '<?php // inert' );
+		define( 'WP_PLUGIN_DIR', $root );
+
+		try {
+			$GLOBALS['ran_booster_test_plugin_active'] = true;
+
+			$declared_addon = new AdminAddOnRegistry();
+			$declared_addon->register(
+				new AdminAddOnTab(
+					'ran-booster-bitbucket',
+					'bitbucket',
+					'Bitbucket',
+					static function (): void {},
+					extension: new ExtensionMetadata( version: 'dev-main' )
+				)
+			);
+
+			// 1. Valid catalogued WordPress plugin header wins over declared ExtensionMetadata::$version.
+			$GLOBALS['ran_booster_support_version'] = '1.4.2';
+			$official                               = new ProviderRegistry( array( new \RAN\Booster\Bitbucket\BitbucketProvider() ) );
+			$rows                                   = ( new InstallationFacts( $official, add_ons: $declared_addon ) )->components();
+			self::assertCount( 1, $rows );
+			self::assertSame( '1.4.2', $rows[0]['Version'] );
+
+			// 1b. Non-numeric prerelease plugin headers still win over ExtensionMetadata::$version while SupportReport keeps its stricter sharing policy.
+			$GLOBALS['ran_booster_support_version'] = '1.4.2-preview.1';
+			$preview_facts                          = new InstallationFacts( $official, add_ons: $declared_addon );
+			$rows                                   = $preview_facts->components();
+			self::assertCount( 1, $rows );
+			self::assertSame( '1.4.2-preview.1', $rows[0]['Version'] );
+
+			$report = json_decode( ( new SupportReport( $preview_facts ) )->generate( array() )['text'], true );
+			self::assertIsArray( $report );
+			self::assertSame( 'Bitbucket Cloud', $report['sections']['installation']['data']['components'][0]['name'] ?? null );
+			self::assertSame( 'Unknown', $report['sections']['installation']['data']['components'][0]['version'] ?? null );
+
+			// 2. When the plugin header yields no valid version, joined declared ExtensionMetadata::$version is preserved.
+			$GLOBALS['ran_booster_support_version'] = '';
+			$rows                                   = ( new InstallationFacts( $official, add_ons: $declared_addon ) )->components();
+			self::assertCount( 1, $rows );
+			self::assertSame( 'dev-main', $rows[0]['Version'] );
+
+			// 3. When neither header nor ExtensionMetadata provides a version, resolve to Unknown.
+			$empty_addon = new AdminAddOnRegistry();
+			$empty_addon->register(
+				new AdminAddOnTab(
+					'ran-booster-bitbucket',
+					'bitbucket',
+					'Bitbucket',
+					static function (): void {}
+				)
+			);
+			$rows = ( new InstallationFacts( $official, add_ons: $empty_addon ) )->components();
+			self::assertCount( 1, $rows );
+			self::assertSame( 'Unknown', $rows[0]['Version'] );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove the isolated fixture file.
+			unlink( $file );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the isolated plugin directory.
+			rmdir( dirname( $file ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the isolated fixture root.
+			rmdir( $root );
+		}
+	}
+
+	private function provider_with_extension( string $code, string $label, ?ExtensionMetadata $extension ): RepositoryProvider {
+		return new class( $code, $label, $extension ) implements RepositoryProvider {
+			use SuppliesProviderManualCapabilities;
+
+			public function __construct(
+				private readonly string $code,
+				private readonly string $label,
+				private readonly ?ExtensionMetadata $extension
+			) {}
+
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata(
+					ProviderCode::parse( $this->code ),
+					$this->label,
+					'https://example.test/',
+					'Owner',
+					null,
+					1,
+					$this->extension
+				);
+			}
+
+			public function get_provider_diagnostics(): ProviderDiagnostics {
+				return new class() implements ProviderDiagnostics {
+					// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Passive component observation must never invoke diagnostics.
+					public function diagnose( ProviderDiagnosticRequest $request ): array {
+						throw new \RuntimeException( 'Diagnostics must not run.' );
+					}
+				};
+			}
+		};
 	}
 }

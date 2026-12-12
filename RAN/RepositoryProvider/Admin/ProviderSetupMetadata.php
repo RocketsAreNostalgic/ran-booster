@@ -1,4 +1,9 @@
 <?php
+/**
+ * Provider-owned onboarding and setup documentation metadata contract.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -7,7 +12,7 @@ namespace RAN\RepositoryProvider\Admin;
 use InvalidArgumentException;
 
 /**
- * Provider-owned, display-safe onboarding guidance.
+ * Provider-owned, display-safe onboarding guidance and bounded HTTPS documentation links.
  */
 final readonly class ProviderSetupMetadata {
 	public string $credential_summary;
@@ -17,6 +22,7 @@ final readonly class ProviderSetupMetadata {
 	public string $delivery_documentation_url;
 	public ?string $credential_example;
 	public ?string $credential_permission_hint;
+	public ?string $releases_documentation_url;
 
 	/**
 	 * @var list<array{label: string, url: string}>
@@ -25,6 +31,7 @@ final readonly class ProviderSetupMetadata {
 
 	/**
 	 * @param list<array{label: string, url: string}> $credential_links Official credential documentation.
+	 * @throws InvalidArgumentException When required setup copy or any documentation URL violates MetadataRules.
 	 */
 	public function __construct(
 		string $credential_summary,
@@ -34,7 +41,8 @@ final readonly class ProviderSetupMetadata {
 		string $webhook_documentation_url,
 		string $delivery_documentation_url,
 		?string $credential_example = null,
-		?string $credential_permission_hint = null
+		?string $credential_permission_hint = null,
+		?string $releases_documentation_url = null
 	) {
 		$this->credential_summary         = MetadataRules::required_text( $credential_summary, MetadataRules::SUMMARY_LENGTH );
 		$this->webhook_location           = MetadataRules::required_text( $webhook_location, MetadataRules::DETAIL_LENGTH );
@@ -43,6 +51,7 @@ final readonly class ProviderSetupMetadata {
 		$this->delivery_documentation_url = MetadataRules::https_url( $delivery_documentation_url );
 		$this->credential_example         = null === $credential_example ? null : MetadataRules::required_text( $credential_example, MetadataRules::DETAIL_LENGTH );
 		$this->credential_permission_hint = null === $credential_permission_hint ? null : MetadataRules::required_text( $credential_permission_hint, MetadataRules::DETAIL_LENGTH );
+		$this->releases_documentation_url = null === $releases_documentation_url ? null : MetadataRules::https_url( $releases_documentation_url );
 
 		$links = array();
 		foreach ( $credential_links as $link ) {

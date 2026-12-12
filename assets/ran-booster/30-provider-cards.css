@@ -1,3 +1,9 @@
+/*
+ * Provider overview, credential/webhook management, public lookup, and receiver
+ * tab surfaces. Loaded after 00-foundations.css and 25-admin-primitives.css
+ * inside .ran-booster-admin so WordPress Core admin chrome stays untouched.
+ */
+
 .ran-booster-admin .ran-booster-footer {
 	margin-block: var(--ran-booster-space-20);
 	margin-inline: 0;
@@ -102,7 +108,7 @@
 .ran-booster-admin .ran-booster-public-lookup-profile__controls {
 	align-items: center;
 	display: flex;
-	flex-wrap: nowrap;
+	flex-wrap: wrap;
 	gap: var(--ran-booster-space-8);
 }
 
@@ -800,6 +806,7 @@
 	display: inline-flex;
 	align-items: center;
 	gap: var(--ran-booster-space-4);
+	min-block-size: var(--ran-booster-space-24);
 	padding: 0;
 	border: 0;
 	color: var(--wpds-color-foreground-interactive-brand);
@@ -1074,6 +1081,23 @@
 	> [role="presentation"] {
 	block-size: 2px;
 	background-color: var(--wp-admin-theme-color);
+}
+
+/* Forced-colors strips background-color; use Highlight border on the active indicator and selected tab. */
+@media (forced-colors: active) {
+	.ran-booster-admin
+		.ran-booster-provider-receiver__tablist
+		> [role="presentation"] {
+		box-sizing: border-box;
+		border-block-end: 2px solid Highlight;
+		background-color: transparent;
+	}
+
+	.ran-booster-admin
+		.ran-booster-provider-receiver__tablist
+		> [role="tab"][aria-selected="true"] {
+		border-block-end-color: Highlight;
+	}
 }
 
 .ran-booster-admin

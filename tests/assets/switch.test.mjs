@@ -827,3 +827,47 @@ test('release-channel switch host mounts the public switch and rejects unknown k
 	assert.equal(unknown.hasAttribute('data-ran-booster-ui-mounted'), false);
 	assert.equal(unknownFallback.hidden, false);
 });
+
+test('general-preference switch mounts cleanly from a span fallback without duplicate label[for]', () => {
+	const f = fixture();
+	const form = f.doc.createElement('form');
+	form.dataset = { ranBoosterSettingsScope: 'hide_github' };
+	const label = f.doc.createElement('label');
+	label.id = 'ran-booster-hide-github-label';
+	label.htmlFor = 'ran-booster-hide-github';
+	const host = f.doc.createElement('span');
+	host.setAttribute('data-ran-booster-ui-switch', 'general-preference');
+	const fallback = f.doc.createElement('span');
+	fallback.setAttribute('data-ran-booster-ui-switch-fallback', '');
+	const input = f.doc.createElement('input');
+	input.type = 'checkbox';
+	input.id = 'ran-booster-hide-github';
+	input.name = 'ran_booster[preferences][hide_github]';
+	input.checked = false;
+	input.form = form;
+	input.events = [];
+	input.setAttribute('role', 'switch');
+	input.setAttribute('aria-labelledby', label.id);
+	const track = f.doc.createElement('span');
+	track.setAttribute('class', 'ran-booster-settings__switch-control');
+	track.setAttribute('aria-hidden', 'true');
+	fallback.appendChild(input);
+	fallback.appendChild(track);
+	const mount = f.doc.createElement('span');
+	mount.setAttribute('data-ran-booster-ui-switch-mount', '');
+	host.appendChild(fallback);
+	host.appendChild(mount);
+	form.appendChild(label);
+	form.appendChild(host);
+	f.doc.body.appendChild(form);
+
+	f.run();
+	f.flush();
+
+	assert.equal(host.hasAttribute('data-ran-booster-ui-mounted'), true);
+	assert.equal(fallback.hidden, true);
+	assert.equal(label.htmlFor, 'ran-booster-hide-github-ui');
+	f.tree().props.onCheckedChange(true);
+	assert.equal(input.checked, true);
+	assert.equal(input.events.length, 1);
+});

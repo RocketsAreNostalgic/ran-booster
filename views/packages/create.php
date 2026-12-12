@@ -415,7 +415,7 @@ $managed_package_url        = '' === $managed_package_identifier
 								</div>
 							</fieldset>
 						</div>
-						<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" role="alert" data-ran-booster-release-install-error data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" hidden>
+						<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-release-install-error data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" hidden>
 							<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content></div>
 							<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?>
 						</div>

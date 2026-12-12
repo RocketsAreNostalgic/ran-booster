@@ -52,3 +52,32 @@ test('Transporter forced-colors expanded mode uses border so focus-visible keeps
 		/\.ran-booster-admin\s+\.ran-booster-portability__mode:focus-visible[^{]*\{[^}]*\boutline:/
 	);
 });
+
+test('Skip onboarding button defines explicit forced-colors borders and Highlight focus ring', () => {
+	const forcedColorsBlocks = [
+		...onboarding.matchAll(
+			/@media\s*\(\s*forced-colors:\s*active\s*\)\s*\{([\s\S]*?)\n\}/g
+		),
+	]
+		.map((match) => match[1])
+		.join('\n');
+	assert.match(
+		forcedColorsBlocks,
+		/\.ran-booster-onboarding__welcome-skip[\s\S]*?\{[^}]*\bborder-width:\s*2px;[^}]*\bborder-color:\s*ButtonBorder;[^}]*\bbackground-color:\s*ButtonFace;[^}]*\bcolor:\s*ButtonText;/
+	);
+	assert.match(
+		forcedColorsBlocks,
+		/\.ran-booster-onboarding__welcome-skip[\s\S]*?:focus-visible\s*\{[^}]*\boutline-color:\s*Highlight;/
+	);
+});
+
+test('Transporter no-JS rules expose hidden flows and toggle JS-only mode controls', () => {
+	assert.match(
+		onboarding,
+		/\.no-js[\s\S]*?\.ran-booster-portability__flow\[hidden\][\s\S]*?display:\s*block;/
+	);
+	assert.match(
+		onboarding,
+		/\.no-js\s+\.ran-booster-admin\s+\.ran-booster-portability\s+\.hide-if-no-js,\s*\.js\s+\.ran-booster-admin\s+\.ran-booster-portability\s+\.hide-if-js\s*\{\s*display:\s*none;\s*\}/
+	);
+});

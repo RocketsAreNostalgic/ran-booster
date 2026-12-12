@@ -1,3 +1,9 @@
+/*
+ * Booster collection frames, responsive data tables, repository list records,
+ * and row action containers. Loaded after 00-foundations.css and
+ * 25-admin-primitives.css inside .ran-booster-admin.
+ */
+
 .ran-booster-admin .ran-booster-data-table-wrap {
 	max-inline-size: 100%;
 	overflow-x: auto;
@@ -303,4 +309,12 @@
 
 .ran-booster-admin .ran-booster-inline-form input[type="hidden"] {
 	display: none;
+}
+
+/* Forced-colors strips background and box-shadow; replace release-row inset accent with a real border. */
+@media (forced-colors: active) {
+	.ran-booster-admin .ran-booster-repository-record--release {
+		border-inline-start: 4px solid Highlight;
+		box-shadow: none;
+	}
 }

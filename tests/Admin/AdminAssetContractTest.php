@@ -2013,13 +2013,13 @@ final class AdminAssetContractTest extends TestCase {
 		$onboarding = $this->asset( 'ran-booster-onboarding.css' );
 		$gap        = '[^}]*';
 
-		// Headings sit one section gap below prior content and the shared heading gap above their content; no core h6 margins.
-		self::assertMatchesRegularExpression( '/\.ran-booster-portability__package-details h6 \{' . $gap . 'margin-block:\s*var\(--ran-booster-space-12\)\s*var\(--ran-booster-card-heading-gap\);/', $onboarding );
-		self::assertMatchesRegularExpression( '/\.ran-booster-portability__package-details h6 \+ :is\(p, ul\) \{\s*margin-block-start:\s*0;/', $onboarding );
+		// Headings sit one section gap below prior content and the shared heading gap above their content; no core h5 margins.
+		self::assertMatchesRegularExpression( '/\.ran-booster-portability__package-details h5 \{' . $gap . 'margin-block:\s*var\(--ran-booster-space-12\)\s*var\(--ran-booster-card-heading-gap\);/', $onboarding );
+		self::assertMatchesRegularExpression( '/\.ran-booster-portability__package-details h5 \+ :is\(p, ul\) \{\s*margin-block-start:\s*0;/', $onboarding );
 		self::assertMatchesRegularExpression( '/p:has\(\+ ul\) \{\s*margin-block-end:\s*0;/', $onboarding );
 		self::assertMatchesRegularExpression( '/__details-body p \+ ul \{\s*margin-block-start:\s*var\(--ran-booster-card-heading-gap\);/', $onboarding );
 		// The 16px body padding owns the first and last edges.
-		self::assertMatchesRegularExpression( '/__details-body\s*>\s*:first-child:is\(h6, p\),[^{]*__details-body\s*>\s*section:first-child\s*>\s*:first-child\s*\{\s*margin-block-start:\s*0;/', $onboarding );
+		self::assertMatchesRegularExpression( '/__details-body\s*>\s*:first-child:is\(h5, p\),[^{]*__details-body\s*>\s*section:first-child\s*>\s*:first-child\s*\{\s*margin-block-start:\s*0;/', $onboarding );
 		self::assertMatchesRegularExpression( '/__details-body\s*>\s*section:last-child\s*>\s*:last-child\s*\{\s*margin-block-end:\s*0;/', $onboarding );
 	}
 
@@ -2185,7 +2185,7 @@ final class AdminAssetContractTest extends TestCase {
 			$css
 		);
 		self::assertMatchesRegularExpression(
-			'/\\.ran-booster-provider-table-navigation \\{[\\s\\S]+flex-wrap: wrap;[\\s\\S]+padding-inline: var\\(--ran-booster-space-(?:20|24)\\);/',
+			'/\\.ran-booster-provider-table-navigation \\{[^}]+flex-wrap: wrap;[^}]+padding-inline: var\\(--ran-booster-space-(?:20|24)\\);/',
 			$css
 		);
 		// The real table persists down to the 782px shared mobile breakpoint, not the old 1100px one.
@@ -3012,6 +3012,82 @@ final class AdminAssetContractTest extends TestCase {
 		}
 
 		self::assertSame( array(), $offenders, 'Text controls take their border colour from the shared --ran-booster-control-border rule, not from per-component overrides.' );
+	}
+
+	public function test_wcag_contrast_tokens_forced_colors_target_size_and_reflow_contracts(): void {
+		$foundations = $this->raw_asset( 'ran-booster/00-foundations.css' );
+		$buttons     = $this->raw_asset( 'ran-booster/10-buttons.css' );
+		$primitives  = $this->raw_asset( 'ran-booster/25-admin-primitives.css' );
+		$provider    = $this->raw_asset( 'ran-booster/30-provider-cards.css' );
+		$tables      = $this->raw_asset( 'ran-booster/40-tables-and-pills.css' );
+		$packages    = $this->raw_asset( 'ran-booster/60-packages.css' );
+		$settings    = $this->raw_asset( 'ran-booster/65-package-settings.css' );
+		$responsive  = $this->raw_asset( 'ran-booster/80-responsive.css' );
+
+		// Status ok/warning tokens hold >= 4.5:1 on white and #f0f0f1.
+		self::assertStringContainsString( '--ran-booster-color-green-500: #007c1d;', $foundations );
+		self::assertStringContainsString( '--ran-booster-color-amber-400: #8a5c00;', $foundations );
+		self::assertStringContainsString( '--ran-booster-status-ok: var(--ran-booster-color-green-500);', $foundations );
+		self::assertStringContainsString( '--ran-booster-status-warning: var(--ran-booster-color-amber-400);', $foundations );
+
+		// Source choice radio border holds >= 3.0:1 UI contrast on hover/focus tint.
+		self::assertMatchesRegularExpression( '/\.ran-booster-source-choice__radio\s*\{[^}]*border:\s*2px solid var\(--ran-booster-control-border\);/', $settings );
+
+		// Forced-colors active visibility rules across all audited state indicators.
+		self::assertMatchesRegularExpression( '/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-wp-ui-button\.is-solid:not\(:disabled, \[aria-disabled="true"\]\)/', $buttons );
+		self::assertMatchesRegularExpression( '/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-ui-dialog__tablist[\s\S]*\[role="tab"\]\[aria-selected="true"\]/', $primitives );
+		self::assertMatchesRegularExpression( '/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-provider-receiver__tablist[\s\S]*\[role="presentation"\][\s\S]*border-block-end:\s*2px solid Highlight;/', $provider );
+		self::assertMatchesRegularExpression( '/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-repository-record--release[\s\S]*border-inline-start:\s*4px solid Highlight;/', $tables );
+		self::assertMatchesRegularExpression( '/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-package-row--wordpress-active[\s\S]*border-inline-start-color:\s*Highlight;/', $packages );
+		self::assertMatchesRegularExpression( '/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-source-choice__radio::after[\s\S]*border:\s*4px solid Highlight;/', $settings );
+
+		// Usage disclosure target height >= 24px and 320px reflow wrapping rules.
+		self::assertMatchesRegularExpression( '/\.ran-booster-usage-disclosure > summary\s*\{[^}]*min-block-size:\s*var\(--ran-booster-space-24\);/', $provider );
+		self::assertMatchesRegularExpression( '/\.ran-booster-package-row__activity-summary\s*\{[^}]*white-space:\s*normal;/', $packages );
+		self::assertMatchesRegularExpression( '/\.ran-booster-public-lookup-profile__controls\s*\{[^}]*flex-wrap:\s*wrap;/', $provider );
+		self::assertMatchesRegularExpression( '/@media screen and \(max-width: 480px\)[\s\S]*\.ran-booster-public-lookup-profile__controls/', $responsive );
+	}
+
+	public function test_views_avoid_prohibited_aria_dangling_headings_hidden_live_regions_and_summary_headings(): void {
+		$confirm = $this->view( 'provider/confirm-action.php' );
+		self::assertDoesNotMatchRegularExpression( '/<div[^>]*aria-labelledby=/', $confirm );
+		self::assertMatchesRegularExpression( '/<section class="ran-booster-delete-credential-packages" aria-labelledby="/', $confirm );
+
+		$provider = $this->view( 'provider.php' );
+		self::assertGreaterThanOrEqual( 2, substr_count( $provider, 'id="ran-booster-provider-heading"' ), 'Both normal and unavailable repository views must provide ran-booster-provider-heading.' );
+
+		$manual_setup = $this->view( 'provider/manual-setup.php' );
+		self::assertMatchesRegularExpression( '/\$secret_field_required\s+=\s+true;/', $manual_setup );
+
+		foreach ( array(
+			'packages/source-settings.php',
+			'packages/branch-readiness.php',
+			'packages/advanced-source-settings.php',
+			'packages/danger-zone.php',
+		) as $disclosure_view ) {
+			$markup = $this->view( $disclosure_view );
+			preg_match_all( '/<summary\b[^>]*>([\s\S]*?)<\/summary>/i', $markup, $summaries );
+			foreach ( $summaries[1] as $summary_inner ) {
+				self::assertDoesNotMatchRegularExpression( '/<h[1-6]\b/i', $summary_inner, $disclosure_view . ' must not nest headings inside <summary>.' );
+			}
+		}
+
+		// Views must not combine static `hidden` with `role="alert"` or `role="status"` on the same element.
+		foreach ( array(
+			'base.php',
+			'provider.php',
+			'provider-public-lookup-profile.php',
+			'troubleshooting.php',
+			'attempts/index.php',
+			'packages/create.php',
+			'packages/source-settings.php',
+			'packages/source-choices.php',
+			'packages/fields/branch.php',
+		) as $view_path ) {
+			$markup = (string) preg_replace( '/<\?php[\s\S]*?\?>/', '', $this->view( $view_path ) );
+			self::assertDoesNotMatchRegularExpression( '/<[^>]*\brole="(?:alert|status)"[^>]*\bhidden\b[^>]*>/i', $markup, $view_path . ' has role="alert|status" with hidden.' );
+			self::assertDoesNotMatchRegularExpression( '/<[^>]*\bhidden\b[^>]*\brole="(?:alert|status)"[^>]*>/i', $markup, $view_path . ' has hidden with role="alert|status".' );
+		}
 	}
 
 	private function asset( string $file ): string {

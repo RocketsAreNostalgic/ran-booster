@@ -422,6 +422,11 @@
 		function showFailure() {
 			if (error) {
 				error.hidden = false;
+				window.ranBoosterAnnounce?.(
+					error.textContent,
+					'assertive',
+					error
+				);
 				error.focus?.({ preventScroll: true });
 				error.scrollIntoView?.({ block: 'nearest' });
 			}
@@ -432,7 +437,15 @@
 			loadOlder.setAttribute('aria-busy', isBusy ? 'true' : 'false');
 			loadOlder.setAttribute('aria-disabled', isBusy ? 'true' : 'false');
 			if (progress) {
+				const wasHidden = progress.hidden;
 				progress.hidden = !isBusy;
+				if (isBusy && wasHidden) {
+					window.ranBoosterAnnounce?.(
+						progress.textContent,
+						'polite',
+						progress
+					);
+				}
 			}
 			if (isBusy && error) {
 				error.hidden = true;
@@ -804,7 +817,15 @@
 				region.removeAttribute('aria-busy');
 			}
 			if (progress) {
+				const wasHidden = progress.hidden;
 				progress.hidden = !isBusy;
+				if (isBusy && wasHidden) {
+					window.ranBoosterAnnounce?.(
+						progress.textContent,
+						'polite',
+						progress
+					);
+				}
 			}
 			if (isBusy) {
 				for (const error of [
@@ -837,6 +858,11 @@
 				currentTaskRegion()?.querySelector(taskError);
 			if (error) {
 				error.hidden = false;
+				window.ranBoosterAnnounce?.(
+					error.textContent,
+					'assertive',
+					error
+				);
 				error.focus?.({ preventScroll: true });
 				error.scrollIntoView?.({ block: 'nearest' });
 			}
@@ -1135,6 +1161,7 @@
 				const wrapper = root.ownerDocument.createElement('div');
 				wrapper.className = 'ran-booster-documentation__section';
 				wrapper.id = details.id;
+				wrapper.setAttribute('tabindex', '-1');
 				wrapper.setAttribute(
 					'data-ran-booster-ui-disclosure',
 					'documentation'
@@ -1149,6 +1176,7 @@
 				);
 				body.setAttribute('data-ran-booster-ui-disclosure-content', '');
 				details.removeAttribute('id');
+				details.removeAttribute('tabindex');
 				details.parentNode.insertBefore(wrapper, details);
 				wrapper.appendChild(details);
 			});
@@ -1168,10 +1196,11 @@
 		root.dataset.ranBoosterDocumentationDeepLinksBound = 'true';
 
 		function activateHash(hash, useFirstSection) {
-			const section = openDetailsForHash(root, hash);
-			if (section) {
-				setDocumentationActiveLink(root, links, section);
-				return section;
+			const match = openDetailsForHash(root, hash);
+			if (match) {
+				setDocumentationActiveLink(root, links, match.section);
+				match.target?.focus?.({ preventScroll: true });
+				return match.section;
 			}
 			if (useFirstSection) {
 				setDocumentationActiveLink(root, links, sections[0]);
@@ -1366,40 +1395,40 @@
 	}
 
 	function openDetailsForHash(root, hash) {
-		const section = getDocumentationSectionForHash(root, hash);
-		if (!section) {
+		const match = getDocumentationTargetForHash(root, hash);
+		if (!match) {
 			return null;
 		}
 
-		const details = documentationDetails(section);
+		const details = documentationDetails(match.section);
 		if (!details) {
 			return null;
 		}
 		details.open = true;
 		documentationState(root);
 
-		return section;
+		return match;
 	}
 
-	function getDocumentationSectionForHash(root, hash) {
+	function getDocumentationTargetForHash(root, hash) {
 		if (
 			typeof hash !== 'string' ||
 			hash.length < 2 ||
 			hash.length > 513 ||
 			hash.charAt(0) !== '#'
 		) {
-			return false;
+			return null;
 		}
 
 		let id;
 		try {
 			id = decodeURIComponent(hash.slice(1));
 		} catch {
-			return false;
+			return null;
 		}
 
 		if (!id || id.length > 512) {
-			return false;
+			return null;
 		}
 
 		const documentRoot = root.ownerDocument || root;
@@ -1419,7 +1448,11 @@
 			return null;
 		}
 
-		return section;
+		return { section, target };
+	}
+
+	function getDocumentationSectionForHash(root, hash) {
+		return getDocumentationTargetForHash(root, hash)?.section ?? null;
 	}
 
 	function setDocumentationActiveLink(root, links, section) {

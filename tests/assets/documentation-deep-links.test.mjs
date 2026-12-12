@@ -309,6 +309,7 @@ function createFixture({
 		links,
 		observers,
 		second,
+		secondChild,
 		window,
 		windowListeners,
 		rootCapture,
@@ -794,5 +795,34 @@ test('top-level deep-link section hashes keep their opened section highlighted o
 		assert.equal(fixture.first.open, false);
 		assert.equal(fixture.links[0].hasAttribute('aria-current'), false);
 		assert.equal(fixture.links[1].getAttribute('aria-current'), 'location');
+	}
+});
+
+test('deep-link activation focuses the target without scrolling and preserves tabindex="-1" on wrapped sections', () => {
+	for (const optIn of [false, true]) {
+		const focused = [];
+		const fixture = createFixture({ hash: '', optIn });
+		const secondTarget = optIn ? fixture.second.wrapper : fixture.second;
+		secondTarget.focus = (options) => focused.push(['second', options]);
+		fixture.secondChild.focus = (options) =>
+			focused.push(['second-child', options]);
+
+		if (optIn) {
+			assert.equal(
+				fixture.second.wrapper.attributes.get('tabindex'),
+				'-1'
+			);
+		}
+
+		fixture.window.location.hash = '#second';
+		fixture.windowListeners.get('hashchange')?.({ type: 'hashchange' });
+		assert.deepEqual(focused.at(-1), ['second', { preventScroll: true }]);
+
+		fixture.window.location.hash = '#second-child';
+		fixture.windowListeners.get('hashchange')?.({ type: 'hashchange' });
+		assert.deepEqual(focused.at(-1), [
+			'second-child',
+			{ preventScroll: true },
+		]);
 	}
 });

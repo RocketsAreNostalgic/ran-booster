@@ -512,7 +512,7 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 							<div data-ran-booster-ui-disclosure-content class="ran-booster-portability__details-body ran-booster-disclosure__body">
 					<?php if ( is_array( $requirements ) ) : ?>
 						<section class="ran-booster-portability__requirements-details">
-							<h6><?php esc_html_e( 'Requirement checks and dependencies', 'ran-booster' ); ?></h6>
+							<h5><?php esc_html_e( 'Requirement checks and dependencies', 'ran-booster' ); ?></h5>
 							<p>
 							<?php
 							echo esc_html(
@@ -534,11 +534,11 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 						</section>
 										<?php endif; ?>
 					<?php if ( is_array( $comparison ) ) : ?>
-						<h6><?php esc_html_e( 'On this site', 'ran-booster' ); ?></h6>
+						<h5><?php esc_html_e( 'On this site', 'ran-booster' ); ?></h5>
 						<p class="ran-booster-portability__configuration-summary"><?php echo esc_html( $portability_comparison_labels[ $comparison['state'] ] ?? $portability_comparison_labels['unavailable'] ); ?></p>
 						<?php if ( is_array( $comparison['requested_selection'] ?? null ) ) : ?>
 							<section>
-								<h6><?php esc_html_e( 'Requested version or commit', 'ran-booster' ); ?></h6>
+								<h5><?php esc_html_e( 'Requested version or commit', 'ran-booster' ); ?></h5>
 								<p><?php esc_html_e( 'These identify the requested starting version. They do not confirm which files are installed or prevent future updates.', 'ran-booster' ); ?></p>
 								<ul>
 								<?php foreach ( $portability_selection_labels as $field => $label ) : ?>
@@ -570,7 +570,7 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 							}
 							?>
 							<section>
-								<h6><?php esc_html_e( 'Requested configuration', 'ran-booster' ); ?></h6>
+								<h5><?php esc_html_e( 'Requested configuration', 'ran-booster' ); ?></h5>
 								<ul>
 									<?php foreach ( $requested_items as $key => $value ) : ?>
 										<?php if ( is_scalar( $value ) || ( null === $value && 'subdirectory' === $key ) ) : ?>
@@ -582,7 +582,7 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 						<?php endif; ?>
 						<?php if ( 'different' === $comparison['state'] ) : ?>
 							<section>
-								<h6><?php esc_html_e( 'Configuration differences', 'ran-booster' ); ?></h6>
+								<h5><?php esc_html_e( 'Configuration differences', 'ran-booster' ); ?></h5>
 								<?php
 								foreach ( array(
 									'current'   => __( 'Current configuration', 'ran-booster' ),

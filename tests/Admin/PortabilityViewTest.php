@@ -840,6 +840,18 @@ final class PortabilityViewTest extends TestCase {
 		self::assertStringContainsString( 'data-portability-row="127" data-portability-action="install"', $html );
 	}
 
+	public function test_transporter_exposes_no_js_jump_links_import_form_attributes_and_required_file_input(): void {
+		$html = $this->render_view();
+
+		self::assertStringContainsString( 'class="ran-booster-portability__mode hide-if-no-js" data-portability-mode="export"', $html );
+		self::assertStringContainsString( 'class="ran-booster-portability__mode hide-if-no-js" data-portability-mode="import"', $html );
+		self::assertStringContainsString( 'class="ran-booster-portability__mode hide-if-js" href="#ran-booster-portability-export"', $html );
+		self::assertStringContainsString( 'class="ran-booster-portability__mode hide-if-js" href="#ran-booster-portability-import"', $html );
+		self::assertDoesNotMatchRegularExpression( '/<button\b[^>]*data-portability-mode=[^>]*aria-pressed=/', $html );
+		self::assertMatchesRegularExpression( '/<form\b[^>]*class="ran-booster-portability__upload"[^>]*method="post"[^>]*enctype="multipart\/form-data"[^>]*data-portability-preview/', $html );
+		self::assertMatchesRegularExpression( '/<input\b[^>]*id="ran-booster-portability-file"[^>]*\brequired\b/', $html );
+	}
+
 	/**
 	 * @param array<int, array<string, mixed>> $rows Review rows.
 	 * @param list<array<string, mixed>>|null $export_rows Export rows.

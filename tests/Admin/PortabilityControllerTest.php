@@ -451,7 +451,7 @@ final class PortabilityControllerTest extends TestCase {
 				)
 			);
 
-			self::assertStringContainsString( '<h6>Requested configuration</h6>', $html, 'State ' . $state );
+			self::assertStringContainsString( '<h5>Requested configuration</h5>', $html, 'State ' . $state );
 			self::assertStringContainsString( 'Git provider: <code>GitHub</code>', $html, 'State ' . $state );
 			self::assertStringContainsString( 'Repository: <code>owner/demo</code>', $html, 'State ' . $state );
 			self::assertStringContainsString( 'Branch: <code>main</code>', $html, 'State ' . $state );

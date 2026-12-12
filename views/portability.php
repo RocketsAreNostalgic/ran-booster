@@ -223,20 +223,34 @@ $portability_migration             = ( static function (): array {
 		<h3 id="ran-booster-portability-mode-heading" class="ran-booster-section__title" tabindex="-1"><?php esc_html_e( 'What do you want to do on this site?', 'ran-booster' ); ?></h3>
 		<div class="ran-booster-portability__mode-options ran-booster-portability__mode-options--<?php echo array() === $portability_migration['modes'] ? 'native' : 'migration'; ?>">
 			<div class="ran-booster-portability__mode-group">
-				<button type="button" class="ran-booster-portability__mode" data-portability-mode="export" aria-controls="ran-booster-portability-export" aria-expanded="false">
+				<button type="button" class="ran-booster-portability__mode hide-if-no-js" data-portability-mode="export" aria-controls="ran-booster-portability-export" aria-expanded="false">
 					<span class="ran-booster-portability__mode-icon dashicons dashicons-database-export" aria-hidden="true"></span>
 					<span class="ran-booster-portability__mode-text">
 						<span class="ran-booster-portability__mode-title"><?php esc_html_e( 'Create a Blueprint', 'ran-booster' ); ?></span>
 						<span class="ran-booster-portability__mode-description"><?php esc_html_e( 'Capture the packages Booster manages here.', 'ran-booster' ); ?></span>
 					</span>
 				</button>
-				<button type="button" class="ran-booster-portability__mode" data-portability-mode="import" aria-controls="ran-booster-portability-import" aria-expanded="false">
+				<a class="ran-booster-portability__mode hide-if-js" href="#ran-booster-portability-export">
+					<span class="ran-booster-portability__mode-icon dashicons dashicons-database-export" aria-hidden="true"></span>
+					<span class="ran-booster-portability__mode-text">
+						<span class="ran-booster-portability__mode-title"><?php esc_html_e( 'Create a Blueprint', 'ran-booster' ); ?></span>
+						<span class="ran-booster-portability__mode-description"><?php esc_html_e( 'Capture the packages Booster manages here.', 'ran-booster' ); ?></span>
+					</span>
+				</a>
+				<button type="button" class="ran-booster-portability__mode hide-if-no-js" data-portability-mode="import" aria-controls="ran-booster-portability-import" aria-expanded="false">
 					<span class="ran-booster-portability__mode-icon dashicons dashicons-database-import" aria-hidden="true"></span>
 					<span class="ran-booster-portability__mode-text">
 						<span class="ran-booster-portability__mode-title"><?php esc_html_e( 'Open a Blueprint', 'ran-booster' ); ?></span>
 						<span class="ran-booster-portability__mode-description"><?php esc_html_e( 'Review a Blueprint from another site before accepting changes.', 'ran-booster' ); ?></span>
 					</span>
 				</button>
+				<a class="ran-booster-portability__mode hide-if-js" href="#ran-booster-portability-import">
+					<span class="ran-booster-portability__mode-icon dashicons dashicons-database-import" aria-hidden="true"></span>
+					<span class="ran-booster-portability__mode-text">
+						<span class="ran-booster-portability__mode-title"><?php esc_html_e( 'Open a Blueprint', 'ran-booster' ); ?></span>
+						<span class="ran-booster-portability__mode-description"><?php esc_html_e( 'Review a Blueprint from another site before accepting changes.', 'ran-booster' ); ?></span>
+					</span>
+				</a>
 			</div>
 			<?php if ( array() !== $portability_migration['modes'] ) : ?>
 				<div class="ran-booster-portability__mode-group ran-booster-portability__mode-group--migration"><?php echo implode( '', $portability_migration['modes'] ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Add-ons own and escape their bounded, paired extension markup. ?></div>
@@ -486,13 +500,13 @@ $portability_migration             = ( static function (): array {
 			<h3 id="ran-booster-portability-import-heading" tabindex="-1"><?php esc_html_e( 'Open a Blueprint', 'ran-booster' ); ?></h3>
 			<p><?php esc_html_e( 'Nothing changes until you review it.', 'ran-booster' ); ?></p>
 		</header>
-		<form class="ran-booster-portability__upload" novalidate data-portability-preview data-portability-apply-nonce="<?php echo esc_attr( wp_create_nonce( \RAN\Admin\PortabilityController::APPLY_NONCE_ACTION ) ); ?>" aria-labelledby="ran-booster-portability-import-heading">
+		<form class="ran-booster-portability__upload" method="post" action="<?php echo esc_url( admin_url( 'admin-ajax.php' ) ); ?>" enctype="multipart/form-data" novalidate data-portability-preview data-portability-apply-nonce="<?php echo esc_attr( wp_create_nonce( \RAN\Admin\PortabilityController::APPLY_NONCE_ACTION ) ); ?>" aria-labelledby="ran-booster-portability-import-heading">
 			<input type="hidden" name="action" value="ran_booster_preview_blueprint">
 			<input type="hidden" name="nonce" value="<?php echo esc_attr( wp_create_nonce( \RAN\Admin\PortabilityController::PREVIEW_NONCE_ACTION ) ); ?>">
 			<div class="ran-booster-portability__import-fields">
 				<div class="ran-booster-portability__import-field">
 					<label for="ran-booster-portability-file"><?php esc_html_e( 'Blueprint ZIP (required)', 'ran-booster' ); ?></label>
-					<input id="ran-booster-portability-file" name="blueprint" type="file" accept="application/zip,application/x-zip-compressed,.zip" data-error-target="ran-booster-portability-file-error">
+					<input id="ran-booster-portability-file" name="blueprint" type="file" accept="application/zip,application/x-zip-compressed,.zip" required data-error-target="ran-booster-portability-file-error">
 					<p id="ran-booster-portability-file-error" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-portability-file-error data-ran-booster-field-error="blueprint" hidden><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span></span></p>
 				</div>
 				<div class="ran-booster-portability__import-field">

@@ -572,10 +572,10 @@ final class SettingsPageTest extends TestCase {
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-general-region"]/div[@id="ran-booster-limits-heading"]/details/div[@data-ran-booster-ui-disclosure-content]//button[@id="ran-booster-save-numeric-bottom"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-general-region"]/div[@id="ran-booster-general-heading"]/details/div[@data-ran-booster-ui-disclosure-content]//button[@type="submit" and not(@data-ran-booster-toggle-save) and not(@form)])' ) );
 
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//fieldset[legend="Appearance"]//label[@for="ran-booster-hide-github"]//input[@type="checkbox" and @role="switch" and @checked and @aria-invalid="true" and @aria-describedby="ran-booster-hide-github-help ran-booster-hide-github-error"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//fieldset[legend="Appearance"]//span[@data-ran-booster-ui-switch-fallback]//input[@id="ran-booster-hide-github" and @type="checkbox" and @role="switch" and @checked and @aria-invalid="true" and @aria-describedby="ran-booster-hide-github-help ran-booster-hide-github-error"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-hide-github-help"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-hide-github-error"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//fieldset[legend="Core updates"]//label[@for="ran-booster-self-update-discovery"]//input[@role="switch" and @disabled and not(@checked) and @aria-describedby="ran-booster-self-update-discovery-help"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//fieldset[legend="Core updates"]//span[@data-ran-booster-ui-switch-fallback]//input[@id="ran-booster-self-update-discovery" and @role="switch" and @disabled and not(@checked) and @aria-describedby="ran-booster-self-update-discovery-help"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-self-update-discovery-help"])' ) );
 		// Each switch explanation is a static public Notice that stays the switch's description: informational for an
 		// explanation, caution when update checks are unavailable for an unrecognised reason. Nothing announces it.
@@ -589,9 +589,10 @@ final class SettingsPageTest extends TestCase {
 		self::assertSame( 4.0, $xpath->evaluate( 'count(//span[@data-ran-booster-toggle-status and @data-ran-booster-badge and @data-ran-booster-badge-intent and @role="status" and contains(@class, "ran-wp-ui-badge") and not(*)])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//span[@data-ran-booster-toggle-status]/span)' ) );
 		foreach ( array( 'ran-booster-hide-github', 'ran-booster-self-update-discovery' ) as $switch_id ) {
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//label[@id="' . $switch_id . '-label" and @for="' . $switch_id . '"]/following-sibling::div[contains(@class, "ran-booster-settings__switch-row")][1]/span[@data-ran-booster-ui-switch="general-preference"]/label[@data-ran-booster-ui-switch-fallback and not(@hidden)]/input[@id="' . $switch_id . '" and @aria-labelledby="' . $switch_id . '-label"])' ) );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="' . $switch_id . '"]/parent::label/parent::span[@data-ran-booster-ui-switch="general-preference"]/following-sibling::span[@data-ran-booster-toggle-status and @role="status"])' ) );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="' . $switch_id . '"]/parent::label/following-sibling::span[@data-ran-booster-ui-switch-mount and not(node())])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//label[@for="' . $switch_id . '"])' ), 'Each switch keeps exactly one label[for].' );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//label[@id="' . $switch_id . '-label" and @for="' . $switch_id . '"]/following-sibling::div[contains(@class, "ran-booster-settings__switch-row")][1]/span[@data-ran-booster-ui-switch="general-preference"]/span[@data-ran-booster-ui-switch-fallback and not(@hidden)]/input[@id="' . $switch_id . '" and @aria-labelledby="' . $switch_id . '-label"])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="' . $switch_id . '"]/parent::span/parent::span[@data-ran-booster-ui-switch="general-preference"]/following-sibling::span[@data-ran-booster-toggle-status and @role="status"])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="' . $switch_id . '"]/parent::span/following-sibling::span[@data-ran-booster-ui-switch-mount and not(node())])' ) );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="' . $switch_id . '"]/ancestor::form[1]//input[@type="checkbox" and @name])' ) );
 		}
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="hide_github"]//span[@data-ran-booster-toggle-status and @data-ran-booster-badge-intent="stable" and contains(@class, "is-stable-intent") and text()="On"])' ) );
@@ -756,7 +757,7 @@ final class SettingsPageTest extends TestCase {
 		$xpath = $this->general_view( $bindings );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-general-heading"]' . $form( 'branch_sources' ) . '/fieldset[@class="ran-booster-settings__group" and legend="Branch sources"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( 'branch_sources' ) . '[input[@name="ran_booster[action]" and @value="save-general-settings"] and input[@name="ran_booster[scope]" and @value="branch_sources"] and input[@name="ran_booster[token]" and @value="branch-token"] and fieldset/input[@type="hidden" and @name="ran_booster[preferences][branch_sources]" and @value="0"]])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( 'branch_sources' ) . '/fieldset/label[@id="ran-booster-branch-sources-label" and @for="ran-booster-branch-sources" and .="Allow branch sources"]/following-sibling::div[1]/span[@data-ran-booster-ui-switch="general-preference"]/label[@data-ran-booster-ui-switch-fallback]/input[@id="ran-booster-branch-sources" and @type="checkbox" and @role="switch" and @name="ran_booster[preferences][branch_sources]" and @value="1" and not(@disabled) and not(@aria-invalid) and @aria-describedby="ran-booster-branch-sources-help"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( 'branch_sources' ) . '/fieldset/label[@id="ran-booster-branch-sources-label" and @for="ran-booster-branch-sources" and .="Allow branch sources"]/following-sibling::div[1]/span[@data-ran-booster-ui-switch="general-preference"]/span[@data-ran-booster-ui-switch-fallback]/input[@id="ran-booster-branch-sources" and @type="checkbox" and @role="switch" and @name="ran_booster[preferences][branch_sources]" and @value="1" and not(@disabled) and not(@aria-invalid) and @aria-describedby="ran-booster-branch-sources-help"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( 'branch_sources' ) . '//button[@id="ran-booster-save-branch_sources" and @type="submit" and @data-ran-booster-toggle-save and not(@disabled)])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( 'branch_sources' ) . '/div[@data-ran-booster-admin-mutation-error and @hidden])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form( 'branch_sources' ) . '//details//code[text()="RAN_BOOSTER_ALLOW_BRANCH_SOURCES"])' ) );
@@ -914,7 +915,7 @@ final class SettingsPageTest extends TestCase {
 
 		// General preferences: open by default, summary from the group legends, no badge in the header.
 		$general = '//div[@id="ran-booster-general-heading"]';
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $general . '/details[@open]/summary[@aria-label="General preferences"]/span[@data-ran-booster-ui-disclosure-heading="h3"]/span[@class="ran-booster-troubleshooting__entry-title" and .="General preferences"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $general . '/details[@open]/summary[not(@aria-label)]/span[@data-ran-booster-ui-disclosure-heading="h3"]/span[@class="ran-booster-troubleshooting__entry-title" and .="General preferences"])' ) );
 		self::assertSame( 'Appearance · Core updates · Branch sources · Notifications', trim( (string) $xpath->evaluate( 'string(' . $general . '/details/summary//span[@class="ran-booster-troubleshooting__entry-description"])' ) ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $general . '/details/summary//*[@data-ran-booster-ui-disclosure-meta or @data-ran-booster-badge])' ) );
 		$legends = array();
@@ -928,7 +929,7 @@ final class SettingsPageTest extends TestCase {
 
 		// History and download limits: open by default, summary from group legends, no badge.
 		$limits = '//div[@id="ran-booster-limits-heading"]';
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $limits . '/details[@open]/summary[@aria-label="History and download limits"]/span[@data-ran-booster-ui-disclosure-heading="h3"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $limits . '/details[@open]/summary[not(@aria-label)]/span[@data-ran-booster-ui-disclosure-heading="h3"])' ) );
 		self::assertSame( 'History · Download limits', trim( (string) $xpath->evaluate( 'string(' . $limits . '/details/summary//span[@class="ran-booster-troubleshooting__entry-description"])' ) ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $limits . '/details/summary//*[@data-ran-booster-ui-disclosure-meta or @data-ran-booster-badge])' ) );
 		$legends = array();
@@ -1307,7 +1308,7 @@ final class SettingsPageTest extends TestCase {
 		$form     = '//div[@id="ran-booster-general-deployment_failure_emails"]/form[@data-ran-booster-settings-scope="deployment_failure_emails"]';
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-general-heading"]' . $form . '/fieldset[@class="ran-booster-settings__group" and legend="Notifications"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form . '[input[@name="ran_booster[action]" and @value="save-general-settings"] and input[@name="ran_booster[scope]" and @value="deployment_failure_emails"] and input[@name="ran_booster[token]" and @value="email-token"] and fieldset/input[@type="hidden" and @name="ran_booster[preferences][deployment_failure_emails]" and @value="0"]])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form . '/fieldset/label[@id="ran-booster-deployment-failure-emails-label" and @for="ran-booster-deployment-failure-emails" and .="Deployment failure email notifications"]/following-sibling::div[1]/span[@data-ran-booster-ui-switch="general-preference"]/label[@data-ran-booster-ui-switch-fallback]/input[@id="ran-booster-deployment-failure-emails" and @type="checkbox" and @role="switch" and @name="ran_booster[preferences][deployment_failure_emails]" and @value="1" and @checked and not(@disabled) and @aria-describedby="ran-booster-deployment-failure-emails-help"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form . '/fieldset/label[@id="ran-booster-deployment-failure-emails-label" and @for="ran-booster-deployment-failure-emails" and .="Deployment failure email notifications"]/following-sibling::div[1]/span[@data-ran-booster-ui-switch="general-preference"]/span[@data-ran-booster-ui-switch-fallback]/input[@id="ran-booster-deployment-failure-emails" and @type="checkbox" and @role="switch" and @name="ran_booster[preferences][deployment_failure_emails]" and @value="1" and @checked and not(@disabled) and @aria-describedby="ran-booster-deployment-failure-emails-help"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form . '//button[@id="ran-booster-save-deployment_failure_emails" and @type="submit" and @data-ran-booster-toggle-save and not(@disabled)])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $form . '/fieldset/p[@id="ran-booster-deployment-failure-emails-help"]/following-sibling::*[1][self::div and @class="ran-booster-settings__configuration" and @data-ran-booster-ui-disclosure="settings-configuration" and @data-ran-booster-ui-disclosure-density="compact" and @data-ran-booster-configuration-id="ran-booster-configuration-deployment-failure-emails"]/details[@id="ran-booster-configuration-deployment-failure-emails" and summary[@id="ran-booster-configuration-deployment-failure-emails-summary"]]//code[text()="RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS"])' ) );
 		self::assertSame( 'On', trim( (string) $xpath->evaluate( 'string(' . $form . '//span[@data-ran-booster-toggle-status])' ) ) );

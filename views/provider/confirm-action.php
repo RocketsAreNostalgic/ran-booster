@@ -115,7 +115,7 @@ $replacement_describedby = '' !== $replacement_error
 					: $package_labels[ $package_index ] . ' (' . $package_usage['identifier'] . ')';
 			}
 			?>
-			<div class="ran-booster-delete-credential-packages" aria-labelledby="ran-booster-confirm-action-packages-title">
+			<section class="ran-booster-delete-credential-packages" aria-labelledby="ran-booster-confirm-action-packages-title">
 				<p id="ran-booster-confirm-action-packages-title" class="ran-booster-delete-credential-packages__title"><strong><?php esc_html_e( 'Connected packages', 'ran-booster' ); ?></strong></p>
 				<ul class="ran-booster-delete-credential-package-list">
 					<?php foreach ( $confirm_action['packages'] as $package_index => $package_usage ) { ?>
@@ -129,7 +129,7 @@ $replacement_describedby = '' !== $replacement_error
 						</li>
 					<?php } ?>
 				</ul>
-			</div>
+			</section>
 			<?php
 		}
 		if ( array() !== $replacement_options ) {

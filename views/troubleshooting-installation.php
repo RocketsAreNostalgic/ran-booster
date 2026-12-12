@@ -289,7 +289,7 @@ foreach ( $components as $component ) {
 	}
 	$entry_body        = (string) ob_get_clean();
 	$entry_title       = esc_html( $component_name ) . $version_markup;
-	$entry_label       = is_string( $version ) && '' !== $version ? $component_name . ' • ' . $version : $component_name;
+	$entry_label       = is_string( $version ) && '' !== $version ? $component_name . ' ' . $version : $component_name;
 	$entry_description = null !== $source || isset( $component['Provider'] ) ? esc_html( $source ?? __( 'Provider source unknown', 'ran-booster' ) ) : '';
 	$entry_badge       = \RAN\Admin\Component\StatusBadge::for_intent( (string) $component_status, 'ok' === $tone ? 'stable' : 'none' );
 	$entry_id          = $is_github ? 'ran-booster-github-provider-diagnostics' : '';

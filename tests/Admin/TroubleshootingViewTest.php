@@ -268,7 +268,7 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringNotContainsString( 'These are local configuration details.', $html );
 		self::assertStringContainsString( 'Run protected checks, temporarily capture Booster events, or review recent update activity.', $html );
 		self::assertStringNotContainsString( 'Use Diagnostics to check repository access.', $html );
-		self::assertStringContainsString( '<summary aria-label="GitHub"', $html );
+		self::assertStringContainsString( '<summary><span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading><span class="ran-booster-troubleshooting__entry-title">GitHub</span>', $html );
 		foreach ( array( '<commit>', '<component-implementation>' ) as $claim ) {
 			self::assertStringNotContainsString( $claim, $html );
 			self::assertStringContainsString( htmlspecialchars( $claim, ENT_QUOTES ), $html );
@@ -288,7 +288,7 @@ final class TroubleshootingViewTest extends TestCase {
 		}
 		$xpath = new \DOMXPath( $document );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-github-provider-diagnostics" and contains(concat(" ", normalize-space(@class), " "), " ran-booster-troubleshooting__installation-entry ") and ancestor::*[@data-ran-booster-card="troubleshooting"]])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-github-provider-diagnostics" and self::div and @data-ran-booster-ui-disclosure="installation-section" and @data-ran-booster-ui-disclosure-density="prominent"]/details[@data-ran-booster-ui-disclosure-fallback and not(@open)]/summary[starts-with(@aria-label, "GitHub")]/following-sibling::div[@data-ran-booster-ui-disclosure-content])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-github-provider-diagnostics" and self::div and @data-ran-booster-ui-disclosure="installation-section" and @data-ran-booster-ui-disclosure-density="prominent"]/details[@data-ran-booster-ui-disclosure-fallback and not(@open)]/summary[not(@aria-label) and .//span[contains(@class, "ran-booster-troubleshooting__entry-title") and normalize-space(.)="GitHub"]]/following-sibling::div[@data-ran-booster-ui-disclosure-content])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-github-provider-diagnostics"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-github-provider-diagnostics"]/details[@data-ran-booster-ui-disclosure-fallback and not(@open)]//code[text()="<component-implementation>"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-github-provider-diagnostics"]/details[@data-ran-booster-ui-disclosure-fallback]//div[dt="Implementation fingerprint"]/dd/code[text()="<component-implementation>"])' ) );
@@ -330,9 +330,9 @@ final class TroubleshootingViewTest extends TestCase {
 			unset( $GLOBALS['ran_booster_admin_test_translations']['ran-booster']['Technical details: %s'], $GLOBALS['ran_booster_admin_test_translations']['ran-booster']['Technical details'], $GLOBALS['ran_booster_admin_test_translations']['ran-booster']['Unknown'] );
 		}
 
-		self::assertStringContainsString( '<summary aria-label="GitHub">', $html );
-		self::assertStringContainsString( '<summary aria-label="Extension &quot;&lt;unsafe&gt;&quot;">', $html );
-		self::assertStringContainsString( '<summary aria-label="Inconnu">', $html );
+		self::assertStringContainsString( '<summary><span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading><span class="ran-booster-troubleshooting__entry-title">GitHub</span>', $html );
+		self::assertStringContainsString( '<summary><span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading><span class="ran-booster-troubleshooting__entry-title">Extension &quot;&lt;unsafe&gt;&quot;</span>', $html );
+		self::assertStringContainsString( '<summary><span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading><span class="ran-booster-troubleshooting__entry-title">Inconnu</span>', $html );
 		self::assertStringContainsString( '<span class="ran-booster-troubleshooting__entry-title">Extension &quot;&lt;unsafe&gt;&quot;', $html );
 		self::assertStringContainsString( '<span class="ran-booster-troubleshooting__entry-title">Inconnu', $html );
 		self::assertStringNotContainsString( 'Détails techniques', $html );
@@ -448,7 +448,7 @@ final class TroubleshootingViewTest extends TestCase {
 		foreach ( array( '0', 'Unknown', 'Unavailable', 'RepositoryBrowser' ) as $value ) {
 			self::assertStringContainsString( '<code>' . $value . '</code>', $html );
 		}
-		self::assertStringContainsString( '<summary aria-label="Capabilities only">', $html );
+		self::assertStringContainsString( '<summary><span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading><span class="ran-booster-troubleshooting__entry-title">Capabilities only</span>', $html );
 		self::assertStringContainsString( 'Implemented capabilities', $html );
 	}
 
@@ -582,21 +582,22 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-components-heading"]/div[' . $entry . '])' ) );
 		self::assertSame( 3.0, $xpath->evaluate( 'count(//section[@id="ran-booster-installation-details"]/div[' . $entry . ' and @data-ran-booster-ui-disclosure="installation-section" and @data-ran-booster-ui-disclosure-density="prominent"]/details[@data-ran-booster-ui-disclosure-fallback and not(@open)]/div[@data-ran-booster-ui-disclosure-content])' ) );
 		foreach ( array( 'Environment', 'Secure credential storage', 'Core updates' ) as $title ) {
-			$summary = '//div[' . $entry . ']/details/summary[@aria-label="' . $title . '" and .//span[' . $class( 'entry-title' ) . ' and normalize-space(.)="' . $title . '"]]';
+			$summary = '//div[' . $entry . ']/details/summary[not(@aria-label) and .//span[' . $class( 'entry-title' ) . ' and normalize-space(.)="' . $title . '"]]';
 			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary . '/span[@data-ran-booster-ui-disclosure-heading]/span[' . $class( 'entry-description' ) . '])' ), $title );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary . '/following-sibling::div[@data-ran-booster-ui-disclosure-content])' ), $title );
 		}
 		// The header summaries keep the existing sentences and code formatting.
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//summary[@aria-label="Environment"]//span[' . $class( 'entry-description' ) . ']/code[text()="7.1"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//summary[@aria-label="Environment"]//span[' . $class( 'entry-description' ) . ']/code[text()="8.4"])' ) );
+		$summary_for = static fn( string $title ): string => '//summary[not(@aria-label) and .//span[' . $class( 'entry-title' ) . ' and normalize-space(.)="' . $title . '"]]';
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary_for( 'Environment' ) . '//span[' . $class( 'entry-description' ) . ']/code[text()="7.1"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary_for( 'Environment' ) . '//span[' . $class( 'entry-description' ) . ']/code[text()="8.4"])' ) );
 		// Badges sit in the header meta slot, and the body holds the details and the settings link.
 		foreach ( array( 'Secure credential storage', 'Core updates' ) as $title ) {
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//summary[@aria-label="' . $title . '"]/span[@data-ran-booster-ui-disclosure-meta]/span[@data-ran-booster-badge])' ), $title );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary_for( $title ) . '/span[@data-ran-booster-ui-disclosure-meta]/span[@data-ran-booster-badge])' ), $title );
 		}
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//summary[@aria-label="Environment"]/following-sibling::div[@data-ran-booster-ui-disclosure-content]//dt[text()="Database"]/following-sibling::dd/code[text()="<database>"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//summary[@aria-label="Secure credential storage"]/following-sibling::div[@data-ran-booster-ui-disclosure-content]//p[text()="Storage details are unavailable for this request."])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//summary[@aria-label="Secure credential storage"]/following-sibling::div[@data-ran-booster-ui-disclosure-content]//a[contains(@href, "ran-booster-settings#ran-booster-storage") and text()="Open secure credential storage settings"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//summary[@aria-label="Core updates"]/following-sibling::div[@data-ran-booster-ui-disclosure-content]//dt[text()="Updater code"]/following-sibling::dd/code[text()="<update>"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary_for( 'Environment' ) . '/following-sibling::div[@data-ran-booster-ui-disclosure-content]//dt[text()="Database"]/following-sibling::dd/code[text()="<database>"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary_for( 'Secure credential storage' ) . '/following-sibling::div[@data-ran-booster-ui-disclosure-content]//p[text()="Storage details are unavailable for this request."])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary_for( 'Secure credential storage' ) . '/following-sibling::div[@data-ran-booster-ui-disclosure-content]//a[contains(@href, "ran-booster-settings#ran-booster-storage") and text()="Open secure credential storage settings"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $summary_for( 'Core updates' ) . '/following-sibling::div[@data-ran-booster-ui-disclosure-content]//dt[text()="Updater code"]/following-sibling::dd/code[text()="<update>"])' ) );
 		// No nested Card, no compact installation disclosures and no removed disclosure labels remain.
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[contains(@class, "ran-booster-troubleshooting__installation-card")])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//section[@id="ran-booster-installation-details"]//*[@data-ran-booster-ui-disclosure="installation-component" or @data-ran-booster-ui-disclosure-density="compact"])' ) );
@@ -652,15 +653,15 @@ final class TroubleshootingViewTest extends TestCase {
 			}
 			self::assertStringContainsString( 'href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage"', $html );
 			self::assertStringContainsString( '<code class="ran-booster-onboarding__storage-inline">&lt;constant&gt;</code>', $html );
-			self::assertStringContainsString( '<summary aria-label="Secure credential storage">', $html );
+			self::assertStringContainsString( '<summary><span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading><span class="ran-booster-troubleshooting__entry-title">Secure credential storage</span>', $html );
 			self::assertStringContainsString( '>Open secure credential storage settings</a>', $html );
 			self::assertStringNotContainsString( '<form', $html );
 			self::assertStringContainsString( '<dt>Storage directory</dt>', $html );
 			self::assertStringContainsString( '<dt>Storage file</dt>', $html );
 			self::assertStringContainsString( '<code class="ran-booster-onboarding__storage-inline">Configured path</code>', $html );
 			self::assertStringNotContainsString( 'Custom wp-config.php path', $html );
-			self::assertStringContainsString( '<summary aria-label="Environment">', $html );
-			self::assertStringContainsString( '<details class="ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback>' . "\n" . '<summary aria-label="Environment">', $html );
+			self::assertStringContainsString( '<summary><span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading><span class="ran-booster-troubleshooting__entry-title">Environment</span>', $html );
+			self::assertStringContainsString( '<details class="ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback>' . "\n" . '<summary><span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading><span class="ran-booster-troubleshooting__entry-title">Environment</span>', $html );
 			self::assertStringNotContainsString( 'data-ran-booster-ui-disclosure-fallback open>', $html );
 			$labels    = array( 'entry-title">Environment</', 'entry-title">Secure credential storage</', 'entry-title">Core updates</', '>Providers and extensions</h3>' );
 			$positions = array_map( static fn ( $label ) => strpos( $html, $label ), $labels );
@@ -886,7 +887,7 @@ final class TroubleshootingViewTest extends TestCase {
 			self::assertInstanceOf( \DOMNodeList::class, $progress_slots );
 			$progress = $progress_slots->item( 0 );
 			self::assertInstanceOf( \DOMElement::class, $progress );
-			self::assertSame( 'status', $progress->getAttribute( 'role' ) );
+			self::assertSame( '', $progress->getAttribute( 'role' ) );
 			self::assertTrue( $progress->hasAttribute( 'hidden' ) );
 			self::assertStringContainsString( '<span class="screen-reader-text">Loading Troubleshooting view…</span></p>', $html );
 
@@ -895,7 +896,7 @@ final class TroubleshootingViewTest extends TestCase {
 			self::assertCount( 1, $errors );
 			$error = $errors->item( 0 );
 			self::assertInstanceOf( \DOMElement::class, $error );
-			self::assertSame( 'alert', $error->getAttribute( 'role' ) );
+			self::assertSame( '', $error->getAttribute( 'role' ) );
 			self::assertSame( '-1', $error->getAttribute( 'tabindex' ) );
 			self::assertTrue( $error->hasAttribute( 'hidden' ) );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(./preceding-sibling::*[1][@data-ran-booster-provider-task-error])', $nav ) );
@@ -981,7 +982,7 @@ final class TroubleshootingViewTest extends TestCase {
 			'Core updates are off for this source installation. Booster will not check for or replace itself.',
 			$html
 		);
-		self::assertStringContainsString( '<summary aria-label="Core updates">', $html );
+		self::assertStringContainsString( '<summary><span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading><span class="ran-booster-troubleshooting__entry-title">Core updates</span>', $html );
 		self::assertStringContainsString( '<code>native_discovery_disabled</code>', $html );
 		self::assertStringNotContainsString( 'cannot reach its configured GitHub release feed', $html );
 		$troubleshooting['core_self_update']['requested_mode'] = 'disabled';
@@ -1987,7 +1988,7 @@ final class TroubleshootingViewTest extends TestCase {
 			'<p class="screen-reader-text" data-ran-booster-activity-announcement role="status" aria-live="polite"></p>',
 			$html
 		);
-		self::assertStringContainsString( 'data-ran-booster-activity-error role="alert" tabindex="-1"', $html );
+		self::assertStringContainsString( 'data-ran-booster-activity-error tabindex="-1" hidden', $html );
 		self::assertStringContainsString( '<th scope="col" class="ran-booster-attempt-table__subject">Subject</th>', $html );
 		self::assertStringContainsString( '<th scope="col" class="ran-booster-attempt-table__source">Source</th>', $html );
 		self::assertStringContainsString( '<th scope="col" class="ran-booster-attempt-table__activity">Activity</th>', $html );
@@ -2854,7 +2855,7 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringContainsString( 'maxlength="512"', $html );
 		self::assertStringContainsString( '>Choose a Git provider and run a health check.</p>', $html );
 		self::assertStringContainsString( '<span class="ran-booster-troubleshooting__entry-title">Check credential or repository access (optional)</span>', $html );
-		self::assertMatchesRegularExpression( '/<summary aria-label="Check credential or repository access \(optional\)"><span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading><span class="ran-booster-troubleshooting__entry-title">[^<]+<\/span>\s*<span class="ran-booster-troubleshooting__entry-description">Checks credential and repository access only\.<\/span><\/span><\/summary>/', $html );
+		self::assertMatchesRegularExpression( '/<summary><span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading><span class="ran-booster-troubleshooting__entry-title">[^<]+<\/span>\s*<span class="ran-booster-troubleshooting__entry-description">Checks credential and repository access only\.<\/span><\/span><\/summary>/', $html );
 		self::assertMatchesRegularExpression( '/<div class="ran-booster-troubleshooting__specific" data-ran-booster-ui-disclosure="troubleshooting-credential-check" data-ran-booster-ui-disclosure-density="compact">\s*<details data-ran-booster-ui-disclosure-fallback class="ran-booster-troubleshooting__disclosure ran-booster-disclosure" open>/', $html );
 		self::assertStringContainsString( '>Required for private repositories.</span>', $html );
 		self::assertStringContainsString( '>Without a credential, Booster only checks public repos.</span>', $html );
@@ -5457,7 +5458,7 @@ final class TroubleshootingViewTest extends TestCase {
 		$xpath = new \DOMXPath( $document );
 		self::assertSame(
 			1.0,
-			$xpath->evaluate( 'count(//summary[@aria-label="Environment"]/following-sibling::div[@data-ran-booster-ui-disclosure-content]//dt[text()="RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS"]/following-sibling::dd/code[text()="Disabled; source=code; locked"])' )
+			$xpath->evaluate( 'count(//summary[not(@aria-label) and .//span[contains(@class, "ran-booster-troubleshooting__entry-title") and normalize-space(.)="Environment"]]/following-sibling::div[@data-ran-booster-ui-disclosure-content]//dt[text()="RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS"]/following-sibling::dd/code[text()="Disabled; source=code; locked"])' )
 		);
 	}
 

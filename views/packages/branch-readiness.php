@@ -319,7 +319,7 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 	<div data-ran-booster-ui-disclosure="package-branch-readiness" data-ran-booster-ui-disclosure-density="compact"<?php echo '' !== $readiness_session_key ? ' data-ran-booster-readiness-session-key="' . esc_attr( $readiness_session_key ) . '"' : ''; ?>>
 		<details id="ran-booster-branch-readiness-disclosure" class="ran-booster-settings-disclosure ran-booster-readiness-disclosure ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure<?php echo $branch_readiness_open ? ' open' : ''; ?>>
 			<summary>
-				<h4 id="ran-booster-branch-readiness-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Branch readiness', 'ran-booster' ); ?></h4>
+				<span id="ran-booster-branch-readiness-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label" data-ran-booster-ui-disclosure-heading="h4"><?php esc_html_e( 'Branch readiness', 'ran-booster' ); ?></span>
 				<?php if ( $needs_attention ) { ?>
 					<small class="ran-booster-advanced-source-summary" data-ran-booster-ui-disclosure-meta>
 						<?php $needs_attention_label = __( 'Needs attention', 'ran-booster' ); ?>
@@ -374,11 +374,12 @@ $webhook_action_label = __( 'Manage webhooks', 'ran-booster' );
 					class="notice notice-<?php echo esc_attr( $repository_branch_check_intent ); ?> inline ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $repository_branch_check_intent ); ?>"
 					data-ran-booster-ui-notice
 					data-ran-booster-ui-notice-intent="<?php echo esc_attr( $repository_branch_check_intent ); ?>"
-					role="alert"
-					tabindex="-1"
 					<?php if ( null !== $repository_branch_check_message ) { ?>
+						role="alert"
+						tabindex="-1"
 						data-ran-booster-repository-branch-check
 					<?php } else { ?>
+						tabindex="-1"
 						hidden
 					<?php } ?>
 				><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>

@@ -144,25 +144,31 @@ final class InstallationFacts {
 			+ ( $this->updates?->diagnostics() ?? array() );
 	}
 
-	/** @return array<string,string> Fixed Core configuration projection; secret/path values never enter it. */
+	/**
+	 * Fixed Core configuration projection; secret and path values never enter it.
+	 *
+	 * @return array<string,string>
+	 */
 	public function core_configuration(): array {
-		$rows = array(
+		$rows                 = array(
 			'RAN_BOOSTER_PROVIDER_API_VERSION'          => self::exact_integer_constant( 'RAN_BOOSTER_PROVIDER_API_VERSION', 15 ),
 			'RAN_BOOSTER_ADDON_API_VERSION'             => self::exact_integer_constant( 'RAN_BOOSTER_ADDON_API_VERSION', 17 ),
 			'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION' => self::exact_integer_constant( 'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION', 3 ),
 			'RAN_BOOSTER_PORTABILITY_API_VERSION'       => self::exact_integer_constant( 'RAN_BOOSTER_PORTABILITY_API_VERSION', 5 ),
 			'RAN_BOOSTER_RUNTIME_MODE'                  => self::choice_constant( 'RAN_BOOSTER_RUNTIME_MODE', array( 'single_site_supported', 'multisite_unsupported' ) ),
 		);
+		$preference_constants = array(
+			'hide_github'               => 'RAN_BOOSTER_HIDE_GITHUB_UI',
+			'self_update_discovery'     => 'RAN_BOOSTER_SELF_UPDATE_MODE',
+			'history_rows'              => 'RAN_BOOSTER_HISTORY_ROWS',
+			'history_days'              => 'RAN_BOOSTER_HISTORY_DAYS',
+			'max_download_bytes'        => 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES',
+			'branch_sources'            => 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES',
+			'deployment_failure_emails' => 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS',
+		);
 		try {
 			foreach ( ( new GeneralPreferenceStore() )->projection() as $key => $field ) {
-				$name  = array(
-					'hide_github'           => 'RAN_BOOSTER_HIDE_GITHUB_UI',
-					'self_update_discovery' => 'RAN_BOOSTER_SELF_UPDATE_MODE',
-					'history_rows'          => 'RAN_BOOSTER_HISTORY_ROWS',
-					'history_days'          => 'RAN_BOOSTER_HISTORY_DAYS',
-					'max_download_bytes'    => 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES',
-					'branch_sources'        => 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES',
-				)[ $key ];
+				$name  = $preference_constants[ $key ];
 				$value = is_bool( $field['value'] ) ? ( $field['value'] ? 'Enabled' : 'Disabled' ) : (string) $field['value'];
 				if ( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES' === $name && 'invalid_code' === ( $field['error'] ?? null ) ) {
 					$rows[ $name ] = 'Invalid code value; archive admission refused';
@@ -184,7 +190,7 @@ final class InstallationFacts {
 				$rows[ $name ] = ( $field['error'] ?? null ) ? 'Invalid; effective default ' . $value : $value . '; source=' . $field['source'] . ( $field['locked'] ? '; locked' : '' );
 			}
 		} catch ( \Throwable ) {
-			$rows += array_fill_keys( array( 'RAN_BOOSTER_HIDE_GITHUB_UI', 'RAN_BOOSTER_SELF_UPDATE_MODE', 'RAN_BOOSTER_HISTORY_ROWS', 'RAN_BOOSTER_HISTORY_DAYS', 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES' ), 'Unavailable' );
+			$rows += array_fill_keys( array_values( $preference_constants ), 'Unavailable' );
 		}
 		$limit                                   = SecretsFile::webhook_profile_limit();
 		$rows['RAN_BOOSTER_MAX_WEBHOOK_SECRETS'] = ! defined( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS' )
@@ -199,6 +205,19 @@ final class InstallationFacts {
 			$rows[ $name ] = defined( $name ) ? 'Configured; value withheld' : 'Undefined';
 		}
 		return $rows;
+	}
+
+	/** Constant-only observation of RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS without option reads. */
+	public static function deployment_failure_emails_constant(): string {
+		if ( ! defined( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS' ) ) {
+			return 'Not set';
+		}
+		$value = constant( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS' );
+		if ( ! is_bool( $value ) ) {
+			return 'Invalid; effective default Enabled';
+		}
+
+		return ( $value ? 'Enabled' : 'Disabled' ) . '; source=code; locked';
 	}
 
 	private static function exact_integer_constant( string $name, int $expected ): string {

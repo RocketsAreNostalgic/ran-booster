@@ -404,6 +404,80 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 		}
 	}
 
+	public function test_cross_profile_duplicate_class_names_keep_development_files_isolated(): void {
+		$fixture = sys_get_temp_dir() . '/ran-cross-profile-analysis-' . bin2hex( random_bytes( 8 ) );
+		foreach ( array( 'scripts', 'tests/WordPress', 'tests/fixtures', 'tests/Integration' ) as $dir ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create only the private cross-profile collision fixture tree.
+			self::assertTrue( mkdir( $fixture . '/' . $dir, 0700, true ) );
+		}
+		try {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_symlink -- Reuse locked tools without copying or executing fixture source.
+			self::assertTrue( symlink( $this->root() . '/vendor', $fixture . '/vendor' ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_copy -- Exercise the maintained runner directly in the private fixture.
+			self::assertTrue( copy( $this->root() . '/scripts/analyze-development.php', $fixture . '/scripts/analyze-development.php' ) );
+			$prefix = "<?php\nnamespace RAN\\Tests;\n";
+			$files  = array(
+				'phpstan-development.neon'             => "parameters:\n\tlevel: 8\n\tparallel:\n\t\tmaximumNumberOfProcesses: 1\n",
+				'phpstan-integration.neon'             => "parameters:\n\tlevel: 8\n\tparallel:\n\t\tmaximumNumberOfProcesses: 1\n",
+				'tests/Unique.php'                     => $prefix . 'class BatchUnique { public function value(): int { return 1; } }',
+				'tests/WordPressPeer.php'              => $prefix . 'class CrossProfileClass { public function value(): int { return 1; } }',
+				'tests/FixturePeer.php'                => $prefix . 'interface CrossProfileInterface {}',
+				'tests/IntegrationPeer.php'            => $prefix . 'trait CrossProfileTrait {}',
+				'tests/WordPress/CollisionClass.php'   => $prefix . 'class CROSSPROFILECLASS { public function value(): string { return "conflict"; } }',
+				'tests/fixtures/CollisionContract.php' => $prefix . 'interface crossprofileinterface {}',
+				'tests/Integration/CollisionTrait.php' => $prefix . 'trait CROSSPROFILETRAIT {}',
+				'tests/WordPress/SyntaxBroken.php'     => $prefix . 'class IntegrationBroken { public function (',
+			);
+			foreach ( $files as $path => $source ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write inert cross-profile declarations for parser-based partition verification.
+				file_put_contents( $fixture . '/' . $path, $source );
+			}
+
+			// Cross-profile class, interface, and trait collisions must exclude the matching development files from the shared batch while keeping integration fixtures isolated.
+			list( $status, $output ) = $this->run_development_runner( $fixture, array( '--list-batch' ) );
+			self::assertSame( 0, $status, $output );
+			self::assertSame(
+				array( $fixture . '/tests/Unique.php' ),
+				json_decode( $output, true, 512, JSON_THROW_ON_ERROR ),
+				'Development files sharing case-insensitive class-like names with integration fixtures must stay out of the shared batch.'
+			);
+
+			// Real analysis still runs every isolated file and propagates body errors cleanly.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove the synthetic syntax error so only the body violation fails analysis.
+			unlink( $fixture . '/tests/WordPress/SyntaxBroken.php' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Introduce a real body violation in the now-isolated colliding development file.
+			file_put_contents( $fixture . '/tests/WordPressPeer.php', $prefix . 'class CrossProfileClass { public function value(): int { return "invalid"; } }' );
+			list( $status, $output ) = $this->run_development_runner( $fixture, array(), 1 );
+			self::assertSame( 1, $status, $output );
+			self::assertStringContainsString( 'CrossProfileClass::value()', $output );
+			self::assertStringContainsString( 'return.type', $output );
+
+			// Removing the colliding integration files lets the development files enter the batch cleanly.
+			foreach ( array( 'tests/WordPress/CollisionClass.php', 'tests/fixtures/CollisionContract.php', 'tests/Integration/CollisionTrait.php' ) as $colliding ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the colliding integration fixture to verify the positive control.
+				unlink( $fixture . '/' . $colliding );
+			}
+			list( $status, $output ) = $this->run_development_runner( $fixture, array( '--list-batch' ) );
+			self::assertSame( 0, $status, $output );
+			self::assertSame(
+				array(
+					$fixture . '/tests/FixturePeer.php',
+					$fixture . '/tests/IntegrationPeer.php',
+					$fixture . '/tests/Unique.php',
+					$fixture . '/tests/WordPressPeer.php',
+				),
+				json_decode( $output, true, 512, JSON_THROW_ON_ERROR )
+			);
+		} finally {
+			foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $fixture, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $file ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this private fixture without traversing its vendor symlink.
+				$file->isDir() && ! $file->isLink() ? rmdir( $file->getPathname() ) : unlink( $file->getPathname() );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the empty private fixture root.
+			rmdir( $fixture );
+		}
+	}
+
 	public function test_a_future_extensionless_entrypoint_cannot_escape_analysis_coverage(): void {
 		$root = sys_get_temp_dir() . '/ran-entrypoint-' . bin2hex( random_bytes( 8 ) );
 		$path = $root . '/bin/new-command';

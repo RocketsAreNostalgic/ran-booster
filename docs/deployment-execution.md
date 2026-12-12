@@ -408,7 +408,12 @@ to run again. Notice dismissal is per user and is fingerprinted from the current
 set of failed attempts, so a newly failed attempt reappears. The current status
 for a package is cleared when its newest attempt is no longer a webhook failure.
 No credential value, provider response body, request header, repository secret,
-or signed URL is included in the notice or email.
+or signed URL is included in the notice or email. Failure emails are on by default
+and may be toggled under **Booster → Settings → Notifications** or locked in
+`wp-config.php` with `define( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS', false );`
+(or `true`; non-boolean values fall back to `true` and are reported as invalid in
+Settings and Troubleshooting → Installation). Disabling failure emails leaves admin
+notices and inline plugin error rows active.
 
 ## What to read next
 

@@ -224,10 +224,10 @@ final class RepositoryDetailRenderer {
 					<?php } ?>
 				<?php } elseif ( ! $receiver_ready ) { ?>
 					<div id="ran-booster-repository-webhook-site-notice" class="notice notice-info inline ran-booster-repository-webhook-management__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-repository-webhook-site-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo wp_kses_post( $site_notice ); ?></p></div><?php NoticeIcon::print_intent( 'info' ); ?></div>
-					<?php $this->render_active_webhook_secret( $active_webhook_secret ); ?>
+					<?php self::render_active_webhook_secret( $active_webhook_secret ); ?>
 				<?php } else { ?>
 					<p class="ran-booster-repository-webhook-state" data-ran-booster-repository-webhook-state><?php echo wp_kses( WebhookDisplayModel::state_line_html( $has_branch_consumer, $verified_at ), array( 'time' => array( 'datetime' => true ) ) ); ?></p>
-					<?php $this->render_active_webhook_secret( $active_webhook_secret ); ?>
+					<?php self::render_active_webhook_secret( $active_webhook_secret ); ?>
 					<?php if ( '' !== trim( $manual_setup_html ) ) { ?>
 						<div class="ran-booster-manual-setup ran-booster-manual-setup--inline" data-ran-booster-manual-setup-inline>
 							<?php echo $manual_setup_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Captured output is rendered and escaped by views/provider/manual-setup.php. ?>
@@ -243,11 +243,11 @@ final class RepositoryDetailRenderer {
 
 	/**
 	 * Render the repository's resolved webhook secret identity row and Edit secret
-	 * trigger for manual-only providers with signing-secret settings.
+	 * control shared by the manual-only repository view and managed webhook panel.
 	 *
 	 * @param array<string, mixed>|null $active_secret Display-safe webhook secret metadata.
 	 */
-	private function render_active_webhook_secret( ?array $active_secret ): void {
+	public static function render_active_webhook_secret( ?array $active_secret, ?bool $file_mods_disabled = null ): void {
 		if ( null === $active_secret ) {
 			return;
 		}
@@ -255,20 +255,22 @@ final class RepositoryDetailRenderer {
 		if ( '' === $label ) {
 			return;
 		}
-		$scope_label        = is_string( $active_secret['scope_label'] ?? null ) ? $active_secret['scope_label'] : '';
-		$target             = is_string( $active_secret['target'] ?? null ) ? $active_secret['target'] : '';
-		$detail             = '' !== $target ? $scope_label . ' · ' . $target : $scope_label;
-		$can_edit           = ! empty( $active_secret['can_edit'] );
-		$file_mods_disabled = ! empty( $active_secret['file_mods_disabled'] );
-		$config_managed     = ! empty( $active_secret['config_managed'] );
+		$scope_label    = is_string( $active_secret['scope_label'] ?? null ) ? $active_secret['scope_label'] : '';
+		$target         = is_string( $active_secret['target'] ?? null ) ? $active_secret['target'] : '';
+		$detail         = implode( ' · ', array_filter( array( $scope_label, $target ), static fn ( string $part ): bool => '' !== $part ) );
+		$can_edit       = ! empty( $active_secret['can_edit'] );
+		$read_only      = $file_mods_disabled ?? ! empty( $active_secret['file_mods_disabled'] );
+		$config_managed = ! empty( $active_secret['config_managed'] );
 		?>
 		<div class="ran-booster-repository-webhook-management__secret-identity" data-ran-booster-repository-webhook-secret>
 			<span class="ran-booster-repository-webhook-management__secret-meta">
 				<strong><?php echo esc_html( $label ); ?></strong>
-				<span class="description"><?php echo esc_html( $detail ); ?></span>
+				<?php if ( '' !== $detail ) { ?>
+					<span class="description"><?php echo esc_html( $detail ); ?></span>
+				<?php } ?>
 			</span>
 			<?php if ( $can_edit ) { ?>
-				<?php if ( $file_mods_disabled ) { ?>
+				<?php if ( $read_only ) { ?>
 					<button type="button" class="<?php echo esc_attr( ButtonClasses::secondary() ); ?>" disabled aria-disabled="true"><?php esc_html_e( 'Edit secret', 'ran-booster' ); ?></button>
 				<?php } else { ?>
 					<a href="<?php echo esc_url( (string) ( $active_secret['edit_url'] ?? '' ) ); ?>" class="<?php echo esc_attr( ButtonClasses::secondary( false, true ) . ' ran-booster-open-credential-modal' ); ?>" data-modal="webhook" data-id="<?php echo esc_attr( (string) ( $active_secret['id'] ?? '' ) ); ?>" data-label="<?php echo esc_attr( $label ); ?>" data-scope="<?php echo esc_attr( (string) ( $active_secret['scope'] ?? '' ) ); ?>" data-target="<?php echo esc_attr( $target ); ?>" data-webhook-in-use="1"><?php esc_html_e( 'Edit secret', 'ran-booster' ); ?></a>

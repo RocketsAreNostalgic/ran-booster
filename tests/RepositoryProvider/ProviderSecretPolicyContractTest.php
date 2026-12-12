@@ -397,22 +397,21 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 			static fn ( ProviderCode $code ): AuthenticatedWebhookDeliveryEvidenceReader => new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
 		);
 
-		try {
-			$registry->register_with_credential_store(
-				'fixture',
-				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Provider registration and dependency callbacks retain the production callback arguments; this fixture supplies a controlled provider or service.
-				static fn (
-					ProviderCredentialStore $credentials,
-					AuthenticatedWebhookDeliveryEvidenceReader $delivery_evidence,
-					ProviderRegistrationContext $registration_context
-				): ExternalFixtureProvider => new ExternalFixtureProvider( 'fixture', $credentials )
-			);
-			self::fail( 'A duplicate code must fail before credentials are issued.' );
-		} catch ( \LogicException $exception ) {
-			self::assertSame( 0, $issued );
-			self::assertSame( 'Repository provider is already registered.', $exception->getMessage() );
-			self::assertCount( 1, $registry->all() );
-		}
+		$registry->register_with_credential_store(
+			'fixture',
+			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Provider registration and dependency callbacks retain the production callback arguments; this fixture supplies a controlled provider or service.
+			static fn (
+				ProviderCredentialStore $credentials,
+				AuthenticatedWebhookDeliveryEvidenceReader $delivery_evidence,
+				ProviderRegistrationContext $registration_context
+			): ExternalFixtureProvider => new ExternalFixtureProvider( 'fixture', $credentials )
+		);
+		$registry->seal();
+
+		self::assertSame( 0, $issued );
+		self::assertSame( array(), $registry->all() );
+		self::assertArrayHasKey( 'fixture', $registry->conflicted_providers() );
+		$this->assert_credential_policy_unavailable( $catalog, ProviderCode::parse( 'fixture' ) );
 	}
 
 	public function test_sealed_credential_registration_rejects_before_either_factory_runs(): void {

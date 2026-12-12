@@ -5,7 +5,7 @@
  * Plugin URI: https://github.com/RocketsAreNostalgic/ran-booster
  * Description: Repository deployment management for WordPress themes and plugins.
  * x-release-please-start-version
- * Version: 1.0.0-beta.53
+ * Version: 1.0.0-beta.54
  * x-release-please-end
  * Requires at least: 7.0
  * Requires PHP: 8.3
@@ -284,13 +284,8 @@ $ran_booster_core_development_notice->register();
 				);
 				$ran_booster_container->make( RepositoryWebhookManagementControls::class )->register();
 			}
-			$add_on_registry = new AdminAddOnRegistry(
-				array(),
-				RAN_BOOSTER_ADDON_API_VERSION,
-				RAN_BOOSTER_ADDON_API_VERSION
-			);
-			do_action( 'ran_booster_register_admin_tabs', $add_on_registry );
-			$add_on_registry->seal();
+			$add_on_registry = new AdminAddOnRegistry( RAN_BOOSTER_ADDON_API_VERSION );
+			$add_on_registry->dispatch_registration();
 			$ran_booster_container->bind( AdminAddOnRegistry::class, $add_on_registry );
 
 			try {

@@ -251,6 +251,21 @@ confirmation). Published releases (both Stable and Preview tracks) and
 Booster's own updates are never paused. See [Settings](docs/settings.md) for
 the saved setting and its address binding.
 
+### Deployment failure email notifications
+
+Unattended webhook and cron bulk update failures email the site administrator by
+default while keeping admin notices active. Sites can toggle this preference under
+**Booster → Settings → Notifications**, or lock it in `wp-config.php`:
+
+```php
+define( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS', false ); // true or false.
+```
+
+A defined boolean overrides and locks the saved setting; any non-boolean value locks
+the setting as invalid and falls back to enabled (`true`). Settings and the support
+report show the active value and source, and **Troubleshooting → Installation**
+reports the constant state.
+
 ### Repository download limits
 
 Git provider deployments download a ZIP of the whole repository; selecting a

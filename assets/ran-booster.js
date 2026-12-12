@@ -1,6 +1,7 @@
 /* global DOMParser, htmx */
-// Core Booster admin shell behaviors: sticky header offset, documentation deep links,
-// Troubleshooting/Activity pagination, provider repository filters, and receiver setup.
+// Core Booster admin shell behaviors: sticky header offset (`--ran-booster-shell-offset`),
+// documentation deep links, Troubleshooting/Activity pagination, provider repository
+// filters, and receiver setup. Syncs offset across `resize` and HTMX swap/settle events.
 (function () {
 	'use strict';
 
@@ -31,21 +32,55 @@
 	// short windows the shell stops sticking, but WordPress keeps its admin
 	// bar fixed above 600px wide, so content must still clear the bar.
 	function initShellOffset() {
-		const shell = document.querySelector('header.ran-admin-shell');
-		if (!shell || typeof window.ResizeObserver !== 'function') {
+		if (
+			typeof window === 'undefined' ||
+			typeof document.querySelector !== 'function' ||
+			typeof document.documentElement?.style?.setProperty !==
+				'function' ||
+			typeof window.getComputedStyle !== 'function' ||
+			document.ranBoosterShellOffsetBound
+		) {
 			return;
 		}
+		document.ranBoosterShellOffsetBound = true;
 		let published = '';
+		let shell = null;
+		let observer = null;
 		const fixedBarBottom = function () {
-			const bar = document.getElementById('wpadminbar');
+			const bar = document.getElementById?.('wpadminbar');
 			return bar && window.getComputedStyle(bar).position === 'fixed'
 				? bar.getBoundingClientRect().bottom
 				: 0;
 		};
-		const publish = function () {
-			const style = window.getComputedStyle(shell);
+		function syncShell() {
+			const candidate = document.querySelector('header.ran-admin-shell');
+			const nextShell =
+				candidate && candidate.isConnected !== false ? candidate : null;
+			if (nextShell === shell) {
+				return;
+			}
+			if (observer && shell) {
+				if (typeof observer.unobserve === 'function') {
+					observer.unobserve(shell);
+				} else {
+					observer.disconnect?.();
+				}
+			}
+			shell = nextShell;
+			if (shell && typeof window.ResizeObserver === 'function') {
+				if (!observer) {
+					observer = new window.ResizeObserver(publish);
+				}
+				observer.observe(shell, {
+					box: 'border-box',
+				});
+			}
+		}
+		function publish() {
+			syncShell();
+			const style = shell ? window.getComputedStyle(shell) : null;
 			const offset =
-				style.position === 'sticky'
+				style?.position === 'sticky'
 					? (parseFloat(style.top) || 0) +
 						shell.getBoundingClientRect().height
 					: fixedBarBottom();
@@ -57,13 +92,13 @@
 					value
 				);
 			}
-		};
+		}
 		publish();
-		new window.ResizeObserver(publish).observe(shell, {
-			box: 'border-box',
-		});
-		// The shell's sticky top changes at the admin bar breakpoints.
-		window.addEventListener('resize', publish);
+		// The shell's sticky top changes at the admin bar breakpoints, and
+		// HTMX swaps replace the header inside #wpbody-content.
+		window.addEventListener?.('resize', publish);
+		document.addEventListener?.('htmx:afterSwap', publish);
+		document.addEventListener?.('htmx:afterSettle', publish);
 	}
 
 	// The webhook receiver card: Automated/Manual setup. Without JavaScript

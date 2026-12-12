@@ -1,5 +1,5 @@
 /**
- * General Settings form state, switch submission sequencing, and card disclosure reveal.
+ * General Settings form state, switch submission sequencing, and disclosure/focus preservation.
  * Owns `[data-ran-booster-settings-scope]` forms and coordinates with HTMX swap events.
  */
 (() => {
@@ -36,12 +36,76 @@
 		states.get(
 			element?.closest?.(selector)?.dataset.ranBoosterSettingsScope
 		);
-	const focusId = (state, element) =>
-		state.toggle
-			?.closest('[data-ran-booster-ui-switch="general-preference"]')
-			?.contains?.(element)
-			? state.toggle.id
-			: element.id;
+	const configDisclosureSelector =
+		'[data-ran-booster-ui-disclosure="settings-configuration"]';
+	const configDisclosureId = (host) =>
+		host?.getAttribute?.('data-ran-booster-configuration-id') ||
+		host?.querySelector?.('details[id]')?.id ||
+		'';
+	const configDisclosureTrigger = (host) =>
+		host?.querySelector?.('[role="button"]') ||
+		host?.querySelector?.('details > summary') ||
+		null;
+	const openConfigDisclosures = (region) =>
+		[...(region?.querySelectorAll?.(configDisclosureSelector) || [])]
+			.filter((host) => {
+				const trigger = host?.querySelector?.('[role="button"]');
+				if (trigger) {
+					return trigger.getAttribute?.('aria-expanded') === 'true';
+				}
+				return Boolean(host?.querySelector?.('details')?.open);
+			})
+			.map(configDisclosureId)
+			.filter(Boolean);
+	const restoreConfigDisclosures = (region, openIds) => {
+		if (!openIds?.length) {
+			return;
+		}
+		for (const host of region?.querySelectorAll?.(
+			configDisclosureSelector
+		) || []) {
+			if (!openIds.includes(configDisclosureId(host))) {
+				continue;
+			}
+			const trigger = host?.querySelector?.('[role="button"]');
+			if (trigger) {
+				if (trigger.getAttribute?.('aria-expanded') === 'false') {
+					trigger.click?.();
+				}
+			} else {
+				const details = host?.querySelector?.('details');
+				if (details) {
+					details.open = true;
+				}
+			}
+		}
+	};
+	const focusId = (state, element) => {
+		if (
+			state.toggle
+				?.closest?.('[data-ran-booster-ui-switch="general-preference"]')
+				?.contains?.(element)
+		) {
+			return state.toggle.id;
+		}
+		const disclosure = element?.closest?.(configDisclosureSelector);
+		const disclosureId =
+			disclosure?.matches?.(configDisclosureSelector) ||
+			disclosure?.getAttribute?.('data-ran-booster-ui-disclosure') ===
+				'settings-configuration'
+				? configDisclosureId(disclosure)
+				: '';
+		if (disclosureId) {
+			const trigger = configDisclosureTrigger(disclosure);
+			if (
+				trigger &&
+				(element === trigger || trigger.contains?.(element))
+			) {
+				return `${disclosureId}-summary`;
+			}
+		}
+		return element.id;
+	};
 	const pending = (state) =>
 		Boolean(
 			state.flight ||
@@ -788,6 +852,7 @@
 				event.preventDefault();
 				return;
 			}
+			record.openDisclosures = openConfigDisclosures(record.region);
 			const active = state.form.ownerDocument.activeElement;
 			if (record.region.contains(active)) {
 				record.focus = focusId(state, active);
@@ -839,6 +904,7 @@
 		record.applied = true;
 		const desired = state.toggle?.checked;
 		bind(state.scope);
+		restoreConfigDisclosures(region, record.openDisclosures);
 		const next = states.get(state.scope);
 		let saved = Boolean(
 			record.confirmedResponse &&
@@ -966,12 +1032,7 @@
 			(active === null ||
 				active === record.active ||
 				active === next.form.ownerDocument.body ||
-				(record.focus === next.toggle?.id &&
-					active === next.toggle &&
-					next.toggle.isConnected &&
-					region.contains(active)) ||
-				(!next.toggle &&
-					active.isConnected &&
+				(active.isConnected &&
 					region.contains(active) &&
 					active.id === record.focus));
 		if (saved && restoreFocus) {
@@ -980,11 +1041,21 @@
 				next.toggle.closest(
 					'[data-ran-booster-ui-switch="general-preference"]'
 				);
-			const control = host?.hasAttribute?.('data-ran-booster-ui-mounted')
+			let control = host?.hasAttribute?.('data-ran-booster-ui-mounted')
 				? host.querySelector(
 						':scope > [data-ran-booster-ui-switch-mount] button[role="switch"]'
 					)
 				: null;
+			if (!control && record.focus.endsWith('-summary')) {
+				const disclosureId = record.focus.slice(0, -'-summary'.length);
+				const disclosureHost = [
+					...(region.querySelectorAll?.(configDisclosureSelector) ||
+						[]),
+				].find((item) => configDisclosureId(item) === disclosureId);
+				control = disclosureHost
+					? configDisclosureTrigger(disclosureHost)
+					: null;
+			}
 			(control || document.getElementById(record.focus))?.focus({
 				preventScroll: true,
 			});

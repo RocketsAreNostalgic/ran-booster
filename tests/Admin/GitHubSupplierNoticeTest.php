@@ -8,7 +8,13 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\GitHubSupplierNotice;
+use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidenceReader;
+use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderCredentialStore;
+use RAN\RepositoryProvider\ProviderDiagnostics;
+use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\RepositoryProvider;
 
 /** One notice per change of GitHub supplier, recorded only once a capable administrator has been shown it. */
 #[RunTestsInSeparateProcesses]
@@ -88,6 +94,48 @@ final class GitHubSupplierNoticeTest extends TestCase {
 		$outside_scope                          = $this->render( 'alpha', array( 'alpha' ) );
 		self::assertSame( '', $outside_scope );
 		self::assertSame( array(), $GLOBALS['ran_booster_supplier_options'] );
+	}
+
+	public function test_conflicted_non_github_provider_renders_warning_notice_without_writing_options(): void {
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Emulate WP_PLUGIN_DIR in this separate process.
+		define( 'WP_PLUGIN_DIR', dirname( __DIR__ ) . '/fixtures/github-supersede' );
+		$provider = $this->createStub( RepositoryProvider::class );
+		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gl' ), 'GitLab', 'https://gitlab.com/', 'Group' ) );
+		$provider->method( 'get_provider_diagnostics' )->willReturn( $this->createStub( ProviderDiagnostics::class ) );
+		$GLOBALS['ran_booster_supersede_provider'] = $provider;
+
+		$credentials = $this->createStub( ProviderCredentialStore::class );
+		$evidence    = $this->createStub( AuthenticatedWebhookDeliveryEvidenceReader::class );
+		$registry    = new ProviderRegistry(
+			credential_store_factory: static fn (): ProviderCredentialStore => $credentials,
+			delivery_evidence_reader_factory: static fn (): AuthenticatedWebhookDeliveryEvidenceReader => $evidence
+		);
+		$alpha       = require dirname( __DIR__ ) . '/fixtures/github-supersede/alpha/factory.php';
+		$registry->register_with_credential_store( 'gl', $alpha['valid'] );
+		$registry->register_with_credential_store( 'gl', require dirname( __DIR__ ) . '/fixtures/github-supersede/beta/factory.php' );
+		$registry->seal();
+
+		$notice = new GitHubSupplierNotice( $registry );
+		self::assertTrue( $notice->should_render() );
+		self::assertSame(
+			'Provider "gl" is unavailable because more than one plugin provides it: Alpha Provider, beta.',
+			$notice->conflict_sentence( 'gl' )
+		);
+		self::assertNull( $notice->conflict_sentence( 'bb' ) );
+
+		ob_start();
+		$notice->render();
+		$output = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'notice-warning', $output );
+		self::assertStringContainsString( 'Provider &quot;gl&quot; is unavailable because more than one plugin provides it: Alpha Provider, beta.', $output );
+		self::assertSame( array(), $GLOBALS['ran_booster_supplier_options'] );
+
+		$GLOBALS['ran_booster_supplier_caps'] = array( 'manage_options' );
+		self::assertFalse( $notice->should_render() );
+		ob_start();
+		$notice->render();
+		self::assertSame( '', (string) ob_get_clean() );
 	}
 
 	public function test_should_render_is_read_only_and_matches_render_eligibility(): void {

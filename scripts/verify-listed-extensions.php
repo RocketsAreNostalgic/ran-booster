@@ -994,7 +994,7 @@ final class ListedExtensionVerifier {
 		$composer_autoload_files_loaded = false;
 
 		// Seed reachability strictly from the plugin main file, loaded files/functions, and called class methods.
-		/** @var array<string, array{path: string, namespace: string, imports: array<string, string>, function_imports: array<string, string>, constants: array<string, int>, tokens: list<array{id: int|null, text: string}>}> $loaded_functions */
+		/** @var array<string, array{path: string, namespace: string, imports: array<string, string>, function_imports: array<string, string>, constants: array<string, int>, params: array<int, string>, tokens: list<array{id: int|null, text: string}>}> $loaded_functions */
 		$loaded_functions = array();
 		/** @var list<string> $file_queue */
 		$file_queue = isset( $php_files[ $plugin_basename ] ) ? array( $plugin_basename ) : array();
@@ -1052,7 +1052,6 @@ final class ListedExtensionVerifier {
 				! $composer_autoload_files_loaded
 				&& isset( $composer_autoloader_paths[ $source_path ] )
 				&& self::invokes_composer_autoload_files_loader(
-					$executable,
 					$scope_raw_tokens ?? $executable,
 					$loaded_functions,
 					$namespace_prefix,
@@ -1201,25 +1200,39 @@ final class ListedExtensionVerifier {
 		$count     = count( $tokens );
 
 		for ( $i = 0; $i < $count; $i++ ) {
-			if ( self::is_comparison_operator( $tokens[ $i ] ) ) {
-				$lhs = self::extract_operand_before( $tokens, $i );
-				$rhs = self::extract_operand_after( $tokens, $i );
-				if ( null === $lhs || null === $rhs ) {
-					continue;
-				}
+			if ( self::is_comparison_operator( $tokens[ $i ] ) || T_SPACESHIP === $tokens[ $i ]['id'] ) {
+				$lhs       = self::extract_comparison_expression_before( $tokens, $i );
+				$rhs       = self::extract_comparison_expression_after( $tokens, $i );
+				$operator  = $tokens[ $i ]['text'];
 				$is_strict = in_array( $tokens[ $i ]['id'], array( T_IS_IDENTICAL, T_IS_NOT_IDENTICAL ), true );
 
-				$lhs_const = self::match_api_constant_tokens( $lhs );
-				$rhs_val   = self::match_version_operand_tokens( $rhs, $constants );
-				if ( null !== $lhs_const && null !== $rhs_val ) {
-					self::record_comparison_api_check( $apis, $conflicts, $lhs_const, $rhs_val, $tokens[ $i ]['text'], $is_strict );
-					continue;
+				if ( T_SPACESHIP !== $tokens[ $i ]['id'] && array() !== $lhs && array() !== $rhs ) {
+					$lhs_const = self::match_api_constant_tokens( $lhs );
+					$rhs_val   = self::match_version_operand_tokens( $rhs, $constants );
+					if ( null !== $lhs_const && null !== $rhs_val ) {
+						self::record_comparison_api_check( $apis, $conflicts, $lhs_const, $rhs_val, $operator, $is_strict );
+						continue;
+					}
+
+					$lhs_val   = self::match_version_operand_tokens( $lhs, $constants );
+					$rhs_const = self::match_api_constant_tokens( $rhs );
+					if ( null !== $lhs_val && null !== $rhs_const ) {
+						self::record_comparison_api_check( $apis, $conflicts, $rhs_const, $lhs_val, $operator, $is_strict );
+						continue;
+					}
 				}
 
-				$lhs_val   = self::match_version_operand_tokens( $lhs, $constants );
-				$rhs_const = self::match_api_constant_tokens( $rhs );
-				if ( null !== $lhs_val && null !== $rhs_const ) {
-					self::record_comparison_api_check( $apis, $conflicts, $rhs_const, $lhs_val, $tokens[ $i ]['text'], $is_strict );
+				$lhs_ref = self::find_api_constant_reference_in_tokens( $lhs );
+				$rhs_ref = self::find_api_constant_reference_in_tokens( $rhs );
+				if ( null !== $lhs_ref || null !== $rhs_ref ) {
+					$lhs_is_valid_vc = null !== $lhs_ref && self::is_verifiable_version_compare_call( $lhs, $constants );
+					$rhs_is_valid_vc = null !== $rhs_ref && self::is_verifiable_version_compare_call( $rhs, $constants );
+					if ( ( null === $lhs_ref || $lhs_is_valid_vc ) && ( null === $rhs_ref || $rhs_is_valid_vc ) ) {
+						continue;
+					}
+
+					$involved    = $lhs_ref ?? $rhs_ref;
+					$conflicts[] = "unsupported comparison '{$operator}' involving {$involved}; only direct integer or numeric-string comparisons (with optional (int)/(string) casts) are verifiable.";
 				}
 				continue;
 			}
@@ -1248,6 +1261,14 @@ final class ListedExtensionVerifier {
 				$arg1_const = self::match_api_constant_tokens( $args[1] );
 				if ( null !== $arg0_val && null !== $arg1_const ) {
 					self::record_api_check( $apis, $conflicts, $arg1_const['name'], $arg0_val['value'] );
+					continue;
+				}
+
+				$arg0_ref = self::find_api_constant_reference_in_tokens( $args[0] );
+				$arg1_ref = self::find_api_constant_reference_in_tokens( $args[1] );
+				if ( null !== $arg0_ref || null !== $arg1_ref ) {
+					$involved    = $arg0_ref ?? $arg1_ref;
+					$conflicts[] = "unsupported version_compare() check involving {$involved}; only direct integer or numeric-string comparisons (with optional (int)/(string) casts) are verifiable.";
 				}
 			}
 		}
@@ -1346,7 +1367,7 @@ final class ListedExtensionVerifier {
 	 * Index top-level and namespaced named `function` declarations outside class/trait/interface/enum bodies.
 	 *
 	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
-	 * @return array<string, array{path: string, namespace: string, imports: array<string, string>, function_imports: array<string, string>, constants: array<string, int>, tokens: list<array{id: int|null, text: string}>}>
+	 * @return array<string, array{path: string, namespace: string, imports: array<string, string>, function_imports: array<string, string>, constants: array<string, int>, params: array<int, string>, tokens: list<array{id: int|null, text: string}>}>
 	 */
 	private static function extract_function_definitions( string $path, array $tokens ): array {
 		$count            = count( $tokens );
@@ -1389,7 +1410,7 @@ final class ListedExtensionVerifier {
 			$end_paren  = null !== $open_paren ? self::find_matching_delimiter( $tokens, $open_paren, '(', ')' ) : null;
 			$open_brace = null !== $end_paren ? self::find_next_char( $tokens, $end_paren + 1, '{' ) : null;
 			$close      = null !== $open_brace ? self::find_matching_delimiter( $tokens, $open_brace, '{', '}' ) : null;
-			if ( null === $open_brace || null === $close ) {
+			if ( null === $open_paren || null === $end_paren || null === $open_brace || null === $close ) {
 				continue;
 			}
 
@@ -1400,6 +1421,7 @@ final class ListedExtensionVerifier {
 				'imports'          => $imports,
 				'function_imports' => $function_imports,
 				'constants'        => $file_constants,
+				'params'           => self::extract_parameter_names( array_slice( $tokens, $open_paren + 1, $end_paren - $open_paren - 1 ) ),
 				'tokens'           => array_slice( $tokens, $open_brace + 1, $close - $open_brace - 1 ),
 			);
 			$i                                = $close;
@@ -2056,40 +2078,101 @@ final class ListedExtensionVerifier {
 
 	/**
 	 * Return true when an executed scope in `vendor/autoload.php` or `vendor/composer/autoload_real.php`
-	 * runs a `foreach` file-loading loop/helper over Composer's `autoload.files` map.
+	 * runs a `foreach` file-loading loop over an active Composer `autoload.files` source and passes
+	 * the loop's file value variable to `require`/`include`, a bound requiring closure, or a loaded
+	 * `composerRequire*` function.
 	 *
-	 * @param list<array{id: int|null, text: string}>                                                                                                                                      $executable       Executable tokens of the active scope.
-	 * @param list<array{id: int|null, text: string}>                                                                                                                                      $scope_raw_tokens Raw tokens of the active scope (retaining closure bodies).
-	 * @param array<string, array{path: string, namespace: string, imports: array<string, string>, function_imports: array<string, string>, constants: array<string, int>, tokens: list<array{id: int|null, text: string}>}> $loaded_functions Currently loaded named functions.
-	 * @param array<string, string>                                                                                                                                                        $imports          Class/namespace use-import map.
-	 * @param array<string, string>                                                                                                                                                        $function_imports Function use-import map.
+	 * @param list<array{id: int|null, text: string}>                                                                                                                                                              $scope_raw_tokens Raw tokens of the active scope (retaining closure bodies).
+	 * @param array<string, array{path: string, namespace: string, imports: array<string, string>, function_imports: array<string, string>, constants: array<string, int>, params: array<int, string>, tokens: list<array{id: int|null, text: string}>}> $loaded_functions Currently loaded named functions.
+	 * @param array<string, string>                                                                                                                                                                                $imports          Class/namespace use-import map.
+	 * @param array<string, string>                                                                                                                                                                                $function_imports Function use-import map.
 	 */
 	private static function invokes_composer_autoload_files_loader(
-		array $executable,
 		array $scope_raw_tokens,
 		array $loaded_functions,
 		string $namespace_prefix,
 		array $imports,
 		array $function_imports
 	): bool {
-		$count = count( $executable );
+		/** @var array<string, bool> $composer_map_vars */
+		$composer_map_vars = array();
+		/** @var array<string, list<int>> $callable_require_params */
+		$callable_require_params = array();
+		$count                   = count( $scope_raw_tokens );
+
 		for ( $i = 0; $i < $count; $i++ ) {
-			if ( T_FOREACH !== $executable[ $i ]['id'] || ! isset( $executable[ $i + 1 ] ) || '(' !== $executable[ $i + 1 ]['text'] ) {
+			$skip_end = self::skip_non_executed_declaration_end( $scope_raw_tokens, $i );
+			if ( null !== $skip_end ) {
+				$i = $skip_end;
 				continue;
 			}
-			$header_close = self::find_matching_delimiter( $executable, $i + 1, '(', ')' );
+
+			$id = $scope_raw_tokens[ $i ]['id'];
+			if ( T_UNSET === $id && isset( $scope_raw_tokens[ $i + 1 ] ) && '(' === $scope_raw_tokens[ $i + 1 ]['text'] ) {
+				$unset_close = self::find_matching_delimiter( $scope_raw_tokens, $i + 1, '(', ')' );
+				if ( null !== $unset_close ) {
+					foreach ( self::split_top_level_arguments( array_slice( $scope_raw_tokens, $i + 2, $unset_close - $i - 2 ) ) as $arg_tokens ) {
+						$unset_var = self::extract_single_variable_name( $arg_tokens );
+						if ( null !== $unset_var ) {
+							$composer_map_vars[ $unset_var ]       = false;
+							$callable_require_params[ $unset_var ] = array();
+						}
+					}
+					$i = $unset_close;
+				}
+				continue;
+			}
+
+			if (
+				T_VARIABLE === $id
+				&& ( ! isset( $scope_raw_tokens[ $i - 1 ] ) || ! in_array( $scope_raw_tokens[ $i - 1 ]['id'], array( T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR ), true ) )
+				&& isset( $scope_raw_tokens[ $i + 1 ] )
+			) {
+				$var_name = $scope_raw_tokens[ $i ]['text'];
+				if ( '=' === $scope_raw_tokens[ $i + 1 ]['text'] ) {
+					$rhs_end                              = self::find_assignment_rhs_end( $scope_raw_tokens, $i + 2 );
+					$rhs                                  = $rhs_end >= $i + 2 ? array_slice( $scope_raw_tokens, $i + 2, $rhs_end - ( $i + 2 ) + 1 ) : array();
+					$composer_map_vars[ $var_name ]       = self::rhs_is_composer_files_source( $rhs, $composer_map_vars );
+					$rhs_var                              = self::extract_single_variable_name( $rhs );
+					$callable_require_params[ $var_name ] = null !== $rhs_var
+						? ( $callable_require_params[ $rhs_var ] ?? array() )
+						: self::extract_callable_required_param_indices( $rhs );
+					$i                                    = $rhs_end;
+					continue;
+				}
+				if ( self::is_compound_assignment_operator( $scope_raw_tokens[ $i + 1 ] ) ) {
+					$composer_map_vars[ $var_name ]       = false;
+					$callable_require_params[ $var_name ] = array();
+					continue;
+				}
+			}
+
+			if ( T_FOREACH !== $id || ! isset( $scope_raw_tokens[ $i + 1 ] ) || '(' !== $scope_raw_tokens[ $i + 1 ]['text'] ) {
+				continue;
+			}
+			$header_close = self::find_matching_delimiter( $scope_raw_tokens, $i + 1, '(', ')' );
 			if ( null === $header_close ) {
 				continue;
 			}
-			$iterable_tokens = self::extract_foreach_iterable_tokens( array_slice( $executable, $i + 2, $header_close - $i - 2 ) );
-			if ( null === $iterable_tokens || ! self::foreach_iterable_targets_composer_files( $iterable_tokens, $executable ) ) {
+			$parsed = self::parse_foreach_header( array_slice( $scope_raw_tokens, $i + 2, $header_close - $i - 2 ) );
+			if ( null === $parsed || ! self::rhs_is_composer_files_source( $parsed['iterable'], $composer_map_vars ) ) {
 				continue;
 			}
-			$body_tokens = self::extract_foreach_body_tokens( $executable, $header_close + 1 );
+			$body_tokens = self::extract_foreach_body_tokens( $scope_raw_tokens, $header_close + 1 );
 			if ( null === $body_tokens ) {
 				continue;
 			}
-			if ( self::foreach_body_executes_file_require( $body_tokens, $scope_raw_tokens, $loaded_functions, $namespace_prefix, $imports, $function_imports ) ) {
+			if (
+				self::foreach_body_executes_file_require(
+					$body_tokens,
+					$parsed['value_var'],
+					$callable_require_params,
+					$loaded_functions,
+					$namespace_prefix,
+					$imports,
+					$function_imports
+				)
+			) {
 				return true;
 			}
 		}
@@ -2098,16 +2181,17 @@ final class ListedExtensionVerifier {
 	}
 
 	/**
-	 * Extract the iterable expression tokens before top-level `as` inside a `foreach (...)` header.
+	 * Parse a `foreach (...)` header into its iterable expression tokens and value variable name.
 	 *
 	 * @param list<array{id: int|null, text: string}> $header_tokens Tokens inside `foreach (...)`.
-	 * @return list<array{id: int|null, text: string}>|null
+	 * @return array{iterable: list<array{id: int|null, text: string}>, value_var: string}|null
 	 */
-	private static function extract_foreach_iterable_tokens( array $header_tokens ): ?array {
+	private static function parse_foreach_header( array $header_tokens ): ?array {
 		$paren   = 0;
 		$bracket = 0;
 		$brace   = 0;
 		$count   = count( $header_tokens );
+		$as_idx  = null;
 		for ( $i = 0; $i < $count; $i++ ) {
 			$text = $header_tokens[ $i ]['text'];
 			$id   = $header_tokens[ $i ]['id'];
@@ -2124,11 +2208,55 @@ final class ListedExtensionVerifier {
 			} elseif ( '}' === $text ) {
 				$brace = max( 0, $brace - 1 );
 			} elseif ( T_AS === $id && 0 === $paren && 0 === $bracket && 0 === $brace ) {
-				return $i > 0 ? array_slice( $header_tokens, 0, $i ) : null;
+				$as_idx = $i;
+				break;
 			}
 		}
 
-		return null;
+		if ( null === $as_idx || 0 === $as_idx ) {
+			return null;
+		}
+
+		$iterable = array_slice( $header_tokens, 0, $as_idx );
+		$target   = array_slice( $header_tokens, $as_idx + 1 );
+		$arrow    = null;
+		$paren    = 0;
+		$bracket  = 0;
+		$brace    = 0;
+		$t_count  = count( $target );
+		for ( $i = 0; $i < $t_count; $i++ ) {
+			$text = $target[ $i ]['text'];
+			$id   = $target[ $i ]['id'];
+			if ( '(' === $text ) {
+				++$paren;
+			} elseif ( ')' === $text ) {
+				$paren = max( 0, $paren - 1 );
+			} elseif ( '[' === $text ) {
+				++$bracket;
+			} elseif ( ']' === $text ) {
+				$bracket = max( 0, $bracket - 1 );
+			} elseif ( '{' === $text || in_array( $id, array( T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES ), true ) ) {
+				++$brace;
+			} elseif ( '}' === $text ) {
+				$brace = max( 0, $brace - 1 );
+			} elseif ( T_DOUBLE_ARROW === $id && 0 === $paren && 0 === $bracket && 0 === $brace ) {
+				$arrow = $i;
+				break;
+			}
+		}
+
+		$value_tokens = null !== $arrow ? array_slice( $target, $arrow + 1 ) : $target;
+		if ( isset( $value_tokens[0] ) && '&' === $value_tokens[0]['text'] ) {
+			$value_tokens = array_slice( $value_tokens, 1 );
+		}
+		if ( 1 !== count( $value_tokens ) || T_VARIABLE !== $value_tokens[0]['id'] ) {
+			return null;
+		}
+
+		return array(
+			'iterable'  => $iterable,
+			'value_var' => $value_tokens[0]['text'],
+		);
 	}
 
 	/**
@@ -2195,104 +2323,196 @@ final class ListedExtensionVerifier {
 	}
 
 	/**
-	 * Return true when a `foreach` iterable references Composer's `autoload_files.php` / `autoload_static.php`
-	 * map directly or via an assigned variable in the same executable scope.
+	 * Return true when an expression directly reads Composer's `autoload_files.php` / `autoload_static.php`
+	 * / `::$files` map or aliases an active Composer map variable.
 	 *
-	 * @param list<array{id: int|null, text: string}> $iterable_tokens Foreach iterable expression tokens.
-	 * @param list<array{id: int|null, text: string}> $executable      Executable tokens of the active scope.
+	 * @param list<array{id: int|null, text: string}> $tokens            Expression tokens.
+	 * @param array<string, bool>                     $composer_map_vars Active variable map.
 	 */
-	private static function foreach_iterable_targets_composer_files( array $iterable_tokens, array $executable ): bool {
-		if ( self::token_slice_references_composer_files_source( $iterable_tokens ) ) {
+	private static function rhs_is_composer_files_source( array $tokens, array $composer_map_vars ): bool {
+		if ( self::token_slice_references_composer_files_source( $tokens ) ) {
 			return true;
 		}
-		foreach ( $iterable_tokens as $token ) {
-			if ( T_VARIABLE === $token['id'] && self::variable_assignment_matches_composer_source( $executable, $token['text'] ) ) {
-				return true;
-			}
-		}
+		$var_name = self::extract_single_variable_name( $tokens );
 
-		return false;
+		return null !== $var_name && ! empty( $composer_map_vars[ $var_name ] );
 	}
 
 	/**
 	 * @param list<array{id: int|null, text: string}> $tokens Token slice.
 	 */
 	private static function token_slice_references_composer_files_source( array $tokens ): bool {
-		$count = count( $tokens );
+		$has_require    = false;
+		$has_files_path = false;
+		$count          = count( $tokens );
 		for ( $i = 0; $i < $count; $i++ ) {
 			$id = $tokens[ $i ]['id'];
-			if ( T_CONSTANT_ENCAPSED_STRING === $id ) {
+			if ( T_DOUBLE_COLON === $id && isset( $tokens[ $i + 1 ] ) && T_VARIABLE === $tokens[ $i + 1 ]['id'] && '$files' === $tokens[ $i + 1 ]['text'] ) {
+				return true;
+			}
+			if ( in_array( $id, array( T_REQUIRE, T_REQUIRE_ONCE, T_INCLUDE, T_INCLUDE_ONCE ), true ) ) {
+				$has_require = true;
+			} elseif ( T_CONSTANT_ENCAPSED_STRING === $id ) {
 				$str = self::unquote_php_string( $tokens[ $i ]['text'] );
 				if ( null !== $str && ( str_contains( $str, 'autoload_files.php' ) || str_contains( $str, 'autoload_static.php' ) ) ) {
-					return true;
+					$has_files_path = true;
 				}
-			} elseif ( T_VARIABLE === $id && in_array( $tokens[ $i ]['text'], array( '$includeFiles', '$filesToLoad' ), true ) ) {
-				return true;
-			} elseif ( T_DOUBLE_COLON === $id && isset( $tokens[ $i + 1 ] ) && T_VARIABLE === $tokens[ $i + 1 ]['id'] && '$files' === $tokens[ $i + 1 ]['text'] ) {
-				return true;
 			}
 		}
 
-		return false;
+		return $has_require && $has_files_path;
 	}
 
 	/**
-	 * @param list<array{id: int|null, text: string}> $executable Executable tokens of the active scope.
-	 */
-	private static function variable_assignment_matches_composer_source( array $executable, string $var_name ): bool {
-		$count = count( $executable );
-		for ( $i = 0; $i < $count - 2; $i++ ) {
-			if ( T_VARIABLE !== $executable[ $i ]['id'] || $var_name !== $executable[ $i ]['text'] || '=' !== $executable[ $i + 1 ]['text'] ) {
-				continue;
-			}
-			$rhs = self::extract_assignment_rhs_tokens( $executable, $i + 2 );
-			if ( self::token_slice_references_composer_files_source( $rhs ) ) {
-				return true;
-			}
-		}
-
-		return false;
-	}
-
-	/**
-	 * Return true when a `foreach` body directly executes `require`/`include` or invokes a helper
-	 * closure (`$requireFile`) or loaded function (`composerRequire*`) that executes `require`/`include`.
+	 * Return true when a `foreach` body actually loads `$value_var` via direct `require`/`include`,
+	 * an active bound requiring closure variable, or a loaded function whose corresponding parameter
+	 * is directly required/included.
 	 *
-	 * @param list<array{id: int|null, text: string}>                                                                                                                                      $body_tokens      Foreach body tokens.
-	 * @param list<array{id: int|null, text: string}>                                                                                                                                      $scope_raw_tokens Raw tokens of the active scope.
-	 * @param array<string, array{path: string, namespace: string, imports: array<string, string>, function_imports: array<string, string>, constants: array<string, int>, tokens: list<array{id: int|null, text: string}>}> $loaded_functions Currently loaded named functions.
-	 * @param array<string, string>                                                                                                                                                        $imports          Class/namespace use-import map.
-	 * @param array<string, string>                                                                                                                                                        $function_imports Function use-import map.
+	 * @param list<array{id: int|null, text: string}>                                                                                                                                                              $body_tokens             Foreach body tokens.
+	 * @param array<string, list<int>>                                                                                                                                                                             $callable_require_params Active variable => requiring parameter indices.
+	 * @param array<string, array{path: string, namespace: string, imports: array<string, string>, function_imports: array<string, string>, constants: array<string, int>, params: array<int, string>, tokens: list<array{id: int|null, text: string}>}> $loaded_functions        Currently loaded named functions.
+	 * @param array<string, string>                                                                                                                                                                                $imports                 Class/namespace use-import map.
+	 * @param array<string, string>                                                                                                                                                                                $function_imports        Function use-import map.
 	 */
 	private static function foreach_body_executes_file_require(
 		array $body_tokens,
-		array $scope_raw_tokens,
+		string $value_var,
+		array $callable_require_params,
 		array $loaded_functions,
 		string $namespace_prefix,
 		array $imports,
 		array $function_imports
 	): bool {
-		if ( self::tokens_contain_require_construct( $body_tokens ) ) {
-			return true;
-		}
+		$loop_callable_params = $callable_require_params;
+		$value_var_active     = true;
+		$count                = count( $body_tokens );
 
-		$body_count = count( $body_tokens );
-		for ( $i = 0; $i < $body_count - 1; $i++ ) {
+		for ( $i = 0; $i < $count; $i++ ) {
+			$skip_end = self::skip_non_executed_declaration_end( $body_tokens, $i );
+			if ( null !== $skip_end ) {
+				$i = $skip_end;
+				continue;
+			}
+
+			$id = $body_tokens[ $i ]['id'];
+			if ( T_UNSET === $id && isset( $body_tokens[ $i + 1 ] ) && '(' === $body_tokens[ $i + 1 ]['text'] ) {
+				$unset_close = self::find_matching_delimiter( $body_tokens, $i + 1, '(', ')' );
+				if ( null !== $unset_close ) {
+					foreach ( self::split_top_level_arguments( array_slice( $body_tokens, $i + 2, $unset_close - $i - 2 ) ) as $arg_tokens ) {
+						$unset_var = self::extract_single_variable_name( $arg_tokens );
+						if ( null !== $unset_var ) {
+							$loop_callable_params[ $unset_var ] = array();
+							if ( $unset_var === $value_var ) {
+								$value_var_active = false;
+							}
+						}
+					}
+					$i = $unset_close;
+				}
+				continue;
+			}
+
 			if (
-				T_VARIABLE === $body_tokens[ $i ]['id']
+				T_VARIABLE === $id
+				&& ( ! isset( $body_tokens[ $i - 1 ] ) || ! in_array( $body_tokens[ $i - 1 ]['id'], array( T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR ), true ) )
+				&& isset( $body_tokens[ $i + 1 ] )
+			) {
+				$var_name = $body_tokens[ $i ]['text'];
+				if ( '=' === $body_tokens[ $i + 1 ]['text'] ) {
+					$rhs_end = self::find_assignment_rhs_end( $body_tokens, $i + 2 );
+					$rhs     = $rhs_end >= $i + 2 ? array_slice( $body_tokens, $i + 2, $rhs_end - ( $i + 2 ) + 1 ) : array();
+					if (
+						$value_var_active
+						&& array() !== $rhs
+						&& self::foreach_body_executes_file_require(
+							$rhs,
+							$value_var,
+							$loop_callable_params,
+							$loaded_functions,
+							$namespace_prefix,
+							$imports,
+							$function_imports
+						)
+					) {
+						return true;
+					}
+					$rhs_var                           = self::extract_single_variable_name( $rhs );
+					$loop_callable_params[ $var_name ] = null !== $rhs_var
+						? ( $loop_callable_params[ $rhs_var ] ?? array() )
+						: self::extract_callable_required_param_indices( $rhs );
+					if ( $var_name === $value_var ) {
+						$value_var_active = false;
+					}
+					$i = $rhs_end;
+					continue;
+				}
+				if ( self::is_compound_assignment_operator( $body_tokens[ $i + 1 ] ) ) {
+					$loop_callable_params[ $var_name ] = array();
+					if ( $var_name === $value_var ) {
+						$value_var_active = false;
+					}
+					continue;
+				}
+			}
+
+			if ( ! $value_var_active ) {
+				continue;
+			}
+
+			if ( in_array( $id, array( T_REQUIRE, T_REQUIRE_ONCE, T_INCLUDE, T_INCLUDE_ONCE ), true ) ) {
+				$arg_tokens = self::extract_require_argument_tokens( $body_tokens, $i + 1 );
+				if ( self::extract_single_variable_name( $arg_tokens ) === $value_var ) {
+					return true;
+				}
+				continue;
+			}
+
+			if (
+				T_VARIABLE === $id
+				&& ( ! isset( $body_tokens[ $i - 1 ] ) || ! in_array( $body_tokens[ $i - 1 ]['id'], array( T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR ), true ) )
+				&& isset( $body_tokens[ $i + 1 ] )
 				&& '(' === $body_tokens[ $i + 1 ]['text']
 				&& ! self::is_first_class_callable_parens( $body_tokens, $i + 1 )
-				&& self::variable_callable_contains_require( $scope_raw_tokens, $body_tokens[ $i ]['text'] )
 			) {
-				return true;
+				$fn_name          = $body_tokens[ $i ]['text'];
+				$required_indices = $loop_callable_params[ $fn_name ] ?? array();
+				$close            = self::find_matching_delimiter( $body_tokens, $i + 1, '(', ')' );
+				if ( array() !== $required_indices && null !== $close ) {
+					$call_args = self::split_top_level_arguments( array_slice( $body_tokens, $i + 2, $close - $i - 2 ) );
+					foreach ( $required_indices as $param_idx ) {
+						if ( isset( $call_args[ $param_idx ] ) && self::extract_single_variable_name( $call_args[ $param_idx ] ) === $value_var ) {
+							return true;
+						}
+					}
+				}
+				continue;
 			}
-		}
 
-		foreach ( self::extract_called_functions( $body_tokens, $namespace_prefix, $imports, $function_imports ) as $candidates ) {
-			foreach ( $candidates as $candidate ) {
-				if ( isset( $loaded_functions[ $candidate ] ) ) {
-					if ( self::tokens_contain_require_construct( $loaded_functions[ $candidate ]['tokens'] ) ) {
-						return true;
+			if (
+				in_array( $id, array( T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED, T_NAME_RELATIVE ), true )
+				&& ( ! isset( $body_tokens[ $i - 1 ] ) || ! in_array( $body_tokens[ $i - 1 ]['id'], array( T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_NEW, T_FUNCTION, T_CLASS, T_INTERFACE, T_TRAIT, T_ENUM, T_EXTENDS, T_IMPLEMENTS, T_USE, T_CONST ), true ) )
+				&& isset( $body_tokens[ $i + 1 ] )
+				&& '(' === $body_tokens[ $i + 1 ]['text']
+				&& ! self::is_first_class_callable_parens( $body_tokens, $i + 1 )
+			) {
+				$close      = self::find_matching_delimiter( $body_tokens, $i + 1, '(', ')' );
+				$candidates = null !== $close ? self::resolve_function_call_candidates( $body_tokens[ $i ], $namespace_prefix, $imports, $function_imports ) : null;
+				if ( null === $close || null === $candidates ) {
+					continue;
+				}
+				$call_args = self::split_top_level_arguments( array_slice( $body_tokens, $i + 2, $close - $i - 2 ) );
+				foreach ( $candidates as $candidate ) {
+					if ( ! isset( $loaded_functions[ $candidate ] ) ) {
+						continue;
+					}
+					$required_indices = self::function_required_parameter_indices(
+						$loaded_functions[ $candidate ]['params'],
+						$loaded_functions[ $candidate ]['tokens']
+					);
+					foreach ( $required_indices as $param_idx ) {
+						if ( isset( $call_args[ $param_idx ] ) && self::extract_single_variable_name( $call_args[ $param_idx ] ) === $value_var ) {
+							return true;
+						}
 					}
 					break;
 				}
@@ -2303,81 +2523,284 @@ final class ListedExtensionVerifier {
 	}
 
 	/**
-	 * @param list<array{id: int|null, text: string}> $tokens Token slice.
+	 * Return the closing token index when `$tokens[$index]` starts a class/interface/trait/enum,
+	 * named function declaration, or unassigned anonymous closure/arrow function.
+	 *
+	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
 	 */
-	private static function tokens_contain_require_construct( array $tokens ): bool {
-		foreach ( $tokens as $token ) {
-			if ( in_array( $token['id'], array( T_REQUIRE, T_REQUIRE_ONCE, T_INCLUDE, T_INCLUDE_ONCE ), true ) ) {
-				return true;
-			}
+	private static function skip_non_executed_declaration_end( array $tokens, int $index ): ?int {
+		$id = $tokens[ $index ]['id'];
+		if (
+			in_array( $id, array( T_CLASS, T_INTERFACE, T_TRAIT, T_ENUM ), true )
+			&& ( ! isset( $tokens[ $index - 1 ] ) || ! in_array( $tokens[ $index - 1 ]['id'], array( T_DOUBLE_COLON, T_NEW ), true ) )
+		) {
+			$open = self::find_next_char( $tokens, $index + 1, '{' );
+			return null !== $open ? self::find_matching_delimiter( $tokens, $open, '{', '}' ) : null;
 		}
 
-		return false;
+		$fn_index = $index;
+		if ( T_STATIC === $id && isset( $tokens[ $index + 1 ] ) && in_array( $tokens[ $index + 1 ]['id'], array( T_FUNCTION, T_FN ), true ) ) {
+			$fn_index = $index + 1;
+		}
+
+		if ( T_FUNCTION === $tokens[ $fn_index ]['id'] && ( ! isset( $tokens[ $fn_index - 1 ] ) || T_USE !== $tokens[ $fn_index - 1 ]['id'] ) ) {
+			$name_idx = $fn_index + 1;
+			if ( isset( $tokens[ $name_idx ] ) && '&' === $tokens[ $name_idx ]['text'] ) {
+				++$name_idx;
+			}
+			if ( isset( $tokens[ $name_idx ] ) && T_STRING === $tokens[ $name_idx ]['id'] ) {
+				$open_paren = self::find_next_char( $tokens, $name_idx + 1, '(' );
+				$end_paren  = null !== $open_paren ? self::find_matching_delimiter( $tokens, $open_paren, '(', ')' ) : null;
+				$open       = null !== $end_paren ? self::find_next_char( $tokens, $end_paren + 1, '{' ) : null;
+				return null !== $open ? self::find_matching_delimiter( $tokens, $open, '{', '}' ) : null;
+			}
+
+			return self::skip_anonymous_closure_end( $tokens, $fn_index );
+		}
+
+		if ( T_FN === $tokens[ $fn_index ]['id'] ) {
+			return self::skip_arrow_function_end( $tokens, $fn_index );
+		}
+
+		return null;
 	}
 
 	/**
-	 * Check whether `$var_name` is assigned a callable/closure containing a `require`/`include`
-	 * construct in the active scope (ignoring nested class and named-function declarations).
+	 * Extract 0-based parameter variable names from a function/closure parameter list.
 	 *
-	 * @param list<array{id: int|null, text: string}> $scope_raw_tokens Raw tokens of the active scope.
+	 * @param list<array{id: int|null, text: string}> $param_list_tokens Tokens inside `(...)`.
+	 * @return array<int, string>
 	 */
-	private static function variable_callable_contains_require( array $scope_raw_tokens, string $var_name ): bool {
-		$count = count( $scope_raw_tokens );
-		for ( $i = 0; $i < $count; $i++ ) {
-			$id = $scope_raw_tokens[ $i ]['id'];
+	private static function extract_parameter_names( array $param_list_tokens ): array {
+		$params = array();
+		foreach ( self::split_top_level_arguments( $param_list_tokens ) as $index => $param_tokens ) {
+			$paren    = 0;
+			$bracket  = 0;
+			$brace    = 0;
+			$variadic = false;
+			foreach ( $param_tokens as $token ) {
+				$text = $token['text'];
+				$id   = $token['id'];
+				if ( '(' === $text ) {
+					++$paren;
+				} elseif ( ')' === $text ) {
+					$paren = max( 0, $paren - 1 );
+				} elseif ( '[' === $text ) {
+					++$bracket;
+				} elseif ( ']' === $text ) {
+					$bracket = max( 0, $bracket - 1 );
+				} elseif ( '{' === $text || in_array( $id, array( T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES ), true ) ) {
+					++$brace;
+				} elseif ( '}' === $text ) {
+					$brace = max( 0, $brace - 1 );
+				} elseif ( 0 === $paren && 0 === $bracket && 0 === $brace ) {
+					if ( '=' === $text ) {
+						break;
+					}
+					if ( T_ELLIPSIS === $id ) {
+						$variadic = true;
+					} elseif ( T_VARIABLE === $id ) {
+						if ( ! $variadic ) {
+							$params[ $index ] = $text;
+						}
+						break;
+					}
+				}
+			}
+		}
+
+		return $params;
+	}
+
+	/**
+	 * Extract 0-based parameter indices of a closure/arrow-function expression (including
+	 * `Closure::bind(...)` and `(...)->bindTo(...)`) whose parameter is directly passed to
+	 * `require`/`require_once`/`include`/`include_once`.
+	 *
+	 * @param list<array{id: int|null, text: string}> $rhs Assignment RHS expression tokens.
+	 * @return list<int>
+	 */
+	private static function extract_callable_required_param_indices( array $rhs ): array {
+		$closure = self::extract_closure_definition( $rhs );
+		if ( null === $closure ) {
+			return array();
+		}
+
+		return self::function_required_parameter_indices( $closure['params'], $closure['body'] );
+	}
+
+	/**
+	 * Extract parameter names and body tokens from a closure/arrow-function expression,
+	 * unwrapping outer parentheses, `Closure::bind(...)`, and `(...)->bindTo(...)`.
+	 *
+	 * @param list<array{id: int|null, text: string}> $expr_tokens Expression tokens.
+	 * @return array{params: array<int, string>, body: list<array{id: int|null, text: string}>}|null
+	 */
+	private static function extract_closure_definition( array $expr_tokens ): ?array {
+		$expr  = self::unwrap_parenthesized_tokens( $expr_tokens );
+		$count = count( $expr );
+		if ( 0 === $count ) {
+			return null;
+		}
+
+		// Unwrap `Closure::bind( <closure>, ... )` / `\Closure::bind( <closure>, ... )`.
+		if (
+			$count >= 5
+			&& in_array( $expr[0]['id'], array( T_STRING, T_NAME_FULLY_QUALIFIED ), true )
+			&& 'closure' === strtolower( ltrim( $expr[0]['text'], '\\' ) )
+			&& T_DOUBLE_COLON === $expr[1]['id']
+			&& T_STRING === $expr[2]['id']
+			&& 'bind' === strtolower( $expr[2]['text'] )
+			&& '(' === $expr[3]['text']
+			&& self::find_matching_delimiter( $expr, 3, '(', ')' ) === $count - 1
+		) {
+			$args = self::split_top_level_arguments( array_slice( $expr, 4, $count - 5 ) );
+			return isset( $args[0] ) ? self::extract_closure_definition( $args[0] ) : null;
+		}
+
+		// Unwrap `( <closure> )->bindTo( ... )`.
+		if ( '(' === $expr[0]['text'] ) {
+			$group_close = self::find_matching_delimiter( $expr, 0, '(', ')' );
 			if (
-				in_array( $id, array( T_CLASS, T_INTERFACE, T_TRAIT, T_ENUM ), true )
-				&& ( ! isset( $scope_raw_tokens[ $i - 1 ] ) || ! in_array( $scope_raw_tokens[ $i - 1 ]['id'], array( T_DOUBLE_COLON, T_NEW ), true ) )
+				null !== $group_close
+				&& isset( $expr[ $group_close + 1 ], $expr[ $group_close + 2 ], $expr[ $group_close + 3 ] )
+				&& T_OBJECT_OPERATOR === $expr[ $group_close + 1 ]['id']
+				&& T_STRING === $expr[ $group_close + 2 ]['id']
+				&& 'bindto' === strtolower( $expr[ $group_close + 2 ]['text'] )
+				&& '(' === $expr[ $group_close + 3 ]['text']
+				&& self::find_matching_delimiter( $expr, $group_close + 3, '(', ')' ) === $count - 1
 			) {
-				$open  = self::find_next_char( $scope_raw_tokens, $i + 1, '{' );
-				$close = null !== $open ? self::find_matching_delimiter( $scope_raw_tokens, $open, '{', '}' ) : null;
-				if ( null !== $close ) {
-					$i = $close;
-					continue;
-				}
+				return self::extract_closure_definition( array_slice( $expr, 1, $group_close - 1 ) );
 			}
-			if ( T_FUNCTION === $id && ( ! isset( $scope_raw_tokens[ $i - 1 ] ) || T_USE !== $scope_raw_tokens[ $i - 1 ]['id'] ) ) {
-				$name_idx = $i + 1;
-				if ( isset( $scope_raw_tokens[ $name_idx ] ) && '&' === $scope_raw_tokens[ $name_idx ]['text'] ) {
-					++$name_idx;
-				}
-				if ( isset( $scope_raw_tokens[ $name_idx ] ) && T_STRING === $scope_raw_tokens[ $name_idx ]['id'] ) {
-					$open_paren = self::find_next_char( $scope_raw_tokens, $name_idx + 1, '(' );
-					$end_paren  = null !== $open_paren ? self::find_matching_delimiter( $scope_raw_tokens, $open_paren, '(', ')' ) : null;
-					$open       = null !== $end_paren ? self::find_next_char( $scope_raw_tokens, $end_paren + 1, '{' ) : null;
-					$close      = null !== $open ? self::find_matching_delimiter( $scope_raw_tokens, $open, '{', '}' ) : null;
-					if ( null !== $close ) {
-						$i = $close;
-						continue;
-					}
-				} else {
-					$close = self::skip_anonymous_closure_end( $scope_raw_tokens, $i );
-					if ( null !== $close ) {
-						$i = $close;
-						continue;
-					}
-				}
+		}
+
+		$idx = T_STATIC === $expr[0]['id'] ? 1 : 0;
+		if ( ! isset( $expr[ $idx ] ) ) {
+			return null;
+		}
+
+		if ( T_FUNCTION === $expr[ $idx ]['id'] ) {
+			$cursor = $idx + 1;
+			if ( isset( $expr[ $cursor ] ) && '&' === $expr[ $cursor ]['text'] ) {
+				++$cursor;
 			}
-			if ( T_VARIABLE === $id && $var_name === $scope_raw_tokens[ $i ]['text'] && isset( $scope_raw_tokens[ $i + 1 ] ) && '=' === $scope_raw_tokens[ $i + 1 ]['text'] ) {
-				$rhs = self::extract_assignment_rhs_tokens( $scope_raw_tokens, $i + 2 );
-				if ( self::tokens_contain_require_construct( $rhs ) ) {
-					return true;
+			if ( ! isset( $expr[ $cursor ] ) || '(' !== $expr[ $cursor ]['text'] ) {
+				return null;
+			}
+			$params_close = self::find_matching_delimiter( $expr, $cursor, '(', ')' );
+			$braces       = self::find_anonymous_closure_braces( $expr, $idx );
+			if ( null === $params_close || null === $braces || $count - 1 !== $braces[1] ) {
+				return null;
+			}
+
+			return array(
+				'params' => self::extract_parameter_names( array_slice( $expr, $cursor + 1, $params_close - $cursor - 1 ) ),
+				'body'   => array_slice( $expr, $braces[0] + 1, $braces[1] - $braces[0] - 1 ),
+			);
+		}
+
+		if ( T_FN === $expr[ $idx ]['id'] ) {
+			$cursor = $idx + 1;
+			if ( isset( $expr[ $cursor ] ) && '&' === $expr[ $cursor ]['text'] ) {
+				++$cursor;
+			}
+			if ( ! isset( $expr[ $cursor ] ) || '(' !== $expr[ $cursor ]['text'] ) {
+				return null;
+			}
+			$params_close = self::find_matching_delimiter( $expr, $cursor, '(', ')' );
+			if ( null === $params_close ) {
+				return null;
+			}
+			for ( $j = $params_close + 1; $j < $count; $j++ ) {
+				if ( T_DOUBLE_ARROW === $expr[ $j ]['id'] ) {
+					return array(
+						'params' => self::extract_parameter_names( array_slice( $expr, $cursor + 1, $params_close - $cursor - 1 ) ),
+						'body'   => array_slice( $expr, $j + 1 ),
+					);
 				}
 			}
 		}
 
-		return false;
+		return null;
 	}
 
 	/**
-	 * Extract the right-hand side token slice of an assignment up to the matching top-level `;` or `)`.
+	 * Return 0-based parameter indices whose parameter variable is directly passed to
+	 * `require`/`require_once`/`include`/`include_once` inside `$body_tokens` before reassignment.
 	 *
-	 * @param list<array{id: int|null, text: string}> $tokens Tokens.
-	 * @param int                                     $start  First token index after `=`.
+	 * @param array<int, string>                      $params      Parameter index => variable name.
+	 * @param list<array{id: int|null, text: string}> $body_tokens Function/closure body tokens.
+	 * @return list<int>
+	 */
+	private static function function_required_parameter_indices( array $params, array $body_tokens ): array {
+		if ( array() === $params ) {
+			return array();
+		}
+
+		/** @var array<string, int> $param_index_by_name */
+		$param_index_by_name = array();
+		foreach ( $params as $idx => $name ) {
+			$param_index_by_name[ $name ] = $idx;
+		}
+
+		/** @var array<string, bool> $overwritten */
+		$overwritten = array();
+		/** @var array<int, bool> $required */
+		$required = array();
+		$count    = count( $body_tokens );
+
+		for ( $i = 0; $i < $count; $i++ ) {
+			$skip_end = self::skip_non_executed_declaration_end( $body_tokens, $i );
+			if ( null !== $skip_end ) {
+				$i = $skip_end;
+				continue;
+			}
+
+			$id = $body_tokens[ $i ]['id'];
+			if ( T_UNSET === $id && isset( $body_tokens[ $i + 1 ] ) && '(' === $body_tokens[ $i + 1 ]['text'] ) {
+				$unset_close = self::find_matching_delimiter( $body_tokens, $i + 1, '(', ')' );
+				if ( null !== $unset_close ) {
+					foreach ( self::split_top_level_arguments( array_slice( $body_tokens, $i + 2, $unset_close - $i - 2 ) ) as $arg_tokens ) {
+						$unset_var = self::extract_single_variable_name( $arg_tokens );
+						if ( null !== $unset_var ) {
+							$overwritten[ $unset_var ] = true;
+						}
+					}
+					$i = $unset_close;
+				}
+				continue;
+			}
+
+			if (
+				T_VARIABLE === $id
+				&& ( ! isset( $body_tokens[ $i - 1 ] ) || ! in_array( $body_tokens[ $i - 1 ]['id'], array( T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR ), true ) )
+				&& isset( $body_tokens[ $i + 1 ] )
+				&& ( '=' === $body_tokens[ $i + 1 ]['text'] || self::is_compound_assignment_operator( $body_tokens[ $i + 1 ] ) )
+			) {
+				$overwritten[ $body_tokens[ $i ]['text'] ] = true;
+				continue;
+			}
+
+			if ( in_array( $id, array( T_REQUIRE, T_REQUIRE_ONCE, T_INCLUDE, T_INCLUDE_ONCE ), true ) ) {
+				$arg_var = self::extract_single_variable_name( self::extract_require_argument_tokens( $body_tokens, $i + 1 ) );
+				if ( null !== $arg_var && isset( $param_index_by_name[ $arg_var ] ) && empty( $overwritten[ $arg_var ] ) ) {
+					$required[ $param_index_by_name[ $arg_var ] ] = true;
+				}
+			}
+		}
+
+		return array_keys( $required );
+	}
+
+	/**
+	 * Extract the argument expression tokens immediately following a `require`/`include` construct.
+	 *
+	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
+	 * @param int                                     $start  First token index after the construct.
 	 * @return list<array{id: int|null, text: string}>
 	 */
-	private static function extract_assignment_rhs_tokens( array $tokens, int $start ): array {
-		$rhs     = array();
+	private static function extract_require_argument_tokens( array $tokens, int $start ): array {
+		$arg     = array();
 		$paren   = 0;
 		$bracket = 0;
 		$brace   = 0;
@@ -2395,18 +2818,111 @@ final class ListedExtensionVerifier {
 			} elseif ( '[' === $text ) {
 				++$bracket;
 			} elseif ( ']' === $text ) {
-				$bracket = max( 0, $bracket - 1 );
+				if ( 0 === $bracket ) {
+					break;
+				}
+				--$bracket;
 			} elseif ( '{' === $text || in_array( $id, array( T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES ), true ) ) {
 				++$brace;
 			} elseif ( '}' === $text ) {
-				$brace = max( 0, $brace - 1 );
-			} elseif ( ';' === $text && 0 === $paren && 0 === $bracket && 0 === $brace ) {
+				if ( 0 === $brace ) {
+					break;
+				}
+				--$brace;
+			} elseif (
+				0 === $paren && 0 === $bracket && 0 === $brace
+				&& (
+					in_array( $text, array( ';', ',', '?', ':' ), true )
+					|| in_array( $id, array( T_BOOLEAN_AND, T_BOOLEAN_OR, T_LOGICAL_AND, T_LOGICAL_OR, T_LOGICAL_XOR, T_COALESCE, T_CLOSE_TAG ), true )
+				)
+			) {
 				break;
 			}
-			$rhs[] = $tokens[ $i ];
+			$arg[] = $tokens[ $i ];
 		}
 
-		return $rhs;
+		return $arg;
+	}
+
+	/**
+	 * Return the variable name when `$tokens` (ignoring outer grouping parentheses) is a single variable.
+	 *
+	 * @param list<array{id: int|null, text: string}> $tokens Token slice.
+	 */
+	private static function extract_single_variable_name( array $tokens ): ?string {
+		$unwrapped = self::unwrap_parenthesized_tokens( $tokens );
+
+		return 1 === count( $unwrapped ) && T_VARIABLE === $unwrapped[0]['id']
+			? $unwrapped[0]['text']
+			: null;
+	}
+
+	/**
+	 * @param array{id: int|null, text: string} $token Token record.
+	 */
+	private static function is_compound_assignment_operator( array $token ): bool {
+		return in_array(
+			$token['id'],
+			array(
+				T_PLUS_EQUAL,
+				T_MINUS_EQUAL,
+				T_MUL_EQUAL,
+				T_DIV_EQUAL,
+				T_CONCAT_EQUAL,
+				T_MOD_EQUAL,
+				T_AND_EQUAL,
+				T_OR_EQUAL,
+				T_XOR_EQUAL,
+				T_SL_EQUAL,
+				T_SR_EQUAL,
+				T_POW_EQUAL,
+				T_COALESCE_EQUAL,
+			),
+			true
+		);
+	}
+
+	/**
+	 * Find the last token index belonging to an assignment RHS starting at `$start`.
+	 *
+	 * @param list<array{id: int|null, text: string}> $tokens Tokens.
+	 * @param int                                     $start  First token index after `=`.
+	 */
+	private static function find_assignment_rhs_end( array $tokens, int $start ): int {
+		$paren   = 0;
+		$bracket = 0;
+		$brace   = 0;
+		$count   = count( $tokens );
+		for ( $i = $start; $i < $count; $i++ ) {
+			$text = $tokens[ $i ]['text'];
+			$id   = $tokens[ $i ]['id'];
+			if ( '(' === $text ) {
+				++$paren;
+			} elseif ( ')' === $text ) {
+				if ( 0 === $paren ) {
+					return $i - 1;
+				}
+				--$paren;
+			} elseif ( '[' === $text ) {
+				++$bracket;
+			} elseif ( ']' === $text ) {
+				if ( 0 === $bracket ) {
+					return $i - 1;
+				}
+				--$bracket;
+			} elseif ( '{' === $text || in_array( $id, array( T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES ), true ) ) {
+				++$brace;
+			} elseif ( '}' === $text ) {
+				if ( 0 === $brace ) {
+					return $i - 1;
+				}
+				--$brace;
+			} elseif ( 0 === $paren && 0 === $bracket && 0 === $brace && ( ';' === $text || ',' === $text || T_CLOSE_TAG === $id ) ) {
+				return $i - 1;
+			}
+		}
+
+		return $count - 1;
 	}
 
 	/**
@@ -3507,139 +4023,229 @@ final class ListedExtensionVerifier {
 	}
 
 	/**
-	 * Extract the left-hand operand token slice immediately preceding comparison operator `$op`,
-	 * preserving any leading `(int)`/`(string)` scalar casts.
+	 * Return true when `$token` terminates a top-level comparison operand expression.
 	 *
-	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
-	 * @return list<array{id: int|null, text: string}>|null
+	 * @param array{id: int|null, text: string} $token Token record.
 	 */
-	private static function extract_operand_before( array $tokens, int $op ): ?array {
-		$end = $op - 1;
-		if ( $end < 0 ) {
-			return null;
+	private static function is_comparison_expression_delimiter( array $token ): bool {
+		if ( in_array( $token['text'], array( ';', '{', '}', ',', '?', ':', '=', '<', '>' ), true ) ) {
+			return true;
 		}
 
-		$start = null;
-		if ( ')' === $tokens[ $end ]['text'] ) {
-			$open = self::find_matching_open_delimiter( $tokens, $end, '(', ')' );
-			if ( null === $open ) {
-				return null;
-			}
-			if ( self::is_grouping_open_paren( $tokens, $open ) ) {
-				$start = $open;
-			} elseif (
-				$open >= 1
-				&& self::is_global_function_token( $tokens[ $open - 1 ], 'constant' )
-				&& ( $open < 2 || ! in_array( $tokens[ $open - 2 ]['id'], array( T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR ), true ) )
-			) {
-				$start = $open - 1;
-			} else {
-				return null;
-			}
-		} elseif (
-			$end >= 2
-			&& T_DOUBLE_COLON === $tokens[ $end - 1 ]['id']
-			&& in_array( $tokens[ $end - 2 ]['id'], array( T_STRING, T_STATIC ), true )
-			&& T_STRING === $tokens[ $end ]['id']
-		) {
-			$start = $end - 2;
-		} else {
-			if ( $end >= 1 && in_array( $tokens[ $end - 1 ]['id'], array( T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR ), true ) ) {
-				return null;
-			}
-			$start = $end;
-		}
-
-		while ( $start > 0 && in_array( $tokens[ $start - 1 ]['id'], array( T_INT_CAST, T_STRING_CAST ), true ) ) {
-			--$start;
-		}
-		if (
-			$start > 0
-			&& (
-				in_array(
-					$tokens[ $start - 1 ]['id'],
-					array(
-						T_DOUBLE_COLON,
-						T_OBJECT_OPERATOR,
-						T_NULLSAFE_OBJECT_OPERATOR,
-						T_POW,
-						T_DOUBLE_CAST,
-						T_BOOL_CAST,
-						T_ARRAY_CAST,
-						T_OBJECT_CAST,
-						T_UNSET_CAST,
-					),
-					true
-				)
-				|| in_array( $tokens[ $start - 1 ]['text'], array( '+', '-', '*', '/', '%', '.' ), true )
-			)
-		) {
-			return null;
-		}
-
-		return array_slice( $tokens, $start, $end - $start + 1 );
+		return in_array(
+			$token['id'],
+			array(
+				T_OPEN_TAG,
+				T_OPEN_TAG_WITH_ECHO,
+				T_CLOSE_TAG,
+				T_INLINE_HTML,
+				T_BOOLEAN_AND,
+				T_BOOLEAN_OR,
+				T_LOGICAL_AND,
+				T_LOGICAL_OR,
+				T_LOGICAL_XOR,
+				T_COALESCE,
+				T_DOUBLE_ARROW,
+				T_RETURN,
+				T_ECHO,
+				T_PRINT,
+				T_THROW,
+				T_YIELD,
+				T_YIELD_FROM,
+				T_CASE,
+				T_DEFAULT,
+				T_ELSE,
+				T_IS_IDENTICAL,
+				T_IS_NOT_IDENTICAL,
+				T_IS_EQUAL,
+				T_IS_NOT_EQUAL,
+				T_IS_SMALLER_OR_EQUAL,
+				T_IS_GREATER_OR_EQUAL,
+				T_SPACESHIP,
+			),
+			true
+		) || self::is_compound_assignment_operator( $token );
 	}
 
 	/**
-	 * Extract the right-hand operand token slice immediately following comparison operator `$op`,
-	 * preserving any leading `(int)`/`(string)` scalar casts.
+	 * Extract the full left-hand expression preceding comparison operator `$op`, bounded by
+	 * statement, logical, ternary, assignment, or unmatched grouping delimiters.
 	 *
 	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
-	 * @return list<array{id: int|null, text: string}>|null
+	 * @return list<array{id: int|null, text: string}>
 	 */
-	private static function extract_operand_after( array $tokens, int $op ): ?array {
-		$cast_start = $op + 1;
-		$start      = $cast_start;
-		while ( isset( $tokens[ $start ] ) && in_array( $tokens[ $start ]['id'], array( T_INT_CAST, T_STRING_CAST ), true ) ) {
-			++$start;
-		}
-		if ( ! isset( $tokens[ $start ] ) ) {
-			return null;
-		}
+	private static function extract_comparison_expression_before( array $tokens, int $op ): array {
+		$paren   = 0;
+		$bracket = 0;
+		$brace   = 0;
+		$start   = 0;
 
-		$end = null;
-		if ( '(' === $tokens[ $start ]['text'] ) {
-			$end = self::find_matching_delimiter( $tokens, $start, '(', ')' );
-		} elseif (
-			self::is_global_function_token( $tokens[ $start ], 'constant' )
-			&& isset( $tokens[ $start + 1 ] )
-			&& '(' === $tokens[ $start + 1 ]['text']
-		) {
-			$end = self::find_matching_delimiter( $tokens, $start + 1, '(', ')' );
-		} elseif (
-			isset( $tokens[ $start + 2 ] )
-			&& in_array( $tokens[ $start ]['id'], array( T_STRING, T_STATIC ), true )
-			&& T_DOUBLE_COLON === $tokens[ $start + 1 ]['id']
-			&& T_STRING === $tokens[ $start + 2 ]['id']
-		) {
-			$end = $start + 2;
-		} else {
-			if (
-				isset( $tokens[ $start + 1 ] )
-				&& (
-					'(' === $tokens[ $start + 1 ]['text']
-					|| in_array( $tokens[ $start + 1 ]['id'], array( T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR ), true )
-				)
-			) {
-				return null;
+		for ( $i = $op - 1; $i >= 0; $i-- ) {
+			$text = $tokens[ $i ]['text'];
+			$id   = $tokens[ $i ]['id'];
+			if ( ')' === $text ) {
+				++$paren;
+			} elseif ( '(' === $text ) {
+				if ( 0 === $paren ) {
+					$start = $i + 1;
+					break;
+				}
+				--$paren;
+			} elseif ( ']' === $text ) {
+				++$bracket;
+			} elseif ( '[' === $text ) {
+				if ( 0 === $bracket ) {
+					$start = $i + 1;
+					break;
+				}
+				--$bracket;
+			} elseif ( '}' === $text ) {
+				++$brace;
+			} elseif ( '{' === $text || in_array( $id, array( T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES ), true ) ) {
+				if ( 0 === $brace ) {
+					$start = $i + 1;
+					break;
+				}
+				--$brace;
+			} elseif ( 0 === $paren && 0 === $bracket && 0 === $brace && self::is_comparison_expression_delimiter( $tokens[ $i ] ) ) {
+				$start = $i + 1;
+				break;
 			}
-			$end = $start;
 		}
 
-		if ( null === $end ) {
-			return null;
+		return $op > $start ? array_slice( $tokens, $start, $op - $start ) : array();
+	}
+
+	/**
+	 * Extract the full right-hand expression following comparison operator `$op`, bounded by
+	 * statement, logical, ternary, assignment, or unmatched grouping delimiters.
+	 *
+	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
+	 * @return list<array{id: int|null, text: string}>
+	 */
+	private static function extract_comparison_expression_after( array $tokens, int $op ): array {
+		$paren   = 0;
+		$bracket = 0;
+		$brace   = 0;
+		$count   = count( $tokens );
+		$end     = $count - 1;
+
+		for ( $i = $op + 1; $i < $count; $i++ ) {
+			$text = $tokens[ $i ]['text'];
+			$id   = $tokens[ $i ]['id'];
+			if ( '(' === $text ) {
+				++$paren;
+			} elseif ( ')' === $text ) {
+				if ( 0 === $paren ) {
+					$end = $i - 1;
+					break;
+				}
+				--$paren;
+			} elseif ( '[' === $text ) {
+				++$bracket;
+			} elseif ( ']' === $text ) {
+				if ( 0 === $bracket ) {
+					$end = $i - 1;
+					break;
+				}
+				--$bracket;
+			} elseif ( '{' === $text || in_array( $id, array( T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES ), true ) ) {
+				++$brace;
+			} elseif ( '}' === $text ) {
+				if ( 0 === $brace ) {
+					$end = $i - 1;
+					break;
+				}
+				--$brace;
+			} elseif ( 0 === $paren && 0 === $bracket && 0 === $brace && self::is_comparison_expression_delimiter( $tokens[ $i ] ) ) {
+				$end = $i - 1;
+				break;
+			}
 		}
+
+		return $end > $op ? array_slice( $tokens, $op + 1, $end - $op ) : array();
+	}
+
+	/**
+	 * Return the API constant name when `$slice` contains any bare, qualified, or `constant(...)`
+	 * reference to a `RAN_BOOSTER_*_API_VERSION` constant.
+	 *
+	 * @param list<array{id: int|null, text: string}> $slice Expression tokens.
+	 */
+	private static function find_api_constant_reference_in_tokens( array $slice ): ?string {
+		$count = count( $slice );
+		for ( $i = 0; $i < $count; $i++ ) {
+			$prev = $i > 0 ? $slice[ $i - 1 ] : null;
+			$next = $slice[ $i + 1 ] ?? null;
+			$bare = self::match_bare_api_constant( $slice[ $i ], $prev );
+			if (
+				null !== $bare
+				&& ( null === $next || '(' !== $next['text'] )
+				&& ( null === $prev || T_CONST !== $prev['id'] )
+			) {
+				return $bare;
+			}
+
+			if (
+				in_array( $slice[ $i ]['id'], array( T_NAME_QUALIFIED, T_NAME_RELATIVE ), true )
+				&& ( null === $next || '(' !== $next['text'] )
+				&& ( null === $prev || T_CONST !== $prev['id'] )
+			) {
+				$slash_pos = strrpos( $slice[ $i ]['text'], '\\' );
+				$tail      = false !== $slash_pos ? substr( $slice[ $i ]['text'], $slash_pos + 1 ) : $slice[ $i ]['text'];
+				if ( 1 === preg_match( self::API_CONSTANT_PATTERN, $tail ) ) {
+					return $tail;
+				}
+			}
+
+			if (
+				self::is_global_function_token( $slice[ $i ], 'constant' )
+				&& ( null === $prev || ! in_array( $prev['id'], array( T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_FUNCTION ), true ) )
+				&& null !== $next
+				&& '(' === $next['text']
+			) {
+				$close = self::find_matching_delimiter( $slice, $i + 1, '(', ')' );
+				if ( null !== $close ) {
+					for ( $j = $i + 2; $j < $close; $j++ ) {
+						if ( T_CONSTANT_ENCAPSED_STRING === $slice[ $j ]['id'] ) {
+							$name = self::unquote_php_string( $slice[ $j ]['text'] );
+							if ( null !== $name && 1 === preg_match( self::API_CONSTANT_PATTERN, $name ) ) {
+								return $name;
+							}
+						}
+					}
+				}
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Return true when `$slice` is a standalone `version_compare(...)` call whose first two arguments
+	 * resolve to a verifiable API constant and version literal pair.
+	 *
+	 * @param list<array{id: int|null, text: string}> $slice     Expression tokens.
+	 * @param array<string, int>                      $constants Local integer constants.
+	 */
+	private static function is_verifiable_version_compare_call( array $slice, array $constants ): bool {
+		$expr  = self::unwrap_parenthesized_tokens( $slice );
+		$count = count( $expr );
 		if (
-			isset( $tokens[ $end + 1 ] )
-			&& (
-				T_POW === $tokens[ $end + 1 ]['id']
-				|| in_array( $tokens[ $end + 1 ]['text'], array( '+', '-', '*', '/', '%', '.' ), true )
-			)
+			$count < 4
+			|| ! self::is_global_function_token( $expr[0], 'version_compare' )
+			|| '(' !== $expr[1]['text']
+			|| self::find_matching_delimiter( $expr, 1, '(', ')' ) !== $count - 1
 		) {
-			return null;
+			return false;
+		}
+		$args = self::split_top_level_arguments( array_slice( $expr, 2, $count - 3 ) );
+		if ( count( $args ) < 2 ) {
+			return false;
 		}
 
-		return array_slice( $tokens, $cast_start, $end - $cast_start + 1 );
+		return ( null !== self::match_api_constant_tokens( $args[0] ) && null !== self::match_version_operand_tokens( $args[1], $constants ) )
+			|| ( null !== self::match_version_operand_tokens( $args[0], $constants ) && null !== self::match_api_constant_tokens( $args[1] ) );
 	}
 
 	/**

@@ -437,51 +437,11 @@ function captureJ06CredentialActivityAttribution(
 }
 
 /**
- * Capture exact `webhook.delivery` rejected Activity row IDs created after
- * `minActivityId` by J06's invalid-signature delivery step.
- *
- * @param {Object} runtime       Pinned owned runtime descriptor.
- * @param {number} minActivityId Exclusive pre-delivery max Activity row ID.
- * @return {number[]} Exact Activity row IDs created by the rejected delivery.
- */
-function captureJ06RejectedDeliveryActivityIds(runtime, minActivityId) {
-	return JSON.parse(
-		wpEval(
-			`
-			global $wpdb;
-			$min_id         = (int) getenv( 'E2E_J06_MIN_ACTIVITY_ID' );
-			$activity_table = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
-			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $activity_table ) ) !== $activity_table ) {
-				echo '[]';
-				return;
-			}
-			$ids = $wpdb->get_col(
-				$wpdb->prepare(
-					"SELECT id FROM {$activity_table} WHERE id > %d AND operation = 'webhook.delivery' AND subject_identity = 'gh' AND status = 'rejected' ORDER BY id ASC",
-					$min_id
-				)
-			);
-			$result = array();
-			foreach ( is_array( $ids ) ? $ids : array() as $id ) {
-				$int_id = (int) $id;
-				if ( $int_id > $min_id ) {
-					$result[] = $int_id;
-				}
-			}
-			echo wp_json_encode( array_values( array_unique( $result ) ) );
-			`,
-			{ E2E_J06_MIN_ACTIVITY_ID: String(minActivityId) },
-			{ runtime }
-		)
-	);
-}
-
-/**
  * Clean strictly J06-attributable Activity rows bounded by `minActivityId`:
  * - J06 fixture repository-scoped rows (`webhook.upsert`, `webhook.check`,
  *   `webhook.ping`, `webhook.remove`, `webhook.delete`, `webhook.push`, `update`)
  * - J06 credential-profile-context-matched `credential.validate` rows
- * - Exact recorded J06 `credential.validate` / `webhook.delivery` Activity IDs
+ * - Exact recorded J06 `credential.validate` Activity IDs
  *
  * Unrelated rows (including unrelated `'gh'` provider rows) are never deleted
  * and never flagged by the scoped zero-leftover assertion.
@@ -489,7 +449,7 @@ function captureJ06RejectedDeliveryActivityIds(runtime, minActivityId) {
  * @param {Object}   runtime                                 Pinned owned runtime descriptor.
  * @param {number}   minActivityId                           Exclusive pre-test max Activity row ID.
  * @param {Object}   [ownedActivityState]                    Recorded J06-attributable Activity ownership state.
- * @param {number[]} [ownedActivityState.activityIds]        Exact Activity row IDs created by J06 provider steps.
+ * @param {number[]} [ownedActivityState.activityIds]        Exact Activity row IDs created by J06 credential validation.
  * @param {string[]} [ownedActivityState.credentialContexts] Exact J06 credential context hashes.
  */
 function cleanupJ06ActivityRows(
@@ -627,7 +587,7 @@ function cleanupJ06ActivityRows(
 			foreach ( $owned_ids as $owned_id ) {
 				$wpdb->query(
 					$wpdb->prepare(
-						"DELETE FROM {$activity_table} WHERE id = %d AND id > %d AND subject_identity = 'gh' AND operation IN ( 'credential.validate', 'webhook.delivery' )",
+						"DELETE FROM {$activity_table} WHERE id = %d AND id > %d AND subject_identity = 'gh' AND operation = 'credential.validate'",
 						$owned_id,
 						$min_id
 					)
@@ -694,7 +654,7 @@ function cleanupJ06ActivityRows(
 			foreach ( $owned_ids as $owned_id ) {
 				$rows = $wpdb->get_results(
 					$wpdb->prepare(
-						"SELECT id, operation, subject_identity FROM {$activity_table} WHERE id = %d AND id > %d AND subject_identity = 'gh' AND operation IN ( 'credential.validate', 'webhook.delivery' ) ORDER BY id ASC",
+						"SELECT id, operation, subject_identity FROM {$activity_table} WHERE id = %d AND id > %d AND subject_identity = 'gh' AND operation = 'credential.validate' ORDER BY id ASC",
 						$owned_id,
 						$min_id
 					),
@@ -1519,26 +1479,15 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 				},
 			};
 
-			const preBadSigActivityId = readMaxActivityId({ runtime });
-			let badSigResponse;
-			try {
-				badSigResponse = await postSignedGitHubWebhook(
-					runtime.baseUrl,
-					{
-						event: 'push',
-						deliveryId: 'e2e-j06-push-bad-sig',
-						payload: pushPayload,
-						secret: SYNTHETIC_SECRET_INITIAL,
-					}
-				);
-			} finally {
-				ownedActivityState.activityIds.push(
-					...captureJ06RejectedDeliveryActivityIds(
-						runtime,
-						preBadSigActivityId
-					)
-				);
-			}
+			const badSigResponse = await postSignedGitHubWebhook(
+				runtime.baseUrl,
+				{
+					event: 'push',
+					deliveryId: 'e2e-j06-push-bad-sig',
+					payload: pushPayload,
+					secret: SYNTHETIC_SECRET_INITIAL,
+				}
+			);
 			expect(badSigResponse.status).toBe(401);
 			expect(badSigResponse.body.message).toBe(
 				'Webhook authentication failed.'

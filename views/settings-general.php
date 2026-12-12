@@ -1,6 +1,8 @@
 <?php // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Included view bindings are supplied by the caller.
 
 /**
+ * General Settings form and scoped HTMX fragment view.
+ *
  * @var array<string,array{value:bool|int,source:string,locked:bool,error:?string}> $general_settings
  * @var string $general_token
  * @var bool $general_saved Optional native save redirect flag.
@@ -83,11 +85,12 @@ $configuration_value = static function ( bool|int $value ): string {
 	return is_bool( $value ) ? ( $value ? __( 'On', 'ran-booster' ) : __( 'Off', 'ran-booster' ) ) : (string) $value;
 };
 /** @param array<string,string> $constants */
-$render_configuration   = static function ( array $constants ) use ( $field, $source_labels, $configuration_value ): void {
+$render_configuration = static function ( array $constants ) use ( $field, $source_labels, $configuration_value ): void {
+	$configuration_id = 'ran-booster-configuration-' . str_replace( '_', '-', (string) array_key_first( $constants ) );
 	?>
-	<div class="ran-booster-settings__configuration" data-ran-booster-ui-disclosure="settings-configuration" data-ran-booster-ui-disclosure-density="compact">
-	<details class="ran-booster-disclosure ran-booster-settings__configuration" data-ran-booster-ui-disclosure-fallback>
-		<summary><?php esc_html_e( 'Configuration constants', 'ran-booster' ); ?></summary>
+	<div class="ran-booster-settings__configuration" data-ran-booster-ui-disclosure="settings-configuration" data-ran-booster-ui-disclosure-density="compact" data-ran-booster-configuration-id="<?php echo esc_attr( $configuration_id ); ?>">
+	<details id="<?php echo esc_attr( $configuration_id ); ?>" class="ran-booster-disclosure ran-booster-settings__configuration" data-ran-booster-ui-disclosure-fallback>
+		<summary id="<?php echo esc_attr( $configuration_id . '-summary' ); ?>"><?php esc_html_e( 'Configuration constants', 'ran-booster' ); ?></summary>
 		<div class="ran-booster-disclosure__body" data-ran-booster-ui-disclosure-content>
 			<?php foreach ( $constants as $setting_key => $configuration_constant ) { ?>
 				<p><code><?php echo esc_html( $configuration_constant ); ?></code>: <?php echo esc_html( $source_labels[ $field( $setting_key )['source'] ] ?? __( 'Unknown source', 'ran-booster' ) ); ?> — <code><?php echo esc_html( $configuration_value( $field( $setting_key )['value'] ) ); ?></code></p>
@@ -453,6 +456,7 @@ if ( 'all' === $general_scope || 'deployment_failure_emails' === $general_scope 
 		?>
 		</div>
 		<p id="ran-booster-deployment-failure-emails-help" class="description"><?php esc_html_e( 'Email the site administrator when an unattended webhook or bulk update fails. Admin notices remain active.', 'ran-booster' ); ?></p>
+		<?php $render_configuration( array( 'deployment_failure_emails' => 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS' ) ); ?>
 	</fieldset>
 	<div class="ran-booster-settings__toggle-actions">
 		<button id="ran-booster-save-deployment_failure_emails" type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" data-ran-booster-toggle-save<?php disabled( $failure_emails['locked'] ); ?>><?php esc_html_e( 'Save setting', 'ran-booster' ); ?></button>

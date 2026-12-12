@@ -70,7 +70,9 @@ final class GeneralPreferenceStore {
 		$projection = $this->project( is_array( $state['value'] ) ? $state['value'] : array() );
 		if ( $state['exists'] && ! is_array( $state['value'] ) ) {
 			foreach ( $projection as &$field ) {
-				$field['error'] = 'invalid_saved';
+				if ( 'code' !== $field['source'] ) {
+					$field['error'] = 'invalid_saved';
+				}
 			}
 			unset( $field );
 		}
@@ -148,10 +150,14 @@ final class GeneralPreferenceStore {
 		return is_bool( $value ) ? $value : null;
 	}
 
-	/** Whether deployment failure email notifications are enabled (On by default). */
+	/** Whether deployment failure email notifications are enabled (On by default; overridable via RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS). */
 	public function deployment_failure_emails( bool $fresh = false ): bool {
+		if ( defined( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS' ) ) {
+			$value = constant( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS' );
+			return is_bool( $value ) ? $value : $this->boolean_default( 'deployment_failure_emails' );
+		}
 		$value = $this->saved_value( 'deployment_failure_emails', $fresh );
-		return is_bool( $value ) ? $value : true;
+		return is_bool( $value ) ? $value : $this->boolean_default( 'deployment_failure_emails' );
 	}
 
 	/**
@@ -387,13 +393,13 @@ final class GeneralPreferenceStore {
 	 */
 	private function project( array $document ): array {
 		return array(
-			'hide_github'               => $this->github_hide_projection( $document ),
+			'hide_github'               => $this->boolean_projection( $document, 'hide_github', 'RAN_BOOSTER_HIDE_GITHUB_UI' ),
 			'self_update_discovery'     => $this->self_update_projection( $document ),
 			'history_rows'              => $this->integer_projection( $document, 'history_rows', 'RAN_BOOSTER_HISTORY_ROWS', 200, 100000 ),
 			'history_days'              => $this->integer_projection( $document, 'history_days', 'RAN_BOOSTER_HISTORY_DAYS', 1, 365 ),
 			'max_download_bytes'        => $this->integer_projection( $document, 'max_download_bytes', 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', PackageArtifactLimit::MINIMUM_ARTIFACT_BYTES, PackageArtifactLimit::MAXIMUM_ARTIFACT_BYTES ),
 			'branch_sources'            => $this->source_override_projection( $document, 'branch_sources' ),
-			'deployment_failure_emails' => $this->boolean_projection( $document, 'deployment_failure_emails' ),
+			'deployment_failure_emails' => $this->boolean_projection( $document, 'deployment_failure_emails', 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS' ),
 		);
 	}
 
@@ -461,28 +467,21 @@ final class GeneralPreferenceStore {
 	}
 
 	/**
+	 * Projects a boolean preference, letting a defined constant override and lock the saved value.
+	 *
 	 * @param array<string,mixed> $document
 	 * @return array{value:bool,source:'default'|'saved'|'code',locked:bool,error:?string}
 	 */
-	private function github_hide_projection( array $document ): array {
-		if ( defined( 'RAN_BOOSTER_HIDE_GITHUB_UI' ) ) {
-			$value = constant( 'RAN_BOOSTER_HIDE_GITHUB_UI' );
+	private function boolean_projection( array $document, string $key, ?string $constant = null ): array {
+		if ( null !== $constant && defined( $constant ) ) {
+			$value = constant( $constant );
 			return array(
-				'value'  => is_bool( $value ) ? $value : false,
+				'value'  => is_bool( $value ) ? $value : $this->boolean_default( $key ),
 				'source' => 'code',
 				'locked' => true,
 				'error'  => is_bool( $value ) ? null : 'invalid_code',
 			);
 		}
-
-		return $this->boolean_projection( $document, 'hide_github' );
-	}
-
-	/**
-	 * @param array<string,mixed> $document
-	 * @return array{value:bool,source:'default'|'saved',locked:false,error:?string}
-	 */
-	private function boolean_projection( array $document, string $key ): array {
 		if ( is_bool( $document[ $key ] ?? null ) ) {
 			return array(
 				'value'  => $document[ $key ],

@@ -339,4 +339,26 @@ if ( ! defined( 'ABSPATH' ) ) {
 		10,
 		2
 	);
+
+	// Opt-in public HTTPS callback origin for disposable webhook-management E2E tests.
+	add_filter(
+		'rest_url',
+		static function ( string $url, string $path ) use ( $parse_url_parts ): string {
+			$origin = get_option( 'ran_e2e_webhook_public_origin', '' );
+			if ( ! is_string( $origin ) || '' === $origin || ! str_starts_with( $origin, 'https://' ) ) {
+				return $url;
+			}
+			$normalized_path = ltrim( $path, '/' );
+			if ( ! str_starts_with( $normalized_path, 'ran-booster/v1/webhooks/' ) ) {
+				return $url;
+			}
+			$parts = $parse_url_parts( $origin );
+			if ( 'https' !== $parts['scheme'] || '' === $parts['host'] ) {
+				return $url;
+			}
+			return rtrim( $origin, '/' ) . '/wp-json/' . $normalized_path;
+		},
+		10,
+		2
+	);
 } )();

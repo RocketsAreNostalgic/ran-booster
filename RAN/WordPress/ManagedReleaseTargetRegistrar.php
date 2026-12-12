@@ -53,6 +53,8 @@ final class ManagedReleaseTargetRegistrar {
 	private bool $post_self_update_inventory_unavailable = false;
 	private ?string $core_self_update_plugin_identifier  = null;
 	private RepositorySourceGuard $source_guard;
+	/** @var (\Closure(): void)|null Request-local callback notifying Core wiring when self-update latches. */
+	private ?\Closure $on_self_update = null;
 
 	/** @var array<string, true> Managed package keys snapshotted before Booster replaces itself on disk. */
 	private array $post_self_update_managed_keys = array();
@@ -96,6 +98,9 @@ final class ManagedReleaseTargetRegistrar {
 	/** @var array<string, true|array{type: string, identifier: string, source: string, trigger: string, version: ?string, previous_version: ?string, release_tag: ?string}> install_release() in progress, then its completed install, announced only if it reports installed. */
 	private static array $exact_installs = array();
 
+	/**
+	 * @param (callable(): void)|null $on_self_update
+	 */
 	public function __construct(
 		private PluginRepository $plugins,
 		private ThemeRepository $themes,
@@ -105,9 +110,11 @@ final class ManagedReleaseTargetRegistrar {
 		?RepositorySourceGuard $source_guard = null,
 		private readonly ?string $self_plugin_identifier = null,
 		private ?\RAN\Activity\ActivityStore $activity = null,
-		private ?DeploymentAttemptRepository $attempts = null
+		private ?DeploymentAttemptRepository $attempts = null,
+		?callable $on_self_update = null
 	) {
-		$this->source_guard = $source_guard ?? new RepositorySourceGuard();
+		$this->source_guard   = $source_guard ?? new RepositorySourceGuard();
+		$this->on_self_update = null === $on_self_update ? null : \Closure::fromCallable( $on_self_update );
 	}
 
 	public function register(): void {
@@ -1748,6 +1755,150 @@ final class ManagedReleaseTargetRegistrar {
 		$this->post_self_update_managed_keys          = $managed;
 		$this->post_self_update_inventory_unavailable = $inventory_unavailable;
 		$this->self_update_executed                   = true;
+		if ( null !== $this->on_self_update ) {
+			( $this->on_self_update )();
+		}
+		$this->unhook_self_update_native_updater();
+	}
+
+	/**
+	 * Unhook Booster's standalone self-update NativePackageUpdater from pre-install,
+	 * download, discovery, and refresh hooks once replacement begins so a repeated
+	 * attempt cannot call clear_pending() and wipe the first install's shutdown
+	 * verification or lock ownership, while keeping completion/shutdown hooks intact.
+	 */
+	private function unhook_self_update_native_updater(): void {
+		if ( ! function_exists( 'remove_filter' ) || ! is_array( $GLOBALS['wp_filter'] ?? null ) ) {
+			return;
+		}
+		$updaters = $this->find_self_update_native_updaters();
+		if ( array() === $updaters ) {
+			return;
+		}
+		$hooks = array(
+			'upgrader_pre_download'                    => 'filter_pre_download',
+			'pre_unzip_file'                           => 'filter_pre_unzip_file',
+			'upgrader_source_selection'                => 'filter_source_selection',
+			'upgrader_package_options'                 => 'capture_package_options',
+			'plugins_update_check_locales'             => 'prepare_update_check_routing',
+			'site_transient_update_plugins'            => 'filter_cached_update',
+			'pre_set_site_transient_update_plugins'    => 'filter_store_update',
+			'plugins_api'                              => 'filter_plugin_information',
+			'auto_update_plugin'                       => 'filter_auto_update',
+			'ran_wp_release_updater_check_releases_v1' => 'filter_check_releases',
+			'ran_wp_release_updater_refresh_target_v1' => 'filter_refresh_target',
+			'ran_wp_release_updater_offer_release_v1'  => 'filter_offer_release',
+			'ran_wp_release_updater_install_exact_release_v1' => 'filter_install_exact_release',
+			'ran_wp_release_updater_install_confirmed_release_v1' => 'filter_install_confirmed_release',
+		);
+		foreach ( array_keys( $GLOBALS['wp_filter'] ) as $hook_name ) {
+			if ( is_string( $hook_name ) && str_starts_with( $hook_name, 'update_plugins_' ) ) {
+				$hooks[ $hook_name ] = 'filter_update';
+			}
+		}
+		foreach ( $hooks as $hook_name => $method ) {
+			$this->remove_updater_hook_callbacks( $hook_name, $method, $updaters );
+		}
+		$in_pre_install = ( function_exists( 'doing_filter' ) && doing_filter( 'upgrader_pre_install' ) )
+			|| ( function_exists( 'doing_action' ) && doing_action( 'upgrader_pre_install' ) );
+		if ( $in_pre_install && function_exists( 'add_filter' ) ) {
+			$unhook_pre_install = null;
+			$unhook_pre_install = function ( mixed $reply ) use ( $updaters, &$unhook_pre_install ): mixed {
+				$this->remove_updater_hook_callbacks( 'upgrader_pre_install', 'filter_pre_install', $updaters );
+				remove_filter( 'upgrader_pre_install', $unhook_pre_install, PHP_INT_MAX );
+
+				return $reply;
+			};
+			add_filter( 'upgrader_pre_install', $unhook_pre_install, PHP_INT_MAX, 1 );
+		} else {
+			$this->remove_updater_hook_callbacks( 'upgrader_pre_install', 'filter_pre_install', $updaters );
+		}
+	}
+
+	/** @return list<object> */
+	private function find_self_update_native_updaters(): array {
+		if ( null === $this->self_plugin_identifier || '' === $this->self_plugin_identifier ) {
+			return array();
+		}
+		$found = array();
+		foreach ( self::hook_callbacks( 'upgrader_pre_download' ) as $entries ) {
+			if ( ! is_array( $entries ) ) {
+				continue;
+			}
+			foreach ( $entries as $entry ) {
+				$callback = is_array( $entry ) ? ( $entry['function'] ?? null ) : null;
+				if ( ! is_array( $callback )
+					|| 2 !== count( $callback )
+					|| ! is_object( $callback[0] )
+					|| 'filter_pre_download' !== ( $callback[1] ?? null )
+					|| ! str_ends_with( get_class( $callback[0] ), '\\NativePackageUpdater' ) ) {
+					continue;
+				}
+				if ( $this->is_self_native_updater( $callback[0] ) && ! in_array( $callback[0], $found, true ) ) {
+					$found[] = $callback[0];
+				}
+			}
+		}
+
+		return $found;
+	}
+
+	private function is_self_native_updater( object $updater ): bool {
+		if ( null === $this->self_plugin_identifier || '' === $this->self_plugin_identifier ) {
+			return false;
+		}
+		$probe = array( $updater, 'filter_install_confirmed_release' );
+		if ( ! is_callable( $probe ) ) {
+			return false;
+		}
+		try {
+			// A null confirmation returns a pure, side-effect-free refusal only for the matching target identity.
+			$report = \Closure::fromCallable( $probe )(
+				null,
+				'plugin',
+				$this->self_plugin_identifier,
+				'',
+				'',
+				'',
+				false,
+				null
+			);
+		} catch ( Throwable ) {
+			return false;
+		}
+
+		return is_array( $report ) && 'confirmation_changed' === ( $report['code'] ?? null );
+	}
+
+	/** @param list<object> $updaters */
+	private function remove_updater_hook_callbacks( string $hook_name, string $method, array $updaters ): void {
+		foreach ( self::hook_callbacks( $hook_name ) as $priority => $entries ) {
+			if ( ! is_int( $priority ) || ! is_array( $entries ) ) {
+				continue;
+			}
+			foreach ( $entries as $entry ) {
+				$callback = is_array( $entry ) ? ( $entry['function'] ?? null ) : null;
+				if ( is_array( $callback )
+					&& 2 === count( $callback )
+					&& is_object( $callback[0] )
+					&& ( $callback[1] ?? null ) === $method
+					&& in_array( $callback[0], $updaters, true )
+					&& is_callable( $callback ) ) {
+					remove_filter( $hook_name, $callback, $priority );
+				}
+			}
+		}
+	}
+
+	/** @return array<int|string, mixed> */
+	private static function hook_callbacks( string $hook_name ): array {
+		$hook = $GLOBALS['wp_filter'][ $hook_name ] ?? null;
+		if ( ! is_object( $hook ) ) {
+			return array();
+		}
+		$callbacks = get_object_vars( $hook )['callbacks'] ?? null;
+
+		return is_array( $callbacks ) ? $callbacks : array();
 	}
 
 	private function is_post_self_update_blocked( string $type, string $identifier, string $key ): bool {

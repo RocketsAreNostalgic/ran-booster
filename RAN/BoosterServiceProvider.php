@@ -296,8 +296,15 @@ final class BoosterServiceProvider {
 		);
 		$release_registrar = new ManagedReleaseUpdaterRegistrar( $release_updater );
 		$container->bind( ManagedReleaseUpdaterRegistrar::class, $release_registrar );
+		$self_update_executed          = false;
+		$mark_self_update              = static function () use ( &$self_update_executed ): void {
+			$self_update_executed = true;
+		};
 		$provider_registration_context = new \RAN\RepositoryProvider\ProviderRegistrationContext(
 			static fn (): int => PackageArtifactLimit::resolve(),
+			operation_allowed: static function () use ( &$self_update_executed ): bool {
+				return ! $self_update_executed;
+			},
 			native_mutation_begin: static fn ( string $type, string $identity ): string => $container->make( ManagedReleaseTargetRegistrar::class )->begin_provider_native_mutation( $type, $identity ),
 			native_mutation_complete: static fn ( string $owner, string $type, string $identity, string $outcome ) => $container->make( ManagedReleaseTargetRegistrar::class )->complete_provider_native_mutation( $owner, $type, $identity, $outcome )
 		);
@@ -540,7 +547,8 @@ final class BoosterServiceProvider {
 				source_guard: new \RAN\Storage\RepositorySourceGuard( null, $database ),
 				self_plugin_identifier: $self_plugin_identifier,
 				activity: $activity,
-				attempts: $container->make( DeploymentAttemptRepository::class )
+				attempts: $container->make( DeploymentAttemptRepository::class ),
+				on_self_update: $mark_self_update
 			),
 			shared: true
 		);

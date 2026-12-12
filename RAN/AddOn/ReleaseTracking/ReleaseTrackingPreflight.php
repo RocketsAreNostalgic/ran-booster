@@ -1,4 +1,9 @@
 <?php
+/**
+ * Bounded value object representing a read-only release artifact preflight result.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -156,6 +161,7 @@ final readonly class ReleaseTrackingPreflight {
 			'release_identity_mismatch',
 			'release_incompatible',
 			'digest_missing',
+			'download_digest_mismatch',
 			'package_asset_missing',
 			'package_asset_ambiguous',
 			'release_version_mismatch',

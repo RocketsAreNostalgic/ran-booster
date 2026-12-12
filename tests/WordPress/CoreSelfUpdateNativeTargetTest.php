@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for CoreSelfUpdateNativeTarget delegation, fail-closed status, and exception logging.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -6,6 +11,8 @@ namespace RAN\Tests\WordPress;
 
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
+use RAN\Logging\BoosterLogger;
+use RAN\Logging\TemporaryDebugCapture;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTargetStatus;
 use RAN\WordPress\CoreSelfUpdateNativeTarget;
 
@@ -240,5 +247,54 @@ final class CoreSelfUpdateNativeTargetTest extends TestCase {
 		self::assertFalse( $incompatible->register() );
 		self::assertSame( 'github_updater_status_unavailable', $incompatible->status()->failure_code );
 		self::assertFalse( $incompatible->refresh() );
+	}
+
+	public function test_throwing_updater_methods_log_secret_free_diagnostics_and_keep_fail_closed_returns(): void {
+		$directory = sys_get_temp_dir() . '/ran-core-self-target-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$capture = new TemporaryDebugCapture( $directory . '/secrets.json' );
+		$capture->start();
+		BoosterLogger::configure_capture( $capture );
+		try {
+			$throwing = new class() {
+				public function register(): bool {
+					throw new \RuntimeException( 'ghp_secret_register_failure_1234567890' );
+				}
+
+				/** @return array<string, mixed> */
+				public function status(): array {
+					throw new \RuntimeException( 'ghp_secret_status_failure_1234567890' );
+				}
+
+				public function refresh(): bool {
+					throw new \RuntimeException( 'ghp_secret_refresh_failure_1234567890' );
+				}
+			};
+			$target   = new CoreSelfUpdateNativeTarget( $throwing );
+
+			self::assertFalse( $target->register() );
+			self::assertSame( 'github_updater_status_unavailable', $target->status()->failure_code );
+			self::assertFalse( $target->refresh() );
+
+			$lines = array_column( $capture->snapshot()['entries'], 'line' );
+			self::assertCount( 3, $lines );
+			self::assertStringContainsString( '"operation":"register"', $lines[0] );
+			self::assertStringContainsString( '"operation":"status"', $lines[1] );
+			self::assertStringContainsString( '"operation":"refresh"', $lines[2] );
+			foreach ( $lines as $line ) {
+				self::assertStringContainsString( '"step":"core_self_update_target"', $line );
+				self::assertStringContainsString( '"exception_class":"RuntimeException"', $line );
+				self::assertStringNotContainsString( 'ghp_secret_', $line );
+			}
+		} finally {
+			BoosterLogger::configure_capture( null );
+			foreach ( (array) glob( $directory . '/*' ) as $file ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+				unlink( (string) $file );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+			rmdir( $directory );
+		}
 	}
 }

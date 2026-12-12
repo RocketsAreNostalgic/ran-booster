@@ -2,7 +2,7 @@
 /**
  * Unit tests for CoreSelfUpdateCheck CAS claiming, cooldowns, and completion observations.
  *
- * @package RAN\Booster
+ * @package RAN\Booster\Tests
  */
 
 declare(strict_types=1);
@@ -15,6 +15,8 @@ use PHPUnit\Framework\Attributes\BeforeClass;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
+use RAN\Logging\BoosterLogger;
+use RAN\Logging\TemporaryDebugCapture;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTargetStatus;
 use RAN\WordPress\CoreSelfUpdateCheck;
@@ -301,6 +303,51 @@ final class CoreSelfUpdateCheckTest extends TestCase {
 			self::assertSame( $case['expected_outcome'], $diagnostics['last_outcome'] );
 			self::assertSame( $case['expected_code'], $diagnostics['last_code'] );
 			self::assertSame( $case['records_success_time'] ? $now : null, $diagnostics['last_successful_check'] );
+		}
+	}
+
+	public function test_orchestration_throw_logs_secret_free_exception_and_finishes_as_failed(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		$directory = sys_get_temp_dir() . '/ran-core-self-check-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$capture = new TemporaryDebugCapture( $directory . '/secrets.json' );
+		$capture->start();
+		BoosterLogger::configure_capture( $capture );
+		try {
+			$check  = new CoreSelfUpdateCheck(
+				$this->target(),
+				static fn (): bool => true,
+				'ran-booster/ran-booster.php',
+				'stable',
+				static function (): void {
+					throw new \RuntimeException( 'ghp_secret_orchestration_failure_1234567890' );
+				},
+				static fn (): int => 1000
+			);
+			$result = $check->check();
+
+			self::assertSame(
+				array(
+					'outcome' => 'failed',
+					'code'    => 'orchestration_failed',
+				),
+				$result
+			);
+			$lines = array_column( $capture->snapshot()['entries'], 'line' );
+			self::assertCount( 1, $lines );
+			self::assertStringContainsString( '"operation":"core_self_update_check"', $lines[0] );
+			self::assertStringContainsString( '"step":"core_self_update_orchestration"', $lines[0] );
+			self::assertStringContainsString( '"exception_class":"RuntimeException"', $lines[0] );
+			self::assertStringNotContainsString( 'ghp_secret_orchestration_failure', $lines[0] );
+		} finally {
+			BoosterLogger::configure_capture( null );
+			foreach ( (array) glob( $directory . '/*' ) as $file ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+				unlink( (string) $file );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+			rmdir( $directory );
 		}
 	}
 

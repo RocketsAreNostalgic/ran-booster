@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for lookup-credential hints and prospective release failure metadata projection.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -161,11 +166,18 @@ final class LookupCredentialHintTest extends TestCase {
 				ProspectiveReleaseResult::failure( 'no_releases', array( 'rate_limited_provider' => 'gh' ) ),
 				ProspectiveReleaseResult::failure( 'unable_to_check', array( 'rate_limited_provider' => 'GH <script>' ) ),
 				ProspectiveReleaseResult::failure( 'unable_to_check', array( 'rate_limited_provider' => 7 ) ),
+				ProspectiveReleaseResult::failure( 'unable_to_check', array( 'provider_failure' => 'made_up_reason' ) ),
 			) as $result
 		) {
 			$outcome = $controls->process_prospective_request( 'list_candidates', $this->prospective_request() );
 			self::assertSame( array(), $outcome['data'] );
 		}
+
+		// Closed provider_failure reasons survive prospective listing normalization cleanly.
+		$result  = ProspectiveReleaseResult::failure( 'unable_to_check', array( 'provider_failure' => 'credential_rejected' ) );
+		$outcome = $controls->process_prospective_request( 'list_candidates', $this->prospective_request() );
+		self::assertSame( 'unable_to_check', $outcome['code'] );
+		self::assertSame( array( 'provider_failure' => 'credential_rejected' ), $outcome['data'] );
 	}
 
 	public function test_the_add_releases_listing_keeps_the_retry_time_when_the_label_is_unusable(): void {

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Native WordPress update registration and descriptor admission for catalogued Booster extensions.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -6,8 +11,12 @@ namespace RAN\WordPress;
 
 use Closure;
 use RAN\Deployment\PackageMutationGuard;
+use RAN\Logging\BoosterLogger;
 use RAN\PackageArtifactLimit;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
+use Throwable;
+
+/** Registers catalogued Booster extensions with the shared release updater under strict descriptor admission. */
 final class ExtensionUpdates {
 	/** @var Closure(): list<array<string, mixed>> */
 	private Closure $catalogue;
@@ -49,7 +58,15 @@ final class ExtensionUpdates {
 				if ( ! is_callable( array( $target, 'register' ) ) || ! $target->register() ) {
 					$this->suppress( $plugin );
 				}
-			} catch ( \Throwable ) {
+			} catch ( Throwable $failure ) {
+				BoosterLogger::log_exception(
+					'Extension update target registration failed.',
+					$failure,
+					array(
+						'operation' => 'register_extension_updates',
+						'step'      => 'extension_updates',
+					)
+				);
 				$this->suppress( $plugin );
 			}
 		}
@@ -90,7 +107,15 @@ final class ExtensionUpdates {
 				&& ( $facts['tag'] ?? null ) === 'v' . $extension['release_version']
 				&& ( $facts['version'] ?? null ) === $extension['release_version']
 				&& ( $facts['artifact_sha256'] ?? null ) === $extension['asset_sha256'];
-		} catch ( \Throwable ) {
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'Extension update descriptor admission failed.',
+				$failure,
+				array(
+					'operation' => 'admit_extension_update',
+					'step'      => 'extension_updates',
+				)
+			);
 			return false;
 		}
 	}
@@ -115,7 +140,15 @@ final class ExtensionUpdates {
 					if ( $check_managed ) {
 						try {
 							$managed = ( $this->managed_package_exists )( $plugin );
-						} catch ( \Throwable ) {
+						} catch ( Throwable $failure ) {
+							BoosterLogger::log_exception(
+								'Extension update ownership check failed.',
+								$failure,
+								array(
+									'operation' => 'check_extension_ownership',
+									'step'      => 'extension_updates',
+								)
+							);
 							$managed = false;
 						}
 						if ( $managed ) {

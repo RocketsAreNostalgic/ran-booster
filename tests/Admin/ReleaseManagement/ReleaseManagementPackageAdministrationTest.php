@@ -1,4 +1,9 @@
 <?php
+/**
+ * Integration tests for ReleaseManagementDisplay and package release administration surfaces.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -2686,6 +2691,96 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		// 9 distinct short messages across the 8 buckets (header bucket distinguishes missing required headers vs mismatched Update URI).
 		self::assertGreaterThanOrEqual( 6, count( $unique ) );
 		self::assertLessThanOrEqual( 9, count( $unique ) );
+	}
+
+	public function test_every_native_updater_failure_code_routes_through_single_source_copy_without_generic_fallback(): void {
+		$generic_status = 'Published release status needs attention.';
+		$generic_notice = 'The published release operation could not be completed.';
+		$failure_codes  = array(
+			'acquisition_failed',
+			'acquisition_identity_invalid',
+			'archive_changed_before_extraction',
+			'archive_encrypted',
+			'archive_entry_limit',
+			'archive_entry_unreadable',
+			'archive_file_identity_mismatch',
+			'archive_header_duplicate',
+			'archive_header_missing',
+			'archive_header_unreadable',
+			'archive_metadata_identity_mismatch',
+			'archive_path_duplicate',
+			'archive_path_unsafe',
+			'archive_php_requirement_incompatible',
+			'archive_root_mismatch',
+			'archive_size_limit',
+			'archive_target_policy_invalid',
+			'archive_unreadable',
+			'archive_update_uri_mismatch',
+			'archive_version_mismatch',
+			'archive_wordpress_requirement_incompatible',
+			'archive_zip_extension_unavailable',
+			'binding_fence_lost',
+			'descriptor_admission_rejected',
+			'download_digest_mismatch',
+			'download_size_mismatch',
+			'installed_file_changed',
+			'installed_file_missing',
+			'installed_file_not_regular',
+			'installed_file_outside_root',
+			'installed_file_symlink',
+			'installed_file_unreadable',
+			'installed_header_ambiguous',
+			'installed_header_invalid',
+			'installed_header_missing',
+			'installed_requirement_incompatible',
+			'installed_update_uri_mismatch',
+			'outcome_uncertain',
+			'policy_blocked',
+			'remote_release_changed',
+			'runtime_liveness_lost',
+			'runtime_package_identity_invalid',
+			'staged_package_identity_invalid',
+			'target_is_working_copy',
+			'unverified_install_result',
+			'unverified_pre_download',
+			'unverified_pre_download_result',
+			'unverified_pre_install',
+		);
+
+		$display = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
+		$package = new PackageProjection( 'release_asset' );
+		foreach ( $failure_codes as $code ) {
+			$status = ReleaseManagementFixture::status( 'release_asset', eligibility_code: 'eligible', failure_code: $code );
+			ob_start();
+			$display->render_settings( $package, $status, $package->settings_url() );
+			$settings_html = (string) ob_get_clean();
+			$rows          = $display->present_management( array( $package->identifier() => array() ), 'plugin', array( $package ), array( $package->identifier() => $status ) );
+			ob_start();
+			$display->render_operation_notice( $code, false );
+			$notice_html = (string) ob_get_clean();
+
+			self::assertNotSame( $generic_status, $rows[ $package->identifier() ]['status'], $code );
+			self::assertStringNotContainsString( $generic_status, $settings_html, $code );
+			self::assertStringNotContainsString( $generic_status, $notice_html, $code );
+			self::assertStringNotContainsString( $generic_notice, $notice_html, $code );
+			self::assertStringContainsString( 'Why this happened and how to fix it', $notice_html, $code );
+			self::assertStringContainsString( '<code>' . $code . '</code>', $notice_html, $code );
+		}
+
+		// Spot-check single-source DeploymentOutcomeMessage parity on representative native failure codes.
+		$display_check = static function ( string $code ) use ( $display, $package ): string {
+			$status = ReleaseManagementFixture::status( 'release_asset', eligibility_code: 'eligible', failure_code: $code );
+			$rows   = $display->present_management( array( $package->identifier() => array() ), 'plugin', array( $package ), array( $package->identifier() => $status ) );
+			return $rows[ $package->identifier() ]['status'];
+		};
+		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'archive_download_failed' ), $display_check( 'acquisition_failed' ) );
+		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'deployment_snapshot_changed' ), $display_check( 'binding_fence_lost' ) );
+		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'restoration_uncertain' ), $display_check( 'outcome_uncertain' ) );
+		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'policy_blocked' ), $display_check( 'policy_blocked' ) );
+		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'deployment_snapshot_changed' ), $display_check( 'remote_release_changed' ) );
+		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'target_is_working_copy' ), $display_check( 'target_is_working_copy' ) );
+		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'worker_stopped' ), $display_check( 'unverified_pre_install' ) );
+		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'restoration_uncertain' ), $display_check( 'unverified_install_result' ) );
 	}
 
 	public function test_manual_and_automatic_packages_keep_the_up_to_date_wording(): void {

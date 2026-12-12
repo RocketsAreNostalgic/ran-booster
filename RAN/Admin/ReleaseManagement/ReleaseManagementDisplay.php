@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace RAN\Admin\ReleaseManagement;
 
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
+use RAN\Admin\DeploymentOutcomeMessage;
 use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\PackageDisplayProjection;
 use RAN\Admin\PackagePagePresenter;
@@ -2797,6 +2798,7 @@ final class ReleaseManagementDisplay {
 	}
 
 	private function diagnostic_message( string $code, string $reason = '', string $detail = '', ?string $default_message = null ): string {
+		$code = $this->normalize_diagnostic_code( $code );
 		// The release or file name is only a fact the reason may carry. Without it the generic copy stays true.
 		if ( '' === $detail && in_array( $reason, array( 'package_asset_missing', 'package_asset_ambiguous' ), true ) ) {
 			$reason = 'release_incompatible';
@@ -2816,6 +2818,10 @@ final class ReleaseManagementDisplay {
 		if ( 'invalid_release_assets' === $code && 'release_identity_mismatch' === $reason && '' !== $detail ) {
 			/* translators: %s: package folder and main file name found in the ZIP, for example example/example.php. */
 			return sprintf( __( 'The ZIP’s folder or main file (%s) does not match this package.', 'ran-booster' ), $detail );
+		}
+		$outcome_code = $this->native_failure_outcome_code( $code );
+		if ( null !== $outcome_code ) {
+			return DeploymentOutcomeMessage::for_code( $outcome_code );
 		}
 
 		return match ( $code ) {
@@ -2895,13 +2901,78 @@ final class ReleaseManagementDisplay {
 		if ( in_array( $code, array( 'release_repository_conflict', 'repository_release_owner_exists', 'release_changed', 'release_selection_changed', 'release_invalid', 'release_older', 'package_already_exists', 'package_type_mismatch' ), true ) ) {
 			return false;
 		}
-		return str_starts_with( $code, 'package_' )
-			|| str_starts_with( $code, 'release_' )
-			|| str_starts_with( $code, 'github_updater_' )
-			|| in_array( $code, array( 'invalid_release_assets', 'preflight_unavailable', 'subdirectory_not_supported', 'target_registration_failed', 'download_digest_mismatch', 'download_size_mismatch', 'archive_php_requirement_incompatible', 'archive_wordpress_requirement_incompatible' ), true );
+		$normalized = $this->normalize_diagnostic_code( $code );
+		return str_starts_with( $normalized, 'package_' )
+			|| str_starts_with( $normalized, 'release_' )
+			|| str_starts_with( $normalized, 'github_updater_' )
+			|| null !== $this->native_failure_outcome_code( $normalized )
+			|| in_array( $normalized, array( 'invalid_release_assets', 'preflight_unavailable', 'subdirectory_not_supported', 'target_registration_failed', 'download_digest_mismatch', 'download_size_mismatch', 'archive_php_requirement_incompatible', 'archive_wordpress_requirement_incompatible' ), true );
+	}
+
+	/**
+	 * Normalize bare native release-updater codes onto their canonical single-source diagnostic keys.
+	 */
+	private function normalize_diagnostic_code( string $code ): string {
+		return match ( $code ) {
+			'installed_file_changed',
+			'installed_file_missing',
+			'installed_file_not_regular',
+			'installed_file_outside_root',
+			'installed_file_symlink',
+			'installed_file_unreadable',
+			'installed_header_ambiguous',
+			'installed_header_invalid',
+			'installed_header_missing',
+			'installed_requirement_incompatible',
+			'installed_update_uri_mismatch' => 'github_updater_' . $code,
+			'archive_header_duplicate' => 'package_header_ambiguous',
+			'archive_update_uri_mismatch' => 'package_update_uri_invalid',
+			'archive_version_mismatch' => 'release_version_mismatch',
+			default => $code,
+		};
+	}
+
+	/**
+	 * Map native release-updater failure codes onto their single-source DeploymentOutcomeMessage buckets.
+	 */
+	private function native_failure_outcome_code( string $code ): ?string {
+		return match ( $code ) {
+			'acquisition_failed',
+			'acquisition_identity_invalid' => 'archive_download_failed',
+			'archive_changed_before_extraction',
+			'binding_fence_lost',
+			'remote_release_changed',
+			'runtime_liveness_lost' => 'deployment_snapshot_changed',
+			'archive_encrypted' => 'archive_encrypted',
+			'archive_entry_limit' => 'archive_entry_limit',
+			'archive_entry_unreadable',
+			'archive_unreadable' => 'archive_zip_invalid',
+			'archive_file_identity_mismatch',
+			'archive_metadata_identity_mismatch',
+			'runtime_package_identity_invalid',
+			'staged_package_identity_invalid' => 'package_identity_mismatch',
+			'archive_header_missing' => 'package_header_missing',
+			'archive_header_unreadable' => 'package_header_unreadable',
+			'archive_path_duplicate' => 'archive_path_collision',
+			'archive_path_unsafe' => 'archive_path_unsafe',
+			'archive_root_mismatch' => 'archive_layout_invalid',
+			'archive_size_limit' => 'archive_expanded_too_large',
+			'archive_target_policy_invalid',
+			'descriptor_admission_rejected',
+			'policy_blocked' => 'policy_blocked',
+			'archive_zip_extension_unavailable' => 'deployment_zip_extension_missing',
+			'outcome_uncertain',
+			'unverified_install_result' => 'restoration_uncertain',
+			'target_is_working_copy' => 'target_is_working_copy',
+			'unverified_pre_download',
+			'unverified_pre_download_result',
+			'unverified_pre_install' => 'worker_stopped',
+			default => null,
+		};
 	}
 
 	private function diagnostic_action( string $code, string $reason = '', string $detail = '' ): string {
+		$code = $this->normalize_diagnostic_code( $code );
 		// Keep the action in step with the message: without the release tag the generic copy is used for both.
 		if ( '' === $detail && in_array( $reason, array( 'package_asset_missing', 'package_asset_ambiguous' ), true ) ) {
 			$reason = 'release_incompatible';
@@ -2941,7 +3012,8 @@ final class ReleaseManagementDisplay {
 			'package_header_invalid',
 			'package_header_ambiguous' => __( 'Correct the plugin or theme header in the distributable ZIP, publish a new release asset, then recheck.', 'ran-booster' ),
 			'release_runtime_unavailable',
-			'package_zip_extension_unavailable' => __( 'Enable the PHP ZIP extension and confirm temporary-file storage is writable on this server, then retry.', 'ran-booster' ),
+			'package_zip_extension_unavailable',
+			'archive_zip_extension_unavailable' => __( 'Enable the PHP ZIP extension and confirm temporary-file storage is writable on this server, then retry.', 'ran-booster' ),
 			'release_configuration_invalid',
 			'target_registration_failed' => __( 'Return the package to Branch, verify its repository settings, then validate and switch it back to Published releases.', 'ran-booster' ),
 			'github_updater_installed_header_missing' => __( 'Check that the main plugin file or theme style.css declares a valid Plugin Name or Theme Name, Version and Update URI header, deploy the corrected package, then run Check now.', 'ran-booster' ),
@@ -3038,17 +3110,19 @@ final class ReleaseManagementDisplay {
 
 	/** Map a release diagnostic code to its matching Documentation anchor. */
 	private function diagnostic_docs_anchor( string $code ): string {
-		return match ( $code ) {
+		return match ( $this->normalize_diagnostic_code( $code ) ) {
 			'github_updater_activation_boundary_missed',
 			'github_updater_runtime_environment_invalid',
 			'github_updater_runtime_selection_inactive',
 			'github_updater_runtime_load_failed',
 			'github_updater_runtime_handoff_invalid',
 			'github_updater_protocol_conflict_inactive',
-			'github_updater_status_unavailable' => 'ran-booster-release-runtime',
+			'github_updater_status_unavailable',
+			'runtime_liveness_lost' => 'ran-booster-release-runtime',
 			'github_updater_installed_requirement_incompatible',
 			'release_runtime_unavailable',
 			'package_zip_extension_unavailable',
+			'archive_zip_extension_unavailable',
 			'archive_php_requirement_incompatible',
 			'archive_wordpress_requirement_incompatible' => 'ran-booster-requirements',
 			'github_updater_installed_file_invalid',
@@ -3122,7 +3196,7 @@ final class ReleaseManagementDisplay {
 
 	/** A status failure whose condition the package's own eligibility check already states, in its own sentence. */
 	private function eligibility_explains_failure( ReleaseTrackingStatus $status ): bool {
-		return match ( $status->failure_code() ) {
+		return match ( $this->normalize_diagnostic_code( $status->failure_code() ) ) {
 			'github_updater_installed_header_missing' => 'missing_update_uri' === $status->eligibility()->code(),
 			'github_updater_installed_update_uri_mismatch' => 'mismatched_update_uri' === $status->eligibility()->code(),
 			default => false,

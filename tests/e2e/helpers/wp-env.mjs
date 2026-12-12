@@ -450,6 +450,92 @@ export async function killProcessGroup(pid, port = 0) {
 }
 
 /**
+ * Resolve a private, non-temporary, non-VCS scratch parent directory whose
+ * Unix socket path stays below the macOS/Linux sun_path ceiling (< 96 bytes).
+ *
+ * Placing self-bootstrapped WordPress roots outside os.tmpdir() and
+ * world-writable /tmp lets Booster's automatic Secure Storage provisioner run
+ * live under php -S without weakening any production path-safety checks.
+ *
+ * @param {Object} [options]              Optional overrides for testing.
+ * @param {string} [options.homeDir]      Candidate user home directory.
+ * @param {string} [options.tmpDir]       OS temporary directory.
+ * @param {string} [options.explicitRoot] Explicit scratch root override.
+ * @param {string} [options.platform]     Node process platform identifier.
+ * @return {string} Writable parent directory for mkdtempSync.
+ */
+export function resolveScratchParentDir({
+	homeDir = os.homedir(),
+	tmpDir = os.tmpdir(),
+	explicitRoot = process.env.RAN_E2E_SCRATCH_ROOT || '',
+	platform = process.platform,
+} = {}) {
+	if (explicitRoot) {
+		const resolved = path.resolve(explicitRoot);
+		fs.mkdirSync(resolved, { recursive: true, mode: 0o700 });
+		return resolved;
+	}
+
+	const fallbackRoot =
+		platform === 'darwin' && tmpDir.length > 40 ? '/tmp' : tmpDir;
+
+	if (!homeDir || !path.isAbsolute(homeDir)) {
+		return fallbackRoot;
+	}
+
+	const canonicalHome = resolveCanonicalPath(homeDir);
+	const canonicalTmp = resolveCanonicalPath(tmpDir);
+	if (isSameOrWithin(canonicalHome, canonicalTmp)) {
+		return fallbackRoot;
+	}
+	if (hasVcsAncestor(canonicalHome)) {
+		return fallbackRoot;
+	}
+
+	const candidate = path.join(canonicalHome, '.ran-e2e');
+	const sampleSocketPath = path.join(
+		candidate,
+		'run-123456',
+		'mysql-data',
+		'mysql.sock'
+	);
+	if (sampleSocketPath.length >= 96) {
+		return fallbackRoot;
+	}
+
+	try {
+		fs.mkdirSync(candidate, { recursive: true, mode: 0o700 });
+		fs.chmodSync(candidate, 0o700);
+		for (const mode of [
+			fs.constants.R_OK,
+			fs.constants.W_OK,
+			fs.constants.X_OK,
+		]) {
+			fs.accessSync(candidate, mode);
+		}
+		return candidate;
+	} catch {
+		return fallbackRoot;
+	}
+}
+
+function hasVcsAncestor(dirPath) {
+	let cursor = path.resolve(dirPath);
+	for (;;) {
+		for (const marker of ['.git', '.hg', '.svn']) {
+			if (lstatIfExists(path.join(cursor, marker))) {
+				return true;
+			}
+		}
+		const parent = path.dirname(cursor);
+		if (parent === cursor) {
+			return false;
+		}
+		cursor = parent;
+	}
+}
+
+/**
  * Bootstrap the full disposable E2E runtime (or attach to a verified existing site).
  *
  * @return {Promise<Object>} Persisted non-sensitive runtime state.
@@ -461,13 +547,11 @@ export async function bootstrapE2eEnvironment() {
 
 	const phpBin = resolvePhpBin();
 	const wpCliBin = resolveWpCliBin();
-	const tmpRoot =
-		process.platform === 'darwin' && os.tmpdir().length > 40
-			? '/tmp'
-			: os.tmpdir();
+	const scratchParent = resolveScratchParentDir();
 	const scratchDir = fs.realpathSync(
-		fs.mkdtempSync(path.join(tmpRoot, 'ran-e2e-'))
+		fs.mkdtempSync(path.join(scratchParent, 'run-'))
 	);
+	fs.chmodSync(scratchDir, 0o700);
 	const logsDir = path.join(scratchDir, 'logs');
 	fs.mkdirSync(logsDir, { recursive: true });
 
@@ -529,6 +613,7 @@ export async function bootstrapE2eEnvironment() {
 
 		let baseUrl = existingBaseUrl.replace(/\/+$/, '');
 		let wpPath = existingWpPath ? fs.realpathSync(existingWpPath) : '';
+		let wpServerLogPath = null;
 		let mode = 'existing';
 
 		if (!baseUrl || !wpPath) {
@@ -609,6 +694,7 @@ export async function bootstrapE2eEnvironment() {
 			timings.provisionWpMs = Date.now() - wpStart;
 
 			const serverStart = Date.now();
+			wpServerLogPath = path.join(logsDir, 'wp-server.log');
 			const wpProc = await spawnProcessGroup(
 				phpBin,
 				[
@@ -622,7 +708,7 @@ export async function bootstrapE2eEnvironment() {
 				],
 				{
 					cwd: wpPath,
-					logFile: path.join(logsDir, 'wp-server.log'),
+					logFile: wpServerLogPath,
 					env: {
 						PHP_CLI_SERVER_WORKERS: '4',
 						RAN_E2E_STUB_URL: stubUrl,
@@ -695,6 +781,7 @@ export async function bootstrapE2eEnvironment() {
 			interceptLogPath,
 			mailLogPath,
 			heartbeatFilePath,
+			wpServerLogPath,
 			existingRestore,
 			processes,
 			timings,

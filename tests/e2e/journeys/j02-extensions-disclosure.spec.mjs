@@ -33,7 +33,7 @@ import {
 
 const EXTENSION_CARDS = [
 	{ name: 'Bitbucket Cloud', expectInstallButton: true },
-	{ name: 'WP Pusher Migrator', expectInstallButton: false },
+	{ name: 'WP Pusher Migrator', expectInstallButton: true },
 ];
 
 async function assertExtensionsCardGeometry(page, viewportLabel) {

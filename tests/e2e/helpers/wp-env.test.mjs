@@ -13,6 +13,7 @@ import {
 	assertSafeStateFilePath,
 	DEFAULT_ARTIFACTS_DIR,
 	REPO_ROOT,
+	resolveScratchParentDir,
 	writeJsonAtomic,
 } from './wp-env.mjs';
 
@@ -234,6 +235,67 @@ test('writeJsonAtomic writes valid 0600 JSON, replaces atomically, and leaves ze
 
 		const remaining = fs.readdirSync(tmpDir);
 		assert.deepEqual(remaining, ['runtime-state.json']);
+	} finally {
+		fs.rmSync(tmpDir, { recursive: true, force: true });
+	}
+});
+
+test('resolveScratchParentDir prefers a private 0700 home directory outside tmpdir and VCS roots and falls back when socket path is too long or inside .git', () => {
+	const testBase =
+		process.platform === 'darwin' && os.tmpdir().length > 40
+			? '/tmp'
+			: os.tmpdir();
+	const tmpDir = fs.mkdtempSync(path.join(testBase, 'ran-e2e-s-'));
+	const fakeHome = path.join(tmpDir, 'u');
+	const fakeTmp = path.join(tmpDir, 'tmp');
+	const gitHome = path.join(tmpDir, 'git-home');
+	const longHome = path.join(tmpDir, 'a'.repeat(70));
+	const explicitRoot = path.join(tmpDir, 'explicit');
+
+	fs.mkdirSync(fakeHome, { recursive: true });
+	fs.mkdirSync(fakeTmp, { recursive: true });
+	fs.mkdirSync(path.join(gitHome, '.git'), { recursive: true });
+	fs.mkdirSync(longHome, { recursive: true });
+
+	try {
+		const chosen = resolveScratchParentDir({
+			homeDir: fakeHome,
+			tmpDir: fakeTmp,
+			explicitRoot: '',
+			platform: 'linux',
+		});
+		assert.equal(
+			chosen,
+			path.join(fs.realpathSync.native(fakeHome), '.ran-e2e')
+		);
+		assert.equal(fs.statSync(chosen).mode % 0o1000, 0o700);
+
+		// Rejects a home directory inside a VCS repository.
+		const vcsFallback = resolveScratchParentDir({
+			homeDir: gitHome,
+			tmpDir: fakeTmp,
+			explicitRoot: '',
+			platform: 'linux',
+		});
+		assert.equal(vcsFallback, fakeTmp);
+
+		// Rejects a home directory whose MySQL Unix socket path would approach sun_path limits.
+		const longFallback = resolveScratchParentDir({
+			homeDir: longHome,
+			tmpDir: fakeTmp,
+			explicitRoot: '',
+			platform: 'linux',
+		});
+		assert.equal(longFallback, fakeTmp);
+
+		// Honors explicit RAN_E2E_SCRATCH_ROOT override.
+		const explicitChosen = resolveScratchParentDir({
+			homeDir: longHome,
+			tmpDir: fakeTmp,
+			explicitRoot,
+			platform: 'linux',
+		});
+		assert.equal(explicitChosen, path.resolve(explicitRoot));
 	} finally {
 		fs.rmSync(tmpDir, { recursive: true, force: true });
 	}

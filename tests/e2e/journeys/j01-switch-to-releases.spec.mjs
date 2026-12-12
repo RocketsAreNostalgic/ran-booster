@@ -411,22 +411,28 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 
 		// Select the newer 2.0.0 release from the Release picker when offered.
 		const releaseSelect = page.getByLabel('Release', { exact: true });
-		if (await releaseSelect.isVisible().catch(() => false)) {
-			const options = await releaseSelect
-				.locator('option')
-				.evaluateAll((nodes) =>
-					nodes.map((node) => ({
-						value: node.value,
-						label: node.textContent || '',
-					}))
-				);
-			const upgradeOption = options.find((opt) =>
-				opt.label.includes('2.0.0')
+		await expect(releaseSelect).toBeVisible();
+		const options = await releaseSelect
+			.locator('option')
+			.evaluateAll((nodes) =>
+				nodes.map((node) => ({
+					value: node.value,
+					label: node.textContent || '',
+				}))
 			);
-			if (upgradeOption) {
-				await releaseSelect.selectOption(upgradeOption.value);
-			}
-		}
+		const upgradeOption = options.find((opt) =>
+			opt.label.includes('2.0.0')
+		);
+		expect(
+			upgradeOption,
+			'Expected 2.0.0 release option in Release picker.'
+		).toBeDefined();
+		await releaseSelect.selectOption(upgradeOption.value);
+		await expect(releaseSelect).toHaveValue(upgradeOption.value);
+		await expect(useReleasesButton).toHaveAttribute(
+			'aria-disabled',
+			'false'
+		);
 
 		// Proceed to confirmation dialog and complete the release switch.
 		await useReleasesButton.click();

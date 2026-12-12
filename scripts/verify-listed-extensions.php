@@ -616,7 +616,7 @@ final class ListedExtensionVerifier {
 			? array( "Extension {$id} ZIP is missing main plugin file {$plugin_basename}." )
 			: self::validate_plugin_headers( $id, $inventory['plugin_header_bytes'], $release_version, $canonical_update_uri, $core_php_floor, $core_wp_floor );
 
-		$php_analysis = self::analyze_shipped_php_api_guards( $id, $plugin_basename, $inventory['php_files'] );
+		$php_analysis = self::analyze_shipped_php_api_guards( $id, $plugin_basename, $inventory['php_files'], $inventory['composer_bytes'] );
 		array_push( $errors, ...$php_analysis['errors'] );
 
 		if ( null !== $inventory['composer_bytes'] ) {
@@ -941,13 +941,19 @@ final class ListedExtensionVerifier {
 	/**
 	 * Analyze shipped PHP files for both whole-archive mismatches and bootstrap-reachable guards.
 	 *
-	 * @param array<string, string> $php_files Normalized archive path => PHP source bytes.
+	 * Named functions are resolved strictly from PHP files actually loaded by the bootstrap
+	 * (main plugin file, transitive static requires/includes, or Composer `autoload.files`
+	 * when Composer's autoloader is loaded), never from unreferenced archive files.
+	 *
+	 * @param array<string, string> $php_files      Normalized archive path => PHP source bytes.
+	 * @param string|null           $composer_bytes Shipped composer.json bytes, if present.
 	 * @return array{reachable_apis: array<string, int>, all_apis: array<string, int>, errors: list<string>}
 	 */
 	private static function analyze_shipped_php_api_guards(
 		string $id,
 		string $plugin_basename,
-		array $php_files
+		array $php_files,
+		?string $composer_bytes = null
 	): array {
 		$all_apis       = array();
 		$reachable_apis = array();
@@ -955,15 +961,12 @@ final class ListedExtensionVerifier {
 
 		/** @var array<string, array{path: string, short_name: string, namespace: string, imports: array<string, string>, function_imports: array<string, string>, constants: array<string, int>, methods: array<string, list<array{id: int|null, text: string}>>}> $classes */
 		$classes = array();
-		/** @var array<string, array{path: string, namespace: string, imports: array<string, string>, function_imports: array<string, string>, constants: array<string, int>, tokens: list<array{id: int|null, text: string}>}> $functions */
-		$functions = array();
 		/** @var array<string, list<array{id: int|null, text: string}>> $tokens_by_path */
 		$tokens_by_path = array();
 
 		foreach ( $php_files as $path => $source ) {
 			$needs_tokens = ( str_contains( $source, 'RAN_BOOSTER_' ) && str_contains( $source, '_API_VERSION' ) )
 				|| str_contains( $source, 'class ' )
-				|| str_contains( $source, 'function' )
 				|| $path === $plugin_basename;
 			if ( ! $needs_tokens ) {
 				continue;
@@ -980,16 +983,25 @@ final class ListedExtensionVerifier {
 			foreach ( self::extract_class_definitions( $path, $tokens ) as $fqcn_lower => $class_def ) {
 				$classes[ $fqcn_lower ] = $class_def;
 			}
-			foreach ( self::extract_function_definitions( $path, $tokens ) as $fqfn_lower => $function_def ) {
-				$functions[ $fqfn_lower ] = $function_def;
-			}
 		}
 
-		// Seed reachability strictly from the plugin main file, static relative requires, named functions, and class methods.
+		$plugin_dir                     = dirname( $plugin_basename );
+		$composer_autoload_triggers     = array(
+			$plugin_dir . '/vendor/autoload.php' => true,
+			$plugin_dir . '/vendor/composer/autoload_real.php' => true,
+			$plugin_dir . '/vendor/composer/autoload_files.php' => true,
+		);
+		$composer_autoload_files_loaded = false;
+
+		// Seed reachability strictly from the plugin main file, loaded files/functions, and called class methods.
+		/** @var array<string, array{path: string, namespace: string, imports: array<string, string>, function_imports: array<string, string>, constants: array<string, int>, tokens: list<array{id: int|null, text: string}>}> $loaded_functions */
+		$loaded_functions = array();
 		/** @var list<string> $file_queue */
 		$file_queue = isset( $php_files[ $plugin_basename ] ) ? array( $plugin_basename ) : array();
 		/** @var list<string> $function_queue */
 		$function_queue = array();
+		/** @var array<string, non-empty-list<string>> $pending_function_calls */
+		$pending_function_calls = array();
 		/** @var list<array{0: string, 1: string}> $method_queue */
 		$method_queue = array();
 		/** @var array<string, bool> $visited_files */
@@ -1010,15 +1022,14 @@ final class ListedExtensionVerifier {
 			?string $self_short = null
 		) use (
 			$id,
+			$plugin_dir,
 			$php_files,
-			$functions,
 			&$reachable_apis,
 			&$errors,
 			&$file_queue,
-			&$function_queue,
+			&$pending_function_calls,
 			&$method_queue,
 			&$visited_files,
-			&$visited_functions,
 			&$visited_methods
 		): void {
 			/** @var list<array{id: int|null, text: string}> $executable */
@@ -1036,12 +1047,10 @@ final class ListedExtensionVerifier {
 					$method_queue[] = $call;
 				}
 			}
-			foreach ( self::extract_called_functions( $executable, $namespace_prefix, $imports, $function_imports, $functions ) as $fn_call ) {
-				if ( ! isset( $visited_functions[ $fn_call ] ) ) {
-					$function_queue[] = $fn_call;
-				}
+			foreach ( self::extract_called_functions( $executable, $namespace_prefix, $imports, $function_imports ) as $candidates ) {
+				$pending_function_calls[ implode( '|', $candidates ) ] = $candidates;
 			}
-			foreach ( self::extract_static_dir_requires( $executable, dirname( $source_path ) ) as $required_path ) {
+			foreach ( self::extract_static_dir_requires( $executable, dirname( $source_path ), $plugin_dir ) as $required_path ) {
 				if ( isset( $php_files[ $required_path ] ) && ! isset( $visited_files[ $required_path ] ) ) {
 					$file_queue[] = $required_path;
 				}
@@ -1056,7 +1065,20 @@ final class ListedExtensionVerifier {
 				}
 				$visited_files[ $current_path ] = true;
 
-				$tokens     = $tokens_by_path[ $current_path ] ?? self::significant_tokens( $php_files[ $current_path ] );
+				$tokens = $tokens_by_path[ $current_path ] ?? self::significant_tokens( $php_files[ $current_path ] );
+				foreach ( self::extract_function_definitions( $current_path, $tokens ) as $fqfn_lower => $function_def ) {
+					$loaded_functions[ $fqfn_lower ] = $function_def;
+				}
+
+				if ( ! $composer_autoload_files_loaded && isset( $composer_autoload_triggers[ $current_path ] ) ) {
+					$composer_autoload_files_loaded = true;
+					foreach ( self::extract_composer_autoload_files( $plugin_dir, $php_files, $composer_bytes ) as $autoload_file ) {
+						if ( isset( $php_files[ $autoload_file ] ) && ! isset( $visited_files[ $autoload_file ] ) ) {
+							$file_queue[] = $autoload_file;
+						}
+					}
+				}
+
 				$executable = self::extract_executable_tokens( $tokens, true );
 				$process_executable(
 					$current_path,
@@ -1068,14 +1090,26 @@ final class ListedExtensionVerifier {
 				);
 			}
 
-			while ( array() !== $function_queue ) {
+			foreach ( $pending_function_calls as $call_key => $candidates ) {
+				foreach ( $candidates as $candidate ) {
+					if ( isset( $loaded_functions[ $candidate ] ) ) {
+						unset( $pending_function_calls[ $call_key ] );
+						if ( ! isset( $visited_functions[ $candidate ] ) ) {
+							$function_queue[] = $candidate;
+						}
+						break;
+					}
+				}
+			}
+
+			if ( array() !== $function_queue ) {
 				$fqfn_lower = array_shift( $function_queue );
-				if ( isset( $visited_functions[ $fqfn_lower ] ) || ! isset( $functions[ $fqfn_lower ] ) ) {
+				if ( isset( $visited_functions[ $fqfn_lower ] ) || ! isset( $loaded_functions[ $fqfn_lower ] ) ) {
 					continue;
 				}
 				$visited_functions[ $fqfn_lower ] = true;
 
-				$function_def = $functions[ $fqfn_lower ];
+				$function_def = $loaded_functions[ $fqfn_lower ];
 				$process_executable(
 					$function_def['path'],
 					self::extract_executable_tokens( $function_def['tokens'], false ),
@@ -1084,9 +1118,10 @@ final class ListedExtensionVerifier {
 					$function_def['function_imports'],
 					$function_def['constants']
 				);
+				continue;
 			}
 
-			while ( array() !== $method_queue ) {
+			if ( array() !== $method_queue ) {
 				list( $fqcn_lower, $method_lower ) = array_shift( $method_queue );
 				$visit_key                         = $fqcn_lower . '::' . $method_lower;
 				if ( isset( $visited_methods[ $visit_key ] ) || ! isset( $classes[ $fqcn_lower ]['methods'][ $method_lower ] ) ) {
@@ -1177,12 +1212,12 @@ final class ListedExtensionVerifier {
 					continue;
 				}
 				$arg0_const = self::match_api_constant_tokens( $args[0] );
-				$arg1_int   = self::match_int_operand_tokens( $args[1], $constants, true );
+				$arg1_int   = self::match_int_operand_tokens( $args[1], $constants );
 				if ( null !== $arg0_const && null !== $arg1_int ) {
 					self::record_api_check( $apis, $conflicts, $arg0_const, $arg1_int );
 					continue;
 				}
-				$arg0_int   = self::match_int_operand_tokens( $args[0], $constants, true );
+				$arg0_int   = self::match_int_operand_tokens( $args[0], $constants );
 				$arg1_const = self::match_api_constant_tokens( $args[1] );
 				if ( null !== $arg0_int && null !== $arg1_const ) {
 					self::record_api_check( $apis, $conflicts, $arg1_const, $arg0_int );
@@ -1459,7 +1494,7 @@ final class ListedExtensionVerifier {
 			// Retain immediately invoked function/arrow expressions: `(function(){...})()` / `(fn()=>...)()`.
 			if ( '(' === $tokens[ $i ]['text'] && self::is_grouping_open_paren( $tokens, $i ) ) {
 				$close = self::find_matching_delimiter( $tokens, $i, '(', ')' );
-				if ( null !== $close && isset( $tokens[ $close + 1 ] ) && '(' === $tokens[ $close + 1 ]['text'] ) {
+				if ( null !== $close && isset( $tokens[ $close + 1 ] ) && '(' === $tokens[ $close + 1 ]['text'] && ! self::is_first_class_callable_parens( $tokens, $close + 1 ) ) {
 					$closure_body = self::extract_closure_body_tokens( array_slice( $tokens, $i + 1, $close - $i - 1 ) );
 					$call_close   = null !== $closure_body ? self::find_matching_delimiter( $tokens, $close + 1, '(', ')' ) : null;
 					if ( null !== $closure_body && null !== $call_close ) {
@@ -1522,30 +1557,35 @@ final class ListedExtensionVerifier {
 	/**
 	 * Extract invoked or WordPress hook-registered named functions from an executable token slice.
 	 *
-	 * @param list<array{id: int|null, text: string}>                                                                                                                               $tokens           Executable tokens.
-	 * @param array<string, string>                                                                                                                                                 $imports          Class/namespace use-import map.
-	 * @param array<string, string>                                                                                                                                                 $function_imports Function use-import map.
-	 * @param array<string, array{path: string, namespace: string, imports: array<string, string>, function_imports: array<string, string>, constants: array<string, int>, tokens: list<array{id: int|null, text: string}>}> $known_functions  Indexed named functions.
-	 * @return list<string> Lowercased FQFNs.
+	 * First-class callable expressions (`foo(...)`) are excluded unless passed directly as an
+	 * `add_action()` / `add_filter()` callback or immediately invoked (`(foo(...))()` / `foo(...)()`).
+	 *
+	 * @param list<array{id: int|null, text: string}> $tokens           Executable tokens.
+	 * @param array<string, string>                   $imports          Class/namespace use-import map.
+	 * @param array<string, string>                   $function_imports Function use-import map.
+	 * @return list<non-empty-list<string>> Ordered lowercased FQFN candidate lists.
 	 */
 	private static function extract_called_functions(
 		array $tokens,
 		string $namespace_prefix,
 		array $imports,
-		array $function_imports,
-		array $known_functions
+		array $function_imports
 	): array {
-		$calls  = array();
-		$count  = count( $tokens );
-		$record = static function ( string $fqfn ) use ( &$calls ): void {
+		$calls             = array();
+		$count             = count( $tokens );
+		$record_candidates = static function ( array $candidates ) use ( &$calls ): void {
+			/** @var non-empty-list<string> $candidates */
+			$calls[ implode( '|', $candidates ) ] = $candidates;
+		};
+		$record_single     = static function ( string $fqfn ) use ( $record_candidates ): void {
 			$normalized = strtolower( ltrim( $fqfn, '\\' ) );
 			if ( '' !== $normalized && ! str_contains( $normalized, '::' ) ) {
-				$calls[ $normalized ] = $normalized;
+				$record_candidates( array( $normalized ) );
 			}
 		};
 
 		for ( $i = 0; $i < $count; $i++ ) {
-			// Detect string and `__NAMESPACE__ . '\\fn'` callbacks registered via add_action/add_filter.
+			// Detect string, `__NAMESPACE__ . '\\fn'`, and first-class callable callbacks registered via add_action/add_filter.
 			if ( self::is_hook_registration_call( $tokens, $i ) ) {
 				$close = self::find_matching_delimiter( $tokens, $i + 1, '(', ')' );
 				if ( null !== $close ) {
@@ -1555,7 +1595,7 @@ final class ListedExtensionVerifier {
 						if ( 1 === count( $cb ) && T_CONSTANT_ENCAPSED_STRING === $cb[0]['id'] ) {
 							$callable_name = self::unquote_php_callable_string( $cb[0]['text'] );
 							if ( null !== $callable_name ) {
-								$record( $callable_name );
+								$record_single( $callable_name );
 							}
 						} elseif (
 							3 === count( $cb )
@@ -1565,7 +1605,16 @@ final class ListedExtensionVerifier {
 						) {
 							$suffix = self::unquote_php_callable_string( $cb[2]['text'] );
 							if ( null !== $suffix ) {
-								$record( $namespace_prefix . $suffix );
+								$record_single( $namespace_prefix . $suffix );
+							}
+						} elseif (
+							4 === count( $cb )
+							&& in_array( $cb[0]['id'], array( T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED, T_NAME_RELATIVE ), true )
+							&& self::is_first_class_callable_parens( $cb, 1 )
+						) {
+							$candidates = self::resolve_function_call_candidates( $cb[0], $namespace_prefix, $imports, $function_imports );
+							if ( null !== $candidates ) {
+								$record_candidates( $candidates );
 							}
 						}
 					}
@@ -1586,36 +1635,16 @@ final class ListedExtensionVerifier {
 			if ( $i >= 2 && '&' === $tokens[ $i - 1 ]['text'] && T_FUNCTION === $tokens[ $i - 2 ]['id'] ) {
 				continue;
 			}
-
-			$raw = $tok['text'];
-			if ( T_NAME_FULLY_QUALIFIED === $tok['id'] ) {
-				$record( $raw );
-				continue;
-			}
-			if ( T_NAME_RELATIVE === $tok['id'] ) {
-				$relative = substr( $raw, strlen( 'namespace\\' ) );
-				$record( '' !== $namespace_prefix ? $namespace_prefix . '\\' . $relative : $relative );
-				continue;
-			}
-			if ( T_NAME_QUALIFIED === $tok['id'] ) {
-				$first = substr( $raw, 0, (int) strpos( $raw, '\\' ) );
-				$rest  = substr( $raw, (int) strpos( $raw, '\\' ) );
-				if ( isset( $imports[ $first ] ) ) {
-					$record( $imports[ $first ] . $rest );
-				} else {
-					$record( '' !== $namespace_prefix ? $namespace_prefix . '\\' . $raw : $raw );
-				}
+			if (
+				self::is_first_class_callable_parens( $tokens, $i + 1 )
+				&& ! self::is_immediately_invoked_first_class_callable( $tokens, $i, $i + 1 )
+			) {
 				continue;
 			}
 
-			$lower = strtolower( $raw );
-			if ( isset( $function_imports[ $lower ] ) ) {
-				$record( $function_imports[ $lower ] );
-			} elseif ( '' !== $namespace_prefix ) {
-				$ns_candidate = strtolower( $namespace_prefix . '\\' . $raw );
-				$record( isset( $known_functions[ $ns_candidate ] ) ? $ns_candidate : $lower );
-			} else {
-				$record( $lower );
+			$candidates = self::resolve_function_call_candidates( $tok, $namespace_prefix, $imports, $function_imports );
+			if ( null !== $candidates ) {
+				$record_candidates( $candidates );
 			}
 		}
 
@@ -1623,10 +1652,65 @@ final class ListedExtensionVerifier {
 	}
 
 	/**
+	 * Resolve a function-name token into ordered lowercased FQFN lookup candidates.
+	 *
+	 * @param array{id: int|null, text: string} $token            Function-name token.
+	 * @param array<string, string>             $imports          Class/namespace use-import map.
+	 * @param array<string, string>             $function_imports Function use-import map.
+	 * @return non-empty-list<string>|null
+	 */
+	private static function resolve_function_call_candidates(
+		array $token,
+		string $namespace_prefix,
+		array $imports,
+		array $function_imports
+	): ?array {
+		$raw = $token['text'];
+		if ( T_NAME_FULLY_QUALIFIED === $token['id'] ) {
+			$normalized = strtolower( ltrim( $raw, '\\' ) );
+			return '' !== $normalized ? array( $normalized ) : null;
+		}
+		if ( T_NAME_RELATIVE === $token['id'] ) {
+			$relative   = substr( $raw, strlen( 'namespace\\' ) );
+			$fqfn       = '' !== $namespace_prefix ? $namespace_prefix . '\\' . $relative : $relative;
+			$normalized = strtolower( ltrim( $fqfn, '\\' ) );
+			return '' !== $normalized ? array( $normalized ) : null;
+		}
+		if ( T_NAME_QUALIFIED === $token['id'] ) {
+			$first      = substr( $raw, 0, (int) strpos( $raw, '\\' ) );
+			$rest       = substr( $raw, (int) strpos( $raw, '\\' ) );
+			$fqfn       = isset( $imports[ $first ] )
+				? $imports[ $first ] . $rest
+				: ( '' !== $namespace_prefix ? $namespace_prefix . '\\' . $raw : $raw );
+			$normalized = strtolower( ltrim( $fqfn, '\\' ) );
+			return '' !== $normalized ? array( $normalized ) : null;
+		}
+		if ( T_STRING !== $token['id'] ) {
+			return null;
+		}
+
+		$lower = strtolower( $raw );
+		if ( '' === $lower ) {
+			return null;
+		}
+		if ( isset( $function_imports[ $lower ] ) ) {
+			return array( $function_imports[ $lower ] );
+		}
+		if ( '' !== $namespace_prefix ) {
+			return array( strtolower( $namespace_prefix . '\\' . $raw ), $lower );
+		}
+
+		return array( $lower );
+	}
+
+	/**
 	 * Extract invoked or hook-registered class methods from a token slice (top-level or intra-class).
 	 *
-	 * @param list<array{id: int|null, text: string}> $tokens           Significant tokens.
-	 * @param array<string, string>                   $imports          Use-import alias map.
+	 * First-class callable expressions (`Cls::bar(...)`, `$obj->bar(...)`) are excluded unless
+	 * passed directly as an `add_action()` / `add_filter()` callback or immediately invoked.
+	 *
+	 * @param list<array{id: int|null, text: string}> $tokens  Significant tokens.
+	 * @param array<string, string>                   $imports Use-import alias map.
 	 * @return list<array{0: string, 1: string}> Pairs of `[lowercased_fqcn, lowercased_method]`.
 	 */
 	private static function extract_called_methods(
@@ -1645,6 +1729,60 @@ final class ListedExtensionVerifier {
 
 		for ( $i = 0; $i < $count; $i++ ) {
 			$tok = $tokens[ $i ];
+
+			// Detect first-class callable method callbacks passed directly to add_action/add_filter.
+			if ( self::is_hook_registration_call( $tokens, $i ) ) {
+				$close = self::find_matching_delimiter( $tokens, $i + 1, '(', ')' );
+				if ( null !== $close ) {
+					$args = self::split_top_level_arguments( array_slice( $tokens, $i + 2, $close - $i - 2 ) );
+					if ( isset( $args[1] ) ) {
+						$cb       = self::unwrap_parenthesized_tokens( $args[1] );
+						$cb_count = count( $cb );
+						if (
+							6 === $cb_count
+							&& self::is_class_reference_token( $cb[0] )
+							&& T_DOUBLE_COLON === $cb[1]['id']
+							&& T_STRING === $cb[2]['id']
+							&& self::is_first_class_callable_parens( $cb, 3 )
+						) {
+							$fqcn = self::resolve_class_fqcn( $cb[0]['text'], $namespace_prefix, $imports, $self_fqcn, $self_short );
+							if ( null !== $fqcn ) {
+								$record( $fqcn, strtolower( $cb[2]['text'] ) );
+							}
+						} elseif (
+							6 === $cb_count
+							&& T_VARIABLE === $cb[0]['id']
+							&& isset( $instance_vars[ $cb[0]['text'] ] )
+							&& in_array( $cb[1]['id'], array( T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR ), true )
+							&& T_STRING === $cb[2]['id']
+							&& self::is_first_class_callable_parens( $cb, 3 )
+						) {
+							$record( $instance_vars[ $cb[0]['text'] ], strtolower( $cb[2]['text'] ) );
+						} elseif (
+							$cb_count >= 7
+							&& in_array( $cb[ $cb_count - 5 ]['id'], array( T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR ), true )
+							&& T_STRING === $cb[ $cb_count - 4 ]['id']
+							&& self::is_first_class_callable_parens( $cb, $cb_count - 3 )
+						) {
+							$receiver = self::unwrap_parenthesized_tokens( array_slice( $cb, 0, $cb_count - 5 ) );
+							if (
+								count( $receiver ) >= 2
+								&& T_NEW === $receiver[0]['id']
+								&& self::is_class_reference_token( $receiver[1] )
+							) {
+								$receiver_valid = 2 === count( $receiver )
+									|| ( '(' === $receiver[2]['text'] && self::find_matching_delimiter( $receiver, 2, '(', ')' ) === count( $receiver ) - 1 );
+								if ( $receiver_valid ) {
+									$fqcn = self::resolve_class_fqcn( $receiver[1]['text'], $namespace_prefix, $imports, $self_fqcn, $self_short );
+									if ( null !== $fqcn ) {
+										$record( $fqcn, strtolower( $cb[ $cb_count - 4 ]['text'] ) );
+									}
+								}
+							}
+						}
+					}
+				}
+			}
 
 			// Track object instantiations assigned to local variables.
 			if (
@@ -1666,17 +1804,32 @@ final class ListedExtensionVerifier {
 				$fqcn = self::resolve_class_fqcn( $tokens[ $i + 1 ]['text'], $namespace_prefix, $imports, $self_fqcn, $self_short );
 				if ( null !== $fqcn ) {
 					$record( $fqcn, '__construct' );
-					$cursor = $i + 2;
+					$expr_start = $i;
+					$cursor     = $i + 2;
 					if ( isset( $tokens[ $cursor ] ) && '(' === $tokens[ $cursor ]['text'] ) {
 						$close_paren = self::find_matching_delimiter( $tokens, $cursor, '(', ')' );
 						if ( null !== $close_paren ) {
 							$cursor = $close_paren + 1;
 						}
 					}
-					if ( isset( $tokens[ $cursor ] ) && ')' === $tokens[ $cursor ]['text'] ) {
+					while ( isset( $tokens[ $cursor ] ) && ')' === $tokens[ $cursor ]['text'] ) {
+						$matched_open = self::find_matching_open_delimiter( $tokens, $cursor, '(', ')' );
+						if ( null === $matched_open || $matched_open >= $expr_start ) {
+							break;
+						}
+						$expr_start = $matched_open;
 						++$cursor;
 					}
-					if ( isset( $tokens[ $cursor + 1 ] ) && T_OBJECT_OPERATOR === $tokens[ $cursor ]['id'] && T_STRING === $tokens[ $cursor + 1 ]['id'] ) {
+					if (
+						isset( $tokens[ $cursor + 2 ] )
+						&& in_array( $tokens[ $cursor ]['id'], array( T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR ), true )
+						&& T_STRING === $tokens[ $cursor + 1 ]['id']
+						&& '(' === $tokens[ $cursor + 2 ]['text']
+						&& (
+							! self::is_first_class_callable_parens( $tokens, $cursor + 2 )
+							|| self::is_immediately_invoked_first_class_callable( $tokens, $expr_start, $cursor + 2 )
+						)
+					) {
 						$record( $fqcn, strtolower( $tokens[ $cursor + 1 ]['text'] ) );
 					}
 				}
@@ -1686,7 +1839,14 @@ final class ListedExtensionVerifier {
 			if ( self::is_class_reference_token( $tok ) && isset( $tokens[ $i + 3 ] ) && T_DOUBLE_COLON === $tokens[ $i + 1 ]['id'] ) {
 				$fqcn = self::resolve_class_fqcn( $tok['text'], $namespace_prefix, $imports, $self_fqcn, $self_short );
 				if ( null !== $fqcn ) {
-					if ( T_STRING === $tokens[ $i + 2 ]['id'] && '(' === $tokens[ $i + 3 ]['text'] ) {
+					if (
+						T_STRING === $tokens[ $i + 2 ]['id']
+						&& '(' === $tokens[ $i + 3 ]['text']
+						&& (
+							! self::is_first_class_callable_parens( $tokens, $i + 3 )
+							|| self::is_immediately_invoked_first_class_callable( $tokens, $i, $i + 3 )
+						)
+					) {
 						$record( $fqcn, strtolower( $tokens[ $i + 2 ]['text'] ) );
 					} elseif (
 						T_CLASS === $tokens[ $i + 2 ]['id']
@@ -1719,7 +1879,16 @@ final class ListedExtensionVerifier {
 			// Detect instance method calls and instance callable pairs for tracked variables.
 			if ( T_VARIABLE === $tok['id'] && isset( $instance_vars[ $tok['text'] ], $tokens[ $i + 2 ] ) ) {
 				$target_fqcn = $instance_vars[ $tok['text'] ];
-				if ( T_OBJECT_OPERATOR === $tokens[ $i + 1 ]['id'] && T_STRING === $tokens[ $i + 2 ]['id'] ) {
+				if (
+					in_array( $tokens[ $i + 1 ]['id'], array( T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR ), true )
+					&& T_STRING === $tokens[ $i + 2 ]['id']
+					&& isset( $tokens[ $i + 3 ] )
+					&& '(' === $tokens[ $i + 3 ]['text']
+					&& (
+						! self::is_first_class_callable_parens( $tokens, $i + 3 )
+						|| self::is_immediately_invoked_first_class_callable( $tokens, $i, $i + 3 )
+					)
+				) {
 					$record( $target_fqcn, strtolower( $tokens[ $i + 2 ]['text'] ) );
 				} elseif ( ',' === $tokens[ $i + 1 ]['text'] && T_CONSTANT_ENCAPSED_STRING === $tokens[ $i + 2 ]['id'] ) {
 					$method = self::unquote_php_string( $tokens[ $i + 2 ]['text'] );
@@ -1734,11 +1903,12 @@ final class ListedExtensionVerifier {
 	}
 
 	/**
-	 * @param list<array{id: int|null, text: string}> $tokens   Top-level tokens.
-	 * @param string                                  $base_dir Archive directory containing the file.
+	 * @param list<array{id: int|null, text: string}> $tokens     Top-level or executable tokens.
+	 * @param string                                  $base_dir   Archive directory containing the file.
+	 * @param string                                  $plugin_dir Archive root plugin directory.
 	 * @return list<string>
 	 */
-	private static function extract_static_dir_requires( array $tokens, string $base_dir ): array {
+	private static function extract_static_dir_requires( array $tokens, string $base_dir, string $plugin_dir ): array {
 		$paths = array();
 		$count = count( $tokens );
 		for ( $i = 0; $i < $count; $i++ ) {
@@ -1749,15 +1919,136 @@ final class ListedExtensionVerifier {
 			if ( isset( $tokens[ $cursor ] ) && '(' === $tokens[ $cursor ]['text'] ) {
 				++$cursor;
 			}
-			if ( isset( $tokens[ $cursor + 2 ] ) && T_DIR === $tokens[ $cursor ]['id'] && '.' === $tokens[ $cursor + 1 ]['text'] && T_CONSTANT_ENCAPSED_STRING === $tokens[ $cursor + 2 ]['id'] ) {
-				$relative = self::unquote_php_string( $tokens[ $cursor + 2 ]['text'] );
-				if ( null !== $relative && str_starts_with( $relative, '/' ) ) {
-					$paths[] = $base_dir . $relative;
+			$root = null;
+			if ( isset( $tokens[ $cursor ] ) && T_DIR === $tokens[ $cursor ]['id'] ) {
+				$root = $base_dir;
+				++$cursor;
+			} elseif (
+				isset( $tokens[ $cursor + 3 ] )
+				&& self::is_global_function_token( $tokens[ $cursor ], 'dirname' )
+				&& '(' === $tokens[ $cursor + 1 ]['text']
+				&& T_FILE === $tokens[ $cursor + 2 ]['id']
+				&& ')' === $tokens[ $cursor + 3 ]['text']
+			) {
+				$root    = $base_dir;
+				$cursor += 4;
+			}
+			if ( null === $root ) {
+				continue;
+			}
+
+			$relative = '';
+			while ( isset( $tokens[ $cursor + 1 ] ) && '.' === $tokens[ $cursor ]['text'] && T_CONSTANT_ENCAPSED_STRING === $tokens[ $cursor + 1 ]['id'] ) {
+				$piece = self::unquote_php_string( $tokens[ $cursor + 1 ]['text'] );
+				if ( null === $piece ) {
+					$relative = '';
+					break;
+				}
+				$relative .= $piece;
+				$cursor   += 2;
+			}
+			if ( '' !== $relative && str_starts_with( $relative, '/' ) ) {
+				$resolved = self::resolve_archive_path( $root, $relative, $plugin_dir );
+				if ( null !== $resolved ) {
+					$paths[] = $resolved;
 				}
 			}
 		}
 
 		return $paths;
+	}
+
+	/**
+	 * Extract PHP file paths registered via Composer `autoload.files` or `vendor/composer/autoload_files.php`.
+	 *
+	 * @param array<string, string> $php_files      Normalized archive path => PHP source bytes.
+	 * @param string|null           $composer_bytes Shipped composer.json bytes, if present.
+	 * @return list<string>
+	 */
+	private static function extract_composer_autoload_files( string $plugin_dir, array $php_files, ?string $composer_bytes ): array {
+		$paths               = array();
+		$autoload_files_path = $plugin_dir . '/vendor/composer/autoload_files.php';
+		if ( isset( $php_files[ $autoload_files_path ] ) ) {
+			$tokens = self::significant_tokens( $php_files[ $autoload_files_path ] );
+			$count  = count( $tokens );
+			$roots  = array(
+				'$baseDir'   => $plugin_dir,
+				'$vendorDir' => $plugin_dir . '/vendor',
+			);
+			for ( $i = 0; $i < $count; $i++ ) {
+				$root = null;
+				if ( T_VARIABLE === $tokens[ $i ]['id'] && isset( $roots[ $tokens[ $i ]['text'] ] ) ) {
+					$root = $roots[ $tokens[ $i ]['text'] ];
+				} elseif ( T_DIR === $tokens[ $i ]['id'] ) {
+					$root = $plugin_dir . '/vendor/composer';
+				}
+				if ( null === $root ) {
+					continue;
+				}
+				$cursor   = $i + 1;
+				$relative = '';
+				while ( isset( $tokens[ $cursor + 1 ] ) && '.' === $tokens[ $cursor ]['text'] && T_CONSTANT_ENCAPSED_STRING === $tokens[ $cursor + 1 ]['id'] ) {
+					$piece = self::unquote_php_string( $tokens[ $cursor + 1 ]['text'] );
+					if ( null === $piece ) {
+						$relative = '';
+						break;
+					}
+					$relative .= $piece;
+					$cursor   += 2;
+				}
+				if ( '' !== $relative && str_starts_with( $relative, '/' ) ) {
+					$resolved = self::resolve_archive_path( $root, $relative, $plugin_dir );
+					if ( null !== $resolved ) {
+						$paths[ $resolved ] = $resolved;
+					}
+				}
+			}
+		}
+
+		if ( null !== $composer_bytes ) {
+			try {
+				$decoded = json_decode( $composer_bytes, true, 512, JSON_THROW_ON_ERROR );
+			} catch ( JsonException ) {
+				$decoded = null;
+			}
+			if ( is_array( $decoded ) && isset( $decoded['autoload']['files'] ) && is_array( $decoded['autoload']['files'] ) ) {
+				foreach ( $decoded['autoload']['files'] as $relative ) {
+					if ( ! is_string( $relative ) || '' === trim( $relative ) ) {
+						continue;
+					}
+					$resolved = self::resolve_archive_path( $plugin_dir, '/' . ltrim( $relative, '/' ), $plugin_dir );
+					if ( null !== $resolved ) {
+						$paths[ $resolved ] = $resolved;
+					}
+				}
+			}
+		}
+
+		return array_values( $paths );
+	}
+
+	/**
+	 * Normalize a static archive-relative require path while enforcing confinement inside `$plugin_dir`.
+	 */
+	private static function resolve_archive_path( string $base_dir, string $relative, string $plugin_dir ): ?string {
+		$combined = rtrim( $base_dir, '/' ) . '/' . ltrim( $relative, '/' );
+		$stack    = array();
+		foreach ( explode( '/', $combined ) as $segment ) {
+			if ( '' === $segment || '.' === $segment ) {
+				continue;
+			}
+			if ( '..' === $segment ) {
+				if ( array() === $stack ) {
+					return null;
+				}
+				array_pop( $stack );
+				continue;
+			}
+			$stack[] = $segment;
+		}
+		$normalized = implode( '/', $stack );
+
+		return str_starts_with( $normalized, $plugin_dir . '/' ) ? $normalized : null;
 	}
 
 	/**
@@ -2390,11 +2681,54 @@ final class ListedExtensionVerifier {
 		if ( ! isset( $tokens[ $index ], $tokens[ $index + 1 ] ) || '(' !== $tokens[ $index + 1 ]['text'] ) {
 			return false;
 		}
+		if ( self::is_first_class_callable_parens( $tokens, $index + 1 ) ) {
+			return false;
+		}
 		if ( ! self::is_global_function_token( $tokens[ $index ], 'add_action' ) && ! self::is_global_function_token( $tokens[ $index ], 'add_filter' ) ) {
 			return false;
 		}
 
 		return 0 === $index || ! in_array( $tokens[ $index - 1 ]['id'], array( T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_FUNCTION ), true );
+	}
+
+	/**
+	 * Return true when `(` at `$open_index` begins PHP's first-class callable syntax `(...)`.
+	 *
+	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
+	 */
+	private static function is_first_class_callable_parens( array $tokens, int $open_index ): bool {
+		return isset( $tokens[ $open_index ], $tokens[ $open_index + 1 ], $tokens[ $open_index + 2 ] )
+			&& '(' === $tokens[ $open_index ]['text']
+			&& T_ELLIPSIS === $tokens[ $open_index + 1 ]['id']
+			&& ')' === $tokens[ $open_index + 2 ]['text'];
+	}
+
+	/**
+	 * Return true when a first-class callable expression spanning `$expr_start .. ($fcc_open + 2)`
+	 * is immediately invoked via `(...)()` or `((...))()`.
+	 *
+	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
+	 */
+	private static function is_immediately_invoked_first_class_callable( array $tokens, int $expr_start, int $fcc_open ): bool {
+		if ( ! self::is_first_class_callable_parens( $tokens, $fcc_open ) ) {
+			return false;
+		}
+		$left  = $expr_start;
+		$right = $fcc_open + 2;
+		while (
+			$left > 0
+			&& '(' === $tokens[ $left - 1 ]['text']
+			&& self::is_grouping_open_paren( $tokens, $left - 1 )
+			&& isset( $tokens[ $right + 1 ] )
+			&& ')' === $tokens[ $right + 1 ]['text']
+		) {
+			--$left;
+			++$right;
+		}
+
+		return isset( $tokens[ $right + 1 ] )
+			&& '(' === $tokens[ $right + 1 ]['text']
+			&& ! self::is_first_class_callable_parens( $tokens, $right + 1 );
 	}
 
 	/**
@@ -2847,7 +3181,11 @@ final class ListedExtensionVerifier {
 		}
 		if (
 			isset( $tokens[ $start + 1 ] )
-			&& ( '(' === $tokens[ $start + 1 ]['text'] || in_array( $tokens[ $start + 1 ]['id'], array( T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR ), true ) )
+			&& (
+				'(' === $tokens[ $start + 1 ]['text']
+				|| in_array( $tokens[ $start + 1 ]['id'], array( T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_POW ), true )
+				|| in_array( $tokens[ $start + 1 ]['text'], array( '+', '-', '*', '/', '%', '.' ), true )
+			)
 		) {
 			return null;
 		}
@@ -2921,14 +3259,13 @@ final class ListedExtensionVerifier {
 	}
 
 	/**
-	 * Match a positive integer literal, `self::CONST`, or (for `version_compare`) numeric string literal
-	 * inside a normalized operand slice after unwrapping arbitrary balanced parentheses.
+	 * Match a positive integer literal, `self::CONST`, or quoted non-negative integer string literal
+	 * inside a normalized operand slice after unwrapping arbitrary balanced parentheses and scalar casts.
 	 *
-	 * @param list<array{id: int|null, text: string}> $slice                Operand tokens.
-	 * @param array<string, int>                      $constants            Local integer constants.
-	 * @param bool                                    $allow_numeric_string Allow positive integer string literals (e.g. `'14'`).
+	 * @param list<array{id: int|null, text: string}> $slice     Operand tokens.
+	 * @param array<string, int>                      $constants Local integer constants.
 	 */
-	private static function match_int_operand_tokens( array $slice, array $constants, bool $allow_numeric_string = false ): ?int {
+	private static function match_int_operand_tokens( array $slice, array $constants ): ?int {
 		$slice = self::normalize_operand_tokens( $slice );
 		$count = count( $slice );
 		if ( 1 === $count ) {
@@ -2936,9 +3273,9 @@ final class ListedExtensionVerifier {
 				$value = (int) $slice[0]['text'];
 				return $value > 0 ? $value : null;
 			}
-			if ( $allow_numeric_string && T_CONSTANT_ENCAPSED_STRING === $slice[0]['id'] ) {
+			if ( T_CONSTANT_ENCAPSED_STRING === $slice[0]['id'] ) {
 				$raw = self::unquote_php_string( $slice[0]['text'] );
-				return null !== $raw && 1 === preg_match( '/\A[1-9][0-9]*\z/D', $raw ) ? (int) $raw : null;
+				return null !== $raw && 1 === preg_match( self::NUMERIC_ID_PATTERN, $raw ) ? (int) $raw : null;
 			}
 			return null;
 		}

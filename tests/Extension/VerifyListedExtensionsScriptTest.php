@@ -185,10 +185,13 @@ final class VerifyListedExtensionsScriptTest extends TestCase {
 			array(
 				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
 					. "\nrequire_once __DIR__ . '/includes/bootstrap.php';\n"
+					. "require_once __DIR__ . '/vendor/autoload.php';\n"
 					. "ran_example_boot();\n"
-					. "add_action( 'plugins_loaded', 'RAN\\\\Example\\\\check_addon_api' );\n"
-					. "(static function (): void {\n\t\\RAN\\Example\\check_portability_api();\n})();\n"
+					. "add_action( 'plugins_loaded', \\RAN\\Example\\check_addon_api(...) );\n"
+					. "(static function (): void {\n\t(\\RAN\\Example\\check_portability_api(...))();\n})();\n"
 					. "add_filter( 'ran_example_ready', static fn( bool \$ok ): bool => \$ok && 3 === RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION );\n",
+				'ran-booster-example/vendor/autoload.php' => "<?php\nrequire_once __DIR__ . '/composer/autoload_files.php';\n",
+				'ran-booster-example/vendor/composer/autoload_files.php' => "<?php\n\$vendorDir = dirname( __DIR__ );\n\$baseDir = dirname( \$vendorDir );\nreturn array(\n\t'abc123' => \$baseDir . '/includes/namespaced.php',\n);\n",
 				'ran-booster-example/includes/bootstrap.php' => "<?php\nfunction ran_example_boot(): void {\n\tif ( 15 !== RAN_BOOSTER_PROVIDER_API_VERSION ) {\n\t\treturn;\n\t}\n}\n",
 				'ran-booster-example/includes/namespaced.php' => "<?php\nnamespace RAN\\Example;\nfunction check_addon_api(): bool {\n\treturn 17 === \\RAN_BOOSTER_ADDON_API_VERSION;\n}\nfunction check_portability_api(): bool {\n\treturn 5 === \\constant( 'RAN_BOOSTER_PORTABILITY_API_VERSION' );\n}\n",
 			)
@@ -216,12 +219,77 @@ final class VerifyListedExtensionsScriptTest extends TestCase {
 		self::assertStringContainsString( 'PASS ran-booster-example 0.1.0-beta.1', $result['stdout'] );
 	}
 
+	public function test_manifest_free_zip_hook_callback_in_unreferenced_file_fails_closed(): void {
+		$dir = $this->create_temp_dir();
+		$zip = $this->build_zip(
+			$dir . '/ran-booster-example.zip',
+			array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+					. "\nadd_action( 'plugins_loaded', 'RAN\\\\Example\\\\check_provider_api' );\n",
+				'ran-booster-example/includes/never-loaded.php' => "<?php\nnamespace RAN\\Example;\nfunction check_provider_api(): bool {\n\treturn 15 === \\RAN_BOOSTER_PROVIDER_API_VERSION;\n}\n",
+			)
+		);
+
+		$result = $this->run_script(
+			$dir,
+			array( $this->declaration( $zip, array( 'RAN_BOOSTER_PROVIDER_API_VERSION' => 15 ) ) ),
+			array(),
+			array( 'ran-booster-example' => $zip ),
+			'1.0.0-beta.55'
+		);
+
+		self::assertSame( 1, $result['exit'] );
+		self::assertStringContainsString( 'declares no authoritative Booster API requirements', $result['stderr'] );
+		self::assertStringContainsString( 'uncalled/unreachable PHP checks', $result['stderr'] );
+	}
+
+	public function test_manifest_free_zip_uninvoked_first_class_callable_fails_closed(): void {
+		$cases = array(
+			'bare_function_fcc'     => array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+					. "\nfunction guard(): bool {\n\treturn 15 === RAN_BOOSTER_PROVIDER_API_VERSION;\n}\nguard(...);\n",
+			),
+			'assigned_function_fcc' => array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+					. "\nfunction guard(): bool {\n\treturn 15 === RAN_BOOSTER_PROVIDER_API_VERSION;\n}\n\$fn = guard(...);\n",
+			),
+			'static_method_fcc'     => array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+					. "\n\$fn = \\RAN\\Example\\Plugin::guard(...);\n",
+				'ran-booster-example/src/Plugin.php' => "<?php\nnamespace RAN\\Example;\nfinal class Plugin {\n\tpublic static function guard(): bool {\n\t\treturn 15 === \\RAN_BOOSTER_PROVIDER_API_VERSION;\n\t}\n}\n",
+			),
+			'instance_method_fcc'   => array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+					. "\n\$plugin = new \\RAN\\Example\\Plugin();\n\$fn = \$plugin->guard(...);\n",
+				'ran-booster-example/src/Plugin.php' => "<?php\nnamespace RAN\\Example;\nfinal class Plugin {\n\tpublic function guard(): bool {\n\t\treturn 15 === \\RAN_BOOSTER_PROVIDER_API_VERSION;\n\t}\n}\n",
+			),
+		);
+
+		foreach ( $cases as $case_name => $files ) {
+			$dir    = $this->create_temp_dir();
+			$zip    = $this->build_zip( $dir . '/ran-booster-example.zip', $files );
+			$result = $this->run_script(
+				$dir,
+				array( $this->declaration( $zip, array( 'RAN_BOOSTER_PROVIDER_API_VERSION' => 15 ) ) ),
+				array(),
+				array( 'ran-booster-example' => $zip ),
+				'1.0.0-beta.55'
+			);
+
+			self::assertSame( 1, $result['exit'], "Expected {$case_name} to fail closed." );
+			self::assertStringContainsString( 'declares no authoritative Booster API requirements', $result['stderr'], $case_name );
+			self::assertStringContainsString( 'uncalled/unreachable PHP checks', $result['stderr'], $case_name );
+		}
+	}
+
 	public function test_parenthesized_php_guards_and_version_compare_mismatches_fail_closed(): void {
 		$cases = array(
-			'parenthesized_constant_not_identical' => "if ( (\\constant('RAN_BOOSTER_PROVIDER_API_VERSION')) !== 14 ) { return; }",
-			'double_parenthesized_both_sides'      => "if ( ((\\constant('RAN_BOOSTER_PROVIDER_API_VERSION'))) === (14) ) { return; }",
-			'parenthesized_less_than'              => 'if ( (RAN_BOOSTER_PROVIDER_API_VERSION) < 14 ) { return; }',
-			'version_compare_parenthesized'        => "if ( version_compare( (\\constant('RAN_BOOSTER_PROVIDER_API_VERSION')), ('14'), '<' ) ) { return; }",
+			'parenthesized_constant_not_identical'   => "if ( (\\constant('RAN_BOOSTER_PROVIDER_API_VERSION')) !== 14 ) { return; }",
+			'double_parenthesized_both_sides'        => "if ( ((\\constant('RAN_BOOSTER_PROVIDER_API_VERSION'))) === (14) ) { return; }",
+			'parenthesized_less_than'                => 'if ( (RAN_BOOSTER_PROVIDER_API_VERSION) < 14 ) { return; }',
+			'version_compare_parenthesized'          => "if ( version_compare( (\\constant('RAN_BOOSTER_PROVIDER_API_VERSION')), ('14'), '<' ) ) { return; }",
+			'string_cast_and_numeric_string_literal' => "if ( (string) ((\\constant('RAN_BOOSTER_PROVIDER_API_VERSION'))) !== ('14') ) { return; }",
+			'symmetric_numeric_string_and_cast'      => "if ( (\"14\") !== (string) ((\\constant('RAN_BOOSTER_PROVIDER_API_VERSION'))) ) { return; }",
 		);
 
 		foreach ( $cases as $case_name => $guard_expression ) {

@@ -921,6 +921,94 @@ final class WebhookReadinessTest extends TestCase {
 		}
 	}
 
+	public function test_constant_backed_credential_remains_eligible_when_storage_is_ready(): void {
+		$previous_caps = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		$credentials   = array(
+			SecretsFile::CONSTANT_PROFILE => array(
+				'id'        => SecretsFile::CONSTANT_PROFILE,
+				'label'     => 'Config token',
+				'kind'      => 'fine_grained',
+				'source'    => 'constant',
+				'immutable' => true,
+			),
+			'cred_file_one'               => array(
+				'id'        => 'cred_file_one',
+				'label'     => 'Saved token',
+				'kind'      => 'fine_grained',
+				'source'    => 'file',
+				'immutable' => false,
+			),
+			'cred_config'                 => array(
+				'id'        => 'cred_config',
+				'label'     => 'Non-constant immutable token',
+				'kind'      => 'fine_grained',
+				'source'    => 'config',
+				'immutable' => true,
+			),
+		);
+		try {
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options'   => true,
+				'activate_plugins' => true,
+			);
+
+			$ready = $this->readiness(
+				array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', SecretsFile::CONSTANT_PROFILE ) ),
+				credentials: $credentials
+			);
+			self::assertSame( WebhookReadiness::STORAGE_READY, $ready->storage_state( 'gh' ) );
+			self::assertSame(
+				array( SecretsFile::CONSTANT_PROFILE, 'cred_file_one' ),
+				array_column( $ready->credential_choices( 'gh' ), 'id' )
+			);
+			self::assertTrue( $ready->credential_profile_available( 'gh', SecretsFile::CONSTANT_PROFILE ) );
+			self::assertTrue( $ready->credential_profile_available( 'gh', 'cred_file_one' ) );
+			self::assertFalse( $ready->credential_profile_available( 'gh', 'cred_config' ) );
+
+			$target = $ready->target( 'gh', '101' );
+			self::assertIsArray( $target );
+			self::assertSame( SecretsFile::CONSTANT_PROFILE, $target['preselected_credential_id'] );
+
+			// Without CredentialAuthority::held(), constant and file credentials remain hidden.
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options'   => true,
+				'activate_plugins' => false,
+			);
+			self::assertSame( array(), $ready->credential_choices( 'gh' ) );
+			$unauthorized_target = $ready->target( 'gh', '101' );
+			self::assertIsArray( $unauthorized_target );
+			self::assertNull( $unauthorized_target['preselected_credential_id'] );
+
+			// State 2 and State 3 still reject the constant-backed credential.
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options'   => true,
+				'activate_plugins' => true,
+			);
+			$not_configured                           = $this->readiness(
+				array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', SecretsFile::CONSTANT_PROFILE ) ),
+				credentials: $credentials,
+				storage_failure: new SecretsStorageUnavailable( 'Not configured.', SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED ),
+				provisioning_status: SecretsStorageProvisioningResult::manual_required( 'location_unavailable', 'Manual setup required.' )
+			);
+			self::assertFalse( $not_configured->credential_profile_available( 'gh', SecretsFile::CONSTANT_PROFILE ) );
+			self::assertSame( array(), $not_configured->credential_choices( 'gh' ) );
+
+			$unavailable = $this->readiness(
+				array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', SecretsFile::CONSTANT_PROFILE ) ),
+				credentials: $credentials,
+				storage_failure: new SecretsStorageUnavailable( 'Key missing.', SecretsStorageUnavailable::REASON_KEY_MISSING )
+			);
+			self::assertFalse( $unavailable->credential_profile_available( 'gh', SecretsFile::CONSTANT_PROFILE ) );
+			self::assertSame( array(), $unavailable->credential_choices( 'gh' ) );
+		} finally {
+			if ( null === $previous_caps ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $previous_caps;
+			}
+		}
+	}
+
 	/**
 	 * @param list<Package>                       $plugins
 	 * @param list<Package>                       $themes

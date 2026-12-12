@@ -614,6 +614,54 @@ final class WebhookDisplayModelTest extends TestCase {
 			self::assertStringContainsString( 'secure credential storage is unavailable', $panel_three['operations'][0]['disabled_reason'] );
 			self::assertNull( $panel_three['management_credential_id'] );
 			self::assertNull( $panel_three['interaction_request'] );
+
+			// Direct cleanup view rendering keeps the disabled Remove reason visible and referenced via aria-describedby in all three states without duplicate IDs.
+			foreach (
+				array(
+					'state_1' => array( $panel_one, 'Secure credential storage is not set up yet.' ),
+					'state_2' => array( $panel_two, 'Secure credential storage is not set up yet.' ),
+					'state_3' => array( $panel_three, 'secure credential storage is unavailable' ),
+				) as $state_label => list( $panel_model, $expected_reason )
+			) {
+				$html     = $this->render_cleanup_panel_view( $panel_model );
+				$document = new \DOMDocument();
+				$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+				$xpath = new \DOMXPath( $document );
+
+				$id_nodes = $xpath->query( '//*[@id]' );
+				self::assertInstanceOf( \DOMNodeList::class, $id_nodes, $state_label );
+				$seen_ids = array();
+				foreach ( $id_nodes as $node ) {
+					if ( $node instanceof \DOMElement ) {
+						$id = $node->getAttribute( 'id' );
+						self::assertArrayNotHasKey( $id, $seen_ids, $state_label . ': duplicate id ' . $id );
+						$seen_ids[ $id ] = true;
+					}
+				}
+
+				$buttons = $xpath->query( '//button[normalize-space(.)="Remove"]' );
+				self::assertInstanceOf( \DOMNodeList::class, $buttons, $state_label );
+				self::assertSame( 1, $buttons->length, $state_label );
+				$remove = $buttons->item( 0 );
+				self::assertInstanceOf( \DOMElement::class, $remove, $state_label );
+				self::assertTrue( $remove->hasAttribute( 'disabled' ), $state_label );
+				self::assertSame( 'true', $remove->getAttribute( 'aria-disabled' ), $state_label );
+				$described = preg_split( '/\s+/', trim( $remove->getAttribute( 'aria-describedby' ) ) );
+				self::assertContains( 'repository-webhook-management-disabled-reason-remove', is_array( $described ) ? $described : array(), $state_label );
+
+				$reason_nodes = $xpath->query( '//*[@id="repository-webhook-management-disabled-reason-remove"]' );
+				self::assertInstanceOf( \DOMNodeList::class, $reason_nodes, $state_label );
+				self::assertSame( 1, $reason_nodes->length, $state_label );
+				$reason_node = $reason_nodes->item( 0 );
+				self::assertInstanceOf( \DOMElement::class, $reason_node, $state_label );
+				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM exposes this platform-owned property.
+				self::assertSame( 'p', strtolower( $reason_node->tagName ), $state_label );
+				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM exposes this platform-owned property.
+				self::assertStringContainsString( $expected_reason, (string) $reason_node->textContent, $state_label );
+				$classes = preg_split( '/\s+/', trim( $reason_node->getAttribute( 'class' ) ) );
+				self::assertNotContains( 'screen-reader-text', is_array( $classes ) ? $classes : array(), $state_label );
+				self::assertFalse( $reason_node->hasAttribute( 'hidden' ), $state_label );
+			}
 		} finally {
 			if ( null === $previous_file_mods ) {
 				unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
@@ -631,6 +679,25 @@ final class WebhookDisplayModelTest extends TestCase {
 				$GLOBALS['ran_booster_test_capabilities'] = $previous_caps;
 			}
 		}
+	}
+
+	/**
+	 * Render the fixed Core cleanup view for one cleanup_panel() display model.
+	 *
+	 * @param array<string, mixed> $model
+	 */
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Caller-bound view variable read by views/panel.php.
+	private function render_cleanup_panel_view( array $model ): string {
+		$panel_part             = 'cleanup';
+		$form_attributes        = '';
+		$site_notice_id         = '';
+		$manual_setup_available = false;
+		$manual_disabled_reason = '';
+		$credential_error       = '';
+		ob_start();
+		require dirname( __DIR__, 4 ) . '/RAN/Admin/WebhookManagement/views/panel.php';
+
+		return (string) ob_get_clean();
 	}
 
 	/**

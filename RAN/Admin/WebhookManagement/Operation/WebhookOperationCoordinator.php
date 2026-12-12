@@ -532,6 +532,7 @@ final class WebhookOperationCoordinator {
 					'step'         => 'storage_setup',
 				)
 			);
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw new SecretsStorageUnavailable( 'Encrypted secrets storage cannot be provisioned automatically.', SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED );
 		}
 		$result    = $provisioner->provision();

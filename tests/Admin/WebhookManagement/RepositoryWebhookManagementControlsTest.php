@@ -1199,6 +1199,153 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		}
 	}
 
+	public function test_releases_only_cleanup_panel_renders_visible_disabled_remove_reason_across_all_three_storage_states(): void {
+		$registry            = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );
+		$return_url          = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101';
+		$path_not_configured = new SecretsStorageUnavailable(
+			'The encrypted Booster secrets path is not configured.',
+			SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED
+		);
+		$constant_cred       = array(
+			SecretsFile::CONSTANT_PROFILE => array(
+				'id'        => SecretsFile::CONSTANT_PROFILE,
+				'label'     => 'Env token',
+				'kind'      => 'fine_grained',
+				'source'    => 'constant',
+				'immutable' => true,
+			),
+		);
+		$verified_state      = array(
+			'gh:101' => array(
+				'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
+				'last_verified_at'        => '2026-09-05T12:00:00Z',
+				'last_verified_secret_id' => null,
+				'created_secret_id'       => null,
+				'created_secret_revision' => null,
+			),
+		);
+
+		$previous_file_mods = $GLOBALS['ran_booster_package_mutation_guard_file_mods'] ?? null;
+		$previous_diag      = $GLOBALS['ran_booster_diagnostic_policy_allowed'] ?? null;
+		$previous_caps      = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		try {
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+			$GLOBALS['ran_booster_diagnostic_policy_allowed']        = true;
+			$GLOBALS['ran_booster_test_capabilities']                = array(
+				'manage_options'   => true,
+				'activate_plugins' => true,
+			);
+
+			$cases = array(
+				'state_1_setup_available' => array(
+					'failure'             => $path_not_configured,
+					'provisioning_status' => SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/site/ran-booster-store.json' ),
+					'expected_id'         => 'repository-webhook-management-disabled-reason-remove',
+					'expected_text'       => 'Secure credential storage is not set up yet.',
+				),
+				'state_2_not_configured'  => array(
+					'failure'             => $path_not_configured,
+					'provisioning_status' => SecretsStorageProvisioningResult::manual_required( 'location_unavailable', 'Manual setup required.' ),
+					'expected_id'         => 'ran-booster-repository-webhook-site-notice',
+					'expected_text'       => 'Secure credential storage is not set up yet.',
+				),
+				'state_3_unavailable'     => array(
+					'failure'             => new SecretsStorageUnavailable( 'Missing key.', SecretsStorageUnavailable::REASON_KEY_MISSING ),
+					'provisioning_status' => SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/site/ran-booster-store.json' ),
+					'expected_id'         => 'ran-booster-repository-webhook-site-notice',
+					'expected_text'       => 'secure credential storage is unavailable',
+				),
+			);
+
+			foreach ( $cases as $case_name => $case ) {
+				$controls = $this->controls(
+					$registry,
+					$verified_state,
+					array( $this->release_package( 'owner/release.php', 'owner/repo', '101', SecretsFile::CONSTANT_PROFILE ) ),
+					$constant_cred,
+					storage_failure: $case['failure'],
+					provisioning_status: $case['provisioning_status']
+				);
+				$controls->register();
+				ob_start();
+				$controls->render_repository_webhook_setup( 'gh', '101', $return_url, false, 'owner/repo' );
+				$html = (string) ob_get_clean();
+
+				$document = new \DOMDocument();
+				$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+				$xpath = new \DOMXPath( $document );
+
+				// Every id attribute in the rendered card must be unique.
+				$id_nodes = $xpath->query( '//*[@id]' );
+				self::assertInstanceOf( \DOMNodeList::class, $id_nodes, $case_name );
+				$seen_ids = array();
+				foreach ( $id_nodes as $node ) {
+					if ( $node instanceof \DOMElement ) {
+						$id = $node->getAttribute( 'id' );
+						self::assertArrayNotHasKey( $id, $seen_ids, $case_name . ': duplicate id ' . $id );
+						$seen_ids[ $id ] = true;
+					}
+				}
+
+				$remove = $this->find_button( $xpath, 'Remove', $case_name );
+				self::assertTrue( $remove->hasAttribute( 'disabled' ), $case_name );
+				self::assertSame( 'true', $remove->getAttribute( 'aria-disabled' ), $case_name );
+				$described = preg_split( '/\s+/', trim( $remove->getAttribute( 'aria-describedby' ) ) );
+				$described = is_array( $described ) ? $described : array();
+				self::assertContains( $case['expected_id'], $described, $case_name );
+
+				$reason_nodes = $xpath->query( '//*[@id="' . $case['expected_id'] . '"]' );
+				self::assertInstanceOf( \DOMNodeList::class, $reason_nodes, $case_name );
+				self::assertSame( 1, $reason_nodes->length, $case_name );
+				$reason_node = $reason_nodes->item( 0 );
+				self::assertInstanceOf( \DOMElement::class, $reason_node, $case_name );
+				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM exposes this platform-owned property.
+				self::assertStringContainsString( $case['expected_text'], (string) $reason_node->textContent, $case_name );
+
+				// The referenced reason must be visible (not screen-reader-only, not hidden, and not inside a closed disclosure).
+				$cursor = $reason_node;
+				while ( $cursor instanceof \DOMElement ) {
+					$classes = preg_split( '/\s+/', trim( $cursor->getAttribute( 'class' ) ) );
+					self::assertNotContains( 'screen-reader-text', is_array( $classes ) ? $classes : array(), $case_name );
+					self::assertFalse( $cursor->hasAttribute( 'hidden' ), $case_name );
+					// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM exposes this platform-owned property.
+					if ( 'details' === strtolower( $cursor->tagName ) ) {
+						self::assertTrue( $cursor->hasAttribute( 'open' ), $case_name );
+					}
+					// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM exposes this platform-owned property.
+					$parent = $cursor->parentNode;
+					$cursor = $parent instanceof \DOMElement ? $parent : null;
+				}
+
+				// Screen-reader-only elements must not duplicate the visible disabled reason text.
+				$sr_nodes = $xpath->query( '//*[contains(concat(" ", normalize-space(@class), " "), " screen-reader-text ")]' );
+				self::assertInstanceOf( \DOMNodeList::class, $sr_nodes, $case_name );
+				foreach ( $sr_nodes as $sr_node ) {
+					if ( $sr_node instanceof \DOMNode ) {
+						// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM exposes this platform-owned property.
+						self::assertStringNotContainsString( $case['expected_text'], (string) $sr_node->textContent, $case_name );
+					}
+				}
+			}
+		} finally {
+			if ( null === $previous_file_mods ) {
+				unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
+			} else {
+				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $previous_file_mods;
+			}
+			if ( null === $previous_diag ) {
+				unset( $GLOBALS['ran_booster_diagnostic_policy_allowed'] );
+			} else {
+				$GLOBALS['ran_booster_diagnostic_policy_allowed'] = $previous_diag;
+			}
+			if ( null === $previous_caps ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $previous_caps;
+			}
+		}
+	}
+
 	private function find_button( \DOMXPath $xpath, string $label, string $message = '' ): \DOMElement {
 		$buttons = $xpath->query( '//button[normalize-space(.)="' . $label . '"]' );
 		self::assertInstanceOf( \DOMNodeList::class, $buttons, $message );

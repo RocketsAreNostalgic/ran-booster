@@ -218,8 +218,9 @@ final class WebhookReadiness {
 	}
 
 	/**
-	 * Return eligible credential choices for webhook management, admitting constant-backed
-	 * credentials when unconfigured storage can be provisioned automatically.
+	 * Return eligible credential choices for webhook management, admitting mutable
+	 * file-backed credentials when storage is ready and the configured deployment-constant
+	 * credential across both setup-available and ready storage.
 	 *
 	 * @return list<array{id:string,label:string,kind:string,destroy_on:?string}>
 	 */
@@ -235,11 +236,8 @@ final class WebhookReadiness {
 
 		try {
 			$choices = array();
-			foreach ( $this->secrets->credential_profiles( $provider_code ) as $profile ) {
-				$eligible = self::STORAGE_READY === $storage_state
-					? 'file' === ( $profile['source'] ?? null ) && empty( $profile['immutable'] )
-					: 'constant' === ( $profile['source'] ?? null ) && false !== ( $profile['configured'] ?? true );
-				if ( ! $eligible
+			foreach ( $this->secrets->credential_profiles( $provider_code ) as $profile_id => $profile ) {
+				if ( ! $this->credential_profile_eligible( $profile_id, $profile, $storage_state )
 					|| ! is_string( $profile['id'] ?? null )
 					|| ! is_string( $profile['label'] ?? null )
 					|| ! is_string( $profile['kind'] ?? null ) ) {
@@ -265,21 +263,41 @@ final class WebhookReadiness {
 		if ( 1 !== preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/D', $credential_id ) ) {
 			return false;
 		}
+		$storage_state = $this->storage_state( $provider_code );
+		if ( ! in_array( $storage_state, array( self::STORAGE_READY, self::STORAGE_SETUP_AVAILABLE ), true ) ) {
+			return false;
+		}
 
 		try {
 			$profile = $this->secrets->credential_profiles( $provider_code )[ $credential_id ] ?? null;
-			if ( ! is_array( $profile ) || false === ( $profile['configured'] ?? true ) ) {
-				return false;
-			}
-			if ( 'file' === ( $profile['source'] ?? null ) && empty( $profile['immutable'] ) ) {
-				return true;
-			}
 
-			return self::STORAGE_SETUP_AVAILABLE === $this->storage_state( $provider_code )
-				&& 'constant' === ( $profile['source'] ?? null );
+			return is_array( $profile ) && $this->credential_profile_eligible( $credential_id, $profile, $storage_state );
 		} catch ( Throwable ) {
 			return false;
 		}
+	}
+
+	/**
+	 * Admit mutable file-backed profiles only once storage is ready, and keep the
+	 * configured deployment-constant profile eligible across setup-available and ready
+	 * storage so first-save retries, validation, and removal keep working.
+	 *
+	 * @param array<string, mixed> $profile
+	 */
+	private function credential_profile_eligible( string $profile_id, array $profile, string $storage_state ): bool {
+		if ( false === ( $profile['configured'] ?? true ) ) {
+			return false;
+		}
+		if ( self::STORAGE_READY === $storage_state
+			&& 'file' === ( $profile['source'] ?? null )
+			&& empty( $profile['immutable'] ) ) {
+			return true;
+		}
+
+		return in_array( $storage_state, array( self::STORAGE_READY, self::STORAGE_SETUP_AVAILABLE ), true )
+			&& 'constant' === ( $profile['source'] ?? null )
+			&& SecretsFile::CONSTANT_PROFILE === $profile_id
+			&& SecretsFile::CONSTANT_PROFILE === ( $profile['id'] ?? $profile_id );
 	}
 
 	/** @return list<array{id:string,label:string,scope:string}> */
@@ -493,8 +511,8 @@ final class WebhookReadiness {
 	}
 
 	/**
-	 * Preselect the package credential when the repository's Branch packages
-	 * reference exactly one stored, mutable credential profile (#974).
+	 * Preselect the package credential when the repository's packages
+	 * reference exactly one eligible management credential profile (#974).
 	 *
 	 * @param list<string> $credential_ids
 	 */

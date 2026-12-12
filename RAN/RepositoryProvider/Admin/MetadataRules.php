@@ -1,10 +1,16 @@
 <?php
+/**
+ * Shared display-safety validation helpers for provider-owned admin metadata.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
 namespace RAN\RepositoryProvider\Admin;
 
 use InvalidArgumentException;
+use RAN\Extension\ExtensionMetadata;
 
 /**
  * Shared safety floor for provider-owned admin metadata.
@@ -52,28 +58,19 @@ final class MetadataRules {
 		return $value;
 	}
 
+	/**
+	 * Validates and canonicalizes a bounded public HTTPS documentation URL without credentials.
+	 *
+	 * @throws InvalidArgumentException When the raw URL fails ExtensionMetadata's public HTTPS URL contract.
+	 */
 	public static function https_url( string $url ): string {
-		$has_controls = self::contains_control_characters( $url );
-		$url          = trim( $url );
-
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Provider metadata remains usable without WordPress runtime.
-		$parts = parse_url( $url );
-
-		if (
-			$has_controls
-			|| '' === $url
-			|| strlen( $url ) > self::URL_LENGTH
-			|| false === filter_var( $url, FILTER_VALIDATE_URL )
-			|| false === $parts
-			|| 'https' !== strtolower( $parts['scheme'] ?? '' )
-			|| '' === ( $parts['host'] ?? '' )
-			|| isset( $parts['user'] )
-			|| isset( $parts['pass'] )
-		) {
+		try {
+			$normalized = ( new ExtensionMetadata( homepage_url: $url ) )->homepage_url;
+		} catch ( InvalidArgumentException ) {
 			throw new InvalidArgumentException( 'Provider documentation URLs must be bounded public HTTPS URLs without credentials.' );
 		}
 
-		return $url;
+		return $normalized ?? throw new InvalidArgumentException( 'Provider documentation URLs must be bounded public HTTPS URLs without credentials.' );
 	}
 
 	public static function contains_control_characters( string $value ): bool {

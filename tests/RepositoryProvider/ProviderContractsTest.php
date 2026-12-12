@@ -898,7 +898,7 @@ final class ProviderContractsTest extends TestCase {
 			'https://example.test/deliveries',
 			' a personal access token ',
 			' Reads the repository. Needs Contents: read. ',
-			' https://example.test/releases?format=zip#guide '
+			'HTTPS://example.test/releases?format=zip#guide'
 		);
 
 		self::assertSame( 'a personal access token', $with_hints->credential_example );
@@ -951,7 +951,25 @@ final class ProviderContractsTest extends TestCase {
 		foreach ( array(
 			'',
 			'   ',
+			' https://example.test/releases',
+			'https://example.test/releases ',
+			' https://example.test/releases ',
+			' ' . $base_url . str_repeat( 'r', MetadataRules::URL_LENGTH - strlen( $base_url ) ),
 			'http://example.test/releases',
+			'https://localhost/releases',
+			'https://app.localhost/releases',
+			'https://site.local/releases',
+			'https://service.internal/releases',
+			'https://site.invalid/releases',
+			'https://intranet/releases',
+			'https://127.0.0.1/releases',
+			'https://10.0.0.1/releases',
+			'https://192.168.1.1/releases',
+			'https://0.0.0.0/releases',
+			'https://[::1]/releases',
+			'https://[::]/releases',
+			'https://example.test:0/releases',
+			'https://example.test/foo\\bar',
 			'https://user:pass@example.test/releases',
 			'https://user@example.test/releases',
 			"https://example.test/releases\n",

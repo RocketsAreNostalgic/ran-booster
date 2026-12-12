@@ -67,10 +67,7 @@ final readonly class ExtensionMetadata {
 	}
 
 	private static function validate_version( string $version ): string {
-		$has_controls = self::contains_control_characters( $version );
-		$version      = trim( $version );
-
-		if ( $has_controls || 1 !== preg_match( '/\A[0-9A-Za-z][0-9A-Za-z.+_-]{0,79}\z/D', $version ) ) {
+		if ( 1 !== preg_match( '/\A[0-9A-Za-z][0-9A-Za-z.+_-]{0,79}\z/D', $version ) ) {
 			throw new InvalidArgumentException( 'Extension version must be a bounded display version string.' );
 		}
 
@@ -78,23 +75,25 @@ final readonly class ExtensionMetadata {
 	}
 
 	private static function validate_https_url( string $url ): string {
-		$has_controls = self::contains_control_characters( $url );
-		$url          = trim( $url );
+		if (
+			'' === $url
+			|| strlen( $url ) > self::MAX_URL_LENGTH
+			|| self::contains_control_characters( $url )
+			|| 1 === preg_match( '/\s/', $url )
+			|| 0 !== strncasecmp( $url, 'https://', 8 )
+			|| str_contains( $url, '\\' )
+			|| false === filter_var( $url, FILTER_VALIDATE_URL )
+		) {
+			throw new InvalidArgumentException( 'Extension URLs must be bounded public HTTPS URLs without credentials.' );
+		}
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Extension metadata remains usable without WordPress runtime.
 		$parts = parse_url( $url );
-
 		if (
-			$has_controls
-			|| '' === $url
-			|| strlen( $url ) > self::MAX_URL_LENGTH
-			|| 0 !== strncasecmp( $url, 'https://', 8 )
-			|| str_contains( $url, '\\' )
-			|| 1 === preg_match( '/\s/', $url )
-			|| false === filter_var( $url, FILTER_VALIDATE_URL )
-			|| false === $parts
+			false === $parts
 			|| 'https' !== strtolower( $parts['scheme'] ?? '' )
 			|| '' === ( $parts['host'] ?? '' )
+			|| ! self::is_public_host( $parts['host'] )
 			|| ( isset( $parts['port'] ) && ( $parts['port'] < 1 || $parts['port'] > 65535 ) )
 			|| isset( $parts['user'] )
 			|| isset( $parts['pass'] )
@@ -105,16 +104,45 @@ final readonly class ExtensionMetadata {
 		return 'https://' . substr( $url, 8 );
 	}
 
-	private static function validate_short_label( string $short_label ): string {
-		$has_controls = self::contains_control_characters( $short_label );
-		$short_label  = trim( $short_label );
+	private static function is_public_host( string $raw_host ): bool {
+		$host = rtrim( strtolower( $raw_host ), '.' );
+		if ( '' === $host ) {
+			return false;
+		}
 
+		if ( str_starts_with( $host, '[' ) || str_ends_with( $host, ']' ) ) {
+			if ( ! str_starts_with( $host, '[' ) || ! str_ends_with( $host, ']' ) ) {
+				return false;
+			}
+
+			$ip = substr( $host, 1, -1 );
+			return false !== filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE );
+		}
+
+		if ( false !== filter_var( $host, FILTER_VALIDATE_IP ) ) {
+			return false !== filter_var( $host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE );
+		}
+
+		return 'localhost' !== $host
+			&& ! str_ends_with( $host, '.localhost' )
+			&& ! str_ends_with( $host, '.local' )
+			&& ! str_ends_with( $host, '.internal' )
+			&& ! str_ends_with( $host, '.invalid' )
+			&& str_contains( $host, '.' )
+			&& 1 !== preg_match( '/\.[0-9]+\z/', $host );
+	}
+
+	private static function validate_short_label( string $short_label ): string {
 		if (
-			$has_controls
-			|| '' === $short_label
+			self::contains_control_characters( $short_label )
 			|| 1 !== preg_match( '//u', $short_label )
 			|| 1 === preg_match( '/\p{Cc}|\x{2028}|\x{2029}/u', $short_label )
 		) {
+			throw new InvalidArgumentException( 'Extension short labels must be non-empty single-line text of at most 24 characters.' );
+		}
+
+		$short_label = preg_replace( '/\A[\p{Z}\s]+|[\p{Z}\s]+\z/u', '', $short_label );
+		if ( ! is_string( $short_label ) || '' === $short_label ) {
 			throw new InvalidArgumentException( 'Extension short labels must be non-empty single-line text of at most 24 characters.' );
 		}
 
@@ -140,38 +168,42 @@ final readonly class ExtensionMetadata {
 
 		foreach ( $icon_paths as $entry ) {
 			if ( is_string( $entry ) ) {
-				$path         = self::validate_svg_path_data( $entry );
-				$normalized[] = $path;
-			} else {
-				$path_entry   = self::validate_icon_path_entry( $entry );
-				$path         = $path_entry['d'];
-				$normalized[] = $path_entry;
+				$total_bytes += strlen( $entry );
+				if ( $total_bytes > self::MAX_ICON_PATH_BYTES ) {
+					throw new InvalidArgumentException( 'Extension icon paths must not exceed 4,096 bytes in total.' );
+				}
+
+				$normalized[] = self::validate_svg_path_data( $entry );
+				continue;
 			}
 
-			$total_bytes += strlen( $path );
+			if ( ! is_array( $entry ) || ! array_key_exists( 'd', $entry ) || ! is_string( $entry['d'] ) ) {
+				throw new InvalidArgumentException( 'Each extension icon path must be a path string or an array with a string d key.' );
+			}
+
+			$total_bytes += strlen( $entry['d'] );
 			if ( $total_bytes > self::MAX_ICON_PATH_BYTES ) {
 				throw new InvalidArgumentException( 'Extension icon paths must not exceed 4,096 bytes in total.' );
 			}
+
+			$normalized[] = self::validate_icon_path_entry( $entry, $entry['d'] );
 		}
 
 		return $normalized;
 	}
 
 	/**
+	 * @param array<mixed> $entry
 	 * @return array{d: string, fill_rule?: 'nonzero'|'evenodd'}
 	 */
-	private static function validate_icon_path_entry( mixed $entry ): array {
-		if ( ! is_array( $entry ) || ! array_key_exists( 'd', $entry ) || ! is_string( $entry['d'] ) ) {
-			throw new InvalidArgumentException( 'Each extension icon path must be a path string or an array with a string d key.' );
-		}
-
+	private static function validate_icon_path_entry( array $entry, string $raw_path ): array {
 		foreach ( array_keys( $entry ) as $key ) {
 			if ( 'd' !== $key && 'fill_rule' !== $key ) {
 				throw new InvalidArgumentException( 'Extension icon path entries allow only d and optional fill_rule keys.' );
 			}
 		}
 
-		$path_entry = array( 'd' => self::validate_svg_path_data( $entry['d'] ) );
+		$path_entry = array( 'd' => self::validate_svg_path_data( $raw_path ) );
 		if ( array_key_exists( 'fill_rule', $entry ) ) {
 			if ( 'nonzero' !== $entry['fill_rule'] && 'evenodd' !== $entry['fill_rule'] ) {
 				throw new InvalidArgumentException( 'Extension icon path fill_rule must be nonzero or evenodd.' );
@@ -183,8 +215,7 @@ final readonly class ExtensionMetadata {
 	}
 
 	private static function validate_svg_path_data( string $path ): string {
-		$has_controls = self::contains_control_characters( $path );
-		if ( $has_controls || strlen( $path ) > self::MAX_ICON_PATH_BYTES ) {
+		if ( self::contains_control_characters( $path ) ) {
 			throw new InvalidArgumentException( 'Extension icon path data must contain only valid SVG path commands without control characters.' );
 		}
 

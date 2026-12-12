@@ -22,6 +22,7 @@ use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Tests\Admin\Support\GitHubSupplierState;
 use RAN\Tests\RepositoryProvider\Support\SuppliesProviderManualCapabilities;
 use RAN\Troubleshooting\InstallationFacts;
+use RAN\Troubleshooting\SupportReport;
 
 require_once __DIR__ . '/SupportReportWordPressFunctions.php';
 require_once __DIR__ . '/SupportReportProvider.php';
@@ -403,6 +404,18 @@ final class InstallationFactsTest extends TestCase {
 			$rows                                   = ( new InstallationFacts( $official, add_ons: $declared_addon ) )->components();
 			self::assertCount( 1, $rows );
 			self::assertSame( '1.4.2', $rows[0]['Version'] );
+
+			// 1b. Non-numeric prerelease plugin headers still win over ExtensionMetadata::$version while SupportReport keeps its stricter sharing policy.
+			$GLOBALS['ran_booster_support_version'] = '1.4.2-preview.1';
+			$preview_facts                          = new InstallationFacts( $official, add_ons: $declared_addon );
+			$rows                                   = $preview_facts->components();
+			self::assertCount( 1, $rows );
+			self::assertSame( '1.4.2-preview.1', $rows[0]['Version'] );
+
+			$report = json_decode( ( new SupportReport( $preview_facts ) )->generate( array() )['text'], true );
+			self::assertIsArray( $report );
+			self::assertSame( 'Bitbucket Cloud', $report['sections']['installation']['data']['components'][0]['name'] ?? null );
+			self::assertSame( 'Unknown', $report['sections']['installation']['data']['components'][0]['version'] ?? null );
 
 			// 2. When the plugin header yields no valid version, joined declared ExtensionMetadata::$version is preserved.
 			$GLOBALS['ran_booster_support_version'] = '';

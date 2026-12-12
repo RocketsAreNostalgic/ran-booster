@@ -362,9 +362,8 @@ final class InstallationFacts {
 	}
 
 	private static function resolve_component_version( mixed $plugin_header_version, ?string $declared_version ): string {
-		$header = self::version( $plugin_header_version );
-		if ( 'Unknown' !== $header ) {
-			return $header;
+		if ( is_string( $plugin_header_version ) && 1 === preg_match( '/\A[0-9A-Za-z][0-9A-Za-z.+_-]{0,79}\z/D', $plugin_header_version ) ) {
+			return $plugin_header_version;
 		}
 
 		return $declared_version ?? 'Unknown';

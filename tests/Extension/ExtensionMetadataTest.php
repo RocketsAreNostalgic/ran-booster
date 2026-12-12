@@ -57,8 +57,8 @@ final class ExtensionMetadataTest extends TestCase {
 			),
 		);
 		$metadata = new ExtensionMetadata(
-			version: ' dev-main ',
-			homepage_url: ' HTTPS://Example.Test/Extension?Ref=Docs#Top ',
+			version: 'dev-main',
+			homepage_url: 'HTTPS://Example.Test/Extension?Ref=Docs#Top',
 			support_url: 'https://support.example.test:8443/help',
 			short_label: '  Bitbucket Cloud  ',
 			icon_paths: $paths,
@@ -113,6 +113,9 @@ final class ExtensionMetadataTest extends TestCase {
 		return array(
 			'empty'            => array( '' ),
 			'whitespace only'  => array( '   ' ),
+			'leading space'    => array( ' 1.0.0' ),
+			'trailing space'   => array( '1.0.0 ' ),
+			'padded spaces'    => array( ' dev-main ' ),
 			'leading dash'     => array( '-1.0.0' ),
 			'leading dot'      => array( '.1.0.0' ),
 			'internal space'   => array( '1.0.0 beta' ),
@@ -130,7 +133,7 @@ final class ExtensionMetadataTest extends TestCase {
 		new ExtensionMetadata( version: $version );
 	}
 
-	public function test_accepts_exact_max_length_https_urls(): void {
+	public function test_accepts_exact_max_length_and_public_ip_https_urls(): void {
 		$base = 'https://example.test/';
 		$url  = $base . str_repeat( 'a', 2048 - strlen( $base ) );
 		self::assertSame( 2048, strlen( $url ) );
@@ -138,6 +141,13 @@ final class ExtensionMetadataTest extends TestCase {
 		$metadata = new ExtensionMetadata( homepage_url: $url, support_url: $url );
 		self::assertSame( $url, $metadata->homepage_url );
 		self::assertSame( $url, $metadata->support_url );
+
+		$public_ips = new ExtensionMetadata(
+			homepage_url: 'https://1.1.1.1/docs',
+			support_url: 'https://[2606:4700:4700::1111]/support'
+		);
+		self::assertSame( 'https://1.1.1.1/docs', $public_ips->homepage_url );
+		self::assertSame( 'https://[2606:4700:4700::1111]/support', $public_ips->support_url );
 	}
 
 	/** @return array<string, array{string}> */
@@ -145,26 +155,49 @@ final class ExtensionMetadataTest extends TestCase {
 		$base = 'https://example.test/';
 
 		return array(
-			'empty'             => array( '' ),
-			'whitespace only'   => array( '   ' ),
-			'http scheme'       => array( 'http://example.test/docs' ),
-			'javascript scheme' => array( 'javascript:alert(1)' ),
-			'ftp scheme'        => array( 'ftp://example.test/file' ),
-			'relative path'     => array( '/docs' ),
-			'missing host'      => array( 'https:///docs' ),
-			'user and pass'     => array( 'https://user:pass@example.test/docs' ),
-			'user only'         => array( 'https://user@example.test/docs' ),
-			'empty userinfo'    => array( 'https://@example.test/docs' ),
-			'empty user pass'   => array( 'https://:@example.test/docs' ),
-			'internal space'    => array( 'https://example.test/foo bar' ),
-			'newline'           => array( "https://example.test/docs\n" ),
-			'carriage return'   => array( "https://example.test/docs\r" ),
-			'tab'               => array( "https://example.test/\tdocs" ),
-			'null byte'         => array( "https://example.test/\0docs" ),
-			'backslash'         => array( 'https://example.test/foo\\bar' ),
-			'port zero'         => array( 'https://example.test:0/docs' ),
-			'port overflow'     => array( 'https://example.test:99999/docs' ),
-			'over 2048 bytes'   => array( $base . str_repeat( 'a', 2049 - strlen( $base ) ) ),
+			'empty'                     => array( '' ),
+			'whitespace only'           => array( '   ' ),
+			'leading space'             => array( ' https://example.test/docs' ),
+			'trailing space'            => array( 'https://example.test/docs ' ),
+			'leading and trailing'      => array( ' https://example.test/docs ' ),
+			'space-padded 2049 bytes'   => array( ' ' . $base . str_repeat( 'a', 2048 - strlen( $base ) ) ),
+			'http scheme'               => array( 'http://example.test/docs' ),
+			'javascript scheme'         => array( 'javascript:alert(1)' ),
+			'ftp scheme'                => array( 'ftp://example.test/file' ),
+			'relative path'             => array( '/docs' ),
+			'missing host'              => array( 'https:///docs' ),
+			'localhost host'            => array( 'https://localhost/docs' ),
+			'localhost trailing dot'    => array( 'https://localhost./docs' ),
+			'subdomain localhost'       => array( 'https://app.localhost/docs' ),
+			'dot local host'            => array( 'https://site.local/docs' ),
+			'dot internal host'         => array( 'https://service.internal/docs' ),
+			'dot invalid host'          => array( 'https://site.invalid/docs' ),
+			'single-label host'         => array( 'https://intranet/docs' ),
+			'loopback ipv4'             => array( 'https://127.0.0.1/docs' ),
+			'shorthand loopback ipv4'   => array( 'https://127.1/docs' ),
+			'private 10 ipv4'           => array( 'https://10.0.0.1/docs' ),
+			'private 172 ipv4'          => array( 'https://172.16.0.1/docs' ),
+			'private 192 ipv4'          => array( 'https://192.168.1.1/docs' ),
+			'link-local ipv4'           => array( 'https://169.254.169.254/docs' ),
+			'unspecified ipv4'          => array( 'https://0.0.0.0/docs' ),
+			'loopback ipv6'             => array( 'https://[::1]/docs' ),
+			'unspecified ipv6'          => array( 'https://[::]/docs' ),
+			'link-local ipv6'           => array( 'https://[fe80::1]/docs' ),
+			'unique-local ipv6'         => array( 'https://[fc00::1]/docs' ),
+			'ipv4-mapped loopback ipv6' => array( 'https://[::ffff:127.0.0.1]/docs' ),
+			'user and pass'             => array( 'https://user:pass@example.test/docs' ),
+			'user only'                 => array( 'https://user@example.test/docs' ),
+			'empty userinfo'            => array( 'https://@example.test/docs' ),
+			'empty user pass'           => array( 'https://:@example.test/docs' ),
+			'internal space'            => array( 'https://example.test/foo bar' ),
+			'newline'                   => array( "https://example.test/docs\n" ),
+			'carriage return'           => array( "https://example.test/docs\r" ),
+			'tab'                       => array( "https://example.test/\tdocs" ),
+			'null byte'                 => array( "https://example.test/\0docs" ),
+			'backslash'                 => array( 'https://example.test/foo\\bar' ),
+			'port zero'                 => array( 'https://example.test:0/docs' ),
+			'port overflow'             => array( 'https://example.test:99999/docs' ),
+			'over 2048 bytes'           => array( $base . str_repeat( 'a', 2049 - strlen( $base ) ) ),
 		);
 	}
 
@@ -192,19 +225,21 @@ final class ExtensionMetadataTest extends TestCase {
 	/** @return array<string, array{string}> */
 	public static function invalid_short_labels(): array {
 		return array(
-			'empty'              => array( '' ),
-			'whitespace only'    => array( '   ' ),
-			'25 ascii chars'     => array( str_repeat( 'a', 25 ) ),
-			'25 utf8 chars'      => array( str_repeat( 'é', 25 ) ),
-			'newline'            => array( "Git\nHub" ),
-			'trailing newline'   => array( "GitHub\n" ),
-			'carriage return'    => array( "Git\rHub" ),
-			'tab'                => array( "Git\tHub" ),
-			'null byte'          => array( "Git\0Hub" ),
-			'unicode line sep'   => array( "Git\u{2028}Hub" ),
-			'unicode para sep'   => array( "Git\u{2029}Hub" ),
-			'unicode c1 control' => array( "Git\u{0085}Hub" ),
-			'invalid utf8 bytes' => array( "Git\xFFHub" ),
+			'empty'                  => array( '' ),
+			'whitespace only'        => array( '   ' ),
+			'nonbreaking space only' => array( "\u{00A0}" ),
+			'unicode spaces only'    => array( "\u{00A0}\u{2003}\u{3000}" ),
+			'25 ascii chars'         => array( str_repeat( 'a', 25 ) ),
+			'25 utf8 chars'          => array( str_repeat( 'é', 25 ) ),
+			'newline'                => array( "Git\nHub" ),
+			'trailing newline'       => array( "GitHub\n" ),
+			'carriage return'        => array( "Git\rHub" ),
+			'tab'                    => array( "Git\tHub" ),
+			'null byte'              => array( "Git\0Hub" ),
+			'unicode line sep'       => array( "Git\u{2028}Hub" ),
+			'unicode para sep'       => array( "Git\u{2029}Hub" ),
+			'unicode c1 control'     => array( "Git\u{0085}Hub" ),
+			'invalid utf8 bytes'     => array( "Git\xFFHub" ),
 		);
 	}
 
@@ -228,24 +263,37 @@ final class ExtensionMetadataTest extends TestCase {
 	/** @return array<string, array{array<mixed>}> */
 	public static function invalid_icon_paths(): array {
 		return array(
-			'empty array'              => array( array() ),
-			'associative array'        => array( array( 'a' => 'M0 0L1 1' ) ),
-			'non-zero indexed list'    => array( array( 1 => 'M0 0L1 1' ) ),
-			'nine paths'               => array( array_fill( 0, 9, 'M0 0L1 1' ) ),
-			'single path over 4096'    => array( array( 'M' . str_repeat( '0', 4096 ) ) ),
-			'multi path over 4096'     => array( array( 'M' . str_repeat( '0', 2047 ), 'M' . str_repeat( '0', 2048 ) ) ),
-			'empty path string'        => array( array( '' ) ),
-			'whitespace path string'   => array( array( '   ' ) ),
-			'raw svg xml markup'       => array( array( '<svg viewBox="0 0 24 24"><path d="M0 0"/></svg>' ) ),
-			'script injection chars'   => array( array( 'M0 0" onclick="alert(1)' ) ),
-			'semicolon in path'        => array( array( 'M0 0;L1 1' ) ),
-			'newline in path'          => array( array( "M0 0\nL1 1" ) ),
-			'carriage return in path'  => array( array( "M0 0\rL1 1" ) ),
-			'tab in path'              => array( array( "M0 0\tL1 1" ) ),
-			'null byte in path'        => array( array( "M0 0\0L1 1" ) ),
-			'array missing d key'      => array( array( array( 'fill_rule' => 'evenodd' ) ) ),
-			'array non-string d'       => array( array( array( 'd' => 123 ) ) ),
-			'array extra unknown key'  => array(
+			'empty array'                       => array( array() ),
+			'associative array'                 => array( array( 'a' => 'M0 0L1 1' ) ),
+			'non-zero indexed list'             => array( array( 1 => 'M0 0L1 1' ) ),
+			'nine paths'                        => array( array_fill( 0, 9, 'M0 0L1 1' ) ),
+			'single path over 4096'             => array( array( 'M' . str_repeat( '0', 4096 ) ) ),
+			'single padded path over 4096 raw'  => array( array( ' M' . str_repeat( '0', 4095 ) . ' ' ) ),
+			'multi path over 4096'              => array( array( 'M' . str_repeat( '0', 2047 ), 'M' . str_repeat( '0', 2048 ) ) ),
+			'padded string paths over 4096 raw' => array(
+				array(
+					str_repeat( ' ', 1024 ) . 'M0 0' . str_repeat( ' ', 1024 ),
+					str_repeat( ' ', 1024 ) . 'M0 0' . str_repeat( ' ', 1024 ),
+				),
+			),
+			'padded array d over 4096 raw'      => array(
+				array(
+					array( 'd' => str_repeat( ' ', 1024 ) . 'M0 0' . str_repeat( ' ', 1024 ) ),
+					array( 'd' => str_repeat( ' ', 1024 ) . 'M0 0' . str_repeat( ' ', 1024 ) ),
+				),
+			),
+			'empty path string'                 => array( array( '' ) ),
+			'whitespace path string'            => array( array( '   ' ) ),
+			'raw svg xml markup'                => array( array( '<svg viewBox="0 0 24 24"><path d="M0 0"/></svg>' ) ),
+			'script injection chars'            => array( array( 'M0 0" onclick="alert(1)' ) ),
+			'semicolon in path'                 => array( array( 'M0 0;L1 1' ) ),
+			'newline in path'                   => array( array( "M0 0\nL1 1" ) ),
+			'carriage return in path'           => array( array( "M0 0\rL1 1" ) ),
+			'tab in path'                       => array( array( "M0 0\tL1 1" ) ),
+			'null byte in path'                 => array( array( "M0 0\0L1 1" ) ),
+			'array missing d key'               => array( array( array( 'fill_rule' => 'evenodd' ) ) ),
+			'array non-string d'                => array( array( array( 'd' => 123 ) ) ),
+			'array extra unknown key'           => array(
 				array(
 					array(
 						'd'      => 'M0 0L1 1',
@@ -253,7 +301,7 @@ final class ExtensionMetadataTest extends TestCase {
 					),
 				),
 			),
-			'array numeric extra key'  => array(
+			'array numeric extra key'           => array(
 				array(
 					array(
 						'd' => 'M0 0L1 1',
@@ -261,7 +309,7 @@ final class ExtensionMetadataTest extends TestCase {
 					),
 				),
 			),
-			'invalid fill_rule value'  => array(
+			'invalid fill_rule value'           => array(
 				array(
 					array(
 						'd'         => 'M0 0L1 1',
@@ -269,7 +317,7 @@ final class ExtensionMetadataTest extends TestCase {
 					),
 				),
 			),
-			'null fill_rule value'     => array(
+			'null fill_rule value'              => array(
 				array(
 					array(
 						'd'         => 'M0 0L1 1',
@@ -277,7 +325,7 @@ final class ExtensionMetadataTest extends TestCase {
 					),
 				),
 			),
-			'non-string non-array row' => array( array( 42 ) ),
+			'non-string non-array row'          => array( array( 42 ) ),
 		);
 	}
 

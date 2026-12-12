@@ -131,6 +131,43 @@ test('rejects state file paths inside or equal to Playwright outputDir directly,
 	}
 });
 
+test('rejects state file paths whose parent or ancestor is a regular file with ENOTDIR', () => {
+	const tmpDir = fs.mkdtempSync(
+		path.join(os.tmpdir(), 'ran-e2e-state-notdir-test-')
+	);
+	const regularFile = path.join(tmpDir, 'not-a-dir.json');
+	fs.writeFileSync(regularFile, '{}', 'utf8');
+
+	try {
+		assert.throws(
+			() =>
+				assertSafeStateFilePath(
+					path.join(regularFile, 'state.json'),
+					DEFAULT_ARTIFACTS_DIR
+				),
+			{ code: 'ENOTDIR' }
+		);
+		assert.throws(
+			() =>
+				assertSafeStateFilePath(
+					path.join(regularFile, 'nested', 'state.json'),
+					DEFAULT_ARTIFACTS_DIR
+				),
+			{ code: 'ENOTDIR' }
+		);
+		assert.throws(
+			() =>
+				assertSafeStateFilePath(
+					path.join(REPO_ROOT, 'package.json', 'state.json'),
+					DEFAULT_ARTIFACTS_DIR
+				),
+			{ code: 'ENOTDIR' }
+		);
+	} finally {
+		fs.rmSync(tmpDir, { recursive: true, force: true });
+	}
+});
+
 test('Playwright config fails closed before clearing outputDir when RAN_E2E_STATE_FILE overlaps outputDir or --output', () => {
 	const tmpDir = fs.mkdtempSync(
 		path.join(os.tmpdir(), 'ran-e2e-pw-config-test-')

@@ -498,7 +498,7 @@ function assertNoSymlinkInScratchPath(
 ) {
 	let cursor = resolvedPath;
 	for (;;) {
-		const stat = lstatIfExists(cursor, fsOps);
+		const stat = lstatIfExists(cursor, fsOps, { ignoreNotDir: true });
 		if (stat) {
 			if (
 				stat.isSymbolicLink() &&
@@ -1560,11 +1560,15 @@ function verifyExistingDisposableSite(
 	);
 }
 
-function lstatIfExists(filePath, fsOps = fs) {
+function lstatIfExists(filePath, fsOps = fs, { ignoreNotDir = false } = {}) {
 	try {
 		return fsOps.lstatSync(filePath);
 	} catch (error) {
-		if (error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) {
+		if (
+			error &&
+			(error.code === 'ENOENT' ||
+				(ignoreNotDir && error.code === 'ENOTDIR'))
+		) {
 			return null;
 		}
 		throw error;

@@ -296,15 +296,17 @@ final class RepositoryWebhookManagementControls {
 		if ( is_array( $model ) ) {
 			$model['webhooks_url']         = $this->repository_webhook_settings_url( $provider_code, $model['repository'] );
 			$model['has_webhook_settings'] = $provider_has_webhook_settings;
-			$model['active_secret']        = $this->active_repository_webhook_secret(
-				$provider_code,
-				$repository_id,
-				$model['repository'],
-				$record,
-				$metadata,
-				(string) $model['return_url'],
-				$provider_has_webhook_settings
-			);
+			$model['active_secret']        = CredentialAuthority::held()
+				? $this->active_repository_webhook_secret(
+					$provider_code,
+					$repository_id,
+					$model['repository'],
+					$record,
+					$metadata,
+					(string) $model['return_url'],
+					$provider_has_webhook_settings
+				)
+				: null;
 			if ( is_array( $model['result'] ?? null ) && 'webhook_management_invalid_token' === ( $model['result']['key'] ?? null ) ) {
 				$credential_error = $model['result']['message'];
 				$model['result']  = null;
@@ -492,6 +494,10 @@ final class RepositoryWebhookManagementControls {
 		string $repository_return_url,
 		bool $has_webhook_settings
 	): ?array {
+		if ( ! CredentialAuthority::held() ) {
+			return null;
+		}
+
 		try {
 			$profiles = $this->secrets->webhook_profiles( $provider_code );
 		} catch ( \Throwable ) {
@@ -541,7 +547,7 @@ final class RepositoryWebhookManagementControls {
 		return array_merge(
 			$selected,
 			array(
-				'can_edit' => $selected['can_edit'] && $has_webhook_settings && CredentialAuthority::held(),
+				'can_edit' => $selected['can_edit'] && $has_webhook_settings,
 				'edit_url' => add_query_arg( 'edit_webhook_secret', rawurlencode( $selected['id'] ), $edit_base_url ) . '#ran-booster-webhook-editor',
 			)
 		);

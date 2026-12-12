@@ -1,4 +1,9 @@
 <?php
+/**
+ * Dispatcher tests for PackageMutationGuard refusals and HTTP status headers.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Dispatcher tests for PackageAdminController authorization, branch operations, and status headers.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 

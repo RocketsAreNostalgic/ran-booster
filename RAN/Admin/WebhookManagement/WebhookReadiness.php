@@ -466,8 +466,9 @@ final class WebhookReadiness {
 		}
 
 		ksort( $repositories, SORT_NATURAL | SORT_FLAG_CASE );
-		$states    = $this->read_webhook_states();
-		$readiness = array();
+		$states               = $this->read_webhook_states();
+		$credential_authority = $this->can_manage_credentials();
+		$readiness            = array();
 		foreach ( $repositories as $key => $entry ) {
 			$reasons       = array();
 			$repository_id = $entry['repository_id'];
@@ -483,15 +484,15 @@ final class WebhookReadiness {
 			$coverage                = self::local_secret_coverage( $entry['repository'], $repository_id, $profiles );
 			$record                  = null !== $repository_id ? ( $states[ WebhookStateStore::key( $provider, $repository_id ) ] ?? null ) : null;
 			$last_verified_at        = is_array( $record ) ? $record['last_verified_at'] : null;
-			$last_verified_secret_id = is_array( $record ) ? $record['last_verified_secret_id'] : null;
-			$created_secret_id       = is_array( $record ) ? $record['created_secret_id'] : null;
+			$last_verified_secret_id = $credential_authority && is_array( $record ) ? $record['last_verified_secret_id'] : null;
+			$created_secret_id       = $credential_authority && is_array( $record ) ? $record['created_secret_id'] : null;
 			$readiness[]             = array(
 				'provider_code'           => $provider,
 				'repository_id'           => $repository_id,
 				'repository'              => $entry['repository'],
 				'label'                   => $entry['repository'],
 				'package_references'      => $entry['packages'],
-				'credential_ids'          => $entry['credential_ids'],
+				'credential_ids'          => $credential_authority ? $entry['credential_ids'] : array(),
 				'deployment_policies'     => array(
 					'automatic' => $entry['automatic'],
 					'manual'    => $entry['manual'],

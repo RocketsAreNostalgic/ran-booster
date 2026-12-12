@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for local webhook readiness evaluation and credential-gated choices.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -648,6 +653,9 @@ final class WebhookReadinessTest extends TestCase {
 			self::assertSame( WebhookReadiness::READY, $projection['site']['status'] );
 			self::assertCount( 1, $projection['repositories'] );
 			self::assertSame( WebhookReadiness::SECRET_REPOSITORY, $projection['repositories'][0]['local_secret_coverage'] );
+			self::assertSame( array(), $projection['repositories'][0]['credential_ids'] );
+			self::assertNull( $projection['repositories'][0]['last_verified_secret_id'] );
+			self::assertNull( $projection['repositories'][0]['created_secret_id'] );
 			self::assertSame( WebhookReadiness::SECRET_REPOSITORY, $readiness->repository_secret_coverage( 'gh', 'owner/repo', '101' ) );
 
 			self::assertSame( array(), $readiness->credential_choices( 'gh' ) );

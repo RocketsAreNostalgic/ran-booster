@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for stateless repository webhook management controls rendering and gating.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -1147,7 +1152,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertStringNotContainsString( 'Edit secret', $no_settings_html );
 		self::assertStringNotContainsString( 'Manage webhook secrets', $no_settings_html );
 
-		// 5. User with manage_options but without activate_plugins (CredentialAuthority::held() === false) sees no Edit secret trigger.
+		// 5. User with manage_options but without activate_plugins (CredentialAuthority::held() === false) sees no secret metadata or controls, while readiness badge/state stay intact.
 		$previous_caps = $GLOBALS['ran_booster_test_capabilities'] ?? null;
 		try {
 			$GLOBALS['ran_booster_test_capabilities'] = array(
@@ -1157,12 +1162,18 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 			ob_start();
 			$controls->render_repository_webhook_setup( 'gh', '101', $return_url, true, 'owner/repo', array(), '', true );
 			$no_authority_html = (string) ob_get_clean();
-			self::assertStringContainsString( 'Shared org hook', $no_authority_html );
+			self::assertStringNotContainsString( 'Shared org hook', $no_authority_html );
+			self::assertStringNotContainsString( 'Repo manual hook', $no_authority_html );
+			self::assertStringNotContainsString( 'Owner · owner', $no_authority_html );
+			self::assertStringNotContainsString( 'Repository · owner/repo', $no_authority_html );
+			self::assertStringNotContainsString( 'data-ran-booster-repository-webhook-secret', $no_authority_html );
 			self::assertStringNotContainsString( 'Edit secret', $no_authority_html );
 			self::assertStringNotContainsString( 'Primary token', $no_authority_html );
 			self::assertStringNotContainsString( 'value="cred_1"', $no_authority_html );
-			self::assertStringNotContainsString( 'value="' . $owner_secret_id . '"', $no_authority_html );
-			self::assertStringNotContainsString( 'value="' . $repo_secret_id . '"', $no_authority_html );
+			self::assertStringNotContainsString( $owner_secret_id, $no_authority_html );
+			self::assertStringNotContainsString( $repo_secret_id, $no_authority_html );
+			self::assertStringContainsString( 'Set up', $no_authority_html );
+			self::assertStringContainsString( 'Signed delivery received', $no_authority_html );
 			self::assertStringContainsString( 'You are not permitted to manage this repository webhook.', $no_authority_html );
 			self::assertMatchesRegularExpression( '/name="repository_webhook_management_operation" value="upsert"[^>]*aria-disabled="true"/', $no_authority_html );
 			self::assertMatchesRegularExpression( '/name="repository_webhook_management_operation" value="validate"[^>]*aria-disabled="true"/', $no_authority_html );

@@ -11,15 +11,21 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin;
 
 require_once __DIR__ . '/Interaction/AdminInteractionWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
+require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
 
+use DomainException;
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
+use RAN\Admin\Component\AdminStatusSummaryRenderer;
+use RAN\Admin\Component\ProviderManagementTableRenderer;
+use RAN\Admin\Component\RepositoryDetailRenderer;
+use RAN\Admin\Component\RepositoryTableRenderer;
 use RAN\Admin\CredentialExpiryObservationStore;
 use RAN\Admin\Interaction\CoreAdminInteractionFacade;
-use RAN\Admin\Interaction\SignedAdminInteractionRequest;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\Admin\PackageAdminController;
 use RAN\Admin\PackageRepositoryRequestResolver;
@@ -31,15 +37,20 @@ use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\Booster;
 use RAN\Dashboard;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Dispatcher;
 use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\ManagedRepository;
 use RAN\PackageSource;
 use RAN\Plugin;
 use RAN\RepositoryProvider\ArchiveRequest;
+use RAN\RepositoryProvider\CredentialValidationResult;
+use RAN\RepositoryProvider\CredentialValidator;
 use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
 use RAN\RepositoryProvider\PreparedArchive;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderCredentialPolicy;
+use RAN\RepositoryProvider\ProviderCredentialPolicySupplier;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\PublicRepositoryBrowseMetadata;
@@ -59,6 +70,7 @@ use RAN\Storage\Database;
 use RAN\Storage\PluginNotFound;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Activity\ActivityConnection;
 use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Troubleshooting\TroubleshootingService;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
@@ -92,6 +104,10 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 			$GLOBALS['ran_booster_dashboard_test_multisite'],
 			$GLOBALS['ran_booster_release_management_test_multisite'],
 			$GLOBALS['ran_booster_package_view_multisite'],
+			$GLOBALS['ran_booster_activity_options'],
+			$GLOBALS['ran_booster_activity_listeners'],
+			$GLOBALS['ran_booster_activity_fired'],
+			$GLOBALS['ran_booster_interaction_test_meta'],
 			$GLOBALS['wpdb']
 		);
 		foreach ( $this->temp_directories as $directory ) {
@@ -228,71 +244,511 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 		}
 	}
 
-	public function test_provider_profile_complete_install_return_and_complete_mutation_flush_held_activity_before_exiting(): void {
-		$announced = array();
-		$queue_one = static function ( string $label ) use ( &$announced ): void {
-			$property = new \ReflectionProperty( ActivityStore::class, 'held' );
-			$current  = $property->getValue();
-			self::assertIsArray( $current );
-			$current[] = static function () use ( &$announced, $label ): void {
-				$announced[] = $label;
-			};
-			$property->setValue( null, $current );
+	public function test_provider_profile_dispatcher_flushes_held_activity_outside_mutation_catch_and_before_exit(): void {
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => true,
+			'activate_plugins' => true,
+		);
+		$GLOBALS['ran_booster_activity_options']  = array(
+			ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION,
+		);
+
+		$validating_provider = $this->validating_provider( 'fixture' );
+
+		$make_activity_store = static function (): ActivityStore {
+			$database               = new ActivityConnection();
+			$database->read_results = array(
+				array(
+					(object) array(
+						'correlation'      => str_repeat( 'a', 32 ),
+						'operation'        => 'credential.validate',
+						'provider'         => 'fixture',
+						'subject_type'     => 'provider',
+						'subject_identity' => 'fixture',
+						'status'           => 'succeeded',
+						'stage'            => '',
+						'reason'           => 'credential.valid',
+						'actor'            => '0',
+						'started_at'       => '2026-12-03 10:00:00',
+						'completed_at'     => ActivityConnection::WRITTEN,
+						'facts'            => '{"expires_at":null,"expiry_state":"not_reported"}',
+						'provenance'       => 'core',
+					),
+				),
+			);
+
+			return new ActivityStore( $database, 'test_activity' );
 		};
 
-		// 1. complete_install_return() flushes held Activity announcements before terminating.
-		$_SERVER['HTTP_HX_REQUEST'] = 'true';
-		$install_return_controller  = $this->profile_controller_for_activity_flush( null );
-		$install_return_seen        = array();
-		ActivityStore::announce_after(
-			static function () use ( $install_return_controller, $queue_one, &$announced, &$install_return_seen ): void {
-				$queue_one( 'install-return-activity' );
-				try {
-					$install_return_controller->call_complete_install_return( 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create', 'Saved.' );
-				} catch ( RuntimeException $terminated ) {
-					self::assertSame( 'terminated', $terminated->getMessage() );
-					$install_return_seen = $announced;
-				}
-			}
-		);
-		self::assertSame( array( 'install-return-activity' ), $install_return_seen );
+		$make_lock = function (): WordPressUpdaterLock {
+			$lock = $this->createStub( WordPressUpdaterLock::class );
+			$lock->method( 'acquire' )->willReturn( 'fixture-lock' );
+			$lock->method( 'current_token' )->willReturn( 'fixture-lock' );
+			$lock->method( 'release' )->willReturn( true );
 
-		// 2. complete_mutation() flushes held Activity announcements before signed interaction response exits.
-		$announced           = array();
-		$mutation_seen       = array();
-		$interaction_request = new SignedAdminInteractionRequest(
-			'core:save-access-profile',
-			ProviderProfileAdminController::TARGET_KEY,
-			ProviderProfileAdminController::TARGET_SELECTOR,
-			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials',
-			'ran-booster-access-profile-error'
-		);
-		$interaction_facade  = new CoreAdminInteractionFacade(
+			return $lock;
+		};
+
+		$make_secrets = function ( int &$saved_count ): SecretsFile {
+			$profiles = array();
+			$secrets  = $this->createStub( SecretsFile::class );
+			$secrets->method( 'path' )->willReturn( '/tmp/ran-booster-test-secrets.php' );
+			$secrets->method( 'save_credential' )->willReturnCallback(
+				static function ( ProviderCode|string $provider, ?string $id, array $metadata ) use ( &$saved_count, &$profiles ): string {
+					unset( $provider, $id );
+					++$saved_count;
+					$profiles['cred_saved_1'] = array(
+						'id'            => 'cred_saved_1',
+						'label'         => $metadata['label'] ?? '',
+						'kind'          => $metadata['kind'] ?? '',
+						'configuration' => $metadata['configuration'] ?? array(),
+						'source'        => 'file',
+						'immutable'     => false,
+						'configured'    => true,
+						'self_destruct' => (bool) ( $metadata['self_destruct'] ?? false ),
+						'destroy_on'    => $metadata['destroy_on'] ?? null,
+					);
+					return 'cred_saved_1';
+				}
+			);
+			$secrets->method( 'credential_material_tag' )->willReturn( 'tag-1' );
+			$secrets->method( 'credential_profiles' )->willReturnCallback(
+				static function () use ( &$profiles ): array {
+					return $profiles;
+				}
+			);
+
+			return $secrets;
+		};
+
+		$providers = new ProviderRegistry( array( $validating_provider ) );
+
+		// 1. Signed interaction save: a throwing ran_booster_activity_recorded listener must NOT enter profile_failure().
+		$saved_count          = 0;
+		$heard                = array();
+		$interaction_redirect = null;
+		$failure_called       = false;
+		$dashboard_mock       = $this->createMock( Dashboard::class );
+		$dashboard_mock->expects( self::never() )->method( 'add_failure_message' );
+		$dashboard_mock->expects( self::never() )->method( 'name_refusing_lock_owner' );
+		$interaction_facade = new CoreAdminInteractionFacade(
 			emit_header: static function (): void {
 			},
-			emit_status: static function (): void {
+			emit_status: static function ( int $status ) use ( &$failure_called ): void {
+				if ( $status >= 400 ) {
+					$failure_called = true;
+				}
 			},
-			redirect: static function () use ( &$announced, &$mutation_seen ): void {
-				$mutation_seen = $announced;
+			redirect: static function ( string $url ) use ( &$interaction_redirect ): void {
+				$interaction_redirect = $url;
 			},
 			terminate: static function (): never {
 				throw new RuntimeException( 'interaction-exited' );
 			}
 		);
+		$controller         = $this->profile_controller_for_activity_flush(
+			$interaction_facade,
+			$make_secrets( $saved_count ),
+			$providers,
+			$dashboard_mock,
+			$make_lock(),
+			$make_activity_store()
+		);
+		$dispatcher         = new Dispatcher(
+			$dashboard_mock,
+			$providers,
+			$this->createStub( SecretsFile::class ),
+			new ManagedPackageWebhookAuthorityResolver( $this->createStub( PluginRepository::class ), $this->createStub( ThemeRepository::class ) ),
+			new PackageAdminController(),
+			$make_lock(),
+			provider_profile_interaction: $controller
+		);
 
-		$mutation_controller = $this->profile_controller_for_activity_flush( $interaction_facade );
-		ActivityStore::announce_after(
-			static function () use ( $mutation_controller, $interaction_request, $queue_one ): void {
-				$queue_one( 'mutation-activity' );
-				try {
-					$mutation_controller->call_complete_mutation( 'Saved.', $interaction_request );
-					self::fail( 'respond_to_provider_profile_success() was expected to exit.' );
-				} catch ( RuntimeException $exited ) {
-					self::assertSame( 'interaction-exited', $exited->getMessage() );
-				}
+		$_POST                                     = array(
+			'_wpnonce'    => wp_create_nonce( 'ran-booster-save-secrets' ),
+			'ran_booster' => array(
+				'action'        => 'save-access-profile',
+				'provider'      => 'fixture',
+				'label'         => 'Primary token',
+				'kind'          => 'api-key',
+				'configuration' => array( 'tenant' => 'acme' ),
+				'secret'        => 'token-value-123456',
+			),
+		);
+		$GLOBALS['ran_booster_activity_listeners'] = array(
+			'ran_booster_activity_recorded' => static function ( array $record ) use ( &$heard, &$saved_count ): void {
+				self::assertSame( 1, $saved_count, 'Credential save must already be committed before listeners run.' );
+				$heard[] = $record['reason'];
+				throw new DomainException( 'Listener failure after committed save.' );
+			},
+		);
+
+		try {
+			$dispatcher->dispatch_post_requests();
+			self::fail( 'The throwing Activity listener exception must propagate rather than entering profile_failure().' );
+		} catch ( DomainException $exception ) {
+			self::assertSame( 'Listener failure after committed save.', $exception->getMessage() );
+		}
+		self::assertSame( 1, $saved_count );
+		self::assertSame( array( 'credential.valid' ), $heard );
+		self::assertFalse( $failure_called );
+		self::assertNull( $interaction_redirect );
+
+		// 2. Signed interaction save: normal Activity listener runs BEFORE respond_to_provider_profile_success() exits.
+		$saved_count   = 0;
+		$heard         = array();
+		$mutation_seen = array();
+		$facade_ok     = new CoreAdminInteractionFacade(
+			emit_header: static function (): void {
+			},
+			emit_status: static function (): void {
+			},
+			redirect: static function () use ( &$heard, &$mutation_seen ): void {
+				$mutation_seen = $heard;
+			},
+			terminate: static function (): never {
+				throw new RuntimeException( 'interaction-exited' );
 			}
 		);
-		self::assertSame( array( 'mutation-activity' ), $mutation_seen );
+		$controller_ok = $this->profile_controller_for_activity_flush(
+			$facade_ok,
+			$make_secrets( $saved_count ),
+			$providers,
+			$this->createStub( Dashboard::class ),
+			$make_lock(),
+			$make_activity_store()
+		);
+		$dispatcher_ok = new Dispatcher(
+			$this->createStub( Dashboard::class ),
+			$providers,
+			$this->createStub( SecretsFile::class ),
+			new ManagedPackageWebhookAuthorityResolver( $this->createStub( PluginRepository::class ), $this->createStub( ThemeRepository::class ) ),
+			new PackageAdminController(),
+			$make_lock(),
+			provider_profile_interaction: $controller_ok
+		);
+
+		$GLOBALS['ran_booster_activity_listeners'] = array(
+			'ran_booster_activity_recorded' => static function ( array $record ) use ( &$heard ): void {
+				$heard[] = $record['reason'];
+			},
+		);
+		try {
+			$dispatcher_ok->dispatch_post_requests();
+			self::fail( 'respond_to_provider_profile_success() was expected to exit.' );
+		} catch ( RuntimeException $exited ) {
+			self::assertSame( 'interaction-exited', $exited->getMessage() );
+		}
+		self::assertSame( array( 'credential.valid' ), $mutation_seen );
+
+		// 3. Install-return save: Activity listener runs BEFORE complete_install_return() terminates.
+		$saved_count                         = 0;
+		$heard                               = array();
+		$_SERVER['HTTP_HX_REQUEST']          = 'true';
+		$_POST['ran_booster']['return_page'] = 'ran-booster-plugins-create';
+		$controller_return                   = $this->profile_controller_for_activity_flush(
+			null,
+			$make_secrets( $saved_count ),
+			$providers,
+			$this->createStub( Dashboard::class ),
+			$make_lock(),
+			$make_activity_store()
+		);
+		$dispatcher_return                   = new Dispatcher(
+			$this->createStub( Dashboard::class ),
+			$providers,
+			$this->createStub( SecretsFile::class ),
+			new ManagedPackageWebhookAuthorityResolver( $this->createStub( PluginRepository::class ), $this->createStub( ThemeRepository::class ) ),
+			new PackageAdminController(),
+			$make_lock(),
+			provider_profile_interaction: $controller_return
+		);
+		$install_return_seen                 = array();
+		try {
+			$dispatcher_return->dispatch_post_requests();
+			self::fail( 'complete_install_return() was expected to terminate.' );
+		} catch ( RuntimeException $terminated ) {
+			self::assertSame( 'terminated', $terminated->getMessage() );
+			$install_return_seen = $heard;
+		}
+		self::assertSame( array( 'credential.valid' ), $install_return_seen );
+	}
+
+	public function test_webhook_secret_metadata_and_manual_save_controls_are_gated_on_credential_authority(): void {
+		$owner_secret_id = 'wh_' . str_repeat( 'a', 24 );
+		$repo_secret_id  = 'wh_' . str_repeat( 'b', 24 );
+		$views_root      = dirname( __DIR__, 2 ) . '/views';
+
+		// 1. Direct manual-setup view strips saved profile IDs, labels, scopes, targets, and Save form when CredentialAuthority::held() is false.
+		$manual_setup = array(
+			'provider_code'         => 'gh',
+			'provider_label'        => 'GitHub',
+			'repository'            => 'owner/repo',
+			'webhooks_url'          => 'https://github.com/owner/repo/settings/hooks',
+			'payload_url'           => 'https://example.com/wp-json/ran-booster/v1/webhooks/gh',
+			'event'                 => 'Push events',
+			'profiles'              => array(
+				array(
+					'id'            => $repo_secret_id,
+					'label'         => 'Repo manual hook',
+					'scope'         => 'repository',
+					'scope_label'   => 'Repository',
+					'is_repository' => true,
+				),
+				array(
+					'id'            => $owner_secret_id,
+					'label'         => 'Shared org hook',
+					'scope'         => 'owner',
+					'scope_label'   => 'Owner',
+					'is_repository' => false,
+				),
+			),
+			'selected_profile_id'   => $repo_secret_id,
+			'repository_profile'    => array(
+				'id'     => $repo_secret_id,
+				'label'  => 'Repo manual hook',
+				'target' => 'owner/repo',
+			),
+			'can_save_secret'       => true,
+			'save_disabled_reason'  => '',
+			'storage_setup_on_save' => false,
+			'interaction_values'    => '{}',
+			'field_prefix'          => 'ran-booster-manual-webhook',
+		);
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => true,
+			'activate_plugins' => false,
+		);
+		ob_start();
+		require $views_root . '/provider/manual-setup.php';
+		$manual_unauthorized = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'https://example.com/wp-json/ran-booster/v1/webhooks/gh', $manual_unauthorized );
+		self::assertStringContainsString( 'application/json', $manual_unauthorized );
+		self::assertStringContainsString( 'Push events', $manual_unauthorized );
+		self::assertStringContainsString( 'You do not have sufficient permissions to manage Booster credentials.', $manual_unauthorized );
+		self::assertStringNotContainsString( $repo_secret_id, $manual_unauthorized );
+		self::assertStringNotContainsString( $owner_secret_id, $manual_unauthorized );
+		self::assertStringNotContainsString( 'Repo manual hook', $manual_unauthorized );
+		self::assertStringNotContainsString( 'Shared org hook', $manual_unauthorized );
+		self::assertStringNotContainsString( 'Save webhook secret', $manual_unauthorized );
+		self::assertStringNotContainsString( 'save-webhook-profile', $manual_unauthorized );
+		self::assertStringNotContainsString( 'data-ran-booster-manual-secret-form', $manual_unauthorized );
+		self::assertStringNotContainsString( 'data-ran-booster-manual-secret-select', $manual_unauthorized );
+
+		// 2. Full views/provider.php repository detail & signing-secrets views gate secret metadata/controls while keeping aggregate coverage and readiness.
+		$webhook_profiles = array(
+			array(
+				'id'           => $repo_secret_id,
+				'label'        => 'Repo manual hook',
+				'scope'        => 'repository',
+				'target'       => 'owner/repo',
+				'authority_id' => '101',
+				'origin'       => 'manual',
+				'source'       => 'file',
+				'immutable'    => false,
+				'configured'   => true,
+				'editable'     => true,
+				'retired'      => false,
+			),
+			array(
+				'id'           => $owner_secret_id,
+				'label'        => 'Shared org hook',
+				'scope'        => 'owner',
+				'target'       => 'owner',
+				'authority_id' => '',
+				'origin'       => 'manual',
+				'source'       => 'file',
+				'immutable'    => false,
+				'configured'   => true,
+				'editable'     => true,
+				'retired'      => false,
+			),
+		);
+
+		$render_provider_view = function ( string $provider_view, string $requested_repository_id = '' ) use ( $views_root, $webhook_profiles, $repo_secret_id ): string {
+			$provider  = array(
+				'code'             => 'fixture',
+				'label'            => 'Fixture',
+				'owner_label'      => 'Owner',
+				'trust_notice'     => null,
+				'credential_kinds' => array(),
+				'webhook_scopes'   => array(
+					array(
+						'code'               => 'repository',
+						'label'              => 'Repository',
+						'requires_target'    => true,
+						'target_label'       => 'Repository',
+						'target_placeholder' => 'owner/repo',
+						'description'        => '',
+					),
+					array(
+						'code'               => 'owner',
+						'label'              => 'Owner',
+						'requires_target'    => true,
+						'target_label'       => 'Owner',
+						'target_placeholder' => 'owner',
+						'description'        => '',
+					),
+				),
+				'webhook_setup'    => array(
+					'event'                      => 'Push events',
+					'documentation_url'          => 'https://example.test/docs/webhooks',
+					'delivery_documentation_url' => 'https://example.test/docs/webhooks',
+				),
+				'capabilities'     => array(
+					'credentials'       => false,
+					'webhooks'          => true,
+					'webhook_lifecycle' => false,
+				),
+			);
+			$presenter = new ProviderSettingsPresenter(
+				new ProviderRegistry( array( new ExternalFixtureProvider( 'fixture' ) ) ),
+				$this->createStub( SecretsFile::class ),
+				new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_ran_booster_packages' ),
+				new InMemoryPublicRepositoryLookupProfileStore(),
+				new InMemoryCredentialExpiryObservationStore()
+			);
+			$projected = $presenter->build_profile_list_projection(
+				array(
+					'provider'            => $provider,
+					'provider_view'       => $provider_view,
+					'provider_list_state' => array(
+						'search'   => '',
+						'kind'     => '',
+						'scope'    => '',
+						'status'   => '',
+						'orderby'  => 'name',
+						'order'    => 'asc',
+						'per_page' => 20,
+						'paged'    => 1,
+					),
+					'credential_profiles' => array(),
+					'webhook_profiles'    => $webhook_profiles,
+				)
+			);
+
+			$activity_url                        = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity';
+			$provider_task                       = 'repositories';
+			$provider_return_url                 = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=101';
+			$repository_list_url                 = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories';
+			$repository_row_count_label          = '1 repository';
+			$repository_webhook_description      = 'Managed repositories.';
+			$empty_repository_description        = 'No repositories.';
+			$install_plugin_url                  = 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create';
+			$install_theme_url                   = 'https://example.test/wp-admin/admin.php?page=ran-booster-themes-create';
+			$webhook_endpoint                    = 'https://example.com/wp-json/ran-booster/v1/webhooks/fixture';
+			$webhook_operations_url              = 'https://example.test/docs/ops';
+			$repository_inventory_available      = true;
+			$repository_integration_available    = true;
+			$webhook_assistance_provider_capable = true;
+			$webhook_assistance_site_ready       = true;
+			$webhook_site_reasons                = array();
+			$webhook_assistance_readiness        = array(
+				'site'         => array(
+					'status'       => 'ready',
+					'reason_codes' => array(),
+					'callback_url' => $webhook_endpoint,
+				),
+				'repositories' => array(
+					array(
+						'repository_id'           => '101',
+						'repository'              => 'owner/repo',
+						'local_secret_coverage'   => 'repository',
+						'last_verified_at'        => '2026-09-05T12:00:05Z',
+						'last_verified_secret_id' => $repo_secret_id,
+						'created_secret_id'       => null,
+					),
+				),
+			);
+			$task_urls                           = array(
+				'repositories'   => $repository_list_url,
+				'push-to-deploy' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=push-to-deploy',
+			);
+			$task_request_urls                   = $task_urls;
+			$selected_repository_row             = '' === $requested_repository_id ? null : array(
+				'repository'            => 'owner/repo',
+				'repository_id'         => '101',
+				'repository_url'        => 'https://example.test/owner/repo',
+				'source_key'            => 'branch',
+				'has_branch_consumer'   => true,
+				'local_secret_coverage' => 'repository',
+				'package_summaries'     => array(
+					array(
+						'type'              => 'plugin',
+						'identifier'        => 'owner/one.php',
+						'display_name'      => 'Owner One',
+						'source'            => 'branch',
+						'branch'            => 'main',
+						'deployment_policy' => 'automatic',
+						'wordpress_state'   => array(
+							'active' => true,
+							'label'  => 'Active',
+							'intent' => 'stable',
+						),
+					),
+				),
+				'details'               => array(
+					array(
+						'key'      => 'core:webhook-last-verified',
+						'datetime' => '2026-09-05T12:00:05Z',
+					),
+				),
+				'actions'               => array(),
+			);
+			$repository_table_rows               = null === $selected_repository_row ? array() : array( $selected_repository_row );
+			$webhook_management                  = null;
+			$status_summary_renderer             = new AdminStatusSummaryRenderer();
+			$repository_detail_renderer          = new RepositoryDetailRenderer();
+			$repository_table_renderer           = new RepositoryTableRenderer();
+			$provider_management_table_renderer  = new ProviderManagementTableRenderer();
+
+			// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Populates fixed caller-bound view variables mirroring Dashboard::render().
+			extract( $projected, EXTR_SKIP );
+			ob_start();
+			require $views_root . '/provider.php';
+
+			return (string) ob_get_clean();
+		};
+
+		// 2a. Repository detail without CredentialAuthority: no secret label/scope/target/ID or Save/Edit controls, aggregate coverage & Set up badge preserved.
+		$detail_unauthorized = $render_provider_view( 'overview', '101' );
+		self::assertStringNotContainsString( 'Repo manual hook', $detail_unauthorized );
+		self::assertStringNotContainsString( 'Shared org hook', $detail_unauthorized );
+		self::assertStringNotContainsString( $repo_secret_id, $detail_unauthorized );
+		self::assertStringNotContainsString( $owner_secret_id, $detail_unauthorized );
+		self::assertStringNotContainsString( 'Edit secret', $detail_unauthorized );
+		self::assertStringNotContainsString( 'Save webhook secret', $detail_unauthorized );
+		self::assertStringNotContainsString( 'save-webhook-profile', $detail_unauthorized );
+		self::assertStringNotContainsString( 'data-ran-booster-repository-webhook-secret', $detail_unauthorized );
+		self::assertStringContainsString( 'Repository secret', $detail_unauthorized );
+		self::assertStringContainsString( '>Active</span>', $detail_unauthorized );
+		self::assertStringContainsString( 'Signed delivery received', $detail_unauthorized );
+		self::assertStringContainsString( 'https://example.com/wp-json/ran-booster/v1/webhooks/fixture', $detail_unauthorized );
+
+		// 2b. Signing-secrets view without CredentialAuthority: Add, Edit, Delete, and save modal are omitted.
+		$secrets_unauthorized = $render_provider_view( 'signing-secrets' );
+		self::assertStringNotContainsString( 'Add webhook secret', $secrets_unauthorized );
+		self::assertStringNotContainsString( 'value="save-webhook-profile"', $secrets_unauthorized );
+		self::assertStringNotContainsString( 'value="delete-webhook-profile"', $secrets_unauthorized );
+		self::assertStringNotContainsString( '>Edit</a>', $secrets_unauthorized );
+		self::assertStringNotContainsString( '>Delete</button>', $secrets_unauthorized );
+		self::assertStringNotContainsString( 'id="ran-booster-webhook-editor"', $secrets_unauthorized );
+
+		// 2c. With CredentialAuthority::held() === true, secret metadata and save controls render normally.
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => true,
+			'activate_plugins' => true,
+		);
+		$detail_authorized                        = $render_provider_view( 'overview', '101' );
+		self::assertStringContainsString( 'Repo manual hook (Repository)', $detail_authorized );
+		self::assertStringContainsString( 'Save webhook secret', $detail_authorized );
+		self::assertStringContainsString( 'saved:' . $repo_secret_id, $detail_authorized );
+
+		$secrets_authorized = $render_provider_view( 'signing-secrets' );
+		self::assertStringContainsString( 'Add webhook secret', $secrets_authorized );
+		self::assertStringContainsString( 'id="ran-booster-webhook-editor"', $secrets_authorized );
 	}
 
 	public function test_silent_catches_in_controllers_dashboard_and_presenter_emit_secret_free_exception_logs(): void {
@@ -461,10 +917,22 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 		// 2. ProviderProfileAdminController::respond_to_htmx_credential_validation expiry badge catch logs.
 		$failing_secrets = $this->createStub( SecretsFile::class );
 		$failing_secrets->method( 'credential_profiles' )->willThrowException( new RuntimeException( 'secrets read failed' ) );
-		$profile_controller = $this->profile_controller_for_activity_flush( null, $failing_secrets );
+		$validating_provider = $this->validating_provider( 'gh' );
+		$profile_controller  = $this->profile_controller_for_activity_flush(
+			null,
+			$failing_secrets,
+			new ProviderRegistry( array( $validating_provider ) )
+		);
+		$_POST['_wpnonce']   = 'valid';
 		ob_start();
 		try {
-			$profile_controller->call_respond_to_htmx_credential_validation( ProviderCode::parse( 'gh' ), 'cred_1' );
+			$profile_controller->manage_credential_validation(
+				array(
+					'provider' => 'gh',
+					'id'       => 'cred_1',
+				),
+				true
+			);
 		} catch ( RuntimeException $terminated ) {
 			self::assertSame( 'terminated', $terminated->getMessage() );
 		} finally {
@@ -877,37 +1345,71 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 		);
 	}
 
-	private function profile_controller_for_activity_flush( ?CoreAdminInteractionFacade $interaction, ?SecretsFile $secrets = null ): ProfileFlushProbeController {
+	private function validating_provider( string $code ): RepositoryProvider {
+		$inner = new ExternalFixtureProvider( $code );
+
+		return new class( $inner ) implements RepositoryProvider, CredentialValidator, ProviderCredentialPolicySupplier {
+			use SuppliesProviderDiagnostics;
+
+			public function __construct( private readonly ExternalFixtureProvider $inner ) {
+			}
+
+			public function get_metadata(): ProviderMetadata {
+				return $this->inner->get_metadata();
+			}
+
+			public function get_credential_policy(): ProviderCredentialPolicy {
+				return $this->inner->get_credential_policy();
+			}
+
+			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
+				return $this->inner->resolve_repository( $request );
+			}
+
+			public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
+				return $this->inner->prepare_archive( $request );
+			}
+
+			public function validate_credential( string $credential_id ): CredentialValidationResult {
+				unset( $credential_id );
+				return CredentialValidationResult::valid();
+			}
+		};
+	}
+
+	private function profile_controller_for_activity_flush(
+		?CoreAdminInteractionFacade $interaction,
+		?SecretsFile $secrets = null,
+		?ProviderRegistry $providers = null,
+		?Dashboard $dashboard = null,
+		?WordPressUpdaterLock $updater_lock = null,
+		?ActivityStore $activity = null
+	): ProfileFlushProbeController {
+		$branch_evidence = new class() extends RepositoryBranchCheckEvidenceStore {
+			/** @return array<array-key, mixed> */
+			protected function read_option(): array {
+				return array( 'generation' => 1 );
+			}
+		};
+
 		return new ProfileFlushProbeController(
-			$this->createStub( Dashboard::class ),
-			new ProviderRegistry(),
+			$dashboard ?? $this->createStub( Dashboard::class ),
+			$providers ?? new ProviderRegistry(),
 			$secrets ?? $this->createStub( SecretsFile::class ),
 			new ManagedPackageWebhookAuthorityResolver( $this->createStub( PluginRepository::class ), $this->createStub( ThemeRepository::class ) ),
-			$this->createStub( WordPressUpdaterLock::class ),
+			$updater_lock ?? $this->createStub( WordPressUpdaterLock::class ),
 			new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_ran_booster_packages' ),
 			new InMemoryPublicRepositoryLookupProfileStore(),
 			new InMemoryCredentialExpiryObservationStore(),
-			$interaction
+			$interaction,
+			branch_check_evidence: $branch_evidence,
+			activity: $activity
 		);
 	}
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused controller probe stays beside its test.
 final class ProfileFlushProbeController extends ProviderProfileAdminController {
-
-	public function call_complete_install_return( string $return_url, string $message ): never {
-		$this->complete_install_return( $return_url, $message );
-	}
-
-	public function call_complete_mutation( string $message, ?SignedAdminInteractionRequest $request ): void {
-		$method = new \ReflectionMethod( ProviderProfileAdminController::class, 'complete_mutation' );
-		$method->invoke( $this, $message, $request );
-	}
-
-	public function call_respond_to_htmx_credential_validation( ProviderCode $provider, string $credential_id ): never {
-		( new \ReflectionProperty( ProviderProfileAdminController::class, 'validation_response_provider' ) )->setValue( $this, $provider );
-		$this->respond_to_htmx_credential_validation( $credential_id, null, null, 200 );
-	}
 
 	protected function emit_htmx_status( int $status ): void {
 		unset( $status );

@@ -427,7 +427,7 @@ $render_push_repositories = static function ( array $repositories, ?string $list
 	</ul>
 	<?php
 };
-$render_webhook_cell      = static function ( array $profile, string $column ) use ( $render_push_repositories, $render_repository_locator, $provider, $secrets_url, $delete_webhook_interaction_values, $provider_mutation_fields, $credentials_read_only, $file_mods_notice_id ): void {
+$render_webhook_cell      = static function ( array $profile, string $column ) use ( $render_push_repositories, $render_repository_locator, $provider, $secrets_url, $delete_webhook_interaction_values, $provider_mutation_fields, $credentials_read_only, $credential_authority_held, $file_mods_notice_id ): void {
 	if ( 'name' === $column ) {
 		$is_config_managed = 'constant' === ( $profile['source'] ?? null ) || empty( $profile['editable'] );
 		?>
@@ -507,6 +507,10 @@ $render_webhook_cell      = static function ( array $profile, string $column ) u
 			?>
 			<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Edit', 'ran-booster' ); ?></button><?php } ?><button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button>
 		<?php
+		return;
+	}
+
+	if ( ! $credential_authority_held ) {
 		return;
 	}
 
@@ -596,7 +600,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			<?php } else { ?>
 				<a href="<?php echo esc_url( $add_credential_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() . ' ran-booster-open-credential-modal' ); ?>" data-modal="access"><?php esc_html_e( 'Add credential', 'ran-booster' ); ?></a>
 			<?php } ?>
-		<?php } elseif ( 'signing-secrets' === $provider_view && $webhook_can_add ) { ?>
+		<?php } elseif ( 'signing-secrets' === $provider_view && $webhook_can_add && $credential_authority_held ) { ?>
 			<?php if ( $credentials_read_only || $webhook_at_capacity ) { ?>
 				<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( trim( ( $credentials_read_only ? $file_mods_notice_id : '' ) . ( $webhook_at_capacity ? ' ran-booster-webhook-capacity-note' : '' ) ) ); ?>"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>
 			<?php } else { ?>
@@ -685,7 +689,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 					}
 				}
 			}
-			$repository_webhook_profiles = isset( $webhook_profiles ) && is_array( $webhook_profiles ) ? $webhook_profiles : array();
+			$repository_webhook_profiles = $credential_authority_held && isset( $webhook_profiles ) && is_array( $webhook_profiles ) ? $webhook_profiles : array();
 			$matched_webhook_profiles    = \RAN\Admin\WebhookManagement\WebhookReadiness::applicable_webhook_profiles(
 				$selected_repo_id,
 				$selected_repo_locator,
@@ -695,7 +699,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			$manual_profiles             = $matched_webhook_profiles['profiles'];
 			$editable_repository_profile = $matched_webhook_profiles['replaceable_repository_profile'];
 			$preferred_secret_ids        = array();
-			if ( isset( $webhook_assistance_readiness ) && is_array( $webhook_assistance_readiness ) && is_array( $webhook_assistance_readiness['repositories'] ?? null ) ) {
+			if ( $credential_authority_held && isset( $webhook_assistance_readiness ) && is_array( $webhook_assistance_readiness ) && is_array( $webhook_assistance_readiness['repositories'] ?? null ) ) {
 				$selected_repo_key = \RAN\Admin\WebhookManagement\WebhookReadiness::repository_key( $selected_repo_locator );
 				foreach ( $webhook_assistance_readiness['repositories'] as $readiness_repo ) {
 					if ( ! is_array( $readiness_repo ) ) {
@@ -715,15 +719,16 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 					break;
 				}
 			}
-			$active_repository_secret    = \RAN\Admin\WebhookManagement\WebhookReadiness::active_repository_webhook_secret(
-				$selected_repo_id,
-				$selected_repo_locator,
-				$repository_webhook_profiles,
-				$webhook_scope_labels,
-				$preferred_secret_ids,
-				array() !== $webhook_scope_codes ? $webhook_scope_codes : null
-			);
-			$credential_authority_held   = \RAN\Admin\CredentialAuthority::held();
+			$active_repository_secret    = $credential_authority_held
+				? \RAN\Admin\WebhookManagement\WebhookReadiness::active_repository_webhook_secret(
+					$selected_repo_id,
+					$selected_repo_locator,
+					$repository_webhook_profiles,
+					$webhook_scope_labels,
+					$preferred_secret_ids,
+					array() !== $webhook_scope_codes ? $webhook_scope_codes : null
+				)
+				: null;
 			$repository_editable_webhook = false;
 			if ( $has_webhook_settings && ! $credentials_read_only && $credential_authority_held && array() !== $manual_profiles ) {
 				$applicable_webhook_ids = array_column( $manual_profiles, 'id' );
@@ -780,14 +785,16 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 				}
 			}
 			$manual_save_disabled_reason = '';
-			if ( $credentials_read_only ) {
+			if ( ! $credential_authority_held ) {
+				$manual_save_disabled_reason = __( 'You do not have sufficient permissions to manage Booster credentials.', 'ran-booster' );
+			} elseif ( $credentials_read_only ) {
 				$manual_save_disabled_reason = __( 'This site does not allow file changes, so Booster cannot change saved credentials.', 'ran-booster' );
 			} elseif ( $storage_unavailable ) {
 				$manual_save_disabled_reason = __( 'Saved credentials are unavailable.', 'ran-booster' );
 			} elseif ( null === $editable_repository_profile && ! $manual_has_repo_profile && $webhook_at_capacity ) {
 				$manual_save_disabled_reason = $webhook_capacity_note;
 			}
-			$can_save_manual_secret        = $has_webhook_settings && $has_repository_scope && '' === $manual_save_disabled_reason && ( null !== $editable_repository_profile || ! $manual_has_repo_profile );
+			$can_save_manual_secret        = $credential_authority_held && $has_webhook_settings && $has_repository_scope && '' === $manual_save_disabled_reason && ( null !== $editable_repository_profile || ! $manual_has_repo_profile );
 			$manual_setup_html             = '';
 			$editor_pending_webhook_failed = null;
 			$manual_setup_has_failure      = false;
@@ -869,7 +876,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			}
 			$summary_secret_label = $storage_unavailable
 				? __( 'Unavailable', 'ran-booster' )
-				: ( is_array( $active_repository_secret )
+				: ( $credential_authority_held && is_array( $active_repository_secret )
 					? $active_repository_secret['label'] . ' (' . $active_repository_secret['scope_label'] . ')'
 					: '' );
 			$repository_detail_renderer->render(
@@ -1075,7 +1082,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 														<span class="ran-booster-push-readiness__value"><?php echo esc_html( $secrets_row_value ); ?></span>
 														<?php if ( $has_webhook_settings ) { ?>
 															<div class="ran-booster-push-readiness__actions">
-																<?php if ( 0 === $webhook_row_count && ! $secrets_over_limit && ! $credentials_read_only ) { ?>
+																<?php if ( 0 === $webhook_row_count && ! $secrets_over_limit && ! $credentials_read_only && $credential_authority_held ) { ?>
 																	<a href="<?php echo esc_url( $add_webhook_url ); ?>" class="ran-booster-open-credential-modal" data-modal="webhook"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></a>
 																<?php } else { ?>
 																	<a href="<?php echo esc_url( $secrets_url ); ?>"><?php esc_html_e( 'Manage webhook secrets', 'ran-booster' ); ?></a>
@@ -1246,8 +1253,8 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 												$webhook_summary['tone'],
 												$webhook_summary['heading'],
 												$webhook_summary['description'],
-												static function () use ( $secrets_url, $add_webhook_url, $storage_unavailable, $webhook_row_count, $credentials_read_only, $file_mods_notice_id ): void {
-													if ( 0 === $webhook_row_count ) {
+												static function () use ( $secrets_url, $add_webhook_url, $storage_unavailable, $webhook_row_count, $credentials_read_only, $credential_authority_held, $file_mods_notice_id ): void {
+													if ( 0 === $webhook_row_count && $credential_authority_held ) {
 														if ( $credentials_read_only ) {
 															?>
 															<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Add webhook secret', 'ran-booster' ); ?></button>

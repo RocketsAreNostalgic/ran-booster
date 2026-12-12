@@ -189,12 +189,9 @@ class ProviderProfileAdminController {
 			if ( 'save-access-profile' === $action && null !== $saved_credential_id ) {
 				$return_url = $this->install_return_url( $request, $provider, $saved_credential_id );
 			}
-			if ( null === $return_url ) {
-				if ( null !== $rotated_webhook && null !== $this->interaction ) {
-					// The success page names the repositories this secret's new value affects.
-					$interaction_request = $this->interaction->provider_profile_request( $action, $provider->value, self::rotation_args( $provider->value, $rotated_webhook ), $error_region );
-				}
-				$this->complete_mutation( $message, $interaction_request );
+			if ( null === $return_url && null !== $rotated_webhook && null !== $this->interaction ) {
+				// The success page names the repositories this secret's new value affects.
+				$interaction_request = $this->interaction->provider_profile_request( $action, $provider->value, self::rotation_args( $provider->value, $rotated_webhook ), $error_region );
 			}
 		} catch ( \Throwable $exception ) {
 			$this->profile_failure( $action, $interaction_request, $exception, $provider, $id, $request );
@@ -203,6 +200,7 @@ class ProviderProfileAdminController {
 		if ( null !== $return_url ) {
 			$this->complete_install_return( $return_url, $message );
 		}
+		$this->complete_mutation( $message, $interaction_request );
 	}
 
 	/** @param array<string, mixed> $request Untrusted request fields, validated before use. */

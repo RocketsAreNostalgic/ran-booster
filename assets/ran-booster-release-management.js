@@ -511,6 +511,38 @@ const appendLookupHint = (target, hint) => {
 	}
 };
 
+// Append a server-generated same-origin http(s) Credentials link using safe DOM APIs.
+const appendCredentialLink = (target, credentialLink) => {
+	const rawUrl =
+		typeof credentialLink?.url === 'string'
+			? credentialLink.url.trim()
+			: '';
+	const label =
+		typeof credentialLink?.label === 'string'
+			? credentialLink.label.trim()
+			: '';
+	if (!target || !rawUrl || !label) {
+		return;
+	}
+	try {
+		const parsed = new URL(rawUrl, window.location.href);
+		if (
+			(parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+			parsed.origin !== window.location.origin
+		) {
+			return;
+		}
+		const link = document.createElement('a');
+		link.href = parsed.href;
+		link.setAttribute?.('href', parsed.href);
+		link.textContent = label;
+		target.appendChild(document.createTextNode(' '));
+		target.appendChild(link);
+	} catch {
+		// An unusable link leaves the error message plain text.
+	}
+};
+
 // The shared rate-limit sentence: the provider and its retry time on this browser's clock.
 const rateLimitMessage = (rateLimit) =>
 	window.ranBoosterRateLimit.message(rateLimit);
@@ -2988,6 +3020,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			}
 		}
 		target.appendChild(document.createTextNode(message));
+		appendCredentialLink(target, data?.credential_link);
 	}
 
 	// The shared package error is reused: once this check rewrites or hides it,
@@ -4482,12 +4515,12 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const review = createSwitchButton(
 			PRIMARY_BUTTON_CLASS,
 			'data-ran-booster-return-review',
-			__('Review switch', 'ran-booster')
+			__('Use branch', 'ran-booster')
 		);
 		const changeBranch = createSwitchButton(
 			OUTLINE_BUTTON_CLASS,
 			'data-ran-booster-return-change-branch',
-			__('Change branch', 'ran-booster')
+			__('Choose another branch', 'ran-booster')
 		);
 		const cancel = createSwitchButton(
 			OUTLINE_BUTTON_CLASS,
@@ -5540,6 +5573,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				);
 				statusEl.classList?.add?.('is-error');
 				statusEl.textContent = errorMessage;
+				appendCredentialLink(statusEl, payload?.data?.credential_link);
 				statusEl.hidden = false;
 				window.ranBoosterAnnounce?.(
 					errorMessage,
@@ -5577,7 +5611,11 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		return true;
 	}
 
-	function setDirectBranchSwitchError(container, message) {
+	function setDirectBranchSwitchError(
+		container,
+		message,
+		credentialLink = null
+	) {
 		const notice = container?.querySelector?.(
 			'[data-ran-booster-branch-switch-error]'
 		);
@@ -5593,6 +5631,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			return;
 		}
 		text.textContent = message;
+		appendCredentialLink(text, credentialLink);
 		notice.hidden = false;
 		window.ranBoosterAnnounce?.(message, 'assertive', notice);
 	}
@@ -5850,7 +5889,8 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 						'The target branch could not be checked. No package was installed and no package settings were changed.',
 						'ran-booster'
 					)
-				)
+				),
+				payload?.data?.credential_link
 			);
 			return;
 		}

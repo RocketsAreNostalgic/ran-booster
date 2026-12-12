@@ -559,7 +559,7 @@ final class BranchEvidencePackage extends AbstractPackage {
 		$this->set_adoption_token( $token );
 	}
 
-	public function get_identifier(): mixed {
+	public function get_identifier(): string {
 		return $this->identifier;
 	}
 

@@ -4503,6 +4503,38 @@
 		);
 	}
 
+	// Append a server-generated same-origin http(s) Credentials link using safe DOM APIs.
+	function appendCredentialLink(target, credentialLink) {
+		const rawUrl =
+			typeof credentialLink?.url === 'string'
+				? credentialLink.url.trim()
+				: '';
+		const label =
+			typeof credentialLink?.label === 'string'
+				? credentialLink.label.trim()
+				: '';
+		if (!target || !rawUrl || !label) {
+			return;
+		}
+		try {
+			const parsed = new URL(rawUrl, window.location.href);
+			if (
+				(parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+				parsed.origin !== window.location.origin
+			) {
+				return;
+			}
+			const link = document.createElement('a');
+			link.href = parsed.href;
+			link.setAttribute?.('href', parsed.href);
+			link.textContent = label;
+			target.appendChild(document.createTextNode(' '));
+			target.appendChild(link);
+		} catch {
+			// An unusable link leaves the error message plain text.
+		}
+	}
+
 	function formatBranchErrorMessage(data, fallback) {
 		if (
 			data &&
@@ -4733,7 +4765,7 @@
 				const lookupDefaultLabel = lookupButton?.textContent || '';
 				const listDefaultLabel = listButton?.textContent || '';
 
-				function setLookupStatus(kind, message) {
+				function setLookupStatus(kind, message, credentialLink = null) {
 					if (!lookupStatus) {
 						return;
 					}
@@ -4748,6 +4780,9 @@
 						isError ? 'is-error' : 'is-ok'
 					);
 					lookupStatus.textContent = message;
+					if (kind === 'error') {
+						appendCredentialLink(lookupStatus, credentialLink);
+					}
 					lookupStatus.hidden = false;
 					window.ranBoosterAnnounce?.(
 						message,
@@ -4852,7 +4887,8 @@
 												'The branch could not be checked. Try again later.',
 												'ran-booster'
 											)
-										)
+										),
+										payload?.data?.credential_link
 									);
 									return;
 								}
@@ -4986,6 +5022,10 @@
 											);
 										listStatus.classList?.add?.('is-error');
 										listStatus.textContent = errorMessage;
+										appendCredentialLink(
+											listStatus,
+											payload?.data?.credential_link
+										);
 										listStatus.hidden = false;
 										window.ranBoosterAnnounce?.(
 											errorMessage,

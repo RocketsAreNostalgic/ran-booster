@@ -1011,4 +1011,301 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		);
 		self::assertFalse( $blocked['success'] );
 	}
+
+	public function test_branch_credential_failures_emit_closed_credential_link_only_when_user_holds_authority(): void {
+		$stored = $this->stored_plugin( 'main', DeploymentPolicy::MANUAL, credential_id: 'cred-42', revision: 7 );
+
+		$cases = array(
+			'expired'     => array( 'credential_expired', 401, 'credential_expired', 'The selected credential has expired. Replace or update it.' ),
+			'rejected'    => array( 'credential_rejected', 401, 'credential_rejected', 'The Git provider rejected the selected credential. Replace or update it.' ),
+			'denied'      => array( 'permission_denied', 403, 'access_denied', 'The Git provider denied access. Check credential permissions or repository access.' ),
+			'unavailable' => array( 'credential_store_unavailable', 502, 'credential_unavailable', 'Booster could not read the saved credential.' ),
+		);
+
+		$descriptor = new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repo', 'repo', 'repo-101', false, 'main', 'cred-42' );
+
+		foreach ( $cases as $label => [$provider_reason, $expected_status, $expected_reason, $expected_message] ) {
+			$provider   = $this->make_lister_provider(
+				descriptor: $descriptor,
+				on_list: static function () use ( $provider_reason, $expected_status ): RepositoryBranchListResult {
+					throw new ProviderRequestFailed( new ProviderFailure( $provider_reason, $expected_status ) );
+				}
+			);
+			$controller = $this->controller_for( $provider, $stored );
+
+			// Authorized (manage_options + activate_plugins): receives closed server-generated URL targeting cred-42.
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options'   => true,
+				'activate_plugins' => true,
+				'update_plugins'   => true,
+			);
+
+			$authorized = $controller->dispatch_branch_operation(
+				'list',
+				array(
+					'context'                  => 'edit',
+					'package_type'             => 'plugin',
+					'file'                     => 'example/example.php',
+					'expected_source_revision' => '7',
+				)
+			);
+			self::assertFalse( $authorized['success'], $label );
+			self::assertSame( $expected_status, $authorized['status'], $label );
+			self::assertSame( $expected_reason, $authorized['data']['reason'], $label );
+			self::assertSame( $expected_message, $authorized['data']['message'], $label );
+			self::assertStringNotContainsString( '<a ', $authorized['data']['message'], $label );
+			self::assertSame(
+				array(
+					'url'   => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-42',
+					'label' => 'Check saved credentials',
+				),
+				$authorized['data']['credential_link'] ?? null,
+				$label
+			);
+
+			// Unauthorized (missing activate_plugins): omits credential_link and never leaks credential ID.
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options'   => true,
+				'activate_plugins' => false,
+				'update_plugins'   => true,
+			);
+
+			$unauthorized = $controller->dispatch_branch_operation(
+				'list',
+				array(
+					'context'                  => 'edit',
+					'package_type'             => 'plugin',
+					'file'                     => 'example/example.php',
+					'expected_source_revision' => '7',
+				)
+			);
+			self::assertFalse( $unauthorized['success'], $label );
+			self::assertSame( $expected_message, $unauthorized['data']['message'], $label );
+			self::assertArrayNotHasKey( 'credential_link', $unauthorized['data'], $label );
+			self::assertStringNotContainsString( 'cred-42', (string) wp_json_encode( $unauthorized ), $label );
+		}
+	}
+
+	public function test_branch_credential_failure_targets_public_lookup_credential_when_package_has_none(): void {
+		$stored       = $this->stored_plugin( 'main', DeploymentPolicy::MANUAL, credential_id: '', revision: 7 );
+		$provider     = new class() implements \RAN\RepositoryProvider\RepositoryProvider, \RAN\RepositoryProvider\RepositoryBranchLister, \RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', archive_api_version: 2 );
+			}
+
+			public function get_public_repository_browse_metadata(): \RAN\RepositoryProvider\PublicRepositoryBrowseMetadata {
+				return new \RAN\RepositoryProvider\PublicRepositoryBrowseMetadata( true );
+			}
+
+			public function browse_repositories( \RAN\RepositoryProvider\RepositoryBrowseRequest $request ): \RAN\RepositoryProvider\RepositoryBrowseResult {
+				unset( $request );
+				return new \RAN\RepositoryProvider\RepositoryBrowseResult( array() );
+			}
+
+			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
+				unset( $request );
+				throw new ProviderRequestFailed( new ProviderFailure( 'credential_rejected', 401 ) );
+			}
+
+			public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
+				unset( $request );
+				throw new RuntimeException( 'Unused' );
+			}
+
+			public function cleanup_archive( PreparedArchive $archive ): void {
+				unset( $archive );
+			}
+
+			public function list_branches( RepositoryBranchListRequest $request ): RepositoryBranchListResult {
+				unset( $request );
+				throw new ProviderRequestFailed( new ProviderFailure( 'credential_rejected', 401 ) );
+			}
+		};
+		$lookup_store = new class() extends \RAN\Admin\PublicRepositoryLookupProfileStore {
+			public function get( string $provider_code ): ?string {
+				return 'gh' === $provider_code ? 'public-lookup-9' : null;
+			}
+		};
+		$registry     = new ProviderRegistry( array( $provider ) );
+		$controller   = new PackageAdminController(
+			repositories: new PackageRepositoryRequestResolver( $registry ),
+			plugins: $this->plugin_repository( $stored ),
+			providers: $registry,
+			public_lookup_profiles: $lookup_store
+		);
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => true,
+			'activate_plugins' => true,
+			'update_plugins'   => true,
+		);
+
+		$result = $controller->dispatch_branch_operation(
+			'lookup',
+			array(
+				'context'                  => 'edit',
+				'package_type'             => 'plugin',
+				'file'                     => 'example/example.php',
+				'expected_source_revision' => '7',
+				'branch'                   => 'main',
+			)
+		);
+
+		self::assertFalse( $result['success'] );
+		self::assertSame(
+			array(
+				'url'   => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=public-lookup-9',
+				'label' => 'Check saved credentials',
+			),
+			$result['data']['credential_link'] ?? null
+		);
+	}
+
+	public function test_native_branch_field_view_renders_escaped_credential_link_across_all_three_error_modes_only_with_authority(): void {
+		$stored     = $this->stored_plugin( 'main', DeploymentPolicy::MANUAL, credential_id: 'cred-42', revision: 7 );
+		$descriptor = new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repo', 'repo', 'repo-101', false, 'main', 'cred-42' );
+		$provider   = new class( $descriptor ) implements RepositoryProvider, \RAN\RepositoryProvider\RepositoryBranchLister {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			public function __construct( private RepositoryDescriptor $descriptor ) {
+			}
+
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', archive_api_version: 2 );
+			}
+
+			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
+				unset( $request );
+				throw new ProviderRequestFailed( new ProviderFailure( 'credential_rejected', 401 ) );
+			}
+
+			public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
+				unset( $request );
+				throw new RuntimeException( 'Unused' );
+			}
+
+			public function cleanup_archive( PreparedArchive $archive ): void {
+				unset( $archive );
+			}
+
+			public function list_branches( RepositoryBranchListRequest $request ): RepositoryBranchListResult {
+				unset( $request );
+				unset( $this->descriptor );
+				throw new ProviderRequestFailed( new ProviderFailure( 'credential_rejected', 401 ) );
+			}
+		};
+		$controller = $this->controller_for( $provider, $stored );
+
+		$render_view = static function (): string {
+			$branch_value             = 'develop';
+			$saved_branch_value       = 'main';
+			$show_branch_operations   = true;
+			$package_source_mode      = 'edit';
+			$package_field_layout     = 'grid';
+			$package_field_form       = 'ran-booster-package-edit-form';
+			$provider_code            = 'gh';
+			$selected_provider_option = array(
+				'code'          => 'gh',
+				'list_branches' => true,
+			);
+			$provider_options         = array( $selected_provider_option );
+
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/fields/branch.php';
+			return (string) ob_get_clean();
+		};
+
+		$modes = array(
+			'lookup'       => array( 'lookup', 'lookup', 'data-ran-booster-branch-lookup-status' ),
+			'list'         => array( 'list', 'list', 'data-ran-booster-branch-picker-status' ),
+			'switch_error' => array( 'switch_preflight', 'switch_error', 'data-ran-booster-branch-switch-error-message' ),
+		);
+
+		$expected_message = 'The Git provider rejected the selected credential. Replace or update it.';
+		$expected_anchor  = '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials&amp;replace_credential=cred-42">Check saved credentials</a>';
+
+		foreach ( $modes as $label => [$operation, $mode, $marker] ) {
+			// Authorized: controller produces structured credential_link and native view renders escaped message + anchor.
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options'   => true,
+				'activate_plugins' => true,
+				'update_plugins'   => true,
+			);
+
+			$dispatched = $controller->dispatch_branch_operation(
+				$operation,
+				array(
+					'context'                  => 'edit',
+					'package_type'             => 'plugin',
+					'file'                     => 'example/example.php',
+					'expected_source_revision' => '7',
+					'branch'                   => 'develop',
+				)
+			);
+			self::assertFalse( $dispatched['success'], $label );
+			PackageAdminController::record_branch_field_result(
+				'edit:plugin',
+				array(
+					'mode'    => $mode,
+					'filter'  => '',
+					'success' => $dispatched['success'],
+					'status'  => $dispatched['status'],
+					'data'    => $dispatched['data'],
+				)
+			);
+			$authorized_html = $render_view();
+			self::assertStringContainsString( $marker, $authorized_html, $label );
+			self::assertStringContainsString( $expected_message . ' ' . $expected_anchor, $authorized_html, $label );
+
+			// Unauthorized: even if structured credential_link were present in recorded data, view gates on CredentialAuthority::held() and renders plain text only.
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options'   => true,
+				'activate_plugins' => false,
+				'update_plugins'   => true,
+			);
+			PackageAdminController::record_branch_field_result(
+				'edit:plugin',
+				array(
+					'mode'    => $mode,
+					'filter'  => '',
+					'success' => false,
+					'status'  => 401,
+					'data'    => $dispatched['data'],
+				)
+			);
+			$unauthorized_html = $render_view();
+			self::assertStringContainsString( $expected_message, $unauthorized_html, $label );
+			self::assertStringNotContainsString( 'Check saved credentials', $unauthorized_html, $label );
+			self::assertStringNotContainsString( 'view=credentials', $unauthorized_html, $label );
+			self::assertStringNotContainsString( 'cred-42', $unauthorized_html, $label );
+		}
+
+		// Non-http(s) URLs in structured data are never emitted as anchors even for authorized users.
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => true,
+			'activate_plugins' => true,
+			'update_plugins'   => true,
+		);
+		PackageAdminController::record_branch_field_result(
+			'edit:plugin',
+			array(
+				'mode'    => 'lookup',
+				'success' => false,
+				'status'  => 401,
+				'data'    => array(
+					'message'         => $expected_message,
+					'credential_link' => array(
+						'url'   => 'javascript:alert(1)',
+						'label' => 'Check saved credentials',
+					),
+				),
+			)
+		);
+		$unsafe_url_html = $render_view();
+		self::assertStringContainsString( $expected_message, $unsafe_url_html );
+		self::assertStringNotContainsString( 'javascript:', $unsafe_url_html );
+		self::assertStringNotContainsString( 'Check saved credentials', $unsafe_url_html );
+	}
 }

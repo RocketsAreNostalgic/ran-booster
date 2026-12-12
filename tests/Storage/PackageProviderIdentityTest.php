@@ -1043,7 +1043,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 			public function __construct( private readonly string $identifier = '' ) {
 			}
 
-			public function get_identifier(): mixed {
+			public function get_identifier(): string {
 				return $this->identifier;
 			}
 		};
@@ -1086,7 +1086,7 @@ final class ProviderIdentityTestRepository extends AbstractPackageRepository {
 			public function __construct( private readonly string $identifier = '' ) {
 			}
 
-			public function get_identifier(): mixed {
+			public function get_identifier(): string {
 				return $this->identifier;
 			}
 		};

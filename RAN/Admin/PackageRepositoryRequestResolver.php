@@ -211,12 +211,14 @@ final readonly class PackageRepositoryRequestResolver {
 		$provider_input   = $request['provider'] ?? null;
 		$repository_input = $request['repository'] ?? null;
 		$stored_id        = $stored->get_provider_repository_id();
-		if ( ! is_string( $provider_input ) || ! is_string( $repository_input ) || null === $stored_id || '' === $stored_id ) {
+		$stored_repo      = $stored->find_repository();
+		$stored_privacy   = $stored->is_private();
+		if ( ! is_string( $provider_input ) || ! is_string( $repository_input ) || null === $stored_id || '' === $stored_id || null === $stored_repo || null === $stored_privacy ) {
 			return null;
 		}
 
 		$provider = ProviderCode::parse( wp_unslash( $provider_input ) );
-		if ( $stored->get_provider_code() !== $provider->value || (string) $stored->get_repository() !== wp_unslash( $repository_input ) ) {
+		if ( $stored->get_provider_code() !== $provider->value || wp_unslash( $repository_input ) !== (string) $stored_repo ) {
 			return null;
 		}
 
@@ -263,14 +265,14 @@ final readonly class PackageRepositoryRequestResolver {
 		}
 
 		$request['provider']               = $provider->value;
-		$request['repository']             = (string) $stored->get_repository();
+		$request['repository']             = (string) $stored_repo;
 		$request['subdirectory']           = $subdirectory ?? '';
 		$request['provider_repository_id'] = $stored_id;
 		// The values come from the stored, previously verified package, never from the browser, so
 		// they take the 'resolved' source. Any other source would make a credentialed public
 		// repository private (see PackageOperation::from_input), which a fresh lookup would not.
 		$request['provider_repository_identity_source'] = 'resolved';
-		$request['private']                             = $stored->get_private() ? '1' : '0';
+		$request['private']                             = $stored_privacy ? '1' : '0';
 		$request['credential_id']                       = $stored->get_credential_id();
 		$request['branch']                              = (string) $stored->get_branch();
 		$request['deployment_policy']                   = $deployment_policy->value;

@@ -150,7 +150,7 @@ final class CaseSensitiveFolderAdoptionTest extends TestCase {
 			public function __construct( private readonly string $identifier = '' ) {
 			}
 
-			public function get_identifier(): mixed {
+			public function get_identifier(): string {
 				return $this->identifier;
 			}
 		};
@@ -200,7 +200,7 @@ final class CaseSensitiveAdoptionRepository extends AbstractPackageRepository {
 			public function __construct( private readonly string $identifier = '' ) {
 			}
 
-			public function get_identifier(): mixed {
+			public function get_identifier(): string {
 				return $this->identifier;
 			}
 		};

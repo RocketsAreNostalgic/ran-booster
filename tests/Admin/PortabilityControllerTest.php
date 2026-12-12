@@ -4818,7 +4818,7 @@ PHP;
 			}
 		);
 		$lock = $this->createStub( \RAN\WordPress\WordPressUpdaterLock::class );
-		$lock->method( 'try_acquire_without_reclaim' )->willReturn( 'test-lock' );
+		$lock->method( 'acquire' )->willReturn( 'test-lock' );
 		$lock->method( 'release' )->willReturn( true );
 		$operations = new PackageOperationService( $plugins, $themes, $coordinator, ( new ReflectionClass( \RAN\PackageRemoval\PackageRemovalService::class ) )->newInstanceWithoutConstructor(), $lock, new \RAN\Storage\RepositorySourceGuard( new \RAN\Tests\Support\RepositorySourceGuardDatabase(), $this->createStub( \RAN\Storage\Database::class ) ) );
 

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Executes bulk plugin activation and deployment-policy actions under the updater lock.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -64,7 +69,7 @@ final readonly class BulkPackageActionService {
 	 */
 	private function with_updater_lock( BulkPackageAction $action, callable $mutation ): BulkPackageResult {
 		try {
-			$token = $this->updater_lock->acquire();
+			$token = $this->updater_lock->acquire( 'bulk_package_action' );
 		} catch ( Throwable ) {
 			return BulkPackageResult::error( $action->operation, count( $action->identifiers ), 'unavailable' );
 		}

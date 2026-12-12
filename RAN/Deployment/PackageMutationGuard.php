@@ -257,6 +257,16 @@ final class PackageMutationGuard {
 		return false;
 	}
 
+	/**
+	 * Read persisted active state from raw options (is_plugin_active() requires wp-admin;
+	 * get_stylesheet()/get_template() apply theme-preview filters; managed ops are single-site).
+	 */
+	public static function is_package_active( string $type, string $identifier ): bool {
+		return 'plugin' === $type
+			? in_array( $identifier, (array) get_option( 'active_plugins', array() ), true )
+			: in_array( $identifier, array( (string) get_option( 'stylesheet', '' ), (string) get_option( 'template', '' ) ), true );
+	}
+
 	public static function is_booster_plugin_file( mixed $identifier ): bool {
 		return is_string( $identifier ) && self::BOOSTER_PLUGIN_FILE === trim( str_replace( '\\', '/', $identifier ) );
 	}

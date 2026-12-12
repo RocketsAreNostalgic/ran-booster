@@ -566,7 +566,7 @@ final class SwitchFacadeTestPackage extends AbstractPackage {
 		$this->set_adoption_token( 'gh:42:11111111-1111-4111-8111-111111111111' );
 	}
 
-	public function get_identifier(): mixed {
+	public function get_identifier(): string {
 		return 'example/example.php';
 	}
 

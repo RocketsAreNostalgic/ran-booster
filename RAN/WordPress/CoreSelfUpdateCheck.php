@@ -1,4 +1,9 @@
 <?php
+/**
+ * Operator-triggered Booster Core self-update check with atomic CAS claim and cooldown.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -6,6 +11,7 @@ namespace RAN\WordPress;
 
 use Closure;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
+use RAN\Storage\AtomicStorage;
 use Throwable;
 
 /** Owns the one current, operator-requested Core update-check observation. */
@@ -211,31 +217,12 @@ final class CoreSelfUpdateCheck {
 	 * @param array<string, int|string|null> $replacement
 	 */
 	private function write( array $expected, array $replacement ): bool {
-		global $wpdb;
-		if ( ! is_object( $wpdb ) || ! is_string( $wpdb->options ?? null ) || ! is_callable( array( $wpdb, 'prepare' ) ) || ! is_callable( array( $wpdb, 'query' ) ) ) {
-			return false; }
-		$expected    = $this->canonical( $expected );
-		$replacement = $this->canonical( $replacement );
-		$old         = maybe_serialize( $expected );
-		$new         = maybe_serialize( $replacement );
-		if ( array() === $expected ) {
-			$query = $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'off')", self::OPTION_NAME, $new );
-			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- This exact option-row insertion was prepared immediately above and is the claim's atomic absent-row admission.
-			$updated = $wpdb->query( $query );
-			$this->clear_option_cache();
-			return 1 === $updated && '' === trim( (string) ( $wpdb->last_error ?? '' ) );
-		}
-		$query = $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s, autoload = 'off' WHERE option_name = %s AND CAST(option_value AS BINARY) = CAST(%s AS BINARY)", $new, self::OPTION_NAME, $old );
-		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- This exact option snapshot compare-and-swap was prepared immediately above; update_option() cannot express claim ownership.
-		$updated = $wpdb->query( $query );
-		$this->clear_option_cache();
-		return 1 === $updated && '' === trim( (string) ( $wpdb->last_error ?? '' ) );
-	}
-
-	private function clear_option_cache(): void {
-		wp_cache_delete( self::OPTION_NAME, 'options' );
-		wp_cache_delete( 'alloptions', 'options' );
-		wp_cache_delete( 'notoptions', 'options' );
+		$expected = $this->canonical( $expected );
+		return AtomicStorage::compare_and_swap_option(
+			self::OPTION_NAME,
+			array() === $expected ? null : $expected,
+			$this->canonical( $replacement )
+		);
 	}
 
 	/**

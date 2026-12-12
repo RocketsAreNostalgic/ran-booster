@@ -125,7 +125,7 @@ final class BackgroundDeploymentFailureMonitor {
 					}
 					$token      = AdoptionIdentity::of( $package );
 					$identifier = $package->get_identifier();
-					if ( null === $token || ! is_string( $identifier ) ) {
+					if ( null === $token ) {
 						continue;
 					}
 					$credential                         = trim( $package->get_credential_id() );

@@ -135,7 +135,8 @@ final readonly class PackageOperationService {
 				function () use ( $operation, &$write_attempted, &$write_confirmed, &$resolved_identifier ): array {
 					return $this->link_installed( $operation, $write_attempted, $write_confirmed, $resolved_identifier );
 				},
-				$lock_release_failed
+				$lock_release_failed,
+				'package_link'
 			);
 		} catch ( \Throwable $failure ) {
 			if ( ! $lock_release_failed ) {
@@ -162,7 +163,8 @@ final readonly class PackageOperationService {
 				function () use ( $operation, $identifier, $ready, &$write_attempted, &$write_confirmed ): array {
 					return $this->link_working_copy( $operation, $identifier, $ready, $write_attempted, $write_confirmed );
 				},
-				$lock_release_failed
+				$lock_release_failed,
+				'package_link'
 			);
 		} catch ( \Throwable $failure ) {
 			if ( ! $lock_release_failed ) {
@@ -271,12 +273,8 @@ final readonly class PackageOperationService {
 		}
 
 		try {
-			$token = $this->updater_lock->try_acquire_without_reclaim();
+			$token = $this->updater_lock->acquire( 'release_adoption' );
 		} catch ( \Throwable ) {
-			$this->record_adoption_target_outcome( $operation, $operation->identifier, 'failed', DeploymentOutcome::CODE_LOCK_UNAVAILABLE, __( 'Another package operation is in progress.', 'ran-booster' ) );
-			throw new RuntimeException( 'Another package operation is in progress.' );
-		}
-		if ( null === $token ) {
 			$this->record_adoption_target_outcome( $operation, $operation->identifier, 'failed', DeploymentOutcome::CODE_LOCK_UNAVAILABLE, __( 'Another package operation is in progress.', 'ran-booster' ) );
 			throw new RuntimeException( 'Another package operation is in progress.' );
 		}
@@ -469,7 +467,7 @@ final readonly class PackageOperationService {
 				: $this->themes->installed_theme_from_stylesheet( $operation->identifier ) );
 		PackageMutationGuard::assert_not_booster_plugin( $package );
 		$identifier = $package->get_identifier();
-		if ( is_string( $identifier ) && '' !== $identifier ) {
+		if ( '' !== $identifier ) {
 			$resolved_identifier = $identifier;
 		}
 		$folder = PackageDirectory::installed_slug( $operation->package_type, (string) $identifier );
@@ -492,7 +490,7 @@ final readonly class PackageOperationService {
 		}
 		$adoption->require_success();
 		$write_confirmed = true;
-		if ( ! is_string( $identifier ) || '' === $identifier ) {
+		if ( '' === $identifier ) {
 			throw new RuntimeException( 'The installed package identity is unavailable.' );
 		}
 
@@ -573,7 +571,7 @@ final readonly class PackageOperationService {
 
 	private function matching_existing_target( PackageOperation $operation, Package $requested ): ?Package {
 		$identifier = $requested->get_identifier();
-		if ( ! is_string( $identifier ) || '' === $identifier ) {
+		if ( '' === $identifier ) {
 			return null;
 		}
 		try {
@@ -599,7 +597,8 @@ final readonly class PackageOperationService {
 			$prepared = $this->run_with_updater_lock(
 				function () use ( $operation, &$committed_edit ): array {
 					return $this->edit( $operation, $committed_edit );
-				}
+				},
+				owner_operation: 'package_edit'
 			);
 		} catch ( \Throwable $failure ) {
 			if ( null !== $committed_edit ) {
@@ -844,7 +843,7 @@ final readonly class PackageOperationService {
 			return array();
 		};
 		try {
-			$this->run_with_updater_lock( $restore );
+			$this->run_with_updater_lock( $restore, owner_operation: 'branch_change_restore' );
 		} catch ( \Throwable $failure ) {
 			if ( null === $restore_outcome ) {
 				if ( $restore_attempted ) {
@@ -968,16 +967,13 @@ final readonly class PackageOperationService {
 	 * @param callable(): TResult $operation
 	 * @return TResult
 	 */
-	private function run_with_updater_lock( callable $operation, bool &$lock_release_failed = false ): array {
+	private function run_with_updater_lock( callable $operation, bool &$lock_release_failed = false, string $owner_operation = WordPressUpdaterLock::DEFAULT_OPERATION ): array {
 		$lock_release_failed = false;
 		try {
-			$token = $this->updater_lock->try_acquire_without_reclaim();
+			$token = $this->updater_lock->acquire( $owner_operation );
 		} catch ( \Throwable $failure ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal lock failures are not rendered; retain the original failure chain.
 			throw new RuntimeException( 'Another package operation is in progress.', 0, $failure );
-		}
-		if ( null === $token ) {
-			throw new RuntimeException( 'Another package operation is in progress.' );
 		}
 
 		try {
@@ -1040,7 +1036,7 @@ final readonly class PackageOperationService {
 		}
 		$provider   = $package->get_provider_code() ?? $operation->provider_code;
 		$identifier = $package->get_identifier();
-		if ( ! is_string( $provider ) || '' === $provider || ! is_string( $identifier ) || '' === $identifier ) {
+		if ( ! is_string( $provider ) || '' === $provider || '' === $identifier ) {
 			return;
 		}
 		$token     = AdoptionIdentity::of( $package );

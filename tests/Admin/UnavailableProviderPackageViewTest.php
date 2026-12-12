@@ -1531,7 +1531,7 @@ final class UnavailableProviderPackageViewTest extends TestCase {
 final class UnavailableProviderPackage extends AbstractPackage {
 	public string $name = 'Exact package';
 
-	public function get_identifier(): mixed {
+	public function get_identifier(): string {
 		return 'exact/exact.php';
 	}
 

@@ -579,7 +579,7 @@ function createFakeDom({
 		container.setAttribute('data-ran-booster-return-confirmation', '');
 		confirmChangeLink = new FakeElement('a');
 		confirmChangeLink.href = '#ran-booster-advanced-source-settings';
-		confirmChangeLink.textContent = 'Change branch';
+		confirmChangeLink.textContent = 'Choose another branch';
 		confirmChangeLink.setAttribute(
 			'data-ran-booster-return-change-branch',
 			''
@@ -1120,13 +1120,13 @@ test('Use branch checks the branch over AJAX with focusable progress and loads r
 		.querySelector('.ran-booster-switch-panel__footer')
 		.children.map((button) => button.textContent);
 	assert.deepEqual(footerLabels, [
-		'Review switch',
-		'Change branch',
+		'Use branch',
+		'Choose another branch',
 		'Cancel',
 	]);
 });
 
-test('Review switch opens the final confirmation Dialog with one warning and a consent-gated signed submit', async () => {
+test('Use branch opens the final confirmation Dialog with one warning and a consent-gated signed submit', async () => {
 	const { env, dialogs, submits } = await loadReturnStepTwo('newer');
 	const review = env.confirmStep.querySelector(
 		'[data-ran-booster-return-review]'
@@ -1200,7 +1200,7 @@ test('Review switch opens the final confirmation Dialog with one warning and a c
 	assert.equal(passed.defaultPrevented, false, 'The signed submit goes on.');
 });
 
-test('a downgrade needs the database consent, and Cancel or Change branch clear the confirmation', async () => {
+test('a downgrade needs the database consent, and Cancel or Choose another branch clear the confirmation', async () => {
 	const { env, dialogs, submits } = await loadReturnStepTwo('older');
 	const review = env.confirmStep.querySelector(
 		'[data-ran-booster-return-review]'
@@ -1410,7 +1410,7 @@ test('Switch to branch Dialog does not trap the user when requestSubmit throws o
 	assert.equal(second.isOpen, false);
 });
 
-test('server-rendered Step 2 wires downgrade consent checkbox, Change branch, and Cancel cleanly', () => {
+test('server-rendered Step 2 wires downgrade consent checkbox, Choose another branch, and Cancel cleanly', () => {
 	const returnChooseUrl =
 		'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php&source_view=release_asset&ran_booster_release_result=return_choose&ran_booster_return_branch=legacy&ran_booster_release_result_nonce=abc';
 	const env = bootPanelRuntime({
@@ -1428,7 +1428,7 @@ test('server-rendered Step 2 wires downgrade consent checkbox, Change branch, an
 	env.confirmOlderCheckbox.dispatchChange();
 	assert.equal(env.confirmSubmitButton.disabled, false);
 
-	// Clicking Change branch returns to Step 1, focuses target_branch, and cleans return_choose from URL.
+	// Clicking Choose another branch returns to Step 1, focuses target_branch, and cleans return_choose from URL.
 	env.confirmChangeLink.click();
 	assert.equal(env.chooseStep.hidden, false);
 	assert.equal(env.confirmStep.hidden, true);
@@ -2212,5 +2212,70 @@ test('server-rendered invalid Target branch focuses on init and clears on user i
 	assert.equal(
 		dom.branchInput.getAttribute('aria-describedby'),
 		'ran-booster-release-return-branch-hint'
+	);
+});
+
+test('Switch to branch Look up error appends same-origin credential_link safely and omits cross-origin links', async () => {
+	let payload = {
+		successful: false,
+		code: 'provider_credential_rejected',
+		data: {
+			message:
+				'The Git provider rejected access to this repository. Check the saved credential and try again.',
+			credential_link: {
+				url: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-9',
+				label: 'Check saved credentials',
+			},
+		},
+	};
+	const env = bootPanelRuntime({
+		targetBranch: 'main',
+		startsOpen: true,
+		async fetchImpl() {
+			return {
+				ok: true,
+				status: 200,
+				async json() {
+					return payload;
+				},
+			};
+		},
+	});
+
+	await env.triggerSubmit(env.lookupButton);
+	await new Promise((resolve) => setTimeout(resolve, 10));
+
+	assert.equal(env.lookupStatus.hidden, false);
+	assert.equal(env.lookupStatus.classList.contains('is-error'), true);
+	const link = env.lookupStatus.children.find((node) => node.tagName === 'A');
+	assert.ok(link);
+	assert.equal(
+		link.getAttribute('href'),
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-9'
+	);
+	assert.equal(link.textContent, 'Check saved credentials');
+
+	// Cross-origin URL must be rejected while leaving the plain-text message intact.
+	payload = {
+		successful: false,
+		code: 'provider_credential_rejected',
+		data: {
+			message:
+				'The Git provider rejected access to this repository. Check the saved credential and try again.',
+			credential_link: {
+				url: 'https://evil.example/wp-admin/admin.php',
+				label: 'Check saved credentials',
+			},
+		},
+	};
+	await env.triggerSubmit(env.lookupButton);
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.equal(
+		env.lookupStatus.children.find((node) => node.tagName === 'A'),
+		undefined
+	);
+	assert.equal(
+		env.lookupStatus.textContent,
+		'The Git provider rejected access to this repository. Check the saved credential and try again.'
 	);
 });

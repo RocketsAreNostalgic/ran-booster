@@ -115,16 +115,83 @@ final readonly class ExtensionMetadata {
 			|| str_ends_with( $host, '.' )
 			|| str_contains( $host, '..' )
 			|| false !== filter_var( $host, FILTER_VALIDATE_IP )
+			|| false === filter_var( $host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME )
 		) {
 			return false;
 		}
 
-		return 'localhost' !== $host
-			&& ! str_ends_with( $host, '.localhost' )
-			&& ! str_ends_with( $host, '.local' )
-			&& ! str_ends_with( $host, '.internal' )
-			&& ! str_ends_with( $host, '.invalid' )
-			&& 1 === preg_match( '/\.(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})\z/', $host );
+		if (
+			'localhost' === $host
+			|| str_ends_with( $host, '.localhost' )
+			|| str_ends_with( $host, '.local' )
+			|| str_ends_with( $host, '.internal' )
+			|| str_ends_with( $host, '.invalid' )
+			|| 1 !== preg_match( '/\.(?:[a-z]{2,63}|xn--[a-z0-9-]{0,58}[a-z0-9])\z/', $host )
+		) {
+			return false;
+		}
+
+		$labels       = explode( '.', $host );
+		$has_punycode = false;
+		foreach ( $labels as $label ) {
+			if ( str_starts_with( $label, 'xn--' ) ) {
+				if ( strlen( $label ) <= 4 || str_ends_with( $label, '-' ) ) {
+					return false;
+				}
+				$has_punycode = true;
+			}
+		}
+
+		return ! $has_punycode || self::is_valid_idna_host( $host, $labels );
+	}
+
+	/**
+	 * @param non-empty-list<string> $labels
+	 */
+	private static function is_valid_idna_host( string $host, array $labels ): bool {
+		if (
+			! function_exists( 'idn_to_utf8' )
+			|| ! function_exists( 'idn_to_ascii' )
+			|| ! defined( 'IDNA_DEFAULT' )
+			|| ! defined( 'IDNA_NONTRANSITIONAL_TO_ASCII' )
+			|| ! defined( 'INTL_IDNA_VARIANT_UTS46' )
+		) {
+			return false;
+		}
+
+		$utf8_info = array();
+		$utf8_host = idn_to_utf8( $host, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46, $utf8_info );
+		if ( ! is_string( $utf8_host ) || '' === $utf8_host || 0 !== ( $utf8_info['errors'] ?? 0 ) ) {
+			return false;
+		}
+
+		$ascii_info = array();
+		$ascii_host = idn_to_ascii( $utf8_host, IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46, $ascii_info );
+		if (
+			! is_string( $ascii_host )
+			|| 0 !== ( $ascii_info['errors'] ?? 0 )
+			|| strtolower( $ascii_host ) !== $host
+		) {
+			return false;
+		}
+
+		$utf8_labels = explode( '.', $utf8_host );
+		if ( count( $utf8_labels ) !== count( $labels ) ) {
+			return false;
+		}
+
+		foreach ( $labels as $index => $label ) {
+			$decoded = $utf8_labels[ $index ];
+			if ( '' === $decoded ) {
+				return false;
+			}
+
+			if ( str_starts_with( $label, 'xn--' ) && 1 !== preg_match( '/[^\x00-\x7F]/', $decoded ) ) {
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	private static function validate_short_label( string $short_label ): string {

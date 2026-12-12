@@ -452,10 +452,12 @@ All constructor parameters are optional and default to `null` except
   URLs validated on the raw supplied string before canonicalizing the `https://`
   scheme—at most 2,048 bytes, no leading/trailing/internal whitespace or control
   characters, no backslashes, no embedded `user` or `pass` credentials, valid
-  port `1..65535` when present, and a public multi-label DNS hostname
-  (rejecting all raw IPv4 and IPv6 literals, `localhost`, `*.localhost`,
-  `*.local`, `*.internal`, `*.invalid`, single-label hosts, leading/trailing/empty
-  labels, and numeric or non-DNS TLDs).
+  port `1..65535` when present, and a public multi-label DNS hostname within RFC
+  hostname and label bounds (rejecting all raw IPv4 and IPv6 literals,
+  `localhost`, `*.localhost`, `*.local`, `*.internal`, `*.invalid`, single-label
+  hosts, leading/trailing/empty labels, numeric or non-DNS TLDs, and malformed
+  or unvalidatable `xn--` Punycode labels; valid IDNA/Punycode A-labels must
+  round-trip cleanly without errors).
 - `short_label` (`?string = null`): non-empty single-line UTF-8 text of at most
   24 characters after trimming leading/trailing ASCII and Unicode whitespace,
   without control characters or Unicode line/paragraph separators, for compact

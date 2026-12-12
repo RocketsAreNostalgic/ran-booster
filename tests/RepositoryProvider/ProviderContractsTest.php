@@ -922,6 +922,29 @@ final class ProviderContractsTest extends TestCase {
 		self::assertSame( 'https://example.test:8443/deliveries', $with_dns_url->delivery_documentation_url );
 		self::assertSame( $max_len_url, $with_dns_url->releases_documentation_url );
 
+		$has_idna = function_exists( 'idn_to_utf8' )
+			&& function_exists( 'idn_to_ascii' )
+			&& defined( 'IDNA_DEFAULT' )
+			&& defined( 'IDNA_NONTRANSITIONAL_TO_ASCII' )
+			&& defined( 'INTL_IDNA_VARIANT_UTS46' );
+
+		if ( $has_idna ) {
+			$with_punycode_urls = new ProviderSetupMetadata(
+				'Create a read-only token.',
+				$links,
+				'Repository settings',
+				'Push',
+				'https://example.xn--p1ai/docs',
+				'https://xn--bcher-kva.example.test/docs',
+				null,
+				null,
+				'https://xn--bcher-kva.example.test/docs'
+			);
+			self::assertSame( 'https://example.xn--p1ai/docs', $with_punycode_urls->webhook_documentation_url );
+			self::assertSame( 'https://xn--bcher-kva.example.test/docs', $with_punycode_urls->delivery_documentation_url );
+			self::assertSame( 'https://xn--bcher-kva.example.test/docs', $with_punycode_urls->releases_documentation_url );
+		}
+
 		$invalid_values = array(
 			'',
 			'   ',
@@ -981,7 +1004,16 @@ final class ProviderContractsTest extends TestCase {
 			'https://example.test./releases',
 			'https://.example.test/releases',
 			'https://a..b.test/releases',
+			'https://-bad.example.test/docs',
+			'https://bad-.example.test/docs',
+			'https://' . str_repeat( 'a', 64 ) . '.example.test/docs',
 			'https://example.123/releases',
+			'https://example.xn--9999/docs',
+			'https://xn--9999.example.test/docs',
+			'https://example.xn--/docs',
+			'https://example.xn--a-/docs',
+			'https://xn--.example.test/docs',
+			'https://xn--a-.example.test/docs',
 			'https://0x7f.0x0.0x0.0x1/releases',
 			'https://93.184.216.34/releases',
 			'https://1.1.1.1/releases',

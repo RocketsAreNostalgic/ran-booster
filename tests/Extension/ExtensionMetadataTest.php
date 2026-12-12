@@ -149,12 +149,36 @@ final class ExtensionMetadataTest extends TestCase {
 		self::assertSame( 'https://docs.github.com/en/repositories/releasing-projects-on-github', $dns_urls->homepage_url );
 		self::assertSame( 'https://example.test:8443/support?topic=extensions#top', $dns_urls->support_url );
 
-		$punycode_dns = new ExtensionMetadata(
-			homepage_url: 'https://docs.example.xn--p1ai/guide',
-			support_url: 'https://support.example.com/help'
-		);
-		self::assertSame( 'https://docs.example.xn--p1ai/guide', $punycode_dns->homepage_url );
-		self::assertSame( 'https://support.example.com/help', $punycode_dns->support_url );
+		$has_idna = function_exists( 'idn_to_utf8' )
+			&& function_exists( 'idn_to_ascii' )
+			&& defined( 'IDNA_DEFAULT' )
+			&& defined( 'IDNA_NONTRANSITIONAL_TO_ASCII' )
+			&& defined( 'INTL_IDNA_VARIANT_UTS46' );
+
+		if ( $has_idna ) {
+			$punycode_dns = new ExtensionMetadata(
+				homepage_url: 'https://example.xn--p1ai/docs',
+				support_url: 'https://xn--bcher-kva.example.test/docs'
+			);
+			self::assertSame( 'https://example.xn--p1ai/docs', $punycode_dns->homepage_url );
+			self::assertSame( 'https://xn--bcher-kva.example.test/docs', $punycode_dns->support_url );
+
+			$nested_punycode_tld = new ExtensionMetadata(
+				homepage_url: 'https://docs.example.xn--p1ai/guide',
+				support_url: 'https://support.example.com/help'
+			);
+			self::assertSame( 'https://docs.example.xn--p1ai/guide', $nested_punycode_tld->homepage_url );
+			self::assertSame( 'https://support.example.com/help', $nested_punycode_tld->support_url );
+		} else {
+			foreach ( array( 'https://example.xn--p1ai/docs', 'https://xn--bcher-kva.example.test/docs' ) as $punycode_url ) {
+				try {
+					new ExtensionMetadata( homepage_url: $punycode_url );
+					self::fail( 'Expected Punycode URL to fail closed when ext-intl IDNA validation is unavailable.' );
+				} catch ( InvalidArgumentException ) {
+					self::addToAssertionCount( 1 );
+				}
+			}
+		}
 	}
 
 	/** @return array<string, array{string}> */
@@ -183,7 +207,17 @@ final class ExtensionMetadataTest extends TestCase {
 			'trailing dot host'              => array( 'https://example.test./docs' ),
 			'leading dot host'               => array( 'https://.example.test/docs' ),
 			'empty dns label'                => array( 'https://a..b.test/docs' ),
+			'leading hyphen dns label'       => array( 'https://-bad.example.test/docs' ),
+			'trailing hyphen dns label'      => array( 'https://bad-.example.test/docs' ),
+			'overlength dns label'           => array( 'https://' . str_repeat( 'a', 64 ) . '.example.test/docs' ),
+			'overlength dns hostname'        => array( 'https://' . str_repeat( 'a', 63 ) . '.' . str_repeat( 'b', 63 ) . '.' . str_repeat( 'c', 63 ) . '.' . str_repeat( 'd', 58 ) . '.com/docs' ),
 			'numeric tld host'               => array( 'https://example.123/docs' ),
+			'malformed punycode tld'         => array( 'https://example.xn--9999/docs' ),
+			'malformed punycode subdomain'   => array( 'https://xn--9999.example.test/docs' ),
+			'empty punycode tld'             => array( 'https://example.xn--/docs' ),
+			'trailing hyphen punycode tld'   => array( 'https://example.xn--a-/docs' ),
+			'empty punycode subdomain'       => array( 'https://xn--.example.test/docs' ),
+			'trailing hyphen punycode label' => array( 'https://xn--a-.example.test/docs' ),
 			'hex ipv4 literal'               => array( 'https://0x7f.0x0.0x0.0x1/docs' ),
 			'public ipv4 literal'            => array( 'https://93.184.216.34/docs' ),
 			'public cloudflare ipv4 literal' => array( 'https://1.1.1.1/docs' ),

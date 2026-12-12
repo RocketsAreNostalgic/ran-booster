@@ -1780,7 +1780,7 @@ final class ReleaseManagementDisplay {
 				<?php $this->render_switch_consent( $is_older ? 'confirm_older_branch' : '', true ); ?>
 				<div class="ran-booster-switch-panel__footer">
 					<button type="submit" class="<?php echo esc_attr( $primary_class ); ?>" data-ran-booster-return-confirm-submit data-ran-booster-busy-label="<?php echo esc_attr( __( 'Switching…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Switching to Branch. This can take a few seconds.', 'ran-booster' ) ); ?>"><?php echo esc_html( $confirm_label ); ?></button>
-					<a href="<?php echo esc_url( $cancel_href ); ?>" class="<?php echo esc_attr( $outline_class ); ?>" data-ran-booster-return-change-branch><?php esc_html_e( 'Change branch', 'ran-booster' ); ?></a>
+					<a href="<?php echo esc_url( $cancel_href ); ?>" class="<?php echo esc_attr( $outline_class ); ?>" data-ran-booster-return-change-branch><?php esc_html_e( 'Choose another branch', 'ran-booster' ); ?></a>
 					<a href="<?php echo esc_url( $cancel_href ); ?>" class="<?php echo esc_attr( $outline_class ); ?>" data-ran-booster-return-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></a>
 				</div>
 				<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>

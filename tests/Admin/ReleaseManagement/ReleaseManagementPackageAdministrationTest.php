@@ -4815,7 +4815,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'I understand this will immediately replace the installed files with older branch code, Updates will be set to Manual, and the database won&#039;t be rolled back.', $html );
 		self::assertStringContainsString( 'Switch and downgrade to 0.8.0', $html );
 		self::assertMatchesRegularExpression(
-			'/<div class="ran-booster-switch-panel__footer">[\s\S]*data-ran-booster-return-confirm-submit[\s\S]*data-ran-booster-return-change-branch>Change branch<\/a>[\s\S]*data-ran-booster-return-cancel>Cancel<\/a>[\s\S]*<\/div>/',
+			'/<div class="ran-booster-switch-panel__footer">[\s\S]*data-ran-booster-return-confirm-submit[\s\S]*data-ran-booster-return-change-branch>Choose another branch<\/a>[\s\S]*data-ran-booster-return-cancel>Cancel<\/a>[\s\S]*<\/div>/',
 			$html
 		);
 	}

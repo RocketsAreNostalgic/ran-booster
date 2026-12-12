@@ -4464,12 +4464,12 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const review = createSwitchButton(
 			PRIMARY_BUTTON_CLASS,
 			'data-ran-booster-return-review',
-			__('Review switch', 'ran-booster')
+			__('Use branch', 'ran-booster')
 		);
 		const changeBranch = createSwitchButton(
 			OUTLINE_BUTTON_CLASS,
 			'data-ran-booster-return-change-branch',
-			__('Change branch', 'ran-booster')
+			__('Choose another branch', 'ran-booster')
 		);
 		const cancel = createSwitchButton(
 			OUTLINE_BUTTON_CLASS,

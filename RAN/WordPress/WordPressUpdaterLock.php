@@ -313,7 +313,7 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 		if ( ! isset( $wpdb ) || ! is_object( $wpdb ) || ! isset( $wpdb->options ) || ! is_string( $wpdb->options ) || '' === $wpdb->options ) {
 			throw DeploymentStorageFailure::unavailable();
 		}
-		if ( ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'query' ) || ! method_exists( $wpdb, 'get_var' ) ) {
+		if ( ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'query' ) || ! method_exists( $wpdb, 'get_row' ) ) {
 			throw DeploymentStorageFailure::unavailable();
 		}
 		return $wpdb->options;
@@ -321,18 +321,24 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 
 	private function read_lock_value( string $options_table, string $option_name = self::OPTION_NAME ): ?string {
 		global $wpdb;
-		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'get_var' ) ) {
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'get_row' ) ) {
 			throw DeploymentStorageFailure::unavailable();
 		}
 		try {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Authoritative uncached read of auto_updater.lock after contention.
-			$stored = $wpdb->get_var( $wpdb->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', $options_table, $option_name ) );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Authoritative uncached row read distinguishes absent rows from empty malformed values.
+			$row = $wpdb->get_row( $wpdb->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', $options_table, $option_name ), 'ARRAY_A' );
 		} catch ( Throwable ) {
 			throw DeploymentStorageFailure::unavailable();
 		}
 		if ( property_exists( $wpdb, 'last_error' ) && '' !== trim( (string) $wpdb->last_error ) ) {
 			throw DeploymentStorageFailure::unavailable();
 		}
-		return is_string( $stored ) ? $stored : null;
+		if ( null === $row ) {
+			return null;
+		}
+		if ( is_array( $row ) && array_key_exists( 'option_value', $row ) ) {
+			return is_string( $row['option_value'] ) ? $row['option_value'] : '';
+		}
+		throw DeploymentStorageFailure::unavailable();
 	}
 }

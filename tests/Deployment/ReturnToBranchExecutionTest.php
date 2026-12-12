@@ -763,29 +763,37 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		$package = $this->package( 'plugin', 'example/example.php', 'example', '1.0.0', branch: 'main' );
 		$lock    = new WordPressUpdaterLock();
 
-		// R1: Live and malformed auto_updater.lock rows fail closed on both preview and execution before any provider/HTTP call.
-		foreach ( array( (string) time(), 'malformed' ) as $token ) {
+		// R1: Live and malformed (including empty-string) auto_updater.lock rows fail closed on both preview and execution before any provider/HTTP call.
+		foreach ( array( (string) time(), 'malformed', '' ) as $token ) {
 			$this->database->option_rows['auto_updater.lock'] = $token;
-			$provider_calls                                   = 0;
-			$store    = new RuntimeReleaseStore();
-			$provider = $this->archive_provider(
+			if ( '' === $token ) {
+				$lock_query = $this->database->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', 'wp_options', 'auto_updater.lock' );
+				self::assertNull( $this->database->get_var( $lock_query ), 'WordPress wpdb::get_var() returns null for empty option_value.' );
+				self::assertSame( array( 'option_value' => '' ), $this->database->get_row( $lock_query, 'ARRAY_A' ) );
+			}
+			$GLOBALS['ran_booster_admitted_http_calls'] = array();
+			$provider_calls                             = 0;
+			$store                                      = new RuntimeReleaseStore();
+			$provider                                   = $this->archive_provider(
 				resolved_commit: self::COMMIT_A,
 				on_prepare: static function () use ( &$provider_calls ): void {
 					++$provider_calls;
 				}
 			);
-			$facade   = $this->build_facade( $package, $provider, $store, $this->succeeding_executor(), null, $lock );
+			$facade                                     = $this->build_facade( $package, $provider, $store, $this->succeeding_executor(), null, $lock );
 
 			$preview = $facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, 'main', 'nonce' );
 			self::assertFalse( $preview['successful'] );
 			self::assertSame( DeploymentOutcome::CODE_LOCK_UNAVAILABLE, $preview['code'] );
 			self::assertSame( 0, $provider_calls );
+			self::assertSame( array(), $GLOBALS['ran_booster_admitted_http_calls'] );
 			self::assertSame( $token, $this->database->option_rows['auto_updater.lock'] );
 
 			$result = $facade->return_to_branch( 'plugin', 'example/example.php', 1, 'nonce' );
 			self::assertFalse( $result->successful() );
 			self::assertSame( DeploymentOutcome::CODE_LOCK_UNAVAILABLE, $result->code() );
 			self::assertSame( 0, $provider_calls );
+			self::assertSame( array(), $GLOBALS['ran_booster_admitted_http_calls'] );
 			self::assertSame( $token, $this->database->option_rows['auto_updater.lock'] );
 			self::assertSame( array(), $store->transitions );
 		}

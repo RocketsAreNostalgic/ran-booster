@@ -142,6 +142,8 @@ $lookup_found = is_array( $install_lookup_result )
 	&& 'lookup' === ( $install_lookup_result['mode'] ?? '' )
 	&& is_array( $install_lookup_result['data']['repository'] ?? null );
 
+$lookup_match          = null;
+$auto_selected_connect = '';
 if ( $lookup_found ) {
 	$looked_up_repository = $install_lookup_result['data']['repository'];
 	if ( is_string( $looked_up_repository['locator'] ?? null ) && '' !== $looked_up_repository['locator'] ) {
@@ -160,12 +162,60 @@ if ( $lookup_found ) {
 	} else {
 		$branch_auto_filled_value = '';
 	}
+	// Detect unique managed or installed matches at lookup so no-JS pivots or prevents dead-end installs (#1473, #1781).
+	if ( is_array( $connect_data ) && '' === $selected_connect ) {
+		$lookup_provider = (string) ( $looked_up_repository['provider'] ?? '' );
+		$lookup_id       = (string) ( $looked_up_repository['provider_repository_id'] ?? '' );
+		$lookup_folder   = trim( $subdirectory_value, " \t/" );
+		$managed_matches = array();
+		foreach ( $connect_data['managed'] as $managed_repository ) {
+			if ( '' !== $lookup_id && $managed_repository['provider'] === $lookup_provider && $managed_repository['repository_id'] === $lookup_id && $managed_repository['subdirectory'] === $lookup_folder ) {
+				$managed_matches[] = $managed_repository;
+			}
+		}
+		if ( 1 === count( $managed_matches ) ) {
+			$lookup_match = array( 'managed', $managed_matches[0]['name'], $managed_matches[0]['url'] );
+		} elseif ( array() === $managed_matches ) {
+			$lookup_locator    = (string) ( $looked_up_repository['locator'] ?? '' );
+			$installed_matches = array();
+			if ( '' !== $lookup_locator ) {
+				foreach ( $connect_data['choices'] as $lookup_choice ) {
+					if ( $lookup_choice['eligible'] && $lookup_choice['provider'] === $lookup_provider && 0 === strcasecmp( $lookup_choice['repository'], $lookup_locator ) ) {
+						$installed_matches[] = $lookup_choice;
+					}
+				}
+			}
+			if ( 1 === count( $installed_matches ) ) {
+				$lookup_choice           = $installed_matches[0];
+				$lookup_match            = array(
+					'installed',
+					$lookup_choice['name'],
+					add_query_arg(
+						array(
+							'page'    => $package_view->get_create_page_slug(),
+							'connect' => rawurlencode( $lookup_choice['identifier'] ),
+						),
+						$package_view->get_admin_url()
+					),
+					$lookup_choice['identifier'],
+				);
+				$selected_connect        = $lookup_choice['identifier'];
+				$auto_selected_connect   = $lookup_choice['identifier'];
+				$selected_connect_choice = $lookup_choice;
+				$connect_working_copy    = $lookup_choice['working_copy'];
+				if ( '' !== $connect_working_copy ) {
+					$deployment_policy = \RAN\Deployment\DeploymentPolicy::DISABLED->value;
+				}
+			}
+		}
+	}
 } elseif ( is_array( $install_lookup_result ) ) {
 	if ( $branch_was_auto_filled ) {
 		$branch_value = '';
 	}
 	$branch_auto_filled_value = '';
 }
+$is_managed_lookup_match = is_array( $lookup_match ) && 'managed' === $lookup_match[0];
 
 // Only an Update URI that names the repository locks it; an entry link's &repository= fills it unlocked.
 $repository_update_uri_locked = is_array( $selected_connect_choice ) && '' !== $selected_connect_choice['repository'];
@@ -322,6 +372,10 @@ $managed_package_url        = '' === $managed_package_identifier
 			data-ran-booster-explicit-provider="<?php echo esc_attr( $explicit_provider ? '1' : '0' ); ?>"
 			data-ran-booster-open-picker="<?php echo esc_attr( $open_repository_picker ? '1' : '0' ); ?>"
 			data-ran-booster-package-mutation-available="<?php echo esc_attr( $package_mutation_available ? '1' : '0' ); ?>"
+			<?php echo $is_managed_lookup_match ? 'data-ran-booster-managed-match="1"' : ''; ?>
+			<?php if ( '' !== $auto_selected_connect ) { ?>
+				data-ran-booster-auto-selected-connect="<?php echo htmlspecialchars( $auto_selected_connect, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like package identifiers match option values verbatim. ?>"
+			<?php } ?>
 		>
 			<?php if ( array() !== $package_summary_errors ) { ?>
 				<div id="ran-booster-package-error-summary" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" role="alert" tabindex="-1" data-ran-booster-package-error-summary data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error">
@@ -337,7 +391,7 @@ $managed_package_url        = '' === $managed_package_identifier
 				</div>
 			<?php } ?>
 			<?php \RAN\Admin\Component\NonceField::print( $package_view->get_action( 'install' ) ); ?>
-			<?php if ( $package_mutation_available && '' === $managed_package_identifier ) { ?>
+			<?php if ( $package_mutation_available && '' === $managed_package_identifier && ! $is_managed_lookup_match ) { ?>
 				<button type="submit" class="screen-reader-text hide-if-js" tabindex="-1" aria-hidden="true" data-ran-booster-default-submit></button>
 			<?php } ?>
 			<input type="hidden" name="ran_booster[action]" value="<?php echo esc_attr( $package_view->get_action( 'install' ) ); ?>">
@@ -394,11 +448,56 @@ $managed_package_url        = '' === $managed_package_identifier
 							<fieldset class="ran-booster-package-link-choice" data-ran-booster-connect-confirm<?php echo '' !== $selected_connect && '' === $connect_working_copy ? '' : ' hidden'; ?> <?php disabled( ! $package_mutation_available ); ?>>
 								<div class="ran-booster-settings-fields">
 									<div class="ran-booster-settings-field ran-booster-settings-field--wide">
+										<?php
+										$bound_connect_short_sha = $connect_older
+											&& is_string( $connect_older_commit )
+											&& 1 === preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/i', $connect_older_commit )
+											? substr( $connect_older_commit, 0, 7 )
+											: '';
+										$connect_replace_help    = match ( true ) {
+											'theme' === $connect_type_label && '' !== $trimmed_branch && '' !== $bound_connect_short_sha => sprintf(
+												/* translators: 1: Git provider label, 2: repository branch name, 3: short commit hash. */
+												__( 'When connecting an already installed theme, Booster downloads and replaces its files from %1$s (branch %2$s, commit %3$s). Any file changes you have made locally will be lost.', 'ran-booster' ),
+												$summary_provider_label,
+												$trimmed_branch,
+												$bound_connect_short_sha
+											),
+											'theme' === $connect_type_label && '' !== $trimmed_branch => sprintf(
+												/* translators: 1: Git provider label, 2: repository branch name. */
+												__( 'When connecting an already installed theme, Booster downloads and replaces its files from %1$s (branch %2$s). Any file changes you have made locally will be lost.', 'ran-booster' ),
+												$summary_provider_label,
+												$trimmed_branch
+											),
+											'theme' === $connect_type_label => sprintf(
+												/* translators: %s: Git provider label. */
+												__( 'When connecting an already installed theme, Booster downloads and replaces its files from %s (default branch). Any file changes you have made locally will be lost.', 'ran-booster' ),
+												$summary_provider_label
+											),
+											'' !== $trimmed_branch && '' !== $bound_connect_short_sha => sprintf(
+												/* translators: 1: Git provider label, 2: repository branch name, 3: short commit hash. */
+												__( 'When connecting an already installed plugin, Booster downloads and replaces its files from %1$s (branch %2$s, commit %3$s). Any file changes you have made locally will be lost.', 'ran-booster' ),
+												$summary_provider_label,
+												$trimmed_branch,
+												$bound_connect_short_sha
+											),
+											'' !== $trimmed_branch => sprintf(
+												/* translators: 1: Git provider label, 2: repository branch name. */
+												__( 'When connecting an already installed plugin, Booster downloads and replaces its files from %1$s (branch %2$s). Any file changes you have made locally will be lost.', 'ran-booster' ),
+												$summary_provider_label,
+												$trimmed_branch
+											),
+											default => sprintf(
+												/* translators: %s: Git provider label. */
+												__( 'When connecting an already installed plugin, Booster downloads and replaces its files from %s (default branch). Any file changes you have made locally will be lost.', 'ran-booster' ),
+												$summary_provider_label
+											),
+										};
+										?>
 										<label>
 											<input type="checkbox" name="ran_booster[confirm_replace]" value="1" aria-describedby="ran-booster-connect-replace-help" data-ran-booster-connect-confirm-replace <?php checked( $connect_older ); ?>>
-											<?php esc_html_e( 'Replace the installed files', 'ran-booster' ); ?>
+											<?php esc_html_e( 'I understand this will replace the installed files.', 'ran-booster' ); ?>
 										</label>
-										<p class="description" id="ran-booster-connect-replace-help"><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Booster replaces this %s\'s files with the branch, keeps it active or inactive as it is, and then manages it. Changes made only on this site are lost.', 'ran-booster' ), $connect_type_label ) ); ?></p>
+										<p class="description" id="ran-booster-connect-replace-help"><?php echo esc_html( $connect_replace_help ); ?></p>
 									</div>
 									<?php if ( $connect_older ) { ?>
 										<div class="ran-booster-settings-field ran-booster-settings-field--wide" data-ran-booster-connect-older>
@@ -426,8 +525,11 @@ $managed_package_url        = '' === $managed_package_identifier
 								<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary( false, true ) ); ?>" href="<?php echo esc_url( $managed_package_url ); ?>"><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Manage %s', 'ran-booster' ), $package_view->get_type() ) ); ?></a>
 								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"<?php echo '' !== $package_paused_ids ? ' aria-describedby="ran-booster-branch-paused-warning"' : ''; ?> data-ran-booster-busy-label="<?php echo esc_attr( __( 'Installing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Installing. This can take a few seconds.', 'ran-booster' ) ); ?>" name="ran_booster[install_another]" value="1" <?php disabled( ! $package_mutation_available || $has_blocking_lookup_error || ! $repository_found ); ?>><?php echo esc_html( sprintf( /* translators: %s is plugin or theme. */ __( 'Install another %s', 'ran-booster' ), $package_view->get_type() ) ); ?></button>
 							<?php } else { ?>
-								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"<?php echo '' !== trim( $package_paused_ids ) ? ' aria-describedby="' . esc_attr( trim( $package_paused_ids ) ) . '"' : ''; ?> data-ran-booster-install-submit="primary" data-ran-booster-install-label="<?php echo esc_attr( sprintf( /* translators: %s is plugin or theme. */ __( 'Install %s', 'ran-booster' ), $connect_type_label ) ); ?>" data-ran-booster-connect-label="<?php echo esc_attr( 'theme' === $connect_type_label ? __( 'Connect theme', 'ran-booster' ) : __( 'Connect plugin', 'ran-booster' ) ); ?>" data-ran-booster-replace-label="<?php esc_attr_e( 'Replace files and connect', 'ran-booster' ); ?>" data-ran-booster-busy-label="<?php echo esc_attr( '' !== $selected_connect ? __( 'Connecting…', 'ran-booster' ) : __( 'Installing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( '' !== $selected_connect ? __( 'Connecting. This can take a few seconds.', 'ran-booster' ) : __( 'Installing. This can take a few seconds.', 'ran-booster' ) ); ?>" <?php disabled( ! $package_mutation_available || $has_blocking_lookup_error || ! $repository_found ); ?>><?php echo esc_html( '' !== $connect_primary_label ? $connect_primary_label : sprintf( /* translators: %s is plugin or theme. */ __( 'Install %s', 'ran-booster' ), $connect_type_label ) ); ?></button>
-								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"<?php echo '' !== $package_paused_ids ? ' aria-describedby="ran-booster-branch-paused-warning"' : ''; ?> data-ran-booster-install-submit="another" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Installing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Installing and preparing another. This can take a few seconds.', 'ran-booster' ) ); ?>" name="ran_booster[install_another]" value="1"<?php echo '' !== $selected_connect ? ' hidden' : ''; ?> <?php disabled( ! $package_mutation_available || $has_blocking_lookup_error || ! $repository_found ); ?>><?php esc_html_e( 'Install and add another', 'ran-booster' ); ?></button>
+								<?php if ( is_array( $lookup_match ) && 'managed' === $lookup_match[0] ) { ?>
+									<a class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary( false, true ) ); ?>" href="<?php echo esc_url( $lookup_match[2] ); ?>" data-ran-booster-managed-match-link><?php echo esc_html( sprintf( /* translators: %s: plugin or theme name. */ _x( 'Manage %s', 'package name', 'ran-booster' ), $lookup_match[1] ) ); ?></a>
+								<?php } ?>
+								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"<?php echo '' !== trim( $package_paused_ids ) ? ' aria-describedby="' . esc_attr( trim( $package_paused_ids ) ) . '"' : ''; ?> data-ran-booster-install-submit="primary" data-ran-booster-install-label="<?php echo esc_attr( sprintf( /* translators: %s is plugin or theme. */ __( 'Install %s', 'ran-booster' ), $connect_type_label ) ); ?>" data-ran-booster-connect-label="<?php echo esc_attr( 'theme' === $connect_type_label ? __( 'Connect theme', 'ran-booster' ) : __( 'Connect plugin', 'ran-booster' ) ); ?>" data-ran-booster-replace-label="<?php esc_attr_e( 'Replace files and connect', 'ran-booster' ); ?>" data-ran-booster-busy-label="<?php echo esc_attr( '' !== $selected_connect ? __( 'Connecting…', 'ran-booster' ) : __( 'Installing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( '' !== $selected_connect ? __( 'Connecting. This can take a few seconds.', 'ran-booster' ) : __( 'Installing. This can take a few seconds.', 'ran-booster' ) ); ?>"<?php echo $is_managed_lookup_match ? ' hidden' : ''; ?> <?php disabled( ! $package_mutation_available || $has_blocking_lookup_error || ! $repository_found || $is_managed_lookup_match ); ?>><?php echo esc_html( '' !== $connect_primary_label ? $connect_primary_label : sprintf( /* translators: %s is plugin or theme. */ __( 'Install %s', 'ran-booster' ), $connect_type_label ) ); ?></button>
+								<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"<?php echo '' !== $package_paused_ids ? ' aria-describedby="ran-booster-branch-paused-warning"' : ''; ?> data-ran-booster-install-submit="another" data-ran-booster-busy-label="<?php echo esc_attr( __( 'Installing…', 'ran-booster' ) ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( __( 'Installing and preparing another. This can take a few seconds.', 'ran-booster' ) ); ?>" name="ran_booster[install_another]" value="1"<?php echo '' !== $selected_connect || $is_managed_lookup_match ? ' hidden' : ''; ?> <?php disabled( ! $package_mutation_available || $has_blocking_lookup_error || ! $repository_found || $is_managed_lookup_match ); ?>><?php esc_html_e( 'Install and add another', 'ran-booster' ); ?></button>
 							<?php } ?>
 						</div>
 					</div>

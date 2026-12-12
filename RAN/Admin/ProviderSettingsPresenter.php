@@ -1606,16 +1606,17 @@ final readonly class ProviderSettingsPresenter {
 	}
 
 	/**
-	 * @return array<string, mixed>
+	 * @return array{key: string, label: string, type: string, required: bool, placeholder: string, description: string, host_determining: bool}
 	 */
 	private function credential_field( CredentialFieldMetadata $field ): array {
 		return array(
-			'key'         => $field->key,
-			'label'       => $field->label,
-			'type'        => $field->type,
-			'required'    => $field->required,
-			'placeholder' => $field->placeholder,
-			'description' => $field->description,
+			'key'              => $field->key,
+			'label'            => $field->label,
+			'type'             => $field->type,
+			'required'         => $field->required,
+			'placeholder'      => $field->placeholder,
+			'description'      => $field->description,
+			'host_determining' => $field->host_determining,
 		);
 	}
 
@@ -1662,8 +1663,13 @@ final readonly class ProviderSettingsPresenter {
 
 			if ( null !== $kind ) {
 				foreach ( $kind->fields as $field ) {
-					$value                        = $profile['configuration'][ $field->key ] ?? '';
-					$configuration[ $field->key ] = is_string( $value ) ? $value : '';
+					$value = $profile['configuration'][ $field->key ] ?? '';
+					if ( ! is_string( $value )
+						|| ( 'url' === $field->type && ! ProviderProfileAdminController::is_valid_credential_url( $value ) ) ) {
+						$configuration[ $field->key ] = '';
+					} else {
+						$configuration[ $field->key ] = $value;
+					}
 				}
 			}
 
@@ -2073,21 +2079,23 @@ final readonly class ProviderSettingsPresenter {
 	 */
 	private function credential_form( array $provider, array $rows, array $request, bool $file_mods_disabled = false ): array {
 		$form = array(
-			'open'              => false,
-			'draft'             => false,
-			'id'                => '',
-			'label'             => '',
-			'kind'              => $provider['credential_kinds'][0]['code'] ?? '',
-			'configuration'     => array(),
-			'expires_on'        => '',
-			'provider_max'      => '',
-			'self_destruct'     => false,
-			'require_secret'    => false,
-			'return_page'       => '',
-			'return_repository' => '',
-			'return_connect'    => '',
-			'return_relink'     => '',
-			'field_errors'      => array(),
+			'open'                => false,
+			'draft'               => false,
+			'id'                  => '',
+			'label'               => '',
+			'kind'                => $provider['credential_kinds'][0]['code'] ?? '',
+			'configuration'       => array(),
+			'saved_kind'          => '',
+			'saved_configuration' => array(),
+			'expires_on'          => '',
+			'provider_max'        => '',
+			'self_destruct'       => false,
+			'require_secret'      => false,
+			'return_page'         => '',
+			'return_repository'   => '',
+			'return_connect'      => '',
+			'return_relink'       => '',
+			'field_errors'        => array(),
 		);
 		if ( $file_mods_disabled || ! CredentialAuthority::held() ) {
 			return $form;
@@ -2125,12 +2133,14 @@ final readonly class ProviderSettingsPresenter {
 				$form['require_secret'] = false;
 				return $form;
 			}
-			$row          = $matches[0];
-			$copy_keys    = $form['require_secret']
+			$row                         = $matches[0];
+			$copy_keys                   = $form['require_secret']
 				? array( 'id', 'label', 'kind', 'configuration' )
 				: array( 'id', 'label', 'kind', 'configuration', 'self_destruct' );
-			$form         = array_merge( $form, array_intersect_key( $row, array_flip( $copy_keys ) ) );
-			$form['open'] = true;
+			$form                        = array_merge( $form, array_intersect_key( $row, array_flip( $copy_keys ) ) );
+			$form['saved_kind']          = is_string( $row['kind'] ?? null ) ? $row['kind'] : '';
+			$form['saved_configuration'] = is_array( $row['configuration'] ?? null ) ? $row['configuration'] : array();
+			$form['open']                = true;
 			if ( ! $form['require_secret'] ) {
 				$form['provider_max'] = $row['provider_expires_on'];
 				$form['expires_on']   = ! empty( $row['self_destruct'] ) ? ( $row['destroy_on'] ?? '' ) : ( ! empty( $row['expiry']['manual_expires_on'] ) ? $row['expiry']['manual_expires_on'] : $row['provider_expires_on'] );

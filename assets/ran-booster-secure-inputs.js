@@ -1111,27 +1111,111 @@
 						'ran-booster'
 					),
 				});
+			} else if (
+				input.type === 'url' &&
+				trimmed !== '' &&
+				!isValidHttpUrl(trimmed)
+			) {
+				errors.push({
+					control: input,
+					message: __('Enter a valid URL.', 'ran-booster'),
+				});
 			}
 		});
 		const secret = form.elements['ran_booster[secret]'];
 		const requireSecret =
 			form.elements['ran_booster[require_secret]']?.value === '1';
+		const isEdit = Boolean(form.elements['ran_booster[id]']?.value);
+		const hostChanged =
+			isEdit && !requireSecret && hostDeterminingFieldsChanged(form);
 		if (
 			secret &&
-			(secret.required || requireSecret) &&
+			(secret.required || requireSecret || hostChanged) &&
 			secret.value.trim() === ''
 		) {
+			let secretMessage = __(
+				'Enter the credential secret.',
+				'ran-booster'
+			);
+			if (requireSecret) {
+				secretMessage = __(
+					'Enter a new credential secret to replace the saved one.',
+					'ran-booster'
+				);
+			} else if (hostChanged) {
+				secretMessage = __(
+					'Enter the credential secret again when changing a host setting.',
+					'ran-booster'
+				);
+			}
 			errors.push({
 				control: secret,
-				message: requireSecret
-					? __(
-							'Enter a new credential secret to replace the saved one.',
-							'ran-booster'
-						)
-					: __('Enter the credential secret.', 'ran-booster'),
+				message: secretMessage,
 			});
 		}
 		return errors;
+	}
+
+	function isValidHttpUrl(value) {
+		if (/[\x00-\x1f\x7f\s]/.test(value)) {
+			return false;
+		}
+		try {
+			const parsed = new URL(value);
+			return (
+				(parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+				Boolean(parsed.hostname) &&
+				parsed.username === '' &&
+				parsed.password === '' &&
+				!/^https?:\/\/[^/?#]*@/i.test(value)
+			);
+		} catch {
+			return false;
+		}
+	}
+
+	function hostDeterminingFieldsChanged(form) {
+		const kindSelect = form.elements['ran_booster[kind]'];
+		const currentKind = kindSelect?.value || '';
+		const originalKind = kindSelect?.dataset?.originalKind || '';
+		let changed = false;
+		form.querySelectorAll?.(
+			'.ran-booster-credential-config-field'
+		)?.forEach((field) => {
+			if (changed) {
+				return;
+			}
+			const hostKinds = (
+				field.getAttribute('data-host-determining-kinds') || ''
+			)
+				.split(',')
+				.filter(Boolean);
+			if (hostKinds.length === 0) {
+				return;
+			}
+			const isHostCurrent = hostKinds.includes(currentKind);
+			const isHostOriginal =
+				originalKind !== '' && hostKinds.includes(originalKind);
+			if (isHostCurrent !== isHostOriginal) {
+				changed = true;
+				return;
+			}
+			if (isHostCurrent) {
+				if (originalKind !== '' && currentKind !== originalKind) {
+					changed = true;
+					return;
+				}
+				const input = field.querySelector('input');
+				const currentValue = (input?.value || '').trim();
+				const originalValue = (
+					input?.dataset?.originalValue || ''
+				).trim();
+				if (currentValue !== originalValue) {
+					changed = true;
+				}
+			}
+		});
+		return changed;
 	}
 
 	function validateWebhookForm(form) {
@@ -2589,6 +2673,7 @@
 				form.elements['ran_booster[self_destruct]'];
 			kindSelect.value =
 				button.getAttribute('data-kind') || kindSelect.options[0].value;
+			kindSelect.dataset.originalKind = isEdit ? kindSelect.value : '';
 			if (selfDestructInput) {
 				selfDestructInput.checked =
 					!requireSecret &&
@@ -2637,6 +2722,7 @@
 						key && typeof configuration[key] === 'string'
 							? configuration[key]
 							: '';
+					input.dataset.originalValue = isEdit ? input.value : '';
 				});
 			updateCredentialFields(modal);
 			updateCredentialSelfDestructFields(modal);
@@ -2770,11 +2856,75 @@
 				);
 				const active = kinds.includes(kind);
 				const input = field.querySelector('input');
+				let required = field.getAttribute('data-required') === '1';
+				const rawMeta = field.getAttribute('data-kind-meta');
+				if (active && rawMeta) {
+					try {
+						const kindMeta = JSON.parse(rawMeta);
+						const meta = kindMeta?.[kind];
+						if (meta && typeof meta === 'object') {
+							required = Boolean(meta.required);
+							if (
+								meta.type === 'text' ||
+								meta.type === 'email' ||
+								meta.type === 'url'
+							) {
+								input.type = meta.type;
+							}
+							if (typeof meta.placeholder === 'string') {
+								input.placeholder = meta.placeholder;
+							}
+							if (typeof meta.label === 'string') {
+								const label = field.querySelector?.('label');
+								const firstNode =
+									label?.firstChild ?? label?.childNodes?.[0];
+								if (firstNode?.nodeType === 3) {
+									firstNode.textContent = meta.label + ' ';
+								}
+							}
+							const helpId = input.id ? input.id + '-help' : '';
+							const help = helpId
+								? field.querySelector?.('#' + helpId) ||
+									(
+										field.ownerDocument || document
+									)?.getElementById?.(helpId)
+								: null;
+							if (help) {
+								const desc =
+									typeof meta.description === 'string'
+										? meta.description
+										: '';
+								help.textContent = desc;
+								help.hidden = desc === '';
+								const tokens = (
+									input.getAttribute?.('aria-describedby') ||
+									''
+								)
+									.split(/\s+/)
+									.filter(
+										(token) => token && token !== helpId
+									);
+								if (desc !== '') {
+									tokens.push(helpId);
+								}
+								if (tokens.length) {
+									input.setAttribute?.(
+										'aria-describedby',
+										tokens.join(' ')
+									);
+								} else {
+									input.removeAttribute?.('aria-describedby');
+								}
+							}
+						}
+					} catch {
+						// Ignore malformed metadata and keep rendered defaults.
+					}
+				}
 
 				field.toggleAttribute('hidden', !active);
 				input.disabled = !active;
-				input.required =
-					active && field.getAttribute('data-required') === '1';
+				input.required = active && required;
 			});
 	}
 

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Encrypted sidecar credential and webhook secret storage outside WordPress options.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -7,6 +12,7 @@ namespace RAN\Secrets;
 use RAN\Portability\BlueprintCredential;
 use RAN\Portability\PackageBlueprint;
 use RAN\Portability\PortableCredentialProjector;
+use RAN\RepositoryProvider\InvalidCredentialInput;
 use RAN\RepositoryProvider\InvalidWebhookInput;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialStore;
@@ -320,10 +326,13 @@ class SecretsFile {
 	/**
 	 * Persist a provider credential record, optionally requiring an existing editable record.
 	 *
-	 * Refuses to retain secret material from a record past its self-destruct date;
-	 * supplying a fresh secret replaces the record while preserving its profile ID.
+	 * Refuses to retain secret material from a record past its self-destruct date or whenever
+	 * any host-determining configuration field changes; supplying a fresh secret replaces the
+	 * record while preserving its profile ID.
 	 *
 	 * @param array<string, mixed> $metadata
+	 * @throws InvalidCredentialInput When secret retention is refused because a host-determining field changed or validation rejects input.
+	 * @throws RuntimeException When storage is unavailable, the record is missing/destroyed, or concurrent writes conflict.
 	 */
 	public function save_credential(
 		ProviderCode|string $provider,
@@ -353,7 +362,11 @@ class SecretsFile {
 				$metadata['provider_destroy_on'] = $existing['provider_destroy_on'];
 			}
 		}
-		$record                 = $this->documents->validate_credential( $provider_code, $metadata, $secret, $submitted && ! $retain_secret );
+		$record = $this->documents->validate_credential( $provider_code, $metadata, $secret, $submitted && ! $retain_secret );
+		if ( $retain_secret && is_array( $existing ) && $this->host_determining_fields_changed( $provider_code, $existing, $record ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed administrator-safe copy verified by InvalidCredentialInput.
+			throw new InvalidCredentialInput( InvalidCredentialInput::INVALID_CONFIGURATION, 'Enter the credential secret again when changing a host setting.' );
+		}
 		$record['material_tag'] = $retain_secret && is_string( $existing['material_tag'] ?? null ) ? $existing['material_tag'] : SecretsDocumentCodec::new_material_tag();
 
 		return $this->mutate(
@@ -369,6 +382,33 @@ class SecretsFile {
 				return array( $document, $id );
 			}
 		);
+	}
+
+	/**
+	 * @param StoredCredential $existing
+	 * @param StoredCredential $record
+	 */
+	private function host_determining_fields_changed( string $provider_code, #[\SensitiveParameter] array $existing, #[\SensitiveParameter] array $record ): bool {
+		$existing_keys = $this->provider_policies->host_determining_fields( $provider_code, $existing['kind'] );
+		$record_keys   = $this->provider_policies->host_determining_fields( $provider_code, $record['kind'] );
+		if ( null === $existing_keys || null === $record_keys ) {
+			return $existing['kind'] !== $record['kind'] || $existing['configuration'] !== $record['configuration'];
+		}
+		if ( $existing_keys !== $record_keys ) {
+			return true;
+		}
+		if ( $existing['kind'] !== $record['kind'] && array() !== $record_keys ) {
+			return true;
+		}
+		foreach ( $record_keys as $key ) {
+			$had_key = array_key_exists( $key, $existing['configuration'] );
+			$has_key = array_key_exists( $key, $record['configuration'] );
+			if ( $had_key !== $has_key || ( $had_key && $existing['configuration'][ $key ] !== $record['configuration'][ $key ] ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	public function delete_credential( ProviderCode|string $provider, string $id ): bool {

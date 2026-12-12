@@ -1570,8 +1570,13 @@ final class RepeatPackageViewTest extends TestCase {
 			'/data-ran-booster-source-choice="release_asset"[^>]*aria-disabled="true"|aria-disabled="true"[^>]*data-ran-booster-source-choice="release_asset"/',
 			$html
 		);
+		// Source choice buttons keep only their short stable heading inside <button> and expose description via aria-describedby.
 		self::assertStringContainsString( 'aria-labelledby="ran-booster-source-tab-release_asset-heading"', $html );
 		self::assertStringContainsString( 'aria-describedby="ran-booster-source-tab-release_asset-description"', $html );
+		self::assertMatchesRegularExpression(
+			'/<button\b[^>]*id="ran-booster-source-tab-release_asset"[^>]*>\s*<strong id="ran-booster-source-tab-release_asset-heading" data-ran-booster-source-heading>Published releases<\/strong>\s*<\/button>/',
+			$html
+		);
 		self::assertStringContainsString( 'id="ran-booster-source-tab-release_asset-description" data-ran-booster-source-description>Published releases require the repository root.</small>', $html );
 		self::assertStringNotContainsString( ' title="', $html );
 		self::assertStringNotContainsString( 'aria-controls=', $html );
@@ -3497,6 +3502,205 @@ final class RepeatPackageViewTest extends TestCase {
 			self::assertIsInt( $edit_subdir_pos );
 			self::assertLessThan( $edit_subdir_pos, $edit_branch_pos );
 		}
+	}
+
+	public function test_create_view_pivots_unmanaged_lookup_matches_prevents_managed_dead_ends_and_renders_locked_copy(): void {
+		$package_view              = PackagePagePresenter::plugin();
+		$explicit_provider         = false;
+		$open_repository_picker    = false;
+		$package_provider_settings = array(
+			'default_provider' => 'gh',
+			'providers'        => array(
+				array(
+					'code'                       => 'gh',
+					'label'                      => 'GitHub',
+					'owner_label'                => 'Owner',
+					'repository_url_base'        => 'https://github.com/',
+					'credentials_url'            => 'admin.php?page=ran-booster&tab=github',
+					'available'                  => true,
+					'browse'                     => true,
+					'credentialed_public_browse' => false,
+					'provider_default_public_lookup_profile' => false,
+					'deploy'                     => true,
+					'webhooks'                   => true,
+					'default_credential_id'      => '',
+					'public_lookup'              => null,
+					'credential_profiles'        => array(),
+				),
+			),
+		);
+		$connect_choices           = array(
+			'choices' => array(
+				array(
+					'identifier'         => 'widget/widget.php',
+					'name'               => 'Widget',
+					'eligible'           => true,
+					'reason'             => '',
+					'provider'           => 'gh',
+					'repository'         => 'acme/widget',
+					'suggest_provider'   => '',
+					'suggest_repository' => '',
+					'working_copy'       => '',
+				),
+			),
+			'managed' => array(
+				array(
+					'provider'      => 'gh',
+					'repository_id' => '777',
+					'repository'    => 'acme/managed-widget',
+					'subdirectory'  => '',
+					'name'          => 'Managed Widget',
+					'url'           => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=managed-widget%2Fmanaged-widget.php',
+				),
+			),
+		);
+
+		// 1. Unmanaged installed match auto-pivots into Connect mode with locked Option A inline copy and escape hatch.
+		PackagePagePresenter::record_install_lookup_result(
+			'plugin',
+			array(
+				'success' => true,
+				'status'  => 200,
+				'mode'    => 'lookup',
+				'data'    => array(
+					'repository' => array(
+						'provider'               => 'gh',
+						'locator'                => 'acme/widget',
+						'provider_repository_id' => '555',
+						'default_branch'         => 'main',
+						'private'                => false,
+					),
+				),
+			)
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$unmanaged_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-ran-booster-auto-selected-connect="widget/widget.php"', $unmanaged_html );
+		self::assertStringContainsString( 'Widget is already on this site. Continuing will connect the installed copy instead of installing a new one.', $unmanaged_html );
+		self::assertStringContainsString( 'href="#ran-booster-connect">Choose a different package</a>', $unmanaged_html );
+		self::assertStringContainsString( '>Replace files and connect</button>', $unmanaged_html );
+		self::assertStringContainsString( 'I understand this will replace the installed files.', $unmanaged_html );
+		self::assertStringContainsString( 'When connecting an already installed plugin, Booster downloads and replaces its files from GitHub (branch main). Any file changes you have made locally will be lost.', $unmanaged_html );
+
+		// 2. Managed repository match promotes Manage <Name> and disables/hides dead-end Install submit buttons.
+		PackagePagePresenter::record_install_lookup_result(
+			'plugin',
+			array(
+				'success' => true,
+				'status'  => 200,
+				'mode'    => 'lookup',
+				'data'    => array(
+					'repository' => array(
+						'provider'               => 'gh',
+						'locator'                => 'acme/managed-widget',
+						'provider_repository_id' => '777',
+						'default_branch'         => 'main',
+						'private'                => false,
+					),
+				),
+			)
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$managed_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-ran-booster-managed-match="1"', $managed_html );
+		self::assertStringNotContainsString( 'data-ran-booster-auto-selected-connect=', $managed_html );
+		self::assertStringContainsString( 'Already managed by Booster.', $managed_html );
+		self::assertStringContainsString( 'data-ran-booster-managed-match-link>Manage Managed Widget</a>', $managed_html );
+		self::assertStringNotContainsString( 'data-ran-booster-default-submit', $managed_html );
+		self::assertMatchesRegularExpression( '/data-ran-booster-install-submit="primary"[^>]*hidden[^>]*disabled/', $managed_html );
+
+		// 3. Multiple eligible installed plugins sharing an Update URI never auto-pivot (operator chooses target).
+		$connect_choices['choices'][] = array(
+			'identifier'         => 'widget-pro/widget-pro.php',
+			'name'               => 'Widget Pro',
+			'eligible'           => true,
+			'reason'             => '',
+			'provider'           => 'gh',
+			'repository'         => 'acme/widget',
+			'suggest_provider'   => '',
+			'suggest_repository' => '',
+			'working_copy'       => '',
+		);
+		PackagePagePresenter::record_install_lookup_result(
+			'plugin',
+			array(
+				'success' => true,
+				'status'  => 200,
+				'mode'    => 'lookup',
+				'data'    => array(
+					'repository' => array(
+						'provider'               => 'gh',
+						'locator'                => 'acme/widget',
+						'provider_repository_id' => '555',
+						'default_branch'         => 'main',
+						'private'                => false,
+					),
+				),
+			)
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$ambiguous_html = (string) ob_get_clean();
+
+		self::assertStringNotContainsString( 'ran-booster-repository-lookup__match', $ambiguous_html );
+		self::assertStringNotContainsString( 'data-ran-booster-auto-selected-connect=', $ambiguous_html );
+		if ( 1 !== preg_match( '/<select\b[^>]*id="ran-booster-connect"[^>]*>.*?<\/select>/s', $ambiguous_html, $connect_select_match ) ) {
+			self::fail( 'Expected the Connect select element in the rendered create form.' );
+		}
+		self::assertStringNotContainsString( 'selected', $connect_select_match[0] );
+		self::assertStringContainsString( '>Install plugin</button>', $ambiguous_html );
+		self::assertStringNotContainsString( '>Replace files and connect</button>', $ambiguous_html );
+
+		// 4. Bound older-build retry includes the pinned short commit SHA in the inline replace copy.
+		$connect_choices['choices'] = array( $connect_choices['choices'][0] );
+		$_POST['ran_booster']       = array(
+			'action'     => 'install-plugin',
+			'connect'    => 'widget/widget.php',
+			'provider'   => 'gh',
+			'repository' => 'acme/widget',
+			'branch'     => 'legacy-1.0',
+		);
+		PackagePagePresenter::record_connect_older( 'plugin', '0123456789abcdef0123456789abcdef01234567' );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$bound_older_html = (string) ob_get_clean();
+		$_POST            = array();
+
+		self::assertStringNotContainsString( 'data-ran-booster-auto-selected-connect=', $bound_older_html );
+		self::assertStringContainsString( 'When connecting an already installed plugin, Booster downloads and replaces its files from GitHub (branch legacy-1.0, commit 0123456). Any file changes you have made locally will be lost.', $bound_older_html );
+		self::assertStringContainsString( 'I understand this will replace the installed files.', $bound_older_html );
+		self::assertStringContainsString( 'I have a database backup. Install the older version.', $bound_older_html );
+
+		// 5. Server-rendered manual Connect selection (via ?connect= entry link or submitted choice) never carries the auto-selected marker, even when a lookup result is present.
+		$connect_identifier = 'widget/widget.php';
+		PackagePagePresenter::record_install_lookup_result(
+			'plugin',
+			array(
+				'success' => true,
+				'status'  => 200,
+				'mode'    => 'lookup',
+				'data'    => array(
+					'repository' => array(
+						'provider'               => 'gh',
+						'locator'                => 'acme/widget',
+						'provider_repository_id' => '555',
+						'default_branch'         => 'main',
+						'private'                => false,
+					),
+				),
+			)
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$manual_link_html = (string) ob_get_clean();
+		unset( $connect_identifier );
+
+		self::assertStringNotContainsString( 'data-ran-booster-auto-selected-connect=', $manual_link_html );
+		self::assertMatchesRegularExpression( '/<option value="widget\/widget\.php"[^>]*selected/', $manual_link_html );
 	}
 
 	private function action_group_by_class( string $html, string $css_class ): string {

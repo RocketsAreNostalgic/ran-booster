@@ -744,13 +744,17 @@ final class PackageBlueprintTest extends TestCase {
 			'https://token-canary@example.test/owner/repository',
 			'https://example.test/owner/repository?token=token-canary',
 			'https://example.test/owner/repository#token-canary',
+			'https://evil.example/owner/repository',
+			'http://evil.example/owner/repository',
+			'ssh://git@evil.example/owner/repository',
+			'//evil.example/owner/repository',
 		);
 		foreach ( $locators as $locator ) {
 			$record               = $this->package()->to_array();
 			$record['repository'] = $locator;
 			try {
 				BlueprintPackage::from_array( $record );
-				self::fail( 'Expected a potentially credential-bearing locator to be rejected.' );
+				self::fail( 'Expected URL-form locator to be rejected: ' . $locator );
 			} catch ( InvalidArgumentException ) {
 				self::addToAssertionCount( 1 );
 			}

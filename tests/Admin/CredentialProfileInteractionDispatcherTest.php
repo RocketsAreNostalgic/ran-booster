@@ -1,4 +1,9 @@
 <?php
+/**
+ * Dispatcher and controller tests for provider credential and webhook profile interactions.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -38,6 +43,7 @@ use RAN\RepositoryProvider\CredentialValidationResult;
 use RAN\RepositoryProvider\CredentialValidator;
 use RAN\RepositoryProvider\InvalidCredentialInput;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderCredentialPolicy;
 use RAN\RepositoryProvider\ProviderCredentialPolicySupplier;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderMetadata;
@@ -4237,6 +4243,581 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			self::assertStringContainsString( 'id="' . $case['region'] . '"', $expired_html, $case['form_source'] );
 			self::assertStringNotContainsString( 'role="alert"', $expired_html, $case['form_source'] );
 		}
+	}
+
+	public function test_access_profile_validates_url_fields_and_refuses_host_determining_edit_without_secret(): void {
+		$policies = new ProviderSecretPolicyCatalog();
+		$provider = new class() implements RepositoryProvider, ProviderCredentialPolicySupplier {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata(
+					ProviderCode::parse( 'selfhosted' ),
+					'Self Hosted',
+					'https://git.one.example/',
+					'Owner',
+					new ProviderAdminMetadata(
+						array(
+							new CredentialKindMetadata(
+								'pat',
+								'Personal access token',
+								'Access token',
+								'tok_...',
+								array(
+									new CredentialFieldMetadata( 'instance_url', 'Instance URL', 'url', true, 'https://git.example', 'API base URL.', true ),
+									new CredentialFieldMetadata( 'owner', 'Owner', 'text', false, 'acme', 'Default owner.' ),
+								)
+							),
+						),
+						array()
+					)
+				);
+			}
+
+			public function get_credential_policy(): ProviderCredentialPolicy {
+				return new class() implements ProviderCredentialPolicy {
+					public function get_provider(): ProviderCode {
+						return ProviderCode::parse( 'selfhosted' );
+					}
+
+					public function normalize_credential( array $metadata, mixed $secret ): array {
+						return array(
+							'label'         => (string) ( $metadata['label'] ?? '' ),
+							'kind'          => (string) ( $metadata['kind'] ?? '' ),
+							'configuration' => is_array( $metadata['configuration'] ?? null ) ? $metadata['configuration'] : array(),
+							'secret'        => (string) $secret,
+						);
+					}
+
+					public function get_constant_names(): array {
+						return array();
+					}
+
+					public function credential_from_constants( array $constants ): ?array {
+						unset( $constants );
+						return null;
+					}
+				};
+			}
+		};
+		$registry = new ProviderRegistry( array(), $policies );
+		$registry->register( $provider );
+		$secrets = \RAN\Tests\Secrets\SecretsFileTestFactory::create( $this->path, array(), $policies );
+		$plugins = new class() extends PluginRepository { public function __construct() {} };
+		$themes  = new class() extends ThemeRepository { public function __construct() {} };
+		$usage   = new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_ran_booster_packages', $this->createStub( Database::class ) );
+
+		// 1. Presenter projects host_determining and url field metadata.
+		$presenter = new \RAN\Admin\ProviderSettingsPresenter(
+			$registry,
+			$secrets,
+			$usage,
+			new InMemoryPublicRepositoryLookupProfileStore(),
+			new InMemoryCredentialExpiryObservationStore()
+		);
+		$built     = $presenter->build( 'selfhosted' );
+		self::assertSame( 'url', $built['provider']['credential_kinds'][0]['fields'][0]['type'] ?? null );
+		self::assertTrue( $built['provider']['credential_kinds'][0]['fields'][0]['host_determining'] ?? false );
+		self::assertFalse( $built['provider']['credential_kinds'][0]['fields'][1]['host_determining'] ?? true );
+
+		$evidence    = new ReplacementAwareBranchCheckEvidenceStore( static fn (): bool => true );
+		$interaction = new CapturingProviderProfileInteraction();
+		$controller  = new ProviderProfileAdminController(
+			$this->createStub( Dashboard::class ),
+			$registry,
+			$secrets,
+			new ManagedPackageWebhookAuthorityResolver( $plugins, $themes ),
+			$this->updater_lock,
+			$usage,
+			new InMemoryPublicRepositoryLookupProfileStore(),
+			new InMemoryCredentialExpiryObservationStore(),
+			$interaction->facade(),
+			$evidence
+		);
+
+		// 2. Reject invalid and credential-bearing URLs on native POST with field error attached to configuration.instance_url.
+		foreach ( array(
+			'not-a-url',
+			'javascript:alert(1)',
+			'https://user:pass@git.example.test/api',
+			'https://token@git.example.test',
+			'https://:@git.example.test',
+			"https://git.example.test/api\n",
+		) as $bad_url ) {
+			unset( $_SERVER['HTTP_HX_REQUEST'], $_POST['ran_booster_interaction'] );
+			$controller->manage_credential_profiles(
+				array(
+					'action'        => 'save-access-profile',
+					'provider'      => 'selfhosted',
+					'label'         => 'Self Hosted',
+					'kind'          => 'pat',
+					'configuration' => array(
+						'instance_url' => $bad_url,
+						'owner'        => 'acme',
+					),
+					'secret'        => 'initial-secret-canary',
+				)
+			);
+			self::assertSame(
+				array( 'configuration.instance_url' => 'Enter a valid URL.' ),
+				ProviderProfileAdminController::take_field_errors( 'selfhosted' ),
+				'Invalid URL must fail validation: ' . $bad_url
+			);
+		}
+		self::assertSame( array(), $secrets->credential_profiles( 'selfhosted' ) );
+
+		// 2b. Signed HTMX refusal for a credential-bearing URL carries data-ran-booster-error-field="configuration.instance_url".
+		$_SERVER['HTTP_HX_REQUEST']       = 'true';
+		$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
+		$_POST['ran_booster_interaction'] = array(
+			'operation' => 'core:save-access-profile',
+			'target'    => ProviderProfileAdminController::TARGET_KEY,
+		);
+		$bad_url_htmx_fiber               = new \Fiber(
+			static fn () => $controller->manage_credential_profiles(
+				array(
+					'action'        => 'save-access-profile',
+					'provider'      => 'selfhosted',
+					'label'         => 'Self Hosted',
+					'kind'          => 'pat',
+					'configuration' => array(
+						'instance_url' => 'https://user:pass@git.example.test/api',
+						'owner'        => 'acme',
+					),
+					'secret'        => 'initial-secret-canary',
+				)
+			)
+		);
+		ob_start();
+		try {
+			$bad_url_htmx_fiber->start();
+			$bad_url_htmx_html = (string) ob_get_contents();
+		} finally {
+			ob_end_clean();
+		}
+		self::assertTrue( $bad_url_htmx_fiber->isSuspended() );
+		self::assertSame( 422, $interaction->status );
+		self::assertSame( '#ran-booster-access-profile-error', $interaction->retarget );
+		self::assertStringContainsString( 'data-ran-booster-error-field="configuration.instance_url"', $bad_url_htmx_html );
+		self::assertStringContainsString( 'Enter a valid URL.', $bad_url_htmx_html );
+		self::assertStringNotContainsString( 'user:pass', $bad_url_htmx_html );
+
+		// 2c. Draft URL sanitization keeps only URLs accepted by is_valid_credential_url(), suppressing credential-bearing and noncanonical URLs while preserving percent-encoded paths.
+		foreach ( array(
+			'https://user:pass@git.example.test/api',
+			'https://token@git.example.test',
+			'https:user:pass@git.example.test',
+			'https:/user:pass@git.example.test',
+			'https:\\\\user:pass@git.example.test',
+		) as $rejected_draft_url ) {
+			self::assertSame(
+				'',
+				ProviderProfileAdminController::sanitize_draft_url_field( $rejected_draft_url ),
+				'Draft URL sanitizer must suppress invalid or credential-bearing URL: ' . $rejected_draft_url
+			);
+		}
+		self::assertSame(
+			'https://git.example.test/api/my%20org/v4',
+			ProviderProfileAdminController::sanitize_draft_url_field( 'https://git.example.test/api/my%20org/v4' )
+		);
+
+		// 2d. Saving a percent-encoded URL path preserves %20 without sanitize_text_field() corruption.
+		$interaction->response = null;
+		$percent_url_fiber     = new \Fiber(
+			static fn () => $controller->manage_credential_profiles(
+				array(
+					'action'        => 'save-access-profile',
+					'provider'      => 'selfhosted',
+					'label'         => 'Percent Encoded Host',
+					'kind'          => 'pat',
+					'configuration' => array(
+						'instance_url' => 'https://git.example.test/api/my%20org/v4',
+						'owner'        => 'acme',
+					),
+					'secret'        => 'percent-secret-canary',
+				)
+			)
+		);
+		$percent_url_fiber->start();
+		self::assertNotNull( $interaction->response );
+		self::assertSame( 'success', $interaction->response->kind );
+		$percent_profiles = $secrets->credential_profiles( 'selfhosted' );
+		self::assertCount( 1, $percent_profiles );
+		$percent_id = (string) array_key_first( $percent_profiles );
+		self::assertSame(
+			'https://git.example.test/api/my%20org/v4',
+			$secrets->credential_material( 'selfhosted', $percent_id )['configuration']['instance_url'] ?? null
+		);
+		$secrets->delete_credential( 'selfhosted', $percent_id );
+
+		// 3. Save a valid credential profile with a URL host-determining field.
+		$saved_id = $secrets->save_credential(
+			'selfhosted',
+			'cred_selfhosted_ui',
+			array(
+				'label'         => 'Self Hosted',
+				'kind'          => 'pat',
+				'configuration' => array(
+					'instance_url' => 'https://git.one.example',
+					'owner'        => 'acme',
+				),
+			),
+			'initial-secret-canary'
+		);
+
+		// 4. Native POST editing a host-determining URL with blank secret fails on secret field without mutating storage or bumping evidence.
+		unset( $_SERVER['HTTP_HX_REQUEST'], $_POST['ran_booster_interaction'] );
+		$controller->manage_credential_profiles(
+			array(
+				'action'        => 'save-access-profile',
+				'provider'      => 'selfhosted',
+				'id'            => $saved_id,
+				'label'         => 'Self Hosted',
+				'kind'          => 'pat',
+				'configuration' => array(
+					'instance_url' => 'https://git.two.example',
+					'owner'        => 'acme',
+				),
+				'secret'        => '',
+			)
+		);
+		self::assertSame(
+			array( 'secret' => 'Enter the credential secret again when changing a host setting.' ),
+			ProviderProfileAdminController::take_field_errors( 'selfhosted' )
+		);
+		self::assertSame( array(), $evidence->invalidated_profiles );
+		self::assertSame( 'https://git.one.example', $secrets->credential_material( 'selfhosted', $saved_id )['configuration']['instance_url'] ?? null );
+		self::assertSame( 'initial-secret-canary', $secrets->credential_material( 'selfhosted', $saved_id )['secret'] ?? null );
+
+		// 5. Signed HTMX POST editing the host-determining URL with blank secret returns 422 without mutating storage.
+		$_SERVER['HTTP_HX_REQUEST']       = 'true';
+		$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
+		$_POST['ran_booster_interaction'] = array(
+			'operation' => 'core:save-access-profile',
+			'target'    => ProviderProfileAdminController::TARGET_KEY,
+		);
+		$htmx_refusal_request             = array(
+			'action'        => 'save-access-profile',
+			'provider'      => 'selfhosted',
+			'id'            => $saved_id,
+			'label'         => 'Self Hosted',
+			'kind'          => 'pat',
+			'configuration' => array(
+				'instance_url' => 'https://git.two.example',
+				'owner'        => 'acme',
+			),
+			'secret'        => '',
+		);
+		$refusal_fiber                    = new \Fiber( static fn () => $controller->manage_credential_profiles( $htmx_refusal_request ) );
+		ob_start();
+		try {
+			$refusal_fiber->start();
+			$refusal_html = (string) ob_get_contents();
+		} finally {
+			ob_end_clean();
+		}
+		self::assertTrue( $refusal_fiber->isSuspended() );
+		self::assertSame( 422, $interaction->status );
+		self::assertSame( '#ran-booster-access-profile-error', $interaction->retarget );
+		self::assertStringContainsString( 'data-ran-booster-error-field="secret"', $refusal_html );
+		self::assertStringContainsString( 'Enter the credential secret again when changing a host setting.', $refusal_html );
+		self::assertSame( 'https://git.one.example', $secrets->credential_material( 'selfhosted', $saved_id )['configuration']['instance_url'] ?? null );
+
+		// 6. Editing a non-host-determining field with blank secret succeeds and retains the secret.
+		$interaction->response = null;
+		$non_host_fiber        = new \Fiber(
+			static fn () => $controller->manage_credential_profiles(
+				array(
+					'action'        => 'save-access-profile',
+					'provider'      => 'selfhosted',
+					'id'            => $saved_id,
+					'label'         => 'Self Hosted Renamed',
+					'kind'          => 'pat',
+					'configuration' => array(
+						'instance_url' => 'https://git.one.example',
+						'owner'        => 'beta',
+					),
+					'secret'        => '',
+				)
+			)
+		);
+		$non_host_fiber->start();
+		self::assertNotNull( $interaction->response );
+		self::assertSame( 'success', $interaction->response->kind );
+		self::assertSame( 'beta', $secrets->credential_material( 'selfhosted', $saved_id )['configuration']['owner'] ?? null );
+		self::assertSame( 'initial-secret-canary', $secrets->credential_material( 'selfhosted', $saved_id )['secret'] ?? null );
+
+		// 7. Re-entering a fresh secret allows changing the host-determining URL.
+		$interaction->response = null;
+		$fresh_secret_fiber    = new \Fiber(
+			static fn () => $controller->manage_credential_profiles(
+				array(
+					'action'        => 'save-access-profile',
+					'provider'      => 'selfhosted',
+					'id'            => $saved_id,
+					'label'         => 'Self Hosted Moved',
+					'kind'          => 'pat',
+					'configuration' => array(
+						'instance_url' => 'https://git.two.example',
+						'owner'        => 'beta',
+					),
+					'secret'        => 'fresh-secret-canary',
+				)
+			)
+		);
+		$fresh_secret_fiber->start();
+		self::assertNotNull( $interaction->response );
+		self::assertSame( 'success', $interaction->response->kind );
+		self::assertSame( 'https://git.two.example', $secrets->credential_material( 'selfhosted', $saved_id )['configuration']['instance_url'] ?? null );
+		self::assertSame( 'fresh-secret-canary', $secrets->credential_material( 'selfhosted', $saved_id )['secret'] ?? null );
+
+		// 8. Profile projection suppresses any stored URL that fails is_valid_credential_url() (including noncanonical malformed credential-bearing URLs) while preserving valid percent-encoded URLs verbatim.
+		$legacy_rejected_urls = array(
+			'cred_legacy_userinfo'           => 'https://leaked-user:leaked-pass@git.example.test/api',
+			'cred_legacy_noslash_userinfo'   => 'https:user:pass@git.example.test',
+			'cred_legacy_oneslash_userinfo'  => 'https:/user:pass@git.example.test',
+			'cred_legacy_backslash_userinfo' => 'https:\\\\user:pass@git.example.test',
+		);
+		foreach ( $legacy_rejected_urls as $legacy_id => $legacy_url ) {
+			$secrets->save_credential(
+				'selfhosted',
+				$legacy_id,
+				array(
+					'label'         => 'Legacy ' . $legacy_id,
+					'kind'          => 'pat',
+					'configuration' => array(
+						'instance_url' => $legacy_url,
+						'owner'        => 'acme',
+					),
+				),
+				'legacy-secret-canary'
+			);
+		}
+		$secrets->save_credential(
+			'selfhosted',
+			'cred_valid_percent',
+			array(
+				'label'         => 'Valid Percent Encoded',
+				'kind'          => 'pat',
+				'configuration' => array(
+					'instance_url' => 'https://git.example.test/api/my%20org/v4',
+					'owner'        => 'acme',
+				),
+			),
+			'valid-percent-secret-canary'
+		);
+		$projected       = $presenter->build( 'selfhosted' );
+		$projected_by_id = array_column( $projected['credential_profiles'], null, 'id' );
+		foreach ( $legacy_rejected_urls as $legacy_id => $legacy_url ) {
+			self::assertSame(
+				'',
+				$projected_by_id[ $legacy_id ]['configuration']['instance_url'] ?? null,
+				'Profile projection must suppress invalid or malformed URL: ' . $legacy_url
+			);
+		}
+		self::assertSame(
+			'https://git.example.test/api/my%20org/v4',
+			$projected_by_id['cred_valid_percent']['configuration']['instance_url'] ?? null
+		);
+	}
+
+	public function test_optional_absent_host_field_edit_preserves_absence_without_secret_reentry_and_native_draft_suppresses_userinfo(): void {
+		$policies = new ProviderSecretPolicyCatalog();
+		$provider = new class() implements RepositoryProvider, ProviderCredentialPolicySupplier {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata(
+					ProviderCode::parse( 'optself' ),
+					'Optional Self Hosted',
+					'https://git.example/',
+					'Owner',
+					new ProviderAdminMetadata(
+						array(
+							new CredentialKindMetadata(
+								'self-hosted',
+								'Self-hosted token',
+								'Access token',
+								'tok_...',
+								array(
+									new CredentialFieldMetadata( 'instance_url', 'Instance URL', 'url', false, 'https://git.example', 'Optional custom instance URL.', true ),
+									new CredentialFieldMetadata( 'owner', 'Owner', 'text', false, 'acme', 'Default owner.' ),
+								)
+							),
+						),
+						array()
+					)
+				);
+			}
+
+			public function get_credential_policy(): ProviderCredentialPolicy {
+				return new class() implements ProviderCredentialPolicy {
+					public function get_provider(): ProviderCode {
+						return ProviderCode::parse( 'optself' );
+					}
+
+					public function normalize_credential( array $metadata, mixed $secret ): array {
+						return array(
+							'label'         => (string) ( $metadata['label'] ?? '' ),
+							'kind'          => (string) ( $metadata['kind'] ?? '' ),
+							'configuration' => is_array( $metadata['configuration'] ?? null ) ? $metadata['configuration'] : array(),
+							'secret'        => (string) $secret,
+						);
+					}
+
+					public function get_constant_names(): array {
+						return array();
+					}
+
+					public function credential_from_constants( array $constants ): ?array {
+						unset( $constants );
+						return null;
+					}
+				};
+			}
+		};
+		$registry = new ProviderRegistry( array(), $policies );
+		$registry->register( $provider );
+		$secrets     = \RAN\Tests\Secrets\SecretsFileTestFactory::create( $this->path, array(), $policies );
+		$plugins     = new class() extends PluginRepository { public function __construct() {} };
+		$themes      = new class() extends ThemeRepository { public function __construct() {} };
+		$usage       = new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_ran_booster_packages', $this->createStub( Database::class ) );
+		$interaction = new CapturingProviderProfileInteraction();
+		$controller  = new ProviderProfileAdminController(
+			$this->createStub( Dashboard::class ),
+			$registry,
+			$secrets,
+			new ManagedPackageWebhookAuthorityResolver( $plugins, $themes ),
+			$this->updater_lock,
+			$usage,
+			new InMemoryPublicRepositoryLookupProfileStore(),
+			new InMemoryCredentialExpiryObservationStore(),
+			$interaction->facade(),
+			new ReplacementAwareBranchCheckEvidenceStore( static fn (): bool => true )
+		);
+
+		// Save a credential whose optional host-determining field is absent from stored configuration.
+		$saved_id = $secrets->save_credential(
+			'optself',
+			'cred_absent_host',
+			array(
+				'label'         => 'Initial label',
+				'kind'          => 'self-hosted',
+				'configuration' => array(
+					'owner' => 'acme',
+				),
+			),
+			'absent-host-secret-canary'
+		);
+
+		// Routine label + non-host edit leaving the optional host field blank must succeed without secret re-entry.
+		$_SERVER['HTTP_HX_REQUEST']       = 'true';
+		$_SERVER['HTTP_HX_TARGET']        = 'ran-booster-provider-profile-region';
+		$_POST['ran_booster_interaction'] = array(
+			'operation' => 'core:save-access-profile',
+			'target'    => ProviderProfileAdminController::TARGET_KEY,
+		);
+		$rename_fiber                     = new \Fiber(
+			static fn () => $controller->manage_credential_profiles(
+				array(
+					'action'        => 'save-access-profile',
+					'provider'      => 'optself',
+					'id'            => $saved_id,
+					'label'         => 'Updated label only',
+					'kind'          => 'self-hosted',
+					'configuration' => array(
+						'instance_url' => '',
+						'owner'        => 'beta',
+					),
+					'secret'        => '',
+				)
+			)
+		);
+		$rename_fiber->start();
+		self::assertNotNull( $interaction->response );
+		self::assertSame( 'success', $interaction->response->kind );
+		$updated = $secrets->credential_material( 'optself', $saved_id );
+		self::assertIsArray( $updated );
+		self::assertSame( 'Updated label only', $updated['label'] );
+		self::assertSame( 'beta', $updated['configuration']['owner'] ?? null );
+		self::assertArrayNotHasKey( 'instance_url', $updated['configuration'] );
+		self::assertSame( 'absent-host-secret-canary', $updated['secret'] );
+
+		// Actually adding a value to the previously absent optional host field with blank secret must still be refused.
+		unset( $_SERVER['HTTP_HX_REQUEST'], $_POST['ran_booster_interaction'] );
+		$controller->manage_credential_profiles(
+			array(
+				'action'        => 'save-access-profile',
+				'provider'      => 'optself',
+				'id'            => $saved_id,
+				'label'         => 'Adding host',
+				'kind'          => 'self-hosted',
+				'configuration' => array(
+					'instance_url' => 'https://git.added.example',
+					'owner'        => 'beta',
+				),
+				'secret'        => '',
+			)
+		);
+		self::assertSame(
+			array( 'secret' => 'Enter the credential secret again when changing a host setting.' ),
+			ProviderProfileAdminController::take_field_errors( 'optself' )
+		);
+		self::assertArrayNotHasKey( 'instance_url', $secrets->credential_material( 'optself', $saved_id )['configuration'] ?? array() );
+
+		// Native error draft in Dashboard suppresses rejected credential-bearing URLs and preserves percent-encoded paths.
+		$dashboard = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+		$dashboard->add_message( new \WP_Error( 'ran_booster_credentials_error', 'Enter a valid URL.' ) );
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$provider_view_model       = array(
+			'code'             => 'optself',
+			'credential_kinds' => array(
+				array(
+					'code'   => 'self-hosted',
+					'fields' => array(
+						array(
+							'key'  => 'instance_url',
+							'type' => 'url',
+						),
+						array(
+							'key'  => 'owner',
+							'type' => 'text',
+						),
+					),
+				),
+			),
+		);
+		$draft_method              = new \ReflectionMethod( Dashboard::class, 'requested_credential_form' );
+
+		foreach ( array(
+			'https://user:pass@git.example.test/api',
+			'https:user:pass@git.example.test',
+			'https:/user:pass@git.example.test',
+			'https:\\\\user:pass@git.example.test',
+		) as $rejected_native_url ) {
+			$_POST['ran_booster'] = array(
+				'action'        => 'save-access-profile',
+				'provider'      => 'optself',
+				'id'            => '',
+				'label'         => 'Cred URL Draft',
+				'kind'          => 'self-hosted',
+				'configuration' => array(
+					'instance_url' => addslashes( $rejected_native_url ),
+					'owner'        => 'acme',
+				),
+			);
+			$userinfo_draft       = $draft_method->invoke( $dashboard, $provider_view_model );
+			self::assertSame(
+				'',
+				$userinfo_draft['configuration']['instance_url'] ?? null,
+				'Native error draft must suppress invalid or malformed URL: ' . $rejected_native_url
+			);
+			self::assertSame( 'acme', $userinfo_draft['configuration']['owner'] ?? null );
+		}
+
+		$_POST['ran_booster']['configuration']['instance_url'] = 'https://git.example.test/api/my%20org/v4';
+		$percent_draft = $draft_method->invoke( $dashboard, $provider_view_model );
+		self::assertSame( 'https://git.example.test/api/my%20org/v4', $percent_draft['configuration']['instance_url'] ?? null );
 	}
 
 	private function dispatcher(

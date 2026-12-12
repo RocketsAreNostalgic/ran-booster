@@ -1,4 +1,9 @@
 <?php
+/**
+ * Signed POST/redirect/GET and HTMX response transport for admin interactions.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -93,12 +98,18 @@ final class SignedAdminInteractionFlow {
 			&& hash_equals( $request->target_key, $payload['target'] );
 	}
 
-	/** @param string|null $lock_holder The updater lock token whose read refused this action; the landing page names that owner only (#1336). */
+	/**
+	 * Emit an enhanced HTMX or signed redirect response for a completed interaction outcome.
+	 *
+	 * @param string|null $lock_holder The updater lock token whose read refused this action; the landing page names that owner only (#1336).
+	 * @param string|null $error_field Optional target field identity carried on HTMX validation refusals for inline accessibility binding.
+	 */
 	public function respond(
 		SignedAdminInteractionRequest $request,
 		string $kind,
 		string $message,
-		?string $lock_holder = null
+		?string $lock_holder = null,
+		?string $error_field = null
 	): never {
 		$this->assert_outcome( $kind, $message );
 		$lock = null !== $lock_holder && 1 === preg_match( WordPressUpdaterLock::OWNER_TOKEN, $lock_holder ) ? $lock_holder : null;
@@ -117,7 +128,8 @@ final class SignedAdminInteractionFlow {
 				$request->error_region_id,
 				$this->emit_status,
 				$this->emit_header,
-				$this->terminate
+				$this->terminate,
+				$error_field
 			);
 		}
 

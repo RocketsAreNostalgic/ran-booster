@@ -1,4 +1,9 @@
 <?php
+/**
+ * Immutable validated managed-package record carried inside a Transporter Blueprint.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -256,13 +261,8 @@ final readonly class BlueprintPackage {
 	private static function safe_repository_locator( string $repository ): void {
 		RepositoryLocator::require_valid( $repository );
 
-		if ( ! str_contains( $repository, '://' ) ) {
-			return;
-		}
-
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- This pure contract cannot require a WordPress bootstrap.
-		$parts = parse_url( $repository );
-		if ( false === $parts || isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['query'] ) || isset( $parts['fragment'] ) ) {
+		// Blueprints never carry URL-form locators that could name a remote API host.
+		if ( str_contains( $repository, '://' ) || str_starts_with( ltrim( $repository ), '//' ) ) {
 			throw new InvalidArgumentException( 'The portability package record is invalid.' );
 		}
 	}

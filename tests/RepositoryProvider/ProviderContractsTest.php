@@ -1,4 +1,9 @@
 <?php
+/**
+ * Contract tests for Booster Provider API value objects, capabilities, and host boundaries.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -6,14 +11,20 @@ namespace RAN\Tests\RepositoryProvider;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RAN\RepositoryProvider\Admin\CredentialFieldMetadata;
+use RAN\RepositoryProvider\Admin\CredentialKindMetadata;
 use RAN\RepositoryProvider\Admin\MetadataRules;
+use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
 use RAN\RepositoryProvider\Admin\ProviderSetupMetadata;
 use RAN\RepositoryProvider\ArchiveRequest;
 use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
 use RAN\RepositoryProvider\PreparedArchive;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderCredentialPolicy;
+use RAN\RepositoryProvider\ProviderCredentialPolicySupplier;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\RepositoryProvider\PublicRepositoryBrowseMetadata;
 use RAN\RepositoryProvider\RepositoryBrowser;
 use RAN\RepositoryProvider\RepositoryProvider;
@@ -1061,5 +1072,159 @@ final class ProviderContractsTest extends TestCase {
 		self::assertSame( $provider, $capability );
 		self::assertSame( $archive, $capability->prepare_archive( $request ) );
 		self::assertSame( $request, $provider->request );
+	}
+
+	public function test_credential_field_metadata_supports_url_type_and_optional_host_determining_flag(): void {
+		$default_text = new CredentialFieldMetadata( 'owner', 'Resource owner' );
+		self::assertSame( 'text', $default_text->type );
+		self::assertFalse( $default_text->required );
+		self::assertFalse( $default_text->host_determining );
+
+		$email = new CredentialFieldMetadata( 'account_email', 'Account email', 'email', true );
+		self::assertSame( 'email', $email->type );
+		self::assertFalse( $email->host_determining );
+
+		$url_host = new CredentialFieldMetadata(
+			'instance_url',
+			'Instance URL',
+			'url',
+			true,
+			'https://git.example.com',
+			'Self-hosted instance base URL.',
+			true
+		);
+		self::assertSame( 'instance_url', $url_host->key );
+		self::assertSame( 'url', $url_host->type );
+		self::assertTrue( $url_host->required );
+		self::assertTrue( $url_host->host_determining );
+
+		foreach ( array( 'password', 'select', 'textarea', 'URL', '' ) as $invalid_type ) {
+			try {
+				new CredentialFieldMetadata( 'field', 'Label', $invalid_type );
+				self::fail( 'Unsupported credential field type must be rejected: ' . $invalid_type );
+			} catch ( \InvalidArgumentException $failure ) {
+				self::assertSame( 'Credential field types must be text, email or url.', $failure->getMessage() );
+			}
+		}
+	}
+
+	public function test_provider_api_host_contract_registers_host_determining_fields_and_keeps_fixed_host_providers_empty(): void {
+		$catalog  = new ProviderSecretPolicyCatalog();
+		$registry = new ProviderRegistry( array(), $catalog );
+
+		// 1. A fixed-host provider declares zero host-determining credential fields.
+		$fixed_host = new class() implements RepositoryProvider, ProviderCredentialPolicySupplier {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata(
+					ProviderCode::parse( 'fixed' ),
+					'Fixed Host',
+					'https://fixed.example/',
+					'Owner',
+					new ProviderAdminMetadata(
+						array(
+							new CredentialKindMetadata(
+								'pat',
+								'Personal access token',
+								'Token',
+								'tok_...',
+								array(
+									new CredentialFieldMetadata( 'owner', 'Owner', 'text', true ),
+								)
+							),
+						),
+						array()
+					)
+				);
+			}
+
+			public function get_credential_policy(): ProviderCredentialPolicy {
+				return new class() implements ProviderCredentialPolicy {
+					public function get_provider(): ProviderCode {
+						return ProviderCode::parse( 'fixed' );
+					}
+
+					public function normalize_credential( array $metadata, mixed $secret ): array {
+						return array(
+							'label'         => (string) ( $metadata['label'] ?? '' ),
+							'kind'          => (string) ( $metadata['kind'] ?? '' ),
+							'configuration' => is_array( $metadata['configuration'] ?? null ) ? $metadata['configuration'] : array(),
+							'secret'        => (string) $secret,
+						);
+					}
+
+					public function get_constant_names(): array {
+						return array();
+					}
+
+					public function credential_from_constants( array $constants ): ?array {
+						unset( $constants );
+						return null;
+					}
+				};
+			}
+		};
+		$registry->register( $fixed_host );
+		self::assertSame( array(), $catalog->host_determining_fields( 'fixed', 'pat' ) );
+		self::assertNull( $catalog->host_determining_fields( 'fixed', 'unknown-kind' ) );
+		self::assertNull( $catalog->host_determining_fields( 'unregistered', 'pat' ) );
+
+		// 2. A self-hosted provider declaring host_determining fields registers them in the policy catalog.
+		$self_hosted = new class() implements RepositoryProvider, ProviderCredentialPolicySupplier {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata(
+					ProviderCode::parse( 'gitlab' ),
+					'GitLab',
+					'https://gitlab.example/',
+					'Group',
+					new ProviderAdminMetadata(
+						array(
+							new CredentialKindMetadata(
+								'pat',
+								'Personal access token',
+								'Token',
+								'glpat-...',
+								array(
+									new CredentialFieldMetadata( 'instance_url', 'Instance URL', 'url', true, 'https://gitlab.example', '', true ),
+									new CredentialFieldMetadata( 'namespace', 'Namespace', 'text', false ),
+								)
+							),
+						),
+						array()
+					)
+				);
+			}
+
+			public function get_credential_policy(): ProviderCredentialPolicy {
+				return new class() implements ProviderCredentialPolicy {
+					public function get_provider(): ProviderCode {
+						return ProviderCode::parse( 'gitlab' );
+					}
+
+					public function normalize_credential( array $metadata, mixed $secret ): array {
+						return array(
+							'label'         => (string) ( $metadata['label'] ?? '' ),
+							'kind'          => (string) ( $metadata['kind'] ?? '' ),
+							'configuration' => is_array( $metadata['configuration'] ?? null ) ? $metadata['configuration'] : array(),
+							'secret'        => (string) $secret,
+						);
+					}
+
+					public function get_constant_names(): array {
+						return array();
+					}
+
+					public function credential_from_constants( array $constants ): ?array {
+						unset( $constants );
+						return null;
+					}
+				};
+			}
+		};
+		$registry->register( $self_hosted );
+		self::assertSame( array( 'instance_url' ), $catalog->host_determining_fields( 'gitlab', 'pat' ) );
 	}
 }

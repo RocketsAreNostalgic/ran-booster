@@ -2326,8 +2326,14 @@ class Dashboard {
 				continue;
 			}
 			foreach ( $kind['fields'] as $field ) {
-				$value                                  = $configuration[ $field['key'] ] ?? '';
-				$form['configuration'][ $field['key'] ] = is_string( $value ) ? sanitize_text_field( wp_unslash( $value ) ) : '';
+				$value = $configuration[ $field['key'] ] ?? '';
+				if ( 'url' === ( $field['type'] ?? '' ) ) {
+					$form['configuration'][ $field['key'] ] = is_string( $value )
+						? \RAN\Admin\ProviderProfileAdminController::sanitize_draft_url_field( wp_unslash( $value ) )
+						: '';
+				} else {
+					$form['configuration'][ $field['key'] ] = is_string( $value ) ? sanitize_text_field( wp_unslash( $value ) ) : '';
+				}
 			}
 		}
 		return $form;

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Core facade for signed admin interaction requests and provider profile mutation responses.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -222,11 +227,16 @@ final class CoreAdminInteractionFacade implements
 			$message
 		);
 	}
-	public function respond_to_provider_profile_validation_failure( SignedAdminInteractionRequest $request, string $message ): never {
+	public function respond_to_provider_profile_validation_failure(
+		SignedAdminInteractionRequest $request,
+		string $message,
+		?string $error_field = null
+	): never {
 		$this->flow->respond(
 			$request,
 			AdminInteractionOutcome::VALIDATION_FAILURE,
-			$message
+			$message,
+			error_field: $error_field
 		);
 	}
 	/** @param string|null $lock_holder The updater lock token that refused the action, if one did. */

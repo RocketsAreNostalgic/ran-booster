@@ -1,3 +1,6 @@
+/**
+ * Asset tests for HTMX enhanced mutation lifecycle, inline validation focus, and notices.
+ */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
@@ -9541,4 +9544,160 @@ test('list-row Check releases HX-Location failure notice focuses the error witho
 	assert.equal(state.window.scrollY, 48);
 	assert.equal(state.document.activeElement, renderedFailure);
 	assert.equal(state.document.documentElement.style.overflowAnchor, '');
+});
+
+test('signed HTMX credential refusals with data-ran-booster-error-field apply aria-invalid, aria-describedby, and focus to the target field', () => {
+	const state = fixture();
+	const makeElement = (id, attrs = {}) => {
+		const map = new Map(Object.entries(attrs));
+		let focused = 0;
+		let scrolled = 0;
+		const span = { textContent: '' };
+		return {
+			id,
+			hidden: Boolean(attrs.hidden),
+			disabled: false,
+			textContent: '',
+			ownerDocument: state.document,
+			getAttribute: (name) => (map.has(name) ? map.get(name) : null),
+			setAttribute: (name, value) => map.set(name, String(value)),
+			removeAttribute: (name) => map.delete(name),
+			hasAttribute: (name) => map.has(name),
+			querySelector: (selector) => (selector === 'span' ? span : null),
+			focus() {
+				focused += 1;
+				state.document.activeElement = this;
+			},
+			scrollIntoView() {
+				scrolled += 1;
+			},
+			get span() {
+				return span;
+			},
+			get focusCount() {
+				return focused;
+			},
+			get scrollCount() {
+				return scrolled;
+			},
+		};
+	};
+
+	const secretIndicator = makeElement('ran-booster-access-secret-error', {
+		'data-ran-booster-field-error': 'secret',
+		hidden: true,
+	});
+	const secretControl = makeElement('ran-booster-access-secret', {
+		'data-error-target': 'ran-booster-access-secret-error',
+		'aria-describedby': 'ran-booster-access-secret-help',
+	});
+	const urlIndicator = makeElement(
+		'ran-booster-access-config-instance_url-error',
+		{
+			'data-ran-booster-field-error': 'configuration.instance_url',
+			hidden: true,
+		}
+	);
+	const urlControl = makeElement('ran-booster-access-config-instance_url', {
+		'data-error-target': 'ran-booster-access-config-instance_url-error',
+		'aria-describedby': 'ran-booster-access-config-instance_url-help',
+	});
+
+	state.form.dataset.ranBoosterErrorTarget =
+		'#ran-booster-access-profile-error';
+	state.form.querySelectorAll = (selector) => {
+		if (selector === '[data-ran-booster-field-error]') {
+			return [secretIndicator, urlIndicator];
+		}
+		if (selector === '[data-error-target]') {
+			return [secretControl, urlControl];
+		}
+		return [];
+	};
+
+	const originalGetElementById = state.document.getElementById;
+	state.document.getElementById = (id) => {
+		if (id === 'ran-booster-access-profile-error') {
+			return state.error;
+		}
+		if (id === 'ran-booster-access-secret-error') {
+			return secretIndicator;
+		}
+		if (id === 'ran-booster-access-config-instance_url-error') {
+			return urlIndicator;
+		}
+		return originalGetElementById(id);
+	};
+
+	let currentErrorField = 'secret';
+	let currentMessage =
+		'Enter the credential secret again when changing a host setting.';
+	state.error.id = 'ran-booster-access-profile-error';
+	state.error.hidden = false;
+	state.error.getAttribute = (name) =>
+		name === 'data-ran-booster-error-field' ? currentErrorField : null;
+	state.error.removeAttribute = () => {};
+	state.error.querySelector = (selector) =>
+		selector === '[data-ran-booster-ui-notice-primary]'
+			? { textContent: currentMessage }
+			: null;
+
+	loadFunction('initEnhancedMutationFeedback', {
+		document: state.document,
+		window: state.window,
+	})();
+
+	// 1. Host-determining refusal targets the secret field.
+	state.listeners.get('htmx:afterSwap')({
+		detail: {
+			elt: state.error,
+			requestConfig: { elt: state.form },
+			xhr: { status: 422 },
+		},
+	});
+	assert.equal(secretControl.getAttribute('aria-invalid'), 'true');
+	assert.equal(
+		secretControl.getAttribute('aria-describedby'),
+		'ran-booster-access-secret-error ran-booster-access-secret-help'
+	);
+	assert.equal(secretIndicator.hidden, false);
+	assert.equal(secretIndicator.span.textContent, currentMessage);
+	assert.equal(state.error.hidden, true);
+	assert.equal(secretControl.focusCount, 1);
+	assert.equal(state.document.activeElement, secretControl);
+	assert.deepEqual(state.announcements, [
+		{ message: currentMessage, type: 'assertive' },
+	]);
+
+	// 2. Subsequent URL validation refusal clears secret error and targets configuration.instance_url.
+	state.announcements.length = 0;
+	currentErrorField = 'configuration.instance_url';
+	currentMessage = 'Enter a valid URL.';
+	state.error.hidden = false;
+	state.listeners.get('htmx:afterSwap')({
+		detail: {
+			elt: state.error,
+			requestConfig: { elt: state.form },
+			xhr: { status: 422 },
+		},
+	});
+	assert.equal(secretControl.getAttribute('aria-invalid'), null);
+	assert.equal(
+		secretControl.getAttribute('aria-describedby'),
+		'ran-booster-access-secret-help'
+	);
+	assert.equal(secretIndicator.hidden, true);
+	assert.equal(urlControl.getAttribute('aria-invalid'), 'true');
+	assert.equal(
+		urlControl.getAttribute('aria-describedby'),
+		'ran-booster-access-config-instance_url-error ran-booster-access-config-instance_url-help'
+	);
+	assert.equal(urlIndicator.hidden, false);
+	assert.equal(urlIndicator.span.textContent, 'Enter a valid URL.');
+	assert.equal(state.error.hidden, true);
+	assert.equal(urlControl.focusCount, 1);
+	assert.equal(state.document.activeElement, urlControl);
+	assert.deepEqual(state.announcements, [
+		{ message: 'Enter a valid URL.', type: 'assertive' },
+	]);
 });

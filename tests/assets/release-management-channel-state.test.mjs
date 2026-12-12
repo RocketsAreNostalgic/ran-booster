@@ -2761,6 +2761,21 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 				}
 			},
 			querySelector(selector) {
+				const classMatch = /^\.([a-z0-9_-]+)$/i.exec(selector);
+				if (classMatch) {
+					const className = classMatch[1];
+					for (const child of this.children) {
+						const found = child.find?.((candidate) =>
+							String(candidate.className || '')
+								.split(/\s+/)
+								.includes(className)
+						);
+						if (found) {
+							return found;
+						}
+					}
+					return null;
+				}
 				const attrMatch = /^\[([a-z0-9-]+)\]$/.exec(selector);
 				if (!attrMatch) {
 					return null;
@@ -2819,6 +2834,16 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 		doc.body.appendChild(card);
 		const form = makeNode('form');
 		form.ownerDocument = doc;
+		const providerSelect = makeNode('select');
+		providerSelect.className = 'ran-booster-provider-input';
+		providerSelect.value = 'gh';
+		const providerOption = makeNode('option');
+		providerOption.value = 'gh';
+		providerOption.setAttribute('data-label', 'GitHub');
+		providerOption.textContent = 'GitHub';
+		providerSelect.appendChild(providerOption);
+		providerSelect.selectedOptions = [providerOption];
+		form.appendChild(providerSelect);
 		card.appendChild(form);
 		const selectedOption = {
 			value: type === 'theme' ? 'example' : 'example/example.php',
@@ -2846,6 +2871,38 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 				},
 			},
 		};
+		const dialogSource = fs.readFileSync(
+			new URL('../../assets/ran-booster-dialog.js', import.meta.url),
+			'utf8'
+		);
+		const loadOpenConsentDialog = (targetWindow) => {
+			const start = dialogSource.indexOf('\tfunction openConsentDialog(');
+			assert.notEqual(start, -1, 'openConsentDialog must exist.');
+			const bodyStart = dialogSource.indexOf(') {', start);
+			assert.notEqual(
+				bodyStart,
+				-1,
+				'openConsentDialog must have a body.'
+			);
+			let depth = 0;
+			let end = -1;
+			for (let i = bodyStart + 2; i < dialogSource.length; i++) {
+				if (dialogSource[i] === '{') {
+					depth += 1;
+				} else if (dialogSource[i] === '}' && --depth === 0) {
+					end = i + 1;
+					break;
+				}
+			}
+			assert.notEqual(end, -1, 'openConsentDialog must be complete.');
+			return Function(
+				'window',
+				'openDialog',
+				`"use strict";
+				${dialogSource.slice(start, end)}
+				return openConsentDialog;`
+			)(targetWindow, targetWindow.ranBoosterOpenDialog);
+		};
 		if (openDialogMode === 'normal') {
 			win.ranBoosterOpenDialog = (trigger, body, options) => {
 				// Match ran-booster-dialog.js: every moved node must already have a parentNode.
@@ -2870,8 +2927,10 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 				});
 				return handle;
 			};
+			win.ranBoosterOpenDialog.consent = loadOpenConsentDialog(win);
 		} else if (openDialogMode === 'returns-null') {
 			win.ranBoosterOpenDialog = () => null;
+			win.ranBoosterOpenDialog.consent = loadOpenConsentDialog(win);
 		}
 		const fn = Function(
 			'config',
@@ -2943,9 +3002,28 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 		assert.equal(dialogHost.hidden, true);
 		assert.equal(dialog.bodyParent, dialogHost);
 		assert.equal(dialog.footerParent, dialogHost);
-		const checkbox = dialog.body.find(
-			(node) => node.tagName === 'INPUT' && node.type === 'checkbox'
-		);
+		const checkboxes = [];
+		const collectCheckboxes = (node) => {
+			if (node.tagName === 'INPUT' && node.type === 'checkbox') {
+				checkboxes.push(node);
+			}
+			(node.children || []).forEach(collectCheckboxes);
+		};
+		collectCheckboxes(dialog.body);
+		const checkbox = checkboxes[0] || null;
+		const consentLabels = [];
+		const collectLabels = (node) => {
+			if (node.tagName === 'LABEL') {
+				const span = (node.children || []).find(
+					(child) => child.tagName === 'SPAN'
+				);
+				if (span) {
+					consentLabels.push(span.textContent);
+				}
+			}
+			(node.children || []).forEach(collectLabels);
+		};
+		collectLabels(dialog.body);
 		const buttons = dialog.options.footer.children.filter(
 			(node) => node.tagName === 'BUTTON'
 		);
@@ -2969,8 +3047,17 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 		confirmButton.dispatch('click');
 		assert.equal(installCalls.length, 0);
 
-		checkbox.checked = true;
-		checkbox.dispatch('change');
+		checkboxes.forEach((box, idx) => {
+			box.checked = true;
+			box.dispatch('change');
+			if (idx < checkboxes.length - 1) {
+				assert.equal(
+					confirmButton.disabled,
+					true,
+					'Confirm must stay disabled until every required consent box is checked.'
+				);
+			}
+		});
 		assert.equal(confirmButton.disabled, false);
 		confirmButton.dispatch('click');
 		assert.equal(dialog.isClosed(), true);
@@ -2980,6 +3067,8 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 		return {
 			dialog,
 			checkbox,
+			checkboxes,
+			consentLabels,
 			confirmButton,
 			noticeIntents,
 			installOptions: installCalls[0][2],
@@ -2987,9 +3076,18 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 	};
 
 	const normal = runModal({});
+	assert.equal(normal.dialog.options.title, 'Connect installed plugin');
 	assert.equal(
-		normal.dialog.options.title,
+		normal.dialog.options.description,
 		'Replace the files of Example Package?'
+	);
+	assert.equal(
+		normal.dialog.body.find((node) => node.tagName === 'P')?.textContent,
+		'When connecting an already installed plugin, Booster downloads and replaces its files from GitHub (release v1.2.3). Any file changes you have made locally will be lost.'
+	);
+	assert.equal(
+		normal.dialog.body.find((node) => node.tagName === 'SPAN')?.textContent,
+		'I understand this will replace the installed files.'
 	);
 	assert.equal(
 		normal.checkbox.getAttribute(
@@ -3006,11 +3104,41 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 		confirmOlder: false,
 	});
 
-	const older = runModal({ isOlder: true });
+	const normalTheme = runModal({ type: 'theme' });
+	assert.equal(normalTheme.dialog.options.title, 'Connect installed theme');
 	assert.equal(
-		older.checkbox.getAttribute('data-ran-booster-connect-release-consent'),
+		normalTheme.dialog.options.description,
+		'Replace the files of Example Package?'
+	);
+	assert.equal(
+		normalTheme.dialog.body.find((node) => node.tagName === 'P')
+			?.textContent,
+		'When connecting an already installed theme, Booster downloads and replaces its files from GitHub (release v1.2.3). Any file changes you have made locally will be lost.'
+	);
+
+	const older = runModal({ isOlder: true });
+	assert.equal(older.dialog.options.title, 'Connect installed plugin');
+	assert.equal(
+		older.dialog.options.description,
+		'Replace the files of Example Package?'
+	);
+	assert.equal(older.checkboxes.length, 2);
+	assert.equal(
+		older.checkboxes[0].getAttribute(
+			'data-ran-booster-connect-release-consent'
+		),
+		'replace'
+	);
+	assert.equal(
+		older.checkboxes[1].getAttribute(
+			'data-ran-booster-connect-release-consent'
+		),
 		'older'
 	);
+	assert.deepEqual(older.consentLabels, [
+		'I understand this will replace the installed files.',
+		'I have a database backup. Install the older release.',
+	]);
 	assert.deepEqual(older.noticeIntents, ['warning']);
 	assert.deepEqual(older.installOptions, {
 		connect: true,

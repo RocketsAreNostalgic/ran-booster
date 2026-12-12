@@ -195,3 +195,10 @@ test('usage disclosure meets 24px minimum target height and narrow viewports wra
 		/@media screen and \(max-width:\s*480px\)[\s\S]*\.ran-booster-public-lookup-profile__controls/
 	);
 });
+
+test('non-loading buttons disable color transitions so enabling solid buttons never lags mid-contrast', () => {
+	assert.match(
+		buttons,
+		/\.ran-wp-ui-button:not\(\.is-loading\)\s*\{[^}]*transition:\s*none;/
+	);
+});

@@ -2190,6 +2190,15 @@ text domain before it registers or renders them. Core projects that already
 localized display data and retains its own escaping boundaries; it never passes
 add-on copy through the `ran-booster` domain.
 
+`AdminAddOnTab` also accepts an optional trailing
+`?\RAN\Extension\ExtensionMetadata $extension = null` argument, exposed through
+`AdminAddOnTab::extension()`. Supplying `ExtensionMetadata` is optional and
+backward-compatible with existing add-on registrations; when `version` is set,
+`RAN\Troubleshooting\InstallationFacts::components()` reports it when no valid
+catalogued WordPress plugin header takes precedence. See
+[Shared extension metadata](provider-extension-contract.md#shared-extension-metadata-ranextensionextensionmetadata)
+for the complete `RAN\Extension\ExtensionMetadata` field and validation rules.
+
 When selected, Core creates an immutable `AdminAddOnContext` only after the
 `manage_options` check. The context supplies the tab key, canonical Booster
 URL, `site` or `network` administration scope, Core/Add-on API versions,

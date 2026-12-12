@@ -1,12 +1,21 @@
 <?php
+/**
+ * Immutable provider identity and bounded display metadata contract.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
 namespace RAN\RepositoryProvider;
 
+use RAN\Extension\ExtensionMetadata;
 use RAN\RepositoryProvider\Admin\MetadataRules;
 use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
 
+/**
+ * Immutable provider identity, canonical base URL, optional admin metadata, and optional shared extension metadata.
+ */
 final readonly class ProviderMetadata {
 
 	public string $label;
@@ -19,7 +28,8 @@ final readonly class ProviderMetadata {
 		string $repository_url_base,
 		string $owner_label,
 		public ?ProviderAdminMetadata $admin = null,
-		public int $archive_api_version = 1
+		public int $archive_api_version = 1,
+		public ?ExtensionMetadata $extension = null
 	) {
 		if ( ! in_array( $archive_api_version, array( 1, 2 ), true ) ) {
 			throw new \InvalidArgumentException( 'Unsupported provider archive API version.' );

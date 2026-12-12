@@ -1,4 +1,9 @@
 <?php
+/**
+ * Fixed local installation observations for Troubleshooting and support reports.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -240,29 +245,36 @@ final class InstallationFacts {
 		if ( null !== $this->component_observed ) {
 			return $this->component_observed;
 		}
-		$rows = array();
+		$rows              = array();
+		$declared_versions = array();
 		foreach ( $this->providers->metadata() as $code => $metadata ) {
 			if ( count( $rows ) >= 33 ) {
 				break;
 			}
-			$rows[ 'provider:' . $code ] = array(
+			$key              = 'provider:' . $code;
+			$provider_version = $metadata->extension?->version;
+			if ( null !== $provider_version ) {
+				$declared_versions[ $key ] = $provider_version;
+			}
+			$rows[ $key ] = array(
 				'Name'           => $metadata->label,
 				'Provider'       => $code,
 				'Admission'      => 'Admitted',
 				'Selection'      => 'Selected locally',
 				'Availability'   => 'Available locally; remote access not checked',
+				'Version'        => self::resolve_component_version( null, $declared_versions[ $key ] ?? null ),
 				'Implementation' => $this->implementation( $code ),
 				'Archive API'    => (string) $metadata->archive_api_version,
 			);
-			$provider                    = $this->providers->all()[ $code ] ?? null;
-			$capabilities                = array();
+			$provider     = $this->providers->all()[ $code ] ?? null;
+			$capabilities = array();
 			foreach ( null === $provider ? array() : class_implements( $provider ) as $interface ) {
 				if ( str_starts_with( $interface, 'RAN\\RepositoryProvider\\' ) && is_a( $interface, \RAN\Provider\ProviderCapability::class, true ) ) {
 					$capabilities[] = substr( $interface, strlen( 'RAN\\RepositoryProvider\\' ) );
 				}
 			}
 			if ( array() !== $capabilities ) {
-				$rows[ 'provider:' . $code ]['Capabilities'] = implode( ', ', $capabilities );
+				$rows[ $key ]['Capabilities'] = implode( ', ', $capabilities );
 			}
 		}
 		$supplier = $this->providers->github_supplier();
@@ -303,17 +315,23 @@ final class InstallationFacts {
 			if ( count( $rows ) >= 33 && ! isset( $rows[ $key ] ) ) {
 				break;
 			}
-			$addon        = array(
+			$addon_version = $tab->extension()?->version;
+			if ( null !== $addon_version && ! isset( $declared_versions[ $key ] ) ) {
+				$declared_versions[ $key ] = $addon_version;
+			}
+			$resolved_version        = self::resolve_component_version( null, $declared_versions[ $key ] ?? null );
+			$addon                   = array(
 				'Name'      => $tab->label(),
 				'Admission' => 'Admitted',
 				'Selection' => 'Not applicable',
 				'Active'    => 'Yes',
-				'Version'   => 'Unknown',
+				'Version'   => $resolved_version,
 				'Add-on'    => $tab->add_on_slug(),
 				'Tab'       => $tab->key(),
 				'Facade'    => $tab->facade_name() ?? 'None',
 			);
-			$rows[ $key ] = ( $rows[ $key ] ?? array() ) + $addon;
+			$rows[ $key ]            = ( $rows[ $key ] ?? array() ) + $addon;
+			$rows[ $key ]['Version'] = $resolved_version;
 		}
 		foreach ( $catalogue as $extension ) {
 			$id   = $extension['id'];
@@ -329,17 +347,27 @@ final class InstallationFacts {
 			if ( '' === $path || ! is_file( $path ) ) {
 				continue;
 			}
-			$package      = array(
+			$header_version = get_file_data( $path, array( 'Version' => 'Version' ) )['Version'] ?? null;
+			$package        = array(
 				'Name'      => is_string( $extension['name'] ) ? $extension['name'] : $id,
 				'Installed' => 'Yes',
 				'Active'    => function_exists( 'is_plugin_active' ) ? ( is_plugin_active( $file ) ? 'Yes' : 'No' ) : 'Unknown',
-				'Version'   => self::version( get_file_data( $path, array( 'Version' => 'Version' ) )['Version'] ?? null ),
+				'Version'   => self::resolve_component_version( $header_version, $declared_versions[ $key ] ?? null ),
 			);
-			$rows[ $key ] = array_replace( $rows[ $key ] ?? array(), $package );
+			$rows[ $key ]   = array_replace( $rows[ $key ] ?? array(), $package );
 
 		}
 		$this->component_observed = array_values( $rows );
 		return $this->component_observed;
+	}
+
+	private static function resolve_component_version( mixed $plugin_header_version, ?string $declared_version ): string {
+		$header = self::version( $plugin_header_version );
+		if ( 'Unknown' !== $header ) {
+			return $header;
+		}
+
+		return $declared_version ?? 'Unknown';
 	}
 
 	/** Internal attribution; never export a concrete provider class or this token. */

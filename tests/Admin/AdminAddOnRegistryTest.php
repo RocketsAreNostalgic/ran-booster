@@ -1,4 +1,9 @@
 <?php
+/**
+ * Contract tests for AdminAddOnRegistry and AdminAddOnTab registration boundaries.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -16,6 +21,7 @@ use ReflectionMethod;
 use RAN\Admin\AdminAddOnContext;
 use RAN\Admin\AdminAddOnRegistry;
 use RAN\Admin\AdminAddOnTab;
+use RAN\Extension\ExtensionMetadata;
 use RAN\Tests\Support\CapturesBoosterLog;
 
 final class AdminAddOnRegistryTest extends TestCase {
@@ -233,6 +239,31 @@ final class AdminAddOnRegistryTest extends TestCase {
 		self::assertFalse( $tab->supports( $this->context( 'compatible', 6, 7 ) ) );
 		self::assertFalse( $tab->supports( $this->context( 'compatible', 7, 6 ) ) );
 		self::assertTrue( $tab->supports( $this->context( 'compatible', 7, 7 ) ) );
+	}
+
+	public function test_tab_supports_optional_extension_metadata_with_null_default(): void {
+		$legacy = new AdminAddOnTab( 'ran-booster-legacy', 'legacy', 'Legacy', static function (): void {} );
+		self::assertNull( $legacy->extension() );
+
+		$extension = new ExtensionMetadata(
+			version: '2.0.0-beta.1',
+			homepage_url: 'https://example.test/addon',
+			short_label: 'Addon'
+		);
+		$tab       = new AdminAddOnTab(
+			'ran-booster-example',
+			'example',
+			'Example',
+			static function (): void {},
+			17,
+			17,
+			17,
+			17,
+			null,
+			$extension
+		);
+
+		self::assertSame( $extension, $tab->extension() );
 	}
 
 	private function tab( string $key ): AdminAddOnTab {

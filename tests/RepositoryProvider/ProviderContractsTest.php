@@ -11,6 +11,7 @@ namespace RAN\Tests\RepositoryProvider;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RAN\Extension\ExtensionMetadata;
 use RAN\RepositoryProvider\Admin\CredentialFieldMetadata;
 use RAN\RepositoryProvider\Admin\CredentialKindMetadata;
 use RAN\RepositoryProvider\Admin\MetadataRules;
@@ -886,6 +887,7 @@ final class ProviderContractsTest extends TestCase {
 
 		self::assertNull( $default->credential_example );
 		self::assertNull( $default->credential_permission_hint );
+		self::assertNull( $default->releases_documentation_url );
 
 		$with_hints = new ProviderSetupMetadata(
 			'Create a read-only token.',
@@ -895,11 +897,13 @@ final class ProviderContractsTest extends TestCase {
 			'https://example.test/webhooks',
 			'https://example.test/deliveries',
 			' a personal access token ',
-			' Reads the repository. Needs Contents: read. '
+			' Reads the repository. Needs Contents: read. ',
+			' https://example.test/releases?format=zip#guide '
 		);
 
 		self::assertSame( 'a personal access token', $with_hints->credential_example );
 		self::assertSame( 'Reads the repository. Needs Contents: read.', $with_hints->credential_permission_hint );
+		self::assertSame( 'https://example.test/releases?format=zip#guide', $with_hints->releases_documentation_url );
 
 		$invalid_values = array(
 			'',
@@ -942,6 +946,70 @@ final class ProviderContractsTest extends TestCase {
 				self::addToAssertionCount( 1 );
 			}
 		}
+
+		$base_url = 'https://example.test/';
+		foreach ( array(
+			'',
+			'   ',
+			'http://example.test/releases',
+			'https://user:pass@example.test/releases',
+			'https://user@example.test/releases',
+			"https://example.test/releases\n",
+			"https://example.test/\0releases",
+			$base_url . str_repeat( 'r', MetadataRules::URL_LENGTH - strlen( $base_url ) + 1 ),
+		) as $invalid_url ) {
+			try {
+				new ProviderSetupMetadata(
+					'Create a read-only token.',
+					$links,
+					'Repository settings',
+					'Push',
+					'https://example.test/webhooks',
+					'https://example.test/deliveries',
+					null,
+					null,
+					$invalid_url
+				);
+				self::fail( 'Invalid releases_documentation_url must be rejected.' );
+			} catch ( \InvalidArgumentException ) {
+				self::addToAssertionCount( 1 );
+			}
+		}
+	}
+
+	public function test_provider_metadata_supports_optional_extension_metadata_without_changing_to_array(): void {
+		$legacy = new ProviderMetadata(
+			ProviderCode::parse( 'fixture' ),
+			'Fixture',
+			'https://example.test',
+			'Owner'
+		);
+
+		self::assertNull( $legacy->extension );
+
+		$extension = new ExtensionMetadata(
+			version: '1.2.3-beta.1',
+			homepage_url: 'https://example.test/extension',
+			short_label: 'Fixture',
+			icon_paths: array( 'M0 0L24 24' ),
+			primary_color: '#123456'
+		);
+		$extended  = new ProviderMetadata(
+			ProviderCode::parse( 'fixture' ),
+			'Fixture',
+			'https://example.test',
+			'Owner',
+			null,
+			2,
+			$extension
+		);
+
+		self::assertSame( $extension, $extended->extension );
+		self::assertSame( $legacy->to_array(), $extended->to_array() );
+		self::assertSame(
+			array( 'code', 'label', 'repository_url_base', 'owner_label' ),
+			array_keys( $extended->to_array() )
+		);
 	}
 
 	public function test_repository_provider_has_the_exact_mandatory_api_four_surface(): void {

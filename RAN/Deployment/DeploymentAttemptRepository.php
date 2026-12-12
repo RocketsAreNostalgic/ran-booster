@@ -1,4 +1,9 @@
 <?php
+/**
+ * Transactional persistence repository for deployment attempts and activity synchronization.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -577,6 +582,7 @@ final class DeploymentAttemptRepository {
 				'transition'   => 'running->' . $outcome->get_state()->value,
 				'outcome_code' => $outcome->get_code(),
 			) + ( $working_copy ? array( 'branch_refusal' => 'target_is_working_copy' ) : array() )
+			+ ( DeploymentState::SUCCEEDED !== $outcome->get_state() && null !== $failure_reason ? array( 'branch_reason' => $failure_reason->reason->value ) : array() )
 		);
 		$this->log_drained_attempts( $drained );
 		return $attempt;

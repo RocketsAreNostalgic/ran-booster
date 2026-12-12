@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for WordPressUpdaterLock ownership, lease contention, and storage failure propagation.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -116,14 +121,14 @@ final class WordPressUpdaterLockTest extends TestCase {
 	public function test_storage_failures_use_the_core_safe_failure_without_database_details(): void {
 		$lock                                = new WordPressUpdaterLock();
 		$this->database->fail_query_contains = 'INSERT IGNORE';
-		$this->assert_core_storage_failure( $lock->acquire( ... ) );
+		$this->assert_core_storage_failure( $lock->acquire( ... ), BranchDeploymentLockStorageFailure::class );
 		$this->database->fail_query_contains = null;
 		$this->database->fail_reads          = true;
-		$this->assert_core_storage_failure( $lock->current_token( ... ) );
+		$this->assert_core_storage_failure( $lock->current_token( ... ), BranchDeploymentLockStorageFailure::class );
 		$this->database->fail_reads                       = false;
 		$this->database->fail_query_contains              = 'DELETE FROM';
 		$this->database->option_rows['auto_updater.lock'] = 'retained';
-		$this->assert_core_storage_failure( static fn (): bool => $lock->release( 'retained' ) );
+		$this->assert_core_storage_failure( static fn (): bool => $lock->release( 'retained' ), BranchDeploymentLockStorageFailure::class );
 		self::assertSame( 'retained', $this->database->option_rows['auto_updater.lock'] );
 	}
 
@@ -140,8 +145,8 @@ final class WordPressUpdaterLockTest extends TestCase {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Exercise the accepted fail-closed invalid-host boundary without changing a real WordPress database.
 			$GLOBALS['wpdb'] = $host;
 			$this->assert_core_storage_failure( $lock->acquire( ... ) );
-			$this->assert_core_storage_failure( $lock->current_token( ... ) );
-			$this->assert_core_storage_failure( static fn (): bool => $lock->release( 'token' ) );
+			$this->assert_core_storage_failure( $lock->current_token( ... ), BranchDeploymentLockStorageFailure::class );
+			$this->assert_core_storage_failure( static fn (): bool => $lock->release( 'token' ), BranchDeploymentLockStorageFailure::class );
 		}
 		self::assertSame( 0, $magic->reads );
 	}
@@ -483,7 +488,30 @@ final class WordPressUpdaterLockTest extends TestCase {
 				throw new BranchDeploymentLockStorageFailure( $token );
 			}
 		};
-		$this->assert_core_storage_failure( $lock->acquire( ... ) );
+		$this->assert_core_storage_failure( $lock->acquire( ... ), BranchDeploymentLockStorageFailure::class );
+	}
+
+	public function test_guard_storage_preserves_nested_database_cause_chain_without_exposing_it_in_message(): void {
+		$root_cause = new RuntimeException( 'MySQL server has gone away: secret-db-canary' );
+		$lock       = new class( $root_cause ) extends WordPressUpdaterLock {
+			public function __construct( private RuntimeException $cause ) {}
+			public function release( string $token ): bool {
+				unset( $token );
+				throw new BranchDeploymentLockStorageFailure( 'WordPress updater database is unavailable.', 0, $this->cause );
+			}
+		};
+		$this->database->option_rows['auto_updater.lock'] = (string) ( time() - 7200 );
+
+		try {
+			$lock->acquire();
+			self::fail( 'Nested lock storage failure must fail closed.' );
+		} catch ( DeploymentStorageFailure $failure ) {
+			self::assertSame( DeploymentStorageFailure::unavailable()->getMessage(), $failure->getMessage() );
+			self::assertStringNotContainsString( 'secret-db-canary', $failure->getMessage() );
+			$branch_cause = $failure->getPrevious();
+			self::assertInstanceOf( BranchDeploymentLockStorageFailure::class, $branch_cause );
+			self::assertSame( $root_cause, $branch_cause->getPrevious() );
+		}
 	}
 
 	public function test_is_occupied_can_exclude_valid_expired_rows_while_still_blocking_live_and_malformed_rows(): void {
@@ -596,15 +624,22 @@ final class WordPressUpdaterLockTest extends TestCase {
 		$this->assert_core_storage_failure( static fn (): bool => $lock->is_occupied() );
 	}
 
-	/** @param callable(): mixed $operation */
-	private function assert_core_storage_failure( callable $operation ): void {
+	/**
+	 * @param callable(): mixed          $operation
+	 * @param class-string<\Throwable>|null $expected_previous_class
+	 */
+	private function assert_core_storage_failure( callable $operation, ?string $expected_previous_class = null ): void {
 		try {
 			$operation();
 			self::fail( 'Uncertain database access must fail closed.' );
 		} catch ( DeploymentStorageFailure $failure ) {
 			self::assertSame( DeploymentStorageFailure::unavailable()->getMessage(), $failure->getMessage() );
 			self::assertSame( 0, $failure->getCode() );
-			self::assertNull( $failure->getPrevious() );
+			if ( null === $expected_previous_class ) {
+				self::assertNull( $failure->getPrevious() );
+			} else {
+				self::assertInstanceOf( $expected_previous_class, $failure->getPrevious() );
+			}
 		}
 	}
 }

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for AdmittedBranchHostAdapter archive validation and staging failure outcome mapping.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -8,7 +13,10 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 use RAN\Deployment\AdmittedBranchHostAdapter;
 use RAN\Deployment\DeploymentOutcome;
+use RAN\UpdaterSupport\V1\TemporaryArchiveException;
 use RAN\WPBranchUpdater\V1\Archive\ArchiveValidator;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
+use RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure;
 use ReflectionClass;
 use ReflectionClassConstant;
 use ReflectionMethod;
@@ -85,8 +93,21 @@ final class AdmittedBranchValidatorOutcomesTest extends TestCase {
 
 	public function test_failures_resolve_to_mapped_cleanup_or_generic_outcomes(): void {
 		$resolve = new ReflectionMethod( AdmittedBranchHostAdapter::class, 'archive_failure_outcome' );
-		self::assertSame( 'archive_cleanup_failed', $resolve->invoke( null, new RuntimeException( 'cleanup', 0, new RuntimeException( 'primary', 1001 ) ) ) );
+		self::assertSame( 'archive_cleanup_failed', $resolve->invoke( null, new RuntimeException( 'Rejected archive could not be cleaned safely.', 0, new RuntimeException( 'primary', 1001 ) ) ) );
+		self::assertSame( 'archive_cleanup_failed', $resolve->invoke( null, new RuntimeException( 'Rejected archive replacement could not be cleaned safely.', 0, new RuntimeException( 'primary', 1001 ) ) ) );
+		self::assertSame( 'archive_cleanup_failed', $resolve->invoke( null, new RuntimeException( 'Cannot safely remove archive.' ) ) );
+		self::assertSame( 'archive_cleanup_failed', $resolve->invoke( null, new TemporaryArchiveException( 'cleanup_failed', new RuntimeException( 'primary', 1001 ) ) ) );
+		self::assertSame( 'archive_cleanup_failed', $resolve->invoke( null, new ReasonedFailure( 'cleanup', FailureReason::CLEANUP_ALSO_FAILED->value ) ) );
+		self::assertSame( 'archive_temporary_file_failed', $resolve->invoke( null, new RuntimeException( 'Cannot create private archive file.', 0, new RuntimeException( 'random_bytes entropy unavailable' ) ) ) );
+		self::assertSame( 'archive_temporary_file_failed', $resolve->invoke( null, new RuntimeException( 'Cannot create private archive directory.' ) ) );
+		self::assertSame( 'archive_temporary_file_failed', $resolve->invoke( null, new RuntimeException( 'Archive directory is not writable.' ) ) );
+		self::assertSame( 'archive_temporary_file_failed', $resolve->invoke( null, new TemporaryArchiveException( 'allocation_failed' ) ) );
+		self::assertSame( 'archive_temporary_file_failed', $resolve->invoke( null, new ReasonedFailure( 'prepare', FailureReason::ARCHIVE_PREPARE_FAILED->value ) ) );
+		self::assertSame( 'archive_compressed_too_large', $resolve->invoke( null, new TemporaryArchiveException( 'archive_size_exceeded' ) ) );
+		self::assertSame( 'archive_integrity_failed', $resolve->invoke( null, new TemporaryArchiveException( 'digest_mismatch' ) ) );
+		self::assertSame( 'archive_integrity_failed', $resolve->invoke( null, new RuntimeException( 'unrelated failure with cause', 0, new RuntimeException( 'inner' ) ) ) );
 		self::assertSame( 'archive_zip_invalid', $resolve->invoke( null, new RuntimeException( 'x', 1001 ) ) );
+		self::assertSame( 'archive_zip_invalid', $resolve->invoke( null, new ReasonedFailure( 'x', FailureReason::ZIP_INVALID->value, null, 1001 ) ) );
 		self::assertSame( 'archive_integrity_failed', $resolve->invoke( null, new RuntimeException( 'x', 1010 ) ) );
 		self::assertSame( 'archive_integrity_failed', $resolve->invoke( null, new \LogicException( 'x', 1001 ) ) );
 	}

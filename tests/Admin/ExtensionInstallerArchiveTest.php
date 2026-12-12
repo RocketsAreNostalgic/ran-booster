@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for ExtensionInstaller ZIP archive validation and boundary limits.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -70,6 +75,17 @@ final class ExtensionInstallerArchiveTest extends TestCase {
 		$this->expectException( RuntimeException::class );
 		$this->expectExceptionMessage( 'Release archive is too large.' );
 		$this->validate_archive( $archive, $total - 1 );
+	}
+
+	public function test_empty_zip_archive_reports_empty_rather_than_too_many_entries(): void {
+		$path = $this->directory . '/empty.zip';
+		// Minimal valid empty ZIP end-of-central-directory record (22 bytes, 0 entries).
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Test-only empty ZIP fixture.
+		file_put_contents( $path, "PK\x05\x06" . str_repeat( "\x00", 18 ) );
+
+		$this->expectException( RuntimeException::class );
+		$this->expectExceptionMessage( 'Release archive is empty.' );
+		$this->validate_archive( $path );
 	}
 
 	/**

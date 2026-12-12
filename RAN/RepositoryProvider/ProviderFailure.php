@@ -1,4 +1,9 @@
 <?php
+/**
+ * Closed provider failure value object and legacy HTTP-code mapping.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -44,14 +49,23 @@ final readonly class ProviderFailure {
 
 	/** The legacy HTTP-like code of a request failure and the reason Core derives from it. */
 	private const LEGACY_REASONS = array(
+		301 => 'redirect_blocked',
+		302 => 'redirect_blocked',
+		303 => 'redirect_blocked',
+		307 => 'redirect_blocked',
+		308 => 'redirect_blocked',
 		400 => 'http_4xx_other',
 		401 => 'credential_rejected',
 		403 => 'permission_denied',
 		404 => 'repository_not_found_or_no_access',
+		408 => 'http_timeout',
+		409 => 'http_4xx_other',
 		410 => 'ref_not_found',
 		413 => 'response_too_large',
 		422 => 'http_4xx_other',
 		429 => 'rate_limited',
+		451 => 'http_4xx_other',
+		500 => 'http_5xx',
 		502 => 'http_5xx',
 		503 => 'http_5xx',
 		504 => 'transport_other',

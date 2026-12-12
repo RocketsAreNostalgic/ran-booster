@@ -1,4 +1,9 @@
 <?php
+/**
+ * Secret-free structured debug logging and bounded temporary debug capture boundary.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -7,11 +12,29 @@ namespace RAN\Logging;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\WebhookRejected;
 use RAN\UpdaterSupport\V1\FailureText;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use Throwable;
 
+/**
+ * Emits single-line, allow-listed Booster diagnostics to WordPress debug logs and bounded captures.
+ */
 final class BoosterLogger {
 
 	private const PREFIX = '[ran-booster]';
+
+	/**
+	 * Stock WordPress HTTP `WP_Error` codes (`WP_Http` and `download_url()`) safe to emit as `wp_http.*` source codes.
+	 *
+	 * @var array<string, true>
+	 */
+	private const WP_HTTP_ERROR_CODES = array(
+		'http_404'                  => true,
+		'http_failure'              => true,
+		'http_no_file'              => true,
+		'http_no_url'               => true,
+		'http_request_failed'       => true,
+		'http_request_not_executed' => true,
+	);
 
 	/** Vendor credential token prefixes (a regex alternation), shared by STORED_ID and the Activity name screen. */
 	public const TOKEN_PREFIXES = 'gh[pousr][_-]|github_pat_|gl(?:pat|dt|rt|cbt|ptt|soat)-|xox[abprs]-|xapp-|npm_|(?:sk|pk|rk)_(?:live|test)_|sk-|shp(?:at|ca|pa|ss)_|dop_v1_|ya29\.';
@@ -28,6 +51,7 @@ final class BoosterLogger {
 	/** @var array<string, true> */
 	private const SAFE_CONTEXT_KEYS = array(
 		'attempt_id'       => true,
+		'branch_reason'    => true,
 		'branch_refusal'   => true,
 		'correlation_id'   => true,
 		'credential_count' => true,
@@ -117,6 +141,85 @@ final class BoosterLogger {
 		self::log( $message, self::failure_context( $failure ) + $context );
 	}
 
+	/**
+	 * Classify one WordPress HTTP `WP_Error` into closed transport fields without recording raw error text.
+	 *
+	 * @return array{reason: string, source_code?: string}
+	 */
+	public static function wp_http_error_context( #[\SensitiveParameter] mixed $error ): array {
+		$code    = self::wp_error_field( $error, 'get_error_code', 'code' );
+		$message = self::wp_error_field( $error, 'get_error_message', 'message' );
+		$reason  = self::wp_http_transport_reason( $code, $message );
+		$source  = null !== $code && isset( self::WP_HTTP_ERROR_CODES[ $code ] )
+			? 'wp_http.' . $code
+			: null;
+
+		return null === $source
+			? array( 'reason' => $reason )
+			: array(
+				'reason'      => $reason,
+				'source_code' => $source,
+			);
+	}
+
+	/**
+	 * Log one WordPress HTTP `WP_Error` using only its closed transport reason and allow-listed WordPress HTTP error code.
+	 *
+	 * @param array<array-key, mixed> $context Untrusted context filtered to safe keys and scalar values.
+	 */
+	public static function log_wp_http_error( string $message, #[\SensitiveParameter] mixed $error, array $context = array() ): void {
+		self::log( $message, self::wp_http_error_context( $error ) + $context );
+	}
+
+	private static function wp_error_field( #[\SensitiveParameter] mixed $error, string $method, string $key ): ?string {
+		$value = null;
+		if ( is_object( $error ) ) {
+			$callback = array( $error, $method );
+			if ( is_callable( $callback ) ) {
+				$value = $callback();
+			}
+		} elseif ( is_array( $error ) ) {
+			$value = $error[ $key ] ?? null;
+		}
+
+		return is_string( $value ) && '' !== trim( $value ) ? $value : null;
+	}
+
+	/** @return 'blocked_by_site'|'http_timeout'|'dns_failed'|'tls_failed'|'transport_other' */
+	private static function wp_http_transport_reason( ?string $code, ?string $message ): string {
+		$lower  = null === $code ? '' : strtolower( trim( $code ) );
+		$by_key = match ( true ) {
+			'http_request_not_executed' === $lower => 'blocked_by_site',
+			in_array( $lower, array( 'http_request_timed_out', 'http_timeout', 'curl_timeout', 'operation_timedout' ), true ) => 'http_timeout',
+			in_array( $lower, array( 'http_dns_failed', 'dns_failed', 'couldnt_resolve_host' ), true ) => 'dns_failed',
+			in_array( $lower, array( 'http_tls_failed', 'tls_failed', 'ssl_error', 'ssl_connect_error' ), true ) => 'tls_failed',
+			default => null,
+		};
+		if ( null !== $by_key || null === $message ) {
+			return $by_key ?? 'transport_other';
+		}
+
+		if ( 1 === preg_match( '/\bWP_HTTP_BLOCK_EXTERNAL\b|user\s+has\s+blocked\s+requests\s+through\s+http/i', $message ) ) {
+			return 'blocked_by_site';
+		}
+
+		if ( 1 === preg_match( '/\bcurl\s+error\s+(\d+)\b/i', $message, $matches ) ) {
+			return match ( (int) $matches[1] ) {
+				28 => 'http_timeout',
+				5, 6 => 'dns_failed',
+				35, 51, 53, 54, 58, 59, 60, 66, 77, 80, 83, 90, 91 => 'tls_failed',
+				default => 'transport_other',
+			};
+		}
+
+		return match ( true ) {
+			1 === preg_match( '/\btimed\s*out\b|\btimeout\b/i', $message ) => 'http_timeout',
+			1 === preg_match( '/could\s+not\s+resolve|name\s+or\s+service\s+not\s+known|\bgetaddrinfo\b/i', $message ) => 'dns_failed',
+			1 === preg_match( '/\bssl\s+certificate\b|\bssl:\s|\btls\b/i', $message ) => 'tls_failed',
+			default => 'transport_other',
+		};
+	}
+
 	/** @return array<string, string|int> */
 	private static function failure_context( ProviderFailure $failure ): array {
 		return array_filter(
@@ -174,6 +277,13 @@ final class BoosterLogger {
 				$code = ProviderFailure::normalize_source_code( $value );
 				if ( null !== $code ) {
 					$safe[ $key ] = $code;
+				}
+				continue;
+			}
+
+			if ( 'branch_reason' === $key ) {
+				if ( is_string( $value ) && null !== FailureReason::tryFrom( $value ) ) {
+					$safe[ $key ] = $value;
 				}
 				continue;
 			}

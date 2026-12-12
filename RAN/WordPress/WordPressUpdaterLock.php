@@ -308,8 +308,9 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 	private function guard_storage( callable $operation ): mixed {
 		try {
 			return $operation();
-		} catch ( BranchDeploymentLockStorageFailure ) {
-			throw DeploymentStorageFailure::unavailable();
+		} catch ( BranchDeploymentLockStorageFailure $failure ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed safe message with internal exception cause preserved for diagnostics; never rendered.
+			throw DeploymentStorageFailure::unavailable( $failure );
 		}
 	}
 
@@ -332,8 +333,9 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 		try {
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Authoritative uncached row read distinguishes absent rows from empty malformed values.
 			$row = $wpdb->get_row( $wpdb->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', $options_table, $option_name ), 'ARRAY_A' );
-		} catch ( Throwable ) {
-			throw DeploymentStorageFailure::unavailable();
+		} catch ( Throwable $failure ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed safe message with internal exception cause preserved for diagnostics; never rendered.
+			throw DeploymentStorageFailure::unavailable( $failure );
 		}
 		if ( property_exists( $wpdb, 'last_error' ) && '' !== trim( (string) $wpdb->last_error ) ) {
 			throw DeploymentStorageFailure::unavailable();

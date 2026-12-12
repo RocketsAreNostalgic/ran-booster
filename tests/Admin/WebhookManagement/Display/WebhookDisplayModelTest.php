@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for Core webhook display model sentences, results, and panel projections.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -16,6 +21,9 @@ use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageProvisioner;
+use RAN\Secrets\SecretsStorageProvisioningResult;
+use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
@@ -69,6 +77,50 @@ final class WebhookDisplayModelTest extends TestCase {
 		$secrets = WebhookDisplayModel::site_reason_message( 'secrets_storage_unavailable', true );
 		self::assertIsString( $secrets );
 		self::assertStringContainsString( 'admin.php?page=ran-booster-settings#ran-booster-storage', $secrets );
+
+		$not_configured = WebhookDisplayModel::site_reason_message( 'secrets_storage_not_configured', true );
+		self::assertIsString( $not_configured );
+		self::assertStringContainsString( 'not set up yet', $not_configured );
+		self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $not_configured );
+		self::assertStringContainsString( 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage', $not_configured );
+		self::assertStringNotContainsStringIgnoringCase( 'unavailable', $not_configured );
+		self::assertStringNotContainsString( 'target="_blank"', $not_configured );
+
+		$setup_available = WebhookDisplayModel::storage_setup_available_message( true );
+		self::assertStringContainsString( 'not set up yet', $setup_available );
+		self::assertStringContainsString( 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage', $setup_available );
+		self::assertStringNotContainsStringIgnoringCase( 'unavailable', $setup_available );
+		self::assertStringNotContainsString( 'target="_blank"', $setup_available );
+
+		// Multisite links route to network admin Settings.
+		$previous_multisite = $GLOBALS['ran_booster_package_view_multisite'] ?? null;
+		try {
+			$GLOBALS['ran_booster_webhook_display_test_multisite'] = true;
+			$GLOBALS['ran_booster_package_view_multisite']         = true;
+			self::assertStringContainsString(
+				'https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-storage',
+				(string) WebhookDisplayModel::site_reason_message( 'secrets_storage_not_configured', true )
+			);
+			self::assertStringContainsString(
+				'https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-storage',
+				WebhookDisplayModel::storage_setup_available_message( true )
+			);
+		} finally {
+			if ( null === $previous_multisite ) {
+				unset( $GLOBALS['ran_booster_package_view_multisite'] );
+			} else {
+				$GLOBALS['ran_booster_package_view_multisite'] = $previous_multisite;
+			}
+		}
+
+		self::assertSame(
+			'secrets_storage_unavailable',
+			WebhookDisplayModel::primary_site_reason( array( 'secrets_storage_not_configured', 'secrets_storage_unavailable' ) )
+		);
+		self::assertSame(
+			'secrets_storage_not_configured',
+			WebhookDisplayModel::primary_site_reason( array( 'callback_requires_public_https', 'secrets_storage_not_configured' ) )
+		);
 
 		$packages = WebhookDisplayModel::site_reason_message( 'managed_packages_unavailable', true );
 		self::assertIsString( $packages );
@@ -468,6 +520,186 @@ final class WebhookDisplayModelTest extends TestCase {
 		}
 	}
 
+	public function test_cleanup_panel_disables_remove_whenever_local_storage_is_not_ready(): void {
+		$previous_file_mods  = $GLOBALS['ran_booster_package_mutation_guard_file_mods'] ?? null;
+		$previous_diag       = $GLOBALS['ran_booster_diagnostic_policy_allowed'] ?? null;
+		$previous_caps       = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		$path_not_configured = new SecretsStorageUnavailable(
+			'The encrypted Booster secrets path is not configured.',
+			SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED
+		);
+		$constant_cred       = array(
+			SecretsFile::CONSTANT_PROFILE => array(
+				'id'        => SecretsFile::CONSTANT_PROFILE,
+				'label'     => 'Constant token',
+				'kind'      => 'fine_grained',
+				'source'    => 'constant',
+				'immutable' => true,
+			),
+		);
+		try {
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+			$GLOBALS['ran_booster_diagnostic_policy_allowed']        = true;
+			$GLOBALS['ran_booster_test_capabilities']                = array(
+				'manage_options'   => true,
+				'activate_plugins' => true,
+			);
+
+			// State 1 (STORAGE_SETUP_AVAILABLE) with constant credential and site_blocked=false must still disable Remove.
+			$state_one = $this->display_model(
+				plugins: array( $this->release_package( 'owner/one.php', 'owner/repo', '101', SecretsFile::CONSTANT_PROFILE ) ),
+				credentials: $constant_cred,
+				storage_failure: $path_not_configured,
+				provisioning_status: SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/site/ran-booster-store.json' )
+			);
+			$panel_one = $state_one->cleanup_panel(
+				'gh',
+				'GitHub',
+				'101',
+				'owner/repo',
+				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories',
+				true,
+				true,
+				false,
+				''
+			);
+			self::assertCount( 1, $panel_one['operations'] );
+			self::assertSame( 'remove', $panel_one['operations'][0]['key'] );
+			self::assertTrue( $panel_one['operations'][0]['disabled'] );
+			self::assertSame( 'Secure credential storage is not set up yet.', $panel_one['operations'][0]['disabled_reason'] );
+			self::assertNull( $panel_one['management_credential_id'] );
+			self::assertNull( $panel_one['interaction_request'] );
+
+			// State 2 (STORAGE_NOT_CONFIGURED) disables Remove even if a caller passes site_blocked=false.
+			$state_two = $this->display_model(
+				plugins: array( $this->release_package( 'owner/one.php', 'owner/repo', '101', SecretsFile::CONSTANT_PROFILE ) ),
+				credentials: $constant_cred,
+				storage_failure: $path_not_configured,
+				provisioning_status: SecretsStorageProvisioningResult::manual_required( 'location_unavailable', 'Manual setup required.' )
+			);
+			$panel_two = $state_two->cleanup_panel(
+				'gh',
+				'GitHub',
+				'101',
+				'owner/repo',
+				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories',
+				true,
+				true,
+				false,
+				''
+			);
+			self::assertTrue( $panel_two['operations'][0]['disabled'] );
+			self::assertSame( 'Secure credential storage is not set up yet.', $panel_two['operations'][0]['disabled_reason'] );
+			self::assertNull( $panel_two['management_credential_id'] );
+			self::assertNull( $panel_two['interaction_request'] );
+
+			// State 3 (STORAGE_UNAVAILABLE) disables Remove even if a caller passes site_blocked=false.
+			$state_three = $this->display_model(
+				plugins: array( $this->release_package( 'owner/one.php', 'owner/repo', '101', SecretsFile::CONSTANT_PROFILE ) ),
+				credentials: $constant_cred,
+				storage_failure: new SecretsStorageUnavailable( 'Missing key.', SecretsStorageUnavailable::REASON_KEY_MISSING )
+			);
+			$panel_three = $state_three->cleanup_panel(
+				'gh',
+				'GitHub',
+				'101',
+				'owner/repo',
+				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories',
+				true,
+				true,
+				false,
+				''
+			);
+			self::assertTrue( $panel_three['operations'][0]['disabled'] );
+			self::assertStringContainsString( 'secure credential storage is unavailable', $panel_three['operations'][0]['disabled_reason'] );
+			self::assertNull( $panel_three['management_credential_id'] );
+			self::assertNull( $panel_three['interaction_request'] );
+
+			// Direct cleanup view rendering keeps the disabled Remove reason visible and referenced via aria-describedby in all three states without duplicate IDs.
+			foreach (
+				array(
+					'state_1' => array( $panel_one, 'Secure credential storage is not set up yet.' ),
+					'state_2' => array( $panel_two, 'Secure credential storage is not set up yet.' ),
+					'state_3' => array( $panel_three, 'secure credential storage is unavailable' ),
+				) as $state_label => list( $panel_model, $expected_reason )
+			) {
+				$html     = $this->render_cleanup_panel_view( $panel_model );
+				$document = new \DOMDocument();
+				$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+				$xpath = new \DOMXPath( $document );
+
+				$id_nodes = $xpath->query( '//*[@id]' );
+				self::assertInstanceOf( \DOMNodeList::class, $id_nodes, $state_label );
+				$seen_ids = array();
+				foreach ( $id_nodes as $node ) {
+					if ( $node instanceof \DOMElement ) {
+						$id = $node->getAttribute( 'id' );
+						self::assertArrayNotHasKey( $id, $seen_ids, $state_label . ': duplicate id ' . $id );
+						$seen_ids[ $id ] = true;
+					}
+				}
+
+				$buttons = $xpath->query( '//button[normalize-space(.)="Remove"]' );
+				self::assertInstanceOf( \DOMNodeList::class, $buttons, $state_label );
+				self::assertSame( 1, $buttons->length, $state_label );
+				$remove = $buttons->item( 0 );
+				self::assertInstanceOf( \DOMElement::class, $remove, $state_label );
+				self::assertTrue( $remove->hasAttribute( 'disabled' ), $state_label );
+				self::assertSame( 'true', $remove->getAttribute( 'aria-disabled' ), $state_label );
+				$described = preg_split( '/\s+/', trim( $remove->getAttribute( 'aria-describedby' ) ) );
+				self::assertContains( 'repository-webhook-management-disabled-reason-remove', is_array( $described ) ? $described : array(), $state_label );
+
+				$reason_nodes = $xpath->query( '//*[@id="repository-webhook-management-disabled-reason-remove"]' );
+				self::assertInstanceOf( \DOMNodeList::class, $reason_nodes, $state_label );
+				self::assertSame( 1, $reason_nodes->length, $state_label );
+				$reason_node = $reason_nodes->item( 0 );
+				self::assertInstanceOf( \DOMElement::class, $reason_node, $state_label );
+				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM exposes this platform-owned property.
+				self::assertSame( 'p', strtolower( $reason_node->tagName ), $state_label );
+				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM exposes this platform-owned property.
+				self::assertStringContainsString( $expected_reason, (string) $reason_node->textContent, $state_label );
+				$classes = preg_split( '/\s+/', trim( $reason_node->getAttribute( 'class' ) ) );
+				self::assertNotContains( 'screen-reader-text', is_array( $classes ) ? $classes : array(), $state_label );
+				self::assertFalse( $reason_node->hasAttribute( 'hidden' ), $state_label );
+			}
+		} finally {
+			if ( null === $previous_file_mods ) {
+				unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
+			} else {
+				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $previous_file_mods;
+			}
+			if ( null === $previous_diag ) {
+				unset( $GLOBALS['ran_booster_diagnostic_policy_allowed'] );
+			} else {
+				$GLOBALS['ran_booster_diagnostic_policy_allowed'] = $previous_diag;
+			}
+			if ( null === $previous_caps ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $previous_caps;
+			}
+		}
+	}
+
+	/**
+	 * Render the fixed Core cleanup view for one cleanup_panel() display model.
+	 *
+	 * @param array<string, mixed> $model
+	 */
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Caller-bound view variable read by views/panel.php.
+	private function render_cleanup_panel_view( array $model ): string {
+		$panel_part             = 'cleanup';
+		$form_attributes        = '';
+		$site_notice_id         = '';
+		$manual_setup_available = false;
+		$manual_disabled_reason = '';
+		$credential_error       = '';
+		ob_start();
+		require dirname( __DIR__, 4 ) . '/RAN/Admin/WebhookManagement/views/panel.php';
+
+		return (string) ob_get_clean();
+	}
+
 	/**
 	 * @param array<string, array<string, mixed>> $state_rows
 	 * @param list<Package>                       $plugins
@@ -478,26 +710,32 @@ final class WebhookDisplayModelTest extends TestCase {
 		array $state_rows = array(),
 		array $plugins = array(),
 		array $credentials = array(),
-		array $webhook_profiles = array()
+		array $webhook_profiles = array(),
+		?SecretsStorageUnavailable $storage_failure = null,
+		?SecretsStorageProvisioningResult $provisioning_status = null
 	): WebhookDisplayModel {
 		$plugin_repo = $this->createMock( PluginRepository::class );
 		$plugin_repo->method( 'all_deployment_plugins' )->willReturn( $plugins );
 		$theme_repo = $this->createMock( ThemeRepository::class );
 		$theme_repo->method( 'all_deployment_themes' )->willReturn( array() );
 		$database = $this->createMock( Database::class );
-		$secrets  = new class( $credentials, $webhook_profiles ) extends SecretsFile {
+		$secrets  = new class( $credentials, $webhook_profiles, $storage_failure ) extends SecretsFile {
 			/**
 			 * @param array<string, array<string, mixed>> $credentials
 			 * @param array<string, array<string, mixed>> $webhook_profiles
 			 */
 			public function __construct(
 				private readonly array $credentials,
-				private readonly array $webhook_profiles
+				private readonly array $webhook_profiles,
+				private readonly ?SecretsStorageUnavailable $storage_failure
 			) {
 				parent::__construct( '/unused/display-secrets.php', array() );
 			}
 
 			public function assert_managed_storage_ready(): void {
+				if ( null !== $this->storage_failure ) {
+					throw $this->storage_failure;
+				}
 			}
 
 			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Test double returns fixed credential profiles.
@@ -535,6 +773,18 @@ final class WebhookDisplayModelTest extends TestCase {
 			)
 		);
 
+		$provisioner = null !== $provisioning_status
+			? new class( $provisioning_status ) extends SecretsStorageProvisioner {
+				public function __construct( private readonly SecretsStorageProvisioningResult $fixed_status ) {
+					parent::__construct();
+				}
+
+				public function status(): SecretsStorageProvisioningResult {
+					return $this->fixed_status;
+				}
+			}
+			: null;
+
 		return new WebhookDisplayModel(
 			new WebhookReadiness(
 				$plugin_repo,
@@ -542,10 +792,25 @@ final class WebhookDisplayModelTest extends TestCase {
 				$secrets,
 				$database,
 				static fn (): bool => true,
-				static fn (): string => 'https://example.com/wp-json/ran-booster/v1/webhooks/gh'
+				static fn (): string => 'https://example.com/wp-json/ran-booster/v1/webhooks/gh',
+				$state,
+				$provisioner
 			),
 			$state
 		);
+	}
+
+	private function release_package( string $identifier, string $repository, string $repository_id, string $credential_id ): Package {
+		$package = $this->createMock( Package::class );
+		$package->method( 'get_identifier' )->willReturn( $identifier );
+		$package->method( 'get_provider_code' )->willReturn( 'gh' );
+		$package->method( 'get_repository' )->willReturn( new ManagedRepository( 'gh', $repository, $repository_id, 'main', '' !== $credential_id, '' === $credential_id ? null : $credential_id ) );
+		$package->method( 'get_provider_repository_id' )->willReturn( $repository_id );
+		$package->method( 'get_source' )->willReturn( PackageSource::RELEASE_ASSET );
+		$package->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::MANUAL );
+		$package->method( 'get_credential_id' )->willReturn( $credential_id );
+
+		return $package;
 	}
 
 	private function branch_package( string $identifier, string $repository, string $repository_id, string $credential_id ): Package {

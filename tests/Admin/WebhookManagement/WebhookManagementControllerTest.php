@@ -40,9 +40,14 @@ use RAN\RepositoryProvider\WebhookEnvelope;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\RepositoryProvider\WebhookRequest;
 use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageProvisioner;
+use RAN\Secrets\SecretsStorageProvisioningResult;
+use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
+use RAN\Tests\Secrets\InMemorySiteKeyStore;
 use RAN\Tests\Support\CapturesBoosterLog;
 
 require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
@@ -1349,6 +1354,491 @@ final class WebhookManagementControllerTest extends TestCase {
 		}
 	}
 
+	public function test_state_one_assisted_setup_auto_provisions_storage_saves_secret_and_dispatches_upsert(): void {
+		$provisioned_dir    = sys_get_temp_dir() . '/ran-booster-webhook-setup-' . bin2hex( random_bytes( 8 ) );
+		$provisioned_path   = $provisioned_dir . '/ran-booster-store.json';
+		$previous_file_mods = $GLOBALS['ran_booster_package_mutation_guard_file_mods'] ?? null;
+		$previous_diag      = $GLOBALS['ran_booster_diagnostic_policy_allowed'] ?? null;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary storage fixture.
+		self::assertTrue( mkdir( $provisioned_dir, 0700 ) );
+		try {
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+			$GLOBALS['ran_booster_diagnostic_policy_allowed']        = true;
+
+			$policies = ShippedSecretPolicyCatalog::create();
+			$secrets  = new SecretsFile(
+				null,
+				array( 'RAN_BOOSTER_GITHUB_TOKEN' => 'ghp_' . str_repeat( 'a', 36 ) ),
+				$policies,
+				new InMemorySiteKeyStore( $provisioned_path )
+			);
+			self::assertNull( $secrets->path() );
+
+			$provisioner = $this->createMock( SecretsStorageProvisioner::class );
+			$provisioner->method( 'status' )
+				->willReturn( SecretsStorageProvisioningResult::setup_available( $provisioned_path ) );
+			$provisioner->expects( self::once() )->method( 'provision' )
+				->willReturn( SecretsStorageProvisioningResult::pending_verification( $provisioned_path ) );
+
+			$provider = new ControllerTestLifecycleProvider(
+				upsert_result: self::op_result( 'succeeded', 'configured_pending_delivery', 'configured_pending_delivery', 'matched' ),
+				ping_result: self::op_result( 'succeeded', 'ping_requested', 'unverified', 'unknown' )
+			);
+			$harness  = $this->fresh_storage_harness( $provider, $secrets, $provisioner );
+
+			self::assertSame( WebhookReadiness::STORAGE_SETUP_AVAILABLE, $harness['readiness']->storage_state( 'gh' ) );
+
+			$redirect = $harness['controller']->handle_admin_post(
+				$this->post_request( 'upsert', SecretsFile::CONSTANT_PROFILE, WebhookManagementController::CREATE_REPOSITORY_SECRET ),
+				$this->nonce( 'upsert' )
+			);
+			$query    = $this->query_of( $redirect );
+
+			self::assertSame( $provisioned_path, $secrets->path() );
+			self::assertFileExists( $provisioned_path );
+			self::assertSame( array( 'upsert', 'ping' ), $provider->calls );
+			self::assertSame( 'configured_pending_delivery', $query['webhook_management_result'] ?? null );
+			self::assertSame( 'succeeded', $query['webhook_management_state'] ?? null );
+			self::assertSame( 'ping_requested', $query['webhook_management_ping'] ?? null );
+			self::assertSame( SecretsFile::CONSTANT_PROFILE, $provider->last_upsert['credential_id'] ?? null );
+
+			$saved_profiles = $secrets->webhook_profiles( 'gh' );
+			self::assertCount( 1, $saved_profiles );
+			$saved_id = array_key_first( $saved_profiles );
+			self::assertIsString( $saved_id );
+			self::assertSame( 'repository', $saved_profiles[ $saved_id ]['scope'] );
+			self::assertSame( '101', $saved_profiles[ $saved_id ]['authority_id'] );
+			self::assertSame( 'assisted', $saved_profiles[ $saved_id ]['origin'] );
+
+			$saved_materials = $secrets->webhook_materials( 'gh' );
+			self::assertSame( $saved_materials[ $saved_id ]['secret'], $provider->last_upsert['signing_secret'] ?? null );
+
+			$record = $harness['state']->find( 'gh', '101' );
+			self::assertIsArray( $record );
+			self::assertSame( $saved_id, $record['created_secret_id'] );
+			self::assertSame( 1, $record['created_secret_revision'] );
+		} finally {
+			if ( null === $previous_file_mods ) {
+				unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
+			} else {
+				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $previous_file_mods;
+			}
+			if ( null === $previous_diag ) {
+				unset( $GLOBALS['ran_booster_diagnostic_policy_allowed'] );
+			} else {
+				$GLOBALS['ran_booster_diagnostic_policy_allowed'] = $previous_diag;
+			}
+			InMemorySiteKeyStore::reset( $provisioned_path );
+			foreach ( array( $provisioned_path, $provisioned_path . '.lock' ) as $file ) {
+				if ( is_file( $file ) || is_link( $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated temporary storage fixture.
+					unlink( $file );
+				}
+			}
+			if ( is_dir( $provisioned_dir ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated temporary storage fixture.
+				rmdir( $provisioned_dir );
+			}
+		}
+	}
+
+	public function test_state_one_assisted_setup_fails_cleanly_when_provisioning_fails(): void {
+		$provisioned_dir    = sys_get_temp_dir() . '/ran-booster-webhook-setup-fail-' . bin2hex( random_bytes( 8 ) );
+		$provisioned_path   = $provisioned_dir . '/ran-booster-store.json';
+		$previous_file_mods = $GLOBALS['ran_booster_package_mutation_guard_file_mods'] ?? null;
+		$previous_diag      = $GLOBALS['ran_booster_diagnostic_policy_allowed'] ?? null;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary storage fixture.
+		self::assertTrue( mkdir( $provisioned_dir, 0700 ) );
+		try {
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+			$GLOBALS['ran_booster_diagnostic_policy_allowed']        = true;
+
+			$secrets     = new SecretsFile(
+				null,
+				array( 'RAN_BOOSTER_GITHUB_TOKEN' => 'ghp_' . str_repeat( 'b', 36 ) ),
+				ShippedSecretPolicyCatalog::create(),
+				new InMemorySiteKeyStore( $provisioned_path )
+			);
+			$provisioner = $this->createMock( SecretsStorageProvisioner::class );
+			$provisioner->method( 'status' )
+				->willReturn( SecretsStorageProvisioningResult::setup_available( $provisioned_path ) );
+			$provisioner->expects( self::once() )->method( 'provision' )
+				->willReturn( SecretsStorageProvisioningResult::manual_required( 'wp_config_write_failed', 'Could not update wp-config.php.' ) );
+
+			$provider = new ControllerTestLifecycleProvider();
+			$harness  = $this->fresh_storage_harness( $provider, $secrets, $provisioner );
+
+			$redirect = $harness['controller']->handle_admin_post(
+				$this->post_request( 'upsert', SecretsFile::CONSTANT_PROFILE, WebhookManagementController::CREATE_REPOSITORY_SECRET ),
+				$this->nonce( 'upsert' )
+			);
+			$query    = $this->query_of( $redirect );
+
+			self::assertSame( 'operation_failed', $query['webhook_management_result'] ?? null );
+			self::assertSame( array(), $provider->calls );
+			self::assertNull( $secrets->path() );
+			self::assertFileDoesNotExist( $provisioned_path );
+			self::assertSame( array(), $secrets->webhook_profiles( 'gh' ) );
+		} finally {
+			if ( null === $previous_file_mods ) {
+				unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
+			} else {
+				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $previous_file_mods;
+			}
+			if ( null === $previous_diag ) {
+				unset( $GLOBALS['ran_booster_diagnostic_policy_allowed'] );
+			} else {
+				$GLOBALS['ran_booster_diagnostic_policy_allowed'] = $previous_diag;
+			}
+			InMemorySiteKeyStore::reset( $provisioned_path );
+			if ( is_dir( $provisioned_dir ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated temporary storage fixture.
+				rmdir( $provisioned_dir );
+			}
+		}
+	}
+
+	public function test_coordinator_refuses_validate_and_remove_when_local_storage_is_unconfigured(): void {
+		$previous_file_mods = $GLOBALS['ran_booster_package_mutation_guard_file_mods'] ?? null;
+		$previous_diag      = $GLOBALS['ran_booster_diagnostic_policy_allowed'] ?? null;
+		$retained_state     = array(
+			'gh:101' => array(
+				'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
+				'last_verified_at'        => '2026-09-05T12:00:00Z',
+				'last_verified_secret_id' => null,
+				'created_secret_id'       => null,
+				'created_secret_revision' => null,
+			),
+		);
+		$key_scope          = sys_get_temp_dir() . '/ran-booster-webhook-unconfigured-' . bin2hex( random_bytes( 8 ) );
+		try {
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+			$GLOBALS['ran_booster_diagnostic_policy_allowed']        = true;
+
+			$secrets = new SecretsFile(
+				null,
+				array( 'RAN_BOOSTER_GITHUB_TOKEN' => 'ghp_' . str_repeat( 'c', 36 ) ),
+				ShippedSecretPolicyCatalog::create(),
+				new InMemorySiteKeyStore( $key_scope )
+			);
+
+			// State 1 (STORAGE_SETUP_AVAILABLE): validate and remove (both Branch and Releases-only) are refused before provider dispatch.
+			$state_one_provisioner = $this->createMock( SecretsStorageProvisioner::class );
+			$state_one_provisioner->method( 'status' )
+				->willReturn( SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/site/ran-booster-store.json' ) );
+			$state_one_provisioner->expects( self::never() )->method( 'provision' );
+
+			$branch_provider = new ControllerTestLifecycleProvider();
+			$branch_harness  = $this->fresh_storage_harness( $branch_provider, $secrets, $state_one_provisioner, $retained_state );
+			self::assertSame( WebhookReadiness::STORAGE_SETUP_AVAILABLE, $branch_harness['readiness']->storage_state( 'gh' ) );
+
+			$validate_state_one = $branch_harness['coordinator']->execute( 'validate', 'gh', '101', SecretsFile::CONSTANT_PROFILE, null );
+			self::assertSame( 'invalid_request', $validate_state_one['code'] );
+			self::assertFalse( $validate_state_one['successful'] );
+
+			$remove_state_one = $branch_harness['coordinator']->execute( 'remove', 'gh', '101', SecretsFile::CONSTANT_PROFILE, null );
+			self::assertSame( 'invalid_request', $remove_state_one['code'] );
+			self::assertFalse( $remove_state_one['successful'] );
+			self::assertSame( array(), $branch_provider->calls );
+
+			// Releases-only repository with retained verification history also refuses remove in State 1.
+			$release_provider = new ControllerTestLifecycleProvider();
+			$release_harness  = $this->fresh_storage_harness(
+				$release_provider,
+				$secrets,
+				$state_one_provisioner,
+				$retained_state,
+				PackageSource::RELEASE_ASSET
+			);
+			$release_remove   = $release_harness['coordinator']->execute( 'remove', 'gh', '101', SecretsFile::CONSTANT_PROFILE, null );
+			self::assertSame( 'invalid_request', $release_remove['code'] );
+			self::assertSame( array(), $release_provider->calls );
+
+			// State 2 (STORAGE_NOT_CONFIGURED): validate and remove are also refused before provider dispatch.
+			$state_two_provisioner = $this->createMock( SecretsStorageProvisioner::class );
+			$state_two_provisioner->method( 'status' )
+				->willReturn( SecretsStorageProvisioningResult::manual_required( 'location_unavailable', 'Manual setup required.' ) );
+			$state_two_provisioner->expects( self::never() )->method( 'provision' );
+
+			$state_two_provider = new ControllerTestLifecycleProvider();
+			$state_two_harness  = $this->fresh_storage_harness( $state_two_provider, $secrets, $state_two_provisioner, $retained_state );
+			self::assertSame( WebhookReadiness::STORAGE_NOT_CONFIGURED, $state_two_harness['readiness']->storage_state( 'gh' ) );
+
+			self::assertSame( 'invalid_request', $state_two_harness['coordinator']->execute( 'validate', 'gh', '101', SecretsFile::CONSTANT_PROFILE, null )['code'] );
+			self::assertSame( 'invalid_request', $state_two_harness['coordinator']->execute( 'remove', 'gh', '101', SecretsFile::CONSTANT_PROFILE, null )['code'] );
+			self::assertSame( array(), $state_two_provider->calls );
+		} finally {
+			if ( null === $previous_file_mods ) {
+				unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
+			} else {
+				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $previous_file_mods;
+			}
+			if ( null === $previous_diag ) {
+				unset( $GLOBALS['ran_booster_diagnostic_policy_allowed'] );
+			} else {
+				$GLOBALS['ran_booster_diagnostic_policy_allowed'] = $previous_diag;
+			}
+			InMemorySiteKeyStore::reset( $key_scope );
+		}
+	}
+
+	public function test_constant_backed_credential_survives_first_save_auto_provisioning_rollback_retry_validate_and_remove(): void {
+		$provisioned_dir    = sys_get_temp_dir() . '/ran-booster-webhook-const-retry-' . bin2hex( random_bytes( 8 ) );
+		$provisioned_path   = $provisioned_dir . '/ran-booster-store.json';
+		$previous_file_mods = $GLOBALS['ran_booster_package_mutation_guard_file_mods'] ?? null;
+		$previous_diag      = $GLOBALS['ran_booster_diagnostic_policy_allowed'] ?? null;
+		$previous_caps      = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary storage fixture.
+		self::assertTrue( mkdir( $provisioned_dir, 0700 ) );
+		try {
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+			$GLOBALS['ran_booster_diagnostic_policy_allowed']        = true;
+			$GLOBALS['ran_booster_test_capabilities']                = array(
+				'manage_options'   => true,
+				'activate_plugins' => true,
+			);
+
+			$secrets     = new SecretsFile(
+				null,
+				array( 'RAN_BOOSTER_GITHUB_TOKEN' => 'ghp_' . str_repeat( 'd', 36 ) ),
+				ShippedSecretPolicyCatalog::create(),
+				new InMemorySiteKeyStore( $provisioned_path )
+			);
+			$provisioner = $this->createMock( SecretsStorageProvisioner::class );
+			$provisioner->method( 'status' )
+				->willReturn( SecretsStorageProvisioningResult::setup_available( $provisioned_path ) );
+			$provisioner->expects( self::once() )->method( 'provision' )
+				->willReturn( SecretsStorageProvisioningResult::pending_verification( $provisioned_path ) );
+
+			$provider = new ControllerTestLifecycleProvider(
+				upsert_results: array(
+					self::op_result( 'failed', 'operation_failed', 'unknown', 'unknown', null ),
+					self::op_result( 'succeeded', 'configured_pending_delivery', 'configured_pending_delivery', 'matched' ),
+				),
+				check_result: self::op_result( 'succeeded', 'configuration_confirmed', 'unverified', 'matched' ),
+				ping_result: self::op_result( 'succeeded', 'ping_requested', 'unverified', 'unknown' ),
+				delete_result: self::op_result( 'succeeded', 'removed', 'absent', 'unknown', null )
+			);
+			$harness  = $this->fresh_storage_harness( $provider, $secrets, $provisioner );
+
+			// 1. Fresh site starts in STORAGE_SETUP_AVAILABLE with the constant-backed credential eligible.
+			$before = $harness['readiness']->evaluate( 'gh' );
+			self::assertSame( WebhookReadiness::READY, $before['site']['status'] );
+			self::assertSame( WebhookReadiness::STORAGE_SETUP_AVAILABLE, $before['site']['storage_state'] ?? null );
+			self::assertSame( array( SecretsFile::CONSTANT_PROFILE ), array_column( $harness['readiness']->credential_choices( 'gh' ), 'id' ) );
+
+			// 2. First assisted Set up auto-provisions storage, then transient provider failure rolls back the generated signing secret.
+			$first_redirect = $harness['controller']->handle_admin_post(
+				$this->post_request( 'upsert', SecretsFile::CONSTANT_PROFILE, WebhookManagementController::CREATE_REPOSITORY_SECRET ),
+				$this->nonce( 'upsert' )
+			);
+			$first_query    = $this->query_of( $first_redirect );
+			self::assertSame( 'operation_failed', $first_query['webhook_management_result'] ?? null );
+			self::assertSame( 'failed', $first_query['webhook_management_state'] ?? null );
+			self::assertSame( $provisioned_path, $secrets->path() );
+			self::assertFileExists( $provisioned_path );
+			$profiles_after_rollback = $secrets->webhook_profiles( 'gh' );
+			self::assertSame( array(), $profiles_after_rollback );
+			$record_after_rollback = $harness['state']->find( 'gh', '101' );
+			self::assertNull( $record_after_rollback );
+
+			// 3. Storage is now STORAGE_READY, and the same constant-backed credential MUST remain eligible for retry.
+			$after_rollback = $harness['readiness']->evaluate( 'gh' );
+			self::assertSame( WebhookReadiness::READY, $after_rollback['site']['status'] );
+			self::assertSame( WebhookReadiness::STORAGE_READY, $after_rollback['site']['storage_state'] ?? null );
+			self::assertTrue( $after_rollback['repositories'][0]['eligible'] );
+			self::assertSame( array( SecretsFile::CONSTANT_PROFILE ), array_column( $harness['readiness']->credential_choices( 'gh' ), 'id' ) );
+			self::assertTrue( $harness['readiness']->credential_profile_available( 'gh', SecretsFile::CONSTANT_PROFILE ) );
+			$target_after_rollback = $harness['readiness']->target( 'gh', '101' );
+			self::assertIsArray( $target_after_rollback );
+			self::assertSame( SecretsFile::CONSTANT_PROFILE, $target_after_rollback['preselected_credential_id'] );
+
+			// 4. Second assisted Set up retry succeeds end-to-end without reprovisioning storage.
+			$retry_redirect = $harness['controller']->handle_admin_post(
+				$this->post_request( 'upsert', SecretsFile::CONSTANT_PROFILE, WebhookManagementController::CREATE_REPOSITORY_SECRET ),
+				$this->nonce( 'upsert' )
+			);
+			$retry_query    = $this->query_of( $retry_redirect );
+			self::assertSame( 'configured_pending_delivery', $retry_query['webhook_management_result'] ?? null );
+			self::assertSame( 'succeeded', $retry_query['webhook_management_state'] ?? null );
+			self::assertSame( 'ping_requested', $retry_query['webhook_management_ping'] ?? null );
+
+			$saved_profiles = $secrets->webhook_profiles( 'gh' );
+			self::assertCount( 1, $saved_profiles );
+			$saved_id = array_key_first( $saved_profiles );
+			self::assertIsString( $saved_id );
+			$record_after_retry = $harness['state']->find( 'gh', '101' );
+			self::assertIsArray( $record_after_retry );
+			self::assertSame( $saved_id, $record_after_retry['created_secret_id'] );
+
+			// 5. Steady-state Validate succeeds with the constant-backed credential once storage is ready.
+			$validate_redirect = $harness['controller']->handle_admin_post(
+				$this->post_request( 'validate', SecretsFile::CONSTANT_PROFILE, '' ),
+				$this->nonce( 'validate' )
+			);
+			$validate_query    = $this->query_of( $validate_redirect );
+			self::assertSame( 'configuration_confirmed', $validate_query['webhook_management_result'] ?? null );
+			self::assertSame( 'succeeded', $validate_query['webhook_management_state'] ?? null );
+			self::assertSame( 'ping_requested', $validate_query['webhook_management_ping'] ?? null );
+
+			// 6. Steady-state Remove succeeds with the constant-backed credential, releases the generated secret, and clears local state.
+			$remove_request                          = $this->post_request( 'remove', SecretsFile::CONSTANT_PROFILE, '' );
+			$remove_request['ran_booster_confirmed'] = '1';
+			$remove_redirect                         = $harness['controller']->handle_admin_post(
+				$remove_request,
+				$this->nonce( 'remove' )
+			);
+			$remove_query                            = $this->query_of( $remove_redirect );
+			self::assertSame( 'removed', $remove_query['webhook_management_result'] ?? null );
+			self::assertSame( 'succeeded', $remove_query['webhook_management_state'] ?? null );
+			self::assertSame( array(), $secrets->webhook_profiles( 'gh' ) );
+			self::assertNull( $harness['state']->find( 'gh', '101' ) );
+			self::assertSame( array( 'upsert', 'upsert', 'ping', 'check', 'ping', 'delete' ), $provider->calls );
+			self::assertSame(
+				array(
+					array(
+						'operation'     => 'upsert',
+						'credential_id' => SecretsFile::CONSTANT_PROFILE,
+					),
+					array(
+						'operation'     => 'upsert',
+						'credential_id' => SecretsFile::CONSTANT_PROFILE,
+					),
+					array(
+						'operation'     => 'ping',
+						'credential_id' => SecretsFile::CONSTANT_PROFILE,
+					),
+					array(
+						'operation'     => 'check',
+						'credential_id' => SecretsFile::CONSTANT_PROFILE,
+					),
+					array(
+						'operation'     => 'ping',
+						'credential_id' => SecretsFile::CONSTANT_PROFILE,
+					),
+					array(
+						'operation'     => 'delete',
+						'credential_id' => SecretsFile::CONSTANT_PROFILE,
+					),
+				),
+				$provider->call_credentials
+			);
+		} finally {
+			if ( null === $previous_file_mods ) {
+				unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
+			} else {
+				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $previous_file_mods;
+			}
+			if ( null === $previous_diag ) {
+				unset( $GLOBALS['ran_booster_diagnostic_policy_allowed'] );
+			} else {
+				$GLOBALS['ran_booster_diagnostic_policy_allowed'] = $previous_diag;
+			}
+			if ( null === $previous_caps ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $previous_caps;
+			}
+			InMemorySiteKeyStore::reset( $provisioned_path );
+			foreach ( array( $provisioned_path, $provisioned_path . '.lock' ) as $file ) {
+				if ( is_file( $file ) || is_link( $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated temporary storage fixture.
+					unlink( $file );
+				}
+			}
+			if ( is_dir( $provisioned_dir ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated temporary storage fixture.
+				rmdir( $provisioned_dir );
+			}
+		}
+	}
+
+	/**
+	 * Build a real-SecretsFile controller/coordinator harness for fresh-storage provisioning and refusal tests.
+	 *
+	 * @param array<string, array<string, mixed>> $state_rows
+	 * @return array{controller: WebhookManagementController, coordinator: WebhookOperationCoordinator, readiness: WebhookReadiness, state: WebhookStateStore}
+	 */
+	private function fresh_storage_harness(
+		ControllerTestLifecycleProvider $provider,
+		SecretsFile $secrets,
+		SecretsStorageProvisioner $provisioner,
+		array $state_rows = array(),
+		PackageSource $source = PackageSource::BRANCH
+	): array {
+		$package = $this->createMock( Package::class );
+		$package->method( 'get_identifier' )->willReturn( 'owner/one.php' );
+		$package->method( 'get_provider_code' )->willReturn( 'gh' );
+		$package->method( 'get_repository' )->willReturn( new ManagedRepository( 'gh', 'owner/repo', '101', 'main', true, SecretsFile::CONSTANT_PROFILE ) );
+		$package->method( 'get_provider_repository_id' )->willReturn( '101' );
+		$package->method( 'get_source' )->willReturn( $source );
+		$package->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::AUTOMATIC );
+		$package->method( 'get_credential_id' )->willReturn( SecretsFile::CONSTANT_PROFILE );
+
+		$plugin_repo = $this->createMock( PluginRepository::class );
+		$plugin_repo->method( 'all_deployment_plugins' )->willReturn( array( $package ) );
+		$theme_repo = $this->createMock( ThemeRepository::class );
+		$theme_repo->method( 'all_deployment_themes' )->willReturn( array() );
+		$database = $this->createMock( Database::class );
+		$registry = new ProviderRegistry( array( $provider ) );
+
+		$storage = array(
+			'exists' => array() !== $state_rows,
+			'value'  => $state_rows,
+		);
+		$state   = new WebhookStateStore(
+			static function ( string $option, mixed $expected, mixed $replacement, bool $was_present ) use ( &$storage ): bool {
+				unset( $option, $expected, $was_present );
+				$storage['exists'] = true;
+				$storage['value']  = $replacement;
+
+				return true;
+			},
+			static function () use ( &$storage ): array {
+				return $storage;
+			}
+		);
+
+		$readiness   = new WebhookReadiness(
+			$plugin_repo,
+			$theme_repo,
+			$secrets,
+			$database,
+			static fn (): bool => true,
+			static fn (): string => 'https://example.com/wp-json/ran-booster/v1/webhooks/gh',
+			$state,
+			$provisioner
+		);
+		$display     = new WebhookDisplayModel( $readiness, $state );
+		$coordinator = new WebhookOperationCoordinator(
+			$readiness,
+			$state,
+			$secrets,
+			$registry,
+			null,
+			static fn (): bool => true,
+			static fn (): bool => true,
+			static fn (): string => '2026-09-14T00:00:00Z',
+			$provisioner
+		);
+		$controller  = new WebhookManagementController(
+			$coordinator,
+			$display,
+			$registry,
+			new ManagedPackageWebhookAuthorityResolver( $plugin_repo, $theme_repo ),
+			static fn (): bool => true,
+			static fn ( string $nonce, string $action ): bool => hash_equals( 'nonce:' . $action, $nonce ),
+			static fn ( string $action ): string => 'nonce:' . $action
+		);
+
+		return array(
+			'controller'  => $controller,
+			'coordinator' => $coordinator,
+			'readiness'   => $readiness,
+			'state'       => $state,
+		);
+	}
+
 	/**
 	 * @param (callable(string): bool)|null $acquire_lock
 	 * @param (callable(string): bool)|null $release_lock
@@ -1433,6 +1923,18 @@ final class ControllerTestLifecycleProvider implements RepositoryProvider, Repos
 	/** @var list<string> */
 	public array $calls = array();
 
+	/** @var list<array{operation:string,credential_id:?string}> */
+	public array $call_credentials = array();
+
+	/** @var array{credential_id:?string,signing_secret:string}|null */
+	public ?array $last_upsert = null;
+
+	/** @var list<RepositoryWebhookOperationResult> */
+	private array $upsert_results;
+
+	/**
+	 * @param list<RepositoryWebhookOperationResult> $upsert_results
+	 */
 	public function __construct(
 		private readonly ?RepositoryWebhookOperationResult $upsert_result = null,
 		private readonly ?RepositoryWebhookOperationResult $check_result = null,
@@ -1441,8 +1943,10 @@ final class ControllerTestLifecycleProvider implements RepositoryProvider, Repos
 		private readonly ?\Throwable $upsert_throw = null,
 		private readonly ?\Throwable $check_throw = null,
 		private readonly ?\Throwable $ping_throw = null,
-		private readonly ?\Throwable $delete_throw = null
+		private readonly ?\Throwable $delete_throw = null,
+		array $upsert_results = array()
 	) {
+		$this->upsert_results = $upsert_results;
 	}
 
 	public function get_metadata(): ProviderMetadata {
@@ -1450,18 +1954,33 @@ final class ControllerTestLifecycleProvider implements RepositoryProvider, Repos
 	}
 
 	public function upsert( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id, #[\SensitiveParameter] string $signing_secret ): RepositoryWebhookOperationResult {
-		unset( $repository_id, $repository, $callback_url, $credential_profile_id, $signing_secret );
-		$this->calls[] = 'upsert';
+		unset( $repository_id, $repository, $callback_url );
+		$this->calls[]            = 'upsert';
+		$this->call_credentials[] = array(
+			'operation'     => 'upsert',
+			'credential_id' => $credential_profile_id,
+		);
+		$this->last_upsert        = array(
+			'credential_id'  => $credential_profile_id,
+			'signing_secret' => $signing_secret,
+		);
 		if ( null !== $this->upsert_throw ) {
 			throw $this->upsert_throw;
+		}
+		if ( array() !== $this->upsert_results ) {
+			return array_shift( $this->upsert_results );
 		}
 
 		return $this->upsert_result ?? WebhookManagementControllerTest::op_result( 'succeeded', 'configured_pending_delivery', 'configured_pending_delivery', 'matched' );
 	}
 
 	public function check( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
-		unset( $repository_id, $repository, $callback_url, $credential_profile_id );
-		$this->calls[] = 'check';
+		unset( $repository_id, $repository, $callback_url );
+		$this->calls[]            = 'check';
+		$this->call_credentials[] = array(
+			'operation'     => 'check',
+			'credential_id' => $credential_profile_id,
+		);
 		if ( null !== $this->check_throw ) {
 			throw $this->check_throw;
 		}
@@ -1470,8 +1989,12 @@ final class ControllerTestLifecycleProvider implements RepositoryProvider, Repos
 	}
 
 	public function ping( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
-		unset( $repository_id, $repository, $callback_url, $credential_profile_id );
-		$this->calls[] = 'ping';
+		unset( $repository_id, $repository, $callback_url );
+		$this->calls[]            = 'ping';
+		$this->call_credentials[] = array(
+			'operation'     => 'ping',
+			'credential_id' => $credential_profile_id,
+		);
 		if ( null !== $this->ping_throw ) {
 			throw $this->ping_throw;
 		}
@@ -1480,8 +2003,12 @@ final class ControllerTestLifecycleProvider implements RepositoryProvider, Repos
 	}
 
 	public function delete( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
-		unset( $repository_id, $repository, $callback_url, $credential_profile_id );
-		$this->calls[] = 'delete';
+		unset( $repository_id, $repository, $callback_url );
+		$this->calls[]            = 'delete';
+		$this->call_credentials[] = array(
+			'operation'     => 'delete',
+			'credential_id' => $credential_profile_id,
+		);
 		if ( null !== $this->delete_throw ) {
 			throw $this->delete_throw;
 		}

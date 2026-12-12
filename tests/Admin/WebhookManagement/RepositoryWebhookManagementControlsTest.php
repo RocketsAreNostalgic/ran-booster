@@ -28,6 +28,8 @@ use RAN\Package;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageProvisioner;
+use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
@@ -897,6 +899,463 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertStringContainsString( 'Multiple saved credentials exist for GitHub.', $ambiguous_cred_html );
 	}
 
+	public function test_fresh_storage_with_auto_provisioning_enables_manual_setup_and_gates_set_up_and_credential_authority(): void {
+		$registry            = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );
+		$return_url          = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101';
+		$manual_setup_html   = '<div data-ran-booster-manual-setup-content><p data-ran-booster-storage-setup-note>Booster will create encrypted storage for credentials and add one line to wp-config.php.</p></div>';
+		$path_not_configured = new SecretsStorageUnavailable(
+			'The encrypted Booster secrets path is not configured.',
+			SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED
+		);
+		$setup_available     = SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/site/ran-booster-store.json' );
+
+		$previous_file_mods = $GLOBALS['ran_booster_package_mutation_guard_file_mods'] ?? null;
+		$previous_diag      = $GLOBALS['ran_booster_diagnostic_policy_allowed'] ?? null;
+		$previous_caps      = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		try {
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+			$GLOBALS['ran_booster_diagnostic_policy_allowed']        = true;
+			$GLOBALS['ran_booster_test_capabilities']                = array(
+				'manage_options'   => true,
+				'activate_plugins' => true,
+			);
+
+			// State 1a: fresh storage + auto-provisioning available + no constant credential -> Manual setup enabled; Set up, Validate, Remove disabled.
+			$fresh_controls = $this->controls(
+				$registry,
+				array(),
+				array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', '' ) ),
+				array(),
+				array(),
+				storage_failure: $path_not_configured,
+				provisioning_status: $setup_available
+			);
+			$fresh_controls->register();
+			ob_start();
+			$fresh_controls->render_repository_webhook_setup( 'gh', '101', $return_url, true, 'owner/repo', array(), $manual_setup_html );
+			$fresh_html = (string) ob_get_clean();
+
+			self::assertStringNotContainsString( 'id="ran-booster-repository-webhook-site-notice"', $fresh_html );
+			self::assertStringContainsString( 'is not set up yet — saving your first secret creates secure storage.', $fresh_html );
+			self::assertStringContainsString( 'admin.php?page=ran-booster-settings#ran-booster-storage', $fresh_html );
+			self::assertStringNotContainsStringIgnoringCase( 'unavailable', $fresh_html );
+			self::assertStringContainsString( 'data-ran-booster-manual-setup-source', $fresh_html );
+			self::assertStringContainsString( 'data-ran-booster-storage-setup-note', $fresh_html );
+
+			$fresh_doc = new \DOMDocument();
+			$fresh_doc->loadHTML( '<?xml encoding="utf-8" ?>' . $fresh_html, LIBXML_NOERROR | LIBXML_NOWARNING );
+			$fresh_xpath = new \DOMXPath( $fresh_doc );
+
+			$manual_btn = $this->find_button( $fresh_xpath, 'Manual setup' );
+			self::assertFalse( $manual_btn->hasAttribute( 'disabled' ) );
+			self::assertSame( 'false', $manual_btn->getAttribute( 'aria-disabled' ) );
+
+			foreach ( array( 'Set up', 'Validate', 'Remove' ) as $label ) {
+				$button = $this->find_button( $fresh_xpath, $label );
+				self::assertTrue( $button->hasAttribute( 'disabled' ), $label . ' must stay disabled without credentials.' );
+				self::assertSame( 'true', $button->getAttribute( 'aria-disabled' ), $label );
+			}
+			self::assertStringContainsString( 'Choose a saved credential', $fresh_html );
+
+			// State 1b: fresh storage + auto-provisioning available + constant-backed credential -> Manual setup AND Set up enabled; Validate & Remove disabled.
+			$constant_controls = $this->controls(
+				$registry,
+				array(),
+				array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', SecretsFile::CONSTANT_PROFILE ) ),
+				array(
+					SecretsFile::CONSTANT_PROFILE => array(
+						'id'        => SecretsFile::CONSTANT_PROFILE,
+						'label'     => 'Env token',
+						'kind'      => 'fine_grained',
+						'source'    => 'constant',
+						'immutable' => true,
+					),
+				),
+				array(),
+				storage_failure: $path_not_configured,
+				provisioning_status: $setup_available
+			);
+			$constant_controls->register();
+			ob_start();
+			$constant_controls->render_repository_webhook_setup( 'gh', '101', $return_url, true, 'owner/repo', array(), $manual_setup_html );
+			$constant_html = (string) ob_get_clean();
+
+			self::assertStringContainsString( 'is not set up yet — saving your first secret creates secure storage.', $constant_html );
+			self::assertStringNotContainsStringIgnoringCase( 'unavailable', $constant_html );
+			self::assertStringContainsString( 'Env token (fine_grained)', $constant_html );
+
+			$constant_doc = new \DOMDocument();
+			$constant_doc->loadHTML( '<?xml encoding="utf-8" ?>' . $constant_html, LIBXML_NOERROR | LIBXML_NOWARNING );
+			$constant_xpath = new \DOMXPath( $constant_doc );
+
+			foreach ( array( 'Set up', 'Manual setup' ) as $enabled_label ) {
+				$button = $this->find_button( $constant_xpath, $enabled_label );
+				self::assertFalse( $button->hasAttribute( 'disabled' ), $enabled_label . ' must be enabled.' );
+				self::assertSame( 'false', $button->getAttribute( 'aria-disabled' ), $enabled_label );
+			}
+			foreach ( array( 'Validate', 'Remove' ) as $disabled_label ) {
+				$button = $this->find_button( $constant_xpath, $disabled_label );
+				self::assertTrue( $button->hasAttribute( 'disabled' ), $disabled_label . ' must stay disabled before storage exists.' );
+				self::assertSame( 'true', $button->getAttribute( 'aria-disabled' ), $disabled_label );
+			}
+
+			// State 1c: without CredentialAuthority::held(), all four buttons stay disabled and no manual setup source or credential metadata renders.
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options'   => true,
+				'activate_plugins' => false,
+			);
+			ob_start();
+			$constant_controls->render_repository_webhook_setup( 'gh', '101', $return_url, true, 'owner/repo', array(), $manual_setup_html );
+			$no_authority_html = (string) ob_get_clean();
+
+			self::assertStringNotContainsString( 'data-ran-booster-manual-setup-source', $no_authority_html );
+			self::assertStringNotContainsString( 'Env token', $no_authority_html );
+			self::assertStringNotContainsStringIgnoringCase( 'unavailable', $no_authority_html );
+			self::assertStringContainsString( 'You are not permitted to manage this repository webhook.', $no_authority_html );
+
+			$no_auth_doc = new \DOMDocument();
+			$no_auth_doc->loadHTML( '<?xml encoding="utf-8" ?>' . $no_authority_html, LIBXML_NOERROR | LIBXML_NOWARNING );
+			$no_auth_xpath = new \DOMXPath( $no_auth_doc );
+			foreach ( array( 'Set up', 'Validate', 'Remove', 'Manual setup' ) as $label ) {
+				$button = $this->find_button( $no_auth_xpath, $label );
+				self::assertTrue( $button->hasAttribute( 'disabled' ), $label . ' must be disabled without credential authority.' );
+				self::assertSame( 'true', $button->getAttribute( 'aria-disabled' ), $label );
+			}
+		} finally {
+			if ( null === $previous_file_mods ) {
+				unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
+			} else {
+				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $previous_file_mods;
+			}
+			if ( null === $previous_diag ) {
+				unset( $GLOBALS['ran_booster_diagnostic_policy_allowed'] );
+			} else {
+				$GLOBALS['ran_booster_diagnostic_policy_allowed'] = $previous_diag;
+			}
+			if ( null === $previous_caps ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $previous_caps;
+			}
+		}
+	}
+
+	public function test_fresh_storage_without_auto_provisioning_blocks_all_four_buttons_as_not_set_up_yet(): void {
+		$registry            = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );
+		$return_url          = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101';
+		$manual_setup_html   = '<div data-ran-booster-manual-setup-content>Manual steps</div>';
+		$path_not_configured = new SecretsStorageUnavailable(
+			'The encrypted Booster secrets path is not configured.',
+			SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED
+		);
+
+		$cases = array(
+			'custom/container host layout' => array(
+				true,
+				SecretsStorageProvisioningResult::manual_required( 'location_unavailable', 'No private location.' ),
+			),
+			'file mods disabled'           => array(
+				false,
+				SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/site/ran-booster-store.json' ),
+			),
+		);
+
+		$previous_file_mods = $GLOBALS['ran_booster_package_mutation_guard_file_mods'] ?? null;
+		$previous_diag      = $GLOBALS['ran_booster_diagnostic_policy_allowed'] ?? null;
+		try {
+			foreach ( $cases as $label => list( $file_mods_allowed, $provisioning_status ) ) {
+				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $file_mods_allowed;
+				$GLOBALS['ran_booster_diagnostic_policy_allowed']        = $file_mods_allowed;
+
+				$controls = $this->controls(
+					$registry,
+					array(),
+					array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', '' ) ),
+					array(),
+					array(),
+					storage_failure: $path_not_configured,
+					provisioning_status: $provisioning_status
+				);
+				$controls->register();
+
+				ob_start();
+				$controls->render_repository_webhook_setup( 'gh', '101', $return_url, true, 'owner/repo', array(), $manual_setup_html );
+				$html = (string) ob_get_clean();
+
+				self::assertSame( 1, substr_count( $html, 'id="ran-booster-repository-webhook-site-notice"' ), $label );
+				self::assertStringContainsString( 'not set up yet', $html, $label );
+				self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $html, $label );
+				self::assertStringContainsString( 'admin.php?page=ran-booster-settings#ran-booster-storage', $html, $label );
+				self::assertStringNotContainsStringIgnoringCase( 'unavailable', $html, $label );
+				self::assertStringNotContainsString( 'data-ran-booster-manual-setup-source', $html, $label );
+
+				$document = new \DOMDocument();
+				$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+				$xpath = new \DOMXPath( $document );
+				foreach ( array( 'Set up', 'Validate', 'Remove', 'Manual setup' ) as $button_label ) {
+					$button = $this->find_button( $xpath, $button_label, $label . ': ' . $button_label );
+					self::assertTrue( $button->hasAttribute( 'disabled' ), $label . ': ' . $button_label );
+					self::assertSame( 'true', $button->getAttribute( 'aria-disabled' ), $label . ': ' . $button_label );
+					$described = preg_split( '/\s+/', trim( $button->getAttribute( 'aria-describedby' ) ) );
+					self::assertContains( 'ran-booster-repository-webhook-site-notice', is_array( $described ) ? $described : array(), $label . ': ' . $button_label );
+				}
+			}
+		} finally {
+			if ( null === $previous_file_mods ) {
+				unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
+			} else {
+				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $previous_file_mods;
+			}
+			if ( null === $previous_diag ) {
+				unset( $GLOBALS['ran_booster_diagnostic_policy_allowed'] );
+			} else {
+				$GLOBALS['ran_booster_diagnostic_policy_allowed'] = $previous_diag;
+			}
+		}
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_fresh_storage_with_disallow_file_mods_constant_blocks_all_four_buttons_as_not_set_up_yet(): void {
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Defines WordPress core DISALLOW_FILE_MODS inside an isolated test process.
+		define( 'DISALLOW_FILE_MODS', true );
+
+		$registry = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );
+		$controls = $this->controls(
+			$registry,
+			array(),
+			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', '' ) ),
+			array(),
+			array(),
+			storage_failure: new SecretsStorageUnavailable(
+				'The encrypted Booster secrets path is not configured.',
+				SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED
+			),
+			provisioning_status: SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/site/ran-booster-store.json' )
+		);
+		$controls->register();
+
+		ob_start();
+		$controls->render_repository_webhook_setup(
+			'gh',
+			'101',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101',
+			true,
+			'owner/repo',
+			array(),
+			'<div data-ran-booster-manual-setup-content>Manual steps</div>'
+		);
+		$html = (string) ob_get_clean();
+
+		self::assertSame( 1, substr_count( $html, 'id="ran-booster-repository-webhook-site-notice"' ) );
+		self::assertStringContainsString( 'not set up yet', $html );
+		self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $html );
+		self::assertStringNotContainsStringIgnoringCase( 'unavailable', $html );
+		self::assertStringNotContainsString( 'data-ran-booster-manual-setup-source', $html );
+	}
+
+	public function test_configured_but_broken_storage_blocks_all_four_buttons_as_unavailable(): void {
+		$registry = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );
+		foreach ( array( SecretsStorageUnavailable::REASON_KEY_MISSING, SecretsStorageUnavailable::REASON_FILE_UNUSABLE, SecretsStorageUnavailable::REASON_AUTHENTICATION_FAILED ) as $reason ) {
+			$controls = $this->controls(
+				$registry,
+				array(),
+				array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', '' ) ),
+				array(),
+				array(),
+				storage_failure: new SecretsStorageUnavailable( 'Storage broken.', $reason ),
+				provisioning_status: SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/site/ran-booster-store.json' )
+			);
+			$controls->register();
+
+			ob_start();
+			$controls->render_repository_webhook_setup(
+				'gh',
+				'101',
+				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101',
+				true,
+				'owner/repo',
+				array(),
+				'<div data-ran-booster-manual-setup-content>Manual steps</div>'
+			);
+			$html = (string) ob_get_clean();
+
+			self::assertSame( 1, substr_count( $html, 'id="ran-booster-repository-webhook-site-notice"' ), $reason );
+			self::assertStringContainsString( 'secure credential storage</a> is unavailable', $html, $reason );
+			self::assertStringContainsString( 'admin.php?page=ran-booster-settings#ran-booster-storage', $html, $reason );
+			self::assertStringNotContainsString( 'data-ran-booster-manual-setup-source', $html, $reason );
+
+			$document = new \DOMDocument();
+			$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+			$xpath = new \DOMXPath( $document );
+			foreach ( array( 'Set up', 'Validate', 'Remove', 'Manual setup' ) as $button_label ) {
+				$button = $this->find_button( $xpath, $button_label, $reason . ': ' . $button_label );
+				self::assertTrue( $button->hasAttribute( 'disabled' ), $reason . ': ' . $button_label );
+				self::assertSame( 'true', $button->getAttribute( 'aria-disabled' ), $reason . ': ' . $button_label );
+				$described = preg_split( '/\s+/', trim( $button->getAttribute( 'aria-describedby' ) ) );
+				self::assertContains( 'ran-booster-repository-webhook-site-notice', is_array( $described ) ? $described : array(), $reason . ': ' . $button_label );
+			}
+		}
+	}
+
+	public function test_releases_only_cleanup_panel_renders_visible_disabled_remove_reason_across_all_three_storage_states(): void {
+		$registry            = new ProviderRegistry( array( new CompleteWebhookManagementCapabilityProvider( 'gh', 'GitHub' ) ) );
+		$return_url          = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101';
+		$path_not_configured = new SecretsStorageUnavailable(
+			'The encrypted Booster secrets path is not configured.',
+			SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED
+		);
+		$constant_cred       = array(
+			SecretsFile::CONSTANT_PROFILE => array(
+				'id'        => SecretsFile::CONSTANT_PROFILE,
+				'label'     => 'Env token',
+				'kind'      => 'fine_grained',
+				'source'    => 'constant',
+				'immutable' => true,
+			),
+		);
+		$verified_state      = array(
+			'gh:101' => array(
+				'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
+				'last_verified_at'        => '2026-09-05T12:00:00Z',
+				'last_verified_secret_id' => null,
+				'created_secret_id'       => null,
+				'created_secret_revision' => null,
+			),
+		);
+
+		$previous_file_mods = $GLOBALS['ran_booster_package_mutation_guard_file_mods'] ?? null;
+		$previous_diag      = $GLOBALS['ran_booster_diagnostic_policy_allowed'] ?? null;
+		$previous_caps      = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		try {
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+			$GLOBALS['ran_booster_diagnostic_policy_allowed']        = true;
+			$GLOBALS['ran_booster_test_capabilities']                = array(
+				'manage_options'   => true,
+				'activate_plugins' => true,
+			);
+
+			$cases = array(
+				'state_1_setup_available' => array(
+					'failure'             => $path_not_configured,
+					'provisioning_status' => SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/site/ran-booster-store.json' ),
+					'expected_id'         => 'repository-webhook-management-disabled-reason-remove',
+					'expected_text'       => 'Secure credential storage is not set up yet.',
+				),
+				'state_2_not_configured'  => array(
+					'failure'             => $path_not_configured,
+					'provisioning_status' => SecretsStorageProvisioningResult::manual_required( 'location_unavailable', 'Manual setup required.' ),
+					'expected_id'         => 'ran-booster-repository-webhook-site-notice',
+					'expected_text'       => 'Secure credential storage is not set up yet.',
+				),
+				'state_3_unavailable'     => array(
+					'failure'             => new SecretsStorageUnavailable( 'Missing key.', SecretsStorageUnavailable::REASON_KEY_MISSING ),
+					'provisioning_status' => SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/site/ran-booster-store.json' ),
+					'expected_id'         => 'ran-booster-repository-webhook-site-notice',
+					'expected_text'       => 'secure credential storage is unavailable',
+				),
+			);
+
+			foreach ( $cases as $case_name => $case ) {
+				$controls = $this->controls(
+					$registry,
+					$verified_state,
+					array( $this->release_package( 'owner/release.php', 'owner/repo', '101', SecretsFile::CONSTANT_PROFILE ) ),
+					$constant_cred,
+					storage_failure: $case['failure'],
+					provisioning_status: $case['provisioning_status']
+				);
+				$controls->register();
+				ob_start();
+				$controls->render_repository_webhook_setup( 'gh', '101', $return_url, false, 'owner/repo' );
+				$html = (string) ob_get_clean();
+
+				$document = new \DOMDocument();
+				$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+				$xpath = new \DOMXPath( $document );
+
+				// Every id attribute in the rendered card must be unique.
+				$id_nodes = $xpath->query( '//*[@id]' );
+				self::assertInstanceOf( \DOMNodeList::class, $id_nodes, $case_name );
+				$seen_ids = array();
+				foreach ( $id_nodes as $node ) {
+					if ( $node instanceof \DOMElement ) {
+						$id = $node->getAttribute( 'id' );
+						self::assertArrayNotHasKey( $id, $seen_ids, $case_name . ': duplicate id ' . $id );
+						$seen_ids[ $id ] = true;
+					}
+				}
+
+				$remove = $this->find_button( $xpath, 'Remove', $case_name );
+				self::assertTrue( $remove->hasAttribute( 'disabled' ), $case_name );
+				self::assertSame( 'true', $remove->getAttribute( 'aria-disabled' ), $case_name );
+				$described = preg_split( '/\s+/', trim( $remove->getAttribute( 'aria-describedby' ) ) );
+				$described = is_array( $described ) ? $described : array();
+				self::assertContains( $case['expected_id'], $described, $case_name );
+
+				$reason_nodes = $xpath->query( '//*[@id="' . $case['expected_id'] . '"]' );
+				self::assertInstanceOf( \DOMNodeList::class, $reason_nodes, $case_name );
+				self::assertSame( 1, $reason_nodes->length, $case_name );
+				$reason_node = $reason_nodes->item( 0 );
+				self::assertInstanceOf( \DOMElement::class, $reason_node, $case_name );
+				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM exposes this platform-owned property.
+				self::assertStringContainsString( $case['expected_text'], (string) $reason_node->textContent, $case_name );
+
+				// The referenced reason must be visible (not screen-reader-only, not hidden, and not inside a closed disclosure).
+				$cursor = $reason_node;
+				while ( $cursor instanceof \DOMElement ) {
+					$classes = preg_split( '/\s+/', trim( $cursor->getAttribute( 'class' ) ) );
+					self::assertNotContains( 'screen-reader-text', is_array( $classes ) ? $classes : array(), $case_name );
+					self::assertFalse( $cursor->hasAttribute( 'hidden' ), $case_name );
+					// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM exposes this platform-owned property.
+					if ( 'details' === strtolower( $cursor->tagName ) ) {
+						self::assertTrue( $cursor->hasAttribute( 'open' ), $case_name );
+					}
+					// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM exposes this platform-owned property.
+					$parent = $cursor->parentNode;
+					$cursor = $parent instanceof \DOMElement ? $parent : null;
+				}
+
+				// Screen-reader-only elements must not duplicate the visible disabled reason text.
+				$sr_nodes = $xpath->query( '//*[contains(concat(" ", normalize-space(@class), " "), " screen-reader-text ")]' );
+				self::assertInstanceOf( \DOMNodeList::class, $sr_nodes, $case_name );
+				foreach ( $sr_nodes as $sr_node ) {
+					if ( $sr_node instanceof \DOMNode ) {
+						// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM exposes this platform-owned property.
+						self::assertStringNotContainsString( $case['expected_text'], (string) $sr_node->textContent, $case_name );
+					}
+				}
+			}
+		} finally {
+			if ( null === $previous_file_mods ) {
+				unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
+			} else {
+				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $previous_file_mods;
+			}
+			if ( null === $previous_diag ) {
+				unset( $GLOBALS['ran_booster_diagnostic_policy_allowed'] );
+			} else {
+				$GLOBALS['ran_booster_diagnostic_policy_allowed'] = $previous_diag;
+			}
+			if ( null === $previous_caps ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $previous_caps;
+			}
+		}
+	}
+
+	private function find_button( \DOMXPath $xpath, string $label, string $message = '' ): \DOMElement {
+		$buttons = $xpath->query( '//button[normalize-space(.)="' . $label . '"]' );
+		self::assertInstanceOf( \DOMNodeList::class, $buttons, $message );
+		self::assertSame( 1, $buttons->length, '' !== $message ? $message : 'Expected button: ' . $label );
+		$button = $buttons->item( 0 );
+		self::assertInstanceOf( \DOMElement::class, $button, $message );
+
+		return $button;
+	}
+
 	/**
 	 * @param array<string, array<string, mixed>> $state_rows
 	 * @param list<Package>                       $plugins
@@ -912,7 +1371,9 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		string $callback_url = 'https://example.com/wp-json/ran-booster/v1/webhooks/gh',
 		bool $database_ready = true,
 		bool $storage_ready = true,
-		bool $packages_readable = true
+		bool $packages_readable = true,
+		?SecretsStorageUnavailable $storage_failure = null,
+		?SecretsStorageProvisioningResult $provisioning_status = null
 	): RepositoryWebhookManagementControls {
 		$plugin_repo = $this->createMock( PluginRepository::class );
 		if ( $packages_readable ) {
@@ -926,7 +1387,8 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		if ( ! $database_ready ) {
 			$database->method( 'require_ready' )->willThrowException( new \RuntimeException( 'Database unavailable.' ) );
 		}
-		$secrets = new class( $credentials, $webhook_profiles, $storage_ready ) extends SecretsFile {
+		$effective_failure = $storage_failure ?? ( $storage_ready ? null : new SecretsStorageUnavailable( 'Storage unavailable.' ) );
+		$secrets           = new class( $credentials, $webhook_profiles, $effective_failure ) extends SecretsFile {
 			/**
 			 * @param array<string, array<string, mixed>> $credentials
 			 * @param array<string, array<string, mixed>> $webhook_profiles
@@ -934,14 +1396,14 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 			public function __construct(
 				private readonly array $credentials,
 				private readonly array $webhook_profiles,
-				private readonly bool $storage_ready
+				private readonly ?SecretsStorageUnavailable $storage_failure
 			) {
 				parent::__construct( '/unused/controls-secrets.php', array() );
 			}
 
 			public function assert_managed_storage_ready(): void {
-				if ( ! $this->storage_ready ) {
-					throw new SecretsStorageUnavailable( 'Storage unavailable.' );
+				if ( null !== $this->storage_failure ) {
+					throw $this->storage_failure;
 				}
 			}
 
@@ -972,6 +1434,18 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 			}
 		};
 
+		$provisioner = null !== $provisioning_status
+			? new class( $provisioning_status ) extends SecretsStorageProvisioner {
+				public function __construct( private readonly SecretsStorageProvisioningResult $fixed_status ) {
+					parent::__construct();
+				}
+
+				public function status(): SecretsStorageProvisioningResult {
+					return $this->fixed_status;
+				}
+			}
+			: null;
+
 		$state = new WebhookStateStore(
 			static fn (): bool => true,
 			static fn (): array => array(
@@ -987,7 +1461,8 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 				$secrets,
 				$database,
 				static fn (): bool => true,
-				static fn (): string => $callback_url
+				static fn (): string => $callback_url,
+				secrets_storage: $provisioner
 			),
 			$state,
 			$secrets,

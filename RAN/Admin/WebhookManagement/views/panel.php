@@ -79,7 +79,9 @@ if ( 'result' === $panel_part ) {
 	return;
 }
 
-$render_operation_buttons = static function () use ( $model, $disabled, $form_id, $site_notice_id, $site_blocked ): void {
+/** @return array<string, string> */
+$render_operation_buttons = static function ( bool $visible_disabled_reason = false ) use ( $model, $disabled, $form_id, $site_notice_id, $site_blocked ): array {
+	$visible_reasons = array();
 	foreach ( $model['operations'] as $operation ) {
 		$operation_disabled = $disabled || $site_blocked || true === ( $operation['disabled'] ?? false );
 		$description_id     = 'repository-webhook-management-description-' . $operation['key'];
@@ -106,11 +108,15 @@ $render_operation_buttons = static function () use ( $model, $disabled, $form_id
 		?>
 		<button type="submit" class="<?php echo esc_attr( $button_classes ); ?>" form="<?php echo esc_attr( $form_id ); ?>" name="repository_webhook_management_operation" value="<?php echo esc_attr( $operation['key'] ); ?>" formaction="<?php echo esc_url( $operation['url'] ); ?>" title="<?php echo esc_attr( $button_title ); ?>" aria-describedby="<?php echo esc_attr( $describedby ); ?>" data-ran-booster-busy-label="<?php echo esc_attr( $operation['busy_label'] ); ?>" data-ran-booster-busy-message="<?php echo esc_attr( $operation['busy_message'] ); ?>"<?php echo is_string( $operation['confirm'] ) ? ' data-confirm="' . esc_attr( $operation['confirm'] ) . '"' : ''; ?><?php echo is_string( $operation['confirm_title'] ?? null ) ? ' data-confirm-title="' . esc_attr( $operation['confirm_title'] ) . '"' : ''; ?><?php echo is_string( $operation['confirm_action'] ?? null ) ? ' data-confirm-action="' . esc_attr( $operation['confirm_action'] ) . '"' : ''; ?><?php echo is_string( $operation['confirm'] ) && $operation['destructive'] ? ' data-confirm-intent="irreversible"' : ''; ?><?php echo true === ( $operation['novalidate'] ?? false ) ? ' formnovalidate' : ''; ?><?php disabled( $operation_disabled ); ?> aria-disabled="<?php echo $operation_disabled ? 'true' : 'false'; ?>"><?php echo esc_html( $operation['label'] ); ?></button>
 		<span class="screen-reader-text" id="<?php echo esc_attr( $description_id ); ?>"><?php echo esc_html( $operation['description'] ); ?></span>
-		<?php if ( '' !== $reason ) : ?>
+		<?php if ( '' !== $reason && $visible_disabled_reason ) : ?>
+			<?php $visible_reasons[ $reason_id ] = $reason; ?>
+		<?php elseif ( '' !== $reason ) : ?>
 			<span class="screen-reader-text" id="<?php echo esc_attr( $reason_id ); ?>"><?php echo esc_html( $reason ); ?></span>
 		<?php endif; ?>
 		<?php
 	}
+
+	return $visible_reasons;
 };
 
 if ( 'cleanup' === $panel_part ) {
@@ -129,12 +135,15 @@ if ( 'cleanup' === $panel_part ) {
 		<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 		<?php $render_result_notices(); ?>
 		<div class="ran-booster-repository-webhook-management__cleanup-actions" role="group" aria-label="<?php echo esc_attr( __( 'Webhook cleanup', 'ran-booster' ) ); ?>">
-			<?php $render_operation_buttons(); ?>
+			<?php $cleanup_reasons = $render_operation_buttons( true ); ?>
 			<?php if ( null !== $webhooks_url ) : ?>
 				<?php /* translators: %s: repository provider name. */ ?>
 				<a href="<?php echo esc_url( $webhooks_url ); ?>" target="_blank" rel="noopener noreferrer"><?php echo esc_html( sprintf( __( 'Manage repo webhooks on %s', 'ran-booster' ), $cleanup_provider ) ); ?> <?php \RAN\Admin\Component\ExternalLinkMarker::print(); ?></a>
 			<?php endif; ?>
 		</div>
+		<?php foreach ( $cleanup_reasons as $cleanup_reason_id => $cleanup_reason_text ) : ?>
+			<p class="description ran-booster-repository-webhook-management__action-help" id="<?php echo esc_attr( $cleanup_reason_id ); ?>"><?php echo esc_html( $cleanup_reason_text ); ?></p>
+		<?php endforeach; ?>
 	</form>
 </div>
 	<?php

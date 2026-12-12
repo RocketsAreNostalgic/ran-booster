@@ -12,10 +12,14 @@ namespace RAN\Admin\WebhookManagement;
 use Closure;
 use RAN\Admin\AdminRoutes;
 use RAN\Admin\CredentialAuthority;
+use RAN\Deployment\PackageMutationGuard;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageProvisioner;
+use RAN\Secrets\SecretsStorageProvisioningResult;
+use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
@@ -28,7 +32,7 @@ use Throwable;
  * @internal Core webhook management readiness and target projection.
  * @phpstan-import-type WebhookStateRecord from WebhookStateStore
  * @phpstan-type ReadinessProjection array{
- *   site: array{status: string, reason_codes: list<string>, callback_url: string},
+ *   site: array{status: string, reason_codes: list<string>, callback_url: string, storage_state?: string},
  *   repositories: list<array<string, mixed>>,
  *   conflicting_repository_keys?: list<string>
  * }
@@ -46,6 +50,11 @@ use Throwable;
 final class WebhookReadiness {
 	public const READY   = 'ready';
 	public const BLOCKED = 'blocked';
+
+	public const STORAGE_READY           = 'ready';
+	public const STORAGE_SETUP_AVAILABLE = 'setup_available';
+	public const STORAGE_NOT_CONFIGURED  = 'not_configured';
+	public const STORAGE_UNAVAILABLE     = 'unavailable';
 
 	public const SECRET_REPOSITORY = 'repository';
 	public const SECRET_SHARED     = 'shared';
@@ -69,7 +78,8 @@ final class WebhookReadiness {
 		private readonly Database $database,
 		?callable $can_manage = null,
 		?callable $endpoint = null,
-		private readonly ?WebhookStateStore $state = null
+		private readonly ?WebhookStateStore $state = null,
+		private readonly ?SecretsStorageProvisioner $secrets_storage = null
 	) {
 		$this->can_manage = null === $can_manage
 			? static fn (): bool => current_user_can( 'manage_options' )
@@ -104,12 +114,12 @@ final class WebhookReadiness {
 			$site_reasons[] = 'database_unavailable';
 		}
 
-		$profiles = null;
-		try {
-			$this->secrets->assert_managed_storage_ready();
-			$profiles = $this->secrets->webhook_profiles( $provider_code );
-		} catch ( Throwable ) {
+		$storage  = $this->inspect_storage( $provider_code );
+		$profiles = $storage['profiles'];
+		if ( self::STORAGE_UNAVAILABLE === $storage['state'] ) {
 			$site_reasons[] = 'secrets_storage_unavailable';
+		} elseif ( self::STORAGE_NOT_CONFIGURED === $storage['state'] ) {
+			$site_reasons[] = 'secrets_storage_not_configured';
 		}
 
 		if ( ! $this->is_structurally_public_https( $callback_url, $provider_code ) ) {
@@ -128,9 +138,10 @@ final class WebhookReadiness {
 
 		return array(
 			'site'                        => array(
-				'status'       => array() === $site_reasons ? self::READY : self::BLOCKED,
-				'reason_codes' => $site_reasons,
-				'callback_url' => $callback_url,
+				'status'        => array() === $site_reasons ? self::READY : self::BLOCKED,
+				'reason_codes'  => $site_reasons,
+				'callback_url'  => $callback_url,
+				'storage_state' => $storage['state'],
 			),
 			'repositories'                => $repositories,
 			'conflicting_repository_keys' => $conflicting_repository_keys,
@@ -186,6 +197,11 @@ final class WebhookReadiness {
 		return $this->release_only_target( $provider_code, $repository_id, $readiness['site']['callback_url'] );
 	}
 
+	/** Classify local encrypted credential storage into ready, auto-provisionable, unconfigured, or unavailable. */
+	public function storage_state( string $provider_code ): string {
+		return $this->inspect_storage( ProviderCode::parse( $provider_code )->value )['state'];
+	}
+
 	/** Evaluate local webhook-secret coverage for one managed repository regardless of package source. */
 	public function repository_secret_coverage( string $provider_code, string $repository, ?string $repository_id ): string {
 		$provider_code = ProviderCode::parse( $provider_code )->value;
@@ -193,28 +209,35 @@ final class WebhookReadiness {
 			return self::SECRET_UNKNOWN;
 		}
 
-		try {
-			$this->secrets->assert_managed_storage_ready();
-			$profiles = $this->secrets->webhook_profiles( $provider_code );
-		} catch ( Throwable ) {
+		$storage = $this->inspect_storage( $provider_code );
+		if ( null === $storage['profiles'] ) {
 			return self::SECRET_UNKNOWN;
 		}
 
-		return self::local_secret_coverage( $repository, $repository_id, $profiles );
+		return self::local_secret_coverage( $repository, $repository_id, $storage['profiles'] );
 	}
 
-	/** @return list<array{id:string,label:string,kind:string,destroy_on:?string}> */
+	/**
+	 * Return eligible credential choices for webhook management, admitting mutable
+	 * file-backed credentials when storage is ready and the configured deployment-constant
+	 * credential across both setup-available and ready storage.
+	 *
+	 * @return list<array{id:string,label:string,kind:string,destroy_on:?string}>
+	 */
 	public function credential_choices( string $provider_code ): array {
 		$provider_code = ProviderCode::parse( $provider_code )->value;
-		if ( ! $this->can_manage_credentials() || ! $this->managed_storage_available() ) {
+		if ( ! $this->can_manage_credentials() || ! $this->database_ready() ) {
+			return array();
+		}
+		$storage_state = $this->storage_state( $provider_code );
+		if ( ! in_array( $storage_state, array( self::STORAGE_READY, self::STORAGE_SETUP_AVAILABLE ), true ) ) {
 			return array();
 		}
 
 		try {
 			$choices = array();
-			foreach ( $this->secrets->credential_profiles( $provider_code ) as $profile ) {
-				if ( 'file' !== ( $profile['source'] ?? null )
-					|| ! empty( $profile['immutable'] )
+			foreach ( $this->secrets->credential_profiles( $provider_code ) as $profile_id => $profile ) {
+				if ( ! $this->credential_profile_eligible( $profile_id, $profile, $storage_state )
 					|| ! is_string( $profile['id'] ?? null )
 					|| ! is_string( $profile['label'] ?? null )
 					|| ! is_string( $profile['kind'] ?? null ) ) {
@@ -234,19 +257,47 @@ final class WebhookReadiness {
 		}
 	}
 
+	/** Verify whether a credential profile ID can authorize webhook lifecycle operations. */
 	public function credential_profile_available( string $provider_code, string $credential_id ): bool {
 		$provider_code = ProviderCode::parse( $provider_code )->value;
 		if ( 1 !== preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/D', $credential_id ) ) {
+			return false;
+		}
+		$storage_state = $this->storage_state( $provider_code );
+		if ( ! in_array( $storage_state, array( self::STORAGE_READY, self::STORAGE_SETUP_AVAILABLE ), true ) ) {
 			return false;
 		}
 
 		try {
 			$profile = $this->secrets->credential_profiles( $provider_code )[ $credential_id ] ?? null;
 
-			return is_array( $profile ) && 'file' === ( $profile['source'] ?? null ) && empty( $profile['immutable'] );
+			return is_array( $profile ) && $this->credential_profile_eligible( $credential_id, $profile, $storage_state );
 		} catch ( Throwable ) {
 			return false;
 		}
+	}
+
+	/**
+	 * Admit mutable file-backed profiles only once storage is ready, and keep the
+	 * configured deployment-constant profile eligible across setup-available and ready
+	 * storage so first-save retries, validation, and removal keep working.
+	 *
+	 * @param array<string, mixed> $profile
+	 */
+	private function credential_profile_eligible( string $profile_id, array $profile, string $storage_state ): bool {
+		if ( false === ( $profile['configured'] ?? true ) ) {
+			return false;
+		}
+		if ( self::STORAGE_READY === $storage_state
+			&& 'file' === ( $profile['source'] ?? null )
+			&& empty( $profile['immutable'] ) ) {
+			return true;
+		}
+
+		return in_array( $storage_state, array( self::STORAGE_READY, self::STORAGE_SETUP_AVAILABLE ), true )
+			&& 'constant' === ( $profile['source'] ?? null )
+			&& SecretsFile::CONSTANT_PROFILE === $profile_id
+			&& SecretsFile::CONSTANT_PROFILE === ( $profile['id'] ?? $profile_id );
 	}
 
 	/** @return list<array{id:string,label:string,scope:string}> */
@@ -370,9 +421,83 @@ final class WebhookReadiness {
 			&& ( ! filter_var( $ip_host, FILTER_VALIDATE_IP ) || false !== filter_var( $ip_host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) );
 	}
 
-	private function managed_storage_available(): bool {
+	/** @return array{state: string, profiles: ?array<string, array<string, mixed>>} */
+	private function inspect_storage( string $provider_code ): array {
+		$state = self::STORAGE_READY;
+		try {
+			$this->secrets->assert_managed_storage_ready();
+		} catch ( SecretsStorageUnavailable $failure ) {
+			if ( SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED !== $failure->reason() ) {
+				return array(
+					'state'    => self::STORAGE_UNAVAILABLE,
+					'profiles' => null,
+				);
+			}
+			$state = $this->unconfigured_storage_state();
+			if ( self::STORAGE_UNAVAILABLE === $state ) {
+				return array(
+					'state'    => self::STORAGE_UNAVAILABLE,
+					'profiles' => null,
+				);
+			}
+		} catch ( Throwable ) {
+			return array(
+				'state'    => self::STORAGE_UNAVAILABLE,
+				'profiles' => null,
+			);
+		}
+
+		try {
+			return array(
+				'state'    => $state,
+				'profiles' => $this->secrets->webhook_profiles( $provider_code ),
+			);
+		} catch ( Throwable ) {
+			return array(
+				'state'    => self::STORAGE_UNAVAILABLE,
+				'profiles' => null,
+			);
+		}
+	}
+
+	private function unconfigured_storage_state(): string {
+		try {
+			$status = ( $this->secrets_storage ?? new SecretsStorageProvisioner( secrets: $this->secrets ) )
+				->status();
+		} catch ( Throwable ) {
+			return self::STORAGE_NOT_CONFIGURED;
+		}
+
+		// Any explicitly configured but invalid/broken path stays unavailable for Settings recovery.
+		if ( 'configured_path_invalid' === $status->code()
+			|| SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION === $status->status()
+		) {
+			return self::STORAGE_UNAVAILABLE;
+		}
+
+		if ( ! PackageMutationGuard::file_mods_disabled() && $status->can_provision_automatically() ) {
+			return self::STORAGE_SETUP_AVAILABLE;
+		}
+
+		return self::STORAGE_NOT_CONFIGURED;
+	}
+
+	private function database_ready(): bool {
 		try {
 			$this->database->require_ready();
+
+			return true;
+		} catch ( Throwable ) {
+			return false;
+		}
+	}
+
+	private function managed_storage_available(): bool {
+		if ( ! $this->database_ready() ) {
+			return false;
+		}
+
+		try {
 			$this->secrets->assert_managed_storage_ready();
 
 			return true;
@@ -386,8 +511,8 @@ final class WebhookReadiness {
 	}
 
 	/**
-	 * Preselect the package credential when the repository's Branch packages
-	 * reference exactly one stored, mutable credential profile (#974).
+	 * Preselect the package credential when the repository's packages
+	 * reference exactly one eligible management credential profile (#974).
 	 *
 	 * @param list<string> $credential_ids
 	 */
@@ -730,9 +855,10 @@ final class WebhookReadiness {
 			return array();
 		}
 
-		$items        = array();
-		$site_reasons = $readiness['site']['reason_codes'];
-		$storage_down = in_array( 'secrets_storage_unavailable', $site_reasons, true );
+		$items                  = array();
+		$site_reasons           = $readiness['site']['reason_codes'];
+		$storage_down           = in_array( 'secrets_storage_unavailable', $site_reasons, true );
+		$storage_not_configured = in_array( 'secrets_storage_not_configured', $site_reasons, true );
 
 		if ( $storage_down ) {
 			if ( ! $storage_attention_added ) {
@@ -741,6 +867,17 @@ final class WebhookReadiness {
 					'label'    => __( 'Webhook secrets are unavailable', 'ran-booster' ),
 					'url'      => $settings_storage_url,
 					'badge'    => __( 'Webhook secret unavailable', 'ran-booster' ),
+					'critical' => true,
+					'type'     => 'webhook',
+				);
+			}
+		} elseif ( $storage_not_configured ) {
+			if ( ! $storage_attention_added ) {
+				$storage_attention_added = true;
+				$items[]                 = array(
+					'label'    => __( 'Secure credential storage is not set up yet', 'ran-booster' ),
+					'url'      => $settings_storage_url,
+					'badge'    => __( 'Storage setup required', 'ran-booster' ),
 					'critical' => true,
 					'type'     => 'webhook',
 				);

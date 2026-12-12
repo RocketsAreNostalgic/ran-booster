@@ -475,9 +475,13 @@ class SecretsStorageProvisioner {
 			return $this->recovery_failure( $current, 'recovery_write_failed', __( 'The recoverable storage path could not be adopted safely.', 'ran-booster' ) );
 		}
 
-		return $result
-			? SecretsStorageProvisioningResult::pending_verification( $offer['candidate_path'] )
-			: $this->recovery_failure( $current, 'wp_config_verification_unavailable', __( 'Booster could not require a fresh WordPress configuration check.', 'ran-booster' ) );
+		if ( ! $result ) {
+			return $this->recovery_failure( $current, 'wp_config_verification_unavailable', __( 'Booster could not require a fresh WordPress configuration check.', 'ran-booster' ) );
+		}
+
+		$this->cleanup_superseded_automatic_leaf( $current, $offer['candidate_path'] );
+
+		return SecretsStorageProvisioningResult::pending_verification( $offer['candidate_path'] );
 	}
 
 	/**
@@ -819,14 +823,26 @@ class SecretsStorageProvisioner {
 	}
 
 	private function automatic_storage_base( string $current ): ?string {
-		$directory = dirname( $current );
-		$base      = dirname( $directory );
+		return EncryptedSecretsStore::automatic_storage_base_for( $current );
+	}
 
-		return 'ran-booster-store.json' === basename( $current )
-			&& PosixFilesystemProbe::is_managed_leaf_name( basename( $directory ) )
-			&& '.ran-booster' === basename( $base )
-			? $base
-			: null;
+	/**
+	 * Remove a vacated automatic .ran-booster/ leaf directory after recovery retargets wp-config.php.
+	 *
+	 * Delegates to EncryptedSecretsStore's shared lock-protected leaf-custody cleanup;
+	 * never touches ciphertext, custom paths, symlinks or unrelated files.
+	 */
+	private function cleanup_superseded_automatic_leaf( string $superseded, string $adopted ): void {
+		$expected_base = $this->expected_automatic_storage_base();
+		if ( null === $expected_base ) {
+			return;
+		}
+
+		try {
+			EncryptedSecretsStore::cleanup_vacated_automatic_leaf( $superseded, $adopted, $expected_base );
+		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Best-effort superseded leaf cleanup must never fail an already-committed recovery.
+		} catch ( Throwable ) {
+		}
 	}
 
 	protected function current_ciphertext_is_absent( string $current ): bool {
@@ -1031,10 +1047,6 @@ class SecretsStorageProvisioner {
 			SecretsStorageUnavailable::REASON_FILE_MISSING => $this->path_failure(
 				'storage_file_missing',
 				__( 'The database encryption key exists, but no ran-booster-store.json file was found at the configured path. Verify the configured path or restore the matching encrypted file from the same backup before using or uninstalling Booster.', 'ran-booster' )
-			),
-			SecretsStorageUnavailable::REASON_ORPHAN_LOCK => $this->path_failure(
-				'storage_orphan_lock',
-				__( 'Only ran-booster-store.json.lock remains; no secrets file or database encryption key was found.', 'ran-booster' )
 			),
 			SecretsStorageUnavailable::REASON_LOCK_MISSING => $this->path_failure(
 				'storage_lock_missing',

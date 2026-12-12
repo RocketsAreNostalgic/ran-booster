@@ -40,7 +40,8 @@ export const STATE_FILE = process.env.RAN_E2E_STATE_FILE
 	: path.join(os.tmpdir(), `ran-booster-e2e-state-${REPO_STATE_HASH}.json`);
 
 /**
- * Resolve the canonical path by walking up to the nearest existing ancestor.
+ * Resolve the canonical path by walking up to the nearest existing ancestor
+ * using realpathSync.native so on-disk casing is preserved on macOS/Windows.
  *
  * @param {string} targetPath Path to canonicalize.
  * @return {string} Canonicalized absolute path.
@@ -52,7 +53,7 @@ function resolveCanonicalPath(targetPath) {
 	for (;;) {
 		const stat = lstatIfExists(cursor);
 		if (stat) {
-			const realBase = fs.realpathSync(cursor);
+			const realBase = fs.realpathSync.native(cursor);
 			return missingSegments.length > 0
 				? path.join(realBase, ...missingSegments.reverse())
 				: realBase;
@@ -66,21 +67,58 @@ function resolveCanonicalPath(targetPath) {
 	}
 }
 
-function isSameOrWithin(candidate, container) {
-	const rel = path.relative(container, candidate);
-	return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+function isSameOrWithin(
+	candidate,
+	container,
+	{
+		caseInsensitive = process.platform === 'darwin' ||
+			process.platform === 'win32',
+	} = {}
+) {
+	const normCandidate = caseInsensitive ? candidate.toLowerCase() : candidate;
+	const normContainer = caseInsensitive ? container.toLowerCase() : container;
+	const rel = path.relative(normContainer, normCandidate);
+	const isOutside =
+		rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+	return !isOutside;
+}
+
+function extractCliOutputDirs(argv = process.argv) {
+	const dirs = [];
+	for (let i = 0; i < argv.length; i += 1) {
+		const arg = argv[i];
+		if (arg === '--output' && i + 1 < argv.length) {
+			dirs.push(path.resolve(argv[i + 1]));
+			i += 1;
+		} else if (arg.startsWith('--output=')) {
+			const value = arg.slice('--output='.length);
+			if (value) {
+				dirs.push(path.resolve(value));
+			}
+		}
+	}
+	return dirs;
 }
 
 /**
  * Refuse state file paths that are symlinks, directories, or overlap Playwright's
- * auto-cleaned output directory (directly or via symlinked ancestors).
+ * auto-cleaned output directory (directly, via symlinked ancestors, via CLI
+ * --output overrides, or via differing case on case-insensitive filesystems).
  *
- * @param {string} [stateFilePath=STATE_FILE]        Candidate state file path.
- * @param {string} [outputDir=DEFAULT_ARTIFACTS_DIR] Playwright output directory.
+ * @param {string}   [stateFilePath=STATE_FILE]        Candidate state file path.
+ * @param {string}   [outputDir=DEFAULT_ARTIFACTS_DIR] Playwright output directory.
+ * @param {Object}   [options]                         Optional validation overrides.
+ * @param {string[]} [options.extraOutputDirs]         Additional forbidden output directories.
+ * @param {boolean}  [options.caseInsensitive]         Force case-insensitive containment matching.
  */
 export function assertSafeStateFilePath(
 	stateFilePath = STATE_FILE,
-	outputDir = DEFAULT_ARTIFACTS_DIR
+	outputDir = DEFAULT_ARTIFACTS_DIR,
+	{
+		extraOutputDirs = extractCliOutputDirs(),
+		caseInsensitive = process.platform === 'darwin' ||
+			process.platform === 'win32',
+	} = {}
 ) {
 	const resolvedState = path.resolve(stateFilePath);
 	const existing = lstatIfExists(resolvedState);
@@ -99,9 +137,10 @@ export function assertSafeStateFilePath(
 	const forbiddenDirs = [
 		resolveCanonicalPath(outputDir),
 		resolveCanonicalPath(path.resolve(REPO_ROOT, 'test-results')),
+		...extraOutputDirs.map((dir) => resolveCanonicalPath(dir)),
 	];
 	for (const forbiddenDir of forbiddenDirs) {
-		if (isSameOrWithin(canonicalState, forbiddenDir)) {
+		if (isSameOrWithin(canonicalState, forbiddenDir, { caseInsensitive })) {
 			throw new Error(
 				`Refusing E2E state file inside Playwright output directory (${forbiddenDir}): ${resolvedState}`
 			);

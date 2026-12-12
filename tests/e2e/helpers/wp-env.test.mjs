@@ -1,8 +1,10 @@
 /**
- * Focused unit checks for E2E runtime state-file path safety and atomic writes.
+ * Focused unit checks for E2E runtime state-file path safety, atomic writes,
+ * and fail-closed Playwright config loading before outputDir cleanup.
  */
 
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,7 +16,7 @@ import {
 	writeJsonAtomic,
 } from './wp-env.mjs';
 
-test('rejects state file paths inside or equal to Playwright outputDir directly and via symlink', () => {
+test('rejects state file paths inside or equal to Playwright outputDir directly, via ..prefix names, via symlink, and across case', () => {
 	const tmpDir = fs.mkdtempSync(
 		path.join(os.tmpdir(), 'ran-e2e-state-test-')
 	);
@@ -37,6 +39,14 @@ test('rejects state file paths inside or equal to Playwright outputDir directly 
 		assert.throws(
 			() =>
 				assertSafeStateFilePath(
+					path.join(outputDir, '..private', 'state.json'),
+					outputDir
+				),
+			/Playwright output directory/i
+		);
+		assert.throws(
+			() =>
+				assertSafeStateFilePath(
 					path.join(
 						REPO_ROOT,
 						'test-results',
@@ -47,6 +57,48 @@ test('rejects state file paths inside or equal to Playwright outputDir directly 
 				),
 			/Playwright output directory/i
 		);
+
+		// Existing outputDir with different casing (case-insensitive filesystems).
+		assert.throws(
+			() =>
+				assertSafeStateFilePath(
+					path.join(tmpDir, 'TEST-RESULTS', 'state.json'),
+					outputDir,
+					{ caseInsensitive: true }
+				),
+			/Playwright output directory/i
+		);
+
+		// Non-existent outputDir with different casing (case-insensitive filesystems).
+		const missingOutputDir = path.join(tmpDir, 'future-results');
+		assert.throws(
+			() =>
+				assertSafeStateFilePath(
+					path.join(tmpDir, 'FUTURE-RESULTS', 'state.json'),
+					missingOutputDir,
+					{ caseInsensitive: true }
+				),
+			/Playwright output directory/i
+		);
+
+		if (process.platform === 'darwin' || process.platform === 'win32') {
+			assert.throws(
+				() =>
+					assertSafeStateFilePath(
+						path.join(tmpDir, 'TEST-RESULTS', 'state.json'),
+						outputDir
+					),
+				/Playwright output directory/i
+			);
+			assert.throws(
+				() =>
+					assertSafeStateFilePath(
+						path.join(tmpDir, 'FUTURE-RESULTS', 'state.json'),
+						missingOutputDir
+					),
+				/Playwright output directory/i
+			);
+		}
 
 		const symlinkDir = path.join(tmpDir, 'link-to-output');
 		fs.symlinkSync(outputDir, symlinkDir);
@@ -71,6 +123,76 @@ test('rejects state file paths inside or equal to Playwright outputDir directly 
 				path.join(tmpDir, 'safe-state.json'),
 				DEFAULT_ARTIFACTS_DIR
 			)
+		);
+	} finally {
+		fs.rmSync(tmpDir, { recursive: true, force: true });
+	}
+});
+
+test('Playwright config fails closed before clearing outputDir when RAN_E2E_STATE_FILE overlaps outputDir or --output', () => {
+	const tmpDir = fs.mkdtempSync(
+		path.join(os.tmpdir(), 'ran-e2e-pw-config-test-')
+	);
+	const artifactsDir = path.join(tmpDir, 'test-results');
+	const cliOutputDir = path.join(tmpDir, 'cli-output');
+	fs.mkdirSync(artifactsDir, { recursive: true });
+	fs.mkdirSync(cliOutputDir, { recursive: true });
+
+	const sentinelInArtifacts = path.join(artifactsDir, 'sentinel.json');
+	const sentinelInCliOutput = path.join(cliOutputDir, 'sentinel.json');
+	fs.writeFileSync(sentinelInArtifacts, '{"keep":true}', 'utf8');
+	fs.writeFileSync(sentinelInCliOutput, '{"keep":true}', 'utf8');
+
+	const playwrightCli = path.join(
+		REPO_ROOT,
+		'node_modules/@playwright/test/cli.js'
+	);
+
+	try {
+		const envOverlap = spawnSync(
+			process.execPath,
+			[playwrightCli, 'test', '--list'],
+			{
+				cwd: REPO_ROOT,
+				encoding: 'utf8',
+				env: {
+					...process.env,
+					RAN_E2E_ARTIFACTS_DIR: artifactsDir,
+					RAN_E2E_STATE_FILE: sentinelInArtifacts,
+				},
+			}
+		);
+		assert.notEqual(envOverlap.status, 0);
+		assert.match(
+			`${envOverlap.stdout}\n${envOverlap.stderr}`,
+			/Playwright output directory/i
+		);
+		assert.equal(
+			fs.readFileSync(sentinelInArtifacts, 'utf8'),
+			'{"keep":true}'
+		);
+
+		const cliOverlap = spawnSync(
+			process.execPath,
+			[playwrightCli, 'test', '--list', '--output', cliOutputDir],
+			{
+				cwd: REPO_ROOT,
+				encoding: 'utf8',
+				env: {
+					...process.env,
+					RAN_E2E_ARTIFACTS_DIR: artifactsDir,
+					RAN_E2E_STATE_FILE: sentinelInCliOutput,
+				},
+			}
+		);
+		assert.notEqual(cliOverlap.status, 0);
+		assert.match(
+			`${cliOverlap.stdout}\n${cliOverlap.stderr}`,
+			/Playwright output directory/i
+		);
+		assert.equal(
+			fs.readFileSync(sentinelInCliOutput, 'utf8'),
+			'{"keep":true}'
 		);
 	} finally {
 		fs.rmSync(tmpDir, { recursive: true, force: true });

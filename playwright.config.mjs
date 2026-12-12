@@ -6,9 +6,18 @@
  * chromium-smoke, chromium-nojs-smoke, chromium-full, and chromium-nojs.
  */
 
+import path from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
+import {
+	assertSafeStateFilePath,
+	DEFAULT_ARTIFACTS_DIR,
+	STATE_FILE,
+} from './tests/e2e/helpers/wp-env.mjs';
 
-const artifactsDir = process.env.RAN_E2E_ARTIFACTS_DIR || 'test-results';
+const outputDir = DEFAULT_ARTIFACTS_DIR;
+
+// Fail closed during config load BEFORE Playwright clears outputDir on startup.
+assertSafeStateFilePath(STATE_FILE, outputDir);
 
 export default defineConfig({
 	testDir: './tests/e2e/journeys',
@@ -20,9 +29,12 @@ export default defineConfig({
 	expect: {
 		timeout: 10_000,
 	},
-	outputDir: artifactsDir,
+	outputDir,
 	reporter: process.env.CI
-		? [['list'], ['junit', { outputFile: `${artifactsDir}/junit.xml` }]]
+		? [
+				['list'],
+				['junit', { outputFile: path.join(outputDir, 'junit.xml') }],
+			]
 		: [['list']],
 	globalSetup: './tests/e2e/helpers/global-setup.mjs',
 	globalTeardown: './tests/e2e/helpers/global-teardown.mjs',

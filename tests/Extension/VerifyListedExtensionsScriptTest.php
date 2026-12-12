@@ -370,7 +370,7 @@ final class VerifyListedExtensionsScriptTest extends TestCase {
 		self::assertStringContainsString( 'PASS ran-booster-example 0.1.0-beta.1', $c1_pass['stdout'] );
 
 		$iife_positive_cases = array(
-			'static_iife_autoload_php'                => array(
+			'static_iife_autoload_php'                    => array(
 				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
 					. "\nrequire_once __DIR__ . '/vendor/autoload.php';\n"
 					. "add_action( 'plugins_loaded', \\RAN\\Example\\check_provider_api(...) );\n",
@@ -378,7 +378,7 @@ final class VerifyListedExtensionsScriptTest extends TestCase {
 				'ran-booster-example/vendor/composer/autoload_files.php' => $autoload_files_php,
 				'ran-booster-example/includes/guard.php'  => $guard_php,
 			),
-			'static_iife_use_captured_map'            => array(
+			'static_iife_use_captured_map'                => array(
 				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
 					. "\nrequire_once __DIR__ . '/vendor/autoload.php';\n"
 					. "add_action( 'plugins_loaded', \\RAN\\Example\\check_provider_api(...) );\n",
@@ -386,7 +386,7 @@ final class VerifyListedExtensionsScriptTest extends TestCase {
 				'ran-booster-example/vendor/composer/autoload_files.php' => $autoload_files_php,
 				'ran-booster-example/includes/guard.php'  => $guard_php,
 			),
-			'call_user_func_static_iife'              => array(
+			'call_user_func_static_iife'                  => array(
 				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
 					. "\nrequire_once __DIR__ . '/vendor/autoload.php';\n"
 					. "add_action( 'plugins_loaded', \\RAN\\Example\\check_provider_api(...) );\n",
@@ -394,7 +394,7 @@ final class VerifyListedExtensionsScriptTest extends TestCase {
 				'ran-booster-example/vendor/composer/autoload_files.php' => $autoload_files_php,
 				'ran-booster-example/includes/guard.php'  => $guard_php,
 			),
-			'namespaced_fq_call_user_func_iife'       => array(
+			'namespaced_fq_call_user_func_iife'           => array(
 				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
 					. "\nrequire_once __DIR__ . '/vendor/autoload.php';\n"
 					. "add_action( 'plugins_loaded', \\RAN\\Example\\check_provider_api(...) );\n",
@@ -402,11 +402,51 @@ final class VerifyListedExtensionsScriptTest extends TestCase {
 				'ran-booster-example/vendor/composer/autoload_files.php' => $autoload_files_php,
 				'ran-booster-example/includes/guard.php'  => $guard_php,
 			),
-			'namespaced_imported_call_user_func_iife' => array(
+			'namespaced_imported_call_user_func_iife'     => array(
 				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
 					. "\nrequire_once __DIR__ . '/vendor/autoload.php';\n"
 					. "add_action( 'plugins_loaded', \\RAN\\Example\\check_provider_api(...) );\n",
 				'ran-booster-example/vendor/autoload.php' => "<?php\nnamespace RAN\\Example;\nuse function call_user_func;\ncall_user_func( static function () {\n\t\$filesToLoad = require __DIR__ . '/composer/autoload_files.php';\n\tforeach ( \$filesToLoad as \$fileIdentifier => \$file ) {\n\t\trequire \$file;\n\t}\n} );\n",
+				'ran-booster-example/vendor/composer/autoload_files.php' => $autoload_files_php,
+				'ran-booster-example/includes/guard.php'  => $guard_php,
+			),
+			'bracketed_global_ns_static_iife'             => array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+					. "\nrequire_once __DIR__ . '/vendor/autoload.php';\n"
+					. "add_action( 'plugins_loaded', \\RAN\\Example\\check_provider_api(...) );\n",
+				'ran-booster-example/vendor/autoload.php' => "<?php\nnamespace {\n\t(static function () {\n\t\t\$filesToLoad = require __DIR__ . '/composer/autoload_files.php';\n\t\tforeach ( \$filesToLoad as \$fileIdentifier => \$file ) {\n\t\t\trequire \$file;\n\t\t}\n\t})();\n}\n",
+				'ran-booster-example/vendor/composer/autoload_files.php' => $autoload_files_php,
+				'ran-booster-example/includes/guard.php'  => $guard_php,
+			),
+			'bracketed_named_ns_static_and_use_iife'      => array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+					. "\nrequire_once __DIR__ . '/vendor/autoload.php';\n"
+					. "add_action( 'plugins_loaded', \\RAN\\Example\\check_provider_api(...) );\n",
+				'ran-booster-example/vendor/autoload.php' => "<?php\nnamespace Foo {\n\t\$filesToLoad = require __DIR__ . '/composer/autoload_files.php';\n\t(static function () use ( \$filesToLoad ) {\n\t\tforeach ( \$filesToLoad as \$fileIdentifier => \$file ) {\n\t\t\trequire \$file;\n\t\t}\n\t})();\n}\n",
+				'ran-booster-example/vendor/composer/autoload_files.php' => $autoload_files_php,
+				'ran-booster-example/includes/guard.php'  => $guard_php,
+			),
+			'bracketed_global_ns_call_user_func_iife'     => array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+					. "\nrequire_once __DIR__ . '/vendor/autoload.php';\n"
+					. "add_action( 'plugins_loaded', \\RAN\\Example\\check_provider_api(...) );\n",
+				'ran-booster-example/vendor/autoload.php' => "<?php\nnamespace {\n\tcall_user_func( static function () {\n\t\t\$filesToLoad = require __DIR__ . '/composer/autoload_files.php';\n\t\tforeach ( \$filesToLoad as \$fileIdentifier => \$file ) {\n\t\t\trequire \$file;\n\t\t}\n\t} );\n}\n",
+				'ran-booster-example/vendor/composer/autoload_files.php' => $autoload_files_php,
+				'ran-booster-example/includes/guard.php'  => $guard_php,
+			),
+			'bracketed_named_ns_imported_call_user_func'  => array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+					. "\nrequire_once __DIR__ . '/vendor/autoload.php';\n"
+					. "add_action( 'plugins_loaded', \\RAN\\Example\\check_provider_api(...) );\n",
+				'ran-booster-example/vendor/autoload.php' => "<?php\nnamespace Foo {\n\tuse function call_user_func;\n\tcall_user_func( static function () {\n\t\t\$filesToLoad = require __DIR__ . '/composer/autoload_files.php';\n\t\tforeach ( \$filesToLoad as \$fileIdentifier => \$file ) {\n\t\t\trequire \$file;\n\t\t}\n\t} );\n}\n",
+				'ran-booster-example/vendor/composer/autoload_files.php' => $autoload_files_php,
+				'ran-booster-example/includes/guard.php'  => $guard_php,
+			),
+			'global_mixed_group_shadow_fq_call_user_func' => array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+					. "\nrequire_once __DIR__ . '/vendor/autoload.php';\n"
+					. "add_action( 'plugins_loaded', \\RAN\\Example\\check_provider_api(...) );\n",
+				'ran-booster-example/vendor/autoload.php' => "<?php\nuse Foo\\{function noop as call_user_func};\n\\call_user_func( static function () {\n\t\$filesToLoad = require __DIR__ . '/composer/autoload_files.php';\n\tforeach ( \$filesToLoad as \$fileIdentifier => \$file ) {\n\t\trequire \$file;\n\t}\n} );\n",
 				'ran-booster-example/vendor/composer/autoload_files.php' => $autoload_files_php,
 				'ran-booster-example/includes/guard.php'  => $guard_php,
 			),
@@ -509,6 +549,46 @@ final class VerifyListedExtensionsScriptTest extends TestCase {
 				'ran-booster-example/vendor/composer/autoload_files.php' => $autoload_files_php,
 				'ran-booster-example/includes/guard.php'  => $guard_php,
 			),
+			'later_ns_use_function_does_not_leak_unbracketed' => array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+					. "\nrequire_once __DIR__ . '/vendor/autoload.php';\n"
+					. "add_action( 'plugins_loaded', \\RAN\\Example\\check_provider_api(...) );\n",
+				'ran-booster-example/vendor/autoload.php' => "<?php\nnamespace RAN\\First;\nfunction call_user_func( callable \$cb ): void {}\ncall_user_func( static function () {\n\t\$filesToLoad = require __DIR__ . '/composer/autoload_files.php';\n\tforeach ( \$filesToLoad as \$fileIdentifier => \$file ) {\n\t\trequire \$file;\n\t}\n} );\nnamespace RAN\\Second;\nuse function call_user_func;\n",
+				'ran-booster-example/vendor/composer/autoload_files.php' => $autoload_files_php,
+				'ran-booster-example/includes/guard.php'  => $guard_php,
+			),
+			'later_ns_use_function_does_not_leak_bracketed' => array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+					. "\nrequire_once __DIR__ . '/vendor/autoload.php';\n"
+					. "add_action( 'plugins_loaded', \\RAN\\Example\\check_provider_api(...) );\n",
+				'ran-booster-example/vendor/autoload.php' => "<?php\nnamespace RAN\\First {\n\tfunction call_user_func( callable \$cb ): void {}\n\tcall_user_func( static function () {\n\t\t\$filesToLoad = require __DIR__ . '/composer/autoload_files.php';\n\t\tforeach ( \$filesToLoad as \$fileIdentifier => \$file ) {\n\t\t\trequire \$file;\n\t\t}\n\t} );\n}\nnamespace RAN\\Second {\n\tuse function call_user_func;\n}\n",
+				'ran-booster-example/vendor/composer/autoload_files.php' => $autoload_files_php,
+				'ran-booster-example/includes/guard.php'  => $guard_php,
+			),
+			'global_mixed_group_use_shadows_call_user_func' => array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+					. "\nrequire_once __DIR__ . '/vendor/autoload.php';\n"
+					. "add_action( 'plugins_loaded', \\RAN\\Example\\check_provider_api(...) );\n",
+				'ran-booster-example/vendor/autoload.php' => "<?php\nuse Foo\\{function noop as call_user_func};\ncall_user_func( static function () {\n\t\$filesToLoad = require __DIR__ . '/composer/autoload_files.php';\n\tforeach ( \$filesToLoad as \$fileIdentifier => \$file ) {\n\t\trequire \$file;\n\t}\n} );\n",
+				'ran-booster-example/vendor/composer/autoload_files.php' => $autoload_files_php,
+				'ran-booster-example/includes/guard.php'  => $guard_php,
+			),
+			'global_group_use_function_shadows_call_user_func' => array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+					. "\nrequire_once __DIR__ . '/vendor/autoload.php';\n"
+					. "add_action( 'plugins_loaded', \\RAN\\Example\\check_provider_api(...) );\n",
+				'ran-booster-example/vendor/autoload.php' => "<?php\nuse function Foo\\{noop as call_user_func};\ncall_user_func( static function () {\n\t\$filesToLoad = require __DIR__ . '/composer/autoload_files.php';\n\tforeach ( \$filesToLoad as \$fileIdentifier => \$file ) {\n\t\trequire \$file;\n\t}\n} );\n",
+				'ran-booster-example/vendor/composer/autoload_files.php' => $autoload_files_php,
+				'ran-booster-example/includes/guard.php'  => $guard_php,
+			),
+			'iife_bare_block_return_before_loop'    => array(
+				'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.2', '7.0' )
+					. "\nrequire_once __DIR__ . '/vendor/autoload.php';\n"
+					. "add_action( 'plugins_loaded', \\RAN\\Example\\check_provider_api(...) );\n",
+				'ran-booster-example/vendor/autoload.php' => "<?php\n(static function () {\n\t\$filesToLoad = require __DIR__ . '/composer/autoload_files.php';\n\t{\n\t\treturn;\n\t}\n\tforeach ( \$filesToLoad as \$fileIdentifier => \$file ) {\n\t\trequire \$file;\n\t}\n})();\n",
+				'ran-booster-example/vendor/composer/autoload_files.php' => $autoload_files_php,
+				'ran-booster-example/includes/guard.php'  => $guard_php,
+			),
 		);
 
 		foreach ( $iife_negative_cases as $case_name => $files ) {
@@ -525,6 +605,75 @@ final class VerifyListedExtensionsScriptTest extends TestCase {
 			self::assertSame( 1, $iife_fail['exit'], "Expected {$case_name} to fail closed." );
 			self::assertStringContainsString( 'declares no authoritative Booster API requirements', $iife_fail['stderr'], $case_name );
 			self::assertStringContainsString( 'uncalled/unreachable PHP checks', $iife_fail['stderr'], $case_name );
+		}
+	}
+
+	public function test_manifest_free_zip_unreachable_direct_api_guards_fail_closed(): void {
+		$unreachable_cases = array(
+			'short_circuited_and_iife'         => "false && (static function () {\n\treturn RAN_BOOSTER_PROVIDER_API_VERSION === 15;\n})();",
+			'short_circuited_or_iife'          => "true || (static function () {\n\treturn RAN_BOOSTER_PROVIDER_API_VERSION === 15;\n})();",
+			'short_circuited_and_direct_check' => 'false && RAN_BOOSTER_PROVIDER_API_VERSION === 15;',
+			'dead_if_false_branch'             => "if ( false ) {\n\tif ( RAN_BOOSTER_PROVIDER_API_VERSION === 15 ) {\n\t\treturn;\n\t}\n}",
+			'dead_if_zero_branch'              => "if ( 0 ) {\n\tif ( RAN_BOOSTER_PROVIDER_API_VERSION === 15 ) {\n\t\treturn;\n\t}\n}",
+			'dead_if_null_branch'              => "if ( null ) {\n\tif ( RAN_BOOSTER_PROVIDER_API_VERSION === 15 ) {\n\t\treturn;\n\t}\n}",
+			'dead_if_not_true_branch'          => "if ( ! true ) {\n\tif ( RAN_BOOSTER_PROVIDER_API_VERSION === 15 ) {\n\t\treturn;\n\t}\n}",
+			'after_unconditional_return'       => "return;\nif ( RAN_BOOSTER_PROVIDER_API_VERSION === 15 ) {\n\treturn;\n}",
+			'after_bare_block_return'          => "{\n\treturn;\n}\nif ( RAN_BOOSTER_PROVIDER_API_VERSION === 15 ) {\n\treturn;\n}",
+			'after_unconditional_exit'         => "exit( 0 );\nif ( RAN_BOOSTER_PROVIDER_API_VERSION === 15 ) {\n\treturn;\n}",
+			'after_unconditional_throw'        => "throw new \\RuntimeException( 'stop' );\nif ( RAN_BOOSTER_PROVIDER_API_VERSION === 15 ) {\n\treturn;\n}",
+			'iife_after_bare_block_return'     => "(static function () {\n\t{\n\t\treturn;\n\t}\n\treturn RAN_BOOSTER_PROVIDER_API_VERSION === 15;\n})();",
+			'generator_iife_direct_check'      => "(static function () {\n\tyield;\n\treturn RAN_BOOSTER_PROVIDER_API_VERSION === 15;\n})();",
+		);
+
+		foreach ( $unreachable_cases as $case_name => $php_body ) {
+			$dir    = $this->create_temp_dir();
+			$zip    = $this->build_zip(
+				$dir . '/ran-booster-example.zip',
+				array(
+					'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.3', '7.0' )
+						. "\n{$php_body}\n",
+				)
+			);
+			$result = $this->run_script(
+				$dir,
+				array( $this->declaration( $zip, array( 'RAN_BOOSTER_PROVIDER_API_VERSION' => 15 ) ) ),
+				array(),
+				array( 'ran-booster-example' => $zip ),
+				'1.0.0-beta.55'
+			);
+
+			self::assertSame( 1, $result['exit'], "Expected {$case_name} to fail closed." );
+			self::assertStringContainsString( 'declares no authoritative Booster API requirements', $result['stderr'], $case_name );
+			self::assertStringContainsString( 'uncalled/unreachable PHP checks', $result['stderr'], $case_name );
+		}
+
+		$reachable_cases = array(
+			'after_conditional_exit_guard'  => "if ( ! defined( 'ABSPATH' ) ) {\n\texit;\n}\nif ( RAN_BOOSTER_PROVIDER_API_VERSION === 15 ) {\n\treturn;\n}",
+			'after_short_circuit_or_exit'   => "defined( 'ABSPATH' ) || exit;\nif ( RAN_BOOSTER_PROVIDER_API_VERSION === 15 ) {\n\treturn;\n}",
+			'else_after_if_false'           => "if ( false ) {\n\treturn;\n} else {\n\tif ( RAN_BOOSTER_PROVIDER_API_VERSION === 15 ) {\n\t\treturn;\n\t}\n}",
+			'direct_return_guard_expr'      => 'return 15 === RAN_BOOSTER_PROVIDER_API_VERSION;',
+			'bracketed_ns_standalone_guard' => "namespace {\n\t(static function () {\n\t\treturn 15 === RAN_BOOSTER_PROVIDER_API_VERSION;\n\t})();\n}",
+		);
+
+		foreach ( $reachable_cases as $case_name => $php_body ) {
+			$dir    = $this->create_temp_dir();
+			$zip    = $this->build_zip(
+				$dir . '/ran-booster-example.zip',
+				array(
+					'ran-booster-example/ran-booster-example.php' => $this->plugin_header_php( '0.1.0-beta.1', '8.3', '7.0' )
+						. "\n{$php_body}\n",
+				)
+			);
+			$result = $this->run_script(
+				$dir,
+				array( $this->declaration( $zip, array( 'RAN_BOOSTER_PROVIDER_API_VERSION' => 15 ) ) ),
+				array(),
+				array( 'ran-booster-example' => $zip ),
+				'1.0.0-beta.55'
+			);
+
+			self::assertSame( 0, $result['exit'], "Expected {$case_name} to pass: {$result['stderr']}" );
+			self::assertStringContainsString( 'PASS ran-booster-example 0.1.0-beta.1', $result['stdout'], $case_name );
 		}
 	}
 

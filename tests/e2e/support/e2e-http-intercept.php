@@ -339,4 +339,52 @@ if ( ! defined( 'ABSPATH' ) ) {
 		10,
 		2
 	);
+
+	// Opt-in public HTTPS callback origin for disposable webhook-management E2E tests.
+	add_filter(
+		'rest_url',
+		static function ( string $url, string $path ): string {
+			$origin = get_option( 'ran_e2e_webhook_public_origin', '' );
+			if ( ! is_string( $origin ) || '' === $origin || ! str_starts_with( $origin, 'https://' ) ) {
+				return $url;
+			}
+			$normalized_path = ltrim( $path, '/' );
+			if ( ! str_starts_with( $normalized_path, 'ran-booster/v1/webhooks/' ) ) {
+				return $url;
+			}
+			// Require exact ASCII https:// + RFC 1035/1123 DNS hostname (labels 1..63 chars,
+			// total <= 253 chars) + optional single :port (1..65535) + optional single trailing /.
+			$origin_pattern = '#\Ahttps://(?P<host>[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)(?::(?P<port>[1-9][0-9]{0,4}))?/?\z#';
+			if ( 1 !== preg_match( $origin_pattern, $origin, $matches ) ) {
+				return $url;
+			}
+			$host = $matches['host'];
+			if ( strlen( $host ) > 253 ) {
+				return $url;
+			}
+			$port_raw = $matches['port'] ?? '';
+			$port     = '' !== $port_raw ? (int) $port_raw : null;
+			if ( null !== $port && ( $port < 1 || $port > 65535 ) ) {
+				return $url;
+			}
+			$parsed = wp_parse_url( $origin );
+			if ( ! is_array( $parsed ) ) {
+				return $url;
+			}
+			$parsed_scheme = is_string( $parsed['scheme'] ?? null ) ? $parsed['scheme'] : '';
+			$parsed_host   = is_string( $parsed['host'] ?? null ) ? $parsed['host'] : '';
+			$parsed_port   = $parsed['port'] ?? null;
+			$parsed_path   = $parsed['path'] ?? '';
+			if ( 'https' !== $parsed_scheme || $parsed_host !== $host || $parsed_port !== $port
+				|| array_key_exists( 'user', $parsed ) || array_key_exists( 'pass', $parsed )
+				|| array_key_exists( 'query', $parsed ) || array_key_exists( 'fragment', $parsed )
+				|| ! is_string( $parsed_path ) || ( '' !== $parsed_path && '/' !== $parsed_path ) ) {
+				return $url;
+			}
+			$reconstructed = 'https://' . $host . ( null !== $port ? ':' . (string) $port : '' );
+			return $reconstructed . '/wp-json/' . $normalized_path;
+		},
+		10,
+		2
+	);
 } )();

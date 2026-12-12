@@ -48,11 +48,12 @@ export function trackBrowserErrors(page) {
  * locators only. Credentials are read strictly from process environment
  * variables (never persisted into runtime-state.json).
  *
- * @param {import('@playwright/test').Page} page Active Playwright page.
+ * @param {import('@playwright/test').Page} page      Active Playwright page.
+ * @param {Object|null}                     [runtime] Optional pinned runtime descriptor.
  * @return {Promise<void>} Resolves once the WordPress admin sidebar is visible.
  */
-export async function loginAsAdmin(page) {
-	const { baseUrl } = readRuntimeState();
+export async function loginAsAdmin(page, runtime = null) {
+	const { baseUrl } = runtime ?? readRuntimeState();
 	const adminUser = process.env.RAN_E2E_ADMIN_USER || 'admin';
 	const adminPassword = process.env.RAN_E2E_ADMIN_PASSWORD || 'admin';
 
@@ -125,10 +126,12 @@ export async function navigateToBoosterSection(page, sectionName) {
 /**
  * Reset the stub, intercept, mail, and MU-plugin heartbeat journals ahead of a
  * journey so each test observes positive interceptor execution for itself.
+ *
+ * @param {Object|null} [runtime=null] Optional pinned runtime descriptor.
  */
-export function resetE2eLogs() {
+export function resetE2eLogs(runtime = null) {
 	const { stubLogPath, interceptLogPath, mailLogPath, heartbeatFilePath } =
-		readRuntimeState();
+		runtime ?? readRuntimeState();
 	fs.writeFileSync(stubLogPath, '', 'utf8');
 	fs.writeFileSync(interceptLogPath, '', 'utf8');
 	fs.writeFileSync(mailLogPath, '', 'utf8');
@@ -139,10 +142,11 @@ export function resetE2eLogs() {
  * Atomically replace the provider stub manifest JSON consumed by
  * provider-stub-router.php.
  *
- * @param {Object} manifest Repository and raw-download fixture map.
+ * @param {Object}      manifest       Repository and raw-download fixture map.
+ * @param {Object|null} [runtime=null] Optional pinned runtime descriptor.
  */
-export function writeStubManifest(manifest) {
-	const { stubManifestPath } = readRuntimeState();
+export function writeStubManifest(manifest, runtime = null) {
+	const { stubManifestPath } = runtime ?? readRuntimeState();
 	const tmpPath = `${stubManifestPath}.tmp`;
 	fs.writeFileSync(tmpPath, JSON.stringify(manifest, null, 2), 'utf8');
 	fs.renameSync(tmpPath, stubManifestPath);
@@ -152,11 +156,12 @@ export function writeStubManifest(manifest) {
  * Read parsed JSONL entries from stub, intercept, and mail logs alongside the
  * positive MU-plugin heartbeat count.
  *
+ * @param {Object|null} [runtime=null] Optional pinned runtime descriptor.
  * @return {{ stub: Object[], intercept: Object[], blockedOutbound: Object[], mail: Object[], heartbeatCount: number }} Parsed E2E network, mail, and heartbeat state.
  */
-export function readE2eLogs() {
+export function readE2eLogs(runtime = null) {
 	const { stubLogPath, interceptLogPath, mailLogPath, heartbeatFilePath } =
-		readRuntimeState();
+		runtime ?? readRuntimeState();
 	const stub = parseRequiredJsonl(stubLogPath, 'stub');
 	const intercept = parseRequiredJsonl(interceptLogPath, 'intercept');
 	const blockedOutbound = intercept.filter(
@@ -181,10 +186,11 @@ export function readE2eLogs() {
  * (e2e-http-intercept.php) actually ran during the journey (heartbeat > 0 and
  * journal files exist) and blocked zero outbound WordPress HTTP API calls.
  *
+ * @param {Object|null} [runtime=null] Optional pinned runtime descriptor.
  * @return {{ stub: Object[], intercept: Object[], blockedOutbound: Object[], mail: Object[], heartbeatCount: number }} Verified E2E network and mail journals.
  */
-export function assertZeroBlockedOutbound() {
-	const logs = readE2eLogs();
+export function assertZeroBlockedOutbound(runtime = null) {
+	const logs = readE2eLogs(runtime);
 	expect(
 		logs.heartbeatCount,
 		'Expected the fail-closed E2E HTTP interceptor MU-plugin to boot at least once during the journey.'
@@ -200,10 +206,11 @@ export function assertZeroBlockedOutbound() {
  * Capture the current byte offset of the self-bootstrapped WordPress PHP server
  * log so a journey can verify zero new PHP errors or warnings were emitted.
  *
+ * @param {Object|null} [runtime=null] Optional pinned runtime descriptor.
  * @return {number} Current byte size of wp-server.log, or 0 when unavailable.
  */
-export function capturePhpLogOffset() {
-	const { wpServerLogPath } = readRuntimeState();
+export function capturePhpLogOffset(runtime = null) {
+	const { wpServerLogPath } = runtime ?? readRuntimeState();
 	if (!wpServerLogPath || !fs.existsSync(wpServerLogPath)) {
 		return 0;
 	}
@@ -219,11 +226,15 @@ const PHP_DIAGNOSTIC_PATTERN =
  * by diagnostic kind without printing raw filesystem paths or secret payloads.
  *
  * @param {import('@playwright/test').Page} page                Active Playwright page.
- * @param {Object}                          [options]           Optional server-log window.
+ * @param {Object}                          [options]           Optional server-log window and pinned runtime.
  * @param {number}                          [options.logOffset] Byte offset captured before the journey.
+ * @param {Object|null}                     [options.runtime]   Optional pinned runtime descriptor.
  * @return {Promise<void>} Resolves when no PHP diagnostics are found.
  */
-export async function assertNoPhpErrors(page, { logOffset = 0 } = {}) {
+export async function assertNoPhpErrors(
+	page,
+	{ logOffset = 0, runtime = null } = {}
+) {
 	const pageDiagnostics = await page.evaluate(() => {
 		const text = document.body?.innerText || '';
 		const patterns = [
@@ -247,7 +258,7 @@ export async function assertNoPhpErrors(page, { logOffset = 0 } = {}) {
 		`Unexpected PHP diagnostic(s) rendered in page HTML: ${pageDiagnostics.join(', ')}`
 	).toEqual([]);
 
-	const { wpServerLogPath } = readRuntimeState();
+	const { wpServerLogPath } = runtime ?? readRuntimeState();
 	if (!wpServerLogPath || !fs.existsSync(wpServerLogPath)) {
 		return;
 	}
@@ -271,14 +282,27 @@ export async function assertNoPhpErrors(page, { logOffset = 0 } = {}) {
 /**
  * Execute PHP code inside the disposable WordPress site via WP-CLI wp eval.
  *
- * @param {string}        phpCode         PHP source to evaluate.
- * @param {Object}        [envOverrides]  Optional non-sensitive environment variables for the eval process.
- * @param {Object}        [options]       Optional execution overrides.
- * @param {string|Buffer} [options.input] Optional payload passed via stdin (`php://stdin`) instead of env/argv.
+ * Pass `options.runtime` to pin an already-verified runtime descriptor so
+ * destructive setup/teardown calls can never silently redirect to a different
+ * site if the shared runtime state file changes concurrently.
+ *
+ * @param {string}        phpCode           PHP source to evaluate.
+ * @param {Object}        [envOverrides]    Optional non-sensitive environment variables for the eval process.
+ * @param {Object}        [options]         Optional execution overrides.
+ * @param {string|Buffer} [options.input]   Optional payload passed via stdin (`php://stdin`) instead of env/argv.
+ * @param {Object|null}   [options.runtime] Optional pinned runtime descriptor (`wpPath`, `phpBin`, `wpCliBin`).
  * @return {string} Trimmed stdout.
  */
 export function wpEval(phpCode, envOverrides = {}, options = {}) {
-	const { wpPath, phpBin, wpCliBin } = readRuntimeState();
+	const targetRuntime = options.runtime ?? readRuntimeState();
+	if (
+		!targetRuntime ||
+		typeof targetRuntime.wpPath !== 'string' ||
+		targetRuntime.wpPath.trim() === ''
+	) {
+		throw new Error('wpEval requires a valid runtime wpPath.');
+	}
+	const { wpPath, phpBin, wpCliBin } = targetRuntime;
 	return runWpCli(wpPath, ['eval', phpCode], {
 		phpBin,
 		wpCliBin,

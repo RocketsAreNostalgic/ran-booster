@@ -1,4 +1,9 @@
 <?php
+/**
+ * Validated package-operation input value object for install, edit, update, and removal.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -133,7 +138,11 @@ final readonly class PackageOperation {
 		);
 	}
 
-	/** @param array<string, mixed> $input */
+	/**
+	 * Parse an already-decoded admin request into a validated package operation.
+	 *
+	 * @param array<string, mixed> $input
+	 */
 	public static function from_input( string $action, array $input ): self {
 		$parts = self::action_parts( $action );
 		if ( null === $parts ) {
@@ -154,7 +163,7 @@ final readonly class PackageOperation {
 			? ( $link_only && '1' === (string) ( $input['exact_identifier'] ?? '' )
 				? self::nullable_scalar( $input[ 'plugin' === $package_type ? 'file' : 'stylesheet' ] ?? null )
 				: null )
-			: self::required_scalar( $input, 'plugin' === $package_type ? 'file' : 'stylesheet' );
+			: self::required_identifier( $input, 'plugin' === $package_type ? 'file' : 'stylesheet' );
 
 		if ( in_array( $operation, array( 'unlink', 'unlink-and-delete' ), true ) ) {
 			$identifier = self::removal_identifier( $identifier, $package_type );
@@ -451,6 +460,16 @@ final readonly class PackageOperation {
 			false, 0, '0' => false,
 			default       => null,
 		};
+	}
+
+	/** @param array<string, mixed> $input */
+	private static function required_identifier( array $input, string $key ): string {
+		$identifier = trim( self::required_scalar( $input, $key ) );
+		if ( '' === $identifier ) {
+			throw new InvalidArgumentException( 'Complete every required package field.' );
+		}
+
+		return $identifier;
 	}
 
 	/** @param array<string, mixed> $input */

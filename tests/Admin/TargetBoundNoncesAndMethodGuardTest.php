@@ -23,15 +23,27 @@ use RAN\Admin\Component\NonceField;
 use RAN\Admin\Component\RepositoryDetailRenderer;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\Admin\PackageAdminController;
+use RAN\Admin\PackageRepositoryRequestResolver;
 use RAN\Admin\ProviderProfileAdminController;
+use RAN\AdoptionIdentity;
 use RAN\Dashboard;
 use RAN\Dispatcher;
+use RAN\ManagedRepository;
+use RAN\PackageOperation;
+use RAN\Plugin;
+use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\RepositoryDescriptor;
+use RAN\RepositoryProvider\RepositoryLookupRequest;
+use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
+use RAN\Theme;
 use RAN\WordPress\WordPressUpdaterLock;
 
 final class TargetBoundNoncesAndMethodGuardTest extends TestCase {
@@ -461,6 +473,246 @@ final class TargetBoundNoncesAndMethodGuardTest extends TestCase {
 			array( PackageAdminController::package_nonce_action( 'edit-plugin', 'plugin-b/plugin-b.php' ) ),
 			$GLOBALS['ran_booster_test_nonce_checks']
 		);
+	}
+
+	/** @return array<string, array{string, string, string, string, bool}> */
+	public static function slashed_package_identifier_cases(): array {
+		return array(
+			'edit-plugin slashed apostrophe'               => array( 'edit-plugin', 'file', "my-plugin/it\\'s-plugin.php", "my-plugin/it's-plugin.php", false ),
+			'edit-plugin slashed apostrophe with reinstall' => array( 'edit-plugin', 'file', "my-plugin/it\\'s-plugin.php", "my-plugin/it's-plugin.php", true ),
+			'edit-plugin whitespace and slashed apostrophe' => array( 'edit-plugin', 'file', "  my-plugin/it\\'s-plugin.php  ", "my-plugin/it's-plugin.php", false ),
+			'edit-theme slashed apostrophe'                => array( 'edit-theme', 'stylesheet', "my-theme\\'s", "my-theme's", false ),
+			'edit-theme slashed apostrophe with reinstall' => array( 'edit-theme', 'stylesheet', "my-theme\\'s", "my-theme's", true ),
+			'update-plugin slashed apostrophe'             => array( 'update-plugin', 'file', "my-plugin/it\\'s-plugin.php", "my-plugin/it's-plugin.php", false ),
+			'update-theme slashed apostrophe'              => array( 'update-theme', 'stylesheet', "my-theme\\'s", "my-theme's", false ),
+			'unlink-plugin slashed apostrophe'             => array( 'unlink-plugin', 'file', "my-plugin/it\\'s-plugin.php", "my-plugin/it's-plugin.php", false ),
+			'unlink-theme slashed apostrophe'              => array( 'unlink-theme', 'stylesheet', "my-theme\\'s", "my-theme's", false ),
+			'unlink-delete-plugin slashed apostrophe'      => array( 'unlink-delete-plugin', 'file', "my-plugin/it\\'s-plugin.php", "my-plugin/it's-plugin.php", false ),
+			'unlink-delete-theme slashed apostrophe'       => array( 'unlink-delete-theme', 'stylesheet', "my-theme\\'s", "my-theme's", false ),
+		);
+	}
+
+	#[DataProvider( 'slashed_package_identifier_cases' )]
+	public function test_slashed_package_identifier_is_parsed_once_across_nonce_lookup_and_mutation(
+		string $action,
+		string $identifier_field,
+		string $slashed_identifier,
+		string $canonical_identifier,
+		bool $reinstall
+	): void {
+		$is_plugin = 'file' === $identifier_field;
+		$is_edit   = str_starts_with( $action, 'edit-' );
+		$package   = $is_plugin
+			? Plugin::from_wp_array(
+				$canonical_identifier,
+				array(
+					'Name'        => "It's Plugin",
+					'PluginURI'   => '',
+					'Version'     => '1.0.0',
+					'Description' => '',
+					'Author'      => '',
+					'AuthorURI'   => '',
+					'TextDomain'  => 'its-plugin',
+					'DomainPath'  => '',
+					'Network'     => false,
+					'Title'       => "It's Plugin",
+					'AuthorName'  => '',
+				)
+			)
+			: new class( $canonical_identifier ) extends Theme {
+				public function __construct( string $stylesheet = '' ) {
+					$this->stylesheet = $stylesheet;
+					$this->name       = "It's Theme";
+					$this->version    = '1.0.0';
+				}
+			};
+		$package->set_repository( new ManagedRepository( 'gh', 'acme/repo', 'repo-1', 'main', false, null ) );
+		$adoption_token = AdoptionIdentity::create( 'gh', 'repo-1' );
+		$package->set_adoption_token( $adoption_token );
+		$source_revision = (string) $package->get_source_revision();
+
+		$provider = $this->createStub( RepositoryProvider::class );
+		$provider->method( 'get_metadata' )->willReturn(
+			new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner', archive_api_version: 2 )
+		);
+		$provider->method( 'resolve_repository' )->willReturnCallback(
+			static fn ( RepositoryLookupRequest $lookup ): RepositoryDescriptor => new RepositoryDescriptor(
+				ProviderCode::parse( 'gh' ),
+				$lookup->locator,
+				'repo',
+				'repo-1',
+				false,
+				'main',
+				$lookup->credential_id
+			)
+		);
+		$provider->method( 'prepare_archive' )->willReturn(
+			new ExternalFixturePreparedArchive( 'https://example.test/unused.zip', str_repeat( 'a', 40 ) )
+		);
+		$providers = new ProviderRegistry( array( $provider ) );
+
+		$plugins = $this->createMock( PluginRepository::class );
+		$themes  = $this->createMock( ThemeRepository::class );
+		if ( $is_edit && $is_plugin ) {
+			$plugins->expects( self::once() )
+				->method( 'booster_plugin_from_file' )
+				->with( $canonical_identifier )
+				->willReturn( $package );
+			$themes->expects( self::never() )->method( 'booster_theme_from_stylesheet' );
+		} elseif ( $is_edit ) {
+			$themes->expects( self::once() )
+				->method( 'booster_theme_from_stylesheet' )
+				->with( $canonical_identifier )
+				->willReturn( $package );
+			$plugins->expects( self::never() )->method( 'booster_plugin_from_file' );
+		} else {
+			$plugins->expects( self::never() )->method( 'booster_plugin_from_file' );
+			$themes->expects( self::never() )->method( 'booster_theme_from_stylesheet' );
+		}
+
+		$captured_action  = null;
+		$captured_request = null;
+		$dashboard        = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::once() )
+			->method( 'post_package_operation' )
+			->willReturnCallback(
+				static function ( string $dispatched_action, array $dispatched_request ) use ( &$captured_action, &$captured_request ): bool {
+					$captured_action  = $dispatched_action;
+					$captured_request = $dispatched_request;
+					return false;
+				}
+			);
+
+		$request = array(
+			'action'          => $action,
+			$identifier_field => $slashed_identifier,
+		);
+		if ( $is_edit ) {
+			$request += array(
+				'provider'                 => 'gh',
+				'repository'               => 'acme/repo',
+				'branch'                   => 'main',
+				'provider_repository_id'   => 'repo-1',
+				'deployment_policy'        => 'manual',
+				'expected_adoption_token'  => $adoption_token,
+				'expected_source_revision' => $source_revision,
+			);
+			if ( $reinstall ) {
+				$request['reinstall_after_save'] = '1';
+			}
+		} elseif ( str_starts_with( $action, 'update-' ) ) {
+			$request['repository'] = 'acme/repo';
+		} else {
+			$request += array(
+				'confirm_package_removal'  => '1',
+				'expected_adoption_token'  => $adoption_token,
+				'expected_source_revision' => $source_revision,
+			);
+		}
+
+		$_SERVER['HTTP_HX_REQUEST'] = 'true';
+		$_POST['_wpnonce']          = wp_create_nonce( PackageAdminController::package_nonce_action( $action, $canonical_identifier ) );
+		if ( $reinstall ) {
+			$_POST['_ran_booster_reinstall_nonce'] = wp_create_nonce(
+				PackageAdminController::package_nonce_action( str_replace( 'edit-', 'update-', $action ), $canonical_identifier )
+			);
+		}
+		$_POST['ran_booster'] = $request;
+
+		$controller = new PackageAdminController(
+			repositories: new PackageRepositoryRequestResolver( $providers ),
+			plugins: $plugins,
+			themes: $themes,
+			providers: $providers
+		);
+		$dispatcher = new Dispatcher(
+			$dashboard,
+			$providers,
+			new SecretsFile( null, array() ),
+			new ManagedPackageWebhookAuthorityResolver( $plugins, $themes ),
+			$controller,
+			$this->createStub( WordPressUpdaterLock::class )
+		);
+
+		$dispatcher->dispatch_post_requests();
+
+		$expected_nonces = array( PackageAdminController::package_nonce_action( $action, $canonical_identifier ) );
+		if ( $reinstall ) {
+			$expected_nonces[] = PackageAdminController::package_nonce_action(
+				str_replace( 'edit-', 'update-', $action ),
+				$canonical_identifier
+			);
+		}
+		self::assertSame( $expected_nonces, $GLOBALS['ran_booster_test_nonce_checks'] );
+		self::assertSame( $action, $captured_action );
+		self::assertIsArray( $captured_request );
+		self::assertSame( $canonical_identifier, $captured_request[ $identifier_field ] );
+
+		$operation = PackageOperation::from_input( $action, $captured_request );
+		self::assertSame( $canonical_identifier, $operation->identifier );
+		if ( $reinstall ) {
+			$reinstall_operation = PackageOperation::update_from_saved_package( $operation, $package );
+			self::assertSame( $canonical_identifier, $reinstall_operation->identifier );
+		}
+	}
+
+	public function test_slashed_package_identifier_rejects_mismatched_or_slashed_nonce_before_lookup_or_mutation(): void {
+		$plugins = $this->createMock( PluginRepository::class );
+		$plugins->expects( self::never() )->method( 'booster_plugin_from_file' );
+		$themes = $this->createMock( ThemeRepository::class );
+		$themes->expects( self::never() )->method( 'booster_theme_from_stylesheet' );
+
+		$dashboard = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'post_package_operation' );
+
+		$providers  = new ProviderRegistry();
+		$controller = new PackageAdminController( plugins: $plugins, themes: $themes, providers: $providers );
+		$dispatcher = new Dispatcher(
+			$dashboard,
+			$providers,
+			new SecretsFile( null, array() ),
+			new ManagedPackageWebhookAuthorityResolver( $plugins, $themes ),
+			$controller,
+			$this->createStub( WordPressUpdaterLock::class )
+		);
+
+		$cases = array(
+			// Nonce minted against the still-slashed string must not verify the canonical target.
+			array( 'edit-plugin', 'file', "my-plugin/it\\'s-plugin.php", PackageAdminController::package_nonce_action( 'edit-plugin', "my-plugin/it\\'s-plugin.php" ) ),
+			// Nonce minted for another package must not verify the slashed apostrophe target.
+			array( 'unlink-plugin', 'file', "my-plugin/it\\'s-plugin.php", PackageAdminController::package_nonce_action( 'unlink-plugin', 'other/other.php' ) ),
+			array( 'edit-theme', 'stylesheet', "my-theme\\'s", PackageAdminController::package_nonce_action( 'edit-theme', "my-theme\\'s" ) ),
+		);
+
+		foreach ( $cases as [$action, $field, $submitted, $minted_for] ) {
+			$GLOBALS['ran_booster_test_nonce_checks'] = array();
+			$_SERVER['HTTP_HX_REQUEST']               = 'true';
+			$_POST['_wpnonce']                        = wp_create_nonce( $minted_for );
+			$_POST['ran_booster']                     = array(
+				'action' => $action,
+				$field   => $submitted,
+			);
+
+			$captured = null;
+			try {
+				NonceField::with_htmx_expired_responder(
+					static function ( string $message, ?string $region ) use ( &$captured ): never {
+						$captured = array( $message, $region );
+						throw new \RuntimeException( 'SLASHED_NONCE_REJECTED' );
+					},
+					static fn () => $dispatcher->dispatch_post_requests()
+				);
+				self::fail( 'A mismatched nonce for a slashed package identifier must fail cleanly.' );
+			} catch ( \RuntimeException $rejected ) {
+				self::assertSame( 'SLASHED_NONCE_REJECTED', $rejected->getMessage() );
+			}
+
+			self::assertSame(
+				array( 'Your session expired. Reload the page and try again.', 'ran-booster-package-mutation-error' ),
+				$captured
+			);
+			self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'] );
+		}
 	}
 
 	public function test_run_troubleshooting_refuses_get_and_missing_method_and_accepts_post(): void {

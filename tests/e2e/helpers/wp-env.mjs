@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 const HELPERS_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HELPERS_DIR, '../../..');
 
-const DEFAULT_ARTIFACTS_DIR = path.resolve(
+export const DEFAULT_ARTIFACTS_DIR = path.resolve(
 	REPO_ROOT,
 	process.env.RAN_E2E_ARTIFACTS_DIR || 'test-results'
 );
@@ -38,6 +38,121 @@ const REPO_STATE_HASH = crypto
 export const STATE_FILE = process.env.RAN_E2E_STATE_FILE
 	? path.resolve(process.env.RAN_E2E_STATE_FILE)
 	: path.join(os.tmpdir(), `ran-booster-e2e-state-${REPO_STATE_HASH}.json`);
+
+/**
+ * Resolve the canonical path by walking up to the nearest existing ancestor.
+ *
+ * @param {string} targetPath Path to canonicalize.
+ * @return {string} Canonicalized absolute path.
+ */
+function resolveCanonicalPath(targetPath) {
+	const resolved = path.resolve(targetPath);
+	const missingSegments = [];
+	let cursor = resolved;
+	for (;;) {
+		const stat = lstatIfExists(cursor);
+		if (stat) {
+			const realBase = fs.realpathSync(cursor);
+			return missingSegments.length > 0
+				? path.join(realBase, ...missingSegments.reverse())
+				: realBase;
+		}
+		const parent = path.dirname(cursor);
+		if (parent === cursor) {
+			return resolved;
+		}
+		missingSegments.push(path.basename(cursor));
+		cursor = parent;
+	}
+}
+
+function isSameOrWithin(candidate, container) {
+	const rel = path.relative(container, candidate);
+	return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/**
+ * Refuse state file paths that are symlinks, directories, or overlap Playwright's
+ * auto-cleaned output directory (directly or via symlinked ancestors).
+ *
+ * @param {string} [stateFilePath=STATE_FILE]        Candidate state file path.
+ * @param {string} [outputDir=DEFAULT_ARTIFACTS_DIR] Playwright output directory.
+ */
+export function assertSafeStateFilePath(
+	stateFilePath = STATE_FILE,
+	outputDir = DEFAULT_ARTIFACTS_DIR
+) {
+	const resolvedState = path.resolve(stateFilePath);
+	const existing = lstatIfExists(resolvedState);
+	if (existing && existing.isSymbolicLink()) {
+		throw new Error(
+			`Refusing symlinked E2E state file path: ${resolvedState}`
+		);
+	}
+	if (existing && existing.isDirectory()) {
+		throw new Error(
+			`Refusing directory as E2E state file path: ${resolvedState}`
+		);
+	}
+
+	const canonicalState = resolveCanonicalPath(resolvedState);
+	const forbiddenDirs = [
+		resolveCanonicalPath(outputDir),
+		resolveCanonicalPath(path.resolve(REPO_ROOT, 'test-results')),
+	];
+	for (const forbiddenDir of forbiddenDirs) {
+		if (isSameOrWithin(canonicalState, forbiddenDir)) {
+			throw new Error(
+				`Refusing E2E state file inside Playwright output directory (${forbiddenDir}): ${resolvedState}`
+			);
+		}
+	}
+}
+
+/**
+ * Atomically persist JSON to disk via an exclusive 0600 sibling temp file,
+ * fsync, and rename so interruptions never leave a truncated state file.
+ *
+ * @param {string} filePath Target JSON file path.
+ * @param {Object} data     Serializable JSON payload.
+ */
+export function writeJsonAtomic(filePath, data) {
+	const resolved = path.resolve(filePath);
+	const existing = lstatIfExists(resolved);
+	if (existing && existing.isSymbolicLink()) {
+		throw new Error(`Refusing atomic write to symlinked path: ${resolved}`);
+	}
+	const dir = path.dirname(resolved);
+	fs.mkdirSync(dir, { recursive: true });
+	const tmpPath = path.join(
+		dir,
+		`.${path.basename(resolved)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`
+	);
+	const payload = JSON.stringify(data, null, 2);
+	let fd = null;
+	try {
+		fd = fs.openSync(tmpPath, 'wx', 0o600);
+		fs.writeFileSync(fd, payload, 'utf8');
+		fs.fsyncSync(fd);
+		fs.closeSync(fd);
+		fd = null;
+		fs.renameSync(tmpPath, resolved);
+	} catch (error) {
+		if (fd !== null) {
+			try {
+				fs.closeSync(fd);
+			} catch {
+				// Best-effort close on failure.
+			}
+		}
+		try {
+			fs.unlinkSync(tmpPath);
+		} catch {
+			// Best-effort temp cleanup without disturbing existing target file.
+		}
+		throw error;
+	}
+}
 
 const DISPOSABLE_MARKER = '.ran-booster-disposable-test-site';
 const DISPOSABLE_MARKER_CONTENT = 'RAN Booster disposable test site';
@@ -301,6 +416,7 @@ export async function killProcessGroup(pid, port = 0) {
  * @return {Promise<Object>} Persisted non-sensitive runtime state.
  */
 export async function bootstrapE2eEnvironment() {
+	assertSafeStateFilePath(STATE_FILE, DEFAULT_ARTIFACTS_DIR);
 	const startedAt = Date.now();
 	fs.mkdirSync(DEFAULT_ARTIFACTS_DIR, { recursive: true });
 
@@ -494,23 +610,15 @@ export async function bootstrapE2eEnvironment() {
 			);
 			existingRestore = snapshotExistingSiteState(wpPath, scratchDir);
 			// Persist recovery metadata outside Playwright's test-results/ BEFORE mutating wp-config.php or mu-plugins.
-			fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
-			fs.writeFileSync(
-				STATE_FILE,
-				JSON.stringify(
-					{
-						mode,
-						baseUrl,
-						wpPath,
-						scratchDir,
-						existingRestore,
-						processes,
-					},
-					null,
-					2
-				),
-				'utf8'
-			);
+			assertSafeStateFilePath(STATE_FILE, DEFAULT_ARTIFACTS_DIR);
+			writeJsonAtomic(STATE_FILE, {
+				mode,
+				baseUrl,
+				wpPath,
+				scratchDir,
+				existingRestore,
+				processes,
+			});
 			const muDir = path.join(wpPath, 'wp-content/mu-plugins');
 			fs.mkdirSync(muDir, { recursive: true });
 			fs.copyFileSync(
@@ -552,8 +660,8 @@ export async function bootstrapE2eEnvironment() {
 			processes,
 			timings,
 		};
-		fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
-		fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), 'utf8');
+		assertSafeStateFilePath(STATE_FILE, DEFAULT_ARTIFACTS_DIR);
+		writeJsonAtomic(STATE_FILE, state);
 		return state;
 	} catch (error) {
 		const cleanupErrors = [];

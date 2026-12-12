@@ -39,21 +39,29 @@ export const STATE_FILE = process.env.RAN_E2E_STATE_FILE
 	? path.resolve(process.env.RAN_E2E_STATE_FILE)
 	: path.join(os.tmpdir(), `ran-booster-e2e-state-${REPO_STATE_HASH}.json`);
 
+function realpathNative(targetPath, fsOps = fs) {
+	if (typeof fsOps.realpathSync?.native === 'function') {
+		return fsOps.realpathSync.native(targetPath);
+	}
+	return fsOps.realpathSync(targetPath);
+}
+
 /**
  * Resolve the canonical path by walking up to the nearest existing ancestor
  * using realpathSync.native so on-disk casing is preserved on macOS/Windows.
  *
  * @param {string} targetPath Path to canonicalize.
+ * @param {Object} [fsOps=fs] Filesystem operations implementation.
  * @return {string} Canonicalized absolute path.
  */
-function resolveCanonicalPath(targetPath) {
+function resolveCanonicalPath(targetPath, fsOps = fs) {
 	const resolved = path.resolve(targetPath);
 	const missingSegments = [];
 	let cursor = resolved;
 	for (;;) {
-		const stat = lstatIfExists(cursor);
+		const stat = lstatIfExists(cursor, fsOps);
 		if (stat) {
-			const realBase = fs.realpathSync.native(cursor);
+			const realBase = realpathNative(cursor, fsOps);
 			return missingSegments.length > 0
 				? path.join(realBase, ...missingSegments.reverse())
 				: realBase;
@@ -469,26 +477,33 @@ const MAX_MYSQL_SOCKET_PATH_LENGTH = 96;
 const SCRATCH_ROOT_HINT =
 	'Set RAN_E2E_SCRATCH_ROOT to a short, private 0700 directory outside temporary and VCS directories.';
 
-function isDarwinSystemRootSymlink(cursor) {
-	if (
-		process.platform !== 'darwin' ||
-		(cursor !== '/tmp' && cursor !== '/var')
-	) {
+function isDarwinSystemRootSymlink(
+	cursor,
+	{ platform = process.platform, fsOps = fs } = {}
+) {
+	if (platform !== 'darwin' || (cursor !== '/tmp' && cursor !== '/var')) {
 		return false;
 	}
 	try {
-		return fs.realpathSync.native(cursor) === `/private${cursor}`;
+		return realpathNative(cursor, fsOps) === `/private${cursor}`;
 	} catch {
 		return false;
 	}
 }
 
-function assertNoSymlinkInScratchPath(resolvedPath, label) {
+function assertNoSymlinkInScratchPath(
+	resolvedPath,
+	label,
+	{ platform = process.platform, fsOps = fs } = {}
+) {
 	let cursor = resolvedPath;
 	for (;;) {
-		const stat = lstatIfExists(cursor);
+		const stat = lstatIfExists(cursor, fsOps);
 		if (stat) {
-			if (stat.isSymbolicLink() && !isDarwinSystemRootSymlink(cursor)) {
+			if (
+				stat.isSymbolicLink() &&
+				!isDarwinSystemRootSymlink(cursor, { platform, fsOps })
+			) {
 				throw new Error(
 					`Refusing symlinked ${label}: ${cursor}. ${SCRATCH_ROOT_HINT}`
 				);
@@ -550,17 +565,24 @@ function isGroupOrWorldWritable(mode) {
 	return isGroupWritable(mode) || isWorldWritable(mode);
 }
 
-function isTrustedHostGroupBoundary(dirPath, stat) {
+function isTrustedHostGroupBoundary(
+	dirPath,
+	stat,
+	{ fsOps = fs, processIdentity = null } = {}
+) {
+	const geteuid = processIdentity?.geteuid ?? process.geteuid;
+	const getegid = processIdentity?.getegid ?? process.getegid;
+	const getgroups = processIdentity?.getgroups ?? process.getgroups;
 	if (
-		typeof process.geteuid !== 'function' ||
-		typeof process.getegid !== 'function' ||
-		typeof process.getgroups !== 'function'
+		typeof geteuid !== 'function' ||
+		typeof getegid !== 'function' ||
+		typeof getgroups !== 'function'
 	) {
 		return false;
 	}
-	const effectiveUid = process.geteuid();
-	const effectiveGid = process.getegid();
-	const processGroups = process.getgroups();
+	const effectiveUid = geteuid();
+	const effectiveGid = getegid();
+	const processGroups = getgroups();
 	if (
 		effectiveUid === stat.uid ||
 		effectiveGid === stat.gid ||
@@ -569,7 +591,8 @@ function isTrustedHostGroupBoundary(dirPath, stat) {
 		return false;
 	}
 	try {
-		fs.accessSync(dirPath, fs.constants.W_OK);
+		const wOk = fsOps.constants?.W_OK ?? fs.constants.W_OK;
+		fsOps.accessSync(dirPath, wOk);
 		return false;
 	} catch {
 		return true;
@@ -578,20 +601,32 @@ function isTrustedHostGroupBoundary(dirPath, stat) {
 
 function validateScratchAncestorChain(
 	resolvedTarget,
-	{ existing, currentUid, label }
+	{
+		existing,
+		currentUid,
+		label,
+		platform = process.platform,
+		fsOps = fs,
+		processIdentity = null,
+	}
 ) {
 	let cursor = path.dirname(resolvedTarget);
 	let nearestParent = null;
 
 	for (;;) {
-		const stat = lstatIfExists(cursor);
+		const stat = lstatIfExists(cursor, fsOps);
 		if (stat) {
-			if (stat.isSymbolicLink() && !isDarwinSystemRootSymlink(cursor)) {
+			if (
+				stat.isSymbolicLink() &&
+				!isDarwinSystemRootSymlink(cursor, { platform, fsOps })
+			) {
 				throw new Error(
 					`Refusing ${label} inside symlinked ancestor: ${cursor}. ${SCRATCH_ROOT_HINT}`
 				);
 			}
-			const dirStat = stat.isSymbolicLink() ? fs.statSync(cursor) : stat;
+			const dirStat = stat.isSymbolicLink()
+				? fsOps.statSync(cursor)
+				: stat;
 			if (!dirStat.isDirectory()) {
 				throw new Error(
 					`Refusing ${label} with non-directory ancestor: ${cursor}. ${SCRATCH_ROOT_HINT}`
@@ -619,7 +654,10 @@ function validateScratchAncestorChain(
 				);
 			} else if (
 				isGroupWritable(dirStat.mode) &&
-				!isTrustedHostGroupBoundary(cursor, dirStat)
+				!isTrustedHostGroupBoundary(cursor, dirStat, {
+					fsOps,
+					processIdentity,
+				})
 			) {
 				throw new Error(
 					`Refusing ${label} with unsafe group-writable ancestor (${modeOctalString(dirStat.mode)}): ${cursor}. ${SCRATCH_ROOT_HINT}`
@@ -648,23 +686,33 @@ function validateScratchAncestorChain(
  * existing dirs, realpath containment, non-tmp/non-VCS boundaries, and Unix
  * socket UTF-8 byte-length ceiling.
  *
- * @param {string} candidatePath        Candidate scratch parent path.
- * @param {Object} options              Validation bounds.
- * @param {string} options.containerDir Expected containing parent directory.
- * @param {string} options.tmpDir       OS temporary directory to exclude.
- * @param {string} options.label        Human-readable label for errors.
+ * @param {string}      candidatePath             Candidate scratch parent path.
+ * @param {Object}      options                   Validation bounds.
+ * @param {string}      options.containerDir      Expected containing parent directory.
+ * @param {string}      options.tmpDir            OS temporary directory to exclude.
+ * @param {string}      options.label             Human-readable label for errors.
+ * @param {string}      [options.platform]        Platform override for tests.
+ * @param {Object}      [options.fsOps]           Filesystem implementation override for tests.
+ * @param {Object|null} [options.processIdentity] UID/GID/groups override for tests.
  * @return {string} Canonical validated scratch parent directory.
  */
 function prepareValidatedScratchDir(
 	candidatePath,
-	{ containerDir, tmpDir, label }
+	{
+		containerDir,
+		tmpDir,
+		label,
+		platform = process.platform,
+		fsOps = fs,
+		processIdentity = null,
+	}
 ) {
 	const resolved = path.resolve(candidatePath);
-	assertNoSymlinkInScratchPath(resolved, label);
+	assertNoSymlinkInScratchPath(resolved, label, { platform, fsOps });
 
-	const existing = lstatIfExists(resolved);
-	const currentUid =
-		typeof process.getuid === 'function' ? process.getuid() : null;
+	const existing = lstatIfExists(resolved, fsOps);
+	const getuid = processIdentity?.getuid ?? process.getuid;
+	const currentUid = typeof getuid === 'function' ? getuid() : null;
 
 	if (existing) {
 		if (existing.isSymbolicLink()) {
@@ -689,26 +737,36 @@ function prepareValidatedScratchDir(
 		}
 	}
 
-	validateScratchAncestorChain(resolved, { existing, currentUid, label });
+	validateScratchAncestorChain(resolved, {
+		existing,
+		currentUid,
+		label,
+		platform,
+		fsOps,
+		processIdentity,
+	});
 
-	const canonicalContainer = resolveCanonicalPath(containerDir);
-	const canonicalCandidate = resolveCanonicalPath(resolved);
+	const caseInsensitive = platform === 'darwin' || platform === 'win32';
+	const canonicalContainer = resolveCanonicalPath(containerDir, fsOps);
+	const canonicalCandidate = resolveCanonicalPath(resolved, fsOps);
 	if (
 		canonicalCandidate === canonicalContainer ||
-		!isSameOrWithin(canonicalCandidate, canonicalContainer)
+		!isSameOrWithin(canonicalCandidate, canonicalContainer, {
+			caseInsensitive,
+		})
 	) {
 		throw new Error(
 			`Refusing ${label} escaping expected parent (${canonicalContainer}): ${resolved}. ${SCRATCH_ROOT_HINT}`
 		);
 	}
 
-	const canonicalTmp = resolveCanonicalPath(tmpDir);
-	if (isSameOrWithin(canonicalCandidate, canonicalTmp)) {
+	const canonicalTmp = resolveCanonicalPath(tmpDir, fsOps);
+	if (isSameOrWithin(canonicalCandidate, canonicalTmp, { caseInsensitive })) {
 		throw new Error(
 			`Refusing ${label} inside temporary directory (${canonicalTmp}): ${resolved}. ${SCRATCH_ROOT_HINT}`
 		);
 	}
-	if (hasVcsAncestor(canonicalCandidate)) {
+	if (hasVcsAncestor(canonicalCandidate, fsOps)) {
 		throw new Error(
 			`Refusing ${label} inside VCS working tree: ${resolved}. ${SCRATCH_ROOT_HINT}`
 		);
@@ -723,14 +781,17 @@ function prepareValidatedScratchDir(
 
 	if (!existing) {
 		try {
-			fs.mkdirSync(canonicalCandidate, { recursive: true, mode: 0o700 });
+			fsOps.mkdirSync(canonicalCandidate, {
+				recursive: true,
+				mode: 0o700,
+			});
 		} catch (error) {
 			throw new Error(
 				`Unable to create ${label} (${canonicalCandidate}): ${error.message}. ${SCRATCH_ROOT_HINT}`,
 				{ cause: error }
 			);
 		}
-		const created = lstatIfExists(canonicalCandidate);
+		const created = lstatIfExists(canonicalCandidate, fsOps);
 		if (!created || created.isSymbolicLink() || !created.isDirectory()) {
 			throw new Error(
 				`Refusing non-directory or symlinked ${label} after creation: ${canonicalCandidate}. ${SCRATCH_ROOT_HINT}`
@@ -742,7 +803,7 @@ function prepareValidatedScratchDir(
 			);
 		}
 		try {
-			fs.chmodSync(canonicalCandidate, 0o700);
+			fsOps.chmodSync(canonicalCandidate, 0o700);
 		} catch (error) {
 			throw new Error(
 				`Unable to secure permissions on ${label} (${canonicalCandidate}): ${error.message}. ${SCRATCH_ROOT_HINT}`,
@@ -751,7 +812,7 @@ function prepareValidatedScratchDir(
 		}
 	}
 
-	const verifiedStat = lstatIfExists(canonicalCandidate);
+	const verifiedStat = lstatIfExists(canonicalCandidate, fsOps);
 	if (
 		!verifiedStat ||
 		verifiedStat.isSymbolicLink() ||
@@ -766,22 +827,19 @@ function prepareValidatedScratchDir(
 			`Refusing ${label} with unsafe final permissions (${permissionBits(verifiedStat.mode).toString(8)}): ${canonicalCandidate}. ${SCRATCH_ROOT_HINT}`
 		);
 	}
-	const realCandidate = fs.realpathSync.native(canonicalCandidate);
+	const realCandidate = realpathNative(canonicalCandidate, fsOps);
 	if (
 		realCandidate !== canonicalCandidate ||
-		!isSameOrWithin(realCandidate, canonicalContainer)
+		!isSameOrWithin(realCandidate, canonicalContainer, { caseInsensitive })
 	) {
 		throw new Error(
 			`Refusing ${label} whose realpath escaped expected parent (${canonicalContainer}): ${realCandidate}. ${SCRATCH_ROOT_HINT}`
 		);
 	}
+	const constants = fsOps.constants ?? fs.constants;
 	try {
-		for (const mode of [
-			fs.constants.R_OK,
-			fs.constants.W_OK,
-			fs.constants.X_OK,
-		]) {
-			fs.accessSync(realCandidate, mode);
+		for (const mode of [constants.R_OK, constants.W_OK, constants.X_OK]) {
+			fsOps.accessSync(realCandidate, mode);
 		}
 	} catch (error) {
 		throw new Error(
@@ -802,10 +860,13 @@ function prepareValidatedScratchDir(
  * Rejects invalid defaults early instead of silently falling back to a
  * temporary directory.
  *
- * @param {Object} [options]              Optional overrides for testing.
- * @param {string} [options.homeDir]      Candidate user home directory.
- * @param {string} [options.tmpDir]       OS temporary directory.
- * @param {string} [options.explicitRoot] Explicit scratch root override.
+ * @param {Object}      [options]                 Optional overrides for testing.
+ * @param {string}      [options.homeDir]         Candidate user home directory.
+ * @param {string}      [options.tmpDir]          OS temporary directory.
+ * @param {string}      [options.explicitRoot]    Explicit scratch root override.
+ * @param {Object}      [options.fsOps]           Filesystem implementation override.
+ * @param {string}      [options.platform]        Platform override.
+ * @param {Object|null} [options.processIdentity] UID/GID/groups override.
  * @return {string} Writable parent directory for mkdtempSync.
  */
 export function resolveScratchParentDir({
@@ -814,6 +875,9 @@ export function resolveScratchParentDir({
 	explicitRoot = process.env.RAN_E2E_SCRATCH_ROOT ||
 		process.env.RAN_E2E_SCRATCH_DIR ||
 		'',
+	fsOps = fs,
+	platform = process.platform,
+	processIdentity = null,
 } = {}) {
 	if (explicitRoot) {
 		const resolvedExplicit = path.resolve(explicitRoot);
@@ -821,6 +885,9 @@ export function resolveScratchParentDir({
 			containerDir: path.dirname(resolvedExplicit),
 			tmpDir,
 			label: 'explicit E2E scratch root',
+			platform,
+			fsOps,
+			processIdentity,
 		});
 	}
 
@@ -831,19 +898,22 @@ export function resolveScratchParentDir({
 	}
 
 	const resolvedHome = path.resolve(homeDir);
-	const homeStat = lstatIfExists(resolvedHome);
+	const homeStat = lstatIfExists(resolvedHome, fsOps);
 	if (!homeStat) {
 		throw new Error(
 			`Refusing default E2E scratch directory (~/.ran-e2e): home directory does not exist (${resolvedHome}). ${SCRATCH_ROOT_HINT}`
 		);
 	}
-	if (homeStat.isSymbolicLink() && !isDarwinSystemRootSymlink(resolvedHome)) {
+	if (
+		homeStat.isSymbolicLink() &&
+		!isDarwinSystemRootSymlink(resolvedHome, { platform, fsOps })
+	) {
 		throw new Error(
 			`Refusing symlinked home directory for default E2E scratch directory: ${resolvedHome}. ${SCRATCH_ROOT_HINT}`
 		);
 	}
 	const resolvedHomeStat = homeStat.isSymbolicLink()
-		? fs.statSync(resolvedHome)
+		? fsOps.statSync(resolvedHome)
 		: homeStat;
 	if (!resolvedHomeStat.isDirectory()) {
 		throw new Error(
@@ -851,22 +921,28 @@ export function resolveScratchParentDir({
 		);
 	}
 
-	assertNoSymlinkInScratchPath(resolvedHome, 'home directory');
-	const canonicalHome = fs.realpathSync.native(resolvedHome);
+	assertNoSymlinkInScratchPath(resolvedHome, 'home directory', {
+		platform,
+		fsOps,
+	});
+	const canonicalHome = realpathNative(resolvedHome, fsOps);
 	const candidate = path.join(canonicalHome, '.ran-e2e');
 
 	return prepareValidatedScratchDir(candidate, {
 		containerDir: canonicalHome,
 		tmpDir,
 		label: 'default E2E scratch directory',
+		platform,
+		fsOps,
+		processIdentity,
 	});
 }
 
-function hasVcsAncestor(dirPath) {
+function hasVcsAncestor(dirPath, fsOps = fs) {
 	let cursor = path.resolve(dirPath);
 	for (;;) {
 		for (const marker of ['.git', '.hg', '.svn']) {
-			if (lstatIfExists(path.join(cursor, marker))) {
+			if (lstatIfExists(path.join(cursor, marker), fsOps)) {
 				return true;
 			}
 		}
@@ -1484,11 +1560,11 @@ function verifyExistingDisposableSite(
 	);
 }
 
-function lstatIfExists(filePath) {
+function lstatIfExists(filePath, fsOps = fs) {
 	try {
-		return fs.lstatSync(filePath);
+		return fsOps.lstatSync(filePath);
 	} catch (error) {
-		if (error && error.code === 'ENOENT') {
+		if (error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) {
 			return null;
 		}
 		throw error;

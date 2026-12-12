@@ -409,26 +409,23 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 			'false'
 		);
 
-		// Select the newer 2.0.0 release from the Release picker when offered.
+		// Wait for the 2.0.0 release option to populate in the Release picker before selecting it.
 		const releaseSelect = page.getByLabel('Release', { exact: true });
 		await expect(releaseSelect).toBeVisible();
-		const options = await releaseSelect
-			.locator('option')
-			.evaluateAll((nodes) =>
-				nodes.map((node) => ({
-					value: node.value,
-					label: node.textContent || '',
-				}))
-			);
-		const upgradeOption = options.find((opt) =>
-			opt.label.includes('2.0.0')
-		);
-		expect(
+		const upgradeOption = releaseSelect
+			.locator('option', { hasText: '2.0.0' })
+			.first();
+		await expect(
 			upgradeOption,
-			'Expected 2.0.0 release option in Release picker.'
-		).toBeDefined();
-		await releaseSelect.selectOption(upgradeOption.value);
-		await expect(releaseSelect).toHaveValue(upgradeOption.value);
+			'Expected 2.0.0 release option to populate in Release picker.'
+		).toBeAttached({ timeout: 15_000 });
+		await expect(
+			upgradeOption,
+			'Expected non-empty value on 2.0.0 release option.'
+		).toHaveAttribute('value', /.+/, { timeout: 15_000 });
+		const upgradeOptionValue = await upgradeOption.getAttribute('value');
+		await releaseSelect.selectOption(upgradeOptionValue);
+		await expect(releaseSelect).toHaveValue(upgradeOptionValue);
 		await expect(useReleasesButton).toHaveAttribute(
 			'aria-disabled',
 			'false'

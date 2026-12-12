@@ -4,18 +4,24 @@
  * Verifies:
  * - Human click-path navigation (WP admin sidebar -> Booster Settings).
  * - General Settings enhanced @wordpress/ui switch renders as a single switch
- *   in the accessibility tree (zero double-switch regression), meets WCAG 2.2
- *   AA minimum target size, toggles via keyboard (Space), persists across
- *   reload, and matches durable WP-CLI readback.
+ *   in the accessibility tree (zero double-switch regression), exposes both
+ *   its compact visual track and >= 24x24 CSS px ::before interactive hit
+ *   target, toggles via keyboard (Space), persists across reload, and matches
+ *   durable WP-CLI readback.
  * - Numeric settings client-side validation error state + scoped Axe scan.
- * - Secure Storage status card live automatic provisioning under php -S,
- *   orphaned-key storage-reset validation path (invalid phrase -> aria-invalid
- *   + focus + error message -> clears on edit -> exact RESET STORAGE phrase
- *   completes reset) without ever printing or journaling secrets or raw paths.
+ * - Secure Storage status card live automatic provisioning under php -S
+ *   (strictly gated to a fresh harness-owned self-bootstrapped site with zero
+ *   pre-existing credential storage/keys), orphaned-key storage-reset
+ *   validation path (invalid phrase -> aria-invalid + focus + error message ->
+ *   clears on edit -> exact RESET STORAGE phrase completes reset) without
+ *   ever printing or journaling secrets or raw paths.
  * - forcedColors: 'active' + reducedMotion: 'reduce', desktop & mobile zero
- *   horizontal overflow, zero console/page/PHP errors, zero blocked outbound.
+ *   horizontal overflow, zero console/page/PHP errors, zero blocked outbound
+ *   WordPress HTTP API calls intercepted by the MU stub.
  * - Strict javaScriptEnabled: false PRG write (@nojs-smoke @nojs) toggling and
- *   saving a General Settings switch via native Save setting button.
+ *   saving a General Settings switch via native Save setting button (snapshots
+ *   and restores only the general preference option; never mutates keys or
+ *   storage directories).
  */
 
 import { expect, test } from '@playwright/test';
@@ -38,12 +44,88 @@ import {
 	trackBrowserErrors,
 	wpEval,
 } from '../helpers/session.mjs';
-import { readRuntimeState } from '../helpers/wp-env.mjs';
+import { isHarnessOwnedSite, readRuntimeState } from '../helpers/wp-env.mjs';
 
 const RESET_PHRASE = 'RESET STORAGE';
 
-function snapshotSettingsState() {
-	const runtime = readRuntimeState();
+function snapshotGeneralSettingsPreference() {
+	const snapshot = JSON.parse(
+		wpEval(`
+			$sentinel = '__ran_e2e_option_absent__';
+			$prior    = get_option( 'ran_booster_general_settings', $sentinel );
+			delete_option( 'ran_booster_general_settings' );
+			echo wp_json_encode( array(
+				'exists' => $prior !== $sentinel,
+				'value'  => $prior !== $sentinel ? $prior : null,
+			) );
+		`)
+	);
+	return snapshot;
+}
+
+function restoreGeneralSettingsPreference(snapshot) {
+	wpEval(
+		`
+		$prior = json_decode( (string) getenv( 'E2E_J04_PRIOR_PREFS' ), true );
+		if ( is_array( $prior ) && ! empty( $prior['exists'] ) ) {
+			update_option( 'ran_booster_general_settings', $prior['value'], false );
+		} else {
+			delete_option( 'ran_booster_general_settings' );
+		}
+		`,
+		{
+			E2E_J04_PRIOR_PREFS: JSON.stringify(
+				snapshot || { exists: false, value: null }
+			),
+		}
+	);
+}
+
+function prepareCleanHarnessStorage(runtime) {
+	if (!isHarnessOwnedSite(runtime)) {
+		throw new Error(
+			'Refusing destructive Secure Storage mutation outside a fresh harness-owned self-bootstrapped site.'
+		);
+	}
+
+	const preState = JSON.parse(
+		wpEval(
+			`
+			$site_root    = realpath( ABSPATH );
+			$scratch_root = realpath( (string) getenv( 'E2E_J04_SCRATCH_DIR' ) );
+			$marker       = false !== $site_root ? $site_root . '/.ran-booster-disposable-test-site' : '';
+			if ( false === $site_root || false === $scratch_root
+				|| ! str_starts_with( $site_root, $scratch_root . DIRECTORY_SEPARATOR )
+				|| '' === $marker || ! is_file( $marker ) || is_link( $marker )
+				|| 'RAN Booster disposable test site' !== trim( (string) file_get_contents( $marker ) ) ) {
+				throw new RuntimeException( 'Refusing Secure Storage setup outside a verified harness-owned site.' );
+			}
+			if ( defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ) || defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' ) ) {
+				throw new RuntimeException( 'Refusing Secure Storage setup: encrypted secrets path constant is already configured.' );
+			}
+			if ( false !== get_option( 'ran_booster_secrets_key_v1', false )
+				|| null !== ( new RAN\\Secrets\\SiteKeyStore() )->load( false ) ) {
+				throw new RuntimeException( 'Refusing Secure Storage setup: pre-existing encryption key detected.' );
+			}
+			$base = dirname( $site_root ) . '/.ran-booster';
+			$base_existed = is_dir( $base ) && ! is_link( $base );
+			$pre_entries  = array();
+			if ( $base_existed ) {
+				foreach ( scandir( $base ) ?: array() as $entry ) {
+					if ( '.' !== $entry && '..' !== $entry ) {
+						$pre_entries[] = $entry;
+					}
+				}
+			}
+			echo wp_json_encode( array(
+				'baseExisted'        => $base_existed,
+				'preExistingEntries' => $pre_entries,
+			) );
+			`,
+			{ E2E_J04_SCRATCH_DIR: runtime.scratchDir }
+		)
+	);
+
 	const wpConfigPath = path.join(runtime.wpPath, 'wp-config.php');
 	const wpConfigBackup = path.join(
 		runtime.scratchDir,
@@ -51,71 +133,118 @@ function snapshotSettingsState() {
 	);
 	fs.copyFileSync(wpConfigPath, wpConfigBackup);
 
-	wpEval(`
-		delete_option( 'ran_booster_general_settings' );
-		delete_option( 'ran_booster_secrets_key_v1' );
-	`);
-
-	return { wpConfigPath, wpConfigBackup };
+	return {
+		wpConfigPath,
+		wpConfigBackup,
+		scratchDir: runtime.scratchDir,
+		baseExisted: Boolean(preState.baseExisted),
+		preExistingEntries: Array.isArray(preState.preExistingEntries)
+			? preState.preExistingEntries
+			: [],
+	};
 }
 
-function restoreSettingsState(snapshot) {
-	// Remove any Booster-managed automatic storage leaf created during J04 without logging paths.
-	wpEval(`
-		$site_root = realpath( ABSPATH );
-		$marker    = false !== $site_root ? $site_root . '/.ran-booster-disposable-test-site' : '';
-		if ( false === $site_root || '' === $marker || ! is_file( $marker ) || is_link( $marker )
+function restoreHarnessStorage(snapshot) {
+	if (!snapshot) {
+		return;
+	}
+
+	// Remove ONLY a storage leaf proven to have been created during J04 inside this run's owned scratchDir.
+	wpEval(
+		`
+		$site_root    = realpath( ABSPATH );
+		$scratch_root = realpath( (string) getenv( 'E2E_J04_SCRATCH_DIR' ) );
+		$marker       = false !== $site_root ? $site_root . '/.ran-booster-disposable-test-site' : '';
+		if ( false === $site_root || false === $scratch_root
+			|| ! str_starts_with( $site_root, $scratch_root . DIRECTORY_SEPARATOR )
+			|| '' === $marker || ! is_file( $marker ) || is_link( $marker )
 			|| 'RAN Booster disposable test site' !== trim( (string) file_get_contents( $marker ) ) ) {
-			throw new RuntimeException( 'Refusing to clean settings state outside a verified disposable site.' );
+			throw new RuntimeException( 'Refusing to clean Secure Storage state outside a verified harness-owned site.' );
 		}
-		delete_option( 'ran_booster_general_settings' );
 		delete_option( 'ran_booster_secrets_key_v1' );
-		$configured = defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' )
+		$pre_entries  = json_decode( (string) getenv( 'E2E_J04_PRE_ENTRIES' ), true );
+		$pre_entries  = is_array( $pre_entries ) ? $pre_entries : array();
+		$base_existed = '1' === (string) getenv( 'E2E_J04_BASE_EXISTED' );
+		$configured   = defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' )
 			? constant( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' )
 			: ( defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' )
 				? rtrim( (string) constant( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ), '/' ) . '/ran-booster-store.json'
 				: '' );
 		if ( is_string( $configured ) && '' !== $configured ) {
-			$leaf = dirname( $configured );
-			$base = dirname( $leaf );
-			$parent = dirname( $site_root );
+			$leaf      = dirname( $configured );
+			$leaf_name = basename( $leaf );
+			$base      = dirname( $leaf );
+			$parent    = dirname( $site_root );
 			$real_leaf = realpath( $leaf );
 			if ( false !== $real_leaf && '.ran-booster' === basename( $base )
 				&& $base === $parent . '/.ran-booster'
 				&& str_starts_with( $real_leaf, $base . DIRECTORY_SEPARATOR )
-				&& ! is_link( $leaf ) ) {
+				&& str_starts_with( $real_leaf, $scratch_root . DIRECTORY_SEPARATOR )
+				&& ! is_link( $leaf )
+				&& ! in_array( $leaf_name, $pre_entries, true ) ) {
 				foreach ( glob( $real_leaf . '/{,.}[!.,!..]*', GLOB_BRACE ) ?: array() as $entry ) {
 					if ( is_file( $entry ) || is_link( $entry ) ) {
 						unlink( $entry );
 					}
 				}
 				rmdir( $real_leaf );
+				if ( ! $base_existed && is_dir( $base ) && ! is_link( $base ) ) {
+					$remaining = array_diff( scandir( $base ) ?: array(), array( '.', '..' ) );
+					if ( array() === $remaining ) {
+						rmdir( $base );
+					}
+				}
 			}
 		}
-	`);
+		`,
+		{
+			E2E_J04_SCRATCH_DIR: snapshot.scratchDir,
+			E2E_J04_BASE_EXISTED: snapshot.baseExisted ? '1' : '0',
+			E2E_J04_PRE_ENTRIES: JSON.stringify(snapshot.preExistingEntries),
+		}
+	);
 
-	if (snapshot && fs.existsSync(snapshot.wpConfigBackup)) {
+	if (fs.existsSync(snapshot.wpConfigBackup)) {
 		fs.copyFileSync(snapshot.wpConfigBackup, snapshot.wpConfigPath);
 		fs.rmSync(snapshot.wpConfigBackup, { force: true });
 	}
 }
 
 test.describe('J04: General Settings & Secure Storage', () => {
-	let snapshot = null;
+	let prefSnapshot = null;
+	let storageSnapshot = null;
 
 	test.beforeEach(() => {
-		resetE2eLogs();
-		snapshot = snapshotSettingsState();
+		prefSnapshot = null;
+		storageSnapshot = null;
 	});
 
 	test.afterEach(() => {
-		restoreSettingsState(snapshot);
-		snapshot = null;
+		try {
+			if (storageSnapshot) {
+				restoreHarnessStorage(storageSnapshot);
+			}
+		} finally {
+			storageSnapshot = null;
+			if (prefSnapshot) {
+				restoreGeneralSettingsPreference(prefSnapshot);
+				prefSnapshot = null;
+			}
+		}
 	});
 
 	test('verifies single @wordpress/ui switch keyboard persistence, numeric validation, and Secure Storage reset validation @smoke', async ({
 		page,
 	}) => {
+		const runtime = readRuntimeState();
+		test.skip(
+			!isHarnessOwnedSite(runtime),
+			'J04 Secure Storage provisioning and reset requires a fresh harness-owned self-bootstrapped site; refusing to mutate credential storage on an existing site.'
+		);
+		resetE2eLogs();
+		storageSnapshot = prepareCleanHarnessStorage(runtime);
+		prefSnapshot = snapshotGeneralSettingsPreference();
+
 		const errors = trackBrowserErrors(page);
 		const phpLogOffset = capturePhpLogOffset();
 		await page.setViewportSize(VIEWPORTS.desktop);
@@ -154,11 +283,27 @@ test.describe('J04: General Settings & Secure Storage', () => {
 		});
 		await expect(emailSwitch).toHaveCount(1);
 		await expect(emailSwitch).toBeVisible();
+		// @wordpress/ui renders a compact visual switch track (>= 24x14 CSS px)
+		// whose ::before pseudo-element expands the interactive hit area to >= 24x24 CSS px.
 		await expect(async () => {
-			const switchBox = await emailSwitch.boundingBox();
-			expect(switchBox).not.toBeNull();
-			expect(switchBox.width).toBeGreaterThanOrEqual(24);
-			expect(switchBox.height).toBeGreaterThanOrEqual(14);
+			const switchMetrics = await emailSwitch.evaluate((node) => {
+				const rect = node.getBoundingClientRect();
+				const hitStyle = window.getComputedStyle(node, '::before');
+				const hitWidth =
+					Number.parseFloat(hitStyle.width) || rect.width;
+				const hitHeight =
+					Number.parseFloat(hitStyle.height) || rect.height;
+				return {
+					trackWidth: rect.width,
+					trackHeight: rect.height,
+					hitWidth,
+					hitHeight,
+				};
+			});
+			expect(switchMetrics.trackWidth).toBeGreaterThanOrEqual(24);
+			expect(switchMetrics.trackHeight).toBeGreaterThanOrEqual(14);
+			expect(switchMetrics.hitWidth).toBeGreaterThanOrEqual(24);
+			expect(switchMetrics.hitHeight).toBeGreaterThanOrEqual(24);
 		}).toPass();
 		await expect(emailSwitch).toHaveAttribute('aria-checked', 'true');
 
@@ -349,6 +494,9 @@ test.describe('J04: General Settings & Secure Storage', () => {
 	test('saves a General Settings switch via native PRG form without JavaScript @nojs-smoke @nojs', async ({
 		page,
 	}) => {
+		resetE2eLogs();
+		prefSnapshot = snapshotGeneralSettingsPreference();
+
 		const errors = trackBrowserErrors(page);
 		const phpLogOffset = capturePhpLogOffset();
 		await page.setViewportSize(VIEWPORTS.desktop);

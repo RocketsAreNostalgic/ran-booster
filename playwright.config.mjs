@@ -49,6 +49,7 @@ export default defineConfig({
 		{
 			name: 'chromium-smoke',
 			grep: /@smoke/,
+			grepInvert: /@nojs/,
 			use: {
 				...devices['Desktop Chrome'],
 				viewport: { width: 1280, height: 800 },
@@ -66,6 +67,7 @@ export default defineConfig({
 		},
 		{
 			name: 'chromium-full',
+			grepInvert: /@nojs/,
 			use: {
 				...devices['Desktop Chrome'],
 				viewport: { width: 1280, height: 800 },

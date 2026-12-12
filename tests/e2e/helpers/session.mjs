@@ -177,8 +177,9 @@ export function readE2eLogs() {
 }
 
 /**
- * Assert that the fail-closed HTTP interceptor actually ran during the journey
- * (heartbeat > 0 and journal files exist) and zero outbound calls were blocked.
+ * Assert that the fail-closed WordPress HTTP API interceptor MU-plugin
+ * (e2e-http-intercept.php) actually ran during the journey (heartbeat > 0 and
+ * journal files exist) and blocked zero outbound WordPress HTTP API calls.
  *
  * @return {{ stub: Object[], intercept: Object[], blockedOutbound: Object[], mail: Object[], heartbeatCount: number }} Verified E2E network and mail journals.
  */
@@ -190,7 +191,7 @@ export function assertZeroBlockedOutbound() {
 	).toBeGreaterThan(0);
 	expect(
 		logs.blockedOutbound,
-		`Blocked outbound HTTP requests detected: ${JSON.stringify(logs.blockedOutbound)}`
+		`Blocked outbound WordPress HTTP API requests detected: ${JSON.stringify(logs.blockedOutbound)}`
 	).toEqual([]);
 	return logs;
 }

@@ -126,6 +126,8 @@ const descendants = (node) =>
 		child && typeof child === 'object' ? [child, ...descendants(child)] : []
 	);
 const flush = () => new Promise((resolve) => setImmediate(resolve));
+const waitForTask = () =>
+	new Promise((resolve) => setTimeout(resolve, 0)).then(flush);
 
 function buildCreateSubmitHarness({
 	provider = 'acme',
@@ -139,6 +141,7 @@ function buildCreateSubmitHarness({
 	},
 	inspectResponse = null,
 	inspectPromise = null,
+	installSubmitter: customInstallSubmitter = undefined,
 }) {
 	const fields = new Map([
 		['release_id', { name: 'release_id', value: '' }],
@@ -160,6 +163,7 @@ function buildCreateSubmitHarness({
 	]);
 	const appendedInputs = [];
 	const formListeners = new Map();
+	const submitListeners = [];
 	const docListeners = new Map();
 	const attrs = new Map([['hx-post', '/wp-admin/admin.php?page=create']]);
 	const submitButton = new FakeNode('button');
@@ -169,15 +173,36 @@ function buildCreateSubmitHarness({
 	const busyStatus = new FakeNode('span');
 	const providerInput = { value: provider };
 	const policySelect = { value: policy };
-	const installSubmitter = { type: 'submit', name: 'action' };
+	const installSubmitter =
+		customInstallSubmitter !== undefined
+			? customInstallSubmitter
+			: { type: 'submit', name: 'action', disabled: false };
 	const submissions = [];
+	const submitEvents = [];
 	const inspectCalls = [];
 	const connectDialogs = [];
 	const errors = [];
+	const announcements = [];
 	const windowListeners = new Map();
+	const pendingTimers = new Set();
+	let firingSubmissionEvents = false;
 
 	const ownerWindow = {
-		ranBoosterAnnounce() {},
+		ranBoosterAnnounce(text, politeness) {
+			announcements.push({ text, politeness });
+		},
+		setTimeout(fn, delay) {
+			const id = setTimeout(() => {
+				pendingTimers.delete(id);
+				fn();
+			}, delay);
+			pendingTimers.add(id);
+			return id;
+		},
+		clearTimeout(id) {
+			pendingTimers.delete(id);
+			clearTimeout(id);
+		},
 		addEventListener(type, fn) {
 			windowListeners.set(type, fn);
 		},
@@ -209,6 +234,7 @@ function buildCreateSubmitHarness({
 
 	let submitHandler = null;
 	const form = {
+		isConnected: true,
 		ownerDocument,
 		elements: {
 			namedItem(name) {
@@ -255,25 +281,79 @@ function buildCreateSubmitHarness({
 			attrs.delete(name);
 		},
 		addEventListener(type, fn) {
+			if (type === 'submit') {
+				submitListeners.push(fn);
+				return;
+			}
 			formListeners.set(type, fn);
 		},
 		removeEventListener(type, fn) {
+			if (type === 'submit') {
+				const idx = submitListeners.indexOf(fn);
+				if (idx !== -1) {
+					submitListeners.splice(idx, 1);
+				}
+				return;
+			}
 			if (formListeners.get(type) === fn) {
 				formListeners.delete(type);
 			}
 		},
 		requestSubmit(submitter) {
-			let handoffPrevented = false;
-			if (submitHandler) {
-				submitHandler({
-					submitter,
-					preventDefault() {
-						handoffPrevented = true;
-					},
-					stopImmediatePropagation() {},
-				});
+			if (firingSubmissionEvents) {
+				// HTML Living Standard §4.10.21.3 step 6: calling
+				// requestSubmit() while a submit event is actively
+				// dispatching returns silently as a no-op.
+				return;
 			}
-			if (handoffPrevented) {
+			if (submitter && submitter.disabled) {
+				return;
+			}
+			let stopped = false;
+			const submitEvent = {
+				type: 'submit',
+				submitter: submitter ?? null,
+				defaultPrevented: false,
+				preventDefault() {
+					this.defaultPrevented = true;
+				},
+				stopImmediatePropagation() {
+					stopped = true;
+				},
+			};
+			const listeners = submitHandler
+				? [submitHandler, ...submitListeners]
+				: [...submitListeners];
+			firingSubmissionEvents = true;
+			let threw = false;
+			try {
+				for (const listener of listeners) {
+					if (stopped) {
+						break;
+					}
+					listener(submitEvent);
+				}
+			} catch (error) {
+				threw = true;
+				firingSubmissionEvents = false;
+				throw error;
+			} finally {
+				if (!threw) {
+					// Model WHATWG "clean up after running script": microtasks
+					// queued during trusted submit dispatch run BEFORE the
+					// browser clears `firing submission events` at task end.
+					queueMicrotask(() => {
+						queueMicrotask(() => {
+							firingSubmissionEvents = false;
+						});
+					});
+				}
+			}
+			submitEvents.push({
+				submitter: submitEvent.submitter,
+				defaultPrevented: submitEvent.defaultPrevented,
+			});
+			if (submitEvent.defaultPrevented) {
 				return;
 			}
 			const snapshot = {
@@ -321,6 +401,7 @@ function buildCreateSubmitHarness({
 		let installInFlight = false;
 		let activeInspectBusy = null;
 		let lastClickedInstallButton = null;
+		let handoffTimer = null;
 		let requestSequence = 0;
 		let installInspectSequence = 0;
 		let selectedRelease = {
@@ -366,6 +447,7 @@ function buildCreateSubmitHarness({
 		${declaration('handlePageShow')}
 		return {
 			inspectAndInstallRelease,
+			installRelease,
 			oneShotInstallNonce,
 			selectedDeploymentPolicy,
 			syncReleaseImmutabilityWarning,
@@ -374,6 +456,9 @@ function buildCreateSubmitHarness({
 			},
 			setReleaseSelected: (next) => {
 				releaseSelected = Boolean(next);
+			},
+			bumpRequestSequence: () => {
+				requestSequence += 1;
 			},
 			chooseBranch,
 			handlePageShow,
@@ -436,15 +521,20 @@ function buildCreateSubmitHarness({
 		fields,
 		attrs,
 		formListeners,
+		submitListeners,
 		windowListeners,
+		pendingTimers,
 		appendedInputs,
 		submitButton,
 		siblingButton,
+		busyStatus,
 		installSubmitter,
 		submissions,
+		submitEvents,
 		inspectCalls,
 		connectDialogs,
 		errors,
+		announcements,
 	};
 }
 
@@ -1116,4 +1206,375 @@ test('install screen toggles non-immutable warning for mutable Releases + Automa
 	harness.setReleaseSelected(false);
 	harness.syncReleaseImmutabilityWarning();
 	assert.equal(warning.hidden, true);
+});
+
+test('one-shot install defers handoff requestSubmit() to a macrotask out of active submit dispatch and blocks double-submit while pending', async () => {
+	const env = buildCreateSubmitHarness({
+		provider: 'acme',
+		policy: 'manual',
+		connecting: false,
+	});
+
+	// Dispatch through the form's requestSubmit() with WHATWG HTML
+	// §4.10.21.3 step 6 re-entrancy guard held across microtasks.
+	env.form.requestSubmit(env.submitButton);
+
+	// Synchronously right after the first submit event unwinds:
+	// the handoff has not run yet, and buttons are already busy/disabled.
+	assert.equal(env.submissions.length, 0);
+	assert.equal(env.submitEvents.length, 1);
+	assert.equal(env.submitEvents[0].submitter, env.submitButton);
+	assert.equal(env.submitEvents[0].defaultPrevented, true);
+	assert.equal(env.submitButton.disabled, true);
+	assert.equal(env.siblingButton.disabled, true);
+	assert.equal(env.submitButton.textContent, 'Installing…');
+	assert.equal(env.submitButton.getAttribute('aria-busy'), 'true');
+	assert.equal(env.busyStatus.textContent, 'Installing…');
+	assert.equal(env.pendingTimers.size, 1);
+
+	// Even after draining microtasks (when a microtask yield would collide
+	// with `firing submission events` on trusted click/Enter), the handoff
+	// must still be waiting for the macrotask and keep blocking re-submits.
+	await Promise.resolve();
+	assert.equal(env.submissions.length, 0);
+	assert.equal(env.submitButton.disabled, true);
+
+	// A second submit while the macrotask is pending must be prevented.
+	let doubleClickPrevented = false;
+	let doubleClickStopped = false;
+	await env.harness.inspectAndInstallRelease({
+		submitter: env.submitButton,
+		preventDefault() {
+			doubleClickPrevented = true;
+		},
+		stopImmediatePropagation() {
+			doubleClickStopped = true;
+		},
+	});
+	assert.equal(doubleClickPrevented, true);
+	assert.equal(doubleClickStopped, true);
+
+	await waitForTask();
+
+	assert.equal(env.pendingTimers.size, 0);
+	assert.equal(env.submissions.length, 1);
+	assert.equal(env.submitEvents.length, 2);
+	assert.equal(env.submitEvents[1].submitter, env.installSubmitter);
+	assert.equal(env.submitEvents[1].defaultPrevented, false);
+	assert.equal(env.submissions[0].submitter, env.installSubmitter);
+	assert.equal(env.submissions[0].hxPost, '/wp-admin/admin-post.php');
+	assert.equal(
+		env.submissions[0].fields.ran_booster_release_install_nonce,
+		'nonce-manual'
+	);
+	assert.deepEqual(env.submissions[0].injected, [
+		{ name: 'ran_booster_release_install_mode', value: 'one_shot' },
+	]);
+	assert.equal(env.submitListeners.length, 0);
+});
+
+test('installRelease early-return invalid metadata and missing/disabled submitter restore busy state cleanly', async () => {
+	// 1. One-shot with invalid selectedRelease metadata (missing id/tag).
+	const invalidOneShot = buildCreateSubmitHarness({
+		provider: 'acme',
+		policy: 'manual',
+		connecting: false,
+	});
+	invalidOneShot.harness.setSelectedRelease({
+		id: '',
+		tag: '',
+		version: '1.2.3',
+		channel: 'stable',
+	});
+	invalidOneShot.form.requestSubmit(invalidOneShot.submitButton);
+	await waitForTask();
+
+	assert.equal(invalidOneShot.submissions.length, 0);
+	assert.deepEqual(invalidOneShot.errors, [
+		'The selected release could not be verified. Try again.',
+	]);
+	assert.equal(invalidOneShot.submitButton.disabled, false);
+	assert.equal(invalidOneShot.siblingButton.disabled, false);
+	assert.equal(invalidOneShot.submitButton.textContent, 'Install plugin');
+	assert.equal(invalidOneShot.submitButton.getAttribute('aria-busy'), null);
+	assert.equal(invalidOneShot.busyStatus.textContent, '');
+
+	// Once valid metadata is restored, submitting again succeeds cleanly.
+	invalidOneShot.harness.setSelectedRelease({
+		id: '42',
+		tag: 'v1.2.3',
+		version: '1.2.3',
+		channel: 'stable',
+	});
+	invalidOneShot.form.requestSubmit(invalidOneShot.submitButton);
+	await waitForTask();
+	assert.equal(invalidOneShot.submissions.length, 1);
+
+	// 2. Non-one-shot with invalid fingerprint restores onRestore callback.
+	const invalidTwoStep = buildCreateSubmitHarness({
+		provider: 'gh',
+		policy: 'manual',
+		connecting: false,
+		oneShotProviders: ['acme'],
+	});
+	let twoStepRestored = 0;
+	invalidTwoStep.harness.setSelectedRelease({
+		id: '42',
+		tag: 'v1.2.3',
+		channel: 'stable',
+		fingerprint: 'not-a-valid-fingerprint',
+	});
+	invalidTwoStep.harness.installRelease(null, false, null, {
+		onRestore() {
+			twoStepRestored += 1;
+		},
+	});
+	assert.equal(twoStepRestored, 1);
+	assert.equal(invalidTwoStep.submissions.length, 0);
+	assert.deepEqual(invalidTwoStep.errors, [
+		'The selected release could not be verified. Try again.',
+	]);
+
+	// 3. Disabled or missing hidden install submitter restores without throwing or hanging.
+	for (const submitterOverride of [
+		{ type: 'submit', name: 'action', disabled: true },
+		null,
+	]) {
+		const env = buildCreateSubmitHarness({
+			provider: 'acme',
+			policy: 'manual',
+			connecting: false,
+			installSubmitter: submitterOverride,
+		});
+		env.form.requestSubmit(env.submitButton);
+		await waitForTask();
+
+		assert.equal(env.submissions.length, 0);
+		assert.equal(env.submitButton.disabled, false);
+		assert.equal(env.siblingButton.disabled, false);
+		assert.equal(env.submitButton.textContent, 'Install plugin');
+		assert.equal(env.submitButton.getAttribute('aria-busy'), null);
+		assert.equal(env.busyStatus.textContent, '');
+		assert.equal(
+			env.attrs.get('hx-post'),
+			'/wp-admin/admin.php?page=create'
+		);
+		assert.equal(env.appendedInputs.length, 0);
+	}
+});
+
+test('cancelled or silently dropped handoff requestSubmit() restores form and busy button cleanly', async () => {
+	// 1. External submit listener cancels the handoff submit event.
+	const cancelled = buildCreateSubmitHarness({
+		provider: 'acme',
+		policy: 'automatic',
+		connecting: false,
+	});
+	const cancelHandoff = (submitEvent) => {
+		if (submitEvent.submitter === cancelled.installSubmitter) {
+			submitEvent.preventDefault();
+		}
+	};
+	cancelled.form.addEventListener('submit', cancelHandoff);
+
+	cancelled.form.requestSubmit(cancelled.submitButton);
+	await waitForTask();
+
+	assert.equal(cancelled.submissions.length, 0);
+	assert.equal(cancelled.submitButton.disabled, false);
+	assert.equal(cancelled.siblingButton.disabled, false);
+	assert.equal(cancelled.submitButton.textContent, 'Install plugin');
+	assert.equal(cancelled.submitButton.getAttribute('aria-busy'), null);
+	assert.equal(cancelled.busyStatus.textContent, '');
+	assert.equal(
+		cancelled.attrs.get('hx-post'),
+		'/wp-admin/admin.php?page=create'
+	);
+	assert.equal(cancelled.fields.get('ran_booster[action]').disabled, false);
+	assert.equal(cancelled.appendedInputs.length, 0);
+	assert.equal(
+		cancelled.fields.get('ran_booster_release_install_nonce').value,
+		''
+	);
+
+	// Removing the cancelling listener allows a subsequent install to succeed.
+	cancelled.form.removeEventListener('submit', cancelHandoff);
+	cancelled.form.requestSubmit(cancelled.submitButton);
+	await waitForTask();
+	assert.equal(cancelled.submissions.length, 1);
+
+	// 2. Dropped / silent no-op requestSubmit() (no submit event dispatched).
+	const dropped = buildCreateSubmitHarness({
+		provider: 'acme',
+		policy: 'manual',
+		connecting: false,
+	});
+	const originalRequestSubmit = dropped.form.requestSubmit.bind(dropped.form);
+	dropped.form.requestSubmit = (submitter) => {
+		if (submitter === dropped.installSubmitter) {
+			// Simulate browser silently dropping handoff requestSubmit().
+			return;
+		}
+		originalRequestSubmit(submitter);
+	};
+
+	dropped.form.requestSubmit(dropped.submitButton);
+	await waitForTask();
+
+	assert.equal(dropped.submissions.length, 0);
+	assert.equal(dropped.submitButton.disabled, false);
+	assert.equal(dropped.siblingButton.disabled, false);
+	assert.equal(dropped.submitButton.textContent, 'Install plugin');
+	assert.equal(dropped.submitButton.getAttribute('aria-busy'), null);
+	assert.equal(dropped.busyStatus.textContent, '');
+	assert.equal(
+		dropped.attrs.get('hx-post'),
+		'/wp-admin/admin.php?page=create'
+	);
+	assert.equal(dropped.fields.get('ran_booster[action]').disabled, false);
+	assert.equal(dropped.appendedInputs.length, 0);
+	assert.equal(
+		dropped.fields.get('ran_booster_release_install_nonce').value,
+		''
+	);
+	assert.equal(dropped.submitListeners.length, 0);
+});
+
+test('late bubbling htmx:beforeRequest veto restores busy state while htmx:beforeSend keeps form busy until afterRequest', async () => {
+	// 1. HTMX intercepts submit (preventDefault) and dispatches htmx:beforeRequest
+	// with defaultPrevented=false on form, then a late window listener vetoes it
+	// so htmx:beforeSend never fires.
+	const vetoed = buildCreateSubmitHarness({
+		provider: 'acme',
+		policy: 'manual',
+		connecting: false,
+	});
+	vetoed.form.addEventListener('submit', (submitEvent) => {
+		if (submitEvent.submitter === vetoed.installSubmitter) {
+			submitEvent.preventDefault();
+			vetoed.formListeners.get('htmx:beforeRequest')?.({
+				target: vetoed.form,
+				defaultPrevented: false,
+			});
+		}
+	});
+
+	vetoed.form.requestSubmit(vetoed.submitButton);
+	await waitForTask();
+
+	assert.equal(vetoed.submissions.length, 0);
+	assert.equal(vetoed.submitButton.disabled, false);
+	assert.equal(vetoed.siblingButton.disabled, false);
+	assert.equal(vetoed.submitButton.textContent, 'Install plugin');
+	assert.equal(vetoed.submitButton.getAttribute('aria-busy'), null);
+	assert.equal(vetoed.busyStatus.textContent, '');
+	assert.equal(
+		vetoed.attrs.get('hx-post'),
+		'/wp-admin/admin.php?page=create'
+	);
+	assert.equal(vetoed.appendedInputs.length, 0);
+	assert.equal(
+		vetoed.fields.get('ran_booster_release_install_nonce').value,
+		''
+	);
+	assert.equal(vetoed.formListeners.has('htmx:beforeSend'), false);
+
+	// 2. When htmx:beforeSend DOES fire, busy state stays active until htmx:afterRequest.
+	const htmxSent = buildCreateSubmitHarness({
+		provider: 'acme',
+		policy: 'manual',
+		connecting: false,
+	});
+	htmxSent.form.addEventListener('submit', (submitEvent) => {
+		if (submitEvent.submitter === htmxSent.installSubmitter) {
+			submitEvent.preventDefault();
+			htmxSent.formListeners.get('htmx:beforeRequest')?.({
+				target: htmxSent.form,
+				defaultPrevented: false,
+			});
+			htmxSent.formListeners.get('htmx:beforeSend')?.({
+				target: htmxSent.form,
+			});
+		}
+	});
+
+	htmxSent.form.requestSubmit(htmxSent.submitButton);
+	await waitForTask();
+
+	assert.equal(htmxSent.submitButton.disabled, true);
+	assert.equal(htmxSent.submitButton.textContent, 'Installing…');
+	assert.equal(htmxSent.submitButton.getAttribute('aria-busy'), 'true');
+	assert.equal(htmxSent.attrs.get('hx-post'), '/wp-admin/admin-post.php');
+	assert.equal(htmxSent.formListeners.has('htmx:beforeSend'), false);
+
+	htmxSent.formListeners.get('htmx:afterRequest')?.();
+	assert.equal(htmxSent.submitButton.disabled, false);
+	assert.equal(htmxSent.submitButton.textContent, 'Install plugin');
+	assert.equal(htmxSent.submitButton.getAttribute('aria-busy'), null);
+	assert.equal(htmxSent.appendedInputs.length, 0);
+});
+
+test('one-shot deferred macrotask aborts, cancels timers, and restores cleanly on discovery reset, form disconnect, branch switch, or pageshow', async () => {
+	for (const scenario of [
+		'discovery-reset',
+		'disconnect',
+		'choose-branch',
+		'pageshow',
+	]) {
+		const env = buildCreateSubmitHarness({
+			provider: 'acme',
+			policy: 'manual',
+			connecting: false,
+		});
+
+		env.form.requestSubmit(env.submitButton);
+		assert.equal(env.submitButton.disabled, true, scenario);
+		assert.equal(env.submitButton.textContent, 'Installing…', scenario);
+		assert.equal(env.pendingTimers.size, 1, scenario);
+
+		if (scenario === 'discovery-reset') {
+			env.harness.bumpRequestSequence();
+		} else if (scenario === 'disconnect') {
+			env.form.isConnected = false;
+		} else if (scenario === 'choose-branch') {
+			env.harness.chooseBranch();
+			assert.equal(
+				env.pendingTimers.size,
+				0,
+				`${scenario}: timer cleared`
+			);
+		} else if (scenario === 'pageshow') {
+			env.harness.handlePageShow({ persisted: true });
+			assert.equal(
+				env.pendingTimers.size,
+				0,
+				`${scenario}: timer cleared`
+			);
+		}
+
+		await waitForTask();
+
+		assert.equal(env.pendingTimers.size, 0, scenario);
+		assert.equal(env.submissions.length, 0, scenario);
+		assert.equal(env.submitButton.disabled, false, scenario);
+		assert.equal(env.siblingButton.disabled, false, scenario);
+		assert.equal(env.submitButton.textContent, 'Install plugin', scenario);
+		assert.equal(
+			env.submitButton.getAttribute('aria-busy'),
+			null,
+			scenario
+		);
+		assert.equal(env.busyStatus.textContent, '', scenario);
+		assert.equal(env.appendedInputs.length, 0, scenario);
+
+		// Confirm installInFlight was cleared and a fresh submit works once reconnected / on Releases.
+		if (scenario === 'disconnect') {
+			env.form.isConnected = true;
+		} else if (scenario === 'choose-branch') {
+			env.harness.setReleaseSelected(true);
+		}
+		env.form.requestSubmit(env.submitButton);
+		await waitForTask();
+		assert.equal(env.submissions.length, 1, `${scenario}: retry`);
+	}
 });

@@ -1,3 +1,8 @@
+/**
+ * Release management client for managed release browsing, source switching,
+ * and prospective create/connect release installs. Binds `submit`, HTMX,
+ * `pageshow`, and `ran-booster:*` lifecycle events on Core package forms.
+ */
 const managedReleaseBrowsers = new WeakSet();
 const createReleaseForms = new WeakSet();
 const readinessSessionHosts = new WeakSet();
@@ -7560,6 +7565,7 @@ function initializeCreateReleaseWorkflow() {
 	let activeInstallRestore = null;
 	let lastClickedInstallButton = null;
 	let discoveryTimer = null;
+	let handoffTimer = null;
 	const supportedProviders = new Set(
 		Array.isArray(config.supportedProviders)
 			? config.supportedProviders.filter(
@@ -8983,6 +8989,9 @@ function initializeCreateReleaseWorkflow() {
 		}
 		releaseSelected = false;
 		requestSequence += 1;
+		if (typeof handoffTimer === 'function') {
+			handoffTimer();
+		}
 		if (installInFlight) {
 			activeInspectBusy?.restore();
 			activeInspectBusy = null;
@@ -9012,26 +9021,29 @@ function initializeCreateReleaseWorkflow() {
 			oneShotOptions.oneShotNonce !== ''
 				? oneShotOptions.oneShotNonce
 				: '';
-		if (oneShotNonce) {
-			if (!selectedRelease?.id || !selectedRelease?.tag) {
-				showInstallErrorNotice(
-					wp.i18n.__(
-						'The selected release could not be verified. Try again.',
-						'ran-booster'
-					)
+		const releaseValid = oneShotNonce
+			? Boolean(selectedRelease?.id && selectedRelease?.tag)
+			: Boolean(
+					selectedRelease &&
+					validFingerprint(selectedRelease.fingerprint)
 				);
-				return;
-			}
-		} else if (
-			!selectedRelease ||
-			!validFingerprint(selectedRelease.fingerprint)
-		) {
+		if (!releaseValid) {
+			oneShotOptions?.onRestore?.();
 			showInstallErrorNotice(
 				wp.i18n.__(
 					'The selected release could not be verified. Try again.',
 					'ran-booster'
 				)
 			);
+			return;
+		}
+		if (
+			typeof install === 'undefined' ||
+			!install ||
+			install.disabled ||
+			typeof form.requestSubmit !== 'function'
+		) {
+			oneShotOptions?.onRestore?.();
 			return;
 		}
 		const expectedArtifactIdentity =
@@ -9210,9 +9222,9 @@ function initializeCreateReleaseWorkflow() {
 			injectedConfirmReplace?.remove?.();
 			injectedConfirmOlder?.remove?.();
 			oneShotOptions?.onRestore?.();
-			form.removeEventListener('htmx:afterRequest', restoreForm);
-			form.removeEventListener('htmx:sendAbort', restoreForm);
-			form.removeEventListener('htmx:beforeRequest', restoreOnCancel);
+			form.removeEventListener?.('htmx:afterRequest', restoreForm);
+			form.removeEventListener?.('htmx:sendAbort', restoreForm);
+			form.removeEventListener?.('htmx:beforeRequest', restoreOnCancel);
 			if (typeof ownerDocument?.removeEventListener === 'function') {
 				ownerDocument.removeEventListener(
 					'htmx:beforeRequest',
@@ -9268,18 +9280,39 @@ function initializeCreateReleaseWorkflow() {
 		if (typeof handoffSubmitPending !== 'undefined') {
 			handoffSubmitPending = true;
 		}
+		let handoffEvent = null;
+		let handoffHtmxStarted = false;
+		const trackHandoffSubmit = (submitEvent) => {
+			handoffEvent = submitEvent;
+		};
+		const trackHandoffBeforeSend = (sendEvent) => {
+			const target = sendEvent?.detail?.elt || sendEvent?.target;
+			if (target === form) {
+				handoffHtmxStarted = true;
+			}
+		};
+		form.addEventListener?.('submit', trackHandoffSubmit);
+		form.addEventListener?.('htmx:beforeSend', trackHandoffBeforeSend);
 		try {
 			form.requestSubmit(install);
 		} catch (error) {
-			if (typeof handoffSubmitPending !== 'undefined') {
-				handoffSubmitPending = false;
-			}
 			restoreForm();
 			throw error;
 		} finally {
+			form.removeEventListener?.('submit', trackHandoffSubmit);
+			form.removeEventListener?.(
+				'htmx:beforeSend',
+				trackHandoffBeforeSend
+			);
 			if (typeof handoffSubmitPending !== 'undefined') {
 				handoffSubmitPending = false;
 			}
+		}
+		if (
+			!handoffHtmxStarted &&
+			(!handoffEvent || handoffEvent.defaultPrevented)
+		) {
+			restoreForm();
 		}
 	};
 
@@ -9650,6 +9683,62 @@ function initializeCreateReleaseWorkflow() {
 					activeInspectBusy = null;
 				}
 			};
+			const sequence = ++requestSequence;
+			const inspectSequence =
+				typeof installInspectSequence !== 'undefined'
+					? ++installInspectSequence
+					: 0;
+			// Yield to a browser macrotask so trusted submit dispatch finishes
+			// and clears `firing submission events` before requestSubmit().
+			await new Promise((resolve) => {
+				let settled = false;
+				let cancelHandoff = null;
+				const finish = () => {
+					if (settled) {
+						return;
+					}
+					settled = true;
+					if (
+						typeof handoffTimer !== 'undefined' &&
+						handoffTimer === cancelHandoff
+					) {
+						handoffTimer = null;
+					}
+					resolve();
+				};
+				const hasWindowTimers =
+					typeof window !== 'undefined' &&
+					typeof window.setTimeout === 'function' &&
+					typeof window.clearTimeout === 'function';
+				const timerId = hasWindowTimers
+					? window.setTimeout(finish, 0)
+					: setTimeout(finish, 0);
+				cancelHandoff = () => {
+					if (hasWindowTimers) {
+						window.clearTimeout(timerId);
+					} else {
+						clearTimeout(timerId);
+					}
+					finish();
+				};
+				if (typeof handoffTimer !== 'undefined') {
+					handoffTimer = cancelHandoff;
+				}
+			});
+			if (
+				form.isConnected === false ||
+				!releaseSelected ||
+				sequence !== requestSequence ||
+				(typeof installInspectSequence !== 'undefined' &&
+					inspectSequence !== installInspectSequence) ||
+				activeInspectBusy !== busy
+			) {
+				if (activeInspectBusy === busy) {
+					restoreBusy();
+					installInFlight = false;
+				}
+				return;
+			}
 			installInFlight = false;
 			try {
 				installRelease(null, installAnother, null, {
@@ -9743,6 +9832,9 @@ function initializeCreateReleaseWorkflow() {
 	const scheduleDiscovery = (options) => {
 		const opts = options || {};
 		requestSequence += 1;
+		if (typeof handoffTimer === 'function') {
+			handoffTimer();
+		}
 		if (installInFlight) {
 			activeInspectBusy?.restore();
 			activeInspectBusy = null;
@@ -9805,6 +9897,9 @@ function initializeCreateReleaseWorkflow() {
 	releaseSelect?.addEventListener('change', () => {
 		requestSequence += 1;
 		if (installInFlight) {
+			if (typeof handoffTimer === 'function') {
+				handoffTimer();
+			}
 			activeInspectBusy?.restore();
 			activeInspectBusy = null;
 			installInFlight = false;
@@ -9928,6 +10023,9 @@ function initializeCreateReleaseWorkflow() {
 			: null;
 	const cleanupCreateWorkflow = () => {
 		requestSequence += 1;
+		if (typeof handoffTimer === 'function') {
+			handoffTimer();
+		}
 		activeInstallRestore?.();
 		setReleaseSelectBusy(false);
 		if (discoveryTimer) {
@@ -9956,6 +10054,9 @@ function initializeCreateReleaseWorkflow() {
 			return;
 		}
 		installInspectSequence += 1;
+		if (typeof handoffTimer === 'function') {
+			handoffTimer();
+		}
 		activeInstallRestore?.();
 		if (activeInspectBusy) {
 			activeInspectBusy.restore();

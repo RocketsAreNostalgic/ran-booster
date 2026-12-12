@@ -404,7 +404,14 @@ final class PackageMutationGuardDispatcherTest extends TestCase {
 	#[DataProvider( 'package_action_capabilities' )]
 	public function test_each_package_action_uses_its_exact_capability_and_nonce( string $action, array $capabilities ): void {
 		$GLOBALS['ran_booster_test_nonce_valid'] = false;
-		$_POST['ran_booster']                    = array( 'action' => $action );
+		$is_target_action                        = ! in_array( $action, array( 'install-plugin', 'install-theme' ), true );
+		$identifier                              = str_ends_with( $action, '-plugin' ) ? 'example/example.php' : 'example-theme';
+		$_POST['ran_booster']                    = $is_target_action
+			? array(
+				'action' => $action,
+				str_ends_with( $action, '-plugin' ) ? 'file' : 'stylesheet' => $identifier,
+			)
+			: array( 'action' => $action );
 
 		$dashboard = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::never() )->method( 'post_package_operation' );
@@ -416,8 +423,11 @@ final class PackageMutationGuardDispatcherTest extends TestCase {
 			self::assertSame( 'Invalid nonce.', $exception->getMessage() );
 		}
 
+		$expected_nonce = $is_target_action
+			? PackageAdminController::package_nonce_action( $action, $identifier )
+			: $action;
 		self::assertSame( array( 'manage_options', ...$capabilities ), $GLOBALS['ran_booster_test_capability_checks'] );
-		self::assertSame( array( $action ), $GLOBALS['ran_booster_test_nonce_checks'] );
+		self::assertSame( array( $expected_nonce ), $GLOBALS['ran_booster_test_nonce_checks'] );
 	}
 
 	/** @param list<string> $capabilities */
@@ -487,8 +497,11 @@ final class PackageMutationGuardDispatcherTest extends TestCase {
 		string $update_action,
 		string $capability
 	): void {
+		$identifier           = 'edit-plugin' === $action ? 'example/example.php' : 'example-theme';
+		$identifier_field     = 'edit-plugin' === $action ? 'file' : 'stylesheet';
 		$_POST['ran_booster'] = array(
 			'action'               => $action,
+			$identifier_field      => $identifier,
 			'reinstall_after_save' => '1',
 		);
 		$dashboard            = $this->createMock( Dashboard::class );
@@ -502,7 +515,13 @@ final class PackageMutationGuardDispatcherTest extends TestCase {
 		}
 
 		self::assertSame( array( 'manage_options', $capability ), $GLOBALS['ran_booster_test_capability_checks'] );
-		self::assertSame( array( $action, $update_action ), $GLOBALS['ran_booster_test_nonce_checks'] );
+		self::assertSame(
+			array(
+				PackageAdminController::package_nonce_action( $action, $identifier ),
+				PackageAdminController::package_nonce_action( $update_action, $identifier ),
+			),
+			$GLOBALS['ran_booster_test_nonce_checks']
+		);
 	}
 
 	public function test_unknown_package_action_does_not_enter_an_authorization_or_mutation_route(): void {
@@ -526,14 +545,14 @@ final class PackageMutationGuardDispatcherTest extends TestCase {
 
 	#[DataProvider( 'package_transports' )]
 	public function test_successful_package_operation_uses_the_same_signed_dashboard_target_for_native_and_htmx( bool $htmx ): void {
-		if ( $htmx ) {
-			$_SERVER['HTTP_HX_REQUEST'] = 'true';
-			$_POST['_wpnonce']          = wp_create_nonce( 'update-plugin' );
-		}
-		$input                = array(
+		$input = array(
 			'action' => 'update-plugin',
 			'file'   => 'example/example.php',
 		);
+		if ( $htmx ) {
+			$_SERVER['HTTP_HX_REQUEST'] = 'true';
+			$_POST['_wpnonce']          = wp_create_nonce( PackageAdminController::package_nonce_action( 'update-plugin', 'example/example.php' ) );
+		}
 		$_POST['ran_booster'] = $input;
 		$target               = 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&signed=1';
 		$dashboard            = $this->createMock( Dashboard::class );

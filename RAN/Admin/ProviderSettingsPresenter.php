@@ -1951,10 +1951,6 @@ final readonly class ProviderSettingsPresenter {
 			(int) ( $data['automaticPackageCount'] ?? 0 ),
 			$stored_webhooks > $webhook_limit ? $webhook_limit : 0
 		);
-		$mutation_fields       = array( '_wpnonce' => wp_create_nonce( 'ran-booster-save-secrets' ) );
-		if ( is_string( $_SERVER['REQUEST_URI'] ?? null ) ) {
-			$mutation_fields['_wp_http_referer'] = wp_unslash( $_SERVER['REQUEST_URI'] );
-		}
 		// A limit within one 20-row page needs no page-size control; the footer reports capacity instead.
 		$urls['secrets']['pagination']['item_count_label'] = sprintf( /* translators: 1: number of saved signing secrets, 2: the Git provider's signing-secret limit. */ __( '%1$d of %2$d secrets', 'ran-booster' ), $stored_webhooks, $webhook_limit );
 		$urls['secrets']['pagination']['page_size']        = $webhook_limit > 20;
@@ -2049,7 +2045,6 @@ final readonly class ProviderSettingsPresenter {
 			) . '#ran-booster-credential-editor',
 			'secrets_url'                       => $provider_url( array( 'view' => 'signing-secrets' ) ),
 			'provider_list_action_url'          => $admin_base,
-			'provider_mutation_fields'          => $mutation_fields,
 			'delete_webhook_interaction_values' => is_string( $interaction_values ) ? $interaction_values : '{}',
 			'credential_row_count'              => count( $credential_projection['rows'] ),
 			'credential_scopes'                 => $credential_projection['scopes'],
@@ -2322,7 +2317,7 @@ final readonly class ProviderSettingsPresenter {
 				'confirm_label'       => __( 'Delete', 'ran-booster' ),
 				'cancel_url'          => $credential_return_url,
 				'form_action'         => $credential_return_url,
-				'nonce_action'        => 'ran-booster-save-secrets',
+				'nonce_action'        => ProviderProfileAdminController::nonce_action( 'delete-access-profile', $provider_code, $id ),
 				'hidden_fields'       => array(
 					'ran_booster[action]'    => 'delete-access-profile',
 					'ran_booster[provider]'  => $provider_code,
@@ -2434,7 +2429,7 @@ final readonly class ProviderSettingsPresenter {
 				'confirm_label'       => __( 'Swap consumers', 'ran-booster' ),
 				'cancel_url'          => $credential_return_url,
 				'form_action'         => $credential_return_url,
-				'nonce_action'        => 'ran-booster-save-secrets',
+				'nonce_action'        => ProviderProfileAdminController::nonce_action( 'swap-access-profile', $provider_code, $id ),
 				'hidden_fields'       => $hidden_fields,
 			);
 			if ( null !== $transfer_control ) {
@@ -2462,7 +2457,7 @@ final readonly class ProviderSettingsPresenter {
 				'confirm_label' => __( 'Delete', 'ran-booster' ),
 				'cancel_url'    => $webhook_return_url,
 				'form_action'   => $webhook_return_url,
-				'nonce_action'  => 'ran-booster-save-secrets',
+				'nonce_action'  => ProviderProfileAdminController::nonce_action( 'delete-webhook-profile', $provider_code, $id ),
 				'hidden_fields' => array(
 					'ran_booster[action]'    => 'delete-webhook-profile',
 					'ran_booster[provider]'  => $provider_code,

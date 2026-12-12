@@ -1110,12 +1110,13 @@ final class RepeatPackageViewTest extends TestCase {
 			'name="ran_booster[action]" value="' . $package_view->get_action( 'unlink-delete' ) . '"',
 			$danger_zone
 		);
+		$expected_identifier = (string) $package->get_identifier();
 		self::assertStringContainsString(
-			'name="_wpnonce" value="' . $package_view->get_action( 'unlink' ) . '"',
+			'name="_wpnonce" value="' . \RAN\Admin\PackageAdminController::package_nonce_action( $package_view->get_action( 'unlink' ), $expected_identifier ) . '"',
 			$danger_zone
 		);
 		self::assertStringContainsString(
-			'name="_wpnonce" value="' . $package_view->get_action( 'unlink-delete' ) . '"',
+			'name="_wpnonce" value="' . \RAN\Admin\PackageAdminController::package_nonce_action( $package_view->get_action( 'unlink-delete' ), $expected_identifier ) . '"',
 			$danger_zone
 		);
 		self::assertSame( 2, substr_count( $danger_zone, 'name="ran_booster[expected_source_revision]" value="1"' ) );

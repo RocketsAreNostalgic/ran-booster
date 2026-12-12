@@ -725,6 +725,12 @@
 	function resetCredentialModal(modal) {
 		const form = modal.querySelector('form');
 		form?.reset();
+		const nonceInput =
+			form?.elements?._wpnonce ||
+			form?.querySelector?.('input[name="_wpnonce"]');
+		if (nonceInput && typeof nonceInput.defaultValue === 'string') {
+			nonceInput.value = nonceInput.defaultValue;
+		}
 		if (modal.dataset) {
 			delete modal.dataset.webhookProfileId;
 		}
@@ -1764,6 +1770,16 @@
 			region.focus?.();
 		};
 
+		const resetDeleteForm = () => {
+			form.reset();
+			const nonceInput =
+				form?.elements?._wpnonce ||
+				form?.querySelector?.('input[name="_wpnonce"]');
+			if (nonceInput && typeof nonceInput.defaultValue === 'string') {
+				nonceInput.value = nonceInput.defaultValue;
+			}
+		};
+
 		const openDeleteDialog = (button, title, focusErrorRegion = false) => {
 			const errorTarget = () =>
 				form.querySelector('#ran-booster-delete-access-profile-error');
@@ -1779,7 +1795,7 @@
 						closeLabel: __('Close', 'ran-booster'),
 						onClose: () => {
 							state.dialog = null;
-							form.reset();
+							resetDeleteForm();
 							clearAllFieldErrors(form);
 							clearFormSummaryError(
 								form,
@@ -1881,7 +1897,7 @@
 				}
 				if (!modal.hidden) {
 					modal.hidden = true;
-					form.reset();
+					resetDeleteForm();
 					clearAllFieldErrors(form);
 					clearFormSummaryError(
 						form,
@@ -1987,7 +2003,7 @@
 									submitDeleteForm();
 								},
 								() => {
-									form.reset();
+									resetDeleteForm();
 								},
 								{
 									confirmButtonText: __(
@@ -2016,7 +2032,7 @@
 							if (window.confirm(fallbackMessage)) {
 								submitDeleteForm();
 							} else {
-								form.reset();
+								resetDeleteForm();
 							}
 							return;
 						}
@@ -2190,6 +2206,17 @@
 							onClose: () => {
 								activeSwapDialogs.delete(modal);
 								form.reset();
+								const nonceInput =
+									form?.elements?._wpnonce ||
+									form?.querySelector?.(
+										'input[name="_wpnonce"]'
+									);
+								if (
+									nonceInput &&
+									typeof nonceInput.defaultValue === 'string'
+								) {
+									nonceInput.value = nonceInput.defaultValue;
+								}
 								clearAllFieldErrors(form);
 								clearFormSummaryError(
 									form,
@@ -2392,6 +2419,17 @@
 
 		form.reset();
 		form.elements['ran_booster[id]'].value = deletedId;
+		const deleteNonceInput =
+			form?.elements?._wpnonce ||
+			form?.querySelector?.('input[name="_wpnonce"]');
+		if (deleteNonceInput) {
+			if (button.hasAttribute?.('data-nonce')) {
+				deleteNonceInput.value =
+					button.getAttribute('data-nonce') || '';
+			} else if (typeof deleteNonceInput.defaultValue === 'string') {
+				deleteNonceInput.value = deleteNonceInput.defaultValue;
+			}
+		}
 		modal.querySelector('[data-delete-credential-label]').textContent =
 			sprintf(
 				/* translators: %s: credential label. */
@@ -2522,6 +2560,16 @@
 
 		form.reset();
 		form.elements['ran_booster[id]'].value = sourceId;
+		const swapNonceInput =
+			form?.elements?._wpnonce ||
+			form?.querySelector?.('input[name="_wpnonce"]');
+		if (swapNonceInput) {
+			if (button.hasAttribute?.('data-nonce')) {
+				swapNonceInput.value = button.getAttribute('data-nonce') || '';
+			} else if (typeof swapNonceInput.defaultValue === 'string') {
+				swapNonceInput.value = swapNonceInput.defaultValue;
+			}
+		}
 		if (modal.dataset) {
 			modal.dataset.publicLookupDefault = isPublicDefault ? '1' : '0';
 			modal.dataset.swapUsageTotal = usageKnown ? String(usageTotal) : '';
@@ -2610,6 +2658,16 @@
 		}
 		form.elements['ran_booster[id]'].value =
 			button.getAttribute('data-id') || '';
+		const modalNonceInput =
+			form?.elements?._wpnonce ||
+			form?.querySelector?.('input[name="_wpnonce"]');
+		if (modalNonceInput) {
+			if (button.hasAttribute?.('data-nonce')) {
+				modalNonceInput.value = button.getAttribute('data-nonce') || '';
+			} else if (typeof modalNonceInput.defaultValue === 'string') {
+				modalNonceInput.value = modalNonceInput.defaultValue;
+			}
+		}
 		labelInput.value = button.getAttribute('data-label') || '';
 		const requireSecret =
 			isEdit &&
@@ -3148,6 +3206,15 @@
 				const selectedOption = select.options?.[select.selectedIndex];
 				if (idInput) {
 					idInput.value = selectedOption?.dataset?.profileId || '';
+				}
+				if (selectedOption?.dataset?.profileNonce !== undefined) {
+					const manualNonceInput =
+						form?.elements?._wpnonce ||
+						form?.querySelector?.('input[name="_wpnonce"]');
+					if (manualNonceInput) {
+						manualNonceInput.value =
+							selectedOption.dataset.profileNonce;
+					}
 				}
 				if (labelInput) {
 					labelInput.value =

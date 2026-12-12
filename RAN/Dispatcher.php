@@ -657,8 +657,17 @@ class Dispatcher {
 		$this->dashboard->post_generate_support_report();
 	}
 
-	/** @param array<string, mixed> $request */
+	/**
+	 * Run provider troubleshooting diagnostics on an authenticated admin POST request.
+	 *
+	 * @param array<string, mixed> $request
+	 */
 	private function run_troubleshooting( array $request ): void {
+		if ( ! isset( $_SERVER['REQUEST_METHOD'] )
+			|| ! is_string( $_SERVER['REQUEST_METHOD'] )
+			|| 'POST' !== strtoupper( $_SERVER['REQUEST_METHOD'] ) ) {
+			return;
+		}
 		foreach ( array( 'manage_options', 'activate_plugins', 'install_plugins', 'update_plugins', 'install_themes', 'update_themes' ) as $capability ) {
 			if ( ! current_user_can( $capability ) ) {
 				wp_die( esc_html__( 'You do not have sufficient permissions to run troubleshooting.', 'ran-booster' ) );

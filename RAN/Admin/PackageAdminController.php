@@ -93,8 +93,22 @@ final class PackageAdminController {
 		);
 	}
 
-	/** @param array<string, mixed> $request */
+	/**
+	 * Build the target-bound WordPress nonce action for an existing-package admin mutation.
+	 *
+	 * Binds edit, update, unlink, and unlink-delete operations to both the action slug and the
+	 * exact target package identifier so a nonce minted for one package cannot be replayed against
+	 * another.
+	 */
+	public static function package_nonce_action( string $action, string $identifier ): string {
+		return $action . '|' . $identifier;
+	}
 
+	/**
+	 * Dispatch and authorize a single-package admin POST mutation (install, edit, update, unlink, or recovery).
+	 *
+	 * @param array<string, mixed> $request
+	 */
 	public function manage( Dashboard $dashboard, string $action, array $request, bool $post_request ): bool|string {
 
 		if ( ! $post_request ) {
@@ -121,8 +135,19 @@ final class PackageAdminController {
 			}
 		}
 
-		$this->assert_htmx_nonce( $action );
-		check_admin_referer( $action );
+		$is_target_action  = ! in_array( $action, array( 'install-plugin', 'install-theme' ), true );
+		$target_identifier = '';
+		if ( $is_target_action ) {
+			$identifier_field  = str_ends_with( $action, '-plugin' ) ? 'file' : 'stylesheet';
+			$raw_identifier    = $request[ $identifier_field ] ?? null;
+			$target_identifier = is_string( $raw_identifier ) ? wp_unslash( $raw_identifier ) : '';
+		}
+		$nonce_action = $is_target_action
+			? self::package_nonce_action( $action, $target_identifier )
+			: $action;
+
+		$this->assert_htmx_nonce( $nonce_action );
+		check_admin_referer( $nonce_action );
 		if ( in_array( $action, array( 'install-plugin', 'install-theme' ), true ) ) {
 			$package_type = 'install-plugin' === $action ? 'plugin' : 'theme';
 			PackagePagePresenter::record_install_subdirectory_error( $package_type, null );
@@ -151,7 +176,7 @@ final class PackageAdminController {
 		$reinstall = in_array( $action, array( 'edit-plugin', 'edit-theme' ), true )
 			&& $this->enabled( $request, 'reinstall_after_save' );
 		if ( $reinstall ) {
-			$reinstall_action = str_replace( 'edit-', 'update-', $action );
+			$reinstall_action = self::package_nonce_action( str_replace( 'edit-', 'update-', $action ), $target_identifier );
 			$this->assert_htmx_nonce( $reinstall_action, '_ran_booster_reinstall_nonce' );
 			check_admin_referer( $reinstall_action, '_ran_booster_reinstall_nonce' );
 		}

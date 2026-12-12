@@ -65,7 +65,10 @@ final class NoJsConfirmActionTest extends TestCase {
 		self::assertSame( 'Delete Deployment token?', trim( (string) $xpath->evaluate( 'string(//h2)' ) ) );
 		self::assertSame( '1', $xpath->evaluate( 'string(//input[@name="ran_booster[confirmed]"]/@value)' ) );
 		self::assertSame( 'delete-access-profile', $xpath->evaluate( 'string(//input[@name="ran_booster[action]"]/@value)' ) );
-		self::assertSame( 'ran-booster-save-secrets', $xpath->evaluate( 'string(//input[@name="_wpnonce"]/@value)' ) );
+		self::assertSame(
+			ProviderProfileAdminController::nonce_action( 'delete-access-profile', 'gh', 'cred_unused' ),
+			$xpath->evaluate( 'string(//input[@name="_wpnonce"]/@value)' )
+		);
 		self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials', $xpath->evaluate( 'string(//a[@data-ran-booster-confirm-cancel]/@href)' ) );
 		self::assertSame( ButtonClasses::for( 'neutral', 'outline', false, true ), $xpath->evaluate( 'string(//a[@data-ran-booster-confirm-cancel]/@class)' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[@data-ran-booster-confirm-submit][@disabled])' ) );

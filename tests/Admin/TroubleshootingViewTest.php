@@ -3245,7 +3245,10 @@ final class TroubleshootingViewTest extends TestCase {
 		self::assertStringNotContainsString( 'ran-booster-provider-management-table--access', $html );
 		self::assertStringContainsString( 'id="ran-booster-webhook-secrets-heading" class="ran-booster-section__title">Webhook secrets</h4>', $push_html );
 		self::assertStringContainsString( 'Webhook secrets verify repository webhook deliveries.', $push_html );
-		self::assertStringContainsString( 'data-modal="webhook">Add webhook secret</a>', $push_html );
+		self::assertStringContainsString(
+			'data-modal="webhook" data-nonce="' . wp_create_nonce( \RAN\Admin\ProviderProfileAdminController::nonce_action( 'save-webhook-profile', (string) $provider['code'] ) ) . '">Add webhook secret</a>',
+			$push_html
+		);
 		self::assertGreaterThan( strpos( $push_html, 'id="ran-booster-repository-integrations-heading"' ), strpos( $push_html, 'id="ran-booster-webhook-secrets-heading"' ) );
 		self::assertSame( 0, substr_count( $push_html, 'Manage webhook secrets' ) );
 		self::assertStringContainsString( 'id="ran-booster-repository-integrations-heading" class="ran-booster-section__title">Repository integrations</h3>', $html );

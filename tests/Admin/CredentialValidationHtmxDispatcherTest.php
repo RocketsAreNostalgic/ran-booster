@@ -42,7 +42,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 		$this->previous_activity_options = $GLOBALS['ran_booster_activity_options'] ?? null;
 		$this->start_log_capture();
 		$_POST                     = array(
-			'_wpnonce' => wp_create_nonce( 'ran-booster-save-secrets' ),
+			'_wpnonce' => wp_create_nonce( ProviderProfileAdminController::nonce_action( 'validate-access-profile', 'bb', 'credential_1' ) ),
 		);
 		$_SERVER['REQUEST_METHOD'] = 'POST';
 		$GLOBALS['ran_booster_test_capability_checks']        = array();
@@ -87,7 +87,10 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 
 		self::assertNull( $this->controller->response );
 		self::assertSame( array( 'manage_options', 'activate_plugins' ), $GLOBALS['ran_booster_test_capability_checks'] );
-		self::assertSame( array( 'ran-booster-save-secrets' ), $GLOBALS['ran_booster_test_nonce_checks'] );
+		self::assertSame(
+			array( ProviderProfileAdminController::nonce_action( 'validate-access-profile', 'bb', 'credential_1' ) ),
+			$GLOBALS['ran_booster_test_nonce_checks']
+		);
 	}
 
 	public function test_ordinary_rejection_is_associated_with_the_requested_credential(): void {
@@ -173,6 +176,8 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 				),
 				'Choose a supported Git provider.',
 				'ran-booster-credential-validation-error-credential_1',
+				wp_create_nonce( ProviderProfileAdminController::nonce_action( 'validate-access-profile', 'unknown', 'credential_1' ) ),
+				true,
 			),
 			'missing profile id on validation' => array(
 				array(
@@ -182,6 +187,8 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 				),
 				'Choose a repository credential to validate.',
 				null,
+				wp_create_nonce( ProviderProfileAdminController::nonce_action( 'validate-access-profile', 'bb' ) ),
+				true,
 			),
 			'invalid profile id on validation' => array(
 				array(
@@ -189,8 +196,10 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 					'provider' => 'bb',
 					'id'       => 'not valid!',
 				),
-				'Choose a valid credential profile.',
+				'Your session expired. Reload the page and try again.',
 				null,
+				wp_create_nonce( ProviderProfileAdminController::nonce_action( 'validate-access-profile', 'bb', 'credential_1' ) ),
+				false,
 			),
 			'invalid provider on profile save' => array(
 				array(
@@ -199,15 +208,18 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 				),
 				'Choose a supported Git provider.',
 				'ran-booster-access-profile-error',
+				wp_create_nonce( ProviderProfileAdminController::nonce_action( 'save-access-profile', 'unknown' ) ),
+				true,
 			),
 		);
 
 		foreach ( $cases as $label => $case ) {
 			$dashboard = $this->createMock( Dashboard::class );
 			$dashboard->expects( self::never() )->method( 'add_message' );
-			$dashboard->expects( self::once() )->method( 'add_failure_message' );
+			$dashboard->expects( $case[4] ? self::once() : self::never() )->method( 'add_failure_message' );
 			$dispatcher                 = $this->dispatcher( $dashboard, CredentialValidationResult::valid() );
 			$_SERVER['HTTP_HX_REQUEST'] = 'true';
+			$_POST['_wpnonce']          = $case[3];
 			$_POST['ran_booster']       = $case[0];
 
 			ob_start();
@@ -249,7 +261,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 
 		// An unrecognized profile action has no trustworthy error region ID and must emit HX-Reswap: none.
 		$dashboard = $this->createMock( Dashboard::class );
-		$dashboard->expects( self::once() )->method( 'add_failure_message' );
+		$dashboard->expects( self::never() )->method( 'add_failure_message' );
 		$this->dispatcher( $dashboard, CredentialValidationResult::valid() );
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
 		ob_start();
@@ -576,6 +588,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 			$dashboard = $this->createMock( Dashboard::class );
 			$dashboard->expects( $htmx ? self::never() : self::once() )->method( 'add_message' )->with( 'Repository credential validated successfully.' );
 			$dispatcher           = $this->dispatcher( $dashboard, CredentialValidationResult::valid( \RAN\RepositoryProvider\CredentialExpiryReport::known( '2027-04-30T12:34:56Z' ) ), secrets: $secrets, expiry: $expiry );
+			$_POST['_wpnonce']    = wp_create_nonce( ProviderProfileAdminController::nonce_action( 'validate-access-profile', 'bb', SecretsFile::CONSTANT_PROFILE ) );
 			$_POST['ran_booster'] = array( 'id' => SecretsFile::CONSTANT_PROFILE ) + $this->request();
 			if ( $htmx ) {
 				$_SERVER['HTTP_HX_REQUEST'] = 'true';

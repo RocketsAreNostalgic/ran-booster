@@ -460,7 +460,7 @@ $can_manage_unavailable   = current_user_can( 'update_' . $package_view->get_typ
 						<?php $extension_action_renderer->render( is_array( $row['extension_actions'] ) ? $row['extension_actions'] : array(), true ); ?>
 					<?php } else { ?>
 						<form action="" method="POST" class="ran-booster-package-row__update-form" data-ran-booster-package-mutation>
-							<?php \RAN\Admin\Component\NonceField::print( $package_view->get_action( 'update' ) ); ?>
+							<?php \RAN\Admin\Component\NonceField::print( \RAN\Admin\PackageAdminController::package_nonce_action( $package_view->get_action( 'update' ), $package_identifier ) ); ?>
 							<input type="hidden" name="ran_booster[action]" value="<?php echo esc_attr( $package_view->get_action( 'update' ) ); ?>">
 							<input type="hidden" name="ran_booster[repository]" value="<?php echo esc_attr( (string) $package->repository ); ?>">
 							<input type="hidden" name="ran_booster[<?php echo esc_attr( $package_view->get_identifier_field() ); ?>]" value="<?php echo htmlspecialchars( $package_identifier, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like package identifiers such as my-plugin/a&amp;b.php or repo&#65;id survive browser attribute round-trip. ?>">

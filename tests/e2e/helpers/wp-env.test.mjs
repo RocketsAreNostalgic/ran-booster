@@ -14,7 +14,9 @@ import {
 	DEFAULT_ARTIFACTS_DIR,
 	isHarnessOwnedSite,
 	REPO_ROOT,
+	resolvePhpBin,
 	resolveScratchParentDir,
+	runWpCli,
 	writeJsonAtomic,
 } from './wp-env.mjs';
 
@@ -1148,4 +1150,59 @@ test('resolveScratchParentDir wraps injected EACCES and EPERM errors while prese
 			return true;
 		}
 	);
+});
+
+test('runWpCli forwards optional stdin payload via php://stdin without exposing it in env or argv', () => {
+	const tmpDir = fs.mkdtempSync(
+		path.join(os.tmpdir(), 'ran-e2e-wpcli-stdin-')
+	);
+	const fakeWpCli = path.join(tmpDir, 'fake-wp.php');
+	const phpOpenTag = '<' + '?php';
+	fs.writeFileSync(
+		fakeWpCli,
+		`${phpOpenTag}
+$raw  = (string) file_get_contents( 'php://stdin' );
+$args = isset( $argv ) && is_array( $argv ) ? $argv : array();
+$env  = getenv();
+$env_values = is_array( $env ) ? array_values( $env ) : array();
+echo json_encode(
+	array(
+		'stdin'     => $raw,
+		'inArgv'    => '' !== $raw && str_contains( implode( "\\n", $args ), $raw ),
+		'inEnv'     => '' !== $raw && str_contains( implode( "\\n", $env_values ), $raw ),
+		'hasPath'   => in_array( '--path=' . ${JSON.stringify(tmpDir)}, $args, true ),
+	)
+);
+`,
+		'utf8'
+	);
+
+	try {
+		const phpBin = resolvePhpBin();
+		const payload = JSON.stringify({
+			secretCanary: 'synthetic-stdin-only-token-value',
+		});
+		const withInput = JSON.parse(
+			runWpCli(tmpDir, ['eval', 'noop'], {
+				phpBin,
+				wpCliBin: fakeWpCli,
+				input: payload,
+			})
+		);
+		assert.equal(withInput.stdin, payload);
+		assert.equal(withInput.inArgv, false);
+		assert.equal(withInput.inEnv, false);
+		assert.equal(withInput.hasPath, true);
+
+		const withoutInput = JSON.parse(
+			runWpCli(tmpDir, ['eval', 'noop'], {
+				phpBin,
+				wpCliBin: fakeWpCli,
+			})
+		);
+		assert.equal(withoutInput.stdin, '');
+		assert.equal(withoutInput.hasPath, true);
+	} finally {
+		fs.rmSync(tmpDir, { recursive: true, force: true });
+	}
 });

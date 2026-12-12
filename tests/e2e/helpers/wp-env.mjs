@@ -299,9 +299,13 @@ export function resolveMysqldBin() {
 /**
  * Invoke WP-CLI through the resolved PHP binary with memory_limit=512M.
  *
- * @param {string}   wpPath    Target WordPress root directory.
- * @param {string[]} args      WP-CLI arguments (without --path).
- * @param {Object}   [options] Optional env overrides and phpBin.
+ * @param {string}        wpPath             Target WordPress root directory.
+ * @param {string[]}      args               WP-CLI arguments (without --path).
+ * @param {Object}        [options]          Optional overrides (env, input, phpBin, wpCliBin).
+ * @param {Object}        [options.env]      Extra non-sensitive environment variables.
+ * @param {string|Buffer} [options.input]    Optional stdin payload (avoids env/argv exposure).
+ * @param {string}        [options.phpBin]   Explicit PHP binary path override.
+ * @param {string}        [options.wpCliBin] Explicit WP-CLI binary path override.
  * @return {string} Trimmed stdout from WP-CLI.
  */
 export function runWpCli(wpPath, args, options = {}) {
@@ -315,11 +319,16 @@ export function runWpCli(wpPath, args, options = {}) {
 		...args,
 		`--path=${wpPath}`,
 	];
-	return execFileSync(phpBin, fullArgs, {
+	const hasInput = options.input !== undefined && options.input !== null;
+	const execOptions = {
 		encoding: 'utf8',
 		env: { ...process.env, ...(options.env || {}) },
-		stdio: ['ignore', 'pipe', 'pipe'],
-	}).trim();
+		stdio: [hasInput ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+	};
+	if (hasInput) {
+		execOptions.input = options.input;
+	}
+	return execFileSync(phpBin, fullArgs, execOptions).trim();
 }
 
 /**

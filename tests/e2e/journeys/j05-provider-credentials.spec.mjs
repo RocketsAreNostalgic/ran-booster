@@ -29,6 +29,7 @@ import { expect, test } from '@playwright/test';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
 import { assertNoHorizontalOverflow, VIEWPORTS } from '../helpers/geometry.mjs';
 import {
+	assertSecretInputEmpty,
 	cleanupActivityRows,
 	fillSecretInput,
 	prepareCleanHarnessStorage,
@@ -78,8 +79,12 @@ function inspectEncryptedStorePosture(scratchDir, forbiddenTokens = []) {
 			`
 			$site_root    = realpath( ABSPATH );
 			$scratch_root = realpath( (string) getenv( 'E2E_J05_SCRATCH_DIR' ) );
-			$tokens       = json_decode( (string) getenv( 'E2E_J05_FORBIDDEN_TOKENS' ), true );
-			$tokens       = is_array( $tokens ) ? $tokens : array();
+			$raw_stdin    = file_get_contents( 'php://stdin' );
+			$payload      = is_string( $raw_stdin ) ? json_decode( $raw_stdin, true ) : null;
+			if ( ! is_array( $payload ) || ! is_array( $payload['forbiddenTokens'] ?? null ) ) {
+				throw new RuntimeException( 'Missing or invalid stdin payload for encrypted store posture check.' );
+			}
+			$tokens       = $payload['forbiddenTokens'];
 			$configured   = defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' )
 				? constant( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' )
 				: ( defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' )
@@ -142,7 +147,9 @@ function inspectEncryptedStorePosture(scratchDir, forbiddenTokens = []) {
 			`,
 			{
 				E2E_J05_SCRATCH_DIR: scratchDir,
-				E2E_J05_FORBIDDEN_TOKENS: JSON.stringify(forbiddenTokens),
+			},
+			{
+				input: JSON.stringify({ forbiddenTokens }),
 			}
 		)
 	);
@@ -151,7 +158,7 @@ function inspectEncryptedStorePosture(scratchDir, forbiddenTokens = []) {
 /**
  * Verify in constant time that a stored GitHub credential secret inside
  * Booster's `SecretsFile` matches `expectedToken` and does not match
- * `previousToken`, without ever printing, echoing, or returning either token.
+ * `previousToken`, without ever passing tokens via env/argv or printing them.
  *
  * @param {string} profileId     Saved credential profile ID.
  * @param {string} expectedToken Synthetic token expected to be stored.
@@ -162,9 +169,17 @@ function verifyStoredCredentialSecret(profileId, expectedToken, previousToken) {
 	return JSON.parse(
 		wpEval(
 			`
-			$profile_id = (string) getenv( 'E2E_J05_PROFILE_ID' );
-			$expected   = (string) getenv( 'E2E_J05_EXPECTED_TOKEN' );
-			$previous   = (string) getenv( 'E2E_J05_PREVIOUS_TOKEN' );
+			$raw_stdin  = file_get_contents( 'php://stdin' );
+			$payload    = is_string( $raw_stdin ) ? json_decode( $raw_stdin, true ) : null;
+			$profile_id = is_array( $payload ) && is_string( $payload['profileId'] ?? null )
+				? $payload['profileId']
+				: '';
+			$expected   = is_array( $payload ) && is_string( $payload['expectedToken'] ?? null )
+				? $payload['expectedToken']
+				: '';
+			$previous   = is_array( $payload ) && is_string( $payload['previousToken'] ?? null )
+				? $payload['previousToken']
+				: '';
 			if ( '' === $profile_id || '' === $expected || '' === $previous ) {
 				throw new RuntimeException( 'Missing profile ID or comparison tokens for stored secret verification.' );
 			}
@@ -184,10 +199,13 @@ function verifyStoredCredentialSecret(profileId, expectedToken, previousToken) {
 				'matchesPrevious' => '' !== $stored && hash_equals( $stored, $previous ),
 			) );
 			`,
+			{},
 			{
-				E2E_J05_PROFILE_ID: profileId,
-				E2E_J05_EXPECTED_TOKEN: expectedToken,
-				E2E_J05_PREVIOUS_TOKEN: previousToken,
+				input: JSON.stringify({
+					profileId,
+					expectedToken,
+					previousToken,
+				}),
 			}
 		)
 	);
@@ -480,7 +498,7 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		const editSecretInput = editDialog.getByLabel('Personal access token');
 		await expect(editLabelInput).toHaveValue(CREDENTIAL_LABEL_INITIAL);
 		await expect(editOwnerInput).toHaveValue(CREDENTIAL_OWNER);
-		await expect(editSecretInput).toHaveValue('');
+		await assertSecretInputEmpty(editSecretInput);
 		await expect(
 			editDialog.getByText(
 				'A credential secret is already saved. Leave this field unchanged to keep it, or enter a replacement.'

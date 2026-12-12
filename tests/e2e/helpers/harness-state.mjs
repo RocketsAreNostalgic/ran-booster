@@ -19,6 +19,76 @@ import path from 'node:path';
 import { wpEval } from './session.mjs';
 import { isHarnessOwnedSite } from './wp-env.mjs';
 
+const DISPOSABLE_MARKER = '.ran-booster-disposable-test-site';
+const DISPOSABLE_MARKER_CONTENT = 'RAN Booster disposable test site';
+
+function isCaseInsensitivePlatform() {
+	return process.platform === 'darwin' || process.platform === 'win32';
+}
+
+function lstatIfExists(filePath) {
+	try {
+		return fs.lstatSync(filePath);
+	} catch (error) {
+		if (error && error.code === 'ENOENT') {
+			return null;
+		}
+		throw error;
+	}
+}
+
+function realpathNative(targetPath) {
+	if (typeof fs.realpathSync?.native === 'function') {
+		return fs.realpathSync.native(targetPath);
+	}
+	return fs.realpathSync(targetPath);
+}
+
+function normalizeForComparison(targetPath) {
+	return isCaseInsensitivePlatform() ? targetPath.toLowerCase() : targetPath;
+}
+
+function isSamePath(left, right) {
+	return normalizeForComparison(left) === normalizeForComparison(right);
+}
+
+function isStrictlyWithin(candidate, container) {
+	const normCandidate = normalizeForComparison(candidate);
+	const normContainer = normalizeForComparison(container);
+	const rel = path.relative(normContainer, normCandidate);
+	return (
+		rel !== '' &&
+		rel !== '..' &&
+		!rel.startsWith(`..${path.sep}`) &&
+		!path.isAbsolute(rel)
+	);
+}
+
+function assertNoSymlinkUpToCanonicalRoot(targetPath, canonicalRoot, label) {
+	let cursor = path.resolve(targetPath);
+	for (;;) {
+		const stat = lstatIfExists(cursor);
+		if (stat) {
+			if (stat.isSymbolicLink()) {
+				throw new Error(
+					`Refusing ${label}: symlink detected in target path.`
+				);
+			}
+			const realCursor = realpathNative(cursor);
+			if (isSamePath(realCursor, canonicalRoot)) {
+				return;
+			}
+		}
+		const parent = path.dirname(cursor);
+		if (parent === cursor) {
+			throw new Error(
+				`Refusing ${label}: path does not descend from verified root.`
+			);
+		}
+		cursor = parent;
+	}
+}
+
 /**
  * Execute independent teardown rollback steps in isolation so a failure in one
  * step never skips subsequent rollback steps and never hides errors.
@@ -91,6 +161,44 @@ export async function fillSecretInput(locator, secretValue, { timeout } = {}) {
 		secretValue,
 		actionOptions
 	);
+}
+
+/**
+ * Assert that a secret input is empty using a browser-computed boolean so a
+ * prefilled credential value can never be printed in Playwright assertion output.
+ *
+ * @param {import('@playwright/test').Locator} locator           Target secret input locator.
+ * @param {Object}                             [options]         Optional timeout override.
+ * @param {number}                             [options.timeout] Timeout in milliseconds for visibility and poll checks.
+ * @return {Promise<void>} Resolves once the input is confirmed empty.
+ */
+export async function assertSecretInputEmpty(locator, { timeout } = {}) {
+	const actionOptions = timeout === undefined ? {} : { timeout };
+	await locator.waitFor({ state: 'visible', ...actionOptions });
+	await expect
+		.poll(
+			() =>
+				locator.evaluate(
+					(element) => {
+						const InputCtor =
+							element.ownerDocument?.defaultView
+								?.HTMLInputElement ||
+							globalThis.HTMLInputElement;
+						if (!InputCtor || !(element instanceof InputCtor)) {
+							return false;
+						}
+						return element.value === '';
+					},
+					undefined,
+					actionOptions
+				),
+			{
+				message:
+					'Expected secret input to be empty (value never printed).',
+				...actionOptions,
+			}
+		)
+		.toBe(true);
 }
 
 /**
@@ -297,6 +405,7 @@ export function prepareCleanHarnessStorage(runtime, prefix) {
 	fs.copyFileSync(wpConfigPath, wpConfigBackup);
 
 	return {
+		wpPath: runtime.wpPath,
 		wpConfigPath,
 		wpConfigBackup,
 		scratchDir: runtime.scratchDir,
@@ -308,11 +417,170 @@ export function prepareCleanHarnessStorage(runtime, prefix) {
 }
 
 /**
+ * Independently verify harness-owned scratch containment, non-symlink canonical
+ * paths, and the disposable-site marker before restoring `wp-config.php` from
+ * its backup and removing the backup file.
+ *
+ * Never logs raw filesystem paths in thrown error messages.
+ *
+ * @param {{ wpPath?: string, wpConfigPath: string, wpConfigBackup: string, scratchDir: string }} snapshot Teardown snapshot.
+ */
+export function restoreVerifiedWpConfigBackup(snapshot) {
+	if (
+		!snapshot ||
+		typeof snapshot.scratchDir !== 'string' ||
+		!snapshot.scratchDir ||
+		typeof snapshot.wpConfigPath !== 'string' ||
+		!snapshot.wpConfigPath ||
+		typeof snapshot.wpConfigBackup !== 'string' ||
+		!snapshot.wpConfigBackup
+	) {
+		throw new Error(
+			'Refusing wp-config.php restore: missing required snapshot paths.'
+		);
+	}
+
+	const resolvedScratchDir = path.resolve(snapshot.scratchDir);
+	const scratchStat = lstatIfExists(resolvedScratchDir);
+	if (
+		!scratchStat ||
+		scratchStat.isSymbolicLink() ||
+		!scratchStat.isDirectory()
+	) {
+		throw new Error(
+			'Refusing wp-config.php restore: scratch directory is missing, symlinked, or not a directory.'
+		);
+	}
+	const canonicalScratchDir = realpathNative(resolvedScratchDir);
+
+	const resolvedWpConfig = path.resolve(snapshot.wpConfigPath);
+	const resolvedSiteRoot = path.resolve(
+		typeof snapshot.wpPath === 'string' && snapshot.wpPath
+			? snapshot.wpPath
+			: path.dirname(resolvedWpConfig)
+	);
+	const siteRootStat = lstatIfExists(resolvedSiteRoot);
+	if (
+		!siteRootStat ||
+		siteRootStat.isSymbolicLink() ||
+		!siteRootStat.isDirectory()
+	) {
+		throw new Error(
+			'Refusing wp-config.php restore: site root is missing, symlinked, or not a directory.'
+		);
+	}
+	const canonicalSiteRoot = realpathNative(resolvedSiteRoot);
+	if (!isStrictlyWithin(canonicalSiteRoot, canonicalScratchDir)) {
+		throw new Error(
+			'Refusing wp-config.php restore: site root escapes verified scratch directory.'
+		);
+	}
+	assertNoSymlinkUpToCanonicalRoot(
+		resolvedSiteRoot,
+		canonicalScratchDir,
+		'wp-config.php restore site root'
+	);
+
+	const markerPath = path.join(canonicalSiteRoot, DISPOSABLE_MARKER);
+	const markerStat = lstatIfExists(markerPath);
+	if (!markerStat || markerStat.isSymbolicLink() || !markerStat.isFile()) {
+		throw new Error(
+			'Refusing wp-config.php restore: disposable-site marker is missing, symlinked, or not a regular file.'
+		);
+	}
+	const canonicalMarkerPath = realpathNative(markerPath);
+	if (
+		!isSamePath(canonicalMarkerPath, markerPath) ||
+		!isStrictlyWithin(canonicalMarkerPath, canonicalSiteRoot)
+	) {
+		throw new Error(
+			'Refusing wp-config.php restore: disposable-site marker path escaped verified site root.'
+		);
+	}
+	const markerContent = fs.readFileSync(canonicalMarkerPath, 'utf8').trim();
+	if (markerContent !== DISPOSABLE_MARKER_CONTENT) {
+		throw new Error(
+			'Refusing wp-config.php restore: disposable-site marker content is invalid.'
+		);
+	}
+
+	if (path.basename(resolvedWpConfig) !== 'wp-config.php') {
+		throw new Error(
+			'Refusing wp-config.php restore: target filename must be wp-config.php.'
+		);
+	}
+	const resolvedConfigParent = path.dirname(resolvedWpConfig);
+	const configParentStat = lstatIfExists(resolvedConfigParent);
+	if (
+		!configParentStat ||
+		configParentStat.isSymbolicLink() ||
+		!configParentStat.isDirectory()
+	) {
+		throw new Error(
+			'Refusing wp-config.php restore: target parent directory is missing, symlinked, or not a directory.'
+		);
+	}
+	const canonicalConfigParent = realpathNative(resolvedConfigParent);
+	if (!isSamePath(canonicalConfigParent, canonicalSiteRoot)) {
+		throw new Error(
+			'Refusing wp-config.php restore: target wp-config.php is outside verified site root.'
+		);
+	}
+	assertNoSymlinkUpToCanonicalRoot(
+		resolvedConfigParent,
+		canonicalScratchDir,
+		'wp-config.php restore target parent'
+	);
+	const targetStat = lstatIfExists(resolvedWpConfig);
+	if (targetStat) {
+		if (targetStat.isSymbolicLink() || !targetStat.isFile()) {
+			throw new Error(
+				'Refusing wp-config.php restore: target wp-config.php is a symlink or non-regular file.'
+			);
+		}
+		const canonicalExistingTarget = realpathNative(resolvedWpConfig);
+		if (
+			!isSamePath(
+				canonicalExistingTarget,
+				path.join(canonicalSiteRoot, 'wp-config.php')
+			)
+		) {
+			throw new Error(
+				'Refusing wp-config.php restore: target wp-config.php canonical path escaped verified site root.'
+			);
+		}
+	}
+	const canonicalTarget = path.join(canonicalSiteRoot, 'wp-config.php');
+
+	const resolvedBackup = path.resolve(snapshot.wpConfigBackup);
+	const backupStat = lstatIfExists(resolvedBackup);
+	if (!backupStat || backupStat.isSymbolicLink() || !backupStat.isFile()) {
+		throw new Error(
+			'Refusing wp-config.php restore: backup file is missing, symlinked, or not a regular file.'
+		);
+	}
+	const canonicalBackup = realpathNative(resolvedBackup);
+	if (!isStrictlyWithin(canonicalBackup, canonicalScratchDir)) {
+		throw new Error(
+			'Refusing wp-config.php restore: backup file escapes verified scratch directory.'
+		);
+	}
+	assertNoSymlinkUpToCanonicalRoot(
+		resolvedBackup,
+		canonicalScratchDir,
+		'wp-config.php restore backup'
+	);
+
+	fs.copyFileSync(canonicalBackup, canonicalTarget);
+	fs.rmSync(canonicalBackup, { force: true });
+}
+
+/**
  * Remove only a storage leaf proven to have been created inside the owned
  * `scratchDir` during the test run, clear the site encryption key option, and
  * restore the backed-up `wp-config.php`.
  *
- * @param {{ wpConfigPath: string, wpConfigBackup: string, scratchDir: string, baseExisted: boolean, preExistingEntries: string[] } | null} snapshot Teardown snapshot from `prepareCleanHarnessStorage`.
+ * @param {{ wpPath?: string, wpConfigPath: string, wpConfigBackup: string, scratchDir: string, baseExisted: boolean, preExistingEntries: string[] } | null} snapshot Teardown snapshot from `prepareCleanHarnessStorage`.
  */
 export function restoreHarnessStorage(snapshot) {
 	if (!snapshot) {
@@ -385,13 +653,7 @@ export function restoreHarnessStorage(snapshot) {
 		[
 			'wp-config-restore',
 			() => {
-				if (fs.existsSync(snapshot.wpConfigBackup)) {
-					fs.copyFileSync(
-						snapshot.wpConfigBackup,
-						snapshot.wpConfigPath
-					);
-					fs.rmSync(snapshot.wpConfigBackup, { force: true });
-				}
+				restoreVerifiedWpConfigBackup(snapshot);
 			},
 		],
 	]);

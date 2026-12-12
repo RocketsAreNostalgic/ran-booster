@@ -271,16 +271,21 @@ export async function assertNoPhpErrors(page, { logOffset = 0 } = {}) {
 /**
  * Execute PHP code inside the disposable WordPress site via WP-CLI wp eval.
  *
- * @param {string} phpCode        PHP source to evaluate.
- * @param {Object} [envOverrides] Optional environment variables for the eval process.
+ * @param {string}        phpCode         PHP source to evaluate.
+ * @param {Object}        [envOverrides]  Optional non-sensitive environment variables for the eval process.
+ * @param {Object}        [options]       Optional execution overrides.
+ * @param {string|Buffer} [options.input] Optional payload passed via stdin (`php://stdin`) instead of env/argv.
  * @return {string} Trimmed stdout.
  */
-export function wpEval(phpCode, envOverrides = {}) {
+export function wpEval(phpCode, envOverrides = {}, options = {}) {
 	const { wpPath, phpBin, wpCliBin } = readRuntimeState();
 	return runWpCli(wpPath, ['eval', phpCode], {
 		phpBin,
 		wpCliBin,
 		env: envOverrides,
+		...(options.input !== undefined && options.input !== null
+			? { input: options.input }
+			: {}),
 	});
 }
 

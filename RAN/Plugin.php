@@ -4,6 +4,7 @@ namespace RAN; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonP
 
 use RAN\UpdaterSupport\V1\PackageDirectory;
 
+/** Installed WordPress plugin value object identified by its plugin file relative to `WP_PLUGIN_DIR`. */
 class Plugin extends AbstractPackage {
 
 	/** @var string|null */
@@ -55,11 +56,11 @@ class Plugin extends AbstractPackage {
 		return $plugin;
 	}
 
-	public function get_identifier(): mixed {
-		return $this->file;
+	public function get_identifier(): string {
+		return $this->file ?? '';
 	}
 
 	protected function runtime_slug(): string {
-		return PackageDirectory::installed_slug( 'plugin', (string) $this->get_identifier() );
+		return PackageDirectory::installed_slug( 'plugin', $this->get_identifier() );
 	}
 }

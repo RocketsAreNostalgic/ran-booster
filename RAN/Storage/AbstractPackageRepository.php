@@ -1037,7 +1037,7 @@ abstract class AbstractPackageRepository {
 			)
 		);
 		// ManagedRepository supplies validated non-empty identities that PackageModel preserves.
-		/** @var PackageModel<array{package: mixed, repository: string, branch: string, provider: string, provider_repository_id: string|null, private: bool, deployment_policy: mixed, source: mixed, source_revision: int, subdirectory: mixed, credential_id: string}>&object{provider: non-empty-string, provider_repository_id: non-empty-string} $model */
+		/** @var PackageModel<array{package: string, repository: string, branch: string, provider: string, provider_repository_id: string|null, private: bool, deployment_policy: mixed, source: mixed, source_revision: int, subdirectory: string|null, credential_id: string}>&object{provider: non-empty-string, provider_repository_id: non-empty-string} $model */
 		if ( ! $this->package_exists( (string) $model->package ) ) {
 			throw new InvalidArgumentException( 'The managed package identity is invalid.' );
 		}

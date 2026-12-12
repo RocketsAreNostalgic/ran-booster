@@ -375,7 +375,7 @@ class SwitchToReleasesCheckStore {
 	}
 
 	private function key( string $type, Package $package ): string {
-		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) || ! is_string( $package->get_identifier() ) ) {
+		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
 			throw new RuntimeException( 'Booster cannot save switch-to-releases check evidence for this package.' );
 		}
 

@@ -239,7 +239,7 @@ final class PackageDeploymentPolicyTest extends RANBoosterTestCase {
 	private function package(): Package {
 		$package    = new class() extends AbstractPackage {
 
-			public function get_identifier(): mixed {
+			public function get_identifier(): string {
 				return 'example/example.php';
 			}
 		};
@@ -315,7 +315,7 @@ final class DeploymentPolicyTestRepository extends AbstractPackageRepository {
 			public function __construct( private readonly string $identifier = '' ) {
 			}
 
-			public function get_identifier(): mixed {
+			public function get_identifier(): string {
 				return $this->identifier;
 			}
 		};

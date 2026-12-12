@@ -611,7 +611,7 @@ final class PackageBranchCheckFailureTest extends TestCase {
 		$profile = new ReflectionMethod( ProviderSettingsPresenter::class, 'effective_branch_check_profile' );
 		$package = static function ( bool $is_private, ?string $credential_id = null ): AbstractPackage {
 			$package = new class() extends AbstractPackage {
-				public function get_identifier(): mixed {
+				public function get_identifier(): string {
 					return 'example/example.php';
 				}
 
@@ -666,7 +666,7 @@ final class PackageBranchCheckFailureTest extends TestCase {
 
 	private function evidence_package( string $branch, bool $is_private, ?string $credential_id ): AbstractPackage {
 		$package = new class() extends AbstractPackage {
-			public function get_identifier(): mixed {
+			public function get_identifier(): string {
 				return 'example/example.php';
 			}
 

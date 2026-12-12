@@ -3523,7 +3523,7 @@ final class RepeatPackageViewPackage extends AbstractPackage {
 		return $this->display_name_override ?? parent::get_display_name();
 	}
 
-	public function get_identifier(): mixed {
+	public function get_identifier(): string {
 		return $this->identifier;
 	}
 

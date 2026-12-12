@@ -58,21 +58,25 @@ final class PackageSnapshotMatcher {
 	/** @param array<string, mixed> $expected */
 	private static function matches_package( Package $package, array $expected ): bool {
 		$actual_token = AdoptionIdentity::of( $package );
+		$repository   = $package->find_repository();
+		$is_private   = $package->get_private();
 		$policy       = ( $expected['deployment_policy'] ?? null ) instanceof DeploymentPolicy ? $expected['deployment_policy']->value : ( $expected['deployment_policy'] ?? null );
 		$source       = ( $expected['source'] ?? null ) instanceof PackageSource ? $expected['source']->value : ( $expected['source'] ?? null );
 		$credential   = $expected['credential_id'] ?? null;
 		$subdirectory = $expected['subdirectory'] ?? null;
 
 		return null !== $actual_token
+			&& null !== $repository
+			&& null !== $is_private
 			&& is_string( $expected['adoption_token'] ?? null ) && hash_equals( $expected['adoption_token'], $actual_token )
 			&& is_string( $expected['provider'] ?? null ) && $package->get_provider_code() === $expected['provider']
 			&& is_string( $expected['provider_repository_id'] ?? null ) && hash_equals( (string) $package->get_provider_repository_id(), $expected['provider_repository_id'] )
-			&& is_string( $expected['repository'] ?? null ) && hash_equals( (string) $package->get_repository(), $expected['repository'] )
+			&& is_string( $expected['repository'] ?? null ) && hash_equals( (string) $repository, $expected['repository'] )
 			&& is_string( $expected['branch'] ?? null ) && hash_equals( (string) $package->get_branch(), $expected['branch'] )
 			&& ( null === $credential || is_string( $credential ) ) && hash_equals( $package->get_credential_id(), (string) $credential )
 			&& ( null === $subdirectory || is_string( $subdirectory ) ) && hash_equals( (string) $package->get_subdirectory(), (string) $subdirectory )
-			&& ( is_bool( $expected['private'] ?? null ) || is_int( $expected['private'] ?? null ) ) && (bool) $package->get_private() === (bool) $expected['private']
-			&& is_string( $expected['package_slug'] ?? null ) && hash_equals( (string) $package->get_slug(), $expected['package_slug'] )
+			&& ( is_bool( $expected['private'] ?? null ) || is_int( $expected['private'] ?? null ) ) && $is_private === (bool) $expected['private']
+			&& is_string( $expected['package_slug'] ?? null ) && hash_equals( $package->get_slug(), $expected['package_slug'] )
 			&& is_string( $policy ) && $package->get_deployment_policy()->value === $policy
 			&& is_string( $source ) && $package->get_source()->value === $source
 			&& is_int( $expected['source_revision'] ?? null ) && $package->get_source_revision() === $expected['source_revision'];

@@ -11,6 +11,7 @@ namespace RAN\Troubleshooting;
 
 use Closure;
 use RAN\Activity\ActivityStore;
+use RAN\Booster;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Logging\TemporaryDebugCapture;
@@ -368,8 +369,8 @@ final class SupportReport {
 	 * @return list<array{status:string,code:string,message:string,remediation:string}>
 	 */
 	public static function safe_diagnostic_results( array $results ): array {
-		$safe   = array();
-		$local  = array(
+		$safe            = array();
+		$local           = array(
 			'runtime'             => array( 'ready', 'unsupported', 'multisite_unsupported' ),
 			'database'            => array( 'unsupported', 'schema_unavailable' ),
 			'filesystem'          => array( 'ready', 'unavailable', 'modifications_disabled', 'direct_unavailable' ),
@@ -377,16 +378,17 @@ final class SupportReport {
 			'deployment_attempts' => array( 'ready', 'unavailable', 'retention_unavailable', 'retention_configuration_invalid', 'attention_required' ),
 			'deployment_worker'   => array( 'ready', 'unavailable', 'wakeup_missing' ),
 		);
-		$remote = array(
+		$remote          = array(
 			'credential' => array( 'valid', 'invalid', 'not_configured', 'unavailable', 'rate_limited', 'budget_exhausted' ),
 			'repository' => array( 'reachable', 'denied', 'not_found', 'not_configured', 'unavailable', 'rate_limited', 'budget_exhausted' ),
 			'webhook'    => array( 'configuration_unavailable', 'delivery_authenticated', 'delivery_authenticated_unmatched', 'delivery_evidence_unavailable', 'delivery_not_observed', 'not_configured' ),
 		);
+		$known_providers = self::catalogued_provider_labels();
 		foreach ( array_slice( $results, 0, 8 ) as $result ) {
 			$segments                   = explode( '.', $result['code'] );
 			[$owner, $family, $outcome] = array_pad( $segments, 3, '' );
 			$known                      = 3 === count( $segments ) && ( ( 'local' === $owner && in_array( $outcome, $local[ $family ] ?? array(), true ) )
-				|| ( in_array( $owner, array( 'gh', 'bb' ), true ) && in_array( $outcome, $remote[ $family ] ?? array(), true ) ) );
+				|| ( array_key_exists( $owner, $known_providers ) && in_array( $outcome, $remote[ $family ] ?? array(), true ) ) );
 			$status                     = self::choice( $result['status'], array( 'pass', 'warning', 'fail', 'not_configured' ) );
 			$safe[]                     = array(
 				'status'      => $status,
@@ -400,16 +402,17 @@ final class SupportReport {
 
 	/** @return array{string,array<string,mixed>} */
 	private function installation(): array {
-		$core = $this->facts->core();
-		$data = array(
+		$core             = $this->facts->core();
+		$data             = array(
 			'version'       => InstallationFacts::version( $core['installed_version'] ?? null ),
 			'configuration' => $this->facts->core_configuration(),
 			'update'        => self::core_update_lines( $core ),
 			'components'    => array(),
 		);
+		$known_components = self::catalogued_component_names();
 		foreach ( $this->facts->components() as $component ) {
 			$name = $component['Name'] ?? '';
-			$row  = array( 'name' => in_array( $name, array( 'GitHub', 'Bitbucket Cloud', 'WP Pusher Migrator' ), true ) ? $name : $this->identity( 'Component', $name ) );
+			$row  = array( 'name' => in_array( $name, $known_components, true ) ? $name : $this->identity( 'Component', $name ) );
 			foreach ( array( 'Installed', 'Active', 'Admission' ) as $key ) {
 				if ( isset( $component[ $key ] ) ) {
 					$row[ strtolower( $key ) ] = self::choice( $component[ $key ], array( 'Yes', 'No', 'Admitted', 'Not admitted' ) );
@@ -854,11 +857,46 @@ final class SupportReport {
 	}
 
 	private function provider( mixed $code ): string {
-		return match ( $code ) {
-			'gh' => 'GitHub',
-			'bb' => 'Bitbucket Cloud',
-			default => $this->identity( 'Provider', $code ),
-		};
+		$labels = self::catalogued_provider_labels();
+
+		return is_string( $code ) && isset( $labels[ $code ] )
+			? $labels[ $code ]
+			: $this->identity( 'Provider', $code );
+	}
+
+	/**
+	 * First-party provider display labels safe to project unredacted in support reports.
+	 *
+	 * @return array<string, string>
+	 */
+	private static function catalogued_provider_labels(): array {
+		$labels = array( 'gh' => 'GitHub' );
+		foreach ( Booster::extension_declarations( false ) as $extension ) {
+			$code = $extension['provider_code'] ?? null;
+			$name = $extension['name'] ?? null;
+			if ( is_string( $code ) && '' !== $code && is_string( $name ) && '' !== $name ) {
+				$labels[ $code ] = $name;
+			}
+		}
+
+		return $labels;
+	}
+
+	/**
+	 * First-party component names safe to project unredacted in support reports.
+	 *
+	 * @return list<string>
+	 */
+	private static function catalogued_component_names(): array {
+		$names = array( 'GitHub' );
+		foreach ( Booster::extension_declarations( false ) as $extension ) {
+			$name = $extension['name'] ?? null;
+			if ( is_string( $name ) && '' !== $name && ! in_array( $name, $names, true ) ) {
+				$names[] = $name;
+			}
+		}
+
+		return $names;
 	}
 
 	/** @param list<string> $allowed */

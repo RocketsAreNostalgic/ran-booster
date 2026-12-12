@@ -11,6 +11,7 @@ use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\ParserFactory;
 use PHPUnit\Framework\TestCase;
 use PHPUnit\Framework\Attributes\TestWith;
+use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingResult;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
@@ -155,6 +156,41 @@ final class ReleaseTrackingContractTest extends TestCase {
 			'manual',
 			new ReleaseTrackingEligibility( ReleaseTrackingEligibility::ELIGIBLE )
 		);
+	}
+
+	public function test_preflight_validates_artifact_identity_and_sha256_bounds(): void {
+		$valid = new ReleaseTrackingPreflight(
+			ReleaseTrackingPreflight::READY,
+			'example',
+			artifact_identity: str_repeat( 'a', 191 ),
+			artifact_sha256: str_repeat( 'f', 64 )
+		);
+		self::assertSame( str_repeat( 'a', 191 ), $valid->artifact_identity );
+		self::assertSame( str_repeat( 'f', 64 ), $valid->artifact_sha256 );
+
+		foreach (
+			array(
+				array( str_repeat( 'a', 192 ), '' ),
+				array( '   ', '' ),
+				array( str_repeat( ' ', 190 ) . 'a ', '' ),
+				array( "asset\n1", '' ),
+				array( 'asset-1', str_repeat( 'A', 64 ) ),
+				array( 'asset-1', str_repeat( 'a', 63 ) ),
+				array( 'asset-1', 'sha256:' . str_repeat( 'a', 64 ) ),
+			) as list( $identity, $sha256 )
+		) {
+			try {
+				new ReleaseTrackingPreflight(
+					ReleaseTrackingPreflight::READY,
+					'example',
+					artifact_identity: $identity,
+					artifact_sha256: $sha256
+				);
+				self::fail( 'Expected invalid preflight artifact fields to throw.' );
+			} catch ( \InvalidArgumentException ) {
+				$this->addToAssertionCount( 1 );
+			}
+		}
 	}
 
 	public function test_result_provides_stable_success_and_failure_notices(): void {

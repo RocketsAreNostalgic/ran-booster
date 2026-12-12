@@ -37,7 +37,6 @@ final class GitHubModuleHostBoundaryTest extends TestCase {
 		'tests/WordPress/native-lifecycle-installed-smoke.php',
 		// The offline portability fixture supplies gh with the shipped GitHub credential policy.
 		'tests/fixtures/ran-booster-github-offline-provider/src/Provider.php',
-		'tests/fixtures/ran-booster-github-provider-extension/src/Plugin.php',
 	);
 
 	public function test_core_references_only_the_named_git_hub_composition_seam(): void {

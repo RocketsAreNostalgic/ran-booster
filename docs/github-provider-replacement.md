@@ -53,3 +53,16 @@ loads.
 Provider authors can consult
 [provider registration](provider-registration-and-coexistence.md#supply-github-from-a-plugin)
 for the technical boundary.
+
+## Public vs. Private PHP namespaces
+
+External `gh` replacement plugins registering through
+`ProviderRegistry::supersede_github()` must use their own root PHP namespace
+and prefix any shared vendor helpers at build time so WordPress plugin load
+order never collides with Core's autoloader. `ProviderRegistry::supersede_github()`
+rejects any external provider class in `RAN\BoosterGitHubProvider\*` at runtime.
+
+| Classification | PHP namespace | Guidance |
+| --- | --- | --- |
+| **Public (excluding `@internal` declarations)** (safe to implement / consume) | `RAN\RepositoryProvider\*`, `RAN\Extension\*` (WordPress-free), `RAN\Provider\*`, `RAN\AddOn\*`, documented `RAN\Admin\AdminAddOn*` tab contracts | Supported public contracts published by Booster Core (excluding any `@internal` declarations). |
+| **Private to Core** (must NOT extend, instantiate, or bundle unprefixed) | `RAN\UpdaterSupport\V1\*`, `RAN\BoosterGitHubProvider\V1\*`, `RAN\WPBranchUpdater\*`, `RAN\WPReleaseUpdater\*`, `RAN\Internal\*` | Internal to Core; external replacement plugins must use their own root namespace and prefix any bundled helper packages at build time. |

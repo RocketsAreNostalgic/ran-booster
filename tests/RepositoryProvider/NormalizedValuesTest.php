@@ -14,6 +14,7 @@ use RAN\ManagedRepository;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
+use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
 use RAN\RepositoryProvider\ArchiveRequest;
 use RAN\RepositoryProvider\CredentialValidationResult;
 use RAN\RepositoryProvider\ProviderCode;
@@ -23,6 +24,8 @@ use RAN\RepositoryProvider\RepositoryBrowseMode;
 use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryReference;
+use RAN\RepositoryProvider\RepositoryReleaseCandidate;
+use RAN\RepositoryProvider\RepositoryReleaseInspection;
 use RAN\RepositoryProvider\WebhookEnvelope;
 use RAN\RepositoryProvider\WebhookRequest;
 
@@ -577,5 +580,153 @@ final class NormalizedValuesTest extends TestCase {
 		);
 
 		self::assertDoesNotMatchRegularExpression( '/(?:token|secret)/i', implode( ' ', $properties ) );
+	}
+
+	/** @return iterable<string, array{string, string}> */
+	public static function invalid_release_artifact_fields(): iterable {
+		yield 'oversized artifact identity' => array( str_repeat( 'a', 192 ), '' );
+		yield 'spaces-only artifact identity' => array( '   ', '' );
+		yield 'padded oversized artifact identity' => array( str_repeat( ' ', 190 ) . 'a ', '' );
+		yield 'control char in artifact identity' => array( "asset\n1", '' );
+		yield 'NUL in artifact identity' => array( "asset\0", '' );
+		yield 'uppercase sha256' => array( 'asset-1', str_repeat( 'A', 64 ) );
+		yield 'short sha256' => array( 'asset-1', str_repeat( 'a', 63 ) );
+		yield 'prefixed sha256' => array( 'asset-1', 'sha256:' . str_repeat( 'a', 64 ) );
+		yield 'non-hex sha256' => array( 'asset-1', str_repeat( 'g', 64 ) );
+	}
+
+	#[DataProvider( 'invalid_release_artifact_fields' )]
+	public function test_repository_release_candidate_rejects_unbounded_artifact_fields( string $identity, string $sha256 ): void {
+		$this->expectException( InvalidArgumentException::class );
+
+		new RepositoryReleaseCandidate(
+			'42',
+			'v1.2.3',
+			'1.2.3',
+			false,
+			'2026-08-17T12:00:00Z',
+			array( 'example-1.2.3.zip' ),
+			$identity,
+			$sha256
+		);
+	}
+
+	#[DataProvider( 'invalid_release_artifact_fields' )]
+	public function test_repository_release_inspection_rejects_unbounded_artifact_fields( string $identity, string $sha256 ): void {
+		$this->expectException( InvalidArgumentException::class );
+
+		new RepositoryReleaseInspection(
+			'42',
+			'v1.2.3',
+			'1.2.3',
+			str_repeat( 'a', 40 ),
+			'example',
+			'example.php',
+			'v2:' . str_repeat( 'b', 64 ),
+			$identity,
+			$sha256
+		);
+	}
+
+	public function test_release_candidate_and_inspection_accept_valid_and_empty_artifact_fields(): void {
+		$sha       = str_repeat( 'a', 64 );
+		$identity  = str_repeat( 'x', 191 );
+		$candidate = new RepositoryReleaseCandidate(
+			'42',
+			'v1.2.3',
+			'1.2.3',
+			false,
+			'2026-08-17T12:00:00Z',
+			array( 'example-1.2.3.zip' ),
+			$identity,
+			$sha
+		);
+		$inspect   = new RepositoryReleaseInspection(
+			'42',
+			'v1.2.3',
+			'1.2.3',
+			str_repeat( 'a', 40 ),
+			'example',
+			'example.php',
+			'v2:' . str_repeat( 'b', 64 ),
+			$identity,
+			$sha
+		);
+
+		self::assertSame( $identity, $candidate->artifact_identity );
+		self::assertSame( $sha, $candidate->artifact_sha256 );
+		self::assertSame( $identity, $inspect->artifact_identity );
+		self::assertSame( $sha, $inspect->artifact_sha256 );
+	}
+
+	public function test_provider_admin_metadata_validates_repository_locator_hint(): void {
+		$trimmed = new ProviderAdminMetadata( array(), array(), null, null, '  owner/repository  ' );
+		self::assertSame( 'owner/repository', $trimmed->repository_locator_hint );
+
+		foreach (
+			array(
+				"owner/repo\n",
+				"owner/repo\0",
+				str_repeat( 'a', 501 ),
+				str_repeat( ' ', 250 ) . 'a' . str_repeat( ' ', 250 ),
+				str_repeat( ' ', 501 ),
+			) as $invalid
+		) {
+			try {
+				new ProviderAdminMetadata( array(), array(), null, null, $invalid );
+				self::fail( 'Expected invalid repository locator hint to throw.' );
+			} catch ( InvalidArgumentException ) {
+				$this->addToAssertionCount( 1 );
+			}
+		}
+	}
+
+	/** @return iterable<string, array{string, string, string, string, string}> */
+	public static function invalid_push_event_inputs(): iterable {
+		yield 'oversized repository' => array( str_repeat( 'a', 513 ), 'repo-1', 'main', 'abc123', 'del-1' );
+		yield 'control char in repository' => array( "owner/repo\n", 'repo-1', 'main', 'abc123', 'del-1' );
+		yield 'oversized provider_repository_id' => array( 'owner/repo', str_repeat( '1', 192 ), 'main', 'abc123', 'del-1' );
+		yield 'control char in provider_repository_id' => array( 'owner/repo', "repo\r1", 'main', 'abc123', 'del-1' );
+		yield 'oversized branch' => array( 'owner/repo', 'repo-1', str_repeat( 'b', 256 ), 'abc123', 'del-1' );
+		yield 'control char in branch' => array( 'owner/repo', 'repo-1', "main\x7F", 'abc123', 'del-1' );
+		yield 'oversized commit' => array( 'owner/repo', 'repo-1', 'main', str_repeat( 'c', 192 ), 'del-1' );
+		yield 'control char in commit' => array( 'owner/repo', 'repo-1', 'main', "abc\0def", 'del-1' );
+		yield 'oversized delivery_id' => array( 'owner/repo', 'repo-1', 'main', 'abc123', str_repeat( 'd', 192 ) );
+		yield 'control char in delivery_id' => array( 'owner/repo', 'repo-1', 'main', 'abc123', "del\t1" );
+	}
+
+	#[DataProvider( 'invalid_push_event_inputs' )]
+	public function test_push_event_rejects_oversized_and_control_character_inputs(
+		string $repository,
+		string $repository_id,
+		string $branch,
+		string $commit,
+		string $delivery_id
+	): void {
+		$this->expectException( InvalidArgumentException::class );
+
+		new PushEvent( ProviderCode::parse( 'gh' ), $repository, $repository_id, $branch, $commit, $delivery_id );
+	}
+
+	/** @return iterable<string, array{?string, ?string}> */
+	public static function invalid_webhook_probe_inputs(): iterable {
+		yield 'oversized repository_id' => array( str_repeat( '1', 192 ), null );
+		yield 'oversized whitespace repository_id' => array( str_repeat( ' ', 192 ), null );
+		yield 'newline in repository_id' => array( "4001\n", null );
+		yield 'bare newline repository_id' => array( "\n", null );
+		yield 'bare NUL repository_id' => array( "\0", null );
+		yield 'tab in non-blank repository_id' => array( "4001\t", null );
+		yield 'oversized repository' => array( null, str_repeat( 'a', 513 ) );
+		yield 'oversized whitespace repository' => array( null, str_repeat( ' ', 513 ) );
+		yield 'newline in repository' => array( null, "owner/repo\r\n" );
+		yield 'bare NUL repository' => array( null, "\0" );
+		yield 'tab in non-blank repository' => array( null, "owner/repo\t" );
+	}
+
+	#[DataProvider( 'invalid_webhook_probe_inputs' )]
+	public function test_webhook_probe_rejects_oversized_and_control_character_inputs( ?string $repository_id, ?string $repository ): void {
+		$this->expectException( InvalidArgumentException::class );
+
+		WebhookEnvelope::probe( $repository_id, $repository );
 	}
 }

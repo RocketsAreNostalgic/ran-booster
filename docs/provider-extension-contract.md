@@ -385,6 +385,44 @@ Activity records only the refusals an operator can fix:
 provider, reason and UTC hour. Any sender can cause the other refusals, so they
 never reach Activity, and a payload's repository is never recorded.
 
+### Extension surfaces and PHP namespace boundaries
+
+Booster separates three distinct extension surfaces so third-party authors know
+which seam to target:
+
+- **Open Repository Providers (`ProviderRegistry` / `ran_booster_register_providers`):**
+  Community and third-party Git providers register here and appear directly as
+  provider pages and package sources in Booster.
+- **Bounded Add-on Dashboard Tabs (`AdminAddOnRegistry` / `ran_booster_register_admin_tabs`):**
+  Trusted add-ons register one bounded top-level tab rendered inside Core's
+  administrator-checked shell context.
+- **Core's closed first-party Extensions catalog (`Booster::extension_declarations()`):**
+  Core's curated list of official first-party extensions for in-plugin discovery
+  and self-update metadata; it is not an open registration surface for
+  third-party plugins.
+
+External plugins must depend only on Booster's public PHP contract namespaces
+and must never extend, instantiate, or bundle unprefixed Core-private
+namespaces:
+
+| Classification | PHP namespace | Contract boundary |
+| --- | --- | --- |
+| **Public (excluding `@internal` declarations)** (safe to implement / consume) | `RAN\RepositoryProvider\*` | Repository provider contracts, metadata, capabilities, and bounded DTOs. |
+| **Public (excluding `@internal` declarations)** (safe to implement / consume, WP-free) | `RAN\Extension\*` | WordPress-free shared extension metadata (`ExtensionMetadata`) with zero imports from `RAN\Admin\*` or `RAN\RepositoryProvider\*`. |
+| **Public (excluding `@internal` declarations)** (safe to implement / consume) | `RAN\Provider\*` | Base provider capability marker contracts (`ProviderCapability`). |
+| **Public (excluding `@internal` declarations)** (safe to implement / consume) | `RAN\AddOn\*` | Public add-on facades and DTOs (Portability, Release Tracking). |
+| **Public (excluding `@internal` declarations)** (safe to implement / consume) | `RAN\Admin\AdminAddOn*` | Documented add-on dashboard tab contracts (`AdminAddOnRegistry`, `AdminAddOnTab`, `AdminAddOnContext`) and `RAN\Admin\Interaction\*` facades. |
+| **Private to Core** (must NOT extend, instantiate, or bundle unprefixed) | `RAN\UpdaterSupport\V1\*` | Core-bundled updater support helpers; external plugins must prefix any bundled copy at build time. |
+| **Private to Core** (must NOT extend, instantiate, or bundle unprefixed) | `RAN\BoosterGitHubProvider\V1\*` | Core-bundled GitHub provider implementation. `ProviderRegistry::supersede_github()` rejects any external provider whose class lives in `RAN\BoosterGitHubProvider\*` at runtime. |
+| **Private to Core** (must NOT extend, instantiate, or bundle unprefixed) | `RAN\WPBranchUpdater\*` | Core-bundled branch updater runtime. |
+| **Private to Core** (must NOT extend, instantiate, or bundle unprefixed) | `RAN\WPReleaseUpdater\*` | Core-bundled release updater runtime. |
+| **Private to Core** (must NOT extend, instantiate, or bundle unprefixed) | `RAN\Internal\*` | Core internal container and composition plumbing. |
+
+External `gh` replacement plugins registering via `supersede_github()` must live
+under their own root namespace (for example `RAN\BoosterGitHubPlus\V1\*` or a
+vendor-owned root) and prefix any shared vendor helpers at build time so
+WordPress plugin load order never causes PHP autoloader collisions with Core.
+
 ## Required provider surface
 
 Every provider implements `RepositoryProvider`. That contract directly requires
@@ -445,9 +483,8 @@ All constructor parameters are optional and default to `null` except
 
 - `version` (`?string = null`): bounded display version validated on the raw
   supplied string (without trimming) against
-  `/\A[0-9A-Za-z][0-9A-Za-z.+_-]{0,79}\z/D` (matching
-  `InstalledPackageVersion`). Leave `null` when an extension's version cannot be
-  verified.
+  `/\A[0-9A-Za-z][0-9A-Za-z.+_-]{0,79}\z/D`. Leave `null` when an extension's
+  version cannot be verified.
 - `homepage_url` and `support_url` (`?string = null`): bounded public HTTPS
   URLs validated on the raw supplied string before canonicalizing the `https://`
   scheme—at most 2,048 bytes, no leading/trailing/internal whitespace or control

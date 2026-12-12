@@ -9,7 +9,9 @@ declare(strict_types=1);
 
 namespace RAN\Troubleshooting;
 
+use RAN\AddOn\Portability\PortabilityFacade;
 use RAN\Admin\AdminAddOnRegistry;
+use RAN\Admin\Interaction\AdminInteractionFacade;
 use RAN\Booster;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Runtime\RuntimeSupport;
@@ -156,10 +158,10 @@ final class InstallationFacts {
 	 */
 	public function core_configuration(): array {
 		$rows                 = array(
-			'RAN_BOOSTER_PROVIDER_API_VERSION'          => self::exact_integer_constant( 'RAN_BOOSTER_PROVIDER_API_VERSION', 15 ),
-			'RAN_BOOSTER_ADDON_API_VERSION'             => self::exact_integer_constant( 'RAN_BOOSTER_ADDON_API_VERSION', 17 ),
-			'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION' => self::exact_integer_constant( 'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION', 3 ),
-			'RAN_BOOSTER_PORTABILITY_API_VERSION'       => self::exact_integer_constant( 'RAN_BOOSTER_PORTABILITY_API_VERSION', 5 ),
+			'RAN_BOOSTER_PROVIDER_API_VERSION'          => self::exact_integer_constant( 'RAN_BOOSTER_PROVIDER_API_VERSION', ProviderRegistry::API_VERSION ),
+			'RAN_BOOSTER_ADDON_API_VERSION'             => self::exact_integer_constant( 'RAN_BOOSTER_ADDON_API_VERSION', AdminAddOnRegistry::API_VERSION ),
+			'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION' => self::exact_integer_constant( 'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION', AdminInteractionFacade::API_VERSION ),
+			'RAN_BOOSTER_PORTABILITY_API_VERSION'       => self::exact_integer_constant( 'RAN_BOOSTER_PORTABILITY_API_VERSION', PortabilityFacade::API_VERSION ),
 			'RAN_BOOSTER_RUNTIME_MODE'                  => self::choice_constant( 'RAN_BOOSTER_RUNTIME_MODE', array( 'single_site_supported', 'multisite_unsupported' ) ),
 		);
 		$preference_constants = array(

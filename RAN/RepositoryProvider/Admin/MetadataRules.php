@@ -26,10 +26,12 @@ final class MetadataRules {
 	public const IDENTIFIER_LENGTH = 64;
 
 	public static function identifier( string $value ): string {
-		$has_controls = self::contains_control_characters( $value );
-		$value        = trim( $value );
+		if ( strlen( $value ) > self::IDENTIFIER_LENGTH || self::contains_control_characters( $value ) ) {
+			throw new InvalidArgumentException( 'Provider admin identifiers must be bounded lowercase identifiers.' );
+		}
 
-		if ( $has_controls || strlen( $value ) > self::IDENTIFIER_LENGTH || 1 !== preg_match( '/^[a-z][a-z0-9_-]*$/', $value ) ) {
+		$value = trim( $value );
+		if ( 1 !== preg_match( '/^[a-z][a-z0-9_-]*$/', $value ) ) {
 			throw new InvalidArgumentException( 'Provider admin identifiers must be bounded lowercase identifiers.' );
 		}
 
@@ -37,10 +39,12 @@ final class MetadataRules {
 	}
 
 	public static function required_text( string $value, int $maximum_length ): string {
-		$has_controls = self::contains_control_characters( $value );
-		$value        = trim( $value );
+		if ( strlen( $value ) > $maximum_length || self::contains_control_characters( $value ) ) {
+			throw new InvalidArgumentException( 'Provider admin text must be bounded, non-empty single-line text.' );
+		}
 
-		if ( $has_controls || '' === $value || strlen( $value ) > $maximum_length ) {
+		$value = trim( $value );
+		if ( '' === $value ) {
 			throw new InvalidArgumentException( 'Provider admin text must be bounded, non-empty single-line text.' );
 		}
 
@@ -48,14 +52,11 @@ final class MetadataRules {
 	}
 
 	public static function optional_text( string $value, int $maximum_length ): string {
-		$has_controls = self::contains_control_characters( $value );
-		$value        = trim( $value );
-
-		if ( $has_controls || strlen( $value ) > $maximum_length ) {
+		if ( strlen( $value ) > $maximum_length || self::contains_control_characters( $value ) ) {
 			throw new InvalidArgumentException( 'Provider admin text must be bounded single-line text.' );
 		}
 
-		return $value;
+		return trim( $value );
 	}
 
 	/**

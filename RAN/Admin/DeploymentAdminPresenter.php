@@ -1,4 +1,9 @@
 <?php
+/**
+ * Admin presenter for deployment notices, manual action outcomes, and Activity history rows.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -171,7 +176,21 @@ final class DeploymentAdminPresenter {
 
 	/** @param array<string,string> $labels */
 	private function provider_label( string $provider, array $labels ): string {
-		return $labels[ $provider ] ?? ( 'gh' === $provider ? __( 'GitHub', 'ran-booster' ) : ( 'bb' === $provider ? __( 'Bitbucket', 'ran-booster' ) : $provider ) );
+		if ( isset( $labels[ $provider ] ) ) {
+			return $labels[ $provider ];
+		}
+		if ( 'gh' === $provider ) {
+			return __( 'GitHub', 'ran-booster' );
+		}
+		foreach ( \RAN\Booster::extension_declarations( false ) as $extension ) {
+			if ( ( $extension['provider_code'] ?? null ) === $provider
+				&& is_string( $extension['name'] ?? null )
+				&& '' !== $extension['name'] ) {
+				return $extension['name'];
+			}
+		}
+
+		return $provider;
 	}
 
 	/** @return array{message: array<string, string>, context: array<string, string>}|null */

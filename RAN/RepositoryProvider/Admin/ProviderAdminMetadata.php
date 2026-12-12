@@ -1,4 +1,9 @@
 <?php
+/**
+ * Provider-owned administration UI metadata for credentials, webhooks, setup, and navigation.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -6,6 +11,7 @@ namespace RAN\RepositoryProvider\Admin;
 
 use InvalidArgumentException;
 
+/** Immutable, display-safe administration metadata supplied by a repository provider. */
 final readonly class ProviderAdminMetadata {
 
 	/**
@@ -18,19 +24,23 @@ final readonly class ProviderAdminMetadata {
 	 */
 	public array $webhook_scopes;
 
+	public string $repository_locator_hint;
+
 	/**
 	 * @param list<CredentialKindMetadata> $credential_kinds
 	 * @param list<WebhookScopeMetadata>    $webhook_scopes
+	 * @throws InvalidArgumentException When kinds, scopes, or the repository locator hint violate display-safety bounds.
 	 */
 	public function __construct(
 		array $credential_kinds,
 		array $webhook_scopes,
 		public ?ProviderSetupMetadata $setup = null,
 		public ?ProviderNavigationPlacement $navigation = null,
-		public string $repository_locator_hint = ''
+		string $repository_locator_hint = ''
 	) {
-		$this->credential_kinds = $this->validate_credential_kinds( $credential_kinds );
-		$this->webhook_scopes   = $this->validate_webhook_scopes( $webhook_scopes );
+		$this->credential_kinds        = $this->validate_credential_kinds( $credential_kinds );
+		$this->webhook_scopes          = $this->validate_webhook_scopes( $webhook_scopes );
+		$this->repository_locator_hint = MetadataRules::optional_text( $repository_locator_hint, MetadataRules::DETAIL_LENGTH );
 	}
 
 

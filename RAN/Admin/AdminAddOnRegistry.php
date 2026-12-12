@@ -1,4 +1,9 @@
 <?php
+/**
+ * One-request add-on dashboard tab registry and fail-closed registration dispatch.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -12,6 +17,8 @@ use Throwable;
  * One-request registry for trusted add-on dashboard tabs.
  */
 final class AdminAddOnRegistry {
+
+	public const int API_VERSION = 17;
 
 	/** @var array<string, AdminAddOnTab> */
 	private array $tabs = array();

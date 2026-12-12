@@ -1341,6 +1341,56 @@ final class SupportReportTest extends TestCase {
 		}
 	}
 
+	public function test_provider_and_component_projection_derives_catalogued_names_and_redacts_custom_providers(): void {
+		$this->environment();
+		$bitbucket             = new SupportReportProvider( 'bb', 'Bitbucket Cloud' );
+		$custom                = new SupportReportProvider( 'gl', 'GitLab Self-Managed' );
+		$registry              = new ProviderRegistry( array( $bitbucket, $custom ) );
+		$bitbucket->registered = true;
+		$custom->registered    = true;
+
+		$report = new SupportReport( new InstallationFacts( $registry ), themes: $this->empty_themes(), clock: static fn (): float => 1100.0 );
+		$text   = $report->generate(
+			array(),
+			array(
+				'state'     => 'completed',
+				'local'     => array(),
+				'providers' => array(
+					'bb' => array(
+						array(
+							'status'      => 'pass',
+							'code'        => 'bb.repository.reachable',
+							'message'     => 'ignored',
+							'remediation' => 'ignored',
+						),
+					),
+					'gl' => array(
+						array(
+							'status'      => 'pass',
+							'code'        => 'gl.repository.reachable',
+							'message'     => 'ignored',
+							'remediation' => 'ignored',
+						),
+					),
+				),
+			)
+		)['text'];
+		$data   = json_decode( $text, true, 512, JSON_THROW_ON_ERROR );
+
+		self::assertSame( 'Bitbucket Cloud', $data['sections']['installation']['data']['components'][0]['name'] );
+		self::assertSame( 'Bitbucket Cloud', $data['sections']['installation']['data']['components'][0]['provider'] );
+		self::assertSame( 'Component 1', $data['sections']['installation']['data']['components'][1]['name'] );
+		self::assertSame( 'Provider 1', $data['sections']['installation']['data']['components'][1]['provider'] );
+
+		$fresh_providers = $data['sections']['diagnostics']['data']['fresh']['providers'];
+		self::assertSame( 'Bitbucket Cloud', $fresh_providers[0]['provider'] );
+		self::assertSame( 'bb.repository.reachable', $fresh_providers[0]['results'][0]['code'] );
+		self::assertSame( 'Provider 1', $fresh_providers[1]['provider'] );
+		self::assertSame( 'provider.check', $fresh_providers[1]['results'][0]['code'] );
+		self::assertStringNotContainsString( 'GitLab', $text );
+		self::assertStringNotContainsString( 'gl.repository.reachable', $text );
+	}
+
 	private function environment(): void {
 		unset( $GLOBALS['ran_booster_support_header_failure'] );
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Selected runtime version fixture for the environment boundary.

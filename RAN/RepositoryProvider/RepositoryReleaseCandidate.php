@@ -1,4 +1,9 @@
 <?php
+/**
+ * Bounded value object describing one published release candidate returned by a provider.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -6,10 +11,14 @@ namespace RAN\RepositoryProvider;
 
 use InvalidArgumentException;
 
+/** Immutable, validated release candidate metadata for release listing and preflight selection. */
 final readonly class RepositoryReleaseCandidate {
 	private const UTC_PATTERN = '/\A(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,6})?Z\z/D';
 
-	/** @param list<string> $expected_asset_names */
+	/**
+	 * @param list<string> $expected_asset_names
+	 * @throws InvalidArgumentException When any release or artifact field violates contract bounds.
+	 */
 	public function __construct(
 		public string $provider_release_id,
 		public string $tag,
@@ -27,7 +36,9 @@ final readonly class RepositoryReleaseCandidate {
 			|| 1 !== preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\z/D', $version )
 			|| ! self::valid_utc_timestamp( $published_at )
 			|| ! array_is_list( $expected_asset_names )
-			|| count( $expected_asset_names ) > 8 ) {
+			|| count( $expected_asset_names ) > 8
+			|| ( '' !== $artifact_identity && ( '' === trim( $artifact_identity ) || strlen( $artifact_identity ) > 191 || 1 !== preg_match( '/\A[^\x00-\x1F\x7F]{1,191}\z/D', $artifact_identity ) ) )
+			|| ( '' !== $artifact_sha256 && 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $artifact_sha256 ) ) ) {
 			throw new InvalidArgumentException( 'The repository release candidate is invalid.' );
 		}
 		foreach ( $expected_asset_names as $asset_name ) {

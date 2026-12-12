@@ -55,10 +55,10 @@ function snapshotGeneralSettingsPreference() {
 			$prior    = get_option( 'ran_booster_general_settings', $sentinel );
 			$exists   = $prior !== $sentinel;
 			echo wp_json_encode( array(
-				'exists'  => $exists,
-				'isArray' => $exists && is_array( $prior ),
-				'value'   => $exists ? $prior : null,
-				'locked'  => defined( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS' ),
+				'exists'           => $exists,
+				'isArray'          => $exists && is_array( $prior ),
+				'serializedBase64' => $exists ? base64_encode( serialize( $prior ) ) : null,
+				'locked'           => defined( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS' ),
 			) );
 		`)
 	);
@@ -98,17 +98,25 @@ function setDeploymentFailureEmailsPreference(enabled) {
 function restoreGeneralSettingsPreference(snapshot) {
 	wpEval(
 		`
-		$prior = json_decode( (string) getenv( 'E2E_J04_PRIOR_PREFS' ), true );
-		if ( is_array( $prior ) && ! empty( $prior['exists'] ) ) {
-			update_option( 'ran_booster_general_settings', $prior['value'], false );
+		$exists = '1' === (string) getenv( 'E2E_J04_PRIOR_EXISTS' );
+		if ( $exists ) {
+			$encoded = (string) getenv( 'E2E_J04_PRIOR_SERIALIZED_B64' );
+			$raw     = base64_decode( $encoded, true );
+			if ( false === $raw ) {
+				throw new RuntimeException( 'Failed to decode snapshotted ran_booster_general_settings payload.' );
+			}
+			$value = unserialize( $raw, array( 'allowed_classes' => false ) );
+			if ( false === $value && 'b:0;' !== $raw ) {
+				throw new RuntimeException( 'Failed to unserialize snapshotted ran_booster_general_settings payload.' );
+			}
+			update_option( 'ran_booster_general_settings', $value, false );
 		} else {
 			delete_option( 'ran_booster_general_settings' );
 		}
 		`,
 		{
-			E2E_J04_PRIOR_PREFS: JSON.stringify(
-				snapshot || { exists: false, value: null }
-			),
+			E2E_J04_PRIOR_EXISTS: snapshot?.exists ? '1' : '0',
+			E2E_J04_PRIOR_SERIALIZED_B64: snapshot?.serializedBase64 || '',
 		}
 	);
 }

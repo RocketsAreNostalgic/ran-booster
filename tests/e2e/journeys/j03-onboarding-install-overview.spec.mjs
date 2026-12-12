@@ -142,7 +142,7 @@ function inspectJ03Preconditions() {
 	);
 }
 
-function seedCleanOnboardingAndStub(harnessOwned) {
+function seedCleanOnboardingAndStub(harnessOwned, onOverviewMutated) {
 	const runtime = readRuntimeState();
 	const branchZipPath = path.join(
 		runtime.fixturesDir,
@@ -178,12 +178,6 @@ function seedCleanOnboardingAndStub(harnessOwned) {
 			}
 		}
 
-		// Clean only J03's own fixture row, Activity records, and plugin directory.
-		$wpdb->delete( $table, array( 'package' => $file ) );
-		$clean_fixture_activity( $slug, $repo );
-		$remove_fixture_dir( $slug );
-		update_option( 'ran_booster_overview_presentation', 'automatic', false );
-
 		if ( file_exists( $zip_path ) ) {
 			unlink( $zip_path );
 		}
@@ -198,6 +192,12 @@ function seedCleanOnboardingAndStub(harnessOwned) {
 		$zip->addFromString( $slug . '-1111111/' . $slug . '.php', $header );
 		$zip->close();
 
+		// Clean only J03's own fixture row, Activity records, and plugin directory.
+		$wpdb->delete( $table, array( 'package' => $file ) );
+		$clean_fixture_activity( $slug, $repo );
+		$remove_fixture_dir( $slug );
+		update_option( 'ran_booster_overview_presentation', 'automatic', false );
+
 		wp_clean_plugins_cache( true );
 		`,
 		{
@@ -208,6 +208,7 @@ function seedCleanOnboardingAndStub(harnessOwned) {
 			E2E_J03_HARNESS_OWNED: harnessOwned ? '1' : '0',
 		}
 	);
+	onOverviewMutated?.();
 
 	expect(
 		fs.existsSync(branchZipPath),
@@ -268,13 +269,33 @@ function cleanupJ03Fixtures(priorOverviewSnapshot) {
 	);
 }
 
+function restoreOverviewPresentationPreference(priorOverviewSnapshot) {
+	wpEval(
+		`
+		$prior = json_decode( (string) getenv( 'E2E_J03_PRIOR_OVERVIEW' ), true );
+		if ( is_array( $prior ) && ! empty( $prior['exists'] ) ) {
+			update_option( 'ran_booster_overview_presentation', $prior['value'], false );
+		} else {
+			delete_option( 'ran_booster_overview_presentation' );
+		}
+		`,
+		{
+			E2E_J03_PRIOR_OVERVIEW: JSON.stringify(
+				priorOverviewSnapshot || { exists: false, value: null }
+			),
+		}
+	);
+}
+
 test.describe('J03: Onboarding + Live Overview + Install', () => {
-	let didMutateState = false;
+	let didArmFixtureCleanup = false;
+	let didMutateOverviewPreference = false;
 	let priorOverviewSnapshot = null;
 	let preInstallMaxActivityId = 0;
 
 	test.beforeEach(() => {
-		didMutateState = false;
+		didArmFixtureCleanup = false;
+		didMutateOverviewPreference = false;
 		priorOverviewSnapshot = null;
 		preInstallMaxActivityId = 0;
 
@@ -302,18 +323,25 @@ test.describe('J03: Onboarding + Live Overview + Install', () => {
 			value: preconditions.priorOverviewValue,
 		};
 		resetE2eLogs();
-		didMutateState = true;
-		seedCleanOnboardingAndStub(harnessOwned);
+		seedCleanOnboardingAndStub(harnessOwned, () => {
+			didMutateOverviewPreference = true;
+		});
+		didArmFixtureCleanup = true;
 		preInstallMaxActivityId = inspectJ03Preconditions().maxActivityId;
 	});
 
 	test.afterEach(() => {
-		if (!didMutateState) {
-			return;
+		try {
+			if (didArmFixtureCleanup) {
+				cleanupJ03Fixtures(priorOverviewSnapshot);
+			} else if (didMutateOverviewPreference) {
+				restoreOverviewPresentationPreference(priorOverviewSnapshot);
+			}
+		} finally {
+			didArmFixtureCleanup = false;
+			didMutateOverviewPreference = false;
+			priorOverviewSnapshot = null;
 		}
-		cleanupJ03Fixtures(priorOverviewSnapshot);
-		didMutateState = false;
-		priorOverviewSnapshot = null;
 	});
 
 	test('verifies onboarding skip + forced-colors, installs plugin via UI nav, and transitions Overview to live dashboard @smoke', async ({

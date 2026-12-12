@@ -528,22 +528,52 @@ function permissionBits(mode) {
 	return mode % 0o1000;
 }
 
-function hasStickyBit(mode) {
-	return Math.floor(mode / 0o1000) % 2 === 1;
+function modeOctalString(mode) {
+	return (mode % 0o10000).toString(8);
 }
 
 function hasGroupOrWorldPermissions(mode) {
 	return permissionBits(mode) % 0o100 !== 0;
 }
 
+function isWorldWritable(mode) {
+	const worldBits = permissionBits(mode) % 0o10;
+	return Math.floor(worldBits / 2) % 2 === 1;
+}
+
+function isGroupWritable(mode) {
+	const groupBits = Math.floor((permissionBits(mode) % 0o100) / 0o10);
+	return Math.floor(groupBits / 2) % 2 === 1;
+}
+
 function isGroupOrWorldWritable(mode) {
-	const perms = permissionBits(mode);
-	const groupBits = Math.floor((perms % 0o100) / 0o10);
-	const worldBits = perms % 0o10;
-	return (
-		Math.floor(groupBits / 2) % 2 === 1 ||
-		Math.floor(worldBits / 2) % 2 === 1
-	);
+	return isGroupWritable(mode) || isWorldWritable(mode);
+}
+
+function isTrustedHostGroupBoundary(dirPath, stat) {
+	if (
+		typeof process.geteuid !== 'function' ||
+		typeof process.getegid !== 'function' ||
+		typeof process.getgroups !== 'function'
+	) {
+		return false;
+	}
+	const effectiveUid = process.geteuid();
+	const effectiveGid = process.getegid();
+	const processGroups = process.getgroups();
+	if (
+		effectiveUid === stat.uid ||
+		effectiveGid === stat.gid ||
+		processGroups.includes(stat.gid)
+	) {
+		return false;
+	}
+	try {
+		fs.accessSync(dirPath, fs.constants.W_OK);
+		return false;
+	} catch {
+		return true;
+	}
 }
 
 function validateScratchAncestorChain(
@@ -571,7 +601,7 @@ function validateScratchAncestorChain(
 				nearestParent = { path: cursor, stat: dirStat };
 				if (isGroupOrWorldWritable(dirStat.mode)) {
 					throw new Error(
-						`Refusing ${label} with unsafe group/world-writable parent (${permissionBits(dirStat.mode).toString(8)}): ${cursor}. ${SCRATCH_ROOT_HINT}`
+						`Refusing ${label} with unsafe group/world-writable parent (${modeOctalString(dirStat.mode)}): ${cursor}. ${SCRATCH_ROOT_HINT}`
 					);
 				}
 				if (
@@ -583,12 +613,16 @@ function validateScratchAncestorChain(
 						`Refusing to create ${label} inside parent not owned by current user: ${cursor}. ${SCRATCH_ROOT_HINT}`
 					);
 				}
+			} else if (isWorldWritable(dirStat.mode)) {
+				throw new Error(
+					`Refusing ${label} with unsafe world-writable ancestor (${modeOctalString(dirStat.mode)}): ${cursor}. ${SCRATCH_ROOT_HINT}`
+				);
 			} else if (
-				isGroupOrWorldWritable(dirStat.mode) &&
-				!hasStickyBit(dirStat.mode)
+				isGroupWritable(dirStat.mode) &&
+				!isTrustedHostGroupBoundary(cursor, dirStat)
 			) {
 				throw new Error(
-					`Refusing ${label} with unsafe group/world-writable non-sticky ancestor (${permissionBits(dirStat.mode).toString(8)}): ${cursor}. ${SCRATCH_ROOT_HINT}`
+					`Refusing ${label} with unsafe group-writable ancestor (${modeOctalString(dirStat.mode)}): ${cursor}. ${SCRATCH_ROOT_HINT}`
 				);
 			}
 		}
@@ -688,7 +722,14 @@ function prepareValidatedScratchDir(
 	}
 
 	if (!existing) {
-		fs.mkdirSync(canonicalCandidate, { recursive: true, mode: 0o700 });
+		try {
+			fs.mkdirSync(canonicalCandidate, { recursive: true, mode: 0o700 });
+		} catch (error) {
+			throw new Error(
+				`Unable to create ${label} (${canonicalCandidate}): ${error.message}. ${SCRATCH_ROOT_HINT}`,
+				{ cause: error }
+			);
+		}
 		const created = lstatIfExists(canonicalCandidate);
 		if (!created || created.isSymbolicLink() || !created.isDirectory()) {
 			throw new Error(
@@ -700,7 +741,14 @@ function prepareValidatedScratchDir(
 				`Refusing ${label} not owned by current user after creation: ${canonicalCandidate}. ${SCRATCH_ROOT_HINT}`
 			);
 		}
-		fs.chmodSync(canonicalCandidate, 0o700);
+		try {
+			fs.chmodSync(canonicalCandidate, 0o700);
+		} catch (error) {
+			throw new Error(
+				`Unable to secure permissions on ${label} (${canonicalCandidate}): ${error.message}. ${SCRATCH_ROOT_HINT}`,
+				{ cause: error }
+			);
+		}
 	}
 
 	const verifiedStat = lstatIfExists(canonicalCandidate);
@@ -727,12 +775,19 @@ function prepareValidatedScratchDir(
 			`Refusing ${label} whose realpath escaped expected parent (${canonicalContainer}): ${realCandidate}. ${SCRATCH_ROOT_HINT}`
 		);
 	}
-	for (const mode of [
-		fs.constants.R_OK,
-		fs.constants.W_OK,
-		fs.constants.X_OK,
-	]) {
-		fs.accessSync(realCandidate, mode);
+	try {
+		for (const mode of [
+			fs.constants.R_OK,
+			fs.constants.W_OK,
+			fs.constants.X_OK,
+		]) {
+			fs.accessSync(realCandidate, mode);
+		}
+	} catch (error) {
+		throw new Error(
+			`Unable to access ${label} (${realCandidate}): ${error.message}. ${SCRATCH_ROOT_HINT}`,
+			{ cause: error }
+		);
 	}
 	return realCandidate;
 }

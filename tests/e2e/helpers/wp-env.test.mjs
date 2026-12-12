@@ -285,14 +285,22 @@ test('isHarnessOwnedSite returns true only for self-bootstrapped state with a fr
 	assert.equal(isHarnessOwnedSite(null), false);
 });
 
-test('resolveScratchParentDir prepares a private 0700 home directory outside tmpdir and VCS roots and fails early on invalid defaults instead of falling back to /tmp', () => {
-	const testBase =
-		process.platform === 'darwin' && os.tmpdir().length > 40
-			? '/tmp'
-			: os.tmpdir();
-	const tmpDir = fs.realpathSync.native(
-		fs.mkdtempSync(path.join(testBase, 'ran-e2e-s-'))
+function createSafeScratchTestDir() {
+	const homeDir = os.homedir();
+	if (!homeDir || !path.isAbsolute(homeDir)) {
+		throw new Error(
+			'Expected an absolute user home directory for scratch-path unit tests.'
+		);
+	}
+	const dir = fs.realpathSync.native(
+		fs.mkdtempSync(path.join(homeDir, '.ran-t-'))
 	);
+	fs.chmodSync(dir, 0o700);
+	return dir;
+}
+
+test('resolveScratchParentDir prepares a private 0700 home directory outside tmpdir and VCS roots and fails early on invalid defaults instead of falling back to /tmp', () => {
+	const tmpDir = createSafeScratchTestDir();
 	const fakeHome = path.join(tmpDir, 'u');
 	const fakeTmp = path.join(tmpDir, 'tmp');
 	const homeInsideTmp = path.join(fakeTmp, 'u');
@@ -413,13 +421,7 @@ test('resolveScratchParentDir prepares a private 0700 home directory outside tmp
 });
 
 test('resolveScratchParentDir rejects symlinks, non-directories, unsafe permissions, and long socket paths on both default and explicit override paths without mutating targets', () => {
-	const testBase =
-		process.platform === 'darwin' && os.tmpdir().length > 40
-			? '/tmp'
-			: os.tmpdir();
-	const tmpDir = fs.realpathSync.native(
-		fs.mkdtempSync(path.join(testBase, 'ran-e2e-s-'))
-	);
+	const tmpDir = createSafeScratchTestDir();
 	const fakeTmp = path.join(tmpDir, 'tmp');
 	fs.mkdirSync(fakeTmp, { recursive: true, mode: 0o755 });
 
@@ -704,7 +706,7 @@ test('resolveScratchParentDir rejects symlinks, non-directories, unsafe permissi
 			false
 		);
 
-		// 13. Group/world-writable non-sticky intermediate ancestor -> rejected before mkdir on both default and explicit paths.
+		// 13. World-writable non-sticky intermediate ancestor -> rejected before mkdir on both default and explicit paths.
 		const unsafeAncestor = path.join(tmpDir, 'unsafe-anc');
 		const safeIntermediateParent = path.join(unsafeAncestor, 'safe-parent');
 		fs.mkdirSync(unsafeAncestor, { mode: 0o777 });
@@ -722,7 +724,7 @@ test('resolveScratchParentDir rejects symlinks, non-directories, unsafe permissi
 					tmpDir: fakeTmp,
 					explicitRoot: explicitUnderUnsafeAncestor,
 				}),
-			/unsafe group\/world-writable non-sticky ancestor.*RAN_E2E_SCRATCH_ROOT/i
+			/unsafe world-writable ancestor.*RAN_E2E_SCRATCH_ROOT/i
 		);
 		assert.equal(fs.existsSync(explicitUnderUnsafeAncestor), false);
 
@@ -733,12 +735,67 @@ test('resolveScratchParentDir rejects symlinks, non-directories, unsafe permissi
 					tmpDir: fakeTmp,
 					explicitRoot: '',
 				}),
-			/unsafe group\/world-writable non-sticky ancestor.*RAN_E2E_SCRATCH_ROOT/i
+			/unsafe world-writable ancestor.*RAN_E2E_SCRATCH_ROOT/i
 		);
 		assert.equal(
 			fs.existsSync(path.join(safeIntermediateParent, '.ran-e2e')),
 			false
 		);
+
+		// 14. Sticky world-writable (01777) ancestor -> rejected before mkdir matching Core PrivateLocationCandidateResolver.
+		const stickyAncestor = path.join(tmpDir, 'sticky-anc');
+		const parentUnderSticky = path.join(stickyAncestor, 'safe-parent');
+		fs.mkdirSync(stickyAncestor, { mode: 0o1777 });
+		fs.chmodSync(stickyAncestor, 0o1777);
+		fs.mkdirSync(parentUnderSticky, { mode: 0o755 });
+		fs.chmodSync(parentUnderSticky, 0o755);
+		const explicitUnderSticky = path.join(parentUnderSticky, 'scratch');
+		assert.throws(
+			() =>
+				resolveScratchParentDir({
+					homeDir: tmpDir,
+					tmpDir: fakeTmp,
+					explicitRoot: explicitUnderSticky,
+				}),
+			/unsafe world-writable ancestor.*RAN_E2E_SCRATCH_ROOT/i
+		);
+		assert.equal(fs.existsSync(explicitUnderSticky), false);
+
+		assert.throws(
+			() =>
+				resolveScratchParentDir({
+					homeDir: parentUnderSticky,
+					tmpDir: fakeTmp,
+					explicitRoot: '',
+				}),
+			/unsafe world-writable ancestor.*RAN_E2E_SCRATCH_ROOT/i
+		);
+		assert.equal(
+			fs.existsSync(path.join(parentUnderSticky, '.ran-e2e')),
+			false
+		);
+
+		// 15. Non-writable (0500) default parent -> throws clear error naming RAN_E2E_SCRATCH_ROOT instead of bare EACCES.
+		const readOnlyHome = path.join(tmpDir, 'ro-home');
+		fs.mkdirSync(readOnlyHome, { mode: 0o700 });
+		fs.chmodSync(readOnlyHome, 0o500);
+		try {
+			assert.throws(
+				() =>
+					resolveScratchParentDir({
+						homeDir: readOnlyHome,
+						tmpDir: fakeTmp,
+						explicitRoot: '',
+					}),
+				/Unable to create default E2E scratch directory.*RAN_E2E_SCRATCH_ROOT/i
+			);
+			assert.equal(
+				fs.existsSync(path.join(readOnlyHome, '.ran-e2e')),
+				false
+			);
+		} finally {
+			fs.chmodSync(readOnlyHome, 0o700);
+		}
 	} finally {
 		fs.rmSync(tmpDir, { recursive: true, force: true });
 	}

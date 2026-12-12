@@ -221,7 +221,7 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 								'description' => $kind_desc,
 							);
 						}
-						$encoded_json      = wp_json_encode( $kind_meta );
+						$encoded_json      = wp_json_encode( $kind_meta, JSON_HEX_AMP | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_APOS );
 						$encoded_kind_meta = is_string( $encoded_json ) ? $encoded_json : '';
 					}
 					$config_help_id   = $has_any_help ? $config_id . '-help' : '';

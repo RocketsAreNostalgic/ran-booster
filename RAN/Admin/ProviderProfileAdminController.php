@@ -66,10 +66,8 @@ class ProviderProfileAdminController {
 
 	/**
 	 * Whether a candidate URL string embeds authority userinfo (`user`, `pass`, or `@` before path/query/fragment).
-	 *
-	 * @internal Shared between controller validation, native error drafts, and profile projections.
 	 */
-	public static function url_has_credentials( string $value ): bool {
+	private static function url_has_credentials( string $value ): bool {
 		$trimmed = trim( $value );
 		if ( '' === $trimmed ) {
 			return false;
@@ -86,7 +84,7 @@ class ProviderProfileAdminController {
 	/**
 	 * Validate a non-empty HTTP(S) credential field URL without percent-stripping sanitize_text_field().
 	 *
-	 * @internal
+	 * @internal Shared between controller validation, native error drafts, and profile projections.
 	 */
 	public static function is_valid_credential_url( string $value ): bool {
 		if ( '' === $value
@@ -104,21 +102,15 @@ class ProviderProfileAdminController {
 	}
 
 	/**
-	 * Sanitize a submitted credential URL for native error-draft echo without stripping percent-escapes
-	 * and while suppressing any credential-bearing or control-character-bearing input.
+	 * Sanitize a submitted credential URL for native error-draft echo without stripping percent-escapes,
+	 * preserving only URLs accepted by is_valid_credential_url().
 	 *
 	 * @internal
 	 */
 	public static function sanitize_draft_url_field( string $value ): string {
 		$trimmed = trim( $value, ' ' );
-		if ( '' === $trimmed
-			|| 1 !== preg_match( '//u', $trimmed )
-			|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $trimmed )
-			|| self::url_has_credentials( $trimmed ) ) {
-			return '';
-		}
 
-		return $trimmed;
+		return self::is_valid_credential_url( $trimmed ) ? $trimmed : '';
 	}
 
 	/** @return array{kind: string, id: string}|null */

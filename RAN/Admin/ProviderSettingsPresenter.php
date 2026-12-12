@@ -1665,7 +1665,7 @@ final readonly class ProviderSettingsPresenter {
 				foreach ( $kind->fields as $field ) {
 					$value = $profile['configuration'][ $field->key ] ?? '';
 					if ( ! is_string( $value )
-						|| ( 'url' === $field->type && ProviderProfileAdminController::url_has_credentials( $value ) ) ) {
+						|| ( 'url' === $field->type && ! ProviderProfileAdminController::is_valid_credential_url( $value ) ) ) {
 						$configuration[ $field->key ] = '';
 					} else {
 						$configuration[ $field->key ] = $value;

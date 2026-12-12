@@ -4402,9 +4402,20 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertStringContainsString( 'Enter a valid URL.', $bad_url_htmx_html );
 		self::assertStringNotContainsString( 'user:pass', $bad_url_htmx_html );
 
-		// 2c. Draft URL sanitization suppresses credential-bearing URLs while preserving percent-encoded paths.
-		self::assertSame( '', ProviderProfileAdminController::sanitize_draft_url_field( 'https://user:pass@git.example.test/api' ) );
-		self::assertSame( '', ProviderProfileAdminController::sanitize_draft_url_field( 'https://token@git.example.test' ) );
+		// 2c. Draft URL sanitization keeps only URLs accepted by is_valid_credential_url(), suppressing credential-bearing and noncanonical URLs while preserving percent-encoded paths.
+		foreach ( array(
+			'https://user:pass@git.example.test/api',
+			'https://token@git.example.test',
+			'https:user:pass@git.example.test',
+			'https:/user:pass@git.example.test',
+			'https:\\\\user:pass@git.example.test',
+		) as $rejected_draft_url ) {
+			self::assertSame(
+				'',
+				ProviderProfileAdminController::sanitize_draft_url_field( $rejected_draft_url ),
+				'Draft URL sanitizer must suppress invalid or credential-bearing URL: ' . $rejected_draft_url
+			);
+		}
 		self::assertSame(
 			'https://git.example.test/api/my%20org/v4',
 			ProviderProfileAdminController::sanitize_draft_url_field( 'https://git.example.test/api/my%20org/v4' )
@@ -4560,23 +4571,54 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame( 'https://git.two.example', $secrets->credential_material( 'selfhosted', $saved_id )['configuration']['instance_url'] ?? null );
 		self::assertSame( 'fresh-secret-canary', $secrets->credential_material( 'selfhosted', $saved_id )['secret'] ?? null );
 
-		// 8. Profile projection suppresses any stored credential-bearing URL instead of echoing it into admin UI.
+		// 8. Profile projection suppresses any stored URL that fails is_valid_credential_url() (including noncanonical malformed credential-bearing URLs) while preserving valid percent-encoded URLs verbatim.
+		$legacy_rejected_urls = array(
+			'cred_legacy_userinfo'           => 'https://leaked-user:leaked-pass@git.example.test/api',
+			'cred_legacy_noslash_userinfo'   => 'https:user:pass@git.example.test',
+			'cred_legacy_oneslash_userinfo'  => 'https:/user:pass@git.example.test',
+			'cred_legacy_backslash_userinfo' => 'https:\\\\user:pass@git.example.test',
+		);
+		foreach ( $legacy_rejected_urls as $legacy_id => $legacy_url ) {
+			$secrets->save_credential(
+				'selfhosted',
+				$legacy_id,
+				array(
+					'label'         => 'Legacy ' . $legacy_id,
+					'kind'          => 'pat',
+					'configuration' => array(
+						'instance_url' => $legacy_url,
+						'owner'        => 'acme',
+					),
+				),
+				'legacy-secret-canary'
+			);
+		}
 		$secrets->save_credential(
 			'selfhosted',
-			'cred_legacy_userinfo',
+			'cred_valid_percent',
 			array(
-				'label'         => 'Legacy Userinfo',
+				'label'         => 'Valid Percent Encoded',
 				'kind'          => 'pat',
 				'configuration' => array(
-					'instance_url' => 'https://leaked-user:leaked-pass@git.example.test/api',
+					'instance_url' => 'https://git.example.test/api/my%20org/v4',
 					'owner'        => 'acme',
 				),
 			),
-			'legacy-secret-canary'
+			'valid-percent-secret-canary'
 		);
 		$projected       = $presenter->build( 'selfhosted' );
 		$projected_by_id = array_column( $projected['credential_profiles'], null, 'id' );
-		self::assertSame( '', $projected_by_id['cred_legacy_userinfo']['configuration']['instance_url'] ?? null );
+		foreach ( $legacy_rejected_urls as $legacy_id => $legacy_url ) {
+			self::assertSame(
+				'',
+				$projected_by_id[ $legacy_id ]['configuration']['instance_url'] ?? null,
+				'Profile projection must suppress invalid or malformed URL: ' . $legacy_url
+			);
+		}
+		self::assertSame(
+			'https://git.example.test/api/my%20org/v4',
+			$projected_by_id['cred_valid_percent']['configuration']['instance_url'] ?? null
+		);
 	}
 
 	public function test_optional_absent_host_field_edit_preserves_absence_without_secret_reentry_and_native_draft_suppresses_userinfo(): void {
@@ -4747,20 +4789,31 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 		$draft_method              = new \ReflectionMethod( Dashboard::class, 'requested_credential_form' );
 
-		$_POST['ran_booster'] = array(
-			'action'        => 'save-access-profile',
-			'provider'      => 'optself',
-			'id'            => '',
-			'label'         => 'Cred URL Draft',
-			'kind'          => 'self-hosted',
-			'configuration' => array(
-				'instance_url' => 'https://user:pass@git.example.test/api',
-				'owner'        => 'acme',
-			),
-		);
-		$userinfo_draft       = $draft_method->invoke( $dashboard, $provider_view_model );
-		self::assertSame( '', $userinfo_draft['configuration']['instance_url'] ?? null );
-		self::assertSame( 'acme', $userinfo_draft['configuration']['owner'] ?? null );
+		foreach ( array(
+			'https://user:pass@git.example.test/api',
+			'https:user:pass@git.example.test',
+			'https:/user:pass@git.example.test',
+			'https:\\\\user:pass@git.example.test',
+		) as $rejected_native_url ) {
+			$_POST['ran_booster'] = array(
+				'action'        => 'save-access-profile',
+				'provider'      => 'optself',
+				'id'            => '',
+				'label'         => 'Cred URL Draft',
+				'kind'          => 'self-hosted',
+				'configuration' => array(
+					'instance_url' => addslashes( $rejected_native_url ),
+					'owner'        => 'acme',
+				),
+			);
+			$userinfo_draft       = $draft_method->invoke( $dashboard, $provider_view_model );
+			self::assertSame(
+				'',
+				$userinfo_draft['configuration']['instance_url'] ?? null,
+				'Native error draft must suppress invalid or malformed URL: ' . $rejected_native_url
+			);
+			self::assertSame( 'acme', $userinfo_draft['configuration']['owner'] ?? null );
+		}
 
 		$_POST['ran_booster']['configuration']['instance_url'] = 'https://git.example.test/api/my%20org/v4';
 		$percent_draft = $draft_method->invoke( $dashboard, $provider_view_model );

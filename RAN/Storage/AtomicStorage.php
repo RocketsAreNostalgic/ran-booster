@@ -155,10 +155,13 @@ final class AtomicStorage {
 			return self::lease_claim_result( 'contended' );
 		}
 
-		return self::lease_claim_from_cas(
-			self::compare_and_swap_raw_option_status( $option, $existing, $lease, false ),
-			$lease
-		);
+		$reclaim = self::compare_and_swap_raw_option_status( $option, $existing, $lease, false );
+		if ( 'unmatched' === $reclaim ) {
+			// A concurrent pruner may have deleted the expired row between SELECT and CAS UPDATE; retry atomic insert once.
+			$reclaim = self::compare_and_swap_raw_option_status( $option, null, $lease, false );
+		}
+
+		return self::lease_claim_from_cas( $reclaim, $lease );
 	}
 
 	/**

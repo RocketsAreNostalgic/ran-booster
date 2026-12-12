@@ -88,8 +88,9 @@ final class DeploymentStorageFailure extends RuntimeException {
 		return new self( 'The provider delivery ID was reused with different authenticated content.', self::DELIVERY_CONFLICT_CODE );
 	}
 
-	public static function transaction_commit_failed(): self {
-		return new self( 'Booster could not commit deployment state.', self::COMMIT_FAILURE_CODE );
+	/** Create a safe commit-failure exception while optionally retaining the internal cause chain. */
+	public static function transaction_commit_failed( ?Throwable $previous = null ): self {
+		return new self( 'Booster could not commit deployment state.', self::COMMIT_FAILURE_CODE, $previous );
 	}
 
 	public static function unsupported_database(): self {

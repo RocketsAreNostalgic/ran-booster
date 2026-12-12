@@ -931,6 +931,53 @@ final class SignedWebhookVerifierTest extends TestCase {
 		self::assertArrayHasKey( 'unrelated_option', $this->replay_database->rows );
 	}
 
+	public function test_standard_webhooks_expired_claim_pruned_before_cas_retries_insert_and_succeeds(): void {
+		$now                                    = self::STANDARD_NOW;
+		$option                                 = AtomicStorage::WEBHOOK_REPLAY_PREFIX . substr( hash( 'sha256', "gl\0msg_pruned_before_cas" ), 0, 40 );
+		$this->replay_database->rows[ $option ] = array(
+			'value'    => ( $now - 10 ) . '|' . str_repeat( 'd', 32 ),
+			'autoload' => 'no',
+		);
+
+		// Simulate a concurrent pruner deleting the expired row after SELECT reads it and before CAS UPDATE runs.
+		$pruned                               = 0;
+		$this->replay_database->before_update = static function () use ( $now, &$pruned ): void {
+			$pruned = AtomicStorage::prune_expired_option_leases( AtomicStorage::WEBHOOK_REPLAY_PREFIX, $now );
+		};
+
+		$claim = AtomicStorage::claim_option_lease( $option, 660, $now );
+		self::assertSame( 1, $pruned );
+		self::assertSame( 'claimed', $claim['status'] );
+		self::assertIsString( $claim['lease'] );
+		self::assertArrayHasKey( $option, $this->replay_database->rows );
+		self::assertSame( $claim['lease'], $this->replay_database->rows[ $option ]['value'] );
+		// A subsequent claim with the same key now sees the new active lease as contended.
+		self::assertSame( 'contended', AtomicStorage::claim_option_lease( $option, 660, $now )['status'] );
+
+		// Exercise the same expired-row-pruned-before-CAS race end-to-end through SignedWebhookVerifier.
+		$body        = '{"ref":"refs/heads/main"}';
+		$id          = 'msg_pruned_before_cas_verifier';
+		$verifier_op = AtomicStorage::WEBHOOK_REPLAY_PREFIX . substr( hash( 'sha256', "gl\0" . $id ), 0, 40 );
+		$repo_secret = self::fixture_standard_secret( 'standard-webhook-key-00000000032', true );
+		$policy      = $this->standard_policy();
+		$verifier    = $this->verifier(
+			array( 'repo' => $this->profile( 'repository', 'group/repo', '100', $repo_secret ) ),
+			static fn (): int => $now
+		);
+		$this->replay_database->rows[ $verifier_op ] = array(
+			'value'    => ( $now - 5 ) . '|' . str_repeat( 'e', 32 ),
+			'autoload' => 'no',
+		);
+		$this->replay_database->before_update        = static function () use ( $now ): void {
+			AtomicStorage::prune_expired_option_leases( AtomicStorage::WEBHOOK_REPLAY_PREFIX, $now );
+		};
+
+		$sig     = 'v1,' . $this->standard_signature( $id, (string) $now, $body, $repo_secret );
+		$request = $this->standard_request( $body, $id, (string) $now, $sig );
+		self::assertSame( array( 'repo' ), array_column( $verifier->verify( $request, $policy )->get_profiles(), 'id' ) );
+		$this->assert_authentication_failed( fn () => $verifier->verify( $request, $policy ), 'delivery_replayed' );
+	}
+
 	public function test_standard_webhooks_scoped_claim_release_deletes_only_its_own_token(): void {
 		$now         = self::STANDARD_NOW;
 		$body        = '{}';

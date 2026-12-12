@@ -121,7 +121,7 @@ class DeploymentCoordinator {
 		return $this->last_manual_attempt_admitted;
 	}
 
-	/** Whether the most recent accept_webhook() call durably committed admission before returning or throwing. */
+	/** Whether the most recent accept_webhook() call attempted or completed durable admission COMMIT before returning or throwing. */
 	public function last_webhook_admission_committed(): bool {
 		return $this->last_webhook_admission_committed;
 	}
@@ -299,16 +299,22 @@ class DeploymentCoordinator {
 		}
 		PackageMutationGuard::assert_deployment_target_count( count( $targets ) );
 		if ( array() === $targets ) {
-			$this->attempts->admit_webhook_batch( $provider, $delivery_id, $authenticated_body_digest, array() );
-			$this->last_webhook_admission_committed = true;
+			try {
+				$this->attempts->admit_webhook_batch( $provider, $delivery_id, $authenticated_body_digest, array() );
+			} finally {
+				$this->last_webhook_admission_committed = $this->attempts->last_webhook_admission_commit_attempted();
+			}
 			foreach ( $unmatched as list( $event, $reason ) ) {
 				BoosterLogger::capture_webhook( $reason );
 				$this->attempts->record_unmatched_push( $provider, $event->repository, $event->provider_repository_id, $reason );
 			}
 			return $this->admission( 'accepted', substr( hash( 'sha256', $provider . "\0" . $delivery_id ), 0, 32 ), 0, 'not_required' );
 		}
-		$attempts                               = $this->attempts->admit_webhook_batch( $provider, $delivery_id, $authenticated_body_digest, array_values( $targets ) );
-		$this->last_webhook_admission_committed = true;
+		try {
+			$attempts = $this->attempts->admit_webhook_batch( $provider, $delivery_id, $authenticated_body_digest, array_values( $targets ) );
+		} finally {
+			$this->last_webhook_admission_committed = $this->attempts->last_webhook_admission_commit_attempted();
+		}
 		if ( array() === $attempts ) {
 			return $this->admission( 'duplicate', substr( hash( 'sha256', $provider . "\0" . $delivery_id ), 0, 32 ), 0, 'not_required' );
 		}

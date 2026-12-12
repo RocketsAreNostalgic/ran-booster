@@ -42,22 +42,18 @@ final readonly class SignedWebhookVerifier {
 
 	private Closure $clock;
 	private ?Closure $replay_guard;
-	private ?Closure $replay_release;
 
 	/**
-	 * @param (callable(): int)|null                     $clock          Optional Unix-second clock override for deterministic verification tests.
-	 * @param (callable(string, string, int): bool)|null $replay_guard   Optional replay-claim callback returning true once per delivery ID.
-	 * @param (callable(string, string): bool)|null      $replay_release Optional release callback paired with a custom `$replay_guard`.
+	 * @param (callable(): int)|null                     $clock        Optional Unix-second clock override for deterministic verification tests.
+	 * @param (callable(string, string, int): bool)|null $replay_guard Optional replay-claim callback returning true once per delivery ID.
 	 */
 	public function __construct(
 		private SecretsFile $secrets,
 		?callable $clock = null,
-		?callable $replay_guard = null,
-		?callable $replay_release = null
+		?callable $replay_guard = null
 	) {
-		$this->clock          = null === $clock ? static fn (): int => time() : $clock( ... );
-		$this->replay_guard   = null === $replay_guard ? null : $replay_guard( ... );
-		$this->replay_release = null === $replay_release ? null : $replay_release( ... );
+		$this->clock        = null === $clock ? static fn (): int => time() : $clock( ... );
+		$this->replay_guard = null === $replay_guard ? null : $replay_guard( ... );
 	}
 
 	/**
@@ -330,25 +326,14 @@ final readonly class SignedWebhookVerifier {
 			try {
 				$claimed = ( $this->replay_guard )( $provider, $webhook_id, $ttl_seconds );
 			} catch ( Throwable $failure ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed safe message with internal exception cause preserved for diagnostics; never rendered.
 				throw DeploymentStorageFailure::unavailable( $failure );
 			}
 			if ( ! $claimed ) {
 				throw $this->authentication_failed( 'delivery_replayed' );
 			}
-			if ( null === $this->replay_release ) {
-				return null;
-			}
-			$release_callback = $this->replay_release;
-			$released         = false;
 
-			return static function () use ( $release_callback, $provider, $webhook_id, &$released ): bool {
-				if ( $released ) {
-					return false;
-				}
-				$released = true;
-
-				return (bool) $release_callback( $provider, $webhook_id );
-			};
+			return null;
 		}
 
 		$option = AtomicStorage::WEBHOOK_REPLAY_PREFIX . substr( hash( 'sha256', $provider . "\0" . $webhook_id ), 0, 40 );
@@ -356,6 +341,7 @@ final readonly class SignedWebhookVerifier {
 		try {
 			$claim = AtomicStorage::claim_option_lease( $option, $ttl_seconds, $now );
 		} catch ( Throwable $failure ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed safe message with internal exception cause preserved for diagnostics; never rendered.
 			throw DeploymentStorageFailure::unavailable( $failure );
 		}
 		if ( 'error' === $claim['status'] ) {

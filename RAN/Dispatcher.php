@@ -1,4 +1,9 @@
 <?php
+/**
+ * Core WordPress admin POST router owning top-level action dispatch and request boundaries across Core controllers.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 

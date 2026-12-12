@@ -1,4 +1,9 @@
 <?php
+/**
+ * Core WordPress hook wiring, admin menus, assets, and fixed extension catalogue.
+ *
+ * @package RAN\Booster
+ */
 
 namespace RAN; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedNamespaceFound -- Core owns the established three-character RAN namespace; WPCS requires four characters.
 
@@ -482,7 +487,10 @@ class Booster {
 		) )->register();
 	}
 
-	/** @internal
+	/**
+	 * Fixed first-party extension catalogue declarations, optionally skipping translation before init.
+	 *
+	 * @internal
 	 * @return list<array<string, mixed>>
 	 */
 	public static function extension_declarations( bool $translated = true ): array {
@@ -543,13 +551,13 @@ class Booster {
 				'image'                => 'wp-pusher-migrator.svg',
 				'availability'         => self::text( $translated, static fn (): string => __( 'Free', 'ran-booster' ) ),
 				'required_apis'        => array(
-					'RAN_BOOSTER_PORTABILITY_API_VERSION' => 4,
+					'RAN_BOOSTER_PORTABILITY_API_VERSION' => 5,
 					'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION' => 3,
 				),
-				'release_version'      => '0.1.0-beta.11',
-				'manual_install_url'   => 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/tag/v0.1.0-beta.11',
-				'asset_url'            => 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/download/v0.1.0-beta.11/ran-booster-wp-pusher-migrator-0.1.0-beta.11.zip',
-				'asset_sha256'         => 'ff5c581b14ea12b0ee45880c6d3e7b43785be84e39e6193e908fd2573d822d9d',
+				'release_version'      => '0.1.0-beta.13',
+				'manual_install_url'   => 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/tag/v0.1.0-beta.13',
+				'asset_url'            => 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/download/v0.1.0-beta.13/ran-booster-wp-pusher-migrator-0.1.0-beta.13.zip',
+				'asset_sha256'         => '85bd03de78d7c7588315302052a0d531f7582ded850350f5378c801fab5cb103',
 				'repository'           => 'RocketsAreNostalgic/ran-booster-wp-pusher-migrator',
 				'repository_id'        => '1316639618',
 				'canonical_update_uri' => 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator',

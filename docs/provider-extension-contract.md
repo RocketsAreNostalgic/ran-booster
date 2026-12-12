@@ -416,10 +416,10 @@ text may be empty. All raw display text must be single-line and free of control 
 including before surrounding whitespace is trimmed. Documentation links are
 validated on the raw supplied string (without trimming), limited to 2,048 bytes,
 and must use the same strict public HTTPS URL rule as `ExtensionMetadata`
-(canonical `https://` scheme, public multi-label host or globally reachable
-unicast IP literal, valid port `1..65535` when present, no whitespace, control
-characters, backslashes, or username/password components); query strings and
-fragments are allowed. The
+(canonical `https://` scheme, public multi-label DNS hostname with all raw IPv4
+and IPv6 literals rejected, valid port `1..65535` when present, no whitespace,
+control characters, backslashes, or username/password components); query strings
+and fragments are allowed. The
 repository URL base remains stricter and permits neither query strings nor
 fragments. Providers should treat constructor rejection as a registration-time
 metadata error rather than attempting to sanitize unsafe content later.
@@ -452,11 +452,10 @@ All constructor parameters are optional and default to `null` except
   URLs validated on the raw supplied string before canonicalizing the `https://`
   scheme—at most 2,048 bytes, no leading/trailing/internal whitespace or control
   characters, no backslashes, no embedded `user` or `pass` credentials, valid
-  port `1..65535` when present, and a public host (rejecting `localhost`,
-  `*.localhost`, `*.local`, `*.internal`, `*.invalid`, single-label hosts, and
-  non-globally-reachable or multicast IPv4/IPv6 literals such as private,
-  loopback, link-local, shared-address/CGNAT, documentation, benchmarking,
-  NAT64, IPv4-mapped, 6to4, site-local, multicast, or reserved ranges).
+  port `1..65535` when present, and a public multi-label DNS hostname
+  (rejecting all raw IPv4 and IPv6 literals, `localhost`, `*.localhost`,
+  `*.local`, `*.internal`, `*.invalid`, single-label hosts, leading/trailing/empty
+  labels, and numeric or non-DNS TLDs).
 - `short_label` (`?string = null`): non-empty single-line UTF-8 text of at most
   24 characters after trimming leading/trailing ASCII and Unicode whitespace,
   without control characters or Unicode line/paragraph separators, for compact

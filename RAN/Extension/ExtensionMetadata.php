@@ -93,7 +93,7 @@ final readonly class ExtensionMetadata {
 			false === $parts
 			|| 'https' !== strtolower( $parts['scheme'] ?? '' )
 			|| '' === ( $parts['host'] ?? '' )
-			|| ! self::is_public_host( $parts['host'] )
+			|| ! self::is_public_dns_host( $parts['host'] )
 			|| ( isset( $parts['port'] ) && ( $parts['port'] < 1 || $parts['port'] > 65535 ) )
 			|| isset( $parts['user'] )
 			|| isset( $parts['pass'] )
@@ -104,22 +104,19 @@ final readonly class ExtensionMetadata {
 		return 'https://' . substr( $url, 8 );
 	}
 
-	private static function is_public_host( string $raw_host ): bool {
-		$host = rtrim( strtolower( $raw_host ), '.' );
-		if ( '' === $host ) {
+	private static function is_public_dns_host( string $raw_host ): bool {
+		$host = strtolower( $raw_host );
+		if (
+			'' === $host
+			|| str_starts_with( $host, '[' )
+			|| str_ends_with( $host, ']' )
+			|| str_contains( $host, ':' )
+			|| str_starts_with( $host, '.' )
+			|| str_ends_with( $host, '.' )
+			|| str_contains( $host, '..' )
+			|| false !== filter_var( $host, FILTER_VALIDATE_IP )
+		) {
 			return false;
-		}
-
-		if ( str_starts_with( $host, '[' ) || str_ends_with( $host, ']' ) ) {
-			if ( ! str_starts_with( $host, '[' ) || ! str_ends_with( $host, ']' ) ) {
-				return false;
-			}
-
-			return self::is_globally_reachable_unicast_ip( substr( $host, 1, -1 ), true );
-		}
-
-		if ( false !== filter_var( $host, FILTER_VALIDATE_IP ) ) {
-			return self::is_globally_reachable_unicast_ip( $host, false );
 		}
 
 		return 'localhost' !== $host
@@ -127,33 +124,7 @@ final readonly class ExtensionMetadata {
 			&& ! str_ends_with( $host, '.local' )
 			&& ! str_ends_with( $host, '.internal' )
 			&& ! str_ends_with( $host, '.invalid' )
-			&& str_contains( $host, '.' )
-			&& 1 !== preg_match( '/\.[0-9]+\z/', $host );
-	}
-
-	private static function is_globally_reachable_unicast_ip( string $ip, bool $ipv6_only ): bool {
-		$flags = FILTER_FLAG_GLOBAL_RANGE | ( $ipv6_only ? FILTER_FLAG_IPV6 : FILTER_FLAG_IPV4 );
-		if ( false === filter_var( $ip, FILTER_VALIDATE_IP, $flags ) ) {
-			return false;
-		}
-
-		$packed = inet_pton( $ip );
-		if ( false === $packed ) {
-			return false;
-		}
-
-		if ( 4 === strlen( $packed ) ) {
-			// Reject IPv4 multicast/reserved (>= 224.0.0.0) and deprecated 6to4 relay anycast (192.88.99.0/24).
-			return ord( $packed[0] ) < 224 && ! str_starts_with( $packed, "\xC0\x58\x63" );
-		}
-
-		if ( 16 !== strlen( $packed ) ) {
-			return false;
-		}
-
-		// Require IANA IPv6 Global Unicast (2000::/3) and reject RFC 9637 documentation (3fff::/20).
-		return 0x20 === ( ord( $packed[0] ) & 0xE0 )
-			&& ! ( "\x3F\xFF" === substr( $packed, 0, 2 ) && 0x00 === ( ord( $packed[2] ) & 0xF0 ) );
+			&& 1 === preg_match( '/\.(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})\z/', $host );
 	}
 
 	private static function validate_short_label( string $short_label ): string {

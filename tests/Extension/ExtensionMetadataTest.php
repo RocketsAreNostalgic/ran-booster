@@ -133,7 +133,7 @@ final class ExtensionMetadataTest extends TestCase {
 		new ExtensionMetadata( version: $version );
 	}
 
-	public function test_accepts_exact_max_length_and_public_ip_https_urls(): void {
+	public function test_accepts_valid_public_dns_and_exact_max_length_https_urls(): void {
 		$base = 'https://example.test/';
 		$url  = $base . str_repeat( 'a', 2048 - strlen( $base ) );
 		self::assertSame( 2048, strlen( $url ) );
@@ -142,19 +142,19 @@ final class ExtensionMetadataTest extends TestCase {
 		self::assertSame( $url, $metadata->homepage_url );
 		self::assertSame( $url, $metadata->support_url );
 
-		$public_ips = new ExtensionMetadata(
-			homepage_url: 'https://93.184.216.34/docs',
-			support_url: 'https://[2606:2800:220:1:248:1893:25c8:1946]/docs'
+		$dns_urls = new ExtensionMetadata(
+			homepage_url: 'https://docs.github.com/en/repositories/releasing-projects-on-github',
+			support_url: 'https://example.test:8443/support?topic=extensions#top'
 		);
-		self::assertSame( 'https://93.184.216.34/docs', $public_ips->homepage_url );
-		self::assertSame( 'https://[2606:2800:220:1:248:1893:25c8:1946]/docs', $public_ips->support_url );
+		self::assertSame( 'https://docs.github.com/en/repositories/releasing-projects-on-github', $dns_urls->homepage_url );
+		self::assertSame( 'https://example.test:8443/support?topic=extensions#top', $dns_urls->support_url );
 
-		$cloudflare_ips = new ExtensionMetadata(
-			homepage_url: 'https://1.1.1.1/docs',
-			support_url: 'https://[2606:4700:4700::1111]/support'
+		$punycode_dns = new ExtensionMetadata(
+			homepage_url: 'https://docs.example.xn--p1ai/guide',
+			support_url: 'https://support.example.com/help'
 		);
-		self::assertSame( 'https://1.1.1.1/docs', $cloudflare_ips->homepage_url );
-		self::assertSame( 'https://[2606:4700:4700::1111]/support', $cloudflare_ips->support_url );
+		self::assertSame( 'https://docs.example.xn--p1ai/guide', $punycode_dns->homepage_url );
+		self::assertSame( 'https://support.example.com/help', $punycode_dns->support_url );
 	}
 
 	/** @return array<string, array{string}> */
@@ -180,6 +180,13 @@ final class ExtensionMetadataTest extends TestCase {
 			'dot internal host'              => array( 'https://service.internal/docs' ),
 			'dot invalid host'               => array( 'https://site.invalid/docs' ),
 			'single-label host'              => array( 'https://intranet/docs' ),
+			'trailing dot host'              => array( 'https://example.test./docs' ),
+			'leading dot host'               => array( 'https://.example.test/docs' ),
+			'empty dns label'                => array( 'https://a..b.test/docs' ),
+			'numeric tld host'               => array( 'https://example.123/docs' ),
+			'hex ipv4 literal'               => array( 'https://0x7f.0x0.0x0.0x1/docs' ),
+			'public ipv4 literal'            => array( 'https://93.184.216.34/docs' ),
+			'public cloudflare ipv4 literal' => array( 'https://1.1.1.1/docs' ),
 			'loopback ipv4'                  => array( 'https://127.0.0.1/docs' ),
 			'shorthand loopback ipv4'        => array( 'https://127.1/docs' ),
 			'private 10 ipv4'                => array( 'https://10.0.0.1/docs' ),
@@ -197,6 +204,8 @@ final class ExtensionMetadataTest extends TestCase {
 			'reserved ipv4'                  => array( 'https://240.0.0.1/docs' ),
 			'broadcast ipv4'                 => array( 'https://255.255.255.255/docs' ),
 			'unspecified ipv4'               => array( 'https://0.0.0.0/docs' ),
+			'public ipv6 literal'            => array( 'https://[2606:2800:220:1:248:1893:25c8:1946]/docs' ),
+			'public cloudflare ipv6 literal' => array( 'https://[2606:4700:4700::1111]/docs' ),
 			'loopback ipv6'                  => array( 'https://[::1]/docs' ),
 			'unspecified ipv6'               => array( 'https://[::]/docs' ),
 			'discard-only ipv6'              => array( 'https://[100::1]/docs' ),
@@ -205,6 +214,9 @@ final class ExtensionMetadataTest extends TestCase {
 			'teredo ipv6'                    => array( 'https://[2001::1]/docs' ),
 			'benchmarking ipv6'              => array( 'https://[2001:2::1]/docs' ),
 			'documentation rfc3849 ipv6'     => array( 'https://[2001:db8::1]/docs' ),
+			'unallocated rir 2d00 ipv6'      => array( 'https://[2d00::1]/docs' ),
+			'unallocated rir 3000 ipv6'      => array( 'https://[3000::1]/docs' ),
+			'retired 6bone 3ffe ipv6'        => array( 'https://[3ffe::1]/docs' ),
 			'documentation rfc9637 ipv6'     => array( 'https://[3fff::1]/docs' ),
 			'6to4 ipv6'                      => array( 'https://[2002:c000:0201::1]/docs' ),
 			'srv6 non-global ipv6'           => array( 'https://[5f00::1]/docs' ),

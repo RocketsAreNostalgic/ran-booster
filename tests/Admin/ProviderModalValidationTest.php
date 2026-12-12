@@ -81,10 +81,10 @@ final class ProviderModalValidationTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/provider/modals.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( '<label>Label (required) <input id="ran-booster-access-label"', $html );
-		self::assertStringContainsString( '<label>Label (required) <input id="ran-booster-webhook-label"', $html );
-		self::assertStringContainsString( '<label>Account email (required) <input id="ran-booster-access-config-account_email"', $html );
-		self::assertStringContainsString( '<label>Workspace note <input id="ran-booster-access-config-optional_note"', $html );
+		self::assertStringContainsString( '<label for="ran-booster-access-label">Label (required) <input id="ran-booster-access-label"', $html );
+		self::assertStringContainsString( '<label for="ran-booster-webhook-label">Label (required) <input id="ran-booster-webhook-label"', $html );
+		self::assertStringContainsString( '<label for="ran-booster-access-config-account_email">Account email (required) <input id="ran-booster-access-config-account_email"', $html );
+		self::assertStringContainsString( '<label for="ran-booster-access-config-optional_note">Workspace note <input id="ran-booster-access-config-optional_note"', $html );
 		self::assertStringContainsString( '<span class="ran-booster-webhook-target-label">Target (required)</span>', $html );
 		self::assertStringContainsString( '<span id="ran-booster-access-secret-help" class="description ran-booster-secret-help"', $html );
 		self::assertStringNotContainsString( 'class="screen-reader-text ran-booster-secret-help"', $html );
@@ -1418,6 +1418,189 @@ final class ProviderModalValidationTest extends TestCase {
 			self::assertSame(
 				1.0,
 				$manual_xpath->evaluate( 'count(//*[@id="ran-booster-manual-webhook-profile-error"][@hidden][@tabindex="-1"][not(@role)][not(@data-fallback-error-id)])' )
+			);
+		} finally {
+			$_GET = array();
+		}
+	}
+
+	public function test_provider_modals_enforce_wcag_section_landmarks_server_required_states_alerts_and_explicit_labels(): void {
+		$render_modals = static function ( array $overrides = array() ): string {
+			$has_credential_settings        = true;
+			$has_webhook_settings           = true;
+			$credentials_url                = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=bb&view=credentials';
+			$secrets_url                    = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=bb&view=signing-secrets';
+			$provider                       = array(
+				'code'             => 'bb',
+				'label'            => 'Bitbucket',
+				'credential_kinds' => array(
+					array(
+						'code'               => 'api_token',
+						'label'              => 'API token',
+						'secret_label'       => 'API token',
+						'secret_placeholder' => 'Token',
+						'fields'             => array(
+							array(
+								'key'         => 'account_email',
+								'label'       => 'Account email',
+								'type'        => 'email',
+								'required'    => true,
+								'placeholder' => 'you@example.com',
+								'description' => 'Bitbucket account email.',
+							),
+						),
+					),
+					array(
+						'code'               => 'access_token',
+						'label'              => 'Workspace access token',
+						'secret_label'       => 'Access token',
+						'secret_placeholder' => 'Token',
+						'fields'             => array(
+							array(
+								'key'         => 'workspace',
+								'label'       => 'Workspace slug',
+								'type'        => 'text',
+								'required'    => true,
+								'placeholder' => 'my-workspace',
+								'description' => 'Bitbucket workspace slug.',
+							),
+						),
+					),
+				),
+				'webhook_scopes'   => array(
+					array(
+						'code'               => 'owner',
+						'label'              => 'Owner',
+						'requires_target'    => true,
+						'target_label'       => 'Owner',
+						'target_placeholder' => 'owner',
+						'description'        => 'Choose a managed owner.',
+					),
+				),
+			);
+			$webhook_profiles               = $overrides['webhook_profiles'] ?? array();
+			$managed_repositories           = array(
+				'owners'       => array( 'acme' ),
+				'repositories' => array( array( 'target' => 'acme/plugin' ) ),
+			);
+			$credential_form                = array_merge(
+				array(
+					'open'          => true,
+					'id'            => '',
+					'label'         => '',
+					'kind'          => 'api_token',
+					'configuration' => array(),
+					'expires_on'    => '',
+					'provider_max'  => '',
+					'self_destruct' => false,
+					'field_errors'  => array(),
+				),
+				$overrides['credential_form'] ?? array()
+			);
+			$credential_form_error          = $overrides['credential_form_error'] ?? '';
+			$delete_replacement_credentials = array(
+				array(
+					'id'    => 'cred_2',
+					'label' => 'Backup token',
+				),
+			);
+
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/provider/modals.php';
+			return (string) ob_get_clean();
+		};
+
+		try {
+			$_GET = array( 'add_webhook_secret' => '1' );
+			$doc  = new \DOMDocument();
+			$doc->loadHTML( '<?xml encoding="utf-8" ?>' . $render_modals(), LIBXML_NOERROR | LIBXML_NOWARNING );
+			$xpath = new \DOMXPath( $doc );
+
+			// 1. Connected-packages container uses <section>, not a generic <div> with aria-labelledby.
+			self::assertSame(
+				1.0,
+				$xpath->evaluate( 'count(//section[@data-delete-credential-packages][@aria-labelledby="ran-booster-delete-credential-packages-title"])' )
+			);
+			self::assertSame(
+				0.0,
+				$xpath->evaluate( 'count(//div[@data-delete-credential-packages])' )
+			);
+
+			// 2. Active-kind config field emits required while inactive-kind config field does not; webhook secret shows (required) cue when adding.
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-access-config-account_email"][@required])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-access-config-workspace"][not(@required)])' ) );
+			self::assertSame(
+				'Webhook secret (required)',
+				trim( (string) $xpath->evaluate( 'string(//label[@for="ran-booster-webhook-secret"])' ) )
+			);
+
+			// 3. Hidden error summaries omit role="alert".
+			foreach ( array( 'ran-booster-access-profile-error', 'ran-booster-delete-access-profile-error', 'ran-booster-swap-access-profile-error', 'ran-booster-webhook-profile-error' ) as $error_id ) {
+				self::assertSame(
+					1.0,
+					$xpath->evaluate( 'count(//*[@id="' . $error_id . '"][@hidden][not(@role)])' ),
+					'Hidden modal error container #' . $error_id . ' must not carry role="alert".'
+				);
+			}
+
+			// 4. Every <label> in views/provider/modals.php has an explicit for="..." matching an existing control id.
+			$labels = $xpath->query( '//label' );
+			self::assertInstanceOf( \DOMNodeList::class, $labels );
+			self::assertGreaterThan( 0, $labels->length );
+			foreach ( $labels as $label ) {
+				self::assertInstanceOf( \DOMElement::class, $label );
+				$for = $label->getAttribute( 'for' );
+				self::assertNotSame( '', $for, 'Every modal <label> must have an explicit for attribute.' );
+				self::assertSame(
+					1.0,
+					$xpath->evaluate( 'count(//*[@id="' . $for . '"])' ),
+					'Label for="' . $for . '" must match an element with that id.'
+				);
+			}
+
+			// 5. Visible server-rendered top-level credential error emits role="alert" without hidden.
+			$err_doc = new \DOMDocument();
+			$err_doc->loadHTML(
+				'<?xml encoding="utf-8" ?>' . $render_modals(
+					array(
+						'credential_form_error' => 'Could not save credential.',
+					)
+				),
+				LIBXML_NOERROR | LIBXML_NOWARNING
+			);
+			$err_xpath = new \DOMXPath( $err_doc );
+			self::assertSame(
+				1.0,
+				$err_xpath->evaluate( 'count(//*[@id="ran-booster-access-profile-error"][@role="alert"][not(@hidden)])' )
+			);
+
+			// 6. Server-opened Edit webhook secret omits the "(required)" cue on the secret label.
+			$_GET     = array( 'edit_webhook_secret' => 'wh_owner_1' );
+			$edit_doc = new \DOMDocument();
+			$edit_doc->loadHTML(
+				'<?xml encoding="utf-8" ?>' . $render_modals(
+					array(
+						'webhook_profiles' => array(
+							array(
+								'id'        => 'wh_owner_1',
+								'label'     => 'Owner hook',
+								'scope'     => 'owner',
+								'target'    => 'acme',
+								'origin'    => 'manual',
+								'source'    => 'file',
+								'immutable' => false,
+								'editable'  => true,
+								'retired'   => false,
+							),
+						),
+					)
+				),
+				LIBXML_NOERROR | LIBXML_NOWARNING
+			);
+			$edit_xpath = new \DOMXPath( $edit_doc );
+			self::assertSame(
+				'Webhook secret',
+				trim( (string) $edit_xpath->evaluate( 'string(//label[@for="ran-booster-webhook-secret"])' ) )
 			);
 		} finally {
 			$_GET = array();

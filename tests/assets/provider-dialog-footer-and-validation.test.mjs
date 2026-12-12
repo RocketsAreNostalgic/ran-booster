@@ -2560,3 +2560,122 @@ test('submitting Manual setup, closing it while pending, and opening Edit secret
 	assert.equal(swappedManualError.hidden, true);
 	assert.equal(swappedManualPrimary.textContent, '');
 });
+
+test('Webhook Secret and Delete Credential modals keep Cancel and HTMX error handlers wired across HTMX tab swaps', () => {
+	const h = createHarness({
+		withDialogRuntime: true,
+		replacementOptions: [
+			{ id: 'cred_2', label: 'In-use key' },
+			{ id: 'cred_3', label: 'Backup key' },
+		],
+	});
+
+	// Simulate an HTMX Provider task tab swap inserting brand-new triggers while modals stay mounted.
+	const swappedPanel = h.el('section', {
+		id: 'ran-booster-provider-task-panel',
+	});
+	const swappedWebhookTrigger = h.el('a', {
+		class: 'ran-booster-open-credential-modal',
+		'data-modal': 'webhook',
+		href: '#ran-booster-webhook-editor',
+	});
+	const swappedDeleteTrigger = h.el('a', {
+		class: 'ran-booster-open-delete-credential-modal',
+		'data-id': 'cred_2',
+		'data-label': 'In-use key',
+		'data-usage-total': '1',
+		'data-usage-listed': '1',
+		href: '#ran-booster-delete-access-modal',
+	});
+	swappedPanel.appendChild(swappedWebhookTrigger);
+	swappedPanel.appendChild(swappedDeleteTrigger);
+	h.doc.body.appendChild(swappedPanel);
+
+	h.doc.dispatchEvent(
+		new CustomEvent('ran-booster:provider-tasks-ready', {
+			detail: { root: swappedPanel },
+		})
+	);
+
+	// 1. Opening Webhook Secret modal from the swapped trigger and clicking persistent Cancel closes the dialog.
+	swappedWebhookTrigger.dispatchEvent(
+		new Event('click', { cancelable: true })
+	);
+	assert.equal(
+		h.renderRecord.contentSlot.contains(h.webhookForm),
+		true,
+		'Swapped webhook trigger must open the shared dialog'
+	);
+	h.webhookCancel.dispatchEvent(new Event('click', { cancelable: true }));
+	assert.equal(
+		h.webhookModal.contains(h.webhookForm),
+		true,
+		'Persistent Cancel button must close the dialog opened by a swapped trigger'
+	);
+
+	// 2. Opening Delete Credential modal from a swapped trigger keeps Cancel and HTMX error announcements working.
+	swappedDeleteTrigger.dispatchEvent(
+		new Event('click', { cancelable: true })
+	);
+	assert.equal(
+		h.renderRecord.contentSlot.contains(h.deleteForm),
+		true,
+		'Swapped delete trigger must open the shared dialog'
+	);
+	h.announcements.length = 0;
+	const deleteError = h.deleteForm.querySelector(
+		'#ran-booster-delete-access-profile-error'
+	);
+	deleteError.querySelector(
+		'[data-ran-booster-ui-notice-primary]'
+	).textContent = 'Delete request failed.';
+	deleteError.hidden = true;
+	h.deleteForm.dispatchEvent(
+		new CustomEvent('htmx:afterRequest', {
+			detail: { successful: false, xhr: { status: 422 } },
+		})
+	);
+	assert.equal(deleteError.hidden, false);
+	assert.deepEqual(h.announcements, [
+		{
+			text: 'Delete request failed.',
+			politeness: 'assertive',
+		},
+	]);
+
+	h.deleteCancel.dispatchEvent(new Event('click', { cancelable: true }));
+	assert.equal(
+		h.deleteModal.contains(h.deleteForm),
+		true,
+		'Persistent Delete Cancel button must close the dialog opened by a swapped trigger'
+	);
+});
+
+test('access and delete modal error summaries drop role="alert" on clear so validation announces assertively', () => {
+	const h = createHarness({ withDialogRuntime: true });
+
+	// Simulate server-rendered visible alert on access error summary.
+	h.accessError.setAttribute('role', 'alert');
+	h.accessError.hidden = false;
+
+	// Opening Add credential clears the error summary and strips role="alert".
+	h.accessTrigger.dispatchEvent(new Event('click', { cancelable: true }));
+	assert.equal(h.accessError.hidden, true);
+	assert.equal(h.accessError.getAttribute('role'), null);
+
+	// Submitting invalid empty credential form announces assertively through ranBoosterAnnounce.
+	h.announcements.length = 0;
+	h.accessLabelInput.value = '';
+	h.accessSecretInput.value = '';
+	const submit = new Event('submit', { cancelable: true });
+	h.accessForm.dispatchEvent(submit);
+	assert.equal(submit.defaultPrevented, true);
+	assert.equal(h.accessError.hidden, false);
+	assert.equal(h.accessError.getAttribute('role'), null);
+	assert.deepEqual(h.announcements, [
+		{
+			text: 'Review the highlighted fields before saving.',
+			politeness: 'assertive',
+		},
+	]);
+});

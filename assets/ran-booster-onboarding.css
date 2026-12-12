@@ -1,3 +1,9 @@
+/*
+ * Onboarding, Provider, and Transporter (Portability) admin surfaces.
+ * Loaded after assets/ran-booster/00-foundations.css and 25-admin-primitives.css,
+ * scoped inside .ran-booster-admin so WordPress Core chrome stays untouched.
+ */
+
 .ran-booster-admin .ran-booster-onboarding,
 .ran-booster-admin .ran-booster-onboarding * {
 	box-sizing: border-box;
@@ -540,7 +546,7 @@
 }
 
 .ran-booster-admin .ran-booster-portability__mode:hover,
-.ran-booster-admin .ran-booster-portability__mode[aria-pressed="true"] {
+.ran-booster-admin .ran-booster-portability__mode[aria-expanded="true"] {
 	border-color: var(--ran-booster-color-blue-300);
 	background: var(--ran-booster-surface-info);
 }
@@ -575,7 +581,7 @@
 	.ran-booster-portability__mode:hover
 	.ran-booster-portability__mode-icon,
 .ran-booster-admin
-	.ran-booster-portability__mode[aria-pressed="true"]
+	.ran-booster-portability__mode[aria-expanded="true"]
 	.ran-booster-portability__mode-icon {
 	color: var(--ran-booster-color-blue-300);
 }
@@ -2300,6 +2306,12 @@ label + .ran-booster-secret-field {
 
 	.ran-booster-admin .ran-booster-onboarding__welcome-rings {
 		display: none;
+	}
+
+	/* Use border (not outline) so :focus-visible keeps a distinct outer focus ring in forced-colors mode. */
+	.ran-booster-admin .ran-booster-portability__mode[aria-expanded="true"] {
+		border-width: 2px;
+		border-color: Highlight;
 	}
 }
 

@@ -1898,7 +1898,10 @@
 
 		document.addEventListener('click', function (event) {
 			const submitter = enhancedFormFrom(event.target);
-			if (submitter?.matches?.('[type="submit"][form]')) {
+			if (
+				window.htmx &&
+				submitter?.matches?.('[type="submit"][form][hx-post]')
+			) {
 				event.preventDefault();
 			}
 		});

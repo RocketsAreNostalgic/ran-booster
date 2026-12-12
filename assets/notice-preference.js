@@ -1,3 +1,8 @@
+/**
+ * Dismiss, snooze, and acknowledgement persistence for Booster admin notices.
+ * Owns credential expiry, background failure, and development safety notice actions,
+ * keeping trigger focus via aria-disabled while pending and handing focus to h1 on removal.
+ */
 (function () {
 	'use strict';
 
@@ -34,8 +39,8 @@
 		},
 	];
 	const acknowledgedDevelopmentStates = new Set();
-	function removeDevelopmentNotice(notice) {
-		if (notice.contains(notice.ownerDocument.activeElement)) {
+	function removeNotice(notice) {
+		if (notice.contains(notice.ownerDocument?.activeElement)) {
 			const heading =
 				document.getElementById('ran-booster-onboarding-heading') ||
 				document.getElementById('ran-booster-package-create-heading') ||
@@ -66,7 +71,7 @@
 							notice.dataset.ranBoosterNoticeState
 						)
 					) {
-						removeDevelopmentNotice(notice);
+						removeNotice(notice);
 						return;
 					}
 					const button = notice.querySelector('.notice-dismiss');
@@ -115,14 +120,12 @@
 				)
 			);
 			const isDevelopment = entry.development === true;
-			const ariaDisabled = isDevelopment
-				? button.getAttribute('aria-disabled')
-				: null;
+			const ariaDisabled = button.getAttribute?.('aria-disabled') ?? null;
 			const disabled = buttons.map(function (item) {
 				return item.disabled;
 			});
 			buttons.forEach(function (item) {
-				if (isDevelopment && item === button) {
+				if (item === button) {
 					item.setAttribute('aria-disabled', 'true');
 				} else {
 					item.disabled = true;
@@ -183,18 +186,10 @@
 						}
 						if (developmentState) {
 							acknowledgedDevelopmentStates.add(developmentState);
-							removeDevelopmentNotice(notice);
+							removeNotice(notice);
 							initNotices();
 						} else {
-							notice.dispatchEvent(
-								new window.CustomEvent(
-									'ran-booster:ui-notice-update',
-									{
-										bubbles: true,
-									}
-								)
-							);
-							notice.remove();
+							removeNotice(notice);
 						}
 					});
 				})
@@ -219,12 +214,10 @@
 				.finally(function () {
 					pending.delete(notice);
 					notice.removeAttribute('aria-busy');
-					if (isDevelopment) {
-						if (ariaDisabled === null) {
-							button.removeAttribute('aria-disabled');
-						} else {
-							button.setAttribute('aria-disabled', ariaDisabled);
-						}
+					if (ariaDisabled === null) {
+						button.removeAttribute?.('aria-disabled');
+					} else {
+						button.setAttribute?.('aria-disabled', ariaDisabled);
 					}
 					buttons.forEach(function (item, index) {
 						item.disabled = disabled[index];

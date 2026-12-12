@@ -601,6 +601,7 @@ test('repository-picker branch tools list names only with Default badge, filter 
 test('Option B direct branch switch opens mounted shared Dialog outside form, gates on consent, resets Automatic to Manual, and fails closed without Dialog', async () => {
 	function setupEditRuntime({
 		dialogImpl,
+		fetchImpl,
 		mountHost = true,
 		detachedHost = false,
 		initialPolicy = 'automatic',
@@ -721,7 +722,10 @@ test('Option B direct branch switch opens mounted shared Dialog outside form, ga
 			},
 			addEventListener() {},
 			removeEventListener() {},
-			async fetch() {
+			async fetch(...args) {
+				if (typeof fetchImpl === 'function') {
+					return fetchImpl(...args);
+				}
 				return {
 					ok: true,
 					async json() {
@@ -814,7 +818,14 @@ test('Option B direct branch switch opens mounted shared Dialog outside form, ga
 	});
 	okEnv.form.dispatchEvent(submitEv);
 	assert.equal(submitEv.defaultPrevented, true);
+	// Direct branch switch preflight keeps trigger focusable via aria-disabled/aria-busy.
+	assert.equal(okEnv.switchBtn.disabled, false);
+	assert.equal(okEnv.switchBtn.getAttribute('aria-disabled'), 'true');
+	assert.equal(okEnv.switchBtn.getAttribute('aria-busy'), 'true');
 	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(okEnv.switchBtn.disabled, false);
+	assert.equal(okEnv.switchBtn.getAttribute('aria-disabled'), null);
+	assert.equal(okEnv.switchBtn.getAttribute('aria-busy'), null);
 
 	assert.equal(okEnv.dialogs.length, 1);
 	assert.equal(
@@ -1279,6 +1290,102 @@ test('Option B direct branch switch opens mounted shared Dialog outside form, ga
 	await new Promise((r) => setTimeout(r, 0));
 	assert.equal(evSub.defaultPrevented, false);
 	assert.equal(subEnv.dialogs.length, 0);
+
+	// 5. Pending preflight blocks Package Save even if the user restores the saved branch before preflight settles,
+	//    and discards the stale preflight response without opening a confirmation modal for the abandoned branch.
+	let resolvePendingPreflight;
+	const pendingPreflight = new Promise((resolve) => {
+		resolvePendingPreflight = resolve;
+	});
+	const staleEnv = setupEditRuntime({
+		dialogImpl(_trigger, body, options, dialogs) {
+			const handle = { body, options, close() {} };
+			dialogs.push(handle);
+			return handle;
+		},
+		fetchImpl: () => pendingPreflight,
+		nextBranch: 'develop',
+	});
+	const staleSaveBtn = staleEnv.doc.createElement('button');
+	staleSaveBtn.id = 'ran-booster-package-settings-save';
+	staleSaveBtn.setAttribute('data-ran-booster-package-settings-save', '');
+	staleSaveBtn.setAttribute('form', staleEnv.form.id);
+	staleEnv.doc.body.appendChild(staleSaveBtn);
+
+	const initialSaveClick = staleSaveBtn.click();
+	assert.equal(initialSaveClick.defaultPrevented, true);
+	assert.equal(staleEnv.form.dataset.ranBoosterBranchSwitchChecking, '1');
+	assert.equal(staleSaveBtn.getAttribute('aria-disabled'), 'true');
+	assert.equal(staleSaveBtn.getAttribute('aria-busy'), 'true');
+
+	// Restore the saved branch while preflight for "develop" is still in flight.
+	staleEnv.branchInput.value = 'main';
+	const busyClickEv = staleSaveBtn.click();
+	assert.equal(
+		busyClickEv.defaultPrevented,
+		true,
+		'Restoring the saved branch while preflight is pending must not bypass the busy click guard.'
+	);
+	const busyHtmxEv = staleEnv.makeEvent('htmx:beforeRequest', {
+		bubbles: true,
+		cancelable: true,
+	});
+	staleSaveBtn.dispatchEvent(busyHtmxEv);
+	assert.equal(
+		busyHtmxEv.defaultPrevented,
+		true,
+		'Restoring the saved branch while preflight is pending must still block htmx:beforeRequest.'
+	);
+	const busySubmitEv = staleEnv.makeEvent('submit', {
+		submitter: staleSaveBtn,
+	});
+	staleEnv.form.dispatchEvent(busySubmitEv);
+	assert.equal(
+		busySubmitEv.defaultPrevented,
+		true,
+		'Restoring the saved branch while preflight is pending must still block form submit.'
+	);
+	assert.equal(staleEnv.getSubmitted(), 0);
+
+	// Resolve the abandoned "develop" preflight response; it must be discarded silently and clear busy state.
+	resolvePendingPreflight({
+		ok: true,
+		async json() {
+			return {
+				success: true,
+				data: {
+					current_branch: 'main',
+					target_branch: 'develop',
+					commit: 'abcdef1234567890abcdef1234567890abcdef12',
+					short_commit: 'abcdef1',
+					subdirectory: 'packages/plugin',
+					confirm_nonce: 'confirm-nonce-stale',
+					resets_to_manual: true,
+					subdirectory_unverified: false,
+				},
+			};
+		},
+	});
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(
+		staleEnv.dialogs.length,
+		0,
+		'Stale preflight response for an abandoned branch must not open a confirmation modal.'
+	);
+	assert.equal(staleEnv.errorBox.hidden, true);
+	assert.equal(
+		staleEnv.form.dataset.ranBoosterBranchSwitchChecking,
+		undefined
+	);
+	assert.equal(staleSaveBtn.getAttribute('aria-disabled'), null);
+	assert.equal(staleSaveBtn.getAttribute('aria-busy'), null);
+
+	// Once preflight settles and busy state clears, saving on the restored branch proceeds normally.
+	const afterSettleSubmitEv = staleEnv.makeEvent('submit', {
+		submitter: staleSaveBtn,
+	});
+	staleEnv.form.dispatchEvent(afterSettleSubmitEv);
+	assert.equal(afterSettleSubmitEv.defaultPrevented, false);
 });
 
 test('repository-picker branch tools discard slow lookup and list responses after repository context changes', async () => {
@@ -1387,8 +1494,13 @@ test('repository-picker branch tools discard slow lookup and list responses afte
 
 	listBtn.click();
 	lookupBtn.click();
-	assert.equal(listBtn.disabled, true);
-	assert.equal(lookupBtn.disabled, true);
+	// Branch triggers keep focusability via aria-disabled/aria-busy instead of native disabled.
+	assert.equal(listBtn.disabled, false);
+	assert.equal(listBtn.getAttribute('aria-disabled'), 'true');
+	assert.equal(listBtn.getAttribute('aria-busy'), 'true');
+	assert.equal(lookupBtn.disabled, false);
+	assert.equal(lookupBtn.getAttribute('aria-disabled'), 'true');
+	assert.equal(lookupBtn.getAttribute('aria-busy'), 'true');
 
 	// Repository changes while both requests are still in flight.
 	repoInput.value = 'owner/new-repo';
@@ -1398,8 +1510,12 @@ test('repository-picker branch tools discard slow lookup and list responses afte
 		})
 	);
 	assert.equal(listBtn.disabled, false);
+	assert.equal(listBtn.getAttribute('aria-disabled'), null);
+	assert.equal(listBtn.getAttribute('aria-busy'), null);
 	assert.equal(listBtn.textContent, 'List branches');
 	assert.equal(lookupBtn.disabled, false);
+	assert.equal(lookupBtn.getAttribute('aria-disabled'), null);
+	assert.equal(lookupBtn.getAttribute('aria-busy'), null);
 	assert.equal(lookupBtn.textContent, 'Look up');
 	assert.equal(panel.hidden, true);
 
@@ -1543,7 +1659,14 @@ test('Switch to branch List branches renders tinted names-only list with Default
 	const submitEv = makeEvent('submit', { submitter: listBtn });
 	form.dispatchEvent(submitEv);
 	assert.equal(submitEv.defaultPrevented, true);
+	// Trigger stays focusable via aria-disabled/aria-busy while listing branches.
+	assert.equal(listBtn.disabled, false);
+	assert.equal(listBtn.getAttribute('aria-disabled'), 'true');
+	assert.equal(listBtn.getAttribute('aria-busy'), 'true');
 	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(listBtn.disabled, false);
+	assert.equal(listBtn.getAttribute('aria-disabled'), null);
+	assert.equal(listBtn.getAttribute('aria-busy'), null);
 
 	assert.equal(fetchCalls.length, 1);
 	assert.equal(fetchCalls[0].get('action'), 'ran_booster_branch_return_list');

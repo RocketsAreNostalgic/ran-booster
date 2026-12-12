@@ -1,3 +1,7 @@
+/**
+ * Transporter (Portability) Blueprint export, mode chooser, HTMX credential refresh, and import apply UI.
+ * Owns `.ran-booster-portability` flows, `[data-portability-export-form]`, and `[data-portability-preview]` state.
+ */
 (function () {
 	'use strict';
 	const { __, sprintf } = wp.i18n;
@@ -348,10 +352,6 @@
 					'aria-expanded',
 					selected ? 'true' : 'false'
 				);
-				button.setAttribute(
-					'aria-pressed',
-					selected ? 'true' : 'false'
-				);
 			});
 
 			flows.forEach(function (flow) {
@@ -380,7 +380,6 @@
 				});
 				modeButtons.forEach(function (modeButton) {
 					modeButton.setAttribute('aria-expanded', 'false');
-					modeButton.setAttribute('aria-pressed', 'false');
 				});
 				if (chooserHeading) {
 					chooserHeading.focus();
@@ -562,23 +561,44 @@
 		}
 
 		function showReviewError(visible) {
-			if (reviewError) {
-				reviewError.hidden = !visible;
+			if (!reviewError) {
+				return;
+			}
+			reviewError.hidden = !visible;
+			if (visible) {
+				const text = (reviewError.textContent || '').trim();
+				if (text) {
+					window.ranBoosterAnnounce?.(text, 'assertive', reviewError);
+				}
 			}
 		}
 
+		const reviewDisabledControls = new Map();
+
 		function setReviewBusy(busy) {
-			review.toggleAttribute('aria-busy', busy);
 			review.classList.toggle('is-updating', busy);
 			if (busy) {
+				review.setAttribute('aria-busy', 'true');
 				reviewConfirmed = false;
 				review
 					.querySelectorAll(
 						'[data-portability-select], [data-portability-select-all]'
 					)
 					.forEach(function (control) {
+						if (!reviewDisabledControls.has(control)) {
+							reviewDisabledControls.set(
+								control,
+								Boolean(control.disabled)
+							);
+						}
 						control.disabled = true;
 					});
+			} else {
+				review.removeAttribute('aria-busy');
+				reviewDisabledControls.forEach(function (wasDisabled, control) {
+					control.disabled = wasDisabled;
+				});
+				reviewDisabledControls.clear();
 			}
 			updateSelectionControls();
 		}
@@ -679,6 +699,7 @@
 			supersededRefresh?.abort();
 			setPreviewBusy(false);
 			reviewConfirmed = false;
+			reviewDisabledControls.clear();
 			swapRegionHtml(review, emptyReview);
 			review.removeAttribute('aria-busy');
 			review.classList.remove('is-updating');

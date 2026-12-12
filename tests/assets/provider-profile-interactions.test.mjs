@@ -190,7 +190,7 @@ test('credential secret visibility reveals only entered text and resets to maske
 	assert.equal(attributes.get('aria-pressed'), 'true');
 	assert.equal(attributes.get('aria-label'), 'Show token');
 	assert.equal(attributes.get('title'), 'Hide token');
-	assert.equal(input.focusCount, 1);
+	assert.equal(input.focusCount, 0);
 
 	const resetCredentialModal = loadFunction('resetCredentialModal', {
 		accessSecretToolResets,
@@ -441,4 +441,207 @@ test('replace_credential deep-link auto-opens the Edit dialog with secret focus 
 		'inline fallback stays visible when the dialog runtime never loads'
 	);
 	assert.deepEqual(unavailable.replacedUrls, []);
+});
+
+test('delete credential modal guards other Delete triggers while a shared request is pending and binds failure recovery to the original trigger', () => {
+	const formListeners = new Map();
+	const makeButton = (id, label) => {
+		const attrs = new Map();
+		const classes = new Set();
+		const listeners = new Map();
+		return {
+			id,
+			label,
+			dataset: { credentialId: id, credentialLabel: label },
+			classList: {
+				add: (name) => classes.add(name),
+				remove: (name) => classes.delete(name),
+				contains: (name) => classes.has(name),
+			},
+			getAttribute: (name) => attrs.get(name) ?? null,
+			setAttribute: (name, value) => attrs.set(name, String(value)),
+			removeAttribute: (name) => attrs.delete(name),
+			addEventListener: (type, fn) => listeners.set(type, fn),
+			click() {
+				const event = {
+					button: 0,
+					defaultPrevented: false,
+					preventDefault() {
+						this.defaultPrevented = true;
+					},
+				};
+				listeners.get('click')?.(event);
+				return event;
+			},
+		};
+	};
+
+	const triggerA = makeButton('cred-a', 'Deploy Token A');
+	const triggerB = makeButton('cred-b', 'Deploy Token B');
+	const cancel = { addEventListener() {} };
+	const errorRegion = {
+		hidden: true,
+		textContent: 'Could not delete credential.',
+		focusCalls: 0,
+		focus() {
+			this.focusCalls += 1;
+		},
+	};
+	const footer = {
+		querySelector(selector) {
+			return selector === '[data-delete-credential-cancel]'
+				? cancel
+				: null;
+		},
+	};
+	let submitCount = 0;
+	const form = {
+		reset() {},
+		requestSubmit() {
+			submitCount += 1;
+		},
+		addEventListener(type, fn) {
+			formListeners.set(type, fn);
+		},
+		querySelector(selector) {
+			return (
+				{
+					'[data-dialog-footer]': footer,
+					'#ran-booster-delete-access-profile-error': errorRegion,
+					'[data-delete-credential-confirm]': {
+						disabled: false,
+						textContent: 'Delete credential',
+					},
+					'[data-delete-credential-replacement-field]': {
+						hidden: true,
+					},
+				}[selector] || null
+			);
+		},
+	};
+	const titleNode = { textContent: '' };
+	const modal = {
+		hidden: true,
+		dataset: {},
+		removeAttribute() {},
+		querySelector(selector) {
+			return (
+				{
+					form,
+					'.ran-booster-dialog__title': titleNode,
+				}[selector] || null
+			);
+		},
+	};
+
+	const populated = [];
+	const confirmCalls = [];
+	const openDialogCalls = [];
+	const announcements = [];
+	const win = {
+		ranBoosterAnnounce(text, politeness, region) {
+			announcements.push({ text, politeness, region });
+		},
+		ranBoosterOpenDialog: Object.assign(
+			(trigger, content, options) => {
+				openDialogCalls.push({ trigger, content, options });
+				return {
+					close() {
+						options.onClose?.();
+					},
+				};
+			},
+			{
+				confirm(
+					trigger,
+					title,
+					description,
+					onConfirm,
+					onCancel,
+					options
+				) {
+					confirmCalls.push({
+						trigger,
+						title,
+						description,
+						onConfirm,
+						onCancel,
+						options,
+					});
+					return { close() {} };
+				},
+			}
+		),
+	};
+	const doc = {
+		querySelector(selector) {
+			return selector === '[data-credential-delete-modal]' ? modal : null;
+		},
+		querySelectorAll(selector) {
+			return selector === '.ran-booster-open-delete-credential-modal'
+				? [triggerA, triggerB]
+				: [];
+		},
+	};
+
+	const initDeleteCredentialDialog = loadFunction(
+		'initDeleteCredentialDialog',
+		{
+			document: doc,
+			window: win,
+			__: (text) => text,
+			deleteCredentialModalStates: new WeakMap(),
+			populateDeleteCredentialModal(_modal, button) {
+				populated.push(button.id);
+				titleNode.textContent = `Delete ${button.label}?`;
+			},
+			clearAllFieldErrors() {},
+			clearFormSummaryError() {},
+			bindFieldErrorValidation() {},
+			validateDeleteCredentialForm() {
+				return true;
+			},
+		}
+	);
+	initDeleteCredentialDialog();
+
+	// 1. Click Credential A and confirm its AlertDialog so the shared delete request becomes pending.
+	const clickA = triggerA.click();
+	assert.equal(clickA.defaultPrevented, true);
+	assert.equal(confirmCalls.length, 1);
+	assert.equal(confirmCalls[0].trigger, triggerA);
+	confirmCalls[0].onConfirm();
+	assert.equal(submitCount, 1);
+	assert.equal(triggerA.getAttribute('aria-busy'), 'true');
+	assert.equal(triggerA.getAttribute('aria-disabled'), 'true');
+
+	// 2. While Credential A's request is in flight, clicking Credential B must be prevented
+	//    without mutating the shared form or opening a second AlertDialog.
+	const clickBWhilePending = triggerB.click();
+	assert.equal(clickBWhilePending.defaultPrevented, true);
+	assert.deepEqual(populated, ['cred-a']);
+	assert.equal(confirmCalls.length, 1);
+
+	// 3. When Credential A's request fails, triggerA clears busy state and the error dialog opens
+	//    anchored to triggerA with Credential A's title (never hijacked by triggerB).
+	formListeners.get('htmx:afterRequest')({
+		type: 'htmx:afterRequest',
+		detail: { successful: false, xhr: { status: 422 } },
+	});
+	assert.equal(triggerA.getAttribute('aria-busy'), null);
+	assert.equal(triggerA.getAttribute('aria-disabled'), null);
+	assert.equal(openDialogCalls.length, 1);
+	assert.equal(openDialogCalls[0].trigger, triggerA);
+	assert.equal(openDialogCalls[0].options.title, 'Delete Deploy Token A?');
+	assert.equal(errorRegion.hidden, false);
+	assert.equal(announcements.length, 1);
+	assert.equal(announcements[0].politeness, 'assertive');
+
+	// 4. After recovery closes, clicking Credential B works normally again.
+	openDialogCalls[0].options.onClose?.();
+	const clickBAfter = triggerB.click();
+	assert.equal(clickBAfter.defaultPrevented, true);
+	assert.deepEqual(populated, ['cred-a', 'cred-b']);
+	assert.equal(confirmCalls.length, 2);
+	assert.equal(confirmCalls[1].trigger, triggerB);
 });

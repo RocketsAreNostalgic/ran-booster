@@ -1481,11 +1481,10 @@ final class WebhookProcessorTest extends TestCase {
 			self::assertSame( 1, ( $gh_repo_ok['writes'] )() );
 			self::assertSame( 'repo_profile', $gh_repo_ok['store']->find( 'gh', '4001' )['last_verified_secret_id'] ?? null );
 
-			// 3. A repository-scoped secret authorizes its exact repository ID both with matching managed locator and without a locator (even without managed storage), while refusing any other repository ID.
+			// 3. A repository-scoped secret authorizes its exact repository ID when managed (with matching locator or without a locator), while refusing unmanaged locator-less probes with 401 and zero writes.
 			foreach ( array(
 				'repo secret with matching managed locator' => array( 'owner-a/repo-one', $managed ),
-				'repo secret without locator (managed)'   => array( null, $managed ),
-				'repo secret without locator (unmanaged)' => array( null, array() ),
+				'repo secret without locator (managed)' => array( null, $managed ),
 			) as $label => list( $repository, $repos ) ) {
 				$store    = $this->state_store();
 				$response = $this->processor( $probe( '4001', $repository ), new WebhookProcessorCoordinator(), $materials, $store['store'], $repos )
@@ -1494,6 +1493,16 @@ final class WebhookProcessorTest extends TestCase {
 				self::assertSame( 1, ( $store['writes'] )(), $label );
 				self::assertSame( 'repo_profile', $store['store']->find( 'gh', '4001' )['last_verified_secret_id'] ?? null, $label );
 			}
+			$unmanaged_repo_store = $this->state_store();
+			self::assertSame(
+				401,
+				$this->processor( $probe( '4001', null ), new WebhookProcessorCoordinator(), $materials, $unmanaged_repo_store['store'], array() )
+					->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $repo_secret ) ) )
+					->get_status(),
+				'repo secret without locator (unmanaged)'
+			);
+			self::assertSame( 0, ( $unmanaged_repo_store['writes'] )(), 'repo secret without locator (unmanaged)' );
+			self::assertNull( $unmanaged_repo_store['store']->find( 'gh', '4001' )['last_verified_secret_id'] ?? null, 'repo secret without locator (unmanaged)' );
 
 			// 4. An owner-scoped secret authorizes a probe carrying a matching trusted repository locator.
 			$owner_ok = $this->state_store();
@@ -1528,7 +1537,7 @@ final class WebhookProcessorTest extends TestCase {
 			);
 			self::assertSame( 0, ( $conflict_store['writes'] )() );
 
-			// 6. Storage read failure while resolving managed locators fails closed for both owner-scoped and repository-pinned secrets, while a successful empty lookup still allows a repository-pinned secret.
+			// 6. Both storage read failures and empty managed-repository lookups fail closed with 401 and zero writes for owner-scoped and repository-pinned secrets.
 			$failing_plugins = $this->createStub( PluginRepository::class );
 			$failing_plugins->method( 'all_deployment_plugins' )->willThrowException( new RuntimeException( 'database offline' ) );
 			foreach ( array(
@@ -1551,12 +1560,12 @@ final class WebhookProcessorTest extends TestCase {
 			$empty_themes->method( 'all_deployment_themes' )->willReturn( array() );
 			$empty_lookup_store = $this->state_store();
 			self::assertSame(
-				200,
+				401,
 				$this->processor( $probe( '4001' ), new WebhookProcessorCoordinator(), $materials, $empty_lookup_store['store'], array(), $empty_plugins, $empty_themes )
 					->handle( 'gh', $this->request( $body, $this->signed_headers( $body, $repo_secret ) ) )
 					->get_status()
 			);
-			self::assertSame( 1, ( $empty_lookup_store['writes'] )() );
+			self::assertSame( 0, ( $empty_lookup_store['writes'] )() );
 
 			// 7. Distinct-case opaque provider locators are preserved verbatim (never lowercased or trimmed) so case-sensitive providers decide equivalence themselves.
 			$case_sensitive_policy = new class() implements ProviderWebhookPolicy {

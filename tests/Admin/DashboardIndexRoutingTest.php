@@ -184,24 +184,33 @@ final class DashboardIndexRoutingTest extends TestCase {
 		);
 
 		$_GET = array(
-			'connect'    => 'my-plugin/_bootstrap.php',
+			'connect'    => 'my-plugin/v1.0_main-file.php',
 			'repository' => 'github/.github',
 		);
 		self::assertSame(
 			array(
-				'connect_identifier' => 'my-plugin/_bootstrap.php',
+				'connect_identifier' => 'my-plugin/v1.0_main-file.php',
 				'connect_repository' => 'github/.github',
 			),
 			$read->invoke( $dashboard ),
-			'Valid plugin basenames starting with underscore and dot-prefixed provider repositories preselect cleanly.'
+			'Valid plugin basenames with safe punctuation and dot-prefixed provider repositories preselect cleanly.'
 		);
 
-		foreach ( array( 'my-plugin/m%20ain.php', 'my-plugin/main.php', 'my-plugin/a&amp;b.php', 'my-plugin/a&b.php' ) as $exact_plugin ) {
+		foreach ( array( 'my-plugin/main.php', 'my-plugin/0_bootstrap.php' ) as $exact_plugin ) {
 			$_GET = array( 'connect' => $exact_plugin );
 			self::assertSame(
 				array( 'connect_identifier' => $exact_plugin ),
 				$read->invoke( $dashboard ),
 				'Connect preselection preserves exact identifier: ' . $exact_plugin
+			);
+		}
+
+		foreach ( array( 'my-plugin/_bootstrap.php', 'my-plugin/m%20ain.php', 'my-plugin/a&amp;b.php', 'my-plugin/a&b.php' ) as $unsupported_plugin ) {
+			$_GET = array( 'connect' => $unsupported_plugin );
+			self::assertSame(
+				array(),
+				$read->invoke( $dashboard ),
+				'Unsupported plugin filename must not preselect Connect: ' . $unsupported_plugin
 			);
 		}
 

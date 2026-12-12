@@ -262,10 +262,18 @@ final class WordPressUpdaterLockTest extends TestCase {
 			$now     = time();
 			$lock    = $this->lock_at( $now );
 			$cutoff  = $now - 3600;
+			$rows    = array(
+				'live_after_cutoff' => ( $cutoff + 1 ) . '.000000000000000000000000000',
+				'fractional_cutoff' => $cutoff . '.500000000000000000000000000',
+				'integer_cutoff'    => (string) $cutoff,
+				'leading_zero'      => '0' . $cutoff,
+				'overflow_int'      => '9999999999999999999',
+			);
 			$results = array();
-			foreach ( array( $cutoff . '.500000000000000000000000000', (string) $cutoff ) as $row ) {
+			foreach ( $rows as $label => $row ) {
 				$this->database->option_rows['auto_updater.lock'] = $row;
-				$upstream_live                                    = $row === $lock->current_token();
+				$blocking      = $lock->is_occupied( false );
+				$upstream_live = $row === $lock->current_token();
 				try {
 					$lock->acquire();
 					$reclaimed = true;
@@ -274,12 +282,15 @@ final class WordPressUpdaterLockTest extends TestCase {
 					$reclaimed = false;
 				}
 				unset( $this->database->option_rows[ self::OWNER ] );
-				$results[ $row ] = array( $upstream_live, $reclaimed );
+				$results[ $label ] = array( $blocking, $upstream_live, $reclaimed );
 			}
 		} while ( time() !== $now );
-		// A row one half-second past the cutoff is live for both; a row exactly at the cutoff is expired for both.
-		self::assertSame( array( true, false ), $results[ $cutoff . '.500000000000000000000000000' ] );
-		self::assertSame( array( false, true ), $results[ (string) $cutoff ] );
+		// Integer-second cutoff: one second past the cutoff is live; exact cutoff (with or without fraction) is expired; leading-zero and overflowing tokens stay malformed and blocking.
+		self::assertSame( array( true, true, false ), $results['live_after_cutoff'] );
+		self::assertSame( array( false, false, true ), $results['fractional_cutoff'] );
+		self::assertSame( array( false, false, true ), $results['integer_cutoff'] );
+		self::assertSame( array( true, false, false ), $results['leading_zero'] );
+		self::assertSame( array( true, false, false ), $results['overflow_int'] );
 	}
 
 	public function test_every_booster_acquisition_records_its_owner_and_release_removes_it(): void {

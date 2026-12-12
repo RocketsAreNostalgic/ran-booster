@@ -62,14 +62,13 @@ final class PackageConnectControllerTest extends TestCase {
 		unset( $GLOBALS['ran_booster_connect_controller'] );
 	}
 
-	public function test_admit_connect_accepts_mixed_case_special_character_and_over_191_byte_plugin_identifiers(): void {
+	public function test_admit_connect_accepts_mixed_case_valid_punctuation_and_over_191_byte_plugin_identifiers(): void {
 		$long_identifier = 'example/' . str_repeat( 'a', 190 ) . '.php';
 		self::assertGreaterThan( 191, strlen( $long_identifier ) );
 
 		foreach ( array(
 			'MixedCase/Main.php',
-			'my-plugin/a&b.php',
-			'my-plugin/m%20ain.php',
+			'my-plugin/v1.0_main-file.php',
 			$long_identifier,
 		) as $identifier ) {
 			$GLOBALS['ran_booster_connect_controller']['plugins'] = array(
@@ -117,6 +116,61 @@ final class PackageConnectControllerTest extends TestCase {
 			self::assertSame( 'https://example.test/redirect', $result, $identifier );
 			self::assertIsArray( $captured );
 			self::assertSame( $identifier, $captured['connect_verified'] ?? null, $identifier );
+		}
+	}
+
+	public function test_admit_connect_refuses_plugin_identifiers_unsupported_by_safe_identifier_policy(): void {
+		foreach ( array(
+			'my-plugin/a&b.php',
+			'my-plugin/m%20ain.php',
+			'my-plugin/a&amp;b.php',
+			'my-plugin/_bootstrap.php',
+		) as $identifier ) {
+			$GLOBALS['ran_booster_connect_controller']['status']  = 200;
+			$GLOBALS['ran_booster_connect_controller']['plugins'] = array(
+				$identifier => array(
+					'Name'      => 'Unsafe Connect Target',
+					'Version'   => '1.0.0',
+					'UpdateURI' => 'https://example.test/owner/example',
+				),
+			);
+			$GLOBALS['ran_booster_connect_controller']['checked'] = array(
+				$identifier => '1.0.0',
+			);
+
+			$captured_error = null;
+			$dashboard      = $this->createMock( Dashboard::class );
+			$dashboard->expects( self::never() )->method( 'post_package_operation' );
+			$dashboard->expects( self::once() )
+				->method( 'add_message' )
+				->with(
+					self::callback(
+						static function ( mixed $message ) use ( &$captured_error ): bool {
+							$captured_error = $message;
+							return $message instanceof WP_Error;
+						}
+					)
+				);
+
+			$result = $this->controller( str_repeat( 'a', 40 ) )->manage(
+				$dashboard,
+				'install-plugin',
+				array(
+					'connect'           => $identifier,
+					'provider'          => 'gh',
+					'repository'        => 'owner/example',
+					'branch'            => 'main',
+					'deployment_policy' => 'manual',
+					'confirm_replace'   => '1',
+				),
+				true
+			);
+
+			self::assertFalse( $result, $identifier );
+			self::assertSame( 400, $GLOBALS['ran_booster_connect_controller']['status'], $identifier );
+			self::assertInstanceOf( WP_Error::class, $captured_error, $identifier );
+			self::assertSame( 'ran_booster_connect_refused', $captured_error->get_error_code(), $identifier );
+			self::assertSame( 'This plugin can\'t be connected. Choose another plugin, or refresh the page.', $captured_error->get_error_message(), $identifier );
 		}
 	}
 

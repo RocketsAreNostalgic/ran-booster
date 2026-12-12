@@ -11,6 +11,7 @@ namespace RAN; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonP
 
 use RAN\Activity\ActivityRequest;
 use RAN\Activity\ActivityStore;
+use RAN\Admin\PackageConnectionEligibility;
 use RAN\Deployment\CredentialShapedRef;
 use RAN\Deployment\DeploymentCheckFailure;
 use RAN\Deployment\DeploymentCoordinator;
@@ -90,12 +91,20 @@ final readonly class PackageOperationService {
 	 *
 	 * @param \Closure(Package): bool $ready
 	 * @return array{status: string, package?: Package, correlation_id?: string, outcome_code?: string, resolved_ref?: string}
+	 * @throws RuntimeException When the connect operation or target identifier is unsupported.
 	 */
 	public function connect( PackageOperation $operation, string $identifier, \Closure $ready ): array {
 		PackageMutationGuard::assert_package_mutation_allowed();
 		if ( 'install' !== $operation->operation || '' === $identifier
 			|| ( $operation->link_only && ( $identifier !== $operation->identifier || DeploymentPolicy::DISABLED !== $operation->deployment_policy ) ) ) {
 			throw new RuntimeException( 'The connect operation is invalid.' );
+		}
+		if ( ! PackageConnectionEligibility::is_supported_identifier( $operation->package_type, $identifier ) ) {
+			throw new RuntimeException(
+				'plugin' === $operation->package_type
+					? 'This plugin filename is not supported by Booster\'s safe-identifier policy and cannot be connected.'
+					: 'This theme directory name is not supported by Booster\'s safe-identifier policy and cannot be connected.'
+			);
 		}
 		$existing = $this->connected_answer( $operation, $identifier );
 		if ( null !== $existing ) {

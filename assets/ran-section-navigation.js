@@ -1,14 +1,29 @@
 /**
+ * Shared section-navigation controller for `.ran-section-navigation` tracks.
+ *
+ * Maintains one active controller per host via a module-scoped `WeakMap`;
+ * reinitializing an already enhanced host disposes the previous controller
+ * before attaching replacement listeners and indicator state.
+ */
+
+const activeControllers = new WeakMap();
+
+/**
  * Optional geometry and focus behavior for the shared native-link navigation.
  * The consumer owns destination/current state and calls update after it commits.
  *
  * @param {HTMLElement} host Opted-in native-link track.
+ * @return {{update: Function, snapshot: Function, transfer: Function, destroy: Function}|null} Controller handle, or null when host is ineligible.
  */
 export function createSectionNavigation(host) {
 	if (!host?.matches('.ran-section-navigation')) {
 		return null;
 	}
-	const view = host.ownerDocument.defaultView;
+	const view = host.ownerDocument?.defaultView;
+	if (!view) {
+		return null;
+	}
+	activeControllers.get(host)?.destroy();
 	let indicator;
 	let owned = false;
 	const reconcileIndicator = () => {
@@ -120,16 +135,35 @@ export function createSectionNavigation(host) {
 	observer?.observe(host);
 	host.addEventListener('focusin', focus);
 	update();
-	return {
+	const controller = {
 		update,
 		snapshot() {
+			if (
+				disposed ||
+				!host.isConnected ||
+				!indicator ||
+				indicator.isConnected === false ||
+				host.querySelector(
+					':scope > .ran-section-navigation__indicator'
+				) !== indicator
+			) {
+				return null;
+			}
 			const { left, top, width } = indicator.getBoundingClientRect();
 			return { left, top, width };
 		},
 		transfer(previous) {
-			if (disposed || !previous) {
+			if (
+				disposed ||
+				!host.isConnected ||
+				!previous ||
+				!Number.isFinite(previous.left) ||
+				!Number.isFinite(previous.top) ||
+				!Number.isFinite(previous.width)
+			) {
 				return;
 			}
+			update({ animate: true, afterPaint: true });
 			const track = host.getBoundingClientRect();
 			position(
 				previous.left - track.left + host.scrollLeft - host.clientLeft,
@@ -137,10 +171,15 @@ export function createSectionNavigation(host) {
 				previous.width,
 				false
 			);
-			update({ animate: true, afterPaint: true });
 		},
 		destroy() {
+			if (disposed) {
+				return;
+			}
 			disposed = true;
+			if (activeControllers.get(host) === controller) {
+				activeControllers.delete(host);
+			}
 			cancel();
 			observer?.disconnect();
 			observedLinks = [];
@@ -154,9 +193,17 @@ export function createSectionNavigation(host) {
 					`--ran-section-indicator-${property}`
 				);
 			}
-			if (owned) {
+			if (
+				owned &&
+				indicator &&
+				host.querySelector(
+					':scope > .ran-section-navigation__indicator'
+				) === indicator
+			) {
 				indicator.remove();
 			}
 		},
 	};
+	activeControllers.set(host, controller);
+	return controller;
 }

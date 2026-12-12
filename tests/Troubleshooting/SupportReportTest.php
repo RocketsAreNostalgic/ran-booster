@@ -339,6 +339,277 @@ final class SupportReportTest extends TestCase {
 		self::assertSame( 'Unknown', $lines['updater_code'] );
 	}
 
+	public function test_every_release_updater_failure_code_projects_verbatim_without_unknown(): void {
+		require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Runtime/RequestProtocolValidator.php';
+		$codes = ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\Runtime\RequestProtocolValidator::class ) )->getConstant( 'FAILURE_CODES' );
+		self::assertIsArray( $codes );
+		self::assertContains( 'policy_blocked', $codes );
+		self::assertContains( 'target_is_working_copy', $codes );
+
+		$method = new \ReflectionMethod( SupportReport::class, 'core_update_lines' );
+		foreach ( $codes as $code ) {
+			self::assertIsString( $code );
+			$lines = $method->invoke( null, array( 'updater_code' => $code ) );
+			self::assertIsArray( $lines );
+			self::assertSame( $code, $lines['updater_code'], 'Upstream failure code must not project as Unknown: ' . $code );
+		}
+	}
+
+	public function test_candidate_check_completion_reasons_project_in_core_update_lines_and_activity(): void {
+		$this->environment();
+		$reasons = array( 'candidate_admission_rejected', 'candidate_list_invalid', 'candidate_not_newer' );
+		$method  = new \ReflectionMethod( SupportReport::class, 'core_update_lines' );
+		foreach ( $reasons as $reason ) {
+			$lines = $method->invoke( null, array( 'last_check_code' => $reason ) );
+			self::assertIsArray( $lines );
+			self::assertSame( $reason, $lines['last_check_code'] );
+		}
+
+		$rows = array();
+		foreach ( $reasons as $index => $reason ) {
+			$rows[] = (object) array(
+				'id'               => (string) ( $index + 1 ),
+				'subject_type'     => 'plugin',
+				'subject_identity' => 'demo/demo.php',
+				'provider'         => 'gh',
+				'operation'        => 'release.check',
+				'status'           => 'failed',
+				'reason'           => $reason,
+			);
+		}
+		$connection                              = new ActivityConnection();
+		$connection->read_results                = array( $rows );
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		try {
+			$text    = ( new SupportReport( new InstallationFacts( new ProviderRegistry() ), activity: new ActivityStore( $connection ), themes: $this->empty_themes() ) )->generate( array() )['text'];
+			$records = json_decode( $text, true, 512, JSON_THROW_ON_ERROR )['sections']['activity']['data']['records'];
+			self::assertSame( $reasons, array_column( $records, 'reason' ) );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
+	}
+
+	public function test_allowlisted_failure_logs_project_screened_context_and_redact_unsafe_values(): void {
+		$this->environment();
+		$directory = sys_get_temp_dir() . '/ran-support-log-projection-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$capture = new TemporaryDebugCapture( $directory . '/credentials.php', static fn(): int => 1700000000 );
+		$report  = new SupportReport( new InstallationFacts( new ProviderRegistry() ), capture: $capture, themes: $this->empty_themes(), clock: static fn(): float => 1700000000.0 );
+		try {
+			$capture->start();
+			$prefixes = array(
+				array(
+					'branch provider archive request failed',
+					array(
+						'attempt_id'        => 19,
+						'correlation_id'    => str_repeat( 'b', 32 ),
+						'reason'            => 'rate_limited',
+						'http_status'       => 429,
+						'source_code'       => 'api.secondary_limit',
+						'step'              => 'prepare_archive',
+						'exception_code'    => '429',
+						'exception_class'   => 'RuntimeException',
+						'exception_message' => 'raw-exception-canary',
+						'token'             => 'ghp_secretcanary123456',
+					),
+				),
+				array(
+					'branch head verification failed',
+					array(
+						'reason'      => 'ref_not_found',
+						'http_status' => '404',
+						'step'        => 'verify_current_head',
+					),
+				),
+				array(
+					'branch archive redirect refused',
+					array(
+						'http_status' => '302',
+						'step'        => 'prepare_archive',
+					),
+				),
+				array(
+					'deployment execution threw',
+					array(
+						'attempt_id'     => 21,
+						'step'           => 'execute_running',
+						'exception_code' => '500',
+					),
+				),
+				array(
+					'deployment attempt left running',
+					array(
+						'attempt_id'     => 21,
+						'exception_code' => '503',
+					),
+				),
+				array(
+					'prospective release install failed',
+					array(
+						'outcome_code'   => 'install_failed',
+						'step'           => 'prospective_release_install',
+						'exception_code' => '7',
+					),
+				),
+				array(
+					'release read failed',
+					array(
+						'reason'      => 'http_5xx',
+						'http_status' => 502,
+						'source_code' => 'upstream_timeout',
+					),
+				),
+				array(
+					'provider diagnostic operation failed',
+					array(
+						'step'           => 'support_report_provider_diagnostics',
+						'exception_code' => '42',
+					),
+				),
+				array(
+					'local diagnostic operation failed',
+					array(
+						'step'           => 'support_report_local_diagnostics',
+						'exception_code' => '13',
+					),
+				),
+				array(
+					'credential validation failed',
+					array(
+						'reason'      => 'credential_expired',
+						'http_status' => 401,
+						'source_code' => 'api.expired',
+					),
+				),
+				array(
+					'provider registration credential store factory failed',
+					array( 'step' => 'provider_credential_store_factory' ),
+				),
+				array(
+					'provider registration delivery evidence factory failed',
+					array( 'step' => 'provider_delivery_evidence_factory' ),
+				),
+				array(
+					'provider registration provider factory failed',
+					array( 'step' => 'provider_factory' ),
+				),
+				array(
+					'provider registration diagnostics unavailable',
+					array( 'step' => 'provider_diagnostics' ),
+				),
+				array(
+					'provider registration credential policy unavailable',
+					array( 'step' => 'provider_credential_policy' ),
+				),
+				array(
+					'provider registration webhook policy unavailable',
+					array( 'step' => 'provider_webhook_policy' ),
+				),
+				array(
+					'provider registration metadata unavailable',
+					array( 'step' => 'provider_metadata' ),
+				),
+				array(
+					'Repository provider registration failed.',
+					array( 'step' => 'provider_registration' ),
+				),
+			);
+			foreach ( $prefixes as list( $message, $context ) ) {
+				self::assertTrue( $capture->append( '[ran-booster] ' . $message . ' ' . wp_json_encode( $context, JSON_UNESCAPED_SLASHES ) ) );
+			}
+
+			$unsafe_cases = array(
+				array(
+					'reason'      => 'private_unlisted_reason_canary',
+					'http_status' => 99,
+					'source_code' => 'secret_orchid',
+					'step'        => 'private_unlisted_step_canary',
+				),
+				array(
+					'reason'      => '/var/www/wp-config.php',
+					'http_status' => 600,
+					'source_code' => '/etc/passwd',
+					'step'        => '/var/www/secret-step',
+				),
+				array(
+					'reason'      => 'https://user:pass@private.example/repo',
+					'http_status' => '404; Authorization: Bearer secret-canary',
+					'source_code' => 'https://private.example/code',
+					'step'        => 'https://private.example/step',
+				),
+				array(
+					'reason'      => 'ghp_1234567890abcdef1234',
+					'http_status' => '099',
+					'source_code' => 'ghp_1234567890abcdef1234',
+					'step'        => 'ghp_1234567890abcdef1234',
+				),
+				array(
+					'reason'      => 'user@private.example',
+					'http_status' => -404,
+					'source_code' => 'token_expired',
+					'step'        => 'user@private.example',
+				),
+				array(
+					'reason'      => 123,
+					'http_status' => true,
+					'source_code' => str_repeat( 'a', 65 ),
+					'step'        => array( 'prepare_archive' ),
+				),
+				array(
+					'reason'      => array( 'rate_limited' ),
+					'http_status' => array( 404 ),
+					'source_code' => 'Raw Exception Message Canary',
+					'step'        => 42,
+				),
+			);
+			foreach ( $unsafe_cases as $unsafe ) {
+				self::assertTrue( $capture->append( '[ran-booster] release read failed ' . wp_json_encode( $unsafe, JSON_UNESCAPED_SLASHES ) ) );
+			}
+
+			$text    = $report->generate( array() )['text'];
+			$logging = json_decode( $text, true, 512, JSON_THROW_ON_ERROR )['sections']['logging'];
+			self::assertSame( 'Included', $logging['state'] );
+			self::assertSame( 0, $logging['data']['omitted_by_sharing_policy'] );
+			self::assertCount( count( $prefixes ) + count( $unsafe_cases ), $logging['data']['entries'] );
+
+			$first = $logging['data']['entries'][0];
+			self::assertSame( 'branch provider archive request failed', $first['message'] );
+			self::assertSame( '19', $first['attempt'] );
+			self::assertSame( str_repeat( 'b', 32 ), $first['correlation'] );
+			self::assertSame( '429', $first['cause'] );
+			self::assertSame( 'rate_limited', $first['reason'] );
+			self::assertSame( '429', $first['http_status'] );
+			self::assertSame( 'api.secondary_limit', $first['source_code'] );
+			self::assertSame( 'prepare_archive', $first['step'] );
+			self::assertArrayNotHasKey( 'exception_class', $first );
+			self::assertArrayNotHasKey( 'token', $first );
+
+			self::assertSame(
+				'branch provider archive request failed; attempt=19; correlation=' . str_repeat( 'b', 32 ) . '; outcome=Unknown; cause_code=429; reason=rate_limited; http_status=429; source_code=api.secondary_limit; step=prepare_archive',
+				SupportReport::safe_log( '[ran-booster] ' . $prefixes[0][0] . ' ' . wp_json_encode( $prefixes[0][1], JSON_UNESCAPED_SLASHES ) )
+			);
+
+			$unsafe_entries = array_slice( $logging['data']['entries'], count( $prefixes ) );
+			foreach ( $unsafe_entries as $entry ) {
+				self::assertSame( array( 'timestamp', 'message', 'attempt', 'correlation', 'outcome', 'cause' ), array_keys( $entry ) );
+			}
+
+			foreach ( array( 'canary', 'RuntimeException', 'secret_orchid', 'token_expired', '/var/www/', '/etc/passwd', 'private.example', 'ghp_', 'Authorization', 'Raw Exception', str_repeat( 'a', 65 ) ) as $forbidden ) {
+				self::assertStringNotContainsString( $forbidden, $text );
+			}
+		} finally {
+			foreach ( array( $directory . '/ran-booster-debug.php', $directory . '/ran-booster-debug.php.lock' ) as $path ) {
+				if ( is_file( $path ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only isolated capture fixture files.
+					unlink( $path );
+				}
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the isolated capture fixture directory.
+			rmdir( $directory );
+		}
+	}
+
 	public function test_safe_log_templates_omit_raw_text_and_unreviewed_context(): void {
 		$line = '[ran-booster] attempt finished {"attempt_id":17,"correlation_id":"' . str_repeat( 'a', 32 ) . '","outcome_code":"archive_download_failed","package_slug":"private-package-canary","resolved_by":"private-actor-canary","exception_class":"private-exception-canary","resolved_ref":"private-ref-canary","branch_refusal":"target_is_working_copy"}';
 		$safe = SupportReport::safe_log( $line );

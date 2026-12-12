@@ -156,7 +156,7 @@ final class BoosterLoggerTest extends TestCase {
 		}
 	}
 
-	public function test_support_projection_omits_a_valid_captured_source_code(): void {
+	public function test_support_projection_projects_screened_source_code_and_omits_unsafe_values(): void {
 		BoosterLogger::log(
 			'attempt finished',
 			array(
@@ -169,7 +169,12 @@ final class BoosterLoggerTest extends TestCase {
 		$projected = SupportReport::safe_log( $line );
 		self::assertNotNull( $projected );
 		self::assertStringContainsString( 'attempt=', $projected );
-		self::assertStringNotContainsString( 'abuse_detected', $projected );
+		self::assertStringContainsString( 'source_code=abuse_detected', $projected );
+
+		$unsafe_projected = SupportReport::safe_log( '[ran-booster] attempt finished {"attempt_id":12,"source_code":"secret_orchid"}' );
+		self::assertNotNull( $unsafe_projected );
+		self::assertStringNotContainsString( 'secret_orchid', $unsafe_projected );
+		self::assertStringNotContainsString( 'source_code=', $unsafe_projected );
 	}
 
 	public function test_a_legacy_code_logs_its_derived_reason_and_never_the_message(): void {

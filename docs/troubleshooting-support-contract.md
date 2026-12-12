@@ -313,6 +313,7 @@ The support report's existing log projection may omit this new record; this
 slice adds no report exporter or durable diagnostic entry.
 
 Provider failure logs may contain a screened optional `source_code` alongside
-existing provider and operation context. This diagnostic reference is omitted
-from the fixed support-report projection, even when the code is valid. It does
-not change the closed failure reason or the support report allowlist.
+existing provider and operation context. Allowlisted log entries in the support
+report project screened `reason`, `http_status`, `source_code`, and closed
+`step` values while rejecting unscreened or unsafe values; non-log report
+sections (Activity facts and diagnostic results) still omit `source_code`.

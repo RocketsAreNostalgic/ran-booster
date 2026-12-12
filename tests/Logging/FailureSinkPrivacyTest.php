@@ -49,7 +49,11 @@ final class FailureSinkPrivacyTest extends TestCase {
 			$export  = SupportReport::safe_log( $line );
 			self::assertNotNull( $export );
 			self::assertStringContainsString( 'attempt=', $export );
-			self::assertStringNotContainsString( 'api.abuse_detected', $export );
+			self::assertStringContainsString( 'reason=http_4xx_other', $export );
+			self::assertStringContainsString( 'source_code=api.abuse_detected', $export );
+			foreach ( array( 'private-sentinel', 'secret_orchid', 'api%2eerror', str_repeat( 'a', 64 ) . '_secret' ) as $sentinel ) {
+				self::assertStringNotContainsString( $sentinel, $export );
+			}
 		} finally {
 			BoosterLogger::configure_capture( null );
 			$files = glob( $directory . '/*' );

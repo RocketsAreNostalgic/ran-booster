@@ -1,4 +1,9 @@
 <?php
+/**
+ * Internal read contract for managed release candidate browsing and inspection.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -16,6 +21,9 @@ interface ManagedReleaseBrowser {
 
 	/** @return array{provider:string,retry_at:int|null}|null */
 	public function lookup_rate_limit(): ?array;
+
+	/** The closed ProviderFailure reason of the last failed candidate listing or inspection, if any. */
+	public function lookup_provider_failure(): ?string;
 
 	public function inspect_candidate( string $type, string $identifier, int $revision, string $release_id, string $tag, string $channel, string $nonce ): ?ReleaseTrackingPreflight;
 }

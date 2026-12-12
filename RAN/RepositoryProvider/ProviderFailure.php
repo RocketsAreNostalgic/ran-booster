@@ -306,8 +306,8 @@ final readonly class ProviderFailure {
 			'no_releases' => __( 'No published release was found for this track.', 'ran-booster' ),
 			'release_invalid' => __( 'The release could not be validated.', 'ran-booster' ),
 			'release_changed' => __( 'The release changed after it was inspected.', 'ran-booster' ),
-			'package_asset_missing' => __( 'The published release has no .zip package asset.', 'ran-booster' ),
-			'package_asset_ambiguous' => __( 'The published release has more than one .zip package asset.', 'ran-booster' ),
+			'package_asset_missing' => __( 'The published release has no qualifying ZIP asset.', 'ran-booster' ),
+			'package_asset_ambiguous' => __( 'The published release has multiple qualifying ZIP assets.', 'ran-booster' ),
 			default => __( 'The release is not a compatible package.', 'ran-booster' ),
 		};
 

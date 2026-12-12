@@ -1985,7 +1985,14 @@ final class ReleaseManagementControls {
 			if ( $anonymous || 'rate_limited' === ( $listing['data']['rejection_reason'] ?? '' ) ) {
 				return $this->rate_limited_payload( is_array( $listing['data']['rate_limit'] ?? null ) ? $listing['data']['rate_limit'] : null, $anonymous );
 			}
-			return $this->preflight_error_payload( $listing['code'] ?? 'unable_to_check' );
+			$provider_failure = is_string( $listing['data']['provider_failure'] ?? null ) ? $listing['data']['provider_failure'] : '';
+			return $this->preflight_error_payload(
+				$listing['code'] ?? 'unable_to_check',
+				in_array( $provider_failure, ProviderFailure::REQUEST_REASONS, true ) ? $provider_failure : '',
+				'',
+				$type,
+				$identifier
+			);
 		}
 		$installed = $status->installed_version();
 		if ( '' === $this->bounded_release_token( $installed, 64 ) || ( $listing['data']['installed_version'] ?? '' ) !== $installed ) {
@@ -2461,14 +2468,42 @@ final class ReleaseManagementControls {
 	}
 
 	/**
-	 * Map a one-shot release_invalid rejection_reason into signed PRG notice fields.
+	 * Map prospective release_invalid rejections and unable_to_check provider/rate-limit facts into signed PRG notice fields.
 	 *
 	 * @param array{type:string,identifier:string,code:string,successful:bool,data:array<mixed>,reason?:string,detail?:string,other_provider?:string,other_repository?:string} $outcome
 	 * @param array<string, mixed>                                                                                                                                             $request
 	 * @return array{type:string,identifier:string,code:string,successful:bool,data:array<mixed>,reason?:string,detail?:string,other_provider?:string,other_repository?:string}
 	 */
 	private function map_prospective_install_redirect_outcome( array $outcome, array $request ): array {
-		if ( $outcome['successful'] || 'release_invalid' !== $outcome['code'] ) {
+		if ( $outcome['successful'] ) {
+			return $outcome;
+		}
+		if ( 'unable_to_check' === $outcome['code'] ) {
+			$provider_failure = is_string( $outcome['data']['provider_failure'] ?? null ) ? $outcome['data']['provider_failure'] : '';
+			if ( in_array( $provider_failure, ProviderFailure::REQUEST_REASONS, true ) ) {
+				$outcome['reason'] = $provider_failure;
+			}
+			$rate_limit = $outcome['data']['rate_limit'] ?? null;
+			if ( is_array( $rate_limit ) ) {
+				if ( '' === ( $outcome['reason'] ?? '' ) ) {
+					$outcome['reason'] = 'rate_limited';
+				}
+				$retry_at       = $rate_limit['retry_at'] ?? null;
+				$provider_label = is_string( $rate_limit['provider'] ?? null ) ? trim( $rate_limit['provider'] ) : '';
+				$safe_label     = '' !== $provider_label && ReleaseTrackingPreflight::detail( $provider_label ) === $provider_label ? $provider_label : '';
+				if ( is_int( $retry_at ) && $retry_at > 0 ) {
+					$candidate_detail  = '' !== $safe_label ? $retry_at . ':' . $safe_label : (string) $retry_at;
+					$outcome['detail'] = ReleaseTrackingPreflight::detail( $candidate_detail ) === $candidate_detail
+						? $candidate_detail
+						: (string) $retry_at;
+				} elseif ( '' !== $safe_label ) {
+					$outcome['detail'] = ':' . $safe_label;
+				}
+			}
+
+			return $outcome;
+		}
+		if ( 'release_invalid' !== $outcome['code'] ) {
 			return $outcome;
 		}
 		$reason = is_string( $outcome['data']['rejection_reason'] ?? null ) ? $outcome['data']['rejection_reason'] : '';

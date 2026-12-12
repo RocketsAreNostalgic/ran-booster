@@ -1,4 +1,9 @@
 <?php
+/**
+ * Core-admin adapter bridging NativeReleaseTrackingFacade to ManagedReleaseBrowser.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -19,6 +24,9 @@ final class NativeManagedReleaseBrowser implements ManagedReleaseBrowser {
 	}
 	public function lookup_rate_limit(): ?array {
 		return $this->releases->lookup_rate_limit();
+	}
+	public function lookup_provider_failure(): ?string {
+		return $this->releases->lookup_provider_failure();
 	}
 	public function inspect_candidate( string $type, string $identifier, int $revision, string $release_id, string $tag, string $channel, string $nonce ): ?ReleaseTrackingPreflight {
 		return $this->releases->inspect_candidate( $type, $identifier, $revision, $release_id, $tag, $channel, $nonce );

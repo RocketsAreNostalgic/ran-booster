@@ -439,8 +439,8 @@ final class ProviderFailureTest extends TestCase {
 	public function test_package_asset_reasons_have_dedicated_operator_messages(): void {
 		$generic = ( new ProviderFailure( 'release_incompatible' ) )->message();
 
-		self::assertSame( 'The published release has no .zip package asset.', ( new ProviderFailure( 'package_asset_missing' ) )->message() );
-		self::assertSame( 'The published release has more than one .zip package asset.', ( new ProviderFailure( 'package_asset_ambiguous' ) )->message() );
+		self::assertSame( 'The published release has no qualifying ZIP asset.', ( new ProviderFailure( 'package_asset_missing' ) )->message() );
+		self::assertSame( 'The published release has multiple qualifying ZIP assets.', ( new ProviderFailure( 'package_asset_ambiguous' ) )->message() );
 		self::assertNotSame( $generic, ( new ProviderFailure( 'package_asset_missing' ) )->message() );
 		self::assertNotSame( $generic, ( new ProviderFailure( 'package_asset_ambiguous' ) )->message() );
 	}

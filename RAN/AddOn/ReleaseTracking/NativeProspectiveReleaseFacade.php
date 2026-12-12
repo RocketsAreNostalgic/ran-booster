@@ -31,6 +31,7 @@ use RAN\Package;
 use RAN\PackageSource;
 use RAN\Plugin;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryReference;
@@ -834,6 +835,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL,
 		bool $confirm_replace = false
 	): RepositoryDescriptor|ProspectiveReleaseResult {
+		$anonymous = null === $target['credential_id'] || '' === trim( $target['credential_id'] );
 		try {
 			$working_copy = false;
 			$facts        = null;
@@ -884,6 +886,17 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				}
 			}
 		} catch ( Throwable $failure ) {
+			if ( null !== ProviderFailure::from_throwable( $failure ) ) {
+				BoosterLogger::log_provider_failure(
+					'prospective release repository resolution failed',
+					$failure,
+					array(
+						'operation' => 'resolve_repository',
+						'provider'  => $target['provider'],
+					)
+				);
+				return $this->candidate_reader->provider_failure_result( $target['provider'], $failure, $anonymous );
+			}
 			BoosterLogger::log_exception( 'prospective release install failed', $failure, array( 'step' => 'prospective_release_admission' ) );
 			return ProspectiveReleaseResult::failure( 'install_failed' );
 		}

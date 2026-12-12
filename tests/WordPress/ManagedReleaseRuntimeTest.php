@@ -6013,7 +6013,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		self::assertSame( 'candidate_admission_rejected', $connection->rows[0]['reason'] );
 	}
 
-	public function test_inspect_candidate_preserves_all_18_concrete_rejection_details_and_provider_request_rate_limit(): void {
+	public function test_inspect_candidate_preserves_all_20_concrete_rejection_details_and_provider_failures(): void {
 		$package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL );
 		$plugins = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
@@ -6028,6 +6028,16 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			public ?\Throwable $throwable = null;
 		};
 		$providers = $this->release_metadata_registry(
+			list_releases: static function () use ( $rejection ): RepositoryReleaseCandidateList {
+				if ( $rejection->throwable instanceof \Throwable ) {
+					throw $rejection->throwable;
+				}
+				return new RepositoryReleaseCandidateList(
+					array(
+						new RepositoryReleaseCandidate( '101', 'v2.0.0', '2.0.0', false, '2026-01-01T00:00:00Z', array( 'example.zip' ) ),
+					)
+				);
+			},
 			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The release-runtime fixture callback retains the registered inspect callable signature.
 			inspect: static function ( string $type, RepositoryReference $repository, string $release_id, string $tag ) use ( $rejection ): RepositoryReleaseInspection {
 				unset( $type, $repository );
@@ -6055,6 +6065,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			'download_digest_mismatch',
 			'package_asset_missing',
 			'package_asset_ambiguous',
+			'package_type_mismatch',
 			'package_header_missing',
 			'package_header_invalid',
 			'package_header_ambiguous',
@@ -6071,6 +6082,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			'package_archive_path_duplicate',
 			'package_archive_root_invalid',
 		);
+		self::assertCount( 20, $details );
 
 		foreach ( $details as $detail ) {
 			$rejection->throwable = RepositoryReleaseInspectionRejected::incompatible( $detail );
@@ -6085,6 +6097,49 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		$rejection->throwable = RepositoryReleaseInspectionRejected::incompatible( 'unknown_future_detail' );
 		self::assertNull( $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '102', 'v2.0.0', 'stable', $nonce ) );
 
+		// Non-rate-limit ProviderFailure reasons are preserved across managed list, inspect, and browser operations.
+		$operations = new \RAN\Admin\ReleaseManagement\ManagedReleaseBrowserOperations(
+			new \RAN\Admin\ReleaseManagement\NativeManagedReleaseBrowser( $facade ),
+			$facade
+		);
+		$list_nonce = $facade->nonce_action( 'list_candidates', 'plugin', 'example/example.php', 1, 'stable' );
+		foreach ( array( 'credential_expired', 'permission_denied', 'http_5xx' ) as $reason ) {
+			$rejection->throwable = new \RAN\RepositoryProvider\ProviderRequestFailed( new ProviderFailure( $reason ) );
+
+			$listed = $operations->list_candidates( 'plugin', 'example/example.php', 1, 'stable', $list_nonce );
+			self::assertSame( 'unable_to_check', $listed['code'], $reason );
+			self::assertSame( array( 'provider_failure' => $reason ), $listed['data'], $reason );
+			self::assertSame( $reason, $facade->lookup_provider_failure(), $reason );
+
+			$inspected = $operations->inspect( 'plugin', 'example/example.php', 1, '103', 'v2.0.0', 'stable', $nonce, $nonce );
+			self::assertSame( 'unable_to_check', $inspected['code'], $reason );
+			self::assertSame( array( 'provider_failure' => $reason ), $inspected['data'], $reason );
+			self::assertSame( $reason, $facade->lookup_provider_failure(), $reason );
+		}
+
+		// Branch preflight also preserves closed non-rate-limit ProviderFailure reasons.
+		$branch_package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH, source_revision: 2 );
+		$branch_plugins = $this->createStub( PluginRepository::class );
+		$branch_plugins->method( 'booster_plugin_from_file' )->willReturn( $branch_package );
+		$branch_facade        = $this->facade(
+			$branch_plugins,
+			$themes,
+			$store,
+			$this->registrar( $branch_plugins, $themes, $store, $lock, $providers ),
+			$lock,
+			$providers,
+			static fn (): bool => true,
+			static fn ( string $nonce_value, string $action ): bool => hash_equals( $action, $nonce_value ),
+			metadata_eligible: static fn (): bool => true
+		);
+		$preflight_nonce      = $branch_facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 2, 'stable' );
+		$rejection->throwable = new \RAN\RepositoryProvider\ProviderRequestFailed( new ProviderFailure( 'credential_expired' ) );
+		$branch_preflight     = $branch_facade->preflight( 'plugin', 'example/example.php', 2, 'stable', $preflight_nonce );
+		self::assertNotNull( $branch_preflight );
+		self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $branch_preflight->code() );
+		self::assertSame( 'credential_expired', $branch_preflight->reason_code() );
+		self::assertSame( 'credential_expired', $branch_facade->lookup_provider_failure() );
+
 		// ProviderRequestFailed with rate_limited preserves cooldown metadata and returns rate_limited preflight.
 		$GLOBALS['ran_booster_cooldown_transients'] = array();
 		try {
@@ -6094,6 +6149,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			self::assertNotNull( $rate_limited );
 			self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $rate_limited->code() );
 			self::assertSame( 'rate_limited', $rate_limited->reason_code() );
+			self::assertSame( 'rate_limited', $facade->lookup_provider_failure() );
 			self::assertSame( 'gh', $facade->anonymous_rate_limit_provider() );
 			self::assertIsInt( $facade->lookup_rate_limit()['retry_at'] ?? null );
 		} finally {

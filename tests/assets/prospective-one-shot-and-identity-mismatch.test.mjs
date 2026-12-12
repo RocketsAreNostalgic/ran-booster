@@ -1040,6 +1040,206 @@ test('Review release keeps failing closed with the generic failure message on un
 	);
 });
 
+test('Review release renders specific copy for all 20 concrete GitHub rejection reasons and carried provider_failure reasons', async () => {
+	const generic =
+		'Booster could not check the selected release. Use Check now and try again.';
+	const expectedRejections = {
+		digest_missing: 'The release ZIP has no published digest.',
+		download_digest_mismatch:
+			'The downloaded ZIP does not match the published digest.',
+		package_asset_missing: 'This release has no qualifying ZIP.',
+		package_asset_ambiguous:
+			'This release has multiple qualifying ZIP assets.',
+		package_type_mismatch:
+			'The release ZIP holds the other package type: a theme instead of a plugin, or a plugin instead of a theme.',
+		package_header_missing:
+			'The release ZIP has no matching package version header.',
+		package_header_invalid:
+			'The release ZIP has no matching package version header.',
+		package_header_ambiguous:
+			'The release ZIP has no matching package version header.',
+		release_version_mismatch:
+			'The release ZIP has no matching package version header.',
+		release_version_invalid:
+			'The published release tag does not contain a valid package version.',
+		package_update_uri_missing:
+			'The published ZIP is missing the required Update URI header.',
+		package_update_uri_invalid:
+			'The published ZIP’s Update URI does not match its configured repository.',
+		package_compatibility_invalid:
+			'The published release is not compatible with this WordPress site.',
+		package_archive_unreadable:
+			'The published release archive could not be inspected.',
+		package_archive_size_invalid:
+			'The published ZIP has an invalid or excessive uncompressed size.',
+		package_archive_too_large:
+			'The published ZIP has an invalid or excessive uncompressed size.',
+		package_archive_path_unsafe:
+			'The published ZIP has an unsafe or unsupported archive structure.',
+		package_archive_path_duplicate:
+			'The published ZIP has an unsafe or unsupported archive structure.',
+		package_archive_root_invalid:
+			'The published ZIP has an unsafe or unsupported archive structure.',
+		package_archive_entry_limit:
+			'The published ZIP has an unsafe or unsupported archive structure.',
+	};
+
+	assert.equal(Object.keys(expectedRejections).length, 20);
+	for (const [reason, expected] of Object.entries(expectedRejections)) {
+		const { nodes, dialogs } = createManagedReviewHarness({
+			successful: false,
+			code: 'unable_to_check',
+			data: { rejection_reason: reason },
+		});
+		await flush();
+		await nodes.get('review').dispatch('click');
+		await flush();
+
+		const paragraphs = descendants(dialogs[0].body)
+			.filter((n) => n.tagName === 'p')
+			.map((n) => n.textContent);
+		assert.ok(
+			paragraphs.includes(expected),
+			`${reason}: expected "${expected}" in ${JSON.stringify(paragraphs)}`
+		);
+		assert.ok(!paragraphs.includes(generic), `${reason}: generic fallback`);
+	}
+
+	for (const [failure, expected] of Object.entries({
+		credential_expired: 'The credential has expired.',
+		permission_denied: 'The credential lacks permission for this request.',
+		http_5xx: 'The Git provider reported an error.',
+	})) {
+		const { nodes, dialogs } = createManagedReviewHarness({
+			successful: false,
+			code: 'unable_to_check',
+			data: { provider_failure: failure },
+		});
+		await flush();
+		await nodes.get('review').dispatch('click');
+		await flush();
+
+		const paragraphs = descendants(dialogs[0].body)
+			.filter((n) => n.tagName === 'p')
+			.map((n) => n.textContent);
+		assert.ok(
+			paragraphs.includes(expected),
+			`${failure}: expected "${expected}" in ${JSON.stringify(paragraphs)}`
+		);
+		assert.ok(
+			!paragraphs.includes(generic),
+			`${failure}: generic fallback`
+		);
+	}
+});
+
+test('Prospective AJAX notices surface carried provider_failure reasons and rate-limit retry times with assertive live announcements', async () => {
+	const retryAt = Math.floor(Date.now() / 1000) + 180;
+	const cases = [
+		{
+			name: 'credential_expired',
+			data: { provider_failure: 'credential_expired' },
+			expected: 'The credential has expired.',
+		},
+		{
+			name: 'permission_denied',
+			data: { provider_failure: 'permission_denied' },
+			expected: 'The credential lacks permission for this request.',
+		},
+		{
+			name: 'rate_limited with retry time',
+			data: {
+				provider_failure: 'rate_limited',
+				rate_limit: { provider: 'GitHub', retry_at: retryAt },
+			},
+			expected: 'GitHub is limiting lookups from this site.',
+		},
+	];
+
+	for (const scenario of cases) {
+		const announcements = [];
+		const contentNode = new FakeNode('div');
+		const noticeNode = new FakeNode('div');
+		noticeNode.hidden = true;
+		noticeNode.querySelector = (selector) =>
+			selector === '[data-ran-booster-ui-notice-content]'
+				? contentNode
+				: null;
+
+		const context = {
+			wp: {
+				i18n: {
+					__: (text) => text,
+					sprintf: (template, ...values) => {
+						let i = 0;
+						return template.replace(/%(?:(\d+)\$)?s/g, (_, idx) =>
+							String(
+								idx !== undefined
+									? values[Number(idx) - 1]
+									: values[i++]
+							)
+						);
+					},
+				},
+			},
+			document: {
+				readyState: 'complete',
+				createElement: (tag) => new FakeNode(tag),
+				querySelectorAll: () => [],
+				addEventListener: () => {},
+			},
+			window: {
+				location: {
+					href: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create',
+					origin: 'https://example.test',
+				},
+				ranBoosterAnnounce(text, politeness) {
+					announcements.push({ text, politeness });
+				},
+			},
+		};
+		context.window.document = context.document;
+		context.window.wp = context.wp;
+		context.globalThis = context;
+		vm.runInNewContext(
+			`${rateLimitSource}
+			const config = { type: 'plugin' };
+			const installErrorNotice = globalThis.__notice;
+			const releaseFieldError = null;
+			const releaseFieldErrorText = null;
+			const releaseFieldActions = null;
+			const releaseSelect = null;
+			const candidates = null;
+			const selectedRelease = null;
+			const isBranchPaused = () => false;
+			const revealReleaseAdvancedDisclosure = () => {};
+			const setHidden = () => {};
+			const appendLookupHint = () => {};
+			const rateLimitMessage = (facts) => window.ranBoosterRateLimit.message(facts);
+			${source.slice(source.indexOf('const providerFailureMessage = '), source.indexOf('const managedInspectionRejectionMessage = '))}
+			${declaration('showInstallErrorNotice')}
+			${declaration('releaseFieldErrorMessage')}
+			${declaration('showCandidateUnavailable')}
+			globalThis.__showCandidateUnavailable = showCandidateUnavailable;`,
+			Object.assign(context, { __notice: noticeNode })
+		);
+
+		context.__showCandidateUnavailable('unable_to_check', scenario.data);
+		assert.equal(noticeNode.hidden, false, scenario.name);
+		const text = contentNode.children.map((n) => n.textContent).join(' ');
+		assert.ok(
+			text.includes(scenario.expected),
+			`${scenario.name}: expected "${scenario.expected}" in "${text}"`
+		);
+		assert.equal(announcements.length, 1, scenario.name);
+		assert.equal(announcements[0].politeness, 'assertive', scenario.name);
+		assert.ok(
+			announcements[0].text.includes(scenario.expected),
+			scenario.name
+		);
+	}
+});
+
 test('one-shot install forwards listed artifact identity, sha256, and listing proof and clears them on restore', async () => {
 	const sha = 'a'.repeat(64);
 	const proof = 'f'.repeat(64);

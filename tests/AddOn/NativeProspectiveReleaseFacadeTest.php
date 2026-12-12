@@ -921,36 +921,73 @@ final class NativeProspectiveReleaseFacadeTest extends TestCase {
 			);
 			self::assertSame( 'unable_to_check', $expired_result->code() );
 			self::assertSame( array( 'provider_failure' => 'credential_expired' ), $expired_result->data() );
+
+			// 5. Repository resolution during install() and install_one_shot() preserves closed ProviderFailure and rate-limit metadata.
+			ProspectiveRepositoryProvider::$acquisition = null;
+			$rate_resolve_facade                        = $this->facade(
+				new ProspectivePluginRepository(),
+				new ProspectiveExecutor(),
+				provider: new ProspectiveRepositoryProvider( resolve_failure: new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 240 ) ) )
+			);
+			$resolve_rate_result                        = $rate_resolve_facade->install(
+				'plugin',
+				$this->repository_request(),
+				'42',
+				'v1.2.3',
+				self::FINGERPRINT,
+				'stable',
+				'valid-nonce'
+			);
+			self::assertSame( 'unable_to_check', $resolve_rate_result->code() );
+			self::assertSame( 'rate_limited', $resolve_rate_result->data()['provider_failure'] ?? null );
+			self::assertSame( 'gh', $resolve_rate_result->data()['rate_limited_provider'] ?? null );
+			self::assertIsInt( $resolve_rate_result->data()['rate_limit']['retry_at'] ?? null );
+
+			$expired_resolve_facade = $this->facade(
+				new ProspectivePluginRepository(),
+				new ProspectiveExecutor(),
+				provider: new ProspectiveRepositoryProvider( resolve_failure: new ProviderRequestFailed( new ProviderFailure( 'credential_expired' ) ) )
+			);
+			$resolve_expired_result = $expired_resolve_facade->install(
+				'plugin',
+				$this->repository_request(),
+				'42',
+				'v1.2.3',
+				self::FINGERPRINT,
+				'stable',
+				'valid-nonce'
+			);
+			self::assertSame( 'unable_to_check', $resolve_expired_result->code() );
+			self::assertSame( array( 'provider_failure' => 'credential_expired' ), $resolve_expired_result->data() );
 		} finally {
 			unset( $GLOBALS['ran_booster_cooldown_transients'] );
 		}
 	}
 
-	public function test_outer_candidate_list_catches_log_unexpected_throwables_without_leaking_secrets(): void {
-		$reflection      = new \ReflectionClass( NativeProspectiveReleaseFacade::class );
-		$throwing_facade = $reflection->newInstanceWithoutConstructor();
-		$reflection->getProperty( 'can_manage' )->setValue( $throwing_facade, static fn (): bool => true );
-		$reflection->getProperty( 'verify_nonce' )->setValue( $throwing_facade, static fn ( string $nonce ): bool => 'valid-nonce' === $nonce );
+	public function test_candidate_list_catches_log_unexpected_throwables_without_leaking_secrets(): void {
+		$secret   = 'ghp_secret_listing_token_1234567890';
+		$provider = new ProspectiveRepositoryProvider( candidate_list: new RuntimeException( 'upstream failed with ' . $secret ) );
+		$facade   = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $provider );
 
-		$browser_result = $throwing_facade->list_candidates( 'plugin', $this->repository_request(), 'stable', 'valid-nonce' );
-		$repo_result    = $throwing_facade->list_candidates_for_repository( 'plugin', 'gh', 'owner/example', 'stable' );
+		$browser_result = $facade->list_candidates( 'plugin', $this->repository_request(), 'stable', 'valid-nonce' );
+		$repo_result    = $facade->list_candidates_for_repository( 'plugin', 'gh', 'owner/example', 'stable' );
 
 		self::assertSame( 'unable_to_check', $browser_result->code() );
 		self::assertSame( 'unable_to_check', $repo_result->code() );
-		$lines = $this->captured_log_lines();
-		$outer = array_values(
+		$lines  = $this->captured_log_lines();
+		$logged = array_values(
 			array_filter(
 				$lines,
-				static fn ( string $line ): bool => str_contains( $line, 'prospective release candidate read failed' )
+				static fn ( string $line ): bool => str_contains( $line, 'release candidate read failed' )
 			)
 		);
-		self::assertCount( 2, $outer );
-		foreach ( $outer as $line ) {
+		self::assertCount( 2, $logged );
+		foreach ( $logged as $line ) {
 			self::assertStringContainsString( '"operation":"list_release_candidates"', $line );
-			self::assertStringContainsString( '"step":"prospective_release_list"', $line );
-			self::assertStringContainsString( '"exception_class":"Error"', $line );
+			self::assertStringContainsString( '"provider":"gh"', $line );
+			self::assertStringContainsString( '"exception_class":"RuntimeException"', $line );
+			self::assertStringNotContainsString( $secret, $line );
 		}
-		self::assertStringContainsString( '"provider":"gh"', $outer[1] );
 	}
 
 	public function test_an_anonymous_rate_limit_with_a_retry_time_pauses_the_next_anonymous_listing(): void {

@@ -2776,11 +2776,27 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'archive_download_failed' ), $display_check( 'acquisition_failed' ) );
 		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'deployment_snapshot_changed' ), $display_check( 'binding_fence_lost' ) );
 		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'restoration_uncertain' ), $display_check( 'outcome_uncertain' ) );
+		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'restoration_uncertain' ), $display_check( 'descriptor_admission_rejected' ) );
+		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'restoration_uncertain' ), $display_check( 'runtime_liveness_lost' ) );
 		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'policy_blocked' ), $display_check( 'policy_blocked' ) );
 		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'deployment_snapshot_changed' ), $display_check( 'remote_release_changed' ) );
 		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'target_is_working_copy' ), $display_check( 'target_is_working_copy' ) );
 		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'worker_stopped' ), $display_check( 'unverified_pre_install' ) );
 		self::assertSame( \RAN\Admin\DeploymentOutcomeMessage::for_code( 'restoration_uncertain' ), $display_check( 'unverified_install_result' ) );
+
+		// Post-execution / uncertain codes must give recovery & inspection guidance with NO premature retry advice.
+		foreach ( array( 'descriptor_admission_rejected', 'runtime_liveness_lost', 'outcome_uncertain', 'unverified_install_result' ) as $uncertain_code ) {
+			ob_start();
+			$display->render_operation_notice( $uncertain_code, false );
+			$uncertain_html = (string) ob_get_clean();
+
+			self::assertStringContainsString( 'Booster could not verify the final package state after the deployment.', $uncertain_html, $uncertain_code );
+			self::assertStringContainsString( 'Plugins or Themes', $uncertain_html, $uncertain_code );
+			self::assertStringContainsString( 'Activity', $uncertain_html, $uncertain_code );
+			self::assertStringNotContainsString( 'then retry', $uncertain_html, $uncertain_code );
+			self::assertStringNotContainsString( 'policy blocked', $uncertain_html, $uncertain_code );
+			self::assertStringNotContainsString( 'prepared the deployment', $uncertain_html, $uncertain_code );
+		}
 	}
 
 	public function test_manual_and_automatic_packages_keep_the_up_to_date_wording(): void {
@@ -6622,6 +6638,105 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			}
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
 			rmdir( $directory );
+		}
+	}
+
+	public function test_prospective_install_redirect_carries_provider_failure_and_rate_limit_retry_time_for_no_js_notices(): void {
+		$retry_at = time() + 180;
+		$cases    = array(
+			'credential_expired' => array(
+				'data'     => array( 'provider_failure' => 'credential_expired' ),
+				'contains' => array( 'The credential has expired.' ),
+			),
+			'permission_denied'  => array(
+				'data'     => array( 'provider_failure' => 'permission_denied' ),
+				'contains' => array( 'The credential lacks permission for this request.' ),
+			),
+			'rate_limited'       => array(
+				'data'     => array(
+					'provider_failure' => 'rate_limited',
+					'rate_limit'       => array(
+						'provider' => 'GitHub',
+						'retry_at' => $retry_at,
+					),
+				),
+				'contains' => array(
+					'data-ran-booster-rate-limit="GitHub"',
+					'datetime="' . gmdate( 'Y-m-d\TH:i:s\Z', $retry_at ) . '"',
+					'GitHub is limiting lookups from this site. Try again in about',
+				),
+			),
+		);
+
+		foreach ( $cases as $label => $case ) {
+			$prospective                     = new \RAN\Tests\Admin\ReleaseManagement\Support\ProspectiveReleaseFacadeDouble();
+			$prospective->results['install'] = \RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult::failure( 'unable_to_check', $case['data'] );
+			$controls                        = ReleaseManagementFixture::controls( prospective: $prospective );
+			$nonce                           = \RAN\Admin\ReleaseManagement\wp_create_nonce( $prospective->nonce_action( 'install', 'plugin' ) );
+			$redirect                        = $controls->process_prospective_install_redirect(
+				array(
+					'expected_type'                     => 'plugin',
+					'ran_booster_release_install_nonce' => $nonce,
+					'release_id'                        => '42',
+					'release_tag'                       => 'v1.2.0',
+					'release_fingerprint'               => 'v2:' . str_repeat( 'a', 64 ),
+					'release_channel'                   => 'stable',
+					'ran_booster'                       => array(
+						'provider'   => 'gh',
+						'repository' => 'workspace/example',
+					),
+				)
+			);
+
+			$query = array();
+			parse_str( (string) parse_url( $redirect, PHP_URL_QUERY ), $query ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Isolated unit test parses synthetic PRG redirect URL.
+			$_GET = $query;
+			try {
+				ob_start();
+				$controls->render_operation_notice();
+				$html = (string) ob_get_clean();
+			} finally {
+				$_GET = array();
+			}
+
+			foreach ( $case['contains'] as $expected ) {
+				self::assertStringContainsString( $expected, $html, $label );
+			}
+			self::assertStringNotContainsString( 'Published releases could not be checked.', $html, $label );
+		}
+	}
+
+	public function test_release_unavailable_display_renders_specific_copy_for_all_20_github_rejection_reasons(): void {
+		$display  = new \RAN\Admin\ReleaseManagement\ReleaseManagementDisplay();
+		$fallback = 'Booster could not confirm an eligible published release for this track.';
+		$reasons  = array(
+			'digest_missing',
+			'download_digest_mismatch',
+			'package_asset_missing',
+			'package_asset_ambiguous',
+			'package_type_mismatch',
+			'package_header_missing',
+			'package_header_invalid',
+			'package_header_ambiguous',
+			'release_version_mismatch',
+			'release_version_invalid',
+			'package_update_uri_missing',
+			'package_update_uri_invalid',
+			'package_compatibility_invalid',
+			'package_archive_too_large',
+			'package_archive_size_invalid',
+			'package_archive_unreadable',
+			'package_archive_entry_limit',
+			'package_archive_path_unsafe',
+			'package_archive_path_duplicate',
+			'package_archive_root_invalid',
+		);
+
+		self::assertCount( 20, $reasons );
+		foreach ( $reasons as $reason ) {
+			$message = $display->preflight_failure_message( 'release_unavailable', $reason, 'v2.0.0' );
+			self::assertNotSame( $fallback, $message, $reason );
+			self::assertNotSame( 'Published release status needs attention.', $message, $reason );
 		}
 	}
 }

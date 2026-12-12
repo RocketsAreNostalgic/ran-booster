@@ -13,6 +13,7 @@ use RAN\AddOn\ReleaseTracking\ReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
 use RAN\Logging\BoosterLogger;
+use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
@@ -34,7 +35,7 @@ final class ManagedReleaseBrowserOperations {
 		$this->set_manual_policy = null === $set_manual_policy ? null : \Closure::fromCallable( $set_manual_policy );
 	}
 
-	/** @return array{code:string,successful:bool,data:array{candidates?:list<Candidate>,installed_version?:string,channel?:string,search_exhausted?:bool|null,diagnostics?:array<mixed>|null,rejection_reason?:string,rate_limited_provider?:string,rate_limit?:array{provider:string,retry_at:int|null}|null}} */
+	/** @return array{code:string,successful:bool,data:array{candidates?:list<Candidate>,installed_version?:string,channel?:string,search_exhausted?:bool|null,diagnostics?:array<mixed>|null,rejection_reason?:string,provider_failure?:string,rate_limited_provider?:string,rate_limit?:array{provider:string,retry_at:int|null}|null}} */
 
 	public function list_candidates( string $type, string $identifier, int $revision, string $channel, string $nonce, bool $on_branch = false ): array {
 		if ( ! $this->valid_request( $type, $identifier, $revision, $channel ) ) {
@@ -47,8 +48,12 @@ final class ManagedReleaseBrowserOperations {
 		}
 		$candidates = $this->browser->list_candidates( $type, $identifier, $revision, $channel, $nonce );
 		if ( null === $candidates ) {
-			$provider   = $this->browser->anonymous_rate_limit_provider();
-			$data       = null === $provider ? array() : array( 'rate_limited_provider' => $provider );
+			$provider         = $this->browser->anonymous_rate_limit_provider();
+			$data             = null === $provider ? array() : array( 'rate_limited_provider' => $provider );
+			$provider_failure = $this->browser->lookup_provider_failure();
+			if ( null !== $provider_failure && in_array( $provider_failure, ProviderFailure::REASONS, true ) ) {
+				$data['provider_failure'] = $provider_failure;
+			}
 			$rate_limit = $this->browser->lookup_rate_limit();
 			if ( null !== $rate_limit ) {
 				$data['rejection_reason'] = 'rate_limited';
@@ -118,17 +123,28 @@ final class ManagedReleaseBrowserOperations {
 			}
 			$data = array( 'rejection_reason' => $inspection->reason_code() );
 			if ( 'rate_limited' === $inspection->reason_code() ) {
+				$provider_failure = $this->browser->lookup_provider_failure();
+				if ( null !== $provider_failure && in_array( $provider_failure, ProviderFailure::REASONS, true ) ) {
+					$data['provider_failure'] = $provider_failure;
+				}
 				$data['rate_limit'] = $this->browser->lookup_rate_limit();
 				$provider           = $this->browser->anonymous_rate_limit_provider();
 				if ( null !== $provider ) {
 					$data['rate_limited_provider'] = $provider;
 				}
+			} elseif ( 'repository_identity_changed' === $inspection->reason_code() ) {
+				$data['provider_failure'] = 'repository_identity_changed';
 			}
 			return $this->outcome( 'unable_to_check', false, $data );
 		}
 		if ( null === $inspection || ! $inspection->ready()
 			|| ! hash_equals( $tag, $inspection->release_tag() ) ) {
-			return $this->outcome( 'unable_to_check' );
+			$data             = array();
+			$provider_failure = $this->browser->lookup_provider_failure();
+			if ( null === $inspection && null !== $provider_failure && in_array( $provider_failure, ProviderFailure::REASONS, true ) ) {
+				$data['provider_failure'] = $provider_failure;
+			}
+			return $this->outcome( 'unable_to_check', false, $data );
 		}
 		$status = $this->releases->status( $type, $identifier );
 		if ( $revision !== $status->source_revision() || 'release_asset' !== $status->source() ) {

@@ -1807,9 +1807,11 @@ final class WebhookProcessorTest extends TestCase {
 		$GLOBALS['ran_booster_dashboard_test_transients']              = array();
 		$GLOBALS['ran_booster_dashboard_test_transient_write_failure'] = false;
 
-		$now          = 1700000000;
-		$secret       = 'whsec_MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
-		$wrong_secret = 'whsec_ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA=';
+		$now = 1700000000;
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Build synthetic test signing keys at runtime.
+		$secret = 'whsec_' . base64_encode( 'processor-standard-webhook-key32' );
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Build synthetic test signing keys at runtime.
+		$wrong_secret = 'whsec_' . base64_encode( 'processor-standard-wrong-key0032' );
 		$body         = '{"object_kind":"push"}';
 		$webhook_id   = 'msg_processor_01';
 		$sign         = static function ( string $id, string $ts, string $payload, string $key ): string {

@@ -24,13 +24,9 @@ use RAN\Webhook\SignedWebhookVerifier;
 
 final class SignedWebhookVerifierTest extends TestCase {
 
-	private const SECRET                   = 'signed-webhook-verifier-secret-0001';
-	private const STANDARD_NOW             = 1700000000;
-	private const STANDARD_SECRET_24_BYTES = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw';
-	private const STANDARD_SECRET_32_BYTES = 'whsec_MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
-	private const STANDARD_SECRET_RAW_B64  = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
-	private const STANDARD_SECRET_OWNER    = 'whsec_ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA=';
-	private const STANDARD_HEADERS         = array( 'webhook-id', 'webhook-timestamp', 'webhook-signature' );
+	private const SECRET           = 'signed-webhook-verifier-secret-0001';
+	private const STANDARD_NOW     = 1700000000;
+	private const STANDARD_HEADERS = array( 'webhook-id', 'webhook-timestamp', 'webhook-signature' );
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
@@ -329,17 +325,19 @@ final class SignedWebhookVerifierTest extends TestCase {
 
 	/** @return iterable<string, array{string}> */
 	public static function valid_standard_webhooks_secret_provider(): iterable {
-		yield 'whsec 24-byte spec example' => array( self::STANDARD_SECRET_24_BYTES );
-		yield 'whsec 32-byte key' => array( self::STANDARD_SECRET_32_BYTES );
-		yield 'raw base64 32-byte key' => array( self::STANDARD_SECRET_RAW_B64 );
+		yield 'whsec 24-byte key' => array( self::fixture_standard_secret( 'standard-webhook-key-024', true ) );
+		yield 'whsec 32-byte key' => array( self::fixture_standard_secret( 'standard-webhook-key-00000000032', true ) );
+		yield 'raw base64 32-byte key' => array( self::fixture_standard_secret( 'standard-webhook-key-00000000032', false ) );
 	}
 
 	public function test_standard_webhooks_supports_key_rotation_unknown_versions_and_max_sixteen_entries(): void {
-		$body       = '{"ref":"refs/heads/main"}';
-		$webhook_id = 'msg_rotation_01';
-		$timestamp  = (string) self::STANDARD_NOW;
-		$valid_sig  = $this->standard_signature( $webhook_id, $timestamp, $body, self::STANDARD_SECRET_32_BYTES );
-		$wrong_sig  = $this->standard_signature( $webhook_id, $timestamp, $body, self::STANDARD_SECRET_OWNER );
+		$body         = '{"ref":"refs/heads/main"}';
+		$webhook_id   = 'msg_rotation_01';
+		$timestamp    = (string) self::STANDARD_NOW;
+		$repo_secret  = self::fixture_standard_secret( 'standard-webhook-key-00000000032', true );
+		$owner_secret = self::fixture_standard_secret( 'standard-webhook-owner-000000032', true );
+		$valid_sig    = $this->standard_signature( $webhook_id, $timestamp, $body, $repo_secret );
+		$wrong_sig    = $this->standard_signature( $webhook_id, $timestamp, $body, $owner_secret );
 		// Fill up to exactly 16 total entries including a duplicate valid signature to verify no duplicate match rows.
 		$entries = array_merge(
 			array(
@@ -354,7 +352,7 @@ final class SignedWebhookVerifierTest extends TestCase {
 
 		$policy   = $this->standard_policy();
 		$request  = $this->standard_request( $body, $webhook_id, $timestamp, implode( ' ', $entries ) );
-		$profile  = $this->profile( 'repository', 'group/repo', '100', self::STANDARD_SECRET_32_BYTES );
+		$profile  = $this->profile( 'repository', 'group/repo', '100', $repo_secret );
 		$verifier = $this->verifier( array( 'repo-profile' => $profile ), static fn (): int => self::STANDARD_NOW );
 
 		$profiles = $verifier->verify( $request, $policy )->get_profiles();
@@ -362,38 +360,41 @@ final class SignedWebhookVerifierTest extends TestCase {
 	}
 
 	public function test_standard_webhooks_preserves_repository_before_owner_secret_priority_and_fallback(): void {
-		$body      = '{"ref":"refs/heads/main"}';
-		$timestamp = (string) self::STANDARD_NOW;
-		$policy    = $this->standard_policy();
-		$materials = array(
-			'owner-profile' => $this->profile( 'owner', 'group', '', self::STANDARD_SECRET_OWNER ),
-			'repo-profile'  => $this->profile( 'repository', 'group/repo', '100', self::STANDARD_SECRET_32_BYTES ),
+		$body         = '{"ref":"refs/heads/main"}';
+		$timestamp    = (string) self::STANDARD_NOW;
+		$repo_secret  = self::fixture_standard_secret( 'standard-webhook-key-00000000032', true );
+		$owner_secret = self::fixture_standard_secret( 'standard-webhook-owner-000000032', true );
+		$policy       = $this->standard_policy();
+		$materials    = array(
+			'owner-profile' => $this->profile( 'owner', 'group', '', $owner_secret ),
+			'repo-profile'  => $this->profile( 'repository', 'group/repo', '100', $repo_secret ),
 		);
-		$verifier  = $this->verifier( $materials, static fn (): int => self::STANDARD_NOW );
+		$verifier     = $this->verifier( $materials, static fn (): int => self::STANDARD_NOW );
 
 		// Both secrets match during rotation -> repository scope takes priority over owner scope.
-		$both_sig     = 'v1,' . $this->standard_signature( 'msg_both', $timestamp, $body, self::STANDARD_SECRET_OWNER )
-			. ' v1,' . $this->standard_signature( 'msg_both', $timestamp, $body, self::STANDARD_SECRET_32_BYTES );
+		$both_sig     = 'v1,' . $this->standard_signature( 'msg_both', $timestamp, $body, $owner_secret )
+			. ' v1,' . $this->standard_signature( 'msg_both', $timestamp, $body, $repo_secret );
 		$both_matches = $verifier->verify( $this->standard_request( $body, 'msg_both', $timestamp, $both_sig ), $policy )->get_profiles();
 		self::assertSame( array( 'repo-profile', 'owner-profile' ), array_column( $both_matches, 'id' ) );
 
 		// Owner-only fallback works when repository secret does not match.
-		$owner_sig     = 'v1,' . $this->standard_signature( 'msg_owner_only', $timestamp, $body, self::STANDARD_SECRET_OWNER );
+		$owner_sig     = 'v1,' . $this->standard_signature( 'msg_owner_only', $timestamp, $body, $owner_secret );
 		$owner_matches = $verifier->verify( $this->standard_request( $body, 'msg_owner_only', $timestamp, $owner_sig ), $policy )->get_profiles();
 		self::assertSame( array( 'owner-profile' ), array_column( $owner_matches, 'id' ) );
 	}
 
 	public function test_standard_webhooks_accepts_exact_timestamp_tolerance_boundaries_and_rejects_outside(): void {
-		$body     = '{}';
-		$policy   = $this->standard_policy();
-		$profile  = $this->profile( 'repository', 'group/repo', '100', self::STANDARD_SECRET_32_BYTES );
-		$verifier = $this->verifier( array( 'repo' => $profile ), static fn (): int => self::STANDARD_NOW );
+		$body        = '{}';
+		$repo_secret = self::fixture_standard_secret( 'standard-webhook-key-00000000032', true );
+		$policy      = $this->standard_policy();
+		$profile     = $this->profile( 'repository', 'group/repo', '100', $repo_secret );
+		$verifier    = $this->verifier( array( 'repo' => $profile ), static fn (): int => self::STANDARD_NOW );
 
 		foreach ( array(
 			'lower_boundary' => self::STANDARD_NOW - 300,
 			'upper_boundary' => self::STANDARD_NOW + 300,
 		) as $id => $ts ) {
-			$sig    = 'v1,' . $this->standard_signature( $id, (string) $ts, $body, self::STANDARD_SECRET_32_BYTES );
+			$sig    = 'v1,' . $this->standard_signature( $id, (string) $ts, $body, $repo_secret );
 			$result = $verifier->verify( $this->standard_request( $body, $id, (string) $ts, $sig ), $policy );
 			self::assertSame( array( 'repo' ), array_column( $result->get_profiles(), 'id' ) );
 		}
@@ -404,7 +405,7 @@ final class SignedWebhookVerifierTest extends TestCase {
 		) as $id => $ts ) {
 			$calls   = 0;
 			$secrets = $this->counting_secrets( array( 'repo' => $profile ), $calls );
-			$sig     = 'v1,' . $this->standard_signature( $id, (string) $ts, $body, self::STANDARD_SECRET_32_BYTES );
+			$sig     = 'v1,' . $this->standard_signature( $id, (string) $ts, $body, $repo_secret );
 			$v       = new SignedWebhookVerifier( $secrets, static fn (): int => self::STANDARD_NOW );
 
 			$this->assert_authentication_failed(
@@ -424,7 +425,7 @@ final class SignedWebhookVerifierTest extends TestCase {
 		$policy  = $this->standard_policy();
 		$calls   = 0;
 		$secrets = $this->counting_secrets(
-			array( 'repo' => $this->profile( 'repository', 'group/repo', '100', self::STANDARD_SECRET_32_BYTES ) ),
+			array( 'repo' => $this->profile( 'repository', 'group/repo', '100', self::fixture_standard_secret( 'standard-webhook-key-00000000032', true ) ) ),
 			$calls
 		);
 		$v       = new SignedWebhookVerifier( $secrets, static fn (): int => self::STANDARD_NOW );
@@ -599,14 +600,16 @@ final class SignedWebhookVerifierTest extends TestCase {
 	}
 
 	public function test_standard_webhooks_rejects_wrong_signature_and_tampered_inputs(): void {
-		$body      = '{"ref":"refs/heads/main"}';
-		$id        = 'msg_tamper_01';
-		$timestamp = (string) self::STANDARD_NOW;
-		$valid_sig = 'v1,' . $this->standard_signature( $id, $timestamp, $body, self::STANDARD_SECRET_32_BYTES );
-		$wrong_sig = 'v1,' . $this->standard_signature( $id, $timestamp, $body, self::STANDARD_SECRET_OWNER );
-		$policy    = $this->standard_policy();
-		$verifier  = $this->verifier(
-			array( 'repo' => $this->profile( 'repository', 'group/repo', '100', self::STANDARD_SECRET_32_BYTES ) ),
+		$body         = '{"ref":"refs/heads/main"}';
+		$id           = 'msg_tamper_01';
+		$timestamp    = (string) self::STANDARD_NOW;
+		$repo_secret  = self::fixture_standard_secret( 'standard-webhook-key-00000000032', true );
+		$owner_secret = self::fixture_standard_secret( 'standard-webhook-owner-000000032', true );
+		$valid_sig    = 'v1,' . $this->standard_signature( $id, $timestamp, $body, $repo_secret );
+		$wrong_sig    = 'v1,' . $this->standard_signature( $id, $timestamp, $body, $owner_secret );
+		$policy       = $this->standard_policy();
+		$verifier     = $this->verifier(
+			array( 'repo' => $this->profile( 'repository', 'group/repo', '100', $repo_secret ) ),
 			static fn (): int => self::STANDARD_NOW
 		);
 
@@ -638,25 +641,31 @@ final class SignedWebhookVerifierTest extends TestCase {
 
 	/** @return iterable<string, array{string}> */
 	public static function malformed_standard_webhooks_secret_provider(): iterable {
-		yield 'whsec with invalid base64 chars' => array( 'whsec_not!valid!base64!secret!value!!' );
-		yield 'whsec with embedded space' => array( 'whsec_MfKQ9r8GKYqrTwjU PD8ILPZIo2LaLaSw' );
-		// Non-zero trailing unused pad bits in the character before '='.
-		yield 'whsec with non-canonical padding bits' => array( 'whsec_MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZVf=' );
-		// 20 raw bytes (< 24-byte minimum) encoded to 28 base64 chars (34 chars total with whsec_).
-		yield 'whsec decoding to fewer than 24 bytes' => array( 'whsec_MDEyMzQ1Njc4OWFiY2RlZjAxMjM=' );
+		$prefix       = 'whsec_';
+		$valid_24_b64 = self::fixture_standard_secret( 'standard-webhook-key-024', false );
+		$valid_32_b64 = self::fixture_standard_secret( 'standard-webhook-key-00000000032', false );
+
+		yield 'whsec with invalid base64 chars' => array( $prefix . 'not!valid!base64!secret!value!!' );
+		yield 'whsec with embedded space' => array( $prefix . substr( $valid_24_b64, 0, 16 ) . ' ' . substr( $valid_24_b64, 16 ) );
+		// Flip trailing unused pad bits in the final non-padding base64 character.
+		yield 'whsec with non-canonical padding bits' => array( $prefix . substr( $valid_32_b64, 0, 42 ) . 'B=' );
+		// 20 raw bytes (< 24-byte minimum) encoded to 28 base64 chars (34 chars total with prefix).
+		yield 'whsec decoding to fewer than 24 bytes' => array( self::fixture_standard_secret( 'standard-short-key20', true ) );
 		yield 'plaintext non-base64 secret without whsec prefix' => array( 'plain-text-secret-with-dashes-123456' );
 	}
 
 	public function test_standard_webhooks_replay_protection_consumes_only_after_authentication_and_scopes_by_provider(): void {
-		$body      = '{"ref":"refs/heads/main"}';
-		$id        = 'msg_replay_guard_01';
-		$timestamp = (string) self::STANDARD_NOW;
-		$valid_sig = 'v1,' . $this->standard_signature( $id, $timestamp, $body, self::STANDARD_SECRET_32_BYTES );
-		$wrong_sig = 'v1,' . $this->standard_signature( $id, $timestamp, $body, self::STANDARD_SECRET_OWNER );
-		$policy    = $this->standard_policy();
-		$seen      = array();
-		$ttls      = array();
-		$guard     = static function ( string $provider, string $webhook_id, int $ttl ) use ( &$seen, &$ttls ): bool {
+		$body         = '{"ref":"refs/heads/main"}';
+		$id           = 'msg_replay_guard_01';
+		$timestamp    = (string) self::STANDARD_NOW;
+		$repo_secret  = self::fixture_standard_secret( 'standard-webhook-key-00000000032', true );
+		$owner_secret = self::fixture_standard_secret( 'standard-webhook-owner-000000032', true );
+		$valid_sig    = 'v1,' . $this->standard_signature( $id, $timestamp, $body, $repo_secret );
+		$wrong_sig    = 'v1,' . $this->standard_signature( $id, $timestamp, $body, $owner_secret );
+		$policy       = $this->standard_policy();
+		$seen         = array();
+		$ttls         = array();
+		$guard        = static function ( string $provider, string $webhook_id, int $ttl ) use ( &$seen, &$ttls ): bool {
 			$ttls[] = $ttl;
 			$key    = $provider . "\0" . $webhook_id;
 			if ( isset( $seen[ $key ] ) ) {
@@ -666,8 +675,8 @@ final class SignedWebhookVerifierTest extends TestCase {
 
 			return true;
 		};
-		$verifier  = $this->verifier(
-			array( 'repo' => $this->profile( 'repository', 'group/repo', '100', self::STANDARD_SECRET_32_BYTES ) ),
+		$verifier     = $this->verifier(
+			array( 'repo' => $this->profile( 'repository', 'group/repo', '100', $repo_secret ) ),
 			static fn (): int => self::STANDARD_NOW,
 			$guard
 		);
@@ -675,7 +684,7 @@ final class SignedWebhookVerifierTest extends TestCase {
 		// Unauthenticated / invalid-signature and expired attempts with the same webhook-id must NOT poison it.
 		$this->assert_authentication_failed( fn () => $verifier->verify( $this->standard_request( $body, $id, $timestamp, $wrong_sig ), $policy ), 'signature_mismatch' );
 		$expired_ts  = (string) ( self::STANDARD_NOW - 301 );
-		$expired_sig = 'v1,' . $this->standard_signature( $id, $expired_ts, $body, self::STANDARD_SECRET_32_BYTES );
+		$expired_sig = 'v1,' . $this->standard_signature( $id, $expired_ts, $body, $repo_secret );
 		$this->assert_authentication_failed( fn () => $verifier->verify( $this->standard_request( $body, $id, $expired_ts, $expired_sig ), $policy ), 'timestamp_expired' );
 		self::assertSame( array(), $seen );
 
@@ -695,13 +704,14 @@ final class SignedWebhookVerifierTest extends TestCase {
 	}
 
 	public function test_standard_webhooks_default_transient_replay_guard_rejects_replay_and_fails_closed_on_storage_error(): void {
-		$body      = '{}';
-		$id        = 'msg_transient_01';
-		$timestamp = (string) self::STANDARD_NOW;
-		$sig       = 'v1,' . $this->standard_signature( $id, $timestamp, $body, self::STANDARD_SECRET_32_BYTES );
-		$policy    = $this->standard_policy();
-		$verifier  = $this->verifier(
-			array( 'repo' => $this->profile( 'repository', 'group/repo', '100', self::STANDARD_SECRET_32_BYTES ) ),
+		$body        = '{}';
+		$id          = 'msg_transient_01';
+		$timestamp   = (string) self::STANDARD_NOW;
+		$repo_secret = self::fixture_standard_secret( 'standard-webhook-key-00000000032', true );
+		$sig         = 'v1,' . $this->standard_signature( $id, $timestamp, $body, $repo_secret );
+		$policy      = $this->standard_policy();
+		$verifier    = $this->verifier(
+			array( 'repo' => $this->profile( 'repository', 'group/repo', '100', $repo_secret ) ),
 			static fn (): int => self::STANDARD_NOW
 		);
 
@@ -710,7 +720,7 @@ final class SignedWebhookVerifierTest extends TestCase {
 
 		// Transient write failure fails closed rather than silently bypassing replay protection.
 		$GLOBALS['ran_booster_dashboard_test_transient_write_failure'] = true;
-		$sig2 = 'v1,' . $this->standard_signature( 'msg_transient_02', $timestamp, $body, self::STANDARD_SECRET_32_BYTES );
+		$sig2 = 'v1,' . $this->standard_signature( 'msg_transient_02', $timestamp, $body, $repo_secret );
 		$this->assert_authentication_failed( fn () => $verifier->verify( $this->standard_request( $body, 'msg_transient_02', $timestamp, $sig2 ), $policy ), 'delivery_replayed' );
 	}
 
@@ -719,7 +729,7 @@ final class SignedWebhookVerifierTest extends TestCase {
 		$policy  = $this->scheme_policy( 'gl', $scheme, 'webhook-signature', self::STANDARD_HEADERS );
 		$calls   = 0;
 		$secrets = $this->counting_secrets(
-			array( 'repo' => $this->profile( 'repository', 'group/repo', '100', self::STANDARD_SECRET_32_BYTES ) ),
+			array( 'repo' => $this->profile( 'repository', 'group/repo', '100', self::fixture_standard_secret( 'standard-webhook-key-00000000032', true ) ) ),
 			$calls
 		);
 		$v       = new SignedWebhookVerifier( $secrets, static fn (): int => self::STANDARD_NOW );
@@ -842,6 +852,13 @@ final class SignedWebhookVerifierTest extends TestCase {
 				return 0 === strcasecmp( $target, $repository_locator );
 			}
 		};
+	}
+
+	private static function fixture_standard_secret( string $raw_bytes, bool $with_prefix ): string {
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Build deterministic synthetic test signing keys at runtime.
+		$encoded = base64_encode( $raw_bytes );
+
+		return $with_prefix ? 'whsec_' . $encoded : $encoded;
 	}
 
 	private function standard_signature( string $webhook_id, string $timestamp, string $body, string $secret ): string {

@@ -924,7 +924,10 @@ final class ProviderContractsTest extends TestCase {
 
 		$has_idna = function_exists( 'idn_to_utf8' )
 			&& function_exists( 'idn_to_ascii' )
-			&& defined( 'IDNA_DEFAULT' )
+			&& defined( 'IDNA_CHECK_BIDI' )
+			&& defined( 'IDNA_CHECK_CONTEXTJ' )
+			&& defined( 'IDNA_USE_STD3_RULES' )
+			&& defined( 'IDNA_NONTRANSITIONAL_TO_UNICODE' )
 			&& defined( 'IDNA_NONTRANSITIONAL_TO_ASCII' )
 			&& defined( 'INTL_IDNA_VARIANT_UTS46' );
 
@@ -1014,6 +1017,8 @@ final class ProviderContractsTest extends TestCase {
 			'https://example.xn--a-/docs',
 			'https://xn--.example.test/docs',
 			'https://xn--a-.example.test/docs',
+			'https://xn--a-0hc.example.test/docs',
+			'https://xn--ab-j1t.example.test/docs',
 			'https://0x7f.0x0.0x0.0x1/releases',
 			'https://93.184.216.34/releases',
 			'https://1.1.1.1/releases',

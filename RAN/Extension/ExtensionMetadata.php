@@ -152,21 +152,25 @@ final readonly class ExtensionMetadata {
 		if (
 			! function_exists( 'idn_to_utf8' )
 			|| ! function_exists( 'idn_to_ascii' )
-			|| ! defined( 'IDNA_DEFAULT' )
+			|| ! defined( 'IDNA_CHECK_BIDI' )
+			|| ! defined( 'IDNA_CHECK_CONTEXTJ' )
+			|| ! defined( 'IDNA_USE_STD3_RULES' )
+			|| ! defined( 'IDNA_NONTRANSITIONAL_TO_UNICODE' )
 			|| ! defined( 'IDNA_NONTRANSITIONAL_TO_ASCII' )
 			|| ! defined( 'INTL_IDNA_VARIANT_UTS46' )
 		) {
 			return false;
 		}
 
-		$utf8_info = array();
-		$utf8_host = idn_to_utf8( $host, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46, $utf8_info );
+		$idna_flags = IDNA_CHECK_BIDI | IDNA_CHECK_CONTEXTJ | IDNA_USE_STD3_RULES;
+		$utf8_info  = array();
+		$utf8_host  = idn_to_utf8( $host, $idna_flags | IDNA_NONTRANSITIONAL_TO_UNICODE, INTL_IDNA_VARIANT_UTS46, $utf8_info );
 		if ( ! is_string( $utf8_host ) || '' === $utf8_host || 0 !== ( $utf8_info['errors'] ?? 0 ) ) {
 			return false;
 		}
 
 		$ascii_info = array();
-		$ascii_host = idn_to_ascii( $utf8_host, IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46, $ascii_info );
+		$ascii_host = idn_to_ascii( $utf8_host, $idna_flags | IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46, $ascii_info );
 		if (
 			! is_string( $ascii_host )
 			|| 0 !== ( $ascii_info['errors'] ?? 0 )

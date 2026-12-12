@@ -151,7 +151,10 @@ final class ExtensionMetadataTest extends TestCase {
 
 		$has_idna = function_exists( 'idn_to_utf8' )
 			&& function_exists( 'idn_to_ascii' )
-			&& defined( 'IDNA_DEFAULT' )
+			&& defined( 'IDNA_CHECK_BIDI' )
+			&& defined( 'IDNA_CHECK_CONTEXTJ' )
+			&& defined( 'IDNA_USE_STD3_RULES' )
+			&& defined( 'IDNA_NONTRANSITIONAL_TO_UNICODE' )
 			&& defined( 'IDNA_NONTRANSITIONAL_TO_ASCII' )
 			&& defined( 'INTL_IDNA_VARIANT_UTS46' );
 
@@ -218,6 +221,8 @@ final class ExtensionMetadataTest extends TestCase {
 			'trailing hyphen punycode tld'   => array( 'https://example.xn--a-/docs' ),
 			'empty punycode subdomain'       => array( 'https://xn--.example.test/docs' ),
 			'trailing hyphen punycode label' => array( 'https://xn--a-.example.test/docs' ),
+			'bidi violating punycode label'  => array( 'https://xn--a-0hc.example.test/docs' ),
+			'contextj violating punycode'    => array( 'https://xn--ab-j1t.example.test/docs' ),
 			'hex ipv4 literal'               => array( 'https://0x7f.0x0.0x0.0x1/docs' ),
 			'public ipv4 literal'            => array( 'https://93.184.216.34/docs' ),
 			'public cloudflare ipv4 literal' => array( 'https://1.1.1.1/docs' ),

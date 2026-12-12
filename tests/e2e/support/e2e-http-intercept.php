@@ -224,9 +224,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 			$is_wp_site = '' !== $site_host && $site_host === $host && $site_port === $port;
 			if ( $is_stub || $is_wp_site ) {
 				if ( 0 !== (int) ( $parsed_args['redirection'] ?? 0 ) ) {
-					$safe_args                = $parsed_args;
-					$safe_args['redirection'] = 0;
-					return wp_remote_request( $url, $safe_args );
+					return new WP_Error(
+						'ran_e2e_redirects_forbidden',
+						'Redirects are disabled in E2E mode.'
+					);
 				}
 				return false;
 			}
@@ -324,13 +325,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 			$append_jsonl(
 				$mail_log,
 				array(
-					'timestamp'               => time(),
-					'to_count'                => $to_count,
-					'has_subject'             => '' !== $raw_subject,
-					'subject_length'          => strlen( $raw_subject ),
-					'is_booster_notification' => str_starts_with( $raw_subject, '[RAN Booster]' ),
-					'has_body'                => '' !== trim( $message ),
-					'body_length'             => strlen( $message ),
+					'timestamp'                => time(),
+					'to_count'                 => $to_count,
+					'has_subject'              => '' !== $raw_subject,
+					'subject_length'           => strlen( $raw_subject ),
+					'is_booster_failure_email' => str_starts_with( $raw_subject, '[' ) && str_ends_with( $raw_subject, '] A RAN Booster update failed' ),
+					'has_body'                 => '' !== trim( $message ),
+					'body_length'              => strlen( $message ),
 				)
 			);
 			return true;

@@ -30,10 +30,14 @@ const DEFAULT_ARTIFACTS_DIR = path.resolve(
 	REPO_ROOT,
 	process.env.RAN_E2E_ARTIFACTS_DIR || 'test-results'
 );
-export const STATE_FILE = path.join(
-	DEFAULT_ARTIFACTS_DIR,
-	'runtime-state.json'
-);
+const REPO_STATE_HASH = crypto
+	.createHash('sha256')
+	.update(REPO_ROOT)
+	.digest('hex')
+	.slice(0, 12);
+export const STATE_FILE = process.env.RAN_E2E_STATE_FILE
+	? path.resolve(process.env.RAN_E2E_STATE_FILE)
+	: path.join(os.tmpdir(), `ran-booster-e2e-state-${REPO_STATE_HASH}.json`);
 
 const DISPOSABLE_MARKER = '.ran-booster-disposable-test-site';
 const DISPOSABLE_MARKER_CONTENT = 'RAN Booster disposable test site';
@@ -489,6 +493,24 @@ export async function bootstrapE2eEnvironment() {
 				wpCliBin
 			);
 			existingRestore = snapshotExistingSiteState(wpPath, scratchDir);
+			// Persist recovery metadata outside Playwright's test-results/ BEFORE mutating wp-config.php or mu-plugins.
+			fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
+			fs.writeFileSync(
+				STATE_FILE,
+				JSON.stringify(
+					{
+						mode,
+						baseUrl,
+						wpPath,
+						scratchDir,
+						existingRestore,
+						processes,
+					},
+					null,
+					2
+				),
+				'utf8'
+			);
 			const muDir = path.join(wpPath, 'wp-content/mu-plugins');
 			fs.mkdirSync(muDir, { recursive: true });
 			fs.copyFileSync(
@@ -510,7 +532,7 @@ export async function bootstrapE2eEnvironment() {
 
 		timings.totalBootstrapMs = Date.now() - startedAt;
 
-		// Credentials stay strictly in process env, never written to runtime-state.json.
+		// Credentials stay strictly in process env, never written to runtime state.
 		const state = {
 			mode,
 			baseUrl,
@@ -530,6 +552,7 @@ export async function bootstrapE2eEnvironment() {
 			processes,
 			timings,
 		};
+		fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
 		fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), 'utf8');
 		return state;
 	} catch (error) {
@@ -553,6 +576,11 @@ export async function bootstrapE2eEnvironment() {
 		if (restoreSucceeded) {
 			try {
 				fs.rmSync(scratchDir, { recursive: true, force: true });
+			} catch (rmError) {
+				cleanupErrors.push(rmError);
+			}
+			try {
+				fs.rmSync(STATE_FILE, { force: true });
 			} catch (rmError) {
 				cleanupErrors.push(rmError);
 			}

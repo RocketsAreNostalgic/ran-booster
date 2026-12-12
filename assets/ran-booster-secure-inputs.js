@@ -1111,27 +1111,101 @@
 						'ran-booster'
 					),
 				});
+			} else if (
+				input.type === 'url' &&
+				trimmed !== '' &&
+				!isValidHttpUrl(trimmed)
+			) {
+				errors.push({
+					control: input,
+					message: __('Enter a valid URL.', 'ran-booster'),
+				});
 			}
 		});
 		const secret = form.elements['ran_booster[secret]'];
 		const requireSecret =
 			form.elements['ran_booster[require_secret]']?.value === '1';
+		const isEdit = Boolean(form.elements['ran_booster[id]']?.value);
+		const hostChanged =
+			isEdit && !requireSecret && hostDeterminingFieldsChanged(form);
 		if (
 			secret &&
-			(secret.required || requireSecret) &&
+			(secret.required || requireSecret || hostChanged) &&
 			secret.value.trim() === ''
 		) {
+			let secretMessage = __(
+				'Enter the credential secret.',
+				'ran-booster'
+			);
+			if (requireSecret) {
+				secretMessage = __(
+					'Enter a new credential secret to replace the saved one.',
+					'ran-booster'
+				);
+			} else if (hostChanged) {
+				secretMessage = __(
+					'Enter the credential secret again when changing a host setting.',
+					'ran-booster'
+				);
+			}
 			errors.push({
 				control: secret,
-				message: requireSecret
-					? __(
-							'Enter a new credential secret to replace the saved one.',
-							'ran-booster'
-						)
-					: __('Enter the credential secret.', 'ran-booster'),
+				message: secretMessage,
 			});
 		}
 		return errors;
+	}
+
+	function isValidHttpUrl(value) {
+		try {
+			const parsed = new URL(value);
+			return (
+				(parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+				Boolean(parsed.hostname)
+			);
+		} catch {
+			return false;
+		}
+	}
+
+	function hostDeterminingFieldsChanged(form) {
+		const kindSelect = form.elements['ran_booster[kind]'];
+		const currentKind = kindSelect?.value || '';
+		const originalKind = kindSelect?.dataset?.originalKind || '';
+		let changed = false;
+		form.querySelectorAll?.(
+			'.ran-booster-credential-config-field'
+		)?.forEach((field) => {
+			if (changed) {
+				return;
+			}
+			const hostKinds = (
+				field.getAttribute('data-host-determining-kinds') || ''
+			)
+				.split(',')
+				.filter(Boolean);
+			if (hostKinds.length === 0) {
+				return;
+			}
+			const isHostCurrent = hostKinds.includes(currentKind);
+			const isHostOriginal =
+				originalKind !== '' && hostKinds.includes(originalKind);
+			if (isHostCurrent !== isHostOriginal) {
+				changed = true;
+				return;
+			}
+			if (isHostCurrent) {
+				const input = field.querySelector('input');
+				const currentValue = (input?.value || '').trim();
+				const originalValue = (
+					input?.dataset?.originalValue || ''
+				).trim();
+				if (currentValue !== originalValue) {
+					changed = true;
+				}
+			}
+		});
+		return changed;
 	}
 
 	function validateWebhookForm(form) {
@@ -2589,6 +2663,7 @@
 				form.elements['ran_booster[self_destruct]'];
 			kindSelect.value =
 				button.getAttribute('data-kind') || kindSelect.options[0].value;
+			kindSelect.dataset.originalKind = isEdit ? kindSelect.value : '';
 			if (selfDestructInput) {
 				selfDestructInput.checked =
 					!requireSecret &&
@@ -2637,6 +2712,7 @@
 						key && typeof configuration[key] === 'string'
 							? configuration[key]
 							: '';
+					input.dataset.originalValue = isEdit ? input.value : '';
 				});
 			updateCredentialFields(modal);
 			updateCredentialSelfDestructFields(modal);

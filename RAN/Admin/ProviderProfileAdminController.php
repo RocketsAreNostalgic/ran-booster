@@ -485,7 +485,8 @@ class ProviderProfileAdminController {
 		?string &$saved_credential_id = null
 	): string {
 		$kind          = is_string( $request['kind'] ?? null ) ? sanitize_key( wp_unslash( $request['kind'] ) ) : '';
-		$kind_metadata = $this->provider_admin( $provider )->get_credential_kind( $kind );
+		$admin         = $this->provider_admin( $provider );
+		$kind_metadata = $admin->get_credential_kind( $kind );
 		if ( null === $kind_metadata ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 			throw new CredentialRequestException( __( 'Choose a supported credential type.', 'ran-booster' ), field: 'kind' );
@@ -504,6 +505,16 @@ class ProviderProfileAdminController {
 			if ( 'email' === $field->type && false === filter_var( $configuration[ $field->key ], FILTER_VALIDATE_EMAIL ) ) {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 				throw new CredentialRequestException( __( 'Enter a valid account email address.', 'ran-booster' ), field: 'configuration.' . $field->key );
+			}
+			if ( 'url' === $field->type && '' !== $configuration[ $field->key ] ) {
+				$url_parts = wp_parse_url( $configuration[ $field->key ] );
+				if ( false === filter_var( $configuration[ $field->key ], FILTER_VALIDATE_URL )
+					|| ! is_array( $url_parts )
+					|| ! in_array( strtolower( (string) ( $url_parts['scheme'] ?? '' ) ), array( 'http', 'https' ), true )
+					|| '' === ( $url_parts['host'] ?? '' ) ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+					throw new CredentialRequestException( __( 'Enter a valid URL.', 'ran-booster' ), field: 'configuration.' . $field->key );
+				}
 			}
 		}
 		$secret         = is_string( $request['secret'] ?? null ) ? trim( wp_unslash( $request['secret'] ) ) : '';
@@ -565,11 +576,15 @@ class ProviderProfileAdminController {
 
 		$saved_id            = '';
 		$message             = $this->updater_lock->run(
-			function () use ( $provider, $id, $secret, $require_secret, $label, $kind, $configuration, $self_destruct, $manual_expiry_submitted, $manual_expiry, $manual_expiry_is_provider_fallback, &$saved_id ): string {
+			function () use ( $provider, $admin, $id, $secret, $require_secret, $label, $kind, $configuration, $self_destruct, $manual_expiry_submitted, $manual_expiry, $manual_expiry_is_provider_fallback, &$saved_id ): string {
 				$existing_profile = null === $id ? null : ( $this->secrets->credential_profiles( $provider )[ $id ] ?? null );
 				if ( $require_secret && ( ! is_array( $existing_profile ) || ! empty( $existing_profile['immutable'] ) || 'file' !== ( $existing_profile['source'] ?? null ) ) ) {
 					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
 					throw new CredentialRequestException( __( 'That repository credential is no longer available to replace. Reload the page and choose a saved credential.', 'ran-booster' ) );
+				}
+				if ( '' === $secret && is_array( $existing_profile ) && $this->host_determining_fields_changed( $admin, $existing_profile, $kind, $configuration ) ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
+					throw new CredentialRequestException( __( 'Enter the credential secret again when changing a host setting.', 'ran-booster' ), field: 'secret' );
 				}
 				$is_replacement = is_array( $existing_profile ) && '' !== $secret;
 				$access_changed = is_array( $existing_profile )
@@ -639,6 +654,55 @@ class ProviderProfileAdminController {
 		$saved_credential_id = $saved_id;
 		// The check runs after the save has written and released its locks, so a slow provider cannot hold or undo it.
 		return '' === $secret ? $message : $this->with_check_result( $message, $provider, $saved_id );
+	}
+
+	/**
+	 * Check whether editing a saved credential changes any host-determining configuration field.
+	 *
+	 * @param array<string, mixed>  $existing_profile
+	 * @param array<string, string> $configuration
+	 */
+	private function host_determining_fields_changed(
+		ProviderAdminMetadata $admin,
+		array $existing_profile,
+		string $kind,
+		array $configuration
+	): bool {
+		$existing_kind = is_string( $existing_profile['kind'] ?? null ) ? $existing_profile['kind'] : '';
+		$existing_keys = $this->host_determining_field_keys( $admin, $existing_kind );
+		$next_keys     = $this->host_determining_field_keys( $admin, $kind );
+		if ( $existing_keys !== $next_keys ) {
+			return true;
+		}
+		$existing_config = is_array( $existing_profile['configuration'] ?? null ) ? $existing_profile['configuration'] : array();
+		foreach ( $next_keys as $key ) {
+			if ( array_key_exists( $key, $existing_config ) && ! is_string( $existing_config[ $key ] ) ) {
+				return true;
+			}
+			$existing_value = is_string( $existing_config[ $key ] ?? null ) ? $existing_config[ $key ] : '';
+			if ( ( $configuration[ $key ] ?? '' ) !== $existing_value ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/** @return list<string> */
+	private function host_determining_field_keys( ProviderAdminMetadata $admin, string $kind_code ): array {
+		$kind = $admin->get_credential_kind( $kind_code );
+		if ( null === $kind ) {
+			return array();
+		}
+		$keys = array();
+		foreach ( $kind->fields as $field ) {
+			if ( $field->host_determining ) {
+				$keys[] = $field->key;
+			}
+		}
+		sort( $keys, SORT_STRING );
+
+		return $keys;
 	}
 	/**
 	 * @param array<string, mixed> $request Untrusted request fields, validated before use.

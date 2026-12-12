@@ -2679,3 +2679,134 @@ test('access and delete modal error summaries drop role="alert" on clear so vali
 		},
 	]);
 });
+
+test('access modal validates url fields and requires re-entering secret when editing a host-determining field', () => {
+	const h = createHarness({ withDialogRuntime: true });
+	const el = (tag, attrs = {}, children = []) => {
+		const node = h.doc.createElement(tag);
+		for (const [key, value] of Object.entries(attrs)) {
+			if (key === 'text') {
+				node.textContent = value;
+			} else if (key === 'hidden') {
+				node.hidden = Boolean(value);
+			} else if (key === 'required') {
+				node.required = Boolean(value);
+			} else if (key === 'disabled') {
+				node.disabled = Boolean(value);
+			} else if (key === 'value') {
+				node.value = value;
+			} else {
+				node.setAttribute(key, value);
+			}
+		}
+		children.forEach((child) => node.appendChild(child));
+		return node;
+	};
+
+	const urlError = el(
+		'p',
+		{
+			id: 'ran-booster-access-config-instance_url-error',
+			class: 'ran-wp-ui-validity-indicator is-invalid',
+			hidden: true,
+		},
+		[el('span')]
+	);
+	const urlInput = el('input', {
+		id: 'ran-booster-access-config-instance_url',
+		type: 'url',
+		name: 'ran_booster[configuration][instance_url]',
+		required: true,
+		'data-error-target': 'ran-booster-access-config-instance_url-error',
+	});
+	const urlField = el(
+		'div',
+		{
+			class: 'ran-booster-credential-modal__field ran-booster-credential-config-field',
+			'data-kinds': 'token',
+			'data-required': '1',
+			'data-host-determining-kinds': 'token',
+		},
+		[urlInput, urlError]
+	);
+	const noteError = el(
+		'p',
+		{
+			id: 'ran-booster-access-config-owner-error',
+			class: 'ran-wp-ui-validity-indicator is-invalid',
+			hidden: true,
+		},
+		[el('span')]
+	);
+	const noteInput = el('input', {
+		id: 'ran-booster-access-config-owner',
+		type: 'text',
+		name: 'ran_booster[configuration][owner]',
+		'data-error-target': 'ran-booster-access-config-owner-error',
+	});
+	const noteField = el(
+		'div',
+		{
+			class: 'ran-booster-credential-modal__field ran-booster-credential-config-field',
+			'data-kinds': 'token',
+			'data-required': '0',
+		},
+		[noteInput, noteError]
+	);
+	h.accessForm.append(urlField, noteField);
+	h.accessEditTrigger.setAttribute(
+		'data-configuration',
+		JSON.stringify({
+			instance_url: 'https://git.one.example',
+			owner: 'acme',
+		})
+	);
+
+	// 1. Open edit modal and submit with an invalid URL: blocked on the URL input.
+	h.accessEditTrigger.dispatchEvent(new Event('click', { cancelable: true }));
+	assert.equal(urlInput.value, 'https://git.one.example');
+	assert.equal(urlInput.dataset.originalValue, 'https://git.one.example');
+
+	h.announcements.length = 0;
+	urlInput.value = 'not-a-valid-url';
+	h.accessSecretInput.value = 'new-secret';
+	const invalidUrlSubmit = new Event('submit', { cancelable: true });
+	h.accessForm.dispatchEvent(invalidUrlSubmit);
+	assert.equal(invalidUrlSubmit.defaultPrevented, true);
+	assert.equal(urlInput.getAttribute('aria-invalid'), 'true');
+	assert.equal(urlError.textContent, 'Enter a valid URL.');
+
+	// 2. Edit a non-host-determining field with blank secret: allowed.
+	urlInput.value = 'https://git.one.example';
+	noteInput.value = 'beta';
+	h.accessSecretInput.value = '';
+	const nonHostSubmit = new Event('submit', { cancelable: true });
+	h.accessForm.dispatchEvent(nonHostSubmit);
+	assert.equal(nonHostSubmit.defaultPrevented, false);
+
+	// 3. Edit the host-determining URL with blank secret: refused on the secret input and announced assertively.
+	h.announcements.length = 0;
+	urlInput.value = 'https://git.two.example';
+	h.accessSecretInput.value = '';
+	const hostChangeSubmit = new Event('submit', { cancelable: true });
+	h.accessForm.dispatchEvent(hostChangeSubmit);
+	assert.equal(hostChangeSubmit.defaultPrevented, true);
+	assert.equal(h.accessSecretInput.getAttribute('aria-invalid'), 'true');
+	assert.equal(
+		h.doc.getElementById('ran-booster-access-secret-error').textContent,
+		'Enter the credential secret again when changing a host setting.'
+	);
+	assert.equal(h.doc.activeElement, h.accessSecretInput);
+	assert.deepEqual(h.announcements, [
+		{
+			text: 'Enter the credential secret again when changing a host setting.',
+			politeness: 'assertive',
+		},
+	]);
+
+	// 4. Re-entering a secret allows the host-determining URL edit to submit.
+	h.accessSecretInput.value = 'fresh-secret-canary';
+	const hostWithSecretSubmit = new Event('submit', { cancelable: true });
+	h.accessForm.dispatchEvent(hostWithSecretSubmit);
+	assert.equal(hostWithSecretSubmit.defaultPrevented, false);
+});

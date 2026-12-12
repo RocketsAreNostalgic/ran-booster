@@ -1,4 +1,9 @@
 <?php
+/**
+ * Integration tests for bundled GitHub provider registration, capabilities, and fixed-host compliance.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -20,6 +25,7 @@ use RAN\Internal\CoreContainer;
 use RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader;
 use RAN\PackageArtifactLimit;
 use RAN\PackageSource;
+use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
 use RAN\RepositoryProvider\Admin\ProviderNavigationPlacement;
 use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
 use RAN\RepositoryProvider\CredentialValidator;
@@ -35,6 +41,7 @@ use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\RepositoryProvider\RepositoryBranchLister;
 use RAN\RepositoryProvider\RepositoryBranchListRequest;
+use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\RepositoryReleaseAcquirer;
 use RAN\RepositoryProvider\RepositoryReleaseAcquisitionRejected;
@@ -356,6 +363,51 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		} catch ( ProviderRequestFailed $failure ) {
 			self::assertSame( 409, $failure->getCode() );
 			self::assertSame( 'repository_identity_changed', $failure->failure->reason );
+		}
+	}
+
+	public function test_bundled_git_hub_complies_with_fixed_api_host_contract(): void {
+		$github   = GitHubProvider::create(
+			new RepositoryResolverSecretsStub(),
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
+			new \stdClass()
+		);
+		$catalog  = new ProviderSecretPolicyCatalog();
+		$registry = new ProviderRegistry( array(), $catalog );
+		$registry->register( $github );
+
+		$admin = $github->get_metadata()->admin;
+		self::assertInstanceOf( ProviderAdminMetadata::class, $admin );
+		foreach ( $admin->credential_kinds as $kind ) {
+			self::assertSame( array(), $catalog->host_determining_fields( 'gh', $kind->code ) );
+			foreach ( $kind->fields as $field ) {
+				self::assertFalse( $field->host_determining );
+			}
+		}
+
+		// Outbound API requests target the fixed GitHub API host with redirects disabled.
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				array(
+					'response' => array( 'code' => 200 ),
+					'body'     => '{"id":42,"full_name":"owner/repo","private":false,"default_branch":"main"}',
+				),
+			)
+		);
+		$github->resolve_repository( new RepositoryLookupRequest( 'owner/repo', null ) );
+		$requests = \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests();
+		self::assertCount( 1, $requests );
+		self::assertStringStartsWith( 'https://api.github.com/', $requests[0]['url'] );
+		self::assertSame( 0, $requests[0]['arguments']['redirection'] ?? null );
+
+		// URL-form repository locators are rejected before any outbound HTTP request.
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue( array() );
+		try {
+			$github->resolve_repository( new RepositoryLookupRequest( 'https://attacker.example/owner/repo', 'cred_1' ) );
+			self::fail( 'Fixed-host GitHub provider must reject URL-form repository locators.' );
+		} catch ( \RuntimeException $failure ) {
+			self::assertSame( 'Enter a valid GitHub repository in owner/repository form.', $failure->getMessage() );
+			self::assertSame( array(), \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests() );
 		}
 	}
 

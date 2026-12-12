@@ -1753,4 +1753,93 @@ final class ProviderModalValidationTest extends TestCase {
 		);
 		$controller->manage_credential_profiles( $request );
 	}
+
+	public function test_provider_modals_render_url_credential_fields_and_host_determining_metadata(): void {
+		$has_credential_settings = true;
+		$has_webhook_settings    = false;
+		$credentials_url         = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gl&view=credentials';
+		$provider                = array(
+			'code'             => 'gl',
+			'label'            => 'GitLab',
+			'credential_kinds' => array(
+				array(
+					'code'               => 'pat',
+					'label'              => 'Personal access token',
+					'secret_label'       => 'Access token',
+					'secret_placeholder' => 'glpat-...',
+					'fields'             => array(
+						array(
+							'key'              => 'instance_url',
+							'label'            => 'Instance URL',
+							'type'             => 'url',
+							'required'         => true,
+							'placeholder'      => 'https://gitlab.example.com',
+							'description'      => 'Base URL for your GitLab instance.',
+							'host_determining' => true,
+						),
+					),
+				),
+			),
+			'webhook_scopes'   => array(),
+		);
+		$webhook_profiles        = array();
+		$managed_repositories    = array(
+			'owners'       => array(),
+			'repositories' => array(),
+		);
+		$credential_form         = array(
+			'open'                => true,
+			'draft'               => true,
+			'id'                  => 'cred_1',
+			'label'               => 'Self-hosted GitLab',
+			'kind'                => 'pat',
+			'configuration'       => array( 'instance_url' => 'https://gitlab.two.example' ),
+			'saved_kind'          => 'pat',
+			'saved_configuration' => array( 'instance_url' => 'https://gitlab.one.example' ),
+			'expires_on'          => '',
+			'provider_max'        => '',
+			'self_destruct'       => false,
+			'field_errors'        => array(
+				'secret' => 'Enter the credential secret again when changing a host setting.',
+			),
+		);
+		$credential_form_error   = 'Enter the credential secret again when changing a host setting.';
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider/modals.php';
+		$html = (string) ob_get_clean();
+
+		$doc = new \DOMDocument();
+		$doc->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $doc );
+
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//div[contains(@class,"ran-booster-credential-config-field")][@data-host-determining-kinds="pat"])' )
+		);
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//input[@id="ran-booster-access-config-instance_url"][@type="url"][@required][@value="https://gitlab.two.example"][@data-original-value="https://gitlab.one.example"][@aria-describedby="ran-booster-access-config-instance_url-help"])' )
+		);
+		self::assertSame(
+			'Instance URL (required)',
+			trim( (string) $xpath->evaluate( 'string(//label[@for="ran-booster-access-config-instance_url"])' ) )
+		);
+		self::assertSame(
+			'Base URL for your GitLab instance.',
+			trim( (string) $xpath->evaluate( 'string(//span[@id="ran-booster-access-config-instance_url-help"])' ) )
+		);
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//select[@id="ran-booster-access-kind"][@data-original-kind="pat"])' )
+		);
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//input[@id="ran-booster-access-secret"][@aria-invalid="true"][@autofocus][@aria-describedby="ran-booster-access-secret-error ran-booster-access-secret-help"])' )
+		);
+		self::assertStringContainsString(
+			'Enter the credential secret again when changing a host setting.',
+			trim( (string) $xpath->evaluate( 'string(//p[@id="ran-booster-access-secret-error"])' ) )
+		);
+	}
 }

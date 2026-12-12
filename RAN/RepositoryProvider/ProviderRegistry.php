@@ -240,12 +240,28 @@ final class ProviderRegistry {
 			}
 		}
 
+		$host_determining_fields = array();
+		if ( null !== $admin ) {
+			foreach ( $admin->credential_kinds as $kind ) {
+				$keys = array();
+				foreach ( $kind->fields as $field ) {
+					if ( $field->host_determining ) {
+						$keys[] = $field->key;
+					}
+				}
+				if ( array() !== $keys ) {
+					$host_determining_fields[ $kind->code ] = $keys;
+				}
+			}
+		}
+
 		// Policy registration performs every provider callback before publishing
 		// its validated record. No registry state changes before it succeeds.
 		$this->secret_policies->register(
 			$code,
 			$credential_policy,
-			$webhook_policy
+			$webhook_policy,
+			$host_determining_fields
 		);
 
 		$this->providers[ $code->value ]         = $provider;

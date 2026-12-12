@@ -1,4 +1,9 @@
 <?php
+/**
+ * Composition tests projecting CoreSelfUpdateCheck records into InstallationFacts and SupportReport.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -171,6 +176,46 @@ final class CoreSelfUpdateProjectionCompositionTest extends TestCase {
 		self::assertSame( 'Unknown', json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['installation']['data']['update']['last_check_code'] );
 	}
 
+	public function test_producer_shaped_candidate_validation_codes_project_through_core_update_lines(): void {
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.VariableConstantNameFound -- The exact Core configuration constant is required to exercise its enabled policy projection.
+		define( CoreSelfUpdatePolicy::CONFIGURATION, 'enabled' );
+		$cases = array(
+			array( 'rejected', 'candidate_rejected', 'candidate_admission_rejected', 'rejected', 'candidate_admission_rejected', false ),
+			array( 'failed', 'candidate_invalid', 'candidate_list_invalid', 'failed', 'candidate_list_invalid', false ),
+			array( 'succeeded', 'no_newer_candidate', 'candidate_not_newer', 'success', 'candidate_not_newer', true ),
+		);
+		$now   = 1000;
+		foreach ( $cases as list( $status, $reason, $validation_code, $expected_outcome, $expected_code, $records_success ) ) {
+			$GLOBALS['ran_booster_core_check_options'] = array();
+			$now                                      += 400;
+			$target                                    = $this->target( 1700000100, 1700001900 );
+			$check                                     = new CoreSelfUpdateCheck(
+				$target,
+				static fn (): bool => true,
+				'ran-booster/ran-booster.php',
+				'stable',
+				static function () use ( $status, $reason, $validation_code ): void {
+					self::fire_observation( $status, $reason, $validation_code );
+				},
+				static fn (): int => $now
+			);
+			self::assertSame(
+				array(
+					'outcome' => $expected_outcome,
+					'code'    => $expected_code,
+				),
+				$check->check()
+			);
+			[$payload, $report] = $this->projections( new CoreSelfUpdateStatus( fn (): CoreSelfUpdatePolicy => $this->enabled_policy(), $target, $check ) );
+			self::assertSame( $expected_outcome, $payload['core_self_update']['last_check_outcome'] );
+			self::assertSame( $expected_code, $payload['core_self_update']['last_check_code'] );
+			$update = json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['installation']['data']['update'];
+			self::assertSame( $expected_outcome, $update['last_check_outcome'] );
+			self::assertSame( $expected_code, $update['last_check_code'] );
+			self::assertSame( $records_success ? gmdate( 'c', $now ) : 'Unknown', $update['last_successful_check'] );
+		}
+	}
+
 	/** @return array{0:array<string,mixed>,1:string} */
 	private function projections( CoreSelfUpdateStatus $status ): array {
 		$facts   = new InstallationFacts( new ProviderRegistry(), $status );
@@ -235,7 +280,7 @@ final class CoreSelfUpdateProjectionCompositionTest extends TestCase {
 		}
 	}
 
-	private static function fire_observation( string $status, string $reason ): void {
+	private static function fire_observation( string $status, string $reason, ?string $candidate_validation_code = null ): void {
 		foreach ( $GLOBALS['ran_booster_core_check_actions']['ran_wp_release_updater_check_started_v1'] ?? array() as $callback ) {
 			$callback(
 				array(
@@ -251,9 +296,14 @@ final class CoreSelfUpdateProjectionCompositionTest extends TestCase {
 		foreach ( $GLOBALS['ran_booster_core_check_actions']['ran_wp_release_updater_check_completed_v1'] ?? array() as $callback ) {
 			$callback(
 				array(
-					'check_id' => str_repeat( 'a', 32 ),
-					'status'   => $status,
-					'reason'   => $reason,
+					'check_id'                  => str_repeat( 'a', 32 ),
+					'status'                    => $status,
+					'reason'                    => $reason,
+					'relationship'              => null,
+					'installed_version'         => '1.0.0-beta.41',
+					'candidate_version'         => null,
+					'offered_version'           => null,
+					'candidate_validation_code' => $candidate_validation_code,
 				)
 			);
 		}

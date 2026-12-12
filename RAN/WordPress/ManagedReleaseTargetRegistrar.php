@@ -1020,15 +1020,15 @@ final class ManagedReleaseTargetRegistrar {
 			return;
 		}
 		$expected = match ( $event['reason'] ) {
-			'update_available', 'newer_release_observed', 'no_candidates', 'no_newer_candidate' => 'succeeded',
-			'candidate_rejected', 'candidate_not_eligible' => 'rejected',
+			'update_available', 'newer_release_observed', 'no_candidates', 'no_newer_candidate', 'candidate_not_newer' => 'succeeded',
+			'candidate_rejected', 'candidate_not_eligible', 'candidate_admission_rejected' => 'rejected',
 			'policy_disabled', 'policy_forced_off', 'discovery_not_admitted' => 'skipped',
-			'unexpected_failure', 'runtime_busy', 'runtime_identity_invalid', 'filesystem_unavailable', 'offer_token_unavailable', 'release_list_failed', 'candidate_invalid', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed', 'repository_identity_changed', 'rate_limited' => 'failed',
+			'unexpected_failure', 'runtime_busy', 'runtime_identity_invalid', 'filesystem_unavailable', 'offer_token_unavailable', 'release_list_failed', 'candidate_list_invalid', 'candidate_invalid', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed', 'repository_identity_changed', 'rate_limited' => 'failed',
 			default => null,
 		};
 		if ( null === $expected || $event['status'] !== $expected
 			|| ! in_array( $event['relationship'], array( null, 'newer', 'same', 'older', 'invalid' ), true )
-			|| ! in_array( $event['candidate_validation_code'], array( null, 'release_list_failed', 'candidate_list_invalid', 'candidate_invalid', 'candidate_not_newer', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed', 'archive_identity_verified' ), true ) ) {
+			|| ! in_array( $event['candidate_validation_code'], array( null, 'release_list_failed', 'candidate_list_invalid', 'candidate_invalid', 'candidate_not_newer', 'candidate_admission_rejected', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed', 'archive_identity_verified' ), true ) ) {
 			return;
 		}
 		$facts = array();
@@ -1040,7 +1040,13 @@ final class ManagedReleaseTargetRegistrar {
 			$facts[ $field ] = $value;
 		}
 		// The stored row keeps the same qualified reason, so a later page reads what this request observed.
-		$reason                       = true === $rate_limited && in_array( $event['reason'], array( 'release_list_failed', 'candidate_inspection_failed' ), true ) ? 'rate_limited' : $event['reason'];
+		$reason = match ( true ) {
+			true === $rate_limited && in_array( $event['reason'], array( 'release_list_failed', 'candidate_inspection_failed' ), true ) => 'rate_limited',
+			'candidate_rejected' === $event['reason'] && 'candidate_admission_rejected' === $event['candidate_validation_code'] => 'candidate_admission_rejected',
+			'candidate_invalid' === $event['reason'] && 'candidate_list_invalid' === $event['candidate_validation_code'] => 'candidate_list_invalid',
+			'no_newer_candidate' === $event['reason'] && 'candidate_not_newer' === $event['candidate_validation_code'] => 'candidate_not_newer',
+			default => $event['reason'],
+		};
 		$this->check_outcomes[ $key ] = array(
 			'status' => $event['status'],
 			'reason' => $reason,

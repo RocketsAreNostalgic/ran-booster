@@ -30,6 +30,7 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
 use RAN\UpdaterSupport\V1\PackageDirectory;
+use RAN\UpdaterSupport\V1\TemporaryArchiveException;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Archive\ArchiveOffer;
@@ -49,6 +50,7 @@ use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
 use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentLockReleaseFailure;
 use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentLockStorageFailure;
 use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
+use RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RuntimeException;
 use Throwable;
@@ -101,6 +103,24 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 
 	/** Core follows one archive redirect and keeps no provider host list, so a longer chain is refused. */
 	private const ARCHIVE_REDIRECT_LIMIT = 1;
+
+	/** Fixed PreparedArchive cleanup failure messages until wp-branch-updater emits typed cleanup exceptions. */
+	private const PREPARED_ARCHIVE_CLEANUP_MESSAGES = array(
+		'Rejected archive could not be cleaned safely.',
+		'Rejected archive replacement could not be cleaned safely.',
+		'Cannot safely remove archive.',
+	);
+
+	/** Fixed PreparedArchive staging-directory and temp-file creation failure messages. */
+	private const PREPARED_ARCHIVE_TEMP_FILE_MESSAGES = array(
+		'Archive directory is unsafe.',
+		'Cannot create private archive directory.',
+		'Archive directory ownership is invalid.',
+		'Archive directory is not private.',
+		'Archive directory is not writable.',
+		'Cannot create private archive file.',
+		'Private archive identity is invalid.',
+	);
 
 	private ?ProviderPreparedArchive $provider_archive = null;
 	private ?string $mutation_lock_token               = null;
@@ -437,7 +457,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		} catch ( Throwable $failure ) {
 			$outcome   = self::archive_failure_outcome( $failure );
 			$previous  = $failure->getPrevious();
-			$displaced = null !== $previous
+			$displaced = DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED === $outcome && null !== $previous
 				? ( $previous instanceof AdmittedBranchStageFailure ? $previous->outcome_code : self::archive_failure_outcome( $previous ) )
 				: $outcome;
 			$cleanup_provider_archive( $displaced );
@@ -450,16 +470,44 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			if ( DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED === $outcome ) {
 				$record_displacement( $displaced );
 			}
-			self::stage_outcome( $outcome );
+			$reason = DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED === $outcome ? null : ReasonedFailure::find( $failure )?->reason;
+			self::stage_outcome( $outcome, $reason );
 		}
 	}
 
-	/** Map the updater validator's numeric cause to its reserved outcome; anything else stays generic. */
+	/** Map typed archive/validator exceptions and PreparedArchive's closed staging/cleanup failures to reserved outcomes. */
 	private static function archive_failure_outcome( Throwable $failure ): string {
-		if ( null !== $failure->getPrevious() ) {
+		if ( $failure instanceof TemporaryArchiveException ) {
+			return match ( $failure->reason() ) {
+				'allocation_failed'     => DeploymentOutcome::CODE_ARCHIVE_TEMPORARY_FILE_FAILED,
+				'cleanup_failed'        => DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED,
+				'archive_size_exceeded' => DeploymentOutcome::CODE_ARCHIVE_COMPRESSED_TOO_LARGE,
+				default                 => DeploymentOutcome::CODE_ARCHIVE_INTEGRITY_FAILED,
+			};
+		}
+		if ( $failure instanceof ReasonedFailure ) {
+			if ( FailureReason::CLEANUP_ALSO_FAILED->value === $failure->reason ) {
+				return DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED;
+			}
+			if ( FailureReason::ARCHIVE_PREPARE_FAILED->value === $failure->reason ) {
+				return DeploymentOutcome::CODE_ARCHIVE_TEMPORARY_FILE_FAILED;
+			}
+			return self::VALIDATOR_OUTCOMES[ $failure->getCode() ] ?? DeploymentOutcome::CODE_ARCHIVE_INTEGRITY_FAILED;
+		}
+		if ( ! $failure instanceof RuntimeException ) {
+			return DeploymentOutcome::CODE_ARCHIVE_INTEGRITY_FAILED;
+		}
+		if ( isset( self::VALIDATOR_OUTCOMES[ $failure->getCode() ] ) ) {
+			return self::VALIDATOR_OUTCOMES[ $failure->getCode() ];
+		}
+		$message = $failure->getMessage();
+		if ( in_array( $message, self::PREPARED_ARCHIVE_CLEANUP_MESSAGES, true ) ) {
 			return DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED;
 		}
-		return $failure instanceof RuntimeException ? ( self::VALIDATOR_OUTCOMES[ $failure->getCode() ] ?? DeploymentOutcome::CODE_ARCHIVE_INTEGRITY_FAILED ) : DeploymentOutcome::CODE_ARCHIVE_INTEGRITY_FAILED;
+		if ( in_array( $message, self::PREPARED_ARCHIVE_TEMP_FILE_MESSAGES, true ) ) {
+			return DeploymentOutcome::CODE_ARCHIVE_TEMPORARY_FILE_FAILED;
+		}
+		return DeploymentOutcome::CODE_ARCHIVE_INTEGRITY_FAILED;
 	}
 
 	public function verify_current_head(): void {
@@ -854,6 +902,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 							$log_context + array(
 								'step'        => 'prepare_archive',
 								'event'       => 'archive_redirect_limit',
+								'reason'      => 'redirect_blocked',
 								'http_status' => (string) $status,
 							)
 						);
@@ -872,6 +921,14 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 				}
 
 				if ( is_wp_error( $response ) ) {
+					BoosterLogger::log_wp_http_error(
+						'branch archive download failed',
+						$response,
+						$log_context + array(
+							'step'         => 'prepare_archive',
+							'outcome_code' => DeploymentOutcome::CODE_ARCHIVE_DOWNLOAD_FAILED,
+						)
+					);
 					self::stage_outcome( DeploymentOutcome::CODE_ARCHIVE_DOWNLOAD_FAILED );
 				}
 				$status             = (int) wp_remote_retrieve_response_code( $response );
@@ -881,6 +938,13 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 				if ( 403 === $status && ( array() !== $retry_after_values || 0 === self::bounded_header_int( $remaining_values, 0, 0 ) ) ) {
 					self::fail_archive_rate_limit( $status, $response, $retry_after_values, $log_context, $fail_provider );
 				}
+				$fail_http = static function ( int $http_status, ?string $outcome_override = null ) use ( $log_context ): never {
+					$http_failure = new RuntimeException( '', $http_status );
+					if ( ! in_array( $http_status, array( 301, 302, 303, 307, 308 ), true ) ) {
+						BoosterLogger::log_provider_failure( 'branch archive download failed', $http_failure, $log_context + array( 'step' => 'prepare_archive' ) );
+					}
+					self::stage_outcome( $outcome_override ?? DeploymentOutcome::from_provider_failure( $http_failure )->get_code() );
+				};
 				if ( 429 === $status || in_array( $status, array( 502, 503, 504 ), true ) ) {
 					$short_retry = self::bounded_header_int( $retry_after_values, self::RETRY_AFTER_CAP, 0 );
 					// One retry, only after a numeric Retry-After no longer than the cap; any other answer is not waited for.
@@ -890,7 +954,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 							if ( 429 === $status ) {
 								self::fail_archive_rate_limit( $status, $response, $retry_after_values, $log_context, $fail_provider );
 							}
-							self::stage_outcome( $retry_outcome );
+							$fail_http( $status, $retry_outcome );
 						}
 						sleep( $short_retry );
 						continue;
@@ -898,10 +962,10 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 					if ( 429 === $status ) {
 						self::fail_archive_rate_limit( $status, $response, $retry_after_values, $log_context, $fail_provider );
 					}
-					self::stage_outcome( DeploymentOutcome::from_provider_failure( new RuntimeException( '', $status ) )->get_code() );
+					$fail_http( $status );
 				}
 				if ( $status < 200 || $status >= 300 ) {
-					self::stage_outcome( DeploymentOutcome::from_provider_failure( new RuntimeException( '', $status ) )->get_code() );
+					$fail_http( $status );
 				}
 				// The size limit truncates a longer response silently, so a file past the limit is over-size, not corrupt.
 				clearstatcache( true, $destination );
@@ -1155,9 +1219,9 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		return false !== $canonical && is_dir( $canonical ) && is_writable( $canonical ) ? $canonical : null;
 	}
 
-	private static function stage_outcome( string $code ): never {
+	private static function stage_outcome( string $code, ?string $reason = null ): never {
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed failure text preserves durable failure mapping; it is not output.
-		throw new AdmittedBranchStageFailure( $code );
+		throw new AdmittedBranchStageFailure( $code, $reason );
 	}
 
 	private function existing_management_matches_install_target(): bool {

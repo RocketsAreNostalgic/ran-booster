@@ -1,4 +1,9 @@
 <?php
+/**
+ * Bounded, short-lived capture storage for already-sanitized Booster log lines.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -209,8 +214,8 @@ final class TemporaryDebugCapture {
 			$this->delete_verified_capture();
 		}
 		if ( $has_lock ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up any leftover legacy lock file after checking it is not a symbolic link.
-			if ( ! unlink( $legacy_lock ) ) {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up any leftover legacy lock file after checking it is not a symbolic link without emitting a path-bearing warning.
+			if ( ! @unlink( $legacy_lock ) ) {
 				throw new RuntimeException( 'Could not delete the Booster debug capture lock safely.' );
 			}
 			clearstatcache( true, $legacy_lock );
@@ -382,7 +387,6 @@ final class TemporaryDebugCapture {
 			throw new RuntimeException( 'Refusing to access an invalid Booster debug capture.' );
 		}
 
-		$tolerate_enoent = null !== $on_vanished;
 		for ( $attempt = 0; $attempt <= $vanished_retries; ++$attempt ) {
 			clearstatcache( true, $path );
 			if ( is_link( $path ) ) {
@@ -390,7 +394,7 @@ final class TemporaryDebugCapture {
 			}
 
 			$enoent = false;
-			$handle = $this->open_capture_handle( $path, $mode, $tolerate_enoent, $fallback_read_only, $enoent );
+			$handle = $this->open_capture_handle( $path, $mode, $fallback_read_only, $enoent );
 			if ( false === $handle ) {
 				if ( $enoent && null !== $on_vanished ) {
 					if ( $attempt < $vanished_retries && $this->capture_exists() ) {
@@ -429,47 +433,39 @@ final class TemporaryDebugCapture {
 	}
 
 	/**
-	 * Open the capture file directly while distinguishing ENOENT races from
-	 * permission/path errors so non-ENOENT warnings still propagate.
+	 * Open the capture file directly while detecting ENOENT races and suppressing
+	 * path-bearing fopen warnings before callers convert failures to path-free outcomes.
 	 *
 	 * @return resource|false
 	 */
 	private function open_capture_handle(
 		string $path,
 		string $mode,
-		bool $tolerate_enoent,
 		bool $fallback_read_only,
 		bool &$enoent
 	) {
-		$enoent = false;
-		if ( ! $tolerate_enoent && ! $fallback_read_only ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open the capture file directly for flock serialization.
-			return fopen( $path, $mode );
-		}
-
-		$handle = $this->fopen_detecting_enoent( $path, $mode, $fallback_read_only, $enoent );
+		$handle = $this->fopen_detecting_enoent( $path, $mode, $enoent );
 		if ( false !== $handle || $enoent || ! $fallback_read_only ) {
 			return $handle;
 		}
 
-		return $this->fopen_detecting_enoent( $path, 'rb', false, $enoent );
+		return $this->fopen_detecting_enoent( $path, 'rb', $enoent );
 	}
 
 	/**
 	 * @return resource|false
 	 */
-	private function fopen_detecting_enoent( string $path, string $mode, bool $suppress_all_warnings, bool &$enoent ) {
+	private function fopen_detecting_enoent( string $path, string $mode, bool &$enoent ) {
 		$enoent   = false;
 		$previous = null;
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Suppress ENOENT (and speculative r+b fallback) warnings while forwarding real errors to any existing handler.
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Detect ENOENT races and suppress path-bearing fopen warnings before callers handle failure without leaking filesystem paths.
 		$previous = set_error_handler(
-			static function ( int $severity, string $message, string $file = '', int $line = 0 ) use ( $suppress_all_warnings, &$enoent, &$previous ): bool {
-				if ( E_WARNING === $severity && ( str_contains( $message, 'No such file or directory' ) || str_contains( $message, 'cannot find the file' ) ) ) {
-					$enoent = true;
+			static function ( int $severity, string $message, string $file = '', int $line = 0 ) use ( &$enoent, &$previous ): bool {
+				if ( E_WARNING === $severity ) {
+					if ( str_contains( $message, 'No such file or directory' ) || str_contains( $message, 'cannot find the file' ) ) {
+						$enoent = true;
+					}
 
-					return true;
-				}
-				if ( $suppress_all_warnings && E_WARNING === $severity ) {
 					return true;
 				}
 				if ( is_callable( $previous ) ) {
@@ -698,18 +694,20 @@ final class TemporaryDebugCapture {
 			throw new RuntimeException( 'The Booster debug capture metadata exceeds its size limit.' );
 		}
 
-		if ( ! rewind( $handle ) || ! ftruncate( $handle, 0 ) ) {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Convert low-level stream write failures into a path-free RuntimeException without emitting warnings.
+		if ( ! @rewind( $handle ) || ! @ftruncate( $handle, 0 ) ) {
 			throw new RuntimeException( 'Could not write the Booster debug capture.' );
 		}
 		for ( $offset = 0; $offset < $size; ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write through the exclusively locked capture handle.
-			$written = fwrite( $handle, substr( $contents, $offset ) );
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write through the exclusively locked capture handle without emitting warnings on stream write failure.
+			$written = @fwrite( $handle, substr( $contents, $offset ) );
 			if ( false === $written || 0 === $written ) {
 				throw new RuntimeException( 'Could not write the Booster debug capture.' );
 			}
 			$offset += $written;
 		}
-		if ( ! fflush( $handle ) ) {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Convert flush failures into a path-free RuntimeException without emitting warnings.
+		if ( ! @fflush( $handle ) ) {
 			throw new RuntimeException( 'Could not write the Booster debug capture.' );
 		}
 	}
@@ -775,8 +773,8 @@ final class TemporaryDebugCapture {
 			throw new RuntimeException( 'The Booster debug capture location is not available.' );
 		}
 
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only the verified non-symlink local capture file.
-		if ( is_link( $path ) || ! unlink( $path ) ) {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only the verified non-symlink local capture file without leaking its path in a PHP warning.
+		if ( is_link( $path ) || ! @unlink( $path ) ) {
 			throw new RuntimeException( 'Could not delete the Booster debug capture.' );
 		}
 		clearstatcache( true, $path );

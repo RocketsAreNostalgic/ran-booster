@@ -14,12 +14,14 @@ use RAN\Deployment\PackageMutationGuard;
 use RAN\Deployment\PreparedArtifact;
 use RAN\Logging\BoosterLogger;
 use RAN\PackageArtifactLimit;
+use RAN\RepositoryProvider\ProviderFailure;
 use RAN\UpdaterSupport\V1\ArchiveSafety;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\UpdaterSupport\V1\PluginFileIdentifier;
 use RAN\UpdaterSupport\V1\TemporaryArchive;
 use RAN\UpdaterSupport\V1\TemporaryArchiveException;
 use RAN\UpdaterSupport\V1\WordPressHeaders;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\WordPressUpdaterLock;
 use RuntimeException;
@@ -42,12 +44,18 @@ final class ExtensionInstaller {
 
 	/** Return a closed result vocabulary; never expose paths or remote errors. */
 	public function install( string $id ): string {
-		$extension = null;
-		$attempted = false;
-		$result    = 'failed';
+		$extension       = null;
+		$attempted       = false;
+		$result          = 'failed';
+		$caught          = null;
+		$failure_context = array();
 		try {
 			$extension = $this->find( $id );
 			if ( null === $extension ) {
+				$failure_context = array(
+					'step'  => 'catalogue',
+					'event' => 'extension_unavailable',
+				);
 				throw new RuntimeException( 'Selected extension unavailable.' );
 			}
 			if ( ! $extension['compatible'] ) {
@@ -56,16 +64,22 @@ final class ExtensionInstaller {
 			if ( 'Not installed' !== $extension['state'] ) {
 				return 'already_installed';
 			}
+			$failure_context = array( 'step' => 'preflight' );
 			PackageMutationGuard::assert_filesystem_mutation_allowed();
-			$maximum_bytes = PackageArtifactLimit::resolve();
-			$result        = TemporaryArchive::with_archive(
+			$failure_context = array();
+			$maximum_bytes   = PackageArtifactLimit::resolve();
+			$result          = TemporaryArchive::with_archive(
 				static fn (): string => wp_tempnam( 'ran-extension-' ),
-				function ( string $path, int $limit ) use ( $extension ): void {
-					$this->download( $extension, $path, $limit );
+				function ( string $path, int $limit ) use ( $extension, &$failure_context ): void {
+					$this->download( $extension, $path, $limit, $failure_context );
 				},
-				function ( string $path, string $digest ) use ( $id, $extension, $maximum_bytes, &$attempted ): string {
+				function ( string $path, string $digest ) use ( $id, $extension, $maximum_bytes, &$attempted, &$failure_context ): string {
 					$identity = PreparedArtifact::regular_file_identity( $path );
 					if ( null === $identity ) {
+						$failure_context = array(
+							'step'  => 'temporary_archive',
+							'event' => 'invalid_artifact_identity',
+						);
 						throw new RuntimeException( 'Invalid temporary artifact.' );
 					}
 					$artifact = new PreparedArtifact(
@@ -80,9 +94,11 @@ final class ExtensionInstaller {
 						$identity['links']
 					);
 					$artifact->assert_unchanged();
+					$failure_context = array( 'step' => 'validate_archive' );
 					$this->validate_archive( $path, $extension, $maximum_bytes );
+					$failure_context = array();
 					return $this->lock->run(
-						function () use ( $id, $extension, $artifact, &$attempted ): string {
+						function () use ( $id, $extension, $artifact, &$attempted, &$failure_context ): string {
 							$current = $this->find( $id );
 							if ( null === $current || ! $current['compatible'] ) {
 								return 'incompatible';
@@ -92,6 +108,10 @@ final class ExtensionInstaller {
 							}
 							foreach ( array( 'id', 'plugin', 'release_version', 'asset_url', 'asset_sha256' ) as $key ) {
 								if ( $current[ $key ] !== $extension[ $key ] ) {
+									$failure_context = array(
+										'step'  => 'verify_catalogue',
+										'event' => 'catalogue_changed',
+									);
 									return 'failed';
 								}
 							}
@@ -101,18 +121,31 @@ final class ExtensionInstaller {
 							if ( file_exists( $destination ) || is_link( $destination ) ) {
 								return 'already_installed';
 							}
+							$failure_context = array( 'step' => 'preflight' );
 							PackageMutationGuard::assert_filesystem_mutation_allowed();
+							$failure_context = array( 'step' => 'execute' );
 							$artifact->assert_unchanged();
 							$attempted = true;
 							$execution = $this->executor->install_plugin( $artifact, $slug, null );
 							if ( ! $execution->is_successful() ) {
+								$detail          = ProviderFailure::normalize_source_code( $execution->get_detail() );
+								$failure_context = array(
+									'step'          => 'execute',
+									'branch_reason' => FailureReason::for_core( $execution->get_failure() )->value,
+								) + ( null !== $detail ? array( 'source_code' => $detail ) : array() );
 								return 'uncertain';
 							}
+							$failure_context = array( 'step' => 'verify_installed' );
 							wp_clean_plugins_cache( true );
 							$installed = get_plugins();
 							if ( ! isset( $installed[ $extension['plugin'] ] ) || ( $installed[ $extension['plugin'] ]['Version'] ?? null ) !== $extension['release_version'] || is_plugin_active( $extension['plugin'] ) ) {
+								$failure_context = array(
+									'step'  => 'verify_installed',
+									'event' => 'postcondition_mismatch',
+								);
 								return 'uncertain';
 							}
+							$failure_context = array();
 							return 'installed';
 						},
 						owner_operation: 'extension_install'
@@ -122,21 +155,30 @@ final class ExtensionInstaller {
 				$extension['asset_sha256']
 			);
 		} catch ( Throwable $failure ) {
+			$caught = $failure;
+			if ( $failure instanceof TemporaryArchiveException ) {
+				$failure_context = array(
+					'step'  => 'temporary_archive',
+					'event' => $failure->reason(),
+				) + $failure_context;
+			}
 			$uncertain_archive = $failure instanceof TemporaryArchiveException
 				&& in_array( $failure->reason(), array( 'cleanup_failed', 'archive_identity_changed' ), true );
 			$result            = $attempted || $uncertain_archive ? 'uncertain' : 'failed';
 		}
 		if ( in_array( $result, array( 'failed', 'uncertain' ), true ) ) {
-			BoosterLogger::log(
-				'Extension install failed.',
-				array_filter(
-					array(
-						'operation'    => 'extension_install',
-						'outcome_code' => $result,
-						'package_slug' => $extension['id'] ?? null,
-					)
+			$log_context = array_filter(
+				array(
+					'operation'    => 'extension_install',
+					'outcome_code' => $result,
+					'package_slug' => $extension['id'] ?? null,
 				)
-			);
+			) + $failure_context;
+			if ( null !== $caught ) {
+				BoosterLogger::log_exception( 'Extension install failed.', $caught, $log_context );
+			} else {
+				BoosterLogger::log( 'Extension install failed.', $log_context );
+			}
 		}
 		return $result;
 	}
@@ -160,8 +202,12 @@ final class ExtensionInstaller {
 		return null;
 	}
 
-	/** @param array{id: string, plugin: string, release_version: string, asset_url: string, asset_sha256: string, compatible: bool, state: string} $extension */
-	private function download( array $extension, string $path, int $maximum_bytes ): void {
+	/**
+	 * @param array{id: string, plugin: string, release_version: string, asset_url: string, asset_sha256: string, compatible: bool, state: string} $extension
+	 * @param array<string, mixed>                                                                                                              $failure_context
+	 */
+	private function download( array $extension, string $path, int $maximum_bytes, array &$failure_context ): void {
+		$failure_context = array( 'step' => 'download' );
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort tighten temporary file permissions without rejecting ACL/setgid/Windows hosts.
 		@chmod( $path, 0600 );
 		$response = wp_safe_remote_get(
@@ -174,9 +220,20 @@ final class ExtensionInstaller {
 				'limit_response_size' => $maximum_bytes + 1,
 			)
 		);
-		if ( is_wp_error( $response ) || 200 !== wp_remote_retrieve_response_code( $response ) ) {
+		if ( is_wp_error( $response ) ) {
+			$failure_context = array( 'step' => 'download' ) + BoosterLogger::wp_http_error_context( $response );
 			throw new RuntimeException( 'Selected release could not be verified.' );
 		}
+		$status = (int) wp_remote_retrieve_response_code( $response );
+		if ( 200 !== $status ) {
+			$http_failure     = new RuntimeException( 'Selected release could not be verified.', $status );
+			$provider_failure = ProviderFailure::from_throwable( $http_failure );
+			$failure_context  = array( 'step' => 'download' )
+				+ ( $status >= 100 && $status <= 599 ? array( 'http_status' => $status ) : array() )
+				+ ( null !== $provider_failure ? array( 'reason' => $provider_failure->reason ) : array() );
+			throw $http_failure;
+		}
+		$failure_context = array();
 	}
 
 	/** @param array{id: string, plugin: string, release_version: string, asset_url: string, asset_sha256: string, compatible: bool, state: string} $extension */
@@ -192,8 +249,9 @@ final class ExtensionInstaller {
 			$total_size = 0;
 			$entries    = array();
 			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Native ZipArchive property.
-			if ( null !== ArchiveSafety::entry_count_failure( $zip->numFiles ) ) {
-				throw new RuntimeException( 'Too many release archive entries.' );
+			$count_failure = ArchiveSafety::entry_count_failure( $zip->numFiles );
+			if ( null !== $count_failure ) {
+				throw new RuntimeException( 'archive_empty' === $count_failure ? 'Release archive is empty.' : 'Too many release archive entries.' );
 			}
 			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Native ZipArchive property.
 			for ( $i = 0; $i < $zip->numFiles; ++$i ) {

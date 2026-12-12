@@ -1187,10 +1187,11 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 					'status' => $status,
 					'reason' => $reason,
 				),
-				in_array( $reason, array( 'update_available', 'no_newer_candidate', 'no_candidates' ), true ) && ( $observed['reason'] ?? null ) === $reason => array(
-					'status' => 'succeeded',
-					'reason' => $reason,
-				),
+				in_array( $reason, array( 'update_available', 'no_newer_candidate', 'no_candidates' ), true )
+					&& ( ( $observed['reason'] ?? null ) === $reason || ( 'no_newer_candidate' === $reason && 'candidate_not_newer' === ( $observed['reason'] ?? null ) ) ) => array(
+						'status' => 'succeeded',
+						'reason' => $reason,
+					),
 				default => array(
 					'status' => 'skipped',
 					'reason' => 'check_not_observed',
@@ -1243,7 +1244,9 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		// A claimed result counts only when the observation the updater emitted says the same.
 		$observed = $this->registrar->check_outcome( $type, $identifier );
 		$claimed  = 'succeeded' === $status && in_array( $reason, array( 'newer_release_observed', 'no_newer_candidate', 'no_candidates' ), true );
-		if ( $claimed && ( null === $observed || $observed['status'] !== $status || $observed['reason'] !== $reason ) ) {
+		$matched  = null !== $observed && $observed['status'] === $status
+			&& ( $observed['reason'] === $reason || ( 'no_newer_candidate' === $reason && 'candidate_not_newer' === $observed['reason'] ) );
+		if ( $claimed && ! $matched ) {
 			$status = 'skipped';
 			$reason = 'check_not_observed';
 		}

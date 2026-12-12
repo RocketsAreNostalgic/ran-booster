@@ -185,6 +185,87 @@ the value in Settings. The old saved key remains inert; existing queued branch
 operations retain their admitted byte snapshots. Newly admitted work uses the
 new constant, saved value, or 50 MiB default, in that order.
 
+## Credential storage security model and lifecycle
+
+### Local deletion, replacement, and provider revocation
+
+Deleting or replacing a credential removes the previous value from Booster's
+live encrypted store on this site only. **Revoking the token at the Git provider
+is the actual revocation control.** Copies retained in filesystem or database
+backups, Transporter Blueprints, or external password managers are not
+invalidated locally, and full-site backups restore the database and files
+together.
+
+Replacing a provider token is distinct from rotating the local store's
+encryption key. Replacing a token updates the credential record in place,
+preserves the profile ID and package associations, and issues a new material
+tag. A retired or past-self-destruct credential value can never silently become
+active again: reads withhold expired records, and saving without a fresh
+replacement secret refuses to retain secret material from a record past its
+self-destruct date. Booster does not rotate the database-held site encryption
+key on credential deletion or maintain an envelope rollback counter.
+
+Booster writes the encrypted store via exclusive POSIX locking, atomic
+same-directory replacement, and post-write read-back authentication. If a
+retirement or replacement write is interrupted before replacement completes, the
+live file remains unchanged; if verification fails after replacement, Booster
+attempts to restore the prior authenticated ciphertext and otherwise fails
+closed as unavailable. If a restore reintroduces an unmatching file or database
+key, authenticated decryption fails closed; if a full backup restores an earlier
+matching file-and-key pair, Booster cannot detect that rollback locally, which
+is why revoking retired tokens at the Git provider remains mandatory.
+
+### Crash temporary files and automatic storage directories
+
+Stale `.ran-booster-<24-hex>` temporary files left behind by crashed writes are
+swept automatically under the exclusive POSIX lock during store write and
+maintenance operations. Sweeping only removes regular, single-link, PHP-owned
+files matching the exact 24-hex temporary name and safe non-executable,
+non-group/world-writable modes (`0600`, or pre-`chmod` crash modes under
+standard umasks); fresh files, symlinks, hard links, unexpected modes, and
+unrelated files are never touched. Verified `.ran-booster-<24-hex>` temporary
+files of any age are also swept under the active leaf's exclusive POSIX lock on
+uninstall.
+
+After automatic recovery retargets `wp-config.php` (while the next request
+still verifies the adopted configuration), Booster acquires the vacated
+automatic leaf's own exclusive POSIX lock, re-confirms its directory identity
+and that no ciphertext is present, sweeps its verified crash temporary files,
+removes its lock, and removes the vacated leaf directory when empty (preserving
+any unrelated files).
+
+On uninstall of a site using Booster-created automatic `.ran-booster/` storage,
+Booster acquires the active leaf's exclusive POSIX lock, removes only this
+site's active storage set (ciphertext, database key, verified crash temporary
+files, and lock), removes the empty active leaf directory, and — when no other
+sibling directories or custom files remain — removes Booster's unmodified deny
+stubs (`.htaccess`, `index.php`) and the empty `.ran-booster` directory.
+Sibling directories under `.ran-booster/` (including stores from other sites or
+staging clones that may share a database key) are never scanned or deleted on
+uninstall and remain intact alongside the `.ran-booster` root and its deny
+stubs. If ciphertext removal fails during uninstall, Booster stops immediately
+and preserves the lock file, database encryption key, and `wp-config.php`
+storage configuration so the operator can resolve the filesystem error and
+retry uninstall cleanly. Operator-configured custom directories
+(`RAN_BOOSTER_ENCRYPTED_SECRETS_DIR`) and non-Booster parent directories are
+never removed or modified beyond Booster's own managed files.
+
+### Automatic sidecar placement boundaries
+
+Automatic placement checks ancestor directories above the site root for
+symlinks, world-writable (`0002`) permissions, and PHP-accessible
+group-writable (`0020`) permissions. Booster assumes parent directories above
+the site root are host-controlled rather than owned by untrusted local tenants.
+
+Automatic placement supports standard hosting layouts where `DOCUMENT_ROOT` and
+`ABSPATH` identify the served root, and refuses placement inside ancestors
+matching the seven standard public webroot basenames (`public_html`, `htdocs`,
+`www`, `httpdocs`, `public`, `web`, `html`), version-control working copies, or
+operating-system temporary directories. Operators hosting WordPress inside a
+subdirectory of a custom-named nested virtual host must configure
+`RAN_BOOSTER_ENCRYPTED_SECRETS_DIR` explicitly to a verified private directory
+outside every served web root.
+
 ## Signing-secret limit
 
 Each Git provider stores at most 16 signing secrets by default. Webhook

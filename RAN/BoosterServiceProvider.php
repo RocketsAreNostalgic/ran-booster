@@ -1,4 +1,9 @@
 <?php
+/**
+ * Core container bindings and service wiring for RAN Booster.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -607,10 +612,21 @@ final class BoosterServiceProvider {
 					if ( null === $package ) {
 						return null;
 					}
-					$provider      = (string) ( $package->get_provider_code() ?? '' );
-					$credential_id = trim( $package->get_credential_id() );
-					if ( '' === $credential_id && '' !== $provider && ! $package->is_private() ) {
-						$credential_id = $container->make( PublicRepositoryLookupProfileStore::class )->get( $provider ) ?? '';
+					$provider = (string) ( $package->get_provider_code() ?? '' );
+					$assigned = trim( $package->get_credential_id() );
+					if ( $package->is_private() || '' === $provider ) {
+						$credential_id = '' !== $assigned ? $assigned : null;
+					} else {
+						$default_lookup = trim( (string) ( $container->make( PublicRepositoryLookupProfileStore::class )->get( $provider ) ?? '' ) );
+						// Switch-to-Branch preview can try both a public repo's assigned credential and
+						// a distinct provider default lookup profile, so fall back to the general tab when uncertain.
+						$credential_id = match ( true ) {
+							'' === $assigned && '' === $default_lookup => null,
+							'' === $assigned                           => $default_lookup,
+							'' === $default_lookup                     => $assigned,
+							$assigned === $default_lookup              => $assigned,
+							default                                    => null,
+						};
 					}
 
 					return array(

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Core package-mutation, branch tools, and signed-feedback admin controller.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 

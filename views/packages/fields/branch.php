@@ -1,8 +1,11 @@
 <?php // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Included view bindings are supplied by the caller; declarations and hooks still require prefixes.
 
 /**
+ * Branch field, lookup/list picker, and branch-switch confirmation controls.
+ *
  * Inherited from the including package template.
  *
+ * @package RAN\Booster
  * @var string $branch_value
  * @var array<string, string>|null $package_field_errors
  * @var bool|null $package_field_errors_taken
@@ -97,6 +100,10 @@ $branch_lookup_status_message = in_array( $branch_field_mode, array( 'lookup', '
 	? trim( $branch_field_data['message'] )
 	: '';
 $branch_lookup_status_error   = 'lookup' === $branch_field_mode && ! $branch_field_ok;
+$branch_lookup_status_html    = \RAN\Admin\ProviderTabLinks::message_with_credential_link_html(
+	$branch_lookup_status_message,
+	$branch_lookup_status_error ? ( $branch_field_data['credential_link'] ?? null ) : null
+);
 $branch_list_open             = 'list' === $branch_field_mode;
 $branch_list_filter           = $branch_list_open && is_string( $branch_field_result['filter'] ?? null )
 	? trim( $branch_field_result['filter'] )
@@ -127,9 +134,17 @@ if ( $branch_list_open && $branch_field_ok && '' === $branch_list_message ) {
 		$branch_list_message = __( 'No listed branches match your filter. Type a branch name directly if needed.', 'ran-booster' );
 	}
 }
+$branch_list_status_html     = \RAN\Admin\ProviderTabLinks::message_with_credential_link_html(
+	$branch_list_message,
+	$branch_list_open && ! $branch_field_ok ? ( $branch_field_data['credential_link'] ?? null ) : null
+);
 $branch_switch_error_message = 'switch_error' === $branch_field_mode && is_string( $branch_field_data['message'] ?? null )
 	? trim( $branch_field_data['message'] )
 	: '';
+$branch_switch_error_html    = \RAN\Admin\ProviderTabLinks::message_with_credential_link_html(
+	$branch_switch_error_message,
+	'switch_error' === $branch_field_mode && ! $branch_field_ok ? ( $branch_field_data['credential_link'] ?? null ) : null
+);
 $branch_switch_confirm_open  = $show_branch_change_preview && 'switch_confirm' === $branch_field_mode && $branch_field_ok;
 $branch_error_context        = isset( $package_source_mode ) && 'edit' === $package_source_mode ? 'edit' : 'create';
 $branch_error                = ! $branch_read_only
@@ -168,7 +183,7 @@ $branch_autofocus            = $has_branch_error
 		<?php } ?>
 		<p id="ran-booster-repository-branch-help" class="description"><?php esc_html_e( 'Leave empty to use the repository\'s default branch.', 'ran-booster' ); ?></p>
 		<?php if ( ! $branch_read_only ) { ?>
-			<p class="ran-booster-branch-lookup__status<?php echo '' !== $branch_lookup_status_message ? ( $branch_lookup_status_error ? ' is-error' : ' is-ok' ) : ''; ?>" role="status" aria-live="polite" data-ran-booster-branch-lookup-status<?php echo '' === $branch_lookup_status_message ? ' hidden' : ''; ?>><?php echo esc_html( $branch_lookup_status_message ); ?></p>
+			<p class="ran-booster-branch-lookup__status<?php echo '' !== $branch_lookup_status_message ? ( $branch_lookup_status_error ? ' is-error' : ' is-ok' ) : ''; ?>" role="status" aria-live="polite" data-ran-booster-branch-lookup-status<?php echo '' === $branch_lookup_status_message ? ' hidden' : ''; ?>><?php echo $branch_lookup_status_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- ProviderTabLinks::message_with_credential_link_html() escapes text and closed http(s) URL. ?></p>
 			<?php if ( $branch_list_render_controls ) { ?>
 				<div class="ran-booster-repository-picker ran-booster-branch-picker" data-ran-booster-branch-picker-panel<?php echo $branch_list_open ? '' : ' hidden'; ?>>
 					<div class="ran-booster-repository-picker__toolbar ran-booster-branch-picker__toolbar">
@@ -177,7 +192,7 @@ $branch_autofocus            = $has_branch_error
 						<button type="submit" name="ran_booster[branch_list]" value="1" formnovalidate class="hide-if-js <?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"<?php echo $branch_form_attr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped attribute string built above. ?>><?php esc_html_e( 'Filter', 'ran-booster' ); ?></button>
 						<button type="button" class="hide-if-no-js <?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'minimal', false, false ) ); ?> ran-booster-branch-picker__close" data-ran-booster-branch-picker-close><?php esc_html_e( 'Close', 'ran-booster' ); ?></button>
 					</div>
-					<div class="ran-booster-repository-picker__status ran-booster-branch-picker__status<?php echo $branch_list_open && ! $branch_field_ok ? ' is-error' : ''; ?>" role="status" aria-live="polite" data-ran-booster-branch-picker-status<?php echo '' === $branch_list_message ? ' hidden' : ''; ?>><?php echo esc_html( $branch_list_message ); ?></div>
+					<div class="ran-booster-repository-picker__status ran-booster-branch-picker__status<?php echo $branch_list_open && ! $branch_field_ok ? ' is-error' : ''; ?>" role="status" aria-live="polite" data-ran-booster-branch-picker-status<?php echo '' === $branch_list_message ? ' hidden' : ''; ?>><?php echo $branch_list_status_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- ProviderTabLinks::message_with_credential_link_html() escapes text and closed http(s) URL. ?></div>
 					<ul class="ran-booster-repository-picker__list ran-booster-branch-picker__list" data-ran-booster-branch-picker-list<?php echo array() === $branch_list_items ? ' hidden' : ''; ?>>
 						<?php foreach ( $branch_list_items as $branch_list_item ) { ?>
 							<?php $is_default_branch = '' !== $branch_list_default && hash_equals( $branch_list_default, $branch_list_item ); ?>
@@ -208,7 +223,7 @@ $branch_autofocus            = $has_branch_error
 			</div>
 			<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" role="alert" data-ran-booster-branch-switch-error data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"<?php echo '' === $branch_switch_error_message ? ' hidden' : ''; ?>>
 				<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-					<p data-ran-booster-branch-switch-error-message><?php echo esc_html( $branch_switch_error_message ); ?></p>
+					<p data-ran-booster-branch-switch-error-message><?php echo $branch_switch_error_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- ProviderTabLinks::message_with_credential_link_html() escapes text and closed http(s) URL. ?></p>
 				</div>
 				<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?>
 			</div>

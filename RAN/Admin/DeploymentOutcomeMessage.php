@@ -1,4 +1,9 @@
 <?php
+/**
+ * Administrator-facing copy and closed HTML link formatter for deployment outcomes.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -392,7 +397,7 @@ final class DeploymentOutcomeMessage {
 	/**
 	 * The same copy as for_code() as escaped HTML, linking Troubleshooting logging, Download limits,
 	 * Secure credential storage in Settings, and — when explicitly requested by a non-Activity HTML
-	 * surface — Activity or the owning provider's Credentials screen.
+	 * surface — Activity.
 	 *
 	 * Only HTML surfaces call this. Plain-text surfaces keep for_code(), and a reader who lacks
 	 * authority gets the phrase unlinked.
@@ -402,49 +407,31 @@ final class DeploymentOutcomeMessage {
 		mixed $encoded_facts = null,
 		string $provider_label = '',
 		?int $now = null,
-		bool $link_activity = false,
-		string $provider_code = '',
-		string $credential_id = '',
-		?ProviderTabLinks $links = null
+		bool $link_activity = false
 	): string {
 		$rate_limit = self::rate_limit_facts( $code, $encoded_facts, $provider_label, $now );
 		if ( null !== $rate_limit ) {
 			return ProviderFailure::rate_limit_html( $rate_limit, $now );
 		}
 		$text = esc_html( self::for_code( $code, $encoded_facts, $provider_label, $now ) );
-		if ( current_user_can( 'manage_options' ) ) {
-			$admin_url    = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
-			$replacements = array(
-				self::logging_label()            => '?page=ran-booster&tab=troubleshooting&panel=logging',
-				self::download_limits_label()    => '?page=ran-booster-settings#ran-booster-general-numeric',
-				self::credential_storage_label() => '?page=ran-booster-settings#ran-booster-storage',
-			);
-			if ( $link_activity ) {
-				if ( 'persistence_uncertain' === $code ) {
-					$replacements[ __( 'deployment activity', 'ran-booster' ) ] = '?page=ran-booster&tab=troubleshooting&panel=activity';
-				} elseif ( in_array( $code, self::ACTIVITY_OUTCOME_CODES, true ) ) {
-					$replacements[ __( 'Activity', 'ran-booster' ) ] = '?page=ran-booster&tab=troubleshooting&panel=activity';
-				}
-			}
-			foreach ( $replacements as $label => $query ) {
-				$text = str_replace( esc_html( $label ), '<a href="' . esc_url( $admin_url . $query ) . '">' . esc_html( $label ) . '</a>', $text );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return $text;
+		}
+		$admin_url    = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+		$replacements = array(
+			self::logging_label()            => '?page=ran-booster&tab=troubleshooting&panel=logging',
+			self::download_limits_label()    => '?page=ran-booster-settings#ran-booster-general-numeric',
+			self::credential_storage_label() => '?page=ran-booster-settings#ran-booster-storage',
+		);
+		if ( $link_activity ) {
+			if ( 'persistence_uncertain' === $code ) {
+				$replacements[ __( 'deployment activity', 'ran-booster' ) ] = '?page=ran-booster&tab=troubleshooting&panel=activity';
+			} elseif ( in_array( $code, self::ACTIVITY_OUTCOME_CODES, true ) ) {
+				$replacements[ __( 'Activity', 'ran-booster' ) ] = '?page=ran-booster&tab=troubleshooting&panel=activity';
 			}
 		}
-
-		if ( '' !== $provider_code && in_array( $code, array( 'provider_credential_rejected', 'provider_access_denied' ), true ) ) {
-			$credential_link = ProviderTabLinks::credential_link( $links, $provider_code, $credential_id );
-			if ( null !== $credential_link ) {
-				if ( 'provider_credential_rejected' === $code ) {
-					$replace_label = esc_html__( 'Replace or update it', 'ran-booster' );
-					$text          = str_replace(
-						$replace_label,
-						'<a href="' . esc_url( $credential_link['url'] ) . '">' . $replace_label . '</a>',
-						$text
-					);
-				} else {
-					$text .= ' <a href="' . esc_url( $credential_link['url'] ) . '">' . esc_html( $credential_link['label'] ) . '</a>';
-				}
-			}
+		foreach ( $replacements as $label => $query ) {
+			$text = str_replace( esc_html( $label ), '<a href="' . esc_url( $admin_url . $query ) . '">' . esc_html( $label ) . '</a>', $text );
 		}
 
 		return $text;

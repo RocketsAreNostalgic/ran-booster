@@ -33,7 +33,7 @@ final class SwitchToBranchListBranchesTest extends TestCase {
 	/**
 	 * @param (callable(string): bool)|null                                                                $available
 	 * @param (callable(string, string, int): array{success: bool, status: int, data: array<string, mixed>})|null $lister
-	 * @param (callable(string, string): ?array{provider: string, credential_id: string})|null             $package_credential_context
+	 * @param (callable(string, string): ?array{provider: string, credential_id: ?string})|null            $package_credential_context
 	 */
 	private function make_controls(
 		ReleaseTrackingFacadeDouble $tracking,
@@ -413,5 +413,229 @@ final class SwitchToBranchListBranchesTest extends TestCase {
 		self::assertStringContainsString( 'The Git provider rejected the selected credential. Replace or update it.', $unauthorized_html );
 		self::assertStringNotContainsString( 'Check saved credentials', $unauthorized_html );
 		self::assertStringNotContainsString( 'cred-55', $unauthorized_html );
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_switch_to_branch_links_general_credentials_tab_when_public_repo_has_both_assigned_and_distinct_default_lookup_credential(): void {
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
+		$GLOBALS['ran_booster_repository_admin_nonce_result'] = 1;
+		$GLOBALS['ran_booster_test_capabilities']             = array(
+			'manage_options'   => true,
+			'activate_plugins' => true,
+			'update_plugins'   => true,
+		);
+		$host_db = new \RAN\Tests\RepositoryProvider\HostSelectionDatabase();
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated bootstrap test supplies WordPress's global database prefix and unlocked auto_updater.lock reads.
+		$GLOBALS['wpdb'] = new class( $host_db ) extends \RAN\Storage\SchemaConnection implements \RAN\Storage\SqlReadConnection {
+			public string $prefix      = 'wp_';
+			public string $base_prefix = 'wp_';
+			public string $options     = 'wp_options';
+			public string $last_error  = '';
+			public string $basename;
+
+			public function __construct( private \RAN\Tests\RepositoryProvider\HostSelectionDatabase $inner ) {
+				$this->basename = $inner->basename;
+			}
+
+			public function query( string $query ): int|bool {
+				return $this->inner->query( $query );
+			}
+
+			public function get_charset_collate(): string {
+				return $this->inner->get_charset_collate();
+			}
+
+			public function esc_like( string $value ): string {
+				return $this->inner->esc_like( $value );
+			}
+
+			public function prepare( string $query, mixed ...$args ): string {
+				if ( str_contains( $query, 'active_plugins' ) || in_array( 'active_plugins', $args, true ) ) {
+					return $this->inner->prepare( $query, ...$args );
+				}
+				return $query;
+			}
+
+			public function get_var( string $query ): mixed {
+				if ( str_contains( $query, 'active_plugins' ) ) {
+					return $this->inner->get_var( $query );
+				}
+				return null;
+			}
+
+			public function get_row( string $query ): mixed {
+				if ( str_contains( $query, 'active_plugins' ) ) {
+					return $this->inner->get_row( $query );
+				}
+				return null;
+			}
+
+			/** @return list<object> */
+			public function get_results( string $query ): array {
+				if ( str_contains( $query, 'active_plugins' ) ) {
+					return $this->inner->get_results( $query );
+				}
+				return array();
+			}
+		};
+
+		$run_case = function ( bool $is_private, string $assigned_credential_id, ?string $default_lookup_credential_id ): array {
+			$container = new \RAN\Internal\CoreContainer();
+			$booster   = new \RAN\Booster( $container );
+			$database  = $this->createStub( \RAN\Storage\Database::class );
+			$database->method( 'is_ready' )->willReturn( true );
+
+			$package = \RAN\Plugin::from_wp_array(
+				'example/example.php',
+				array(
+					'Name'        => 'Example',
+					'PluginURI'   => 'https://example.test/',
+					'Version'     => '1.0.0',
+					'Description' => '',
+					'Author'      => 'Example',
+					'AuthorURI'   => 'https://example.test/',
+					'TextDomain'  => 'example',
+					'DomainPath'  => '',
+					'Network'     => false,
+					'Title'       => 'Example',
+					'AuthorName'  => 'Example',
+				)
+			);
+			$package->set_repository(
+				new \RAN\ManagedRepository(
+					'gh',
+					'owner/repo',
+					'repo-42',
+					'main',
+					$is_private,
+					'' !== $assigned_credential_id ? $assigned_credential_id : null
+				)
+			);
+			$package->set_source( \RAN\PackageSource::RELEASE_ASSET, 4 );
+			$package->set_adoption_token( \RAN\AdoptionIdentity::create( 'gh', 'repo-42' ) );
+
+			$plugins = $this->createStub( \RAN\Storage\PluginRepository::class );
+			$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+
+			$lookup_store = new class( $default_lookup_credential_id ) extends \RAN\Admin\PublicRepositoryLookupProfileStore {
+				public function __construct( private ?string $profile_id ) {
+				}
+
+				public function get( string $provider_code ): ?string {
+					return 'gh' === $provider_code ? $this->profile_id : null;
+				}
+			};
+
+			$provider = new class() implements \RAN\RepositoryProvider\RepositoryProvider {
+				use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+				public function get_metadata(): \RAN\RepositoryProvider\ProviderMetadata {
+					return new \RAN\RepositoryProvider\ProviderMetadata(
+						\RAN\RepositoryProvider\ProviderCode::parse( 'gh' ),
+						'GitHub',
+						'https://github.com/',
+						'Owner',
+						archive_api_version: 2
+					);
+				}
+
+				public function resolve_repository( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): \RAN\RepositoryProvider\RepositoryDescriptor {
+					unset( $request );
+					throw new \RAN\RepositoryProvider\ProviderRequestFailed( new \RAN\RepositoryProvider\ProviderFailure( 'credential_rejected', 401 ) );
+				}
+
+				public function prepare_archive( \RAN\RepositoryProvider\ArchiveRequest $request ): \RAN\RepositoryProvider\PreparedArchive {
+					unset( $request );
+					throw new \RAN\RepositoryProvider\ProviderRequestFailed( new \RAN\RepositoryProvider\ProviderFailure( 'credential_rejected', 401 ) );
+				}
+
+				public function cleanup_archive( \RAN\RepositoryProvider\PreparedArchive $archive ): void {
+					unset( $archive );
+				}
+			};
+
+			$secrets_path = sys_get_temp_dir() . '/ran-booster-switch-cred-' . bin2hex( random_bytes( 8 ) ) . '.php';
+			try {
+				( new \RAN\BoosterServiceProvider(
+					static fn ( \RAN\RepositoryProvider\ProviderSecretPolicyCatalog $policies ): \RAN\Secrets\SecretsFile => new \RAN\Secrets\SecretsFile(
+						$secrets_path,
+						array(),
+						$policies,
+						new \RAN\Tests\Secrets\InMemorySiteKeyStore( $secrets_path )
+					)
+				) )->register(
+					$container,
+					$booster,
+					( require dirname( __DIR__, 3 ) . '/vendor/ran/wp-release-updater/bootstrap.php' ),
+					$GLOBALS['wpdb']->basename
+				);
+				$container->bind( \RAN\Booster::class, $booster );
+				$container->bind( \RAN\Storage\Database::class, $database );
+				$container->bind( \RAN\Deployment\DeploymentAttemptRepository::class, new \RAN\Deployment\DeploymentAttemptRepository( $GLOBALS['wpdb'], database_lifecycle: $database ) );
+				$container->bind( \RAN\Storage\PluginRepository::class, $plugins );
+				$container->bind( \RAN\Admin\PublicRepositoryLookupProfileStore::class, $lookup_store );
+				$registry = \RAN\Tests\Admin\Support\GitHubSupplierState::apply(
+					new \RAN\RepositoryProvider\ProviderRegistry( array( $provider ) ),
+					\RAN\RepositoryProvider\ProviderRegistry::GITHUB_BUNDLED
+				);
+				$registry->seal();
+				$container->bind( \RAN\RepositoryProvider\ProviderRegistry::class, $registry );
+
+				$controls = $container->make( ReleaseManagementControls::class );
+				$nonce    = \RAN\Admin\ReleaseManagement\wp_create_nonce( $container->make( \RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade::class )->nonce_action( 'return_preflight', 'plugin', 'example/example.php', 4 ) );
+				$preview  = $controls->process_return_preflight_request(
+					array(
+						'expected_type'            => 'plugin',
+						'expected_identifier'      => 'example/example.php',
+						'expected_source_revision' => '4',
+						'target_branch'            => 'main',
+						'_wpnonce'                 => $nonce,
+					)
+				);
+
+				return $preview;
+			} finally {
+				if ( is_file( $secrets_path ) ) {
+					unlink( $secrets_path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test temp file cleanup.
+				}
+			}
+		};
+
+		// Public repo with BOTH an assigned credential AND a distinct provider default lookup credential:
+		// identity is uncertain, so link to the general Credentials tab without guessing replace_credential=.
+		$ambiguous = $run_case( false, 'cred-assigned', 'cred-default-lookup' );
+		self::assertFalse( $ambiguous['successful'] );
+		self::assertSame( 'provider_credential_rejected', $ambiguous['code'] );
+		self::assertSame(
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials',
+			$ambiguous['data']['credential_link']['url'] ?? null
+		);
+		self::assertStringNotContainsString( 'replace_credential=', (string) ( $ambiguous['data']['credential_link']['url'] ?? '' ) );
+
+		// Single unambiguous candidate cases still target &replace_credential=<id>.
+		$private_assigned = $run_case( true, 'cred-assigned', 'cred-default-lookup' );
+		self::assertSame(
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-assigned',
+			$private_assigned['data']['credential_link']['url'] ?? null
+		);
+
+		$public_assigned_only = $run_case( false, 'cred-assigned', null );
+		self::assertSame(
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-assigned',
+			$public_assigned_only['data']['credential_link']['url'] ?? null
+		);
+
+		$public_lookup_only = $run_case( false, '', 'cred-default-lookup' );
+		self::assertSame(
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-default-lookup',
+			$public_lookup_only['data']['credential_link']['url'] ?? null
+		);
+
+		$public_same_id = $run_case( false, 'cred-shared', 'cred-shared' );
+		self::assertSame(
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-shared',
+			$public_same_id['data']['credential_link']['url'] ?? null
+		);
 	}
 }

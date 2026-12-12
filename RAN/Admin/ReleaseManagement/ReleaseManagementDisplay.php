@@ -10,7 +10,6 @@ declare(strict_types=1);
 namespace RAN\Admin\ReleaseManagement;
 
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
-use RAN\Admin\CredentialAuthority;
 use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\PackageDisplayProjection;
 use RAN\Admin\PackagePagePresenter;
@@ -1584,17 +1583,6 @@ final class ReleaseManagementDisplay {
 				$branch_list_filter  = is_string( $return_branch_list['filter'] ?? null ) ? trim( $return_branch_list['filter'] ) : '';
 				$branch_list_default = is_string( $branch_list_data['default_branch'] ?? null ) ? trim( $branch_list_data['default_branch'] ) : '';
 				$branch_list_message = is_string( $branch_list_data['message'] ?? null ) ? trim( $branch_list_data['message'] ) : '';
-				$raw_cred_link       = ! $branch_list_ok && CredentialAuthority::held() && is_array( $branch_list_data['credential_link'] ?? null )
-					? $branch_list_data['credential_link']
-					: null;
-				$branch_list_cred    = null !== $raw_cred_link
-					&& is_string( $raw_cred_link['url'] ?? null ) && '' !== trim( $raw_cred_link['url'] )
-					&& is_string( $raw_cred_link['label'] ?? null ) && '' !== trim( $raw_cred_link['label'] )
-					? array(
-						'url'   => trim( $raw_cred_link['url'] ),
-						'label' => trim( $raw_cred_link['label'] ),
-					)
-					: null;
 				$raw_listed_branches = is_array( $branch_list_data['branches'] ?? null ) ? $branch_list_data['branches'] : array();
 				$listed_branches     = array();
 				foreach ( $raw_listed_branches as $candidate_branch ) {
@@ -1639,12 +1627,12 @@ final class ReleaseManagementDisplay {
 									<button type="button" class="hide-if-no-js <?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'minimal', false, false ) ); ?> ran-booster-branch-picker__close" data-ran-booster-branch-picker-close><?php esc_html_e( 'Close', 'ran-booster' ); ?></button>
 								</div>
 								<?php
-								$branch_list_status_html = esc_html( $branch_list_message )
-									. ( null !== $branch_list_cred
-										? ' <a href="' . esc_url( $branch_list_cred['url'] ) . '">' . esc_html( $branch_list_cred['label'] ) . '</a>'
-										: '' );
+								$branch_list_status_html = ProviderTabLinks::message_with_credential_link_html(
+									$branch_list_message,
+									! $branch_list_ok ? ( $branch_list_data['credential_link'] ?? null ) : null
+								);
 								?>
-								<div class="ran-booster-repository-picker__status ran-booster-branch-picker__status<?php echo $branch_list_open && ! $branch_list_ok ? ' is-error' : ''; ?>" role="status" aria-live="polite" data-ran-booster-branch-picker-status<?php echo '' === $branch_list_message ? ' hidden' : ''; ?>><?php echo $branch_list_status_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Status text and closed Credentials link are escaped above. ?></div>
+								<div class="ran-booster-repository-picker__status ran-booster-branch-picker__status<?php echo $branch_list_open && ! $branch_list_ok ? ' is-error' : ''; ?>" role="status" aria-live="polite" data-ran-booster-branch-picker-status<?php echo '' === $branch_list_message ? ' hidden' : ''; ?>><?php echo $branch_list_status_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- ProviderTabLinks::message_with_credential_link_html() escapes text and closed http(s) URL. ?></div>
 								<ul class="ran-booster-repository-picker__list ran-booster-branch-picker__list" data-ran-booster-branch-picker-list<?php echo array() === $listed_branches ? ' hidden' : ''; ?>>
 									<?php foreach ( $listed_branches as $listed_branch ) { ?>
 										<?php $is_default_branch = '' !== $branch_list_default && hash_equals( $branch_list_default, $listed_branch ); ?>
@@ -2500,7 +2488,7 @@ final class ReleaseManagementDisplay {
 		string $detail = '',
 		string $reload_url = '',
 		string $provider_code = '',
-		string $credential_id = '',
+		?string $credential_id = null,
 		?ProviderTabLinks $links = null
 	): void {
 		if ( '' === $code ) {
@@ -2628,7 +2616,7 @@ final class ReleaseManagementDisplay {
 		string $identifier,
 		string $reload_url,
 		string $provider_code = '',
-		string $credential_id = '',
+		?string $credential_id = null,
 		?ProviderTabLinks $links = null
 	): ?string {
 		if ( 'switch_not_confirmed' === $code ) {

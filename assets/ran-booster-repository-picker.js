@@ -4486,24 +4486,17 @@
 		);
 	}
 
-	/**
-	 * Append a server-generated same-origin http(s) Credentials link using safe DOM APIs.
-	 *
-	 * @param {HTMLElement|null}                              target
-	 * @param {{url?: string, label?: string}|null|undefined} credentialLink
-	 */
+	// Append a server-generated same-origin http(s) Credentials link using safe DOM APIs.
 	function appendCredentialLink(target, credentialLink) {
-		if (
-			!target ||
-			!credentialLink ||
-			typeof credentialLink.url !== 'string' ||
-			typeof credentialLink.label !== 'string'
-		) {
-			return;
-		}
-		const rawUrl = credentialLink.url.trim();
-		const label = credentialLink.label.trim();
-		if (!rawUrl || !label) {
+		const rawUrl =
+			typeof credentialLink?.url === 'string'
+				? credentialLink.url.trim()
+				: '';
+		const label =
+			typeof credentialLink?.label === 'string'
+				? credentialLink.label.trim()
+				: '';
+		if (!target || !rawUrl || !label) {
 			return;
 		}
 		try {
@@ -4521,7 +4514,7 @@
 			target.appendChild(document.createTextNode(' '));
 			target.appendChild(link);
 		} catch {
-			// Ignore malformed or untrusted URLs; plain-text error remains visible.
+			// An unusable link leaves the error message plain text.
 		}
 	}
 

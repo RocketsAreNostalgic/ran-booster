@@ -1,4 +1,9 @@
 <?php
+/**
+ * Closed-code per-user feedback flash and multisite-safe Activity link formatter.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 

@@ -1162,4 +1162,150 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 			$result['data']['credential_link'] ?? null
 		);
 	}
+
+	public function test_native_branch_field_view_renders_escaped_credential_link_across_all_three_error_modes_only_with_authority(): void {
+		$stored     = $this->stored_plugin( 'main', DeploymentPolicy::MANUAL, credential_id: 'cred-42', revision: 7 );
+		$descriptor = new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repo', 'repo', 'repo-101', false, 'main', 'cred-42' );
+		$provider   = new class( $descriptor ) implements RepositoryProvider, \RAN\RepositoryProvider\RepositoryBranchLister {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			public function __construct( private RepositoryDescriptor $descriptor ) {
+			}
+
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', archive_api_version: 2 );
+			}
+
+			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
+				unset( $request );
+				throw new ProviderRequestFailed( new ProviderFailure( 'credential_rejected', 401 ) );
+			}
+
+			public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
+				unset( $request );
+				throw new RuntimeException( 'Unused' );
+			}
+
+			public function cleanup_archive( PreparedArchive $archive ): void {
+				unset( $archive );
+			}
+
+			public function list_branches( RepositoryBranchListRequest $request ): RepositoryBranchListResult {
+				unset( $request );
+				unset( $this->descriptor );
+				throw new ProviderRequestFailed( new ProviderFailure( 'credential_rejected', 401 ) );
+			}
+		};
+		$controller = $this->controller_for( $provider, $stored );
+
+		$render_view = static function (): string {
+			$branch_value             = 'develop';
+			$saved_branch_value       = 'main';
+			$show_branch_operations   = true;
+			$package_source_mode      = 'edit';
+			$package_field_layout     = 'grid';
+			$package_field_form       = 'ran-booster-package-edit-form';
+			$provider_code            = 'gh';
+			$selected_provider_option = array(
+				'code'          => 'gh',
+				'list_branches' => true,
+			);
+			$provider_options         = array( $selected_provider_option );
+
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/fields/branch.php';
+			return (string) ob_get_clean();
+		};
+
+		$modes = array(
+			'lookup'       => array( 'lookup', 'lookup', 'data-ran-booster-branch-lookup-status' ),
+			'list'         => array( 'list', 'list', 'data-ran-booster-branch-picker-status' ),
+			'switch_error' => array( 'switch_preflight', 'switch_error', 'data-ran-booster-branch-switch-error-message' ),
+		);
+
+		$expected_message = 'The Git provider rejected the selected credential. Replace or update it.';
+		$expected_anchor  = '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials&amp;replace_credential=cred-42">Check saved credentials</a>';
+
+		foreach ( $modes as $label => [$operation, $mode, $marker] ) {
+			// Authorized: controller produces structured credential_link and native view renders escaped message + anchor.
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options'   => true,
+				'activate_plugins' => true,
+				'update_plugins'   => true,
+			);
+
+			$dispatched = $controller->dispatch_branch_operation(
+				$operation,
+				array(
+					'context'                  => 'edit',
+					'package_type'             => 'plugin',
+					'file'                     => 'example/example.php',
+					'expected_source_revision' => '7',
+					'branch'                   => 'develop',
+				)
+			);
+			self::assertFalse( $dispatched['success'], $label );
+			PackageAdminController::record_branch_field_result(
+				'edit:plugin',
+				array(
+					'mode'    => $mode,
+					'filter'  => '',
+					'success' => $dispatched['success'],
+					'status'  => $dispatched['status'],
+					'data'    => $dispatched['data'],
+				)
+			);
+			$authorized_html = $render_view();
+			self::assertStringContainsString( $marker, $authorized_html, $label );
+			self::assertStringContainsString( $expected_message . ' ' . $expected_anchor, $authorized_html, $label );
+
+			// Unauthorized: even if structured credential_link were present in recorded data, view gates on CredentialAuthority::held() and renders plain text only.
+			$GLOBALS['ran_booster_test_capabilities'] = array(
+				'manage_options'   => true,
+				'activate_plugins' => false,
+				'update_plugins'   => true,
+			);
+			PackageAdminController::record_branch_field_result(
+				'edit:plugin',
+				array(
+					'mode'    => $mode,
+					'filter'  => '',
+					'success' => false,
+					'status'  => 401,
+					'data'    => $dispatched['data'],
+				)
+			);
+			$unauthorized_html = $render_view();
+			self::assertStringContainsString( $expected_message, $unauthorized_html, $label );
+			self::assertStringNotContainsString( 'Check saved credentials', $unauthorized_html, $label );
+			self::assertStringNotContainsString( 'view=credentials', $unauthorized_html, $label );
+			self::assertStringNotContainsString( 'cred-42', $unauthorized_html, $label );
+		}
+
+		// Non-http(s) URLs in structured data are never emitted as anchors even for authorized users.
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => true,
+			'activate_plugins' => true,
+			'update_plugins'   => true,
+		);
+		PackageAdminController::record_branch_field_result(
+			'edit:plugin',
+			array(
+				'mode'    => 'lookup',
+				'success' => false,
+				'status'  => 401,
+				'data'    => array(
+					'message'         => $expected_message,
+					'credential_link' => array(
+						'url'   => 'javascript:alert(1)',
+						'label' => 'Check saved credentials',
+					),
+				),
+			)
+		);
+		$unsafe_url_html = $render_view();
+		self::assertStringContainsString( $expected_message, $unsafe_url_html );
+		self::assertStringNotContainsString( 'javascript:', $unsafe_url_html );
+		self::assertStringNotContainsString( 'Check saved credentials', $unsafe_url_html );
+	}
 }

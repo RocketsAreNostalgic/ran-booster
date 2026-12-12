@@ -513,17 +513,15 @@ const appendLookupHint = (target, hint) => {
 
 // Append a server-generated same-origin http(s) Credentials link using safe DOM APIs.
 const appendCredentialLink = (target, credentialLink) => {
-	if (
-		!target ||
-		!credentialLink ||
-		typeof credentialLink.url !== 'string' ||
-		typeof credentialLink.label !== 'string'
-	) {
-		return;
-	}
-	const rawUrl = credentialLink.url.trim();
-	const label = credentialLink.label.trim();
-	if (!rawUrl || !label) {
+	const rawUrl =
+		typeof credentialLink?.url === 'string'
+			? credentialLink.url.trim()
+			: '';
+	const label =
+		typeof credentialLink?.label === 'string'
+			? credentialLink.label.trim()
+			: '';
+	if (!target || !rawUrl || !label) {
 		return;
 	}
 	try {

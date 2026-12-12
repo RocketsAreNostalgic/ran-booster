@@ -81,7 +81,7 @@ final class ReleaseManagementControls {
 	/** @var (\Closure(string, string, int): array{success: bool, status: int, data: array<string, mixed>})|null */
 	private ?\Closure $return_branch_list = null;
 
-	/** @var (\Closure(string, string): ?array{provider: string, credential_id: string})|null */
+	/** @var (\Closure(string, string): ?array{provider: string, credential_id: ?string})|null */
 	private ?\Closure $package_credential_context = null;
 
 	/** @var list<string> Refresh outcomes where the provider responded without auth, rate-limit, unreachable, or 404 errors. */
@@ -110,7 +110,7 @@ final class ReleaseManagementControls {
 	 * @param (callable(string,string,int,string):string)|null $set_manual_policy
 	 * @param (callable(string):bool)|null $return_branch_lister_available
 	 * @param (callable(string,string,int):array{success:bool,status:int,data:array<string,mixed>})|null $return_branch_list
-	 * @param (callable(string,string):?array{provider:string,credential_id:string})|null $package_credential_context
+	 * @param (callable(string,string):?array{provider:string,credential_id:?string})|null $package_credential_context
 	 */
 	public function __construct(
 		ReleaseTrackingFacade $releases,
@@ -2131,9 +2131,9 @@ final class ReleaseManagementControls {
 	}
 
 	/**
-	 * Resolve a stored package's provider code and effective credential ID for closed Core links.
+	 * Resolve a stored package's provider code and unambiguous credential ID for closed Core links.
 	 *
-	 * @return array{provider: string, credential_id: string}
+	 * @return array{provider: string, credential_id: ?string}
 	 */
 	private function resolve_package_credential_context( string $type, string $identifier, string $fallback_provider = '' ): array {
 		$resolved = '' !== $type && '' !== $identifier && null !== $this->package_credential_context
@@ -2142,9 +2142,9 @@ final class ReleaseManagementControls {
 		$provider = is_array( $resolved ) && is_string( $resolved['provider'] ?? null ) && '' !== $resolved['provider']
 			? $resolved['provider']
 			: $fallback_provider;
-		$cred_id  = is_array( $resolved ) && is_string( $resolved['credential_id'] ?? null )
-			? $resolved['credential_id']
-			: '';
+		$cred_id  = is_array( $resolved ) && is_string( $resolved['credential_id'] ?? null ) && '' !== trim( $resolved['credential_id'] )
+			? trim( $resolved['credential_id'] )
+			: null;
 
 		return array(
 			'provider'      => $provider,

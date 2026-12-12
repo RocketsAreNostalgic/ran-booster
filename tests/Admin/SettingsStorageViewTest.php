@@ -15,9 +15,10 @@ require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunc
 
 final class SettingsStorageViewTest extends TestCase {
 
-	private const DOCUMENTATION_URL = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=documentation#ran-booster-credential-storage';
-	private const OVERRIDE_URL      = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=documentation#ran-booster-manual-storage-override';
-	private const ACTION_URL        = 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage';
+	private const DOCUMENTATION_URL  = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=documentation#ran-booster-credential-storage';
+	private const OVERRIDE_URL       = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=documentation#ran-booster-manual-storage-override';
+	private const ACTION_URL         = 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage';
+	private const PLACEMENT_GUIDANCE = 'Automatic placement supports standard hosting layouts outside DOCUMENT_ROOT, ABSPATH, and standard webroot names (public_html, htdocs, www, httpdocs, public, web, html). On custom-named nested virtual hosts, set RAN_BOOSTER_ENCRYPTED_SECRETS_DIR explicitly in wp-config.php.';
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
@@ -79,6 +80,10 @@ final class SettingsStorageViewTest extends TestCase {
 			1.0,
 			$xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details/div[@data-ran-booster-ui-disclosure-content]/form[1][input[@name="ran_booster[action]" and @value="create-secure-storage"]]/button[@type="submit" and .="Set up default storage"])' )
 		);
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//div[@id="ran-booster-storage"]//form[1]//div[@data-ran-booster-popover-content]/p[.="' . self::PLACEMENT_GUIDANCE . '"])' )
+		);
 
 		// Optional manual route: closed Custom setup instructions disclosure carrying privacy guidance and copy-paste snippets.
 		self::assertSame(
@@ -88,6 +93,10 @@ final class SettingsStorageViewTest extends TestCase {
 		self::assertSame(
 			1.0,
 			$xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure="settings-storage"]/details/div[@data-ran-booster-ui-disclosure-content]/p[@class="description" and contains(.,"When you configure credential storage yourself, you are responsible for keeping it private.")])' )
+		);
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure="settings-storage"]/details/div[@data-ran-booster-ui-disclosure-content]/p[@data-ran-booster-storage-placement-guidance and .="' . self::PLACEMENT_GUIDANCE . '"])' )
 		);
 		self::assertStringContainsString( 'define( &#039;RAN_BOOSTER_ENCRYPTED_SECRETS_DIR&#039;, &#039;/private/.ran-booster/0123456789abcdef&#039; );', $html );
 		self::assertStringContainsString( 'aria-label="Copy WP-CLI command"', $html );
@@ -156,6 +165,10 @@ final class SettingsStorageViewTest extends TestCase {
 			1,
 			substr_count( $html, 'When you configure credential storage yourself, you are responsible for keeping it private.' )
 		);
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure="settings-storage"]/details/div[@data-ran-booster-ui-disclosure-content]/p[@data-ran-booster-storage-placement-guidance and .="' . self::PLACEMENT_GUIDANCE . '"])' )
+		);
 		self::assertStringNotContainsString( 'Manual storage override', $html );
 	}
 
@@ -201,6 +214,10 @@ final class SettingsStorageViewTest extends TestCase {
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//dl[@class="ran-booster-onboarding__storage-facts"])' ) );
 		self::assertStringContainsString( 'Booster default', $html );
 		self::assertStringContainsString( 'The encrypted file and its separate database key are created when you save the first credential.', $html );
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//p[@data-ran-booster-storage-placement-guidance and .="' . self::PLACEMENT_GUIDANCE . '"])' )
+		);
 		self::assertStringNotContainsString( 'Set up default storage', $html );
 		self::assertSame( 2.0, $xpath->evaluate( 'count(//p[@class="ran-booster-onboarding__storage-documentation"]/a)' ) );
 	}
@@ -223,6 +240,10 @@ final class SettingsStorageViewTest extends TestCase {
 		);
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//dl[@class="ran-booster-onboarding__storage-facts"])' ) );
 		self::assertStringContainsString( 'Credentials are encrypted in this file; the key is stored separately.', $html );
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//p[@data-ran-booster-storage-placement-guidance and .="' . self::PLACEMENT_GUIDANCE . '"])' )
+		);
 		self::assertStringNotContainsString( 'When you configure credential storage yourself', $html );
 		self::assertSame( 2.0, $xpath->evaluate( 'count(//p[@class="ran-booster-onboarding__storage-documentation"]/a)' ) );
 		self::assertStringContainsString( 'Manual storage override', $html );
@@ -245,6 +266,7 @@ final class SettingsStorageViewTest extends TestCase {
 			$xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details/div[@data-ran-booster-ui-disclosure-content]/p[@class="description" and contains(.,"When you configure credential storage yourself, you are responsible for keeping it private.")])' )
 		);
 		self::assertStringContainsString( 'Configured path', $html );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//p[@data-ran-booster-storage-placement-guidance])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//dl[@class="ran-booster-onboarding__storage-facts"])' ) );
 		self::assertSame( 2.0, $xpath->evaluate( 'count(//p[@class="ran-booster-onboarding__storage-documentation"]/a)' ) );
 	}
@@ -285,6 +307,7 @@ final class SettingsStorageViewTest extends TestCase {
 		self::assertStringContainsString( 'When you configure credential storage yourself, you are responsible for keeping it private.', $adopt_html );
 		self::assertSame( 1.0, $adopt_xpath->evaluate( 'count(//form[input[@name="ran_booster[action]" and @value="adopt-secure-storage"] and input[@name="ran_booster[recovery_token]" and @value="' . $adopt_token . '"]]/button[@type="submit" and .="Adopt existing storage"])' ) );
 		self::assertSame( 1.0, $adopt_xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure="settings-storage"]/details[@open and summary[.="Use a different storage location"]])' ) );
+		self::assertSame( 1.0, $adopt_xpath->evaluate( 'count(//p[@data-ran-booster-storage-placement-guidance and .="' . self::PLACEMENT_GUIDANCE . '"])' ) );
 		self::assertSame( 1.0, $adopt_xpath->evaluate( 'count(//dl[@class="ran-booster-onboarding__storage-facts"])' ) );
 		self::assertSame( 2.0, $adopt_xpath->evaluate( 'count(//p[@class="ran-booster-onboarding__storage-documentation"]/a)' ) );
 
@@ -352,6 +375,7 @@ final class SettingsStorageViewTest extends TestCase {
 		self::assertStringContainsString( 'When you configure credential storage yourself, you are responsible for keeping it private.', $with_candidate_html );
 		self::assertStringNotContainsString( 'Set up default storage', $with_candidate_html );
 		self::assertSame( 1.0, $with_candidate_xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure="settings-storage"]/details[@open and summary[.="Manual setup instructions"]])' ) );
+		self::assertSame( 1.0, $with_candidate_xpath->evaluate( 'count(//p[@data-ran-booster-storage-placement-guidance and .="' . self::PLACEMENT_GUIDANCE . '"])' ) );
 		self::assertStringContainsString( 'define( &#039;RAN_BOOSTER_ENCRYPTED_SECRETS_DIR&#039;, &#039;/private/.ran-booster/0123456789abcdef&#039; );', $with_candidate_html );
 		self::assertStringContainsString( 'aria-label="Copy wp-config.php line"', $with_candidate_html );
 		self::assertStringContainsString( 'aria-label="Copy WP-CLI command"', $with_candidate_html );
@@ -379,6 +403,7 @@ final class SettingsStorageViewTest extends TestCase {
 		);
 		$no_candidate_xpath = $this->xpath( $no_candidate_html );
 		self::assertSame( 1.0, $no_candidate_xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure="settings-storage"]/details[@open and summary[.="Set a storage location manually"]])' ) );
+		self::assertSame( 1.0, $no_candidate_xpath->evaluate( 'count(//p[@data-ran-booster-storage-placement-guidance and .="' . self::PLACEMENT_GUIDANCE . '"])' ) );
 		self::assertSame( 1.0, $no_candidate_xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure="settings-storage"]/details[not(@open) and summary[.="Why automatic setup is unavailable"]])' ) );
 		self::assertStringContainsString( 'inside_unsafe_boundary', $no_candidate_html );
 	}

@@ -61,8 +61,9 @@ $shows_storage_override       = in_array( $storage_status, array( 'storage_needs
 	&& null === ( $secrets_storage['config_alternatives'] ?? null );
 $has_storage_details          = in_array( $storage_status, array( 'path_configured', 'storage_healthy', 'storage_needs_attention' ), true );
 // The Card rests closed only while storage is healthy and nothing needs a decision; every other state, and any recovery route, opens it.
-$storage_card_open           = 'storage_healthy' !== $storage_status || null !== $storage_recovery;
-$storage_self_config_warning = __( 'When you configure credential storage yourself, you are responsible for keeping it private. Choose a directory outside every location the web server serves, including aliases, and verify it stays private.', 'ran-booster' );
+$storage_card_open                    = 'storage_healthy' !== $storage_status || null !== $storage_recovery;
+$storage_self_config_warning          = __( 'When you configure credential storage yourself, you are responsible for keeping it private. Choose a directory outside every location the web server serves, including aliases, and verify it stays private.', 'ran-booster' );
+$storage_automatic_placement_guidance = __( 'Automatic placement supports standard hosting layouts outside DOCUMENT_ROOT, ABSPATH, and standard webroot names (public_html, htdocs, www, httpdocs, public, web, html). On custom-named nested virtual hosts, set RAN_BOOSTER_ENCRYPTED_SECRETS_DIR explicitly in wp-config.php.', 'ran-booster' );
 
 ?>
 	<?php
@@ -87,7 +88,7 @@ $storage_self_config_warning = __( 'When you configure credential storage yourse
 					<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-create-secure-storage' ); ?>
 					<input type="hidden" name="ran_booster[action]" value="create-secure-storage">
 					<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>"><?php esc_html_e( 'Set up default storage', 'ran-booster' ); ?></button>
-					<?php \RAN\Admin\Component\Popover::print( __( 'About default storage setup', 'ran-booster' ), '<p>' . esc_html__( 'Booster checks a private location and, if it is safe, updates wp-config.php. The encrypted file and its separate database key are created when you save the first credential.', 'ran-booster' ) . '</p>' ); ?>
+					<?php \RAN\Admin\Component\Popover::print( __( 'About default storage setup', 'ran-booster' ), '<p>' . esc_html__( 'Booster checks a private location and, if it is safe, updates wp-config.php. The encrypted file and its separate database key are created when you save the first credential.', 'ran-booster' ) . '</p><p>' . esc_html( $storage_automatic_placement_guidance ) . '</p>' ); ?>
 				</form>
 			<?php } elseif ( $storage_setup_unavailable ) { ?>
 				<p class="ran-booster-onboarding__storage-actions">
@@ -190,6 +191,7 @@ $storage_self_config_warning = __( 'When you configure credential storage yourse
 						<summary><?php echo esc_html( 'storage_needs_attention' === $storage_status ? __( 'Use a different storage location', 'ran-booster' ) : __( 'Set a storage location manually', 'ran-booster' ) ); ?></summary>
 						<div class="ran-booster-disclosure__body" data-ran-booster-ui-disclosure-content>
 							<p><?php esc_html_e( 'Use a durable absolute path. Create a real directory owned by the PHP process user with mode 0700. Booster manages ran-booster-store.json and its lock inside it; if the file already exists, it must be owned by PHP with mode 0600.', 'ran-booster' ); ?></p>
+							<p class="description" data-ran-booster-storage-placement-guidance><?php echo esc_html( $storage_automatic_placement_guidance ); ?></p>
 							<?php if ( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' === $storage_constant ) { ?>
 								<p><?php esc_html_e( 'Remove any existing RAN_BOOSTER_ENCRYPTED_SECRETS_FILE definition, then define this directory constant in wp-config.php before WordPress loads plugins. Replace the example path with your verified private directory:', 'ran-booster' ); ?></p>
 							<?php } else { ?>
@@ -236,6 +238,7 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 						<?php } ?>
 						<p><?php echo esc_html( $secrets_storage['manual_preflight'] ); ?></p>
 						<p><?php esc_html_e( 'Use an absolute private directory on durable local storage. It must be owned by PHP, readable and writable by PHP, and mode 0700; Booster manages ran-booster-store.json within it.', 'ran-booster' ); ?></p>
+						<p class="description" data-ran-booster-storage-placement-guidance><?php echo esc_html( $storage_automatic_placement_guidance ); ?></p>
 						<ol>
 							<li>
 								<p><?php esc_html_e( 'Create the owner-only private directories:', 'ran-booster' ); ?></p>
@@ -362,6 +365,9 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 
 					<?php } ?>
 				</dl>
+				<?php if ( ! $shows_storage_override && 'automatic' === $storage_path_source ) { ?>
+					<p class="description" data-ran-booster-storage-placement-guidance><?php echo esc_html( $storage_automatic_placement_guidance ); ?></p>
+				<?php } ?>
 			<?php } ?>
 			<p class="ran-booster-onboarding__storage-documentation">
 				<a href="<?php echo esc_url( $credential_storage_documentation_url ); ?>"><?php esc_html_e( 'Learn how Booster manages credentials and keys', 'ran-booster' ); ?></a>

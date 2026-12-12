@@ -66,6 +66,10 @@ final class NoJsConfirmActionTest extends TestCase {
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[@data-ran-booster-confirm-submit][@disabled])' ) );
 		self::assertSame( 'Delete', trim( (string) $xpath->evaluate( 'string(//button[@data-ran-booster-confirm-submit])' ) ) );
 		self::assertStringContainsString( 'public repository lookup', $xpath->evaluate( 'string(//section)' ) );
+		self::assertStringContainsString(
+			'Deleting removes the credential from Booster’s encrypted store on this site only. Revoke the token at the Git provider to invalidate it everywhere, including copies in backups.',
+			$xpath->evaluate( 'string(//section)' )
+		);
 	}
 
 	#[RunInSeparateProcess]
@@ -510,6 +514,14 @@ final class NoJsConfirmActionTest extends TestCase {
 		self::assertSame( ButtonClasses::for( 'neutral', 'outline', false, true ), $xpath->evaluate( 'string(//a[@data-credential-cancel]/@class)' ) );
 		self::assertSame( ButtonClasses::for( 'neutral', 'outline' ), $xpath->evaluate( 'string(//button[@data-delete-credential-cancel]/@class)' ) );
 		self::assertSame( ButtonClasses::for( 'neutral', 'outline' ), $xpath->evaluate( 'string(//button[@data-webhook-cancel]/@class)' ) );
+		self::assertSame(
+			'ran-booster-delete-access-modal-description',
+			$xpath->evaluate( 'string(//form[@id="ran-booster-delete-access-profile-form"]/@aria-describedby)' )
+		);
+		self::assertStringContainsString(
+			'Deleting removes the credential from Booster’s encrypted store on this site only. Revoke the token at the Git provider to invalidate it everywhere, including copies in backups.',
+			$xpath->evaluate( 'string(//p[@id="ran-booster-delete-access-modal-description"])' )
+		);
 	}
 
 	public function test_remove_webhook_no_js_confirm_page_renders_heading_cancel_and_confirmed_post_fields(): void {
@@ -563,6 +575,10 @@ final class NoJsConfirmActionTest extends TestCase {
 		self::assertStringContainsString(
 			'_wpnonce=fresh-nonce',
 			$xpath->evaluate( 'string(//form/@action)' )
+		);
+		self::assertStringNotContainsString(
+			'Revoke the token at the Git provider',
+			$xpath->evaluate( 'string(//section)' )
 		);
 	}
 

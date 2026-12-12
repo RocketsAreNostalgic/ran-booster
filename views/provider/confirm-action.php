@@ -72,6 +72,11 @@ $replacement_describedby = '' !== $replacement_error
 			<p><?php echo esc_html( $description ); ?></p>
 			<?php
 		}
+		if ( 'delete-credential' === $confirm_action['kind'] ) {
+			?>
+			<p><?php esc_html_e( 'Deleting removes the credential from Booster’s encrypted store on this site only. Revoke the token at the Git provider to invalidate it everywhere, including copies in backups.', 'ran-booster' ); ?></p>
+			<?php
+		}
 		if ( array() !== $confirm_action['packages'] ) {
 			// Append package type and identifier only when normalized rendered display names collide in this list.
 			$package_labels = array();

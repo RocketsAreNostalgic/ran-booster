@@ -109,7 +109,11 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 			'You are about to delete %1$s from this site. This removes its saved secret and cannot be undone.',
 			'ran-booster'
 		);
-	$swap_credential_description =
+	$delete_credential_revocation_note = __(
+		'Deleting removes the credential from Booster’s encrypted store on this site only. Revoke the token at the Git provider to invalidate it everywhere, including copies in backups.',
+		'ran-booster'
+	);
+	$swap_credential_description       =
 		/* translators: 1: credential label. */
 		__(
 			'Swap connected packages from %1$s to another credential. The existing credential stays saved so you can verify access before removing it.',
@@ -235,7 +239,7 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 			<input type="hidden" name="ran_booster[provider]" value="<?php echo esc_attr( $provider['code'] ); ?>">
 			<input type="hidden" name="ran_booster[id]" value="">
 			<input type="hidden" name="ran_booster[confirmed]" value="1">
-			<p id="ran-booster-delete-access-modal-description"><?php printf( esc_html( $delete_credential_description ), '<strong data-delete-credential-label></strong>' ); ?></p>
+			<p id="ran-booster-delete-access-modal-description"><?php printf( esc_html( $delete_credential_description ), '<strong data-delete-credential-label></strong>' ); ?> <?php echo esc_html( $delete_credential_revocation_note ); ?></p>
 			<p data-delete-credential-unused><?php esc_html_e( 'Booster has verified that no managed package currently uses this credential.', 'ran-booster' ); ?></p>
 			<p data-delete-credential-in-use hidden></p>
 			<section class="ran-booster-delete-credential-packages" data-delete-credential-packages aria-labelledby="ran-booster-delete-credential-packages-title" hidden>

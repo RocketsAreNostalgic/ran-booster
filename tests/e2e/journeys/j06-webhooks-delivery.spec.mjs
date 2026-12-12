@@ -1,0 +1,1387 @@
+/**
+ * Golden Journey J06: Webhooks, Signing Secrets & Delivery (#1046).
+ *
+ * Full-suite journey (non-smoke) plus a dedicated `@nojs` native-PRG variant.
+ * Both variants provision encrypted Secure Storage, mutate signing secrets,
+ * seed disposable fixture plugins, and record webhook/deployment state, so both
+ * are strictly gated to a fresh harness-owned self-bootstrapped site
+ * (`isHarnessOwnedSite(runtime)`).
+ *
+ * Verifies:
+ * - Webhook signing-secret CRUD on GitHub -> Webhook secrets: `Not used` badge
+ *   for a Releases-only repository secret, covered-repository link for a Branch
+ *   repository secret, encrypted 0600 sidecar with zero plaintext secrets (via
+ *   `php://stdin` JSON checks), `fillSecretInput`, and `assertSecretInputEmpty`
+ *   on edit/rotation.
+ * - Repository webhook management (`Set up`, `Validate`, `Remove`) against
+ *   deterministic loopback `provider-stub-router.php` `/hooks` endpoints.
+ * - Real HMAC-SHA256 signed GitHub `ping` and `push` HTTP POST deliveries to
+ *   Booster's REST webhook endpoint: invalid-signature 401 rejection, signed
+ *   `ping` 200 verification (`WebhookStateStore` + live UI verification), signed
+ *   `push` 202 admission, duplicate delivery 202 idempotency, conflicting
+ *   delivery 409 rejection, explicit `wp cron event run` execution
+ *   (`DISABLE_WP_CRON=true` contract), and durable v2.0.0 disk + Activity
+ *   readback.
+ * - Single-`Escape` dialog cancellation with trigger focus return before
+ *   confirmed removal of both the repository webhook and signing secret.
+ * - Scoped Axe WCAG 2.2 AA scans (`RAN_E2E_AXE_MODE=enforce`), desktop & mobile
+ *   zero horizontal overflow, zero blocked outbound WordPress HTTP API calls,
+ *   zero console/page/PHP errors, and strict `javaScriptEnabled: false` `@nojs`
+ *   PRG create + server-rendered delete confirmation parity.
+ */
+
+import { expect, test } from '@playwright/test';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { scanBoosterAccessibility } from '../helpers/axe.mjs';
+import { assertNoHorizontalOverflow, VIEWPORTS } from '../helpers/geometry.mjs';
+import {
+	assertSecretInputEmpty,
+	cleanupActivityRows,
+	fillSecretInput,
+	prepareCleanHarnessStorage,
+	readMaxActivityId,
+	restoreHarnessStorage,
+	restoreOptions,
+	runTeardownSteps,
+	snapshotOptions,
+	waitForPaintSettle,
+} from '../helpers/harness-state.mjs';
+import {
+	assertNoPhpErrors,
+	assertZeroBlockedOutbound,
+	capturePhpLogOffset,
+	loginAsAdmin,
+	navigateToBoosterSection,
+	resetE2eLogs,
+	trackBrowserErrors,
+	wpEval,
+	writeStubManifest,
+} from '../helpers/session.mjs';
+import {
+	isHarnessOwnedSite,
+	readRuntimeState,
+	runWpCli,
+} from '../helpers/wp-env.mjs';
+
+const BRANCH_SLUG = 'e2e-j06-branch-plugin';
+const BRANCH_NAME = 'E2E J06 Branch Plugin';
+const BRANCH_REPO = `e2e-fixtures/${BRANCH_SLUG}`;
+const BRANCH_REPO_ID = '906101';
+
+const RELEASE_SLUG = 'e2e-j06-release-plugin';
+const RELEASE_NAME = 'E2E J06 Release Plugin';
+const RELEASE_REPO = `e2e-fixtures/${RELEASE_SLUG}`;
+const RELEASE_REPO_ID = '906102';
+
+const CREDENTIAL_LABEL = 'E2E J06 Webhook Manager';
+const CREDENTIAL_OWNER = 'e2e-fixtures';
+const SYNTHETIC_PAT = `${'github_pat_'}${'j06a'.repeat(10)}`;
+
+const UNUSED_SECRET_LABEL = 'E2E J06 Unused Release Secret';
+const BRANCH_SECRET_LABEL = 'E2E J06 Branch Signing Secret';
+const NOJS_SECRET_LABEL = 'E2E J06 NoJS Signing Secret';
+
+const SYNTHETIC_SECRET_UNUSED = `${'e2e_j06_unused_'}${'a1b2'.repeat(8)}`;
+const SYNTHETIC_SECRET_INITIAL = `${'e2e_j06_branch_'}${'c3d4'.repeat(8)}`;
+const SYNTHETIC_SECRET_ROTATED = `${'e2e_j06_rotate_'}${'e5f6'.repeat(8)}`;
+const SYNTHETIC_SECRET_NOJS = `${'e2e_j06_nojswh_'}${'1234'.repeat(8)}`;
+
+const INITIAL_SHA = '1'.repeat(40);
+const PUSHED_SHA = '2'.repeat(40);
+const PUBLIC_CALLBACK_ORIGIN = 'https://booster-e2e.example.com';
+
+const SNAPSHOTTED_OPTIONS = [
+	'ran_booster_assisted_hooks_installations',
+	'ran_e2e_webhook_public_origin',
+	'ran_booster_credential_expiry_observations',
+	'ran_booster_public_repository_lookup_profiles',
+	'ran_booster_repository_branch_check_evidence',
+];
+
+const DISPOSABLE_FIXTURE_GUARD_PHP = `
+	$site_root   = realpath( ABSPATH );
+	$plugin_root = realpath( WP_PLUGIN_DIR );
+	$marker      = false !== $site_root ? $site_root . '/.ran-booster-disposable-test-site' : '';
+	if ( false === $site_root || false === $plugin_root || is_link( WP_PLUGIN_DIR )
+		|| $plugin_root !== $site_root . '/wp-content/plugins'
+		|| '' === $marker || ! is_file( $marker ) || is_link( $marker )
+		|| 'RAN Booster disposable test site' !== trim( (string) file_get_contents( $marker ) ) ) {
+		throw new RuntimeException( 'Refusing to modify J06 plugin fixtures outside a verified disposable site.' );
+	}
+	$remove_fixture_dir = static function ( string $slug ) use ( $plugin_root ): void {
+		if ( 1 !== preg_match( '/\\Ae2e-j06-[a-z0-9-]+\\z/', $slug ) ) {
+			throw new RuntimeException( 'Refusing to delete non-J06 fixture slug: ' . $slug );
+		}
+		$dir = $plugin_root . '/' . $slug;
+		if ( ! file_exists( $dir ) && ! is_link( $dir ) ) {
+			return;
+		}
+		if ( is_link( $dir ) ) {
+			throw new RuntimeException( 'Refusing to delete symlinked J06 fixture directory.' );
+		}
+		$real_dir = realpath( $dir );
+		if ( false === $real_dir || ! str_starts_with( $real_dir, $plugin_root . DIRECTORY_SEPARATOR ) ) {
+			throw new RuntimeException( 'J06 fixture path escaped verified WP_PLUGIN_DIR.' );
+		}
+		$it = new RecursiveIteratorIterator(
+			new RecursiveDirectoryIterator( $real_dir, FilesystemIterator::SKIP_DOTS ),
+			RecursiveIteratorIterator::CHILD_FIRST
+		);
+		foreach ( $it as $entry ) {
+			$entry->isDir() && ! $entry->isLink() ? rmdir( $entry->getPathname() ) : unlink( $entry->getPathname() );
+		}
+		rmdir( $real_dir );
+	};
+`;
+
+function seedJ06Fixtures(runtime, { includeReleaseFixture = true } = {}) {
+	const v1ZipPath = path.join(runtime.fixturesDir, `${BRANCH_SLUG}-v1.zip`);
+	const v2ZipPath = path.join(runtime.fixturesDir, `${BRANCH_SLUG}-v2.zip`);
+	const hooksStatePath = path.join(
+		runtime.fixturesDir,
+		'j06-hooks-state.json'
+	);
+	fs.rmSync(hooksStatePath, { force: true });
+
+	wpEval(
+		`
+		${DISPOSABLE_FIXTURE_GUARD_PHP}
+		global $wpdb;
+		$table = ran_booster_table_name();
+		$include_release = '1' === (string) getenv( 'E2E_J06_INCLUDE_RELEASE' );
+		$fixtures = array(
+			array(
+				'slug'   => (string) getenv( 'E2E_J06_BRANCH_SLUG' ),
+				'name'   => (string) getenv( 'E2E_J06_BRANCH_NAME' ),
+				'repo'   => (string) getenv( 'E2E_J06_BRANCH_REPO' ),
+				'repo_id'=> (string) getenv( 'E2E_J06_BRANCH_REPO_ID' ),
+				'source' => 'branch',
+				'policy' => 'automatic',
+			),
+		);
+		if ( $include_release ) {
+			$fixtures[] = array(
+				'slug'   => (string) getenv( 'E2E_J06_RELEASE_SLUG' ),
+				'name'   => (string) getenv( 'E2E_J06_RELEASE_NAME' ),
+				'repo'   => (string) getenv( 'E2E_J06_RELEASE_REPO' ),
+				'repo_id'=> (string) getenv( 'E2E_J06_RELEASE_REPO_ID' ),
+				'source' => 'branch',
+				'policy' => 'manual',
+			);
+		}
+
+		foreach ( $fixtures as $fixture ) {
+			$slug = $fixture['slug'];
+			$file = $slug . '/' . $slug . '.php';
+			$remove_fixture_dir( $slug );
+			$dir = $plugin_root . '/' . $slug;
+			wp_mkdir_p( $dir );
+			$php_open = chr( 60 ) . '?php';
+			$header   = $php_open . "\\n/*\\nPlugin Name: " . $fixture['name']
+				. "\\nVersion: 1.0.0\\nRequires at least: 7.0\\nRequires PHP: 8.3\\nUpdate URI: https://github.com/"
+				. $fixture['repo'] . "\\nDescription: Seeded J06 fixture\\n*/\\n";
+			file_put_contents( $dir . '/' . $slug . '.php', $header );
+			$wpdb->delete( $table, array( 'package' => $file ) );
+			$wpdb->insert(
+				$table,
+				array(
+					'package'                => $file,
+					'repository'             => $fixture['repo'],
+					'branch'                 => 'main',
+					'package_type'           => 1,
+					'deployment_policy'      => $fixture['policy'],
+					'source'                 => $fixture['source'],
+					'source_revision'        => 1,
+					'provider'               => 'gh',
+					'provider_repository_id' => $fixture['repo_id'],
+					'adoption_token'         => RAN\\AdoptionIdentity::create( 'gh', $fixture['repo_id'] ),
+					'private'                => 0,
+				)
+			);
+		}
+
+		$make_zip = static function ( string $zip_path, string $root_dir, string $slug, string $name, string $repo, string $version, string $desc ): void {
+			if ( file_exists( $zip_path ) ) {
+				unlink( $zip_path );
+			}
+			$zip = new ZipArchive();
+			if ( true !== $zip->open( $zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) ) {
+				throw new RuntimeException( 'Failed to create J06 fixture ZIP.' );
+			}
+			$php_open = chr( 60 ) . '?php';
+			$php      = $php_open . "\\n/*\\nPlugin Name: " . $name
+				. "\\nVersion: " . $version
+				. "\\nRequires at least: 7.0\\nRequires PHP: 8.3\\nUpdate URI: https://github.com/"
+				. $repo . "\\nDescription: " . $desc . "\\n*/\\n";
+			$zip->addFromString( $root_dir . '/' . $slug . '.php', $php );
+			$zip->close();
+		};
+
+		$branch_slug = (string) getenv( 'E2E_J06_BRANCH_SLUG' );
+		$branch_name = (string) getenv( 'E2E_J06_BRANCH_NAME' );
+		$branch_repo = (string) getenv( 'E2E_J06_BRANCH_REPO' );
+		$make_zip( (string) getenv( 'E2E_J06_V1_ZIP' ), $branch_slug . '-1111111', $branch_slug, $branch_name, $branch_repo, '1.0.0', 'Initial branch build' );
+		$make_zip( (string) getenv( 'E2E_J06_V2_ZIP' ), $branch_slug . '-2222222', $branch_slug, $branch_name, $branch_repo, '2.0.0', 'Webhook pushed branch build' );
+		wp_clean_plugins_cache( true );
+		`,
+		{
+			E2E_J06_INCLUDE_RELEASE: includeReleaseFixture ? '1' : '0',
+			E2E_J06_BRANCH_SLUG: BRANCH_SLUG,
+			E2E_J06_BRANCH_NAME: BRANCH_NAME,
+			E2E_J06_BRANCH_REPO: BRANCH_REPO,
+			E2E_J06_BRANCH_REPO_ID: BRANCH_REPO_ID,
+			E2E_J06_RELEASE_SLUG: RELEASE_SLUG,
+			E2E_J06_RELEASE_NAME: RELEASE_NAME,
+			E2E_J06_RELEASE_REPO: RELEASE_REPO,
+			E2E_J06_RELEASE_REPO_ID: RELEASE_REPO_ID,
+			E2E_J06_V1_ZIP: v1ZipPath,
+			E2E_J06_V2_ZIP: v2ZipPath,
+		}
+	);
+
+	return { v1ZipPath, v2ZipPath, hooksStatePath };
+}
+
+function writeJ06StubManifest({
+	hooksStatePath,
+	branchSha,
+	branchZipPath,
+	includeReleaseFixture = true,
+}) {
+	const repositories = {
+		[BRANCH_REPO]: {
+			id: Number(BRANCH_REPO_ID),
+			name: BRANCH_SLUG,
+			full_name: BRANCH_REPO,
+			private: false,
+			default_branch: 'main',
+			html_url: `https://github.com/${BRANCH_REPO}`,
+			owner: { login: 'e2e-fixtures' },
+			branches: {
+				main: {
+					sha: branchSha,
+					zip_path: branchZipPath,
+				},
+			},
+			releases: [],
+		},
+	};
+	if (includeReleaseFixture) {
+		repositories[RELEASE_REPO] = {
+			id: Number(RELEASE_REPO_ID),
+			name: RELEASE_SLUG,
+			full_name: RELEASE_REPO,
+			private: false,
+			default_branch: 'main',
+			html_url: `https://github.com/${RELEASE_REPO}`,
+			owner: { login: 'e2e-fixtures' },
+			branches: {
+				main: {
+					sha: '3'.repeat(40),
+				},
+			},
+			releases: [],
+		};
+	}
+
+	writeStubManifest({
+		user: {
+			login: 'e2e-bot',
+			fixture: 'j06-github-user',
+			status: 200,
+		},
+		hooks_state_file: hooksStatePath,
+		repositories,
+		raw_downloads: {},
+	});
+}
+
+function cleanupJ06Fixtures(runtime, minAttemptId) {
+	const hooksStatePath = path.join(
+		runtime.fixturesDir,
+		'j06-hooks-state.json'
+	);
+	fs.rmSync(hooksStatePath, { force: true });
+
+	wpEval(
+		`
+		${DISPOSABLE_FIXTURE_GUARD_PHP}
+		global $wpdb;
+		$table = ran_booster_table_name();
+		foreach ( array( (string) getenv( 'E2E_J06_BRANCH_SLUG' ), (string) getenv( 'E2E_J06_RELEASE_SLUG' ) ) as $slug ) {
+			if ( '' === $slug ) {
+				continue;
+			}
+			$wpdb->delete( $table, array( 'package' => $slug . '/' . $slug . '.php' ) );
+			$remove_fixture_dir( $slug );
+		}
+		$attempts_table = $wpdb->prefix . 'ran_booster_deployment_attempts';
+		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $attempts_table ) ) === $attempts_table ) {
+			$wpdb->query(
+				$wpdb->prepare(
+					"DELETE FROM {$attempts_table} WHERE id > %d",
+					(int) getenv( 'E2E_J06_MIN_ATTEMPT_ID' )
+				)
+			);
+		}
+		$deliveries_table = $wpdb->prefix . 'ran_booster_webhook_deliveries';
+		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $deliveries_table ) ) === $deliveries_table ) {
+			$wpdb->query(
+				$wpdb->prepare(
+					"DELETE FROM {$deliveries_table} WHERE delivery_id LIKE %s",
+					'e2e-j06-%'
+				)
+			);
+		}
+		wp_clear_scheduled_hook( RAN\\Deployment\\WordPressWorkerWakeup::HOOK, array() );
+		wp_clean_plugins_cache( true );
+		`,
+		{
+			E2E_J06_BRANCH_SLUG: BRANCH_SLUG,
+			E2E_J06_RELEASE_SLUG: RELEASE_SLUG,
+			E2E_J06_MIN_ATTEMPT_ID: String(minAttemptId),
+		}
+	);
+}
+
+function readMaxDeploymentAttemptId() {
+	return Number.parseInt(
+		wpEval(`
+			global $wpdb;
+			$table = $wpdb->prefix . 'ran_booster_deployment_attempts';
+			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) !== $table ) {
+				echo '0';
+				return;
+			}
+			echo (string) (int) $wpdb->get_var( "SELECT COALESCE(MAX(id), 0) FROM {$table}" );
+		`),
+		10
+	);
+}
+
+/**
+ * Inspect encrypted sidecar file posture and saved GitHub webhook secret
+ * profiles via `php://stdin` JSON without ever passing secrets via env/argv or
+ * printing raw secrets or filesystem paths.
+ *
+ * @param {string}   scratchDir      Owned E2E scratch directory.
+ * @param {string[]} forbiddenTokens Synthetic secrets that must never appear in plaintext on disk.
+ * @return {Object} Boolean/octal storage posture and safe webhook profile metadata summary.
+ */
+function inspectWebhookStorePosture(scratchDir, forbiddenTokens) {
+	if (
+		!Array.isArray(forbiddenTokens) ||
+		forbiddenTokens.length === 0 ||
+		forbiddenTokens.some(
+			(token) => typeof token !== 'string' || token === ''
+		)
+	) {
+		throw new TypeError(
+			'inspectWebhookStorePosture requires a non-empty list of non-empty forbidden token strings.'
+		);
+	}
+	return JSON.parse(
+		wpEval(
+			`
+			$site_root    = realpath( ABSPATH );
+			$scratch_root = realpath( (string) getenv( 'E2E_J06_SCRATCH_DIR' ) );
+			$raw_stdin    = file_get_contents( 'php://stdin' );
+			$payload      = is_string( $raw_stdin ) ? json_decode( $raw_stdin, true ) : null;
+			$tokens       = is_array( $payload ) ? ( $payload['forbiddenTokens'] ?? null ) : null;
+			if ( ! is_array( $tokens ) || ! array_is_list( $tokens ) || 0 === count( $tokens ) ) {
+				throw new RuntimeException( 'Missing or invalid forbiddenTokens list in stdin payload.' );
+			}
+			foreach ( $tokens as $token ) {
+				if ( ! is_string( $token ) || '' === $token ) {
+					throw new RuntimeException( 'Invalid forbidden token entry in stdin payload.' );
+				}
+			}
+			$configured   = defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' )
+				? constant( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' )
+				: ( defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' )
+					? rtrim( (string) constant( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ), '/' ) . '/ran-booster-store.json'
+					: '' );
+			$exists       = is_string( $configured ) && '' !== $configured && file_exists( $configured );
+			$is_symlink   = is_string( $configured ) && '' !== $configured && is_link( $configured );
+			$is_regular   = $exists && ! $is_symlink && is_file( $configured );
+			$real_file    = $is_regular ? realpath( $configured ) : false;
+			$real_dir     = $is_regular ? realpath( dirname( $configured ) ) : false;
+			$outside_root = false !== $real_file && false !== $site_root
+				&& ! str_starts_with( $real_file, $site_root . DIRECTORY_SEPARATOR );
+			$in_scratch   = false !== $real_file && false !== $scratch_root
+				&& str_starts_with( $real_file, $scratch_root . DIRECTORY_SEPARATOR );
+			$file_mode    = $is_regular ? sprintf( '%04o', fileperms( $configured ) & 0777 ) : null;
+			$dir_mode     = false !== $real_dir ? sprintf( '%04o', fileperms( $real_dir ) & 0777 ) : null;
+			$raw_bytes    = $is_regular ? (string) file_get_contents( $configured ) : '';
+			$has_plaintext = false;
+			foreach ( $tokens as $token ) {
+				if ( str_contains( $raw_bytes, $token ) ) {
+					$has_plaintext = true;
+					break;
+				}
+			}
+			$gh_code  = RAN\\RepositoryProvider\\ProviderCode::parse( 'gh' );
+			$policies = new RAN\\RepositoryProvider\\ProviderSecretPolicyCatalog();
+			$policies->register( $gh_code, new RAN\\BoosterGitHubProvider\\V1\\CredentialPolicy(), new RAN\\BoosterGitHubProvider\\V1\\WebhookPolicy() );
+			$secrets  = new RAN\\Secrets\\SecretsFile(
+				provider_policies: $policies,
+				availability: new RAN\\Secrets\\SecretsRuntimeAvailability()
+			);
+			$profiles = $secrets->webhook_profiles( $gh_code );
+			$summary  = array();
+			foreach ( $profiles as $profile_id => $profile ) {
+				if ( ! is_array( $profile ) ) {
+					continue;
+				}
+				$summary[] = array(
+					'id'         => (string) $profile_id,
+					'label'      => is_string( $profile['label'] ?? null ) ? $profile['label'] : '',
+					'scope'      => is_string( $profile['scope'] ?? null ) ? $profile['scope'] : '',
+					'target'     => is_string( $profile['target'] ?? null ) ? $profile['target'] : '',
+					'configured' => ! empty( $profile['configured'] ),
+				);
+			}
+			echo wp_json_encode( array(
+				'constantConfigured'     => is_string( $configured ) && '' !== $configured,
+				'isRegularFile'          => $is_regular,
+				'isSymlink'              => $is_symlink,
+				'outsideWebroot'         => $outside_root,
+				'insideOwnedScratch'     => $in_scratch,
+				'fileMode'               => $file_mode,
+				'dirMode'                => $dir_mode,
+				'containsPlaintextToken' => $has_plaintext,
+				'webhookProfiles'        => $summary,
+			) );
+			`,
+			{ E2E_J06_SCRATCH_DIR: scratchDir },
+			{ input: JSON.stringify({ forbiddenTokens }) }
+		)
+	);
+}
+
+/**
+ * Compare a saved webhook signing secret in constant time via `php://stdin`
+ * JSON, returning ONLY booleans (`hash_equals`).
+ *
+ * @param {string}      profileId      Saved webhook profile ID.
+ * @param {string}      expectedSecret Synthetic secret expected to be stored.
+ * @param {string|null} previousSecret Optional previous secret expected NOT to be stored.
+ * @return {{ matchesExpected: boolean, matchesPrevious: boolean }} Constant-time comparison summary.
+ */
+function verifyStoredWebhookSecret(
+	profileId,
+	expectedSecret,
+	previousSecret = null
+) {
+	return JSON.parse(
+		wpEval(
+			`
+			$raw_stdin  = file_get_contents( 'php://stdin' );
+			$payload    = is_string( $raw_stdin ) ? json_decode( $raw_stdin, true ) : null;
+			$profile_id = is_array( $payload ) && is_string( $payload['profileId'] ?? null ) ? $payload['profileId'] : '';
+			$expected   = is_array( $payload ) && is_string( $payload['expectedSecret'] ?? null ) ? $payload['expectedSecret'] : '';
+			$previous   = is_array( $payload ) && is_string( $payload['previousSecret'] ?? null ) ? $payload['previousSecret'] : '';
+			if ( '' === $profile_id || '' === $expected ) {
+				throw new RuntimeException( 'Missing profileId or expectedSecret in stdin payload.' );
+			}
+			$gh_code  = RAN\\RepositoryProvider\\ProviderCode::parse( 'gh' );
+			$policies = new RAN\\RepositoryProvider\\ProviderSecretPolicyCatalog();
+			$policies->register( $gh_code, new RAN\\BoosterGitHubProvider\\V1\\CredentialPolicy(), new RAN\\BoosterGitHubProvider\\V1\\WebhookPolicy() );
+			$secrets  = new RAN\\Secrets\\SecretsFile(
+				provider_policies: $policies,
+				availability: new RAN\\Secrets\\SecretsRuntimeAvailability()
+			);
+			$material = $secrets->webhook_materials( $gh_code )[ $profile_id ] ?? null;
+			$stored   = is_array( $material ) && is_string( $material['secret'] ?? null ) ? $material['secret'] : '';
+			echo wp_json_encode( array(
+				'matchesExpected' => '' !== $stored && hash_equals( $stored, $expected ),
+				'matchesPrevious' => '' !== $stored && '' !== $previous && hash_equals( $stored, $previous ),
+			) );
+			`,
+			{},
+			{
+				input: JSON.stringify({
+					profileId,
+					expectedSecret,
+					previousSecret: previousSecret || '',
+				}),
+			}
+		)
+	);
+}
+
+/**
+ * Send a signed GitHub webhook HTTP POST directly to the disposable site's
+ * WordPress REST webhook endpoint.
+ *
+ * @param {string} baseUrl            Disposable WordPress site base URL.
+ * @param {Object} options            Webhook request parameters.
+ * @param {string} options.event      GitHub event header (`ping` or `push`).
+ * @param {string} options.deliveryId GitHub delivery identifier header.
+ * @param {Object} options.payload    JSON-serializable GitHub webhook body.
+ * @param {string} options.secret     Signing secret for HMAC-SHA256.
+ * @return {Promise<{ status: number, body: Object }>} HTTP status and decoded JSON body.
+ */
+async function postSignedGitHubWebhook(
+	baseUrl,
+	{ event, deliveryId, payload, secret }
+) {
+	const rawBody = JSON.stringify(payload);
+	const signature = `sha256=${crypto.createHmac('sha256', secret).update(rawBody, 'utf8').digest('hex')}`;
+	const response = await fetch(
+		`${baseUrl}/?rest_route=/ran-booster/v1/webhooks/gh`,
+		{
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				'X-GitHub-Event': event,
+				'X-GitHub-Delivery': deliveryId,
+				'X-Hub-Signature-256': signature,
+			},
+			body: rawBody,
+		}
+	);
+	const body = await response.json();
+	return { status: response.status, body };
+}
+
+function readWebhookStateRecord(repositoryId) {
+	return JSON.parse(
+		wpEval(
+			`
+			$store  = new RAN\\Admin\\WebhookManagement\\WebhookStateStore();
+			$record = $store->find( 'gh', (string) getenv( 'E2E_J06_REPO_ID' ) );
+			echo wp_json_encode( $record );
+			`,
+			{ E2E_J06_REPO_ID: repositoryId }
+		)
+	);
+}
+
+/**
+ * Open a confirmation AlertDialog from `trigger`, optionally scan it with Axe,
+ * verify single-`Escape` cancellation returns focus to `trigger`, then reopen
+ * and confirm the action.
+ *
+ * @param {import('@playwright/test').Page}    page        Active Playwright page.
+ * @param {import('@playwright/test').Locator} trigger     Trigger button that opens the AlertDialog.
+ * @param {string}                             confirmName Exact confirm button label inside the AlertDialog.
+ * @param {string|null}                        [axeState]  Optional Axe state label to scan while open.
+ * @return {Promise<void>} Resolves once the confirmed dialog closes.
+ */
+async function confirmAlertDialogAfterEscapeCancel(
+	page,
+	trigger,
+	confirmName,
+	axeState = null
+) {
+	await trigger.click();
+	const dialog = page.getByRole('alertdialog');
+	await expect(dialog).toBeVisible();
+	if (axeState) {
+		await scanBoosterAccessibility(page, {
+			journey: 'J06',
+			state: axeState,
+			media: 'default',
+		});
+	}
+	await page.keyboard.press('Escape');
+	await expect(dialog).toHaveCount(0);
+	await expect(trigger).toBeFocused();
+
+	await trigger.click();
+	await expect(dialog).toBeVisible();
+	await dialog
+		.getByRole('button', { name: confirmName, exact: true })
+		.click();
+	await expect(dialog).toHaveCount(0, { timeout: 15_000 });
+}
+
+test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
+	let runtimeRef = null;
+	let storageSnapshot = null;
+	let optionSnapshots = null;
+	let preTestMaxActivityId = 0;
+	let preTestMaxAttemptId = 0;
+	let didArmFixtureCleanup = false;
+	let didArmActivityCleanup = false;
+
+	test.beforeEach(() => {
+		runtimeRef = null;
+		storageSnapshot = null;
+		optionSnapshots = null;
+		preTestMaxActivityId = 0;
+		preTestMaxAttemptId = 0;
+		didArmFixtureCleanup = false;
+		didArmActivityCleanup = false;
+	});
+
+	test.afterEach(() => {
+		const runtime = runtimeRef;
+		const activityId = preTestMaxActivityId;
+		const attemptId = preTestMaxAttemptId;
+		const shouldCleanFixtures = didArmFixtureCleanup;
+		const shouldCleanActivity = didArmActivityCleanup;
+		const currentStorageSnapshot = storageSnapshot;
+		const currentOptionSnapshots = optionSnapshots;
+
+		runtimeRef = null;
+		storageSnapshot = null;
+		optionSnapshots = null;
+		preTestMaxActivityId = 0;
+		preTestMaxAttemptId = 0;
+		didArmFixtureCleanup = false;
+		didArmActivityCleanup = false;
+
+		const steps = [];
+		if (shouldCleanFixtures && runtime) {
+			steps.push([
+				'j06-fixtures-cleanup',
+				() => cleanupJ06Fixtures(runtime, attemptId),
+			]);
+		}
+		if (shouldCleanActivity) {
+			for (const operation of [
+				'credential.validate',
+				'webhook.upsert',
+				'webhook.validate',
+				'webhook.remove',
+				'update',
+			]) {
+				steps.push([
+					`activity-cleanup-${operation}`,
+					() => cleanupActivityRows(activityId, operation),
+				]);
+			}
+		}
+		if (currentStorageSnapshot) {
+			steps.push([
+				'harness-storage-restore',
+				() => restoreHarnessStorage(currentStorageSnapshot),
+			]);
+		}
+		if (currentOptionSnapshots) {
+			steps.push([
+				'options-restore',
+				() => restoreOptions(currentOptionSnapshots),
+			]);
+		}
+
+		runTeardownSteps(steps);
+	});
+
+	test('manages signing secrets, repository webhook lifecycle, signed ping/push delivery + cron update, and clean removal', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		test.skip(
+			!isHarnessOwnedSite(runtime),
+			'J06 mutates Secure Storage, signing secrets, fixture plugins, webhook state, and cron deployments; refusing to run outside a fresh harness-owned self-bootstrapped site.'
+		);
+
+		resetE2eLogs();
+		const priorOptions = snapshotOptions(SNAPSHOTTED_OPTIONS);
+		const priorMaxActivityId = readMaxActivityId();
+		const priorMaxAttemptId = readMaxDeploymentAttemptId();
+		const preparedStorage = prepareCleanHarnessStorage(runtime, 'j06');
+		const fixtures = seedJ06Fixtures(runtime, {
+			includeReleaseFixture: true,
+		});
+		writeJ06StubManifest({
+			hooksStatePath: fixtures.hooksStatePath,
+			branchSha: INITIAL_SHA,
+			branchZipPath: fixtures.v1ZipPath,
+			includeReleaseFixture: true,
+		});
+
+		runtimeRef = runtime;
+		optionSnapshots = priorOptions;
+		storageSnapshot = preparedStorage;
+		preTestMaxActivityId = priorMaxActivityId;
+		preTestMaxAttemptId = priorMaxAttemptId;
+		didArmFixtureCleanup = true;
+		didArmActivityCleanup = true;
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset();
+		await page.setViewportSize(VIEWPORTS.desktop);
+
+		const allSyntheticSecrets = [
+			SYNTHETIC_PAT,
+			SYNTHETIC_SECRET_UNUSED,
+			SYNTHETIC_SECRET_INITIAL,
+			SYNTHETIC_SECRET_ROTATED,
+		];
+
+		// 1. Login and provision Secure Storage + a GitHub credential profile via UI.
+		await loginAsAdmin(page);
+		await navigateToBoosterSection(page, 'GitHub');
+
+		await page
+			.getByRole('link', { name: 'Add credential', exact: true })
+			.first()
+			.click();
+		const credentialDialog = page.getByRole('dialog', {
+			name: 'Add GitHub repository credential',
+		});
+		await expect(credentialDialog).toBeVisible();
+		await credentialDialog
+			.getByLabel('Label (required)')
+			.fill(CREDENTIAL_LABEL);
+		await credentialDialog
+			.getByLabel('Credential type')
+			.selectOption('fine-grained');
+		await credentialDialog
+			.getByLabel('Resource owner (required)')
+			.fill(CREDENTIAL_OWNER);
+		await fillSecretInput(
+			credentialDialog.getByLabel('Personal access token'),
+			SYNTHETIC_PAT
+		);
+		await credentialDialog
+			.getByRole('button', { name: 'Save credential', exact: true })
+			.click();
+		await expect(credentialDialog).toHaveCount(0, { timeout: 20_000 });
+		await expect(
+			page.getByText(/Encrypted storage created\./).first()
+		).toBeVisible({ timeout: 15_000 });
+
+		// 2. Navigate to Push-to-Deploy and observe initial localhost readiness posture.
+		await page
+			.getByRole('navigation', { name: 'Repository integration views' })
+			.getByRole('link', { name: 'Push-to-Deploy', exact: true })
+			.click();
+		await expect(
+			page.getByText('Push-to-Deploy is not ready.').first()
+		).toBeVisible({ timeout: 15_000 });
+		await expect(
+			page.getByText('Not ready for Git provider delivery').first()
+		).toBeVisible();
+		await assertNoHorizontalOverflow(
+			page,
+			'J06 push-to-deploy localhost initial'
+		);
+		await scanBoosterAccessibility(page, {
+			journey: 'J06',
+			state: 'push-to-deploy-localhost-initial',
+			media: 'default',
+		});
+
+		// 3. Create a signing secret for the secondary repo, switch that repo to Releases so the secret becomes `Not used`, and verify sidecar encryption.
+		await page
+			.getByRole('link', { name: 'Add webhook secret', exact: true })
+			.first()
+			.click();
+		const addWebhookDialog = page.getByRole('dialog', {
+			name: 'Add webhook secret',
+		});
+		await expect(addWebhookDialog).toBeVisible();
+		await scanBoosterAccessibility(page, {
+			journey: 'J06',
+			state: 'webhook-secret-add-dialog',
+			media: 'default',
+		});
+
+		await addWebhookDialog
+			.getByLabel('Label (required)')
+			.fill(UNUSED_SECRET_LABEL);
+		await addWebhookDialog
+			.getByRole('combobox', { name: 'Scope' })
+			.selectOption('repository');
+		await addWebhookDialog
+			.locator('#ran-booster-webhook-target')
+			.selectOption(RELEASE_REPO);
+		await fillSecretInput(
+			addWebhookDialog.locator('#ran-booster-webhook-secret'),
+			SYNTHETIC_SECRET_UNUSED
+		);
+		await addWebhookDialog
+			.getByRole('button', { name: 'Save webhook secret', exact: true })
+			.click();
+		await expect(addWebhookDialog).toHaveCount(0, { timeout: 15_000 });
+
+		// Switch the secondary package to Releases so its signing secret transitions to `Not used`.
+		wpEval(
+			`
+			global $wpdb;
+			$table = ran_booster_table_name();
+			$slug  = (string) getenv( 'E2E_J06_RELEASE_SLUG' );
+			$wpdb->update(
+				$table,
+				array( 'source' => 'release_asset' ),
+				array( 'package' => $slug . '/' . $slug . '.php' )
+			);
+			`,
+			{ E2E_J06_RELEASE_SLUG: RELEASE_SLUG }
+		);
+
+		await page
+			.getByRole('link', { name: 'Manage webhook secrets', exact: true })
+			.first()
+			.click();
+		await expect(
+			page.getByRole('heading', { name: 'Webhook secrets', level: 2 })
+		).toBeVisible();
+
+		const unusedRow = page
+			.getByRole('row')
+			.filter({ hasText: UNUSED_SECRET_LABEL });
+		await expect(unusedRow).toHaveCount(1);
+		await expect(unusedRow).toContainText('Not used');
+		await assertNoHorizontalOverflow(page, 'J06 webhook secrets table');
+		await scanBoosterAccessibility(page, {
+			journey: 'J06',
+			state: 'webhook-secrets-list-not-used',
+			media: 'default',
+		});
+
+		const unusedStore = inspectWebhookStorePosture(
+			runtime.scratchDir,
+			allSyntheticSecrets
+		);
+		expect(unusedStore.isRegularFile).toBe(true);
+		expect(unusedStore.outsideWebroot).toBe(true);
+		expect(unusedStore.fileMode).toBe('0600');
+		expect(unusedStore.dirMode).toBe('0700');
+		expect(unusedStore.containsPlaintextToken).toBe(false);
+		expect(unusedStore.webhookProfiles).toHaveLength(1);
+		expect(
+			verifyStoredWebhookSecret(
+				unusedStore.webhookProfiles[0].id,
+				SYNTHETIC_SECRET_UNUSED
+			).matchesExpected
+		).toBe(true);
+
+		// Delete unused secret: verify single-Escape dismissal + focus return, then confirm delete.
+		const unusedDeleteTrigger = unusedRow.getByRole('button', {
+			name: 'Delete',
+			exact: true,
+		});
+		await confirmAlertDialogAfterEscapeCancel(
+			page,
+			unusedDeleteTrigger,
+			'Delete',
+			'webhook-secret-delete-alertdialog'
+		);
+		await expect(
+			page.getByRole('row').filter({ hasText: UNUSED_SECRET_LABEL })
+		).toHaveCount(0, { timeout: 15_000 });
+
+		// 4. Create signing secret for Branch-tracked repo, verify blank secret on Edit, and rotate it.
+		await page
+			.getByRole('link', { name: 'Add webhook secret', exact: true })
+			.first()
+			.click();
+		await expect(addWebhookDialog).toBeVisible();
+		await addWebhookDialog
+			.getByLabel('Label (required)')
+			.fill(BRANCH_SECRET_LABEL);
+		await addWebhookDialog
+			.getByRole('combobox', { name: 'Scope' })
+			.selectOption('repository');
+		await addWebhookDialog
+			.locator('#ran-booster-webhook-target')
+			.selectOption(BRANCH_REPO);
+		await fillSecretInput(
+			addWebhookDialog.locator('#ran-booster-webhook-secret'),
+			SYNTHETIC_SECRET_INITIAL
+		);
+		await addWebhookDialog
+			.getByRole('button', { name: 'Save webhook secret', exact: true })
+			.click();
+		await expect(addWebhookDialog).toHaveCount(0, { timeout: 15_000 });
+
+		const branchSecretRow = page
+			.getByRole('row')
+			.filter({ hasText: BRANCH_SECRET_LABEL });
+		await expect(branchSecretRow).toHaveCount(1);
+		await expect(branchSecretRow).toContainText(BRANCH_REPO);
+
+		await branchSecretRow
+			.getByRole('link', { name: 'Edit', exact: true })
+			.click();
+		const editWebhookDialog = page.getByRole('dialog', {
+			name: 'Edit webhook secret',
+		});
+		await expect(editWebhookDialog).toBeVisible();
+		await assertSecretInputEmpty(
+			page,
+			'[role="dialog"] input#ran-booster-webhook-secret'
+		);
+		await fillSecretInput(
+			editWebhookDialog.locator('#ran-booster-webhook-secret'),
+			SYNTHETIC_SECRET_ROTATED
+		);
+		await editWebhookDialog
+			.getByRole('button', { name: 'Save webhook secret', exact: true })
+			.click();
+		await expect(editWebhookDialog).toHaveCount(0, { timeout: 15_000 });
+
+		const postRotateStore = inspectWebhookStorePosture(
+			runtime.scratchDir,
+			allSyntheticSecrets
+		);
+		expect(postRotateStore.containsPlaintextToken).toBe(false);
+		expect(postRotateStore.webhookProfiles).toHaveLength(1);
+		const branchSecretId = postRotateStore.webhookProfiles[0].id;
+		const secretRotationCheck = verifyStoredWebhookSecret(
+			branchSecretId,
+			SYNTHETIC_SECRET_ROTATED,
+			SYNTHETIC_SECRET_INITIAL
+		);
+		expect(secretRotationCheck.matchesExpected).toBe(true);
+		expect(secretRotationCheck.matchesPrevious).toBe(false);
+
+		// 5. Enable public HTTPS callback origin to exercise real RepositoryWebhookLifecycle Set up + Validate.
+		wpEval(
+			"update_option( 'ran_e2e_webhook_public_origin', getenv( 'E2E_J06_ORIGIN' ), false );",
+			{ E2E_J06_ORIGIN: PUBLIC_CALLBACK_ORIGIN }
+		);
+
+		await branchSecretRow
+			.getByRole('link', { name: BRANCH_REPO, exact: true })
+			.click();
+		await expect(
+			page.getByRole('heading', { name: BRANCH_REPO })
+		).toBeVisible();
+		await expect(
+			page.getByText(
+				'No signed delivery recorded yet. Set up or Validate to test delivery.'
+			)
+		).toBeVisible();
+
+		const credentialOptionLabel = `${CREDENTIAL_LABEL} (fine-grained)`;
+		const credentialSelect = page.getByLabel(
+			'Management credential (required)'
+		);
+		await expect(credentialSelect).toBeEnabled();
+		await credentialSelect.selectOption({ label: credentialOptionLabel });
+
+		const webhookProfileSelect = page.getByLabel('Webhook secret', {
+			exact: true,
+		});
+		await webhookProfileSelect.selectOption(branchSecretId);
+
+		await assertNoHorizontalOverflow(
+			page,
+			'J06 repository webhook management ready'
+		);
+		await scanBoosterAccessibility(page, {
+			journey: 'J06',
+			state: 'repository-webhook-management-ready',
+			media: 'default',
+		});
+
+		const setupButton = page.getByRole('button', {
+			name: 'Set up',
+			exact: true,
+		});
+		await expect(setupButton).toBeEnabled();
+		await setupButton.click();
+		await expect(page.getByText(/Webhook set up\./i).first()).toBeVisible({
+			timeout: 15_000,
+		});
+
+		// Run Validate (check + ping against deterministic stub) and then deliver a real signed GitHub ping.
+		await credentialSelect.selectOption({ label: credentialOptionLabel });
+		const validateButton = page.getByRole('button', {
+			name: 'Validate',
+			exact: true,
+		});
+		await expect(validateButton).toBeEnabled();
+		await validateButton.click();
+		await expect(
+			page
+				.getByText(
+					/Listening for webhook delivery|GitHub accepted the ping|Waiting for/i
+				)
+				.first()
+		).toBeVisible({ timeout: 15_000 });
+
+		const pingResult = await postSignedGitHubWebhook(runtime.baseUrl, {
+			event: 'ping',
+			deliveryId: 'e2e-j06-ping-1',
+			payload: {
+				zen: 'Keep it logically awesome.',
+				hook_id: 5001,
+				repository: {
+					id: Number(BRANCH_REPO_ID),
+					full_name: BRANCH_REPO,
+				},
+			},
+			secret: SYNTHETIC_SECRET_ROTATED,
+		});
+		expect(pingResult.status).toBe(200);
+		expect(pingResult.body.message).toBe('Webhook verified.');
+
+		const postPingState = readWebhookStateRecord(BRANCH_REPO_ID);
+		expect(postPingState?.last_verified_at).toBeTruthy();
+		expect(postPingState?.last_verified_secret_id).toBe(branchSecretId);
+
+		await page.reload({ waitUntil: 'domcontentloaded' });
+		await expect(
+			page.getByText(/Signed delivery received; last verified on/).first()
+		).toBeVisible({ timeout: 15_000 });
+
+		// 6. Deliver invalid-signature, valid signed push, duplicate replay, and conflicting replay; run WP-Cron.
+		writeJ06StubManifest({
+			hooksStatePath: fixtures.hooksStatePath,
+			branchSha: PUSHED_SHA,
+			branchZipPath: fixtures.v2ZipPath,
+			includeReleaseFixture: true,
+		});
+
+		const pushPayload = {
+			ref: 'refs/heads/main',
+			after: PUSHED_SHA,
+			deleted: false,
+			repository: {
+				id: Number(BRANCH_REPO_ID),
+				full_name: BRANCH_REPO,
+			},
+		};
+
+		const badSigResponse = await postSignedGitHubWebhook(runtime.baseUrl, {
+			event: 'push',
+			deliveryId: 'e2e-j06-push-bad-sig',
+			payload: pushPayload,
+			secret: SYNTHETIC_SECRET_INITIAL,
+		});
+		expect(badSigResponse.status).toBe(401);
+		expect(badSigResponse.body.message).toBe(
+			'Webhook authentication failed.'
+		);
+
+		const acceptedPush = await postSignedGitHubWebhook(runtime.baseUrl, {
+			event: 'push',
+			deliveryId: 'e2e-j06-push-1',
+			payload: pushPayload,
+			secret: SYNTHETIC_SECRET_ROTATED,
+		});
+		expect(acceptedPush.status).toBe(202);
+		expect(acceptedPush.body).toMatchObject({
+			message: 'Webhook accepted.',
+			status: 'accepted',
+			accepted_targets: 1,
+			runner_status: 'scheduled',
+		});
+
+		const duplicatePush = await postSignedGitHubWebhook(runtime.baseUrl, {
+			event: 'push',
+			deliveryId: 'e2e-j06-push-1',
+			payload: pushPayload,
+			secret: SYNTHETIC_SECRET_ROTATED,
+		});
+		expect(duplicatePush.status).toBe(202);
+		expect(duplicatePush.body).toMatchObject({
+			correlation_id: acceptedPush.body.correlation_id,
+			accepted_targets: 1,
+			runner_status: 'already_scheduled',
+		});
+
+		const conflictPush = await postSignedGitHubWebhook(runtime.baseUrl, {
+			event: 'push',
+			deliveryId: 'e2e-j06-push-1',
+			payload: {
+				...pushPayload,
+				after: '9'.repeat(40),
+			},
+			secret: SYNTHETIC_SECRET_ROTATED,
+		});
+		expect(conflictPush.status).toBe(409);
+		expect(conflictPush.body.message).toBe('Webhook delivery conflict.');
+
+		// Execute queued deployment explicitly via WP-CLI cron runner (DISABLE_WP_CRON=true contract).
+		runWpCli(
+			runtime.wpPath,
+			['cron', 'event', 'run', 'ran_booster_run_deployment'],
+			{ phpBin: runtime.phpBin, wpCliBin: runtime.wpCliBin }
+		);
+
+		// Post-completion replay of the same delivery ID returns duplicate without scheduling a second run.
+		const postCronReplay = await postSignedGitHubWebhook(runtime.baseUrl, {
+			event: 'push',
+			deliveryId: 'e2e-j06-push-1',
+			payload: pushPayload,
+			secret: SYNTHETIC_SECRET_ROTATED,
+		});
+		expect(postCronReplay.status).toBe(202);
+		expect(postCronReplay.body).toMatchObject({
+			status: 'duplicate',
+			correlation_id: acceptedPush.body.correlation_id,
+			runner_status: 'not_required',
+		});
+
+		const deploymentReadback = JSON.parse(
+			wpEval(
+				`
+				global $wpdb;
+				$slug           = (string) getenv( 'E2E_J06_BRANCH_SLUG' );
+				$file           = $slug . '/' . $slug . '.php';
+				$min_id         = (int) getenv( 'E2E_J06_MIN_ACTIVITY_ID' );
+				$activity_table = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
+				$activity_row   = $wpdb->get_row(
+					$wpdb->prepare(
+						"SELECT id, operation, status FROM {$activity_table} WHERE id > %d AND subject_identity = %s AND operation = 'update' ORDER BY id DESC LIMIT 1",
+						$min_id,
+						$file
+					),
+					ARRAY_A
+				);
+				wp_clean_plugins_cache( true );
+				$plugins = get_plugins();
+				echo wp_json_encode( array(
+					'version'  => $plugins[ $file ]['Version'] ?? null,
+					'activity' => $activity_row,
+				) );
+				`,
+				{
+					E2E_J06_BRANCH_SLUG: BRANCH_SLUG,
+					E2E_J06_MIN_ACTIVITY_ID: String(preTestMaxActivityId),
+				}
+			)
+		);
+		expect(deploymentReadback.version).toBe('2.0.0');
+		expect(Number(deploymentReadback.activity?.id)).toBeGreaterThan(
+			preTestMaxActivityId
+		);
+		expect(deploymentReadback.activity?.operation).toBe('update');
+		expect(deploymentReadback.activity?.status).toBe('succeeded');
+
+		// 7. Remove the repository webhook (Escape cancel + focus return, then confirmed remove).
+		await credentialSelect.selectOption({ label: credentialOptionLabel });
+		const removeWebhookTrigger = page.getByRole('button', {
+			name: 'Remove',
+			exact: true,
+		});
+		await expect(removeWebhookTrigger).toBeEnabled();
+		await confirmAlertDialogAfterEscapeCancel(
+			page,
+			removeWebhookTrigger,
+			'Remove',
+			'repository-webhook-remove-alertdialog'
+		);
+		await expect
+			.poll(() => readWebhookStateRecord(BRANCH_REPO_ID), {
+				timeout: 15_000,
+			})
+			.toBeNull();
+
+		// 8. Delete the branch signing secret (Escape cancel + focus return, then confirmed delete) and verify clean sidecar.
+		await page
+			.getByRole('link', { name: 'Manage webhook secrets', exact: true })
+			.first()
+			.click();
+		await expect(
+			page.getByRole('heading', { name: 'Webhook secrets', level: 2 })
+		).toBeVisible();
+
+		const remainingBranchRow = page
+			.getByRole('row')
+			.filter({ hasText: BRANCH_SECRET_LABEL });
+		await expect(remainingBranchRow).toHaveCount(1);
+		const branchDeleteTrigger = remainingBranchRow.getByRole('button', {
+			name: 'Delete',
+			exact: true,
+		});
+		await confirmAlertDialogAfterEscapeCancel(
+			page,
+			branchDeleteTrigger,
+			'Delete'
+		);
+		await expect(
+			page.getByRole('row').filter({ hasText: BRANCH_SECRET_LABEL })
+		).toHaveCount(0, { timeout: 15_000 });
+
+		await page.reload({ waitUntil: 'domcontentloaded' });
+		await expect(
+			page.getByRole('row').filter({ hasText: BRANCH_SECRET_LABEL })
+		).toHaveCount(0);
+
+		const postDeleteStore = inspectWebhookStorePosture(
+			runtime.scratchDir,
+			allSyntheticSecrets
+		);
+		expect(postDeleteStore.webhookProfiles).toHaveLength(0);
+		expect(postDeleteStore.containsPlaintextToken).toBe(false);
+
+		// Forced-colors + reduced-motion scan and mobile containment check.
+		await page.emulateMedia({
+			forcedColors: 'active',
+			reducedMotion: 'reduce',
+		});
+		await waitForPaintSettle(page);
+		await scanBoosterAccessibility(page, {
+			journey: 'J06',
+			state: 'webhook-secrets-forced-colors',
+			media: 'forced-colors+reduced-motion',
+		});
+		await page.emulateMedia({
+			forcedColors: 'none',
+			reducedMotion: 'no-preference',
+		});
+
+		await page
+			.getByRole('navigation', { name: 'Breadcrumbs' })
+			.getByRole('link', { name: 'GitHub', exact: true })
+			.click();
+		await expect(
+			page.getByRole('heading', { name: 'GitHub', level: 2 })
+		).toBeVisible();
+		await waitForPaintSettle(page);
+		await page.setViewportSize(VIEWPORTS.mobile);
+		await assertNoHorizontalOverflow(page, 'J06 GitHub overview mobile');
+
+		// Confirm stubbed webhook API endpoints ran with strictly sanitized journals.
+		const logs = assertZeroBlockedOutbound();
+		const stubEndpoints = new Set(logs.stub.map((entry) => entry.endpoint));
+		expect(stubEndpoints.has('hooks_create')).toBe(true);
+		expect(stubEndpoints.has('hook_ping')).toBe(true);
+		expect(stubEndpoints.has('hook_delete')).toBe(true);
+		expect(stubEndpoints.has('zipball')).toBe(true);
+		for (const entry of logs.stub) {
+			expect(typeof entry.endpoint).toBe('string');
+			expect(typeof entry.fixture).toBe('string');
+			expect(typeof entry.has_auth_header).toBe('boolean');
+			expect(entry).not.toHaveProperty('path');
+			expect(entry).not.toHaveProperty('authorization');
+			expect(entry).not.toHaveProperty('secret');
+		}
+
+		await assertNoPhpErrors(page, { logOffset: phpLogOffset });
+		errors.assertClean();
+	});
+
+	test('creates and deletes a webhook signing secret via native PRG forms without JavaScript @nojs', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		test.skip(
+			!isHarnessOwnedSite(runtime),
+			'J06 @nojs mutates Secure Storage, signing secrets, and fixture plugins; refusing to run outside a fresh harness-owned self-bootstrapped site.'
+		);
+
+		resetE2eLogs();
+		const priorOptions = snapshotOptions(SNAPSHOTTED_OPTIONS);
+		const priorMaxActivityId = readMaxActivityId();
+		const priorMaxAttemptId = readMaxDeploymentAttemptId();
+		const preparedStorage = prepareCleanHarnessStorage(runtime, 'j06-nojs');
+		const fixtures = seedJ06Fixtures(runtime, {
+			includeReleaseFixture: false,
+		});
+		writeJ06StubManifest({
+			hooksStatePath: fixtures.hooksStatePath,
+			branchSha: INITIAL_SHA,
+			branchZipPath: fixtures.v1ZipPath,
+			includeReleaseFixture: false,
+		});
+
+		runtimeRef = runtime;
+		optionSnapshots = priorOptions;
+		storageSnapshot = preparedStorage;
+		preTestMaxActivityId = priorMaxActivityId;
+		preTestMaxAttemptId = priorMaxAttemptId;
+		didArmFixtureCleanup = true;
+		didArmActivityCleanup = true;
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset();
+		await page.setViewportSize(VIEWPORTS.desktop);
+
+		await loginAsAdmin(page);
+		await navigateToBoosterSection(page, 'GitHub');
+
+		// Navigate via native links to Push-to-Deploy -> Add webhook secret.
+		await page
+			.getByRole('navigation', { name: 'Repository integration views' })
+			.getByRole('link', { name: 'Push-to-Deploy', exact: true })
+			.click();
+		await page
+			.getByRole('link', { name: 'Add webhook secret', exact: true })
+			.first()
+			.click();
+
+		const webhookForm = page.locator('#ran-booster-webhook-profile-form');
+		await expect(webhookForm).toBeVisible();
+		await webhookForm
+			.getByLabel('Label (required)')
+			.fill(NOJS_SECRET_LABEL);
+		await webhookForm
+			.getByRole('combobox', { name: 'Scope' })
+			.selectOption('repository');
+		await webhookForm
+			.locator('#ran-booster-webhook-target')
+			.selectOption(BRANCH_REPO);
+		await fillSecretInput(
+			webhookForm.locator('#ran-booster-webhook-secret'),
+			SYNTHETIC_SECRET_NOJS
+		);
+		await webhookForm
+			.getByRole('button', { name: 'Save webhook secret', exact: true })
+			.click();
+
+		await expect(
+			page.getByRole('heading', { name: 'Webhook secrets', level: 2 })
+		).toBeVisible();
+		const savedRow = page
+			.getByRole('row')
+			.filter({ hasText: NOJS_SECRET_LABEL });
+		await expect(savedRow).toHaveCount(1);
+		await expect(savedRow).toContainText(BRANCH_REPO);
+
+		const postSaveStore = inspectWebhookStorePosture(runtime.scratchDir, [
+			SYNTHETIC_SECRET_NOJS,
+		]);
+		expect(postSaveStore.isRegularFile).toBe(true);
+		expect(postSaveStore.fileMode).toBe('0600');
+		expect(postSaveStore.containsPlaintextToken).toBe(false);
+		expect(postSaveStore.webhookProfiles).toHaveLength(1);
+		expect(
+			verifyStoredWebhookSecret(
+				postSaveStore.webhookProfiles[0].id,
+				SYNTHETIC_SECRET_NOJS
+			).matchesExpected
+		).toBe(true);
+
+		// Submit Delete without JS -> server-rendered confirmation page -> confirm delete.
+		await savedRow
+			.getByRole('button', { name: 'Delete', exact: true })
+			.click();
+		const confirmSection = page.locator(
+			'[data-ran-booster-confirm-action="delete-webhook-secret"]'
+		);
+		await expect(confirmSection).toBeVisible();
+		await confirmSection
+			.getByRole('button', { name: 'Delete', exact: true })
+			.click();
+
+		await expect(
+			page.getByRole('heading', { name: 'Webhook secrets', level: 2 })
+		).toBeVisible();
+		await expect(
+			page.getByRole('row').filter({ hasText: NOJS_SECRET_LABEL })
+		).toHaveCount(0);
+
+		await page.reload({ waitUntil: 'domcontentloaded' });
+		await expect(
+			page.getByRole('row').filter({ hasText: NOJS_SECRET_LABEL })
+		).toHaveCount(0);
+
+		const postDeleteStore = inspectWebhookStorePosture(runtime.scratchDir, [
+			SYNTHETIC_SECRET_NOJS,
+		]);
+		expect(postDeleteStore.webhookProfiles).toHaveLength(0);
+		expect(postDeleteStore.containsPlaintextToken).toBe(false);
+
+		await assertNoHorizontalOverflow(page, 'J06 no-JS webhook desktop');
+		await navigateToBoosterSection(page, 'GitHub');
+		await page.setViewportSize(VIEWPORTS.mobile);
+		await assertNoHorizontalOverflow(page, 'J06 no-JS GitHub mobile');
+
+		assertZeroBlockedOutbound();
+		await assertNoPhpErrors(page, { logOffset: phpLogOffset });
+		errors.assertClean();
+	});
+});

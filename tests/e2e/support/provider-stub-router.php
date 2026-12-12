@@ -121,6 +121,25 @@ return ( static function (): bool {
 		return true;
 	};
 
+	$send_no_content = static function ( string $endpoint, string $fixture = '' ) use ( $append_log ): bool {
+		http_response_code( 204 );
+		$append_log( 204, $endpoint, $fixture );
+		return true;
+	};
+
+	$read_request_body = static function (): string {
+		$stream  = new SplFileObject( 'php://input', 'rb' );
+		$content = '';
+		while ( ! $stream->eof() ) {
+			$chunk = $stream->fread( 65536 );
+			if ( false === $chunk || '' === $chunk ) {
+				break;
+			}
+			$content .= $chunk;
+		}
+		return $content;
+	};
+
 	$send_binary = static function ( string $file_path, string $content_type, string $endpoint, string $fixture = '' ) use ( $append_log, $stream_file, $send_json ): bool {
 		if ( '' === $file_path || ! is_file( $file_path ) || ! is_readable( $file_path ) ) {
 			return $send_json( 404, array( 'message' => 'Not Found' ), 'asset_missing', $fixture );
@@ -383,6 +402,233 @@ return ( static function (): bool {
 			);
 		}
 		return $send_json( 404, array( 'message' => 'Not Found' ), 'contents_not_found', $fixture_id );
+	}
+
+	if ( '/hooks' === $sub_path || 1 === preg_match( '#\A/hooks/([1-9][0-9]*)(/pings)?\z#', $sub_path, $hook_match ) ) {
+		if ( ! $has_auth_header ) {
+			return $send_json( 401, array( 'message' => 'Requires authentication' ), 'hooks_unauthenticated', $fixture_id );
+		}
+
+		$hooks_state_file = is_string( $manifest['hooks_state_file'] ?? null ) ? trim( $manifest['hooks_state_file'] ) : '';
+		$sanitize_hook    = static function ( int $hook_id, array $payload ): array {
+			$raw_config   = is_array( $payload['config'] ?? null ) ? $payload['config'] : array();
+			$url          = is_string( $raw_config['url'] ?? null ) ? $raw_config['url'] : '';
+			$content_type = is_string( $raw_config['content_type'] ?? null ) && '' !== $raw_config['content_type'] ? $raw_config['content_type'] : 'json';
+			$insecure_ssl = is_scalar( $raw_config['insecure_ssl'] ?? null ) ? (string) $raw_config['insecure_ssl'] : '0';
+			$raw_events   = is_array( $payload['events'] ?? null ) ? $payload['events'] : array( 'push' );
+			$events       = array();
+			foreach ( $raw_events as $event_name ) {
+				if ( is_string( $event_name ) && '' !== $event_name ) {
+					$events[] = $event_name;
+				}
+			}
+			return array(
+				'id'     => $hook_id,
+				'name'   => is_string( $payload['name'] ?? null ) && '' !== $payload['name'] ? $payload['name'] : 'web',
+				'active' => is_bool( $payload['active'] ?? null ) ? $payload['active'] : true,
+				'events' => array() !== $events ? $events : array( 'push' ),
+				// Never persist or echo inbound webhook signing secrets.
+				'config' => array(
+					'url'          => $url,
+					'content_type' => $content_type,
+					'insecure_ssl' => $insecure_ssl,
+				),
+			);
+		};
+
+		$with_hooks_state = static function ( callable $callback ) use ( $hooks_state_file, $full_name, $repo, $encode_json ): mixed {
+			$initial_hooks = is_array( $repo['hooks'] ?? null ) ? array_values( array_filter( $repo['hooks'], 'is_array' ) ) : array();
+			if ( '' === $hooks_state_file ) {
+				$state   = array(
+					'next_id' => 5001,
+					'repos'   => array( $full_name => $initial_hooks ),
+				);
+				$outcome = $callback( $state );
+				return $outcome['result'];
+			}
+
+			$file = new SplFileObject( $hooks_state_file, 'c+b' );
+			if ( ! $file->flock( LOCK_EX ) ) {
+				throw new \RuntimeException( 'Could not lock stub hooks state file.' );
+			}
+			try {
+				$raw = '';
+				$file->rewind();
+				while ( ! $file->eof() ) {
+					$chunk = $file->fread( 65536 );
+					if ( false === $chunk || '' === $chunk ) {
+						break;
+					}
+					$raw .= $chunk;
+				}
+				$decoded = '' !== trim( $raw ) ? json_decode( $raw, true ) : null;
+				$state   = is_array( $decoded )
+					? $decoded
+					: array(
+						'next_id' => 5001,
+						'repos'   => array(),
+					);
+				if ( ! is_int( $state['next_id'] ?? null ) || $state['next_id'] < 5001 ) {
+					$state['next_id'] = 5001;
+				}
+				if ( ! is_array( $state['repos'] ?? null ) ) {
+					$state['repos'] = array();
+				}
+				if ( ! array_key_exists( $full_name, $state['repos'] ) ) {
+					$state['repos'][ $full_name ] = $initial_hooks;
+				}
+
+				$outcome = $callback( $state );
+				if ( ! empty( $outcome['dirty'] ) ) {
+					$file->ftruncate( 0 );
+					$file->rewind();
+					$file->fwrite( $encode_json( $state ) );
+					$file->fflush();
+				}
+				return $outcome['result'];
+			} finally {
+				$file->flock( LOCK_UN );
+			}
+		};
+
+		if ( '/hooks' === $sub_path && 'GET' === $method ) {
+			$page = is_scalar( $query['page'] ?? null ) ? (int) $query['page'] : 1;
+			if ( $page > 1 ) {
+				return $send_json( 200, array(), 'hooks_list', $fixture_id );
+			}
+			$hooks = $with_hooks_state(
+				static fn ( array &$state ): array => array(
+					'dirty'  => false,
+					'result' => is_array( $state['repos'][ $full_name ] ?? null ) ? array_values( $state['repos'][ $full_name ] ) : array(),
+				)
+			);
+			return $send_json( 200, $hooks, 'hooks_list', $fixture_id );
+		}
+
+		if ( '/hooks' === $sub_path && 'POST' === $method ) {
+			try {
+				$decoded_body = json_decode( $read_request_body(), true, 32, JSON_THROW_ON_ERROR );
+			} catch ( JsonException ) {
+				return $send_json( 400, array( 'message' => 'Problems parsing JSON' ), 'hooks_create_invalid', $fixture_id );
+			}
+			if ( ! is_array( $decoded_body )
+				|| ! is_array( $decoded_body['config'] ?? null )
+				|| ! is_string( $decoded_body['config']['url'] ?? null )
+				|| '' === trim( $decoded_body['config']['url'] ) ) {
+				return $send_json( 422, array( 'message' => 'Validation Failed' ), 'hooks_create_invalid', $fixture_id );
+			}
+			$created = $with_hooks_state(
+				static function ( array &$state ) use ( $full_name, $decoded_body, $sanitize_hook ): array {
+					$hook_id                        = (int) $state['next_id'];
+					$state['next_id']               = $hook_id + 1;
+					$hook                           = $sanitize_hook( $hook_id, $decoded_body );
+					$state['repos'][ $full_name ][] = $hook;
+					return array(
+						'dirty'  => true,
+						'result' => $hook,
+					);
+				}
+			);
+			return $send_json( 201, $created, 'hooks_create', $fixture_id );
+		}
+
+		if ( isset( $hook_match[1] ) ) {
+			$target_hook_id  = (int) $hook_match[1];
+			$is_ping         = '/pings' === ( $hook_match[2] ?? '' );
+			$find_hook_by_id = static function ( array &$state ) use ( $full_name, $target_hook_id ): array {
+				foreach ( is_array( $state['repos'][ $full_name ] ?? null ) ? $state['repos'][ $full_name ] : array() as $candidate ) {
+					if ( is_array( $candidate ) && (int) ( $candidate['id'] ?? 0 ) === $target_hook_id ) {
+						return array(
+							'dirty'  => false,
+							'result' => $candidate,
+						);
+					}
+				}
+				return array(
+					'dirty'  => false,
+					'result' => null,
+				);
+			};
+
+			if ( $is_ping && 'POST' === $method ) {
+				$hook = $with_hooks_state( $find_hook_by_id );
+				return is_array( $hook )
+					? $send_no_content( 'hook_ping', $fixture_id )
+					: $send_json( 404, array( 'message' => 'Not Found' ), 'hook_not_found', $fixture_id );
+			}
+
+			if ( ! $is_ping && 'GET' === $method ) {
+				$hook = $with_hooks_state( $find_hook_by_id );
+				return is_array( $hook )
+					? $send_json( 200, $hook, 'hook_get', $fixture_id )
+					: $send_json( 404, array( 'message' => 'Not Found' ), 'hook_not_found', $fixture_id );
+			}
+
+			if ( ! $is_ping && 'PATCH' === $method ) {
+				try {
+					$decoded_body = json_decode( $read_request_body(), true, 32, JSON_THROW_ON_ERROR );
+				} catch ( JsonException ) {
+					return $send_json( 400, array( 'message' => 'Problems parsing JSON' ), 'hook_update_invalid', $fixture_id );
+				}
+				if ( ! is_array( $decoded_body ) ) {
+					return $send_json( 422, array( 'message' => 'Validation Failed' ), 'hook_update_invalid', $fixture_id );
+				}
+				$updated = $with_hooks_state(
+					static function ( array &$state ) use ( $full_name, $target_hook_id, $decoded_body, $sanitize_hook ): array {
+						$hooks = is_array( $state['repos'][ $full_name ] ?? null ) ? $state['repos'][ $full_name ] : array();
+						foreach ( $hooks as $index => $candidate ) {
+							if ( is_array( $candidate ) && (int) ( $candidate['id'] ?? 0 ) === $target_hook_id ) {
+								$merged                                 = array_merge( $candidate, $decoded_body );
+								$merged['config']                       = array_merge(
+									is_array( $candidate['config'] ?? null ) ? $candidate['config'] : array(),
+									is_array( $decoded_body['config'] ?? null ) ? $decoded_body['config'] : array()
+								);
+								$sanitized                              = $sanitize_hook( $target_hook_id, $merged );
+								$state['repos'][ $full_name ][ $index ] = $sanitized;
+								return array(
+									'dirty'  => true,
+									'result' => $sanitized,
+								);
+							}
+						}
+						return array(
+							'dirty'  => false,
+							'result' => null,
+						);
+					}
+				);
+				return is_array( $updated )
+					? $send_json( 200, $updated, 'hook_update', $fixture_id )
+					: $send_json( 404, array( 'message' => 'Not Found' ), 'hook_not_found', $fixture_id );
+			}
+
+			if ( ! $is_ping && 'DELETE' === $method ) {
+				$deleted = $with_hooks_state(
+					static function ( array &$state ) use ( $full_name, $target_hook_id ): array {
+						$hooks     = is_array( $state['repos'][ $full_name ] ?? null ) ? $state['repos'][ $full_name ] : array();
+						$remaining = array();
+						$removed   = false;
+						foreach ( $hooks as $candidate ) {
+							if ( is_array( $candidate ) && (int) ( $candidate['id'] ?? 0 ) === $target_hook_id ) {
+								$removed = true;
+								continue;
+							}
+							$remaining[] = $candidate;
+						}
+						if ( $removed ) {
+							$state['repos'][ $full_name ] = $remaining;
+						}
+						return array(
+							'dirty'  => $removed,
+							'result' => $removed,
+						);
+					}
+				);
+				return true === $deleted
+					? $send_no_content( 'hook_delete', $fixture_id )
+					: $send_json( 404, array( 'message' => 'Not Found' ), 'hook_not_found', $fixture_id );
+			}
+		}
 	}
 
 	return $send_json( 404, array( 'message' => 'Not Found' ), 'subroute_not_found', $fixture_id );

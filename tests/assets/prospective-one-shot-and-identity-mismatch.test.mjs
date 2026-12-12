@@ -126,6 +126,8 @@ const descendants = (node) =>
 		child && typeof child === 'object' ? [child, ...descendants(child)] : []
 	);
 const flush = () => new Promise((resolve) => setImmediate(resolve));
+const waitForTask = () =>
+	new Promise((resolve) => setTimeout(resolve, 0)).then(flush);
 
 function buildCreateSubmitHarness({
 	provider = 'acme',
@@ -182,11 +184,24 @@ function buildCreateSubmitHarness({
 	const errors = [];
 	const announcements = [];
 	const windowListeners = new Map();
+	const pendingTimers = new Set();
 	let firingSubmissionEvents = false;
 
 	const ownerWindow = {
 		ranBoosterAnnounce(text, politeness) {
 			announcements.push({ text, politeness });
+		},
+		setTimeout(fn, delay) {
+			const id = setTimeout(() => {
+				pendingTimers.delete(id);
+				fn();
+			}, delay);
+			pendingTimers.add(id);
+			return id;
+		},
+		clearTimeout(id) {
+			pendingTimers.delete(id);
+			clearTimeout(id);
 		},
 		addEventListener(type, fn) {
 			windowListeners.set(type, fn);
@@ -310,6 +325,7 @@ function buildCreateSubmitHarness({
 				? [submitHandler, ...submitListeners]
 				: [...submitListeners];
 			firingSubmissionEvents = true;
+			let threw = false;
 			try {
 				for (const listener of listeners) {
 					if (stopped) {
@@ -317,8 +333,21 @@ function buildCreateSubmitHarness({
 					}
 					listener(submitEvent);
 				}
-			} finally {
+			} catch (error) {
+				threw = true;
 				firingSubmissionEvents = false;
+				throw error;
+			} finally {
+				if (!threw) {
+					// Model WHATWG "clean up after running script": microtasks
+					// queued during trusted submit dispatch run BEFORE the
+					// browser clears `firing submission events` at task end.
+					queueMicrotask(() => {
+						queueMicrotask(() => {
+							firingSubmissionEvents = false;
+						});
+					});
+				}
 			}
 			submitEvents.push({
 				submitter: submitEvent.submitter,
@@ -372,6 +401,7 @@ function buildCreateSubmitHarness({
 		let installInFlight = false;
 		let activeInspectBusy = null;
 		let lastClickedInstallButton = null;
+		let handoffTimer = null;
 		let requestSequence = 0;
 		let installInspectSequence = 0;
 		let selectedRelease = {
@@ -493,6 +523,7 @@ function buildCreateSubmitHarness({
 		formListeners,
 		submitListeners,
 		windowListeners,
+		pendingTimers,
 		appendedInputs,
 		submitButton,
 		siblingButton,
@@ -1177,15 +1208,15 @@ test('install screen toggles non-immutable warning for mutable Releases + Automa
 	assert.equal(warning.hidden, true);
 });
 
-test('one-shot install defers handoff requestSubmit() out of active submit dispatch and blocks double-submit during microtask', async () => {
+test('one-shot install defers handoff requestSubmit() to a macrotask out of active submit dispatch and blocks double-submit while pending', async () => {
 	const env = buildCreateSubmitHarness({
 		provider: 'acme',
 		policy: 'manual',
 		connecting: false,
 	});
 
-	// Dispatch through the form's requestSubmit() with HTML §4.10.21.3 step 6
-	// re-entrancy guard active during the initial submit event.
+	// Dispatch through the form's requestSubmit() with WHATWG HTML
+	// §4.10.21.3 step 6 re-entrancy guard held across microtasks.
 	env.form.requestSubmit(env.submitButton);
 
 	// Synchronously right after the first submit event unwinds:
@@ -1199,8 +1230,16 @@ test('one-shot install defers handoff requestSubmit() out of active submit dispa
 	assert.equal(env.submitButton.textContent, 'Installing…');
 	assert.equal(env.submitButton.getAttribute('aria-busy'), 'true');
 	assert.equal(env.busyStatus.textContent, 'Installing…');
+	assert.equal(env.pendingTimers.size, 1);
 
-	// A second submit while the microtask is pending must be prevented.
+	// Even after draining microtasks (when a microtask yield would collide
+	// with `firing submission events` on trusted click/Enter), the handoff
+	// must still be waiting for the macrotask and keep blocking re-submits.
+	await Promise.resolve();
+	assert.equal(env.submissions.length, 0);
+	assert.equal(env.submitButton.disabled, true);
+
+	// A second submit while the macrotask is pending must be prevented.
 	let doubleClickPrevented = false;
 	let doubleClickStopped = false;
 	await env.harness.inspectAndInstallRelease({
@@ -1215,8 +1254,9 @@ test('one-shot install defers handoff requestSubmit() out of active submit dispa
 	assert.equal(doubleClickPrevented, true);
 	assert.equal(doubleClickStopped, true);
 
-	await flush();
+	await waitForTask();
 
+	assert.equal(env.pendingTimers.size, 0);
 	assert.equal(env.submissions.length, 1);
 	assert.equal(env.submitEvents.length, 2);
 	assert.equal(env.submitEvents[1].submitter, env.installSubmitter);
@@ -1247,7 +1287,7 @@ test('installRelease early-return invalid metadata and missing/disabled submitte
 		channel: 'stable',
 	});
 	invalidOneShot.form.requestSubmit(invalidOneShot.submitButton);
-	await flush();
+	await waitForTask();
 
 	assert.equal(invalidOneShot.submissions.length, 0);
 	assert.deepEqual(invalidOneShot.errors, [
@@ -1267,7 +1307,7 @@ test('installRelease early-return invalid metadata and missing/disabled submitte
 		channel: 'stable',
 	});
 	invalidOneShot.form.requestSubmit(invalidOneShot.submitButton);
-	await flush();
+	await waitForTask();
 	assert.equal(invalidOneShot.submissions.length, 1);
 
 	// 2. Non-one-shot with invalid fingerprint restores onRestore callback.
@@ -1307,7 +1347,7 @@ test('installRelease early-return invalid metadata and missing/disabled submitte
 			installSubmitter: submitterOverride,
 		});
 		env.form.requestSubmit(env.submitButton);
-		await flush();
+		await waitForTask();
 
 		assert.equal(env.submissions.length, 0);
 		assert.equal(env.submitButton.disabled, false);
@@ -1338,7 +1378,7 @@ test('cancelled or silently dropped handoff requestSubmit() restores form and bu
 	cancelled.form.addEventListener('submit', cancelHandoff);
 
 	cancelled.form.requestSubmit(cancelled.submitButton);
-	await flush();
+	await waitForTask();
 
 	assert.equal(cancelled.submissions.length, 0);
 	assert.equal(cancelled.submitButton.disabled, false);
@@ -1360,7 +1400,7 @@ test('cancelled or silently dropped handoff requestSubmit() restores form and bu
 	// Removing the cancelling listener allows a subsequent install to succeed.
 	cancelled.form.removeEventListener('submit', cancelHandoff);
 	cancelled.form.requestSubmit(cancelled.submitButton);
-	await flush();
+	await waitForTask();
 	assert.equal(cancelled.submissions.length, 1);
 
 	// 2. Dropped / silent no-op requestSubmit() (no submit event dispatched).
@@ -1379,7 +1419,7 @@ test('cancelled or silently dropped handoff requestSubmit() restores form and bu
 	};
 
 	dropped.form.requestSubmit(dropped.submitButton);
-	await flush();
+	await waitForTask();
 
 	assert.equal(dropped.submissions.length, 0);
 	assert.equal(dropped.submitButton.disabled, false);
@@ -1400,7 +1440,81 @@ test('cancelled or silently dropped handoff requestSubmit() restores form and bu
 	assert.equal(dropped.submitListeners.length, 0);
 });
 
-test('one-shot deferred microtask aborts and restores cleanly on discovery reset, form disconnect, branch switch, or pageshow', async () => {
+test('late bubbling htmx:beforeRequest veto restores busy state while htmx:beforeSend keeps form busy until afterRequest', async () => {
+	// 1. HTMX intercepts submit (preventDefault) and dispatches htmx:beforeRequest
+	// with defaultPrevented=false on form, then a late window listener vetoes it
+	// so htmx:beforeSend never fires.
+	const vetoed = buildCreateSubmitHarness({
+		provider: 'acme',
+		policy: 'manual',
+		connecting: false,
+	});
+	vetoed.form.addEventListener('submit', (submitEvent) => {
+		if (submitEvent.submitter === vetoed.installSubmitter) {
+			submitEvent.preventDefault();
+			vetoed.formListeners.get('htmx:beforeRequest')?.({
+				target: vetoed.form,
+				defaultPrevented: false,
+			});
+		}
+	});
+
+	vetoed.form.requestSubmit(vetoed.submitButton);
+	await waitForTask();
+
+	assert.equal(vetoed.submissions.length, 0);
+	assert.equal(vetoed.submitButton.disabled, false);
+	assert.equal(vetoed.siblingButton.disabled, false);
+	assert.equal(vetoed.submitButton.textContent, 'Install plugin');
+	assert.equal(vetoed.submitButton.getAttribute('aria-busy'), null);
+	assert.equal(vetoed.busyStatus.textContent, '');
+	assert.equal(
+		vetoed.attrs.get('hx-post'),
+		'/wp-admin/admin.php?page=create'
+	);
+	assert.equal(vetoed.appendedInputs.length, 0);
+	assert.equal(
+		vetoed.fields.get('ran_booster_release_install_nonce').value,
+		''
+	);
+	assert.equal(vetoed.formListeners.has('htmx:beforeSend'), false);
+
+	// 2. When htmx:beforeSend DOES fire, busy state stays active until htmx:afterRequest.
+	const htmxSent = buildCreateSubmitHarness({
+		provider: 'acme',
+		policy: 'manual',
+		connecting: false,
+	});
+	htmxSent.form.addEventListener('submit', (submitEvent) => {
+		if (submitEvent.submitter === htmxSent.installSubmitter) {
+			submitEvent.preventDefault();
+			htmxSent.formListeners.get('htmx:beforeRequest')?.({
+				target: htmxSent.form,
+				defaultPrevented: false,
+			});
+			htmxSent.formListeners.get('htmx:beforeSend')?.({
+				target: htmxSent.form,
+			});
+		}
+	});
+
+	htmxSent.form.requestSubmit(htmxSent.submitButton);
+	await waitForTask();
+
+	assert.equal(htmxSent.submitButton.disabled, true);
+	assert.equal(htmxSent.submitButton.textContent, 'Installing…');
+	assert.equal(htmxSent.submitButton.getAttribute('aria-busy'), 'true');
+	assert.equal(htmxSent.attrs.get('hx-post'), '/wp-admin/admin-post.php');
+	assert.equal(htmxSent.formListeners.has('htmx:beforeSend'), false);
+
+	htmxSent.formListeners.get('htmx:afterRequest')?.();
+	assert.equal(htmxSent.submitButton.disabled, false);
+	assert.equal(htmxSent.submitButton.textContent, 'Install plugin');
+	assert.equal(htmxSent.submitButton.getAttribute('aria-busy'), null);
+	assert.equal(htmxSent.appendedInputs.length, 0);
+});
+
+test('one-shot deferred macrotask aborts, cancels timers, and restores cleanly on discovery reset, form disconnect, branch switch, or pageshow', async () => {
 	for (const scenario of [
 		'discovery-reset',
 		'disconnect',
@@ -1416,6 +1530,7 @@ test('one-shot deferred microtask aborts and restores cleanly on discovery reset
 		env.form.requestSubmit(env.submitButton);
 		assert.equal(env.submitButton.disabled, true, scenario);
 		assert.equal(env.submitButton.textContent, 'Installing…', scenario);
+		assert.equal(env.pendingTimers.size, 1, scenario);
 
 		if (scenario === 'discovery-reset') {
 			env.harness.bumpRequestSequence();
@@ -1423,12 +1538,23 @@ test('one-shot deferred microtask aborts and restores cleanly on discovery reset
 			env.form.isConnected = false;
 		} else if (scenario === 'choose-branch') {
 			env.harness.chooseBranch();
+			assert.equal(
+				env.pendingTimers.size,
+				0,
+				`${scenario}: timer cleared`
+			);
 		} else if (scenario === 'pageshow') {
 			env.harness.handlePageShow({ persisted: true });
+			assert.equal(
+				env.pendingTimers.size,
+				0,
+				`${scenario}: timer cleared`
+			);
 		}
 
-		await flush();
+		await waitForTask();
 
+		assert.equal(env.pendingTimers.size, 0, scenario);
 		assert.equal(env.submissions.length, 0, scenario);
 		assert.equal(env.submitButton.disabled, false, scenario);
 		assert.equal(env.siblingButton.disabled, false, scenario);
@@ -1448,7 +1574,7 @@ test('one-shot deferred microtask aborts and restores cleanly on discovery reset
 			env.harness.setReleaseSelected(true);
 		}
 		env.form.requestSubmit(env.submitButton);
-		await flush();
+		await waitForTask();
 		assert.equal(env.submissions.length, 1, `${scenario}: retry`);
 	}
 });

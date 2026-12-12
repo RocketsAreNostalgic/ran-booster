@@ -7565,6 +7565,7 @@ function initializeCreateReleaseWorkflow() {
 	let activeInstallRestore = null;
 	let lastClickedInstallButton = null;
 	let discoveryTimer = null;
+	let handoffTimer = null;
 	const supportedProviders = new Set(
 		Array.isArray(config.supportedProviders)
 			? config.supportedProviders.filter(
@@ -8988,6 +8989,9 @@ function initializeCreateReleaseWorkflow() {
 		}
 		releaseSelected = false;
 		requestSequence += 1;
+		if (typeof handoffTimer === 'function') {
+			handoffTimer();
+		}
 		if (installInFlight) {
 			activeInspectBusy?.restore();
 			activeInspectBusy = null;
@@ -9247,16 +9251,10 @@ function initializeCreateReleaseWorkflow() {
 				setReleaseInstallBlocked(releaseSelected && !selectedRelease);
 			}
 		}
-		let handoffHtmxStarted = false;
 		function restoreOnCancel(requestEvent) {
 			const target = requestEvent.detail?.elt || requestEvent.target;
-			if (target !== form) {
-				return;
-			}
-			if (requestEvent.defaultPrevented) {
+			if (target === form && requestEvent.defaultPrevented) {
 				restoreForm();
-			} else {
-				handoffHtmxStarted = true;
 			}
 		}
 		if (branchAction && 'disabled' in branchAction) {
@@ -9283,10 +9281,18 @@ function initializeCreateReleaseWorkflow() {
 			handoffSubmitPending = true;
 		}
 		let handoffEvent = null;
+		let handoffHtmxStarted = false;
 		const trackHandoffSubmit = (submitEvent) => {
 			handoffEvent = submitEvent;
 		};
+		const trackHandoffBeforeSend = (sendEvent) => {
+			const target = sendEvent?.detail?.elt || sendEvent?.target;
+			if (target === form) {
+				handoffHtmxStarted = true;
+			}
+		};
 		form.addEventListener?.('submit', trackHandoffSubmit);
+		form.addEventListener?.('htmx:beforeSend', trackHandoffBeforeSend);
 		try {
 			form.requestSubmit(install);
 		} catch (error) {
@@ -9294,6 +9300,10 @@ function initializeCreateReleaseWorkflow() {
 			throw error;
 		} finally {
 			form.removeEventListener?.('submit', trackHandoffSubmit);
+			form.removeEventListener?.(
+				'htmx:beforeSend',
+				trackHandoffBeforeSend
+			);
 			if (typeof handoffSubmitPending !== 'undefined') {
 				handoffSubmitPending = false;
 			}
@@ -9678,9 +9688,43 @@ function initializeCreateReleaseWorkflow() {
 				typeof installInspectSequence !== 'undefined'
 					? ++installInspectSequence
 					: 0;
-			// Yield out of the active submit dispatch so HTML form-submission
-			// re-entrancy does not silently drop the handoff requestSubmit().
-			await Promise.resolve();
+			// Yield to a browser macrotask so trusted submit dispatch finishes
+			// and clears `firing submission events` before requestSubmit().
+			await new Promise((resolve) => {
+				let settled = false;
+				let cancelHandoff = null;
+				const finish = () => {
+					if (settled) {
+						return;
+					}
+					settled = true;
+					if (
+						typeof handoffTimer !== 'undefined' &&
+						handoffTimer === cancelHandoff
+					) {
+						handoffTimer = null;
+					}
+					resolve();
+				};
+				const hasWindowTimers =
+					typeof window !== 'undefined' &&
+					typeof window.setTimeout === 'function' &&
+					typeof window.clearTimeout === 'function';
+				const timerId = hasWindowTimers
+					? window.setTimeout(finish, 0)
+					: setTimeout(finish, 0);
+				cancelHandoff = () => {
+					if (hasWindowTimers) {
+						window.clearTimeout(timerId);
+					} else {
+						clearTimeout(timerId);
+					}
+					finish();
+				};
+				if (typeof handoffTimer !== 'undefined') {
+					handoffTimer = cancelHandoff;
+				}
+			});
 			if (
 				form.isConnected === false ||
 				!releaseSelected ||
@@ -9788,6 +9832,9 @@ function initializeCreateReleaseWorkflow() {
 	const scheduleDiscovery = (options) => {
 		const opts = options || {};
 		requestSequence += 1;
+		if (typeof handoffTimer === 'function') {
+			handoffTimer();
+		}
 		if (installInFlight) {
 			activeInspectBusy?.restore();
 			activeInspectBusy = null;
@@ -9850,6 +9897,9 @@ function initializeCreateReleaseWorkflow() {
 	releaseSelect?.addEventListener('change', () => {
 		requestSequence += 1;
 		if (installInFlight) {
+			if (typeof handoffTimer === 'function') {
+				handoffTimer();
+			}
 			activeInspectBusy?.restore();
 			activeInspectBusy = null;
 			installInFlight = false;
@@ -9973,6 +10023,9 @@ function initializeCreateReleaseWorkflow() {
 			: null;
 	const cleanupCreateWorkflow = () => {
 		requestSequence += 1;
+		if (typeof handoffTimer === 'function') {
+			handoffTimer();
+		}
 		activeInstallRestore?.();
 		setReleaseSelectBusy(false);
 		if (discoveryTimer) {
@@ -10001,6 +10054,9 @@ function initializeCreateReleaseWorkflow() {
 			return;
 		}
 		installInspectSequence += 1;
+		if (typeof handoffTimer === 'function') {
+			handoffTimer();
+		}
 		activeInstallRestore?.();
 		if (activeInspectBusy) {
 			activeInspectBusy.restore();

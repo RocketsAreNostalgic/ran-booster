@@ -42,22 +42,21 @@ account/name entry remains available and is verified through the provider API.
 
 When the selected Git provider implements the complete release capability set, a
 not-yet-installed plugin or theme can be inspected through Core's bundled
-release controls. Install performs fresh fingerprint-bound
-acquisition and delegates mutation to WordPress Core; the target must be absent
-and inactive, remain inactive after install, pass identity checks and then be
+release controls. Install downloads and verifies the release itself, then
+delegates mutation to WordPress Core; the target must be absent and inactive, remain inactive after install, pass identity checks and then be
 adopted by Booster. Partial installed-but-unmanaged, uncertain-state and cleanup
 outcomes require inspection before linking or retrying.
 
-Managed package settings use one Automation control for Branch and Published
+Managed package settings use one Updates control for Branch and Published
 releases: Disabled blocks Booster-managed replacement, Manual requires an
 explicit action, and Automatic permits that source's normal automatic path.
 Branch Reinstall deliberately replaces the saved branch copy, including local
 changes, after confirmation; it does not look for a newer release. Published
 releases use WordPress's native Update action.
 
-Each managed package settings page has a separate Danger zone. **Unlink** stops
-Booster management while leaving files and WordPress activation unchanged.
-**Unlink and delete** is a distinct, server-confirmed action: it is
+Each managed package settings page has a separate Danger zone. **Stop managing**
+stops Booster management while leaving files and WordPress activation unchanged.
+**Stop managing and delete** is a distinct, server-confirmed action: it is
 source-revision fenced and lock-protected; plugins are deactivated and use
 WordPress's uninstall/delete path, while active themes, parent themes,
 dependencies, unsafe paths and in-flight package work are refused.
@@ -75,12 +74,12 @@ needs its own remote webhook; a saved local secret alone is not a ready hook.
 Bundled GitHub webhook management can set up, validate, repair and remove
 GitHub repository webhooks using an applicable saved Core credential. Setup can
 reuse an applicable saved signing secret or create one only for the repository.
-Repair sends the recorded Core secret and callback settings to the
-identified remote hook; it does not replace the secret. Saved profiles remain
-under the site's credential custody and are referenced by ID.
+Booster finds the webhook by this site's exact callback URL, so a webhook created
+by hand with that URL can also be managed. Running Set up again repairs a
+matching webhook by sending it the selected signing secret and Booster's
+settings. Booster refuses to act when more than one webhook matches.
 Validate checks the settings, then requests a ping; an accepted ping request is
-not proof of signed delivery. A webhook created by hand at the Git provider is
-not recorded and cannot be validated, repaired or removed by Booster.
+not proof of signed delivery.
 Webhook management never enables Automatic deployment; deployment policy
 remains a separate administrator decision.
 
@@ -106,9 +105,9 @@ repository may still need that hook. Keep the setup for a temporary source switc
 release management, site or repository retirement, or callback or credential
 changes, first confirm that no branch package still needs it. Remove the remote
 provider webhook before removing an unused local secret, and preserve shared
-owner secrets that still serve other packages. Use the bundled verified Remove
-workflow for an identified GitHub hook. For other providers, remove the hook in
-the provider UI and then use Manage secrets for unused local material.
+owner secrets that still serve other packages. For GitHub, use Remove on the
+repository's Push-to-Deploy card. For other providers, remove the hook in the provider
+UI and then use Manage webhook secrets for unused local material.
 
 Credential profiles accept an optional expiry date. Successful GitHub
 validation records GitHub's reported token expiry when present; providers
@@ -216,9 +215,7 @@ covers the core-first mutation boundary, provider authentication, immutable
 identity, durable attempts, locks, webhook admission and safe outcomes. The
 [Core self-update guide](https://github.com/RocketsAreNostalgic/ran-booster/blob/main/docs/core-self-updates.md)
 documents source-checkout protection, the official release marker, the
-site-level override and the manual-only update boundary. The review pack in the
-source checkout records wider beta evidence and
-operator-owned residual risks.
+site-level override and the manual-only update boundary.
 
 Browser checks and the disposable WordPress CI proofs are integration evidence
 for these controls. They validate the installed WordPress path and do not
@@ -292,11 +289,11 @@ and invalid assets fail closed as no update. Prerelease installations may
 follow prereleases; stable installations remain on the stable channel.
 Automatic updates remain disabled, and WordPress Core performs the
 operator-triggered update. Booster remains excluded from its generic repository
-deployment machinery. This updates Booster itself and is separate from Release
-Deployments for managed packages.
+deployment machinery. This updates Booster itself and is separate from release
+updates for managed packages.
 
 == Development status ==
 
-The plugin is currently being rebuilt from a GPL fork. Its PHP namespace is
+RAN Booster is in Beta. It began as a GPL fork of WP Pusher. Its PHP namespace is
 `RAN`, so its runtime classes are isolated from the upstream plugin. Source
 attribution and licensing are recorded in `NOTICE.md` and `license.txt`.

@@ -142,7 +142,8 @@ $lookup_found = is_array( $install_lookup_result )
 	&& 'lookup' === ( $install_lookup_result['mode'] ?? '' )
 	&& is_array( $install_lookup_result['data']['repository'] ?? null );
 
-$lookup_match = null;
+$lookup_match          = null;
+$auto_selected_connect = '';
 if ( $lookup_found ) {
 	$looked_up_repository = $install_lookup_result['data']['repository'];
 	if ( is_string( $looked_up_repository['locator'] ?? null ) && '' !== $looked_up_repository['locator'] ) {
@@ -199,6 +200,7 @@ if ( $lookup_found ) {
 					$lookup_choice['identifier'],
 				);
 				$selected_connect        = $lookup_choice['identifier'];
+				$auto_selected_connect   = $lookup_choice['identifier'];
 				$selected_connect_choice = $lookup_choice;
 				$connect_working_copy    = $lookup_choice['working_copy'];
 				if ( '' !== $connect_working_copy ) {
@@ -371,6 +373,9 @@ $managed_package_url        = '' === $managed_package_identifier
 			data-ran-booster-open-picker="<?php echo esc_attr( $open_repository_picker ? '1' : '0' ); ?>"
 			data-ran-booster-package-mutation-available="<?php echo esc_attr( $package_mutation_available ? '1' : '0' ); ?>"
 			<?php echo $is_managed_lookup_match ? 'data-ran-booster-managed-match="1"' : ''; ?>
+			<?php if ( '' !== $auto_selected_connect ) { ?>
+				data-ran-booster-auto-selected-connect="<?php echo htmlspecialchars( $auto_selected_connect, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like package identifiers match option values verbatim. ?>"
+			<?php } ?>
 		>
 			<?php if ( array() !== $package_summary_errors ) { ?>
 				<div id="ran-booster-package-error-summary" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" role="alert" tabindex="-1" data-ran-booster-package-error-summary data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error">

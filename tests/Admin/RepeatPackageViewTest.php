@@ -3577,6 +3577,7 @@ final class RepeatPackageViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
 		$unmanaged_html = (string) ob_get_clean();
 
+		self::assertStringContainsString( 'data-ran-booster-auto-selected-connect="widget/widget.php"', $unmanaged_html );
 		self::assertStringContainsString( 'Widget is already on this site. Continuing will connect the installed copy instead of installing a new one.', $unmanaged_html );
 		self::assertStringContainsString( 'href="#ran-booster-connect">Choose a different package</a>', $unmanaged_html );
 		self::assertStringContainsString( '>Replace files and connect</button>', $unmanaged_html );
@@ -3606,6 +3607,7 @@ final class RepeatPackageViewTest extends TestCase {
 		$managed_html = (string) ob_get_clean();
 
 		self::assertStringContainsString( 'data-ran-booster-managed-match="1"', $managed_html );
+		self::assertStringNotContainsString( 'data-ran-booster-auto-selected-connect=', $managed_html );
 		self::assertStringContainsString( 'Already managed by Booster.', $managed_html );
 		self::assertStringContainsString( 'data-ran-booster-managed-match-link>Manage Managed Widget</a>', $managed_html );
 		self::assertStringNotContainsString( 'data-ran-booster-default-submit', $managed_html );
@@ -3645,6 +3647,7 @@ final class RepeatPackageViewTest extends TestCase {
 		$ambiguous_html = (string) ob_get_clean();
 
 		self::assertStringNotContainsString( 'ran-booster-repository-lookup__match', $ambiguous_html );
+		self::assertStringNotContainsString( 'data-ran-booster-auto-selected-connect=', $ambiguous_html );
 		if ( 1 !== preg_match( '/<select\b[^>]*id="ran-booster-connect"[^>]*>.*?<\/select>/s', $ambiguous_html, $connect_select_match ) ) {
 			self::fail( 'Expected the Connect select element in the rendered create form.' );
 		}
@@ -3667,9 +3670,37 @@ final class RepeatPackageViewTest extends TestCase {
 		$bound_older_html = (string) ob_get_clean();
 		$_POST            = array();
 
+		self::assertStringNotContainsString( 'data-ran-booster-auto-selected-connect=', $bound_older_html );
 		self::assertStringContainsString( 'When connecting an already installed plugin, Booster downloads and replaces its files from GitHub (branch legacy-1.0, commit 0123456). Any file changes you have made locally will be lost.', $bound_older_html );
 		self::assertStringContainsString( 'I understand this will replace the installed files.', $bound_older_html );
 		self::assertStringContainsString( 'I have a database backup. Install the older version.', $bound_older_html );
+
+		// 5. Server-rendered manual Connect selection (via ?connect= entry link or submitted choice) never carries the auto-selected marker, even when a lookup result is present.
+		$connect_identifier = 'widget/widget.php';
+		PackagePagePresenter::record_install_lookup_result(
+			'plugin',
+			array(
+				'success' => true,
+				'status'  => 200,
+				'mode'    => 'lookup',
+				'data'    => array(
+					'repository' => array(
+						'provider'               => 'gh',
+						'locator'                => 'acme/widget',
+						'provider_repository_id' => '555',
+						'default_branch'         => 'main',
+						'private'                => false,
+					),
+				),
+			)
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$manual_link_html = (string) ob_get_clean();
+		unset( $connect_identifier );
+
+		self::assertStringNotContainsString( 'data-ran-booster-auto-selected-connect=', $manual_link_html );
+		self::assertMatchesRegularExpression( '/<option value="widget\/widget\.php"[^>]*selected/', $manual_link_html );
 	}
 
 	private function action_group_by_class( string $html, string $css_class ): string {

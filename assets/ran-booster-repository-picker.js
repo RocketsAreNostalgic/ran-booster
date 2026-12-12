@@ -1728,7 +1728,13 @@
 		let linkMarker = null;
 		let confirmedReplaceSubmitInFlight = false;
 		let dialogRuntimeFailed = false;
-		let autoSelectedConnect = '';
+		const initialAutoSelectedConnect =
+			form.getAttribute?.('data-ran-booster-auto-selected-connect') || '';
+		let autoSelectedConnect =
+			initialAutoSelectedConnect !== '' &&
+			select.value === initialAutoSelectedConnect
+				? initialAutoSelectedConnect
+				: '';
 		let autoPivoting = false;
 
 		const isReleasesSelected = function () {
@@ -1877,9 +1883,13 @@
 		const clearAutoSelectedConnect = function () {
 			if (!autoSelectedConnect || select.value !== autoSelectedConnect) {
 				autoSelectedConnect = '';
+				form.removeAttribute?.(
+					'data-ran-booster-auto-selected-connect'
+				);
 				return false;
 			}
 			autoSelectedConnect = '';
+			form.removeAttribute?.('data-ran-booster-auto-selected-connect');
 			select.value = '';
 			repositoryInput?.removeAttribute?.(
 				'data-ran-booster-update-uri-locked'
@@ -1899,6 +1909,10 @@
 			return (
 				confirmReplace?.closest?.('.ran-booster-settings-field') || null
 			);
+		};
+
+		const confirmReplaceLabel = function () {
+			return confirmReplace?.closest?.('label') || null;
 		};
 
 		const readDowngradeTargetSnapshot = function () {
@@ -2074,6 +2088,7 @@
 			const branchReplace = mode === 'replace' && !isReleasesSelected();
 			const olderActive = hasActiveOlderConsent();
 			const replaceField = confirmReplaceField();
+			const replaceLabel = confirmReplaceLabel();
 			const replaceHelp = form.querySelector?.(
 				'#ran-booster-connect-replace-help'
 			);
@@ -2086,7 +2101,10 @@
 					confirm.hidden = !showOlderConsent;
 				}
 				if (replaceField) {
-					replaceField.hidden = showOlderConsent;
+					replaceField.hidden = false;
+				}
+				if (replaceLabel) {
+					replaceLabel.hidden = showOlderConsent;
 				}
 				if (confirmReplace) {
 					confirmReplace.required = false;
@@ -2103,6 +2121,9 @@
 			}
 			if (replaceField) {
 				replaceField.hidden = false;
+			}
+			if (replaceLabel) {
+				replaceLabel.hidden = false;
 			}
 			if (confirmReplace) {
 				confirmReplace.required = branchReplace;
@@ -2290,6 +2311,9 @@
 					return;
 				}
 				autoSelectedConnect = '';
+				form.removeAttribute?.(
+					'data-ran-booster-auto-selected-connect'
+				);
 				clearManagedMatch();
 				sync(true);
 			},
@@ -2691,6 +2715,10 @@
 
 				clearManagedMatch();
 				autoSelectedConnect = match.identifier;
+				form.setAttribute?.(
+					'data-ran-booster-auto-selected-connect',
+					match.identifier
+				);
 				select.value = match.identifier;
 				sync(false, { preserveLookupMatch: true });
 				notifyConnectSelectChange();
@@ -2735,6 +2763,9 @@
 				);
 				button.addEventListener('click', function () {
 					autoSelectedConnect = '';
+					form.removeAttribute?.(
+						'data-ran-booster-auto-selected-connect'
+					);
 					select.value = '';
 					repositoryInput?.removeAttribute?.(
 						'data-ran-booster-update-uri-locked'
@@ -2760,7 +2791,7 @@
 			{ signal }
 		);
 
-		sync(false);
+		sync(false, { preserveLookupMatch: Boolean(autoSelectedConnect) });
 	}
 
 	function initRepositoryPicker() {

@@ -233,12 +233,10 @@ final class PackageConnectControllerTest extends TestCase {
 				return false;
 			}
 		};
-		$operations  = new PackageOperationService(
+		$operations  = $this->operations_service(
 			$plugins,
 			$this->createStub( ThemeRepository::class ),
-			$coordinator,
-			( new \ReflectionClass( PackageRemovalService::class ) )->newInstanceWithoutConstructor(),
-			$this->createStub( WordPressUpdaterLock::class )
+			$coordinator
 		);
 		$controller  = $this->controller( $blocked_commit, $operations );
 		$dashboard   = $this->createStub( Dashboard::class );

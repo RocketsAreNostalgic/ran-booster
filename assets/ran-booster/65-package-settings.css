@@ -541,6 +541,11 @@
 	color: var(--ran-booster-text);
 }
 
+/* Keep [hidden] authoritative when JS hides an inline checkbox label while preserving its description text. */
+.ran-booster-admin .ran-booster-settings-field > label[hidden] {
+	display: none;
+}
+
 .ran-booster-admin .ran-booster-settings-field :is(input[type="text"], select) {
 	inline-size: 100%;
 	max-inline-size: none;
@@ -566,6 +571,15 @@
 	.description {
 	margin-inline-start: var(--ran-booster-space-24);
 	font-size: var(--ran-booster-font-size-md);
+}
+
+/* Drop checkbox-alignment indent when the inline replace checkbox is hidden during enhanced older-build retry. */
+.ran-booster-admin
+	.ran-booster-package-link-choice
+	.ran-booster-settings-field
+	label[hidden]
+	+ .description {
+	margin-inline-start: 0;
 }
 
 /* The two help sentences read as one statement, so they sit without a gap. */

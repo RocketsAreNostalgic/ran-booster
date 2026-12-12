@@ -115,12 +115,11 @@ final readonly class ExtensionMetadata {
 				return false;
 			}
 
-			$ip = substr( $host, 1, -1 );
-			return false !== filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE );
+			return self::is_globally_reachable_unicast_ip( substr( $host, 1, -1 ), true );
 		}
 
 		if ( false !== filter_var( $host, FILTER_VALIDATE_IP ) ) {
-			return false !== filter_var( $host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE );
+			return self::is_globally_reachable_unicast_ip( $host, false );
 		}
 
 		return 'localhost' !== $host
@@ -130,6 +129,31 @@ final readonly class ExtensionMetadata {
 			&& ! str_ends_with( $host, '.invalid' )
 			&& str_contains( $host, '.' )
 			&& 1 !== preg_match( '/\.[0-9]+\z/', $host );
+	}
+
+	private static function is_globally_reachable_unicast_ip( string $ip, bool $ipv6_only ): bool {
+		$flags = FILTER_FLAG_GLOBAL_RANGE | ( $ipv6_only ? FILTER_FLAG_IPV6 : FILTER_FLAG_IPV4 );
+		if ( false === filter_var( $ip, FILTER_VALIDATE_IP, $flags ) ) {
+			return false;
+		}
+
+		$packed = inet_pton( $ip );
+		if ( false === $packed ) {
+			return false;
+		}
+
+		if ( 4 === strlen( $packed ) ) {
+			// Reject IPv4 multicast/reserved (>= 224.0.0.0) and deprecated 6to4 relay anycast (192.88.99.0/24).
+			return ord( $packed[0] ) < 224 && ! str_starts_with( $packed, "\xC0\x58\x63" );
+		}
+
+		if ( 16 !== strlen( $packed ) ) {
+			return false;
+		}
+
+		// Require IANA IPv6 Global Unicast (2000::/3) and reject RFC 9637 documentation (3fff::/20).
+		return 0x20 === ( ord( $packed[0] ) & 0xE0 )
+			&& ! ( "\x3F\xFF" === substr( $packed, 0, 2 ) && 0x00 === ( ord( $packed[2] ) & 0xF0 ) );
 	}
 
 	private static function validate_short_label( string $short_label ): string {

@@ -905,6 +905,34 @@ final class ProviderContractsTest extends TestCase {
 		self::assertSame( 'Reads the repository. Needs Contents: read.', $with_hints->credential_permission_hint );
 		self::assertSame( 'https://example.test/releases?format=zip#guide', $with_hints->releases_documentation_url );
 
+		$with_public_ip_urls = new ProviderSetupMetadata(
+			'Create a read-only token.',
+			$links,
+			'Repository settings',
+			'Push',
+			'https://93.184.216.34/webhooks',
+			'https://[2606:2800:220:1:248:1893:25c8:1946]/deliveries',
+			null,
+			null,
+			'https://93.184.216.34/releases'
+		);
+		self::assertSame( 'https://93.184.216.34/webhooks', $with_public_ip_urls->webhook_documentation_url );
+		self::assertSame( 'https://[2606:2800:220:1:248:1893:25c8:1946]/deliveries', $with_public_ip_urls->delivery_documentation_url );
+		self::assertSame( 'https://93.184.216.34/releases', $with_public_ip_urls->releases_documentation_url );
+
+		$with_public_ipv6_releases = new ProviderSetupMetadata(
+			'Create a read-only token.',
+			$links,
+			'Repository settings',
+			'Push',
+			'https://example.test/webhooks',
+			'https://example.test/deliveries',
+			null,
+			null,
+			'https://[2606:2800:220:1:248:1893:25c8:1946]/releases'
+		);
+		self::assertSame( 'https://[2606:2800:220:1:248:1893:25c8:1946]/releases', $with_public_ipv6_releases->releases_documentation_url );
+
 		$invalid_values = array(
 			'',
 			'   ',
@@ -964,10 +992,33 @@ final class ProviderContractsTest extends TestCase {
 			'https://intranet/releases',
 			'https://127.0.0.1/releases',
 			'https://10.0.0.1/releases',
+			'https://100.64.0.1/releases',
+			'https://192.0.0.1/releases',
+			'https://192.0.2.1/releases',
+			'https://192.88.99.1/releases',
 			'https://192.168.1.1/releases',
+			'https://198.18.0.1/releases',
+			'https://198.51.100.1/releases',
+			'https://203.0.113.1/releases',
+			'https://224.0.0.1/releases',
+			'https://240.0.0.1/releases',
+			'https://255.255.255.255/releases',
 			'https://0.0.0.0/releases',
 			'https://[::1]/releases',
 			'https://[::]/releases',
+			'https://[100::1]/releases',
+			'https://[64:ff9b::1]/releases',
+			'https://[64:ff9b:1::1]/releases',
+			'https://[2001:2::1]/releases',
+			'https://[2001:db8::1]/releases',
+			'https://[3fff::1]/releases',
+			'https://[fec0::1]/releases',
+			'https://[ff02::1]/releases',
+			'https://[::ffff:127.0.0.1]/releases',
+			'https://[::ffff:192.0.2.1]/releases',
+			'https://[::ffff:100.64.0.1]/releases',
+			'https://[::ffff:224.0.0.1]/releases',
+			'https://[0:0:0:0:0:ffff:c000:0201]/releases',
 			'https://example.test:0/releases',
 			'https://example.test/foo\\bar',
 			'https://user:pass@example.test/releases',

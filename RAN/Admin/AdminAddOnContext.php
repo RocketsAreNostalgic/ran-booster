@@ -16,20 +16,21 @@ final readonly class AdminAddOnContext {
 		private string $booster_url,
 		private string $scope,
 		private int $core_api_version,
-		private int $add_on_api_version,
-		/** @var array<string, object> */
-		private array $facades
+		private int $add_on_api_version
 	) {
 	}
 
-	/** @param array<string, object> $facades */
+	/**
+	 * Build an administrator-checked rendering context for a registered add-on tab.
+	 *
+	 * @throws LogicException When capability, canonical URL, scope, or API version invariants fail.
+	 */
 	public static function for_current_administrator(
 		string $tab_key,
 		string $booster_url,
 		string $scope,
-		int $core_api_version,
 		int $add_on_api_version,
-		array $facades = array()
+		?int $core_api_version = null
 	): self {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			throw new LogicException( 'Add-on tabs require the Booster administrator capability.' );
@@ -48,7 +49,8 @@ final readonly class AdminAddOnContext {
 			throw new LogicException( 'Add-on tabs require a known administration scope.' );
 		}
 
-		if ( $core_api_version < 1 || $add_on_api_version < 1 ) {
+		$resolved_core_api_version = $core_api_version ?? $add_on_api_version;
+		if ( $resolved_core_api_version < 1 || $add_on_api_version < 1 ) {
 			throw new LogicException( 'Add-on API versions must be positive integers.' );
 		}
 
@@ -56,9 +58,8 @@ final readonly class AdminAddOnContext {
 			$tab_key,
 			$booster_url,
 			$scope,
-			$core_api_version,
-			$add_on_api_version,
-			$facades
+			$resolved_core_api_version,
+			$add_on_api_version
 		);
 	}
 
@@ -80,10 +81,6 @@ final readonly class AdminAddOnContext {
 
 	public function add_on_api_version(): int {
 		return $this->add_on_api_version;
-	}
-
-	public function facade( string $name ): ?object {
-		return $this->facades[ $name ] ?? null;
 	}
 
 	/**

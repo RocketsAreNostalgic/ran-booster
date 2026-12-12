@@ -210,7 +210,7 @@ final class OverviewWebhookAttentionTest extends TestCase {
 					null
 				)
 			);
-			$add_on_registry = new \RAN\Admin\AdminAddOnRegistry( array(), 17, 17 );
+			$add_on_registry = new \RAN\Admin\AdminAddOnRegistry( 17 );
 			$add_on_registry->seal();
 			$container->bind( \RAN\Admin\AdminAddOnRegistry::class, $add_on_registry );
 			$container->bind( \RAN\Admin\CoreSelfUpdateDevelopmentNotice::class, new \RAN\Admin\CoreSelfUpdateDevelopmentNotice( $core_policy ) );

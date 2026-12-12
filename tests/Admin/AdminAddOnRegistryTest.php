@@ -9,13 +9,17 @@ require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.ph
 use InvalidArgumentException;
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 use RAN\Admin\AdminAddOnContext;
 use RAN\Admin\AdminAddOnRegistry;
 use RAN\Admin\AdminAddOnTab;
+use RAN\Tests\Support\CapturesBoosterLog;
 
 final class AdminAddOnRegistryTest extends TestCase {
+	use CapturesBoosterLog;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
@@ -24,6 +28,7 @@ final class AdminAddOnRegistryTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
+		$this->stop_log_capture();
 		unset( $GLOBALS['ran_booster_repository_admin_allowed'] );
 	}
 
@@ -37,13 +42,14 @@ final class AdminAddOnRegistryTest extends TestCase {
 			( new ReflectionMethod( AdminAddOnContext::class, 'for_current_administrator' ) )->getParameters()
 		);
 
+		self::assertSame( array( 'add_on_api_version' ), $registry_parameters );
 		self::assertNotContains( 'logging', $registry_parameters );
 		self::assertNotContains( 'logger', $context_parameters );
+		self::assertNotContains( 'facades', $context_parameters );
 	}
 
 	public function test_sealed_registry_provides_one_trusted_callable_tab(): void {
-		$facade   = new \stdClass();
-		$registry = new AdminAddOnRegistry( array( 'example_service' => $facade ), 7, 7 );
+		$registry = new AdminAddOnRegistry( 17 );
 		$rendered = array();
 		$tab      = new AdminAddOnTab(
 			'ran-booster-example',
@@ -52,14 +58,13 @@ final class AdminAddOnRegistryTest extends TestCase {
 			static function ( AdminAddOnContext $context ) use ( &$rendered ): void {
 				$rendered[] = $context->tab_key();
 			},
-			7,
-			7,
-			7,
-			7,
-			'example_service'
+			17,
+			17,
+			17,
+			17
 		);
 
-		$registry->register( $tab );
+		self::assertTrue( $registry->register( $tab ) );
 		$registry->seal();
 		$context = $registry->context_for(
 			$tab,
@@ -72,8 +77,8 @@ final class AdminAddOnRegistryTest extends TestCase {
 		self::assertSame( $tab, $registry->get( 'example' ) );
 		self::assertSame( array( 'example' ), $rendered );
 		self::assertSame( 'site', $context->scope() );
-		self::assertSame( $facade, $context->facade( 'example_service' ) );
-		self::assertNull( $context->facade( 'not_available' ) );
+		self::assertSame( 17, $context->add_on_api_version() );
+		self::assertSame( 17, $context->core_api_version() );
 	}
 
 	/** @return list<array{string, string}> */
@@ -94,9 +99,9 @@ final class AdminAddOnRegistryTest extends TestCase {
 		new AdminAddOnTab( 'ran-booster-test', $key, $label, static function (): void {} );
 	}
 
-	public function test_registry_rejects_a_facade_key_with_a_trailing_newline(): void {
+	public function test_registry_rejects_non_positive_api_version(): void {
 		$this->expectException( LogicException::class );
-		new AdminAddOnRegistry( array( "example_service\n" => new \stdClass() ) );
+		new AdminAddOnRegistry( 0 );
 	}
 
 	public function test_tab_rejects_a_facade_name_with_a_trailing_newline(): void {
@@ -105,15 +110,19 @@ final class AdminAddOnRegistryTest extends TestCase {
 	}
 
 	public function test_registry_rejects_duplicate_and_late_registration(): void {
-		$registry = new AdminAddOnRegistry();
-		$registry->register( $this->tab( 'first' ) );
+		$this->start_log_capture();
+		$registry  = new AdminAddOnRegistry();
+		$first     = $this->tab( 'first' );
+		$duplicate = new AdminAddOnTab( 'ran-booster-other', 'first', 'Other First', static function (): void {} );
 
-		try {
-			$registry->register( $this->tab( 'first' ) );
-			self::fail( 'Duplicate tabs must be rejected.' );
-		} catch ( LogicException ) {
-			self::addToAssertionCount( 1 );
-		}
+		self::assertTrue( $registry->register( $first ) );
+		self::assertFalse( $registry->register( $duplicate ) );
+		self::assertSame( array( $first ), $registry->all() );
+		self::assertSame( $first, $registry->get( 'first' ) );
+		self::assertSame(
+			array( '[ran-booster] add-on tab registration refused {"source":"admin","step":"add_on_tab_registration","event":"ran_booster_register_admin_tabs","outcome_code":"duplicate_tab_key"}' ),
+			$this->captured_log_lines()
+		);
 
 		$registry->seal();
 		$this->expectException( LogicException::class );
@@ -121,37 +130,89 @@ final class AdminAddOnRegistryTest extends TestCase {
 	}
 
 	public function test_registry_allows_only_one_tab_per_add_on(): void {
+		$this->start_log_capture();
 		$registry = new AdminAddOnRegistry();
-		$registry->register( $this->tab( 'first' ) );
+		$first    = $this->tab( 'first' );
 
-		$this->expectException( LogicException::class );
-		$registry->register( new AdminAddOnTab( 'ran-booster-test', 'second', 'Second', static function (): void {} ) );
+		self::assertTrue( $registry->register( $first ) );
+		self::assertFalse( $registry->register( new AdminAddOnTab( 'ran-booster-test', 'second', 'Second', static function (): void {} ) ) );
+		self::assertSame( array( $first ), $registry->all() );
+		self::assertSame(
+			array( '[ran-booster] add-on tab registration refused {"source":"admin","step":"add_on_tab_registration","event":"ran_booster_register_admin_tabs","outcome_code":"duplicate_add_on_slug"}' ),
+			$this->captured_log_lines()
+		);
 	}
 
 	public function test_registry_rejects_undeclared_facade_and_incompatible_generation(): void {
-		$registry = new AdminAddOnRegistry( array(), 7, 7 );
+		$this->start_log_capture();
+		$registry = new AdminAddOnRegistry( 17 );
+		$healthy  = new AdminAddOnTab( 'ran-booster-healthy', 'healthy', 'Healthy', static function (): void {}, 17, 17, 17, 17 );
 
-		try {
+		self::assertFalse(
 			$registry->register(
 				new AdminAddOnTab(
 					'ran-booster-test',
 					'needs-facade',
 					'Needs facade',
 					static function (): void {},
-					7,
-					7,
-					7,
-					7,
+					17,
+					17,
+					17,
+					17,
 					'unknown_service'
 				)
-			);
-			self::fail( 'Undeclared facades must be rejected.' );
-		} catch ( LogicException ) {
-			self::addToAssertionCount( 1 );
-		}
+			)
+		);
+		self::assertFalse(
+			$registry->register(
+				new AdminAddOnTab( 'ran-booster-future', 'future', 'Future', static function (): void {}, 18, null, 18, null )
+			)
+		);
+		self::assertTrue( $registry->register( $healthy ) );
+		self::assertSame( array( $healthy ), $registry->all() );
+		self::assertSame(
+			array(
+				'[ran-booster] add-on tab registration refused {"source":"admin","step":"add_on_tab_registration","event":"ran_booster_register_admin_tabs","outcome_code":"unapproved_facade"}',
+				'[ran-booster] add-on tab registration refused {"source":"admin","step":"add_on_tab_registration","event":"ran_booster_register_admin_tabs","outcome_code":"incompatible_api_version"}',
+			),
+			$this->captured_log_lines()
+		);
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_throwing_registration_listener_is_caught_logged_and_still_seals_registry(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
+		$this->start_log_capture();
+
+		$healthy = new AdminAddOnTab( 'ran-booster-healthy', 'healthy', 'Healthy', static function (): void {}, 17, 17, 17, 17 );
+		add_action(
+			'ran_booster_register_admin_tabs',
+			static function ( AdminAddOnRegistry $registry ) use ( $healthy ): void {
+				$registry->register( $healthy );
+			},
+			10
+		);
+		add_action(
+			'ran_booster_register_admin_tabs',
+			static function (): never {
+				throw new \RuntimeException( 'third-party-addon-failure' );
+			},
+			20
+		);
+
+		$registry = new AdminAddOnRegistry( 17 );
+		$registry->dispatch_registration();
+
+		self::assertSame( array( $healthy ), $registry->all() );
+		self::assertSame( $healthy, $registry->get( 'healthy' ) );
+		self::assertSame(
+			array( '[ran-booster] add-on tab registration listener failed {"source":"admin","step":"add_on_tab_registration","event":"ran_booster_register_admin_tabs","exception_class":"RuntimeException","exception_code":"0"}' ),
+			$this->captured_log_lines()
+		);
 
 		$this->expectException( LogicException::class );
-		$registry->register( new AdminAddOnTab( 'ran-booster-future', 'future', 'Future', static function (): void {}, 8 ) );
+		$registry->register( $this->tab( 'late' ) );
 	}
 
 	public function test_context_cannot_be_created_for_an_unauthorized_user(): void {
@@ -183,8 +244,8 @@ final class AdminAddOnRegistryTest extends TestCase {
 			$tab_key,
 			'https://example.test/wp-admin/admin.php?page=ran-booster',
 			'site',
-			$core_api_version,
-			$add_on_api_version
+			$add_on_api_version,
+			$core_api_version
 		);
 	}
 }

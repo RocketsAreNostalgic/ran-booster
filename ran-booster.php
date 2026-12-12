@@ -282,13 +282,8 @@ $ran_booster_core_development_notice->register();
 				PHP_INT_MAX
 			);
 			$ran_booster_container->make( RepositoryWebhookManagementControls::class )->register();
-			$add_on_registry = new AdminAddOnRegistry(
-				array(),
-				RAN_BOOSTER_ADDON_API_VERSION,
-				RAN_BOOSTER_ADDON_API_VERSION
-			);
-			do_action( 'ran_booster_register_admin_tabs', $add_on_registry );
-			$add_on_registry->seal();
+			$add_on_registry = new AdminAddOnRegistry( RAN_BOOSTER_ADDON_API_VERSION );
+			$add_on_registry->dispatch_registration();
 			$ran_booster_container->bind( AdminAddOnRegistry::class, $add_on_registry );
 
 			try {

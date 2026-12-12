@@ -10,10 +10,17 @@ use RAN\PackageArtifactLimit;
 use RAN\Provider\ProviderCapability as ProviderCapabilityContract;
 use RAN\RepositoryProvider\Admin\ProviderNavigationOrderer;
 
+/**
+ * One-request registry for repository providers, their secret policies, and conflict isolation.
+ *
+ * Host-owned registries defer non-`gh` credential-store claims and `gh` superseding until
+ * seal() so conflicting claimants invoke zero factories and receive zero credential stores.
+ */
 final class ProviderRegistry {
-	public const GITHUB_BUNDLED            = 'bundled';
-	public const GITHUB_SUPERSEDE_FAILED   = 'supersede_failed';
-	public const GITHUB_SUPERSEDE_CONFLICT = 'supersede_conflict';
+	public const string GITHUB_BUNDLED            = 'bundled';
+	public const string GITHUB_SUPERSEDE_FAILED   = 'supersede_failed';
+	public const string GITHUB_SUPERSEDE_CONFLICT = 'supersede_conflict';
+	public const string PROVIDER_CONFLICT         = 'provider_conflict';
 
 	/**
 	 * @var array<string, RepositoryProvider>
@@ -37,6 +44,12 @@ final class ProviderRegistry {
 	private ?string $github_supplier = null;
 	/** @var list<array{plugin: ?string, factory: ?\Closure}> */
 	private array $github_claims = array();
+	/** @var array<string, list<string>> */
+	private array $provider_claimants = array();
+	/** @var array<string, true> */
+	private array $conflicted_providers = array();
+	/** @var array<string, list<array{plugin: ?string, factory: \Closure}>> */
+	private array $pending_provider_claims = array();
 
 	/**
 	 * @param iterable<RepositoryProvider> $providers Initial providers.
@@ -93,14 +106,33 @@ final class ProviderRegistry {
 	 * that callable contract before invoking the factory.
 	 *
 	 * @param callable $factory Provider factory.
+	 * @throws LogicException When registration is closed, re-entrant, or targets `gh` outside Core.
+	 * @throws InvalidProviderCode When the provider code is invalid.
+	 * @throws InvalidProviderPolicy When the factory contract or provider policy is invalid.
 	 */
-
 	public function register_with_credential_store( ProviderCode|string $code, callable $factory ): void {
+		if ( null !== $this->bundled_github_factory && ! $this->github_registering ) {
+			$this->assert_not_registering();
+			$this->assert_not_sealed();
+			$code = $this->normalize_code( $code );
+			if ( 'gh' === $code->value ) {
+				throw new LogicException( 'GitHub is registered by Core.' );
+			}
+			$this->record_deferred_provider_claim( $code, \Closure::fromCallable( $factory ) );
+			return;
+		}
+
+		$this->materialize_with_credential_store( $this->normalize_code( $code ), $factory );
+	}
+
+	private function materialize_with_credential_store( ProviderCode $code, callable $factory, ?string $claimant = null ): void {
 		$this->begin_registration();
 
 		try {
-			$code = $this->normalize_code( $code );
-			$this->assert_can_register_code( $code );
+			$resolved_claimant = $claimant ?? self::claimant( \Closure::fromCallable( $factory ) );
+			if ( ! $this->can_register_code( $code, $resolved_claimant ) ) {
+				return;
+			}
 
 			$this->assert_provider_factory_signature( $factory );
 
@@ -150,7 +182,7 @@ final class ProviderRegistry {
 				throw InvalidProviderPolicy::mismatched_factory_provider();
 			}
 
-			$this->register_provider( $provider, $metadata );
+			$this->register_provider( $provider, $metadata, $resolved_claimant );
 		} finally {
 			$this->registration_in_progress = false;
 		}
@@ -161,15 +193,17 @@ final class ProviderRegistry {
 
 		try {
 			$this->assert_not_sealed();
-			$this->register_provider( $provider, $this->read_metadata( $provider ) );
+			$this->register_provider( $provider, $this->read_metadata( $provider ), self::claimant_from_object( $provider ) );
 		} finally {
 			$this->registration_in_progress = false;
 		}
 	}
 
-	private function register_provider( RepositoryProvider $provider, ProviderMetadata $metadata ): void {
+	private function register_provider( RepositoryProvider $provider, ProviderMetadata $metadata, ?string $claimant = null ): void {
 		$code = $metadata->code;
-		$this->assert_can_register_code( $code );
+		if ( ! $this->can_register_code( $code, $claimant ?? self::claimant_from_object( $provider ) ) ) {
+			return;
+		}
 
 		try {
 			$provider->get_provider_diagnostics();
@@ -216,14 +250,25 @@ final class ProviderRegistry {
 
 		$this->providers[ $code->value ]         = $provider;
 		$this->provider_metadata[ $code->value ] = $metadata;
+		if ( 'gh' !== $code->value ) {
+			$initial_claimant = $claimant ?? self::claimant_from_object( $provider );
+			if ( null !== $initial_claimant ) {
+				$this->provider_claimants[ $code->value ] = array( $initial_claimant );
+			}
+		}
 	}
 
+	/**
+	 * Finalise provider claims and close the registry for the remainder of the request.
+	 */
 	public function seal(): void {
 		$this->assert_not_registering();
 		if ( $this->sealed ) {
 			return;
 		}
 		try {
+			$this->resolve_pending_provider_claims();
+			$this->finalize_provider_conflicts();
 			$this->register_github();
 		} finally {
 			$this->sealed = true;
@@ -255,20 +300,208 @@ final class ProviderRegistry {
 
 	/** The directory name of the plugin that defines the factory, or null outside the plugin directories. */
 	private static function claimant( \Closure $factory ): ?string {
-		$file = ( new \ReflectionFunction( $factory ) )->getFileName();
-		if ( ! is_string( $file ) || ! function_exists( 'plugin_basename' ) ) {
+		$reflection = new \ReflectionFunction( $factory );
+		$plugin     = self::plugin_from_file( $reflection->getFileName() );
+		if ( null !== $plugin ) {
+			return $plugin;
+		}
+		$bound = $reflection->getClosureThis();
+		if ( is_object( $bound ) ) {
+			$plugin = self::claimant_from_object( $bound );
+			if ( null !== $plugin ) {
+				return $plugin;
+			}
+		}
+		$scope = $reflection->getClosureScopeClass();
+		return null === $scope ? null : self::plugin_from_file( $scope->getFileName() );
+	}
+
+	private static function claimant_from_object( object $subject ): ?string {
+		return self::plugin_from_file( ( new \ReflectionObject( $subject ) )->getFileName() );
+	}
+
+	private static function plugin_from_file( string|false $file ): ?string {
+		if ( ! is_string( $file ) || '' === $file ) {
 			return null;
 		}
-		// Outside the plugin directories, plugin_basename() only normalises and trims the path.
-		$relative = plugin_basename( $file );
-		$plugin   = strstr( $relative, '/', true );
-		$file     = function_exists( 'wp_normalize_path' ) ? wp_normalize_path( $file ) : str_replace( '\\', '/', $file );
-		if ( trim( $file, '/' ) === $relative || false === $plugin
+		$normalized = self::normalize_path( $file );
+		$real_file  = realpath( $file );
+		$real_file  = is_string( $real_file ) ? self::normalize_path( $real_file ) : $normalized;
+
+		$wp_match = self::match_wp_plugin_paths( $normalized, $real_file );
+		if ( null !== $wp_match['plugin'] ) {
+			return $wp_match['plugin'];
+		}
+		if ( ! $wp_match['prefix_bleed'] && function_exists( 'plugin_basename' ) ) {
+			// Outside the plugin directories, plugin_basename() only normalises and trims the path.
+			$relative = plugin_basename( $file );
+			if ( trim( $normalized, '/' ) !== $relative ) {
+				return self::validated_plugin_directory( strstr( $relative, '/', true ) );
+			}
+		}
+		foreach ( self::plugin_roots() as $root ) {
+			$plugin = self::plugin_from_root( $real_file, $root );
+			if ( null !== $plugin ) {
+				return $plugin;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Match WordPress's $wp_plugin_paths map with a strict directory boundary so sibling directories cannot bleed across.
+	 *
+	 * @return array{plugin: ?string, prefix_bleed: bool}
+	 */
+	private static function match_wp_plugin_paths( string $normalized, string $real_file ): array {
+		$paths = $GLOBALS['wp_plugin_paths'] ?? null;
+		if ( ! is_array( $paths ) || array() === $paths ) {
+			return array(
+				'plugin'       => null,
+				'prefix_bleed' => false,
+			);
+		}
+		$entries = array();
+		foreach ( $paths as $dir => $real_target ) {
+			if ( ! is_string( $dir ) || '' === $dir || ! is_string( $real_target ) || '' === $real_target ) {
+				continue;
+			}
+			$entries[] = array(
+				'dir'         => rtrim( self::normalize_path( $dir ), '/' ),
+				'real_target' => rtrim( self::normalize_path( $real_target ), '/' ),
+			);
+		}
+		usort(
+			$entries,
+			static fn ( array $left, array $right ): int => strlen( $right['real_target'] ) <=> strlen( $left['real_target'] )
+		);
+		$prefix_bleed = false;
+		foreach ( $entries as $entry ) {
+			$target = $entry['real_target'];
+			if ( '' === $target ) {
+				continue;
+			}
+			foreach ( array( $real_file, $normalized ) as $candidate ) {
+				if ( $candidate === $target || str_starts_with( $candidate, $target . '/' ) ) {
+					$mapped = $entry['dir'] . substr( $candidate, strlen( $target ) );
+					$plugin = self::plugin_from_mapped_path( $mapped );
+					if ( null !== $plugin ) {
+						return array(
+							'plugin'       => $plugin,
+							'prefix_bleed' => false,
+						);
+					}
+				} elseif ( str_starts_with( $candidate, $target ) ) {
+					$prefix_bleed = true;
+				}
+			}
+		}
+		return array(
+			'plugin'       => null,
+			'prefix_bleed' => $prefix_bleed,
+		);
+	}
+
+	private static function plugin_from_mapped_path( string $mapped ): ?string {
+		foreach ( self::plugin_roots() as $root ) {
+			$normalized_root = rtrim( self::normalize_path( $root ), '/' );
+			if ( '' !== $normalized_root && str_starts_with( $mapped, $normalized_root . '/' ) ) {
+				$relative = substr( $mapped, strlen( $normalized_root ) + 1 );
+				return self::validated_plugin_directory( strstr( $relative, '/', true ) );
+			}
+			$real_root = realpath( $root );
+			if ( is_string( $real_root ) ) {
+				$real_root = rtrim( self::normalize_path( $real_root ), '/' );
+				if ( str_starts_with( $mapped, $real_root . '/' ) ) {
+					$relative = substr( $mapped, strlen( $real_root ) + 1 );
+					return self::validated_plugin_directory( strstr( $relative, '/', true ) );
+				}
+			}
+		}
+		if ( function_exists( 'plugin_basename' ) ) {
+			$relative = plugin_basename( $mapped );
+			if ( trim( $mapped, '/' ) !== $relative ) {
+				return self::validated_plugin_directory( strstr( $relative, '/', true ) );
+			}
+		}
+		return null;
+	}
+
+	private static function plugin_from_root( string $real_file, string $root ): ?string {
+		$real_root = realpath( $root );
+		if ( is_string( $real_root ) ) {
+			$real_root = rtrim( self::normalize_path( $real_root ), '/' );
+			if ( str_starts_with( $real_file, $real_root . '/' ) ) {
+				$relative = substr( $real_file, strlen( $real_root ) + 1 );
+				return self::validated_plugin_directory( strstr( $relative, '/', true ) );
+			}
+		}
+		if ( ! is_dir( $root ) ) {
+			return null;
+		}
+		$entries = scandir( $root );
+		if ( ! is_array( $entries ) ) {
+			return null;
+		}
+		$base = rtrim( $root, '/\\' );
+		foreach ( $entries as $entry ) {
+			if ( null === self::validated_plugin_directory( $entry ) ) {
+				continue;
+			}
+			$candidate = $base . '/' . $entry;
+			if ( ! is_link( $candidate ) ) {
+				continue;
+			}
+			$real_entry = realpath( $candidate );
+			if ( ! is_string( $real_entry ) || ! is_dir( $real_entry ) ) {
+				continue;
+			}
+			$real_entry = rtrim( self::normalize_path( $real_entry ), '/' );
+			if ( str_starts_with( $real_file, $real_entry . '/' ) ) {
+				return $entry;
+			}
+		}
+		return null;
+	}
+
+	/** @return list<string> */
+	private static function plugin_roots(): array {
+		$roots = array();
+		foreach ( array( 'WP_PLUGIN_DIR', 'WPMU_PLUGIN_DIR' ) as $constant ) {
+			if ( defined( $constant ) ) {
+				$value = constant( $constant );
+				if ( is_string( $value ) && '' !== $value ) {
+					$roots[] = $value;
+				}
+			}
+		}
+		return $roots;
+	}
+
+	private static function normalize_path( string $path ): string {
+		return function_exists( 'wp_normalize_path' ) ? wp_normalize_path( $path ) : str_replace( '\\', '/', $path );
+	}
+
+	private static function validated_plugin_directory( string|false $plugin ): ?string {
+		if ( ! is_string( $plugin ) || '' === $plugin
 			|| 1 !== preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]{0,190}\z/D', $plugin )
 			|| in_array( $plugin, array( self::GITHUB_BUNDLED, self::GITHUB_SUPERSEDE_FAILED, self::GITHUB_SUPERSEDE_CONFLICT ), true ) ) {
 			return null;
 		}
 		return $plugin;
+	}
+
+	/**
+	 * Non-GitHub provider codes excluded due to duplicate claims, mapped to identified claiming plugin directories.
+	 *
+	 * @return array<string, list<string>>
+	 */
+	public function conflicted_providers(): array {
+		$conflicts = array();
+		foreach ( array_keys( $this->conflicted_providers ) as $code ) {
+			$conflicts[ $code ] = array_values( array_unique( $this->provider_claimants[ $code ] ?? array() ) );
+		}
+		return $conflicts;
 	}
 
 	/**
@@ -436,14 +669,104 @@ final class ProviderRegistry {
 	}
 
 
-	private function assert_can_register_code( ProviderCode $code ): void {
+	private function has_provider_claim( string $code_value ): bool {
+		return isset( $this->providers[ $code_value ] )
+			|| isset( $this->conflicted_providers[ $code_value ] )
+			|| isset( $this->pending_provider_claims[ $code_value ] );
+	}
+
+	private function can_register_code( ProviderCode $code, ?string $claimant ): bool {
 		$this->assert_not_sealed();
 		if ( 'gh' === $code->value && null !== $this->bundled_github_factory && ! $this->github_registering ) {
 			throw new LogicException( 'GitHub is registered by Core.' );
 		}
 
-		if ( isset( $this->providers[ $code->value ] ) ) {
-			throw new LogicException( 'Repository provider is already registered.' );
+		if ( $this->has_provider_claim( $code->value ) ) {
+			if ( 'gh' === $code->value ) {
+				throw new LogicException( 'Repository provider is already registered.' );
+			}
+			$this->record_provider_conflict( $code, $claimant );
+			return false;
+		}
+
+		return true;
+	}
+
+	private function record_deferred_provider_claim( ProviderCode $code, \Closure $factory ): void {
+		$key    = $code->value;
+		$plugin = self::claimant( $factory );
+		if ( $this->has_provider_claim( $key ) ) {
+			$this->record_provider_conflict( $code, $plugin );
+			return;
+		}
+		$this->pending_provider_claims[ $key ][] = array(
+			'plugin'  => $plugin,
+			'factory' => $factory,
+		);
+	}
+
+	private function resolve_pending_provider_claims(): void {
+		$pending                       = $this->pending_provider_claims;
+		$this->pending_provider_claims = array();
+
+		foreach ( $pending as $code_value => $claims ) {
+			$code = ProviderCode::parse( $code_value );
+			if ( $this->has_provider_claim( $code_value ) || count( $claims ) > 1 ) {
+				foreach ( $claims as $claim ) {
+					$this->record_provider_conflict( $code, $claim['plugin'] );
+				}
+				continue;
+			}
+			$claim = $claims[0] ?? null;
+			if ( null === $claim ) {
+				continue;
+			}
+			try {
+				$this->materialize_with_credential_store( $code, $claim['factory'], $claim['plugin'] );
+			} catch ( \Throwable $failure ) {
+				BoosterLogger::log_exception(
+					'Repository provider registration failed.',
+					$failure,
+					array(
+						'step'         => 'provider_registration',
+						'provider'     => $code_value,
+						'outcome_code' => 'provider_registration_failed',
+					)
+				);
+			}
+		}
+	}
+
+	private function record_provider_conflict( ProviderCode $code, ?string $claimant ): void {
+		$key                                = $code->value;
+		$this->conflicted_providers[ $key ] = true;
+		if ( isset( $this->pending_provider_claims[ $key ] ) ) {
+			foreach ( $this->pending_provider_claims[ $key ] as $pending_claim ) {
+				if ( null !== $pending_claim['plugin'] ) {
+					$this->provider_claimants[ $key ][] = $pending_claim['plugin'];
+				}
+			}
+			unset( $this->pending_provider_claims[ $key ] );
+		}
+		if ( null !== $claimant ) {
+			$this->provider_claimants[ $key ][] = $claimant;
+		}
+		unset( $this->providers[ $key ], $this->provider_metadata[ $key ] );
+		$this->secret_policies->remove( $code );
+	}
+
+	private function finalize_provider_conflicts(): void {
+		foreach ( array_keys( $this->conflicted_providers ) as $code ) {
+			unset( $this->providers[ $code ], $this->provider_metadata[ $code ] );
+			$this->secret_policies->remove( ProviderCode::parse( $code ) );
+			BoosterLogger::log(
+				'Repository provider claim refused.',
+				array(
+					'step'         => 'provider_registration',
+					'provider'     => $code,
+					'outcome_code' => self::PROVIDER_CONFLICT,
+				)
+			);
 		}
 	}
 

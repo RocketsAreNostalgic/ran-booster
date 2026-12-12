@@ -1343,6 +1343,38 @@ final class SecretsStorageProvisionerTest extends TestCase {
 			$adopted,
 			$base
 		);
+
+		// 5. A failed temporary-file unlink preserves both lock and vacated leaf directory for retry.
+		$blocked_store = $base . '/66778899aabbccdd/ran-booster-store.json';
+		$blocked_dir   = dirname( $blocked_store );
+		$blocked_temp  = $blocked_dir . '/.ran-booster-fedcba9876543210fedcba98';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create vacated leaf fixture with a failing temp-file unlink.
+		self::assertTrue( mkdir( $blocked_dir, 0700, true ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed vacated leaf lock file.
+		self::assertNotFalse( file_put_contents( $blocked_store . '.lock', '' ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set required 0600 permissions on vacated leaf lock.
+		self::assertTrue( chmod( $blocked_store . '.lock', 0600 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed verified crash temporary file.
+		self::assertNotFalse( file_put_contents( $blocked_temp, 'crashed' ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set private 0600 permissions on crash temp file.
+		self::assertTrue( chmod( $blocked_temp, 0600 ) );
+
+		\RAN\Secrets\EncryptedSecretsStore::cleanup_vacated_automatic_leaf(
+			$blocked_store,
+			$adopted,
+			$base,
+			static function ( string $target ) use ( $blocked_temp ): bool {
+				if ( $target === $blocked_temp ) {
+					return false;
+				}
+
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Perform exact unlink for non-blocked paths.
+				return unlink( $target );
+			}
+		);
+		self::assertFileExists( $blocked_temp );
+		self::assertFileExists( $blocked_store . '.lock' );
+		self::assertDirectoryExists( $blocked_dir );
 	}
 
 	public function test_recovery_retarget_refusal_requires_attention(): void {

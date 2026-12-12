@@ -720,8 +720,8 @@ class SecretsFile {
 	}
 
 	protected function change_permissions( string $path, int $mode ): bool {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set and verify native POSIX permission bits on the private file before it can be trusted or installed.
-		return chmod( $path, $mode );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod, WordPress.PHP.NoSilencedErrors.Discouraged -- Set and verify native POSIX permission bits on the private file without leaking paths if raced.
+		return @chmod( $path, $mode );
 	}
 
 	protected function replace_file( string $source, string $destination ): bool {
@@ -730,7 +730,7 @@ class SecretsFile {
 	}
 
 	protected function remove_file( string $path ): bool {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only the exact local storage entry after the surrounding native ownership, type and identity checks.
-		return unlink( $path );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.PHP.NoSilencedErrors.Discouraged -- Delete only the exact local storage entry after native identity checks without leaking paths if raced.
+		return @unlink( $path );
 	}
 }

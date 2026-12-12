@@ -359,8 +359,8 @@ final class PosixLockedFile {
 		if ( null !== $remover ) {
 			$removed = $remover( $path );
 		} else {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only the exact verified local inode after lstat identity checks.
-			$removed = unlink( $path );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.PHP.NoSilencedErrors.Discouraged -- Delete only the exact verified local inode after lstat identity checks without leaking paths if raced.
+			$removed = @unlink( $path );
 		}
 		if ( ! $removed ) {
 			return false;

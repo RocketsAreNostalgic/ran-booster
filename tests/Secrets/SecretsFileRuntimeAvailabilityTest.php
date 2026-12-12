@@ -165,35 +165,37 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create external target to verify symlinks are never unlinked or followed.
 		self::assertNotFalse( file_put_contents( $outside, 'keep-outside' ) );
 
-		$stale_write_temp     = $directory . '/.ran-booster-0123456789abcdef01234567';
-		$stale_pre_chmod_temp = $directory . '/.ran-booster-0123456789abcdef76543210';
-		$stale_maint_temp     = $directory . '/.ran-booster-111111111111111111111111';
-		$fresh_temp           = $directory . '/.ran-booster-fedcba9876543210fedcba98';
-		$short_16hex_temp     = $directory . '/.ran-booster-0123456789abcdef';
-		$long_32hex_temp      = $directory . '/.ran-booster-0123456789abcdef0123456789abcdef';
-		$upper_24hex_temp     = $directory . '/.ran-booster-ABCDEF0123456789ABCDEF01';
-		$group_writable_temp  = $directory . '/.ran-booster-222222222222222222222222';
-		$executable_temp      = $directory . '/.ran-booster-333333333333333333333333';
-		$readonly_temp        = $directory . '/.ran-booster-444444444444444444444444';
-		$symlink_temp         = $directory . '/.ran-booster-aaaaaaaaaaaaaaaaaaaaaaaa';
-		$hardlink_source      = $root . '/hardlink-source.txt';
-		$hardlink_temp        = $directory . '/.ran-booster-bbbbbbbbbbbbbbbbbbbbbbbb';
-		$unrelated_file       = $directory . '/operator-note.txt';
-		$non_hex_dotfile      = $directory . '/.ran-booster-notes.txt';
+		$stale_write_temp         = $directory . '/.ran-booster-0123456789abcdef01234567';
+		$stale_pre_chmod_temp     = $directory . '/.ran-booster-0123456789abcdef76543210';
+		$stale_maint_temp         = $directory . '/.ran-booster-111111111111111111111111';
+		$fresh_temp               = $directory . '/.ran-booster-fedcba9876543210fedcba98';
+		$short_16hex_temp         = $directory . '/.ran-booster-0123456789abcdef';
+		$long_32hex_temp          = $directory . '/.ran-booster-0123456789abcdef0123456789abcdef';
+		$upper_24hex_temp         = $directory . '/.ran-booster-ABCDEF0123456789ABCDEF01';
+		$group_writable_temp      = $directory . '/.ran-booster-222222222222222222222222';
+		$executable_temp          = $directory . '/.ran-booster-333333333333333333333333';
+		$readonly_temp            = $directory . '/.ran-booster-444444444444444444444444';
+		$world_only_readable_temp = $directory . '/.ran-booster-555555555555555555555555';
+		$symlink_temp             = $directory . '/.ran-booster-aaaaaaaaaaaaaaaaaaaaaaaa';
+		$hardlink_source          = $root . '/hardlink-source.txt';
+		$hardlink_temp            = $directory . '/.ran-booster-bbbbbbbbbbbbbbbbbbbbbbbb';
+		$unrelated_file           = $directory . '/operator-note.txt';
+		$non_hex_dotfile          = $directory . '/.ran-booster-notes.txt';
 
 		$stale_time = time() - 600;
 		$fixtures   = array(
-			$stale_write_temp     => array( 0600, true ),
-			$stale_pre_chmod_temp => array( 0644, true ),
-			$fresh_temp           => array( 0600, false ),
-			$short_16hex_temp     => array( 0600, true ),
-			$long_32hex_temp      => array( 0600, true ),
-			$upper_24hex_temp     => array( 0600, true ),
-			$group_writable_temp  => array( 0664, true ),
-			$executable_temp      => array( 0700, true ),
-			$readonly_temp        => array( 0400, true ),
-			$unrelated_file       => array( 0600, true ),
-			$non_hex_dotfile      => array( 0600, true ),
+			$stale_write_temp         => array( 0600, true ),
+			$stale_pre_chmod_temp     => array( 0644, true ),
+			$fresh_temp               => array( 0600, false ),
+			$short_16hex_temp         => array( 0600, true ),
+			$long_32hex_temp          => array( 0600, true ),
+			$upper_24hex_temp         => array( 0600, true ),
+			$group_writable_temp      => array( 0664, true ),
+			$executable_temp          => array( 0700, true ),
+			$readonly_temp            => array( 0400, true ),
+			$world_only_readable_temp => array( 0604, true ),
+			$unrelated_file           => array( 0600, true ),
+			$non_hex_dotfile          => array( 0600, true ),
 		);
 		foreach ( $fixtures as $fixture_path => $settings ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed fixture file for temporary-file sweep boundary assertions.
@@ -227,7 +229,7 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 			self::assertFileDoesNotExist( $stale_write_temp );
 			self::assertFileDoesNotExist( $stale_pre_chmod_temp );
 			self::assertFileExists( $fresh_temp );
-			foreach ( array( $short_16hex_temp, $long_32hex_temp, $upper_24hex_temp, $group_writable_temp, $executable_temp, $readonly_temp, $outside, $hardlink_temp, $unrelated_file, $non_hex_dotfile ) as $preserved ) {
+			foreach ( array( $short_16hex_temp, $long_32hex_temp, $upper_24hex_temp, $group_writable_temp, $executable_temp, $readonly_temp, $world_only_readable_temp, $outside, $hardlink_temp, $unrelated_file, $non_hex_dotfile ) as $preserved ) {
 				self::assertFileExists( $preserved );
 			}
 			self::assertTrue( is_link( $symlink_temp ) );
@@ -248,7 +250,7 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 			self::assertFileDoesNotExist( $path );
 			self::assertFileDoesNotExist( $path . '.lock' );
 			self::assertFileDoesNotExist( $fresh_temp );
-			foreach ( array( $short_16hex_temp, $long_32hex_temp, $upper_24hex_temp, $group_writable_temp, $executable_temp, $readonly_temp, $outside, $hardlink_temp, $unrelated_file, $non_hex_dotfile ) as $preserved ) {
+			foreach ( array( $short_16hex_temp, $long_32hex_temp, $upper_24hex_temp, $group_writable_temp, $executable_temp, $readonly_temp, $world_only_readable_temp, $outside, $hardlink_temp, $unrelated_file, $non_hex_dotfile ) as $preserved ) {
 				self::assertFileExists( $preserved );
 			}
 			self::assertTrue( is_link( $symlink_temp ) );
@@ -490,6 +492,288 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		} finally {
 			InMemorySiteKeyStore::reset( $empty_set );
 			InMemorySiteKeyStore::reset( $live_set );
+			$this->remove_tree( $root );
+		}
+	}
+
+	public function test_initial_lock_creation_starts_private_and_cleans_up_on_chmod_failure_for_retry(): void {
+		$root      = (string) realpath( sys_get_temp_dir() ) . '/ran-booster-lock-init-retry-' . bin2hex( random_bytes( 8 ) );
+		$directory = $root . '/private';
+		$path      = $directory . '/ran-booster-store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable private directory fixture.
+		self::assertTrue( mkdir( $directory, 0700, true ) );
+
+		$key_store          = new InMemorySiteKeyStore( $path );
+		$fail_lock_chmod    = true;
+		$observed_init_mode = null;
+		$secrets            = new class( $path, $key_store, $fail_lock_chmod, $observed_init_mode ) extends SecretsFile {
+			private bool $fail_lock_chmod;
+			private ?int $observed_init_mode;
+
+			public function __construct(
+				string $path,
+				SiteKeyStore $key_store,
+				bool &$fail_lock_chmod,
+				?int &$observed_init_mode
+			) {
+				$this->fail_lock_chmod    = &$fail_lock_chmod;
+				$this->observed_init_mode = &$observed_init_mode;
+				parent::__construct(
+					$path,
+					array(),
+					ShippedSecretPolicyCatalog::create(),
+					$key_store,
+					new EncryptedSecretsEnvelopeCodec(),
+					availability: new SecretsRuntimeAvailability( true, false )
+				);
+			}
+
+			protected function change_permissions( string $path, int $mode ): bool {
+				if ( $path === (string) $this->path() . '.lock' ) {
+					clearstatcache( true, $path );
+					$stat = lstat( $path );
+					if ( null === $this->observed_init_mode && false !== $stat ) {
+						$this->observed_init_mode = $stat['mode'] & 0777;
+					}
+					if ( $this->fail_lock_chmod ) {
+						return false;
+					}
+				}
+
+				return parent::change_permissions( $path, $mode );
+			}
+		};
+
+		$previous_umask = umask( 0022 );
+		try {
+			try {
+				$secrets->save_credential(
+					'gh',
+					'init_retry_cred',
+					array(
+						'label'         => 'Init retry',
+						'kind'          => 'classic',
+						'configuration' => array(),
+					),
+					'init-retry-secret-canary'
+				);
+				self::fail( 'Failed lock chmod during initial lock creation must abort.' );
+			} catch ( SecretsStorageUnavailable $failure ) {
+				self::assertSame( SecretsStorageUnavailable::REASON_LOCK_UNUSABLE, $failure->reason() );
+			}
+
+			// Under umask 0022 the new lock still started 0600 atomically, and failed init unlinked it cleanly.
+			self::assertSame( 0600, $observed_init_mode );
+			self::assertFileDoesNotExist( $path . '.lock' );
+			self::assertFileDoesNotExist( $path );
+
+			// Restoring chmod lets the retry create and use the lock cleanly.
+			$fail_lock_chmod = false;
+			$secrets->save_credential(
+				'gh',
+				'init_retry_cred',
+				array(
+					'label'         => 'Init retry',
+					'kind'          => 'classic',
+					'configuration' => array(),
+				),
+				'init-retry-secret-canary'
+			);
+			self::assertFileExists( $path . '.lock' );
+			self::assertSame( 'init-retry-secret-canary', $secrets->credential_material( 'gh', 'init_retry_cred' )['secret'] ?? null );
+		} finally {
+			umask( $previous_umask );
+			InMemorySiteKeyStore::reset( $path );
+			$this->remove_tree( $root );
+		}
+	}
+
+	public function test_uninstall_refuses_when_active_directory_is_replaced_before_lock_acquisition(): void {
+		$root        = (string) realpath( sys_get_temp_dir() ) . '/ran-booster-uninstall-dir-swap-' . bin2hex( random_bytes( 8 ) );
+		$base        = $root . '/.ran-booster';
+		$active_dir  = $base . '/0123456789abcdef0123456789abcdef';
+		$staged_dir  = $root . '/replacement-leaf';
+		$parked_dir  = $root . '/original-leaf';
+		$active_path = $active_dir . '/ran-booster-store.json';
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable active and replacement private directory fixtures.
+		self::assertTrue( mkdir( $active_dir, 0700, true ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create replacement directory with a distinct inode.
+		self::assertTrue( mkdir( $staged_dir, 0700, true ) );
+
+		$key_store    = new InMemorySiteKeyStore( $active_path );
+		$swap_armed   = false;
+		$swap_applied = false;
+		$secrets      = new class( $active_path, $key_store, $active_dir, $staged_dir, $parked_dir, $swap_armed, $swap_applied ) extends SecretsFile {
+			private bool $swap_armed;
+			private bool $swap_applied;
+
+			public function __construct(
+				string $path,
+				SiteKeyStore $key_store,
+				private readonly string $active_dir,
+				private readonly string $staged_dir,
+				private readonly string $parked_dir,
+				bool &$swap_armed,
+				bool &$swap_applied
+			) {
+				$this->swap_armed   = &$swap_armed;
+				$this->swap_applied = &$swap_applied;
+				parent::__construct(
+					$path,
+					array(),
+					ShippedSecretPolicyCatalog::create(),
+					$key_store,
+					new EncryptedSecretsEnvelopeCodec(),
+					availability: new SecretsRuntimeAvailability( true, false )
+				);
+			}
+
+			protected function effective_user_id(): ?int {
+				if ( $this->swap_armed && ! $this->swap_applied ) {
+					// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace -- Trigger the directory-swap race deterministically at the exact pre-lock verification call.
+					$frames = debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS, 4 );
+					if ( 'verified_private_directory_stat' === ( $frames[1]['function'] ?? null )
+						&& 'delete_managed_storage' === ( $frames[2]['function'] ?? null )
+					) {
+						$this->swap_applied = true;
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Simulate an overlapping directory swap between pre-lock stat and LOCK_EX acquisition.
+						rename( $this->active_dir, $this->parked_dir );
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Place a distinct directory inode at the active leaf path before LOCK_EX opens its lock.
+						rename( $this->staged_dir, $this->active_dir );
+					}
+				}
+
+				return parent::effective_user_id();
+			}
+		};
+
+		try {
+			$secrets->save_credential(
+				'gh',
+				'swap_cred',
+				array(
+					'label'         => 'Swap',
+					'kind'          => 'classic',
+					'configuration' => array(),
+				),
+				'swap-secret-canary'
+			);
+
+			// Seed the replacement directory with a valid 0600 store and lock so only directory-inode verification can reject it.
+			self::assertTrue( copy( $active_path, $staged_dir . '/ran-booster-store.json' ) );
+			self::assertTrue( copy( $active_path . '.lock', $staged_dir . '/ran-booster-store.json.lock' ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Match Booster's 0600 permissions on the replacement store.
+			self::assertTrue( chmod( $staged_dir . '/ran-booster-store.json', 0600 ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Match Booster's 0600 permissions on the replacement lock.
+			self::assertTrue( chmod( $staged_dir . '/ran-booster-store.json.lock', 0600 ) );
+
+			$swap_armed = true;
+			try {
+				$secrets->delete_managed_storage( true );
+				self::fail( 'Uninstall must refuse when the active directory inode is replaced before LOCK_EX.' );
+			} catch ( SecretsStorageUnavailable $failure ) {
+				self::assertStringContainsString( 'directory changed before removal', $failure->getMessage() );
+			}
+
+			self::assertTrue( $swap_applied );
+			self::assertDirectoryExists( $active_dir );
+			self::assertFileExists( $active_path );
+			self::assertFileExists( $active_path . '.lock' );
+			self::assertNotNull( $key_store->load( false ) );
+		} finally {
+			InMemorySiteKeyStore::reset( $active_path );
+			$this->remove_tree( $root );
+		}
+	}
+
+	public function test_failed_temporary_file_unlink_during_uninstall_preserves_store_lock_and_key_for_retry(): void {
+		$root      = (string) realpath( sys_get_temp_dir() ) . '/ran-booster-uninstall-temp-fail-' . bin2hex( random_bytes( 8 ) );
+		$base      = $root . '/.ran-booster';
+		$active    = $base . '/0123456789abcdef0123456789abcdef/ran-booster-store.json';
+		$temp_file = dirname( $active ) . '/.ran-booster-0123456789abcdef01234567';
+		$htaccess  = $base . '/.htaccess';
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create automatic leaf fixture.
+		self::assertTrue( mkdir( dirname( $active ), 0700, true ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed deny stub.
+		self::assertNotFalse( file_put_contents( $htaccess, "Require all denied\n" ) );
+
+		$key_store = new InMemorySiteKeyStore( $active );
+		$fail_temp = true;
+		$secrets   = new class( $active, $key_store, $temp_file, $fail_temp ) extends SecretsFile {
+			private bool $fail_temp;
+
+			public function __construct(
+				string $path,
+				SiteKeyStore $key_store,
+				private readonly string $blocked_temp,
+				bool &$fail_temp
+			) {
+				$this->fail_temp = &$fail_temp;
+				parent::__construct(
+					$path,
+					array(),
+					ShippedSecretPolicyCatalog::create(),
+					$key_store,
+					new EncryptedSecretsEnvelopeCodec(),
+					availability: new SecretsRuntimeAvailability( true, false )
+				);
+			}
+
+			protected function remove_file( string $path ): bool {
+				if ( $this->fail_temp && $path === $this->blocked_temp ) {
+					return false;
+				}
+
+				return parent::remove_file( $path );
+			}
+		};
+
+		try {
+			$secrets->save_credential(
+				'gh',
+				'temp_fail_cred',
+				array(
+					'label'         => 'Temp fail',
+					'kind'          => 'classic',
+					'configuration' => array(),
+				),
+				'temp-fail-secret-canary'
+			);
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed verified crash temporary file whose unlink will fail once.
+			self::assertNotFalse( file_put_contents( $temp_file, 'crashed-temp' ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set private 0600 mode so uninstall sweep targets this file.
+			self::assertTrue( chmod( $temp_file, 0600 ) );
+
+			try {
+				$secrets->delete_managed_storage( true );
+				self::fail( 'Failed temporary-file unlink must abort uninstall before deleting ciphertext, key or lock.' );
+			} catch ( SecretsStorageUnavailable $failure ) {
+				self::assertStringContainsString( 'temporary encrypted Booster secrets files safely', $failure->getMessage() );
+			}
+
+			self::assertFileExists( $temp_file );
+			self::assertFileExists( $active );
+			self::assertFileExists( $active . '.lock' );
+			self::assertNotNull( $key_store->load( false ) );
+			self::assertSame( 'temp-fail-secret-canary', $secrets->credential_material( 'gh', 'temp_fail_cred' )['secret'] ?? null );
+			self::assertFileExists( $htaccess );
+			self::assertDirectoryExists( $base );
+
+			// Retry succeeds once the temporary file can be unlinked.
+			$fail_temp = false;
+			$secrets->delete_managed_storage( true );
+
+			self::assertFileDoesNotExist( $temp_file );
+			self::assertFileDoesNotExist( $active );
+			self::assertFileDoesNotExist( $active . '.lock' );
+			self::assertNull( $key_store->load( false ) );
+			self::assertDirectoryDoesNotExist( dirname( $active ) );
+			self::assertFileDoesNotExist( $htaccess );
+			self::assertDirectoryDoesNotExist( $base );
+		} finally {
+			InMemorySiteKeyStore::reset( $active );
 			$this->remove_tree( $root );
 		}
 	}

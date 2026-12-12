@@ -1011,6 +1011,114 @@ final class LocalDataRemoverTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
+	public function test_failed_temporary_file_removal_preserves_lock_key_and_owned_configuration_for_retry(): void {
+		$this->setUp();
+		$root      = (string) realpath( sys_get_temp_dir() ) . '/ran-booster-uninstall-fail-temp-' . bin2hex( random_bytes( 6 ) );
+		$base      = $root . '/.ran-booster';
+		$active    = $base . '/0123456789abcdef0123456789abcdef/ran-booster-store.json';
+		$temp_file = dirname( $active ) . '/.ran-booster-abcdef0123456789abcdef01';
+		$htaccess  = $base . '/.htaccess';
+		$auto_cfg  = $root . '/wp-config.php';
+		$writer    = new WpConfigSecretsPathWriter();
+		$key_store = new \RAN\Tests\Secrets\InMemorySiteKeyStore( $active );
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create automatic storage fixture.
+		self::assertTrue( mkdir( dirname( $active ), 0700, true ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed automatic wp-config.php and deny stub.
+		self::assertNotFalse( file_put_contents( $auto_cfg, "<?php\n/* That's all, stop editing! Happy publishing. */\n" ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed deny stub.
+		self::assertNotFalse( file_put_contents( $htaccess, "Require all denied\n" ) );
+
+		$fail_temp = true;
+		$secrets   = new class( $active, $key_store, $temp_file, $fail_temp ) extends SecretsFile {
+			private bool $fail_temp;
+
+			public function __construct(
+				string $path,
+				SiteKeyStore $key_store,
+				private readonly string $blocked_temp,
+				bool &$fail_temp
+			) {
+				$this->fail_temp = &$fail_temp;
+				parent::__construct( $path, array(), null, $key_store );
+			}
+
+			protected function remove_file( string $path ): bool {
+				if ( $this->fail_temp && $path === $this->blocked_temp ) {
+					return false;
+				}
+
+				return parent::remove_file( $path );
+			}
+		};
+
+		try {
+			$writer->write( $auto_cfg, $active );
+			$secrets->save_credential(
+				'gh',
+				'active_cred',
+				array(
+					'label'         => 'Active',
+					'kind'          => 'classic',
+					'configuration' => array(),
+				),
+				'retry-temp-secret-canary'
+			);
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed verified crash temporary file whose unlink fails on first attempt.
+			self::assertNotFalse( file_put_contents( $temp_file, 'crashed-temp' ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set private 0600 permissions so uninstall sweep targets this file.
+			self::assertTrue( chmod( $temp_file, 0600 ) );
+
+			$remover = $this->remover( $secrets, $writer, $auto_cfg );
+			try {
+				$remover->remove();
+				self::fail( 'Failed temporary-file removal must abort uninstall before discarding key or configuration.' );
+			} catch ( SecretsStorageUnavailable $failure ) {
+				self::assertStringContainsString( 'temporary encrypted Booster secrets files safely', $failure->getMessage() );
+			}
+
+			self::assertFileExists( $temp_file );
+			self::assertFileExists( $active );
+			self::assertFileExists( $active . '.lock' );
+			self::assertNotNull( $key_store->load( false ) );
+			self::assertSame( 'retry-temp-secret-canary', $secrets->credential_material( 'gh', 'active_cred' )['secret'] ?? null );
+			self::assertTrue( $writer->has_owned_definition( $auto_cfg, $active ) );
+			self::assertContains( 'wp_ran_booster_packages', $this->database->tables );
+			self::assertFileExists( $htaccess );
+			self::assertDirectoryExists( $base );
+
+			// Retry succeeds once temporary-file removal succeeds.
+			$fail_temp = false;
+			$remover->remove();
+
+			self::assertFileDoesNotExist( $temp_file );
+			self::assertFileDoesNotExist( $active );
+			self::assertFileDoesNotExist( $active . '.lock' );
+			self::assertNull( $key_store->load( false ) );
+			self::assertDirectoryDoesNotExist( dirname( $active ) );
+			self::assertFileDoesNotExist( $htaccess );
+			self::assertDirectoryDoesNotExist( $base );
+			self::assertFalse( $writer->has_owned_definition( $auto_cfg, $active ) );
+			self::assertNotContains( 'wp_ran_booster_packages', $this->database->tables );
+		} finally {
+			\RAN\Tests\Secrets\InMemorySiteKeyStore::reset( $active );
+			foreach ( array( $auto_cfg, $auto_cfg . '.ran-booster.lock', $temp_file, $active, $active . '.lock', $htaccess ) as $file ) {
+				if ( is_file( $file ) || is_link( $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable fixture files.
+					unlink( $file );
+				}
+			}
+			foreach ( array( dirname( $active ), $base, $root ) as $directory ) {
+				if ( is_dir( $directory ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable fixture directories.
+					rmdir( $directory );
+				}
+			}
+		}
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_inconclusive_managed_storage_inspection_keeps_owned_configuration_for_retry(): void {
 		$this->setUp();
 		unset( $GLOBALS['ran_booster_uninstall_options'][ SiteKeyStore::OPTION_NAME ] );

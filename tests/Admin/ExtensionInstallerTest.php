@@ -68,6 +68,15 @@ final class ExtensionInstallerTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
 	protected function tearDown(): void {
+		$tracked_paths = $GLOBALS['ran_booster_extension_test_temp_paths'] ?? array();
+		if ( is_array( $tracked_paths ) ) {
+			foreach ( $tracked_paths as $path ) {
+				if ( is_string( $path ) && '' !== $path && ( is_file( $path ) || is_link( $path ) ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test-only fixture custody and cleanup.
+					unlink( $path );
+				}
+			}
+		}
 		unset(
 			$GLOBALS['ran_booster_extension_test_temp_dir'],
 			$GLOBALS['ran_booster_extension_test_temp_paths']

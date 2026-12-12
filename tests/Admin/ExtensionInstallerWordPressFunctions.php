@@ -8,10 +8,20 @@ require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunc
 
 function wp_tempnam( string $filename = '', string $dir = '' ): string {
 	unset( $filename, $dir );
-	$temp_dir = is_string( $GLOBALS['ran_booster_extension_test_temp_dir'] ?? null )
-		? $GLOBALS['ran_booster_extension_test_temp_dir']
-		: sys_get_temp_dir();
-	$path     = (string) tempnam( $temp_dir, 'ran-extension-' );
+	$temp_dir     = $GLOBALS['ran_booster_extension_test_temp_dir'] ?? null;
+	$expected_dir = is_string( $temp_dir ) && '' !== $temp_dir ? realpath( $temp_dir ) : false;
+	if ( false === $expected_dir || ! is_dir( $expected_dir ) ) {
+		throw new \RuntimeException( 'ExtensionInstaller test temp directory is not configured.' );
+	}
+	$path       = tempnam( $temp_dir, 'ran-extension-' );
+	$actual_dir = is_string( $path ) ? realpath( dirname( $path ) ) : false;
+	if ( ! is_string( $path ) || false === $actual_dir || $actual_dir !== $expected_dir ) {
+		if ( is_string( $path ) && '' !== $path && ( is_file( $path ) || is_link( $path ) ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test-only fixture custody and cleanup.
+			unlink( $path );
+		}
+		throw new \RuntimeException( 'ExtensionInstaller test tempnam fell back outside the per-test directory.' );
+	}
 	if ( is_array( $GLOBALS['ran_booster_extension_test_temp_paths'] ?? null ) ) {
 		$GLOBALS['ran_booster_extension_test_temp_paths'][] = $path;
 	}

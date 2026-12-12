@@ -8,8 +8,10 @@ use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Deployment\CredentialShapedRef;
+use RAN\Deployment\DeploymentAttempt;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentRequest;
+use RAN\Deployment\DeploymentState;
 
 final class DeploymentRequestTest extends TestCase {
 
@@ -114,6 +116,82 @@ final class DeploymentRequestTest extends TestCase {
 
 		$this->expectException( InvalidArgumentException::class );
 		new DeploymentRequest( 'owner/example', null, false, 'main', 'example', null, DeploymentPolicy::MANUAL, 1, expected_identifier: 'example/main.php', connect_identifier: 'example/main.php' );
+	}
+
+	public function test_stored_pre_upgrade_connect_records_decode_while_new_construction_refuses(): void {
+		$template = ( new DeploymentRequest( 'owner/example', null, false, 'main', 'my-plugin', null, DeploymentPolicy::MANUAL, 1, connect_identifier: 'my-plugin/my-plugin.php' ) )->to_json();
+
+		foreach ( array( 'my-plugin/a&b.php', 'my-plugin/m%20ain.php', 'my-plugin/_bootstrap.php' ) as $legacy_identifier ) {
+			$stored_json = str_replace( '"connect_identifier":"my-plugin/my-plugin.php"', '"connect_identifier":"' . $legacy_identifier . '"', $template );
+			$restored    = DeploymentRequest::from_json( $stored_json );
+			self::assertSame( $legacy_identifier, $restored->connect_identifier );
+			self::assertSame( $stored_json, $restored->to_json() );
+
+			$base_row = array(
+				'id'                      => 1,
+				'correlation_id'          => str_repeat( 'a', 32 ),
+				'source'                  => 'manual',
+				'operation'               => 'install',
+				'package_type'            => 'plugin',
+				'package_slug'            => 'my-plugin',
+				'package_source'          => 'branch',
+				'package_source_revision' => 0,
+				'provider'                => 'gh',
+				'provider_repository_id'  => 'R_123',
+				'requested_ref'           => 'main',
+				'resolved_ref'            => null,
+				'delivery_id'             => null,
+				'delivery_digest'         => null,
+				'mutation_started_at'     => null,
+				'request_json'            => $stored_json,
+				'created_at'              => '2026-07-19 00:00:00',
+				'resolved_at'             => null,
+				'resolved_by'             => null,
+			);
+
+			$running = DeploymentAttempt::from_database(
+				$base_row + array(
+					'state'        => 'running',
+					'outcome_code' => null,
+					'finished_at'  => null,
+				)
+			);
+			self::assertSame( DeploymentState::RUNNING, $running->get_state() );
+			self::assertSame( $legacy_identifier, $running->get_request()->connect_identifier );
+
+			$stopped = DeploymentAttempt::from_database(
+				$base_row + array(
+					'state'        => 'failed',
+					'outcome_code' => 'worker_stopped',
+					'finished_at'  => '2026-07-19 00:01:00',
+				)
+			);
+			self::assertSame( DeploymentState::FAILED, $stopped->get_state() );
+			self::assertSame( 'worker_stopped', $stopped->get_outcome()?->get_code() );
+			self::assertSame( $legacy_identifier, $stopped->get_request()->connect_identifier );
+
+			try {
+				new DeploymentRequest( 'owner/example', null, false, 'main', 'my-plugin', null, DeploymentPolicy::MANUAL, 1, connect_identifier: $legacy_identifier );
+				self::fail( 'New connect construction must still refuse pre-upgrade identifier: ' . $legacy_identifier );
+			} catch ( InvalidArgumentException $failure ) {
+				self::assertSame( 'The connect package identity is invalid.', $failure->getMessage() );
+			}
+		}
+
+		foreach ( array( 'my-plugin/a<b.php', 'other/a&b.php', 'my-plugin/a&b.txt', 'my-plugin/nested/a&b.php', 'my-plugin/' . str_repeat( 'a', 242 ) . '.php' ) as $malformed ) {
+			$bad_json = str_replace( '"connect_identifier":"my-plugin/my-plugin.php"', '"connect_identifier":"' . $malformed . '"', $template );
+			try {
+				DeploymentRequest::from_json( $bad_json );
+				self::fail( 'Malformed stored connect identifier must remain refused: ' . $malformed );
+			} catch ( InvalidArgumentException $failure ) {
+				self::assertSame( 'The connect package identity is invalid.', $failure->getMessage() );
+			}
+		}
+
+		// A failed stored readback must never leave legacy readback enabled for new requests.
+		$this->expectException( InvalidArgumentException::class );
+		$this->expectExceptionMessage( 'The connect package identity is invalid.' );
+		new DeploymentRequest( 'owner/example', null, false, 'main', 'my-plugin', null, DeploymentPolicy::MANUAL, 1, connect_identifier: 'my-plugin/a&b.php' );
 	}
 
 	public function test_canonical_request_round_trips_with_only_the_nine_allowed_keys(): void {

@@ -16,9 +16,12 @@ use PHPUnit\Framework\TestCase;
 use RAN\Deployment\AdmittedBranchHostAdapter;
 use RAN\Deployment\DeploymentAttempt;
 use RAN\Deployment\DeploymentAttemptRepository;
+use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentRequest;
+use RAN\Deployment\DeploymentState;
+use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\Plugin;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Storage\PackageMutationResult;
@@ -180,6 +183,80 @@ final class AdmittedBranchConnectTest extends TestCase {
 				self::assertSame( 'The connect package identity is invalid.', $failure->getMessage(), $label );
 			}
 			self::assertSame( array(), $this->database->rows, 'No deployment attempt may be admitted for ' . $label );
+		}
+	}
+
+	public function test_stored_pre_upgrade_connect_attempts_decode_and_reconcile_stopped_while_new_connects_remain_refused(): void {
+		$template    = ( new DeploymentRequest( 'owner/example', null, false, 'main', 'my-plugin', null, DeploymentPolicy::MANUAL, 7, connect_identifier: 'my-plugin/my-plugin.php' ) )->to_json();
+		$coordinator = new DeploymentCoordinator(
+			$this->attempts,
+			$this->plugins,
+			new BoundaryThemeRepository(),
+			new ProviderRegistry(),
+			new WordPressWorkerWakeup( $this->attempts ),
+			sys_get_temp_dir() . '/ran-booster-admitted-branch-maintenance',
+			new WordPressUpdaterLock()
+		);
+
+		foreach ( array( 'my-plugin/a&b.php', 'my-plugin/m%20ain.php' ) as $index => $legacy_identifier ) {
+			$running_id           = ( $index * 2 ) + 1;
+			$stopped_id           = $running_id + 1;
+			$running_corr         = str_repeat( dechex( $running_id ), 32 );
+			$stopped_corr         = str_repeat( dechex( $stopped_id ), 32 );
+			$stored_json          = str_replace( '"connect_identifier":"my-plugin/my-plugin.php"', '"connect_identifier":"' . $legacy_identifier . '"', $template );
+			$base_row             = array(
+				'source'                  => 'manual',
+				'operation'               => 'install',
+				'package_type'            => 'plugin',
+				'package_slug'            => 'my-plugin',
+				'package_source'          => 'branch',
+				'package_source_revision' => 0,
+				'provider'                => 'gh',
+				'provider_repository_id'  => 'R_example',
+				'requested_ref'           => 'main',
+				'resolved_ref'            => null,
+				'delivery_id'             => null,
+				'delivery_digest'         => null,
+				'mutation_started_at'     => null,
+				'request_json'            => $stored_json,
+				'created_at'              => '2026-12-09 11:00:00',
+				'resolved_at'             => null,
+				'resolved_by'             => null,
+			);
+			$this->database->rows = array(
+				$running_id => $base_row + array(
+					'id'             => $running_id,
+					'correlation_id' => $running_corr,
+					'state'          => 'running',
+					'outcome_code'   => null,
+					'finished_at'    => null,
+				),
+				$stopped_id => $base_row + array(
+					'id'             => $stopped_id,
+					'correlation_id' => $stopped_corr,
+					'state'          => 'failed',
+					'outcome_code'   => DeploymentOutcome::CODE_WORKER_STOPPED,
+					'finished_at'    => '2026-12-09 11:05:00',
+				),
+			);
+
+			$stored_stopped = $this->attempts->find_exact( $stopped_id );
+			self::assertInstanceOf( DeploymentAttempt::class, $stored_stopped );
+			self::assertSame( DeploymentState::FAILED, $stored_stopped->get_state() );
+			self::assertSame( DeploymentOutcome::CODE_WORKER_STOPPED, $stored_stopped->get_outcome()?->get_code() );
+			self::assertSame( $legacy_identifier, $stored_stopped->get_request()->connect_identifier );
+
+			$settled = $coordinator->reconcile_confirmed_stopped( $running_id, $running_corr );
+			self::assertSame( DeploymentState::FAILED, $settled->get_state() );
+			self::assertSame( DeploymentOutcome::CODE_WORKER_STOPPED, $settled->get_outcome()?->get_code() );
+			self::assertSame( $legacy_identifier, $settled->get_request()->connect_identifier );
+
+			try {
+				$this->attempt( $legacy_identifier );
+				self::fail( 'New connect admission must still refuse ' . $legacy_identifier );
+			} catch ( InvalidArgumentException $failure ) {
+				self::assertSame( 'The connect package identity is invalid.', $failure->getMessage() );
+			}
 		}
 	}
 

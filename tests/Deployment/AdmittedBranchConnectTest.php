@@ -136,16 +136,15 @@ final class AdmittedBranchConnectTest extends TestCase {
 	}
 
 	#[RunInSeparateProcess]
-	public function test_connect_supports_mixed_case_special_character_and_over_191_byte_identifiers(): void {
+	public function test_connect_supports_mixed_case_valid_punctuation_and_over_191_byte_identifiers(): void {
 		require_once __DIR__ . '/AdmittedBranchPathsWordPressFunctions.php';
 		$long_identifier = 'example/' . str_repeat( 'a', 190 ) . '.php';
 		self::assertGreaterThan( 191, strlen( $long_identifier ) );
 
 		foreach ( array(
-			'mixed-case folder'     => 'MixedCase/Main.php',
-			'special-char filename' => 'my-plugin/a&b.php',
-			'percent-encoded name'  => 'my-plugin/m%20ain.php',
-			'over-191-byte plugin'  => $long_identifier,
+			'mixed-case folder'          => 'MixedCase/Main.php',
+			'valid punctuation filename' => 'my-plugin/v1.0_main-file.php',
+			'over-191-byte plugin'       => $long_identifier,
 		) as $label => $identifier ) {
 			$this->database->rows                = array();
 			$this->plugins->installed_identifier = $identifier;
@@ -165,6 +164,21 @@ final class AdmittedBranchConnectTest extends TestCase {
 				$adapter->frozen_target( $declaration, false ),
 				$label
 			);
+		}
+
+		foreach ( array(
+			'ampersand filename'   => 'my-plugin/a&b.php',
+			'percent-encoded name' => 'my-plugin/m%20ain.php',
+		) as $label => $invalid_identifier ) {
+			$this->database->rows                = array();
+			$this->plugins->installed_identifier = $invalid_identifier;
+			$adapter                             = $this->adapter( static fn (): bool => true, $invalid_identifier );
+			try {
+				$adapter->declaration();
+				self::fail( 'Connect declaration must reject invalid plugin file identifier: ' . $label );
+			} catch ( RuntimeException $failure ) {
+				self::assertSame( 'Invalid installed package identifier.', $failure->getMessage(), $label );
+			}
 		}
 	}
 

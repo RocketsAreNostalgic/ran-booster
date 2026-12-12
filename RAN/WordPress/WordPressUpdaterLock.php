@@ -23,8 +23,8 @@ use Throwable;
 class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 	private const OPTION_NAME   = 'auto_updater.lock';
 	private const STALE_SECONDS = 3600;
-	// The Branch updater's token grammar: WordPress's integer timestamp, optionally with its 27-digit ownership fraction.
-	private const TOKEN_PATTERN = '/\A[0-9]+(?:\.[0-9]{27})?\z/D';
+	// The Branch updater's token grammar: non-zero integer timestamp without leading zeros or overflow, optionally with its 27-digit ownership fraction.
+	private const TOKEN_PATTERN = '/\A([1-9][0-9]{0,18})(?:\.[0-9]{27})?\z/D';
 	// One Booster record names the operation holding the lock: token|operation|start time (#1180, PU-039).
 	public const DEFAULT_OPERATION = 'package_operation';
 	public const OWNER_OPTION      = 'ran_booster_updater_lock_owner';
@@ -265,17 +265,21 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 		}
 	}
 
-	/** @phpstan-assert-if-true string $token */
-	private static function valid_token( mixed $token ): bool {
-		return is_string( $token ) && 1 === preg_match( self::TOKEN_PATTERN, $token );
+	/** Parse a lock token's integer timestamp without float coercion or overflow, matching the Branch updater. */
+	private static function token_timestamp( mixed $token ): ?int {
+		if ( ! is_string( $token ) || 1 !== preg_match( self::TOKEN_PATTERN, $token, $matches ) ) {
+			return null;
+		}
+		$timestamp = filter_var( $matches[1], FILTER_VALIDATE_INT );
+		return is_int( $timestamp ) ? $timestamp : null;
 	}
 
 	/**
-	 * The Branch updater's own expiry test, so both agree on which rows are live: the numeric token is compared
-	 * with the cutoff as beta.20 compares it, never through an integer cast that drops the fraction.
+	 * The Branch updater's own expiry test, so both agree on which rows are live: compare the parsed
+	 * integer-second timestamp against the cutoff without float coercion.
 	 */
-	private static function live_token( string $token, int $now ): bool {
-		return $token > $now - self::STALE_SECONDS;
+	private static function live_token( int $timestamp, int $now ): bool {
+		return $timestamp > $now - self::STALE_SECONDS;
 	}
 
 	/** The holder is the token read by the observation that refused this request, or null when that observation named none. */
@@ -292,7 +296,8 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 	}
 
 	private function is_expired( ?string $holder ): bool {
-		return self::valid_token( $holder ) && ! self::live_token( $holder, $this->now() );
+		$timestamp = self::token_timestamp( $holder );
+		return null !== $timestamp && ! self::live_token( $timestamp, $this->now() );
 	}
 
 	/**

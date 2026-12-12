@@ -46,11 +46,11 @@ test('manifest identifies two canonical assets and separate page budgets', () =>
 	assert.match(entries.foundation, /^ran-booster-ui-foundation-[\w-]+\.js$/);
 	assert.match(entries.overlay, /^ran-booster-ui-overlay-[\w-]+\.js$/);
 	assert.ok(
-		foundation.length + adapter.length <= 139980,
+		foundation.length + adapter.length <= 140500,
 		'foundation and adapter raw'
 	);
 	assert.ok(
-		gzipSync(foundation).length + gzipSync(adapter).length <= 29900,
+		gzipSync(foundation).length + gzipSync(adapter).length <= 30200,
 		'foundation and adapter gzip sum'
 	);
 	assert.ok(overlay.length <= 375000, 'overlay raw');

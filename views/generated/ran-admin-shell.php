@@ -41,7 +41,7 @@ foreach ( $ran_admin_shell_breadcrumbs as $ran_admin_shell_index => $ran_admin_s
 		|| ! is_scalar( $ran_admin_shell_breadcrumb['label'] )
 		|| '' === trim( (string) $ran_admin_shell_breadcrumb['label'] )
 		|| ( $ran_admin_shell_index !== $ran_admin_shell_breadcrumb_last
-			&& ( ! isset( $ran_admin_shell_breadcrumb['url'] ) || ! is_scalar( $ran_admin_shell_breadcrumb['url'] ) || '' === trim( (string) $ran_admin_shell_breadcrumb['url'] ) || '' === esc_url( (string) $ran_admin_shell_breadcrumb['url'] ) ) )
+			&& ( ! isset( $ran_admin_shell_breadcrumb['url'] ) || ! is_scalar( $ran_admin_shell_breadcrumb['url'] ) || '' === esc_url( trim( (string) $ran_admin_shell_breadcrumb['url'] ) ) ) )
 	) {
 		$ran_admin_shell_breadcrumbs = array();
 		break;
@@ -55,7 +55,7 @@ $ran_admin_shell_valid_image = static function ( $image ) {
 	return is_array( $image )
 		&& isset( $image['url'], $image['width'], $image['height'] )
 		&& is_scalar( $image['url'] )
-		&& '' !== trim( (string) $image['url'] )
+		&& '' !== esc_url( trim( (string) $image['url'] ) )
 		&& is_numeric( $image['width'] )
 		&& is_numeric( $image['height'] )
 		&& 0 < (int) $image['width']
@@ -73,7 +73,7 @@ $ran_admin_shell_navigation     = array_values(
 				&& is_scalar( $item['label'] )
 				&& is_scalar( $item['url'] )
 				&& '' !== trim( (string) $item['label'] )
-				&& '' !== trim( (string) $item['url'] );
+				&& '' !== esc_url( trim( (string) $item['url'] ) );
 		}
 	)
 );
@@ -86,7 +86,7 @@ $ran_admin_shell_actions        = array_values(
 				&& is_scalar( $item['label'] )
 				&& is_scalar( $item['url'] )
 				&& '' !== trim( (string) $item['label'] )
-				&& '' !== trim( (string) $item['url'] );
+				&& '' !== esc_url( trim( (string) $item['url'] ) );
 		}
 	)
 );
@@ -100,16 +100,19 @@ if ( '' !== $ran_admin_shell_navigation_variant && $ran_admin_shell_navigation &
 ?>
 <header class="ran-admin-shell<?php echo '' === $ran_admin_shell_strapline ? ' ran-admin-shell--name-only' : ''; ?><?php echo isset( $ran_admin_shell['color_scheme'] ) && 'inverse' === $ran_admin_shell['color_scheme'] ? ' ran-admin-shell--inverse' : ''; ?>">
 	<?php if ( $ran_admin_shell_has_background ) : ?>
-		<img class="ran-admin-shell__background" src="<?php echo esc_url( (string) $ran_admin_shell_background['url'] ); ?>" width="<?php echo esc_attr( (string) (int) $ran_admin_shell_background['width'] ); ?>" height="<?php echo esc_attr( (string) (int) $ran_admin_shell_background['height'] ); ?>" alt="" aria-hidden="true" />
+		<img class="ran-admin-shell__background" src="<?php echo esc_url( trim( (string) $ran_admin_shell_background['url'] ) ); ?>" width="<?php echo esc_attr( (string) (int) $ran_admin_shell_background['width'] ); ?>" height="<?php echo esc_attr( (string) (int) $ran_admin_shell_background['height'] ); ?>" alt="" aria-hidden="true" />
 	<?php endif; ?>
 	<div class="ran-admin-shell__inner">
+		<?php if ( $ran_admin_shell_has_home_url && '' !== $ran_admin_shell_version ) : ?>
+			<div class="ran-admin-shell__identity-group">
+		<?php endif; ?>
 		<?php if ( $ran_admin_shell_has_home_url ) : ?>
 			<a class="ran-admin-shell__identity" href="<?php echo esc_url( $ran_admin_shell_home_url ); ?>">
 		<?php else : ?>
 			<div class="ran-admin-shell__identity">
 		<?php endif; ?>
 			<?php if ( $ran_admin_shell_has_logo ) : ?>
-				<img class="ran-admin-shell__logo" src="<?php echo esc_url( (string) $ran_admin_shell_logo['url'] ); ?>" width="<?php echo esc_attr( (string) (int) $ran_admin_shell_logo['width'] ); ?>" height="<?php echo esc_attr( (string) (int) $ran_admin_shell_logo['height'] ); ?>" alt="" aria-hidden="true" />
+				<img class="ran-admin-shell__logo" src="<?php echo esc_url( trim( (string) $ran_admin_shell_logo['url'] ) ); ?>" width="<?php echo esc_attr( (string) (int) $ran_admin_shell_logo['width'] ); ?>" height="<?php echo esc_attr( (string) (int) $ran_admin_shell_logo['height'] ); ?>" alt="" aria-hidden="true" />
 			<?php endif; ?>
 			<div class="ran-admin-shell__copy">
 				<h1 class="ran-admin-shell__title"><?php echo esc_html( $ran_admin_shell_name ); ?></h1>
@@ -117,7 +120,7 @@ if ( '' !== $ran_admin_shell_navigation_variant && $ran_admin_shell_navigation &
 					<p class="ran-admin-shell__strapline"><?php echo esc_html( $ran_admin_shell_strapline ); ?></p>
 				<?php endif; ?>
 			</div>
-			<?php if ( '' !== $ran_admin_shell_version ) : ?>
+			<?php if ( ! $ran_admin_shell_has_home_url && '' !== $ran_admin_shell_version ) : ?>
 				<span class="ran-admin-shell__version"><?php echo esc_html( $ran_admin_shell_version ); ?></span>
 			<?php endif; ?>
 		<?php if ( $ran_admin_shell_has_home_url ) : ?>
@@ -125,10 +128,14 @@ if ( '' !== $ran_admin_shell_navigation_variant && $ran_admin_shell_navigation &
 		<?php else : ?>
 			</div>
 		<?php endif; ?>
+		<?php if ( $ran_admin_shell_has_home_url && '' !== $ran_admin_shell_version ) : ?>
+			<span class="ran-admin-shell__version"><?php echo esc_html( $ran_admin_shell_version ); ?></span>
+			</div>
+		<?php endif; ?>
 		<?php if ( $ran_admin_shell_actions ) : ?>
 			<div class="ran-admin-shell__actions">
 				<?php foreach ( $ran_admin_shell_actions as $ran_admin_shell_action ) : ?>
-					<a class="button" href="<?php echo esc_url( (string) $ran_admin_shell_action['url'] ); ?>"><?php echo esc_html( trim( (string) $ran_admin_shell_action['label'] ) ); ?></a>
+					<a class="button" href="<?php echo esc_url( trim( (string) $ran_admin_shell_action['url'] ) ); ?>"><?php echo esc_html( trim( (string) $ran_admin_shell_action['label'] ) ); ?></a>
 				<?php endforeach; ?>
 			</div>
 		<?php endif; ?>
@@ -144,7 +151,7 @@ if ( '' !== $ran_admin_shell_navigation_variant && $ran_admin_shell_navigation &
 						<?php if ( $ran_admin_shell_index === $ran_admin_shell_breadcrumb_last ) : ?>
 							<span aria-current="page"><?php echo esc_html( trim( (string) $ran_admin_shell_breadcrumb['label'] ) ); ?></span>
 						<?php else : ?>
-							<a href="<?php echo esc_url( (string) $ran_admin_shell_breadcrumb['url'] ); ?>"><?php echo esc_html( trim( (string) $ran_admin_shell_breadcrumb['label'] ) ); ?></a>
+							<a href="<?php echo esc_url( trim( (string) $ran_admin_shell_breadcrumb['url'] ) ); ?>"><?php echo esc_html( trim( (string) $ran_admin_shell_breadcrumb['label'] ) ); ?></a>
 						<?php endif; ?>
 					</li>
 				<?php endforeach; ?>
@@ -155,7 +162,7 @@ if ( '' !== $ran_admin_shell_navigation_variant && $ran_admin_shell_navigation &
 			<?php $ran_admin_shell_current_rendered = false; ?>
 			<?php foreach ( $ran_admin_shell_navigation as $ran_admin_shell_item ) : ?>
 				<?php $ran_admin_shell_is_current = ! $ran_admin_shell_current_rendered && ! empty( $ran_admin_shell_item['current'] ); ?>
-				<a<?php echo '' !== $ran_admin_shell_navigation_variant ? ' class="ran-section-navigation__link"' : ''; ?> href="<?php echo esc_url( (string) $ran_admin_shell_item['url'] ); ?>"<?php echo $ran_admin_shell_is_current ? ' aria-current="page"' : ''; ?>><?php echo esc_html( trim( (string) $ran_admin_shell_item['label'] ) ); ?><?php echo '' !== $ran_admin_shell_navigation_variant && $ran_admin_shell_is_current ? '<span class="ran-section-navigation__indicator" aria-hidden="true"></span>' : ''; ?></a>
+				<a<?php echo '' !== $ran_admin_shell_navigation_variant ? ' class="ran-section-navigation__link"' : ''; ?> href="<?php echo esc_url( trim( (string) $ran_admin_shell_item['url'] ) ); ?>"<?php echo $ran_admin_shell_is_current ? ' aria-current="page"' : ''; ?>><?php echo esc_html( trim( (string) $ran_admin_shell_item['label'] ) ); ?><?php echo '' !== $ran_admin_shell_navigation_variant && $ran_admin_shell_is_current ? '<span class="ran-section-navigation__indicator" aria-hidden="true"></span>' : ''; ?></a>
 				<?php $ran_admin_shell_current_rendered = $ran_admin_shell_current_rendered || $ran_admin_shell_is_current; ?>
 			<?php endforeach; ?>
 		</nav>

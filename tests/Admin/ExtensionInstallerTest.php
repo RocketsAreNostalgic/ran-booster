@@ -186,6 +186,37 @@ final class ExtensionInstallerTest extends TestCase {
 		}
 	}
 
+	public function test_cleanup_failure_after_non_attempted_outcome_reports_uncertain(): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Test-only fixture custody and cleanup.
+		mkdir( WP_PLUGIN_DIR . '/example' );
+		$before = glob( sys_get_temp_dir() . '/ran-extension-*' );
+		self::assertIsArray( $before );
+		$this->lock->on_acquire = static function () use ( $before ): void {
+			$current   = glob( sys_get_temp_dir() . '/ran-extension-*' );
+			$allocated = is_array( $current ) ? array_values( array_diff( $current, $before ) ) : array();
+			if ( 1 === count( $allocated ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Simulate a post-verification temp-file swap before cleanup runs.
+				rename( $allocated[0], $allocated[0] . '.original' );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Leave a foreign inode at the temp path so cleanup_failed fires.
+				file_put_contents( $allocated[0], 'foreign' );
+			}
+		};
+		self::assertSame( 'uncertain', $this->installer()->install( 'example' ) );
+		self::assertSame( 0, $this->executor->calls );
+		self::assertSame(
+			array( '[ran-booster] Extension install failed. {"operation":"extension_install","outcome_code":"uncertain","package_slug":"example"}' ),
+			$this->captured_log_lines()
+		);
+		$after = glob( sys_get_temp_dir() . '/ran-extension-*' );
+		self::assertIsArray( $after );
+		$remaining = array_values( array_diff( $after, $before ) );
+		self::assertCount( 2, $remaining );
+		foreach ( $remaining as $path ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test-only fixture custody and cleanup.
+			unlink( $path );
+		}
+	}
+
 	public function test_uncertain_wordpress_failure_is_not_reported_as_success(): void {
 		$this->executor->throws = true;
 		$before                 = glob( sys_get_temp_dir() . '/ran-extension-*' );
@@ -222,11 +253,16 @@ final class ExtensionInstallerTest extends TestCase {
 final class FakeExtensionLock extends WordPressUpdaterLock {
 	public int $acquires                       = 0;
 	public bool $disallow_file_mods_on_acquire = false;
+	/** @var (\Closure(): void)|null */
+	public ?\Closure $on_acquire = null;
 	public function acquire( string $owner_operation = WordPressUpdaterLock::DEFAULT_OPERATION ): string {
 		unset( $owner_operation );
 		++$this->acquires;
 		if ( $this->disallow_file_mods_on_acquire ) {
 			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+		}
+		if ( null !== $this->on_acquire ) {
+			( $this->on_acquire )();
 		}
 		return 'token'; }
 	public function release( string $token ): bool {

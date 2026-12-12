@@ -85,9 +85,11 @@ contract evidence and reviewed disposition.
 
 ## Shared policy adoption after beta.31
 
-The current lock adopts `ran/coding-standards` v1.0.3 at
-`28f6e7c0a758c93503a0267696245a5540e002a5` through PR295. Its consumed rulesets
-and owned-method sniff retain the reviewed v1.0.1 behavior. The earlier v1.0.1
+The current lock adopts `ran/coding-standards` v1.1.0 at
+`10773754411825e0eaa7fccdcf749add98719f13`. Its consumed rulesets
+and owned-method sniff retain the reviewed v1.0.1 behavior, with guarded
+`testVersion` handling and the opt-in `RANSecurity` strict PCRE anchor sniff
+available upstream. The earlier v1.0.1
 adoption introduced the precise
 `WordPress.Security.EscapeOutput.ExceptionNotEscaped` exclusion, which recognizes that
 exceptions carry diagnostic values; actual output must still be escaped at its

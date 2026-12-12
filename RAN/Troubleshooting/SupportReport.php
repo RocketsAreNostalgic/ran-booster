@@ -296,6 +296,17 @@ final class SupportReport {
 		'debug_capture',
 		'secrets_sidecar_validation',
 	);
+
+	/** Closed public diagnostic source codes projected on allowlisted log lines; all others are omitted. */
+	private const array LOG_SOURCE_CODES = array(
+		'github.sso_required',
+		'release_updater.rate_limited',
+		'wp_http.http_api_curl',
+		'wp_http.http_api_failed',
+		'wp_http.http_failure',
+		'wp_http.http_request_failed',
+		'wp_http.http_request_not_executed',
+	);
 	/** @var array<string,array<string,string>> */
 	private array $identities = array();
 
@@ -775,8 +786,8 @@ final class SupportReport {
 			if ( null !== $http_status ) {
 				$data['http_status'] = $http_status;
 			}
-			$source_code = ProviderFailure::normalize_source_code( $context['source_code'] ?? null );
-			if ( null !== $source_code ) {
+			$source_code = $context['source_code'] ?? null;
+			if ( is_string( $source_code ) && in_array( $source_code, self::LOG_SOURCE_CODES, true ) ) {
 				$data['source_code'] = $source_code;
 			}
 			$step = $context['step'] ?? null;

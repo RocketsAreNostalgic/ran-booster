@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for SupportReport closed-vocabulary projection, redaction, and output bounds.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -406,7 +411,7 @@ final class SupportReportTest extends TestCase {
 						'correlation_id'    => str_repeat( 'b', 32 ),
 						'reason'            => 'rate_limited',
 						'http_status'       => 429,
-						'source_code'       => 'api.secondary_limit',
+						'source_code'       => 'release_updater.rate_limited',
 						'step'              => 'prepare_archive',
 						'exception_code'    => '429',
 						'exception_class'   => 'RuntimeException',
@@ -457,7 +462,7 @@ final class SupportReportTest extends TestCase {
 					array(
 						'reason'      => 'http_5xx',
 						'http_status' => 502,
-						'source_code' => 'upstream_timeout',
+						'source_code' => 'wp_http.http_request_failed',
 					),
 				),
 				array(
@@ -477,9 +482,9 @@ final class SupportReportTest extends TestCase {
 				array(
 					'credential validation failed',
 					array(
-						'reason'      => 'credential_expired',
-						'http_status' => 401,
-						'source_code' => 'api.expired',
+						'reason'      => 'permission_denied',
+						'http_status' => 403,
+						'source_code' => 'github.sso_required',
 					),
 				),
 				array(
@@ -562,10 +567,24 @@ final class SupportReportTest extends TestCase {
 					'source_code' => 'Raw Exception Message Canary',
 					'step'        => 42,
 				),
+				array(
+					'reason'      => 'unlisted_reason',
+					'http_status' => 999,
+					'source_code' => 'acme_private_client_slug',
+					'step'        => 'unlisted_step',
+				),
+				array(
+					'reason'      => 'unlisted_reason',
+					'http_status' => 999,
+					'source_code' => 'wp_http.acme_private_client_slug',
+					'step'        => 'unlisted_step',
+				),
 			);
 			foreach ( $unsafe_cases as $unsafe ) {
 				self::assertTrue( $capture->append( '[ran-booster] release read failed ' . wp_json_encode( $unsafe, JSON_UNESCAPED_SLASHES ) ) );
 			}
+			self::assertSame( 'acme_private_client_slug', \RAN\RepositoryProvider\ProviderFailure::normalize_source_code( 'acme_private_client_slug' ) );
+			self::assertSame( 'wp_http.acme_private_client_slug', \RAN\RepositoryProvider\ProviderFailure::normalize_source_code( 'wp_http.acme_private_client_slug' ) );
 
 			$text    = $report->generate( array() )['text'];
 			$logging = json_decode( $text, true, 512, JSON_THROW_ON_ERROR )['sections']['logging'];
@@ -580,22 +599,24 @@ final class SupportReportTest extends TestCase {
 			self::assertSame( '429', $first['cause'] );
 			self::assertSame( 'rate_limited', $first['reason'] );
 			self::assertSame( '429', $first['http_status'] );
-			self::assertSame( 'api.secondary_limit', $first['source_code'] );
+			self::assertSame( 'release_updater.rate_limited', $first['source_code'] );
 			self::assertSame( 'prepare_archive', $first['step'] );
 			self::assertArrayNotHasKey( 'exception_class', $first );
 			self::assertArrayNotHasKey( 'token', $first );
 
 			self::assertSame(
-				'branch provider archive request failed; attempt=19; correlation=' . str_repeat( 'b', 32 ) . '; outcome=Unknown; cause_code=429; reason=rate_limited; http_status=429; source_code=api.secondary_limit; step=prepare_archive',
+				'branch provider archive request failed; attempt=19; correlation=' . str_repeat( 'b', 32 ) . '; outcome=Unknown; cause_code=429; reason=rate_limited; http_status=429; source_code=release_updater.rate_limited; step=prepare_archive',
 				SupportReport::safe_log( '[ran-booster] ' . $prefixes[0][0] . ' ' . wp_json_encode( $prefixes[0][1], JSON_UNESCAPED_SLASHES ) )
 			);
+			self::assertSame( 'wp_http.http_request_failed', $logging['data']['entries'][6]['source_code'] ?? null );
+			self::assertSame( 'github.sso_required', $logging['data']['entries'][9]['source_code'] ?? null );
 
 			$unsafe_entries = array_slice( $logging['data']['entries'], count( $prefixes ) );
 			foreach ( $unsafe_entries as $entry ) {
 				self::assertSame( array( 'timestamp', 'message', 'attempt', 'correlation', 'outcome', 'cause' ), array_keys( $entry ) );
 			}
 
-			foreach ( array( 'canary', 'RuntimeException', 'secret_orchid', 'token_expired', '/var/www/', '/etc/passwd', 'private.example', 'ghp_', 'Authorization', 'Raw Exception', str_repeat( 'a', 65 ) ) as $forbidden ) {
+			foreach ( array( 'canary', 'RuntimeException', 'secret_orchid', 'token_expired', 'acme_private_client_slug', '/var/www/', '/etc/passwd', 'private.example', 'ghp_', 'Authorization', 'Raw Exception', str_repeat( 'a', 65 ) ) as $forbidden ) {
 				self::assertStringNotContainsString( $forbidden, $text );
 			}
 		} finally {

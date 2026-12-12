@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for BoosterLogger redaction, carrier logging, and support-report projection.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -156,25 +161,27 @@ final class BoosterLoggerTest extends TestCase {
 		}
 	}
 
-	public function test_support_projection_projects_screened_source_code_and_omits_unsafe_values(): void {
+	public function test_support_projection_projects_closed_source_codes_and_omits_unlisted_values(): void {
 		BoosterLogger::log(
 			'attempt finished',
 			array(
-				'source_code' => 'abuse_detected',
+				'source_code' => 'wp_http.http_request_failed',
 				'attempt_id'  => 12,
 			)
 		);
 		$line = $this->last_line();
-		self::assertStringContainsString( 'abuse_detected', $line );
+		self::assertStringContainsString( 'wp_http.http_request_failed', $line );
 		$projected = SupportReport::safe_log( $line );
 		self::assertNotNull( $projected );
 		self::assertStringContainsString( 'attempt=', $projected );
-		self::assertStringContainsString( 'source_code=abuse_detected', $projected );
+		self::assertStringContainsString( 'source_code=wp_http.http_request_failed', $projected );
 
-		$unsafe_projected = SupportReport::safe_log( '[ran-booster] attempt finished {"attempt_id":12,"source_code":"secret_orchid"}' );
-		self::assertNotNull( $unsafe_projected );
-		self::assertStringNotContainsString( 'secret_orchid', $unsafe_projected );
-		self::assertStringNotContainsString( 'source_code=', $unsafe_projected );
+		foreach ( array( 'abuse_detected', 'acme_private_client_slug', 'wp_http.acme_private_client_slug', 'secret_orchid' ) as $unlisted ) {
+			$unlisted_projected = SupportReport::safe_log( '[ran-booster] attempt finished {"attempt_id":12,"source_code":"' . $unlisted . '"}' );
+			self::assertNotNull( $unlisted_projected );
+			self::assertStringNotContainsString( $unlisted, $unlisted_projected );
+			self::assertStringNotContainsString( 'source_code=', $unlisted_projected );
+		}
 	}
 
 	public function test_a_legacy_code_logs_its_derived_reason_and_never_the_message(): void {

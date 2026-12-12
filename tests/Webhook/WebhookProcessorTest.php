@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for inbound webhook intake, authentication, and log/warning isolation.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -498,21 +503,14 @@ final class WebhookProcessorTest extends TestCase {
 				$ordinary_output = ob_get_clean();
 				$restore_capture();
 			}
-			if ( $temporary_file_failure ) {
-				// Missing capture directories fail closed before temporary-file creation without tempnam() /tmp fallback notices.
-				self::assertSame( array(), $diagnostics );
-				self::assertSame( '', $ordinary_output );
-			} else {
-				self::assertSame( array( E_WARNING ), $diagnostics );
-				self::assertIsString( $ordinary_output );
-				self::assertStringContainsString( 'fopen(', $ordinary_output );
-			}
+			// TemporaryDebugCapture suppresses path-bearing fopen warnings and missing-directory fallbacks,
+			// so ordinary BoosterLogger::log() still logs the message without disclosing capture paths.
+			self::assertSame( array(), $diagnostics );
+			self::assertSame( '', $ordinary_output );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect direct PHP logging after the ordinary control call.
 			$ordinary_log = file_get_contents( $directory . '/php.log' );
 			self::assertIsString( $ordinary_log );
-			if ( ! $temporary_file_failure ) {
-				self::assertStringContainsString( $capture_directory, $ordinary_log );
-			}
+			self::assertStringNotContainsString( $capture_directory, $ordinary_log );
 			self::assertStringContainsString( 'ordinary storage warning control', $ordinary_log );
 		} finally {
 			$restore_capture();

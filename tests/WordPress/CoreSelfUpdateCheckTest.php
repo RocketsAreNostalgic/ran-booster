@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for CoreSelfUpdateCheck CAS claiming, cooldowns, and completion observations.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -222,6 +227,81 @@ final class CoreSelfUpdateCheckTest extends TestCase {
 			),
 			$check->check()
 		);
+	}
+
+	public function test_preserves_producer_shaped_candidate_validation_codes_while_keeping_status_semantics(): void {
+		$cases = array(
+			array(
+				'status'                    => 'rejected',
+				'reason'                    => 'candidate_rejected',
+				'candidate_validation_code' => 'candidate_admission_rejected',
+				'expected_outcome'          => 'rejected',
+				'expected_code'             => 'candidate_admission_rejected',
+				'records_success_time'      => false,
+			),
+			array(
+				'status'                    => 'failed',
+				'reason'                    => 'candidate_invalid',
+				'candidate_validation_code' => 'candidate_list_invalid',
+				'expected_outcome'          => 'failed',
+				'expected_code'             => 'candidate_list_invalid',
+				'records_success_time'      => false,
+			),
+			array(
+				'status'                    => 'succeeded',
+				'reason'                    => 'no_newer_candidate',
+				'candidate_validation_code' => 'candidate_not_newer',
+				'expected_outcome'          => 'success',
+				'expected_code'             => 'candidate_not_newer',
+				'records_success_time'      => true,
+			),
+			array(
+				'status'                    => 'rejected',
+				'reason'                    => 'candidate_rejected',
+				'candidate_validation_code' => 'unlisted_validation_code',
+				'expected_outcome'          => 'rejected',
+				'expected_code'             => 'candidate_rejected',
+				'records_success_time'      => false,
+			),
+		);
+
+		$now = 1000;
+		foreach ( $cases as $case ) {
+			$GLOBALS['ran_booster_core_check_options'] = array();
+			$now                                      += 400;
+			$target                                    = $this->target();
+			$run                                       = static function () use ( $case ): void {
+				foreach ( $GLOBALS['ran_booster_core_check_actions']['ran_wp_release_updater_check_started_v1'] as $callback ) {
+					$callback( self::start() );
+				}
+				foreach ( $GLOBALS['ran_booster_core_check_actions']['ran_wp_release_updater_check_completed_v1'] as $callback ) {
+					$callback(
+						array(
+							'check_id'                  => str_repeat( 'a', 32 ),
+							'status'                    => $case['status'],
+							'reason'                    => $case['reason'],
+							'relationship'              => 'succeeded' === $case['status'] ? 'same' : 'newer',
+							'installed_version'         => '1.0.0',
+							'candidate_version'         => '1.0.0',
+							'offered_version'           => null,
+							'candidate_validation_code' => $case['candidate_validation_code'],
+						)
+					);
+				}
+			};
+			$check                                     = new CoreSelfUpdateCheck( $target, static fn (): bool => true, 'ran-booster/ran-booster.php', 'stable', $run, static fn (): int => $now );
+			self::assertSame(
+				array(
+					'outcome' => $case['expected_outcome'],
+					'code'    => $case['expected_code'],
+				),
+				$check->check()
+			);
+			$diagnostics = $check->diagnostics();
+			self::assertSame( $case['expected_outcome'], $diagnostics['last_outcome'] );
+			self::assertSame( $case['expected_code'], $diagnostics['last_code'] );
+			self::assertSame( $case['records_success_time'] ? $now : null, $diagnostics['last_successful_check'] );
+		}
 	}
 
 	/** @return RepositoryReleaseNativeTarget&object{refreshes: int} */

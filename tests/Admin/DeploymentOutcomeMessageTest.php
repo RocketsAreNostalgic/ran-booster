@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for closed deployment and Activity outcome copy formatting.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 

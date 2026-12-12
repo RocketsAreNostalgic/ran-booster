@@ -22,6 +22,9 @@ final class DeploymentOutcomeMessage {
 		return 'failed' === $state && DeploymentOutcome::CODE_SOURCE_PAUSED === $outcome_code ? 'skipped' : $state;
 	}
 
+	/**
+	 * Closed administrator-facing copy for an Activity status and reason pair, falling back to generic status copy.
+	 */
 	public static function for_activity( string $status, string $reason, string $message = '' ): string {
 		if ( 'incomplete' === $status ) {
 			return __( 'Completion not recorded', 'ran-booster' );

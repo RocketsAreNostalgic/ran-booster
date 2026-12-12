@@ -1,4 +1,9 @@
 <?php
+/**
+ * Explicit package install, adoption, connect, edit, and removal service.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -31,6 +36,7 @@ use RAN\Storage\ThemeRepository;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WordPress\ManagedReleaseConfiguration;
+use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\ReleaseRecheck;
 use RuntimeException;
 
@@ -453,6 +459,8 @@ final readonly class PackageOperationService {
 
 	/** @return array{status: string, package: Package} */
 	private function link_installed( PackageOperation $operation, bool &$write_attempted = false, bool &$write_confirmed = false, ?string &$resolved_identifier = null ): array {
+		// Paused branch sources refuse link-only adoption just as they refuse Install and Connect.
+		PackageSourceGate::assert_allowed( PackageSource::BRANCH, fresh: true );
 		$slug    = $operation->package_slug ?? throw new RuntimeException( 'The package slug is unavailable.' );
 		$package = null === $operation->identifier
 			? $this->installed_by_name( $operation->package_type, $slug )
@@ -542,6 +550,7 @@ final readonly class PackageOperationService {
 			$write_attempted = true;
 			$adoption        = $this->themes->adopt_release( $package, $configuration, get_current_user_id() );
 		}
+		ManagedReleaseTargetRegistrar::invalidate_cached_offers( $operation->package_type );
 		$adoption->require_success();
 
 		return array(
@@ -742,6 +751,7 @@ final readonly class PackageOperationService {
 			? $this->plugins->edit_plugin( $identifier, $this->edit_input( $operation, $repository, $existing, $release_managed ) )
 			: $this->themes->edit_theme( $identifier, $this->edit_input( $operation, $repository, $existing, $release_managed ) );
 		$result->require_success();
+		ManagedReleaseTargetRegistrar::invalidate_cached_offers( $operation->package_type );
 		if ( null !== $restore_input ) {
 			$restore_input['expected_source_revision'] = $existing->get_source_revision() + 1;
 			$committed_edit                            = array(
@@ -829,6 +839,7 @@ final readonly class PackageOperationService {
 				return array();
 			}
 			$result->require_success();
+			ManagedReleaseTargetRegistrar::invalidate_cached_offers( $operation->package_type );
 			$restore_outcome = 'restored';
 			return array();
 		};
@@ -998,13 +1009,19 @@ final readonly class PackageOperationService {
 				throw new RuntimeException( 'The installed plugin is unavailable.' );
 			}
 
-			return $this->plugins->adopt( $package );
+			$result = $this->plugins->adopt( $package );
+		} else {
+			if ( ! $package instanceof Theme ) {
+				throw new RuntimeException( 'The installed theme is unavailable.' );
+			}
+
+			$result = $this->themes->adopt( $package );
 		}
-		if ( ! $package instanceof Theme ) {
-			throw new RuntimeException( 'The installed theme is unavailable.' );
+		if ( $result->is_successful() ) {
+			ManagedReleaseTargetRegistrar::invalidate_cached_offers( $type );
 		}
 
-		return $this->themes->adopt( $package );
+		return $result;
 	}
 
 	/** @param array{status: string, package: Package} $result */

@@ -2474,6 +2474,45 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		self::assertStringContainsString( 'ORDER BY attempts.id DESC LIMIT 2', $this->database->queries[0] );
 	}
 
+	public function test_package_activity_summaries_reads_multiple_packages_in_one_batched_query(): void {
+		$first_token  = 'gh:R_alpha:11111111-1111-4111-8111-111111111111';
+		$second_token = 'gh:R_beta:11111111-1111-4111-8111-111111111111';
+
+		$alpha_ok   = $this->repository->admit_and_claim_manual( 'update', 'plugin', 'gh', 'R_alpha', $this->request( 'alpha' ), 'main', 'branch', 1 );
+		$alpha_ok   = $this->repository->finish( $alpha_ok->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+		$alpha_fail = $this->repository->admit_and_claim_manual( 'update', 'plugin', 'gh', 'R_alpha', $this->request( 'alpha' ), 'main', 'branch', 1 );
+		$alpha_fail = $this->repository->finish( $alpha_fail->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_PREFLIGHT_FAILED ) );
+		$beta_ok    = $this->repository->admit_and_claim_manual( 'update', 'plugin', 'gh', 'R_beta', $this->request( 'beta' ), 'main', 'branch', 1 );
+		$beta_ok    = $this->repository->finish( $beta_ok->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
+
+		$this->database->queries = array();
+		$summaries               = $this->repository->package_activity_summaries(
+			'plugin',
+			array(
+				'alpha/alpha.php' => array(
+					'slug'           => 'alpha',
+					'adoption_token' => $first_token,
+				),
+				'beta/beta.php'   => array(
+					'slug'           => 'beta',
+					'adoption_token' => $second_token,
+				),
+				'gamma/gamma.php' => array(
+					'slug'           => 'gamma',
+					'adoption_token' => null,
+				),
+			)
+		);
+
+		self::assertCount( 1, $this->database->queries );
+		self::assertSame( $alpha_fail->get_id(), $summaries['alpha/alpha.php']['latest']?->get_id() );
+		self::assertSame( $alpha_ok->get_id(), $summaries['alpha/alpha.php']['last_successful']?->get_id() );
+		self::assertSame( $beta_ok->get_id(), $summaries['beta/beta.php']['latest']?->get_id() );
+		self::assertSame( $beta_ok->get_id(), $summaries['beta/beta.php']['last_successful']?->get_id() );
+		self::assertNull( $summaries['gamma/gamma.php']['latest'] );
+		self::assertNull( $summaries['gamma/gamma.php']['last_successful'] );
+	}
+
 	public function test_package_activity_summary_fails_closed_when_its_single_read_fails(): void {
 		$this->database->fail_reads = true;
 

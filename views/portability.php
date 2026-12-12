@@ -223,14 +223,14 @@ $portability_migration             = ( static function (): array {
 		<h3 id="ran-booster-portability-mode-heading" class="ran-booster-section__title" tabindex="-1"><?php esc_html_e( 'What do you want to do on this site?', 'ran-booster' ); ?></h3>
 		<div class="ran-booster-portability__mode-options ran-booster-portability__mode-options--<?php echo array() === $portability_migration['modes'] ? 'native' : 'migration'; ?>">
 			<div class="ran-booster-portability__mode-group">
-				<button type="button" class="ran-booster-portability__mode" data-portability-mode="export" aria-controls="ran-booster-portability-export" aria-expanded="false" aria-pressed="false">
+				<button type="button" class="ran-booster-portability__mode" data-portability-mode="export" aria-controls="ran-booster-portability-export" aria-expanded="false">
 					<span class="ran-booster-portability__mode-icon dashicons dashicons-database-export" aria-hidden="true"></span>
 					<span class="ran-booster-portability__mode-text">
 						<span class="ran-booster-portability__mode-title"><?php esc_html_e( 'Create a Blueprint', 'ran-booster' ); ?></span>
 						<span class="ran-booster-portability__mode-description"><?php esc_html_e( 'Capture the packages Booster manages here.', 'ran-booster' ); ?></span>
 					</span>
 				</button>
-				<button type="button" class="ran-booster-portability__mode" data-portability-mode="import" aria-controls="ran-booster-portability-import" aria-expanded="false" aria-pressed="false">
+				<button type="button" class="ran-booster-portability__mode" data-portability-mode="import" aria-controls="ran-booster-portability-import" aria-expanded="false">
 					<span class="ran-booster-portability__mode-icon dashicons dashicons-database-import" aria-hidden="true"></span>
 					<span class="ran-booster-portability__mode-text">
 						<span class="ran-booster-portability__mode-title"><?php esc_html_e( 'Open a Blueprint', 'ran-booster' ); ?></span>
@@ -509,7 +509,7 @@ $portability_migration             = ( static function (): array {
 				<h4 id="ran-booster-portability-review-heading" class="ran-booster-portability__review-title"><?php esc_html_e( 'Blueprint review', 'ran-booster' ); ?></h4>
 				<span id="ran-booster-portability-review-progress" class="ran-booster-portability__review-progress htmx-indicator" role="status" aria-live="polite"><?php esc_html_e( 'Rechecking repository access…', 'ran-booster' ); ?></span>
 			</div>
-			<div class="notice notice-error inline ran-booster-portability__review-error ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-portability-review-error role="alert" hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'The review could not be updated. Choose again or review the Blueprint before applying.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+			<div class="notice notice-error inline ran-booster-portability__review-error ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-portability-review-error hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'The review could not be updated. Choose again or review the Blueprint before applying.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
 			<div data-portability-review><?php require __DIR__ . '/portability-review.php'; ?></div>
 		</section>
 		<div class="ran-booster-card-footer ran-booster-portability__apply">

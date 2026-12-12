@@ -129,7 +129,7 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 				<h2 id="ran-booster-access-modal-title" class="ran-booster-dialog__title"><?php echo esc_html( $access_modal_title ); ?></h2>
 			</div>
 			<form id="ran-booster-access-profile-form" method="post" action="#ran-booster-credential-editor" class="ran-booster-credential-modal__form" autocomplete="off" novalidate hx-history="false"<?php echo $has_top_credential_error ? ' aria-describedby="ran-booster-access-profile-error"' : ''; ?> data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-access-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-request='{"timeout":30000}' hx-vals="<?php echo esc_attr( $provider_profile_interaction_values( 'save-access-profile' ) ); ?>">
-				<div id="ran-booster-access-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error role="alert" tabindex="-1"<?php echo $has_top_credential_error ? '' : ' hidden'; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><?php echo esc_html( $has_top_credential_error ? $credential_form_error : '' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+				<div id="ran-booster-access-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error tabindex="-1"<?php echo $has_top_credential_error ? ' role="alert"' : ' hidden'; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><?php echo esc_html( $has_top_credential_error ? $credential_form_error : '' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
 				<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-save-secrets' ); ?>
 				<input type="hidden" name="ran_booster[action]" value="save-access-profile">
 				<input type="hidden" name="ran_booster[provider]" value="<?php echo esc_attr( $provider['code'] ); ?>">
@@ -150,13 +150,13 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 					<p class="description" data-ran-booster-provider-trust-notice><?php echo esc_html( $provider_trust_notice ); ?></p>
 				<?php } ?>
 				<div class="ran-booster-credential-modal__field">
-					<label><?php esc_html_e( 'Label (required)', 'ran-booster' ); ?> <input id="ran-booster-access-label" type="text" name="ran_booster[label]" value="<?php echo esc_attr( $credential_form['label'] ); ?>" class="regular-text" required placeholder="<?php esc_attr_e( 'e.g. Deployment access', 'ran-booster' ); ?>" data-error-target="ran-booster-access-label-error"<?php echo '' !== $access_label_error ? ' aria-invalid="true" aria-describedby="ran-booster-access-label-error"' : ''; ?><?php echo 'label' === $credential_first_error_field ? ' autofocus' : ''; ?>></label>
+					<label for="ran-booster-access-label"><?php esc_html_e( 'Label (required)', 'ran-booster' ); ?> <input id="ran-booster-access-label" type="text" name="ran_booster[label]" value="<?php echo esc_attr( $credential_form['label'] ); ?>" class="regular-text" required placeholder="<?php esc_attr_e( 'e.g. Deployment access', 'ran-booster' ); ?>" data-error-target="ran-booster-access-label-error"<?php echo '' !== $access_label_error ? ' aria-invalid="true" aria-describedby="ran-booster-access-label-error"' : ''; ?><?php echo 'label' === $credential_first_error_field ? ' autofocus' : ''; ?>></label>
 					<?php $render_validity_indicator( 'ran-booster-access-label-error', 'label', $access_label_error ); ?>
 				</div>
 				<p class="description" data-credential-native-help><?php esc_html_e( 'Complete the fields for your chosen credential type. Other credential fields are ignored.', 'ran-booster' ); ?></p>
 				<div class="ran-booster-credential-modal__field-row">
 					<div class="ran-booster-credential-modal__field">
-						<label><?php esc_html_e( 'Credential type', 'ran-booster' ); ?> <select id="ran-booster-access-kind" name="ran_booster[kind]" class="ran-booster-credential-kind" data-error-target="ran-booster-access-kind-error"<?php echo '' !== $access_kind_error ? ' aria-invalid="true" aria-describedby="ran-booster-access-kind-error"' : ''; ?><?php echo 'kind' === $credential_first_error_field ? ' autofocus' : ''; ?>>
+						<label for="ran-booster-access-kind"><?php esc_html_e( 'Credential type', 'ran-booster' ); ?> <select id="ran-booster-access-kind" name="ran_booster[kind]" class="ran-booster-credential-kind" data-error-target="ran-booster-access-kind-error"<?php echo '' !== $access_kind_error ? ' aria-invalid="true" aria-describedby="ran-booster-access-kind-error"' : ''; ?><?php echo 'kind' === $credential_first_error_field ? ' autofocus' : ''; ?>>
 							<?php foreach ( $provider['credential_kinds'] as $kind ) { ?>
 								<option value="<?php echo esc_attr( $kind['code'] ); ?>" <?php selected( $credential_form['kind'], $kind['code'] ); ?> data-secret-label="<?php echo esc_attr( $kind['secret_label'] ); ?>" data-secret-placeholder="<?php echo esc_attr( $kind['secret_placeholder'] ); ?>"><?php echo esc_html( $kind['short_label'] ?? $kind['label'] ); ?></option>
 							<?php } ?>
@@ -164,7 +164,7 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 						<?php $render_validity_indicator( 'ran-booster-access-kind-error', 'kind', $access_kind_error ); ?>
 					</div>
 					<div class="ran-booster-credential-modal__field">
-						<label><?php esc_html_e( 'Expiry / removal date', 'ran-booster' ); ?> <input id="ran-booster-access-expires-on" type="date" name="ran_booster[expires_on]" value="<?php echo esc_attr( $credential_form['expires_on'] ); ?>" data-provider-max="<?php echo esc_attr( $credential_form['provider_max'] ); ?>" class="regular-text ran-booster-expiry-date" data-error-target="ran-booster-access-expires-on-error" aria-describedby="<?php echo esc_attr( $access_expires_describedby ); ?>"<?php echo '' !== $access_expires_error ? ' aria-invalid="true"' : ''; ?><?php echo 'expires_on' === $credential_first_error_field ? ' autofocus' : ''; ?>></label>
+						<label for="ran-booster-access-expires-on"><?php esc_html_e( 'Expiry / removal date', 'ran-booster' ); ?> <input id="ran-booster-access-expires-on" type="date" name="ran_booster[expires_on]" value="<?php echo esc_attr( $credential_form['expires_on'] ); ?>" data-provider-max="<?php echo esc_attr( $credential_form['provider_max'] ); ?>" class="regular-text ran-booster-expiry-date" data-error-target="ran-booster-access-expires-on-error" aria-describedby="<?php echo esc_attr( $access_expires_describedby ); ?>"<?php echo '' !== $access_expires_error ? ' aria-invalid="true"' : ''; ?><?php echo 'expires_on' === $credential_first_error_field ? ' autofocus' : ''; ?>></label>
 						<?php $render_validity_indicator( 'ran-booster-access-expires-on-error', 'expires_on', $access_expires_error ); ?>
 					</div>
 				</div>
@@ -179,6 +179,8 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 				}
 				foreach ( $field_data as $field ) {
 					$kinds            = implode( ',', $field_kinds[ $field['key'] ] );
+					$config_active    = in_array( $credential_form['kind'], $field_kinds[ $field['key'] ], true );
+					$config_required  = $config_active && ! empty( $field['required'] );
 					$config_error_key = 'configuration.' . $field['key'];
 					$config_error     = is_string( $credential_field_errors[ $config_error_key ] ?? null ) ? $credential_field_errors[ $config_error_key ] : '';
 					$config_id        = 'ran-booster-access-config-' . strtolower( (string) preg_replace( '/[^a-zA-Z0-9_-]/', '', $field['key'] ) );
@@ -194,7 +196,7 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 						: $field['label'];
 					?>
 					<div class="ran-booster-credential-modal__field ran-booster-credential-config-field" data-kinds="<?php echo esc_attr( $kinds ); ?>" data-required="<?php echo $field['required'] ? '1' : '0'; ?>">
-						<label><?php echo esc_html( $config_label ); ?> <input id="<?php echo esc_attr( $config_id ); ?>" type="<?php echo esc_attr( $field['type'] ); ?>" name="ran_booster[configuration][<?php echo esc_attr( $field['key'] ); ?>]" class="regular-text" autocapitalize="none" spellcheck="false" placeholder="<?php echo esc_attr( $field['placeholder'] ); ?>" value="<?php echo esc_attr( $credential_form['configuration'][ $field['key'] ] ?? '' ); ?>" data-error-target="<?php echo esc_attr( $config_error_id ); ?>"<?php echo '' !== $config_described ? ' aria-describedby="' . esc_attr( $config_described ) . '"' : ''; ?><?php echo '' !== $config_error ? ' aria-invalid="true"' : ''; ?><?php echo $config_error_key === $credential_first_error_field ? ' autofocus' : ''; ?>></label>
+						<label for="<?php echo esc_attr( $config_id ); ?>"><?php echo esc_html( $config_label ); ?> <input id="<?php echo esc_attr( $config_id ); ?>" type="<?php echo esc_attr( $field['type'] ); ?>" name="ran_booster[configuration][<?php echo esc_attr( $field['key'] ); ?>]" class="regular-text" autocapitalize="none" spellcheck="false" placeholder="<?php echo esc_attr( $field['placeholder'] ); ?>" value="<?php echo esc_attr( $credential_form['configuration'][ $field['key'] ] ?? '' ); ?>" data-error-target="<?php echo esc_attr( $config_error_id ); ?>"<?php echo $config_required ? ' required' : ''; ?><?php echo '' !== $config_described ? ' aria-describedby="' . esc_attr( $config_described ) . '"' : ''; ?><?php echo '' !== $config_error ? ' aria-invalid="true"' : ''; ?><?php echo $config_error_key === $credential_first_error_field ? ' autofocus' : ''; ?>></label>
 						<?php $render_validity_indicator( $config_error_id, $config_error_key, $config_error ); ?>
 						<?php if ( '' !== $field['description'] ) { ?>
 							<span id="<?php echo esc_attr( $config_help_id ); ?>" class="description"><?php echo esc_html( $field['description'] ); ?></span>
@@ -202,7 +204,7 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 					</div>
 				<?php } ?>
 				<p>
-					<label><input type="checkbox" name="ran_booster[self_destruct]" value="1" <?php checked( $credential_form['self_destruct'] ); ?> class="ran-booster-credential-self-destruct" aria-describedby="ran-booster-expiry-removal-help"> <?php esc_html_e( 'Automatically remove this saved credential after this date', 'ran-booster' ); ?></label>
+					<label for="ran-booster-access-self-destruct"><input id="ran-booster-access-self-destruct" type="checkbox" name="ran_booster[self_destruct]" value="1" <?php checked( $credential_form['self_destruct'] ); ?> class="ran-booster-credential-self-destruct" aria-describedby="ran-booster-expiry-removal-help"> <?php esc_html_e( 'Automatically remove this saved credential after this date', 'ran-booster' ); ?></label>
 				</p>
 				<p id="ran-booster-expiry-removal-help" class="description"><?php esc_html_e( 'Enter the Git provider expiry date, or choose an earlier one. If automatic removal is enabled, Booster removes the saved credential after this date. A known Git provider expiry is the latest date allowed.', 'ran-booster' ); ?></p>
 				<div class="ran-booster-credential-modal__field" data-access-secret-tools>
@@ -236,10 +238,10 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 			<p id="ran-booster-delete-access-modal-description"><?php printf( esc_html( $delete_credential_description ), '<strong data-delete-credential-label></strong>' ); ?></p>
 			<p data-delete-credential-unused><?php esc_html_e( 'Booster has verified that no managed package currently uses this credential.', 'ran-booster' ); ?></p>
 			<p data-delete-credential-in-use hidden></p>
-			<div class="ran-booster-delete-credential-packages" data-delete-credential-packages aria-labelledby="ran-booster-delete-credential-packages-title" hidden>
+			<section class="ran-booster-delete-credential-packages" data-delete-credential-packages aria-labelledby="ran-booster-delete-credential-packages-title" hidden>
 				<p id="ran-booster-delete-credential-packages-title" class="ran-booster-delete-credential-packages__title"><strong><?php esc_html_e( 'Connected packages', 'ran-booster' ); ?></strong></p>
 				<div data-delete-credential-package-list></div>
-			</div>
+			</section>
 			<div class="ran-booster-credential-modal__field" data-delete-credential-replacement-field hidden>
 				<label for="ran-booster-delete-access-replacement"><?php esc_html_e( 'Replacement credential (required)', 'ran-booster' ); ?>
 					<select id="ran-booster-delete-access-replacement" name="ran_booster[replacement_id]" data-delete-credential-replacement data-error-target="ran-booster-delete-access-replacement-error" aria-describedby="ran-booster-delete-access-replacement-help" disabled>
@@ -254,11 +256,11 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 				<span id="ran-booster-delete-access-replacement-help" class="description"><?php esc_html_e( 'All connected packages will switch to this selection before the deleted credential is removed.', 'ran-booster' ); ?></span>
 			</div>
 			<div class="ran-booster-credential-modal__field" data-delete-credential-public-transfer hidden>
-				<label><input id="ran-booster-delete-access-transfer-public-lookup" type="checkbox" name="ran_booster[transfer_public_lookup]" value="1" checked disabled aria-describedby="ran-booster-delete-access-transfer-public-lookup-help" data-delete-credential-public-transfer-input> <?php esc_html_e( 'Transfer default public repository lookup to the replacement credential', 'ran-booster' ); ?></label>
+				<label for="ran-booster-delete-access-transfer-public-lookup"><input id="ran-booster-delete-access-transfer-public-lookup" type="checkbox" name="ran_booster[transfer_public_lookup]" value="1" checked disabled aria-describedby="ran-booster-delete-access-transfer-public-lookup-help" data-delete-credential-public-transfer-input> <?php esc_html_e( 'Transfer default public repository lookup to the replacement credential', 'ran-booster' ); ?></label>
 				<span id="ran-booster-delete-access-transfer-public-lookup-help" class="description"><?php echo esc_html( sprintf( /* translators: 1: provider label. */ __( 'Uncheck to return %1$s public lookup to Anonymous instead.', 'ran-booster' ), $provider['label'] ) ); ?></span>
 			</div>
 			<p data-delete-credential-public-default hidden><?php echo esc_html( sprintf( /* translators: 1: provider label. */ __( 'This credential is the default for public repository lookup. Deleting it returns %1$s public lookup to Anonymous and the Git provider’s public API limits.', 'ran-booster' ), $provider['label'] ) ); ?></p>
-			<div id="ran-booster-delete-access-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error role="alert" tabindex="-1" hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+			<div id="ran-booster-delete-access-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error tabindex="-1" hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
 			<div class="ran-booster-credential-modal__actions" data-dialog-footer>
 				<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline' ) ); ?>" data-delete-credential-cancel><?php esc_html_e( 'Cancel', 'ran-booster' ); ?></button>
 				<button type="submit" form="ran-booster-delete-access-profile-form" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) ); ?>" data-delete-credential-confirm><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button>
@@ -293,7 +295,7 @@ if ( $render_credential_modals && $has_credential_settings && ! $credentials_rea
 				<span id="ran-booster-swap-access-replacement-help" class="description" data-swap-credential-replacement-help data-packages-message="<?php esc_attr_e( 'All connected packages will switch to this selection. The current credential will remain saved.', 'ran-booster' ); ?>" data-public-only-message="<?php esc_attr_e( 'Default public repository lookup will switch to this credential. The current credential will remain saved.', 'ran-booster' ); ?>"><?php esc_html_e( 'All connected packages will switch to this selection. The current credential will remain saved.', 'ran-booster' ); ?></span>
 			</div>
 			<div class="ran-booster-credential-modal__field" data-swap-credential-public-transfer hidden>
-				<label><input id="ran-booster-swap-access-transfer-public-lookup" type="checkbox" name="ran_booster[transfer_public_lookup]" value="1" checked disabled aria-describedby="ran-booster-swap-access-transfer-public-lookup-help" data-swap-credential-public-transfer-input> <?php esc_html_e( 'Transfer default public repository lookup to the replacement credential', 'ran-booster' ); ?></label>
+				<label for="ran-booster-swap-access-transfer-public-lookup"><input id="ran-booster-swap-access-transfer-public-lookup" type="checkbox" name="ran_booster[transfer_public_lookup]" value="1" checked disabled aria-describedby="ran-booster-swap-access-transfer-public-lookup-help" data-swap-credential-public-transfer-input> <?php esc_html_e( 'Transfer default public repository lookup to the replacement credential', 'ran-booster' ); ?></label>
 				<span id="ran-booster-swap-access-transfer-public-lookup-help" class="description"><?php echo esc_html( sprintf( /* translators: 1: provider label. */ __( 'Uncheck to keep %1$s public lookup assigned to the current credential.', 'ran-booster' ), $provider['label'] ) ); ?></span>
 			</div>
 			<p data-swap-credential-public-only hidden><?php echo esc_html( sprintf( /* translators: 1: provider label. */ __( 'This credential is currently the default for %1$s public repository lookup. Choosing another saved credential transfers that default without removing this credential.', 'ran-booster' ), $provider['label'] ) ); ?></p>
@@ -495,11 +497,11 @@ if ( $has_webhook_settings && ! $credentials_read_only && ( ! $is_webhook_modal_
 			<input type="hidden" name="ran_booster[provider]" value="<?php echo esc_attr( $provider['code'] ); ?>">
 			<input type="hidden" name="ran_booster[id]" value="<?php echo esc_attr( $webhook_form_id ); ?>">
 			<div class="ran-booster-credential-modal__field">
-				<label><?php esc_html_e( 'Label (required)', 'ran-booster' ); ?> <input id="ran-booster-webhook-label" type="text" name="ran_booster[label]" value="<?php echo esc_attr( $webhook_form_label ); ?>" class="regular-text" required placeholder="<?php esc_attr_e( 'e.g. Organisation webhooks', 'ran-booster' ); ?>" data-error-target="ran-booster-webhook-label-error"<?php echo '' !== $webhook_label_error ? ' aria-invalid="true" aria-describedby="ran-booster-webhook-label-error"' : ''; ?><?php echo 'label' === $webhook_first_error_field ? ' autofocus' : ''; ?>></label>
+				<label for="ran-booster-webhook-label"><?php esc_html_e( 'Label (required)', 'ran-booster' ); ?> <input id="ran-booster-webhook-label" type="text" name="ran_booster[label]" value="<?php echo esc_attr( $webhook_form_label ); ?>" class="regular-text" required placeholder="<?php esc_attr_e( 'e.g. Organisation webhooks', 'ran-booster' ); ?>" data-error-target="ran-booster-webhook-label-error"<?php echo '' !== $webhook_label_error ? ' aria-invalid="true" aria-describedby="ran-booster-webhook-label-error"' : ''; ?><?php echo 'label' === $webhook_first_error_field ? ' autofocus' : ''; ?>></label>
 				<?php $render_validity_indicator( 'ran-booster-webhook-label-error', 'label', $webhook_label_error ); ?>
 			</div>
 			<div class="ran-booster-credential-modal__field">
-				<label><?php esc_html_e( 'Scope', 'ran-booster' ); ?> <select id="ran-booster-webhook-scope" name="ran_booster[scope]" class="ran-booster-webhook-scope" data-error-target="ran-booster-webhook-scope-error"<?php echo '' !== $webhook_scope_error ? ' aria-invalid="true" aria-describedby="ran-booster-webhook-scope-error"' : ''; ?><?php echo 'scope' === $webhook_first_error_field ? ' autofocus' : ''; ?>>
+				<label for="ran-booster-webhook-scope"><?php esc_html_e( 'Scope', 'ran-booster' ); ?> <select id="ran-booster-webhook-scope" name="ran_booster[scope]" class="ran-booster-webhook-scope" data-error-target="ran-booster-webhook-scope-error"<?php echo '' !== $webhook_scope_error ? ' aria-invalid="true" aria-describedby="ran-booster-webhook-scope-error"' : ''; ?><?php echo 'scope' === $webhook_first_error_field ? ' autofocus' : ''; ?>>
 					<?php foreach ( $provider['webhook_scopes'] as $scope ) { ?>
 						<option value="<?php echo esc_attr( $scope['code'] ); ?>" <?php selected( $webhook_form_scope, $scope['code'] ); ?><?php echo '' !== $webhook_form_id && $webhook_form_scope !== $scope['code'] ? ' disabled' : ''; ?> data-requires-target="<?php echo $scope['requires_target'] ? '1' : '0'; ?>" data-target-label="<?php echo esc_attr( $scope['target_label'] ); ?>" data-target-placeholder="<?php echo esc_attr( $scope['target_placeholder'] ); ?>" data-description="<?php echo esc_attr( $scope['description'] ); ?>"><?php echo esc_html( $scope['label'] ); ?></option>
 					<?php } ?>
@@ -507,7 +509,7 @@ if ( $has_webhook_settings && ! $credentials_read_only && ( ! $is_webhook_modal_
 				<?php $render_validity_indicator( 'ran-booster-webhook-scope-error', 'scope', $webhook_scope_error ); ?>
 			</div>
 			<div class="ran-booster-credential-modal__field ran-booster-webhook-target-field"<?php echo $webhook_show_target ? '' : ' hidden'; ?>>
-				<label><span class="ran-booster-webhook-target-label"><?php esc_html_e( 'Target (required)', 'ran-booster' ); ?></span>
+				<label for="ran-booster-webhook-target"><span class="ran-booster-webhook-target-label"><?php esc_html_e( 'Target (required)', 'ran-booster' ); ?></span>
 					<select id="ran-booster-webhook-target" name="ran_booster[target]" class="regular-text" data-webhook-target data-error-target="ran-booster-webhook-target-error" aria-describedby="<?php echo esc_attr( $webhook_target_described ); ?>"<?php echo $webhook_target_required ? ' required' : ''; ?><?php echo '' !== $webhook_target_error ? ' aria-invalid="true"' : ''; ?><?php echo 'target' === $webhook_first_error_field ? ' autofocus' : ''; ?>>
 						<optgroup label="<?php esc_attr_e( 'Managed owners', 'ran-booster' ); ?>" data-webhook-target-options="owner">
 							<option value="" disabled<?php echo '' === $webhook_normalized_target ? ' selected' : ''; ?>><?php echo esc_html( empty( $managed_repositories['owners'] ) ? __( 'No managed owners available', 'ran-booster' ) : __( 'Choose a managed owner', 'ran-booster' ) ); ?></option>
@@ -564,7 +566,7 @@ if ( $has_webhook_settings && ! $credentials_read_only && ( ! $is_webhook_modal_
 			</div>
 			<?php } ?>
 			<div class="ran-booster-credential-modal__field ran-booster-portability__password-primary" data-webhook-secret-tools data-copy-value-tools>
-				<label for="ran-booster-webhook-secret"><?php esc_html_e( 'Webhook secret', 'ran-booster' ); ?></label>
+				<label for="ran-booster-webhook-secret"><span class="ran-booster-webhook-secret-label" data-add-label="<?php esc_attr_e( 'Webhook secret (required)', 'ran-booster' ); ?>" data-edit-label="<?php esc_attr_e( 'Webhook secret', 'ran-booster' ); ?>"><?php echo esc_html( '' === $webhook_form_id ? __( 'Webhook secret (required)', 'ran-booster' ) : __( 'Webhook secret', 'ran-booster' ) ); ?></span></label>
 				<?php
 				$secret_field_id              = 'ran-booster-webhook-secret';
 				$secret_field_name            = 'ran_booster[secret]';

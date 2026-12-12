@@ -11,14 +11,24 @@ use PHPUnit\Framework\TestCase;
 use RAN\Booster;
 use RAN\BoosterServiceProvider;
 use RAN\Dashboard;
+use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Internal\CoreContainer;
 use RAN\ManagedRepository;
 use RAN\Package;
+use RAN\PackageOperation;
+use RAN\PackageOperationService;
+use RAN\PackageRemoval\PackageRemovalGateway;
+use RAN\PackageRemoval\PackageRemovalService;
 use RAN\PackageSource;
+use RAN\Plugin;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Secrets\SecretsFile;
+use RAN\Storage\CredentialUsageConnection;
+use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\Database;
+use RAN\Storage\PackageMutationResult;
+use RAN\Storage\PackageStorageOperation;
 use RAN\Storage\PluginNotFound;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
@@ -432,6 +442,654 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		self::assertSame( '9.9.9-disk', $version_method->invoke( $dashboard ) );
 		$dashboard->set_plugin_headers( array( 'version' => '' ) );
 		self::assertSame( '9.9.9-disk', $version_method->invoke( $dashboard ) );
+	}
+
+	public function test_suppress_unauthorized_offers_skips_empty_responses_caches_reads_and_refreshes_on_mutation(): void {
+		$this->load_runtime_shims( is_admin: true, doing_cron: false, doing_ajax: false );
+
+		$plugin_reads    = 0;
+		$theme_reads     = 0;
+		$authority_reads = 0;
+		/** @var bool $fail_inventory */
+		$fail_inventory = false;
+		$branch_plugin  = $this->stub_package( 'branch-plugin/branch-plugin.php', 'branch-plugin', '300001', 1, PackageSource::BRANCH );
+		$stale_release  = $this->stub_package( 'stale-plugin/stale-plugin.php', 'stale-plugin', '300002', 2, PackageSource::RELEASE_ASSET );
+		$plugins_map    = array(
+			'branch-plugin/branch-plugin.php' => $branch_plugin,
+			'stale-plugin/stale-plugin.php'   => $stale_release,
+		);
+
+		$plugin_repo = $this->createStub( PluginRepository::class );
+		$plugin_repo->method( 'all_deployment_plugins' )->willReturnCallback(
+			static function ( ?PackageSource $source = null ) use ( &$plugin_reads, &$fail_inventory, $plugins_map, $stale_release ): array {
+				if ( PackageSource::RELEASE_ASSET === $source ) {
+					return array( 'stale-plugin/stale-plugin.php' => $stale_release );
+				}
+				++$plugin_reads;
+				if ( $fail_inventory ) {
+					throw new \RuntimeException( 'inventory read failed' );
+				}
+				return $plugins_map;
+			}
+		);
+		$plugin_repo->method( 'booster_plugin_from_file' )->willReturnCallback(
+			static function ( string $identifier ) use ( &$authority_reads, $plugins_map ): Package {
+				++$authority_reads;
+				if ( isset( $plugins_map[ $identifier ] ) ) {
+					return $plugins_map[ $identifier ];
+				}
+				throw new PluginNotFound( 'Not found' );
+			}
+		);
+		$theme_repo = $this->createStub( ThemeRepository::class );
+		$theme_repo->method( 'all_deployment_themes' )->willReturnCallback(
+			static function ( ?PackageSource $source = null ) use ( &$theme_reads ): array {
+				if ( PackageSource::RELEASE_ASSET === $source ) {
+					return array();
+				}
+				++$theme_reads;
+				return array();
+			}
+		);
+
+		$store     = new RuntimeReleaseStore();
+		$providers = new ProviderRegistry( array( new RuntimeReleaseProvider() ) );
+		$providers->seal();
+		$guard_db  = new class() {
+			public string $last_error = '';
+			/** @return array<array-key, mixed> */
+			public function prepare( string $query, mixed ...$arguments ): array {
+				unset( $query );
+				return $arguments;
+			}
+			/**
+			 * @param array<array-key, mixed> $arguments
+			 * @return list<object>
+			 */
+			public function get_results( array $arguments ): array {
+				unset( $arguments );
+				return array();
+			}
+		};
+		$registrar = new ManagedReleaseTargetRegistrar(
+			$plugin_repo,
+			$theme_repo,
+			$store,
+			$this->createStub( WordPressUpdaterLock::class ),
+			$providers,
+			new RepositorySourceGuard( $guard_db, $this->createStub( Database::class ) )
+		);
+		$registrar->register();
+
+		// Empty plugin and theme responses must perform zero inventory reads.
+		$registrar->suppress_unauthorized_plugin_offers( (object) array( 'response' => array() ) );
+		$registrar->suppress_unauthorized_theme_offers( (object) array( 'response' => array() ) );
+		self::assertSame( 0, $plugin_reads );
+		self::assertSame( 0, $theme_reads );
+		self::assertSame( 0, $authority_reads );
+
+		// Unmanaged offer reads inventory once across repeated calls and performs zero authority reads.
+		$unmanaged_first  = $registrar->suppress_unauthorized_plugin_offers( (object) array( 'response' => array( 'unmanaged/other.php' => (object) array() ) ) );
+		$unmanaged_second = $registrar->suppress_unauthorized_plugin_offers( (object) array( 'response' => array( 'unmanaged/other.php' => (object) array() ) ) );
+		self::assertArrayHasKey( 'unmanaged/other.php', $unmanaged_first->response );
+		self::assertArrayHasKey( 'unmanaged/other.php', $unmanaged_second->response );
+		self::assertSame( 1, $plugin_reads );
+		self::assertSame( 0, $authority_reads );
+
+		// Stale managed release offer and branch offer are suppressed and memoized across repeated calls.
+		$mixed_first  = $registrar->suppress_unauthorized_plugin_offers(
+			(object) array(
+				'response' => array(
+					'branch-plugin/branch-plugin.php' => (object) array(),
+					'stale-plugin/stale-plugin.php'   => (object) array(),
+					'unmanaged/other.php'             => (object) array(),
+				),
+			)
+		);
+		$mixed_second = $registrar->suppress_unauthorized_plugin_offers(
+			(object) array(
+				'response' => array(
+					'branch-plugin/branch-plugin.php' => (object) array(),
+					'stale-plugin/stale-plugin.php'   => (object) array(),
+					'unmanaged/other.php'             => (object) array(),
+				),
+			)
+		);
+		self::assertArrayNotHasKey( 'branch-plugin/branch-plugin.php', $mixed_first->response );
+		self::assertArrayNotHasKey( 'stale-plugin/stale-plugin.php', $mixed_first->response );
+		self::assertArrayHasKey( 'unmanaged/other.php', $mixed_first->response );
+		self::assertArrayNotHasKey( 'branch-plugin/branch-plugin.php', $mixed_second->response );
+		self::assertArrayNotHasKey( 'stale-plugin/stale-plugin.php', $mixed_second->response );
+		self::assertSame( 1, $plugin_reads );
+		self::assertSame( 1, $authority_reads );
+
+		// Registrar state mutation invalidates the cached offer inventory and authority snapshot.
+		$registrar->withdraw_switch( 'plugin', 'stale-plugin/stale-plugin.php' );
+		$fail_inventory = true;
+		$failed_read    = $registrar->suppress_unauthorized_plugin_offers(
+			(object) array(
+				'response' => array(
+					'stale-plugin/stale-plugin.php' => (object) array(),
+					'unmanaged/other.php'           => (object) array(),
+				),
+			)
+		);
+		self::assertSame( 2, $plugin_reads );
+		self::assertArrayNotHasKey( 'stale-plugin/stale-plugin.php', $failed_read->response );
+		self::assertArrayHasKey( 'unmanaged/other.php', $failed_read->response );
+
+		// Failed inventory read is never cached; recovery reads fresh state on the next call.
+		$fail_inventory = false;
+		$registrar->suppress_unauthorized_plugin_offers( (object) array( 'response' => array( 'unmanaged/other.php' => (object) array() ) ) );
+		self::assertSame( 3, $plugin_reads );
+	}
+
+	public function test_release_recheck_invalidates_offer_cache_for_both_raw_site_option_and_object_cache_paths(): void {
+		$this->load_runtime_shims( is_admin: true, doing_cron: false, doing_ajax: false );
+		$GLOBALS['ran_booster_recheck_ext_cache'] = false;
+		$GLOBALS['ran_booster_recheck_writes']    = array();
+		$GLOBALS['ran_booster_recheck_raw']       = (object) array(
+			'last_checked' => 1700000000,
+			'response'     => array(
+				'plugin-1/plugin-1.php' => (object) array( 'new_version' => '2.0.0' ),
+			),
+		);
+		// phpcs:ignore Squiz.PHP.Eval.Discouraged -- Isolated process supplies exact raw site-option and external object-cache shims for ReleaseRecheck.
+		eval(
+			'function wp_using_ext_object_cache(): bool { return true === ( $GLOBALS["ran_booster_recheck_ext_cache"] ?? false ); }'
+			. 'function get_site_option( string $option, mixed $default_value = false ): mixed { unset( $option, $default_value ); return $GLOBALS["ran_booster_recheck_raw"]; }'
+			. 'function update_site_option( string $option, mixed $value ): bool { $GLOBALS["ran_booster_recheck_writes"][] = "site_option:" . $option; $GLOBALS["ran_booster_recheck_raw"] = $value; return true; }'
+			. 'function wp_cache_get( string $key, string $group = "" ): mixed { unset( $key, $group ); return $GLOBALS["ran_booster_recheck_raw"]; }'
+			. 'function wp_cache_set( string $key, mixed $value, string $group = "", int $expire = 0 ): bool { unset( $expire ); $GLOBALS["ran_booster_recheck_writes"][] = "cache:" . $group . ":" . $key; $GLOBALS["ran_booster_recheck_raw"] = $value; return true; }'
+		);
+
+		$identifier      = 'plugin-1/plugin-1.php';
+		$active_package  = $this->stub_package( $identifier, 'plugin-1', '100001', 1, PackageSource::RELEASE_ASSET );
+		$changed_package = $this->createStub( \RAN\AbstractPackage::class );
+		$changed_package->method( 'get_adoption_token' )->willReturn( 'gh:100001:11111111-1111-4111-8111-000000000001' );
+		$changed_package->method( 'get_identifier' )->willReturn( $identifier );
+		$changed_package->method( 'get_slug' )->willReturn( 'plugin-1' );
+		$changed_package->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::MANUAL );
+		$changed_package->method( 'get_source' )->willReturn( PackageSource::RELEASE_ASSET );
+		$changed_package->method( 'get_source_revision' )->willReturn( 2 );
+		$changed_package->method( 'get_provider_code' )->willReturn( 'gh' );
+		$changed_package->method( 'get_repository' )->willReturn( new ManagedRepository( 'gh', 'owner/plugin-1', '100001', 'main' ) );
+		$changed_package->method( 'get_provider_repository_id' )->willReturn( '100001' );
+		$changed_package->method( 'get_credential_id' )->willReturn( '' );
+		$changed_package->method( 'get_private' )->willReturn( false );
+		$changed_package->method( 'get_version' )->willReturn( '1.0.0' );
+		$changed_package->method( 'get_subdirectory' )->willReturn( null );
+
+		$live            = $active_package;
+		$inventory_reads = 0;
+		$authority_reads = 0;
+		$plugin_repo     = $this->createStub( PluginRepository::class );
+		$plugin_repo->method( 'all_deployment_plugins' )->willReturnCallback(
+			static function ( ?PackageSource $source = null ) use ( &$live, &$inventory_reads, $identifier ): array {
+				if ( PackageSource::RELEASE_ASSET !== $source ) {
+					++$inventory_reads;
+				}
+				return array( $identifier => $live );
+			}
+		);
+		$plugin_repo->method( 'booster_plugin_from_file' )->willReturnCallback(
+			static function () use ( &$live, &$authority_reads ): Package {
+				++$authority_reads;
+				return $live;
+			}
+		);
+		$theme_repo = $this->createStub( ThemeRepository::class );
+		$theme_repo->method( 'all_deployment_themes' )->willReturn( array() );
+
+		$store     = new RuntimeReleaseStore(
+			array( "plugin\0" . $identifier => new ManagedReleaseConfiguration( 'plugin-1', 'plugin-1.php' ) )
+		);
+		$providers = new ProviderRegistry( array( new RuntimeReleaseProvider() ) );
+		$providers->seal();
+		$guard_db  = new class( $identifier ) {
+			public string $last_error = '';
+			public function __construct( private string $identifier ) {}
+			/** @return array<array-key, mixed> */
+			public function prepare( string $query, mixed ...$arguments ): array {
+				unset( $query );
+				return $arguments;
+			}
+			/**
+			 * @param array<array-key, mixed> $arguments
+			 * @return list<object>
+			 */
+			public function get_results( array $arguments ): array {
+				unset( $arguments );
+				return array(
+					(object) array(
+						'type'                   => '1',
+						'package'                => $this->identifier,
+						'source'                 => PackageSource::RELEASE_ASSET->value,
+						'provider'               => 'gh',
+						'provider_repository_id' => '100001',
+					),
+				);
+			}
+		};
+		$registrar = new ManagedReleaseTargetRegistrar(
+			$plugin_repo,
+			$theme_repo,
+			$store,
+			$this->createStub( WordPressUpdaterLock::class ),
+			$providers,
+			new RepositorySourceGuard( $guard_db, $this->createStub( Database::class ) )
+		);
+		$registrar->register();
+
+		// Prime the offer cache with the authorized offer.
+		$allowed = $registrar->suppress_unauthorized_plugin_offers( (object) array( 'response' => array( $identifier => (object) array( 'new_version' => '2.0.0' ) ) ) );
+		self::assertArrayHasKey( $identifier, $allowed->response );
+		self::assertSame( 1, $inventory_reads );
+		self::assertSame( 1, $authority_reads );
+
+		// 1) Release track changes and ReleaseRecheck writes via raw update_site_option() (no set_site_transient hook).
+		$live = $changed_package;
+		\RAN\WordPress\ReleaseRecheck::request( 'plugin', $identifier );
+		$after_site_option = $registrar->suppress_unauthorized_plugin_offers( (object) array( 'response' => array( $identifier => (object) array( 'new_version' => '2.0.0' ) ) ) );
+		self::assertContains( 'site_option:_site_transient_update_plugins', $GLOBALS['ran_booster_recheck_writes'] );
+		self::assertArrayNotHasKey( $identifier, $after_site_option->response, 'Stale offer must be suppressed immediately after raw update_site_option recheck.' );
+		self::assertSame( 2, $inventory_reads );
+		self::assertSame( 2, $authority_reads );
+
+		// Re-prime cache with the authorized package, then test the external object-cache (wp_cache_set) path.
+		$live = $active_package;
+		\RAN\WordPress\ReleaseRecheck::evict( 'plugin', $identifier );
+		$reallowed = $registrar->suppress_unauthorized_plugin_offers( (object) array( 'response' => array( $identifier => (object) array( 'new_version' => '2.0.0' ) ) ) );
+		self::assertArrayHasKey( $identifier, $reallowed->response );
+
+		// 2) Release track changes and ReleaseRecheck writes via wp_cache_set() (zero WordPress hooks fired).
+		$GLOBALS['ran_booster_recheck_ext_cache'] = true;
+		$GLOBALS['ran_booster_recheck_raw']       = (object) array(
+			'last_checked' => 1700000001,
+			'response'     => array( $identifier => (object) array( 'new_version' => '2.0.0' ) ),
+		);
+		$live                                     = $changed_package;
+		\RAN\WordPress\ReleaseRecheck::request( 'plugin', $identifier );
+		$after_object_cache = $registrar->suppress_unauthorized_plugin_offers( (object) array( 'response' => array( $identifier => (object) array( 'new_version' => '2.0.0' ) ) ) );
+		self::assertContains( 'cache:site-transient:update_plugins', $GLOBALS['ran_booster_recheck_writes'] );
+		self::assertArrayNotHasKey( $identifier, $after_object_cache->response, 'Stale offer must be suppressed immediately after wp_cache_set recheck.' );
+		self::assertSame( 4, $inventory_reads );
+		self::assertSame( 4, $authority_reads );
+	}
+
+	public function test_link_only_adoption_invalidates_registrar_offer_cache_in_same_request(): void {
+		$this->load_runtime_shims( is_admin: true, doing_cron: false, doing_ajax: false );
+		// phpcs:ignore Squiz.PHP.Eval.Discouraged -- Isolated process supplies minimal translation shim for PackageMutationResult.
+		eval( 'function __( string $text, string $domain = "default" ): string { unset( $domain ); return $text; }' );
+
+		$identifier = 'linked-plugin/linked-plugin.php';
+		$installed  = Plugin::from_wp_array(
+			$identifier,
+			array(
+				'Name'        => 'Linked Plugin',
+				'PluginURI'   => '',
+				'Version'     => '1.0.0',
+				'Description' => '',
+				'Author'      => 'RAN',
+				'AuthorURI'   => '',
+				'TextDomain'  => 'linked-plugin',
+				'DomainPath'  => '',
+				'Network'     => false,
+				'Title'       => 'Linked Plugin',
+				'AuthorName'  => 'RAN',
+			)
+		);
+		/** @var array<string, Plugin> $managed */
+		$managed         = array();
+		$inventory_reads = 0;
+
+		$plugin_repo = $this->createStub( PluginRepository::class );
+		$plugin_repo->method( 'all_deployment_plugins' )->willReturnCallback(
+			static function ( ?PackageSource $source = null ) use ( &$managed, &$inventory_reads ): array {
+				if ( PackageSource::RELEASE_ASSET === $source ) {
+					return array();
+				}
+				++$inventory_reads;
+				return $managed;
+			}
+		);
+		$plugin_repo->method( 'installed_plugin_from_file' )->willReturn( $installed );
+		$plugin_repo->method( 'adopt' )->willReturnCallback(
+			static function ( Plugin $plugin ) use ( &$managed, $identifier ): PackageMutationResult {
+				$managed[ $identifier ] = $plugin;
+				return PackageMutationResult::changed( PackageStorageOperation::INSERT );
+			}
+		);
+		$plugin_repo->method( 'booster_plugin_from_file' )->willReturnCallback(
+			static function ( string $file ) use ( &$managed ): Plugin {
+				if ( isset( $managed[ $file ] ) ) {
+					return $managed[ $file ];
+				}
+				throw new PluginNotFound( 'Not found' );
+			}
+		);
+		$theme_repo = $this->createStub( ThemeRepository::class );
+		$theme_repo->method( 'all_deployment_themes' )->willReturn( array() );
+
+		$guard_db = new class() {
+			public string $last_error = '';
+			/** @return array<array-key, mixed> */
+			public function prepare( string $query, mixed ...$arguments ): array {
+				unset( $query );
+				return $arguments;
+			}
+			/**
+			 * @param array<array-key, mixed> $arguments
+			 * @return list<object>
+			 */
+			public function get_results( array $arguments ): array {
+				unset( $arguments );
+				return array();
+			}
+		};
+		$guard    = new RepositorySourceGuard( $guard_db, $this->createStub( Database::class ) );
+		$lock     = $this->createStub( WordPressUpdaterLock::class );
+		$lock->method( 'try_acquire_without_reclaim' )->willReturn( 'lock-token' );
+		$lock->method( 'release' )->willReturn( true );
+
+		$providers = new ProviderRegistry( array( new RuntimeReleaseProvider() ) );
+		$providers->seal();
+		$registrar = new ManagedReleaseTargetRegistrar(
+			$plugin_repo,
+			$theme_repo,
+			new RuntimeReleaseStore(),
+			$lock,
+			$providers,
+			$guard
+		);
+		$registrar->register();
+
+		// Prime the registrar offer cache while the plugin is still unmanaged.
+		$before = $registrar->suppress_unauthorized_plugin_offers(
+			(object) array( 'response' => array( $identifier => (object) array( 'new_version' => '2.0.0' ) ) )
+		);
+		self::assertArrayHasKey( $identifier, $before->response );
+		self::assertSame( 1, $inventory_reads );
+
+		// Link-only adoption via PackageOperationService::execute() must invalidate the cached inventory immediately.
+		$removals   = new PackageRemovalService(
+			$plugin_repo,
+			$theme_repo,
+			$this->createStub( PackageRemovalGateway::class ),
+			null,
+			$lock
+		);
+		$operations = new PackageOperationService(
+			$plugin_repo,
+			$theme_repo,
+			$this->createStub( DeploymentCoordinator::class ),
+			$removals,
+			$lock,
+			$guard
+		);
+		$operation  = PackageOperation::for_package_install(
+			'plugin',
+			'gh',
+			'owner/linked-plugin',
+			'main',
+			'100042',
+			'picker',
+			null,
+			false,
+			DeploymentPolicy::MANUAL,
+			'linked-plugin',
+			null,
+			true,
+			$identifier
+		);
+		$outcome    = $operations->execute( $operation );
+		self::assertSame( 'linked', $outcome['status'] );
+
+		$after = $registrar->suppress_unauthorized_plugin_offers(
+			(object) array( 'response' => array( $identifier => (object) array( 'new_version' => '2.0.0' ) ) )
+		);
+		self::assertArrayNotHasKey( $identifier, $after->response, 'Adopted branch plugin offer must be suppressed immediately after link-only adoption.' );
+		self::assertSame( 2, $inventory_reads );
+	}
+
+	public function test_credential_reassignment_invalidates_registrar_offer_cache_for_plugins_and_themes(): void {
+		$this->load_runtime_shims( is_admin: true, doing_cron: false, doing_ajax: false );
+
+		$plugin_id       = 'cred-plugin/cred-plugin.php';
+		$theme_id        = 'cred-theme';
+		$plugin_initial  = $this->stub_package( $plugin_id, 'cred-plugin', '400001', 1, PackageSource::RELEASE_ASSET );
+		$theme_initial   = $this->stub_package( $theme_id, 'cred-theme', '400002', 1, PackageSource::RELEASE_ASSET );
+		$plugin_revising = $this->createStub( \RAN\AbstractPackage::class );
+		$plugin_revising->method( 'get_adoption_token' )->willReturn( 'gh:400001:11111111-1111-4111-8111-000000000001' );
+		$plugin_revising->method( 'get_identifier' )->willReturn( $plugin_id );
+		$plugin_revising->method( 'get_slug' )->willReturn( 'cred-plugin' );
+		$plugin_revising->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::MANUAL );
+		$plugin_revising->method( 'get_source' )->willReturn( PackageSource::RELEASE_ASSET );
+		$plugin_revising->method( 'get_source_revision' )->willReturn( 2 );
+		$plugin_revising->method( 'get_provider_code' )->willReturn( 'gh' );
+		$plugin_revising->method( 'get_repository' )->willReturn( new ManagedRepository( 'gh', 'owner/cred-plugin', '400001', 'main' ) );
+		$plugin_revising->method( 'get_provider_repository_id' )->willReturn( '400001' );
+		$plugin_revising->method( 'get_credential_id' )->willReturn( 'cred_new' );
+		$plugin_revising->method( 'get_private' )->willReturn( true );
+		$plugin_revising->method( 'get_version' )->willReturn( '1.0.0' );
+		$plugin_revising->method( 'get_subdirectory' )->willReturn( null );
+
+		$theme_revising = $this->createStub( \RAN\AbstractPackage::class );
+		$theme_revising->method( 'get_adoption_token' )->willReturn( 'gh:400002:11111111-1111-4111-8111-000000000002' );
+		$theme_revising->method( 'get_identifier' )->willReturn( $theme_id );
+		$theme_revising->method( 'get_slug' )->willReturn( 'cred-theme' );
+		$theme_revising->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::MANUAL );
+		$theme_revising->method( 'get_source' )->willReturn( PackageSource::RELEASE_ASSET );
+		$theme_revising->method( 'get_source_revision' )->willReturn( 2 );
+		$theme_revising->method( 'get_provider_code' )->willReturn( 'gh' );
+		$theme_revising->method( 'get_repository' )->willReturn( new ManagedRepository( 'gh', 'owner/cred-theme', '400002', 'main' ) );
+		$theme_revising->method( 'get_provider_repository_id' )->willReturn( '400002' );
+		$theme_revising->method( 'get_credential_id' )->willReturn( 'cred_new' );
+		$theme_revising->method( 'get_private' )->willReturn( true );
+		$theme_revising->method( 'get_version' )->willReturn( '1.0.0' );
+		$theme_revising->method( 'get_subdirectory' )->willReturn( null );
+
+		$live_plugin  = $plugin_initial;
+		$live_theme   = $theme_initial;
+		$plugin_reads = 0;
+		$theme_reads  = 0;
+
+		$plugin_repo = $this->createStub( PluginRepository::class );
+		$plugin_repo->method( 'all_deployment_plugins' )->willReturnCallback(
+			static function ( ?PackageSource $source = null ) use ( &$live_plugin, &$plugin_reads, $plugin_id ): array {
+				if ( PackageSource::RELEASE_ASSET !== $source ) {
+					++$plugin_reads;
+				}
+				return array( $plugin_id => $live_plugin );
+			}
+		);
+		$plugin_repo->method( 'booster_plugin_from_file' )->willReturnCallback(
+			static function () use ( &$live_plugin ): Package {
+				return $live_plugin;
+			}
+		);
+
+		$theme_repo = $this->createStub( ThemeRepository::class );
+		$theme_repo->method( 'all_deployment_themes' )->willReturnCallback(
+			static function ( ?PackageSource $source = null ) use ( &$live_theme, &$theme_reads, $theme_id ): array {
+				if ( PackageSource::RELEASE_ASSET !== $source ) {
+					++$theme_reads;
+				}
+				return array( $theme_id => $live_theme );
+			}
+		);
+		$theme_repo->method( 'booster_theme_from_stylesheet' )->willReturnCallback(
+			static function () use ( &$live_theme ): Package {
+				return $live_theme;
+			}
+		);
+
+		$store     = new RuntimeReleaseStore(
+			array(
+				"plugin\0" . $plugin_id => new ManagedReleaseConfiguration( 'cred-plugin', 'cred-plugin.php' ),
+				"theme\0" . $theme_id   => new ManagedReleaseConfiguration( 'cred-theme', 'style.css' ),
+			)
+		);
+		$providers = new ProviderRegistry( array( new RuntimeReleaseProvider() ) );
+		$providers->seal();
+		$guard_db  = new class( $plugin_id, $theme_id ) {
+			public string $last_error = '';
+			public function __construct( private string $plugin_id, private string $theme_id ) {}
+			/** @return array<array-key, mixed> */
+			public function prepare( string $query, mixed ...$arguments ): array {
+				unset( $query );
+				return $arguments;
+			}
+			/**
+			 * @param array<array-key, mixed> $arguments
+			 * @return list<object>
+			 */
+			public function get_results( array $arguments ): array {
+				$repo_id = (string) ( $arguments[2] ?? '' );
+				if ( '400001' === $repo_id ) {
+					return array(
+						(object) array(
+							'type'                   => '1',
+							'package'                => $this->plugin_id,
+							'source'                 => PackageSource::RELEASE_ASSET->value,
+							'provider'               => 'gh',
+							'provider_repository_id' => '400001',
+						),
+					);
+				}
+
+				return array(
+					(object) array(
+						'type'                   => '2',
+						'package'                => $this->theme_id,
+						'source'                 => PackageSource::RELEASE_ASSET->value,
+						'provider'               => 'gh',
+						'provider_repository_id' => '400002',
+					),
+				);
+			}
+		};
+		$registrar = new ManagedReleaseTargetRegistrar(
+			$plugin_repo,
+			$theme_repo,
+			$store,
+			$this->createStub( WordPressUpdaterLock::class ),
+			$providers,
+			new RepositorySourceGuard( $guard_db, $this->createStub( Database::class ) )
+		);
+		$registrar->register();
+
+		// Prime cached plugin and theme offers with the initial authorized packages.
+		$plugin_before = $registrar->suppress_unauthorized_plugin_offers( (object) array( 'response' => array( $plugin_id => (object) array( 'new_version' => '2.0.0' ) ) ) );
+		$theme_before  = $registrar->suppress_unauthorized_theme_offers( (object) array( 'response' => array( $theme_id => (object) array( 'new_version' => '2.0.0' ) ) ) );
+		self::assertArrayHasKey( $plugin_id, $plugin_before->response );
+		self::assertArrayHasKey( $theme_id, $theme_before->response );
+		self::assertSame( 1, $plugin_reads );
+		self::assertSame( 1, $theme_reads );
+
+		// Commit a credential reassignment via CredentialUsageReader::reassign(); both caches must invalidate immediately.
+		$live_plugin = $plugin_revising;
+		$live_theme  = $theme_revising;
+		$usage_db    = new class() implements CredentialUsageConnection {
+			public string $last_error = '';
+			public function prepare( string $query, mixed ...$arguments ): mixed {
+				unset( $arguments );
+				return $query;
+			}
+			public function get_results( string $query ): mixed {
+				unset( $query );
+				return array();
+			}
+			public function get_var( string $query ): mixed {
+				unset( $query );
+				return '0';
+			}
+			public function query( string $query ): mixed {
+				return str_starts_with( $query, 'UPDATE ' ) ? 2 : true;
+			}
+		};
+		$reader      = new CredentialUsageReader( $usage_db, 'wp_ran_booster_packages', $this->createStub( Database::class ) );
+		self::assertSame( 2, $reader->reassign( 'gh', 'cred_old', 'cred_new' ) );
+
+		$plugin_after = $registrar->suppress_unauthorized_plugin_offers( (object) array( 'response' => array( $plugin_id => (object) array( 'new_version' => '2.0.0' ) ) ) );
+		$theme_after  = $registrar->suppress_unauthorized_theme_offers( (object) array( 'response' => array( $theme_id => (object) array( 'new_version' => '2.0.0' ) ) ) );
+		self::assertArrayNotHasKey( $plugin_id, $plugin_after->response, 'Stale plugin offer must be suppressed after committed credential reassignment.' );
+		self::assertArrayNotHasKey( $theme_id, $theme_after->response, 'Stale theme offer must be suppressed after committed credential reassignment.' );
+		self::assertSame( 2, $plugin_reads );
+		self::assertSame( 2, $theme_reads );
+	}
+
+	public function test_transient_source_guard_unavailability_fails_closed_without_caching(): void {
+		$this->load_runtime_shims( is_admin: true, doing_cron: false, doing_ajax: false );
+
+		$identifier      = 'guard-plugin/guard-plugin.php';
+		$package         = $this->stub_package( $identifier, 'guard-plugin', '500001', 1, PackageSource::RELEASE_ASSET );
+		$authority_reads = 0;
+
+		$plugin_repo = $this->createStub( PluginRepository::class );
+		$plugin_repo->method( 'all_deployment_plugins' )->willReturn( array( $identifier => $package ) );
+		$plugin_repo->method( 'booster_plugin_from_file' )->willReturnCallback(
+			static function () use ( $package, &$authority_reads ): Package {
+				++$authority_reads;
+				return $package;
+			}
+		);
+		$theme_repo = $this->createStub( ThemeRepository::class );
+		$theme_repo->method( 'all_deployment_themes' )->willReturn( array() );
+
+		$store     = new RuntimeReleaseStore(
+			array( "plugin\0" . $identifier => new ManagedReleaseConfiguration( 'guard-plugin', 'guard-plugin.php' ) )
+		);
+		$providers = new ProviderRegistry( array( new RuntimeReleaseProvider() ) );
+		$providers->seal();
+		$guard_db  = new class( $identifier ) {
+			public string $last_error = '';
+			public function __construct( private string $identifier ) {}
+			/** @return array<array-key, mixed> */
+			public function prepare( string $query, mixed ...$arguments ): array {
+				unset( $query );
+				return $arguments;
+			}
+			/**
+			 * @param array<array-key, mixed> $arguments
+			 * @return list<object>
+			 */
+			public function get_results( array $arguments ): array {
+				unset( $arguments );
+				return array(
+					(object) array(
+						'type'                   => '1',
+						'package'                => $this->identifier,
+						'source'                 => PackageSource::RELEASE_ASSET->value,
+						'provider'               => 'gh',
+						'provider_repository_id' => '500001',
+					),
+				);
+			}
+		};
+		$registrar = new ManagedReleaseTargetRegistrar(
+			$plugin_repo,
+			$theme_repo,
+			$store,
+			$this->createStub( WordPressUpdaterLock::class ),
+			$providers,
+			new RepositorySourceGuard( $guard_db, $this->createStub( Database::class ) )
+		);
+		$registrar->register();
+
+		// Force a transient RepositorySourceGuard read failure: offer must fail closed without poisoning the cache.
+		$guard_db->last_error = 'MySQL server has gone away';
+		$during_outage        = $registrar->suppress_unauthorized_plugin_offers( (object) array( 'response' => array( $identifier => (object) array( 'new_version' => '2.0.0' ) ) ) );
+		self::assertArrayNotHasKey( $identifier, $during_outage->response );
+		self::assertSame( 1, $authority_reads );
+
+		// Once the guard DB recovers, the very next read restores the valid offer without explicit invalidation and caches it.
+		$guard_db->last_error = '';
+		$after_recovery       = $registrar->suppress_unauthorized_plugin_offers( (object) array( 'response' => array( $identifier => (object) array( 'new_version' => '2.0.0' ) ) ) );
+		$cached_followup      = $registrar->suppress_unauthorized_plugin_offers( (object) array( 'response' => array( $identifier => (object) array( 'new_version' => '2.0.0' ) ) ) );
+		self::assertArrayHasKey( $identifier, $after_recovery->response );
+		self::assertArrayHasKey( $identifier, $cached_followup->response );
+		self::assertSame( 2, $authority_reads, 'Recovered authority snapshot should be read once and cached for subsequent reads.' );
 	}
 
 	/** @return array{hook:string,callback:callable,priority:int,acceptedArgs:int} */

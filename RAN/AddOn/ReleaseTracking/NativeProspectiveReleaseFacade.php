@@ -1,4 +1,9 @@
 <?php
+/**
+ * Core-owned prospective release inspection, installation, and adoption facade.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -44,8 +49,10 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
 use RAN\Theme;
+use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\ManagedReleaseConfiguration;
+use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
@@ -119,7 +126,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	/** @var \Closure(string, string): bool */
 	private \Closure $unresolved_attempt;
 
-	/** @var \Closure(string, string): bool */
+	/** @var \Closure(string, string): ?bool */
 	private \Closure $destination_exists;
 
 	/** @var \Closure(string, string, bool): (array{update_uri: string, version: ?string, working_copy: bool}|null) */
@@ -133,7 +140,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	 * @param callable(string, string): bool|null                                                            $verify_nonce
 	 * @param callable(): int|null                                                                           $current_user_id
 	 * @param callable(string, string): bool|null                                                            $unresolved_attempt Whether unresolved Branch work blocks this type and identifier; none refuses.
-	 * @param callable(string, string): bool|null                                                            $destination_exists Whether anything occupies this type's install folder.
+	 * @param (callable(string, string): (?bool))|null                                                       $destination_exists Whether anything occupies this type's install folder, or null when unverifiable.
 	 * @param (callable(string, string, bool): (array{update_uri: string, version: ?string, working_copy: bool}|null))|null $connect_facts Installed package facts for Connect mode.
 	 * @param (callable(string): mixed)|null                                                                 $update_record WordPress update transient reader for Connect eligibility.
 	 */
@@ -183,7 +190,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 
 		$this->unresolved_attempt = null === $unresolved_attempt ? static fn (): bool => true : \Closure::fromCallable( $unresolved_attempt );
 		$this->destination_exists = null === $destination_exists
-			? static fn ( string $type, string $folder ): bool => PackageMutationGuard::install_destination_exists( $type, $folder )
+			? static fn ( string $type, string $folder ): ?bool => PackageMutationGuard::install_destination_state( $type, $folder )
 			: \Closure::fromCallable( $destination_exists );
 
 		$this->connect_facts_reader = null === $connect_facts
@@ -1132,19 +1139,32 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 						array( 'identifier' => $identifier )
 					);
 				} elseif ( ! $result->is_successful() ) {
-					$failure_code = $result->get_failure()->value ?? 'wordpress_failed';
+					$failure             = $result->get_failure();
+					$failure_code        = $failure->value ?? 'wordpress_failed';
+					$destination_remains = $this->destination_exists_or_null( $type, $package_root );
+					$uncertain_event     = match ( true ) {
+						CorePackageExecutionFailure::WORDPRESS_UNCERTAIN === $failure => 'wordpress_uncertain',
+						true === $destination_remains                                 => 'destination_exists',
+						null === $destination_remains                                 => 'destination_check_failed',
+						default                                                       => null,
+					};
 					BoosterLogger::log(
 						'prospective release install failed',
 						array_filter(
 							array(
 								'step'         => 'prospective_release_install',
 								'operation'    => $type,
-								'outcome_code' => $failure_code,
-								'event'        => $result->get_detail(),
+								'outcome_code' => null !== $uncertain_event ? 'management_state_uncertain' : $failure_code,
+								'event'        => $uncertain_event ?? $result->get_detail(),
 							)
 						)
 					);
-					$outcome = ProspectiveReleaseResult::failure( $failure_code );
+					$outcome = null !== $uncertain_event
+						? ProspectiveReleaseResult::failure(
+							'management_state_uncertain',
+							array( 'identifier' => $identifier )
+						)
+						: ProspectiveReleaseResult::failure( $failure_code );
 				} else {
 					$outcome = ProspectiveReleaseResult::failure(
 						'management_state_uncertain',
@@ -1304,6 +1324,14 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		}
 	}
 
+	private function destination_exists_or_null( string $type, string $package_root ): ?bool {
+		try {
+			return ( $this->destination_exists )( $type, $package_root );
+		} catch ( Throwable ) {
+			return null;
+		}
+	}
+
 	private function is_active( string $type, string $identifier ): bool {
 		if ( 'plugin' === $type ) {
 			return in_array( $identifier, (array) get_option( 'active_plugins', array() ), true );
@@ -1383,10 +1411,18 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		int $user_id
 	): bool {
 		if ( 'plugin' === $type && $package instanceof Plugin ) {
-			return $this->plugins->adopt_release( $package, $configuration, $user_id )->is_successful();
+			$adopted = $this->plugins->adopt_release( $package, $configuration, $user_id )->is_successful();
+			if ( $adopted ) {
+				ManagedReleaseTargetRegistrar::invalidate_cached_offers( 'plugin' );
+			}
+			return $adopted;
 		}
 		if ( 'theme' === $type && $package instanceof Theme ) {
-			return $this->themes->adopt_release( $package, $configuration, $user_id )->is_successful();
+			$adopted = $this->themes->adopt_release( $package, $configuration, $user_id )->is_successful();
+			if ( $adopted ) {
+				ManagedReleaseTargetRegistrar::invalidate_cached_offers( 'theme' );
+			}
+			return $adopted;
 		}
 
 		return false;

@@ -1,4 +1,10 @@
 <?php // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Included view bindings are supplied by the caller; declarations and hooks still require prefixes.
+/**
+ * Fixed Core template for the repository webhook management panel (form, actions,
+ * cleanup, and result fragments) rendered by RepositoryWebhookManagementControls.
+ *
+ * All template variables below are caller-bound by the owning controls renderer.
+ */
 
 declare( strict_types = 1 );
 
@@ -194,30 +200,7 @@ $selected_credential_id   = $has_credential_error ? '' : ( $model['management_cr
 
 				<div class="ran-booster-repository-webhook-management__field ran-booster-repository-webhook-management__field--wide">
 					<label class="ran-booster-public-lookup-profile__label" for="repository-webhook-management-webhook-profile"><?php esc_html_e( 'Webhook secret', 'ran-booster' ); ?></label>
-					<?php if ( is_array( $active_secret ) ) : ?>
-						<?php
-						$active_secret_scope  = is_string( $active_secret['scope_label'] ?? null ) ? $active_secret['scope_label'] : '';
-						$active_secret_target = is_string( $active_secret['target'] ?? null ) ? $active_secret['target'] : '';
-						$active_secret_detail = '' !== $active_secret_target
-							? $active_secret_scope . ' · ' . $active_secret_target
-							: $active_secret_scope;
-						?>
-						<div class="ran-booster-repository-webhook-management__secret-identity" data-ran-booster-repository-webhook-secret>
-							<span class="ran-booster-repository-webhook-management__secret-meta">
-								<strong><?php echo esc_html( (string) ( $active_secret['label'] ?? '' ) ); ?></strong>
-								<span class="description"><?php echo esc_html( $active_secret_detail ); ?></span>
-							</span>
-							<?php if ( ! empty( $active_secret['can_edit'] ) ) : ?>
-								<?php if ( $file_mods_disabled ) : ?>
-									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true"><?php esc_html_e( 'Edit secret', 'ran-booster' ); ?></button>
-								<?php else : ?>
-									<a href="<?php echo esc_url( (string) ( $active_secret['edit_url'] ?? '' ) ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) . ' ran-booster-open-credential-modal' ); ?>" data-modal="webhook" data-id="<?php echo esc_attr( (string) ( $active_secret['id'] ?? '' ) ); ?>" data-label="<?php echo esc_attr( (string) ( $active_secret['label'] ?? '' ) ); ?>" data-scope="<?php echo esc_attr( (string) ( $active_secret['scope'] ?? '' ) ); ?>" data-target="<?php echo esc_attr( $active_secret_target ); ?>" data-webhook-in-use="1"><?php esc_html_e( 'Edit secret', 'ran-booster' ); ?></a>
-								<?php endif; ?>
-							<?php elseif ( ! empty( $active_secret['config_managed'] ) ) : ?>
-								<span class="description"><?php esc_html_e( 'Managed by deployment configuration', 'ran-booster' ); ?></span>
-							<?php endif; ?>
-						</div>
-					<?php endif; ?>
+					<?php \RAN\Admin\Component\RepositoryDetailRenderer::render_active_webhook_secret( $active_secret, $file_mods_disabled ); ?>
 					<div class="ran-booster-repository-webhook-management__select-action">
 						<select id="repository-webhook-management-webhook-profile" name="webhook_profile_id" aria-describedby="repository-webhook-management-webhook-profile-hint"<?php disabled( $profile_disabled || $site_blocked ); ?>>
 							<option value=""<?php selected( $selected_profile, '' ); ?>><?php echo esc_html( $model['webhook_profile_placeholder'] ); ?></option>

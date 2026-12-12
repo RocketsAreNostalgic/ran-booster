@@ -1,3 +1,8 @@
+/**
+ * Repository lookup, credential selection hints, and branch lookup/list picker controls.
+ * Owns `[data-ran-booster-repository-lookup]` and `[data-ran-booster-branch-field]` forms,
+ * emitting `ran-booster:repository-context-changed` when provider, repository, or credential changes.
+ */
 (function () {
 	'use strict';
 	const { __, _n, _x, sprintf } = wp.i18n;
@@ -4745,19 +4750,38 @@
 					branchInput.focus?.();
 				}
 
+				function setBranchTriggerBusy(button, busy, label) {
+					if (!button) {
+						return;
+					}
+					if (busy) {
+						button.setAttribute?.('aria-busy', 'true');
+						button.setAttribute?.('aria-disabled', 'true');
+					} else {
+						button.removeAttribute?.('aria-busy');
+						button.removeAttribute?.('aria-disabled');
+					}
+					button.textContent = label;
+				}
+
 				if (lookupButton && config.branchLookupAction) {
 					lookupButton.addEventListener(
 						'click',
 						async function (event) {
 							event.preventDefault();
+							if (
+								lookupButton.getAttribute?.('aria-disabled') ===
+								'true'
+							) {
+								return;
+							}
 							const seq = ++lookupSeq;
 							const originalLabel = lookupButton.textContent;
 							const busyLabel =
 								lookupButton.getAttribute?.(
 									'data-ran-booster-busy-label'
 								) || __('Looking up…', 'ran-booster');
-							lookupButton.disabled = true;
-							lookupButton.textContent = busyLabel;
+							setBranchTriggerBusy(lookupButton, true, busyLabel);
 							setLookupStatus('clear', '');
 
 							try {
@@ -4839,8 +4863,11 @@
 								);
 							} finally {
 								if (seq === lookupSeq) {
-									lookupButton.disabled = false;
-									lookupButton.textContent = originalLabel;
+									setBranchTriggerBusy(
+										lookupButton,
+										false,
+										originalLabel
+									);
 								}
 							}
 						},
@@ -4853,14 +4880,19 @@
 						'click',
 						async function (event) {
 							event.preventDefault();
+							if (
+								listButton.getAttribute?.('aria-disabled') ===
+								'true'
+							) {
+								return;
+							}
 							const seq = ++listSeq;
 							const originalLabel = listButton.textContent;
 							const busyLabel =
 								listButton.getAttribute?.(
 									'data-ran-booster-busy-label'
 								) || __('Listing…', 'ran-booster');
-							listButton.disabled = true;
-							listButton.textContent = busyLabel;
+							setBranchTriggerBusy(listButton, true, busyLabel);
 							panel.hidden = false;
 							listEl.replaceChildren();
 							listEl.hidden = false;
@@ -4967,8 +4999,11 @@
 								}
 							} finally {
 								if (seq === listSeq) {
-									listButton.disabled = false;
-									listButton.textContent = originalLabel;
+									setBranchTriggerBusy(
+										listButton,
+										false,
+										originalLabel
+									);
 								}
 							}
 						},
@@ -5078,16 +5113,22 @@
 								listEl.classList?.remove?.('is-checking');
 							}
 							if (lookupButton && lookupDefaultLabel) {
-								lookupButton.disabled = false;
-								lookupButton.textContent = lookupDefaultLabel;
+								setBranchTriggerBusy(
+									lookupButton,
+									false,
+									lookupDefaultLabel
+								);
 							}
 							if (
 								listButton &&
 								listDefaultLabel &&
 								!listButton.hidden
 							) {
-								listButton.disabled = false;
-								listButton.textContent = listDefaultLabel;
+								setBranchTriggerBusy(
+									listButton,
+									false,
+									listDefaultLabel
+								);
 							}
 							if (panel) {
 								panel.hidden = true;

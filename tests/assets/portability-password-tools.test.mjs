@@ -414,7 +414,7 @@ test('the visibility control reveals and re-masks only the primary field', () =>
 			state.visibilityIcon.classList.contains('dashicons-hidden'),
 			true
 		);
-		assert.equal(state.password.focusCount, 1);
+		assert.equal(state.password.focusCount, 0);
 
 		state.visibility.listeners.get('click')();
 		assert.equal(state.password.type, 'password');
@@ -428,6 +428,7 @@ test('the visibility control reveals and re-masks only the primary field', () =>
 			state.visibilityIcon.classList.contains('dashicons-visibility'),
 			true
 		);
+		assert.equal(state.password.focusCount, 0);
 	} finally {
 		cleanup();
 	}
@@ -524,7 +525,7 @@ test('clipboard failure keeps masked passwords masked and guides reveal before m
 
 			state.visibility.listeners.get('click')();
 			assert.equal(state.password.type, 'password');
-			assert.equal(state.password.focusCount, 4);
+			assert.equal(state.password.focusCount, 3);
 			assert.equal(state.password.selectCount, 3);
 			assert.equal(
 				state.status.textContent,
@@ -541,7 +542,7 @@ test('clipboard failure keeps masked passwords masked and guides reveal before m
 
 			state.visibility.listeners.get('click')();
 			assert.equal(state.password.type, 'text');
-			assert.equal(state.password.focusCount, 5);
+			assert.equal(state.password.focusCount, 4);
 			assert.equal(state.password.selectCount, 4);
 			assert.equal(
 				state.status.textContent,

@@ -3,7 +3,7 @@
 Open **Booster → Settings** after Extensions. It remains available with skipped
 onboarding or unavailable credential storage. It is not a horizontal shell tab.
 
-Settings groups Appearance, Core updates and Branch sources under General
+Settings groups Appearance, Core updates, Branch sources and Notifications under General
 preferences, and keeps History and Download limits together. With JavaScript,
 each switch saves only its own preference automatically. History and Download
 limits retain explicit **Save changes**. One bottom action area keeps a
@@ -148,6 +148,16 @@ Confirmed management clears an existing saved hide request, even under a code
 override; it never creates a preference for a constant-only installation.
 Removing the last package restores eligibility, not a prior saved hide request.
 A code true request may take effect again when eligibility returns.
+
+Notifications governs **Deployment failure email notifications** in its own scope,
+without site-address binding. It is on by default so unattended webhook and cron bulk
+update failures email the site administrator; turning it off suppresses those emails
+while leaving admin notices active. `RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS` in
+`wp-config.php`, set to `true` or `false`, overrides the saved value and locks the
+setting; any non-boolean value locks the setting with an invalid-configuration error
+and falls back to the on (`true`) default. Troubleshooting → Installation reports the
+constant state (`Not set`, active code override, or invalid), and the support report
+includes the effective preference state and source.
 
 Secure credential storage is the sole setup/adoption/reset/manual-instruction
 home. Operations keep their existing stronger capabilities, purpose nonces,

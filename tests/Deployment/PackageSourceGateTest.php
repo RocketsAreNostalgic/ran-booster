@@ -113,6 +113,13 @@ final class PackageSourceGateTest extends TestCase {
 		self::assertFalse( PackageSourceGate::pauses( PackageSource::BRANCH ) );
 		self::assertTrue( PackageSourceGate::pauses( PackageSource::BRANCH, fresh: true ) );
 		self::assertFalse( PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, true ) );
+		PackageSourceGate::assert_allowed( PackageSource::BRANCH );
+		try {
+			PackageSourceGate::assert_allowed( PackageSource::BRANCH, fresh: true );
+			self::fail( 'Fresh assert_allowed must refuse when the database is paused.' );
+		} catch ( DeploymentCheckFailure $failure ) {
+			self::assertSame( DeploymentOutcome::CODE_SOURCE_PAUSED, $failure->outcome_code );
+		}
 
 		unset( $GLOBALS['wpdb'] );
 		self::assertTrue( PackageSourceGate::pauses( PackageSource::BRANCH, fresh: true ), 'A fence that cannot read the setting stays paused.' );

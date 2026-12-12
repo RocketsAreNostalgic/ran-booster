@@ -490,7 +490,12 @@ function importFixture(fetchResponse, rowSets = {}, options = {}) {
 				.join('');
 		},
 	};
-	const reviewError = { hidden: true };
+	const reviewError = {
+		hidden: true,
+		textContent:
+			'The review could not be updated. Choose again or review the Blueprint before applying.',
+		closest: () => null,
+	};
 	let html = '<table>empty</table>';
 	let currentRows = [];
 	let master = null;
@@ -695,6 +700,9 @@ function importFixture(fetchResponse, rowSets = {}, options = {}) {
 		},
 		removeAttribute(name) {
 			reviewAttributes.delete(name);
+		},
+		setAttribute(name, value) {
+			reviewAttributes.set(name, String(value));
 		},
 		toggleAttribute(name, force) {
 			if (force) {
@@ -1389,7 +1397,7 @@ test('HTMX credential refresh keeps the full review and restores selections afte
 			detail: refreshDetail,
 		});
 		assert.equal(state.review.innerHTML, fullReview);
-		assert.equal(state.review.getAttribute('aria-busy'), '');
+		assert.equal(state.review.getAttribute('aria-busy'), 'true');
 		assert.equal(state.review.classList.contains('is-updating'), true);
 		assert.equal(state.apply.disabled, true);
 		assert.equal(state.rows()[0].choice.disabled, true);
@@ -1453,15 +1461,24 @@ test('failed HTMX credential refresh retains the review and keeps Apply disabled
 		state.listeners.get('root:htmx:beforeRequest')({
 			detail: refreshDetail,
 		});
+		assert.equal(state.review.getAttribute('aria-busy'), 'true');
+		assert.equal(state.rows()[0].choice.disabled, true);
+		state.announcements.length = 0;
 		state.listeners.get('root:htmx:afterRequest')({
 			detail: { ...refreshDetail, successful: false },
 		});
 
 		assert.equal(state.review.innerHTML, fullReview);
 		assert.equal(state.rows().length, 1);
-		assert.equal(state.rows()[0].choice.disabled, true);
+		assert.equal(state.rows()[0].choice.disabled, false);
 		assert.equal(state.apply.disabled, true);
 		assert.equal(state.reviewError.hidden, false);
+		assert.deepEqual(state.announcements, [
+			{
+				text: state.reviewError.textContent,
+				politeness: 'assertive',
+			},
+		]);
 		assert.equal(state.review.getAttribute('aria-busy'), null);
 		assert.equal(state.review.classList.contains('is-updating'), false);
 		assert.deepEqual(state.results.items, [{ retained: true }]);

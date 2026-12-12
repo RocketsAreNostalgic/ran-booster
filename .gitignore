@@ -44,6 +44,8 @@ boosterlog
 /.eslintcache
 /.stylelintcache
 /coverage/
+/playwright-report/
+/test-results/
 
 # Generated dependencies and release archives.
 /node_modules/

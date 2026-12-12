@@ -73,18 +73,55 @@ $replacement_describedby = '' !== $replacement_error
 			<?php
 		}
 		if ( array() !== $confirm_action['packages'] ) {
+			// Append package type and identifier only when normalized rendered display names collide in this list.
+			$package_labels = array();
+			$package_keys   = array();
+			$package_counts = array();
+			foreach ( $confirm_action['packages'] as $package_index => $package_usage ) {
+				$raw_label = is_string( $package_usage['display_name'] ?? null ) ? $package_usage['display_name'] : '';
+				$trimmed   = preg_replace( '/^\s+|\s+$/u', '', $raw_label );
+				$label     = is_string( $trimmed ) ? $trimmed : trim( $raw_label );
+				if ( '' === $label ) {
+					$label = $package_usage['identifier'];
+				}
+				$rendered  = html_entity_decode( esc_html( $label ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+				$collapsed = preg_replace( '/\s+/u', ' ', $rendered );
+				$key       = is_string( $collapsed ) ? trim( $collapsed ) : trim( $rendered );
+				if ( class_exists( \Normalizer::class ) ) {
+					$nfc = \Normalizer::normalize( $key, \Normalizer::FORM_C );
+					if ( is_string( $nfc ) ) {
+						$key = $nfc;
+					}
+				}
+				$key                              = function_exists( 'mb_strtolower' ) ? mb_strtolower( $key, 'UTF-8' ) : strtolower( $key );
+				$package_labels[ $package_index ] = $label;
+				$package_keys[ $package_index ]   = $key;
+				$package_counts[ $key ]           = ( $package_counts[ $key ] ?? 0 ) + 1;
+			}
+			foreach ( $confirm_action['packages'] as $package_index => $package_usage ) {
+				if ( 1 >= $package_counts[ $package_keys[ $package_index ] ] || '' === $package_usage['identifier'] ) {
+					continue;
+				}
+				$package_type                     = is_string( $package_usage['type'] ?? null ) ? trim( $package_usage['type'] ) : '';
+				$package_type_label               = $package_type_labels[ $package_type ] ?? ucfirst( $package_type );
+				$package_labels[ $package_index ] = '' !== $package_type_label
+					? sprintf(
+						/* translators: 1: package display name, 2: package type label (e.g. Plugin or Theme), 3: package identifier. */
+						__( '%1$s (%2$s: %3$s)', 'ran-booster' ),
+						$package_labels[ $package_index ],
+						$package_type_label,
+						$package_usage['identifier']
+					)
+					: $package_labels[ $package_index ] . ' (' . $package_usage['identifier'] . ')';
+			}
 			?>
 			<div class="ran-booster-delete-credential-packages" aria-labelledby="ran-booster-confirm-action-packages-title">
 				<p id="ran-booster-confirm-action-packages-title" class="ran-booster-delete-credential-packages__title"><strong><?php esc_html_e( 'Connected packages', 'ran-booster' ); ?></strong></p>
 				<ul class="ran-booster-delete-credential-package-list">
-					<?php foreach ( $confirm_action['packages'] as $package_usage ) { ?>
+					<?php foreach ( $confirm_action['packages'] as $package_index => $package_usage ) { ?>
+						<?php $package_label = $package_labels[ $package_index ] ?? $package_usage['identifier']; ?>
 						<li class="ran-booster-delete-credential-package-list__item">
-							<?php
-							$package_label = is_string( $package_usage['display_name'] ?? null ) && '' !== trim( $package_usage['display_name'] )
-								? trim( $package_usage['display_name'] )
-								: $package_usage['identifier'];
-							if ( null !== $package_usage['edit_url'] ) {
-								?>
+							<?php if ( null !== $package_usage['edit_url'] ) { ?>
 								<a class="ran-booster-delete-credential-package-link" href="<?php echo esc_url( $package_usage['edit_url'] ); ?>"><?php echo esc_html( $package_label ); ?></a>
 							<?php } else { ?>
 								<span class="ran-booster-delete-credential-package-link ran-booster-delete-credential-package-link--unavailable"><?php echo esc_html( $package_label ); ?><?php echo ! $package_usage['installed'] ? ' ' . esc_html__( '(not installed)', 'ran-booster' ) : ''; ?></span>

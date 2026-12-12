@@ -2174,3 +2174,184 @@ test('JS-rendered Install summary badges preserve StatusBadge typography classes
 		/pill\.className\s*=\s*`ran-wp-ui-text is-body-sm ran-wp-ui-badge is-\$\{intent\}-intent`/
 	);
 });
+
+test('htmx:historyRestore clears cloned bound flags and re-binds removal, source tabs, branch disclosure and bulk controls without double-binding', () => {
+	const documentListeners = new Map();
+	const createNode = (dataset = {}, extra = {}) => {
+		const listeners = new Map();
+		const attributes = new Map();
+		return {
+			dataset: { ...dataset },
+			listeners,
+			attributes,
+			addEventListener(type, fn) {
+				if (!listeners.has(type)) {
+					listeners.set(type, []);
+				}
+				listeners.get(type).push(fn);
+			},
+			getAttribute(name) {
+				return attributes.get(name) ?? null;
+			},
+			setAttribute(name, value) {
+				attributes.set(name, String(value));
+			},
+			removeAttribute(name) {
+				attributes.delete(name);
+			},
+			hasAttribute(name) {
+				return attributes.has(name);
+			},
+			querySelector() {
+				return null;
+			},
+			querySelectorAll() {
+				return [];
+			},
+			...extra,
+		};
+	};
+
+	const confirmBox = createNode({}, { checked: false });
+	const removeSubmit = createNode({}, { disabled: false });
+	const removalForm = createNode(
+		{ ranBoosterPackageRemovalBound: 'true' },
+		{
+			querySelector(selector) {
+				if (selector === '[data-ran-booster-package-removal-confirm]') {
+					return confirmBox;
+				}
+				if (selector === '[data-ran-booster-package-removal-submit]') {
+					return removeSubmit;
+				}
+				return null;
+			},
+		}
+	);
+
+	const branchTab = createNode({}, { tagName: 'BUTTON' });
+	branchTab.setAttribute('data-ran-booster-source-choice', 'branch');
+	const branchPane = createNode();
+	branchPane.setAttribute('data-ran-booster-source-pane', 'branch');
+	const sourceControls = createNode(
+		{ ranBoosterSourceTabsBound: 'true' },
+		{
+			querySelectorAll(selector) {
+				if (selector === '[data-ran-booster-source-choice]') {
+					return [branchTab];
+				}
+				if (selector === '[data-ran-booster-source-pane]') {
+					return [branchPane];
+				}
+				return [];
+			},
+		}
+	);
+
+	const branchInput = createNode({}, { defaultValue: 'main', value: 'main' });
+	const disclosureHost = createNode(
+		{ ranBoosterBranchSettingsDisclosureBound: 'true' },
+		{
+			querySelectorAll(selector) {
+				return selector.includes('.ran-booster-branch-input')
+					? [branchInput]
+					: [];
+			},
+		}
+	);
+
+	const bulkSelectAll = createNode({}, { checked: false });
+	const bulkCheckbox = createNode({}, { checked: false, disabled: false });
+	bulkCheckbox.setAttribute('form', 'ran-booster-bulk-form');
+	const bulkStatus = createNode({}, { textContent: '' });
+	const bulkApply = createNode({}, { disabled: false });
+	const bulkAction = createNode({}, { value: 'check' });
+	const bulkForm = createNode(
+		{ ranBoosterBulkControlsBound: 'true' },
+		{
+			id: 'ran-booster-bulk-form',
+			querySelector(selector) {
+				if (selector === '[data-ran-booster-selection-status]') {
+					return bulkStatus;
+				}
+				if (selector === '[data-ran-booster-bulk-apply]') {
+					return bulkApply;
+				}
+				if (selector === 'select[name="ran_booster[bulk_action]"]') {
+					return bulkAction;
+				}
+				return null;
+			},
+		}
+	);
+
+	const document = {
+		readyState: 'loading',
+		addEventListener(type, fn) {
+			if (!documentListeners.has(type)) {
+				documentListeners.set(type, []);
+			}
+			documentListeners.get(type).push(fn);
+		},
+		querySelector(selector) {
+			if (selector === '[data-ran-booster-bulk-form]') {
+				return bulkForm;
+			}
+			if (selector === '[data-ran-booster-select-all]') {
+				return bulkSelectAll;
+			}
+			return null;
+		},
+		querySelectorAll(selector) {
+			if (selector === '[data-ran-booster-confirmed-package-removal]') {
+				return [removalForm];
+			}
+			if (selector === '[data-ran-booster-source-controls]') {
+				return [sourceControls];
+			}
+			if (
+				selector ===
+				'[data-ran-booster-ui-disclosure="package-branch-settings"]'
+			) {
+				return [disclosureHost];
+			}
+			if (selector === '[data-ran-booster-bulk-form]') {
+				return [bulkForm];
+			}
+			if (selector === '[data-ran-booster-package-checkbox]') {
+				return [bulkCheckbox];
+			}
+			return [];
+		},
+	};
+	const window = { addEventListener() {} };
+	vm.runInNewContext(source, {
+		document,
+		window,
+		wp: { i18n: { __: (text) => text, _n: (a) => a, sprintf: (a) => a } },
+		queueMicrotask,
+	});
+
+	// Fire htmx:historyRestore with cloned DOM nodes (even without an edit/create form on the page).
+	for (const fn of documentListeners.get('htmx:historyRestore') || []) {
+		fn();
+	}
+
+	assert.equal(confirmBox.listeners.get('change')?.length, 1);
+	assert.equal(removeSubmit.disabled, true);
+	assert.equal(branchTab.listeners.get('click')?.length, 1);
+	assert.equal(branchInput.listeners.get('input')?.length, 1);
+	assert.equal(bulkSelectAll.listeners.get('change')?.length, 1);
+	assert.equal(bulkForm.listeners.get('submit')?.length, 1);
+
+	// Firing htmx:historyRestore again on the same live nodes must not double-bind listeners.
+	for (const fn of documentListeners.get('htmx:historyRestore') || []) {
+		fn();
+	}
+
+	assert.equal(confirmBox.listeners.get('change')?.length, 1);
+	assert.equal(branchTab.listeners.get('click')?.length, 1);
+	assert.equal(branchInput.listeners.get('input')?.length, 1);
+	assert.equal(bulkSelectAll.listeners.get('change')?.length, 1);
+	assert.equal(bulkForm.listeners.get('submit')?.length, 1);
+});

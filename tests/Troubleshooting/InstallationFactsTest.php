@@ -27,6 +27,7 @@ final class InstallationFactsTest extends TestCase {
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$rows = ( new InstallationFacts( new ProviderRegistry() ) )->core_configuration();
 		self::assertSame( 'Enabled; source=code; locked', $rows['RAN_BOOSTER_ALLOW_BRANCH_SOURCES'] );
+		self::assertSame( 'Enabled; source=default', $rows['RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS'] );
 		self::assertArrayNotHasKey( 'RAN_BOOSTER_ALLOW_PRERELEASE_SOURCES', $rows );
 		self::assertArrayNotHasKey( 'RAN_BOOSTER_ALLOW_DOWNGRADES', $rows );
 		self::assertSame( 'Configured; value withheld', $rows['RAN_BOOSTER_GITHUB_TOKEN'] );
@@ -45,6 +46,50 @@ final class InstallationFactsTest extends TestCase {
 		self::assertSame( '16; source=default', $facts->core_configuration()['RAN_BOOSTER_MAX_WEBHOOK_SECRETS'] );
 		define( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS', 32 );
 		self::assertSame( '32; source=code; locked', $facts->core_configuration()['RAN_BOOSTER_MAX_WEBHOOK_SECRETS'] );
+	}
+
+	/** @return array<string,array{mixed,string}> */
+	public static function deployment_failure_email_constant_states(): array {
+		return array(
+			'enabled constant'  => array( true, 'Enabled; source=code; locked' ),
+			'disabled constant' => array( false, 'Disabled; source=code; locked' ),
+			'invalid string'    => array( 'yes', 'Invalid; effective default Enabled' ),
+			'invalid integer'   => array( 0, 'Invalid; effective default Enabled' ),
+		);
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'deployment_failure_email_constant_states' )]
+	public function test_core_configuration_reports_deployment_failure_emails_constant( mixed $constant_value, string $expected ): void {
+		define( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS', $constant_value );
+		require_once dirname( __DIR__ ) . '/Support/PackageSourceGateWordPressFunctions.php';
+		$GLOBALS['ran_booster_test_environment_type'] = 'production';
+		$rows = ( new InstallationFacts( new ProviderRegistry() ) )->core_configuration();
+		self::assertSame( $expected, $rows['RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS'] );
+	}
+
+	/** @return array<string,array{mixed,string}> */
+	public static function malformed_saved_option_constant_states(): array {
+		return array(
+			'valid false constant' => array( false, 'Disabled; source=code; locked' ),
+			'invalid string'       => array( 'yes', 'Invalid; effective default Enabled' ),
+		);
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'malformed_saved_option_constant_states' )]
+	public function test_core_configuration_preserves_code_constant_when_saved_option_is_malformed( mixed $constant_value, string $expected ): void {
+		require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/PackageSourceGateWordPressFunctions.php';
+		define( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS', $constant_value );
+		$GLOBALS['ran_booster_test_environment_type']  = 'production';
+		$GLOBALS['ran_booster_general_preference_raw'] = 'not-an-array';
+		unset( $GLOBALS['ran_booster_general_preference_cached_option'] );
+
+		$rows = ( new InstallationFacts( new ProviderRegistry() ) )->core_configuration();
+		self::assertSame( $expected, $rows['RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS'] );
 	}
 
 	public function test_environment_uses_selected_technical_fields_and_strips_identity(): void {

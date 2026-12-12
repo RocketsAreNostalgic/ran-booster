@@ -1,12 +1,5 @@
 {
   "schema": "ran-booster-listed-extension-compat-allowlist",
   "schema_version": 1,
-  "entries": [
-    {
-      "id": "ran-booster-wp-pusher-migrator",
-      "api_constant": "RAN_BOOSTER_PORTABILITY_API_VERSION",
-      "expected_pinned_version": 4,
-      "tracking_issue": "https://github.com/RocketsAreNostalgic/ran-booster/issues/1390"
-    }
-  ]
+  "entries": []
 }

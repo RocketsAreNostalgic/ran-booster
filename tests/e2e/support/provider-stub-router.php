@@ -262,6 +262,18 @@ return ( static function (): bool {
 	$branches = is_array( $repo['branches'] ?? null ) ? $repo['branches'] : array();
 	$releases = is_array( $repo['releases'] ?? null ) ? $repo['releases'] : array();
 
+	$find_branch_by_sha = static function ( string $ref ) use ( $branches ): ?array {
+		foreach ( $branches as $candidate_branch ) {
+			if ( is_array( $candidate_branch ) && is_string( $candidate_branch['sha'] ?? null ) && 0 === strcasecmp( $candidate_branch['sha'], $ref ) ) {
+				return $candidate_branch;
+			}
+		}
+		return null;
+	};
+	$find_branch_ref    = static function ( string $ref ) use ( $branches, $find_branch_by_sha ): ?array {
+		return is_array( $branches[ $ref ] ?? null ) ? $branches[ $ref ] : $find_branch_by_sha( $ref );
+	};
+
 	if ( '/branches' === $sub_path ) {
 		$page = is_scalar( $query['page'] ?? null ) ? (int) $query['page'] : 1;
 		if ( $page > 1 ) {
@@ -306,6 +318,10 @@ return ( static function (): bool {
 		if ( is_array( $branches[ $ref ] ?? null ) ) {
 			$sha = is_string( $branches[ $ref ]['sha'] ?? null ) ? $branches[ $ref ]['sha'] : str_repeat( 'a', 40 );
 			return $send_text( 200, $sha, 'commit_branch', $fixture_id );
+		}
+		$matched_branch = $find_branch_by_sha( $ref );
+		if ( null !== $matched_branch ) {
+			return $send_text( 200, $matched_branch['sha'], 'commit_sha', $fixture_id );
 		}
 		foreach ( $releases as $release ) {
 			if ( is_array( $release ) && ( $release['tag_name'] ?? null ) === $ref ) {
@@ -366,16 +382,7 @@ return ( static function (): bool {
 	}
 
 	if ( 1 === preg_match( '#\A/zipball/(.+)\z#', $sub_path, $zip_match ) ) {
-		$ref         = rawurldecode( $zip_match[1] );
-		$branch_data = is_array( $branches[ $ref ] ?? null ) ? $branches[ $ref ] : null;
-		if ( null === $branch_data ) {
-			foreach ( $branches as $candidate_branch ) {
-				if ( is_array( $candidate_branch ) && is_string( $candidate_branch['sha'] ?? null ) && 0 === strcasecmp( $candidate_branch['sha'], $ref ) ) {
-					$branch_data = $candidate_branch;
-					break;
-				}
-			}
-		}
+		$branch_data = $find_branch_ref( rawurldecode( $zip_match[1] ) );
 		if ( null !== $branch_data && is_string( $branch_data['zip_path'] ?? null ) ) {
 			return $send_binary( $branch_data['zip_path'], 'application/zip', 'zipball', $fixture_id );
 		}
@@ -384,8 +391,8 @@ return ( static function (): bool {
 
 	if ( 1 === preg_match( '#\A/contents/(.+)\z#', $sub_path, $contents_match ) ) {
 		$ref         = is_string( $query['ref'] ?? null ) ? $query['ref'] : (string) ( $repo['default_branch'] ?? 'main' );
-		$target_path = rawurldecode( $contents_match[1] );
-		$branch_data = is_array( $branches[ $ref ] ?? null ) ? $branches[ $ref ] : null;
+		$target_path = trim( rawurldecode( $contents_match[1] ), '/' );
+		$branch_data = $find_branch_ref( $ref );
 		$directories = is_array( $branch_data['directories'] ?? null ) ? $branch_data['directories'] : array();
 		if ( in_array( $target_path, $directories, true ) ) {
 			return $send_json(

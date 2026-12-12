@@ -307,6 +307,92 @@ test('provider-stub-router strips config.secret from manifest-seeded hooks, disk
 	}
 });
 
+test('provider-stub-router resolves /contents/{path} directories by both branch name and commit SHA', async () => {
+	const root = fs.mkdtempSync(
+		path.join(os.tmpdir(), 'ran-e2e-stub-contents-')
+	);
+	const manifestPath = path.join(root, 'manifest.json');
+	const stubLogPath = path.join(root, 'stub.jsonl');
+	const serverLogPath = path.join(root, 'stub-server.log');
+	fs.writeFileSync(stubLogPath, '', 'utf8');
+
+	const developSha = '2'.repeat(40);
+	fs.writeFileSync(
+		manifestPath,
+		JSON.stringify({
+			repositories: {
+				'e2e-fixtures/subdir-repo': {
+					id: 9903,
+					name: 'subdir-repo',
+					full_name: 'e2e-fixtures/subdir-repo',
+					default_branch: 'main',
+					branches: {
+						main: {
+							sha: '1'.repeat(40),
+							directories: [],
+						},
+						develop: {
+							sha: developSha,
+							directories: ['packages/plugin'],
+						},
+					},
+				},
+			},
+		}),
+		'utf8'
+	);
+
+	const port = await allocatePort();
+	const baseUrl = `http://127.0.0.1:${port}`;
+	const proc = await spawnProcessGroup(
+		resolvePhpBin(),
+		['-S', `127.0.0.1:${port}`, STUB_ROUTER_PATH],
+		{
+			cwd: root,
+			env: {
+				...process.env,
+				RAN_E2E_STUB_MANIFEST: manifestPath,
+				RAN_E2E_STUB_LOG: stubLogPath,
+			},
+			logFile: serverLogPath,
+		}
+	);
+
+	try {
+		await waitForStubReady(baseUrl);
+
+		const byBranchRes = await fetch(
+			`${baseUrl}/repos/e2e-fixtures/subdir-repo/contents/packages/plugin?ref=develop`
+		);
+		assert.equal(byBranchRes.status, 200);
+		const byBranchBody = await byBranchRes.json();
+		assert.equal(Array.isArray(byBranchBody), true);
+		assert.equal(byBranchBody[0].path, 'packages/plugin');
+
+		const byShaRes = await fetch(
+			`${baseUrl}/repos/e2e-fixtures/subdir-repo/contents/packages/plugin?ref=${developSha.toUpperCase()}`
+		);
+		assert.equal(byShaRes.status, 200);
+		const byShaBody = await byShaRes.json();
+		assert.equal(Array.isArray(byShaBody), true);
+		assert.equal(byShaBody[0].type, 'dir');
+
+		const missingRes = await fetch(
+			`${baseUrl}/repos/e2e-fixtures/subdir-repo/contents/packages/missing?ref=${developSha}`
+		);
+		assert.equal(missingRes.status, 404);
+
+		const commitByShaRes = await fetch(
+			`${baseUrl}/repos/e2e-fixtures/subdir-repo/commits/${developSha.toUpperCase()}`
+		);
+		assert.equal(commitByShaRes.status, 200);
+		assert.equal(await commitByShaRes.text(), developSha);
+	} finally {
+		await killProcessGroup(proc.pid, port);
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test('e2e-http-intercept strictly validates ran_e2e_webhook_public_origin as https://<host>[:<port>] only', () => {
 	const root = fs.mkdtempSync(
 		path.join(os.tmpdir(), 'ran-e2e-origin-validate-')

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for first-party ExtensionInstaller execution, failure logging, and lock invariants.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 

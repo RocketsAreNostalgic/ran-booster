@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for ProviderFailure validation, legacy HTTP-code mapping, and rate-limit formatting.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 

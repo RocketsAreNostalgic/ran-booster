@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for secret-free structured BoosterLogger output, screening, and HTTP error classification.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -610,10 +615,30 @@ final class BoosterLoggerTest extends TestCase {
 		BoosterLogger::log( 'attempt finished', array( 'branch_reason' => 'core_wordpress_failed' ) );
 		self::assertSame( '[ran-booster] attempt finished {"branch_reason":"core_wordpress_failed"}', $this->last_line() );
 
-		foreach ( array( 'not_a_reason', 'secret_canary', 'https://example.test/a?token=1', '<b>bad</b>' ) as $unsafe ) {
+		foreach (
+			array(
+				false,
+				true,
+				1,
+				0,
+				1.5,
+				null,
+				'',
+				'   ',
+				' working_copy ',
+				' core_wordpress_failed ',
+				"core_wordpress_failed\n",
+				'not_a_reason',
+				'secret_canary',
+				'https://example.test/a?token=1',
+				'<b>bad</b>',
+			) as $unsafe
+		) {
 			BoosterLogger::log( 'attempt finished', array( 'branch_reason' => $unsafe ) );
 			self::assertStringNotContainsString( 'branch_reason', $this->last_line() );
-			self::assertStringNotContainsString( $unsafe, $this->last_line() );
+			if ( is_string( $unsafe ) && '' !== trim( $unsafe ) ) {
+				self::assertStringNotContainsString( trim( $unsafe ), $this->last_line() );
+			}
 		}
 	}
 
@@ -632,16 +657,28 @@ final class BoosterLoggerTest extends TestCase {
 		};
 
 		$cases = array(
-			'blocked by code'      => array( $wp_error( 'http_request_not_executed', 'User has blocked requests through HTTP. ' . $secret_url ), 'blocked_by_site', 'wp_http.http_request_not_executed' ),
-			'blocked by prose'     => array( $wp_error( 'http_request_failed', 'WP_HTTP_BLOCK_EXTERNAL prevented ' . $secret_url ), 'blocked_by_site', 'wp_http.http_request_failed' ),
-			'timeout by code'      => array( $wp_error( 'http_request_timed_out', 'Timed out fetching ' . $secret_url ), 'http_timeout', 'wp_http.http_request_timed_out' ),
-			'timeout by curl 28'   => array( $wp_error( 'http_request_failed', 'cURL error 28: Operation timed out on ' . $secret_url ), 'http_timeout', 'wp_http.http_request_failed' ),
-			'dns by code'          => array( $wp_error( 'http_dns_failed', 'DNS error for ' . $secret_url ), 'dns_failed', 'wp_http.http_dns_failed' ),
-			'dns by curl 6'        => array( $wp_error( 'http_request_failed', 'cURL error 6: Could not resolve host ' . $secret_url ), 'dns_failed', 'wp_http.http_request_failed' ),
-			'tls by code'          => array( $wp_error( 'http_tls_failed', 'TLS handshake failed for ' . $secret_url ), 'tls_failed', 'wp_http.http_tls_failed' ),
-			'tls by curl 60'       => array( $wp_error( 'http_request_failed', 'cURL error 60: SSL certificate problem on ' . $secret_url ), 'tls_failed', 'wp_http.http_request_failed' ),
-			'fallback other'       => array( $wp_error( 'http_request_failed', 'Unexpected socket close on ' . $secret_url ), 'transport_other', 'wp_http.http_request_failed' ),
-			'unsafe code screened' => array( $wp_error( 'secret_token_code', 'cURL error 28: timed out ' . $secret_url ), 'http_timeout', null ),
+			'blocked by code'            => array( $wp_error( 'http_request_not_executed', 'User has blocked requests through HTTP. ' . $secret_url ), 'blocked_by_site', 'wp_http.http_request_not_executed' ),
+			'blocked by prose'           => array( $wp_error( 'http_request_failed', 'WP_HTTP_BLOCK_EXTERNAL prevented ' . $secret_url ), 'blocked_by_site', 'wp_http.http_request_failed' ),
+			'timeout by non-stock code'  => array( $wp_error( 'http_request_timed_out', 'Timed out fetching ' . $secret_url ), 'http_timeout', null ),
+			'timeout by curl 28'         => array( $wp_error( 'http_request_failed', 'cURL error 28: Operation timed out on ' . $secret_url ), 'http_timeout', 'wp_http.http_request_failed' ),
+			'dns by non-stock code'      => array( $wp_error( 'http_dns_failed', 'DNS error for ' . $secret_url ), 'dns_failed', null ),
+			'dns by curl 6'              => array( $wp_error( 'http_request_failed', 'cURL error 6: Could not resolve host ' . $secret_url ), 'dns_failed', 'wp_http.http_request_failed' ),
+			'tls by non-stock code'      => array( $wp_error( 'http_tls_failed', 'TLS handshake failed for ' . $secret_url ), 'tls_failed', null ),
+			'tls by curl 60'             => array( $wp_error( 'http_request_failed', 'cURL error 60: SSL certificate problem on ' . $secret_url ), 'tls_failed', 'wp_http.http_request_failed' ),
+			'curl 60 beats timeout host' => array( $wp_error( 'http_request_failed', 'cURL error 60: SSL certificate problem for https://timeout.example.test/archive.zip' ), 'tls_failed', 'wp_http.http_request_failed' ),
+			'curl 6 beats timeout host'  => array( $wp_error( 'http_request_failed', 'cURL error 6: Could not resolve host: timeout.example.test' ), 'dns_failed', 'wp_http.http_request_failed' ),
+			'curl 28 beats ssl host'     => array( $wp_error( 'http_request_failed', 'cURL error 28: Operation timed out on https://ssl.example.test/archive.zip' ), 'http_timeout', 'wp_http.http_request_failed' ),
+			'curl 7 beats timeout host'  => array( $wp_error( 'http_request_failed', 'cURL error 7: Failed to connect to timeout.example.test port 443' ), 'transport_other', 'wp_http.http_request_failed' ),
+			'stock http_failure'         => array( $wp_error( 'http_failure', 'No HTTP transports available for ' . $secret_url ), 'transport_other', 'wp_http.http_failure' ),
+			'stock http_no_url'          => array( $wp_error( 'http_no_url', 'No URL provided for ' . $secret_url ), 'transport_other', 'wp_http.http_no_url' ),
+			'stock http_no_file'         => array( $wp_error( 'http_no_file', 'Could not create temp file for ' . $secret_url ), 'transport_other', 'wp_http.http_no_file' ),
+			'stock http_404'             => array( $wp_error( 'http_404', 'Not Found ' . $secret_url ), 'transport_other', 'wp_http.http_404' ),
+			'fallback other'             => array( $wp_error( 'http_request_failed', 'Unexpected socket close on ' . $secret_url ), 'transport_other', 'wp_http.http_request_failed' ),
+			'unsafe code screened'       => array( $wp_error( 'secret_token_code', 'cURL error 28: timed out ' . $secret_url ), 'http_timeout', null ),
+			'synthetic hostname omitted' => array( $wp_error( 'internal.example.test', 'cURL error 28: timed out ' . $secret_url ), 'http_timeout', null ),
+			'private slug omitted'       => array( $wp_error( 'acme_client_portal', 'cURL error 6: Could not resolve host ' . $secret_url ), 'dns_failed', null ),
+			'opaque custom code omitted' => array( $wp_error( 'opaque_proxy_fault', 'Unexpected socket close on ' . $secret_url ), 'transport_other', null ),
+			'padded stock code omitted'  => array( $wp_error( 'http_request_failed ', 'Unexpected socket close on ' . $secret_url ), 'transport_other', null ),
 		);
 
 		foreach ( $cases as $label => [ $error, $expected_reason, $expected_source ] ) {
@@ -656,6 +693,11 @@ final class BoosterLoggerTest extends TestCase {
 			}
 			self::assertStringNotContainsString( 'secret-url-canary', $line, $label );
 			self::assertStringNotContainsString( 'cdn.example.test', $line, $label );
+			self::assertStringNotContainsString( 'timeout.example.test', $line, $label );
+			self::assertStringNotContainsString( 'ssl.example.test', $line, $label );
+			self::assertStringNotContainsString( 'internal.example.test', $line, $label );
+			self::assertStringNotContainsString( 'acme_client_portal', $line, $label );
+			self::assertStringNotContainsString( 'opaque_proxy_fault', $line, $label );
 		}
 	}
 

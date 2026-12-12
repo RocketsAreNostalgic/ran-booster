@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for stateless repository webhook management controller and operation coordinator behavior.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -1210,11 +1215,14 @@ final class WebhookManagementControllerTest extends TestCase {
 		self::assertStringContainsString( '"exception_class":"RuntimeException"', $plain_logs );
 		self::assertStringNotContainsString( 'secret-webhook-canary', $plain_logs );
 
-		// 2. Carried ProviderFailure extracts closed reason + Core message across upsert, validate, remove, and ping.
-		$carried_rate   = new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 60, source_code: 'api.limit' ) );
-		$carried_timed  = new ProviderRequestFailed( new ProviderFailure( 'http_timeout', 408 ) );
-		$carried_denied = new ProviderRequestFailed( new ProviderFailure( 'permission_denied', 403 ) );
-		$carried_dns    = new ProviderRequestFailed( new ProviderFailure( 'dns_failed' ) );
+		// 2. Carried ProviderFailure preserves ambiguous mutation outcome codes while logging closed reasons and reviewed source codes.
+		$carried_rate    = new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 60, source_code: 'github.sso_required' ) );
+		$carried_timed   = new ProviderRequestFailed( new ProviderFailure( 'http_timeout', 408 ) );
+		$carried_denied  = new ProviderRequestFailed( new ProviderFailure( 'permission_denied', 403 ) );
+		$carried_invalid = new ProviderRequestFailed( new ProviderFailure( 'response_invalid', 502 ) );
+		$carried_dns     = new ProviderRequestFailed( new ProviderFailure( 'dns_failed' ) );
+		$display_harness = $this->harness( new ControllerTestLifecycleProvider() );
+		$display         = $display_harness['display'];
 
 		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
 		try {
@@ -1224,26 +1232,80 @@ final class WebhookManagementControllerTest extends TestCase {
 				new ControllerTestLifecycleProvider(
 					upsert_throw: $carried_rate,
 					check_throw: $carried_timed,
-					delete_throw: $carried_denied,
+					delete_throw: $carried_timed,
 				),
 				activity: $activity
 			);
 
 			$upsert_carried = $carried_coord->execute( 'upsert', 'gh', '101', 'cred_1', self::SECRET_ID );
-			self::assertSame( 'rate_limited', $upsert_carried['code'] );
+			self::assertSame( 'setup_outcome_unknown', $upsert_carried['code'] );
 			self::assertSame( 'ambiguous', $upsert_carried['state'] );
 			self::assertFalse( $upsert_carried['inline_safe'] );
-			self::assertSame( $carried_rate->failure->message(), $upsert_carried['remediation'] );
+			self::assertNull( $upsert_carried['remediation'] );
 
 			$validate_carried = $carried_coord->execute( 'validate', 'gh', '101', 'cred_1', null );
 			self::assertSame( 'http_timeout', $validate_carried['code'] );
 			self::assertSame( $carried_timed->failure->message(), $validate_carried['remediation'] );
 
 			$remove_carried = $carried_coord->execute( 'remove', 'gh', '101', 'cred_1', null );
-			self::assertSame( 'permission_denied', $remove_carried['code'] );
+			self::assertSame( 'remove_outcome_unknown', $remove_carried['code'] );
 			self::assertSame( 'ambiguous', $remove_carried['state'] );
 			self::assertFalse( $remove_carried['inline_safe'] );
-			self::assertSame( $carried_denied->failure->message(), $remove_carried['remediation'] );
+			self::assertNull( $remove_carried['remediation'] );
+
+			$remove_notice = $display->notice( $remove_carried['code'], 'GitHub', $remove_carried['remediation'], 'remove', $remove_carried['state'] );
+			self::assertStringContainsString( 'could not confirm whether the remote hook was removed', $remove_notice );
+			self::assertStringContainsString( 'Validate or inspect the hook on GitHub before retrying', $remove_notice );
+
+			// Ambiguous upsert throws carrying permission_denied or response_invalid must never claim "Nothing was changed".
+			foreach (
+				array(
+					'permission_denied' => $carried_denied,
+					'response_invalid'  => $carried_invalid,
+				) as $reason => $upsert_throw
+			) {
+				$ambiguous_upsert = $this->coordinator_with_custom_locks(
+					new ControllerTestLifecycleProvider( upsert_throw: $upsert_throw )
+				)->execute( 'upsert', 'gh', '101', 'cred_1', self::SECRET_ID );
+				self::assertSame( 'setup_outcome_unknown', $ambiguous_upsert['code'], $reason );
+				self::assertSame( 'ambiguous', $ambiguous_upsert['state'], $reason );
+				self::assertFalse( $ambiguous_upsert['inline_safe'], $reason );
+				self::assertNull( $ambiguous_upsert['remediation'], $reason );
+
+				$notice = $display->notice( $ambiguous_upsert['code'], 'GitHub', $ambiguous_upsert['remediation'], 'upsert', $ambiguous_upsert['state'] );
+				self::assertSame(
+					'Webhook management could not confirm whether setup changed the remote hook. Inspect the Git provider before retrying.',
+					$notice,
+					$reason
+				);
+				self::assertStringNotContainsString( 'Nothing was changed', $notice, $reason );
+			}
+
+			// End-to-end controller + display panel check for ambiguous upsert (permission_denied) and remove (http_timeout).
+			$upsert_harness  = $this->harness( new ControllerTestLifecycleProvider( upsert_throw: $carried_denied ) );
+			$upsert_redirect = $upsert_harness['controller']->handle_admin_post(
+				$this->post_request( 'upsert', 'cred_1', self::SECRET_ID ),
+				$this->nonce( 'upsert' )
+			);
+			$_GET            = $this->query_of( $upsert_redirect );
+			$upsert_context  = $upsert_harness['controller']->panel_context( 'gh', '101' );
+			self::assertSame( 'setup_outcome_unknown', $upsert_context['result'] );
+			self::assertSame( 'ambiguous', $upsert_context['state'] );
+			$rendered_upsert = $upsert_harness['display']->notice( (string) $upsert_context['result'], 'GitHub', $upsert_context['remediation'], $upsert_context['operation'], $upsert_context['state'] );
+			self::assertStringContainsString( 'could not confirm whether setup changed the remote hook', $rendered_upsert );
+			self::assertStringNotContainsString( 'Nothing was changed', $rendered_upsert );
+
+			$remove_harness  = $this->harness( new ControllerTestLifecycleProvider( delete_throw: $carried_timed ) );
+			$remove_redirect = $remove_harness['controller']->handle_admin_post(
+				$this->post_request( 'remove', 'cred_1', '' ),
+				$this->nonce( 'remove' )
+			);
+			$_GET            = $this->query_of( $remove_redirect );
+			$remove_context  = $remove_harness['controller']->panel_context( 'gh', '101' );
+			self::assertSame( 'remove_outcome_unknown', $remove_context['result'] );
+			self::assertSame( 'ambiguous', $remove_context['state'] );
+			$rendered_remove = $remove_harness['display']->notice( (string) $remove_context['result'], 'GitHub', $remove_context['remediation'], $remove_context['operation'], $remove_context['state'] );
+			self::assertStringContainsString( 'Validate or inspect the hook on GitHub before retrying', $rendered_remove );
 
 			$ping_carried = $this->coordinator_with_custom_locks(
 				new ControllerTestLifecycleProvider( ping_throw: $carried_dns )
@@ -1253,9 +1315,10 @@ final class WebhookManagementControllerTest extends TestCase {
 
 			$carried_logs = implode( "\n", $this->captured_log_lines() );
 			self::assertStringContainsString( '"reason":"rate_limited"', $carried_logs );
-			self::assertStringContainsString( '"source_code":"api.limit"', $carried_logs );
+			self::assertStringContainsString( '"source_code":"github.sso_required"', $carried_logs );
 			self::assertStringContainsString( '"reason":"http_timeout"', $carried_logs );
 			self::assertStringContainsString( '"reason":"permission_denied"', $carried_logs );
+			self::assertStringContainsString( '"reason":"response_invalid"', $carried_logs );
 			self::assertStringContainsString( '"reason":"dns_failed"', $carried_logs );
 			self::assertStringNotContainsString( 'secret-webhook-canary', $carried_logs );
 
@@ -1263,7 +1326,24 @@ final class WebhookManagementControllerTest extends TestCase {
 				static fn ( array $row ): ?string => json_decode( (string) ( $row['facts'] ?? '' ), true )['webhook_local_code'] ?? null,
 				$activity_conn->rows
 			);
-			self::assertSame( array( 'rate_limited', 'http_timeout', 'permission_denied' ), $activity_codes );
+			self::assertSame( array( 'setup_outcome_unknown', 'http_timeout', 'remove_outcome_unknown' ), $activity_codes );
+
+			// 3. Unreviewed carried source_code values (synthetic hostnames, private slugs, opaque codes) are omitted from webhook logs.
+			foreach ( array( 'internal.example.test', 'acme_client_portal', 'opaque_custom_code' ) as $unreviewed_code ) {
+				$before = count( $this->captured_log_lines() );
+				$this->coordinator_with_custom_locks(
+					new ControllerTestLifecycleProvider(
+						check_throw: new ProviderRequestFailed(
+							new ProviderFailure( 'http_4xx_other', 422, source_code: $unreviewed_code )
+						)
+					)
+				)->execute( 'validate', 'gh', '101', 'cred_1', null );
+				$new_lines = array_slice( $this->captured_log_lines(), $before );
+				self::assertCount( 1, $new_lines, $unreviewed_code );
+				self::assertStringContainsString( '"reason":"http_4xx_other"', $new_lines[0], $unreviewed_code );
+				self::assertStringNotContainsString( 'source_code', $new_lines[0], $unreviewed_code );
+				self::assertStringNotContainsString( $unreviewed_code, $new_lines[0], $unreviewed_code );
+			}
 		} finally {
 			unset( $GLOBALS['ran_booster_activity_options'] );
 		}

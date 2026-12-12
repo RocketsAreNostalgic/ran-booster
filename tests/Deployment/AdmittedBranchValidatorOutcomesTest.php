@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for AdmittedBranchHostAdapter archive validation and staging failure outcome mapping.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 

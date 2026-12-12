@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for ExtensionInstaller ZIP archive validation and boundary limits.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 

@@ -22,6 +22,20 @@ final class BoosterLogger {
 
 	private const PREFIX = '[ran-booster]';
 
+	/**
+	 * Stock WordPress HTTP `WP_Error` codes (`WP_Http` and `download_url()`) safe to emit as `wp_http.*` source codes.
+	 *
+	 * @var array<string, true>
+	 */
+	private const WP_HTTP_ERROR_CODES = array(
+		'http_404'                  => true,
+		'http_failure'              => true,
+		'http_no_file'              => true,
+		'http_no_url'               => true,
+		'http_request_failed'       => true,
+		'http_request_not_executed' => true,
+	);
+
 	/** Vendor credential token prefixes (a regex alternation), shared by STORED_ID and the Activity name screen. */
 	public const TOKEN_PREFIXES = 'gh[pousr][_-]|github_pat_|gl(?:pat|dt|rt|cbt|ptt|soat)-|xox[abprs]-|xapp-|npm_|(?:sk|pk|rk)_(?:live|test)_|sk-|shp(?:at|ca|pa|ss)_|dop_v1_|ya29\.';
 
@@ -136,7 +150,9 @@ final class BoosterLogger {
 		$code    = self::wp_error_field( $error, 'get_error_code', 'code' );
 		$message = self::wp_error_field( $error, 'get_error_message', 'message' );
 		$reason  = self::wp_http_transport_reason( $code, $message );
-		$source  = null !== $code ? ProviderFailure::normalize_source_code( 'wp_http.' . strtolower( $code ) ) : null;
+		$source  = null !== $code && isset( self::WP_HTTP_ERROR_CODES[ $code ] )
+			? 'wp_http.' . $code
+			: null;
 
 		return null === $source
 			? array( 'reason' => $reason )
@@ -147,7 +163,7 @@ final class BoosterLogger {
 	}
 
 	/**
-	 * Log one WordPress HTTP `WP_Error` using only its closed transport reason and screened error code.
+	 * Log one WordPress HTTP `WP_Error` using only its closed transport reason and allow-listed WordPress HTTP error code.
 	 *
 	 * @param array<array-key, mixed> $context Untrusted context filtered to safe keys and scalar values.
 	 */
@@ -183,11 +199,23 @@ final class BoosterLogger {
 			return $by_key ?? 'transport_other';
 		}
 
+		if ( 1 === preg_match( '/\bWP_HTTP_BLOCK_EXTERNAL\b|user\s+has\s+blocked\s+requests\s+through\s+http/i', $message ) ) {
+			return 'blocked_by_site';
+		}
+
+		if ( 1 === preg_match( '/\bcurl\s+error\s+(\d+)\b/i', $message, $matches ) ) {
+			return match ( (int) $matches[1] ) {
+				28 => 'http_timeout',
+				5, 6 => 'dns_failed',
+				35, 51, 53, 54, 58, 59, 60, 66, 77, 80, 83, 90, 91 => 'tls_failed',
+				default => 'transport_other',
+			};
+		}
+
 		return match ( true ) {
-			1 === preg_match( '/\bWP_HTTP_BLOCK_EXTERNAL\b|user\s+has\s+blocked\s+requests\s+through\s+http/i', $message ) => 'blocked_by_site',
-			1 === preg_match( '/\bcurl\s+error\s+28\b|\btimed\s*out\b|\btimeout\b/i', $message ) => 'http_timeout',
-			1 === preg_match( '/\bcurl\s+error\s+(?:5|6)\b|could\s+not\s+resolve|name\s+or\s+service\s+not\s+known|\bgetaddrinfo\b/i', $message ) => 'dns_failed',
-			1 === preg_match( '/\bcurl\s+error\s+(?:35|51|53|54|58|59|60|66|77|80|83|90|91)\b|\bssl\s+certificate\b|\bssl:\s|\btls\b/i', $message ) => 'tls_failed',
+			1 === preg_match( '/\btimed\s*out\b|\btimeout\b/i', $message ) => 'http_timeout',
+			1 === preg_match( '/could\s+not\s+resolve|name\s+or\s+service\s+not\s+known|\bgetaddrinfo\b/i', $message ) => 'dns_failed',
+			1 === preg_match( '/\bssl\s+certificate\b|\bssl:\s|\btls\b/i', $message ) => 'tls_failed',
 			default => 'transport_other',
 		};
 	}
@@ -253,6 +281,13 @@ final class BoosterLogger {
 				continue;
 			}
 
+			if ( 'branch_reason' === $key ) {
+				if ( is_string( $value ) && null !== FailureReason::tryFrom( $value ) ) {
+					$safe[ $key ] = $value;
+				}
+				continue;
+			}
+
 			if ( 'branch_refusal' === $key && 'target_is_working_copy' !== $value ) {
 				continue;
 			}
@@ -288,7 +323,6 @@ final class BoosterLogger {
 		}
 
 		return match ( $key ) {
-			'branch_reason' => null !== FailureReason::tryFrom( $line ) ? $line : null,
 			'correlation_id' => self::exact( '/\A[0-9a-f]{32}\z/', $line ),
 			'resolved_ref' => FailureText::commit_id( $line ) ?? FailureText::identifier( $line ),
 			'exception_class' => self::exact( '/\A(?!.*(?:gh[pousr]_|github_pat_|glpat-))(?!.*[A-Za-z0-9]{41})[A-Za-z_][A-Za-z0-9_]*(?:\\\\[A-Za-z_][A-Za-z0-9_]*)*\z/i', $line ),

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Parity tests for AdmittedBranchHostAdapter deployment lifecycle, failure ingestion, and logging.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 

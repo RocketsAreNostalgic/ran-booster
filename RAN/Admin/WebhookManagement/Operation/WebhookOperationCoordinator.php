@@ -42,6 +42,22 @@ use Throwable;
 final class WebhookOperationCoordinator {
 	private const LEASE_TTL_SECONDS = 120;
 
+	/**
+	 * Reviewed public diagnostic `source_code` values safe to record from webhook provider throws.
+	 *
+	 * @var array<string, true>
+	 */
+	private const ALLOWED_SOURCE_CODES = array(
+		'github.sso_required'               => true,
+		'release_updater.rate_limited'      => true,
+		'wp_http.http_404'                  => true,
+		'wp_http.http_failure'              => true,
+		'wp_http.http_no_file'              => true,
+		'wp_http.http_no_url'               => true,
+		'wp_http.http_request_failed'       => true,
+		'wp_http.http_request_not_executed' => true,
+	);
+
 	/** @var Closure(string): bool */
 	private Closure $acquire_lock;
 
@@ -207,10 +223,10 @@ final class WebhookOperationCoordinator {
 			$remote           = $provider->upsert( $repository_id, $repository, $endpoint, $credential_id, $selection['secret'] );
 		} catch ( Throwable $failure ) {
 			if ( $provider_started ) {
-				$classified = $this->classify_provider_throw( 'upsert', $provider_code, 'provider_upsert', $failure, 'setup_outcome_unknown' );
-				$this->complete_activity( $activity_id, 'upsert', $classified['code'], false, null );
+				$this->log_provider_throw( 'upsert', $provider_code, 'provider_upsert', $failure );
+				$this->complete_activity( $activity_id, 'upsert', 'setup_outcome_unknown', false, null );
 
-				return $this->outcome( 'upsert', $classified['code'], state: 'ambiguous', remediation: $classified['remediation'], inline_safe: false );
+				return $this->outcome( 'upsert', 'setup_outcome_unknown', state: 'ambiguous', inline_safe: false );
 			}
 			$this->log_operation_exception( 'webhook secret preparation failed', 'upsert', $provider_code, 'prepare_secret', $failure );
 			if ( $created_new && null !== $created_id && null !== $created_revision ) {
@@ -377,10 +393,10 @@ final class WebhookOperationCoordinator {
 		try {
 			$remote = $provider->delete( $repository_id, $target['repository'], $target['endpoint'], $credential_id );
 		} catch ( Throwable $failure ) {
-			$classified = $this->classify_provider_throw( 'remove', $provider_code, 'provider_delete', $failure, 'remove_outcome_unknown' );
-			$this->complete_activity( $activity_id, 'remove', $classified['code'], false, null );
+			$this->log_provider_throw( 'remove', $provider_code, 'provider_delete', $failure );
+			$this->complete_activity( $activity_id, 'remove', 'remove_outcome_unknown', false, null );
 
-			return $this->outcome( 'remove', $classified['code'], state: 'ambiguous', remediation: $classified['remediation'], inline_safe: false );
+			return $this->outcome( 'remove', 'remove_outcome_unknown', state: 'ambiguous', inline_safe: false );
 		}
 
 		$projection  = $remote->to_array();
@@ -669,20 +685,38 @@ final class WebhookOperationCoordinator {
 	}
 
 	/**
-	 * Log an unexpected webhook operation throw secret-free and extract any carried ProviderFailure.
+	 * Log an unexpected webhook provider throw secret-free, emitting `source_code` only from Core's reviewed allowlist.
+	 */
+	private function log_provider_throw( string $operation, string $provider_code, string $step, Throwable $failure ): void {
+		$logged  = ProviderFailure::from_throwable( $failure );
+		$context = array(
+			'operation' => 'webhook_' . $operation,
+			'provider'  => $provider_code,
+			'step'      => $step,
+		);
+		if ( null !== $logged ) {
+			$failure_context = array( 'reason' => $logged->reason );
+			if ( null !== $logged->http_status ) {
+				$failure_context['http_status'] = $logged->http_status;
+			}
+			if ( null !== $logged->retry_after ) {
+				$failure_context['retry_after'] = $logged->retry_after;
+			}
+			if ( null !== $logged->source_code && isset( self::ALLOWED_SOURCE_CODES[ $logged->source_code ] ) ) {
+				$failure_context['source_code'] = $logged->source_code;
+			}
+			$context = $failure_context + $context;
+		}
+		BoosterLogger::log_exception( 'webhook operation failed', $failure, $context );
+	}
+
+	/**
+	 * Log an unexpected webhook operation throw secret-free and extract any carried ProviderFailure for non-mutating outcomes.
 	 *
 	 * @return array{code:string,remediation:?string}
 	 */
 	private function classify_provider_throw( string $operation, string $provider_code, string $step, Throwable $failure, string $fallback_code ): array {
-		BoosterLogger::log_provider_failure(
-			'webhook operation failed',
-			$failure,
-			array(
-				'operation' => 'webhook_' . $operation,
-				'provider'  => $provider_code,
-				'step'      => $step,
-			)
-		);
+		$this->log_provider_throw( $operation, $provider_code, $step, $failure );
 		$carried = ProviderFailure::carried( $failure );
 
 		return array(

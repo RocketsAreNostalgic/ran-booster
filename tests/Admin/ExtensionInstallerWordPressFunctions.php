@@ -1,4 +1,9 @@
 <?php
+/**
+ * WordPress HTTP, filesystem, and plugin function doubles for ExtensionInstaller tests.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 

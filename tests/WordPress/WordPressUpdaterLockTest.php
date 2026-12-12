@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for WordPressUpdaterLock ownership, lease contention, and storage failure propagation.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 

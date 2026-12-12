@@ -298,7 +298,8 @@ $ran_booster_core_development_notice->register();
 					'source' => 'admin',
 					'step'   => 'add_on_service_ready',
 					'event'  => 'ran_booster_admin_interaction_ready',
-				)
+				),
+				array( $admin_interaction )
 			);
 
 			AdminAddOnRegistry::dispatch_isolated_action(
@@ -311,7 +312,8 @@ $ran_booster_core_development_notice->register();
 					'source' => 'admin',
 					'step'   => 'add_on_service_ready',
 					'event'  => 'ran_booster_portability_ready',
-				)
+				),
+				array( $portability )
 			);
 
 			$ran_booster_dashboard_factory = static function ( CoreContainer $container ) use ( $ran_booster_headers, $ran_booster_runtime ): Dashboard {

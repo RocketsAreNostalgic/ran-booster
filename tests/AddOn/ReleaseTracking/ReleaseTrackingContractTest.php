@@ -171,6 +171,8 @@ final class ReleaseTrackingContractTest extends TestCase {
 		foreach (
 			array(
 				array( str_repeat( 'a', 192 ), '' ),
+				array( '   ', '' ),
+				array( str_repeat( ' ', 190 ) . 'a ', '' ),
 				array( "asset\n1", '' ),
 				array( 'asset-1', str_repeat( 'A', 64 ) ),
 				array( 'asset-1', str_repeat( 'a', 63 ) ),

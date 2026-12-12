@@ -64,5 +64,5 @@ rejects any external provider class in `RAN\BoosterGitHubProvider\*` at runtime.
 
 | Classification | PHP namespace | Guidance |
 | --- | --- | --- |
-| **Public** (safe to implement / consume) | `RAN\RepositoryProvider\*`, `RAN\Extension\*` (WordPress-free), `RAN\Provider\*`, `RAN\AddOn\*`, documented `RAN\Admin\AdminAddOn*` tab contracts | Supported public contracts published by Booster Core. |
+| **Public (excluding `@internal` declarations)** (safe to implement / consume) | `RAN\RepositoryProvider\*`, `RAN\Extension\*` (WordPress-free), `RAN\Provider\*`, `RAN\AddOn\*`, documented `RAN\Admin\AdminAddOn*` tab contracts | Supported public contracts published by Booster Core (excluding any `@internal` declarations). |
 | **Private to Core** (must NOT extend, instantiate, or bundle unprefixed) | `RAN\UpdaterSupport\V1\*`, `RAN\BoosterGitHubProvider\V1\*`, `RAN\WPBranchUpdater\*`, `RAN\WPReleaseUpdater\*`, `RAN\Internal\*` | Internal to Core; external replacement plugins must use their own root namespace and prefix any bundled helper packages at build time. |

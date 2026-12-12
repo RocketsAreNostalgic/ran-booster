@@ -37,7 +37,7 @@ final readonly class RepositoryReleaseCandidate {
 			|| ! self::valid_utc_timestamp( $published_at )
 			|| ! array_is_list( $expected_asset_names )
 			|| count( $expected_asset_names ) > 8
-			|| ( '' !== $artifact_identity && 1 !== preg_match( '/\A[^\x00-\x1F\x7F]{1,191}\z/D', $artifact_identity ) )
+			|| ( '' !== $artifact_identity && ( '' === trim( $artifact_identity ) || strlen( $artifact_identity ) > 191 || 1 !== preg_match( '/\A[^\x00-\x1F\x7F]{1,191}\z/D', $artifact_identity ) ) )
 			|| ( '' !== $artifact_sha256 && 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $artifact_sha256 ) ) ) {
 			throw new InvalidArgumentException( 'The repository release candidate is invalid.' );
 		}

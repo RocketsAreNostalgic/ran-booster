@@ -585,6 +585,8 @@ final class NormalizedValuesTest extends TestCase {
 	/** @return iterable<string, array{string, string}> */
 	public static function invalid_release_artifact_fields(): iterable {
 		yield 'oversized artifact identity' => array( str_repeat( 'a', 192 ), '' );
+		yield 'spaces-only artifact identity' => array( '   ', '' );
+		yield 'padded oversized artifact identity' => array( str_repeat( ' ', 190 ) . 'a ', '' );
 		yield 'control char in artifact identity' => array( "asset\n1", '' );
 		yield 'NUL in artifact identity' => array( "asset\0", '' );
 		yield 'uppercase sha256' => array( 'asset-1', str_repeat( 'A', 64 ) );
@@ -661,7 +663,15 @@ final class NormalizedValuesTest extends TestCase {
 		$trimmed = new ProviderAdminMetadata( array(), array(), null, null, '  owner/repository  ' );
 		self::assertSame( 'owner/repository', $trimmed->repository_locator_hint );
 
-		foreach ( array( "owner/repo\n", "owner/repo\0", str_repeat( 'a', 501 ) ) as $invalid ) {
+		foreach (
+			array(
+				"owner/repo\n",
+				"owner/repo\0",
+				str_repeat( 'a', 501 ),
+				str_repeat( ' ', 250 ) . 'a' . str_repeat( ' ', 250 ),
+				str_repeat( ' ', 501 ),
+			) as $invalid
+		) {
 			try {
 				new ProviderAdminMetadata( array(), array(), null, null, $invalid );
 				self::fail( 'Expected invalid repository locator hint to throw.' );

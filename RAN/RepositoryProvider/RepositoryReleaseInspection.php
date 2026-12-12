@@ -35,7 +35,7 @@ final readonly class RepositoryReleaseInspection {
 			|| ! PackageDirectory::is_valid_name( $package_root )
 			|| 1 !== preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.(?:php|css)\z/D', $main_file )
 			|| ! $this->bounded_opaque_value( $fingerprint, 191 )
-			|| ( '' !== $artifact_identity && ! $this->bounded_opaque_value( $artifact_identity, 191 ) )
+			|| ( '' !== $artifact_identity && ( '' === trim( $artifact_identity ) || ! $this->bounded_opaque_value( $artifact_identity, 191 ) ) )
 			|| ( '' !== $artifact_sha256 && 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $artifact_sha256 ) ) ) {
 			throw new InvalidArgumentException( 'The repository release inspection is invalid.' );
 		}

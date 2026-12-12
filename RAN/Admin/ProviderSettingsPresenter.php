@@ -2057,7 +2057,7 @@ final readonly class ProviderSettingsPresenter {
 			'webhook_summary'                   => $summaries['webhook'],
 			'credential_list'                   => $credential_list,
 			'webhook_list'                      => $webhook_list,
-			'webhook_rotation_notice'           => in_array( $provider_view, array( 'signing-secrets', 'overview' ), true ) ? $this->rotation_notice( $webhook_rows, $data, $provider_code, $provider_label, $managed_webhooks ) : null,
+			'webhook_rotation_notice'           => $credential_authority_held && in_array( $provider_view, array( 'signing-secrets', 'overview' ), true ) ? $this->rotation_notice( $webhook_rows, $data, $provider_code, $provider_label, $managed_webhooks ) : null,
 			'credential_sort_urls'              => $urls['credentials']['sort'],
 			'webhook_sort_urls'                 => $urls['secrets']['sort'],
 			'credential_pagination'             => $urls['credentials']['pagination'],
@@ -2693,12 +2693,16 @@ final readonly class ProviderSettingsPresenter {
 	 *
 	 * Splits covered Branch repositories into definite ("Uses this secret") and hedged ("May use this secret")
 	 * lists, omitting repositories whose last recorded delivery was verified with another covering secret.
+	 * Returns null when the current user lacks credential authority.
 	 *
 	 * @param list<array<string,mixed>> $rows
 	 * @param array<string,mixed> $data
 	 * @return array{sections:list<array{message:string, repositories:list<array{repository:string, url:?string}>}>}|null
 	 */
 	private function rotation_notice( array $rows, array $data, string $provider_code, string $provider_label, bool $managed ): ?array {
+		if ( ! CredentialAuthority::held() ) {
+			return null;
+		}
 		$rotated = ( isset( $this->interaction ) ? $this->interaction->verified_rotated_webhook( $provider_code ) : null ) ?? '';
 		$row     = array_values( array_filter( $rows, static fn ( array $row ): bool => '' !== $rotated && ( $row['id'] ?? null ) === $rotated ) )[0] ?? null;
 		if ( null === $row ) {

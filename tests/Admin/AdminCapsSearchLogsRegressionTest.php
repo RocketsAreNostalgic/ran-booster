@@ -108,6 +108,7 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 			$GLOBALS['ran_booster_activity_options'],
 			$GLOBALS['ran_booster_activity_listeners'],
 			$GLOBALS['ran_booster_activity_fired'],
+			$GLOBALS['ran_booster_interaction_test_actions'],
 			$GLOBALS['ran_booster_interaction_test_meta'],
 			$GLOBALS['ran_booster_package_mutation_guard_file_mods'],
 			$GLOBALS['ran_booster_package_mutation_guard_contexts'],
@@ -833,6 +834,249 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 		self::assertStringContainsString( '>Edit</button>', $secrets_authorized_read_only );
 		self::assertStringContainsString( '>Delete</button>', $secrets_authorized_read_only );
 		self::assertStringNotContainsString( 'data-ran-booster-webhook-secrets-restricted', $secrets_authorized_read_only );
+	}
+
+	public function test_webhook_rotation_notice_is_gated_on_credential_authority(): void {
+		$repo_secret_id = 'wh_' . str_repeat( 'b', 24 );
+		$views_root     = dirname( __DIR__, 2 ) . '/views';
+
+		$make_pending_rotation_facade = static function ( string $secret_id ): CoreAdminInteractionFacade {
+			$GLOBALS['ran_booster_interaction_test_actions'] = array();
+			$GLOBALS['ran_booster_interaction_test_meta']    = array();
+			$_GET       = array( 'view' => 'signing-secrets' );
+			$redirected = '';
+			$facade     = new CoreAdminInteractionFacade(
+				emit_header: static function (): void {
+				},
+				emit_status: static function (): void {
+				},
+				redirect: static function ( string $url ) use ( &$redirected ): void {
+					$redirected = $url;
+				},
+				terminate: static function (): never {
+					throw new RuntimeException( 'rotation-redirected' );
+				}
+			);
+			$request    = $facade->provider_profile_request(
+				'save-webhook-profile',
+				'fixture',
+				ProviderProfileAdminController::rotation_args( 'fixture', $secret_id )
+			);
+			try {
+				$facade->respond_to_provider_profile_success( $request, 'Webhook secret saved.' );
+			} catch ( RuntimeException $exception ) {
+				self::assertSame( 'rotation-redirected', $exception->getMessage() );
+			}
+			self::assertNotSame( '', $redirected );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Focused signed rotation redirect fixture.
+			parse_str( (string) parse_url( $redirected, PHP_URL_QUERY ), $query );
+			$_GET = $query;
+			$facade->prepare_pending_feedback();
+			self::assertSame( $secret_id, $facade->verified_rotated_webhook( 'fixture' ) );
+
+			return $facade;
+		};
+
+		$webhook_profiles = array(
+			array(
+				'id'           => $repo_secret_id,
+				'label'        => 'Repo manual hook',
+				'scope'        => 'repository',
+				'target'       => 'owner/repo',
+				'authority_id' => '101',
+				'origin'       => 'manual',
+				'source'       => 'file',
+				'immutable'    => false,
+				'configured'   => true,
+				'editable'     => true,
+				'retired'      => false,
+				'usage'        => array(
+					'available' => true,
+					'total'     => 1,
+					'packages'  => array(),
+				),
+			),
+		);
+
+		$render_with_rotation = function ( bool $file_mods_disabled, string $provider_view = 'signing-secrets', ?array $direct_notice = null ) use ( $views_root, $webhook_profiles, $repo_secret_id, $make_pending_rotation_facade ): array {
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = ! $file_mods_disabled;
+
+			$webhook_endpoint             = 'https://example.com/wp-json/ran-booster/v1/webhooks/fixture';
+			$webhook_assistance_readiness = array(
+				'site'         => array(
+					'status'       => 'ready',
+					'reason_codes' => array(),
+					'callback_url' => $webhook_endpoint,
+				),
+				'repositories' => array(
+					array(
+						'repository_id'           => '101',
+						'repository'              => 'owner/repo',
+						'local_secret_coverage'   => 'repository',
+						'last_verified_at'        => '2026-09-05T12:00:05Z',
+						'last_verified_secret_id' => $repo_secret_id,
+						'created_secret_id'       => null,
+					),
+				),
+			);
+			$repository_table_rows        = array(
+				array(
+					'repository'    => 'owner/repo',
+					'repository_id' => '101',
+					'detail_url'    => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=101',
+					'historical'    => false,
+				),
+			);
+			$provider                     = array(
+				'code'             => 'fixture',
+				'label'            => 'Fixture',
+				'owner_label'      => 'Owner',
+				'trust_notice'     => null,
+				'credential_kinds' => array(),
+				'webhook_scopes'   => array(
+					array(
+						'code'               => 'repository',
+						'label'              => 'Repository',
+						'requires_target'    => true,
+						'target_label'       => 'Repository',
+						'target_placeholder' => 'owner/repo',
+						'description'        => '',
+					),
+				),
+				'webhook_setup'    => array(
+					'event'                      => 'Push events',
+					'documentation_url'          => 'https://example.test/docs/webhooks',
+					'delivery_documentation_url' => 'https://example.test/docs/webhooks',
+				),
+				'capabilities'     => array(
+					'credentials'       => false,
+					'webhooks'          => true,
+					'webhook_lifecycle' => false,
+				),
+			);
+			$interaction                  = $make_pending_rotation_facade( $repo_secret_id );
+			$presenter                    = new ProviderSettingsPresenter(
+				new ProviderRegistry( array( new ExternalFixtureProvider( 'fixture' ) ) ),
+				$this->createStub( SecretsFile::class ),
+				new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_ran_booster_packages' ),
+				new InMemoryPublicRepositoryLookupProfileStore(),
+				new InMemoryCredentialExpiryObservationStore(),
+				interaction: $interaction
+			);
+			$projected                    = $presenter->build_profile_list_projection(
+				array(
+					'provider'                     => $provider,
+					'provider_view'                => $provider_view,
+					'provider_list_state'          => array(
+						'search'   => '',
+						'kind'     => '',
+						'scope'    => '',
+						'status'   => '',
+						'orderby'  => 'name',
+						'order'    => 'asc',
+						'per_page' => 20,
+						'paged'    => 1,
+					),
+					'credential_profiles'          => array(),
+					'webhook_profiles'             => $webhook_profiles,
+					'webhook_assistance_readiness' => $webhook_assistance_readiness,
+					'repository_table_rows'        => $repository_table_rows,
+				)
+			);
+			if ( null !== $direct_notice ) {
+				$projected['webhook_rotation_notice'] = $direct_notice;
+			}
+
+			$activity_url                        = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity';
+			$provider_task                       = 'repositories';
+			$provider_return_url                 = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&view=signing-secrets';
+			$repository_list_url                 = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories';
+			$repository_row_count_label          = '1 repository';
+			$repository_webhook_description      = 'Managed repositories.';
+			$empty_repository_description        = 'No repositories.';
+			$install_plugin_url                  = 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create';
+			$install_theme_url                   = 'https://example.test/wp-admin/admin.php?page=ran-booster-themes-create';
+			$webhook_operations_url              = 'https://example.test/docs/ops';
+			$repository_inventory_available      = true;
+			$repository_integration_available    = true;
+			$webhook_assistance_provider_capable = true;
+			$webhook_assistance_site_ready       = true;
+			$webhook_site_reasons                = array();
+			$task_urls                           = array(
+				'repositories'   => $repository_list_url,
+				'push-to-deploy' => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=push-to-deploy',
+			);
+			$task_request_urls                   = $task_urls;
+			$requested_repository_id             = '';
+			$selected_repository_row             = null;
+			$webhook_management                  = null;
+			$status_summary_renderer             = new AdminStatusSummaryRenderer();
+			$repository_detail_renderer          = new RepositoryDetailRenderer();
+			$repository_table_renderer           = new RepositoryTableRenderer();
+			$provider_management_table_renderer  = new ProviderManagementTableRenderer();
+
+			// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Populates fixed caller-bound view variables mirroring Dashboard::render().
+			extract( $projected, EXTR_SKIP );
+			ob_start();
+			require $views_root . '/provider.php';
+
+			return array(
+				'projection' => $projected,
+				'html'       => (string) ob_get_clean(),
+			);
+		};
+
+		// 1. Without CredentialAuthority::held() (manage_options only), pending rotation result is suppressed under both file_mods_disabled=false and true.
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => true,
+			'activate_plugins' => false,
+		);
+		foreach ( array( false, true ) as $file_mods_disabled ) {
+			$mode   = $file_mods_disabled ? 'file_mods_disabled=true' : 'file_mods_disabled=false';
+			$result = $render_with_rotation( $file_mods_disabled, 'signing-secrets' );
+			self::assertNull( $result['projection']['webhook_rotation_notice'], $mode );
+			self::assertStringNotContainsString( 'data-ran-booster-webhook-rotation-notice', $result['html'], $mode );
+			self::assertStringNotContainsString( 'Repo manual hook', $result['html'], $mode );
+			self::assertStringNotContainsString( 'owner/repo', $result['html'], $mode );
+			self::assertStringNotContainsString( $repo_secret_id, $result['html'], $mode );
+			self::assertStringContainsString( 'data-ran-booster-webhook-secrets-restricted', $result['html'], $mode );
+
+			// Defense-in-depth: even if a caller binds $webhook_rotation_notice directly, views/provider.php refuses to render it without CredentialAuthority::held().
+			$direct_result = $render_with_rotation(
+				$file_mods_disabled,
+				'signing-secrets',
+				array(
+					'sections' => array(
+						array(
+							'message'      => 'Update the webhook secret on Fixture for this repository.',
+							'repositories' => array(
+								array(
+									'repository' => 'owner/repo',
+									'url'        => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=101#ran-booster-repository-webhook-heading',
+								),
+							),
+						),
+					),
+				)
+			);
+			self::assertStringNotContainsString( 'data-ran-booster-webhook-rotation-notice', $direct_result['html'], $mode . ' direct binding' );
+			self::assertStringNotContainsString( 'owner/repo', $direct_result['html'], $mode . ' direct binding' );
+
+			// Overview view projection also suppresses webhook_rotation_notice without CredentialAuthority::held().
+			$overview_result = $render_with_rotation( $file_mods_disabled, 'overview' );
+			self::assertNull( $overview_result['projection']['webhook_rotation_notice'], $mode . ' overview' );
+			self::assertStringNotContainsString( 'data-ran-booster-webhook-rotation-notice', $overview_result['html'], $mode . ' overview' );
+		}
+
+		// 2. Baseline: with CredentialAuthority::held() === true, the same pending rotation result renders the rotation notice and target repository.
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => true,
+			'activate_plugins' => true,
+		);
+		$authorized                               = $render_with_rotation( false, 'signing-secrets' );
+		self::assertIsArray( $authorized['projection']['webhook_rotation_notice'] );
+		self::assertStringContainsString( 'data-ran-booster-webhook-rotation-notice', $authorized['html'] );
+		self::assertStringContainsString( 'owner/repo', $authorized['html'] );
 	}
 
 	public function test_silent_catches_in_controllers_dashboard_and_presenter_emit_secret_free_exception_logs(): void {

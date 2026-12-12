@@ -564,7 +564,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 
 <div id="ran-booster-provider-profile-region" data-ran-booster-admin-mutation-region="provider-profiles">
 <?php settings_errors(); ?>
-<?php if ( isset( $webhook_rotation_notice ) ) { ?>
+<?php if ( $credential_authority_held && isset( $webhook_rotation_notice ) ) { ?>
 	<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-webhook-rotation-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">
 		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
 			<?php foreach ( $webhook_rotation_notice['sections'] as $rotation_section ) { ?>
@@ -657,12 +657,12 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 
 	<?php
 	$active_confirm_action = null;
-	if ( $is_repository_detail && is_object( $webhook_management ) && method_exists( $webhook_management, 'confirm_remove_action' ) ) {
+	if ( $credential_authority_held && $is_repository_detail && is_object( $webhook_management ) && method_exists( $webhook_management, 'confirm_remove_action' ) ) {
 		$confirm_repository_label = is_array( $selected_repository_row ) && is_string( $selected_repository_row['repository'] ?? null )
 			? $selected_repository_row['repository']
 			: '';
 		$active_confirm_action    = $webhook_management->confirm_remove_action( $provider['code'], $requested_repository_id, $confirm_repository_label, $provider_return_url );
-	} elseif ( isset( $provider_confirm_action ) && is_array( $provider_confirm_action ) ) {
+	} elseif ( $credential_authority_held && isset( $provider_confirm_action ) && is_array( $provider_confirm_action ) ) {
 		$active_confirm_action = $provider_confirm_action;
 	}
 	?>

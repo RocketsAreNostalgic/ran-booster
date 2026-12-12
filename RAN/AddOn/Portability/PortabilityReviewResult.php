@@ -1,4 +1,9 @@
 <?php
+/**
+ * Immutable review outcome and deterministic fingerprint contract for Portability candidates.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -64,6 +69,7 @@ final readonly class PortabilityReviewResult {
 			$json = json_encode(
 				array(
 					'domain'                 => 'ran-booster-portability-review',
+					// Immutable review hash-domain schema version; unchanged by API 5's additive report_failure().
 					'version'                => 4,
 					'candidate'              => $candidate->to_array(),
 					'provider_repository_id' => $provider_repository_id,

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Closed registration-time policy and factory-contract exception for repository providers.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -6,6 +11,7 @@ namespace RAN\RepositoryProvider;
 
 use RuntimeException;
 
+/** Raised when a repository provider violates registration-time policy or factory signature contracts. */
 final class InvalidProviderPolicy extends RuntimeException {
 
 	/** Exception code: the provider factory itself threw, as opposed to returning something unusable. */
@@ -52,7 +58,16 @@ final class InvalidProviderPolicy extends RuntimeException {
 	}
 
 	public static function invalid_provider_factory_signature(): self {
-		return new self( 'The provider factory does not implement the Provider API 13 registration signature.' );
+		$api_version = defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) && is_int( constant( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) )
+			? constant( 'RAN_BOOSTER_PROVIDER_API_VERSION' )
+			: ProviderRegistry::API_VERSION;
+
+		return new self(
+			sprintf(
+				'The provider factory does not implement the Provider API %d registration signature.',
+				(int) $api_version
+			)
+		);
 	}
 
 

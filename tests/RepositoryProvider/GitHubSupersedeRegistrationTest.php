@@ -378,6 +378,98 @@ PHP
 		}
 	}
 
+	/** @return iterable<string, array{string}> */
+	public static function forbidden_bundled_github_namespaces(): iterable {
+		yield 'canonical bundled namespace prefix' => array( 'RAN\\BoosterGitHubProvider\\ExternalFixture' );
+		yield 'mixed-case bundled namespace prefix' => array( 'ran\\boostergithubprovider\\MixedCaseFixture' );
+	}
+
+	#[DataProvider( 'forbidden_bundled_github_namespaces' )]
+	public function test_supersede_github_rejects_external_provider_in_bundled_github_namespace( string $provider_namespace ): void {
+		$provider                                  = $this->provider_in_namespace( $provider_namespace, 'ForbiddenGitHubProvider' );
+		$GLOBALS['ran_booster_supersede_provider'] = $provider;
+
+		$registry = $this->registry();
+		$registry->supersede_github( self::alpha()['valid'] );
+		$registry->seal();
+
+		self::assertSame( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, $registry->github_supplier() );
+		self::assertSame( array( 'alpha' ), $registry->github_claimants() );
+		$this->assert_unavailable( $registry );
+	}
+
+	public function test_bundled_github_factory_may_still_supply_bundled_github_namespace(): void {
+		$bundled     = $this->provider_in_namespace( 'RAN\\BoosterGitHubProvider\\BundledFixture', 'BundledGitHubProvider' );
+		$credentials = $this->createStub( ProviderCredentialStore::class );
+		$evidence    = $this->createStub( AuthenticatedWebhookDeliveryEvidenceReader::class );
+		$registry    = new ProviderRegistry(
+			credential_store_factory: static fn (): ProviderCredentialStore => $credentials,
+			delivery_evidence_reader_factory: static fn (): AuthenticatedWebhookDeliveryEvidenceReader => $evidence,
+			bundled_github_factory: static function ( ProviderCredentialStore $store, AuthenticatedWebhookDeliveryEvidenceReader $reader, ProviderRegistrationContext $context ) use ( $bundled ): RepositoryProvider {
+				unset( $store, $reader, $context );
+
+				return $bundled;
+			}
+		);
+
+		$registry->seal();
+
+		self::assertSame( ProviderRegistry::GITHUB_BUNDLED, $registry->github_supplier() );
+		self::assertSame( $bundled, $registry->get( 'gh' ) );
+	}
+
+	private function provider_in_namespace( string $provider_namespace, string $short_name ): RepositoryProvider {
+		$file = sys_get_temp_dir() . '/ran-gh-ns-guard-' . bin2hex( random_bytes( 6 ) ) . '.php';
+		$code = <<<PHP
+<?php
+declare(strict_types=1);
+namespace {$provider_namespace};
+use RAN\\RepositoryProvider\\ArchiveRequest;
+use RAN\\RepositoryProvider\\PreparedArchive;
+use RAN\\RepositoryProvider\\ProviderCode;
+use RAN\\RepositoryProvider\\ProviderDiagnosticRequest;
+use RAN\\RepositoryProvider\\ProviderDiagnostics;
+use RAN\\RepositoryProvider\\ProviderMetadata;
+use RAN\\RepositoryProvider\\RepositoryDescriptor;
+use RAN\\RepositoryProvider\\RepositoryLookupRequest;
+use RAN\\RepositoryProvider\\RepositoryProvider;
+final class {$short_name} implements RepositoryProvider {
+	public function get_metadata(): ProviderMetadata {
+		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
+	}
+	public function get_provider_diagnostics(): ProviderDiagnostics {
+		return new class() implements ProviderDiagnostics {
+			public function diagnose( ProviderDiagnosticRequest \$request ): array {
+				unset( \$request );
+				return array();
+			}
+		};
+	}
+	public function resolve_repository( RepositoryLookupRequest \$request ): RepositoryDescriptor {
+		unset( \$request );
+		throw new \\RuntimeException( 'Unused in registration test.' );
+	}
+	public function prepare_archive( ArchiveRequest \$request ): PreparedArchive {
+		unset( \$request );
+		throw new \\RuntimeException( 'Unused in registration test.' );
+	}
+}
+PHP;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated temporary fixture exercising runtime namespace guard.
+		file_put_contents( $file, $code );
+		try {
+			require_once $file;
+			$class_name = $provider_namespace . '\\' . $short_name;
+			$instance   = new $class_name();
+			self::assertInstanceOf( RepositoryProvider::class, $instance );
+
+			return $instance;
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated temporary namespace fixture.
+			unlink( $file );
+		}
+	}
+
 	private function assert_unavailable( ProviderRegistry $registry ): void {
 		self::assertSame( 0, $this->bundled_calls );
 		self::assertArrayNotHasKey( 'gh', $registry->metadata() );

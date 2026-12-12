@@ -1,18 +1,23 @@
 <?php
+/**
+ * External-plugin composition root for the prefixed GitHub provider fixture.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN_Booster_GitHubProviderExtensionFixture;
 
-use RAN\BoosterGitHubProvider\V1\GitHubProvider;
 use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidenceReader;
 use RAN\RepositoryProvider\ProviderCredentialStore;
 use RAN\RepositoryProvider\ProviderRegistrationContext;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryProvider;
+use RuntimeException;
 
 /**
- * External-plugin composition root for the released GitHub provider package.
+ * External-plugin composition root for the released GitHub provider package under its own namespace.
  */
 final class Plugin {
 	public static function boot(): void {
@@ -24,23 +29,34 @@ final class Plugin {
 			return;
 		}
 
-		// Loaded here rather than at plugin load: this prepended autoloader would otherwise
-		// serve this plugin's shared packages to Booster as it boots.
 		require_once dirname( __DIR__ ) . '/vendor/autoload.php';
 		$inner_registrar = require dirname( __DIR__ ) . '/vendor/ran/wp-release-updater/bootstrap.php';
 		$registrar       = new ReleaseUpdaterRegistrar( $inner_registrar );
+		$provider_class  = __NAMESPACE__ . '\\PrefixedGitHubProvider\\V1\\GitHubProvider';
 
 		$factory = static function (
 			ProviderCredentialStore $credentials,
 			AuthenticatedWebhookDeliveryEvidenceReader $delivery_evidence,
 			ProviderRegistrationContext $registration_context
-		) use ( $registrar ): RepositoryProvider {
-			return GitHubProvider::create(
+		) use (
+			$provider_class,
+			$registrar
+		): RepositoryProvider {
+			$create = array( $provider_class, 'create' );
+			if ( ! is_callable( $create ) ) {
+				throw new RuntimeException( 'Prefixed external GitHub provider could not be loaded.' );
+			}
+			$provider = $create(
 				$credentials,
 				$delivery_evidence,
 				$registrar,
 				static fn (): int => $registration_context->maximum_artifact_bytes()
 			);
+			if ( ! $provider instanceof RepositoryProvider ) {
+				throw new RuntimeException( 'Prefixed external GitHub provider returned an invalid instance.' );
+			}
+
+			return $provider;
 		};
 
 		$registry->supersede_github( $factory );

@@ -10,8 +10,10 @@ declare(strict_types=1);
 namespace RAN\Tests\Troubleshooting;
 
 use PHPUnit\Framework\TestCase;
+use RAN\AddOn\Portability\PortabilityFacade;
 use RAN\Admin\AdminAddOnRegistry;
 use RAN\Admin\AdminAddOnTab;
+use RAN\Admin\Interaction\AdminInteractionFacade;
 use RAN\Extension\ExtensionMetadata;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderDiagnosticRequest;
@@ -444,6 +446,22 @@ final class InstallationFactsTest extends TestCase {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the isolated fixture root.
 			rmdir( $root );
 		}
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_core_configuration_checks_api_markers_against_shared_constants(): void {
+		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', ProviderRegistry::API_VERSION );
+		define( 'RAN_BOOSTER_ADDON_API_VERSION', AdminAddOnRegistry::API_VERSION );
+		define( 'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION', AdminInteractionFacade::API_VERSION );
+		define( 'RAN_BOOSTER_PORTABILITY_API_VERSION', PortabilityFacade::API_VERSION + 1 );
+
+		$rows = ( new InstallationFacts( new ProviderRegistry() ) )->core_configuration();
+
+		self::assertSame( (string) ProviderRegistry::API_VERSION, $rows['RAN_BOOSTER_PROVIDER_API_VERSION'] );
+		self::assertSame( (string) AdminAddOnRegistry::API_VERSION, $rows['RAN_BOOSTER_ADDON_API_VERSION'] );
+		self::assertSame( (string) AdminInteractionFacade::API_VERSION, $rows['RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION'] );
+		self::assertSame( 'Invalid', $rows['RAN_BOOSTER_PORTABILITY_API_VERSION'] );
 	}
 
 	private function provider_with_extension( string $code, string $label, ?ExtensionMetadata $extension ): RepositoryProvider {

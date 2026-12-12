@@ -1,4 +1,9 @@
 <?php
+/**
+ * One-request add-on dashboard tab registry and per-listener WordPress hook isolation.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -12,6 +17,8 @@ use Throwable;
  * One-request registry for trusted add-on dashboard tabs.
  */
 final class AdminAddOnRegistry {
+
+	public const int API_VERSION = 17;
 
 	/** @var array<string, AdminAddOnTab> */
 	private array $tabs = array();
@@ -71,19 +78,21 @@ final class AdminAddOnRegistry {
 	}
 
 	/**
-	 * Run the native WordPress tab-registration hook inside a fail-closed boundary and always seal the registry.
+	 * Run the native WordPress tab-registration hook with per-listener isolation and always seal the registry.
 	 *
 	 * Per-tab validation errors (API version, duplicate key/slug, unapproved facade) fail closed in register()
-	 * without interrupting sibling add-ons. Uncaught listener Throwables are caught, logged with bounded metadata,
-	 * and leave already-registered tabs intact while preserving native WordPress do_action() dispatch semantics.
+	 * without interrupting sibling add-ons. Uncaught listener Throwables are caught per callback, logged with
+	 * bounded metadata, and allow subsequent healthy listeners to run while preserving native WordPress
+	 * do_action() dispatch semantics.
 	 */
 	public function dispatch_registration(): void {
 		try {
-			do_action( 'ran_booster_register_admin_tabs', $this );
-		} catch ( Throwable $failure ) {
-			BoosterLogger::log_exception(
+			self::dispatch_isolated_action(
+				'ran_booster_register_admin_tabs',
+				function (): void {
+					do_action( 'ran_booster_register_admin_tabs', $this );
+				},
 				'add-on tab registration listener failed',
-				$failure,
 				array(
 					'source' => 'admin',
 					'step'   => 'add_on_tab_registration',
@@ -92,6 +101,75 @@ final class AdminAddOnRegistry {
 			);
 		} finally {
 			$this->seal();
+		}
+	}
+
+	/**
+	 * Dispatch a WordPress action hook with per-listener Throwable isolation so one throwing
+	 * callback is logged without starving sibling or later-priority listeners.
+	 *
+	 * Wraps each registered WP_Hook callback around the native do_action() call so priority order,
+	 * accepted-argument counts, did_action(), doing_action(), and has_action() semantics stay intact,
+	 * then restores the original callbacks afterward.
+	 *
+	 * @param callable(): void      $dispatch    Invokes native do_action() for $hook_name.
+	 * @param array<string, string> $log_context Bounded static log context for listener failures.
+	 */
+	public static function dispatch_isolated_action(
+		string $hook_name,
+		callable $dispatch,
+		string $log_message,
+		array $log_context
+	): void {
+		global $wp_filter;
+
+		$hook    = is_array( $wp_filter ) ? ( $wp_filter[ $hook_name ] ?? null ) : null;
+		$wrapped = array();
+		if ( is_object( $hook ) && property_exists( $hook, 'callbacks' ) && is_array( $hook->callbacks ) ) {
+			foreach ( $hook->callbacks as $priority => $entries ) {
+				if ( ! is_array( $entries ) ) {
+					continue;
+				}
+				foreach ( $entries as $key => $entry ) {
+					if ( ! is_array( $entry ) || ! isset( $entry['function'] ) || ! is_callable( $entry['function'] ) ) {
+						continue;
+					}
+					$original = $entry['function'];
+					$wrapper  = static function ( mixed ...$args ) use ( $original, $log_message, $log_context ): mixed {
+						try {
+							return $original( ...$args );
+						} catch ( Throwable $failure ) {
+							BoosterLogger::log_exception( $log_message, $failure, $log_context );
+
+							return null;
+						}
+					};
+
+					$wrapped[ $priority ][ $key ]                     = array(
+						'original' => $original,
+						'wrapper'  => $wrapper,
+					);
+					$hook->callbacks[ $priority ][ $key ]['function'] = $wrapper;
+				}
+			}
+		}
+
+		try {
+			$dispatch();
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception( $log_message, $failure, $log_context );
+		} finally {
+			if ( is_object( $hook ) && property_exists( $hook, 'callbacks' ) && is_array( $hook->callbacks ) ) {
+				foreach ( $wrapped as $priority => $entries ) {
+					foreach ( $entries as $key => $pair ) {
+						if ( isset( $hook->callbacks[ $priority ][ $key ] )
+							&& is_array( $hook->callbacks[ $priority ][ $key ] )
+							&& ( $hook->callbacks[ $priority ][ $key ]['function'] ?? null ) === $pair['wrapper'] ) {
+							$hook->callbacks[ $priority ][ $key ]['function'] = $pair['original'];
+						}
+					}
+				}
+			}
 		}
 	}
 

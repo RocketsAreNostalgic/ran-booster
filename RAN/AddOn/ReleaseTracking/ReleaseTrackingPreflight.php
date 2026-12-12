@@ -76,6 +76,10 @@ final readonly class ReleaseTrackingPreflight {
 
 			|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $this->release_tag . $this->package_header_version . $this->release_identity )
 
+			|| ( '' !== $this->artifact_identity && 1 !== preg_match( '/\A[^\x00-\x1F\x7F]{1,191}\z/D', $this->artifact_identity ) )
+
+			|| ( '' !== $this->artifact_sha256 && 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $this->artifact_sha256 ) )
+
 			|| ( '' !== $this->release_url && ! $this->valid_release_url( $this->release_url ) ) ) {
 			throw new InvalidArgumentException( 'Release tracking preflight is invalid.' );
 		}

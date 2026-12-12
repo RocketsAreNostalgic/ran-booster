@@ -22,6 +22,7 @@ use RAN\RepositoryProvider\Admin\ProviderNavigationOrderer;
  * seal() so conflicting claimants invoke zero factories and receive zero credential stores.
  */
 final class ProviderRegistry {
+	public const int API_VERSION                  = 15;
 	public const string GITHUB_BUNDLED            = 'bundled';
 	public const string GITHUB_SUPERSEDE_FAILED   = 'supersede_failed';
 	public const string GITHUB_SUPERSEDE_CONFLICT = 'supersede_conflict';
@@ -178,6 +179,12 @@ final class ProviderRegistry {
 
 			if ( ! $provider instanceof RepositoryProvider ) {
 				throw InvalidProviderPolicy::invalid_provider_factory();
+			}
+
+			if ( $this->github_registering
+				&& self::GITHUB_BUNDLED !== $this->github_supplier
+				&& self::uses_bundled_github_namespace( $provider::class ) ) {
+				throw InvalidProviderPolicy::mismatched_factory_provider();
 			}
 
 			$metadata = $this->read_metadata( $provider );
@@ -649,6 +656,10 @@ final class ProviderRegistry {
 
 	private function normalize_code( ProviderCode|string $code ): ProviderCode {
 		return $code instanceof ProviderCode ? $code : ProviderCode::parse( $code );
+	}
+
+	private static function uses_bundled_github_namespace( string $class_name ): bool {
+		return str_starts_with( strtolower( ltrim( $class_name, '\\' ) ), 'ran\\boostergithubprovider\\' );
 	}
 
 	private function read_metadata( RepositoryProvider $provider ): ProviderMetadata {

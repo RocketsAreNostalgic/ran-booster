@@ -1,4 +1,9 @@
 <?php
+/**
+ * Public Portability facade contract published to trusted migration add-ons.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -63,6 +68,7 @@ abstract class PortabilityFacade {
 			$json = json_encode(
 				array(
 					'domain'    => 'ran-booster-portability-candidate',
+					// Immutable candidate hash-domain schema version; unchanged by API 5's additive report_failure().
 					'version'   => 4,
 					'candidate' => $candidate->to_array(),
 				),

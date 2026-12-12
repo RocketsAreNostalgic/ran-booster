@@ -272,7 +272,9 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 			$provider->expects( self::never() )->method( 'prepare_archive' );
 		}
 		$provider->method( 'get_webhook_policy' )->willReturn( new InertWebhookPolicy( ProviderCode::parse( 'gh' ), array( 'x-fixture-signature' ) ) );
-		$provider->method( 'normalize_webhook' )->willReturn( WebhookEnvelope::events( new PushEvent( ProviderCode::parse( 'gh' ), 'owner/example', 'R_example', $ref, str_repeat( 'a', 40 ), 'delivery-840' ) ) );
+		$provider->method( 'normalize_webhook' )->willReturnCallback(
+			static fn (): WebhookEnvelope => WebhookEnvelope::events( new PushEvent( ProviderCode::parse( 'gh' ), 'owner/example', 'R_example', $ref, str_repeat( 'a', 40 ), 'delivery-840' ) )
+		);
 		self::assertInstanceOf( RepositoryProvider::class, $provider );
 		self::assertInstanceOf( WebhookNormalizer::class, $provider );
 		$this->registry = new ProviderRegistry( array( $provider ) );

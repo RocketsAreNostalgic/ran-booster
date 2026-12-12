@@ -51,9 +51,15 @@ $ran_booster_read_json   = static function ( string $path ): array {
 $ran_booster_source_root = dirname( __DIR__, 2 );
 $ran_booster_project     = $ran_booster_read_json( $ran_booster_source_root . '/composer.json' );
 $ran_booster_lockfile    = $ran_booster_read_json( $ran_booster_source_root . '/composer.lock' );
-$ran_booster_versions    = new RAN\RepositoryProvider\InstalledPackageVersion();
+$ran_booster_packaged    = $ran_booster_read_json( WP_PLUGIN_DIR . '/ran-booster/ran-booster-packages.json' );
+if ( 'ran-booster-built-with' !== ( $ran_booster_packaged['schema'] ?? null )
+	|| 1 !== ( $ran_booster_packaged['schema_version'] ?? null )
+	|| ! is_array( $ran_booster_packaged['packages'] ?? null ) ) {
+	throw new RuntimeException( 'Installed runtime package manifest is invalid.' );
+}
 foreach ( $ran_booster_lockfile['packages'] as $ran_booster_dependency ) {
-	if ( $ran_booster_dependency['version'] !== $ran_booster_versions->for_package( $ran_booster_dependency['name'] ) ) {
+	$ran_booster_packaged_version = $ran_booster_packaged['packages'][ $ran_booster_dependency['name'] ] ?? null;
+	if ( ! is_string( $ran_booster_packaged_version ) || ! hash_equals( $ran_booster_dependency['version'], $ran_booster_packaged_version ) ) {
 		throw new RuntimeException( 'Installed runtime package version differs from the release lock.' );
 	}
 }

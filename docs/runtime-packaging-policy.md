@@ -10,7 +10,7 @@ Booster's release archive deliberately ships only a bounded subset of its produc
 
 `release-files.txt` owns only committed Core files plus two generated files: the `ran-booster-release.json` marker and `ran-booster-packages.json`. Vendor/package surfaces are intentionally absent from that file because they are owned by the runtime packaging policy.
 
-`ran-booster-packages.json` records the exact locked version of every bundled runtime package (schema `ran-booster-built-with`, version 1), written by `scripts/build-release.sh` from the same `composer.lock` records the build already validates and checked by `scripts/verify-release.sh`. A release archive ships no Composer metadata, so the Installation screen and the support report read the bundled GitHub provider's version from this file; a development checkout reads Composer's own metadata instead. A release built before this file existed has no record, so those screens show Unknown for it. The version is never inferred from Core's version or the network.
+`ran-booster-packages.json` records the exact locked version of every bundled runtime package (schema `ran-booster-built-with`, version 1), written by `scripts/build-release.sh` from the same `composer.lock` records the build already validates and checked by `scripts/verify-release.sh` and installed-archive verification. Runtime component versions displayed on the Installation screen come from plugin headers or each extension's declared `ExtensionMetadata::$version`, never inferred from Core's version or the network.
 
 ## Consumers
 

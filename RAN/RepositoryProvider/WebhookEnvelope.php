@@ -1,4 +1,9 @@
 <?php
+/**
+ * Normalized inbound webhook outcome value object returned by a provider WebhookNormalizer.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -25,15 +30,53 @@ final readonly class WebhookEnvelope {
 	) {
 	}
 
-	/** Create a probe outcome carrying any repository ID and locator named by the provider's ping payload. */
+	/**
+	 * Create a probe outcome carrying any bounded repository ID and locator named by the provider's ping payload.
+	 *
+	 * @throws InvalidArgumentException When a supplied probe repository ID or locator exceeds byte bounds or contains control characters.
+	 */
 	public static function probe( ?string $repository_id = null, ?string $repository = null ): self {
+		$normalized_id         = self::normalize_probe_repository_id( $repository_id );
+		$normalized_repository = self::normalize_probe_repository( $repository );
+
 		return new self(
 			self::PROBE,
 			array(),
 			null,
-			null === $repository_id || '' === trim( $repository_id ) ? null : $repository_id,
-			null === $repository || '' === trim( $repository ) ? null : $repository
+			$normalized_id,
+			$normalized_repository
 		);
+	}
+
+	private static function normalize_probe_repository_id( ?string $repository_id ): ?string {
+		if ( null === $repository_id ) {
+			return null;
+		}
+		if ( strlen( $repository_id ) > 191 || 1 === preg_match( '/[\x00-\x08\x0A-\x1F\x7F]/', $repository_id ) ) {
+			throw new InvalidArgumentException( 'The webhook probe repository identity is invalid.' );
+		}
+		if ( '' === trim( $repository_id ) ) {
+			return null;
+		}
+		if ( 1 === preg_match( '/[\x00-\x1F\x7F]/', $repository_id ) ) {
+			throw new InvalidArgumentException( 'The webhook probe repository identity is invalid.' );
+		}
+
+		return $repository_id;
+	}
+
+	private static function normalize_probe_repository( ?string $repository ): ?string {
+		if ( null === $repository ) {
+			return null;
+		}
+		if ( strlen( $repository ) > 512 || 1 === preg_match( '/[\x00-\x08\x0A-\x1F\x7F]/', $repository ) ) {
+			throw new InvalidArgumentException( 'The webhook probe repository locator is invalid.' );
+		}
+		if ( '' === trim( $repository ) ) {
+			return null;
+		}
+
+		return RepositoryLocator::require_valid( $repository );
 	}
 
 	public static function ignored( ?string $reason = null ): self {

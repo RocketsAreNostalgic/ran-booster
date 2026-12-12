@@ -33,13 +33,31 @@ for package in booster-github-provider wp-release-updater updater-support; do
 	[[ -d "$booster_vendor/$package" && ! -L "$booster_vendor/$package" ]] || fail "The installed archive lacks $package."
 	cp -R "$booster_vendor/$package" "$extension/vendor/ran/$package"
 done
+# Prefix the fixture's bundled provider and support namespaces just as an external replacement plugin does at build time.
+"$php_bin" -r '
+	foreach ( array_slice( $argv, 1 ) as $dir ) {
+		$it = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $dir, FilesystemIterator::SKIP_DOTS ) );
+		foreach ( $it as $item ) {
+			if ( ! $item->isFile() || "php" !== $item->getExtension() ) {
+				continue;
+			}
+			$src = file_get_contents( $item->getPathname() );
+			$out = str_replace(
+				array( "RAN\\BoosterGitHubProvider\\V1", "RAN\\UpdaterSupport\\V1" ),
+				array( "RAN_Booster_GitHubProviderExtensionFixture\\PrefixedGitHubProvider\\V1", "RAN_Booster_GitHubProviderExtensionFixture\\PrefixedUpdaterSupport\\V1" ),
+				$src
+			);
+			file_put_contents( $item->getPathname(), $out );
+		}
+	}
+' "$extension/vendor/ran/booster-github-provider/src" "$extension/vendor/ran/updater-support/src"
 cat > "$extension/vendor/autoload.php" <<'PHP'
 <?php
 declare(strict_types=1);
 
 $prefixes = array(
-	'RAN\\BoosterGitHubProvider\\V1\\' => __DIR__ . '/ran/booster-github-provider/src/',
-	'RAN\\UpdaterSupport\\V1\\' => __DIR__ . '/ran/updater-support/src/',
+	'RAN_Booster_GitHubProviderExtensionFixture\\PrefixedGitHubProvider\\V1\\' => __DIR__ . '/ran/booster-github-provider/src/',
+	'RAN_Booster_GitHubProviderExtensionFixture\\PrefixedUpdaterSupport\\V1\\' => __DIR__ . '/ran/updater-support/src/',
 );
 
 spl_autoload_register(
@@ -54,9 +72,7 @@ spl_autoload_register(
 			}
 			return;
 		}
-	},
-	true,
-	true
+	}
 );
 PHP
 mkdir "$claimant"

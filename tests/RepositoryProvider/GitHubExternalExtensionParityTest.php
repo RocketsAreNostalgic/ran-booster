@@ -7,6 +7,7 @@ namespace RAN\Tests\RepositoryProvider;
 // Native temporary-plugin materialization proves a physically separate extension layout.
 
 require_once __DIR__ . '/Support/RepositoryResolverWordPressFunctions.php';
+require_once __DIR__ . '/Support/PrefixedGitHubExtensionWordPressFunctions.php';
 require_once __DIR__ . '/AuthenticatedPreparedArchiveWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Admin/Interaction/AdminInteractionWordPressFunctions.php';
 require_once __DIR__ . '/GitHubExternalExtensionWordPressFunctions.php';
@@ -68,7 +69,11 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 			self::assertSame( basename( $extension ), $registry->github_supplier() );
 			self::assertSame( array( 'fixture-provider', 'gh' ), array_keys( $registry->all() ) );
 			$provider = $registry->get( 'gh' );
-			self::assertInstanceOf( GitHubProvider::class, $provider );
+			self::assertSame(
+				'RAN_Booster_GitHubProviderExtensionFixture\\PrefixedGitHubProvider\\V1\\GitHubProvider',
+				$provider::class
+			);
+			self::assertNotInstanceOf( GitHubProvider::class, $provider );
 
 			$source = ( new \ReflectionClass( $provider ) )->getFileName();
 			self::assertIsString( $source );
@@ -164,8 +169,9 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 		self::assertStringContainsString( 'supersede_github( $factory )', $plugin );
 		self::assertStringNotContainsString( 'class_exists( ProviderRegistrationContext::class )', $plugin );
 		self::assertStringContainsString( 'ProviderRegistrationContext $registration_context', $plugin );
+		self::assertStringNotContainsString( 'RAN\\BoosterGitHubProvider\\', $plugin );
 		self::assertMatchesRegularExpression(
-			'/\$factory = static function \([\s\S]*?ProviderCredentialStore \$credentials,[\s\S]*?AuthenticatedWebhookDeliveryEvidenceReader \$delivery_evidence,[\s\S]*?ProviderRegistrationContext \$registration_context[\s\S]*?\): RepositoryProvider \{[\s\S]*?GitHubProvider::create\([\s\S]*?\$registrar,[\s\S]*?maximum_artifact_bytes\(\)[\s\S]*?\);[\s\S]*?\};/',
+			'/\$factory = static function \([\s\S]*?ProviderCredentialStore \$credentials,[\s\S]*?AuthenticatedWebhookDeliveryEvidenceReader \$delivery_evidence,[\s\S]*?ProviderRegistrationContext \$registration_context[\s\S]*?\): RepositoryProvider \{[\s\S]*?\$provider_class[\s\S]*?\$registrar,[\s\S]*?maximum_artifact_bytes\(\)[\s\S]*?\);[\s\S]*?\};/',
 			$plugin
 		);
 		self::assertStringNotContainsString( 'CoreContainer', $plugin );
@@ -242,7 +248,7 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 
 	private function prove_external_release_limit( object $provider, string $extension ): void {
 		self::assertInstanceOf( RepositoryReleaseCandidateListing::class, $provider );
-		$registrar = ( new \ReflectionProperty( GitHubProvider::class, 'registrar' ) )->getValue( $provider );
+		$registrar = ( new \ReflectionProperty( $provider::class, 'registrar' ) )->getValue( $provider );
 		self::assertInstanceOf( ReleaseUpdaterRegistrar::class, $registrar );
 		self::assertSame(
 			$extension . '/vendor/ran/wp-release-updater/bootstrap.php',
@@ -355,14 +361,16 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 				$root . '/vendor/ran/' . $package
 			);
 		}
+		$this->prefix_vendor_namespaces( $root . '/vendor/ran/booster-github-provider/src' );
+		$this->prefix_vendor_namespaces( $root . '/vendor/ran/updater-support/src' );
 
 		$autoload = <<<'PHP'
 <?php
 declare(strict_types=1);
 
 $prefixes = array(
-	'RAN\\BoosterGitHubProvider\\V1\\' => __DIR__ . '/ran/booster-github-provider/src/',
-	'RAN\\UpdaterSupport\\V1\\' => __DIR__ . '/ran/updater-support/src/',
+	'RAN_Booster_GitHubProviderExtensionFixture\\PrefixedGitHubProvider\\V1\\' => __DIR__ . '/ran/booster-github-provider/src/',
+	'RAN_Booster_GitHubProviderExtensionFixture\\PrefixedUpdaterSupport\\V1\\' => __DIR__ . '/ran/updater-support/src/',
 );
 
 spl_autoload_register(
@@ -377,15 +385,40 @@ spl_autoload_register(
 			}
 			return;
 		}
-	},
-	true,
-	true
+	}
 );
 PHP;
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write only the local test-owned fixture bytes exercised by this contract.
 		self::assertNotFalse( file_put_contents( $root . '/vendor/autoload.php', $autoload ) );
 
 		return $root;
+	}
+
+	private function prefix_vendor_namespaces( string $directory ): void {
+		$iterator = new \RecursiveIteratorIterator(
+			new \RecursiveDirectoryIterator( $directory, \FilesystemIterator::SKIP_DOTS )
+		);
+		foreach ( $iterator as $item ) {
+			if ( ! $item->isFile() || 'php' !== $item->getExtension() ) {
+				continue;
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Rewrite only copied test-owned temporary vendor files to simulate build-time prefixing.
+			$source = file_get_contents( $item->getPathname() );
+			self::assertIsString( $source );
+			$prefixed = str_replace(
+				array(
+					'RAN\\BoosterGitHubProvider\\V1',
+					'RAN\\UpdaterSupport\\V1',
+				),
+				array(
+					'RAN_Booster_GitHubProviderExtensionFixture\\PrefixedGitHubProvider\\V1',
+					'RAN_Booster_GitHubProviderExtensionFixture\\PrefixedUpdaterSupport\\V1',
+				),
+				$source
+			);
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write only the prefixed test-owned temporary vendor file.
+			self::assertNotFalse( file_put_contents( $item->getPathname(), $prefixed ) );
+		}
 	}
 
 	private function copy_tree( string $source, string $destination ): void {

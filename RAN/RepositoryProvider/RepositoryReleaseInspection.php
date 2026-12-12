@@ -1,4 +1,9 @@
 <?php
+/**
+ * Path-free evidence value object returned after inspecting one exact release archive.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -9,6 +14,7 @@ use InvalidArgumentException;
 
 /** Path-free evidence from inspection of one exact release archive. */
 final readonly class RepositoryReleaseInspection {
+	/** @throws InvalidArgumentException When any release, package, or artifact field violates contract bounds. */
 	public function __construct(
 		public string $provider_release_id,
 		public string $tag,
@@ -28,7 +34,9 @@ final readonly class RepositoryReleaseInspection {
 			|| ! $this->bounded_opaque_value( $provider_commit_id, 191 )
 			|| ! PackageDirectory::is_valid_name( $package_root )
 			|| 1 !== preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.(?:php|css)\z/D', $main_file )
-			|| ! $this->bounded_opaque_value( $fingerprint, 191 ) ) {
+			|| ! $this->bounded_opaque_value( $fingerprint, 191 )
+			|| ( '' !== $artifact_identity && ! $this->bounded_opaque_value( $artifact_identity, 191 ) )
+			|| ( '' !== $artifact_sha256 && 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $artifact_sha256 ) ) ) {
 			throw new InvalidArgumentException( 'The repository release inspection is invalid.' );
 		}
 	}

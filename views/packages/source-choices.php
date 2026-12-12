@@ -56,7 +56,6 @@ $branch_committed_note   = __( 'Installs the files as committed. Booster runs no
 			$source_url              = wp_make_link_relative( add_query_arg( array_map( 'rawurlencode', $package_return_args ?? array() ), $source_choice['url'] ) );
 			$disabled_explanation    = 'edit' === $source_choice_mode && $is_choice_disabled ? (string) $source_choice['description'] : '';
 			$has_branch_meta         = 'create' === $source_choice_mode && 'branch' === $source_key;
-			$described_by            = $has_branch_meta ? $description_id . ' ' . $meta_id : $description_id;
 			$show_selected_pill      = 'create' === $source_choice_mode && $is_selected;
 			$source_description_html = 'branch' === $source_key && $source_repository_found && '' !== $source_branch_name
 				? wp_kses(
@@ -77,7 +76,7 @@ $branch_committed_note   = __( 'Installs the files as committed. Booster runs no
 			<?php } elseif ( $is_current_view ) { ?>
 				<span id="<?php echo esc_attr( $tab_id ); ?>" aria-current="page" tabindex="-1" class="<?php echo esc_attr( $classes ); ?>" data-ran-booster-source-choice="<?php echo esc_attr( $source_key ); ?>">
 			<?php } else { ?>
-				<button id="<?php echo esc_attr( $tab_id ); ?>" aria-pressed="<?php echo $is_selected ? 'true' : 'false'; ?>" aria-labelledby="<?php echo esc_attr( $tab_id . '-heading' ); ?>"<?php echo 'create' === $source_choice_mode ? ' aria-describedby="' . esc_attr( $described_by ) . '"' : ''; ?><?php echo $is_choice_disabled ? ' aria-disabled="true"' : ''; ?><?php echo '' !== $disabled_explanation ? ' title="' . esc_attr( $disabled_explanation ) . '"' : ''; ?> type="button" class="<?php echo esc_attr( $classes ); ?>" data-ran-booster-source-choice="<?php echo esc_attr( $source_key ); ?>" data-ran-booster-source-hydratable="<?php echo $source_choice['client_hydratable'] ? '1' : '0'; ?>">
+				<button id="<?php echo esc_attr( $tab_id ); ?>" aria-pressed="<?php echo $is_selected ? 'true' : 'false'; ?>"<?php echo $is_choice_disabled ? ' aria-disabled="true"' : ''; ?><?php echo '' !== $disabled_explanation ? ' title="' . esc_attr( $disabled_explanation ) . '"' : ''; ?> type="button" class="<?php echo esc_attr( $classes ); ?>" data-ran-booster-source-choice="<?php echo esc_attr( $source_key ); ?>" data-ran-booster-source-hydratable="<?php echo $source_choice['client_hydratable'] ? '1' : '0'; ?>">
 			<?php } ?>
 				<?php if ( 'create' === $source_choice_mode ) { ?>
 					<span class="ran-booster-source-choice__radio" aria-hidden="true"></span>

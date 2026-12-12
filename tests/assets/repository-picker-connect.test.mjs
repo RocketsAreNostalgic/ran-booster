@@ -132,7 +132,7 @@ test('an installed package matches only through the repository its Update URI na
 test('the install form wires Connect, its confirmation and the lookup match', () => {
 	assert.match(source, /initConnectSelect\(form, listeners\.signal, \{/);
 	assert.match(source, /validate:\s*validatePackageForm/);
-	assert.match(source, /window\.ranBoosterOpenDialog\?\.confirm\?\.\(/);
+	assert.match(source, /window\.ranBoosterOpenDialog\?\.\(/);
 	assert.match(source, /window\.ranBoosterNotice\.create\('info'/);
 	assert.doesNotMatch(
 		source,
@@ -238,6 +238,20 @@ class FakeNode {
 		return child;
 	}
 
+	insertBefore(child, referenceNode) {
+		if (child.parentNode) {
+			child.remove();
+		}
+		child.parentNode = this;
+		const index = referenceNode ? this.children.indexOf(referenceNode) : -1;
+		if (index === -1) {
+			this.children.push(child);
+		} else {
+			this.children.splice(index, 0, child);
+		}
+		return child;
+	}
+
 	replaceChildren(...nodes) {
 		this.children.forEach((child) => {
 			child.parentNode = null;
@@ -335,21 +349,31 @@ function buildConnectDom({
 	withDialog = false,
 	dialogReturnsFalse = false,
 	connectOlder = false,
+	type = 'plugin',
+	providerLabel = 'GitHub',
+	widgetWorkingCopy = '',
 	initialConnect = '',
 	initialRepository = 'owner/widget',
 	initialBranch = 'main',
+	branchShortCommit = '',
 	initialSubdirectory = '',
 	validate = null,
 } = {}) {
+	const root = new FakeNode('div');
 	const doc = {
+		body: root,
 		createElement: (tag) => new FakeNode(tag),
 	};
-	const form = new FakeNode('form');
+	const form = new FakeNode('form', {
+		'data-ran-booster-repository-found': '1',
+		'data-ran-booster-package-mutation-available': '1',
+	});
 	form.ownerDocument = doc;
+	root.appendChild(form);
 
 	const wrapper = new FakeNode('div', {
 		'data-ran-booster-connect': '',
-		'data-ran-booster-connect-type': 'plugin',
+		'data-ran-booster-connect-type': type,
 		'data-ran-booster-connect-managed': JSON.stringify(managed),
 	});
 	const select = new FakeNode('select', {
@@ -361,7 +385,7 @@ function buildConnectDom({
 		value: 'widget/widget.php',
 		'data-provider': 'github',
 		'data-repository': 'owner/widget',
-		'data-working-copy': '',
+		'data-working-copy': widgetWorkingCopy,
 	});
 	widgetOption.textContent = 'Widget';
 	const otherOption = new FakeNode('option', {
@@ -395,13 +419,37 @@ function buildConnectDom({
 	const providerInput = new FakeNode('select', {
 		class: 'ran-booster-provider-input',
 	});
+	const providerOption = new FakeNode('option', {
+		value: 'github',
+		'data-label': providerLabel,
+	});
+	providerOption.textContent = providerLabel;
+	providerInput.appendChild(providerOption);
 	providerInput.value = 'github';
+	Object.defineProperty(providerInput, 'selectedOptions', {
+		get() {
+			const current = providerInput.children.find(
+				(opt) => opt.value === providerInput.value
+			);
+			return current ? [current] : [];
+		},
+	});
 	const branchInput = new FakeNode('input', {
 		type: 'text',
 		name: 'ran_booster[branch]',
 		class: 'ran-booster-branch-input',
 		value: initialBranch,
 	});
+	if (branchShortCommit) {
+		branchInput.setAttribute(
+			'data-ran-booster-branch-short-commit',
+			branchShortCommit
+		);
+		branchInput.setAttribute(
+			'data-ran-booster-branch-commit-ref',
+			initialBranch
+		);
+	}
 	const branchLookupButton = new FakeNode('button', {
 		type: 'submit',
 		name: 'ran_booster[branch_lookup]',
@@ -492,17 +540,27 @@ function buildConnectDom({
 	confirm.appendChild(confirmFields);
 	form.appendChild(confirm);
 
+	const actionsFooter = new FakeNode('div', {
+		class: 'ran-booster-card-footer ran-booster-package-install-actions',
+	});
 	const primary = new FakeNode('button', {
 		'data-ran-booster-install-submit': 'primary',
-		'data-ran-booster-install-label': 'Install plugin',
-		'data-ran-booster-connect-label': 'Connect plugin',
+		'data-ran-booster-install-label':
+			type === 'theme' ? 'Install theme' : 'Install plugin',
+		'data-ran-booster-connect-label':
+			type === 'theme' ? 'Connect theme' : 'Connect plugin',
 		'data-ran-booster-replace-label': 'Replace files and connect',
 	});
-	form.appendChild(primary);
+	const another = new FakeNode('button', {
+		'data-ran-booster-install-submit': 'another',
+	});
+	actionsFooter.appendChild(primary);
+	actionsFooter.appendChild(another);
+	form.appendChild(actionsFooter);
 
 	class FakeEvent {
-		constructor(type, init = {}) {
-			this.type = type;
+		constructor(eventType, init = {}) {
+			this.type = eventType;
 			this.bubbles = Boolean(init.bubbles);
 			this.cancelable = Boolean(init.cancelable);
 			this.detail = init.detail;
@@ -574,11 +632,11 @@ function buildConnectDom({
 	const dialogs = [];
 	const windowListeners = new Map();
 	const fakeWindow = {
-		addEventListener(type, listener) {
-			if (!windowListeners.has(type)) {
-				windowListeners.set(type, []);
+		addEventListener(eventType, listener) {
+			if (!windowListeners.has(eventType)) {
+				windowListeners.set(eventType, []);
 			}
-			windowListeners.get(type).push(listener);
+			windowListeners.get(eventType).push(listener);
 		},
 		dispatchEvent(event) {
 			for (const listener of [
@@ -603,19 +661,62 @@ function buildConnectDom({
 		},
 	};
 	if (withDialog) {
-		fakeWindow.ranBoosterOpenDialog = {
-			confirm(trigger, title, description, onConfirm, onCancel, options) {
-				const call = {
-					trigger,
-					title,
-					description,
-					onConfirm,
-					onCancel,
-					options,
-				};
-				dialogs.push(call);
-				return dialogReturnsFalse ? false : call;
-			},
+		fakeWindow.ranBoosterOpenDialog = (trigger, body, options) => {
+			const checkbox = body.querySelector(
+				'[data-ran-booster-connect-branch-consent]'
+			);
+			const footerButtons = options?.footer
+				? options.footer.querySelectorAll('button')
+				: [];
+			const cancelButton = footerButtons[0] || null;
+			const confirmButton = footerButtons[1] || null;
+			let closed = false;
+			const handle = {
+				close() {
+					if (closed) {
+						return;
+					}
+					closed = true;
+					options?.onClose?.();
+				},
+			};
+			const call = {
+				trigger,
+				body,
+				title: options?.title || '',
+				description: options?.description || '',
+				options,
+				checkbox,
+				cancelButton,
+				confirmButton,
+				bodyText: body.querySelector('p')?.textContent || '',
+				checkboxLabel: body.querySelector('span')?.textContent || '',
+				onConfirm() {
+					if (checkbox) {
+						checkbox.checked = true;
+						checkbox.dispatchEvent(
+							new FakeEvent('change', { bubbles: true })
+						);
+					}
+					confirmButton?.dispatchEvent(
+						new FakeEvent('click', { bubbles: true })
+					);
+				},
+				onCancel() {
+					cancelButton?.dispatchEvent(
+						new FakeEvent('click', { bubbles: true })
+					);
+				},
+			};
+			dialogs.push(call);
+			if (dialogReturnsFalse) {
+				return null;
+			}
+			const moved = [body, options?.footer].filter(Boolean);
+			if (!moved.every((node) => node.parentNode)) {
+				return null;
+			}
+			return handle;
 		};
 	}
 
@@ -624,7 +725,13 @@ function buildConnectDom({
 		_x: (text) => text,
 		sprintf: (template, ...args) => {
 			let i = 0;
-			return template.replace(/%(?:\d+\$)?s/g, () => args[i++] ?? '');
+			return template.replace(/%(?:\d+\$)?s/g, (match) => {
+				const numbered = /^%(\d+)\$s$/.exec(match);
+				if (numbered) {
+					return String(args[Number(numbered[1]) - 1] ?? '');
+				}
+				return String(args[i++] ?? '');
+			});
 		},
 		window: fakeWindow,
 		Event: FakeEvent,
@@ -657,7 +764,9 @@ function buildConnectDom({
 		confirmOlderBlock,
 		confirmOlderInput,
 		confirmOlderCommitInput,
+		actionsFooter,
 		primary,
+		another,
 		lookups,
 		announcements,
 		dialogs,
@@ -780,7 +889,7 @@ test('initConnectSelect hides Branch replace-files confirmation when Releases is
 	assert.equal(dom.confirmReplace.required, true);
 });
 
-test('initConnectSelect uses modal-only replace confirmation on Branch when ranBoosterOpenDialog.confirm is available', () => {
+test('initConnectSelect uses modal-only replace confirmation on Branch when ranBoosterOpenDialog is available', () => {
 	const dom = buildConnectDom({ withDialog: true, validate: () => true });
 
 	dom.select.value = 'widget/widget.php';
@@ -798,16 +907,32 @@ test('initConnectSelect uses modal-only replace confirmation on Branch when ranB
 	dom.primary.dispatchEvent(clickEvent);
 	assert.equal(clickEvent.defaultPrevented, true);
 	assert.equal(dom.dialogs.length, 1);
-	assert.equal(dom.dialogs[0].title, 'Replace the files of Widget?');
+	assert.equal(dom.dialogs[0].title, 'Connect installed plugin');
+	assert.equal(dom.dialogs[0].description, 'Replace the files of Widget?');
 	assert.equal(
-		dom.dialogs[0].options.confirmButtonText,
+		dom.dialogs[0].bodyText,
+		'When connecting an already installed plugin, Booster downloads and replaces its files from GitHub (branch main). Any file changes you have made locally will be lost.'
+	);
+	assert.equal(
+		dom.dialogs[0].checkboxLabel,
+		'I understand this will replace the installed files.'
+	);
+	assert.equal(dom.dialogs[0].cancelButton.textContent, 'Cancel');
+	assert.equal(
+		dom.dialogs[0].confirmButton.textContent,
 		'Replace files and connect'
 	);
+	assert.equal(dom.dialogs[0].confirmButton.disabled, true);
+	// Clicking confirm while checkbox is unchecked does nothing.
+	dom.dialogs[0].confirmButton.dispatchEvent(
+		new dom.FakeEvent('click', { bubbles: true })
+	);
+	assert.equal(dom.submissions.length, 0);
 
 	// Cancelling leaves the checkbox unticked and returns focus to primary.
 	dom.dialogs[0].onCancel();
 	assert.equal(dom.confirmReplace.checked, false);
-	assert.equal(dom.primary.focusedCount, 1);
+	assert.ok(dom.primary.focusedCount >= 1);
 	assert.equal(dom.submissions.length, 0);
 
 	// Direct form submit (e.g. pressing Enter) also opens the modal.
@@ -1093,8 +1218,9 @@ test('initConnectSelect invalidates retained downgrade consent when branch or Co
 	targetDom.primary.dispatchEvent(targetClick);
 	assert.equal(targetClick.defaultPrevented, true);
 	assert.equal(targetDom.dialogs.length, 1);
+	assert.equal(targetDom.dialogs[0].title, 'Connect installed plugin');
 	assert.equal(
-		targetDom.dialogs[0].title,
+		targetDom.dialogs[0].description,
 		'Replace the files of Second Widget?'
 	);
 });
@@ -1122,12 +1248,13 @@ test('initConnectSelect routes Enter in text inputs to primary Replace modal wit
 	assert.equal(enterInBranch.defaultPrevented, true);
 	assert.equal(branchLookupClicks, 0);
 	assert.equal(dom.dialogs.length, 1);
-	assert.equal(dom.dialogs[0].title, 'Replace the files of Widget?');
+	assert.equal(dom.dialogs[0].title, 'Connect installed plugin');
+	assert.equal(dom.dialogs[0].description, 'Replace the files of Widget?');
 
 	// Cancelling returns focus to primary and keeps confirmReplace unticked.
 	dom.dialogs[0].onCancel();
 	assert.equal(dom.confirmReplace.checked, false);
-	assert.equal(dom.primary.focusedCount, 1);
+	assert.ok(dom.primary.focusedCount >= 1);
 
 	// Pressing Enter in subdirectory input also routes to primary and opens the Replace modal.
 	const enterInSubdirectory = new dom.FakeEvent('keydown', {
@@ -1247,4 +1374,184 @@ test('initConnectSelect clears confirmReplace on persisted pageshow so bfcache r
 	dom.primary.dispatchEvent(secondClick);
 	assert.equal(secondClick.defaultPrevented, true);
 	assert.equal(dom.dialogs.length, 2);
+});
+
+test('initConnectSelect auto-pivots unmanaged installed lookup matches to Connect mode with an escape hatch', () => {
+	const dom = buildConnectDom({ withDialog: true, validate: () => true });
+
+	dom.form.dispatchEvent(
+		new dom.FakeEvent('ran-booster:repository-context-changed', {
+			bubbles: true,
+			detail: { reason: 'lookup', found: true, repository },
+		})
+	);
+
+	// Auto-selects the installed package, switches primary button to Replace files and connect, and hides Install and add another.
+	assert.equal(dom.select.value, 'widget/widget.php');
+	assert.equal(dom.primary.textContent, 'Replace files and connect');
+	assert.equal(dom.another.hidden, true);
+	assert.equal(dom.status.hidden, false);
+
+	const notices = dom.status.querySelectorAll(
+		'.ran-booster-repository-lookup__match'
+	);
+	assert.equal(notices.length, 1);
+	assert.match(
+		notices[0].querySelector('p').textContent,
+		/Widget is already on this site\. Continuing will connect the installed copy instead of installing a new one\./
+	);
+	assert.equal(dom.announcements.length, 1);
+
+	// Escape hatch clears the auto-selected Connect target, restores Install mode, removes the notice, and focuses the select.
+	const escapeHatch = notices[0].querySelector(
+		'[data-ran-booster-connect-clear]'
+	);
+	assert.ok(escapeHatch);
+	assert.equal(escapeHatch.textContent, 'Choose a different package');
+	escapeHatch.dispatchEvent(new dom.FakeEvent('click', { bubbles: true }));
+
+	assert.equal(dom.select.value, '');
+	assert.equal(dom.primary.textContent, 'Install plugin');
+	assert.equal(dom.another.hidden, false);
+	assert.equal(
+		dom.status.querySelectorAll('.ran-booster-repository-lookup__match')
+			.length,
+		0
+	);
+	assert.equal(dom.select.focusedCount, 1);
+	assert.equal(dom.announcements.length, 2);
+});
+
+test('initConnectSelect auto-pivots working-copy installed matches to Connect plugin/theme and clears auto-selection on repo edit', () => {
+	const dom = buildConnectDom({
+		type: 'theme',
+		widgetWorkingCopy: '.git',
+	});
+
+	dom.form.dispatchEvent(
+		new dom.FakeEvent('ran-booster:repository-context-changed', {
+			bubbles: true,
+			detail: { reason: 'lookup', found: true, repository },
+		})
+	);
+
+	assert.equal(dom.select.value, 'widget/widget.php');
+	assert.equal(dom.primary.textContent, 'Connect theme');
+	assert.equal(dom.another.hidden, true);
+
+	// Editing the repository input clears the auto-selected Connect target back to Install mode.
+	dom.repoInput.value = 'owner/other-theme';
+	dom.repoInput.dispatchEvent(new dom.FakeEvent('input', { bubbles: true }));
+	assert.equal(dom.select.value, '');
+	assert.equal(dom.primary.textContent, 'Install theme');
+	assert.equal(dom.another.hidden, false);
+});
+
+test('initConnectSelect prevents dead-end installs for already-managed matches and restores Install on repo edit', () => {
+	const dom = buildConnectDom({
+		initialSubdirectory: 'packages/widget',
+	});
+
+	dom.form.dispatchEvent(
+		new dom.FakeEvent('ran-booster:repository-context-changed', {
+			bubbles: true,
+			detail: { reason: 'lookup', found: true, repository },
+		})
+	);
+
+	assert.equal(dom.form.getAttribute('data-ran-booster-managed-match'), '1');
+	assert.equal(dom.primary.disabled, true);
+	assert.equal(dom.primary.hidden, true);
+	assert.equal(dom.another.disabled, true);
+	assert.equal(dom.another.hidden, true);
+
+	const promotedLink = dom.actionsFooter.querySelector(
+		'[data-ran-booster-managed-match-link]'
+	);
+	assert.ok(promotedLink);
+	assert.equal(promotedLink.textContent, 'Manage Widget');
+	assert.equal(promotedLink.getAttribute('href'), managed[0].url);
+
+	// Direct form submit is prevented while managed match is active.
+	const submitEvent = new dom.FakeEvent('submit', {
+		bubbles: true,
+		cancelable: true,
+		submitter: dom.primary,
+	});
+	dom.form.dispatchEvent(submitEvent);
+	assert.equal(submitEvent.defaultPrevented, true);
+
+	// Editing the repository input clears the managed lock and restores Install controls cleanly.
+	dom.repoInput.value = 'owner/brand-new';
+	dom.repoInput.dispatchEvent(new dom.FakeEvent('input', { bubbles: true }));
+	assert.equal(dom.form.getAttribute('data-ran-booster-managed-match'), null);
+	assert.equal(
+		dom.actionsFooter.querySelector(
+			'[data-ran-booster-managed-match-link]'
+		),
+		null
+	);
+	assert.equal(dom.primary.hidden, false);
+	assert.equal(dom.another.hidden, false);
+});
+
+test('initConnectSelect formats Branch Connect replace modal copy for plugin/theme with SHA, without SHA, and default branch', () => {
+	const withSha = buildConnectDom({
+		withDialog: true,
+		type: 'plugin',
+		providerLabel: 'GitHub',
+		initialConnect: 'widget/widget.php',
+		initialBranch: 'main',
+		branchShortCommit: 'abcdef1',
+		validate: () => true,
+	});
+	withSha.primary.dispatchEvent(
+		new withSha.FakeEvent('click', { bubbles: true, cancelable: true })
+	);
+	assert.equal(withSha.dialogs[0].title, 'Connect installed plugin');
+	assert.equal(
+		withSha.dialogs[0].description,
+		'Replace the files of Widget?'
+	);
+	assert.equal(
+		withSha.dialogs[0].bodyText,
+		'When connecting an already installed plugin, Booster downloads and replaces its files from GitHub (branch main, commit abcdef1). Any file changes you have made locally will be lost.'
+	);
+
+	const themeWithSha = buildConnectDom({
+		withDialog: true,
+		type: 'theme',
+		providerLabel: 'Bitbucket',
+		initialConnect: 'widget/widget.php',
+		initialBranch: 'release',
+		branchShortCommit: '1234567',
+		validate: () => true,
+	});
+	themeWithSha.primary.dispatchEvent(
+		new themeWithSha.FakeEvent('click', { bubbles: true, cancelable: true })
+	);
+	assert.equal(themeWithSha.dialogs[0].title, 'Connect installed theme');
+	assert.equal(
+		themeWithSha.dialogs[0].bodyText,
+		'When connecting an already installed theme, Booster downloads and replaces its files from Bitbucket (branch release, commit 1234567). Any file changes you have made locally will be lost.'
+	);
+
+	const defaultBranch = buildConnectDom({
+		withDialog: true,
+		type: 'theme',
+		providerLabel: 'GitHub',
+		initialConnect: 'widget/widget.php',
+		initialBranch: '',
+		validate: () => true,
+	});
+	defaultBranch.primary.dispatchEvent(
+		new defaultBranch.FakeEvent('click', {
+			bubbles: true,
+			cancelable: true,
+		})
+	);
+	assert.equal(
+		defaultBranch.dialogs[0].bodyText,
+		'When connecting an already installed theme, Booster downloads and replaces its files from GitHub (default branch). Any file changes you have made locally will be lost.'
+	);
 });

@@ -1095,6 +1095,9 @@
 						form.getAttribute(
 							'data-ran-booster-release-install-blocked'
 						) === '1';
+					const managedMatch =
+						form.getAttribute('data-ran-booster-managed-match') ===
+						'1';
 
 					sourceControls.disabled = !repositoryReady;
 					if (guidance) {
@@ -1107,7 +1110,8 @@
 								!repositoryReady ||
 								!mutationAvailable ||
 								pausedRefusal ||
-								releaseBlocked;
+								releaseBlocked ||
+								managedMatch;
 						});
 					syncInstallSummary();
 				};

@@ -7685,9 +7685,6 @@ function initializeCreateReleaseWorkflow() {
 	const installActions = form.querySelector(
 		'[data-ran-booster-branch-install-actions]'
 	);
-	const choiceHeading = releaseChoice.querySelector(
-		'[data-ran-booster-source-heading]'
-	);
 	const choiceDescription = releaseChoice.querySelector(
 		'[data-ran-booster-source-description]'
 	);
@@ -7986,28 +7983,9 @@ function initializeCreateReleaseWorkflow() {
 	};
 
 	const syncReleaseCardAccessibility = () => {
-		if (choiceHeading?.id) {
-			releaseChoice.setAttribute('aria-labelledby', choiceHeading.id);
-		}
-		const describedIds = [];
-		if (choiceDescription?.id && choiceDescription.textContent?.trim()) {
-			describedIds.push(choiceDescription.id);
-		}
-		if (
-			choiceMeta?.id &&
-			!choiceMeta.hidden &&
-			choiceMeta.textContent?.trim()
-		) {
-			describedIds.push(choiceMeta.id);
-		}
-		if (describedIds.length > 0) {
-			releaseChoice.setAttribute(
-				'aria-describedby',
-				describedIds.join(' ')
-			);
-		} else {
-			releaseChoice.removeAttribute?.('aria-describedby');
-		}
+		// Visible text inside the source-choice button is its accessible name (WCAG 2.5.3).
+		releaseChoice.removeAttribute?.('aria-labelledby');
+		releaseChoice.removeAttribute?.('aria-describedby');
 		releaseChoice.removeAttribute?.('title');
 		releaseChoice.removeAttribute?.('aria-label');
 	};
@@ -9556,6 +9534,22 @@ function initializeCreateReleaseWorkflow() {
 			? wp.i18n.__('theme', 'ran-booster')
 			: wp.i18n.__('plugin', 'ran-booster');
 		const packageName = connectPackageName();
+		const providerSelect = form.querySelector?.(
+			'.ran-booster-provider-input'
+		);
+		const providerOption =
+			providerSelect?.selectedOptions?.[0] ||
+			providerSelect?.options?.[providerSelect.selectedIndex] ||
+			Array.from(providerSelect?.children || []).find(
+				(child) => child?.value === providerSelect?.value
+			) ||
+			null;
+		const providerLabel =
+			(
+				providerOption?.getAttribute?.('data-label') ||
+				providerOption?.textContent ||
+				''
+			).trim() || wp.i18n.__('the Git provider', 'ran-booster');
 		const cleanVersion = String(selectedRelease?.version || '')
 			.trim()
 			.replace(/^[vV]+/, '');
@@ -9565,42 +9559,58 @@ function initializeCreateReleaseWorkflow() {
 		const workingCopy = options.workingCopy === true;
 		const isOlder = !workingCopy && options.isOlder === true;
 		const marker = connectWorkingCopyMarker() || '.git';
-		const title = workingCopy
-			? wp.i18n.sprintf(
-					/* translators: %s: plugin or theme name. */
-					wp.i18n.__(
-						'Connect %s without changing files?',
-						'ran-booster'
-					),
-					packageName
-				)
+		let title = wp.i18n.__('Connect installed plugin', 'ran-booster');
+		if (workingCopy) {
+			title = wp.i18n.sprintf(
+				/* translators: %s: plugin or theme name. */
+				wp.i18n.__('Connect %s without changing files?', 'ran-booster'),
+				packageName
+			);
+		} else if (isTheme) {
+			title = wp.i18n.__('Connect installed theme', 'ran-booster');
+		}
+		const subheading = workingCopy
+			? ''
 			: wp.i18n.sprintf(
 					/* translators: %s: plugin or theme name. */
 					wp.i18n.__('Replace the files of %s?', 'ran-booster'),
 					packageName
 				);
-		const summaryText = workingCopy
-			? wp.i18n.sprintf(
-					/* translators: 1: plugin or theme, 2: version-control marker such as .git, 3: release version such as v1.2.3. */
-					wp.i18n.__(
-						'This %1$s is a working copy (%2$s). Booster will connect it to release %3$s with Updates set to Disabled. No files will be changed.',
-						'ran-booster'
-					),
-					typeWord,
-					marker,
-					versionLabel
-				)
-			: wp.i18n.sprintf(
-					/* translators: 1: plugin or theme, 2: release version such as v1.2.3. */
-					wp.i18n.__(
-						"Booster replaces this %1$s's files with release %2$s, keeps it active or inactive as it is, and then manages it. Changes made only on this site are lost.",
-						'ran-booster'
-					),
-					typeWord,
-					versionLabel
-				);
+		let summaryText = '';
+		if (workingCopy) {
+			summaryText = wp.i18n.sprintf(
+				/* translators: 1: plugin or theme, 2: version-control marker such as .git, 3: release version such as v1.2.3. */
+				wp.i18n.__(
+					'This %1$s is a working copy (%2$s). Booster will connect it to release %3$s with Updates set to Disabled. No files will be changed.',
+					'ran-booster'
+				),
+				typeWord,
+				marker,
+				versionLabel
+			);
+		} else if (isTheme) {
+			summaryText = wp.i18n.sprintf(
+				/* translators: 1: Git provider label, 2: release version such as v1.2.3. */
+				wp.i18n.__(
+					'When connecting an already installed theme, Booster downloads and replaces its files from %1$s (release %2$s). Any file changes you have made locally will be lost.',
+					'ran-booster'
+				),
+				providerLabel,
+				versionLabel
+			);
+		} else {
+			summaryText = wp.i18n.sprintf(
+				/* translators: 1: Git provider label, 2: release version such as v1.2.3. */
+				wp.i18n.__(
+					'When connecting an already installed plugin, Booster downloads and replaces its files from %1$s (release %2$s). Any file changes you have made locally will be lost.',
+					'ran-booster'
+				),
+				providerLabel,
+				versionLabel
+			);
+		}
 		let checkboxLabel = wp.i18n.__(
-			'I understand this will replace the installed files with the published release.',
+			'I understand this will replace the installed files.',
 			'ran-booster'
 		);
 		if (workingCopy) {
@@ -9771,7 +9781,7 @@ function initializeCreateReleaseWorkflow() {
 
 			footer.append(cancelButton, confirmButton);
 			dialogHost?.replaceChildren?.(body, footer);
-			handle = window.ranBoosterOpenDialog(submitter || form, body, {
+			const dialogOptions = {
 				title,
 				size: 'medium',
 				footer,
@@ -9783,7 +9793,15 @@ function initializeCreateReleaseWorkflow() {
 						submitter?.focus?.();
 					}
 				},
-			});
+			};
+			if (subheading) {
+				dialogOptions.description = subheading;
+			}
+			handle = window.ranBoosterOpenDialog(
+				submitter || form,
+				body,
+				dialogOptions
+			);
 			if (handle) {
 				return;
 			}

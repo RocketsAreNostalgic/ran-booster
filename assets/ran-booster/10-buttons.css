@@ -74,6 +74,16 @@ a.ran-wp-ui-button[aria-disabled="true"] {
 }
 
 /*
+ * Keep foreground and background in lockstep when a Button toggles between
+ * disabled and enabled so text never lags mid-transition as muted grey on a
+ * solid brand fill (WCAG 2.2 AA 1.4.3).
+ */
+
+.ran-wp-ui-button:not(.is-loading) {
+	transition: none;
+}
+
+/*
  * A button running Booster's striped progress state keeps its own tone and
  * variant colours even when an enhanced mutation marks it disabled, so every
  * loading button looks consistent instead of flipping to pale grey.

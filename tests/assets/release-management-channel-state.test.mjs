@@ -272,7 +272,7 @@ test('client hydration updates the Releases source card badge, subtitle, accessi
 	);
 	assert.match(
 		declaration('syncReleaseCardAccessibility'),
-		/aria-labelledby[\s\S]*aria-describedby[\s\S]*removeAttribute\?\.\('title'\)[\s\S]*removeAttribute\?\.\('aria-label'\)/
+		/removeAttribute\?\.\('aria-labelledby'\)[\s\S]*removeAttribute\?\.\('aria-describedby'\)[\s\S]*removeAttribute\?\.\('title'\)[\s\S]*removeAttribute\?\.\('aria-label'\)/
 	);
 	assert.match(
 		declaration('updateAdvancedSummary'),
@@ -2761,6 +2761,21 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 				}
 			},
 			querySelector(selector) {
+				const classMatch = /^\.([a-z0-9_-]+)$/i.exec(selector);
+				if (classMatch) {
+					const className = classMatch[1];
+					for (const child of this.children) {
+						const found = child.find?.((candidate) =>
+							String(candidate.className || '')
+								.split(/\s+/)
+								.includes(className)
+						);
+						if (found) {
+							return found;
+						}
+					}
+					return null;
+				}
 				const attrMatch = /^\[([a-z0-9-]+)\]$/.exec(selector);
 				if (!attrMatch) {
 					return null;
@@ -2819,6 +2834,16 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 		doc.body.appendChild(card);
 		const form = makeNode('form');
 		form.ownerDocument = doc;
+		const providerSelect = makeNode('select');
+		providerSelect.className = 'ran-booster-provider-input';
+		providerSelect.value = 'gh';
+		const providerOption = makeNode('option');
+		providerOption.value = 'gh';
+		providerOption.setAttribute('data-label', 'GitHub');
+		providerOption.textContent = 'GitHub';
+		providerSelect.appendChild(providerOption);
+		providerSelect.selectedOptions = [providerOption];
+		form.appendChild(providerSelect);
 		card.appendChild(form);
 		const selectedOption = {
 			value: type === 'theme' ? 'example' : 'example/example.php',
@@ -2987,9 +3012,18 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 	};
 
 	const normal = runModal({});
+	assert.equal(normal.dialog.options.title, 'Connect installed plugin');
 	assert.equal(
-		normal.dialog.options.title,
+		normal.dialog.options.description,
 		'Replace the files of Example Package?'
+	);
+	assert.equal(
+		normal.dialog.body.find((node) => node.tagName === 'P')?.textContent,
+		'When connecting an already installed plugin, Booster downloads and replaces its files from GitHub (release v1.2.3). Any file changes you have made locally will be lost.'
+	);
+	assert.equal(
+		normal.dialog.body.find((node) => node.tagName === 'SPAN')?.textContent,
+		'I understand this will replace the installed files.'
 	);
 	assert.equal(
 		normal.checkbox.getAttribute(
@@ -3006,7 +3040,24 @@ test('openConnectReleaseDialog renders replace, older-version backup warning, an
 		confirmOlder: false,
 	});
 
+	const normalTheme = runModal({ type: 'theme' });
+	assert.equal(normalTheme.dialog.options.title, 'Connect installed theme');
+	assert.equal(
+		normalTheme.dialog.options.description,
+		'Replace the files of Example Package?'
+	);
+	assert.equal(
+		normalTheme.dialog.body.find((node) => node.tagName === 'P')
+			?.textContent,
+		'When connecting an already installed theme, Booster downloads and replaces its files from GitHub (release v1.2.3). Any file changes you have made locally will be lost.'
+	);
+
 	const older = runModal({ isOlder: true });
+	assert.equal(older.dialog.options.title, 'Connect installed plugin');
+	assert.equal(
+		older.dialog.options.description,
+		'Replace the files of Example Package?'
+	);
 	assert.equal(
 		older.checkbox.getAttribute('data-ran-booster-connect-release-consent'),
 		'older'

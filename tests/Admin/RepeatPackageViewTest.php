@@ -1570,8 +1570,9 @@ final class RepeatPackageViewTest extends TestCase {
 			'/data-ran-booster-source-choice="release_asset"[^>]*aria-disabled="true"|aria-disabled="true"[^>]*data-ran-booster-source-choice="release_asset"/',
 			$html
 		);
-		self::assertStringContainsString( 'aria-labelledby="ran-booster-source-tab-release_asset-heading"', $html );
-		self::assertStringContainsString( 'aria-describedby="ran-booster-source-tab-release_asset-description"', $html );
+		// Source choice buttons derive their accessible name from visible text so WCAG 2.5.3 label-content-name-mismatch stays clean.
+		self::assertStringNotContainsString( 'aria-labelledby="ran-booster-source-tab-release_asset-heading"', $html );
+		self::assertStringNotContainsString( 'aria-describedby="ran-booster-source-tab-release_asset-description"', $html );
 		self::assertStringContainsString( 'id="ran-booster-source-tab-release_asset-description" data-ran-booster-source-description>Published releases require the repository root.</small>', $html );
 		self::assertStringNotContainsString( ' title="', $html );
 		self::assertStringNotContainsString( 'aria-controls=', $html );
@@ -3497,6 +3498,114 @@ final class RepeatPackageViewTest extends TestCase {
 			self::assertIsInt( $edit_subdir_pos );
 			self::assertLessThan( $edit_subdir_pos, $edit_branch_pos );
 		}
+	}
+
+	public function test_create_view_pivots_unmanaged_lookup_matches_prevents_managed_dead_ends_and_renders_locked_copy(): void {
+		$package_view              = PackagePagePresenter::plugin();
+		$explicit_provider         = false;
+		$open_repository_picker    = false;
+		$package_provider_settings = array(
+			'default_provider' => 'gh',
+			'providers'        => array(
+				array(
+					'code'                       => 'gh',
+					'label'                      => 'GitHub',
+					'owner_label'                => 'Owner',
+					'repository_url_base'        => 'https://github.com/',
+					'credentials_url'            => 'admin.php?page=ran-booster&tab=github',
+					'available'                  => true,
+					'browse'                     => true,
+					'credentialed_public_browse' => false,
+					'provider_default_public_lookup_profile' => false,
+					'deploy'                     => true,
+					'webhooks'                   => true,
+					'default_credential_id'      => '',
+					'public_lookup'              => null,
+					'credential_profiles'        => array(),
+				),
+			),
+		);
+		$connect_choices           = array(
+			'choices' => array(
+				array(
+					'identifier'         => 'widget/widget.php',
+					'name'               => 'Widget',
+					'eligible'           => true,
+					'reason'             => '',
+					'provider'           => 'gh',
+					'repository'         => 'acme/widget',
+					'suggest_provider'   => '',
+					'suggest_repository' => '',
+					'working_copy'       => '',
+				),
+			),
+			'managed' => array(
+				array(
+					'provider'      => 'gh',
+					'repository_id' => '777',
+					'repository'    => 'acme/managed-widget',
+					'subdirectory'  => '',
+					'name'          => 'Managed Widget',
+					'url'           => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=managed-widget%2Fmanaged-widget.php',
+				),
+			),
+		);
+
+		// 1. Unmanaged installed match auto-pivots into Connect mode with locked Option A inline copy and escape hatch.
+		PackagePagePresenter::record_install_lookup_result(
+			'plugin',
+			array(
+				'success' => true,
+				'status'  => 200,
+				'mode'    => 'lookup',
+				'data'    => array(
+					'repository' => array(
+						'provider'               => 'gh',
+						'locator'                => 'acme/widget',
+						'provider_repository_id' => '555',
+						'default_branch'         => 'main',
+						'private'                => false,
+					),
+				),
+			)
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$unmanaged_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'Widget is already on this site. Continuing will connect the installed copy instead of installing a new one.', $unmanaged_html );
+		self::assertStringContainsString( 'href="#ran-booster-connect">Choose a different package</a>', $unmanaged_html );
+		self::assertStringContainsString( '>Replace files and connect</button>', $unmanaged_html );
+		self::assertStringContainsString( 'I understand this will replace the installed files.', $unmanaged_html );
+		self::assertStringContainsString( 'When connecting an already installed plugin, Booster downloads and replaces its files from GitHub (branch main). Any file changes you have made locally will be lost.', $unmanaged_html );
+
+		// 2. Managed repository match promotes Manage <Name> and disables/hides dead-end Install submit buttons.
+		PackagePagePresenter::record_install_lookup_result(
+			'plugin',
+			array(
+				'success' => true,
+				'status'  => 200,
+				'mode'    => 'lookup',
+				'data'    => array(
+					'repository' => array(
+						'provider'               => 'gh',
+						'locator'                => 'acme/managed-widget',
+						'provider_repository_id' => '777',
+						'default_branch'         => 'main',
+						'private'                => false,
+					),
+				),
+			)
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$managed_html = (string) ob_get_clean();
+
+		self::assertStringContainsString( 'data-ran-booster-managed-match="1"', $managed_html );
+		self::assertStringContainsString( 'Already managed by Booster.', $managed_html );
+		self::assertStringContainsString( 'data-ran-booster-managed-match-link>Manage Managed Widget</a>', $managed_html );
+		self::assertStringNotContainsString( 'data-ran-booster-default-submit', $managed_html );
+		self::assertMatchesRegularExpression( '/data-ran-booster-install-submit="primary"[^>]*hidden[^>]*disabled/', $managed_html );
 	}
 
 	private function action_group_by_class( string $html, string $css_class ): string {

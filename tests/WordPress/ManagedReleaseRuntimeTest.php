@@ -5539,11 +5539,34 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			'stable',
 			'valid'
 		);
-		// The committed change stands; a failed lock release is logged, not reported as a failed change.
-		self::assertTrue( $release_failed->successful() );
+		// Lock release failure leaves auto_updater.lock occupied and must fail closed as uncertain.
+		self::assertFalse( $release_failed->successful() );
+		self::assertSame( 'management_state_uncertain', $release_failed->code() );
 		self::assertCount( 2, $store->channel_changes );
 		self::assertSame( 5, $lock->acquires );
 		self::assertSame( array( '1700000002', '1700000002', '1700000002', '1700000002', '1700000002' ), $lock->releases );
+
+		$store->replace_configuration(
+			'plugin',
+			'example/example.php',
+			new ManagedReleaseConfiguration( 'example', 'example.php', 'prerelease' )
+		);
+		$lock->release_succeeds = true;
+		$lock->on_release       = static function (): void {
+			throw new \RuntimeException( 'lock release threw' );
+		};
+		$release_threw          = $facade->change_channel(
+			'plugin',
+			'example/example.php',
+			1,
+			'stable',
+			'valid'
+		);
+		self::assertFalse( $release_threw->successful() );
+		self::assertSame( 'management_state_uncertain', $release_threw->code() );
+		$lock->on_release = null;
+		self::assertCount( 3, $store->channel_changes );
+		self::assertSame( 6, $lock->acquires );
 
 		$invalid = $facade->change_channel(
 			'plugin',
@@ -5554,7 +5577,7 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		);
 		self::assertFalse( $invalid->successful() );
 		self::assertSame( 'forbidden', $invalid->code() );
-		self::assertCount( 2, $store->channel_changes );
+		self::assertCount( 3, $store->channel_changes );
 	}
 
 	public function test_changing_to_current_release_channel_is_anoop_but_stale_revision_still_fails(): void {
@@ -7581,6 +7604,230 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		);
 		self::assertSame( 'registration_failed', $failing_facade->set_deployment_policy_manual( 'plugin', 'example/example.php', 3, 'stable' ) );
 		self::assertSame( DeploymentPolicy::MANUAL, $failing_package->get_deployment_policy() );
+
+		// If lock release returns false or throws after mutating policy, fail closed without registering a target.
+		foreach ( array( 'refused', 'thrown' ) as $release_mode ) {
+			$uncertain_lock                   = new RuntimeUpdaterLock();
+			$uncertain_lock->release_succeeds = 'refused' !== $release_mode;
+			$uncertain_lock->on_release       = 'thrown' === $release_mode
+				? static function (): void {
+					throw new \RuntimeException( 'lock release failed' );
+				}
+				: null;
+			$uncertain_package                = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::DISABLED, source_revision: 3 );
+			$uncertain_plugins                = $this->createStub( PluginRepository::class );
+			$uncertain_plugins->method( 'booster_plugin_from_file' )->willReturnCallback(
+				static function () use ( &$uncertain_package ): Package {
+					return $uncertain_package;
+				}
+			);
+			$uncertain_plugins->method( 'set_plugin_deployment_policies' )->willReturnCallback(
+				function ( array $snapshots, DeploymentPolicy $policy ) use ( &$uncertain_package ): array {
+					$uncertain_package = $this->package( 'plugin', 'example/example.php', 'example', $policy, source_revision: 3 );
+
+					return array(
+						'selected'  => count( $snapshots ),
+						'changed'   => 1,
+						'unchanged' => 0,
+					);
+				}
+			);
+			$registered_calls    = 0;
+			$uncertain_providers = $this->release_metadata_registry(
+				target_factory: static function () use ( &$registered_calls ): RuntimeUpdaterFacade {
+					++$registered_calls;
+					return new RuntimeUpdaterFacade();
+				}
+			);
+			$uncertain_registrar = $this->registrar( $uncertain_plugins, $themes, $store, $uncertain_lock, $uncertain_providers );
+			$uncertain_facade    = $this->facade(
+				$uncertain_plugins,
+				$themes,
+				$store,
+				$uncertain_registrar,
+				$uncertain_lock,
+				$uncertain_providers,
+				static fn (): bool => true,
+				static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
+				metadata_eligible: static fn (): bool => true
+			);
+			self::assertSame( 'management_state_uncertain', $uncertain_facade->set_deployment_policy_manual( 'plugin', 'example/example.php', 3, 'stable' ), $release_mode );
+			self::assertSame( 0, $registered_calls, $release_mode . ': must not register manual target when lock release fails.' );
+			self::assertNull( $uncertain_registrar->target( 'plugin', 'example/example.php' ), $release_mode );
+		}
+	}
+
+	public function test_release_mutation_boundaries_log_secret_free_exceptions(): void {
+		$secret    = 'ghp_facadeboundarysecret12345678901234567890';
+		$directory = sys_get_temp_dir() . '/ran-booster-facade-logs-' . bin2hex( random_bytes( 6 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700, true ) );
+		$capture = new \RAN\Logging\TemporaryDebugCapture( $directory . '/capture.json', static fn (): int => strtotime( '2026-11-28T12:00:00Z' ) );
+		$capture->start();
+		\RAN\Logging\BoosterLogger::configure_capture( $capture );
+		try {
+			$themes    = $this->createStub( ThemeRepository::class );
+			$providers = $this->release_metadata_registry();
+
+			// 1. enable() switch_install catch logs step=release_switch_install.
+			$branch_pkg = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH, source_revision: 1 );
+			$plugins_1  = $this->createStub( PluginRepository::class );
+			$plugins_1->method( 'booster_plugin_from_file' )->willReturn( $branch_pkg );
+			$store_1              = new RuntimeReleaseStore();
+			$registrar_1          = $this->registrar( $plugins_1, $themes, $store_1, new RuntimeUpdaterLock(), $providers );
+			$facade_1             = $this->facade(
+				$plugins_1,
+				$themes,
+				$store_1,
+				$registrar_1,
+				new RuntimeUpdaterLock(),
+				$providers,
+				static fn (): bool => true,
+				static fn (): bool => true,
+				metadata_eligible: static fn (): bool => true,
+				switch_install: static function () use ( $secret ): string {
+					throw new \RuntimeException( 'switch install threw ' . $secret );
+				}
+			);
+			$enable_switch_result = $facade_1->enable(
+				'plugin',
+				'example/example.php',
+				1,
+				'stable',
+				'valid',
+				confirmed_release: array(
+					'identity'          => '42',
+					'tag'               => 'v2.0.0',
+					'version'           => '2.0.0',
+					'installed_version' => '1.0.0',
+				)
+			);
+			self::assertFalse( $enable_switch_result->successful() );
+			self::assertSame( 'management_state_uncertain', $enable_switch_result->code() );
+
+			// 2. enable() outer catch logs step=release_switch when live package lookup throws inside try.
+			$enable_read_count = 0;
+			$plugins_2         = $this->createStub( PluginRepository::class );
+			$plugins_2->method( 'booster_plugin_from_file' )->willReturnCallback(
+				static function () use ( &$enable_read_count, $branch_pkg, $secret ): Package {
+					++$enable_read_count;
+					if ( 1 === $enable_read_count ) {
+						return $branch_pkg;
+					}
+					throw new \RuntimeException( 'enable outer threw ' . $secret );
+				}
+			);
+			$registrar_2         = $this->registrar( $plugins_2, $themes, $store_1, new RuntimeUpdaterLock(), $providers );
+			$facade_2            = $this->facade(
+				$plugins_2,
+				$themes,
+				$store_1,
+				$registrar_2,
+				new RuntimeUpdaterLock(),
+				$providers,
+				static fn (): bool => true,
+				static fn (): bool => true,
+				metadata_eligible: static fn (): bool => true
+			);
+			$enable_outer_result = $facade_2->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
+			self::assertFalse( $enable_outer_result->successful() );
+			self::assertSame( 'release_unavailable', $enable_outer_result->code() );
+
+			// 3. change_channel() outer catch logs step=release_change_channel and mutate_with_updater_lock logs step=managed_release_mutation.
+			$release_pkg = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL, source: PackageSource::RELEASE_ASSET, source_revision: 1 );
+			$plugins_3   = $this->createStub( PluginRepository::class );
+			$plugins_3->method( 'booster_plugin_from_file' )->willReturn( $release_pkg );
+			$throwing_config_store = new class( $secret ) extends \RAN\WordPress\ManagedReleaseStore {
+				public function __construct( private string $secret ) {}
+
+				public function configuration( string $type, string $identifier ): ?ManagedReleaseConfiguration {
+					unset( $type, $identifier );
+					throw new \RuntimeException( 'config threw ' . $this->secret );
+				}
+			};
+			$facade_3              = $this->facade(
+				$plugins_3,
+				$themes,
+				$throwing_config_store,
+				$this->registrar( $plugins_3, $themes, $throwing_config_store, new RuntimeUpdaterLock(), $providers ),
+				new RuntimeUpdaterLock(),
+				$providers,
+				static fn (): bool => true,
+				static fn (): bool => true,
+				metadata_eligible: static fn (): bool => true
+			);
+			self::assertSame( 'release_unavailable', $facade_3->change_channel( 'plugin', 'example/example.php', 1, 'stable', 'valid' )->code() );
+
+			$store_4 = new RuntimeReleaseStore();
+			$store_4->replace_configuration( 'plugin', 'example/example.php', new ManagedReleaseConfiguration( 'example', 'example.php', 'prerelease' ) );
+			$store_4->channel_change_failure = new \RuntimeException( 'channel mutation threw ' . $secret );
+			$facade_4                        = $this->facade(
+				$plugins_3,
+				$themes,
+				$store_4,
+				$this->registrar( $plugins_3, $themes, $store_4, new RuntimeUpdaterLock(), $providers ),
+				new RuntimeUpdaterLock(),
+				$providers,
+				static fn (): bool => true,
+				static fn (): bool => true,
+				metadata_eligible: static fn (): bool => true
+			);
+			self::assertSame( 'release_unavailable', $facade_4->change_channel( 'plugin', 'example/example.php', 1, 'stable', 'valid' )->code() );
+
+			// 4. refresh() outer catch logs step=release_refresh.
+			$plugins_5 = $this->createStub( PluginRepository::class );
+			$plugins_5->method( 'all_deployment_plugins' )->willReturn( array( 'example/example.php' => $release_pkg ) );
+			$plugins_5->method( 'booster_plugin_from_file' )->willReturn( $release_pkg );
+			$registrar_5 = $this->registrar( $plugins_5, $themes, $store_4, new RuntimeUpdaterLock(), $providers );
+			$registrar_5->register();
+			$facade_5 = $this->facade(
+				$plugins_5,
+				$themes,
+				$store_4,
+				$registrar_5,
+				new RuntimeUpdaterLock(),
+				$providers,
+				static fn (): bool => true,
+				static fn (): bool => true,
+				metadata_eligible: static fn (): bool => true,
+				refresh_target: static function () use ( $secret ): ?array {
+					throw new \RuntimeException( 'refresh threw ' . $secret );
+				}
+			);
+			self::assertSame( 'refresh_failed', $facade_5->refresh( 'plugin', 'example/example.php', 1, 'valid' )->code() );
+
+			// 5. check_switch_readiness() outer catch logs step=release_switch_check.
+			$facade_6  = $this->facade(
+				$plugins_1,
+				$themes,
+				$store_1,
+				$this->registrar( $plugins_1, $themes, $store_1, new RuntimeUpdaterLock(), $providers ),
+				new RuntimeUpdaterLock(),
+				$providers,
+				static fn (): bool => true,
+				static fn (): bool => true,
+				metadata_eligible: static function () use ( $secret ): bool {
+					throw new \RuntimeException( 'readiness check threw ' . $secret );
+				}
+			);
+			$readiness = $facade_6->check_switch_readiness( 'plugin', 'example/example.php', 1, 'stable', 'valid' );
+			self::assertSame( 'unable_to_check', $readiness['failure_reason'] );
+
+			$logged = implode( "\n", array_column( $capture->snapshot()['entries'], 'line' ) );
+			foreach ( array( 'release_switch_install', 'release_switch', 'release_change_channel', 'managed_release_mutation', 'release_refresh', 'release_switch_check' ) as $step ) {
+				self::assertStringContainsString( '"step":"' . $step . '"', $logged, 'Missing log for step ' . $step );
+			}
+			self::assertStringContainsString( '"exception_class":"RuntimeException"', $logged );
+			self::assertStringNotContainsString( $secret, $logged );
+		} finally {
+			\RAN\Logging\BoosterLogger::configure_capture( null );
+			foreach ( (array) glob( $directory . '/*' ) as $path ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+				unlink( (string) $path );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+			rmdir( $directory );
+		}
 	}
 
 	public function test_enable_refuses_unreserved_booster_folder_and_active_maintenance_via_shared_guard(): void {

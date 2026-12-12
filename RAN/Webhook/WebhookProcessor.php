@@ -10,6 +10,7 @@ use RAN\Deployment\CredentialShapedRef;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Logging\BoosterLogger;
 use RAN\Deployment\DeploymentStorageFailure;
+use RAN\Package;
 use RAN\RepositoryProvider\InvalidProviderCode;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderRegistry;
@@ -21,15 +22,20 @@ use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\RepositoryProvider\WebhookRejected;
 use RAN\RepositoryProvider\WebhookRequest;
 use RAN\Runtime\RuntimeSupport;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeRepository;
 use Throwable;
 
+/** Verifies, scope-authorizes, and admits signed provider webhooks and probe deliveries. */
 final readonly class WebhookProcessor {
 
 	public function __construct(
 		private ProviderRegistry $providers,
 		private DeploymentCoordinator $coordinator,
 		private SignedWebhookVerifier $verifier,
-		private ?WebhookStateStore $webhook_state = null
+		private ?WebhookStateStore $webhook_state = null,
+		private ?PluginRepository $plugins = null,
+		private ?ThemeRepository $themes = null
 	) {
 	}
 
@@ -52,8 +58,17 @@ final readonly class WebhookProcessor {
 			}
 
 			if ( $envelope->is_probe() ) {
+				$repository_id      = $envelope->get_repository_id();
+				$payload_repository = $envelope->get_repository();
+				$authorizing_ids    = array();
+				if ( null !== $repository_id || null !== $payload_repository ) {
+					$authorizing_ids = $this->authorize_probe( $provider_code, $verification, $policy, $repository_id, $payload_repository );
+					if ( array() === $authorizing_ids ) {
+						throw new WebhookRejected( 401, 'Webhook authentication failed.', 'scope_mismatch' );
+					}
+				}
 				BoosterLogger::capture_webhook( 'probe_verified' );
-				$this->mark_delivery_verified( $verification, $policy, $envelope->get_repository_id() );
+				$this->mark_delivery_verified( $verification, $repository_id, $authorizing_ids );
 
 				return $this->response( 200, 'Webhook verified.' );
 			}
@@ -72,7 +87,11 @@ final readonly class WebhookProcessor {
 				}
 			}
 			foreach ( $envelope->get_events() as $event ) {
-				$this->mark_delivery_verified( $verification, $policy, $event->provider_repository_id, $event->repository );
+				$this->mark_delivery_verified(
+					$verification,
+					$event->provider_repository_id,
+					$this->authorizing_secret_ids( $verification, $policy, $event->provider_repository_id, array( $event->repository ) )
+				);
 			}
 			$result = $this->coordinator->accept_webhook(
 				$envelope->get_events(),
@@ -120,24 +139,31 @@ final readonly class WebhookProcessor {
 
 	/**
 	 * Record a passive inbound verification timestamp and verifying secret ID
-	 * whenever Core cryptographically verifies a signed ping or push for this
-	 * repository (works identically for Booster-created and hand-made webhooks).
+	 * whenever Core cryptographically verifies and authorizes a signed ping or
+	 * push for this repository (works identically for Booster-created and
+	 * hand-made webhooks).
+	 *
+	 * @param list<string> $authorizing_secret_ids
 	 */
 	private function mark_delivery_verified(
 		SignedWebhookVerification $verification,
-		ProviderWebhookPolicy $policy,
 		?string $repository_id,
-		?string $repository = null
+		array $authorizing_secret_ids
 	): void {
-		if ( null === $this->webhook_state || null === $repository_id || '' === trim( $repository_id ) ) {
+		if ( null === $this->webhook_state
+			|| null === $repository_id
+			|| '' === trim( $repository_id )
+			|| array() === $authorizing_secret_ids
+		) {
 			return;
 		}
+		$verifying_secret_id = 1 === count( $authorizing_secret_ids ) ? $authorizing_secret_ids[0] : null;
 		try {
 			$write = $this->webhook_state->record_verified(
 				$verification->get_provider()->value,
 				$repository_id,
 				WebhookStateStore::now_utc(),
-				$this->verifying_secret_id( $verification, $policy, $repository_id, $repository )
+				$verifying_secret_id
 			);
 		} catch ( Throwable ) {
 			// Recording is best effort; the delivery response never depends on it.
@@ -153,33 +179,122 @@ final readonly class WebhookProcessor {
 	}
 
 	/**
-	 * Return the single saved secret ID that authorized this repository's delivery,
-	 * or null when multiple matching secrets share identical bytes and cover it.
+	 * Resolve every matched secret ID that authorizes a repository-identifying
+	 * probe against Core's trusted managed repository storage, or an empty list
+	 * when authorization fails.
+	 *
+	 * @return list<string>
 	 */
-	private function verifying_secret_id(
+	private function authorize_probe(
+		ProviderCode $provider_code,
+		SignedWebhookVerification $verification,
+		ProviderWebhookPolicy $policy,
+		?string $repository_id,
+		?string $payload_repository
+	): array {
+		if ( null === $repository_id ) {
+			return array();
+		}
+
+		$managed_locators = $this->managed_repository_locators( $provider_code, $repository_id );
+		if ( null === $managed_locators ) {
+			return array();
+		}
+		if ( null !== $payload_repository ) {
+			$matches_managed = false;
+			foreach ( $managed_locators as $managed_locator ) {
+				if ( $policy->repository_target_matches( $managed_locator, $payload_repository ) ) {
+					$matches_managed = true;
+					break;
+				}
+			}
+			if ( ! $matches_managed ) {
+				return array();
+			}
+		}
+
+		// Always authorize probes against Core's trusted managed locator(s), never an unverified payload locator.
+		$authorization_locators = array() !== $managed_locators ? $managed_locators : array( '' );
+		foreach ( $authorization_locators as $locator ) {
+			if ( ! $policy->authorize_webhook( $verification, $repository_id, $locator ) ) {
+				return array();
+			}
+		}
+
+		return $this->authorizing_secret_ids( $verification, $policy, $repository_id, $authorization_locators );
+	}
+
+	/**
+	 * Resolve every trusted managed-package repository locator bound to this
+	 * provider and stable repository ID from Core storage, preserving exact
+	 * provider locators verbatim and returning null if storage cannot be read.
+	 *
+	 * @return list<string>|null
+	 */
+	private function managed_repository_locators( ProviderCode $provider_code, string $repository_id ): ?array {
+		$packages = array();
+		if ( null !== $this->plugins ) {
+			try {
+				$packages = array_merge( $packages, $this->plugins->all_deployment_plugins() );
+			} catch ( Throwable ) {
+				return null;
+			}
+		}
+		if ( null !== $this->themes ) {
+			try {
+				$packages = array_merge( $packages, $this->themes->all_deployment_themes() );
+			} catch ( Throwable ) {
+				return null;
+			}
+		}
+
+		$locators = array();
+		foreach ( $packages as $package ) {
+			if ( ! $package instanceof Package || $package->get_provider_code() !== $provider_code->value ) {
+				continue;
+			}
+			$managed_id = $package->get_provider_repository_id();
+			if ( ! is_string( $managed_id ) || '' === trim( $managed_id ) || ! hash_equals( $managed_id, $repository_id ) ) {
+				continue;
+			}
+			$locator = (string) $package->get_repository();
+			if ( '' !== trim( $locator ) && ! in_array( $locator, $locators, true ) ) {
+				$locators[] = $locator;
+			}
+		}
+
+		return $locators;
+	}
+
+	/**
+	 * Return every matched secret ID that individually authorizes every supplied
+	 * repository locator under the provider's webhook policy.
+	 *
+	 * @param non-empty-list<string> $locators
+	 * @return list<string>
+	 */
+	private function authorizing_secret_ids(
 		SignedWebhookVerification $verification,
 		ProviderWebhookPolicy $policy,
 		string $repository_id,
-		?string $repository
-	): ?string {
+		array $locators
+	): array {
 		$candidates = array();
 		foreach ( $verification->get_profiles() as $profile ) {
-			if ( null !== $repository ) {
-				if ( $policy->authorize_webhook( new SignedWebhookVerification( $verification->get_provider(), array( $profile ) ), $repository_id, $repository ) ) {
-					$candidates[] = $profile['id'];
+			$single     = new SignedWebhookVerification( $verification->get_provider(), array( $profile ) );
+			$authorized = true;
+			foreach ( $locators as $locator ) {
+				if ( ! $policy->authorize_webhook( $single, $repository_id, $locator ) ) {
+					$authorized = false;
+					break;
 				}
-				continue;
 			}
-			if ( 'repository' === $profile['scope']
-				&& '' !== $profile['authority_id']
-				&& ! hash_equals( $repository_id, $profile['authority_id'] )
-			) {
-				continue;
+			if ( $authorized ) {
+				$candidates[] = $profile['id'];
 			}
-			$candidates[] = $profile['id'];
 		}
 
-		return 1 === count( $candidates ) ? $candidates[0] : null;
+		return $candidates;
 	}
 
 	private function rejection_status( int $status ): int {

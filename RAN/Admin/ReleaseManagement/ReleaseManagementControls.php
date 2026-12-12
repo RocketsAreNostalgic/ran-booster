@@ -1,4 +1,9 @@
 <?php
+/**
+ * Admin request controllers and nonce boundaries for published release management.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -18,6 +23,7 @@ use RAN\Admin\ProviderTabLinks;
 use RAN\Deployment\CredentialShapedRef;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Deployment\PackageSourceGate;
+use RAN\Logging\BoosterLogger;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\GitReferenceSyntax;
 use RAN\RepositoryProvider\ProviderFailure;
@@ -2790,7 +2796,12 @@ final class ReleaseManagementControls {
 			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Captured output was escaped by the component renderer.
 			echo $output;
 			return $result;
-		} catch ( Throwable ) {
+		} catch ( Throwable $exception ) {
+			BoosterLogger::log_exception(
+				'Release management request boundary failed unexpectedly.',
+				$exception,
+				array( 'step' => 'release_management_request_boundary' )
+			);
 			while ( ob_get_level() > $buffer_level ) {
 				ob_end_clean();
 			}

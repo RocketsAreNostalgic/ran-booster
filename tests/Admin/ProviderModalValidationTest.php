@@ -14,6 +14,7 @@ final class ProviderModalValidationTest extends TestCase {
 	protected function setUp(): void {
 		parent::setUp();
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		require_once dirname( __DIR__ ) . '/Support/WPError.php';
 	}
 
 	public function test_provider_modals_mark_always_required_labels_and_show_visible_credential_secret_hint(): void {
@@ -292,20 +293,16 @@ final class ProviderModalValidationTest extends TestCase {
 	}
 
 	public function test_webhook_editor_renders_server_validity_indicators_with_autofocus_on_pending_failure(): void {
-		$set_pending = static function ( array $failure ): void {
-			$property = new \ReflectionProperty( \RAN\Admin\ProviderProfileAdminController::class, 'pending_webhook_failure' );
-			$property->setValue( null, array( 'gh' => $failure ) );
-		};
-
 		try {
-			$set_pending(
+			$this->submit_webhook_profile_post(
 				array(
-					'id'           => '',
-					'label'        => 'Org hook',
-					'scope'        => 'owner',
-					'target'       => 'acme',
-					'error'        => 'Enter the webhook secret.',
-					'field_errors' => array( 'secret' => 'Enter the webhook secret.' ),
+					'action'      => 'save-webhook-profile',
+					'provider'    => 'gh',
+					'label'       => 'Org hook',
+					'scope'       => 'owner',
+					'target'      => 'acme',
+					'secret'      => '',
+					'form_source' => 'webhook_editor',
 				)
 			);
 
@@ -370,20 +367,15 @@ final class ProviderModalValidationTest extends TestCase {
 	}
 
 	public function test_provider_repository_detail_plumbs_pending_webhook_secret_error_into_manual_setup(): void {
-		$property = new \ReflectionProperty( \RAN\Admin\ProviderProfileAdminController::class, 'pending_webhook_failure' );
-		$property->setValue(
-			null,
+		$this->submit_webhook_profile_post(
 			array(
-				'gh' => array(
-					'id'           => '',
-					'label'        => 'owner/repo',
-					'scope'        => 'repository',
-					'target'       => 'Owner/Repo',
-					'error'        => 'Enter a webhook secret containing 32 to 512 bytes without control characters.',
-					'field_errors' => array(
-						'secret' => 'Enter a webhook secret containing 32 to 512 bytes without control characters.',
-					),
-				),
+				'action'      => 'save-webhook-profile',
+				'provider'    => 'gh',
+				'label'       => 'owner/repo',
+				'scope'       => 'repository',
+				'target'      => 'Owner/Repo',
+				'secret'      => 'too-short',
+				'form_source' => 'manual_setup',
 			)
 		);
 
@@ -989,10 +981,6 @@ final class ProviderModalValidationTest extends TestCase {
 	}
 
 	public function test_repository_detail_unifies_secret_supports_manual_only_edit_preserves_editor_draft_and_enforces_authority(): void {
-		$set_pending = static function ( array $failure ): void {
-			$property = new \ReflectionProperty( \RAN\Admin\ProviderProfileAdminController::class, 'pending_webhook_failure' );
-			$property->setValue( null, array( 'gh' => $failure ) );
-		};
 		$render_repo = static function ( bool $managed_lifecycle = false ): string {
 			$provider                            = array(
 				'code'             => 'gh',
@@ -1196,17 +1184,16 @@ final class ProviderModalValidationTest extends TestCase {
 
 			// 2. A failed repository-route edit POST preserves the draft for #ran-booster-webhook-editor instead of being consumed by Manual setup, and Cancel stays on the repository route.
 			$_GET = array( 'edit_webhook_secret' => 'wh_owner_1' );
-			$set_pending(
+			$this->submit_webhook_profile_post(
 				array(
-					'id'           => 'wh_owner_1',
-					'label'        => '',
-					'scope'        => 'owner',
-					'target'       => 'acme',
-					'form_source'  => 'webhook_editor',
-					'error'        => 'Enter a label for this credential.',
-					'field_errors' => array(
-						'label' => 'Enter a label for this credential.',
-					),
+					'action'      => 'save-webhook-profile',
+					'provider'    => 'gh',
+					'id'          => 'wh_owner_1',
+					'label'       => '',
+					'scope'       => 'owner',
+					'target'      => 'acme',
+					'secret'      => '',
+					'form_source' => 'webhook_editor',
 				)
 			);
 			$failed_html = $render_repo( false );
@@ -1226,17 +1213,16 @@ final class ProviderModalValidationTest extends TestCase {
 
 			// 3. A manual_setup failure with a non-secret field error (for example a stale target after repository rename) stays in Manual setup and suppresses a stale edit_webhook_secret query param.
 			$_GET = array( 'edit_webhook_secret' => 'wh_owner_1' );
-			$set_pending(
+			$this->submit_webhook_profile_post(
 				array(
-					'id'           => 'wh_repo_1',
-					'label'        => 'Repo hook',
-					'scope'        => 'repository',
-					'target'       => 'acme/renamed-old-plugin',
-					'form_source'  => 'manual_setup',
-					'error'        => 'Choose a managed repository for this webhook secret.',
-					'field_errors' => array(
-						'target' => 'Choose a managed repository for this webhook secret.',
-					),
+					'action'      => 'save-webhook-profile',
+					'provider'    => 'gh',
+					'id'          => 'wh_repo_1',
+					'label'       => 'Repo hook',
+					'scope'       => 'repository',
+					'target'      => 'acme/renamed-old-plugin',
+					'secret'      => str_repeat( 's', 32 ),
+					'form_source' => 'manual_setup',
 				)
 			);
 			$manual_target_html = $render_repo( false );
@@ -1247,7 +1233,7 @@ final class ProviderModalValidationTest extends TestCase {
 			self::assertSame( 1.0, $manual_target_xpath->evaluate( 'count(//*[@id="ran-booster-webhook-editor"][@hidden][@data-webhook-draft="false"])' ) );
 			self::assertSame( 1.0, $manual_target_xpath->evaluate( 'count(//*[@id="ran-booster-manual-webhook-profile-error"][@role="alert"][not(@hidden)])' ) );
 			self::assertSame(
-				'Choose a managed repository for this webhook secret.',
+				'Choose a managed repository with exactly one stable Git provider identity before creating a repository-scoped webhook secret.',
 				trim( (string) $manual_target_xpath->evaluate( 'string(//*[@id="ran-booster-manual-webhook-profile-error"])' ) )
 			);
 
@@ -1619,5 +1605,146 @@ final class ProviderModalValidationTest extends TestCase {
 		} finally {
 			$_GET = array();
 		}
+	}
+
+	public function test_shared_active_webhook_secret_renderer_covers_editable_read_only_config_managed_and_empty_states(): void {
+		$render = static function ( ?array $active_secret, ?bool $file_mods_disabled = null ): string {
+			ob_start();
+			\RAN\Admin\Component\RepositoryDetailRenderer::render_active_webhook_secret( $active_secret, $file_mods_disabled );
+			return (string) ob_get_clean();
+		};
+
+		self::assertSame( '', $render( null ) );
+		self::assertSame( '', $render( array( 'label' => '' ) ) );
+
+		$editable = $render(
+			array(
+				'id'                 => 'wh_owner_1',
+				'label'              => 'Shared org hook',
+				'scope'              => 'owner',
+				'scope_label'        => 'Owner',
+				'target'             => 'acme',
+				'can_edit'           => true,
+				'file_mods_disabled' => false,
+				'config_managed'     => false,
+				'edit_url'           => 'https://example.test/edit',
+			)
+		);
+		$doc      = new \DOMDocument();
+		$doc->loadHTML( '<?xml encoding="utf-8" ?>' . $editable, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $doc );
+		self::assertSame( 'Shared org hook', trim( (string) $xpath->evaluate( 'string(//*[@data-ran-booster-repository-webhook-secret]//strong)' ) ) );
+		self::assertSame( 'Owner · acme', trim( (string) $xpath->evaluate( 'string(//*[@data-ran-booster-repository-webhook-secret]//*[@class="description"])' ) ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//a[@href="https://example.test/edit"][@data-modal="webhook"][@data-id="wh_owner_1"][@data-webhook-in-use="1"])' ) );
+
+		// Explicit file_mods_disabled override renders a disabled native button without an edit link.
+		$read_only = $render(
+			array(
+				'id'                 => 'wh_owner_1',
+				'label'              => 'Shared org hook',
+				'scope'              => 'owner',
+				'scope_label'        => 'Owner',
+				'target'             => 'acme',
+				'can_edit'           => true,
+				'file_mods_disabled' => false,
+				'config_managed'     => false,
+				'edit_url'           => 'https://example.test/edit',
+			),
+			true
+		);
+		$ro_doc    = new \DOMDocument();
+		$ro_doc->loadHTML( '<?xml encoding="utf-8" ?>' . $read_only, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$ro_xpath = new \DOMXPath( $ro_doc );
+		self::assertSame( 1.0, $ro_xpath->evaluate( 'count(//button[@type="button"][@disabled][@aria-disabled="true"][normalize-space(.)="Edit secret"])' ) );
+		self::assertSame( 0.0, $ro_xpath->evaluate( 'count(//a[@data-modal="webhook"])' ) );
+
+		// Configuration-managed secret shows status text without an edit trigger, and omits empty detail metadata.
+		$config_managed = $render(
+			array(
+				'id'             => 'constant_secret',
+				'label'          => 'Env hook',
+				'scope_label'    => '',
+				'target'         => '',
+				'can_edit'       => false,
+				'config_managed' => true,
+			)
+		);
+		$cm_doc         = new \DOMDocument();
+		$cm_doc->loadHTML( '<?xml encoding="utf-8" ?>' . $config_managed, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$cm_xpath = new \DOMXPath( $cm_doc );
+		self::assertSame( 'Env hook', trim( (string) $cm_xpath->evaluate( 'string(//*[@data-ran-booster-repository-webhook-secret]//strong)' ) ) );
+		self::assertSame(
+			0.0,
+			$cm_xpath->evaluate( 'count(//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-repository-webhook-management__secret-meta ")]//span[@class="description"])' )
+		);
+		self::assertSame(
+			1.0,
+			$cm_xpath->evaluate( 'count(//*[@data-ran-booster-repository-webhook-secret]/span[@class="description"][normalize-space(.)="Managed by deployment configuration"])' )
+		);
+		self::assertSame( 0.0, $cm_xpath->evaluate( 'count(//*[@data-ran-booster-repository-webhook-secret]//a | //*[@data-ran-booster-repository-webhook-secret]//button)' ) );
+	}
+
+	/**
+	 * Exercise the real ProviderProfileAdminController POST handler to populate
+	 * native (non-HTMX) pending webhook-secret validation state without reflection.
+	 *
+	 * @param array<string, mixed> $request
+	 */
+	private function submit_webhook_profile_post( array $request ): void {
+		$provider = new class() implements \RAN\RepositoryProvider\RepositoryProvider, \RAN\RepositoryProvider\WebhookNormalizer {
+			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+			public function get_metadata(): \RAN\RepositoryProvider\ProviderMetadata {
+				return new \RAN\RepositoryProvider\ProviderMetadata(
+					\RAN\RepositoryProvider\ProviderCode::parse( 'gh' ),
+					'GitHub',
+					'https://github.com/',
+					'Owner',
+					new \RAN\RepositoryProvider\Admin\ProviderAdminMetadata(
+						array(),
+						array(
+							new \RAN\RepositoryProvider\Admin\WebhookScopeMetadata( 'owner', 'Owner', true, 'Owner', 'owner', 'Choose a managed owner.' ),
+							new \RAN\RepositoryProvider\Admin\WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository', 'owner/repo', 'Choose a managed repository.' ),
+						)
+					)
+				);
+			}
+
+			public function get_webhook_policy(): \RAN\RepositoryProvider\ProviderWebhookPolicy {
+				return new \RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy( \RAN\RepositoryProvider\ProviderCode::parse( 'gh' ) );
+			}
+
+			public function normalize_webhook( \RAN\RepositoryProvider\WebhookRequest $request ): \RAN\RepositoryProvider\WebhookEnvelope {
+				unset( $request );
+				return \RAN\RepositoryProvider\WebhookEnvelope::ignored();
+			}
+
+			public function diagnose_webhook_readiness(): \RAN\RepositoryProvider\ProviderDiagnosticResult {
+				return new \RAN\RepositoryProvider\ProviderDiagnosticResult(
+					\RAN\RepositoryProvider\ProviderDiagnosticResult::WARNING,
+					'test.webhook.unverified',
+					'Unverified.',
+					'Test.'
+				);
+			}
+		};
+		$plugins  = $this->createStub( \RAN\Storage\PluginRepository::class );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( array() );
+		$themes = $this->createStub( \RAN\Storage\ThemeRepository::class );
+		$themes->method( 'all_deployment_themes' )->willReturn( array() );
+
+		$controller = new \RAN\Admin\ProviderProfileAdminController(
+			$this->createStub( \RAN\Dashboard::class ),
+			new \RAN\RepositoryProvider\ProviderRegistry( array( $provider ) ),
+			new \RAN\Secrets\SecretsFile( '/unused/modal-validation-secrets.php', array() ),
+			new \RAN\Admin\ManagedPackageWebhookAuthorityResolver( $plugins, $themes ),
+			new \RAN\WordPress\WordPressUpdaterLock(),
+			new \RAN\Storage\CredentialUsageReader(),
+			new \RAN\Admin\PublicRepositoryLookupProfileStore(),
+			new \RAN\Admin\CredentialExpiryObservationStore(),
+			null,
+			new \RAN\Admin\RepositoryBranchCheckEvidenceStore()
+		);
+		$controller->manage_credential_profiles( $request );
 	}
 }

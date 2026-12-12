@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.0.0-beta.54](https://github.com/RocketsAreNostalgic/ran-booster/compare/v1.0.0-beta.53...v1.0.0-beta.54) (2026-12-12)
+
+
+### Features
+
+* **activity:** cover adoption, release install, apply errors ([#1756](https://github.com/RocketsAreNostalgic/ran-booster/issues/1756)) ([78324ee](https://github.com/RocketsAreNostalgic/ran-booster/commit/78324eee836e83923d093e0833bf1b8dedeb13ee))
+* **addons:** add closed-vocabulary failure reporting seam ([#1733](https://github.com/RocketsAreNostalgic/ran-booster/issues/1733)) ([dd701d7](https://github.com/RocketsAreNostalgic/ran-booster/commit/dd701d7d752293e20942cbb3ea05ab27d994b54d))
+* **admin-ui:** add concrete destination fix steps and buckets ([#1757](https://github.com/RocketsAreNostalgic/ran-booster/issues/1757)) ([c2eeb8d](https://github.com/RocketsAreNostalgic/ran-booster/commit/c2eeb8d865662ab872f5d80a48c9b7e8d254fabd))
+* **credentials:** add token rotation and consumer swap ([#1749](https://github.com/RocketsAreNostalgic/ran-booster/issues/1749)) ([ff2802c](https://github.com/RocketsAreNostalgic/ran-booster/commit/ff2802c77d888427b74accc57e80ae6af2d4575c))
+* **diagnostics:** record branch retry time and failure cause ([#1762](https://github.com/RocketsAreNostalgic/ran-booster/issues/1762)) ([9c3bf80](https://github.com/RocketsAreNostalgic/ran-booster/commit/9c3bf806babb94830b34ae5bade3e2344572a862))
+* **packages:** show working-copy protection before updates ([#1724](https://github.com/RocketsAreNostalgic/ran-booster/issues/1724)) ([2f43953](https://github.com/RocketsAreNostalgic/ran-booster/commit/2f439538d255d01f28f5c771af7a180b7aee9f3e))
+* **webhooks:** mark unused secrets and edit from repository ([#1723](https://github.com/RocketsAreNostalgic/ran-booster/issues/1723)) ([1544d2b](https://github.com/RocketsAreNostalgic/ran-booster/commit/1544d2b0a310140de8abee2823ab3e1624f7dc7b))
+
+
+### Bug Fixes
+
+* **admin-ui:** format times, name packages and expired sessions ([#1719](https://github.com/RocketsAreNostalgic/ran-booster/issues/1719)) ([3e2ca64](https://github.com/RocketsAreNostalgic/ran-booster/commit/3e2ca64de4079b09ffe16f0e6b4170604fb78710))
+* **admin:** harden options key guard and webhook error routing ([#1755](https://github.com/RocketsAreNostalgic/ran-booster/issues/1755)) ([d7ae317](https://github.com/RocketsAreNostalgic/ran-booster/commit/d7ae317f3d34054982efea965fb4a68f01dcb36e))
+* **admin:** log HTMX debug failures and fix multisite URLs ([#1753](https://github.com/RocketsAreNostalgic/ran-booster/issues/1753)) ([f283859](https://github.com/RocketsAreNostalgic/ran-booster/commit/f283859b0f70405dc8b970e4ddb3cb0630d65b13))
+* **admin:** show specific reason on manual deployment refusal ([#1726](https://github.com/RocketsAreNostalgic/ran-booster/issues/1726)) ([229c499](https://github.com/RocketsAreNostalgic/ran-booster/commit/229c499311241d9b16f3431683b558018a18c34e))
+* **admin:** unify failure notices, email copy and toggle ([#1761](https://github.com/RocketsAreNostalgic/ran-booster/issues/1761)) ([fb952f2](https://github.com/RocketsAreNostalgic/ran-booster/commit/fb952f294bab4f5f7e73c01b22480db28f432deb))
+* **deployments:** enforce running and attention webhook fences ([#1751](https://github.com/RocketsAreNostalgic/ran-booster/issues/1751)) ([f5aa97e](https://github.com/RocketsAreNostalgic/ran-booster/commit/f5aa97e18ff96b94d6c8816664184e302a9c67f4))
+* **diagnostics:** map webhook ops, reasons and notice CSS ([#1752](https://github.com/RocketsAreNostalgic/ran-booster/issues/1752)) ([a854677](https://github.com/RocketsAreNostalgic/ran-booster/commit/a85467766d13ddf6b0ba72c80472953b4a60a1d4))
+* **releases:** defer one-shot requestSubmit out of submit ([#1777](https://github.com/RocketsAreNostalgic/ran-booster/issues/1777)) ([2d6554a](https://github.com/RocketsAreNostalgic/ran-booster/commit/2d6554aedf0146cda5837fcd1c7e383fda26b634))
+* **secrets:** allow CLI/cron automatic path validation ([#1750](https://github.com/RocketsAreNostalgic/ran-booster/issues/1750)) ([e6919cb](https://github.com/RocketsAreNostalgic/ran-booster/commit/e6919cbc0fd72c6fd46ef80d5aed90d6afe821fe))
+* **secrets:** harden site key storage and moved-store reset ([#1721](https://github.com/RocketsAreNostalgic/ran-booster/issues/1721)) ([4273efc](https://github.com/RocketsAreNostalgic/ran-booster/commit/4273efcc70558da5a5ede4fa06e51fb1bcc97b44))
+
 ## [1.0.0-beta.53](https://github.com/RocketsAreNostalgic/ran-booster/compare/v1.0.0-beta.52...v1.0.0-beta.53) (2026-12-11)
 
 

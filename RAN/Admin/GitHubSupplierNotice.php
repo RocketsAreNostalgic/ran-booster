@@ -8,14 +8,15 @@ use RAN\Admin\Component\NoticeIcon;
 use RAN\RepositoryProvider\ProviderRegistry;
 
 /**
- * Says once, to an administrator, that the plugin supplying GitHub changed.
+ * Announces one-shot GitHub supplier changes and active non-GitHub provider conflicts to administrators.
  *
- * The option holds only the last supplier an administrator was shown. It is per
+ * The option holds only the last GitHub supplier an administrator was shown. It is per
  * site, because providers register per request from the plugins active on that
- * site. It carries no approval: the supplier is already in effect.
+ * site. It carries no approval: the supplier is already in effect. Non-GitHub
+ * conflict warnings are stateless and persist while the conflict remains active.
  */
 final class GitHubSupplierNotice {
-	public const OPTION = 'ran_booster_github_supplier_shown';
+	public const string OPTION = 'ran_booster_github_supplier_shown';
 
 	public function __construct( private ProviderRegistry $providers ) {
 	}
@@ -48,34 +49,84 @@ final class GitHubSupplierNotice {
 		};
 	}
 
-	/** Whether this request will render a supplier-change notice, without consuming the one-shot option. */
-	public function should_render(): bool {
-		return null !== $this->pending_supplier();
+	/**
+	 * One sentence naming a conflicted non-GitHub provider and its claimants, or null when no conflict exists.
+	 */
+	public function conflict_sentence( string $provider_code ): ?string {
+		$conflicts = $this->providers->conflicted_providers();
+		if ( ! array_key_exists( $provider_code, $conflicts ) ) {
+			return null;
+		}
+		$claimants = $conflicts[ $provider_code ];
+		if ( count( $claimants ) < 2 ) {
+			return sprintf(
+				/* translators: %s: provider code. */
+				__( 'Provider "%s" is unavailable because more than one plugin provides it.', 'ran-booster' ),
+				$provider_code
+			);
+		}
+		$names = implode( ', ', array_map( self::plugin_name( ... ), $claimants ) );
+		return sprintf(
+			/* translators: 1: provider code, 2: comma-separated plugin names. */
+			__( 'Provider "%1$s" is unavailable because more than one plugin provides it: %2$s.', 'ran-booster' ),
+			$provider_code,
+			$names
+		);
 	}
 
-	/** Render the one-shot supplier-change notice when eligible and persist the shown supplier. */
+	/** Whether this request will render a supplier-change or provider-conflict notice, without consuming the one-shot option. */
+	public function should_render(): bool {
+		if ( ! $this->can_render() ) {
+			return false;
+		}
+
+		return null !== $this->pending_supplier() || array() !== $this->providers->conflicted_providers();
+	}
+
+	/**
+	 * Print GitHub supplier transition notices and active non-GitHub provider conflict notices on scoped admin screens.
+	 */
 	public function render(): void {
-		$supplier = $this->pending_supplier();
-		if ( null === $supplier ) {
+		if ( ! $this->can_render() ) {
 			return;
 		}
-		$intent = in_array( $supplier, array( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT ), true ) ? 'warning' : 'info';
+		$supplier = $this->pending_supplier();
+		if ( null !== $supplier ) {
+			$intent = in_array( $supplier, array( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT ), true ) ? 'warning' : 'info';
+			$this->print_notice( $intent, $this->sentence() ?? __( 'GitHub is provided by Booster again.', 'ran-booster' ) );
+			if ( ProviderRegistry::GITHUB_BUNDLED === $supplier ) {
+				delete_option( self::OPTION );
+			} else {
+				update_option( self::OPTION, $supplier, false );
+			}
+		}
+		foreach ( array_keys( $this->providers->conflicted_providers() ) as $provider_code ) {
+			$message = $this->conflict_sentence( $provider_code );
+			if ( null !== $message ) {
+				$this->print_notice( 'warning', $message );
+			}
+		}
+	}
+
+	private function print_notice( string $intent, string $message ): void {
 		?>
 		<div class="notice notice-<?php echo esc_attr( $intent ); ?><?php echo BoosterNoticeScope::is_booster_screen() ? ' inline' : ''; ?> ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $intent ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $intent ); ?>" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-			<p><?php echo esc_html( $this->sentence() ?? __( 'GitHub is provided by Booster again.', 'ran-booster' ) ); ?></p>
+			<p><?php echo esc_html( $message ); ?></p>
 		</div><?php NoticeIcon::print_intent( $intent ); ?></div>
 		<?php
-		if ( ProviderRegistry::GITHUB_BUNDLED === $supplier ) {
-			delete_option( self::OPTION );
-		} else {
-			update_option( self::OPTION, $supplier, false );
-		}
+	}
+
+	private function can_render(): bool {
+		return ! ( function_exists( 'is_network_admin' ) && is_network_admin() )
+			&& current_user_can( 'manage_options' )
+			&& current_user_can( 'activate_plugins' )
+			&& BoosterNoticeScope::allows();
 	}
 
 	/** Return the supplier awaiting display on this request without mutating option state. */
 	private function pending_supplier(): ?string {
 		$supplier = $this->providers->github_supplier();
-		if ( null === $supplier || ( function_exists( 'is_network_admin' ) && is_network_admin() ) || ! current_user_can( 'manage_options' ) || ! current_user_can( 'activate_plugins' ) || ! BoosterNoticeScope::allows() ) {
+		if ( null === $supplier ) {
 			return null;
 		}
 		$shown = get_option( self::OPTION, ProviderRegistry::GITHUB_BUNDLED );

@@ -1308,6 +1308,86 @@ final class PackageOperationServiceTest extends TestCase {
 		self::assertSame( $plugins->stored, $result['package'] );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_link_only_adoption_enforces_fresh_branch_source_gate_under_lock(): void {
+		require_once __DIR__ . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
+		$connection                                    = new \RAN\Tests\Activity\ActivityConnection();
+		$activity                                      = new ActivityStore( $connection );
+		$GLOBALS['ran_booster_activity_options']       = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$GLOBALS['ran_booster_test_environment_type']  = 'production';
+		$GLOBALS['ran_booster_test_home_url']          = 'https://example.com';
+		$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize(
+			array(
+				'branch_sources'         => true,
+				'branch_sources_address' => 'example.com',
+			)
+		);
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled test-only database boundary.
+		$GLOBALS['wpdb'] = new class() {
+			public string $options    = 'wp_options';
+			public string $last_error = '';
+			public function prepare( string $query ): string {
+				return $query;
+			}
+			public function get_var(): ?string {
+				return $GLOBALS['ran_booster_general_preference_raw'];
+			}
+		};
+		try {
+			// Warm the cached option as allowed, then pause in the database before execute() runs.
+			self::assertFalse( \RAN\Deployment\PackageSourceGate::pauses( PackageSource::BRANCH ), 'Cached option starts allowed.' );
+			$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize( array() );
+			self::assertFalse( \RAN\Deployment\PackageSourceGate::pauses( PackageSource::BRANCH ), 'Cached read still appears allowed.' );
+
+			$plugins   = new OperationPluginRepository( $this->plugin() );
+			$themes    = new OperationThemeRepository( new OperationTheme( 'example' ) );
+			$lock      = new OperationUpdaterLock();
+			$guard     = new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) );
+			$service   = new PackageOperationService(
+				$plugins,
+				$themes,
+				new OperationCoordinator(),
+				new PackageRemovalService( $plugins, $themes, new OperationRemovalGateway(), new \RAN\Deployment\DeploymentAttemptRepository( new \RAN\Tests\Deployment\AttemptRepositoryDatabase(), 'wp_ran_booster_deployment_attempts' ), $lock ),
+				$lock,
+				$guard,
+				$activity
+			);
+			$operation = PackageOperation::from_input(
+				'install-plugin',
+				$this->input(
+					'install-plugin',
+					array(
+						'dry-run'           => '1',
+						'deployment_policy' => DeploymentPolicy::DISABLED->value,
+					)
+				)
+			);
+
+			try {
+				$service->execute( $operation );
+				self::fail( 'Paused branch sources must refuse link-only adoption.' );
+			} catch ( DeploymentCheckFailure $failure ) {
+				self::assertSame( \RAN\Deployment\DeploymentOutcome::CODE_SOURCE_PAUSED, $failure->outcome_code );
+			}
+
+			self::assertNull( $plugins->stored, 'Paused branch sources must not persist an adoption record.' );
+			self::assertCount( 1, $connection->inserted );
+			$completions = array_values( array_filter( $connection->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET status = %s' ) ) );
+			self::assertCount( 1, $completions );
+			self::assertSame( 'skipped', $completions[0]['args'][0] );
+			self::assertSame( \RAN\Deployment\DeploymentOutcome::CODE_SOURCE_PAUSED, $completions[0]['args'][1] );
+		} finally {
+			unset(
+				$GLOBALS['ran_booster_activity_options'],
+				$GLOBALS['ran_booster_test_environment_type'],
+				$GLOBALS['ran_booster_test_home_url'],
+				$GLOBALS['ran_booster_general_preference_raw'],
+				$GLOBALS['wpdb']
+			);
+		}
+	}
+
 	/** @return iterable<string, array{string, string, string, ?string}> Type, package slug input, subdirectory, the source named in the refusal (null when the folder matches). */
 	public static function connected_folder_checks(): iterable {
 		foreach ( array( 'plugin', 'theme' ) as $type ) {

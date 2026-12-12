@@ -921,6 +921,157 @@ final class PortabilityControllerTest extends TestCase {
 		}
 	}
 
+	public function test_review_nonces_reject_secret_only_replacement_in_uploaded_blueprint(): void {
+		$password    = 'correct-horse-battery-staple';
+		$branch_pkg  = $this->blueprint_package();
+		$branch_base = new PackageBlueprint(
+			array( $branch_pkg ),
+			array(
+				new BlueprintCredential(
+					'gh',
+					'Portable token',
+					'classic',
+					array( 'owner' => '' ),
+					'sentinel-portability-token',
+					array(
+						array(
+							'type'       => $branch_pkg->type,
+							'identifier' => $branch_pkg->identifier,
+						),
+					)
+				),
+			)
+		);
+		$branch_swap = new PackageBlueprint(
+			array( $branch_pkg ),
+			array(
+				new BlueprintCredential(
+					'gh',
+					'Portable token',
+					'classic',
+					array( 'owner' => '' ),
+					'replaced-portability-token',
+					array(
+						array(
+							'type'       => $branch_pkg->type,
+							'identifier' => $branch_pkg->identifier,
+						),
+					)
+				),
+			)
+		);
+		self::assertSame( $branch_base->artifact_identity(), $branch_swap->artifact_identity() );
+
+		$secrets    = new PortabilityReadinessSpySecretsFile( true );
+		$controller = $this->preview_controller( $secrets, false, provider: $provider );
+		$import     = array(
+			0 => array(
+				'action'    => BlueprintCredentialAction::IMPORT,
+				'target_id' => null,
+			),
+		);
+		$html       = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'review_blueprint' )->invoke( $controller, $branch_base, $import, array() );
+		self::assertIsString( $html );
+
+		$branch_file = $this->blueprint_archive( $branch_swap, $password );
+		try {
+			$this->reset_apply_spies( $secrets, $provider );
+			$this->set_uploaded_blueprint( $branch_file );
+			$_POST = array(
+				'row'                  => '0',
+				'review_action'        => 'install',
+				'adopt'                => '0',
+				'selected_rows'        => array( '0' ),
+				'password'             => $password,
+				'credential_decisions' => array( array( 'action' => 'import' ) ),
+				'review_nonce'         => $this->rendered_review_nonce( $html, 0 ),
+			);
+			$this->assert_review_again( $controller->handle_apply(), $secrets, $provider, 'branch secret-only replacement' );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test archive is outside WordPress media handling.
+			unlink( $branch_file );
+		}
+
+		// Verify release review nonces also refuse a secret-only replacement under the same secret-free artifact_identity().
+		$release      = new \RAN\WordPress\ManagedReleaseConfiguration( 'release', 'release.php', 'stable' );
+		$release_pkg  = new BlueprintPackage( 'plugin', 'release/release.php', 'Release', 'gh', 'repository-id', 'owner/repository', '', null, $release );
+		$release_base = new PackageBlueprint(
+			array( $release_pkg ),
+			array(
+				new BlueprintCredential(
+					'gh',
+					'Portable token',
+					'classic',
+					array( 'owner' => '' ),
+					'sentinel-portability-token',
+					array(
+						array(
+							'type'       => 'plugin',
+							'identifier' => 'release/release.php',
+						),
+					)
+				),
+			)
+		);
+		$release_swap = new PackageBlueprint(
+			array( $release_pkg ),
+			array(
+				new BlueprintCredential(
+					'gh',
+					'Portable token',
+					'classic',
+					array( 'owner' => '' ),
+					'replaced-portability-token',
+					array(
+						array(
+							'type'       => 'plugin',
+							'identifier' => 'release/release.php',
+						),
+					)
+				),
+			)
+		);
+		self::assertSame( $release_base->artifact_identity(), $release_swap->artifact_identity() );
+
+		$release_review = array(
+			'release_id'   => '366',
+			'tag'          => 'v1.2.3',
+			'version'      => '1.2.3',
+			'channel'      => 'stable',
+			'fingerprint'  => 'v2:' . str_repeat( 'a', 64 ),
+			'package_root' => 'release',
+			'main_file'    => 'release.php',
+		);
+		$reflection     = new ReflectionClass( PortabilityController::class );
+		$release_action = $reflection->getMethod( 'release_review_nonce_action' )->invoke( $controller, $release_base, 0, $release_review, null, $import );
+		self::assertIsString( $release_action );
+		$release_nonce = \wp_create_nonce( $release_action );
+		$release_file  = $this->blueprint_archive( $release_swap, $password );
+		try {
+			$this->reset_apply_spies( $secrets, $provider );
+			$this->set_uploaded_blueprint( $release_file );
+			$_POST  = array(
+				'row'                  => '0',
+				'review_action'        => 'install',
+				'selected_rows'        => array( '0' ),
+				'password'             => $password,
+				'credential_decisions' => array( array( 'action' => 'import' ) ),
+				'release_review'       => (string) wp_json_encode( $release_review ),
+				'release_review_nonce' => $release_nonce,
+			);
+			$result = $controller->handle_apply();
+			self::assertIsArray( $result );
+			self::assertTrue( $result['success'] );
+			self::assertSame( 'skipped', $result['data']['status'] );
+			self::assertSame( 'The reviewed release evidence changed or expired. Review the Blueprint again.', $result['data']['message'] );
+			self::assertSame( 0, $secrets->import_calls );
+			self::assertSame( 0, $secrets->temporary_credential_uses );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test archive is outside WordPress media handling.
+			unlink( $release_file );
+		}
+	}
+
 	/** Forgets the review's own repository verification so each Apply is measured alone. */
 	private function reset_apply_spies( PortabilityReadinessSpySecretsFile $secrets, ?TemporaryCredentialProvider $provider ): void {
 		self::assertNotNull( $provider );
@@ -5074,4 +5225,19 @@ namespace RAN\Portability;
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed -- The controller tests model native Sodium being absent even when the test runner has it loaded.
 function extension_loaded( string $extension ): bool {
 	return ( 'sodium' !== $extension || empty( $GLOBALS['ran_booster_test_without_blueprint_sodium'] ) ) && \extension_loaded( $extension );
+}
+
+// phpcs:ignore Universal.Namespaces.OneDeclarationPerFile.MultipleFound -- The controller tests supply a deterministic wp_salt double when WordPress is not loaded.
+namespace RAN\Admin;
+
+if ( ! function_exists( __NAMESPACE__ . '\\wp_salt' ) ) {
+	/** Deterministic nonce salt double for unit-only controller review-binding tests. */
+	// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, Generic.CodeAnalysis.UnusedFunctionParameter.Found -- Test double preserves the WordPress signature when WordPress is absent.
+	function wp_salt( string $scheme = 'auth' ): string {
+		if ( function_exists( '\\wp_salt' ) ) {
+			return \wp_salt( $scheme );
+		}
+
+		return is_string( $GLOBALS['ran_booster_test_wp_salt'] ?? null ) ? $GLOBALS['ran_booster_test_wp_salt'] : 'fixture-nonce-salt';
+	}
 }

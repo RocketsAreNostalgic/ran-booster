@@ -1,4 +1,9 @@
 <?php
+/**
+ * Shared local runtime and filesystem safety guards for package mutations.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -156,8 +161,8 @@ final class PackageMutationGuard {
 	/**
 	 * Shared local pre-install safety guard across Branch, Prospective Release and Switch tracks.
 	 *
-	 * @param (callable(string, string): bool)|null $destination_exists
-	 * @param (callable(string, string): bool)|null $unresolved_attempt
+	 * @param (callable(string, string): (?bool))|null $destination_exists
+	 * @param (callable(string, string): bool)|null    $unresolved_attempt
 	 * @return 'source_paused'|'file_mods_disabled'|'self_update_blocked'|'destination_exists'|'unresolved_attempt'|'maintenance_active'|null
 	 */
 	public static function pre_install_blocker( string $type, string $folder, PackageSource $source, ?string $identifier = null, bool $check_file_mods = false, bool $check_destination = false, ?callable $destination_exists = null, ?callable $unresolved_attempt = null, bool $check_maintenance = false, ?string $maintenance_path = null ): ?string {
@@ -165,7 +170,7 @@ final class PackageMutationGuard {
 			PackageSourceGate::pauses( $source, fresh: true ) => 'source_paused',
 			$check_file_mods && self::file_mods_disabled() => 'file_mods_disabled',
 			self::is_booster_folder( $type, $folder ) || ( null !== $identifier && self::is_booster_plugin_file( $identifier ) ) => 'self_update_blocked',
-			$check_destination && ( null !== $destination_exists ? $destination_exists( $type, $folder ) : self::install_destination_exists( $type, $folder ) ) => 'destination_exists',
+			$check_destination && true === ( null !== $destination_exists ? $destination_exists( $type, $folder ) : self::install_destination_exists( $type, $folder ) ) => 'destination_exists',
 			null !== $unresolved_attempt && null !== $identifier && $unresolved_attempt( $type, $identifier ) => 'unresolved_attempt',
 			$check_maintenance && self::maintenance_active( $maintenance_path ) => 'maintenance_active',
 			default => null,
@@ -177,6 +182,14 @@ final class PackageMutationGuard {
 	 * dangling link, or an entry whose name differs only in ASCII letter case.
 	 */
 	public static function install_destination_exists( string $type, string $folder ): bool {
+		return true === self::install_destination_state( $type, $folder );
+	}
+
+	/**
+	 * Probe whether an install destination is occupied (true), positively absent (false),
+	 * or unverifiable (null) when any destination root cannot be inspected.
+	 */
+	public static function install_destination_state( string $type, string $folder ): ?bool {
 		if ( 'plugin' === $type ) {
 			return self::root_has_destination_entry( WP_PLUGIN_DIR, $folder );
 		}
@@ -201,18 +214,23 @@ final class PackageMutationGuard {
 			}
 		}
 
+		$unknown = false;
 		foreach ( array_unique( $roots ) as $root ) {
-			if ( self::root_has_destination_entry( $root, $folder ) ) {
+			$state = self::root_has_destination_entry( $root, $folder );
+			if ( true === $state ) {
 				return true;
+			}
+			if ( null === $state ) {
+				$unknown = true;
 			}
 		}
 
-		return false;
+		return $unknown ? null : false;
 	}
 
-	private static function root_has_destination_entry( string $root, string $folder ): bool {
+	private static function root_has_destination_entry( string $root, string $folder ): ?bool {
 		if ( '' === $root ) {
-			return false;
+			return null;
 		}
 		$path = rtrim( $root, '/\\' ) . '/' . $folder;
 		if ( file_exists( $path ) || is_link( $path ) ) {
@@ -222,13 +240,13 @@ final class PackageMutationGuard {
 		return self::directory_has_colliding_entry( $root, $folder );
 	}
 
-	private static function directory_has_colliding_entry( string $root, string $folder ): bool {
-		if ( ! is_dir( $root ) || ! is_readable( $root ) ) {
-			return false;
+	private static function directory_has_colliding_entry( string $root, string $folder ): ?bool {
+		if ( ! is_dir( $root ) || ! is_readable( $root ) || ( '/' === DIRECTORY_SEPARATOR && ! is_executable( $root ) ) ) {
+			return null;
 		}
 		$entries = scandir( $root );
 		if ( ! is_array( $entries ) ) {
-			return false;
+			return null;
 		}
 		foreach ( $entries as $entry ) {
 			if ( '.' !== $entry && '..' !== $entry && PackageDirectory::names_collide( $entry, $folder ) ) {

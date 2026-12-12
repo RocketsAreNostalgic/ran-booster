@@ -1,0 +1,360 @@
+<?php
+/**
+ * Deterministic loopback HTTP provider stub for Playwright E2E journeys.
+ *
+ * Serves GitHub JSON metadata and release/branch ZIP fixtures described by the
+ * manifest file at RAN_E2E_STUB_MANIFEST, and appends strictly sanitized
+ * request metadata (timestamp, method, allowlisted endpoint, allowlisted
+ * manifest fixture identifier, has_auth_header boolean, status) to
+ * RAN_E2E_STUB_LOG. Never records raw paths, query strings, tokens, secrets,
+ * cookies, or Authorization header values.
+ *
+ * @package RAN\Tests\E2E\Support
+ */
+
+declare(strict_types=1);
+
+namespace RAN\Tests\E2E\Support;
+
+use JsonException;
+use SplFileObject;
+
+return ( static function (): bool {
+	if ( 'cli-server' !== PHP_SAPI ) {
+		return false;
+	}
+
+	$read_text = static function ( string $path ): ?string {
+		if ( '' === $path || ! is_file( $path ) || ! is_readable( $path ) ) {
+			return null;
+		}
+		$file    = new SplFileObject( $path, 'rb' );
+		$content = '';
+		while ( ! $file->eof() ) {
+			$chunk = $file->fread( 65536 );
+			if ( false === $chunk ) {
+				break;
+			}
+			$content .= $chunk;
+		}
+		return $content;
+	};
+
+	$write_body = static function ( string $body ): void {
+		$stream = new SplFileObject( 'php://output', 'wb' );
+		$stream->fwrite( $body );
+	};
+
+	$stream_file = static function ( string $path ): void {
+		$source = new SplFileObject( $path, 'rb' );
+		$target = new SplFileObject( 'php://output', 'wb' );
+		while ( ! $source->eof() ) {
+			$chunk = $source->fread( 65536 );
+			if ( false === $chunk || '' === $chunk ) {
+				break;
+			}
+			$target->fwrite( $chunk );
+		}
+	};
+
+	$encode_json = static function ( mixed $value ): string {
+		$encoder = 'json_encode';
+		$encoded = $encoder( $value, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR );
+		return is_string( $encoded ) ? $encoded : '{}';
+	};
+
+	$server = filter_var_array( $_SERVER, FILTER_UNSAFE_RAW );
+	if ( ! is_array( $server ) ) {
+		$server = array();
+	}
+	$raw_method = $server['REQUEST_METHOD'] ?? null;
+	$method     = is_string( $raw_method ) && '' !== $raw_method ? strtoupper( $raw_method ) : 'GET';
+	$raw_uri    = $server['REQUEST_URI'] ?? null;
+	$uri        = is_string( $raw_uri ) && '' !== $raw_uri ? $raw_uri : '/';
+	$uri_parts  = explode( '?', $uri, 2 );
+	$path       = $uri_parts[0];
+	$query_str  = $uri_parts[1] ?? '';
+	$query      = array();
+	if ( '' !== $query_str ) {
+		parse_str( $query_str, $query );
+	}
+	$raw_auth        = $server['HTTP_AUTHORIZATION'] ?? null;
+	$has_auth_header = is_string( $raw_auth ) && '' !== trim( $raw_auth );
+
+	$append_log = static function ( int $status, string $endpoint, string $fixture = '' ) use ( $method, $has_auth_header, $encode_json ): void {
+		$log_path = getenv( 'RAN_E2E_STUB_LOG' );
+		if ( ! is_string( $log_path ) || '' === $log_path ) {
+			return;
+		}
+		$entry = array(
+			'timestamp'       => time(),
+			'method'          => $method,
+			'endpoint'        => $endpoint,
+			'fixture'         => $fixture,
+			'has_auth_header' => $has_auth_header,
+			'status'          => $status,
+		);
+		$file  = new SplFileObject( $log_path, 'ab' );
+		if ( $file->flock( LOCK_EX ) ) {
+			try {
+				$file->fwrite( $encode_json( $entry ) . "\n" );
+				$file->fflush();
+			} finally {
+				$file->flock( LOCK_UN );
+			}
+		}
+	};
+
+	$send_json = static function ( int $status, mixed $payload, string $endpoint, string $fixture = '' ) use ( $append_log, $write_body, $encode_json ): bool {
+		http_response_code( $status );
+		header( 'Content-Type: application/json; charset=utf-8' );
+		$append_log( $status, $endpoint, $fixture );
+		$write_body( $encode_json( $payload ) );
+		return true;
+	};
+
+	$send_text = static function ( int $status, string $payload, string $endpoint, string $fixture = '' ) use ( $append_log, $write_body ): bool {
+		http_response_code( $status );
+		header( 'Content-Type: text/plain; charset=utf-8' );
+		$append_log( $status, $endpoint, $fixture );
+		$write_body( $payload );
+		return true;
+	};
+
+	$send_binary = static function ( string $file_path, string $content_type, string $endpoint, string $fixture = '' ) use ( $append_log, $stream_file, $send_json ): bool {
+		if ( '' === $file_path || ! is_file( $file_path ) || ! is_readable( $file_path ) ) {
+			return $send_json( 404, array( 'message' => 'Not Found' ), 'asset_missing', $fixture );
+		}
+		$size = filesize( $file_path );
+		http_response_code( 200 );
+		header( 'Content-Type: ' . $content_type );
+		if ( false !== $size ) {
+			header( 'Content-Length: ' . (string) $size );
+		}
+		$append_log( 200, $endpoint, $fixture );
+		$stream_file( $file_path );
+		return true;
+	};
+
+	if ( '/__e2e/ready' === $path ) {
+		http_response_code( 200 );
+		header( 'Content-Type: application/json; charset=utf-8' );
+		$write_body( '{"status":"ready"}' );
+		return true;
+	}
+
+	$manifest_path = getenv( 'RAN_E2E_STUB_MANIFEST' );
+	$manifest_raw  = is_string( $manifest_path ) ? $read_text( $manifest_path ) : null;
+	$manifest      = array();
+	if ( is_string( $manifest_raw ) && '' !== trim( $manifest_raw ) ) {
+		try {
+			$decoded = json_decode( $manifest_raw, true, 512, JSON_THROW_ON_ERROR );
+			if ( is_array( $decoded ) ) {
+				$manifest = $decoded;
+			}
+		} catch ( JsonException ) {
+			return $send_json( 500, array( 'message' => 'Invalid stub manifest' ), 'manifest_error' );
+		}
+	}
+
+	$raw_downloads = is_array( $manifest['raw_downloads'] ?? null ) ? $manifest['raw_downloads'] : array();
+	if ( isset( $raw_downloads[ $path ] ) && is_string( $raw_downloads[ $path ] ) ) {
+		return $send_binary( $raw_downloads[ $path ], 'application/zip', 'raw_download', basename( $raw_downloads[ $path ] ) );
+	}
+
+	$repositories = is_array( $manifest['repositories'] ?? null ) ? $manifest['repositories'] : array();
+
+	$public_repo_payload = static function ( array $repo ): array {
+		$fields = array( 'id', 'name', 'full_name', 'private', 'default_branch', 'html_url', 'owner' );
+		$result = array();
+		foreach ( $fields as $field ) {
+			if ( array_key_exists( $field, $repo ) ) {
+				$result[ $field ] = $repo[ $field ];
+			}
+		}
+		return $result;
+	};
+
+	$public_release_payload = static function ( array $release ): array {
+		$copy = $release;
+		if ( is_array( $copy['assets'] ?? null ) ) {
+			$clean_assets = array();
+			foreach ( $copy['assets'] as $asset ) {
+				if ( ! is_array( $asset ) ) {
+					continue;
+				}
+				unset( $asset['file_path'] );
+				$clean_assets[] = $asset;
+			}
+			$copy['assets'] = $clean_assets;
+		}
+		return $copy;
+	};
+
+	if ( 1 === preg_match( '#\A/repositories/([0-9]+)\z#', $path, $id_match ) ) {
+		$target_id = (int) $id_match[1];
+		foreach ( $repositories as $repo_key => $repo ) {
+			if ( is_array( $repo ) && (int) ( $repo['id'] ?? 0 ) === $target_id ) {
+				$fixture_id = is_string( $repo_key ) ? $repo_key : (string) $target_id;
+				return $send_json( 200, $public_repo_payload( $repo ), 'repository_by_id', $fixture_id );
+			}
+		}
+		return $send_json( 404, array( 'message' => 'Not Found' ), 'repository_by_id_not_found' );
+	}
+
+	if ( 1 !== preg_match( '#\A/repos/([^/]+)/([^/]+)(/.*)?\z#', $path, $repo_match ) ) {
+		return $send_json( 404, array( 'message' => 'Not Found' ), 'route_not_found' );
+	}
+
+	$full_name = rawurldecode( $repo_match[1] ) . '/' . rawurldecode( $repo_match[2] );
+	$sub_path  = $repo_match[3] ?? '';
+	$repo      = is_array( $repositories[ $full_name ] ?? null ) ? $repositories[ $full_name ] : null;
+	if ( null === $repo ) {
+		return $send_json( 404, array( 'message' => 'Not Found' ), 'repository_not_found' );
+	}
+
+	$fixture_id = is_string( $repo['full_name'] ?? null ) ? $repo['full_name'] : $full_name;
+
+	if ( '' === $sub_path || '/' === $sub_path ) {
+		return $send_json( 200, $public_repo_payload( $repo ), 'repository', $fixture_id );
+	}
+
+	$branches = is_array( $repo['branches'] ?? null ) ? $repo['branches'] : array();
+	$releases = is_array( $repo['releases'] ?? null ) ? $repo['releases'] : array();
+
+	if ( '/branches' === $sub_path ) {
+		$page = is_scalar( $query['page'] ?? null ) ? (int) $query['page'] : 1;
+		if ( $page > 1 ) {
+			return $send_json( 200, array(), 'branches_page', $fixture_id );
+		}
+		$items = array();
+		foreach ( $branches as $branch_name => $branch_data ) {
+			if ( ! is_string( $branch_name ) || ! is_array( $branch_data ) ) {
+				continue;
+			}
+			$items[] = array(
+				'name'   => $branch_name,
+				'commit' => array(
+					'sha' => is_string( $branch_data['sha'] ?? null ) ? $branch_data['sha'] : str_repeat( 'a', 40 ),
+				),
+			);
+		}
+		return $send_json( 200, $items, 'branches', $fixture_id );
+	}
+
+	if ( 1 === preg_match( '#\A/branches/(.+)\z#', $sub_path, $branch_match ) ) {
+		$branch_name = rawurldecode( $branch_match[1] );
+		$branch_data = is_array( $branches[ $branch_name ] ?? null ) ? $branches[ $branch_name ] : null;
+		if ( null === $branch_data ) {
+			return $send_json( 404, array( 'message' => 'Branch not found' ), 'branch_not_found', $fixture_id );
+		}
+		return $send_json(
+			200,
+			array(
+				'name'   => $branch_name,
+				'commit' => array(
+					'sha' => is_string( $branch_data['sha'] ?? null ) ? $branch_data['sha'] : str_repeat( 'a', 40 ),
+				),
+			),
+			'branch',
+			$fixture_id
+		);
+	}
+
+	if ( 1 === preg_match( '#\A/commits/(.+)\z#', $sub_path, $commit_match ) ) {
+		$ref = rawurldecode( $commit_match[1] );
+		if ( is_array( $branches[ $ref ] ?? null ) ) {
+			$sha = is_string( $branches[ $ref ]['sha'] ?? null ) ? $branches[ $ref ]['sha'] : str_repeat( 'a', 40 );
+			return $send_text( 200, $sha, 'commit_branch', $fixture_id );
+		}
+		foreach ( $releases as $release ) {
+			if ( is_array( $release ) && ( $release['tag_name'] ?? null ) === $ref ) {
+				$sha = is_string( $release['commit_sha'] ?? null ) ? $release['commit_sha'] : str_repeat( 'b', 40 );
+				return $send_text( 200, $sha, 'commit_tag', $fixture_id );
+			}
+		}
+		return $send_json( 404, array( 'message' => 'No commit found for SHA' ), 'commit_not_found', $fixture_id );
+	}
+
+	if ( '/releases' === $sub_path ) {
+		$page = is_scalar( $query['page'] ?? null ) ? (int) $query['page'] : 1;
+		if ( $page > 1 ) {
+			return $send_json( 200, array(), 'releases_page', $fixture_id );
+		}
+		$payload = array();
+		foreach ( $releases as $release ) {
+			if ( is_array( $release ) ) {
+				$payload[] = $public_release_payload( $release );
+			}
+		}
+		return $send_json( 200, $payload, 'releases', $fixture_id );
+	}
+
+	if ( 1 === preg_match( '#\A/releases/tags/(.+)\z#', $sub_path, $tag_match ) ) {
+		$tag = rawurldecode( $tag_match[1] );
+		foreach ( $releases as $release ) {
+			if ( is_array( $release ) && ( $release['tag_name'] ?? null ) === $tag ) {
+				return $send_json( 200, $public_release_payload( $release ), 'release_by_tag', $fixture_id );
+			}
+		}
+		return $send_json( 404, array( 'message' => 'Not Found' ), 'release_tag_not_found', $fixture_id );
+	}
+
+	if ( 1 === preg_match( '#\A/releases/([0-9]+)\z#', $sub_path, $rel_match ) ) {
+		$release_id = (int) $rel_match[1];
+		foreach ( $releases as $release ) {
+			if ( is_array( $release ) && (int) ( $release['id'] ?? 0 ) === $release_id ) {
+				return $send_json( 200, $public_release_payload( $release ), 'release_by_id', $fixture_id );
+			}
+		}
+		return $send_json( 404, array( 'message' => 'Not Found' ), 'release_id_not_found', $fixture_id );
+	}
+
+	if ( 1 === preg_match( '#\A/releases/assets/([0-9]+)\z#', $sub_path, $asset_match ) ) {
+		$asset_id = (int) $asset_match[1];
+		foreach ( $releases as $release ) {
+			if ( ! is_array( $release ) || ! is_array( $release['assets'] ?? null ) ) {
+				continue;
+			}
+			foreach ( $release['assets'] as $asset ) {
+				if ( is_array( $asset ) && (int) ( $asset['id'] ?? 0 ) === $asset_id && is_string( $asset['file_path'] ?? null ) ) {
+					return $send_binary( $asset['file_path'], 'application/octet-stream', 'release_asset', $fixture_id );
+				}
+			}
+		}
+		return $send_json( 404, array( 'message' => 'Not Found' ), 'release_asset_not_found', $fixture_id );
+	}
+
+	if ( 1 === preg_match( '#\A/zipball/(.+)\z#', $sub_path, $zip_match ) ) {
+		$ref         = rawurldecode( $zip_match[1] );
+		$branch_data = is_array( $branches[ $ref ] ?? null ) ? $branches[ $ref ] : null;
+		if ( null !== $branch_data && is_string( $branch_data['zip_path'] ?? null ) ) {
+			return $send_binary( $branch_data['zip_path'], 'application/zip', 'zipball', $fixture_id );
+		}
+		return $send_json( 404, array( 'message' => 'Not Found' ), 'zipball_not_found', $fixture_id );
+	}
+
+	if ( 1 === preg_match( '#\A/contents/(.+)\z#', $sub_path, $contents_match ) ) {
+		$ref         = is_string( $query['ref'] ?? null ) ? $query['ref'] : (string) ( $repo['default_branch'] ?? 'main' );
+		$target_path = rawurldecode( $contents_match[1] );
+		$branch_data = is_array( $branches[ $ref ] ?? null ) ? $branches[ $ref ] : null;
+		$directories = is_array( $branch_data['directories'] ?? null ) ? $branch_data['directories'] : array();
+		if ( in_array( $target_path, $directories, true ) ) {
+			return $send_json(
+				200,
+				array(
+					array(
+						'name' => basename( $target_path ),
+						'path' => $target_path,
+						'type' => 'dir',
+					),
+				),
+				'contents_dir',
+				$fixture_id
+			);
+		}
+		return $send_json( 404, array( 'message' => 'Not Found' ), 'contents_not_found', $fixture_id );
+	}
+
+	return $send_json( 404, array( 'message' => 'Not Found' ), 'subroute_not_found', $fixture_id );
+} )();

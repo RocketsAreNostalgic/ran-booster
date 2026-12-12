@@ -21,6 +21,9 @@ use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageProvisioner;
+use RAN\Secrets\SecretsStorageProvisioningResult;
+use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
@@ -517,6 +520,119 @@ final class WebhookDisplayModelTest extends TestCase {
 		}
 	}
 
+	public function test_cleanup_panel_disables_remove_whenever_local_storage_is_not_ready(): void {
+		$previous_file_mods  = $GLOBALS['ran_booster_package_mutation_guard_file_mods'] ?? null;
+		$previous_diag       = $GLOBALS['ran_booster_diagnostic_policy_allowed'] ?? null;
+		$previous_caps       = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		$path_not_configured = new SecretsStorageUnavailable(
+			'The encrypted Booster secrets path is not configured.',
+			SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED
+		);
+		$constant_cred       = array(
+			SecretsFile::CONSTANT_PROFILE => array(
+				'id'        => SecretsFile::CONSTANT_PROFILE,
+				'label'     => 'Constant token',
+				'kind'      => 'fine_grained',
+				'source'    => 'constant',
+				'immutable' => true,
+			),
+		);
+		try {
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+			$GLOBALS['ran_booster_diagnostic_policy_allowed']        = true;
+			$GLOBALS['ran_booster_test_capabilities']                = array(
+				'manage_options'   => true,
+				'activate_plugins' => true,
+			);
+
+			// State 1 (STORAGE_SETUP_AVAILABLE) with constant credential and site_blocked=false must still disable Remove.
+			$state_one = $this->display_model(
+				plugins: array( $this->release_package( 'owner/one.php', 'owner/repo', '101', SecretsFile::CONSTANT_PROFILE ) ),
+				credentials: $constant_cred,
+				storage_failure: $path_not_configured,
+				provisioning_status: SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/site/ran-booster-store.json' )
+			);
+			$panel_one = $state_one->cleanup_panel(
+				'gh',
+				'GitHub',
+				'101',
+				'owner/repo',
+				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories',
+				true,
+				true,
+				false,
+				''
+			);
+			self::assertCount( 1, $panel_one['operations'] );
+			self::assertSame( 'remove', $panel_one['operations'][0]['key'] );
+			self::assertTrue( $panel_one['operations'][0]['disabled'] );
+			self::assertSame( 'Secure credential storage is not set up yet.', $panel_one['operations'][0]['disabled_reason'] );
+			self::assertNull( $panel_one['management_credential_id'] );
+			self::assertNull( $panel_one['interaction_request'] );
+
+			// State 2 (STORAGE_NOT_CONFIGURED) disables Remove even if a caller passes site_blocked=false.
+			$state_two = $this->display_model(
+				plugins: array( $this->release_package( 'owner/one.php', 'owner/repo', '101', SecretsFile::CONSTANT_PROFILE ) ),
+				credentials: $constant_cred,
+				storage_failure: $path_not_configured,
+				provisioning_status: SecretsStorageProvisioningResult::manual_required( 'location_unavailable', 'Manual setup required.' )
+			);
+			$panel_two = $state_two->cleanup_panel(
+				'gh',
+				'GitHub',
+				'101',
+				'owner/repo',
+				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories',
+				true,
+				true,
+				false,
+				''
+			);
+			self::assertTrue( $panel_two['operations'][0]['disabled'] );
+			self::assertSame( 'Secure credential storage is not set up yet.', $panel_two['operations'][0]['disabled_reason'] );
+			self::assertNull( $panel_two['management_credential_id'] );
+			self::assertNull( $panel_two['interaction_request'] );
+
+			// State 3 (STORAGE_UNAVAILABLE) disables Remove even if a caller passes site_blocked=false.
+			$state_three = $this->display_model(
+				plugins: array( $this->release_package( 'owner/one.php', 'owner/repo', '101', SecretsFile::CONSTANT_PROFILE ) ),
+				credentials: $constant_cred,
+				storage_failure: new SecretsStorageUnavailable( 'Missing key.', SecretsStorageUnavailable::REASON_KEY_MISSING )
+			);
+			$panel_three = $state_three->cleanup_panel(
+				'gh',
+				'GitHub',
+				'101',
+				'owner/repo',
+				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories',
+				true,
+				true,
+				false,
+				''
+			);
+			self::assertTrue( $panel_three['operations'][0]['disabled'] );
+			self::assertStringContainsString( 'secure credential storage is unavailable', $panel_three['operations'][0]['disabled_reason'] );
+			self::assertNull( $panel_three['management_credential_id'] );
+			self::assertNull( $panel_three['interaction_request'] );
+		} finally {
+			if ( null === $previous_file_mods ) {
+				unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
+			} else {
+				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $previous_file_mods;
+			}
+			if ( null === $previous_diag ) {
+				unset( $GLOBALS['ran_booster_diagnostic_policy_allowed'] );
+			} else {
+				$GLOBALS['ran_booster_diagnostic_policy_allowed'] = $previous_diag;
+			}
+			if ( null === $previous_caps ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $previous_caps;
+			}
+		}
+	}
+
 	/**
 	 * @param array<string, array<string, mixed>> $state_rows
 	 * @param list<Package>                       $plugins
@@ -527,26 +643,32 @@ final class WebhookDisplayModelTest extends TestCase {
 		array $state_rows = array(),
 		array $plugins = array(),
 		array $credentials = array(),
-		array $webhook_profiles = array()
+		array $webhook_profiles = array(),
+		?SecretsStorageUnavailable $storage_failure = null,
+		?SecretsStorageProvisioningResult $provisioning_status = null
 	): WebhookDisplayModel {
 		$plugin_repo = $this->createMock( PluginRepository::class );
 		$plugin_repo->method( 'all_deployment_plugins' )->willReturn( $plugins );
 		$theme_repo = $this->createMock( ThemeRepository::class );
 		$theme_repo->method( 'all_deployment_themes' )->willReturn( array() );
 		$database = $this->createMock( Database::class );
-		$secrets  = new class( $credentials, $webhook_profiles ) extends SecretsFile {
+		$secrets  = new class( $credentials, $webhook_profiles, $storage_failure ) extends SecretsFile {
 			/**
 			 * @param array<string, array<string, mixed>> $credentials
 			 * @param array<string, array<string, mixed>> $webhook_profiles
 			 */
 			public function __construct(
 				private readonly array $credentials,
-				private readonly array $webhook_profiles
+				private readonly array $webhook_profiles,
+				private readonly ?SecretsStorageUnavailable $storage_failure
 			) {
 				parent::__construct( '/unused/display-secrets.php', array() );
 			}
 
 			public function assert_managed_storage_ready(): void {
+				if ( null !== $this->storage_failure ) {
+					throw $this->storage_failure;
+				}
 			}
 
 			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Test double returns fixed credential profiles.
@@ -584,6 +706,18 @@ final class WebhookDisplayModelTest extends TestCase {
 			)
 		);
 
+		$provisioner = null !== $provisioning_status
+			? new class( $provisioning_status ) extends SecretsStorageProvisioner {
+				public function __construct( private readonly SecretsStorageProvisioningResult $fixed_status ) {
+					parent::__construct();
+				}
+
+				public function status(): SecretsStorageProvisioningResult {
+					return $this->fixed_status;
+				}
+			}
+			: null;
+
 		return new WebhookDisplayModel(
 			new WebhookReadiness(
 				$plugin_repo,
@@ -591,10 +725,25 @@ final class WebhookDisplayModelTest extends TestCase {
 				$secrets,
 				$database,
 				static fn (): bool => true,
-				static fn (): string => 'https://example.com/wp-json/ran-booster/v1/webhooks/gh'
+				static fn (): string => 'https://example.com/wp-json/ran-booster/v1/webhooks/gh',
+				$state,
+				$provisioner
 			),
 			$state
 		);
+	}
+
+	private function release_package( string $identifier, string $repository, string $repository_id, string $credential_id ): Package {
+		$package = $this->createMock( Package::class );
+		$package->method( 'get_identifier' )->willReturn( $identifier );
+		$package->method( 'get_provider_code' )->willReturn( 'gh' );
+		$package->method( 'get_repository' )->willReturn( new ManagedRepository( 'gh', $repository, $repository_id, 'main', '' !== $credential_id, '' === $credential_id ? null : $credential_id ) );
+		$package->method( 'get_provider_repository_id' )->willReturn( $repository_id );
+		$package->method( 'get_source' )->willReturn( PackageSource::RELEASE_ASSET );
+		$package->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::MANUAL );
+		$package->method( 'get_credential_id' )->willReturn( $credential_id );
+
+		return $package;
 	}
 
 	private function branch_package( string $identifier, string $repository, string $repository_id, string $credential_id ): Package {

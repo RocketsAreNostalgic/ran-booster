@@ -10,6 +10,8 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin\WebhookManagement;
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\Deployment\DeploymentPolicy;
@@ -871,6 +873,52 @@ final class WebhookReadinessTest extends TestCase {
 		self::assertSame( array( 'secrets_storage_unavailable' ), $orphaned['site']['reason_codes'] );
 		self::assertSame( WebhookReadiness::STORAGE_UNAVAILABLE, $orphaned['site']['storage_state'] ?? null );
 		self::assertSame( WebhookReadiness::SECRET_UNKNOWN, $orphaned['repositories'][0]['local_secret_coverage'] );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_relative_configured_secrets_dir_with_no_key_stays_state_three_unavailable(): void {
+		define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', 'relative/secrets-dir' );
+		$key_scope = sys_get_temp_dir() . '/ran-booster-relative-dir-' . bin2hex( random_bytes( 8 ) );
+		try {
+			$plugin_repo = $this->createMock( PluginRepository::class );
+			$plugin_repo->method( 'all_deployment_plugins' )->willReturn(
+				array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', '' ) )
+			);
+			$theme_repo = $this->createMock( ThemeRepository::class );
+			$theme_repo->method( 'all_deployment_themes' )->willReturn( array() );
+			$database = $this->createMock( Database::class );
+
+			// Real SecretsFile (null path -> reads RAN_BOOSTER_ENCRYPTED_SECRETS_DIR) + empty key store + real SecretsStorageProvisioner.
+			$secrets   = new SecretsFile( null, array(), null, new InMemorySiteKeyStore( $key_scope ) );
+			$readiness = new WebhookReadiness(
+				$plugin_repo,
+				$theme_repo,
+				$secrets,
+				$database,
+				static fn (): bool => true,
+				static fn (): string => 'https://example.com/wp-json/ran-booster/v1/webhooks/gh'
+			);
+
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+			$GLOBALS['ran_booster_diagnostic_policy_allowed']        = true;
+			$projection_allowed                                      = $readiness->evaluate( 'gh' );
+			self::assertSame( WebhookReadiness::BLOCKED, $projection_allowed['site']['status'] );
+			self::assertSame( array( 'secrets_storage_unavailable' ), $projection_allowed['site']['reason_codes'] );
+			self::assertSame( WebhookReadiness::STORAGE_UNAVAILABLE, $projection_allowed['site']['storage_state'] ?? null );
+			self::assertSame( WebhookReadiness::SECRET_UNKNOWN, $projection_allowed['repositories'][0]['local_secret_coverage'] );
+
+			// Remains State 3 even when DISALLOW_FILE_MODS is active.
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+			$GLOBALS['ran_booster_diagnostic_policy_allowed']        = false;
+			$projection_disallowed                                   = $readiness->evaluate( 'gh' );
+			self::assertSame( WebhookReadiness::BLOCKED, $projection_disallowed['site']['status'] );
+			self::assertSame( array( 'secrets_storage_unavailable' ), $projection_disallowed['site']['reason_codes'] );
+			self::assertSame( WebhookReadiness::STORAGE_UNAVAILABLE, $projection_disallowed['site']['storage_state'] ?? null );
+			self::assertSame( WebhookReadiness::SECRET_UNKNOWN, $projection_disallowed['repositories'][0]['local_secret_coverage'] );
+		} finally {
+			InMemorySiteKeyStore::reset( $key_scope );
+		}
 	}
 
 	/**

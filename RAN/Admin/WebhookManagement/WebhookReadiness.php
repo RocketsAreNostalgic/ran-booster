@@ -18,6 +18,7 @@ use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageProvisioner;
+use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
@@ -414,9 +415,13 @@ final class WebhookReadiness {
 					'profiles' => null,
 				);
 			}
-			$state = $this->can_provision_storage_automatically()
-				? self::STORAGE_SETUP_AVAILABLE
-				: self::STORAGE_NOT_CONFIGURED;
+			$state = $this->unconfigured_storage_state();
+			if ( self::STORAGE_UNAVAILABLE === $state ) {
+				return array(
+					'state'    => self::STORAGE_UNAVAILABLE,
+					'profiles' => null,
+				);
+			}
 		} catch ( Throwable ) {
 			return array(
 				'state'    => self::STORAGE_UNAVAILABLE,
@@ -437,18 +442,26 @@ final class WebhookReadiness {
 		}
 	}
 
-	private function can_provision_storage_automatically(): bool {
-		if ( PackageMutationGuard::file_mods_disabled() ) {
-			return false;
+	private function unconfigured_storage_state(): string {
+		try {
+			$status = ( $this->secrets_storage ?? new SecretsStorageProvisioner( secrets: $this->secrets ) )
+				->status();
+		} catch ( Throwable ) {
+			return self::STORAGE_NOT_CONFIGURED;
 		}
 
-		try {
-			return ( $this->secrets_storage ?? new SecretsStorageProvisioner( secrets: $this->secrets ) )
-				->status()
-				->can_provision_automatically();
-		} catch ( Throwable ) {
-			return false;
+		// Any explicitly configured but invalid/broken path stays unavailable for Settings recovery.
+		if ( 'configured_path_invalid' === $status->code()
+			|| SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION === $status->status()
+		) {
+			return self::STORAGE_UNAVAILABLE;
 		}
+
+		if ( ! PackageMutationGuard::file_mods_disabled() && $status->can_provision_automatically() ) {
+			return self::STORAGE_SETUP_AVAILABLE;
+		}
+
+		return self::STORAGE_NOT_CONFIGURED;
 	}
 
 	private function database_ready(): bool {
@@ -824,9 +837,10 @@ final class WebhookReadiness {
 			return array();
 		}
 
-		$items        = array();
-		$site_reasons = $readiness['site']['reason_codes'];
-		$storage_down = in_array( 'secrets_storage_unavailable', $site_reasons, true );
+		$items                  = array();
+		$site_reasons           = $readiness['site']['reason_codes'];
+		$storage_down           = in_array( 'secrets_storage_unavailable', $site_reasons, true );
+		$storage_not_configured = in_array( 'secrets_storage_not_configured', $site_reasons, true );
 
 		if ( $storage_down ) {
 			if ( ! $storage_attention_added ) {
@@ -835,6 +849,17 @@ final class WebhookReadiness {
 					'label'    => __( 'Webhook secrets are unavailable', 'ran-booster' ),
 					'url'      => $settings_storage_url,
 					'badge'    => __( 'Webhook secret unavailable', 'ran-booster' ),
+					'critical' => true,
+					'type'     => 'webhook',
+				);
+			}
+		} elseif ( $storage_not_configured ) {
+			if ( ! $storage_attention_added ) {
+				$storage_attention_added = true;
+				$items[]                 = array(
+					'label'    => __( 'Secure credential storage is not set up yet', 'ran-booster' ),
+					'url'      => $settings_storage_url,
+					'badge'    => __( 'Storage setup required', 'ran-booster' ),
 					'critical' => true,
 					'type'     => 'webhook',
 				);

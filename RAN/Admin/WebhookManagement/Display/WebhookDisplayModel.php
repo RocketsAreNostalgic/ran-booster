@@ -504,8 +504,17 @@ final class WebhookDisplayModel {
 		?array $context = null
 	): array {
 		$file_mods_disabled = PackageMutationGuard::file_mods_disabled();
-		$target             = null;
-		if ( $managed_supported && $can_manage && ! $site_blocked && '' !== trim( $repository_id ) ) {
+		$storage_state      = WebhookReadiness::STORAGE_UNAVAILABLE;
+		if ( $managed_supported && $can_manage && ! $site_blocked ) {
+			try {
+				$storage_state = $this->readiness->storage_state( $provider_code );
+			} catch ( \Throwable ) {
+				$storage_state = WebhookReadiness::STORAGE_UNAVAILABLE;
+			}
+		}
+		$storage_ready = WebhookReadiness::STORAGE_READY === $storage_state;
+		$target        = null;
+		if ( $managed_supported && $can_manage && ! $site_blocked && $storage_ready && '' !== trim( $repository_id ) ) {
 			try {
 				$target = $this->readiness->target( $provider_code, $repository_id, true );
 			} catch ( \Throwable ) {
@@ -516,7 +525,7 @@ final class WebhookDisplayModel {
 			}
 		}
 
-		$credentials   = $managed_supported && $can_manage && ! $site_blocked ? $this->credential_choices( $provider_code ) : array();
+		$credentials   = $managed_supported && $can_manage && ! $site_blocked && $storage_ready ? $this->credential_choices( $provider_code ) : array();
 		$credential_id = null;
 		if ( null !== $target ) {
 			if ( is_string( $target['preselected_credential_id'] ) && '' !== $target['preselected_credential_id'] ) {
@@ -535,6 +544,10 @@ final class WebhookDisplayModel {
 			$reasons['remove'] = __( 'You are not permitted to manage this repository webhook.', 'ran-booster' );
 		} elseif ( $site_blocked ) {
 			$reasons['remove'] = $site_reason_text;
+		} elseif ( ! $storage_ready ) {
+			$reasons['remove'] = WebhookReadiness::STORAGE_UNAVAILABLE === $storage_state
+				? (string) self::site_reason_message( 'secrets_storage_unavailable', false )
+				: __( 'Secure credential storage is not set up yet.', 'ran-booster' );
 		} elseif ( null === $target ) {
 			$reasons['remove'] = __( 'Webhook removal is unavailable until Booster can confirm this managed repository.', 'ran-booster' );
 		} elseif ( $file_mods_disabled ) {

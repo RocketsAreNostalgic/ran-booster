@@ -21,6 +21,8 @@ use RAN\Package;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageProvisioner;
+use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
@@ -62,6 +64,116 @@ final class OverviewWebhookAttentionTest extends TestCase {
 		self::assertTrue( $result['items'][0]['critical'] );
 		self::assertNull( $result['items'][0]['time'] );
 		self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-storage', $result['items'][0]['url'] );
+	}
+
+	public function test_unconfigured_storage_with_disallow_file_mods_surfaces_storage_prerequisite_and_multisite_safe_settings_link(): void {
+		$previous_file_mods = $GLOBALS['ran_booster_package_mutation_guard_file_mods'] ?? null;
+		$previous_diag      = $GLOBALS['ran_booster_diagnostic_policy_allowed'] ?? null;
+		$previous_multisite = $GLOBALS['ran_booster_package_view_multisite'] ?? null;
+		try {
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+			$GLOBALS['ran_booster_diagnostic_policy_allowed']        = false;
+			$GLOBALS['ran_booster_package_view_multisite']           = false;
+
+			$packages = array(
+				$this->package( 'gh', 'owner/auto-repo', '101', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC ),
+				$this->package( 'bb', 'workspace/auto-bb', '202', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC ),
+			);
+			$plugins  = $this->plugins( $packages );
+			$themes   = $this->themes( array() );
+			$secrets  = $this->createStub( SecretsFile::class );
+			$secrets->method( 'assert_managed_storage_ready' )->willThrowException(
+				new SecretsStorageUnavailable(
+					'The encrypted Booster secrets path is not configured.',
+					SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED
+				)
+			);
+			$secrets->method( 'webhook_profiles' )->willReturn( array() );
+			$provisioner = new class() extends SecretsStorageProvisioner {
+				public function status(): SecretsStorageProvisioningResult {
+					return SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/site/ran-booster-store.json' );
+				}
+			};
+			$readiness   = new WebhookReadiness(
+				$plugins,
+				$themes,
+				$secrets,
+				$this->createStub( Database::class ),
+				static fn (): bool => true,
+				static fn ( string $provider ): string => 'https://example.com/wp-json/ran-booster/v1/webhooks/' . $provider,
+				new WebhookStateStore(
+					static fn (): bool => true,
+					static fn (): array => array(
+						'exists' => false,
+						'value'  => array(),
+					)
+				),
+				$provisioner
+			);
+			$tabs        = $this->tabs();
+			array_splice(
+				$tabs,
+				1,
+				0,
+				array(
+					array(
+						'key'      => 'bb',
+						'label'    => 'Bitbucket',
+						'url'      => '/bb',
+						'active'   => false,
+						'provider' => true,
+					),
+				)
+			);
+
+			$single_site = ( new OnboardingPresenter( $readiness ) )->build_overview(
+				$tabs,
+				'/install-plugin',
+				'/install-theme',
+				$plugins,
+				$themes,
+				null
+			)['attention'];
+
+			// Deduplicated once across providers, distinct from State 3 unavailable, and never emits misleading "No webhook secret".
+			self::assertSame( 1, $single_site['total'] );
+			self::assertSame( 'Secure credential storage is not set up yet', $single_site['items'][0]['label'] );
+			self::assertSame( 'Storage setup required', $single_site['items'][0]['badge'] );
+			self::assertTrue( $single_site['items'][0]['critical'] );
+			self::assertSame( 'webhook', $single_site['items'][0]['type'] );
+			self::assertNull( $single_site['items'][0]['time'] );
+			self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage', $single_site['items'][0]['url'] );
+
+			// Multisite links to the network-admin Settings storage anchor.
+			$GLOBALS['ran_booster_package_view_multisite'] = true;
+			$multisite                                     = ( new OnboardingPresenter( $readiness ) )->build_overview(
+				$tabs,
+				'/install-plugin',
+				'/install-theme',
+				$plugins,
+				$themes,
+				null
+			)['attention'];
+			self::assertSame( 1, $multisite['total'] );
+			self::assertSame( 'Secure credential storage is not set up yet', $multisite['items'][0]['label'] );
+			self::assertSame( 'https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-storage', $multisite['items'][0]['url'] );
+		} finally {
+			if ( null === $previous_file_mods ) {
+				unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
+			} else {
+				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $previous_file_mods;
+			}
+			if ( null === $previous_diag ) {
+				unset( $GLOBALS['ran_booster_diagnostic_policy_allowed'] );
+			} else {
+				$GLOBALS['ran_booster_diagnostic_policy_allowed'] = $previous_diag;
+			}
+			if ( null === $previous_multisite ) {
+				unset( $GLOBALS['ran_booster_package_view_multisite'] );
+			} else {
+				$GLOBALS['ran_booster_package_view_multisite'] = $previous_multisite;
+			}
+		}
 	}
 
 	public function test_unready_site_receiver_raises_non_critical_row_linking_to_push_readiness(): void {

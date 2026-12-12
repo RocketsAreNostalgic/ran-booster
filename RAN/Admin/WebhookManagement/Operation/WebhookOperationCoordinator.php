@@ -13,6 +13,7 @@ use Closure;
 use RAN\Admin\WebhookManagement\WebhookManagementController;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\Admin\WebhookManagement\WebhookStateStore;
+use RAN\Deployment\PackageMutationGuard;
 use RAN\Logging\BoosterLogger;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
@@ -20,6 +21,8 @@ use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageProvisioner;
+use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Storage\AtomicStorage;
 use Throwable;
 
@@ -74,6 +77,8 @@ final class WebhookOperationCoordinator {
 	private array $lease_tokens = array();
 
 	/**
+	 * Configure the coordinator with Core webhook collaborators and optional locking, clock, and storage-provisioning dependencies.
+	 *
 	 * @param callable(string): bool|null $acquire_lock
 	 * @param callable(string): bool|null $release_lock
 	 * @param callable(): string|null     $clock
@@ -86,7 +91,8 @@ final class WebhookOperationCoordinator {
 		private readonly ?\RAN\Activity\ActivityStore $activity = null,
 		?callable $acquire_lock = null,
 		?callable $release_lock = null,
-		?callable $clock = null
+		?callable $clock = null,
+		private readonly ?SecretsStorageProvisioner $secrets_storage = null
 	) {
 		$this->clock        = null === $clock
 			? static fn (): string => WebhookStateStore::now_utc()
@@ -113,6 +119,8 @@ final class WebhookOperationCoordinator {
 	}
 
 	/**
+	 * Validate target readiness, storage prerequisites, and credential availability before executing one locked webhook operation.
+	 *
 	 * @param 'upsert'|'validate'|'remove' $operation
 	 * @return WebhookOperationOutcome
 	 */
@@ -124,14 +132,21 @@ final class WebhookOperationCoordinator {
 		?string $selected_profile_id
 	): array {
 		try {
-			$target = $this->readiness->target( $provider_code, $repository_id, 'remove' === $operation );
+			$target        = $this->readiness->target( $provider_code, $repository_id, 'remove' === $operation );
+			$storage_state = null !== $target ? $this->readiness->storage_state( $provider_code ) : null;
 		} catch ( Throwable $failure ) {
 			$this->log_operation_exception( 'webhook readiness lookup failed', $operation, $provider_code, 'readiness', $failure );
-			$target = null;
+			$target        = null;
+			$storage_state = null;
 		}
 		if ( null === $target
 			|| ! hash_equals( $provider_code, $target['provider_code'] )
 			|| ! hash_equals( $repository_id, $target['repository_id'] ) ) {
+			return $this->outcome( $operation, 'invalid_request', inline_safe: true );
+		}
+
+		// Validate and remove must never dispatch remotely while local encrypted storage is unconfigured.
+		if ( 'upsert' !== $operation && WebhookReadiness::STORAGE_READY !== $storage_state ) {
 			return $this->outcome( $operation, 'invalid_request', inline_safe: true );
 		}
 
@@ -195,18 +210,7 @@ final class WebhookOperationCoordinator {
 
 		try {
 			if ( $created_new ) {
-				$created_id       = $this->secrets->save_webhook(
-					$provider_code,
-					null,
-					array(
-						'label'        => 'Repository webhook for ' . $repository,
-						'scope'        => 'repository',
-						'target'       => $repository,
-						'authority_id' => $repository_id,
-						'origin'       => 'assisted',
-					),
-					bin2hex( random_bytes( 32 ) )
-				);
+				$created_id       = $this->save_generated_webhook_secret( $provider_code, $repository_id, $repository );
 				$created_revision = 1;
 				$selection        = $this->readiness->resolve_webhook_secret( $provider_code, $repository_id, $repository, $created_id );
 			}
@@ -476,6 +480,75 @@ final class WebhookOperationCoordinator {
 			'state'       => $state,
 			'remediation' => $remediation,
 		);
+	}
+
+	/**
+	 * Save a freshly generated assisted webhook signing secret, auto-provisioning default
+	 * encrypted storage once when unconfigured storage can be provisioned automatically.
+	 */
+	private function save_generated_webhook_secret( string $provider_code, string $repository_id, string $repository ): string {
+		$secret       = bin2hex( random_bytes( 32 ) );
+		$save_webhook = fn (): string => $this->secrets->save_webhook(
+			$provider_code,
+			null,
+			array(
+				'label'        => 'Repository webhook for ' . $repository,
+				'scope'        => 'repository',
+				'target'       => $repository,
+				'authority_id' => $repository_id,
+				'origin'       => 'assisted',
+			),
+			$secret
+		);
+
+		try {
+			return $save_webhook();
+		} catch ( SecretsStorageUnavailable $failure ) {
+			if ( SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED !== $failure->reason() ) {
+				throw $failure;
+			}
+			$this->bootstrap_storage_for_save( $provider_code );
+
+			return $save_webhook();
+		}
+	}
+
+	/**
+	 * Provision default encrypted storage on first assisted secret save and bind its path for the retry write.
+	 */
+	private function bootstrap_storage_for_save( string $provider_code ): void {
+		if ( PackageMutationGuard::file_mods_disabled() ) {
+			throw new SecretsStorageUnavailable( 'File modifications are disabled for this site.' );
+		}
+		$provisioner = $this->secrets_storage ?? new SecretsStorageProvisioner( secrets: $this->secrets );
+		$status      = $provisioner->status();
+		if ( ! $status->can_provision_automatically() ) {
+			BoosterLogger::log(
+				'Webhook storage setup refused.',
+				array(
+					'operation'    => 'webhook_upsert',
+					'provider'     => $provider_code,
+					'outcome_code' => $status->code(),
+					'step'         => 'storage_setup',
+				)
+			);
+			throw new SecretsStorageUnavailable( 'Encrypted secrets storage cannot be provisioned automatically.', SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED );
+		}
+		$result    = $provisioner->provision();
+		$candidate = $result->candidate_path();
+		if ( ! $result->requires_next_request_verification() || ! is_string( $candidate ) || '' === $candidate ) {
+			BoosterLogger::log(
+				'Webhook storage setup did not complete.',
+				array(
+					'operation'    => 'webhook_upsert',
+					'provider'     => $provider_code,
+					'outcome_code' => $result->code(),
+					'step'         => 'storage_setup',
+				)
+			);
+			throw new SecretsStorageUnavailable( 'Encrypted secrets storage setup did not complete.' );
+		}
+		$this->secrets->bind_provisioned_path( $candidate );
 	}
 
 	/**

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Builds the Onboarding panel and Overview dashboard payloads from allowlisted admin state.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -480,7 +485,7 @@ final readonly class OnboardingPresenter {
 		$items                    = array();
 		$storage_attention_added  = false;
 		$receiver_attention_added = false;
-		$settings_storage_url     = admin_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' );
+		$settings_storage_url     = self::admin_url_for( 'page=ran-booster-settings' ) . '#ran-booster-storage';
 		foreach ( $providers as $provider ) {
 			$readiness = $readiness_by_provider[ $provider['code'] ] ?? null;
 			if ( null === $readiness ) {

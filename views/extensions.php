@@ -54,7 +54,7 @@ foreach ( $extensions as $candidate ) {
 	<div class="ran-booster-page-shell__body ran-booster-extensions__body">
 		<?php if ( null !== $result_extension && isset( $result_messages[ $result ] ) ) : ?>
 			<?php
-			$confirmed = ( 'activated' === $result && $result_extension['active'] && $result_extension['compatible'] )
+			$confirmed = ( 'activated' === $result && $result_extension['active'] )
 				|| ( 'installed' === $result && 'Installed, inactive' === $result_extension['state'] && ( $result_extension['selected_release_is_installed'] ?? false ) );
 			if ( $confirmed ) {
 				// A confirmed success goes to the snackbar host; without JavaScript it is this static notice.
@@ -76,6 +76,7 @@ foreach ( $extensions as $candidate ) {
 			$availability_label   = $extension['availability'];
 			$state_label          = $extension_state_labels[ $extension['state'] ] ?? $extension['state'];
 			$manual_install_url   = is_string( $extension['manual_install_url'] ?? null ) ? $extension['manual_install_url'] : '';
+			$release_version      = is_string( $extension['release_version'] ?? null ) ? $extension['release_version'] : '';
 			$release_is_installed = (bool) ( $extension['selected_release_is_installed'] ?? true );
 			$compatibility_label  = $extension['compatibility_label'];
 			$more_details_label   = sprintf(
@@ -98,10 +99,7 @@ foreach ( $extensions as $candidate ) {
 						<ul class="plugin-action-buttons">
 								<li><div id="<?php echo esc_attr( 'ran-booster-extension-action-' . $extension['id'] ); ?>" class="ran-booster-extension-card__action">
 								<?php if ( $extension['installed'] && ! $extension['compatible'] ) : ?>
-									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $compatibility_id ); ?>"><?php esc_html_e( 'Incompatible', 'ran-booster' ); ?></button>
-									<?php if ( $extension['active'] ) : ?>
-										<span class="description"><?php esc_html_e( 'Active in WordPress; not loaded by Booster.', 'ran-booster' ); ?></span>
-									<?php endif; ?>
+									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-describedby="<?php echo esc_attr( $compatibility_id ); ?>"><?php esc_html_e( 'Incompatible', 'ran-booster' ); ?></button>
 								<?php elseif ( $extension['active'] ) : ?>
 									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true"><?php esc_html_e( 'Active', 'ran-booster' ); ?></button>
 								<?php elseif ( 'Installed, inactive' === $extension['state'] && current_user_can( 'activate_plugin', $extension['plugin'] ) && ! ( is_multisite() && is_network_only_plugin( $extension['plugin'] ) ) ) : ?>
@@ -143,6 +141,18 @@ foreach ( $extensions as $candidate ) {
 								<a href="<?php echo esc_url( $extension['support_url'] ); ?>"><?php esc_html_e( 'Issues', 'ran-booster' ); ?></a>
 							</cite>
 						</p>
+						<?php if ( $extension['active'] && ! $extension['compatible'] ) : ?>
+							<?php
+							$active_incompatible_note = '' !== $release_version
+								? sprintf(
+									/* translators: %s: Selected extension release version. */
+									__( 'Active in WordPress. The listed release %s is incompatible with this version of Booster.', 'ran-booster' ),
+									$release_version
+								)
+								: __( 'Active in WordPress. The listed release is incompatible with this version of Booster.', 'ran-booster' );
+							?>
+							<p class="description"><?php echo esc_html( $active_incompatible_note ); ?></p>
+						<?php endif; ?>
 					</div>
 				</div>
 				<div class="plugin-card-bottom">

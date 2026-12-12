@@ -1,3 +1,9 @@
+/*
+ * Managed Plugins and Managed Themes collection, toolbar, filter, and row
+ * styles. Loaded after 00-foundations.css and 25-admin-primitives.css inside
+ * .ran-booster-admin; includes responsive stacked-table and forced-colors rules.
+ */
+
 .ran-booster-admin .ran-booster-package-intro {
 	display: grid;
 	gap: var(--ran-booster-space-16);
@@ -619,6 +625,11 @@
 		inline-size: auto;
 	}
 
+	.ran-booster-admin .ran-booster-package-row__activity-summary {
+		flex-wrap: wrap;
+		white-space: normal;
+	}
+
 	.no-js
 		.ran-booster-admin
 		.ran-booster-package-toolbar.tablenav.top
@@ -752,4 +763,26 @@
 	> [data-ran-booster-development-safety] {
 	margin-block: 0 var(--ran-booster-card-gap);
 	margin-inline: 0;
+}
+
+@media (forced-colors: active) {
+	.ran-booster-admin
+		.ran-booster-package-table
+		.ran-booster-package-row--primary.ran-booster-package-row--wordpress-active
+		> .check-column,
+	.no-js
+		.ran-booster-admin
+		.ran-booster-package-table
+		.ran-booster-package-row--primary.ran-booster-package-row--wordpress-active
+		> .ran-booster-package-row__identity {
+		border-inline-start-color: Highlight;
+	}
+}
+
+@media (forced-colors: active) and (max-width: 782px) {
+	.ran-booster-admin
+		.ran-booster-package-table
+		.ran-booster-package-row--wordpress-active {
+		border-inline-start-color: Highlight;
+	}
 }

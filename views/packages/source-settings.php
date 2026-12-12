@@ -33,7 +33,7 @@ ob_start();
 	}
 	$package_field_form = $is_package_edit ? 'ran-booster-package-edit-form' : '';
 	?>
-	<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" id="ran-booster-source-unsaved-notice" role="alert" hidden data-ran-booster-source-unsaved-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+	<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" id="ran-booster-source-unsaved-notice" hidden data-ran-booster-source-unsaved-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
 		<p><?php esc_html_e( 'Save or revert changes before switching source.', 'ran-booster' ); ?></p>
 	</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
 	<?php if ( $branch_settings_inactive ) { ?>
@@ -106,7 +106,7 @@ ob_start();
 			<div data-ran-booster-ui-disclosure="package-branch-settings" data-ran-booster-ui-disclosure-density="compact">
 				<details id="ran-booster-branch-settings-disclosure" class="ran-booster-settings-disclosure ran-booster-branch-settings-disclosure ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure<?php echo $branch_settings_open ? ' open data-ran-booster-force-open' : ''; ?>>
 					<summary>
-						<h4 id="ran-booster-branch-settings-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Branch deployment settings', 'ran-booster' ); ?></h4>
+						<span id="ran-booster-branch-settings-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label" data-ran-booster-ui-disclosure-heading="h4"><?php esc_html_e( 'Branch deployment settings', 'ran-booster' ); ?></span>
 					</summary>
 					<div data-ran-booster-ui-disclosure-content class="ran-booster-settings-disclosure__body ran-booster-disclosure__body">
 						<?php echo $branch_settings_fields_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core branch and subdirectory field templates escape every value. ?>
@@ -123,7 +123,7 @@ ob_start();
 			<div data-ran-booster-ui-disclosure="package-branch-advanced" data-ran-booster-ui-disclosure-density="compact">
 				<details id="ran-booster-branch-advanced-disclosure" class="ran-booster-settings-disclosure ran-booster-branch-settings-disclosure ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure<?php echo $branch_advanced_open ? ' open data-ran-booster-force-open' : ''; ?>>
 					<summary>
-						<h4 id="ran-booster-branch-advanced-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Advanced: branch and subfolder', 'ran-booster' ); ?></h4>
+						<span id="ran-booster-branch-advanced-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label" data-ran-booster-ui-disclosure-heading="h4"><?php esc_html_e( 'Advanced: branch and subfolder', 'ran-booster' ); ?></span>
 					</summary>
 					<div data-ran-booster-ui-disclosure-content class="ran-booster-settings-disclosure__body ran-booster-disclosure__body">
 						<?php echo $branch_settings_fields_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core branch and subdirectory field templates escape every value. ?>
@@ -229,7 +229,7 @@ $update_source_footer_html = trim( (string) ob_get_clean() );
 ?>
 <div id="ran-booster-advanced-source-settings" class="ran-booster-update-source-card" data-ran-booster-ui-disclosure="package-update-source" data-ran-booster-ui-disclosure-density="prominent">
 	<details id="ran-booster-advanced-source-settings-disclosure" class="ran-booster-disclosure ran-booster-update-source__disclosure" data-ran-booster-ui-disclosure-fallback open>
-		<summary aria-label="<?php esc_attr_e( 'Update source', 'ran-booster' ); ?>">
+		<summary>
 			<span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading="h3">
 				<span id="ran-booster-update-source-heading" class="ran-booster-troubleshooting__entry-title"><?php esc_html_e( 'Update source', 'ran-booster' ); ?></span>
 				<?php if ( '' !== $update_source_summary_detail ) { ?>

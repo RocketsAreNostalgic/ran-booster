@@ -526,7 +526,15 @@
 				'[data-ran-booster-source-progress]'
 			);
 			if (progress) {
+				const wasHidden = progress.hidden;
 				progress.hidden = !sourceProgressVisible;
+				if (sourceProgressVisible && wasHidden) {
+					window.ranBoosterAnnounce?.(
+						progress.textContent,
+						'polite',
+						progress
+					);
+				}
 			}
 		}
 

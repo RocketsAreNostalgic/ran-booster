@@ -14,7 +14,6 @@
  * @var string $card_title       Escaped title markup.
  * @var string $card_description Escaped one-line summary markup, or an empty string.
  * @var string $card_badge       StatusBadge markup, or an empty string.
- * @var string $card_label       Plain-text accessible name for the disclosure button.
  * @var bool   $card_open        Whether the Card renders open.
  * @var string $card_body        Escaped body markup, or an empty string when there is nothing to expand.
  * @var string $card_body_class  Optional extra body classes.
@@ -53,7 +52,7 @@ if ( '' === trim( $card_body ) ) {
 ?>
 <div id="<?php echo esc_attr( $card_id ); ?>" class="<?php echo esc_attr( $card_classes ); ?>" data-ran-booster-ui-disclosure="settings-card" data-ran-booster-ui-disclosure-density="prominent"<?php echo $card_extra; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped where the attributes are built. ?>>
 <details class="ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback<?php echo $card_open ? ' open' : ''; ?>>
-<summary aria-label="<?php echo esc_attr( $card_label ); ?>"><span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading="h3"><span class="ran-booster-troubleshooting__entry-title"><?php echo $card_title; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by the caller. ?></span>
+<summary><span class="ran-booster-troubleshooting__entry-heading" data-ran-booster-ui-disclosure-heading="h3"><span class="ran-booster-troubleshooting__entry-title"><?php echo $card_title; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by the caller. ?></span>
 <?php
 if ( '' !== $card_description ) {
 	?>

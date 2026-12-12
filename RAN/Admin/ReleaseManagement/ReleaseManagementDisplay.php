@@ -1617,7 +1617,7 @@ final class ReleaseManagementDisplay {
 						</div>
 						<p id="<?php echo esc_attr( $branch_error_id ); ?>" class="ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid" data-ran-booster-return-branch-error<?php echo '' === $branch_field_error ? ' hidden' : ''; ?>><?php echo \RAN\Admin\Component\NoticeIcon::validity_error_markup(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static SVG markup from @wordpress/icons error path. ?><span data-ran-booster-return-branch-error-text><?php echo esc_html( $branch_field_error ); ?></span></p>
 						<span id="ran-booster-release-return-branch-hint" class="description"><?php esc_html_e( 'Leave empty to use the repository’s default branch.', 'ran-booster' ); ?></span>
-						<p class="ran-booster-release-return__lookup-status<?php echo '' !== $lookup_message ? ' is-ok' : ''; ?>" role="status" aria-live="polite" data-ran-booster-return-lookup-status<?php echo '' === $lookup_message ? ' hidden' : ''; ?>><?php echo esc_html( $lookup_message ); ?></p>
+						<p class="ran-booster-release-return__lookup-status<?php echo '' !== $lookup_message ? ' is-ok' : ''; ?>" data-ran-booster-return-lookup-status<?php echo '' === $lookup_message ? ' hidden' : ''; ?>><?php echo esc_html( $lookup_message ); ?></p>
 						<?php if ( $return_branch_list_available ) { ?>
 							<div class="ran-booster-repository-picker ran-booster-branch-picker" data-ran-booster-return-branch-picker-panel<?php echo $branch_list_open ? '' : ' hidden'; ?>>
 								<div class="ran-booster-repository-picker__toolbar ran-booster-branch-picker__toolbar">
@@ -1632,7 +1632,7 @@ final class ReleaseManagementDisplay {
 									! $branch_list_ok ? ( $branch_list_data['credential_link'] ?? null ) : null
 								);
 								?>
-								<div class="ran-booster-repository-picker__status ran-booster-branch-picker__status<?php echo $branch_list_open && ! $branch_list_ok ? ' is-error' : ''; ?>" role="status" aria-live="polite" data-ran-booster-branch-picker-status<?php echo '' === $branch_list_message ? ' hidden' : ''; ?>><?php echo $branch_list_status_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- ProviderTabLinks::message_with_credential_link_html() escapes text and closed http(s) URL. ?></div>
+								<div class="ran-booster-repository-picker__status ran-booster-branch-picker__status<?php echo $branch_list_open && ! $branch_list_ok ? ' is-error' : ''; ?>" data-ran-booster-branch-picker-status<?php echo '' === $branch_list_message ? ' hidden' : ''; ?>><?php echo $branch_list_status_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- ProviderTabLinks::message_with_credential_link_html() escapes text and closed http(s) URL. ?></div>
 								<ul class="ran-booster-repository-picker__list ran-booster-branch-picker__list" data-ran-booster-branch-picker-list<?php echo array() === $listed_branches ? ' hidden' : ''; ?>>
 									<?php foreach ( $listed_branches as $listed_branch ) { ?>
 										<?php $is_default_branch = '' !== $branch_list_default && hash_equals( $branch_list_default, $listed_branch ); ?>

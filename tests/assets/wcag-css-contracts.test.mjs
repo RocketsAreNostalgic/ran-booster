@@ -1,0 +1,197 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+
+const readCss = (relativePath) =>
+	fs.readFileSync(new URL(relativePath, import.meta.url), 'utf8');
+
+const foundations = readCss('../../assets/ran-booster/00-foundations.css');
+const buttons = readCss('../../assets/ran-booster/10-buttons.css');
+const primitives = readCss('../../assets/ran-booster/25-admin-primitives.css');
+const provider = readCss('../../assets/ran-booster/30-provider-cards.css');
+const tables = readCss('../../assets/ran-booster/40-tables-and-pills.css');
+const packages = readCss('../../assets/ran-booster/60-packages.css');
+const settings = readCss('../../assets/ran-booster/65-package-settings.css');
+const responsive = readCss('../../assets/ran-booster/80-responsive.css');
+
+function parseHex(hex) {
+	const clean = hex.replace('#', '');
+	const full =
+		clean.length === 3
+			? clean
+					.split('')
+					.map((char) => char + char)
+					.join('')
+			: clean;
+	return [0, 2, 4].map((offset) =>
+		parseInt(full.slice(offset, offset + 2), 16)
+	);
+}
+
+function relativeLuminance(hex) {
+	const [r, g, b] = parseHex(hex).map((channel) => {
+		const srgb = channel / 255;
+		return srgb <= 0.04045
+			? srgb / 12.92
+			: Math.pow((srgb + 0.055) / 1.055, 2.4);
+	});
+	return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastRatio(hexA, hexB) {
+	const l1 = relativeLuminance(hexA);
+	const l2 = relativeLuminance(hexB);
+	return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+function extractTokenValue(css, tokenName) {
+	const match = css.match(new RegExp(`${tokenName}:\\s*([^;]+);`));
+	assert.ok(match, `Missing CSS custom property ${tokenName}`);
+	return match[1].trim();
+}
+
+function resolveColorToken(css, tokenName) {
+	let value = extractTokenValue(css, tokenName);
+	while (value.startsWith('var(')) {
+		const inner = value.match(/^var\((--[^,)]+)/);
+		assert.ok(inner, `Unparseable var() expression: ${value}`);
+		value = extractTokenValue(css, inner[1].trim());
+	}
+	return value;
+}
+
+/* [ids, classes/attributes/pseudo-classes, elements] */
+function specificity(selector) {
+	const flat = selector
+		.replace(/\s+/g, ' ')
+		.replace(/:not\(/g, '(')
+		.replace(/:is\(|:where\(/g, '(');
+	const ids = (flat.match(/#[\w-]+/g) || []).length;
+	const classes = (flat.match(/\.[\w-]+|\[[^\]]*\]|:[a-z-]+(?!\()/g) || [])
+		.length;
+	const elements = (
+		flat
+			.replace(/\[[^\]]*\]|\.[\w-]+|#[\w-]+/g, ' ')
+			.match(/(?:^|[\s>+~(])[a-z][\w-]*/g) || []
+	).length;
+	return [ids, classes, elements];
+}
+
+function outranks(a, b) {
+	for (let i = 0; i < 3; i += 1) {
+		if (a[i] !== b[i]) {
+			return a[i] > b[i];
+		}
+	}
+	return false;
+}
+
+test('status-ok, status-warning, and control-border tokens meet WCAG 2.2 AA contrast ratios', () => {
+	const okHex = resolveColorToken(foundations, '--ran-booster-status-ok');
+	const warningHex = resolveColorToken(
+		foundations,
+		'--ran-booster-status-warning'
+	);
+	const borderHex = resolveColorToken(
+		foundations,
+		'--ran-booster-control-border'
+	);
+
+	assert.ok(
+		contrastRatio(okHex, '#ffffff') >= 4.5,
+		`--ran-booster-status-ok (${okHex}) must meet 4.5:1 on #ffffff`
+	);
+	assert.ok(
+		contrastRatio(okHex, '#f0f0f1') >= 4.5,
+		`--ran-booster-status-ok (${okHex}) must meet 4.5:1 on #f0f0f1`
+	);
+	assert.ok(
+		contrastRatio(warningHex, '#ffffff') >= 4.5,
+		`--ran-booster-status-warning (${warningHex}) must meet 4.5:1 on #ffffff`
+	);
+	assert.ok(
+		contrastRatio(warningHex, '#f0f0f1') >= 4.5,
+		`--ran-booster-status-warning (${warningHex}) must meet 4.5:1 on #f0f0f1`
+	);
+	assert.ok(
+		contrastRatio(borderHex, '#ffffff') >= 4.5,
+		`--ran-booster-control-border (${borderHex}) must meet 4.5:1 on #ffffff`
+	);
+	assert.ok(
+		contrastRatio(borderHex, '#e5f3ff') >= 3.0,
+		`--ran-booster-control-border (${borderHex}) must meet 3.0:1 on #e5f3ff hover/focus tint`
+	);
+	assert.match(
+		settings,
+		/\.ran-booster-source-choice__radio\s*\{[^}]*border:\s*2px solid var\(--ran-booster-control-border\);/
+	);
+});
+
+test('enhanced switch fallback hide rule matches span and label fallbacks and outranks .ran-booster-settings__switch', () => {
+	const fallbackDisplaySelector =
+		'.ran-booster-admin .ran-booster-settings__switch';
+	const fallbackHiddenSelector =
+		'.ran-booster-admin [data-ran-booster-ui-switch] > [data-ran-booster-ui-switch-fallback][hidden]';
+
+	assert.match(
+		settings,
+		/\.ran-booster-admin\s+\.ran-booster-settings__switch\s*\{[^}]*display:\s*inline-flex;/
+	);
+	assert.match(
+		settings,
+		/\.ran-booster-admin\s+\[data-ran-booster-ui-switch\]\s*>\s*\[data-ran-booster-ui-switch-fallback\]\[hidden\]\s*\{\s*display:\s*none;\s*\}/
+	);
+	assert.ok(
+		outranks(
+			specificity(fallbackHiddenSelector),
+			specificity(fallbackDisplaySelector)
+		),
+		'The [data-ran-booster-ui-switch-fallback][hidden] rule must outrank .ran-booster-settings__switch so enhanced General Settings switches never render twice.'
+	);
+});
+
+test('forced-colors active rules preserve state indicators across buttons, tabs, rows, and source choices', () => {
+	assert.match(
+		buttons,
+		/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-wp-ui-button\.is-solid:not\(:disabled,\s*\[aria-disabled="true"\]\)/
+	);
+	assert.match(
+		primitives,
+		/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-ui-dialog__tablist[\s\S]*\[role="tab"\]\[aria-selected="true"\]/
+	);
+	assert.match(
+		provider,
+		/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-provider-receiver__tablist[\s\S]*\[role="presentation"\][\s\S]*border-block-end:\s*2px solid Highlight;/
+	);
+	assert.match(
+		tables,
+		/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-repository-record--release[\s\S]*border-inline-start:\s*4px solid Highlight;/
+	);
+	assert.match(
+		packages,
+		/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-package-row--wordpress-active[\s\S]*border-inline-start-color:\s*Highlight;/
+	);
+	assert.match(
+		settings,
+		/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-source-choice__radio::after[\s\S]*border:\s*4px solid Highlight;/
+	);
+});
+
+test('usage disclosure meets 24px minimum target height and narrow viewports wrap activity and lookup controls', () => {
+	assert.match(
+		provider,
+		/\.ran-booster-usage-disclosure\s*>\s*summary\s*\{[^}]*min-block-size:\s*var\(--ran-booster-space-24\);/
+	);
+	assert.match(
+		packages,
+		/\.ran-booster-package-row__activity-summary\s*\{[^}]*white-space:\s*normal;/
+	);
+	assert.match(
+		provider,
+		/\.ran-booster-public-lookup-profile__controls\s*\{[^}]*flex-wrap:\s*wrap;/
+	);
+	assert.match(
+		responsive,
+		/@media screen and \(max-width:\s*480px\)[\s\S]*\.ran-booster-public-lookup-profile__controls/
+	);
+});

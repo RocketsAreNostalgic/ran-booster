@@ -43,6 +43,7 @@
 	--ran-booster-color-amber-100: #fcf3e3;
 	--ran-booster-color-amber-200: #dba617;
 	--ran-booster-color-amber-300: #996800;
+	--ran-booster-color-amber-400: #8a5c00;
 	--ran-booster-color-red-100: #fbeaea;
 	--ran-booster-color-red-200: #d9534f;
 	--ran-booster-color-red-300: #c9302c;
@@ -69,10 +70,12 @@
 	--ran-booster-text-subtle: var(--ran-booster-color-neutral-500);
 	--ran-booster-link: var(--ran-booster-color-blue-600);
 	--ran-booster-accent: var(--ran-booster-color-blue-200);
-	--ran-booster-status-ok: var(--ran-booster-color-green-400);
+
+	/* Status text tokens hold >= 4.5:1 normal-text contrast on white and neutral-100 surfaces. */
+	--ran-booster-status-ok: var(--ran-booster-color-green-500);
 	--ran-booster-status-ok-border: var(--ran-booster-color-green-200);
 	--ran-booster-status-ok-background: var(--ran-booster-color-green-100);
-	--ran-booster-status-warning: var(--ran-booster-color-amber-300);
+	--ran-booster-status-warning: var(--ran-booster-color-amber-400);
 	--ran-booster-status-warning-border: var(--ran-booster-color-amber-200);
 	--ran-booster-status-warning-background: var(--ran-booster-color-amber-100);
 	--ran-booster-status-error: var(--ran-booster-color-red-400);

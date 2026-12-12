@@ -12,6 +12,7 @@
  * @var string|null $secret_field_add_placeholder
  * @var bool|null   $secret_field_show_generate
  * @var bool|null   $secret_field_disabled
+ * @var bool|null   $secret_field_required
  */
 
 // If this file is called directly, abort.
@@ -24,10 +25,11 @@ $secret_add_placeholder = isset( $secret_field_add_placeholder ) && is_string( $
 	: $secret_field_placeholder;
 $secret_show_generate   = isset( $secret_field_show_generate ) && true === $secret_field_show_generate;
 $secret_input_disabled  = isset( $secret_field_disabled ) && true === $secret_field_disabled;
+$secret_input_required  = isset( $secret_field_required ) && true === $secret_field_required;
 ?>
 <span class="ran-booster-portability__password-control">
 	<span class="wp-pwd ran-booster-secret-field">
-		<input id="<?php echo esc_attr( $secret_field_id ); ?>" type="password" name="<?php echo esc_attr( $secret_field_name ); ?>" class="ran-booster-secret-input" minlength="32" maxlength="512" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" placeholder="<?php echo esc_attr( $secret_field_placeholder ); ?>" data-add-placeholder="<?php echo esc_attr( $secret_add_placeholder ); ?>" data-error-target="<?php echo esc_attr( $secret_field_error_target ); ?>"<?php echo '' !== $secret_field_describedby ? ' aria-describedby="' . esc_attr( $secret_field_describedby ) . '"' : ''; ?> data-webhook-secret-input data-copy-value="trim"<?php disabled( $secret_input_disabled ); ?>>
+		<input id="<?php echo esc_attr( $secret_field_id ); ?>" type="password" name="<?php echo esc_attr( $secret_field_name ); ?>" class="ran-booster-secret-input" minlength="32" maxlength="512" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" placeholder="<?php echo esc_attr( $secret_field_placeholder ); ?>" data-add-placeholder="<?php echo esc_attr( $secret_add_placeholder ); ?>" data-error-target="<?php echo esc_attr( $secret_field_error_target ); ?>"<?php echo '' !== $secret_field_describedby ? ' aria-describedby="' . esc_attr( $secret_field_describedby ) . '"' : ''; ?> data-webhook-secret-input data-copy-value="trim"<?php echo $secret_input_required ? ' required' : ''; ?><?php disabled( $secret_input_disabled ); ?>>
 		<button type="button" class="wp-hide-pw ran-booster-portability__password-visibility" data-webhook-secret-visibility data-show-label="<?php esc_attr_e( 'Show secret', 'ran-booster' ); ?>" data-hide-label="<?php esc_attr_e( 'Hide secret', 'ran-booster' ); ?>" aria-controls="<?php echo esc_attr( $secret_field_id ); ?>" aria-label="<?php esc_attr_e( 'Show secret', 'ran-booster' ); ?>" aria-pressed="false" title="<?php esc_attr_e( 'Show secret', 'ran-booster' ); ?>" hidden disabled><span class="dashicons dashicons-visibility" data-webhook-secret-visibility-icon aria-hidden="true"></span></button>
 	</span>
 	<span class="ran-booster-portability__password-actions">

@@ -376,7 +376,6 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 		$card_title       = esc_html__( 'Secure credential storage', 'ran-booster' );
 		$card_description = esc_html( $secrets_storage['message'] );
 		$card_badge       = \RAN\Admin\Component\StatusBadge::for_intent( (string) $storage_status_label, (string) ( $storage_status_intents[ $storage_status ] ?? 'none' ), array( 'data-ran-booster-storage-status' => (string) $storage_status ) );
-		$card_label       = __( 'Secure credential storage', 'ran-booster' );
 		$card_open        = $storage_card_open;
 		$card_body_class  = '';
 		$card_attributes  = array( 'data-ran-booster-storage-reason' => $storage_reason_code );

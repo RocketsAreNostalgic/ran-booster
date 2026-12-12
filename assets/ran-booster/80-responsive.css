@@ -1,4 +1,10 @@
 /*
+ * Responsive breakpoints for Booster admin tables, provider management bars,
+ * and narrow-screen controls (1100px, 960px, 782px, 480px). Loaded last among
+ * assets/ran-booster/*.css inside .ran-booster-admin.
+ */
+
+/*
  * Provider management inventories outgrow a conventional table before the
  * WordPress admin switches to its narrow navigation. Keep the record fields
  * readable at the same 1100px boundary used by other dense Booster tables.
@@ -229,7 +235,8 @@
 	.ran-booster-admin .ran-booster-provider-list-controls > div,
 	.ran-booster-admin .ran-booster-provider-table-navigation,
 	.ran-booster-admin .ran-booster-provider-task-panel__heading,
-	.ran-booster-admin .ran-booster-provider-repository-tools {
+	.ran-booster-admin .ran-booster-provider-repository-tools,
+	.ran-booster-admin .ran-booster-public-lookup-profile__controls {
 		align-items: stretch;
 		flex-direction: column;
 	}
@@ -467,5 +474,12 @@
 	.ran-booster-admin .ran-booster-public-lookup-profile__controls select {
 		flex-basis: 100%;
 		inline-size: 100%;
+		max-inline-size: none;
+	}
+
+	.ran-booster-admin
+		.ran-booster-public-lookup-profile__controls
+		.ran-wp-ui-button {
+		white-space: normal;
 	}
 }

@@ -422,6 +422,11 @@
 		function showFailure() {
 			if (error) {
 				error.hidden = false;
+				window.ranBoosterAnnounce?.(
+					error.textContent,
+					'assertive',
+					error
+				);
 				error.focus?.({ preventScroll: true });
 				error.scrollIntoView?.({ block: 'nearest' });
 			}
@@ -432,7 +437,15 @@
 			loadOlder.setAttribute('aria-busy', isBusy ? 'true' : 'false');
 			loadOlder.setAttribute('aria-disabled', isBusy ? 'true' : 'false');
 			if (progress) {
+				const wasHidden = progress.hidden;
 				progress.hidden = !isBusy;
+				if (isBusy && wasHidden) {
+					window.ranBoosterAnnounce?.(
+						progress.textContent,
+						'polite',
+						progress
+					);
+				}
 			}
 			if (isBusy && error) {
 				error.hidden = true;
@@ -804,7 +817,15 @@
 				region.removeAttribute('aria-busy');
 			}
 			if (progress) {
+				const wasHidden = progress.hidden;
 				progress.hidden = !isBusy;
+				if (isBusy && wasHidden) {
+					window.ranBoosterAnnounce?.(
+						progress.textContent,
+						'polite',
+						progress
+					);
+				}
 			}
 			if (isBusy) {
 				for (const error of [
@@ -837,6 +858,11 @@
 				currentTaskRegion()?.querySelector(taskError);
 			if (error) {
 				error.hidden = false;
+				window.ranBoosterAnnounce?.(
+					error.textContent,
+					'assertive',
+					error
+				);
 				error.focus?.({ preventScroll: true });
 				error.scrollIntoView?.({ block: 'nearest' });
 			}
@@ -1135,6 +1161,7 @@
 				const wrapper = root.ownerDocument.createElement('div');
 				wrapper.className = 'ran-booster-documentation__section';
 				wrapper.id = details.id;
+				wrapper.setAttribute('tabindex', '-1');
 				wrapper.setAttribute(
 					'data-ran-booster-ui-disclosure',
 					'documentation'
@@ -1149,6 +1176,7 @@
 				);
 				body.setAttribute('data-ran-booster-ui-disclosure-content', '');
 				details.removeAttribute('id');
+				details.removeAttribute('tabindex');
 				details.parentNode.insertBefore(wrapper, details);
 				wrapper.appendChild(details);
 			});
@@ -1167,11 +1195,100 @@
 		);
 		root.dataset.ranBoosterDocumentationDeepLinksBound = 'true';
 
+		let hashActivationSeq = 0;
+
+		function shellObstructionBottom() {
+			const shell = document.querySelector?.('.ran-admin-shell');
+			const bottom = shell?.getBoundingClientRect?.()?.bottom;
+			const shellBottom =
+				typeof bottom === 'number' && bottom > 0 ? bottom : 0;
+			const rootEl = document.documentElement;
+			const rawOffset =
+				rootEl?.style?.getPropertyValue?.(
+					'--ran-booster-shell-offset'
+				) ||
+				window
+					.getComputedStyle?.(rootEl)
+					?.getPropertyValue?.('--ran-booster-shell-offset') ||
+				'';
+			const parsedOffset = parseFloat(rawOffset);
+			return Math.max(
+				shellBottom,
+				Number.isFinite(parsedOffset) && parsedOffset > 0
+					? parsedOffset
+					: 0
+			);
+		}
+
+		function scrollHashTarget(target, top, topBoundary) {
+			if (typeof window.scrollTo === 'function') {
+				const desiredTop = Math.max(
+					0,
+					(window.scrollY || 0) + top - topBoundary - 16
+				);
+				try {
+					window.scrollTo({ top: desiredTop, behavior: 'instant' });
+				} catch {
+					window.scrollTo(0, desiredTop);
+				}
+				return;
+			}
+			if (typeof target.scrollIntoView === 'function') {
+				try {
+					target.scrollIntoView({
+						block: 'start',
+						behavior: 'instant',
+					});
+				} catch {
+					target.scrollIntoView({ block: 'start' });
+				}
+			}
+		}
+
+		function ensureHashTargetVisible(target, seq) {
+			if (!target) {
+				return;
+			}
+			const align = function () {
+				if (
+					seq !== hashActivationSeq ||
+					target.isConnected === false ||
+					typeof target.getBoundingClientRect !== 'function'
+				) {
+					return;
+				}
+				const rect = target.getBoundingClientRect();
+				if (typeof rect?.top !== 'number') {
+					return;
+				}
+				const topBoundary = shellObstructionBottom();
+				const viewportHeight =
+					window.innerHeight ||
+					document.documentElement?.clientHeight ||
+					0;
+				const needsScroll =
+					rect.top < topBoundary ||
+					(viewportHeight > 0 && rect.top >= viewportHeight - 16);
+				if (needsScroll) {
+					scrollHashTarget(target, rect.top, topBoundary);
+				}
+				target.focus?.({ preventScroll: true });
+			};
+			if (typeof window.requestAnimationFrame === 'function') {
+				window.requestAnimationFrame(align);
+			} else {
+				align();
+			}
+		}
+
 		function activateHash(hash, useFirstSection) {
-			const section = openDetailsForHash(root, hash);
-			if (section) {
-				setDocumentationActiveLink(root, links, section);
-				return section;
+			const match = openDetailsForHash(root, hash);
+			if (match) {
+				const seq = ++hashActivationSeq;
+				setDocumentationActiveLink(root, links, match.section);
+				match.target?.focus?.({ preventScroll: true });
+				ensureHashTargetVisible(match.target, seq);
+				return match.section;
 			}
 			if (useFirstSection) {
 				setDocumentationActiveLink(root, links, sections[0]);
@@ -1366,40 +1483,40 @@
 	}
 
 	function openDetailsForHash(root, hash) {
-		const section = getDocumentationSectionForHash(root, hash);
-		if (!section) {
+		const match = getDocumentationTargetForHash(root, hash);
+		if (!match) {
 			return null;
 		}
 
-		const details = documentationDetails(section);
+		const details = documentationDetails(match.section);
 		if (!details) {
 			return null;
 		}
 		details.open = true;
 		documentationState(root);
 
-		return section;
+		return match;
 	}
 
-	function getDocumentationSectionForHash(root, hash) {
+	function getDocumentationTargetForHash(root, hash) {
 		if (
 			typeof hash !== 'string' ||
 			hash.length < 2 ||
 			hash.length > 513 ||
 			hash.charAt(0) !== '#'
 		) {
-			return false;
+			return null;
 		}
 
 		let id;
 		try {
 			id = decodeURIComponent(hash.slice(1));
 		} catch {
-			return false;
+			return null;
 		}
 
 		if (!id || id.length > 512) {
-			return false;
+			return null;
 		}
 
 		const documentRoot = root.ownerDocument || root;
@@ -1419,7 +1536,11 @@
 			return null;
 		}
 
-		return section;
+		return { section, target };
+	}
+
+	function getDocumentationSectionForHash(root, hash) {
+		return getDocumentationTargetForHash(root, hash)?.section ?? null;
 	}
 
 	function setDocumentationActiveLink(root, links, section) {

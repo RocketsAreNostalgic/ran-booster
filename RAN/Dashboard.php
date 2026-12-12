@@ -182,7 +182,8 @@ class Dashboard {
 		private ?\RAN\Admin\ReleaseManagement\ReleaseManagementControls $release_management = null,
 		?\RAN\Admin\RepositoryPickerController $repository_picker = null,
 		?DeploymentAdminPresenter $deployment_admin = null,
-		?PackageAdminController $package_admin = null
+		?PackageAdminController $package_admin = null,
+		private ?\RAN\Admin\PortabilityController $portability = null
 	) {
 		$this->overview_activity   = $activity;
 		$this->general_preferences = $general_preferences;
@@ -572,6 +573,9 @@ class Dashboard {
 				$data['portability_export_unavailable']             = true;
 				$data['portability_export_credential_groups']       = array();
 				$data['portability_export_credentials_unavailable'] = false;
+			}
+			if ( null !== $this->portability ) {
+				$data = array_merge( $data, $this->portability->handle_native_request() );
 			}
 		} elseif ( null !== $selected_tab && 'documentation' === $selected_tab->get_key() ) {
 			$data['provider_documentation'] = null === $this->provider_documentation

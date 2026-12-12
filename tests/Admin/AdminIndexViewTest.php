@@ -438,6 +438,24 @@ final class AdminIndexViewTest extends TestCase {
 				self::assertSame( $data['repository_list_url'], $xpath->evaluate( 'string((' . $crumb . '//a)[2]/@href)' ), $case );
 				self::assertSame( $current_label, $xpath->evaluate( 'string(' . $crumb . '//span[@aria-current="page"])' ), $case );
 				self::assertSame( 0.0, $xpath->evaluate( 'count(' . $crumb . '//a[@aria-current])' ), $case );
+				self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@hidden and (@role="alert" or @role="status")])' ), $case );
+				if ( ! $has_row ) {
+					$provider_html = ( static function ( array $provider_data ): string {
+						$webhook_management = null;
+						// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Isolated local scope for rendering views/provider.php.
+						extract( $provider_data );
+						ob_start();
+						require dirname( __DIR__, 2 ) . '/views/provider.php';
+
+						return (string) ob_get_clean();
+					} )( $data );
+					$provider_dom  = new \DOMDocument();
+					@$provider_dom->loadHTML( '<?xml encoding="utf-8" ?>' . $provider_html ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Legacy DOM parser does not recognize HTML5 view elements.
+					$provider_xpath = new \DOMXPath( $provider_dom );
+					self::assertSame( 1.0, $provider_xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-provider-heading"])' ), $case );
+					self::assertSame( 'Repository unavailable', trim( (string) $provider_xpath->evaluate( 'string(//h2[@id="ran-booster-provider-heading"])' ) ), $case );
+					self::assertSame( 0.0, $provider_xpath->evaluate( 'count(//*[@hidden and (@role="alert" or @role="status")])' ), $case );
+				}
 				self::assertStringNotContainsString( 'Back to repositories', $html, $case );
 				self::assertStringNotContainsString( 'ran-booster-repository-detail__back', $html, $case );
 			}

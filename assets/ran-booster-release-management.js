@@ -3127,6 +3127,11 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 				appendRetry(actions);
 				actions.hidden = actions.children.length === 0;
 				sharedNotice.hidden = false;
+				window.ranBoosterAnnounce?.(
+					primary.textContent || fallback,
+					'assertive',
+					sharedNotice
+				);
 				releaseSharedNotice(sharedNotice);
 				sharedNotice.scrollIntoView?.({ block: 'nearest' });
 				sharedNotice.focus?.();
@@ -4289,13 +4294,26 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		}
 		if (state === 'ok') {
 			statusEl.classList?.toggle?.('is-ok', true);
-			statusEl.textContent = typeof data === 'string' ? data : '';
-			statusEl.hidden = !statusEl.textContent;
+			const message = typeof data === 'string' ? data : '';
+			statusEl.textContent = message;
+			statusEl.hidden = !message;
+			if (message) {
+				window.ranBoosterAnnounce?.(message, 'polite', statusEl);
+			}
 			return;
 		}
 		statusEl.classList?.toggle?.('is-error', true);
 		appendPreflightErrorContent(statusEl, data, fallbackMessage);
 		statusEl.hidden = false;
+		const errorText = (
+			statusEl.textContent ||
+			(typeof data === 'string' ? data : data?.message) ||
+			fallbackMessage ||
+			''
+		).trim();
+		if (errorText) {
+			window.ranBoosterAnnounce?.(errorText, 'assertive', statusEl);
+		}
 	}
 
 	function cleanReturnConfirmationUrl() {
@@ -5388,8 +5406,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		if (filtered.length === 0) {
 			listEl.hidden = true;
 			if (statusEl) {
-				statusEl.classList?.remove?.('is-error');
-				statusEl.textContent =
+				const statusMessage =
 					branches.length === 0
 						? __(
 								'No branches were returned for this repository. Type a branch name directly if needed.',
@@ -5399,7 +5416,10 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 								'No listed branches match your filter. Type a branch name directly if needed.',
 								'ran-booster'
 							);
+				statusEl.classList?.remove?.('is-error');
+				statusEl.textContent = statusMessage;
 				statusEl.hidden = false;
+				window.ranBoosterAnnounce?.(statusMessage, 'polite', statusEl);
 			}
 			return;
 		}
@@ -5437,6 +5457,9 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			statusEl.classList?.remove?.('is-error');
 			statusEl.textContent = partialMessage || '';
 			statusEl.hidden = !partialMessage;
+			if (partialMessage) {
+				window.ranBoosterAnnounce?.(partialMessage, 'polite', statusEl);
+			}
 		}
 	}
 
@@ -5509,9 +5532,11 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		listEl.hidden = false;
 		listEl.classList?.add?.('is-checking');
 		if (statusEl) {
+			const loadingMessage = __('Listing branches…', 'ran-booster');
 			statusEl.classList?.remove?.('is-error');
-			statusEl.textContent = __('Listing branches…', 'ran-booster');
+			statusEl.textContent = loadingMessage;
 			statusEl.hidden = false;
+			window.ranBoosterAnnounce?.(loadingMessage, 'polite', statusEl);
 		}
 
 		let result;
@@ -5539,16 +5564,22 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			returnBranchListState.delete(pickerPanel);
 			listEl.hidden = true;
 			if (statusEl) {
-				statusEl.classList?.add?.('is-error');
-				statusEl.textContent = formatSwitchBranchError(
+				const errorMessage = formatSwitchBranchError(
 					payload?.data,
 					__(
 						'Booster could not list branches. Type a branch name directly or try again later.',
 						'ran-booster'
 					)
 				);
+				statusEl.classList?.add?.('is-error');
+				statusEl.textContent = errorMessage;
 				appendCredentialLink(statusEl, payload?.data?.credential_link);
 				statusEl.hidden = false;
+				window.ranBoosterAnnounce?.(
+					errorMessage,
+					'assertive',
+					statusEl
+				);
 			}
 			return true;
 		}
@@ -5602,6 +5633,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		text.textContent = message;
 		appendCredentialLink(text, credentialLink);
 		notice.hidden = false;
+		window.ranBoosterAnnounce?.(message, 'assertive', notice);
 	}
 
 	function readDirectBranchFormField(form, selector) {

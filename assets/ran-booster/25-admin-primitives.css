@@ -1888,6 +1888,14 @@ div:has(> .ran-booster-popover__popup) {
 }
 
 @media (forced-colors: active) {
+	.ran-booster-ui-dialog__tablist > [role="tab"][aria-selected="true"] {
+		border-width: 2px;
+		border-block-end: 0;
+		border-color: Highlight;
+		background: Canvas;
+		color: CanvasText;
+	}
+
 	.ran-booster-popover > summary,
 	.ran-booster-popover__trigger,
 	.ran-booster-popover__close {

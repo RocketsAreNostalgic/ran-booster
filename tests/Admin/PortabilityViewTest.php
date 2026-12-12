@@ -147,7 +147,7 @@ final class PortabilityViewTest extends TestCase {
 		self::assertStringContainsString( 'accept="application/zip,application/x-zip-compressed,.zip"', $html );
 		self::assertStringContainsString( 'name="action" value="ran_booster_export_blueprint"', $html );
 		self::assertStringContainsString( 'name="action" value="ran_booster_preview_blueprint"', $html );
-		self::assertStringContainsString( 'novalidate data-portability-preview', $html );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-preview][not(@novalidate)][contains(@action, "page=ran-booster-transporter#ran-booster-portability-import")])' ) );
 		self::assertStringContainsString( 'data-portability-apply-nonce=', $html );
 		self::assertStringContainsString( 'type="submit" class="ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-solid ran-booster-portability__progress-button" data-portability-preview-submit', $html );
 		self::assertStringContainsString( 'data-idle-label="Review Blueprint"', $html );
@@ -512,7 +512,7 @@ final class PortabilityViewTest extends TestCase {
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $frame . '/div[contains(@class,"ran-booster-collection__toolbar")]//*[@data-portability-select-all])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $wrap . '//thead//*[@data-portability-select-all])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $frame . '/div[contains(@class,"ran-booster-collection__toolbar")]//input[@data-portability-select-all][@aria-label="Select all actionable changes"])' ) );
-		self::assertMatchesRegularExpression( '/<label class="ran-booster-portability__toolbar-select"><input [^>]*data-portability-select-all[^>]*> Select all actionable changes<\/label>/', $html );
+		self::assertMatchesRegularExpression( '/<label class="ran-booster-portability__toolbar-select" hidden><input [^>]*data-portability-select-all[^>]*> Select all actionable changes<\/label>/', $html );
 		self::assertMatchesRegularExpression( '/<p class="ran-booster-portability__toolbar-count">\s*<strong>3<\/strong> packages\s*<span aria-hidden="true">&middot;<\/span>\s*<span data-portability-selected-count>2 selected<\/span>/', $html );
 		self::assertSame( 'Apply plan', trim( (string) $xpath->evaluate( 'string(' . $wrap . '/table/thead/tr/th[4])' ) ) );
 		foreach ( array( 'Package', 'Type', 'Target state', 'Apply plan' ) as $label ) {
@@ -840,12 +840,251 @@ final class PortabilityViewTest extends TestCase {
 		self::assertStringContainsString( 'data-portability-row="127" data-portability-action="install"', $html );
 	}
 
+	public function test_transporter_exposes_no_js_jump_links_import_form_attributes_and_required_file_input(): void {
+		$html     = $this->render_view();
+		$document = new \DOMDocument();
+		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $document );
+
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[contains(@class, "hide-if-no-js") and @data-portability-mode="export" and not(@aria-pressed)])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[contains(@class, "hide-if-no-js") and @data-portability-mode="import" and not(@aria-pressed)])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//a[contains(@class, "hide-if-js") and @href="#ran-booster-portability-export"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//a[contains(@class, "hide-if-js") and @href="#ran-booster-portability-import"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-preview and @method="post" and @enctype="multipart/form-data" and not(@novalidate) and contains(@action, "page=ran-booster-transporter#ran-booster-portability-import")])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-preview]//input[@id="ran-booster-portability-file" and @type="file" and @required])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@hidden and (@role="alert" or @role="status")])' ) );
+	}
+
+	public function test_native_no_js_preview_review_and_error_states_render_html_controls_without_raw_json(): void {
+		$review_rows             = array(
+			array(
+				'name'         => 'Example Plugin',
+				'identifier'   => 'example/example.php',
+				'type'         => 'Plugin',
+				'action'       => 'install',
+				'reason'       => 'Ready to install.',
+				'review_nonce' => 'nonce-row-0',
+				'comparison'   => array(
+					'state'               => 'absent',
+					'requested_selection' => null,
+					'requested'           => array(
+						'provider'   => 'gh',
+						'repository' => 'owner/example',
+						'source'     => array(
+							'kind'         => 'branch',
+							'branch'       => 'main',
+							'subdirectory' => null,
+						),
+					),
+				),
+			),
+		);
+		$portability_review_rows = $review_rows;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/portability-review.php';
+		$review_html = (string) ob_get_clean();
+
+		$html     = $this->render_view(
+			native_state: array(
+				'portability_native_review_html'     => $review_html,
+				'portability_native_review_rows'     => $review_rows,
+				'portability_native_preview_message' => 'Blueprint reviewed.',
+			)
+		);
+		$document = new \DOMDocument();
+		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $document );
+
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@id="ran-booster-portability-import" and not(@hidden)])' ) );
+		self::assertSame( 'Blueprint reviewed.', trim( (string) $xpath->evaluate( 'string(//*[@role="status"]//p[@data-portability-preview-message])' ) ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form and @method="post" and @enctype="multipart/form-data" and contains(@action, "page=ran-booster-transporter#ran-booster-portability-import")])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//input[@type="hidden" and @name="preview_nonce" and string-length(@value) > 0])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//input[@type="hidden" and @name="nonce" and string-length(@value) > 0])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//input[@type="hidden" and @name="selected_rows_submitted" and @value="1"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//button[@type="submit" and @name="action" and @value="ran_booster_preview_blueprint" and @data-portability-native-preview-submit])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//button[@type="submit" and @name="action" and @value="ran_booster_apply_blueprint" and @data-portability-native-apply-submit and not(@disabled)])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//label[contains(@class,"ran-booster-portability__toolbar-select") and @hidden]//input[@data-portability-select-all])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//input[@name="selected_rows[]" and @value="0" and @checked])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//input[@name="row_actions[0]" and @value="install"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//input[@name="row_review_nonces[0]" and @value="nonce-row-0"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//input[@id="ran-booster-portability-import-apply-file" and @name="blueprint" and @type="file" and @required])' ) );
+		self::assertGreaterThan( 0.0, $xpath->evaluate( 'count(//tr[@data-portability-details-for="0"]//h5)' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//tr[@data-portability-details-for="0"]//h6)' ) );
+
+		$error_html     = $this->render_view(
+			native_state: array(
+				'portability_native_preview_error' => 'Choose a valid <Blueprint> ZIP.',
+			)
+		);
+		$error_document = new \DOMDocument();
+		$error_document->loadHTML( '<?xml encoding="utf-8" ?>' . $error_html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$error_xpath = new \DOMXPath( $error_document );
+		self::assertSame( 1.0, $error_xpath->evaluate( 'count(//section[@id="ran-booster-portability-import" and not(@hidden)])' ) );
+		self::assertSame( 'Choose a valid <Blueprint> ZIP.', trim( (string) $error_xpath->evaluate( 'string(//*[@role="alert"]//p[@data-portability-preview-message])' ) ) );
+		self::assertStringNotContainsString( '<Blueprint>', $error_html );
+	}
+
+	public function test_native_no_js_credential_and_lookup_controls_sit_inside_native_form_with_enabled_selects_and_accurate_outcome_intents(): void {
+		$review_rows                 = array(
+			array(
+				'name'               => 'Private Plugin',
+				'identifier'         => 'private/private.php',
+				'type'               => 'Plugin',
+				'action'             => 'blocked',
+				'reason'             => 'Choose a repository credential decision first.',
+				'credential_ordinal' => 0,
+				'review_nonce'       => 'nonce-blocked-0',
+			),
+		);
+		$credential_rows             = array(
+			array(
+				'ordinal'           => 0,
+				'provider'          => 'gh',
+				'provider_label'    => 'GitHub',
+				'label'             => 'Imported PAT',
+				'kind'              => 'classic',
+				'decision_required' => true,
+				'proposed_count'    => 1,
+				'recovery_count'    => 0,
+				'packages'          => array(
+					array(
+						'name' => 'Private Plugin',
+						'type' => 'Plugin',
+					),
+				),
+				'action'            => null,
+				'target_id'         => null,
+				'target_choices'    => array(
+					array(
+						'id'     => 'saved-profile',
+						'label'  => 'Saved profile',
+						'source' => 'file',
+					),
+				),
+			),
+			array(
+				'ordinal'           => 0,
+				'role'              => 'lookup',
+				'provider'          => 'gh',
+				'provider_label'    => 'GitHub',
+				'label'             => 'Imported PAT',
+				'decision_required' => true,
+				'current_id'        => 'current-lookup',
+				'current_label'     => 'Current lookup',
+				'action'            => 'target',
+				'target_id'         => 'saved-profile',
+				'review_nonce'      => 'nonce-lookup-0',
+				'target_choices'    => array(
+					array(
+						'id'     => 'saved-profile',
+						'label'  => 'Saved profile',
+						'source' => 'file',
+					),
+				),
+			),
+		);
+		$portability_review_rows     = $review_rows;
+		$portability_credential_rows = $credential_rows;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/portability-review.php';
+		$review_html = (string) ob_get_clean();
+
+		$html     = $this->render_view(
+			native_state: array(
+				'portability_native_review_html'     => $review_html,
+				'portability_native_review_rows'     => $review_rows,
+				'portability_native_review_lookups'  => array( 0 => 'current-lookup' ),
+				'portability_native_preview_message' => 'Blueprint reviewed.',
+				'portability_native_apply_results'   => array(
+					array(
+						'label'   => 'Managed Plugin (managed/managed.php)',
+						'status'  => 'credential_available',
+						'message' => 'Repository credential is now available on this site.',
+					),
+					array(
+						'label'   => 'Public repository lookup “Imported PAT”',
+						'status'  => 'lookup_set',
+						'message' => 'Public repository lookup now uses this credential.',
+					),
+					array(
+						'label'   => 'Public repository lookup “Imported PAT”',
+						'status'  => 'changed',
+						'message' => 'Public repository lookup changed on this site.',
+					),
+					array(
+						'label'   => 'Broken Plugin (broken/broken.php)',
+						'status'  => 'failed',
+						'message' => 'Install failed.',
+					),
+				),
+			)
+		);
+		$document = new \DOMDocument();
+		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $document );
+
+		// Credential and lookup controls live inside the native form, and their saved-credential selects are NOT statically disabled.
+		self::assertSame( 3.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//input[@name="credential_decisions[0][action]"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//select[@name="credential_decisions[0][target_id]" and not(@disabled)])' ) );
+		self::assertSame( 3.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//input[@name="lookup_decisions[0][action]"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//input[@name="lookup_decisions[0][action]" and @value="target" and @checked])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//select[@name="lookup_decisions[0][target_id]" and not(@disabled)]/option[@value="saved-profile" and @selected])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//input[@type="hidden" and @name="lookup_decisions[0][expected]" and @value="current-lookup"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//input[@type="hidden" and @name="lookup_decisions[0][review_nonce]" and @value="nonce-lookup-0"])' ) );
+
+		// Non-error statuses (credential_available, lookup_set) render as success notices, changed as warning, failed as error alert.
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@data-portability-apply-results]//div[@data-ran-booster-ui-notice-intent="success" and @role="status" and contains(., "Repository credential is now available on this site.")])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@data-portability-apply-results]//div[@data-ran-booster-ui-notice-intent="success" and @role="status" and contains(., "Public repository lookup now uses this credential.")])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@data-portability-apply-results]//div[@data-ran-booster-ui-notice-intent="warning" and @role="status" and contains(., "Public repository lookup changed on this site.")])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@data-portability-apply-results]//div[@data-ran-booster-ui-notice-intent="error" and @role="alert" and contains(., "Install failed.")])' ) );
+	}
+
+	public function test_review_preserves_submitted_selected_rows_including_empty_selection(): void {
+		$rows = array(
+			$this->row( 'First', 'first/first.php', 'install', 'Ready' ),
+			$this->row( 'Second', 'second/second.php', 'managed', 'Matching' ) + array( 'credential_recovery' => true ),
+		);
+
+		$render_review = static function ( ?array $selected_rows ) use ( $rows ): \DOMXPath {
+			$portability_review_rows   = $rows;
+			$portability_selected_rows = $selected_rows;
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/portability-review.php';
+			$document = new \DOMDocument();
+			$document->loadHTML( '<?xml encoding="utf-8" ?>' . (string) ob_get_clean(), LIBXML_NOERROR | LIBXML_NOWARNING );
+
+			return new \DOMXPath( $document );
+		};
+
+		// Default (initial preview): both actionable rows checked.
+		$default = $render_review( null );
+		self::assertSame( 1.0, $default->evaluate( 'count(//input[@name="selected_rows[]" and @value="0" and @checked])' ) );
+		self::assertSame( 1.0, $default->evaluate( 'count(//input[@name="selected_rows[]" and @value="1" and @checked])' ) );
+		self::assertSame( 1.0, $default->evaluate( 'count(//input[@data-portability-select-all and @checked])' ) );
+		self::assertSame( '2 selected', trim( (string) $default->evaluate( 'string(//*[@data-portability-selected-count])' ) ) );
+
+		// Partial selection (only row 1 checked): row 0 unchecked, row 1 checked.
+		$partial = $render_review( array( 1 ) );
+		self::assertSame( 1.0, $partial->evaluate( 'count(//input[@name="selected_rows[]" and @value="0" and not(@checked)])' ) );
+		self::assertSame( 1.0, $partial->evaluate( 'count(//input[@name="selected_rows[]" and @value="1" and @checked])' ) );
+		self::assertSame( 1.0, $partial->evaluate( 'count(//input[@data-portability-select-all and not(@checked)])' ) );
+		self::assertSame( '1 selected', trim( (string) $partial->evaluate( 'string(//*[@data-portability-selected-count])' ) ) );
+
+		// Empty selection (all actionable rows unchecked): both unchecked.
+		$empty = $render_review( array() );
+		self::assertSame( 1.0, $empty->evaluate( 'count(//input[@name="selected_rows[]" and @value="0" and not(@checked)])' ) );
+		self::assertSame( 1.0, $empty->evaluate( 'count(//input[@name="selected_rows[]" and @value="1" and not(@checked)])' ) );
+		self::assertSame( 1.0, $empty->evaluate( 'count(//input[@data-portability-select-all and not(@checked)])' ) );
+		self::assertSame( '0 selected', trim( (string) $empty->evaluate( 'string(//*[@data-portability-selected-count])' ) ) );
+	}
+
 	/**
 	 * @param array<int, array<string, mixed>> $rows Review rows.
 	 * @param list<array<string, mixed>>|null $export_rows Export rows.
 	 * @param list<array<string, mixed>> $export_credential_groups Credential groups.
 	 * @param list<array<string, mixed>> $credential_rows Credential review rows.
 	 * @param list<string> $provider_trust_notices Non-bundled provider trust notices for the import.
+	 * @param array<string, mixed> $native_state Optional native POST review/apply view locals.
 	 */
 	private function render_view(
 		array $rows = array(),
@@ -854,7 +1093,8 @@ final class PortabilityViewTest extends TestCase {
 		array $export_credential_groups = array(),
 		bool $export_credentials_unavailable = false,
 		array $credential_rows = array(),
-		array $provider_trust_notices = array()
+		array $provider_trust_notices = array(),
+		array $native_state = array()
 	): string {
 		$portability_review_rows                    = $rows;
 		$portability_credential_rows                = $credential_rows;
@@ -869,6 +1109,13 @@ final class PortabilityViewTest extends TestCase {
 		$portability_export_unavailable             = $export_unavailable;
 		$portability_export_credential_groups       = $export_credential_groups;
 		$portability_export_credentials_unavailable = $export_credentials_unavailable;
+		$portability_native_review_html             = $native_state['portability_native_review_html'] ?? '';
+		$portability_native_review_rows             = $native_state['portability_native_review_rows'] ?? array();
+		$portability_native_review_lookups          = $native_state['portability_native_review_lookups'] ?? array();
+		$portability_native_preview_message         = $native_state['portability_native_preview_message'] ?? '';
+		$portability_native_preview_error           = $native_state['portability_native_preview_error'] ?? '';
+		$portability_native_apply_results           = $native_state['portability_native_apply_results'] ?? array();
+		$portability_native_apply_error             = $native_state['portability_native_apply_error'] ?? '';
 
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/portability.php';

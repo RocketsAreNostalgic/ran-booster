@@ -177,11 +177,11 @@ test('fallback disclosure headings inherit summary typography across compact and
 	);
 	assert.match(
 		branchReadiness,
-		/data-ran-booster-ui-disclosure="package-branch-readiness" data-ran-booster-ui-disclosure-density="compact"[\s\S]*?data-ran-booster-ui-disclosure-fallback[\s\S]*?<h4[^>]*class="ran-booster-section__title ran-booster-settings-disclosure__label"/
+		/data-ran-booster-ui-disclosure="package-branch-readiness" data-ran-booster-ui-disclosure-density="compact"[\s\S]*?data-ran-booster-ui-disclosure-fallback[\s\S]*?<span[^>]*class="ran-booster-section__title ran-booster-settings-disclosure__label"[^>]*data-ran-booster-ui-disclosure-heading="h4"/
 	);
 	assert.match(
 		sourceSettings,
-		/data-ran-booster-ui-disclosure="package-branch-settings" data-ran-booster-ui-disclosure-density="compact"[\s\S]*?data-ran-booster-ui-disclosure-fallback[\s\S]*?<h4[^>]*class="ran-booster-section__title ran-booster-settings-disclosure__label"/
+		/data-ran-booster-ui-disclosure="package-branch-settings" data-ran-booster-ui-disclosure-density="compact"[\s\S]*?data-ran-booster-ui-disclosure-fallback[\s\S]*?<span[^>]*class="ran-booster-section__title ran-booster-settings-disclosure__label"[^>]*data-ran-booster-ui-disclosure-heading="h4"/
 	);
 });
 

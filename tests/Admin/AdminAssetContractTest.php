@@ -2013,13 +2013,13 @@ final class AdminAssetContractTest extends TestCase {
 		$onboarding = $this->asset( 'ran-booster-onboarding.css' );
 		$gap        = '[^}]*';
 
-		// Headings sit one section gap below prior content and the shared heading gap above their content; no core h6 margins.
-		self::assertMatchesRegularExpression( '/\.ran-booster-portability__package-details h6 \{' . $gap . 'margin-block:\s*var\(--ran-booster-space-12\)\s*var\(--ran-booster-card-heading-gap\);/', $onboarding );
-		self::assertMatchesRegularExpression( '/\.ran-booster-portability__package-details h6 \+ :is\(p, ul\) \{\s*margin-block-start:\s*0;/', $onboarding );
+		// Headings sit one section gap below prior content and the shared heading gap above their content; no core h5 margins.
+		self::assertMatchesRegularExpression( '/\.ran-booster-portability__package-details h5 \{' . $gap . 'margin-block:\s*var\(--ran-booster-space-12\)\s*var\(--ran-booster-card-heading-gap\);/', $onboarding );
+		self::assertMatchesRegularExpression( '/\.ran-booster-portability__package-details h5 \+ :is\(p, ul\) \{\s*margin-block-start:\s*0;/', $onboarding );
 		self::assertMatchesRegularExpression( '/p:has\(\+ ul\) \{\s*margin-block-end:\s*0;/', $onboarding );
 		self::assertMatchesRegularExpression( '/__details-body p \+ ul \{\s*margin-block-start:\s*var\(--ran-booster-card-heading-gap\);/', $onboarding );
 		// The 16px body padding owns the first and last edges.
-		self::assertMatchesRegularExpression( '/__details-body\s*>\s*:first-child:is\(h6, p\),[^{]*__details-body\s*>\s*section:first-child\s*>\s*:first-child\s*\{\s*margin-block-start:\s*0;/', $onboarding );
+		self::assertMatchesRegularExpression( '/__details-body\s*>\s*:first-child:is\(h5, p\),[^{]*__details-body\s*>\s*section:first-child\s*>\s*:first-child\s*\{\s*margin-block-start:\s*0;/', $onboarding );
 		self::assertMatchesRegularExpression( '/__details-body\s*>\s*section:last-child\s*>\s*:last-child\s*\{\s*margin-block-end:\s*0;/', $onboarding );
 	}
 
@@ -2185,7 +2185,7 @@ final class AdminAssetContractTest extends TestCase {
 			$css
 		);
 		self::assertMatchesRegularExpression(
-			'/\\.ran-booster-provider-table-navigation \\{[\\s\\S]+flex-wrap: wrap;[\\s\\S]+padding-inline: var\\(--ran-booster-space-(?:20|24)\\);/',
+			'/\\.ran-booster-provider-table-navigation \\{[^}]+flex-wrap: wrap;[^}]+padding-inline: var\\(--ran-booster-space-(?:20|24)\\);/',
 			$css
 		);
 		// The real table persists down to the 782px shared mobile breakpoint, not the old 1100px one.

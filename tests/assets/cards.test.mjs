@@ -1508,3 +1508,61 @@ test('Docs leave the connected native body usable when public rendering fails', 
 	assert.equal(item.body.firstChild, item.heading);
 	assert.equal(item.host.hasAttribute('data-ran-booster-ui-mounted'), false);
 });
+
+test('Disclosure button label ignores aria-hidden decorative separators and meta badges', () => {
+	const f = fixture({ disclosureRuntime: true });
+	const host = new f.Node('div');
+	const details = new f.Node('details');
+	const summary = new f.Node('summary');
+	const heading = new f.Node('span');
+	const titleWrap = new f.Node('span');
+	const nameText = new f.Node('text');
+	nameText.textContent = 'RAN Booster ';
+	const separator = new f.Node('span');
+	separator.setAttribute('aria-hidden', 'true');
+	separator.textContent = '•';
+	const spaceText = new f.Node('text');
+	spaceText.textContent = ' ';
+	const version = new f.Node('code');
+	version.textContent = '1.0.0-beta.54';
+	const descSep = new f.Node('text');
+	descSep.textContent = '\n';
+	const description = new f.Node('span');
+	description.textContent = 'Included with Booster';
+	const meta = new f.Node('span');
+	meta.setAttribute('data-ran-booster-ui-disclosure-meta', '');
+	meta.textContent = 'Active';
+	const body = new f.Node('div');
+	const link = new f.Node('a');
+
+	host.setAttribute('data-ran-booster-ui-disclosure', 'installation-section');
+	details.setAttribute('data-ran-booster-ui-disclosure-fallback', '');
+	heading.setAttribute('data-ran-booster-ui-disclosure-heading', '');
+	body.setAttribute('data-ran-booster-ui-disclosure-content', '');
+
+	titleWrap.appendChild(nameText);
+	titleWrap.appendChild(separator);
+	titleWrap.appendChild(spaceText);
+	titleWrap.appendChild(version);
+	heading.appendChild(titleWrap);
+	heading.appendChild(descSep);
+	heading.appendChild(description);
+	summary.appendChild(heading);
+	summary.appendChild(meta);
+	body.appendChild(link);
+	details.appendChild(summary);
+	details.appendChild(body);
+	host.appendChild(details);
+	f.doc.body.appendChild(host);
+
+	f.run();
+	f.flush();
+
+	assert.equal(host.getAttribute('data-ran-booster-ui-mounted'), '');
+	const header = f.tree().children[0];
+	const [, label] = header.children;
+	assert.equal(label.props.className, 'screen-reader-text');
+	assert.deepEqual(label.children, [
+		'RAN Booster 1.0.0-beta.54 Included with Booster',
+	]);
+});

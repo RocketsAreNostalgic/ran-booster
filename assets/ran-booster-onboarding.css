@@ -453,11 +453,21 @@
 	margin-block-start: var(--ran-booster-card-gap);
 }
 
+/* Without JavaScript, show Transporter flows directly and swap JS-only buttons for anchor links. */
 .no-js
 	.ran-booster-admin
 	.ran-booster-portability
-	#ran-booster-portability-export:target {
+	:is(
+		.ran-booster-portability__flow[hidden],
+		#ran-booster-portability-export:target,
+		#ran-booster-portability-import:target
+	) {
 	display: block;
+}
+
+.no-js .ran-booster-admin .ran-booster-portability .hide-if-no-js,
+.js .ran-booster-admin .ran-booster-portability .hide-if-js {
+	display: none;
 }
 
 .ran-booster-admin .ran-booster-portability__chooser h3,
@@ -520,6 +530,13 @@
 	align-items: end;
 }
 
+.ran-booster-admin .ran-booster-portability__import-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--ran-booster-space-8);
+	align-items: center;
+}
+
 /* The review status notice sits a field-row gap below the import inputs, not at core's 5px notice margin. */
 .ran-booster-admin .ran-booster-portability__import-fields + .notice {
 	margin-block-start: var(--ran-booster-space-16);
@@ -542,6 +559,7 @@
 	background: var(--ran-booster-surface);
 	color: var(--ran-booster-text);
 	text-align: start;
+	text-decoration: none;
 	cursor: pointer;
 }
 
@@ -995,6 +1013,10 @@ label + .ran-booster-secret-field {
 	margin: 0;
 }
 
+.ran-booster-admin .ran-booster-portability__toolbar-select[hidden] {
+	display: none;
+}
+
 .ran-booster-admin
 	.ran-booster-data-table.ran-booster-portability__table
 	> tbody {
@@ -1119,17 +1141,17 @@ label + .ran-booster-secret-field {
 	margin-block: var(--ran-booster-space-10) 0;
 }
 
-.ran-booster-admin .ran-booster-portability__package-details :is(h6, p) {
+.ran-booster-admin .ran-booster-portability__package-details :is(h5, p) {
 	margin-inline: 0;
 }
 
-.ran-booster-admin .ran-booster-portability__package-details h6 {
+.ran-booster-admin .ran-booster-portability__package-details h5 {
 	margin-block: var(--ran-booster-space-12)
 		var(--ran-booster-card-heading-gap);
 	font-size: inherit;
 }
 
-.ran-booster-admin .ran-booster-portability__package-details h6 + :is(p, ul) {
+.ran-booster-admin .ran-booster-portability__package-details h5 + :is(p, ul) {
 	margin-block-start: 0;
 }
 
@@ -1145,7 +1167,7 @@ label + .ran-booster-secret-field {
 /* The body padding owns the edges: no heading or paragraph adds a gap above the first or below the last block. */
 .ran-booster-admin
 	.ran-booster-portability__details-body
-	> :first-child:is(h6, p),
+	> :first-child:is(h5, p),
 .ran-booster-admin
 	.ran-booster-portability__details-body
 	> section:first-child
@@ -2232,9 +2254,11 @@ label + .ran-booster-secret-field {
 	min-inline-size: 156px;
 	justify-content: center;
 	text-align: center;
+	border-width: 1.5px;
 	border-color: var(--ran-booster-welcome-cream);
 	background-color: transparent;
 	color: var(--ran-booster-welcome-cream);
+	font-weight: var(--ran-booster-font-weight-semibold);
 }
 
 .ran-booster-admin
@@ -2306,6 +2330,37 @@ label + .ran-booster-secret-field {
 
 	.ran-booster-admin .ran-booster-onboarding__welcome-rings {
 		display: none;
+	}
+
+	/* Map Skip onboarding to explicit system colors so cream text never renders on light Canvas in forced-colors mode. */
+	.ran-booster-admin
+		.ran-booster-onboarding__welcome-skip
+		[data-ran-booster-ui-button="overview-presentation"]
+		:is(
+			[data-ran-booster-ui-button-fallback],
+			[data-ran-booster-ui-button-mount] button
+		),
+	.ran-booster-admin
+		.ran-booster-onboarding__welcome-skip
+		[data-ran-booster-ui-button="overview-presentation"]
+		:is(
+			[data-ran-booster-ui-button-fallback],
+			[data-ran-booster-ui-button-mount] button
+		):not(:disabled):is(:hover, :active, :focus) {
+		border-width: 2px;
+		border-color: ButtonBorder;
+		background-color: ButtonFace;
+		color: ButtonText;
+	}
+
+	.ran-booster-admin
+		.ran-booster-onboarding__welcome-skip
+		[data-ran-booster-ui-button="overview-presentation"]
+		:is(
+			[data-ran-booster-ui-button-fallback],
+			[data-ran-booster-ui-button-mount] button
+		):focus-visible {
+		outline-color: Highlight;
 	}
 
 	/* Use border (not outline) so :focus-visible keeps a distinct outer focus ring in forced-colors mode. */

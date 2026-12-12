@@ -1,4 +1,9 @@
 <?php
+/**
+ * Admin presentation and notice rendering for published release management surfaces.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -2486,7 +2491,7 @@ final class ReleaseManagementDisplay {
 		}
 
 		$message_html = $this->linked_switch_result_html( $code, $type, $identifier, $reload_url );
-		$review       = ! $successful && in_array( $code, array( 'installed_but_unmanaged', 'management_state_uncertain', 'installation_cleanup_failed' ), true );
+		$review       = ! $successful && in_array( $code, array( 'installed_but_unmanaged', 'management_state_uncertain', 'installation_cleanup_failed', 'wordpress_uncertain' ), true );
 		$check        = $successful ? null : FeedbackFlash::check_result( $code, $detail );
 		$check_split  = null !== $check && '' !== $check[2] && null === $message_html && ! $review;
 		$title        = $review
@@ -2494,7 +2499,7 @@ final class ReleaseManagementDisplay {
 			: ( $check_split ? $message : '' );
 		$tone         = $successful
 			? 'notice-success'
-			: ( null !== $check ? 'notice-' . $check[0] : ( in_array( $code, array( 'installed_but_unmanaged', 'management_state_uncertain', 'installation_cleanup_failed', 'release_repository_conflict', 'repository_release_owner_exists', 'refresh_unchecked', 'refresh_rejected', 'switch_not_confirmed', 'switch_superseded' ), true )
+			: ( null !== $check ? 'notice-' . $check[0] : ( in_array( $code, array( 'installed_but_unmanaged', 'management_state_uncertain', 'installation_cleanup_failed', 'wordpress_uncertain', 'release_repository_conflict', 'repository_release_owner_exists', 'refresh_unchecked', 'refresh_rejected', 'switch_not_confirmed', 'switch_superseded' ), true )
 				? 'notice-warning'
 				: 'notice-error' ) );
 		$branch_error = ! $successful && self::is_return_branch_field_error_code( $code );
@@ -2713,12 +2718,12 @@ final class ReleaseManagementDisplay {
 			'package_already_exists' => __( 'That plugin or theme is already installed or managed. No package was overwritten.', 'ran-booster' ),
 			'operation_in_progress' => __( 'Another deployment is still running or needs attention. No package was installed.', 'ran-booster' ),
 			'installed_but_unmanaged' => __( 'A package is present, but Booster did not establish management for it.', 'ran-booster' ),
-			'management_state_uncertain' => __( 'Booster could not confirm the final installation or management state.', 'ran-booster' ),
+			'management_state_uncertain',
+			'wordpress_uncertain' => __( 'Booster could not confirm the final installation or management state.', 'ran-booster' ),
 			'installation_cleanup_failed' => __( 'Booster could not confirm the installation or management state after finalization failed.', 'ran-booster' ),
 			'wordpress_refused',
 			'wordpress_failed',
 			'wordpress_restored',
-			'wordpress_uncertain',
 			'operation_mismatch' => __( 'WordPress did not install the selected published release, and Booster did not adopt it.', 'ran-booster' ),
 			'install_failed' => __( 'The install request could not be completed. Review installed packages before retrying because the final state was not reported.', 'ran-booster' ),
 			'no_releases' => __( 'No eligible published release is available for the selected track. No package was installed.', 'ran-booster' ),

@@ -519,6 +519,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		return array(
 			array( 'installed_but_unmanaged', 'Package present, Booster management not established', 'A package is present, but Booster did not establish management for it.' ),
 			array( 'management_state_uncertain', 'Installation outcome needs review', 'Booster could not confirm the final installation or management state.' ),
+			array( 'wordpress_uncertain', 'Installation outcome needs review', 'Booster could not confirm the final installation or management state.' ),
 			array( 'installation_cleanup_failed', 'Installation outcome needs review', 'Booster could not confirm the installation or management state after finalization failed.' ),
 		);
 	}
@@ -6223,6 +6224,16 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringContainsString( 'ran_booster_release_result=chosen_lock_unavailable', $controls->process_admin_post_request( 'install_chosen', $post ) );
 		self::assertSame( array(), $GLOBALS['ran_booster_read_only_check']['calls'] );
 
+		// Lock release failure during Manual policy switch -> surfaces management_state_uncertain without running install_release.
+		list( $tracking, $controls, $post )     = $prepare_manual_post();
+		$tracking->set_manual_policy_handler    = static fn (): string => 'management_state_uncertain';
+		$GLOBALS['ran_booster_read_only_check'] = array(
+			'calls'  => array(),
+			'answer' => $success_answer,
+		);
+		self::assertStringContainsString( 'ran_booster_release_result=management_state_uncertain', $controls->process_admin_post_request( 'install_chosen', $post ) );
+		self::assertSame( array(), $GLOBALS['ran_booster_read_only_check']['calls'] );
+
 		// Target registration failed after saving Manual -> refuses honestly as install_refused_manual_set without calling install_release.
 		list( $tracking, $controls, $post )     = $prepare_manual_post();
 		$tracking->set_manual_policy_handler    = static fn (): string => 'registration_failed';
@@ -6390,5 +6401,76 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringNotContainsString( '<details id="ran-booster-switch-to-releases"', $branch_html );
 		self::assertStringNotContainsString( '<summary', $branch_html );
 		self::assertStringNotContainsString( 'data-ran-booster-use-releases', $branch_html );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_request_boundary_and_install_chosen_log_secret_free_exceptions(): void {
+		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
+
+		$secret    = 'ghp_adminboundarysecret12345678901234567890';
+		$directory = sys_get_temp_dir() . '/ran-booster-admin-logs-' . bin2hex( random_bytes( 6 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700, true ) );
+		$capture = new \RAN\Logging\TemporaryDebugCapture( $directory . '/capture.json', static fn (): int => strtotime( '2026-11-29T12:00:00Z' ) );
+		$capture->start();
+		\RAN\Logging\BoosterLogger::configure_capture( $capture );
+		try {
+			// 1. ReleaseManagementControls::request_boundary() logs unexpected throws without leaking exception text.
+			$throwing_tracking                 = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) );
+			$throwing_tracking->throw_on_nonce = true;
+			$boundary_controls                 = ReleaseManagementFixture::controls( $throwing_tracking );
+			$boundary_redirect                 = $boundary_controls->process_admin_post_request(
+				'change_channel',
+				array(
+					'expected_type'            => 'plugin',
+					'expected_identifier'      => 'example/example.php',
+					'expected_source_revision' => '3',
+					'release_channel'          => 'prerelease',
+					'_wpnonce'                 => 'any-nonce',
+				)
+			);
+			self::assertStringContainsString( 'ran_booster_release_result=service_unavailable', $boundary_redirect );
+
+			// 2. ManagedReleaseBrowserOperations::install_chosen() logs unexpected throws from install_release().
+			$tracking                       = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) );
+			$tracking->candidate_inspection = new ReleaseTrackingPreflight( ReleaseTrackingPreflight::READY, 'example-plugin', '1.0.0', release_tag: 'v1.0.0', release_identity: '42', artifact_identity: 'asset42', artifact_sha256: str_repeat( 'a', 64 ) );
+			$controls                       = ReleaseManagementFixture::controls( $tracking );
+			$request                        = array(
+				'expected_type'            => 'plugin',
+				'expected_identifier'      => 'example/example.php',
+				'expected_source_revision' => '3',
+				'release_channel'          => 'stable',
+				'release_id'               => '42',
+				'release_tag'              => 'v1.0.0',
+				'_wpnonce'                 => \RAN\Admin\ReleaseManagement\wp_create_nonce( $tracking->nonce_action( 'inspect_candidate', 'plugin', 'example/example.php', 3, 'stable' ) ),
+			);
+			$inspected                      = $controls->process_managed_browser_request( 'inspect_candidate', $request );
+			self::assertTrue( $inspected['successful'] );
+			$GLOBALS['ran_booster_read_only_check'] = array(
+				'calls'  => array(),
+				'answer' => static function () use ( $secret ): never {
+					throw new \RuntimeException( 'install_chosen threw ' . $secret );
+				},
+			);
+			$chosen_redirect                        = $controls->process_admin_post_request( 'install_chosen', array_merge( $request, $inspected['data']['chosen_install'] ) );
+			self::assertStringContainsString( 'ran_booster_release_result=install_failed', $chosen_redirect );
+
+			$logged = implode( "\n", array_column( $capture->snapshot()['entries'], 'line' ) );
+			self::assertStringContainsString( '"step":"release_management_request_boundary"', $logged );
+			self::assertStringContainsString( '"step":"chosen_release_install"', $logged );
+			self::assertStringContainsString( '"exception_class":"RuntimeException"', $logged );
+			self::assertStringNotContainsString( $secret, $logged );
+		} finally {
+			unset( $GLOBALS['ran_booster_read_only_check'] );
+			\RAN\Logging\BoosterLogger::configure_capture( null );
+			foreach ( (array) glob( $directory . '/*' ) as $path ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+				unlink( (string) $path );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+			rmdir( $directory );
+		}
 	}
 }

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Revision-bound managed release browser discovery, inspection, and chosen-install operations.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -7,6 +12,7 @@ namespace RAN\Admin\ReleaseManagement;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
+use RAN\Logging\BoosterLogger;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
@@ -256,12 +262,13 @@ final class ManagedReleaseBrowserOperations {
 			$policy_result = ( $this->set_manual_policy )( $type, $identifier, $revision, $channel );
 			if ( ! in_array( $policy_result, array( 'changed', 'unchanged' ), true ) ) {
 				return match ( $policy_result ) {
-					'registration_failed' => 'install_refused_manual_set',
-					'lock_unavailable'    => 'chosen_lock_unavailable',
-					'source_changed'      => 'source_changed',
-					'blocked'             => 'chosen_blocked',
-					'ineligible'          => 'chosen_ineligible',
-					default               => 'service_unavailable',
+					'registration_failed'        => 'install_refused_manual_set',
+					'lock_unavailable'           => 'chosen_lock_unavailable',
+					'management_state_uncertain' => 'management_state_uncertain',
+					'source_changed'             => 'source_changed',
+					'blocked'                    => 'chosen_blocked',
+					'ineligible'                 => 'chosen_ineligible',
+					default                      => 'service_unavailable',
 				};
 			}
 			$switched_to_manual = 'changed' === $policy_result;
@@ -290,7 +297,15 @@ final class ManagedReleaseBrowserOperations {
 				),
 				static fn (): bool => '' === $check()
 			);
-		} catch ( \Throwable ) {
+		} catch ( \Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'Chosen release installation failed unexpectedly.',
+				$failure,
+				array(
+					'operation' => $type,
+					'step'      => 'chosen_release_install',
+				)
+			);
 			$result = 'failed';
 		}
 

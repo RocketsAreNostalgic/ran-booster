@@ -7,6 +7,8 @@ namespace RAN\Tests\Deployment;
 require_once __DIR__ . '/PackageMutationGuardWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Portability/WpPusherCoexistenceWordPressFunctions.php';
 
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Deployment\DeploymentCheckFailure;
 use RAN\Deployment\DeploymentOutcome;
@@ -153,6 +155,41 @@ final class PackageMutationGuardTest extends TestCase {
 			unlink( $root . '/' . $entries['file'] );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the disposable entries owned by this test.
 			unlink( $root . '/' . $entries['link'] );
+		}
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_install_destination_state_returns_null_for_unreadable_plugin_root_containing_partial_directory(): void {
+		$root = sys_get_temp_dir() . '/ran-booster-guard-unreadable-' . bin2hex( random_bytes( 6 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable plugin root owned by this isolated test.
+		self::assertTrue( mkdir( $root, 0700, true ) );
+		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
+			define( 'WP_PLUGIN_DIR', $root );
+		}
+		$partial = $root . '/partial-plugin';
+		try {
+			self::assertFalse( PackageMutationGuard::install_destination_state( 'plugin', 'partial-plugin' ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable partial directory owned by this isolated test.
+			self::assertTrue( mkdir( $partial, 0700, true ) );
+			self::assertTrue( PackageMutationGuard::install_destination_state( 'plugin', 'partial-plugin' ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Make plugin root unreadable and unsearchable.
+			self::assertTrue( chmod( $root, 0000 ) );
+			if ( is_readable( $root ) ) {
+				self::markTestSkipped( 'chmod 0000 remains readable under the current user (e.g. root).' );
+			}
+			self::assertNull( PackageMutationGuard::install_destination_state( 'plugin', 'partial-plugin' ) );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore permissions before cleanup.
+			chmod( $root, 0700 );
+			if ( is_dir( $partial ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable partial directory.
+				rmdir( $partial );
+			}
+			if ( is_dir( $root ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable plugin root.
+				rmdir( $root );
+			}
 		}
 	}
 

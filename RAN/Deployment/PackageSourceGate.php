@@ -1,4 +1,9 @@
 <?php
+/**
+ * Site-level Branch source pause gate for package installs, links, and updates.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -90,8 +95,13 @@ final class PackageSourceGate {
 		return PackageSource::BRANCH === $source && ! self::allows( 'branch_sources', $fresh );
 	}
 
-	public static function assert_allowed( PackageSource $source ): void {
-		if ( self::pauses( $source ) ) {
+	/**
+	 * Throw a DeploymentCheckFailure when the requested package source is paused.
+	 *
+	 * @throws DeploymentCheckFailure When the source is paused by site configuration.
+	 */
+	public static function assert_allowed( PackageSource $source, bool $fresh = false ): void {
+		if ( self::pauses( $source, $fresh ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal domain exception; presentation owns escaping.
 			throw new DeploymentCheckFailure( DeploymentOutcome::CODE_SOURCE_PAUSED, 'Updates are paused by a site setting.' );
 		}

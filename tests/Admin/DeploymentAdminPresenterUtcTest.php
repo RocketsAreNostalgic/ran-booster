@@ -323,5 +323,54 @@ final class DeploymentAdminPresenterUtcTest extends TestCase {
 		self::assertFalse( $fallback_result['items'][ $pkg51_id ]['check']['available'] ?? true );
 		self::assertArrayNotHasKey( 'earlier_observation', $fallback_result['items'][ $pkg51_id ]['check'] ?? array() );
 		self::assertArrayNotHasKey( 'earlier', $fallback_result['items'][ $pkg51_id ]['check'] ?? array() );
+
+		// 3) Established-only partial chunk failure: established chunk 2 fails while general earlier chunk 2 succeeds.
+		$established_only_conn               = new ActivityConnection();
+		$established_only_conn->read_results = array(
+			array(), // Summaries chunk 1 latest.
+			array(), // Summaries chunk 1 observed.
+			array(), // Summaries chunk 2 latest.
+			array(), // Summaries chunk 2 observed.
+			array(   // Established fallback chunk 1 succeeds for pkg-1.
+				(object) array(
+					'id'               => '501',
+					'subject_type'     => 'plugin',
+					'subject_identity' => $pkg1_capture['subject_identity'],
+					'adoption_token'   => $pkg1_capture['adoption_token'],
+					'purpose'          => 'release.check',
+					'status'           => 'succeeded',
+					'sort_at'          => '2026-08-03 11:00:00',
+				),
+			),
+			false,   // Established fallback chunk 2 fails -> pkg-51 must remain available: false.
+			array(   // Earlier fallback chunk 1 succeeds for pkg-1.
+				(object) array(
+					'id'               => '601',
+					'subject_type'     => 'plugin',
+					'subject_identity' => $pkg1_capture['subject_identity'],
+					'adoption_token'   => $pkg1_capture['adoption_token'],
+					'purpose'          => 'release.check',
+					'status'           => 'succeeded',
+					'sort_at'          => '2026-08-03 12:00:00',
+				),
+			),
+			array(), // Earlier fallback chunk 2 succeeds, but must not clear pkg-51's established-query unavailability.
+		);
+		$established_only_presenter          = new DeploymentAdminPresenter(
+			attempts: new DeploymentAttemptRepository(
+				new AttemptRepositoryDatabase(),
+				'wp_ran_booster_deployment_attempts',
+				database_lifecycle: $this->createStub( Database::class )
+			),
+			activity_store: new ActivityStore( $established_only_conn )
+		);
+		$established_only_result             = $established_only_presenter->package_activity( $packages, 'plugin' );
+
+		self::assertFalse( $established_only_result['unavailable'] );
+		self::assertTrue( $established_only_result['items'][ $pkg1_id ]['check']['available'] ?? false );
+		self::assertSame( '2026-08-03 11:00:00', $established_only_result['items'][ $pkg1_id ]['check']['earlier_observation']['sort_at'] ?? null );
+		self::assertSame( '2026-08-03 12:00:00', $established_only_result['items'][ $pkg1_id ]['check']['earlier']['sort_at'] ?? null );
+		self::assertFalse( $established_only_result['items'][ $pkg51_id ]['check']['available'] ?? true );
+		self::assertArrayNotHasKey( 'earlier_observation', $established_only_result['items'][ $pkg51_id ]['check'] ?? array() );
 	}
 }

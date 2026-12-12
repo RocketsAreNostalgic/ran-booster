@@ -161,19 +161,31 @@ if ( $lookup_found ) {
 	} else {
 		$branch_auto_filled_value = '';
 	}
-	// Detect managed or installed matches at lookup so no-JS pivots or prevents dead-end installs (#1473, #1781).
+	// Detect unique managed or installed matches at lookup so no-JS pivots or prevents dead-end installs (#1473, #1781).
 	if ( is_array( $connect_data ) && '' === $selected_connect ) {
 		$lookup_provider = (string) ( $looked_up_repository['provider'] ?? '' );
 		$lookup_id       = (string) ( $looked_up_repository['provider_repository_id'] ?? '' );
 		$lookup_folder   = trim( $subdirectory_value, " \t/" );
+		$managed_matches = array();
 		foreach ( $connect_data['managed'] as $managed_repository ) {
 			if ( '' !== $lookup_id && $managed_repository['provider'] === $lookup_provider && $managed_repository['repository_id'] === $lookup_id && $managed_repository['subdirectory'] === $lookup_folder ) {
-				$lookup_match = array( 'managed', $managed_repository['name'], $managed_repository['url'] );
-				break;
+				$managed_matches[] = $managed_repository;
 			}
 		}
-		foreach ( null === $lookup_match ? $connect_data['choices'] : array() as $lookup_choice ) {
-			if ( $lookup_choice['eligible'] && $lookup_choice['provider'] === $lookup_provider && 0 === strcasecmp( $lookup_choice['repository'], (string) ( $looked_up_repository['locator'] ?? '' ) ) ) {
+		if ( 1 === count( $managed_matches ) ) {
+			$lookup_match = array( 'managed', $managed_matches[0]['name'], $managed_matches[0]['url'] );
+		} elseif ( array() === $managed_matches ) {
+			$lookup_locator    = (string) ( $looked_up_repository['locator'] ?? '' );
+			$installed_matches = array();
+			if ( '' !== $lookup_locator ) {
+				foreach ( $connect_data['choices'] as $lookup_choice ) {
+					if ( $lookup_choice['eligible'] && $lookup_choice['provider'] === $lookup_provider && 0 === strcasecmp( $lookup_choice['repository'], $lookup_locator ) ) {
+						$installed_matches[] = $lookup_choice;
+					}
+				}
+			}
+			if ( 1 === count( $installed_matches ) ) {
+				$lookup_choice           = $installed_matches[0];
 				$lookup_match            = array(
 					'installed',
 					$lookup_choice['name'],
@@ -192,7 +204,6 @@ if ( $lookup_found ) {
 				if ( '' !== $connect_working_copy ) {
 					$deployment_policy = \RAN\Deployment\DeploymentPolicy::DISABLED->value;
 				}
-				break;
 			}
 		}
 	}
@@ -433,7 +444,19 @@ $managed_package_url        = '' === $managed_package_identifier
 								<div class="ran-booster-settings-fields">
 									<div class="ran-booster-settings-field ran-booster-settings-field--wide">
 										<?php
-										$connect_replace_help = match ( true ) {
+										$bound_connect_short_sha = $connect_older
+											&& is_string( $connect_older_commit )
+											&& 1 === preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/i', $connect_older_commit )
+											? substr( $connect_older_commit, 0, 7 )
+											: '';
+										$connect_replace_help    = match ( true ) {
+											'theme' === $connect_type_label && '' !== $trimmed_branch && '' !== $bound_connect_short_sha => sprintf(
+												/* translators: 1: Git provider label, 2: repository branch name, 3: short commit hash. */
+												__( 'When connecting an already installed theme, Booster downloads and replaces its files from %1$s (branch %2$s, commit %3$s). Any file changes you have made locally will be lost.', 'ran-booster' ),
+												$summary_provider_label,
+												$trimmed_branch,
+												$bound_connect_short_sha
+											),
 											'theme' === $connect_type_label && '' !== $trimmed_branch => sprintf(
 												/* translators: 1: Git provider label, 2: repository branch name. */
 												__( 'When connecting an already installed theme, Booster downloads and replaces its files from %1$s (branch %2$s). Any file changes you have made locally will be lost.', 'ran-booster' ),
@@ -444,6 +467,13 @@ $managed_package_url        = '' === $managed_package_identifier
 												/* translators: %s: Git provider label. */
 												__( 'When connecting an already installed theme, Booster downloads and replaces its files from %s (default branch). Any file changes you have made locally will be lost.', 'ran-booster' ),
 												$summary_provider_label
+											),
+											'' !== $trimmed_branch && '' !== $bound_connect_short_sha => sprintf(
+												/* translators: 1: Git provider label, 2: repository branch name, 3: short commit hash. */
+												__( 'When connecting an already installed plugin, Booster downloads and replaces its files from %1$s (branch %2$s, commit %3$s). Any file changes you have made locally will be lost.', 'ran-booster' ),
+												$summary_provider_label,
+												$trimmed_branch,
+												$bound_connect_short_sha
 											),
 											'' !== $trimmed_branch => sprintf(
 												/* translators: 1: Git provider label, 2: repository branch name. */

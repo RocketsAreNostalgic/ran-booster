@@ -3340,20 +3340,16 @@ final class PackageAdminController {
 			|| PackageMutationGuard::is_booster_folder( $type, $slug ) ) {
 			return null;
 		}
-		try {
-			$managed = 'plugin' === $type
-				? ( null !== $this->plugins ? ( $this->plugins->all_booster_plugins() ?? array() ) : array() )
-				: ( null !== $this->themes ? ( $this->themes->all_booster_themes() ?? array() ) : array() );
-		} catch ( Throwable ) {
+		$repository = 'plugin' === $type ? $this->plugins : $this->themes;
+		if ( null === $repository ) {
 			return null;
 		}
-		foreach ( $managed as $managed_identifier => $managed_package ) {
-			$managed_id = is_string( $managed_identifier ) && '' !== $managed_identifier
-				? $managed_identifier
-				: (string) $managed_package->get_identifier();
-			if ( '' !== $managed_id && 0 === strcasecmp( PackageDirectory::installed_slug( $type, $managed_id ), $slug ) ) {
+		try {
+			if ( $repository->has_managed_folder( $slug ) ) {
 				return null;
 			}
+		} catch ( Throwable ) {
+			return null;
 		}
 
 		$installed = $this->installed_headers_for_slug( $type, $slug );
@@ -3416,7 +3412,7 @@ final class PackageAdminController {
 				if ( is_string( $plugin_file )
 					&& str_contains( $plugin_file, '/' )
 					&& is_array( $headers )
-					&& 0 === strcasecmp( PackageDirectory::installed_slug( 'plugin', $plugin_file ), $slug ) ) {
+					&& PackageDirectory::names_collide( PackageDirectory::installed_slug( 'plugin', $plugin_file ), $slug ) ) {
 					$matches[ $plugin_file ] = $headers;
 				}
 			}
@@ -3434,30 +3430,35 @@ final class PackageAdminController {
 			);
 		}
 
-		$identifier = '';
-		$theme      = null;
-		if ( function_exists( 'wp_get_theme' ) || function_exists( __NAMESPACE__ . '\\wp_get_theme' ) ) {
-			$candidate = wp_get_theme( $slug );
-			if ( $candidate->exists() && false === $candidate->errors() ) {
-				$identifier = $slug;
-				$theme      = $candidate;
-			}
-		}
-		if ( null === $theme && ( function_exists( 'wp_get_themes' ) || function_exists( __NAMESPACE__ . '\\wp_get_themes' ) ) ) {
+		$matches = array();
+		if ( function_exists( 'wp_get_themes' ) || function_exists( __NAMESPACE__ . '\\wp_get_themes' ) ) {
 			foreach ( wp_get_themes() as $stylesheet => $candidate ) {
-				if ( is_string( $stylesheet ) && 0 === strcasecmp( $stylesheet, $slug ) && $candidate->exists() && false === $candidate->errors() ) {
-					$identifier = $stylesheet;
-					$theme      = $candidate;
-					break;
+				if ( is_string( $stylesheet )
+					&& '' !== $stylesheet
+					&& PackageDirectory::names_collide( $stylesheet, $slug )
+					&& $candidate->exists()
+					&& false === $candidate->errors() ) {
+					$matches[ $stylesheet ] = $candidate;
 				}
 			}
+			if ( count( $matches ) > 1 ) {
+				return null;
+			}
 		}
-		if ( null === $theme || '' === $identifier ) {
+		if ( array() === $matches && ( function_exists( 'wp_get_theme' ) || function_exists( __NAMESPACE__ . '\\wp_get_theme' ) ) ) {
+			$candidate = wp_get_theme( $slug );
+			if ( $candidate->exists() && false === $candidate->errors() ) {
+				$matches[ $slug ] = $candidate;
+			}
+		}
+		if ( 1 !== count( $matches ) ) {
 			return null;
 		}
-		$raw_name = $theme->get( 'Name' );
-		$raw_uri  = $theme->get( 'UpdateURI' );
-		$raw_ver  = $theme->get( 'Version' );
+		$identifier = (string) array_key_first( $matches );
+		$theme      = $matches[ $identifier ];
+		$raw_name   = $theme->get( 'Name' );
+		$raw_uri    = $theme->get( 'UpdateURI' );
+		$raw_ver    = $theme->get( 'Version' );
 
 		return array(
 			'identifier' => $identifier,

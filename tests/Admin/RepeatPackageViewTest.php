@@ -1570,9 +1570,13 @@ final class RepeatPackageViewTest extends TestCase {
 			'/data-ran-booster-source-choice="release_asset"[^>]*aria-disabled="true"|aria-disabled="true"[^>]*data-ran-booster-source-choice="release_asset"/',
 			$html
 		);
-		// Source choice buttons derive their accessible name from visible text so WCAG 2.5.3 label-content-name-mismatch stays clean.
-		self::assertStringNotContainsString( 'aria-labelledby="ran-booster-source-tab-release_asset-heading"', $html );
-		self::assertStringNotContainsString( 'aria-describedby="ran-booster-source-tab-release_asset-description"', $html );
+		// Source choice buttons keep only their short stable heading inside <button> and expose description via aria-describedby.
+		self::assertStringContainsString( 'aria-labelledby="ran-booster-source-tab-release_asset-heading"', $html );
+		self::assertStringContainsString( 'aria-describedby="ran-booster-source-tab-release_asset-description"', $html );
+		self::assertMatchesRegularExpression(
+			'/<button\b[^>]*id="ran-booster-source-tab-release_asset"[^>]*>\s*<strong id="ran-booster-source-tab-release_asset-heading" data-ran-booster-source-heading>Published releases<\/strong>\s*<\/button>/',
+			$html
+		);
 		self::assertStringContainsString( 'id="ran-booster-source-tab-release_asset-description" data-ran-booster-source-description>Published releases require the repository root.</small>', $html );
 		self::assertStringNotContainsString( ' title="', $html );
 		self::assertStringNotContainsString( 'aria-controls=', $html );
@@ -3606,6 +3610,66 @@ final class RepeatPackageViewTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-managed-match-link>Manage Managed Widget</a>', $managed_html );
 		self::assertStringNotContainsString( 'data-ran-booster-default-submit', $managed_html );
 		self::assertMatchesRegularExpression( '/data-ran-booster-install-submit="primary"[^>]*hidden[^>]*disabled/', $managed_html );
+
+		// 3. Multiple eligible installed plugins sharing an Update URI never auto-pivot (operator chooses target).
+		$connect_choices['choices'][] = array(
+			'identifier'         => 'widget-pro/widget-pro.php',
+			'name'               => 'Widget Pro',
+			'eligible'           => true,
+			'reason'             => '',
+			'provider'           => 'gh',
+			'repository'         => 'acme/widget',
+			'suggest_provider'   => '',
+			'suggest_repository' => '',
+			'working_copy'       => '',
+		);
+		PackagePagePresenter::record_install_lookup_result(
+			'plugin',
+			array(
+				'success' => true,
+				'status'  => 200,
+				'mode'    => 'lookup',
+				'data'    => array(
+					'repository' => array(
+						'provider'               => 'gh',
+						'locator'                => 'acme/widget',
+						'provider_repository_id' => '555',
+						'default_branch'         => 'main',
+						'private'                => false,
+					),
+				),
+			)
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$ambiguous_html = (string) ob_get_clean();
+
+		self::assertStringNotContainsString( 'ran-booster-repository-lookup__match', $ambiguous_html );
+		if ( 1 !== preg_match( '/<select\b[^>]*id="ran-booster-connect"[^>]*>.*?<\/select>/s', $ambiguous_html, $connect_select_match ) ) {
+			self::fail( 'Expected the Connect select element in the rendered create form.' );
+		}
+		self::assertStringNotContainsString( 'selected', $connect_select_match[0] );
+		self::assertStringContainsString( '>Install plugin</button>', $ambiguous_html );
+		self::assertStringNotContainsString( '>Replace files and connect</button>', $ambiguous_html );
+
+		// 4. Bound older-build retry includes the pinned short commit SHA in the inline replace copy.
+		$connect_choices['choices'] = array( $connect_choices['choices'][0] );
+		$_POST['ran_booster']       = array(
+			'action'     => 'install-plugin',
+			'connect'    => 'widget/widget.php',
+			'provider'   => 'gh',
+			'repository' => 'acme/widget',
+			'branch'     => 'legacy-1.0',
+		);
+		PackagePagePresenter::record_connect_older( 'plugin', '0123456789abcdef0123456789abcdef01234567' );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$bound_older_html = (string) ob_get_clean();
+		$_POST            = array();
+
+		self::assertStringContainsString( 'When connecting an already installed plugin, Booster downloads and replaces its files from GitHub (branch legacy-1.0, commit 0123456). Any file changes you have made locally will be lost.', $bound_older_html );
+		self::assertStringContainsString( 'I understand this will replace the installed files.', $bound_older_html );
+		self::assertStringContainsString( 'I have a database backup. Install the older version.', $bound_older_html );
 	}
 
 	private function action_group_by_class( string $html, string $css_class ): string {

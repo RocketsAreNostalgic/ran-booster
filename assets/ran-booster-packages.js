@@ -1063,9 +1063,19 @@
 								'[data-ran-booster-source-choice]'
 							)
 							?.forEach(function (card) {
+								const cardHost =
+									card.closest?.(
+										'[data-ran-booster-source-card]'
+									) || card;
 								card.classList?.toggle?.('is-selected', false);
+								if (cardHost !== card) {
+									cardHost.classList?.toggle?.(
+										'is-selected',
+										false
+									);
+								}
 								card.setAttribute?.('aria-pressed', 'false');
-								const cardBadge = card.querySelector?.(
+								const cardBadge = cardHost.querySelector?.(
 									'[data-ran-booster-source-badge]'
 								);
 								if (cardBadge) {
@@ -1244,6 +1254,12 @@
 					tabs.forEach(function (candidate) {
 						const selected = candidate === tab;
 						candidate.classList.toggle('is-selected', selected);
+						const cardHost = candidate.closest?.(
+							'[data-ran-booster-source-card]'
+						);
+						if (cardHost && cardHost !== candidate) {
+							cardHost.classList.toggle('is-selected', selected);
+						}
 						candidate.setAttribute(
 							'aria-pressed',
 							selected ? 'true' : 'false'

@@ -49,22 +49,34 @@ $lookup_partial_message  = $lookup_success && true === ( $lookup_data['partial']
 	? $lookup_data['message']
 	: '';
 
-// A found repository that is already managed, or named by an installed package's Update URI (#1473, #1781).
+// A found repository that uniquely matches a managed package or an installed package's Update URI (#1473, #1781).
 $lookup_match      = isset( $lookup_match ) && is_array( $lookup_match ) ? $lookup_match : null;
 $lookup_descriptor = $lookup_success && 'lookup' === $lookup_mode && is_array( $lookup_data['repository'] ?? null ) ? $lookup_data['repository'] : null;
 if ( null === $lookup_match && null !== $lookup_descriptor && isset( $connect_data ) && is_array( $connect_data ) && ( ! isset( $selected_connect ) || '' === $selected_connect ) ) {
 	$lookup_provider = (string) ( $lookup_descriptor['provider'] ?? '' );
 	$lookup_id       = (string) ( $lookup_descriptor['provider_repository_id'] ?? '' );
 	$lookup_folder   = isset( $subdirectory_value ) && is_string( $subdirectory_value ) ? trim( $subdirectory_value, " \t/" ) : '';
+	$managed_matches = array();
 	foreach ( $connect_data['managed'] as $managed_repository ) {
 		if ( '' !== $lookup_id && $managed_repository['provider'] === $lookup_provider && $managed_repository['repository_id'] === $lookup_id && $managed_repository['subdirectory'] === $lookup_folder ) {
-			$lookup_match = array( 'managed', $managed_repository['name'], $managed_repository['url'] );
-			break;
+			$managed_matches[] = $managed_repository;
 		}
 	}
-	foreach ( null === $lookup_match ? $connect_data['choices'] : array() as $lookup_choice ) {
-		if ( $lookup_choice['eligible'] && $lookup_choice['provider'] === $lookup_provider && 0 === strcasecmp( $lookup_choice['repository'], (string) ( $lookup_descriptor['locator'] ?? '' ) ) ) {
-			$lookup_match = array(
+	if ( 1 === count( $managed_matches ) ) {
+		$lookup_match = array( 'managed', $managed_matches[0]['name'], $managed_matches[0]['url'] );
+	} elseif ( array() === $managed_matches ) {
+		$lookup_locator    = (string) ( $lookup_descriptor['locator'] ?? '' );
+		$installed_matches = array();
+		if ( '' !== $lookup_locator ) {
+			foreach ( $connect_data['choices'] as $lookup_choice ) {
+				if ( $lookup_choice['eligible'] && $lookup_choice['provider'] === $lookup_provider && 0 === strcasecmp( $lookup_choice['repository'], $lookup_locator ) ) {
+					$installed_matches[] = $lookup_choice;
+				}
+			}
+		}
+		if ( 1 === count( $installed_matches ) ) {
+			$lookup_choice = $installed_matches[0];
+			$lookup_match  = array(
 				'installed',
 				$lookup_choice['name'],
 				add_query_arg(
@@ -76,7 +88,6 @@ if ( null === $lookup_match && null !== $lookup_descriptor && isset( $connect_da
 				),
 				$lookup_choice['identifier'],
 			);
-			break;
 		}
 	}
 }

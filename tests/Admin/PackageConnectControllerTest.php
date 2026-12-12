@@ -15,6 +15,7 @@ use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\PackageOperation;
 use RAN\PackageOperationService;
+use RAN\PackageRemoval\PackageRemovalGateway;
 use RAN\PackageRemoval\PackageRemovalService;
 use RAN\RepositoryProvider\ArchiveRequest;
 use RAN\RepositoryProvider\PreparedArchive;
@@ -24,6 +25,7 @@ use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryProvider;
+use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -64,7 +66,8 @@ final class PackageConnectControllerTest extends TestCase {
 			$GLOBALS['ran_booster_connect_controller'],
 			$GLOBALS['ran_booster_package_view_multisite'],
 			$GLOBALS['ran_booster_theme_repository_test_themes'],
-			$GLOBALS['ran_booster_theme_repository_test_installed']
+			$GLOBALS['ran_booster_theme_repository_test_installed'],
+			$GLOBALS['wpdb']
 		);
 	}
 
@@ -298,16 +301,18 @@ final class PackageConnectControllerTest extends TestCase {
 
 		$plugins     = new class() extends PluginRepository {
 			public function __construct() {}
-			/** @return array<string, \RAN\Plugin> */
-			public function all_booster_plugins(): array {
-				return array();
+			/** @phpstan-pure */
+			public function has_managed_folder( string $slug ): bool {
+				unset( $slug );
+				return false;
 			}
 		};
 		$themes      = new class() extends ThemeRepository {
 			public function __construct() {}
-			/** @return array<string, \RAN\Theme> */
-			public function all_booster_themes(): array {
-				return array();
+			/** @phpstan-pure */
+			public function has_managed_folder( string $slug ): bool {
+				unset( $slug );
+				return false;
 			}
 		};
 		$coordinator = new class() extends DeploymentCoordinator {
@@ -317,13 +322,7 @@ final class PackageConnectControllerTest extends TestCase {
 				throw new DeploymentCheckFailure( DeploymentOutcome::CODE_DEPLOYMENT_DESTINATION_EXISTS, 'Destination already exists.' );
 			}
 		};
-		$operations  = new PackageOperationService(
-			$plugins,
-			$themes,
-			$coordinator,
-			( new \ReflectionClass( PackageRemovalService::class ) )->newInstanceWithoutConstructor(),
-			$this->createStub( WordPressUpdaterLock::class )
-		);
+		$operations  = $this->operations_service( $plugins, $themes, $coordinator );
 
 		$controller = $this->controller( str_repeat( 'a', 40 ), $operations, $plugins, $themes );
 		$dashboard  = $this->createStub( Dashboard::class );
@@ -366,13 +365,7 @@ final class PackageConnectControllerTest extends TestCase {
 		};
 		$folder_controller  = $this->controller(
 			str_repeat( 'a', 40 ),
-			new PackageOperationService(
-				$plugins,
-				$themes,
-				$folder_coordinator,
-				( new \ReflectionClass( PackageRemovalService::class ) )->newInstanceWithoutConstructor(),
-				$this->createStub( WordPressUpdaterLock::class )
-			),
+			$this->operations_service( $plugins, $themes, $folder_coordinator ),
 			$plugins,
 			$themes
 		);
@@ -524,6 +517,189 @@ final class PackageConnectControllerTest extends TestCase {
 		self::assertSame(
 			'That plugin or theme is already installed or managed. No package was overwritten.',
 			$no_cap_captured->get_error_message()
+		);
+	}
+
+	public function test_direct_install_refusal_omits_connect_link_when_managed_folder_has_renamed_main_file_or_theme_dirs_collide(): void {
+		$dashboard   = $this->createStub( Dashboard::class );
+		$coordinator = new class() extends DeploymentCoordinator {
+			public function __construct() {}
+			public function execute_manual( PackageOperation $command ): array {
+				unset( $command );
+				throw \RAN\Deployment\DeploymentStorageFailure::folder_managed();
+			}
+		};
+
+		// 1. A persisted managed row for example/old-main.php still owns folder "example" even when WordPress only sees example/new-main.php.
+		$GLOBALS['ran_booster_connect_controller']['plugins'] = array(
+			'example/new-main.php' => array(
+				'Name'        => 'Renamed Example',
+				'PluginURI'   => '',
+				'Version'     => '1.0.0',
+				'Description' => '',
+				'Author'      => '',
+				'AuthorURI'   => '',
+				'TextDomain'  => '',
+				'DomainPath'  => '',
+				'Network'     => false,
+				'Title'       => 'Renamed Example',
+				'AuthorName'  => '',
+				'UpdateURI'   => 'https://example.test/owner/example',
+			),
+		);
+		$GLOBALS['ran_booster_connect_controller']['checked'] = array(
+			'example/new-main.php' => '1.0.0',
+		);
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated test process supplies a lightweight wpdb double for persisted-row folder checks.
+		$GLOBALS['wpdb']    = new class() {
+			public string $prefix     = 'wp_';
+			public string $last_error = '';
+
+			public function prepare( string $query, mixed ...$args ): string {
+				unset( $args );
+				return $query;
+			}
+
+			/** @return list<object> */
+			public function get_results( string $query ): array {
+				unset( $query );
+				return array(
+					(object) array(
+						'package'      => 'example/old-main.php',
+						'package_type' => 1,
+					),
+				);
+			}
+		};
+		$database           = new class() extends Database {
+			public function ensure_ready(): void {}
+		};
+		$real_plugins       = new PluginRepository( $database );
+		$unmanaged_themes   = new class() extends ThemeRepository {
+			public function __construct() {}
+			/** @phpstan-pure */
+			public function has_managed_folder( string $slug ): bool {
+				unset( $slug );
+				return false;
+			}
+		};
+		$renamed_controller = $this->controller(
+			str_repeat( 'a', 40 ),
+			$this->operations_service( $real_plugins, $unmanaged_themes, $coordinator ),
+			$real_plugins,
+			$unmanaged_themes
+		);
+		$renamed_captured   = null;
+		$renamed_controller->perform(
+			$dashboard,
+			'install-plugin',
+			array(
+				'provider'                            => 'gh',
+				'repository'                          => 'owner/example',
+				'branch'                              => 'main',
+				'package_slug'                        => 'example',
+				'provider_repository_id'              => 'R_example',
+				'provider_repository_identity_source' => 'resolved',
+				'deployment_policy'                   => 'manual',
+			),
+			array(),
+			static function ( mixed $message ) use ( &$renamed_captured ): void {
+				$renamed_captured = $message;
+			}
+		);
+		self::assertInstanceOf( WP_Error::class, $renamed_captured );
+		self::assertSame(
+			'That plugin or theme is already installed or managed. No package was overwritten.',
+			$renamed_captured->get_error_message()
+		);
+
+		// 2. Multiple case-colliding installed theme directories omit the Connect link rather than picking the first.
+		$make_theme  = static function ( string $name ): object {
+			return new class( $name ) {
+				public function __construct( private readonly string $name ) {}
+				public function exists(): bool {
+					return true;
+				}
+				public function errors(): false {
+					return false;
+				}
+				public function get( string $header ): string {
+					return match ( $header ) {
+						'Name'      => $this->name,
+						'UpdateURI' => 'https://example.test/owner/example-theme',
+						'Version'   => '1.0.0',
+						default     => '',
+					};
+				}
+			};
+		};
+		$lower_theme = $make_theme( 'Example Theme Lower' );
+		$upper_theme = $make_theme( 'Example Theme Upper' );
+		$GLOBALS['ran_booster_theme_repository_test_installed'] = array(
+			'example-theme' => $lower_theme,
+			'Example-Theme' => $upper_theme,
+		);
+		$GLOBALS['ran_booster_theme_repository_test_themes']    = array(
+			'example-theme' => $lower_theme,
+			'Example-Theme' => $upper_theme,
+		);
+		$unmanaged_plugins                                      = new class() extends PluginRepository {
+			public function __construct() {}
+			/** @phpstan-pure */
+			public function has_managed_folder( string $slug ): bool {
+				unset( $slug );
+				return false;
+			}
+		};
+		$theme_controller                                       = $this->controller(
+			str_repeat( 'a', 40 ),
+			$this->operations_service( $unmanaged_plugins, $unmanaged_themes, $coordinator ),
+			$unmanaged_plugins,
+			$unmanaged_themes
+		);
+		$colliding_theme_captured                               = null;
+		$theme_controller->perform(
+			$dashboard,
+			'install-theme',
+			array(
+				'provider'                            => 'gh',
+				'repository'                          => 'owner/example-theme',
+				'branch'                              => 'main',
+				'package_slug'                        => 'example-theme',
+				'provider_repository_id'              => 'R_theme',
+				'provider_repository_identity_source' => 'resolved',
+				'deployment_policy'                   => 'manual',
+			),
+			array(),
+			static function ( mixed $message ) use ( &$colliding_theme_captured ): void {
+				$colliding_theme_captured = $message;
+			}
+		);
+		self::assertInstanceOf( WP_Error::class, $colliding_theme_captured );
+		self::assertSame(
+			'That plugin or theme is already installed or managed. No package was overwritten.',
+			$colliding_theme_captured->get_error_message()
+		);
+	}
+
+	private function operations_service(
+		PluginRepository $plugins,
+		ThemeRepository $themes,
+		DeploymentCoordinator $coordinator
+	): PackageOperationService {
+		$lock = $this->createStub( WordPressUpdaterLock::class );
+		return new PackageOperationService(
+			$plugins,
+			$themes,
+			$coordinator,
+			new PackageRemovalService(
+				$plugins,
+				$themes,
+				$this->createStub( PackageRemovalGateway::class ),
+				null,
+				$lock
+			),
+			$lock
 		);
 	}
 

@@ -23,8 +23,10 @@ use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\ProviderWebhookPolicy;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
@@ -36,16 +38,24 @@ use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\CapturesBoosterLog;
 
 require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 
 final class WebhookManagementControllerTest extends TestCase {
+	use CapturesBoosterLog;
+
 	private const SECRET_ID = 'wh_0123456789abcdef01234567';
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
 		$_GET = array();
 		unset( $GLOBALS['ran_booster_repository_webhook_management_nonce_tick'] );
+	}
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
+	protected function tearDown(): void {
+		$this->stop_log_capture();
 	}
 
 	/** @return iterable<string, array{string}> */
@@ -1145,6 +1155,181 @@ final class WebhookManagementControllerTest extends TestCase {
 		return 'nonce:ran_booster_repository_webhook_' . $operation . '_gh_101';
 	}
 
+	public function test_unexpected_provider_throws_log_secret_free_and_extract_carried_provider_failure(): void {
+		$this->start_log_capture();
+
+		// 1. Plain unexpected throws on upsert, validate, remove, and ping log exception metadata without leaking messages.
+		$plain_throw = new \RuntimeException( 'Internal provider crash: Bearer secret-webhook-canary', 503 );
+		$provider    = new ControllerTestLifecycleProvider(
+			upsert_throw: $plain_throw,
+			check_throw: $plain_throw,
+			delete_throw: $plain_throw,
+		);
+		$coordinator = $this->coordinator_with_custom_locks( $provider );
+
+		$upsert = $coordinator->execute( 'upsert', 'gh', '101', 'cred_1', self::SECRET_ID );
+		self::assertSame( 'setup_outcome_unknown', $upsert['code'] );
+		self::assertSame( 'ambiguous', $upsert['state'] );
+		self::assertFalse( $upsert['inline_safe'] );
+
+		$validate = $coordinator->execute( 'validate', 'gh', '101', 'cred_1', null );
+		self::assertSame( 'operation_failed', $validate['code'] );
+		self::assertSame( 'failed', $validate['state'] );
+
+		$remove = $coordinator->execute( 'remove', 'gh', '101', 'cred_1', null );
+		self::assertSame( 'remove_outcome_unknown', $remove['code'] );
+		self::assertSame( 'ambiguous', $remove['state'] );
+		self::assertFalse( $remove['inline_safe'] );
+
+		// Ping throw after a succeeded check.
+		$ping_provider = new ControllerTestLifecycleProvider( ping_throw: $plain_throw );
+		$ping_validate = $this->coordinator_with_custom_locks( $ping_provider )->execute( 'validate', 'gh', '101', 'cred_1', null );
+		self::assertSame( 'operation_failed', $ping_validate['ping_code'] );
+		self::assertSame( 'failed', $ping_validate['ping_state'] );
+
+		// Lock acquire and release throws are logged secret-free without masking the outcome.
+		$lock_fail = $this->coordinator_with_custom_locks(
+			new ControllerTestLifecycleProvider(),
+			acquire_lock: static fn (): bool => throw new \RuntimeException( 'lock acquire boom secret-webhook-canary' )
+		)->execute( 'validate', 'gh', '101', 'cred_1', null );
+		self::assertSame( 'operation_busy', $lock_fail['code'] );
+
+		$unlock_fail = $this->coordinator_with_custom_locks(
+			new ControllerTestLifecycleProvider(),
+			release_lock: static fn (): bool => throw new \RuntimeException( 'lock release boom secret-webhook-canary' )
+		)->execute( 'validate', 'gh', '101', 'cred_1', null );
+		self::assertSame( 'operation_lock_release_failed', $unlock_fail['code'] );
+
+		$plain_logs = implode( "\n", $this->captured_log_lines() );
+		self::assertStringContainsString( '"step":"provider_upsert"', $plain_logs );
+		self::assertStringContainsString( '"step":"provider_check"', $plain_logs );
+		self::assertStringContainsString( '"step":"provider_delete"', $plain_logs );
+		self::assertStringContainsString( '"step":"provider_ping"', $plain_logs );
+		self::assertStringContainsString( '"step":"lock_acquire"', $plain_logs );
+		self::assertStringContainsString( '"step":"lock_release"', $plain_logs );
+		self::assertStringContainsString( '"exception_class":"RuntimeException"', $plain_logs );
+		self::assertStringNotContainsString( 'secret-webhook-canary', $plain_logs );
+
+		// 2. Carried ProviderFailure extracts closed reason + Core message across upsert, validate, remove, and ping.
+		$carried_rate   = new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 60, source_code: 'api.limit' ) );
+		$carried_timed  = new ProviderRequestFailed( new ProviderFailure( 'http_timeout', 408 ) );
+		$carried_denied = new ProviderRequestFailed( new ProviderFailure( 'permission_denied', 403 ) );
+		$carried_dns    = new ProviderRequestFailed( new ProviderFailure( 'dns_failed' ) );
+
+		$GLOBALS['ran_booster_activity_options'] = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
+		try {
+			$activity_conn = new \RAN\Tests\Activity\InMemoryActivityConnection();
+			$activity      = new \RAN\Activity\ActivityStore( $activity_conn );
+			$carried_coord = $this->coordinator_with_custom_locks(
+				new ControllerTestLifecycleProvider(
+					upsert_throw: $carried_rate,
+					check_throw: $carried_timed,
+					delete_throw: $carried_denied,
+				),
+				activity: $activity
+			);
+
+			$upsert_carried = $carried_coord->execute( 'upsert', 'gh', '101', 'cred_1', self::SECRET_ID );
+			self::assertSame( 'rate_limited', $upsert_carried['code'] );
+			self::assertSame( 'ambiguous', $upsert_carried['state'] );
+			self::assertFalse( $upsert_carried['inline_safe'] );
+			self::assertSame( $carried_rate->failure->message(), $upsert_carried['remediation'] );
+
+			$validate_carried = $carried_coord->execute( 'validate', 'gh', '101', 'cred_1', null );
+			self::assertSame( 'http_timeout', $validate_carried['code'] );
+			self::assertSame( $carried_timed->failure->message(), $validate_carried['remediation'] );
+
+			$remove_carried = $carried_coord->execute( 'remove', 'gh', '101', 'cred_1', null );
+			self::assertSame( 'permission_denied', $remove_carried['code'] );
+			self::assertSame( 'ambiguous', $remove_carried['state'] );
+			self::assertFalse( $remove_carried['inline_safe'] );
+			self::assertSame( $carried_denied->failure->message(), $remove_carried['remediation'] );
+
+			$ping_carried = $this->coordinator_with_custom_locks(
+				new ControllerTestLifecycleProvider( ping_throw: $carried_dns )
+			)->execute( 'validate', 'gh', '101', 'cred_1', null );
+			self::assertSame( 'dns_failed', $ping_carried['ping_code'] );
+			self::assertSame( $carried_dns->failure->message(), $ping_carried['ping_remediation'] );
+
+			$carried_logs = implode( "\n", $this->captured_log_lines() );
+			self::assertStringContainsString( '"reason":"rate_limited"', $carried_logs );
+			self::assertStringContainsString( '"source_code":"api.limit"', $carried_logs );
+			self::assertStringContainsString( '"reason":"http_timeout"', $carried_logs );
+			self::assertStringContainsString( '"reason":"permission_denied"', $carried_logs );
+			self::assertStringContainsString( '"reason":"dns_failed"', $carried_logs );
+			self::assertStringNotContainsString( 'secret-webhook-canary', $carried_logs );
+
+			$activity_codes = array_map(
+				static fn ( array $row ): ?string => json_decode( (string) ( $row['facts'] ?? '' ), true )['webhook_local_code'] ?? null,
+				$activity_conn->rows
+			);
+			self::assertSame( array( 'rate_limited', 'http_timeout', 'permission_denied' ), $activity_codes );
+		} finally {
+			unset( $GLOBALS['ran_booster_activity_options'] );
+		}
+	}
+
+	/**
+	 * @param (callable(string): bool)|null $acquire_lock
+	 * @param (callable(string): bool)|null $release_lock
+	 */
+	private function coordinator_with_custom_locks(
+		ControllerTestLifecycleProvider $provider,
+		?callable $acquire_lock = null,
+		?callable $release_lock = null,
+		?\RAN\Activity\ActivityStore $activity = null
+	): WebhookOperationCoordinator {
+		$package = $this->createMock( Package::class );
+		$package->method( 'get_identifier' )->willReturn( 'owner/one.php' );
+		$package->method( 'get_provider_code' )->willReturn( 'gh' );
+		$package->method( 'get_repository' )->willReturn( new ManagedRepository( 'gh', 'owner/repo', '101', 'main', true, 'cred_1' ) );
+		$package->method( 'get_provider_repository_id' )->willReturn( '101' );
+		$package->method( 'get_source' )->willReturn( PackageSource::BRANCH );
+		$package->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::AUTOMATIC );
+		$package->method( 'get_credential_id' )->willReturn( 'cred_1' );
+
+		$plugin_repo = $this->createMock( PluginRepository::class );
+		$plugin_repo->method( 'all_deployment_plugins' )->willReturn( array( $package ) );
+		$theme_repo = $this->createMock( ThemeRepository::class );
+		$theme_repo->method( 'all_deployment_themes' )->willReturn( array() );
+		$database  = $this->createMock( Database::class );
+		$secrets   = new ControllerTestSecretsFile( self::SECRET_ID, '101' );
+		$registry  = new ProviderRegistry( array( $provider ) );
+		$storage   = array(
+			'exists' => false,
+			'value'  => array(),
+		);
+		$state     = new WebhookStateStore(
+			static function ( string $option, mixed $expected, mixed $replacement, bool $was_present ) use ( &$storage ): bool {
+				unset( $option, $expected, $was_present );
+				$storage['exists'] = true;
+				$storage['value']  = $replacement;
+
+				return true;
+			},
+			static fn (): array => $storage
+		);
+		$readiness = new WebhookReadiness(
+			$plugin_repo,
+			$theme_repo,
+			$secrets,
+			$database,
+			static fn (): bool => true,
+			static fn (): string => 'https://example.com/wp-json/ran-booster/v1/webhooks/gh'
+		);
+
+		return new WebhookOperationCoordinator(
+			$readiness,
+			$state,
+			$secrets,
+			$registry,
+			$activity,
+			$acquire_lock ?? static fn (): bool => true,
+			$release_lock ?? static fn (): bool => true,
+			static fn (): string => '2026-09-14T00:00:00Z'
+		);
+	}
+
 	/** @return array<string, string> */
 	private function query_of( string $url ): array {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Inspecting redirect query parameters in unit test.
@@ -1172,7 +1357,11 @@ final class ControllerTestLifecycleProvider implements RepositoryProvider, Repos
 		private readonly ?RepositoryWebhookOperationResult $upsert_result = null,
 		private readonly ?RepositoryWebhookOperationResult $check_result = null,
 		private readonly ?RepositoryWebhookOperationResult $ping_result = null,
-		private readonly ?RepositoryWebhookOperationResult $delete_result = null
+		private readonly ?RepositoryWebhookOperationResult $delete_result = null,
+		private readonly ?\Throwable $upsert_throw = null,
+		private readonly ?\Throwable $check_throw = null,
+		private readonly ?\Throwable $ping_throw = null,
+		private readonly ?\Throwable $delete_throw = null
 	) {
 	}
 
@@ -1183,6 +1372,9 @@ final class ControllerTestLifecycleProvider implements RepositoryProvider, Repos
 	public function upsert( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id, #[\SensitiveParameter] string $signing_secret ): RepositoryWebhookOperationResult {
 		unset( $repository_id, $repository, $callback_url, $credential_profile_id, $signing_secret );
 		$this->calls[] = 'upsert';
+		if ( null !== $this->upsert_throw ) {
+			throw $this->upsert_throw;
+		}
 
 		return $this->upsert_result ?? WebhookManagementControllerTest::op_result( 'succeeded', 'configured_pending_delivery', 'configured_pending_delivery', 'matched' );
 	}
@@ -1190,6 +1382,9 @@ final class ControllerTestLifecycleProvider implements RepositoryProvider, Repos
 	public function check( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
 		unset( $repository_id, $repository, $callback_url, $credential_profile_id );
 		$this->calls[] = 'check';
+		if ( null !== $this->check_throw ) {
+			throw $this->check_throw;
+		}
 
 		return $this->check_result ?? WebhookManagementControllerTest::op_result( 'succeeded', 'configuration_confirmed', 'unverified', 'matched' );
 	}
@@ -1197,6 +1392,9 @@ final class ControllerTestLifecycleProvider implements RepositoryProvider, Repos
 	public function ping( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
 		unset( $repository_id, $repository, $callback_url, $credential_profile_id );
 		$this->calls[] = 'ping';
+		if ( null !== $this->ping_throw ) {
+			throw $this->ping_throw;
+		}
 
 		return $this->ping_result ?? WebhookManagementControllerTest::op_result( 'succeeded', 'ping_requested', 'unverified', 'unknown' );
 	}
@@ -1204,6 +1402,9 @@ final class ControllerTestLifecycleProvider implements RepositoryProvider, Repos
 	public function delete( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
 		unset( $repository_id, $repository, $callback_url, $credential_profile_id );
 		$this->calls[] = 'delete';
+		if ( null !== $this->delete_throw ) {
+			throw $this->delete_throw;
+		}
 
 		return $this->delete_result ?? WebhookManagementControllerTest::op_result( 'succeeded', 'removed', 'absent', 'unknown', null );
 	}

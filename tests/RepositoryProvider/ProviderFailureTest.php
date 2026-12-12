@@ -153,19 +153,27 @@ final class ProviderFailureTest extends TestCase {
 	/** @return array<int|string, array{int, string|null}> */
 	public static function legacy_code_provider(): array {
 		return array(
+			'301' => array( 301, 'redirect_blocked' ),
+			'302' => array( 302, 'redirect_blocked' ),
+			'303' => array( 303, 'redirect_blocked' ),
+			'307' => array( 307, 'redirect_blocked' ),
+			'308' => array( 308, 'redirect_blocked' ),
 			'400' => array( 400, 'http_4xx_other' ),
 			'401' => array( 401, 'credential_rejected' ),
 			'403' => array( 403, 'permission_denied' ),
 			'404' => array( 404, 'repository_not_found_or_no_access' ),
+			'408' => array( 408, 'http_timeout' ),
+			'409' => array( 409, 'http_4xx_other' ),
 			'410' => array( 410, 'ref_not_found' ),
 			'413' => array( 413, 'response_too_large' ),
 			'422' => array( 422, 'http_4xx_other' ),
 			'429' => array( 429, 'rate_limited' ),
+			'451' => array( 451, 'http_4xx_other' ),
+			'500' => array( 500, 'http_5xx' ),
 			'502' => array( 502, 'http_5xx' ),
 			'503' => array( 503, 'http_5xx' ),
 			'504' => array( 504, 'transport_other' ),
 			'0'   => array( 0, null ),
-			'500' => array( 500, null ),
 			'418' => array( 418, null ),
 		);
 	}
@@ -282,6 +290,13 @@ final class ProviderFailureTest extends TestCase {
 		self::assertSame( 'provider_credential_rejected', DeploymentOutcome::from_provider_failure( $carrier )->get_code() );
 		self::assertSame( 'provider_failed', DeploymentOutcome::from_provider_failure( new RuntimeException( 'x', 0 ) )->get_code() );
 		self::assertSame( 'provider_unavailable', DeploymentOutcome::from_provider_failure( new RuntimeException( 'x', 413 ) )->get_code() );
+		foreach ( array( 301, 302, 303, 307, 308 ) as $redirect_status ) {
+			self::assertSame( 'provider_redirected', DeploymentOutcome::from_provider_failure( new RuntimeException( 'x', $redirect_status ) )->get_code() );
+		}
+		self::assertSame( 'provider_unavailable', DeploymentOutcome::from_provider_failure( new RuntimeException( 'x', 408 ) )->get_code() );
+		self::assertSame( 'provider_request_invalid', DeploymentOutcome::from_provider_failure( new RuntimeException( 'x', 409 ) )->get_code() );
+		self::assertSame( 'provider_request_invalid', DeploymentOutcome::from_provider_failure( new RuntimeException( 'x', 451 ) )->get_code() );
+		self::assertSame( 'provider_unavailable', DeploymentOutcome::from_provider_failure( new RuntimeException( 'x', 500 ) )->get_code() );
 	}
 
 	public function test_rate_limit_copy_renders_the_retry_time_as_text(): void {

@@ -30,11 +30,14 @@ function wp_tempnam( string $filename = '', string $dir = '' ): string {
 }
 
 /** @param array{filename: string, limit_response_size: int} $args
- * @return array{response: array{code: int}}
+ * @return array{response: array{code: int}}|object
  */
-function wp_safe_remote_get( string $url, array $args ): array {
+function wp_safe_remote_get( string $url, array $args ): array|object {
 	$GLOBALS['ran_booster_extension_test_url']   = $url;
 	$GLOBALS['ran_booster_extension_test_limit'] = $args['limit_response_size'];
+	if ( isset( $GLOBALS['ran_booster_extension_test_wp_error'] ) && is_object( $GLOBALS['ran_booster_extension_test_wp_error'] ) ) {
+		return $GLOBALS['ran_booster_extension_test_wp_error'];
+	}
 	if ( ! empty( $GLOBALS['ran_booster_extension_test_replace_file'] ) ) {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Test-only fixture custody and cleanup.
 		rename( $args['filename'], $args['filename'] . '.original' );
@@ -44,11 +47,11 @@ function wp_safe_remote_get( string $url, array $args ): array {
 	return array( 'response' => array( 'code' => $GLOBALS['ran_booster_extension_test_status'] ?? 200 ) );
 }
 function is_wp_error( mixed $value ): bool {
-	return is_object( $value ) && is_a( $value, 'WP_Error' );
+	return is_object( $value ) && ( is_a( $value, 'WP_Error' ) || is_callable( array( $value, 'get_error_code' ) ) );
 }
-/** @param array{response: array{code: int}} $response */
-function wp_remote_retrieve_response_code( array $response ): int {
-	return $response['response']['code']; }
+/** @param array{response: array{code: int}}|object $response */
+function wp_remote_retrieve_response_code( array|object $response ): int {
+	return is_array( $response ) ? $response['response']['code'] : 0; }
 function wp_clean_plugins_cache( bool $clear_update_cache = true ): void {}
 /** @return array<string, array<string, string>> */
 function get_plugins(): array {

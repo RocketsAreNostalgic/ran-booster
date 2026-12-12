@@ -1,10 +1,16 @@
 <?php
+/**
+ * Safe fail-closed persistence boundary exception for deployment storage.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Deployment;
 
 use RuntimeException;
+use Throwable;
 
 /**
  * A fail-closed persistence boundary. Its message is intentionally safe to
@@ -21,8 +27,9 @@ final class DeploymentStorageFailure extends RuntimeException {
 	/** @var array<string, bool|int|string|null>|null */
 	private ?array $active_attempt = null;
 
-	public static function unavailable(): self {
-		return new self( 'Booster could not safely store deployment state.' );
+	/** Create a safe storage-unavailable failure while optionally retaining the internal cause chain. */
+	public static function unavailable( ?Throwable $previous = null ): self {
+		return new self( 'Booster could not safely store deployment state.', 0, $previous );
 	}
 
 	public static function inconsistent(): self {

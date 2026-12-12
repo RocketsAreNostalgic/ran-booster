@@ -2707,6 +2707,192 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		self::assertSame( DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED, $report['sections']['activity']['data']['records'][0]['cause'] ?? null );
 	}
 
+	public function test_finish_with_reason_logs_closed_branch_reason_without_detail_and_omits_it_on_success(): void {
+		$this->enable_activity();
+		$adapter = $this->adapter( $this->running_update(), new ParityRepositoryProvider( null ) );
+		$lines   = $this->captured_logs(
+			static fn () => $adapter->finish_with_reason(
+				DeploymentOutcome::CODE_UPGRADER_FAILED,
+				new \RAN\WPBranchUpdater\V1\Runtime\AdmittedFailureReason(
+					\RAN\WPBranchUpdater\V1\Runtime\FailureReason::CORE_WORDPRESS_FAILED,
+					'secret_detail_canary'
+				)
+			)
+		);
+		self::assertStringContainsString( '"branch_reason":"core_wordpress_failed"', $lines );
+		self::assertStringNotContainsString( 'secret_detail_canary', $lines );
+
+		$this->database->rows          = array();
+		$this->database->activity_rows = array();
+		$adapter                       = $this->adapter( $this->running_update(), new ParityRepositoryProvider( null ) );
+		$success_lines                 = $this->captured_logs(
+			static fn () => $adapter->finish_with_reason(
+				DeploymentOutcome::CODE_DEPLOYED,
+				new \RAN\WPBranchUpdater\V1\Runtime\AdmittedFailureReason(
+					\RAN\WPBranchUpdater\V1\Runtime\FailureReason::ADOPT_FAILED
+				)
+			)
+		);
+		self::assertStringNotContainsString( 'branch_reason', $success_lines );
+	}
+
+	public function test_archive_download_wp_error_classifies_and_logs_transport_reasons_secret_free(): void {
+		$secret_url = 'https://cdn.example.test/signed.zip?token=' . self::URL_SENTINEL;
+		$cases      = array(
+			'timeout'      => array(
+				array(
+					'ran_booster_test_wp_error' => true,
+					'code'                      => 'http_request_failed',
+					'message'                   => 'cURL error 28: Operation timed out on ' . $secret_url,
+				),
+				'http_timeout',
+				'wp_http.http_request_failed',
+			),
+			'dns'          => array(
+				array(
+					'ran_booster_test_wp_error' => true,
+					'code'                      => 'http_request_failed',
+					'message'                   => 'cURL error 6: Could not resolve host ' . $secret_url,
+				),
+				'dns_failed',
+				'wp_http.http_request_failed',
+			),
+			'tls'          => array(
+				array(
+					'ran_booster_test_wp_error' => true,
+					'code'                      => 'http_request_failed',
+					'message'                   => 'cURL error 60: SSL certificate problem for ' . $secret_url,
+				),
+				'tls_failed',
+				'wp_http.http_request_failed',
+			),
+			'blocked site' => array(
+				array(
+					'ran_booster_test_wp_error' => true,
+					'code'                      => 'http_request_not_executed',
+					'message'                   => 'User has blocked requests through HTTP. ' . $secret_url,
+				),
+				'blocked_by_site',
+				'wp_http.http_request_not_executed',
+			),
+		);
+
+		foreach ( $cases as $label => [ $response, $expected_reason, $expected_source ] ) {
+			$this->database->rows = array();
+			$archive              = new ParityProviderArchive( str_repeat( 'a', 40 ) );
+			$adapter              = $this->adapter( $this->running_update(), new ParityRepositoryProvider( $archive ) );
+			$this->download_fixture( 'example' );
+			$GLOBALS['ran_booster_admitted_http_responses'] = array( $response );
+			$lines = $this->captured_logs(
+				static function () use ( $adapter, $label ): void {
+					try {
+						$adapter->prepare( $adapter->declaration(), null );
+						self::fail( 'Expected archive download failure for ' . $label );
+					} catch ( AdmittedBranchStageFailure $failure ) {
+						self::assertSame( DeploymentOutcome::CODE_ARCHIVE_DOWNLOAD_FAILED, $failure->outcome_code, $label );
+					}
+				}
+			);
+			self::assertStringContainsString( '"reason":"' . $expected_reason . '"', $lines, $label );
+			self::assertStringContainsString( '"source_code":"' . $expected_source . '"', $lines, $label );
+			self::assertStringNotContainsString( self::URL_SENTINEL, $lines, $label );
+			self::assertStringNotContainsString( 'cdn.example.test', $lines, $label );
+		}
+	}
+
+	public function test_archive_download_http_3xx_408_409_451_500_map_and_log_accurately(): void {
+		$cases = array(
+			'redirect 302' => array(
+				array(
+					array(
+						'response' => array( 'code' => 302 ),
+						'headers'  => array( 'location' => 'https://cdn.example.test/hop1.zip' ),
+					),
+					array(
+						'response' => array( 'code' => 302 ),
+						'headers'  => array( 'location' => 'https://cdn.example.test/hop2.zip?token=' . self::URL_SENTINEL ),
+					),
+				),
+				DeploymentOutcome::CODE_PROVIDER_REDIRECTED,
+				'redirect_blocked',
+			),
+			'timeout 408'  => array( array( 408 ), DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE, 'http_timeout' ),
+			'conflict 409' => array( array( 409 ), DeploymentOutcome::CODE_PROVIDER_REQUEST_INVALID, 'http_4xx_other' ),
+			'legal 451'    => array( array( 451 ), DeploymentOutcome::CODE_PROVIDER_REQUEST_INVALID, 'http_4xx_other' ),
+			'server 500'   => array( array( 500 ), DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE, 'http_5xx' ),
+		);
+
+		foreach ( $cases as $label => [ $responses, $expected_outcome, $expected_reason ] ) {
+			$this->database->rows = array();
+			$archive              = new ParityProviderArchive( str_repeat( 'a', 40 ) );
+			$adapter              = $this->adapter( $this->running_update(), new ParityRepositoryProvider( $archive ) );
+			$this->download_fixture( 'example' );
+			$GLOBALS['ran_booster_admitted_http_responses'] = $responses;
+			$lines = $this->captured_logs(
+				static function () use ( $adapter, $expected_outcome, $label ): void {
+					try {
+						$adapter->prepare( $adapter->declaration(), null );
+						self::fail( 'Expected archive HTTP failure for ' . $label );
+					} catch ( AdmittedBranchStageFailure $failure ) {
+						self::assertSame( $expected_outcome, $failure->outcome_code, $label );
+					}
+				}
+			);
+			self::assertStringContainsString( '"reason":"' . $expected_reason . '"', $lines, $label );
+			self::assertStringNotContainsString( self::URL_SENTINEL, $lines, $label );
+		}
+	}
+
+	public function test_live_prepared_archive_temp_directory_failure_maps_to_archive_temporary_file_failed(): void {
+		$archive_root = (string) $GLOBALS['ran_booster_admitted_temp_root'] . '/ran-booster-branch-updater';
+		if ( is_dir( $archive_root ) ) {
+			$this->remove_tree( $archive_root );
+		}
+		// Place a regular file where PreparedArchive expects its private staging directory.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Test-only staging collision fixture.
+		file_put_contents( $archive_root, 'occupied' );
+		try {
+			$archive = new ParityProviderArchive( str_repeat( 'a', 40 ) );
+			$adapter = $this->adapter( $this->running_update(), new ParityRepositoryProvider( $archive ) );
+			$this->download_fixture( 'example' );
+			try {
+				$adapter->prepare( $adapter->declaration(), null );
+				self::fail( 'Unsafe archive staging directory must fail.' );
+			} catch ( AdmittedBranchStageFailure $failure ) {
+				self::assertSame( DeploymentOutcome::CODE_ARCHIVE_TEMPORARY_FILE_FAILED, $failure->outcome_code );
+			}
+			self::assertSame( 1, $archive->cleanup_calls );
+		} finally {
+			if ( is_file( $archive_root ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test-only staging collision cleanup.
+				unlink( $archive_root );
+			}
+		}
+	}
+
+	public function test_validator_reasoned_failure_propagates_branch_reason_into_activity_and_logs(): void {
+		$this->enable_activity();
+		$archive = new ParityProviderArchive( str_repeat( 'a', 40 ) );
+		// Supply non-ZIP bytes so ArchiveValidator throws ReasonedFailure(ZIP_INVALID, CODE_ZIP_INVALID).
+		$corrupt = (string) $GLOBALS['ran_booster_admitted_temp_root'] . '/corrupt-download.zip';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Test-only corrupt ZIP fixture.
+		file_put_contents( $corrupt, 'not-a-zip-archive' );
+		$GLOBALS['ran_booster_admitted_download_fixture'] = $corrupt;
+		$GLOBALS['ran_booster_admitted_http_responses']   = array( 200 );
+
+		$outcome = null;
+		$lines   = $this->captured_logs(
+			function () use ( $archive, &$outcome ): void {
+				$outcome = $this->coordinator( new ParityRepositoryProvider( $archive ) )->execute_claimed( $this->running_update() );
+			}
+		);
+
+		self::assertInstanceOf( DeploymentOutcome::class, $outcome );
+		self::assertSame( DeploymentOutcome::CODE_ARCHIVE_ZIP_INVALID, $outcome->get_code() );
+		self::assertSame( 'zip_invalid', $this->activity_facts()['branch_reason'] ?? null );
+		self::assertStringContainsString( '"branch_reason":"zip_invalid"', $lines );
+	}
+
 	/** @return array<string, mixed> */
 	private function support_report_snapshot(): array {
 		$report  = new \RAN\Troubleshooting\SupportReport(

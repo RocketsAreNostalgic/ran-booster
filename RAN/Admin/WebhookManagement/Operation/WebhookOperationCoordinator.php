@@ -1,4 +1,9 @@
 <?php
+/**
+ * Coordinator for authorized stateless repository webhook lifecycle operations.
+ *
+ * @package RAN\Booster
+ */
 
 declare( strict_types = 1 );
 
@@ -8,6 +13,8 @@ use Closure;
 use RAN\Admin\WebhookManagement\WebhookManagementController;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\Admin\WebhookManagement\WebhookStateStore;
+use RAN\Logging\BoosterLogger;
+use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
@@ -102,7 +109,8 @@ final class WebhookOperationCoordinator {
 	): array {
 		try {
 			$target = $this->readiness->target( $provider_code, $repository_id, 'remove' === $operation );
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			$this->log_operation_exception( 'webhook readiness lookup failed', $operation, $provider_code, 'readiness', $failure );
 			$target = null;
 		}
 		if ( null === $target
@@ -117,7 +125,8 @@ final class WebhookOperationCoordinator {
 
 		try {
 			$provider = $this->lifecycle_provider( $provider_code );
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			$this->log_operation_exception( 'webhook lifecycle provider unavailable', $operation, $provider_code, 'lifecycle_provider', $failure );
 			return $this->outcome( $operation, 'operation_unauthorized', inline_safe: true );
 		}
 
@@ -196,12 +205,14 @@ final class WebhookOperationCoordinator {
 
 			$provider_started = true;
 			$remote           = $provider->upsert( $repository_id, $repository, $endpoint, $credential_id, $selection['secret'] );
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
 			if ( $provider_started ) {
-				$this->complete_activity( $activity_id, 'upsert', 'setup_outcome_unknown', false, null );
+				$classified = $this->classify_provider_throw( 'upsert', $provider_code, 'provider_upsert', $failure, 'setup_outcome_unknown' );
+				$this->complete_activity( $activity_id, 'upsert', $classified['code'], false, null );
 
-				return $this->outcome( 'upsert', 'setup_outcome_unknown', state: 'ambiguous', inline_safe: false );
+				return $this->outcome( 'upsert', $classified['code'], state: 'ambiguous', remediation: $classified['remediation'], inline_safe: false );
 			}
+			$this->log_operation_exception( 'webhook secret preparation failed', 'upsert', $provider_code, 'prepare_secret', $failure );
 			if ( $created_new && null !== $created_id && null !== $created_revision ) {
 				$cleaned = $this->delete_created_secret_if_unchanged( $provider_code, $created_id, $created_revision );
 				if ( ! $cleaned ) {
@@ -301,10 +312,11 @@ final class WebhookOperationCoordinator {
 		$activity_id = $this->begin_activity( 'check', $target );
 		try {
 			$check = $provider->check( $target['repository_id'], $target['repository'], $target['endpoint'], $credential_id );
-		} catch ( Throwable ) {
-			$this->complete_activity( $activity_id, 'check', 'operation_failed', false, null );
+		} catch ( Throwable $failure ) {
+			$classified = $this->classify_provider_throw( 'validate', $target['provider_code'], 'provider_check', $failure, 'operation_failed' );
+			$this->complete_activity( $activity_id, 'check', $classified['code'], false, null );
 
-			return $this->outcome( 'validate', 'operation_failed', ping_code: 'skipped', inline_safe: true );
+			return $this->outcome( 'validate', $classified['code'], ping_code: 'skipped', remediation: $classified['remediation'], inline_safe: true );
 		}
 
 		$projection  = $check->to_array();
@@ -364,10 +376,11 @@ final class WebhookOperationCoordinator {
 
 		try {
 			$remote = $provider->delete( $repository_id, $target['repository'], $target['endpoint'], $credential_id );
-		} catch ( Throwable ) {
-			$this->complete_activity( $activity_id, 'remove', 'remove_outcome_unknown', false, null );
+		} catch ( Throwable $failure ) {
+			$classified = $this->classify_provider_throw( 'remove', $provider_code, 'provider_delete', $failure, 'remove_outcome_unknown' );
+			$this->complete_activity( $activity_id, 'remove', $classified['code'], false, null );
 
-			return $this->outcome( 'remove', 'remove_outcome_unknown', state: 'ambiguous', inline_safe: false );
+			return $this->outcome( 'remove', $classified['code'], state: 'ambiguous', remediation: $classified['remediation'], inline_safe: false );
 		}
 
 		$projection  = $remote->to_array();
@@ -423,13 +436,14 @@ final class WebhookOperationCoordinator {
 		$activity_id = $this->begin_activity( 'ping', $target );
 		try {
 			$result = $provider->ping( $target['repository_id'], $target['repository'], $target['endpoint'], $credential_id );
-		} catch ( Throwable ) {
-			$this->complete_activity( $activity_id, 'ping', 'operation_failed', false, null );
+		} catch ( Throwable $failure ) {
+			$classified = $this->classify_provider_throw( 'ping', $target['provider_code'], 'provider_ping', $failure, 'operation_failed' );
+			$this->complete_activity( $activity_id, 'ping', $classified['code'], false, null );
 
 			return array(
-				'code'        => 'operation_failed',
+				'code'        => $classified['code'],
 				'state'       => 'failed',
-				'remediation' => null,
+				'remediation' => $classified['remediation'],
 			);
 		}
 
@@ -462,7 +476,8 @@ final class WebhookOperationCoordinator {
 
 			// Already deleted or edited/rotated by the operator: leave it alone.
 			return ! is_array( $remaining ) || (int) ( $remaining['revision'] ?? 0 ) !== $expected_revision;
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			$this->log_operation_exception( 'webhook created secret cleanup failed', 'secret_cleanup', $provider_code, 'secret_cleanup', $failure );
 			return false;
 		}
 	}
@@ -507,7 +522,8 @@ final class WebhookOperationCoordinator {
 				return $this->outcome( $operation, 'operation_busy', inline_safe: true );
 			}
 			$this->held_locks[ $name ] = true;
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			$this->log_operation_exception( 'webhook lock acquisition failed', $operation, $provider_code, 'lock_acquire', $failure );
 			return $this->outcome( $operation, 'operation_busy', inline_safe: true );
 		}
 
@@ -515,13 +531,15 @@ final class WebhookOperationCoordinator {
 		try {
 			try {
 				$result = $callback();
-			} catch ( Throwable ) {
-				$result = $this->outcome( $operation, 'operation_failed', inline_safe: true );
+			} catch ( Throwable $failure ) {
+				$classified = $this->classify_provider_throw( $operation, $provider_code, 'execute', $failure, 'operation_failed' );
+				$result     = $this->outcome( $operation, $classified['code'], remediation: $classified['remediation'], inline_safe: true );
 			}
 		} finally {
 			try {
 				$released = ( $this->release_lock )( $name );
-			} catch ( Throwable ) {
+			} catch ( Throwable $failure ) {
+				$this->log_operation_exception( 'webhook lock release failed', $operation, $provider_code, 'lock_release', $failure );
 				$released = false;
 			}
 			if ( $released ) {
@@ -635,6 +653,41 @@ final class WebhookOperationCoordinator {
 			'successful'       => $successful,
 			'inline_safe'      => $inline_safe,
 			'listen_since'     => $listen_since,
+		);
+	}
+
+	private function log_operation_exception( string $message, string $operation, string $provider_code, string $step, Throwable $failure ): void {
+		BoosterLogger::log_exception(
+			$message,
+			$failure,
+			array(
+				'operation' => 'webhook_' . $operation,
+				'provider'  => $provider_code,
+				'step'      => $step,
+			)
+		);
+	}
+
+	/**
+	 * Log an unexpected webhook operation throw secret-free and extract any carried ProviderFailure.
+	 *
+	 * @return array{code:string,remediation:?string}
+	 */
+	private function classify_provider_throw( string $operation, string $provider_code, string $step, Throwable $failure, string $fallback_code ): array {
+		BoosterLogger::log_provider_failure(
+			'webhook operation failed',
+			$failure,
+			array(
+				'operation' => 'webhook_' . $operation,
+				'provider'  => $provider_code,
+				'step'      => $step,
+			)
+		);
+		$carried = ProviderFailure::carried( $failure );
+
+		return array(
+			'code'        => null !== $carried ? $this->safe_code( $carried->reason, $fallback_code ) : $fallback_code,
+			'remediation' => $carried?->message(),
 		);
 	}
 

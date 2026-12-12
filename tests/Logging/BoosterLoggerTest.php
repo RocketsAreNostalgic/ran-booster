@@ -601,9 +601,62 @@ final class BoosterLoggerTest extends TestCase {
 		$keys = ( new \ReflectionClassConstant( BoosterLogger::class, 'SAFE_CONTEXT_KEYS' ) )->getValue();
 		self::assertIsArray( $keys );
 		self::assertSame(
-			array( 'attempt_id', 'branch_refusal', 'correlation_id', 'credential_count', 'diagnostic_id', 'event', 'exception_class', 'exception_code', 'http_status', 'operation', 'outcome_code', 'package_slug', 'plugin_count', 'provider', 'reason', 'resolved_by', 'resolved_ref', 'retry_after', 'source', 'source_code', 'state', 'step', 'theme_count', 'transition' ),
+			array( 'attempt_id', 'branch_reason', 'branch_refusal', 'correlation_id', 'credential_count', 'diagnostic_id', 'event', 'exception_class', 'exception_code', 'http_status', 'operation', 'outcome_code', 'package_slug', 'plugin_count', 'provider', 'reason', 'resolved_by', 'resolved_ref', 'retry_after', 'source', 'source_code', 'state', 'step', 'theme_count', 'transition' ),
 			array_keys( $keys )
 		);
+	}
+
+	public function test_branch_reason_accepts_only_closed_failure_reasons_and_drops_unsafe_values(): void {
+		BoosterLogger::log( 'attempt finished', array( 'branch_reason' => 'core_wordpress_failed' ) );
+		self::assertSame( '[ran-booster] attempt finished {"branch_reason":"core_wordpress_failed"}', $this->last_line() );
+
+		foreach ( array( 'not_a_reason', 'secret_canary', 'https://example.test/a?token=1', '<b>bad</b>' ) as $unsafe ) {
+			BoosterLogger::log( 'attempt finished', array( 'branch_reason' => $unsafe ) );
+			self::assertStringNotContainsString( 'branch_reason', $this->last_line() );
+			self::assertStringNotContainsString( $unsafe, $this->last_line() );
+		}
+	}
+
+	public function test_wp_http_error_classification_logs_closed_transport_reasons_without_leaking_messages_or_urls(): void {
+		$secret_url = 'https://cdn.example.test/archive.zip?token=secret-url-canary';
+		$wp_error   = static function ( string $code, string $message ): object {
+			return new class( $code, $message ) {
+				public function __construct( private string $code, private string $message ) {}
+				public function get_error_code(): string {
+					return $this->code;
+				}
+				public function get_error_message(): string {
+					return $this->message;
+				}
+			};
+		};
+
+		$cases = array(
+			'blocked by code'      => array( $wp_error( 'http_request_not_executed', 'User has blocked requests through HTTP. ' . $secret_url ), 'blocked_by_site', 'wp_http.http_request_not_executed' ),
+			'blocked by prose'     => array( $wp_error( 'http_request_failed', 'WP_HTTP_BLOCK_EXTERNAL prevented ' . $secret_url ), 'blocked_by_site', 'wp_http.http_request_failed' ),
+			'timeout by code'      => array( $wp_error( 'http_request_timed_out', 'Timed out fetching ' . $secret_url ), 'http_timeout', 'wp_http.http_request_timed_out' ),
+			'timeout by curl 28'   => array( $wp_error( 'http_request_failed', 'cURL error 28: Operation timed out on ' . $secret_url ), 'http_timeout', 'wp_http.http_request_failed' ),
+			'dns by code'          => array( $wp_error( 'http_dns_failed', 'DNS error for ' . $secret_url ), 'dns_failed', 'wp_http.http_dns_failed' ),
+			'dns by curl 6'        => array( $wp_error( 'http_request_failed', 'cURL error 6: Could not resolve host ' . $secret_url ), 'dns_failed', 'wp_http.http_request_failed' ),
+			'tls by code'          => array( $wp_error( 'http_tls_failed', 'TLS handshake failed for ' . $secret_url ), 'tls_failed', 'wp_http.http_tls_failed' ),
+			'tls by curl 60'       => array( $wp_error( 'http_request_failed', 'cURL error 60: SSL certificate problem on ' . $secret_url ), 'tls_failed', 'wp_http.http_request_failed' ),
+			'fallback other'       => array( $wp_error( 'http_request_failed', 'Unexpected socket close on ' . $secret_url ), 'transport_other', 'wp_http.http_request_failed' ),
+			'unsafe code screened' => array( $wp_error( 'secret_token_code', 'cURL error 28: timed out ' . $secret_url ), 'http_timeout', null ),
+		);
+
+		foreach ( $cases as $label => [ $error, $expected_reason, $expected_source ] ) {
+			BoosterLogger::log_wp_http_error( 'download failed', $error, array( 'step' => 'download' ) );
+			$line = $this->last_line();
+			self::assertStringContainsString( '"reason":"' . $expected_reason . '"', $line, $label );
+			self::assertStringContainsString( '"step":"download"', $line, $label );
+			if ( null !== $expected_source ) {
+				self::assertStringContainsString( '"source_code":"' . $expected_source . '"', $line, $label );
+			} else {
+				self::assertStringNotContainsString( 'source_code', $line, $label );
+			}
+			self::assertStringNotContainsString( 'secret-url-canary', $line, $label );
+			self::assertStringNotContainsString( 'cdn.example.test', $line, $label );
+		}
 	}
 
 	public function test_inactive_or_broken_capture_does_not_affect_logging_callers(): void {

@@ -11,6 +11,7 @@ use RAN\Admin\ExtensionInstaller;
 use RAN\PackageArtifactLimit;
 use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
+use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
 use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -79,7 +80,9 @@ final class ExtensionInstallerTest extends TestCase {
 		}
 		unset(
 			$GLOBALS['ran_booster_extension_test_temp_dir'],
-			$GLOBALS['ran_booster_extension_test_temp_paths']
+			$GLOBALS['ran_booster_extension_test_temp_paths'],
+			$GLOBALS['ran_booster_extension_test_status'],
+			$GLOBALS['ran_booster_extension_test_wp_error']
 		);
 		$this->stop_log_capture();
 		$iterator = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $this->directory, \FilesystemIterator::SKIP_DOTS ), \RecursiveIteratorIterator::CHILD_FIRST );
@@ -119,7 +122,7 @@ final class ExtensionInstallerTest extends TestCase {
 		self::assertSame( array(), $this->temp_files() );
 		$lines = $this->captured_log_lines();
 		self::assertCount( 2, $lines );
-		self::assertSame( '[ran-booster] Extension install failed. {"operation":"extension_install","outcome_code":"failed","package_slug":"example"}', $lines[1] );
+		self::assertSame( '[ran-booster] Extension install failed. {"operation":"extension_install","outcome_code":"failed","package_slug":"example","step":"preflight","exception_class":"RAN\\\\Deployment\\\\DeploymentCheckFailure","exception_code":"0"}', $lines[1] );
 	}
 
 	public function test_guard_refusal_inside_lock_stops_before_wordpress_install_and_cleans_temp(): void {
@@ -131,7 +134,7 @@ final class ExtensionInstallerTest extends TestCase {
 		self::assertSame( array(), $this->temp_files() );
 		$lines = $this->captured_log_lines();
 		self::assertCount( 2, $lines );
-		self::assertSame( '[ran-booster] Extension install failed. {"operation":"extension_install","outcome_code":"failed","package_slug":"example"}', $lines[1] );
+		self::assertSame( '[ran-booster] Extension install failed. {"operation":"extension_install","outcome_code":"failed","package_slug":"example","step":"preflight","exception_class":"RAN\\\\Deployment\\\\DeploymentCheckFailure","exception_code":"0"}', $lines[1] );
 	}
 
 	public function test_download_over_the_configured_ceiling_is_refused_before_install(): void {
@@ -185,7 +188,7 @@ final class ExtensionInstallerTest extends TestCase {
 		self::assertSame( 'uncertain', $this->installer()->install( 'example' ) );
 		self::assertSame( 0, $this->executor->calls );
 		self::assertSame(
-			array( '[ran-booster] Extension install failed. {"operation":"extension_install","outcome_code":"uncertain","package_slug":"example"}' ),
+			array( '[ran-booster] Extension install failed. {"operation":"extension_install","outcome_code":"uncertain","package_slug":"example","step":"temporary_archive","event":"archive_identity_changed","exception_class":"RAN\\\\UpdaterSupport\\\\V1\\\\TemporaryArchiveException","exception_code":"0"}' ),
 			$this->captured_log_lines()
 		);
 		$allocated = $this->allocated_temp_path();
@@ -209,7 +212,7 @@ final class ExtensionInstallerTest extends TestCase {
 		self::assertSame( 'uncertain', $this->installer()->install( 'example' ) );
 		self::assertSame( 0, $this->executor->calls );
 		self::assertSame(
-			array( '[ran-booster] Extension install failed. {"operation":"extension_install","outcome_code":"uncertain","package_slug":"example"}' ),
+			array( '[ran-booster] Extension install failed. {"operation":"extension_install","outcome_code":"uncertain","package_slug":"example","step":"temporary_archive","event":"cleanup_failed","exception_class":"RAN\\\\UpdaterSupport\\\\V1\\\\TemporaryArchiveException","exception_code":"0"}' ),
 			$this->captured_log_lines()
 		);
 		$allocated = $this->allocated_temp_path();
@@ -223,9 +226,64 @@ final class ExtensionInstallerTest extends TestCase {
 		self::assertSame( 1, $this->executor->calls );
 		self::assertSame( array(), $this->temp_files() );
 		self::assertSame(
-			array( '[ran-booster] Extension install failed. {"operation":"extension_install","outcome_code":"uncertain","package_slug":"example"}' ),
+			array( '[ran-booster] Extension install failed. {"operation":"extension_install","outcome_code":"uncertain","package_slug":"example","step":"execute","exception_class":"RuntimeException","exception_code":"0"}' ),
 			$this->captured_log_lines()
 		);
+	}
+
+	public function test_download_wp_error_logs_classified_transport_reason_without_leaking_url(): void {
+		$GLOBALS['ran_booster_extension_test_wp_error'] = new class() {
+			public function get_error_code(): string {
+				return 'http_request_failed';
+			}
+			public function get_error_message(): string {
+				return 'cURL error 28: Operation timed out after 60000 ms for https://github.com/owner/repo?token=secret-ext-canary';
+			}
+		};
+
+		self::assertSame( 'failed', $this->installer()->install( 'example' ) );
+		self::assertSame( 0, $this->lock->acquires );
+		self::assertSame( 0, $this->executor->calls );
+		$lines = $this->captured_log_lines();
+		self::assertCount( 1, $lines );
+		self::assertStringContainsString( '"step":"download"', $lines[0] );
+		self::assertStringContainsString( '"reason":"http_timeout"', $lines[0] );
+		self::assertStringContainsString( '"source_code":"wp_http.http_request_failed"', $lines[0] );
+		self::assertStringContainsString( '"exception_class":"RuntimeException"', $lines[0] );
+		self::assertStringNotContainsString( 'secret-ext-canary', $lines[0] );
+		self::assertStringNotContainsString( 'github.com', $lines[0] );
+	}
+
+	public function test_download_http_status_failure_logs_status_and_derived_reason(): void {
+		$GLOBALS['ran_booster_extension_test_status'] = 500;
+
+		self::assertSame( 'failed', $this->installer()->install( 'example' ) );
+		self::assertSame( 0, $this->lock->acquires );
+		self::assertSame( 0, $this->executor->calls );
+		$lines = $this->captured_log_lines();
+		self::assertCount( 1, $lines );
+		self::assertStringContainsString( '"step":"download"', $lines[0] );
+		self::assertStringContainsString( '"http_status":500', $lines[0] );
+		self::assertStringContainsString( '"reason":"http_5xx"', $lines[0] );
+		self::assertStringContainsString( '"exception_code":"500"', $lines[0] );
+	}
+
+	public function test_execution_failure_result_logs_closed_branch_reason_and_screened_detail(): void {
+		$this->executor->result = CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_FAILED, 'incompatible_archive' );
+		self::assertSame( 'uncertain', $this->installer()->install( 'example' ) );
+		$lines = $this->captured_log_lines();
+		self::assertCount( 1, $lines );
+		self::assertStringContainsString( '"step":"execute"', $lines[0] );
+		self::assertStringContainsString( '"branch_reason":"core_wordpress_failed"', $lines[0] );
+		self::assertStringContainsString( '"source_code":"incompatible_archive"', $lines[0] );
+
+		$this->executor->result = CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_REFUSED, 'Authorization: Bearer secret-detail-canary' );
+		self::assertSame( 'uncertain', $this->installer()->install( 'example' ) );
+		$lines = $this->captured_log_lines();
+		self::assertCount( 2, $lines );
+		self::assertStringContainsString( '"branch_reason":"core_wordpress_refused"', $lines[1] );
+		self::assertStringNotContainsString( 'source_code', $lines[1] );
+		self::assertStringNotContainsString( 'secret-detail-canary', $lines[1] );
 	}
 
 	public function test_unknown_and_incompatible_ids_do_not_download(): void {
@@ -288,9 +346,10 @@ final class FakeExtensionLock extends WordPressUpdaterLock {
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused in-process executor test double.
 final class FakeExtensionExecutor extends WordPressCorePackageExecutor {
-	public int $calls    = 0;
-	public bool $throws  = false;
-	public bool $install = false;
+	public int $calls                          = 0;
+	public bool $throws                        = false;
+	public bool $install                       = false;
+	public ?CorePackageExecutionResult $result = null;
 	public function install_plugin( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory ): CorePackageExecutionResult {
 		if ( 'example' !== $package_slug || null !== $subdirectory ) {
 			throw new RuntimeException( 'Unexpected package target.' );
@@ -298,6 +357,9 @@ final class FakeExtensionExecutor extends WordPressCorePackageExecutor {
 		++$this->calls;
 		if ( $this->throws ) {
 			throw new RuntimeException( 'simulated failure' ); }
+		if ( null !== $this->result ) {
+			return $this->result;
+		}
 		if ( $this->install ) {
 			$zip = new ZipArchive();
 			$zip->open( $artifact->get_path() );

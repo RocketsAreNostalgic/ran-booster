@@ -2,9 +2,11 @@
 /**
  * Release-PR verifier for official extensions listed in RAN\Booster::extension_declarations().
  *
- * Enforces Layer 1 (Core API constant parity + beta-only temporary allowlist with RC/stable
- * auto-expiry) and Layer 2 (HTTPS release archive download, SHA-256 verification, WordPress
- * plugin header floor checks, and shipped manifest/PHP API requirement verification).
+ * Enforces Layer 1 (Core API constant parity + beta-only temporary allowlist with strict
+ * SemVer 2.0 validation and RC/stable auto-expiry) and Layer 2 (bounded HTTPS release
+ * archive download with transient retries, SHA-256 verification, Booster ArchiveSafety
+ * validation, strict WordPress plugin header and Composer floor checks, and authoritative
+ * manifest / bootstrap-reachable PHP API requirement verification).
  *
  * Standalone CLI tool: runs without WordPress or Composer dev dependencies.
  */
@@ -14,6 +16,9 @@ declare(strict_types=1);
 namespace RAN\Tooling;
 
 use JsonException;
+use RAN\PackageArtifactLimit;
+use RAN\UpdaterSupport\V1\ArchiveSafety;
+use RAN\UpdaterSupport\V1\WordPressHeaders;
 use RuntimeException;
 use Throwable;
 use ZipArchive;
@@ -22,16 +27,28 @@ use ZipArchive;
  * Verifies listed extension declarations, beta allowlist hygiene, and shipped release ZIPs.
  */
 final class ListedExtensionVerifier {
-	private const ALLOWLIST_SCHEMA         = 'ran-booster-listed-extension-compat-allowlist';
-	private const ALLOWLIST_SCHEMA_VERSION = 1;
-	private const API_CONSTANT_PATTERN     = '/\ARAN_BOOSTER_[A-Z0-9_]+_API_VERSION\z/D';
-	private const SEMVER_PATTERN           = '/\A[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\z/D';
-	private const BETA_PRERELEASE_PATTERN  = '/\A[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9A-Za-z.-]+\z/D';
-	private const FLOOR_VERSION_PATTERN    = '/\A[0-9]+\.[0-9]+(?:\.[0-9]+)?\z/D';
-	private const SHA256_PATTERN           = '/\A[0-9a-f]{64}\z/D';
-	private const EXTENSION_ID_PATTERN     = '/\A[a-z0-9][a-z0-9-]*\z/D';
-	private const TRACKING_ISSUE_PATTERN   = '/\Ahttps:\/\/github\.com\/RocketsAreNostalgic\/[A-Za-z0-9_.-]+\/issues\/[1-9][0-9]*\z/D';
-	private const PLUGIN_BASENAME_PATTERN  = '/\A([a-z0-9][a-z0-9_-]*)\/([a-z0-9][a-z0-9_-]*\.php)\z/D';
+	private const ALLOWLIST_SCHEMA          = 'ran-booster-listed-extension-compat-allowlist';
+	private const ALLOWLIST_SCHEMA_VERSION  = 1;
+	public const MAX_METADATA_ENTRY_BYTES   = 1048576;
+	private const DOWNLOAD_MAX_ATTEMPTS     = 3;
+	private const DOWNLOAD_RETRY_DELAY_USEC = 500000;
+	private const STREAM_CHUNK_BYTES        = 65536;
+	private const API_CONSTANT_PATTERN      = '/\ARAN_BOOSTER_[A-Z0-9_]+_API_VERSION\z/D';
+	private const SEMVER_PATTERN            = '/\A(?P<major>0|[1-9][0-9]*)\.(?P<minor>0|[1-9][0-9]*)\.(?P<patch>0|[1-9][0-9]*)(?:-(?P<prerelease>(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+(?P<build>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?\z/D';
+	private const NUMERIC_ID_PATTERN        = '/\A(?:0|[1-9][0-9]*)\z/D';
+	private const FLOOR_VERSION_PATTERN     = '/\A(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))?\z/D';
+	private const SHA256_PATTERN            = '/\A[0-9a-f]{64}\z/D';
+	private const EXTENSION_ID_PATTERN      = '/\A[a-z0-9][a-z0-9-]*\z/D';
+	private const TRACKING_ISSUE_PATTERN    = '/\Ahttps:\/\/github\.com\/RocketsAreNostalgic\/[A-Za-z0-9_.-]+\/issues\/[1-9][0-9]*\z/D';
+	private const PLUGIN_BASENAME_PATTERN   = '/\A([a-z0-9][a-z0-9_-]*)\/([a-z0-9][a-z0-9_-]*\.php)\z/D';
+	private const PLUGIN_HEADER_LABELS      = array(
+		'Plugin Name'       => 'Plugin Name',
+		'Version'           => 'Version',
+		'Requires at least' => 'Requires at least',
+		'Requires PHP'      => 'Requires PHP',
+		'Update URI'        => 'Update URI',
+		'Requires Plugins'  => 'Requires Plugins',
+	);
 
 	/**
 	 * Run the CLI verifier from argv and return an exit status code (0 pass, 1 fail, 2 usage).
@@ -43,30 +60,27 @@ final class ListedExtensionVerifier {
 		try {
 			$options = self::parse_arguments( array_slice( $argv, 1 ), $repo_root );
 		} catch ( RuntimeException $exception ) {
-			self::write_stderr( $exception->getMessage() . "\n" );
-			self::write_stderr( self::usage() );
+			self::write_stderr( $exception->getMessage() . "\n" . self::usage() );
 			return 2;
 		}
 
 		try {
 			self::register_core_autoloader( $repo_root );
-			$bootstrap_path = $repo_root . '/ran-booster.php';
-			$bootstrap      = self::read_file_bytes( $bootstrap_path, 'Core bootstrap file' );
+			$bootstrap      = self::read_file_bytes( $repo_root . '/ran-booster.php', 'Core bootstrap file' );
 			$core_headers   = self::parse_plugin_headers( $bootstrap );
-			$core_version   = $options['core_version'] ?? ( $core_headers['Version'] ?? '' );
-			$core_php_floor = self::normalize_floor_version( $core_headers['Requires PHP'] ?? '', 'Core Requires PHP' );
-			$core_wp_floor  = self::normalize_floor_version( $core_headers['Requires at least'] ?? '', 'Core Requires at least' );
+			$core_version   = $options['core_version'] ?? self::single_header_value( $core_headers, 'Version' );
+			$core_php_floor = self::normalize_floor_version( self::single_header_value( $core_headers, 'Requires PHP' ), 'Core Requires PHP' );
+			$core_wp_floor  = self::normalize_floor_version( self::single_header_value( $core_headers, 'Requires at least' ), 'Core Requires at least' );
+			$maximum_bytes  = PackageArtifactLimit::DEFAULT_MAXIMUM_ARTIFACT_BYTES;
 
-			$core_apis = null !== $options['core_apis_json']
+			$core_apis    = null !== $options['core_apis_json']
 				? self::load_core_apis_json( $options['core_apis_json'] )
 				: self::extract_core_api_constants( $bootstrap );
-
 			$declarations = null !== $options['declarations_json']
 				? self::load_declarations_json( $options['declarations_json'] )
 				: self::load_core_declarations( $repo_root );
-
-			$allowlist   = self::load_allowlist( $options['allowlist_path'] );
-			$fixture_map = null !== $options['fixture_map_path']
+			$allowlist    = self::load_allowlist( $options['allowlist_path'] );
+			$fixture_map  = null !== $options['fixture_map_path']
 				? self::load_fixture_map( $options['fixture_map_path'] )
 				: null;
 
@@ -82,22 +96,13 @@ final class ListedExtensionVerifier {
 			foreach ( $declarations as $extension ) {
 				$id = is_string( $extension['id'] ?? null ) ? $extension['id'] : '<unknown>';
 				if ( isset( $evaluation['allowlisted_ids'][ $id ] ) ) {
-					$reasons = implode( '; ', $evaluation['allowlisted_ids'][ $id ] );
-					self::write_stdout( "SKIP {$id} (beta allowlist: {$reasons})\n" );
+					self::write_stdout( 'SKIP ' . $id . ' (beta allowlist: ' . implode( '; ', $evaluation['allowlisted_ids'][ $id ] ) . ")\n" );
 					continue;
 				}
 
-				$extension_errors = self::verify_extension_archive(
-					$extension,
-					$core_apis,
-					$core_php_floor,
-					$core_wp_floor,
-					$fixture_map
-				);
+				$extension_errors = self::verify_extension_archive( $extension, $core_apis, $core_php_floor, $core_wp_floor, $maximum_bytes, $fixture_map );
 				if ( array() !== $extension_errors ) {
-					foreach ( $extension_errors as $error ) {
-						$errors[] = $error;
-					}
+					array_push( $errors, ...$extension_errors );
 					continue;
 				}
 
@@ -121,18 +126,47 @@ final class ListedExtensionVerifier {
 	}
 
 	/**
-	 * Return true strictly for `-beta.*` prereleases; `-rc.*` and stable releases return false.
+	 * Strictly parse a SemVer 2.0 version once and classify beta-prerelease admission.
+	 *
+	 * Admits `is_beta` only after full SemVer 2.0 validation succeeds and the prerelease
+	 * starts with exact `beta` followed by a numeric prerelease identifier (e.g. `1.0.0-beta.55`).
+	 *
+	 * @return array{major: int, minor: int, patch: int, prerelease: list<string>, build: list<string>, is_beta: bool}|null
 	 */
+	public static function parse_semver( string $version ): ?array {
+		if ( 1 !== preg_match( self::SEMVER_PATTERN, $version, $matches ) ) {
+			return null;
+		}
+
+		$prerelease = isset( $matches['prerelease'] ) && '' !== $matches['prerelease'] ? explode( '.', $matches['prerelease'] ) : array();
+		$build      = isset( $matches['build'] ) ? explode( '.', $matches['build'] ) : array();
+		$is_beta    = count( $prerelease ) >= 2
+			&& 'beta' === $prerelease[0]
+			&& 1 === preg_match( self::NUMERIC_ID_PATTERN, $prerelease[1] );
+
+		return array(
+			'major'      => (int) $matches['major'],
+			'minor'      => (int) $matches['minor'],
+			'patch'      => (int) $matches['patch'],
+			'prerelease' => $prerelease,
+			'build'      => $build,
+			'is_beta'    => $is_beta,
+		);
+	}
+
+	/** Return true strictly for valid SemVer 2.0 `-beta.<numeric>` prereleases. */
 	public static function is_beta_prerelease( string $version ): bool {
-		return 1 === preg_match( self::BETA_PRERELEASE_PATTERN, $version );
+		$parsed = self::parse_semver( $version );
+
+		return null !== $parsed && $parsed['is_beta'];
 	}
 
 	/**
 	 * Evaluate Layer 1 compatibility and beta-only allowlist invariants.
 	 *
-	 * @param array<string, int>                                                                            $core_apis Core API constants map.
-	 * @param list<array<string, mixed>>                                                                    $declarations Listed extension declarations.
-	 * @param list<array{id: string, api_constant: string, expected_pinned_version: int, tracking_issue: string}> $allowlist Parsed allowlist entries.
+	 * @param array<string, int>                                                                                $core_apis    Core API constants map.
+	 * @param list<array<string, mixed>>                                                                        $declarations Listed extension declarations.
+	 * @param list<array{id: string, api_constant: string, expected_pinned_version: int, tracking_issue: string}> $allowlist  Parsed allowlist entries.
 	 * @return array{errors: list<string>, allowlisted_ids: array<string, list<string>>}
 	 */
 	public static function evaluate_layer_one(
@@ -144,7 +178,8 @@ final class ListedExtensionVerifier {
 		$errors          = array();
 		$allowlisted_ids = array();
 
-		if ( 1 !== preg_match( self::SEMVER_PATTERN, $core_version ) ) {
+		$parsed_core_version = self::parse_semver( $core_version );
+		if ( null === $parsed_core_version ) {
 			$errors[] = "Core Version header is missing or malformed: '{$core_version}'.";
 		}
 		if ( array() === $core_apis ) {
@@ -154,7 +189,8 @@ final class ListedExtensionVerifier {
 			$errors[] = 'Booster::extension_declarations(false) returned no extensions.';
 		}
 
-		$is_beta = self::is_beta_prerelease( $core_version );
+		// Beta allowlist admission requires strict SemVer validation to succeed first.
+		$is_beta = null !== $parsed_core_version && $parsed_core_version['is_beta'];
 		if ( ! $is_beta && array() !== $allowlist ) {
 			$count    = count( $allowlist );
 			$errors[] = "Temporary listed-extension compatibility allowlist must be empty for non-beta Core version {$core_version} (found {$count} entry/entries).";
@@ -192,7 +228,7 @@ final class ListedExtensionVerifier {
 			$declared_apis_by_id[ $id ] = $validated_apis;
 		}
 
-		/** @var array<string, array<string, array{expected_pinned_version: int, tracking_issue: string}>> $allowlist_index */
+		/** @var array<string, array<string, int>> $allowlist_index */
 		$allowlist_index = array();
 		foreach ( $allowlist as $entry ) {
 			$id       = $entry['id'];
@@ -204,10 +240,7 @@ final class ListedExtensionVerifier {
 				$errors[] = "Duplicate allowlist entry for {$id} / {$constant}.";
 				continue;
 			}
-			$allowlist_index[ $id ][ $constant ] = array(
-				'expected_pinned_version' => $expected,
-				'tracking_issue'          => $issue,
-			);
+			$allowlist_index[ $id ][ $constant ] = $expected;
 
 			if ( ! isset( $declared_apis_by_id[ $id ] ) ) {
 				$errors[] = "Stale allowlist entry: extension {$id} is not listed in Booster::extension_declarations().";
@@ -232,7 +265,6 @@ final class ListedExtensionVerifier {
 				$errors[] = "Stale allowlist entry: {$id} {$constant} is pinned at {$declared_version}, not expected_pinned_version={$expected}.";
 				continue;
 			}
-
 			if ( $is_beta ) {
 				$allowlisted_ids[ $id ][] = "{$constant}={$declared_version} vs Core {$live_version} ({$issue})";
 			}
@@ -248,8 +280,7 @@ final class ListedExtensionVerifier {
 				if ( $declared_version === $live_version ) {
 					continue;
 				}
-				$entry = $allowlist_index[ $id ][ $constant ] ?? null;
-				if ( $is_beta && null !== $entry && $entry['expected_pinned_version'] === $declared_version ) {
+				if ( $is_beta && ( $allowlist_index[ $id ][ $constant ] ?? null ) === $declared_version ) {
 					continue;
 				}
 				$errors[] = "Listed extension {$id} pins {$constant}={$declared_version}, but Core provides {$live_version}.";
@@ -263,540 +294,47 @@ final class ListedExtensionVerifier {
 	}
 
 	/**
-	 * Verify a single listed extension's release ZIP bytes, headers, floors, and API checks.
+	 * Classify whether a failed HTTPS download attempt is transient and eligible for retry.
 	 *
-	 * @param array<string, mixed>       $extension Listed extension declaration.
-	 * @param array<string, int>         $core_apis Core live API constants.
-	 * @param array<string, string>|null $fixture_map Optional offline map (id or asset_url => local ZIP path).
-	 * @return list<string>
+	 * Retries only transport errors, HTTP 429, and HTTP 5xx responses; never retries
+	 * byte-limit aborts or deterministic client errors (e.g. 403/404).
 	 */
-	private static function verify_extension_archive(
-		array $extension,
-		array $core_apis,
-		string $core_php_floor,
-		string $core_wp_floor,
-		?array $fixture_map
-	): array {
-		$id                   = is_string( $extension['id'] ?? null ) ? $extension['id'] : '<unknown>';
-		$asset_url            = $extension['asset_url'] ?? null;
-		$expected_sha256      = $extension['asset_sha256'] ?? null;
-		$plugin_basename      = $extension['plugin'] ?? null;
-		$release_version      = $extension['release_version'] ?? null;
-		$canonical_update_uri = $extension['canonical_update_uri'] ?? null;
-		$required_apis        = $extension['required_apis'] ?? null;
-
-		$errors       = array();
-		$plugin_parts = array();
-		if ( ! is_string( $asset_url ) || ! self::is_valid_https_url( $asset_url ) ) {
-			$errors[] = "Extension {$id} has a non-HTTPS or malformed asset_url.";
-		}
-		if ( ! is_string( $expected_sha256 ) || 1 !== preg_match( self::SHA256_PATTERN, $expected_sha256 ) ) {
-			$errors[] = "Extension {$id} has a malformed asset_sha256.";
-		}
-		if ( ! is_string( $plugin_basename ) || 1 !== preg_match( self::PLUGIN_BASENAME_PATTERN, $plugin_basename, $plugin_parts ) ) {
-			$errors[] = "Extension {$id} has a malformed plugin basename.";
-		}
-		if ( ! is_string( $release_version ) || 1 !== preg_match( self::SEMVER_PATTERN, $release_version ) ) {
-			$errors[] = "Extension {$id} has a malformed release_version.";
-		}
-		if ( null !== $canonical_update_uri && ( ! is_string( $canonical_update_uri ) || ! self::is_valid_https_url( $canonical_update_uri ) ) ) {
-			$errors[] = "Extension {$id} has a malformed canonical_update_uri.";
-		}
-		if ( ! is_array( $required_apis ) || array() === $required_apis ) {
-			$errors[] = "Extension {$id} has an empty required_apis declaration.";
-		}
-		if ( array() !== $errors || ! isset( $plugin_parts[1] ) ) {
-			return $errors;
+	public static function is_retryable_download_failure( bool $exec_ok, int $status, bool $exceeded_byte_limit ): bool {
+		if ( $exceeded_byte_limit ) {
+			return false;
 		}
 
-		/** @var string $asset_url */
-		/** @var string $expected_sha256 */
-		/** @var string $plugin_basename */
-		/** @var string $release_version */
-		/** @var array<string, int> $declared_apis */
-		$declared_apis = $required_apis;
-		$plugin_dir    = $plugin_parts[1];
-
-		$temp_zip_path = null;
-		try {
-			if ( null !== $fixture_map ) {
-				$zip_path = $fixture_map[ $id ] ?? $fixture_map[ $asset_url ] ?? null;
-				if ( ! is_string( $zip_path ) || '' === $zip_path || ! is_file( $zip_path ) ) {
-					return array( "Extension {$id} has no readable ZIP fixture in --fixture-map." );
-				}
-			} else {
-				$temp_zip_path = self::download_https_archive( $id, $asset_url );
-				$zip_path      = $temp_zip_path;
-			}
-
-			$actual_sha256 = hash_file( 'sha256', $zip_path );
-			if ( ! is_string( $actual_sha256 ) || ! hash_equals( $expected_sha256, $actual_sha256 ) ) {
-				$reported = is_string( $actual_sha256 ) ? $actual_sha256 : '<unreadable>';
-				return array( "Extension {$id} SHA-256 mismatch: expected {$expected_sha256}, got {$reported}." );
-			}
-
-			return self::inspect_zip_contents(
-				$id,
-				$zip_path,
-				$plugin_dir,
-				$plugin_basename,
-				$release_version,
-				is_string( $canonical_update_uri ) ? $canonical_update_uri : null,
-				$declared_apis,
-				$core_apis,
-				$core_php_floor,
-				$core_wp_floor
-			);
-		} finally {
-			if ( null !== $temp_zip_path && file_exists( $temp_zip_path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove temporary downloaded extension archive in standalone CLI verifier.
-				unlink( $temp_zip_path );
-			}
-		}
+		return ! $exec_ok || 429 === $status || ( $status >= 500 && $status <= 599 );
 	}
 
 	/**
-	 * Inspect a verified ZIP archive's plugin headers, composer manifest (if shipped), and PHP API guards.
+	 * Evaluate whether a normalized `X.Y.Z` version satisfies a strict Composer version constraint.
 	 *
-	 * @param array<string, int> $declared_apis Expected API map from Booster::extension_declarations().
-	 * @param array<string, int> $core_apis     Live Core API map.
-	 * @return list<string>
+	 * @throws RuntimeException When the version or constraint syntax is invalid or unsupported.
 	 */
-	private static function inspect_zip_contents(
-		string $id,
-		string $zip_path,
-		string $plugin_dir,
-		string $plugin_basename,
-		string $release_version,
-		?string $canonical_update_uri,
-		array $declared_apis,
-		array $core_apis,
-		string $core_php_floor,
-		string $core_wp_floor
-	): array {
-		$zip    = new ZipArchive();
-		$opened = $zip->open( $zip_path );
-		if ( true !== $opened ) {
-			return array( "Extension {$id} archive could not be opened as a valid ZIP (ZipArchive error {$opened})." );
+	public static function satisfies_composer_version_constraint( string $version, string $constraint ): bool {
+		$normalized_version = self::normalize_floor_version( $version, 'Target PHP' );
+		$trimmed            = trim( $constraint );
+		if ( '' === $trimmed ) {
+			throw new RuntimeException( 'Composer version constraint must be non-empty.' );
 		}
 
-		$errors = array();
-		try {
-			$plugin_file_bytes = $zip->getFromName( $plugin_basename );
-			if ( ! is_string( $plugin_file_bytes ) ) {
-				$errors[] = "Extension {$id} ZIP is missing main plugin file {$plugin_basename}.";
-			} else {
-				$headers        = self::parse_plugin_headers( $plugin_file_bytes );
-				$header_version = $headers['Version'] ?? '';
-				if ( $release_version !== $header_version ) {
-					$errors[] = "Extension {$id} plugin Version header '{$header_version}' does not match release_version '{$release_version}'.";
-				}
-				if ( null !== $canonical_update_uri ) {
-					$header_update_uri = $headers['Update URI'] ?? '';
-					if ( $canonical_update_uri !== $header_update_uri ) {
-						$errors[] = "Extension {$id} plugin Update URI header '{$header_update_uri}' does not match canonical_update_uri '{$canonical_update_uri}'.";
-					}
-				}
-				if ( isset( $headers['Requires PHP'] ) && '' !== $headers['Requires PHP'] ) {
-					$errors = array_merge(
-						$errors,
-						self::check_floor_compatibility( $id, 'plugin header Requires PHP', $headers['Requires PHP'], $core_php_floor )
-					);
-				}
-				if ( isset( $headers['Requires at least'] ) && '' !== $headers['Requires at least'] ) {
-					$errors = array_merge(
-						$errors,
-						self::check_floor_compatibility( $id, 'plugin header Requires at least', $headers['Requires at least'], $core_wp_floor )
-					);
-				}
+		$or_branches = preg_split( '/\s*\|\|?\s*/', $trimmed );
+		if ( ! is_array( $or_branches ) || array() === $or_branches ) {
+			throw new RuntimeException( "Malformed Composer version constraint: '{$constraint}'." );
+		}
+
+		foreach ( $or_branches as $branch ) {
+			$branch = trim( $branch );
+			if ( '' === $branch ) {
+				throw new RuntimeException( "Malformed Composer version constraint (empty OR branch): '{$constraint}'." );
 			}
-
-			$verified_api_sources = 0;
-
-			$composer_entry = $plugin_dir . '/composer.json';
-			$composer_bytes = $zip->getFromName( $composer_entry );
-			if ( is_string( $composer_bytes ) ) {
-				$manifest_result = self::extract_composer_manifest_requirements( $id, $plugin_basename, $composer_bytes, $core_php_floor, $core_wp_floor );
-				$errors          = array_merge( $errors, $manifest_result['errors'] );
-				if ( null !== $manifest_result['required_apis'] ) {
-					++$verified_api_sources;
-					$errors = array_merge(
-						$errors,
-						self::compare_api_maps( $id, 'composer.json', $manifest_result['required_apis'], $declared_apis, $core_apis )
-					);
-				}
-			}
-
-			$php_result = self::extract_zip_php_api_requirements( $id, $zip, $plugin_dir );
-			$errors     = array_merge( $errors, $php_result['errors'] );
-			if ( array() !== $php_result['required_apis'] ) {
-				++$verified_api_sources;
-				$errors = array_merge(
-					$errors,
-					self::compare_api_maps( $id, 'shipped PHP source', $php_result['required_apis'], $declared_apis, $core_apis )
-				);
-			}
-
-			if ( 0 === $verified_api_sources ) {
-				$errors[] = "Extension {$id} ZIP declares no verifiable Booster API requirements (neither {$composer_entry} extra.ran-booster-extension.booster-apis.required nor PHP RAN_BOOSTER_*_API_VERSION checks).";
-			}
-		} finally {
-			$zip->close();
-		}
-
-		return $errors;
-	}
-
-	/**
-	 * Parse `composer.json` shipped inside an extension ZIP when present.
-	 *
-	 * @return array{required_apis: array<string, int>|null, errors: list<string>}
-	 */
-	private static function extract_composer_manifest_requirements(
-		string $id,
-		string $plugin_basename,
-		string $composer_bytes,
-		string $core_php_floor,
-		string $core_wp_floor
-	): array {
-		try {
-			$document = json_decode( $composer_bytes, true, 512, JSON_THROW_ON_ERROR );
-		} catch ( JsonException $exception ) {
-			return array(
-				'required_apis' => null,
-				'errors'        => array( "Extension {$id} shipped composer.json is invalid JSON: {$exception->getMessage()}." ),
-			);
-		}
-		if ( ! is_array( $document ) ) {
-			return array(
-				'required_apis' => null,
-				'errors'        => array( "Extension {$id} shipped composer.json must decode to an object." ),
-			);
-		}
-
-		$extra = $document['extra']['ran-booster-extension'] ?? null;
-		if ( ! is_array( $extra ) ) {
-			return array(
-				'required_apis' => null,
-				'errors'        => array( "Extension {$id} shipped composer.json is missing extra.ran-booster-extension metadata." ),
-			);
-		}
-
-		$errors = array();
-		if ( isset( $extra['id'] ) && $id !== $extra['id'] ) {
-			$errors[] = "Extension {$id} composer.json extra.ran-booster-extension.id does not match '{$id}'.";
-		}
-		if ( isset( $extra['plugin-basename'] ) && $plugin_basename !== $extra['plugin-basename'] ) {
-			$errors[] = "Extension {$id} composer.json extra.ran-booster-extension.plugin-basename does not match '{$plugin_basename}'.";
-		}
-		if ( isset( $extra['requires-php'] ) && is_string( $extra['requires-php'] ) ) {
-			$errors = array_merge( $errors, self::check_floor_compatibility( $id, 'composer.json requires-php', $extra['requires-php'], $core_php_floor ) );
-		}
-		if ( isset( $extra['requires-wordpress'] ) && is_string( $extra['requires-wordpress'] ) ) {
-			$errors = array_merge( $errors, self::check_floor_compatibility( $id, 'composer.json requires-wordpress', $extra['requires-wordpress'], $core_wp_floor ) );
-		}
-
-		$raw_required = $extra['booster-apis']['required'] ?? null;
-		if ( ! is_array( $raw_required ) || array() === $raw_required ) {
-			$errors[] = "Extension {$id} composer.json is missing a non-empty extra.ran-booster-extension.booster-apis.required map.";
-			return array(
-				'required_apis' => null,
-				'errors'        => $errors,
-			);
-		}
-
-		$required_apis = array();
-		foreach ( $raw_required as $key => $version ) {
-			if ( ! is_string( $key ) || '' === $key ) {
-				$errors[] = "Extension {$id} composer.json booster-apis.required contains a non-string key.";
-				continue;
-			}
-			if ( ! is_int( $version ) || $version <= 0 ) {
-				$errors[] = "Extension {$id} composer.json booster-apis.required.{$key} must be a positive integer.";
-				continue;
-			}
-			if ( 1 === preg_match( self::API_CONSTANT_PATTERN, $key ) ) {
-				$constant_name = $key;
-			} elseif ( 1 === preg_match( '/\A[a-z][a-z0-9-]*\z/D', $key ) ) {
-				$constant_name = 'RAN_BOOSTER_' . strtoupper( str_replace( '-', '_', $key ) ) . '_API_VERSION';
-			} else {
-				$errors[] = "Extension {$id} composer.json booster-apis.required key '{$key}' cannot be mapped to a Core API constant.";
-				continue;
-			}
-			$required_apis[ $constant_name ] = $version;
-		}
-
-		return array(
-			'required_apis' => $required_apis,
-			'errors'        => $errors,
-		);
-	}
-
-	/**
-	 * Scan shipped PHP files inside the ZIP for exact RAN_BOOSTER_*_API_VERSION checks.
-	 *
-	 * Supports direct integer comparisons (`15 === RAN_BOOSTER_PROVIDER_API_VERSION`) and
-	 * class-constant comparisons (`self::REQUIRED_PORTABILITY_API_VERSION !== constant( 'RAN_BOOSTER_PORTABILITY_API_VERSION' )`).
-	 *
-	 * @return array{required_apis: array<string, int>, errors: list<string>}
-	 */
-	private static function extract_zip_php_api_requirements( string $id, ZipArchive $zip, string $plugin_dir ): array {
-		$prefix        = $plugin_dir . '/';
-		$required_apis = array();
-		$errors        = array();
-
-		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ZipArchive::$numFiles is a native PHP extension property.
-		$entry_count = $zip->numFiles;
-		for ( $i = 0; $i < $entry_count; $i++ ) {
-			$name = $zip->getNameIndex( $i );
-			if ( ! is_string( $name ) || ! str_starts_with( $name, $prefix ) || ! str_ends_with( $name, '.php' ) ) {
-				continue;
-			}
-			$source = $zip->getFromIndex( $i );
-			if ( ! is_string( $source ) || ! str_contains( $source, 'RAN_BOOSTER_' ) || ! str_contains( $source, '_API_VERSION' ) ) {
-				continue;
-			}
-
-			$file_checks = self::extract_php_source_api_checks( $source );
-			foreach ( $file_checks['conflicts'] as $conflict ) {
-				$errors[] = "Extension {$id} ({$name}): {$conflict}";
-			}
-			foreach ( $file_checks['apis'] as $constant_name => $version ) {
-				if ( isset( $required_apis[ $constant_name ] ) && $required_apis[ $constant_name ] !== $version ) {
-					$errors[] = "Extension {$id} ({$name}) checks conflicting versions for {$constant_name}: {$required_apis[ $constant_name ]} vs {$version}.";
-					continue;
-				}
-				$required_apis[ $constant_name ] = $version;
+			if ( self::satisfies_composer_and_branch( $normalized_version, $branch, $constraint ) ) {
+				return true;
 			}
 		}
 
-		return array(
-			'required_apis' => $required_apis,
-			'errors'        => $errors,
-		);
-	}
-
-	/**
-	 * Extract `RAN_BOOSTER_*_API_VERSION` integer comparisons from a single PHP file's tokens.
-	 *
-	 * @return array{apis: array<string, int>, conflicts: list<string>}
-	 */
-	private static function extract_php_source_api_checks( string $source ): array {
-		$tokens    = self::significant_tokens( $source );
-		$count     = count( $tokens );
-		$constants = array();
-		$ambiguous = array();
-
-		for ( $i = 0; $i < $count; $i++ ) {
-			if ( T_CONST !== $tokens[ $i ]['id'] ) {
-				continue;
-			}
-			$cursor = $i + 1;
-			// Skip optional PHP 8.3 typed class constant type hint (e.g. `const int FOO = 5`).
-			if ( isset( $tokens[ $cursor + 1 ] ) && T_STRING === $tokens[ $cursor ]['id'] && T_STRING === $tokens[ $cursor + 1 ]['id'] ) {
-				++$cursor;
-			}
-			if (
-				! isset( $tokens[ $cursor + 2 ] )
-				|| T_STRING !== $tokens[ $cursor ]['id']
-				|| '=' !== $tokens[ $cursor + 1 ]['text']
-				|| T_LNUMBER !== $tokens[ $cursor + 2 ]['id']
-			) {
-				continue;
-			}
-			$const_name = $tokens[ $cursor ]['text'];
-			$value      = (int) $tokens[ $cursor + 2 ]['text'];
-			if ( $value <= 0 ) {
-				continue;
-			}
-			if ( isset( $constants[ $const_name ] ) && $constants[ $const_name ] !== $value ) {
-				$ambiguous[ $const_name ] = true;
-				unset( $constants[ $const_name ] );
-			} elseif ( ! isset( $ambiguous[ $const_name ] ) ) {
-				$constants[ $const_name ] = $value;
-			}
-		}
-
-		$apis        = array();
-		$conflicts   = array();
-		$comparators = array( T_IS_IDENTICAL, T_IS_NOT_IDENTICAL, T_IS_EQUAL, T_IS_NOT_EQUAL );
-
-		for ( $i = 0; $i < $count; $i++ ) {
-			if ( ! in_array( $tokens[ $i ]['id'], $comparators, true ) ) {
-				continue;
-			}
-			$lhs_const = self::match_api_constant_before( $tokens, $i );
-			$rhs_int   = self::match_int_after( $tokens, $i, $constants );
-			if ( null !== $lhs_const && null !== $rhs_int ) {
-				self::record_api_check( $apis, $conflicts, $lhs_const, $rhs_int );
-				continue;
-			}
-
-			$lhs_int   = self::match_int_before( $tokens, $i, $constants );
-			$rhs_const = self::match_api_constant_after( $tokens, $i );
-			if ( null !== $lhs_int && null !== $rhs_const ) {
-				self::record_api_check( $apis, $conflicts, $rhs_const, $lhs_int );
-			}
-		}
-
-		return array(
-			'apis'      => $apis,
-			'conflicts' => $conflicts,
-		);
-	}
-
-	/**
-	 * Record a discovered API version check, capturing any contradiction.
-	 *
-	 * @param array<string, int> $apis      Accumulated API map.
-	 * @param list<string>       $conflicts Accumulated conflict messages.
-	 */
-	private static function record_api_check( array &$apis, array &$conflicts, string $constant_name, int $version ): void {
-		if ( isset( $apis[ $constant_name ] ) && $apis[ $constant_name ] !== $version ) {
-			$conflicts[] = "conflicting checks for {$constant_name} ({$apis[ $constant_name ]} vs {$version}).";
-			return;
-		}
-		$apis[ $constant_name ] = $version;
-	}
-
-	/**
-	 * Compare a verified artifact API map against both Booster::extension_declarations() and live Core APIs.
-	 *
-	 * @param array<string, int> $actual_apis   APIs extracted from the artifact.
-	 * @param array<string, int> $declared_apis APIs declared in Booster::extension_declarations().
-	 * @param array<string, int> $core_apis     Live Core APIs from ran-booster.php.
-	 * @return list<string>
-	 */
-	private static function compare_api_maps(
-		string $id,
-		string $source_label,
-		array $actual_apis,
-		array $declared_apis,
-		array $core_apis
-	): array {
-		ksort( $actual_apis );
-		ksort( $declared_apis );
-
-		$errors = array();
-		foreach ( $declared_apis as $constant => $declared_version ) {
-			if ( ! array_key_exists( $constant, $actual_apis ) ) {
-				$errors[] = "Extension {$id} {$source_label} does not require declared API {$constant}={$declared_version}.";
-				continue;
-			}
-			if ( $actual_apis[ $constant ] !== $declared_version ) {
-				$errors[] = "Extension {$id} {$source_label} requires {$constant}={$actual_apis[ $constant ]}, but Booster::extension_declarations() claims {$declared_version}.";
-			}
-		}
-		foreach ( $actual_apis as $constant => $actual_version ) {
-			if ( ! array_key_exists( $constant, $declared_apis ) ) {
-				$errors[] = "Extension {$id} {$source_label} requires undeclared API {$constant}={$actual_version} missing from Booster::extension_declarations().";
-			}
-			if ( ! array_key_exists( $constant, $core_apis ) ) {
-				$errors[] = "Extension {$id} {$source_label} requires undefined Core API {$constant}={$actual_version}.";
-			} elseif ( $core_apis[ $constant ] !== $actual_version ) {
-				$errors[] = "Extension {$id} {$source_label} requires {$constant}={$actual_version}, but Core provides {$core_apis[ $constant ]}.";
-			}
-		}
-
-		return $errors;
-	}
-
-	/**
-	 * Validate that an extension's PHP or WordPress floor does not exceed Core's floor.
-	 *
-	 * @return list<string>
-	 */
-	private static function check_floor_compatibility(
-		string $id,
-		string $label,
-		string $raw_version,
-		string $core_floor
-	): array {
-		try {
-			$normalized = self::normalize_floor_version( $raw_version, "{$id} {$label}" );
-		} catch ( RuntimeException $exception ) {
-			return array( $exception->getMessage() );
-		}
-		if ( version_compare( $normalized, $core_floor, '>' ) ) {
-			return array( "Extension {$id} {$label} ({$raw_version}) exceeds Booster Core floor ({$core_floor})." );
-		}
-
-		return array();
-	}
-
-	/**
-	 * Download an HTTPS archive into a temporary file, enforcing HTTPS-only redirects and HTTP 200.
-	 *
-	 * @throws RuntimeException When curl fails, returns non-200, or produces an empty archive.
-	 */
-	private static function download_https_archive( string $id, string $url ): string {
-		if ( ! function_exists( 'curl_init' ) ) {
-			throw new RuntimeException( 'PHP cURL extension is required to fetch listed extension release archives.' );
-		}
-
-		$temp_path = tempnam( sys_get_temp_dir(), 'ran-booster-ext-' );
-		if ( false === $temp_path ) {
-			throw new RuntimeException( "Could not create a temporary file for extension {$id}." );
-		}
-
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Stream HTTPS download directly to a private temp file in standalone CLI verifier.
-		$handle = fopen( $temp_path, 'wb' );
-		if ( false === $handle ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up unused temporary file path.
-			unlink( $temp_path );
-			throw new RuntimeException( "Could not open temporary file for extension {$id}." );
-		}
-
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_init -- Standalone CLI verifier runs outside WordPress HTTP API.
-		$ch = curl_init( $url );
-		if ( false === $ch ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close temp handle on init failure.
-			fclose( $handle );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up unused temporary file path.
-			unlink( $temp_path );
-			throw new RuntimeException( "Could not initialize cURL for extension {$id}." );
-		}
-
-		try {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt_array -- Standalone CLI verifier enforces HTTPS-only download options directly.
-			curl_setopt_array(
-				$ch,
-				array(
-					CURLOPT_FILE            => $handle,
-					CURLOPT_FOLLOWLOCATION  => true,
-					CURLOPT_MAXREDIRS       => 5,
-					CURLOPT_PROTOCOLS       => CURLPROTO_HTTPS,
-					CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS,
-					CURLOPT_CONNECTTIMEOUT  => 15,
-					CURLOPT_TIMEOUT         => 120,
-					CURLOPT_SSL_VERIFYPEER  => true,
-					CURLOPT_SSL_VERIFYHOST  => 2,
-					CURLOPT_USERAGENT       => 'ran-booster-listed-extension-verifier',
-				)
-			);
-
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_exec -- Standalone CLI verifier fetches public release archive.
-			$ok = curl_exec( $ch );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_getinfo -- Read exact HTTP status code for fail-closed verification.
-			$status = (int) curl_getinfo( $ch, CURLINFO_RESPONSE_CODE );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_error -- Capture transport error message without printing credentials.
-			$curl_error = curl_error( $ch );
-		} finally {
-			unset( $ch );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Flush and close temp archive before hashing.
-			fclose( $handle );
-		}
-
-		if ( true !== $ok || 200 !== $status || ! is_file( $temp_path ) || 0 === filesize( $temp_path ) ) {
-			if ( file_exists( $temp_path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove failed download artifact.
-				unlink( $temp_path );
-			}
-			$detail = '' !== $curl_error ? " ({$curl_error})" : '';
-			throw new RuntimeException( "Extension {$id} archive download failed from {$url} with HTTP {$status}{$detail}." );
-		}
-
-		return $temp_path;
+		return false;
 	}
 
 	/**
@@ -813,8 +351,7 @@ final class ListedExtensionVerifier {
 
 		for ( $i = 0; $i < $count; $i++ ) {
 			if (
-				T_STRING !== $tokens[ $i ]['id']
-				|| 'define' !== strtolower( $tokens[ $i ]['text'] )
+				! self::is_global_function_token( $tokens[ $i ], 'define' )
 				|| ! isset( $tokens[ $i + 4 ] )
 				|| '(' !== $tokens[ $i + 1 ]['text']
 				|| T_CONSTANT_ENCAPSED_STRING !== $tokens[ $i + 2 ]['id']
@@ -832,15 +369,14 @@ final class ListedExtensionVerifier {
 				$value = (int) $tokens[ $val_index ]['text'];
 			} elseif (
 				isset( $tokens[ $val_index + 3 ] )
-				&& in_array( $tokens[ $val_index ]['id'], array( T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED ), true )
+				&& self::is_class_name_token( $tokens[ $val_index ] )
 				&& T_DOUBLE_COLON === $tokens[ $val_index + 1 ]['id']
 				&& T_STRING === $tokens[ $val_index + 2 ]['id']
 				&& ')' === $tokens[ $val_index + 3 ]['text']
 			) {
 				$class_ref   = $tokens[ $val_index ]['text'];
-				$const_ref   = $tokens[ $val_index + 2 ]['text'];
 				$fqcn        = str_starts_with( $class_ref, '\\' ) ? ltrim( $class_ref, '\\' ) : ( $imports[ $class_ref ] ?? $class_ref );
-				$symbol_name = $fqcn . '::' . $const_ref;
+				$symbol_name = $fqcn . '::' . $tokens[ $val_index + 2 ]['text'];
 				if ( ! defined( $symbol_name ) ) {
 					throw new RuntimeException( "Core API constant {$constant_name} references undefined class constant {$symbol_name}." );
 				}
@@ -866,21 +402,12 @@ final class ListedExtensionVerifier {
 	}
 
 	/**
-	 * Parse standard WordPress plugin headers from the first 8 KiB of a plugin file.
+	 * Parse standard WordPress plugin headers via Booster's shared WordPressHeaders parser.
 	 *
-	 * @return array<string, string>
+	 * @return array<string, non-empty-list<string>>
 	 */
 	public static function parse_plugin_headers( string $file_contents ): array {
-		$head    = str_replace( "\r", "\n", substr( $file_contents, 0, 8192 ) );
-		$headers = array();
-		foreach ( array( 'Version', 'Requires at least', 'Requires PHP', 'Update URI', 'Requires Plugins' ) as $header_name ) {
-			if ( 1 === preg_match( '/^[ \t\/*#@]*' . preg_quote( $header_name, '/' ) . ':(.*)$/mi', $head, $match ) ) {
-				$cleaned                 = preg_replace( '/\s*(?:\*\/|\?>).*/', '', $match[1] );
-				$headers[ $header_name ] = trim( is_string( $cleaned ) ? $cleaned : '' );
-			}
-		}
-
-		return $headers;
+		return WordPressHeaders::parse( $file_contents, self::PLUGIN_HEADER_LABELS );
 	}
 
 	/**
@@ -924,14 +451,10 @@ final class ListedExtensionVerifier {
 			$expected_pinned_version = $raw_entry['expected_pinned_version'];
 			$tracking_issue          = $raw_entry['tracking_issue'];
 			if (
-				! is_string( $id )
-				|| 1 !== preg_match( self::EXTENSION_ID_PATTERN, $id )
-				|| ! is_string( $api_constant )
-				|| 1 !== preg_match( self::API_CONSTANT_PATTERN, $api_constant )
-				|| ! is_int( $expected_pinned_version )
-				|| $expected_pinned_version <= 0
-				|| ! is_string( $tracking_issue )
-				|| 1 !== preg_match( self::TRACKING_ISSUE_PATTERN, $tracking_issue )
+				! is_string( $id ) || 1 !== preg_match( self::EXTENSION_ID_PATTERN, $id )
+				|| ! is_string( $api_constant ) || 1 !== preg_match( self::API_CONSTANT_PATTERN, $api_constant )
+				|| ! is_int( $expected_pinned_version ) || $expected_pinned_version <= 0
+				|| ! is_string( $tracking_issue ) || 1 !== preg_match( self::TRACKING_ISSUE_PATTERN, $tracking_issue )
 			) {
 				throw new RuntimeException( "Allowlist entry at index {$index} contains invalid field values." );
 			}
@@ -947,17 +470,1199 @@ final class ListedExtensionVerifier {
 	}
 
 	/**
-	 * Parse CLI arguments into an explicit options structure.
+	 * @param array<string, mixed>       $extension   Listed extension declaration.
+	 * @param array<string, int>         $core_apis   Core live API constants.
+	 * @param array<string, string>|null $fixture_map Optional offline map (id or asset_url => local ZIP path).
+	 * @return list<string>
+	 */
+	private static function verify_extension_archive(
+		array $extension,
+		array $core_apis,
+		string $core_php_floor,
+		string $core_wp_floor,
+		int $maximum_bytes,
+		?array $fixture_map
+	): array {
+		$id                   = is_string( $extension['id'] ?? null ) ? $extension['id'] : '<unknown>';
+		$asset_url            = $extension['asset_url'] ?? null;
+		$expected_sha256      = $extension['asset_sha256'] ?? null;
+		$plugin_basename      = $extension['plugin'] ?? null;
+		$release_version      = $extension['release_version'] ?? null;
+		$canonical_update_uri = $extension['canonical_update_uri'] ?? null;
+		$required_apis        = $extension['required_apis'] ?? null;
+
+		$errors       = array();
+		$plugin_parts = array();
+		if ( ! is_string( $asset_url ) || ! self::is_valid_https_url( $asset_url ) ) {
+			$errors[] = "Extension {$id} has a non-HTTPS or malformed asset_url.";
+		}
+		if ( ! is_string( $expected_sha256 ) || 1 !== preg_match( self::SHA256_PATTERN, $expected_sha256 ) ) {
+			$errors[] = "Extension {$id} has a malformed asset_sha256.";
+		}
+		if ( ! is_string( $plugin_basename ) || 1 !== preg_match( self::PLUGIN_BASENAME_PATTERN, $plugin_basename, $plugin_parts ) ) {
+			$errors[] = "Extension {$id} has a malformed plugin basename.";
+		}
+		if ( ! is_string( $release_version ) || null === self::parse_semver( $release_version ) ) {
+			$errors[] = "Extension {$id} has a malformed release_version.";
+		}
+		if ( null !== $canonical_update_uri && ( ! is_string( $canonical_update_uri ) || ! self::is_valid_https_url( $canonical_update_uri ) ) ) {
+			$errors[] = "Extension {$id} has a malformed canonical_update_uri.";
+		}
+		if ( ! is_array( $required_apis ) || array() === $required_apis ) {
+			$errors[] = "Extension {$id} has an empty required_apis declaration.";
+		}
+		if ( array() !== $errors || ! isset( $plugin_parts[1] ) ) {
+			return $errors;
+		}
+
+		/** @var string $asset_url */
+		/** @var string $expected_sha256 */
+		/** @var string $plugin_basename */
+		/** @var string $release_version */
+		/** @var array<string, int> $declared_apis */
+		$declared_apis = $required_apis;
+		$temp_zip_path = null;
+		try {
+			if ( null !== $fixture_map ) {
+				$zip_path = $fixture_map[ $id ] ?? $fixture_map[ $asset_url ] ?? null;
+				if ( ! is_string( $zip_path ) || '' === $zip_path || ! is_file( $zip_path ) ) {
+					return array( "Extension {$id} has no readable ZIP fixture in --fixture-map." );
+				}
+			} else {
+				$temp_zip_path = self::download_https_archive( $id, $asset_url, $maximum_bytes );
+				$zip_path      = $temp_zip_path;
+			}
+
+			$archive_size = filesize( $zip_path );
+			if ( false === $archive_size || $archive_size <= 0 || $archive_size > $maximum_bytes ) {
+				return array( "Extension {$id} archive size exceeds Booster's {$maximum_bytes}-byte limit or is empty." );
+			}
+
+			$actual_sha256 = hash_file( 'sha256', $zip_path );
+			if ( ! is_string( $actual_sha256 ) || ! hash_equals( $expected_sha256, $actual_sha256 ) ) {
+				$reported = is_string( $actual_sha256 ) ? $actual_sha256 : '<unreadable>';
+				return array( "Extension {$id} SHA-256 mismatch: expected {$expected_sha256}, got {$reported}." );
+			}
+
+			return self::inspect_zip_contents(
+				$id,
+				$zip_path,
+				$plugin_parts[1],
+				$plugin_basename,
+				$release_version,
+				is_string( $canonical_update_uri ) ? $canonical_update_uri : null,
+				$declared_apis,
+				$core_apis,
+				$core_php_floor,
+				$core_wp_floor,
+				$maximum_bytes
+			);
+		} finally {
+			if ( null !== $temp_zip_path && file_exists( $temp_zip_path ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove temporary downloaded extension archive in standalone CLI verifier.
+				unlink( $temp_zip_path );
+			}
+		}
+	}
+
+	/**
+	 * Validate a verified ZIP against Booster's ArchiveSafety policy, then check headers, floors, and APIs.
 	 *
-	 * @param list<string> $arguments CLI arguments after the script name.
-	 * @return array{
-	 *     allowlist_path: string,
-	 *     core_apis_json: string|null,
-	 *     core_version: string|null,
-	 *     declarations_json: string|null,
-	 *     fixture_map_path: string|null
-	 * }
-	 * @throws RuntimeException On unknown or incomplete options.
+	 * @param array<string, int> $declared_apis Expected API map from Booster::extension_declarations().
+	 * @param array<string, int> $core_apis     Live Core API map.
+	 * @return list<string>
+	 */
+	private static function inspect_zip_contents(
+		string $id,
+		string $zip_path,
+		string $plugin_dir,
+		string $plugin_basename,
+		string $release_version,
+		?string $canonical_update_uri,
+		array $declared_apis,
+		array $core_apis,
+		string $core_php_floor,
+		string $core_wp_floor,
+		int $maximum_bytes
+	): array {
+		$zip    = new ZipArchive();
+		$opened = $zip->open( $zip_path, ZipArchive::RDONLY );
+		if ( true !== $opened ) {
+			return array( "Extension {$id} archive could not be opened as a valid ZIP (ZipArchive error {$opened})." );
+		}
+
+		try {
+			$inventory = self::validate_and_read_zip_inventory( $id, $zip, $plugin_dir, $plugin_basename, $maximum_bytes );
+		} catch ( RuntimeException $exception ) {
+			return array( $exception->getMessage() );
+		} finally {
+			$zip->close();
+		}
+
+		$errors = null === $inventory['plugin_header_bytes']
+			? array( "Extension {$id} ZIP is missing main plugin file {$plugin_basename}." )
+			: self::validate_plugin_headers( $id, $inventory['plugin_header_bytes'], $release_version, $canonical_update_uri, $core_php_floor, $core_wp_floor );
+
+		$php_analysis = self::analyze_shipped_php_api_guards( $id, $plugin_basename, $inventory['php_files'] );
+		array_push( $errors, ...$php_analysis['errors'] );
+
+		if ( null !== $inventory['composer_bytes'] ) {
+			$manifest_result = self::extract_composer_manifest_requirements( $id, $plugin_basename, $inventory['composer_bytes'], $core_php_floor, $core_wp_floor );
+			array_push( $errors, ...$manifest_result['errors'] );
+			if ( null !== $manifest_result['required_apis'] ) {
+				array_push( $errors, ...self::compare_api_maps( $id, 'composer.json', $manifest_result['required_apis'], $declared_apis, $core_apis ) );
+			}
+			// Never let a disagreeing shipped PHP guard pass silently alongside composer.json.
+			if ( array() !== $php_analysis['all_apis'] ) {
+				array_push( $errors, ...self::verify_php_guards_agree( $id, $php_analysis['all_apis'], $declared_apis, $core_apis ) );
+			}
+		} elseif ( array() === $php_analysis['reachable_apis'] ) {
+			if ( array() !== $php_analysis['all_apis'] ) {
+				array_push( $errors, ...self::verify_php_guards_agree( $id, $php_analysis['all_apis'], $declared_apis, $core_apis ) );
+			}
+			$hint     = array() !== $php_analysis['all_apis'] ? ' (only uncalled/unreachable PHP checks were found)' : '';
+			$errors[] = "Extension {$id} ZIP declares no authoritative Booster API requirements{$hint}; ship composer.json extra.ran-booster-extension.booster-apis.required or bootstrap-reachable PHP RAN_BOOSTER_*_API_VERSION guards.";
+		} else {
+			array_push( $errors, ...self::compare_api_maps( $id, 'shipped PHP source', $php_analysis['reachable_apis'], $declared_apis, $core_apis ) );
+			$unreachable_apis = array_diff_key( $php_analysis['all_apis'], $php_analysis['reachable_apis'] );
+			if ( array() !== $unreachable_apis ) {
+				array_push( $errors, ...self::verify_php_guards_agree( $id, $unreachable_apis, $declared_apis, $core_apis ) );
+			}
+		}
+
+		return $errors;
+	}
+
+	/**
+	 * Enforce Booster's ExtensionInstaller ArchiveSafety policy while streaming bounded metadata entries.
+	 *
+	 * @return array{plugin_header_bytes: string|null, composer_bytes: string|null, php_files: array<string, string>}
+	 * @throws RuntimeException On any ArchiveSafety, stream, or metadata size-limit violation.
+	 */
+	private static function validate_and_read_zip_inventory(
+		string $id,
+		ZipArchive $zip,
+		string $plugin_dir,
+		string $plugin_basename,
+		int $maximum_bytes
+	): array {
+		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Native ZipArchive property.
+		$entry_count = $zip->numFiles;
+		if ( null !== ArchiveSafety::entry_count_failure( $entry_count ) ) {
+			throw new RuntimeException( "Extension {$id} archive violates entry count policy ({$entry_count} entries)." );
+		}
+
+		$prefix              = $plugin_dir . '/';
+		$composer_entry      = $prefix . 'composer.json';
+		$entries             = array();
+		$total_expanded      = 0;
+		$plugin_header_bytes = null;
+		$composer_bytes      = null;
+		$php_files           = array();
+
+		for ( $i = 0; $i < $entry_count; ++$i ) {
+			$name  = $zip->getNameIndex( $i );
+			$entry = is_string( $name ) ? ArchiveSafety::normalize_path( $name ) : null;
+			if ( null === $entry || ! str_starts_with( $name, $prefix ) ) {
+				$reason = is_string( $name ) ? ( ArchiveSafety::path_failure( $name ) ?? 'outside_plugin_root' ) : 'path_unreadable';
+				throw new RuntimeException( "Extension {$id} archive contains an unsafe or out-of-root entry ({$reason})." );
+			}
+			$entries[] = $entry;
+
+			$opsys      = 0;
+			$attributes = 0;
+			$type_issue = ! $zip->getExternalAttributesIndex( $i, $opsys, $attributes )
+				? 'entry_metadata_unavailable'
+				: ArchiveSafety::entry_type_reason( $opsys, $attributes, $entry['directory'] );
+			if ( null !== $type_issue ) {
+				throw new RuntimeException( "Extension {$id} archive contains a rejected entry type ({$type_issue}) at {$entry['path']}." );
+			}
+
+			$stat   = $zip->statIndex( $i );
+			$policy = is_array( $stat )
+				? ArchiveSafety::entry_policy_failure( $stat, $entry['directory'], $maximum_bytes - $total_expanded )
+				: 'entry_policy_metadata_invalid';
+			if ( ! is_array( $stat ) || ! is_int( $stat['size'] ?? null ) || null !== $policy ) {
+				throw new RuntimeException( "Extension {$id} archive violates entry size/compression policy ({$policy}) at {$entry['path']}." );
+			}
+
+			if ( $entry['directory'] ) {
+				continue;
+			}
+
+			$declared_size   = $stat['size'];
+			$total_expanded += $declared_size;
+			$is_plugin_file  = $entry['path'] === $plugin_basename;
+			$is_composer     = $entry['path'] === $composer_entry;
+			$is_php_file     = str_ends_with( $entry['path'], '.php' );
+
+			if ( ( $is_composer || $is_php_file ) && $declared_size > self::MAX_METADATA_ENTRY_BYTES ) {
+				throw new RuntimeException( "Extension {$id} archive entry {$entry['path']} expanded size ({$declared_size} bytes) exceeds metadata inspection limit (" . self::MAX_METADATA_ENTRY_BYTES . ' bytes).' );
+			}
+
+			$stream = $zip->getStreamIndex( $i );
+			if ( ! is_resource( $stream ) ) {
+				throw new RuntimeException( "Extension {$id} archive entry {$entry['path']} could not be streamed." );
+			}
+
+			$buffer        = '';
+			$header_buffer = '';
+			$capture_full  = $is_composer || $is_php_file;
+			try {
+				$read = 0;
+				while ( ! feof( $stream ) && $read <= $declared_size ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Stream ZIP entry in bounded chunks to enforce exact expanded size.
+					$chunk = fread( $stream, self::STREAM_CHUNK_BYTES );
+					if ( false === $chunk ) {
+						throw new RuntimeException( "Extension {$id} archive entry {$entry['path']} failed during stream read." );
+					}
+					$read += strlen( $chunk );
+					if ( $read > $declared_size ) {
+						break;
+					}
+					if ( $capture_full ) {
+						$buffer .= $chunk;
+					}
+					if ( $is_plugin_file && strlen( $header_buffer ) < WordPressHeaders::MAX_BYTES ) {
+						$header_buffer .= substr( $chunk, 0, WordPressHeaders::MAX_BYTES - strlen( $header_buffer ) );
+					}
+				}
+				if ( $read !== $declared_size ) {
+					throw new RuntimeException( "Extension {$id} archive entry {$entry['path']} actual expanded size does not match ZIP header ({$declared_size} bytes)." );
+				}
+			} finally {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close ZIP entry stream cleanly.
+				fclose( $stream );
+			}
+
+			if ( $is_plugin_file ) {
+				$plugin_header_bytes = $header_buffer;
+			}
+			if ( $is_composer ) {
+				$composer_bytes = $buffer;
+			}
+			if ( $is_php_file ) {
+				$php_files[ $entry['path'] ] = $buffer;
+			}
+		}
+
+		$collision = ArchiveSafety::collision_failure( $entries );
+		if ( null !== $collision ) {
+			throw new RuntimeException( "Extension {$id} archive contains colliding or duplicate entries ({$collision})." );
+		}
+
+		return array(
+			'plugin_header_bytes' => $plugin_header_bytes,
+			'composer_bytes'      => $composer_bytes,
+			'php_files'           => $php_files,
+		);
+	}
+
+	/**
+	 * @return list<string>
+	 */
+	private static function validate_plugin_headers(
+		string $id,
+		string $header_bytes,
+		string $release_version,
+		?string $canonical_update_uri,
+		string $core_php_floor,
+		string $core_wp_floor
+	): array {
+		$headers = self::parse_plugin_headers( $header_bytes );
+		$errors  = array();
+
+		$plugin_names = $headers['Plugin Name'] ?? array();
+		if ( 1 !== count( $plugin_names ) || '' === $plugin_names[0] ) {
+			$errors[] = "Extension {$id} plugin main file is missing a single non-empty Plugin Name header.";
+		}
+
+		$versions = $headers['Version'] ?? array();
+		if ( array( $release_version ) !== $versions ) {
+			$reported = $versions[0] ?? '';
+			$errors[] = "Extension {$id} plugin Version header '{$reported}' does not match release_version '{$release_version}'.";
+		}
+
+		if ( null !== $canonical_update_uri ) {
+			$update_uris = $headers['Update URI'] ?? array();
+			if ( array( $canonical_update_uri ) !== $update_uris ) {
+				$reported = $update_uris[0] ?? '';
+				$errors[] = "Extension {$id} plugin Update URI header '{$reported}' does not match canonical_update_uri '{$canonical_update_uri}'.";
+			}
+		}
+
+		$floor_headers = array(
+			'Requires PHP'      => $core_php_floor,
+			'Requires at least' => $core_wp_floor,
+		);
+		foreach ( $floor_headers as $header_name => $core_floor ) {
+			$values = $headers[ $header_name ] ?? array();
+			if ( 1 !== count( $values ) || '' === $values[0] ) {
+				$errors[] = "Extension {$id} plugin main file is missing a single non-empty {$header_name} header.";
+				continue;
+			}
+			array_push( $errors, ...self::check_floor_compatibility( $id, "plugin header {$header_name}", $values[0], $core_floor ) );
+		}
+
+		return $errors;
+	}
+
+	/**
+	 * @return array{required_apis: array<string, int>|null, errors: list<string>}
+	 */
+	private static function extract_composer_manifest_requirements(
+		string $id,
+		string $plugin_basename,
+		string $composer_bytes,
+		string $core_php_floor,
+		string $core_wp_floor
+	): array {
+		try {
+			$document = json_decode( $composer_bytes, true, 512, JSON_THROW_ON_ERROR );
+		} catch ( JsonException $exception ) {
+			return array(
+				'required_apis' => null,
+				'errors'        => array( "Extension {$id} shipped composer.json is invalid JSON: {$exception->getMessage()}." ),
+			);
+		}
+		if ( ! is_array( $document ) ) {
+			return array(
+				'required_apis' => null,
+				'errors'        => array( "Extension {$id} shipped composer.json must decode to an object." ),
+			);
+		}
+
+		$errors = array();
+		if ( array_key_exists( 'require', $document ) ) {
+			if ( ! is_array( $document['require'] ) ) {
+				$errors[] = "Extension {$id} composer.json require field must be a JSON object.";
+			} elseif ( array_key_exists( 'php', $document['require'] ) ) {
+				$php_constraint = $document['require']['php'];
+				if ( ! is_string( $php_constraint ) || '' === trim( $php_constraint ) ) {
+					$errors[] = "Extension {$id} composer.json require.php must be a non-empty version constraint string.";
+				} else {
+					try {
+						if ( ! self::satisfies_composer_version_constraint( $core_php_floor, $php_constraint ) ) {
+							$errors[] = "Extension {$id} composer.json require.php ({$php_constraint}) is not satisfied by Booster Core PHP floor ({$core_php_floor}).";
+						}
+					} catch ( RuntimeException $exception ) {
+						$errors[] = "Extension {$id} composer.json require.php is invalid: {$exception->getMessage()}";
+					}
+				}
+			}
+		}
+
+		$extra = $document['extra']['ran-booster-extension'] ?? null;
+		if ( ! is_array( $extra ) ) {
+			$errors[] = "Extension {$id} shipped composer.json is missing extra.ran-booster-extension metadata.";
+			return array(
+				'required_apis' => null,
+				'errors'        => $errors,
+			);
+		}
+
+		$identity_fields = array(
+			'id'              => $id,
+			'plugin-basename' => $plugin_basename,
+		);
+		foreach ( $identity_fields as $field => $expected_value ) {
+			if ( array_key_exists( $field, $extra ) && $expected_value !== $extra[ $field ] ) {
+				$errors[] = "Extension {$id} composer.json extra.ran-booster-extension.{$field} does not match '{$expected_value}'.";
+			}
+		}
+		$floor_fields = array(
+			'requires-php'       => $core_php_floor,
+			'requires-wordpress' => $core_wp_floor,
+		);
+		foreach ( $floor_fields as $field => $core_floor ) {
+			if ( ! array_key_exists( $field, $extra ) ) {
+				continue;
+			}
+			if ( ! is_string( $extra[ $field ] ) ) {
+				$errors[] = "Extension {$id} composer.json extra.ran-booster-extension.{$field} must be a version string.";
+				continue;
+			}
+			array_push( $errors, ...self::check_floor_compatibility( $id, "composer.json {$field}", $extra[ $field ], $core_floor ) );
+		}
+
+		$raw_required = $extra['booster-apis']['required'] ?? null;
+		if ( ! is_array( $raw_required ) || array() === $raw_required ) {
+			$errors[] = "Extension {$id} composer.json is missing a non-empty extra.ran-booster-extension.booster-apis.required map.";
+			return array(
+				'required_apis' => null,
+				'errors'        => $errors,
+			);
+		}
+
+		$required_apis = array();
+		foreach ( $raw_required as $key => $version ) {
+			if ( ! is_string( $key ) || '' === $key ) {
+				$errors[] = "Extension {$id} composer.json booster-apis.required contains a non-string key.";
+				continue;
+			}
+			if ( ! is_int( $version ) || $version <= 0 ) {
+				$errors[] = "Extension {$id} composer.json booster-apis.required.{$key} must be a positive integer.";
+				continue;
+			}
+			if ( 1 === preg_match( self::API_CONSTANT_PATTERN, $key ) ) {
+				$constant_name = $key;
+			} elseif ( 1 === preg_match( '/\A[a-z][a-z0-9-]*\z/D', $key ) ) {
+				$constant_name = 'RAN_BOOSTER_' . strtoupper( str_replace( '-', '_', $key ) ) . '_API_VERSION';
+			} else {
+				$errors[] = "Extension {$id} composer.json booster-apis.required key '{$key}' cannot be mapped to a Core API constant.";
+				continue;
+			}
+			if ( isset( $required_apis[ $constant_name ] ) && $required_apis[ $constant_name ] !== $version ) {
+				$errors[] = "Extension {$id} composer.json declares conflicting versions for {$constant_name}.";
+				continue;
+			}
+			$required_apis[ $constant_name ] = $version;
+		}
+
+		return array(
+			'required_apis' => $required_apis,
+			'errors'        => $errors,
+		);
+	}
+
+	/**
+	 * Analyze shipped PHP files for both whole-archive mismatches and bootstrap-reachable guards.
+	 *
+	 * @param array<string, string> $php_files Normalized archive path => PHP source bytes.
+	 * @return array{reachable_apis: array<string, int>, all_apis: array<string, int>, errors: list<string>}
+	 */
+	private static function analyze_shipped_php_api_guards(
+		string $id,
+		string $plugin_basename,
+		array $php_files
+	): array {
+		$all_apis       = array();
+		$reachable_apis = array();
+		$errors         = array();
+
+		/** @var array<string, array{path: string, short_name: string, namespace: string, imports: array<string, string>, constants: array<string, int>, methods: array<string, list<array{id: int|null, text: string}>>}> $classes */
+		$classes = array();
+		foreach ( $php_files as $path => $source ) {
+			if ( str_contains( $source, 'RAN_BOOSTER_' ) && str_contains( $source, '_API_VERSION' ) ) {
+				$tokens      = self::significant_tokens( $source );
+				$file_checks = self::extract_api_checks_from_tokens( $tokens, self::extract_integer_constants( $tokens ) );
+				foreach ( $file_checks['conflicts'] as $conflict ) {
+					$errors[] = "Extension {$id} ({$path}): {$conflict}";
+				}
+				self::merge_api_map( $all_apis, $errors, $id, $path, $file_checks['apis'] );
+			}
+			foreach ( self::extract_class_definitions( $path, $source ) as $fqcn_lower => $class_def ) {
+				$classes[ $fqcn_lower ] = $class_def;
+			}
+		}
+
+		// Seed reachability strictly from the plugin main file and static relative requires.
+		$work_queue    = array();
+		$visited_files = array();
+		$file_queue    = isset( $php_files[ $plugin_basename ] ) ? array( $plugin_basename ) : array();
+		while ( array() !== $file_queue ) {
+			$current_path = array_shift( $file_queue );
+			if ( isset( $visited_files[ $current_path ] ) || ! isset( $php_files[ $current_path ] ) ) {
+				continue;
+			}
+			$visited_files[ $current_path ] = true;
+
+			$tokens           = self::significant_tokens( $php_files[ $current_path ] );
+			$namespace_prefix = self::extract_namespace( $tokens );
+			$imports          = self::extract_use_imports( $tokens );
+			$top_level        = self::extract_top_level_tokens( $tokens );
+			$top_checks       = self::extract_api_checks_from_tokens( $top_level, self::extract_integer_constants( $top_level ) );
+			foreach ( $top_checks['conflicts'] as $conflict ) {
+				$errors[] = "Extension {$id} ({$current_path}): {$conflict}";
+			}
+			self::merge_api_map( $reachable_apis, $errors, $id, $current_path, $top_checks['apis'] );
+
+			foreach ( self::extract_called_methods( $top_level, $namespace_prefix, $imports ) as $call ) {
+				$work_queue[] = $call;
+			}
+			foreach ( self::extract_static_dir_requires( $top_level, dirname( $current_path ) ) as $required_path ) {
+				if ( isset( $php_files[ $required_path ] ) && ! isset( $visited_files[ $required_path ] ) ) {
+					$file_queue[] = $required_path;
+				}
+			}
+		}
+
+		$visited_methods = array();
+		while ( array() !== $work_queue ) {
+			list( $fqcn_lower, $method_lower ) = array_shift( $work_queue );
+			$visit_key                         = $fqcn_lower . '::' . $method_lower;
+			if ( isset( $visited_methods[ $visit_key ] ) || ! isset( $classes[ $fqcn_lower ]['methods'][ $method_lower ] ) ) {
+				continue;
+			}
+			$visited_methods[ $visit_key ] = true;
+
+			$class_def     = $classes[ $fqcn_lower ];
+			$method_tokens = $class_def['methods'][ $method_lower ];
+			$checks        = self::extract_api_checks_from_tokens( $method_tokens, $class_def['constants'] );
+			foreach ( $checks['conflicts'] as $conflict ) {
+				$errors[] = "Extension {$id} ({$class_def['path']}): {$conflict}";
+			}
+			self::merge_api_map( $reachable_apis, $errors, $id, $class_def['path'], $checks['apis'] );
+
+			foreach ( self::extract_called_methods( $method_tokens, $class_def['namespace'], $class_def['imports'], $fqcn_lower, $class_def['short_name'] ) as $call ) {
+				if ( ! isset( $visited_methods[ $call[0] . '::' . $call[1] ] ) ) {
+					$work_queue[] = $call;
+				}
+			}
+		}
+
+		return array(
+			'reachable_apis' => $reachable_apis,
+			'all_apis'       => $all_apis,
+			'errors'         => $errors,
+		);
+	}
+
+	/**
+	 * @param array<string, int> $target   Accumulated API map.
+	 * @param list<string>       $errors   Accumulated error list.
+	 * @param array<string, int> $incoming Newly extracted API map.
+	 */
+	private static function merge_api_map( array &$target, array &$errors, string $id, string $path, array $incoming ): void {
+		foreach ( $incoming as $constant_name => $version ) {
+			if ( isset( $target[ $constant_name ] ) && $target[ $constant_name ] !== $version ) {
+				$errors[] = "Extension {$id} ({$path}) checks conflicting versions for {$constant_name}: {$target[ $constant_name ]} vs {$version}.";
+				continue;
+			}
+			$target[ $constant_name ] = $version;
+		}
+	}
+
+	/**
+	 * @param list<array{id: int|null, text: string}> $tokens    Significant tokens.
+	 * @param array<string, int>                      $constants Local integer constants.
+	 * @return array{apis: array<string, int>, conflicts: list<string>}
+	 */
+	private static function extract_api_checks_from_tokens( array $tokens, array $constants ): array {
+		$apis        = array();
+		$conflicts   = array();
+		$count       = count( $tokens );
+		$comparators = array( T_IS_IDENTICAL, T_IS_NOT_IDENTICAL, T_IS_EQUAL, T_IS_NOT_EQUAL );
+
+		for ( $i = 0; $i < $count; $i++ ) {
+			if ( ! in_array( $tokens[ $i ]['id'], $comparators, true ) ) {
+				continue;
+			}
+			$lhs_const = self::match_api_constant_before( $tokens, $i );
+			$rhs_int   = self::match_int_operand( $tokens, $i, 1, $constants );
+			if ( null !== $lhs_const && null !== $rhs_int ) {
+				self::record_api_check( $apis, $conflicts, $lhs_const, $rhs_int );
+				continue;
+			}
+
+			$lhs_int   = self::match_int_operand( $tokens, $i, -1, $constants );
+			$rhs_const = self::match_api_constant_after( $tokens, $i );
+			if ( null !== $lhs_int && null !== $rhs_const ) {
+				self::record_api_check( $apis, $conflicts, $rhs_const, $lhs_int );
+			}
+		}
+
+		return array(
+			'apis'      => $apis,
+			'conflicts' => $conflicts,
+		);
+	}
+
+	/**
+	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
+	 * @return array<string, int>
+	 */
+	private static function extract_integer_constants( array $tokens ): array {
+		$constants = array();
+		$ambiguous = array();
+		$count     = count( $tokens );
+
+		for ( $i = 0; $i < $count; $i++ ) {
+			if ( T_CONST !== $tokens[ $i ]['id'] ) {
+				continue;
+			}
+			$cursor = $i + 1;
+			if ( isset( $tokens[ $cursor + 1 ] ) && T_STRING === $tokens[ $cursor ]['id'] && T_STRING === $tokens[ $cursor + 1 ]['id'] ) {
+				++$cursor;
+			}
+			if ( ! isset( $tokens[ $cursor + 2 ] ) || T_STRING !== $tokens[ $cursor ]['id'] || '=' !== $tokens[ $cursor + 1 ]['text'] || T_LNUMBER !== $tokens[ $cursor + 2 ]['id'] ) {
+				continue;
+			}
+			$const_name = $tokens[ $cursor ]['text'];
+			$value      = (int) $tokens[ $cursor + 2 ]['text'];
+			if ( $value <= 0 ) {
+				continue;
+			}
+			if ( isset( $constants[ $const_name ] ) && $constants[ $const_name ] !== $value ) {
+				$ambiguous[ $const_name ] = true;
+				unset( $constants[ $const_name ] );
+			} elseif ( ! isset( $ambiguous[ $const_name ] ) ) {
+				$constants[ $const_name ] = $value;
+			}
+		}
+
+		return $constants;
+	}
+
+	/**
+	 * @return array<string, array{path: string, short_name: string, namespace: string, imports: array<string, string>, constants: array<string, int>, methods: array<string, list<array{id: int|null, text: string}>>}>
+	 */
+	private static function extract_class_definitions( string $path, string $source ): array {
+		if ( ! str_contains( $source, 'class ' ) ) {
+			return array();
+		}
+		$tokens           = self::significant_tokens( $source );
+		$count            = count( $tokens );
+		$namespace_prefix = self::extract_namespace( $tokens );
+		$imports          = self::extract_use_imports( $tokens );
+		$classes          = array();
+
+		for ( $i = 0; $i < $count; $i++ ) {
+			if ( T_CLASS !== $tokens[ $i ]['id'] || ( $i > 0 && in_array( $tokens[ $i - 1 ]['id'], array( T_DOUBLE_COLON, T_NEW ), true ) ) ) {
+				continue;
+			}
+			if ( ! isset( $tokens[ $i + 1 ] ) || T_STRING !== $tokens[ $i + 1 ]['id'] ) {
+				continue;
+			}
+			$short_name  = $tokens[ $i + 1 ]['text'];
+			$open_brace  = self::find_next_char( $tokens, $i + 2, '{' );
+			$close_brace = null !== $open_brace ? self::find_matching_delimiter( $tokens, $open_brace, '{', '}' ) : null;
+			if ( null === $open_brace || null === $close_brace ) {
+				continue;
+			}
+
+			$body_tokens                    = array_slice( $tokens, $open_brace + 1, $close_brace - $open_brace - 1 );
+			$fqcn                           = '' !== $namespace_prefix ? $namespace_prefix . '\\' . $short_name : $short_name;
+			$classes[ strtolower( $fqcn ) ] = array(
+				'path'       => $path,
+				'short_name' => $short_name,
+				'namespace'  => $namespace_prefix,
+				'imports'    => $imports,
+				'constants'  => self::extract_integer_constants( $body_tokens ),
+				'methods'    => self::extract_class_methods( $body_tokens ),
+			);
+			$i                              = $close_brace;
+		}
+
+		return $classes;
+	}
+
+	/**
+	 * @param list<array{id: int|null, text: string}> $body_tokens Tokens inside a class body.
+	 * @return array<string, list<array{id: int|null, text: string}>>
+	 */
+	private static function extract_class_methods( array $body_tokens ): array {
+		$methods = array();
+		$count   = count( $body_tokens );
+
+		for ( $i = 0; $i < $count; $i++ ) {
+			if ( T_FUNCTION !== $body_tokens[ $i ]['id'] ) {
+				continue;
+			}
+			$name_index = $i + 1;
+			if ( isset( $body_tokens[ $name_index ] ) && '&' === $body_tokens[ $name_index ]['text'] ) {
+				++$name_index;
+			}
+			if ( ! isset( $body_tokens[ $name_index ] ) || T_STRING !== $body_tokens[ $name_index ]['id'] ) {
+				continue;
+			}
+			$method_name = strtolower( $body_tokens[ $name_index ]['text'] );
+			$cursor      = $name_index + 1;
+			while ( $cursor < $count && '{' !== $body_tokens[ $cursor ]['text'] && ';' !== $body_tokens[ $cursor ]['text'] ) {
+				++$cursor;
+			}
+			if ( $cursor >= $count || '{' !== $body_tokens[ $cursor ]['text'] ) {
+				$i = $cursor;
+				continue;
+			}
+			$close = self::find_matching_delimiter( $body_tokens, $cursor, '{', '}' );
+			if ( null === $close ) {
+				break;
+			}
+			$methods[ $method_name ] = array_slice( $body_tokens, $cursor + 1, $close - $cursor - 1 );
+			$i                       = $close;
+		}
+
+		return $methods;
+	}
+
+	/**
+	 * Return tokens outside named `class` and named `function` bodies (keeping top-level code and closures).
+	 *
+	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
+	 * @return list<array{id: int|null, text: string}>
+	 */
+	private static function extract_top_level_tokens( array $tokens ): array {
+		$top   = array();
+		$count = count( $tokens );
+
+		for ( $i = 0; $i < $count; $i++ ) {
+			$id = $tokens[ $i ]['id'];
+			if ( in_array( $id, array( T_CLASS, T_INTERFACE, T_TRAIT, T_ENUM ), true )
+				&& ( ! isset( $tokens[ $i - 1 ] ) || ! in_array( $tokens[ $i - 1 ]['id'], array( T_DOUBLE_COLON, T_NEW ), true ) )
+			) {
+				$open  = self::find_next_char( $tokens, $i + 1, '{' );
+				$close = null !== $open ? self::find_matching_delimiter( $tokens, $open, '{', '}' ) : null;
+				if ( null !== $close ) {
+					$i = $close;
+					continue;
+				}
+			}
+			if ( T_FUNCTION === $id ) {
+				$name_index = $i + 1;
+				if ( isset( $tokens[ $name_index ] ) && '&' === $tokens[ $name_index ]['text'] ) {
+					++$name_index;
+				}
+				// Skip named functions while keeping anonymous bootstrap closures.
+				if ( isset( $tokens[ $name_index ] ) && T_STRING === $tokens[ $name_index ]['id'] ) {
+					$open  = self::find_next_char( $tokens, $name_index + 1, '{' );
+					$close = null !== $open ? self::find_matching_delimiter( $tokens, $open, '{', '}' ) : null;
+					if ( null !== $close ) {
+						$i = $close;
+						continue;
+					}
+				}
+			}
+			$top[] = $tokens[ $i ];
+		}
+
+		return $top;
+	}
+
+	/**
+	 * Extract invoked or hook-registered class methods from a token slice (top-level or intra-class).
+	 *
+	 * @param list<array{id: int|null, text: string}> $tokens           Significant tokens.
+	 * @param array<string, string>                   $imports          Use-import alias map.
+	 * @return list<array{0: string, 1: string}> Pairs of `[lowercased_fqcn, lowercased_method]`.
+	 */
+	private static function extract_called_methods(
+		array $tokens,
+		string $namespace_prefix,
+		array $imports,
+		?string $self_fqcn = null,
+		?string $self_short = null
+	): array {
+		$calls         = array();
+		$instance_vars = null !== $self_fqcn ? array( '$this' => $self_fqcn ) : array();
+		$count         = count( $tokens );
+		$record        = static function ( string $fqcn, string $method ) use ( &$calls ): void {
+			$calls[ $fqcn . '::' . $method ] = array( $fqcn, $method );
+		};
+
+		for ( $i = 0; $i < $count; $i++ ) {
+			$tok = $tokens[ $i ];
+
+			// Track object instantiations assigned to local variables.
+			if (
+				T_VARIABLE === $tok['id']
+				&& isset( $tokens[ $i + 3 ] )
+				&& '=' === $tokens[ $i + 1 ]['text']
+				&& T_NEW === $tokens[ $i + 2 ]['id']
+				&& self::is_class_reference_token( $tokens[ $i + 3 ] )
+			) {
+				$fqcn = self::resolve_class_fqcn( $tokens[ $i + 3 ]['text'], $namespace_prefix, $imports, $self_fqcn, $self_short );
+				if ( null !== $fqcn ) {
+					$instance_vars[ $tok['text'] ] = $fqcn;
+					$record( $fqcn, '__construct' );
+				}
+			}
+
+			// Detect direct instantiations and optional chained method calls.
+			if ( T_NEW === $tok['id'] && isset( $tokens[ $i + 1 ] ) && self::is_class_reference_token( $tokens[ $i + 1 ] ) ) {
+				$fqcn = self::resolve_class_fqcn( $tokens[ $i + 1 ]['text'], $namespace_prefix, $imports, $self_fqcn, $self_short );
+				if ( null !== $fqcn ) {
+					$record( $fqcn, '__construct' );
+					$cursor = $i + 2;
+					if ( isset( $tokens[ $cursor ] ) && '(' === $tokens[ $cursor ]['text'] ) {
+						$close_paren = self::find_matching_delimiter( $tokens, $cursor, '(', ')' );
+						if ( null !== $close_paren ) {
+							$cursor = $close_paren + 1;
+						}
+					}
+					if ( isset( $tokens[ $cursor ] ) && ')' === $tokens[ $cursor ]['text'] ) {
+						++$cursor;
+					}
+					if ( isset( $tokens[ $cursor + 1 ] ) && T_OBJECT_OPERATOR === $tokens[ $cursor ]['id'] && T_STRING === $tokens[ $cursor + 1 ]['id'] ) {
+						$record( $fqcn, strtolower( $tokens[ $cursor + 1 ]['text'] ) );
+					}
+				}
+			}
+
+			// Detect static calls and class-name callable arrays.
+			if ( self::is_class_reference_token( $tok ) && isset( $tokens[ $i + 3 ] ) && T_DOUBLE_COLON === $tokens[ $i + 1 ]['id'] ) {
+				$fqcn = self::resolve_class_fqcn( $tok['text'], $namespace_prefix, $imports, $self_fqcn, $self_short );
+				if ( null !== $fqcn ) {
+					if ( T_STRING === $tokens[ $i + 2 ]['id'] && '(' === $tokens[ $i + 3 ]['text'] ) {
+						$record( $fqcn, strtolower( $tokens[ $i + 2 ]['text'] ) );
+					} elseif (
+						T_CLASS === $tokens[ $i + 2 ]['id']
+						&& isset( $tokens[ $i + 4 ] )
+						&& ',' === $tokens[ $i + 3 ]['text']
+						&& T_CONSTANT_ENCAPSED_STRING === $tokens[ $i + 4 ]['id']
+					) {
+						$method = self::unquote_php_string( $tokens[ $i + 4 ]['text'] );
+						if ( null !== $method && '' !== $method ) {
+							$record( $fqcn, strtolower( $method ) );
+						}
+					}
+				}
+			}
+
+			// Detect magic class-constant callable pairs inside a class method.
+			if (
+				null !== $self_fqcn
+				&& T_CLASS_C === $tok['id']
+				&& isset( $tokens[ $i + 2 ] )
+				&& ',' === $tokens[ $i + 1 ]['text']
+				&& T_CONSTANT_ENCAPSED_STRING === $tokens[ $i + 2 ]['id']
+			) {
+				$method = self::unquote_php_string( $tokens[ $i + 2 ]['text'] );
+				if ( null !== $method && '' !== $method ) {
+					$record( $self_fqcn, strtolower( $method ) );
+				}
+			}
+
+			// Detect instance method calls and instance callable pairs for tracked variables.
+			if ( T_VARIABLE === $tok['id'] && isset( $instance_vars[ $tok['text'] ], $tokens[ $i + 2 ] ) ) {
+				$target_fqcn = $instance_vars[ $tok['text'] ];
+				if ( T_OBJECT_OPERATOR === $tokens[ $i + 1 ]['id'] && T_STRING === $tokens[ $i + 2 ]['id'] ) {
+					$record( $target_fqcn, strtolower( $tokens[ $i + 2 ]['text'] ) );
+				} elseif ( ',' === $tokens[ $i + 1 ]['text'] && T_CONSTANT_ENCAPSED_STRING === $tokens[ $i + 2 ]['id'] ) {
+					$method = self::unquote_php_string( $tokens[ $i + 2 ]['text'] );
+					if ( null !== $method && '' !== $method ) {
+						$record( $target_fqcn, strtolower( $method ) );
+					}
+				}
+			}
+		}
+
+		return array_values( $calls );
+	}
+
+	/**
+	 * @param list<array{id: int|null, text: string}> $tokens   Top-level tokens.
+	 * @param string                                  $base_dir Archive directory containing the file.
+	 * @return list<string>
+	 */
+	private static function extract_static_dir_requires( array $tokens, string $base_dir ): array {
+		$paths = array();
+		$count = count( $tokens );
+		for ( $i = 0; $i < $count; $i++ ) {
+			if ( ! in_array( $tokens[ $i ]['id'], array( T_REQUIRE, T_REQUIRE_ONCE, T_INCLUDE, T_INCLUDE_ONCE ), true ) ) {
+				continue;
+			}
+			$cursor = $i + 1;
+			if ( isset( $tokens[ $cursor ] ) && '(' === $tokens[ $cursor ]['text'] ) {
+				++$cursor;
+			}
+			if ( isset( $tokens[ $cursor + 2 ] ) && T_DIR === $tokens[ $cursor ]['id'] && '.' === $tokens[ $cursor + 1 ]['text'] && T_CONSTANT_ENCAPSED_STRING === $tokens[ $cursor + 2 ]['id'] ) {
+				$relative = self::unquote_php_string( $tokens[ $cursor + 2 ]['text'] );
+				if ( null !== $relative && str_starts_with( $relative, '/' ) ) {
+					$paths[] = $base_dir . $relative;
+				}
+			}
+		}
+
+		return $paths;
+	}
+
+	/**
+	 * @param array<string, int> $php_apis      API checks discovered in shipped PHP.
+	 * @param array<string, int> $declared_apis APIs declared in Booster::extension_declarations().
+	 * @param array<string, int> $core_apis     Live Core APIs.
+	 * @return list<string>
+	 */
+	private static function verify_php_guards_agree(
+		string $id,
+		array $php_apis,
+		array $declared_apis,
+		array $core_apis
+	): array {
+		$errors = array();
+		foreach ( $php_apis as $constant => $actual_version ) {
+			if ( ! array_key_exists( $constant, $declared_apis ) ) {
+				$errors[] = "Extension {$id} shipped PHP source requires undeclared API {$constant}={$actual_version} missing from Booster::extension_declarations().";
+			} elseif ( $declared_apis[ $constant ] !== $actual_version ) {
+				$errors[] = "Extension {$id} shipped PHP source requires {$constant}={$actual_version}, but Booster::extension_declarations() claims {$declared_apis[ $constant ]}.";
+			}
+			if ( ! array_key_exists( $constant, $core_apis ) ) {
+				$errors[] = "Extension {$id} shipped PHP source requires undefined Core API {$constant}={$actual_version}.";
+			} elseif ( $core_apis[ $constant ] !== $actual_version ) {
+				$errors[] = "Extension {$id} shipped PHP source requires {$constant}={$actual_version}, but Core provides {$core_apis[ $constant ]}.";
+			}
+		}
+
+		return $errors;
+	}
+
+	/**
+	 * @param array<string, int> $actual_apis   Authoritative APIs extracted from the artifact.
+	 * @param array<string, int> $declared_apis APIs declared in Booster::extension_declarations().
+	 * @param array<string, int> $core_apis     Live Core APIs.
+	 * @return list<string>
+	 */
+	private static function compare_api_maps(
+		string $id,
+		string $source_label,
+		array $actual_apis,
+		array $declared_apis,
+		array $core_apis
+	): array {
+		ksort( $actual_apis );
+		ksort( $declared_apis );
+
+		$errors = array();
+		foreach ( $declared_apis as $constant => $declared_version ) {
+			if ( ! array_key_exists( $constant, $actual_apis ) ) {
+				$errors[] = "Extension {$id} {$source_label} does not require declared API {$constant}={$declared_version}.";
+				continue;
+			}
+			if ( $actual_apis[ $constant ] !== $declared_version ) {
+				$errors[] = "Extension {$id} {$source_label} requires {$constant}={$actual_apis[ $constant ]}, but Booster::extension_declarations() claims {$declared_version}.";
+			}
+		}
+		foreach ( $actual_apis as $constant => $actual_version ) {
+			if ( ! array_key_exists( $constant, $declared_apis ) ) {
+				$errors[] = "Extension {$id} {$source_label} requires undeclared API {$constant}={$actual_version} missing from Booster::extension_declarations().";
+			}
+			if ( ! array_key_exists( $constant, $core_apis ) ) {
+				$errors[] = "Extension {$id} {$source_label} requires undefined Core API {$constant}={$actual_version}.";
+			} elseif ( $core_apis[ $constant ] !== $actual_version ) {
+				$errors[] = "Extension {$id} {$source_label} requires {$constant}={$actual_version}, but Core provides {$core_apis[ $constant ]}.";
+			}
+		}
+
+		return $errors;
+	}
+
+	/**
+	 * @return list<string>
+	 */
+	private static function check_floor_compatibility(
+		string $id,
+		string $label,
+		string $raw_version,
+		string $core_floor
+	): array {
+		try {
+			$normalized = self::normalize_floor_version( $raw_version, "{$id} {$label}" );
+		} catch ( RuntimeException $exception ) {
+			return array( $exception->getMessage() );
+		}
+
+		return version_compare( $normalized, $core_floor, '>' )
+			? array( "Extension {$id} {$label} ({$raw_version}) exceeds Booster Core floor ({$core_floor})." )
+			: array();
+	}
+
+	private static function satisfies_composer_and_branch( string $version, string $branch, string $full_constraint ): bool {
+		if ( 1 === preg_match( '/\A([0-9]+(?:\.[0-9]+){0,2})\s+-\s+([0-9]+(?:\.[0-9]+){0,2})\z/D', $branch, $hyphen ) ) {
+			$lower = self::parse_composer_version_tuple( $hyphen[1], $full_constraint );
+			$upper = self::parse_composer_version_tuple( $hyphen[2], $full_constraint );
+			if ( version_compare( $version, "{$lower[0]}.{$lower[1]}.{$lower[2]}", '<' ) ) {
+				return false;
+			}
+			if ( 3 === $upper[3] ) {
+				return version_compare( $version, "{$upper[0]}.{$upper[1]}.{$upper[2]}", '<=' );
+			}
+			$upper_exclusive = 1 === $upper[3] ? ( $upper[0] + 1 ) . '.0.0' : $upper[0] . '.' . ( $upper[1] + 1 ) . '.0';
+			return version_compare( $version, $upper_exclusive, '<' );
+		}
+
+		$normalized_ops = preg_replace( '/(>=|<=|!=|<>|==|=|>|<|\^|~)\s+/', '$1', $branch );
+		$parts          = is_string( $normalized_ops ) ? preg_split( '/[\s,]+/', trim( $normalized_ops ) ) : false;
+		if ( ! is_array( $parts ) || array() === $parts ) {
+			throw new RuntimeException( "Malformed Composer version constraint: '{$full_constraint}'." );
+		}
+		foreach ( $parts as $token ) {
+			if ( '' !== $token && ! self::satisfies_composer_comparator( $version, $token, $full_constraint ) ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	private static function satisfies_composer_comparator( string $version, string $token, string $full_constraint ): bool {
+		if ( in_array( $token, array( '*', 'x', 'X' ), true ) ) {
+			return true;
+		}
+		if ( 1 === preg_match( '/\A(0|[1-9][0-9]*)\.(?:\*|x|X)(?:\.(?:\*|x|X))?\z/D', $token, $wildcard ) ) {
+			$major = (int) $wildcard[1];
+			return version_compare( $version, "{$major}.0.0", '>=' ) && version_compare( $version, ( $major + 1 ) . '.0.0', '<' );
+		}
+		if ( 1 === preg_match( '/\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(?:\*|x|X)\z/D', $token, $wildcard ) ) {
+			$major = (int) $wildcard[1];
+			$minor = (int) $wildcard[2];
+			return version_compare( $version, "{$major}.{$minor}.0", '>=' ) && version_compare( $version, "{$major}." . ( $minor + 1 ) . '.0', '<' );
+		}
+		if ( str_starts_with( $token, '^' ) ) {
+			list( $major, $minor, $patch, $parts ) = self::parse_composer_version_tuple( substr( $token, 1 ), $full_constraint );
+			$upper                                 = $major > 0 || 1 === $parts
+				? ( $major + 1 ) . '.0.0'
+				: ( $minor > 0 || 2 === $parts ? '0.' . ( $minor + 1 ) . '.0' : '0.0.' . ( $patch + 1 ) );
+			return version_compare( $version, "{$major}.{$minor}.{$patch}", '>=' ) && version_compare( $version, $upper, '<' );
+		}
+		if ( str_starts_with( $token, '~' ) ) {
+			list( $major, $minor, $patch, $parts ) = self::parse_composer_version_tuple( substr( $token, 1 ), $full_constraint );
+			$upper                                 = $parts <= 2 ? ( $major + 1 ) . '.0.0' : "{$major}." . ( $minor + 1 ) . '.0';
+			return version_compare( $version, "{$major}.{$minor}.{$patch}", '>=' ) && version_compare( $version, $upper, '<' );
+		}
+		if ( 1 === preg_match( '/\A(>=|<=|!=|<>|==|=|>|<)?v?([0-9]+(?:\.[0-9]+){0,2})\z/D', $token, $cmp ) ) {
+			$op                            = '' !== $cmp[1] ? $cmp[1] : '==';
+			$op                            = '=' === $op ? '==' : $op;
+			list( $major, $minor, $patch ) = self::parse_composer_version_tuple( $cmp[2], $full_constraint );
+			return version_compare( $version, "{$major}.{$minor}.{$patch}", $op );
+		}
+
+		throw new RuntimeException( "Unsupported or malformed Composer version constraint token '{$token}' in '{$full_constraint}'." );
+	}
+
+	/**
+	 * @return array{0: int, 1: int, 2: int, 3: int}
+	 */
+	private static function parse_composer_version_tuple( string $raw, string $full_constraint ): array {
+		if ( 1 !== preg_match( '/\A(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){0,2}\z/D', $raw ) ) {
+			throw new RuntimeException( "Malformed version '{$raw}' in Composer constraint '{$full_constraint}'." );
+		}
+		$segments = explode( '.', $raw );
+
+		return array( (int) $segments[0], (int) ( $segments[1] ?? 0 ), (int) ( $segments[2] ?? 0 ), count( $segments ) );
+	}
+
+	/**
+	 * Download an HTTPS archive into a temporary file, enforcing Booster's byte ceiling and bounded retries.
+	 *
+	 * @throws RuntimeException When download fails after retries, exceeds byte limit, or returns non-200.
+	 */
+	private static function download_https_archive( string $id, string $url, int $maximum_bytes ): string {
+		if ( ! function_exists( 'curl_init' ) ) {
+			throw new RuntimeException( 'PHP cURL extension is required to fetch listed extension release archives.' );
+		}
+
+		$last_error = "Extension {$id} archive download failed from {$url}.";
+		for ( $attempt = 1; $attempt <= self::DOWNLOAD_MAX_ATTEMPTS; ++$attempt ) {
+			$temp_path = tempnam( sys_get_temp_dir(), 'ran-booster-ext-' );
+			if ( false === $temp_path ) {
+				throw new RuntimeException( "Could not create a temporary file for extension {$id}." );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Stream HTTPS download directly to a private temp file in standalone CLI verifier.
+			$handle = fopen( $temp_path, 'wb' );
+			if ( false === $handle ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up unused temporary file path.
+				unlink( $temp_path );
+				throw new RuntimeException( "Could not open temporary file for extension {$id}." );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_init -- Standalone CLI verifier runs outside WordPress HTTP API.
+			$ch = curl_init( $url );
+			if ( false === $ch ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close temp handle on init failure.
+				fclose( $handle );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up unused temporary file path.
+				unlink( $temp_path );
+				throw new RuntimeException( "Could not initialize cURL for extension {$id}." );
+			}
+
+			$bytes_written       = 0;
+			$exceeded_byte_limit = false;
+			$write_failed        = false;
+			try {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt_array -- Standalone CLI verifier enforces HTTPS-only download and byte ceiling directly.
+				curl_setopt_array(
+					$ch,
+					array(
+						CURLOPT_FOLLOWLOCATION   => true,
+						CURLOPT_MAXREDIRS        => 5,
+						CURLOPT_PROTOCOLS        => CURLPROTO_HTTPS,
+						CURLOPT_REDIR_PROTOCOLS  => CURLPROTO_HTTPS,
+						CURLOPT_CONNECTTIMEOUT   => 15,
+						CURLOPT_TIMEOUT          => 120,
+						CURLOPT_SSL_VERIFYPEER   => true,
+						CURLOPT_SSL_VERIFYHOST   => 2,
+						CURLOPT_USERAGENT        => 'ran-booster-listed-extension-verifier',
+						CURLOPT_NOPROGRESS       => false,
+						CURLOPT_XFERINFOFUNCTION => static function ( mixed $curl_handle, int $download_total, int $downloaded, int $upload_total, int $uploaded ) use ( $maximum_bytes, &$exceeded_byte_limit ): int {
+							unset( $curl_handle, $upload_total, $uploaded );
+							if ( $download_total > $maximum_bytes || $downloaded > $maximum_bytes ) {
+								$exceeded_byte_limit = true;
+								return 1;
+							}
+							return 0;
+						},
+						CURLOPT_WRITEFUNCTION    => static function ( mixed $curl_handle, string $chunk ) use ( $handle, $maximum_bytes, &$bytes_written, &$exceeded_byte_limit, &$write_failed ): int {
+							unset( $curl_handle );
+							$length = strlen( $chunk );
+							if ( 0 === $length ) {
+								return 0;
+							}
+							if ( $bytes_written + $length > $maximum_bytes ) {
+								$exceeded_byte_limit = true;
+								return 0;
+							}
+							// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Stream verified HTTPS payload to private temporary archive file.
+							$written = fwrite( $handle, $chunk );
+							if ( false === $written || $written !== $length ) {
+								$write_failed = true;
+								return 0;
+							}
+							$bytes_written += $written;
+							return $written;
+						},
+					)
+				);
+
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_exec -- Standalone CLI verifier fetches public release archive.
+				$exec_ok = curl_exec( $ch );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_getinfo -- Read exact HTTP status code for fail-closed verification.
+				$status = (int) curl_getinfo( $ch, CURLINFO_RESPONSE_CODE );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_error -- Capture transport error message without printing credentials.
+				$curl_error = curl_error( $ch );
+			} finally {
+				unset( $ch );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Flush and close temp archive before hashing.
+				fclose( $handle );
+			}
+
+			if ( true === $exec_ok && ! $exceeded_byte_limit && ! $write_failed && 200 === $status && $bytes_written > 0 ) {
+				return $temp_path;
+			}
+			if ( file_exists( $temp_path ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove failed or oversized download artifact.
+				unlink( $temp_path );
+			}
+			if ( $exceeded_byte_limit ) {
+				throw new RuntimeException( "Extension {$id} archive download exceeded Booster's {$maximum_bytes}-byte limit." );
+			}
+
+			$detail     = '' !== $curl_error ? " ({$curl_error})" : '';
+			$last_error = "Extension {$id} archive download failed from {$url} with HTTP {$status}{$detail}.";
+			if ( $attempt < self::DOWNLOAD_MAX_ATTEMPTS && self::is_retryable_download_failure( true === $exec_ok, $status, false ) ) {
+				usleep( self::DOWNLOAD_RETRY_DELAY_USEC * $attempt );
+				continue;
+			}
+
+			throw new RuntimeException( $last_error );
+		}
+
+		throw new RuntimeException( $last_error );
+	}
+
+	/**
+	 * @param array<string, int> $apis      Accumulated API map.
+	 * @param list<string>       $conflicts Accumulated conflict messages.
+	 */
+	private static function record_api_check( array &$apis, array &$conflicts, string $constant_name, int $version ): void {
+		if ( isset( $apis[ $constant_name ] ) && $apis[ $constant_name ] !== $version ) {
+			$conflicts[] = "conflicting checks for {$constant_name} ({$apis[ $constant_name ]} vs {$version}).";
+			return;
+		}
+		$apis[ $constant_name ] = $version;
+	}
+
+	/**
+	 * @param list<string> $arguments CLI arguments after script name.
+	 * @return array{allowlist_path: string, core_apis_json: string|null, core_version: string|null, declarations_json: string|null, fixture_map_path: string|null}
 	 */
 	private static function parse_arguments( array $arguments, string $repo_root ): array {
 		$options = array(
@@ -967,23 +1672,27 @@ final class ListedExtensionVerifier {
 			'declarations_json' => null,
 			'fixture_map_path'  => null,
 		);
+		$flags   = array(
+			'--allowlist='         => 'allowlist_path',
+			'--fixture-map='       => 'fixture_map_path',
+			'--core-version='      => 'core_version',
+			'--core-apis-json='    => 'core_apis_json',
+			'--declarations-json=' => 'declarations_json',
+		);
 
 		foreach ( $arguments as $argument ) {
-			if ( str_starts_with( $argument, '--allowlist=' ) ) {
-				$options['allowlist_path'] = substr( $argument, strlen( '--allowlist=' ) );
-			} elseif ( str_starts_with( $argument, '--fixture-map=' ) ) {
-				$options['fixture_map_path'] = substr( $argument, strlen( '--fixture-map=' ) );
-			} elseif ( str_starts_with( $argument, '--core-version=' ) ) {
-				$options['core_version'] = substr( $argument, strlen( '--core-version=' ) );
-			} elseif ( str_starts_with( $argument, '--core-apis-json=' ) ) {
-				$options['core_apis_json'] = substr( $argument, strlen( '--core-apis-json=' ) );
-			} elseif ( str_starts_with( $argument, '--declarations-json=' ) ) {
-				$options['declarations_json'] = substr( $argument, strlen( '--declarations-json=' ) );
-			} else {
+			$matched = false;
+			foreach ( $flags as $prefix => $key ) {
+				if ( str_starts_with( $argument, $prefix ) ) {
+					$options[ $key ] = substr( $argument, strlen( $prefix ) );
+					$matched         = true;
+					break;
+				}
+			}
+			if ( ! $matched ) {
 				throw new RuntimeException( "Unsupported argument: {$argument}" );
 			}
 		}
-
 		if ( '' === $options['allowlist_path'] ) {
 			throw new RuntimeException( '--allowlist requires a non-empty file path.' );
 		}
@@ -992,8 +1701,6 @@ final class ListedExtensionVerifier {
 	}
 
 	/**
-	 * Load Core's live listed extension declarations without requiring WordPress.
-	 *
 	 * @return list<array<string, mixed>>
 	 */
 	private static function load_core_declarations( string $repo_root ): array {
@@ -1002,29 +1709,55 @@ final class ListedExtensionVerifier {
 	}
 
 	/**
-	 * Register a minimal PSR-4 autoloader for Core's `RAN\` classes when running standalone.
+	 * Register minimal PSR-4 autoloaders for Core `RAN\` and bundled `RAN\UpdaterSupport\V1\`.
+	 *
+	 * Probes both a Composer checkout and the installed release-candidate archive paths used in CI.
 	 */
 	private static function register_core_autoloader( string $repo_root ): void {
+		$support_roots = array(
+			$repo_root . '/vendor/ran/updater-support/src/',
+			$repo_root . '/build/wordpress/wp-content/plugins/ran-booster/vendor/ran/updater-support/src/',
+			$repo_root . '/build/ran-booster-installed-readback/ran-booster/vendor/ran/updater-support/src/',
+		);
+
 		spl_autoload_register(
-			static function ( string $class_name ) use ( $repo_root ): void {
-				$prefix = 'RAN\\';
-				if ( ! str_starts_with( $class_name, $prefix ) ) {
+			static function ( string $class_name ) use ( $repo_root, $support_roots ): void {
+				$support_prefix = 'RAN\\UpdaterSupport\\V1\\';
+				if ( str_starts_with( $class_name, $support_prefix ) ) {
+					$relative = str_replace( '\\', '/', substr( $class_name, strlen( $support_prefix ) ) ) . '.php';
+					foreach ( $support_roots as $base_dir ) {
+						if ( is_file( $base_dir . $relative ) ) {
+							require_once $base_dir . $relative;
+							return;
+						}
+					}
 					return;
 				}
-				$relative = substr( $class_name, strlen( $prefix ) );
-				$file     = $repo_root . '/RAN/' . str_replace( '\\', '/', $relative ) . '.php';
-				if ( is_file( $file ) ) {
-					require_once $file;
+				if ( str_starts_with( $class_name, 'RAN\\' ) ) {
+					$file = $repo_root . '/RAN/' . str_replace( '\\', '/', substr( $class_name, 4 ) ) . '.php';
+					if ( is_file( $file ) ) {
+						require_once $file;
+					}
 				}
 			}
 		);
+
+		if ( ! class_exists( ArchiveSafety::class ) || ! class_exists( WordPressHeaders::class ) || ! class_exists( PackageArtifactLimit::class ) ) {
+			throw new RuntimeException( 'Required Booster archive-safety classes (ArchiveSafety, WordPressHeaders, PackageArtifactLimit) could not be loaded.' );
+		}
 	}
 
 	/**
-	 * Load an offline JSON map of extension id or asset_url => local ZIP path.
-	 *
+	 * @param array<string, non-empty-list<string>> $headers Parsed header map.
+	 */
+	private static function single_header_value( array $headers, string $key ): string {
+		$values = $headers[ $key ] ?? array();
+
+		return 1 === count( $values ) ? $values[0] : '';
+	}
+
+	/**
 	 * @return array<string, string>
-	 * @throws RuntimeException When the JSON is invalid.
 	 */
 	private static function load_fixture_map( string $path ): array {
 		$decoded = self::decode_json_file( $path, 'fixture map' );
@@ -1038,15 +1771,11 @@ final class ListedExtensionVerifier {
 			}
 			$result[ $key ] = $value;
 		}
-
 		return $result;
 	}
 
 	/**
-	 * Load an override Core API map from JSON (for offline CLI tests).
-	 *
 	 * @return array<string, int>
-	 * @throws RuntimeException When the JSON is invalid.
 	 */
 	private static function load_core_apis_json( string $path ): array {
 		$decoded = self::decode_json_file( $path, 'core APIs override' );
@@ -1060,15 +1789,11 @@ final class ListedExtensionVerifier {
 			}
 			$result[ $key ] = $value;
 		}
-
 		return $result;
 	}
 
 	/**
-	 * Load an override extension declarations list from JSON (for offline CLI tests).
-	 *
 	 * @return list<array<string, mixed>>
-	 * @throws RuntimeException When the JSON is invalid.
 	 */
 	private static function load_declarations_json( string $path ): array {
 		$decoded = self::decode_json_file( $path, 'declarations override' );
@@ -1082,15 +1807,9 @@ final class ListedExtensionVerifier {
 			}
 			$result[] = $item;
 		}
-
 		return $result;
 	}
 
-	/**
-	 * Read and strictly decode a local JSON file.
-	 *
-	 * @throws RuntimeException When the file cannot be read or contains invalid JSON.
-	 */
 	private static function decode_json_file( string $path, string $label ): mixed {
 		$bytes = self::read_file_bytes( $path, $label );
 		try {
@@ -1100,11 +1819,6 @@ final class ListedExtensionVerifier {
 		}
 	}
 
-	/**
-	 * Normalize a `X.Y` or `X.Y.Z` floor version to `X.Y.Z`.
-	 *
-	 * @throws RuntimeException When the version string is empty or malformed.
-	 */
 	private static function normalize_floor_version( string $version, string $label ): string {
 		if ( 1 !== preg_match( self::FLOOR_VERSION_PATTERN, $version ) ) {
 			throw new RuntimeException( "{$label} version is missing or malformed: '{$version}'." );
@@ -1119,15 +1833,10 @@ final class ListedExtensionVerifier {
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Standalone CLI verifier validates HTTPS scheme without WordPress loaded.
 		$parts = parse_url( $url );
-		return is_array( $parts )
-			&& 'https' === strtolower( (string) ( $parts['scheme'] ?? '' ) )
-			&& is_string( $parts['host'] ?? null )
-			&& '' !== $parts['host'];
+		return is_array( $parts ) && 'https' === strtolower( (string) ( $parts['scheme'] ?? '' ) ) && is_string( $parts['host'] ?? null ) && '' !== $parts['host'];
 	}
 
 	/**
-	 * Return non-whitespace, non-comment tokens as uniform `{id: int|null, text: string}` records.
-	 *
 	 * @return list<array{id: int|null, text: string}>
 	 */
 	private static function significant_tokens( string $source ): array {
@@ -1138,23 +1847,32 @@ final class ListedExtensionVerifier {
 					'id'   => null,
 					'text' => $token,
 				);
-				continue;
+			} elseif ( ! in_array( $token[0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
+				$result[] = array(
+					'id'   => $token[0],
+					'text' => $token[1],
+				);
 			}
-			if ( in_array( $token[0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
-				continue;
-			}
-			$result[] = array(
-				'id'   => $token[0],
-				'text' => $token[1],
-			);
 		}
 
 		return $result;
 	}
 
 	/**
-	 * Extract `use Foo\Bar;` and `use Foo\Bar as Baz;` imports from tokens.
-	 *
+	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
+	 */
+	private static function extract_namespace( array $tokens ): string {
+		$count = count( $tokens );
+		for ( $i = 0; $i < $count; $i++ ) {
+			if ( T_NAMESPACE === $tokens[ $i ]['id'] && isset( $tokens[ $i + 1 ] ) && self::is_class_name_token( $tokens[ $i + 1 ] ) ) {
+				return ltrim( $tokens[ $i + 1 ]['text'], '\\' );
+			}
+		}
+
+		return '';
+	}
+
+	/**
 	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
 	 * @return array<string, string>
 	 */
@@ -1166,10 +1884,7 @@ final class ListedExtensionVerifier {
 				continue;
 			}
 			$next = $tokens[ $i + 1 ] ?? null;
-			if ( null === $next || '(' === $next['text'] ) {
-				continue;
-			}
-			if ( ! in_array( $next['id'], array( T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED ), true ) ) {
+			if ( null === $next || '(' === $next['text'] || ! self::is_class_name_token( $next ) ) {
 				continue;
 			}
 			$fqcn  = ltrim( $next['text'], '\\' );
@@ -1184,26 +1899,109 @@ final class ListedExtensionVerifier {
 	}
 
 	/**
-	 * Match a `RAN_BOOSTER_*_API_VERSION` bare constant or `constant('...')` immediately before index `$op`.
-	 *
+	 * @param array{id: int|null, text: string} $token Token record.
+	 */
+	private static function is_class_name_token( array $token ): bool {
+		return in_array( $token['id'], array( T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED ), true );
+	}
+
+	/**
+	 * @param array{id: int|null, text: string} $token Token record.
+	 */
+	private static function is_class_reference_token( array $token ): bool {
+		return self::is_class_name_token( $token ) || T_STATIC === $token['id'];
+	}
+
+	/**
+	 * @param array{id: int|null, text: string} $token Token record.
+	 */
+	private static function is_global_function_token( array $token, string $name ): bool {
+		$lower = strtolower( $token['text'] );
+		return ( T_STRING === $token['id'] && $name === $lower )
+			|| ( T_NAME_FULLY_QUALIFIED === $token['id'] && '\\' . $name === $lower );
+	}
+
+	/**
+	 * @param array<string, string> $imports Use-import map.
+	 */
+	private static function resolve_class_fqcn(
+		string $raw_name,
+		string $namespace_prefix,
+		array $imports,
+		?string $self_fqcn = null,
+		?string $self_short = null
+	): ?string {
+		$lower = strtolower( $raw_name );
+		if ( in_array( $lower, array( 'self', 'static' ), true ) || ( null !== $self_short && strtolower( $self_short ) === $lower ) ) {
+			return $self_fqcn;
+		}
+		if ( 'parent' === $lower ) {
+			return null;
+		}
+		if ( str_starts_with( $raw_name, '\\' ) ) {
+			return strtolower( ltrim( $raw_name, '\\' ) );
+		}
+		$first = str_contains( $raw_name, '\\' ) ? substr( $raw_name, 0, (int) strpos( $raw_name, '\\' ) ) : $raw_name;
+		if ( isset( $imports[ $first ] ) ) {
+			$rest = str_contains( $raw_name, '\\' ) ? substr( $raw_name, (int) strpos( $raw_name, '\\' ) ) : '';
+			return strtolower( $imports[ $first ] . $rest );
+		}
+
+		return strtolower( '' !== $namespace_prefix ? $namespace_prefix . '\\' . $raw_name : $raw_name );
+	}
+
+	/**
+	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
+	 */
+	private static function find_next_char( array $tokens, int $start, string $target ): ?int {
+		$count = count( $tokens );
+		for ( $i = $start; $i < $count; $i++ ) {
+			if ( $target === $tokens[ $i ]['text'] ) {
+				return $i;
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
+	 */
+	private static function find_matching_delimiter( array $tokens, int $open_index, string $open_char, string $close_char ): ?int {
+		$depth = 0;
+		$count = count( $tokens );
+		for ( $i = $open_index; $i < $count; $i++ ) {
+			$text = $tokens[ $i ]['text'];
+			if ( $open_char === $text || ( '{' === $open_char && in_array( $tokens[ $i ]['id'], array( T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES ), true ) ) ) {
+				++$depth;
+			} elseif ( $close_char === $text ) {
+				--$depth;
+				if ( 0 === $depth ) {
+					return $i;
+				}
+			}
+		}
+
+		return null;
+	}
+
+	/**
 	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
 	 */
 	private static function match_api_constant_before( array $tokens, int $op ): ?string {
-		if (
-			$op >= 1
-			&& T_STRING === $tokens[ $op - 1 ]['id']
-			&& 1 === preg_match( self::API_CONSTANT_PATTERN, $tokens[ $op - 1 ]['text'] )
-			&& ( $op < 2 || ! in_array( $tokens[ $op - 2 ]['id'], array( T_DOUBLE_COLON, T_OBJECT_OPERATOR ), true ) )
-		) {
-			return $tokens[ $op - 1 ]['text'];
+		if ( $op >= 1 ) {
+			$bare = self::match_bare_api_constant( $tokens[ $op - 1 ], $op >= 2 ? $tokens[ $op - 2 ] : null );
+			if ( null !== $bare ) {
+				return $bare;
+			}
 		}
 		if (
 			$op >= 4
 			&& ')' === $tokens[ $op - 1 ]['text']
 			&& T_CONSTANT_ENCAPSED_STRING === $tokens[ $op - 2 ]['id']
 			&& '(' === $tokens[ $op - 3 ]['text']
-			&& T_STRING === $tokens[ $op - 4 ]['id']
-			&& 'constant' === strtolower( $tokens[ $op - 4 ]['text'] )
+			&& self::is_global_function_token( $tokens[ $op - 4 ], 'constant' )
+			&& ( $op < 5 || ! in_array( $tokens[ $op - 5 ]['id'], array( T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR ), true ) )
 		) {
 			$name = self::unquote_php_string( $tokens[ $op - 2 ]['text'] );
 			return null !== $name && 1 === preg_match( self::API_CONSTANT_PATTERN, $name ) ? $name : null;
@@ -1213,22 +2011,18 @@ final class ListedExtensionVerifier {
 	}
 
 	/**
-	 * Match a `RAN_BOOSTER_*_API_VERSION` bare constant or `constant('...')` immediately after index `$op`.
-	 *
 	 * @param list<array{id: int|null, text: string}> $tokens Significant tokens.
 	 */
 	private static function match_api_constant_after( array $tokens, int $op ): ?string {
-		if (
-			isset( $tokens[ $op + 1 ] )
-			&& T_STRING === $tokens[ $op + 1 ]['id']
-			&& 1 === preg_match( self::API_CONSTANT_PATTERN, $tokens[ $op + 1 ]['text'] )
-		) {
-			return $tokens[ $op + 1 ]['text'];
+		if ( isset( $tokens[ $op + 1 ] ) ) {
+			$bare = self::match_bare_api_constant( $tokens[ $op + 1 ], null );
+			if ( null !== $bare ) {
+				return $bare;
+			}
 		}
 		if (
 			isset( $tokens[ $op + 4 ] )
-			&& T_STRING === $tokens[ $op + 1 ]['id']
-			&& 'constant' === strtolower( $tokens[ $op + 1 ]['text'] )
+			&& self::is_global_function_token( $tokens[ $op + 1 ], 'constant' )
 			&& '(' === $tokens[ $op + 2 ]['text']
 			&& T_CONSTANT_ENCAPSED_STRING === $tokens[ $op + 3 ]['id']
 			&& ')' === $tokens[ $op + 4 ]['text']
@@ -1241,48 +2035,46 @@ final class ListedExtensionVerifier {
 	}
 
 	/**
-	 * Match a positive integer literal or `self::CONST` immediately before index `$op`.
-	 *
-	 * @param list<array{id: int|null, text: string}> $tokens    Significant tokens.
-	 * @param array<string, int>                      $constants Local class integer constants.
+	 * @param array{id: int|null, text: string}      $token      Candidate constant token.
+	 * @param array{id: int|null, text: string}|null $prev_token Immediately preceding token, if any.
 	 */
-	private static function match_int_before( array $tokens, int $op, array $constants ): ?int {
-		if ( $op >= 1 && T_LNUMBER === $tokens[ $op - 1 ]['id'] ) {
-			$value = (int) $tokens[ $op - 1 ]['text'];
-			return $value > 0 ? $value : null;
+	private static function match_bare_api_constant( array $token, ?array $prev_token ): ?string {
+		if ( ! in_array( $token['id'], array( T_STRING, T_NAME_FULLY_QUALIFIED ), true ) ) {
+			return null;
 		}
-		if (
-			$op >= 3
-			&& T_STRING === $tokens[ $op - 1 ]['id']
-			&& T_DOUBLE_COLON === $tokens[ $op - 2 ]['id']
-			&& in_array( $tokens[ $op - 3 ]['id'], array( T_STRING, T_STATIC ), true )
-			&& isset( $constants[ $tokens[ $op - 1 ]['text'] ] )
-		) {
-			return $constants[ $tokens[ $op - 1 ]['text'] ];
+		if ( T_STRING === $token['id'] && null !== $prev_token && in_array( $prev_token['id'], array( T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR ), true ) ) {
+			return null;
 		}
+		$candidate = ltrim( $token['text'], '\\' );
 
-		return null;
+		return 1 === preg_match( self::API_CONSTANT_PATTERN, $candidate ) ? $candidate : null;
 	}
 
 	/**
-	 * Match a positive integer literal or `self::CONST` immediately after index `$op`.
+	 * Match a positive integer literal or `self::CONST` adjacent to comparator `$op` (`$dir` = -1 left, +1 right).
 	 *
 	 * @param list<array{id: int|null, text: string}> $tokens    Significant tokens.
-	 * @param array<string, int>                      $constants Local class integer constants.
+	 * @param array<string, int>                      $constants Local integer constants.
 	 */
-	private static function match_int_after( array $tokens, int $op, array $constants ): ?int {
-		if ( isset( $tokens[ $op + 1 ] ) && T_LNUMBER === $tokens[ $op + 1 ]['id'] ) {
-			$value = (int) $tokens[ $op + 1 ]['text'];
+	private static function match_int_operand( array $tokens, int $op, int $dir, array $constants ): ?int {
+		$adj = $op + $dir;
+		if ( isset( $tokens[ $adj ] ) && T_LNUMBER === $tokens[ $adj ]['id'] ) {
+			$value = (int) $tokens[ $adj ]['text'];
 			return $value > 0 ? $value : null;
 		}
+
+		$class_idx = -1 === $dir ? $op - 3 : $op + 1;
+		$colon_idx = $class_idx + 1;
+		$name_idx  = $class_idx + 2;
 		if (
-			isset( $tokens[ $op + 3 ] )
-			&& in_array( $tokens[ $op + 1 ]['id'], array( T_STRING, T_STATIC ), true )
-			&& T_DOUBLE_COLON === $tokens[ $op + 2 ]['id']
-			&& T_STRING === $tokens[ $op + 3 ]['id']
-			&& isset( $constants[ $tokens[ $op + 3 ]['text'] ] )
+			$class_idx >= 0
+			&& isset( $tokens[ $name_idx ] )
+			&& in_array( $tokens[ $class_idx ]['id'], array( T_STRING, T_STATIC ), true )
+			&& T_DOUBLE_COLON === $tokens[ $colon_idx ]['id']
+			&& T_STRING === $tokens[ $name_idx ]['id']
+			&& isset( $constants[ $tokens[ $name_idx ]['text'] ] )
 		) {
-			return $constants[ $tokens[ $op + 3 ]['text'] ];
+			return $constants[ $tokens[ $name_idx ]['text'] ];
 		}
 
 		return null;
@@ -1293,18 +2085,11 @@ final class ListedExtensionVerifier {
 			return null;
 		}
 		$quote = $literal[0];
-		if ( ( "'" !== $quote && '"' !== $quote ) || $literal[ strlen( $literal ) - 1 ] !== $quote ) {
-			return null;
-		}
-
-		return substr( $literal, 1, -1 );
+		return ( "'" === $quote || '"' === $quote ) && $literal[ strlen( $literal ) - 1 ] === $quote
+			? substr( $literal, 1, -1 )
+			: null;
 	}
 
-	/**
-	 * Read an exact local file or throw a clear exception.
-	 *
-	 * @throws RuntimeException When the file does not exist or cannot be read.
-	 */
 	private static function read_file_bytes( string $path, string $label ): string {
 		if ( ! is_file( $path ) || ! is_readable( $path ) ) {
 			throw new RuntimeException( "Cannot read {$label} at {$path}." );

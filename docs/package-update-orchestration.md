@@ -415,7 +415,7 @@ the switch to Releases (PU-041): **Use branch** previews the chosen branch
 archive (disposable ZIP, cleaned up immediately), confirms the resolved branch,
 commit and version (requiring explicit consent when older), installs that exact
 branch build through `BranchUpdater::for_admitted_attempt()` under
-`WordPressUpdaterLock::try_acquire_without_reclaim('return_to_branch')` with no
+`WordPressUpdaterLock::acquire('return_to_branch')` with no
 `DeploymentAttempt` row, commits the source and branch change atomically while
 still holding the lock, sets Updates to Manual, and invalidates release and
 WordPress update caches. Packages with Updates set to Disabled or forced off

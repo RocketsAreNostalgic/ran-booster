@@ -337,7 +337,7 @@ test('visibility and modal reset restore the masked empty state', async () => {
 			state.visibilityIcon.classList.contains('dashicons-hidden'),
 			true
 		);
-		assert.equal(state.secret.focusCount, 1);
+		assert.equal(state.secret.focusCount, 0);
 
 		await copyToClipboard(state.copy);
 		assert.equal(state.copy.classList.contains('is-copied'), true);
@@ -416,7 +416,7 @@ test('generation and clipboard failures remain secret-free', async () => {
 
 		state.visibility.listeners.get('click')();
 		assert.equal(state.secret.type, 'password');
-		assert.equal(state.secret.focusCount, 4);
+		assert.equal(state.secret.focusCount, 3);
 		assert.equal(state.secret.selectCount, 3);
 		assert.equal(
 			state.status.textContent,
@@ -430,7 +430,7 @@ test('generation and clipboard failures remain secret-free', async () => {
 
 		state.visibility.listeners.get('click')();
 		assert.equal(state.secret.type, 'text');
-		assert.equal(state.secret.focusCount, 5);
+		assert.equal(state.secret.focusCount, 4);
 		assert.equal(state.secret.selectCount, 4);
 		assert.equal(
 			state.status.textContent,

@@ -43,7 +43,7 @@ final readonly class DeploymentRequest {
 		if ( null !== $expected_identifier && ( null !== $installed_identifier || null !== $adoption_token || strlen( $expected_identifier ) > 191 || 1 !== preg_match( '#\A[a-z0-9][a-z0-9._-]*(?:/[a-zA-Z0-9][a-zA-Z0-9._-]*\.php)?\z#D', $expected_identifier ) || CredentialShapedRef::matches( $expected_identifier ) || ! PackageDirectory::installed_folder_matches( explode( '/', $expected_identifier )[0], $package_slug ) ) ) {
 			throw new InvalidArgumentException( 'The expected initial package identity is invalid.' );
 		}
-		if ( null !== $connect_identifier && ( null !== $installed_identifier || null !== $adoption_token || null !== $expected_identifier || CredentialShapedRef::matches( $connect_identifier ) || ! self::is_valid_connect_identifier( $connect_identifier, $package_slug ) ) ) {
+		if ( null !== $connect_identifier && ( null !== $installed_identifier || null !== $adoption_token || null !== $expected_identifier || CredentialShapedRef::matches( $connect_identifier ) || ! self::is_valid_connect_identifier( $connect_identifier, $package_slug, self::reading_stored_connect_identifier() ) ) ) {
 			throw new InvalidArgumentException( 'The connect package identity is invalid.' );
 		}
 		if ( null !== $selected_commit && 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $selected_commit ) ) {
@@ -178,23 +178,29 @@ final readonly class DeploymentRequest {
 			throw new InvalidArgumentException( 'The stored deployment request is invalid.' );
 		}
 
-		$request = new self(
-			$data['repository'],
-			$data['credential_id'],
-			$data['private'],
-			$data['configured_branch'],
-			$data['package_slug'],
-			$data['subdirectory'],
-			DeploymentPolicy::from_database( $data['deployment_policy'] ),
-			$data['initiating_user_id'],
-			$data['maximum_artifact_bytes'],
-			$data['installed_identifier'] ?? null,
-			$data['adoption_token'] ?? null,
-			$data['selected_commit'] ?? null,
-			$data['expected_identifier'] ?? null,
-			$data['credential_generation'] ?? null,
-			$data['connect_identifier'] ?? null
-		);
+		$policy   = DeploymentPolicy::from_database( $data['deployment_policy'] );
+		$previous = self::reading_stored_connect_identifier( true );
+		try {
+			$request = new self(
+				$data['repository'],
+				$data['credential_id'],
+				$data['private'],
+				$data['configured_branch'],
+				$data['package_slug'],
+				$data['subdirectory'],
+				$policy,
+				$data['initiating_user_id'],
+				$data['maximum_artifact_bytes'],
+				$data['installed_identifier'] ?? null,
+				$data['adoption_token'] ?? null,
+				$data['selected_commit'] ?? null,
+				$data['expected_identifier'] ?? null,
+				$data['credential_generation'] ?? null,
+				$data['connect_identifier'] ?? null
+			);
+		} finally {
+			self::reading_stored_connect_identifier( $previous );
+		}
 		if ( ! hash_equals( $request->to_json(), $json ) ) {
 			throw new InvalidArgumentException( 'The stored deployment request is not canonical.' );
 		}
@@ -226,14 +232,42 @@ final readonly class DeploymentRequest {
 		}
 	}
 
-	private static function is_valid_connect_identifier( string $identifier, string $package_slug ): bool {
+	private static function reading_stored_connect_identifier( ?bool $allow = null ): bool {
+		static $reading_stored = false;
+		$previous              = $reading_stored;
+		if ( null !== $allow ) {
+			$reading_stored = $allow;
+		}
+		return $previous;
+	}
+
+	private static function is_valid_connect_identifier( string $identifier, string $package_slug, bool $allow_legacy = false ): bool {
 		if ( str_contains( $identifier, '/' ) ) {
-			return PackageConnectionEligibility::is_supported_plugin_file( $identifier )
+			$supported = PackageConnectionEligibility::is_supported_plugin_file( $identifier )
+				|| ( $allow_legacy && self::is_legacy_connect_plugin_file( $identifier ) );
+
+			return $supported
 				&& PackageDirectory::installed_slug( 'plugin', $identifier ) === $package_slug;
 		}
 
 		return PackageConnectionEligibility::is_supported_theme_stylesheet( $identifier )
 			&& $identifier === $package_slug;
+	}
+
+	/** Pre-PluginFileIdentifier Connect plugin-file contract retained strictly for reading stored attempt rows. */
+	private static function is_legacy_connect_plugin_file( string $plugin_file ): bool {
+		if ( '' === $plugin_file || strlen( $plugin_file ) > 255 || trim( $plugin_file ) !== $plugin_file
+			|| str_contains( $plugin_file, '\\' ) || 1 !== preg_match( '//u', $plugin_file )
+			|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $plugin_file ) ) {
+			return false;
+		}
+		$parts = explode( '/', $plugin_file );
+		return 2 === count( $parts )
+			&& PackageDirectory::is_valid_name( $parts[0] )
+			&& trim( $parts[1] ) === $parts[1]
+			&& ! str_starts_with( $parts[1], '.' )
+			&& str_ends_with( $parts[1], '.php' )
+			&& 0 === preg_match( '/[<>"\'`]/', $parts[1] );
 	}
 
 	private static function assert_package_slug( string $value ): void {

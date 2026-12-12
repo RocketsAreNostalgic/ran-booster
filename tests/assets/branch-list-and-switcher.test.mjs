@@ -601,6 +601,7 @@ test('repository-picker branch tools list names only with Default badge, filter 
 test('Option B direct branch switch opens mounted shared Dialog outside form, gates on consent, resets Automatic to Manual, and fails closed without Dialog', async () => {
 	function setupEditRuntime({
 		dialogImpl,
+		fetchImpl,
 		mountHost = true,
 		detachedHost = false,
 		initialPolicy = 'automatic',
@@ -721,7 +722,10 @@ test('Option B direct branch switch opens mounted shared Dialog outside form, ga
 			},
 			addEventListener() {},
 			removeEventListener() {},
-			async fetch() {
+			async fetch(...args) {
+				if (typeof fetchImpl === 'function') {
+					return fetchImpl(...args);
+				}
 				return {
 					ok: true,
 					async json() {
@@ -814,7 +818,14 @@ test('Option B direct branch switch opens mounted shared Dialog outside form, ga
 	});
 	okEnv.form.dispatchEvent(submitEv);
 	assert.equal(submitEv.defaultPrevented, true);
+	// Direct branch switch preflight keeps trigger focusable via aria-disabled/aria-busy.
+	assert.equal(okEnv.switchBtn.disabled, false);
+	assert.equal(okEnv.switchBtn.getAttribute('aria-disabled'), 'true');
+	assert.equal(okEnv.switchBtn.getAttribute('aria-busy'), 'true');
 	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(okEnv.switchBtn.disabled, false);
+	assert.equal(okEnv.switchBtn.getAttribute('aria-disabled'), null);
+	assert.equal(okEnv.switchBtn.getAttribute('aria-busy'), null);
 
 	assert.equal(okEnv.dialogs.length, 1);
 	assert.equal(
@@ -1279,6 +1290,102 @@ test('Option B direct branch switch opens mounted shared Dialog outside form, ga
 	await new Promise((r) => setTimeout(r, 0));
 	assert.equal(evSub.defaultPrevented, false);
 	assert.equal(subEnv.dialogs.length, 0);
+
+	// 5. Pending preflight blocks Package Save even if the user restores the saved branch before preflight settles,
+	//    and discards the stale preflight response without opening a confirmation modal for the abandoned branch.
+	let resolvePendingPreflight;
+	const pendingPreflight = new Promise((resolve) => {
+		resolvePendingPreflight = resolve;
+	});
+	const staleEnv = setupEditRuntime({
+		dialogImpl(_trigger, body, options, dialogs) {
+			const handle = { body, options, close() {} };
+			dialogs.push(handle);
+			return handle;
+		},
+		fetchImpl: () => pendingPreflight,
+		nextBranch: 'develop',
+	});
+	const staleSaveBtn = staleEnv.doc.createElement('button');
+	staleSaveBtn.id = 'ran-booster-package-settings-save';
+	staleSaveBtn.setAttribute('data-ran-booster-package-settings-save', '');
+	staleSaveBtn.setAttribute('form', staleEnv.form.id);
+	staleEnv.doc.body.appendChild(staleSaveBtn);
+
+	const initialSaveClick = staleSaveBtn.click();
+	assert.equal(initialSaveClick.defaultPrevented, true);
+	assert.equal(staleEnv.form.dataset.ranBoosterBranchSwitchChecking, '1');
+	assert.equal(staleSaveBtn.getAttribute('aria-disabled'), 'true');
+	assert.equal(staleSaveBtn.getAttribute('aria-busy'), 'true');
+
+	// Restore the saved branch while preflight for "develop" is still in flight.
+	staleEnv.branchInput.value = 'main';
+	const busyClickEv = staleSaveBtn.click();
+	assert.equal(
+		busyClickEv.defaultPrevented,
+		true,
+		'Restoring the saved branch while preflight is pending must not bypass the busy click guard.'
+	);
+	const busyHtmxEv = staleEnv.makeEvent('htmx:beforeRequest', {
+		bubbles: true,
+		cancelable: true,
+	});
+	staleSaveBtn.dispatchEvent(busyHtmxEv);
+	assert.equal(
+		busyHtmxEv.defaultPrevented,
+		true,
+		'Restoring the saved branch while preflight is pending must still block htmx:beforeRequest.'
+	);
+	const busySubmitEv = staleEnv.makeEvent('submit', {
+		submitter: staleSaveBtn,
+	});
+	staleEnv.form.dispatchEvent(busySubmitEv);
+	assert.equal(
+		busySubmitEv.defaultPrevented,
+		true,
+		'Restoring the saved branch while preflight is pending must still block form submit.'
+	);
+	assert.equal(staleEnv.getSubmitted(), 0);
+
+	// Resolve the abandoned "develop" preflight response; it must be discarded silently and clear busy state.
+	resolvePendingPreflight({
+		ok: true,
+		async json() {
+			return {
+				success: true,
+				data: {
+					current_branch: 'main',
+					target_branch: 'develop',
+					commit: 'abcdef1234567890abcdef1234567890abcdef12',
+					short_commit: 'abcdef1',
+					subdirectory: 'packages/plugin',
+					confirm_nonce: 'confirm-nonce-stale',
+					resets_to_manual: true,
+					subdirectory_unverified: false,
+				},
+			};
+		},
+	});
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(
+		staleEnv.dialogs.length,
+		0,
+		'Stale preflight response for an abandoned branch must not open a confirmation modal.'
+	);
+	assert.equal(staleEnv.errorBox.hidden, true);
+	assert.equal(
+		staleEnv.form.dataset.ranBoosterBranchSwitchChecking,
+		undefined
+	);
+	assert.equal(staleSaveBtn.getAttribute('aria-disabled'), null);
+	assert.equal(staleSaveBtn.getAttribute('aria-busy'), null);
+
+	// Once preflight settles and busy state clears, saving on the restored branch proceeds normally.
+	const afterSettleSubmitEv = staleEnv.makeEvent('submit', {
+		submitter: staleSaveBtn,
+	});
+	staleEnv.form.dispatchEvent(afterSettleSubmitEv);
+	assert.equal(afterSettleSubmitEv.defaultPrevented, false);
 });
 
 test('repository-picker branch tools discard slow lookup and list responses after repository context changes', async () => {
@@ -1387,8 +1494,13 @@ test('repository-picker branch tools discard slow lookup and list responses afte
 
 	listBtn.click();
 	lookupBtn.click();
-	assert.equal(listBtn.disabled, true);
-	assert.equal(lookupBtn.disabled, true);
+	// Branch triggers keep focusability via aria-disabled/aria-busy instead of native disabled.
+	assert.equal(listBtn.disabled, false);
+	assert.equal(listBtn.getAttribute('aria-disabled'), 'true');
+	assert.equal(listBtn.getAttribute('aria-busy'), 'true');
+	assert.equal(lookupBtn.disabled, false);
+	assert.equal(lookupBtn.getAttribute('aria-disabled'), 'true');
+	assert.equal(lookupBtn.getAttribute('aria-busy'), 'true');
 
 	// Repository changes while both requests are still in flight.
 	repoInput.value = 'owner/new-repo';
@@ -1398,8 +1510,12 @@ test('repository-picker branch tools discard slow lookup and list responses afte
 		})
 	);
 	assert.equal(listBtn.disabled, false);
+	assert.equal(listBtn.getAttribute('aria-disabled'), null);
+	assert.equal(listBtn.getAttribute('aria-busy'), null);
 	assert.equal(listBtn.textContent, 'List branches');
 	assert.equal(lookupBtn.disabled, false);
+	assert.equal(lookupBtn.getAttribute('aria-disabled'), null);
+	assert.equal(lookupBtn.getAttribute('aria-busy'), null);
 	assert.equal(lookupBtn.textContent, 'Look up');
 	assert.equal(panel.hidden, true);
 
@@ -1543,7 +1659,14 @@ test('Switch to branch List branches renders tinted names-only list with Default
 	const submitEv = makeEvent('submit', { submitter: listBtn });
 	form.dispatchEvent(submitEv);
 	assert.equal(submitEv.defaultPrevented, true);
+	// Trigger stays focusable via aria-disabled/aria-busy while listing branches.
+	assert.equal(listBtn.disabled, false);
+	assert.equal(listBtn.getAttribute('aria-disabled'), 'true');
+	assert.equal(listBtn.getAttribute('aria-busy'), 'true');
 	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(listBtn.disabled, false);
+	assert.equal(listBtn.getAttribute('aria-disabled'), null);
+	assert.equal(listBtn.getAttribute('aria-busy'), null);
 
 	assert.equal(fetchCalls.length, 1);
 	assert.equal(fetchCalls[0].get('action'), 'ran_booster_branch_return_list');
@@ -1565,4 +1688,306 @@ test('Switch to branch List branches renders tinted names-only list with Default
 	stagBtn.click();
 	assert.equal(targetInput.value, 'staging');
 	assert.equal(pickerPanel.hidden, true);
+});
+
+test('repository-picker branch lookup and list errors render same-origin credential_link via DOM APIs and reject unsafe URLs', async () => {
+	const { doc, makeEvent } = createMiniDom();
+	const form = doc.createElement('form');
+	const providerInput = doc.createElement('input');
+	providerInput.name = 'ran_booster[provider]';
+	providerInput.className = 'ran-booster-provider-input';
+	providerInput.value = 'gh';
+	const repoInput = doc.createElement('input');
+	repoInput.name = 'ran_booster[repository]';
+	repoInput.className = 'ran-booster-repository-input';
+	repoInput.value = 'owner/repo';
+
+	const field = doc.createElement('div');
+	field.setAttribute('data-ran-booster-branch-field', '');
+	field.setAttribute('data-ran-booster-branch-context', 'edit');
+	field.setAttribute('data-ran-booster-branch-package-type', 'plugin');
+
+	const branchInput = doc.createElement('input');
+	branchInput.className = 'ran-booster-branch-input';
+	branchInput.value = 'main';
+	const lookupBtn = doc.createElement('button');
+	lookupBtn.setAttribute('data-ran-booster-branch-lookup', '');
+	lookupBtn.textContent = 'Look up';
+	const listBtn = doc.createElement('button');
+	listBtn.setAttribute('data-ran-booster-branch-list', '');
+	listBtn.textContent = 'List branches';
+	const lookupStatus = doc.createElement('p');
+	lookupStatus.setAttribute('data-ran-booster-branch-lookup-status', '');
+	lookupStatus.hidden = true;
+
+	const panel = doc.createElement('div');
+	panel.setAttribute('data-ran-booster-branch-picker-panel', '');
+	panel.hidden = true;
+	const listStatus = doc.createElement('div');
+	listStatus.setAttribute('data-ran-booster-branch-picker-status', '');
+	listStatus.hidden = true;
+	const listEl = doc.createElement('ul');
+	listEl.setAttribute('data-ran-booster-branch-picker-list', '');
+	listEl.hidden = true;
+	panel.append(listStatus, listEl);
+
+	field.append(branchInput, lookupBtn, listBtn, lookupStatus, panel);
+	form.append(providerInput, repoInput, field);
+	doc.body.appendChild(form);
+
+	let nextPayload = {
+		success: false,
+		data: {
+			reason: 'credential_rejected',
+			message:
+				'The Git provider rejected the selected credential. Replace or update it.',
+			credential_link: {
+				url: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-42',
+				label: 'Check saved credentials',
+			},
+		},
+	};
+
+	const win = {
+		location: {
+			href: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
+			origin: 'https://example.test',
+		},
+		ranBoosterRepoPicker: {
+			ajaxUrl: 'https://example.test/wp-admin/admin-ajax.php',
+			branchNonce: 'nonce-1',
+			branchLookupAction: 'ran_booster_lookup_branch',
+			branchListAction: 'ran_booster_list_branches',
+		},
+		wp: { i18n: makeWpI18n() },
+		addEventListener() {},
+		removeEventListener() {},
+		async fetch() {
+			return {
+				ok: false,
+				async json() {
+					return nextPayload;
+				},
+			};
+		},
+	};
+
+	vm.runInNewContext(pickerSource, {
+		window: win,
+		document: doc,
+		wp: win.wp,
+		URL,
+		URLSearchParams,
+		AbortController,
+		Event: class {
+			constructor(type, init = {}) {
+				this.type = type;
+				this.bubbles = Boolean(init.bubbles);
+			}
+		},
+	});
+
+	// 1. Authorized same-origin link on Look up error.
+	lookupBtn.click();
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(lookupStatus.hidden, false);
+	assert.equal(lookupStatus.classList.contains('is-error'), true);
+	const lookupAnchor = lookupStatus.querySelector('a');
+	assert.ok(lookupAnchor);
+	assert.equal(
+		lookupAnchor.getAttribute('href'),
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-42'
+	);
+	assert.equal(lookupAnchor.textContent, 'Check saved credentials');
+	assert.equal(
+		lookupStatus.textContent,
+		'The Git provider rejected the selected credential. Replace or update it. Check saved credentials'
+	);
+
+	// 2. Authorized same-origin link on List branches error.
+	listBtn.click();
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(listStatus.hidden, false);
+	assert.equal(listStatus.classList.contains('is-error'), true);
+	const listAnchor = listStatus.querySelector('a');
+	assert.ok(listAnchor);
+	assert.equal(
+		listAnchor.getAttribute('href'),
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-42'
+	);
+
+	// 3. Cross-origin and javascript: URLs are dropped; plain text remains intact.
+	for (const unsafeUrl of [
+		'https://evil.example/wp-admin/admin.php?page=ran-booster',
+		'javascript:alert(1)',
+		'data:text/html,<script>alert(1)</script>',
+	]) {
+		nextPayload = {
+			success: false,
+			data: {
+				reason: 'credential_rejected',
+				message:
+					'The Git provider rejected the selected credential. Replace or update it.',
+				credential_link: {
+					url: unsafeUrl,
+					label: 'Check saved credentials',
+				},
+			},
+		};
+		lookupBtn.click();
+		await new Promise((r) => setTimeout(r, 0));
+		assert.equal(lookupStatus.querySelector('a'), null);
+		assert.equal(
+			lookupStatus.textContent,
+			'The Git provider rejected the selected credential. Replace or update it.'
+		);
+	}
+
+	// 4. Unauthorized payload omitting credential_link renders plain text with no link.
+	nextPayload = {
+		success: false,
+		data: {
+			reason: 'credential_expired',
+			message:
+				'The selected credential has expired. Replace or update it.',
+		},
+	};
+	listBtn.click();
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(listStatus.querySelector('a'), null);
+	assert.equal(
+		listStatus.textContent,
+		'The selected credential has expired. Replace or update it.'
+	);
+
+	// Make sure makeEvent stays used cleanly.
+	assert.equal(makeEvent('click').type, 'click');
+});
+
+test('Switch to branch List branches renders same-origin credential_link on error and drops unsafe URLs', async () => {
+	const { doc, makeEvent } = createMiniDom();
+	const panel = doc.createElement('div');
+	panel.setAttribute('data-ran-booster-switch-to-branch-panel', '');
+	const form = doc.createElement('form');
+	form.className = 'ran-booster-release-return-form';
+	form.setAttribute(
+		'data-ran-booster-return-preflight-url',
+		'https://example.test/wp-admin/admin-ajax.php'
+	);
+	form.setAttribute('data-ran-booster-return-preflight-nonce', 'ret-nonce');
+	form.setAttribute(
+		'data-ran-booster-return-list-action',
+		'ran_booster_branch_return_list'
+	);
+	const expectedType = doc.createElement('input');
+	expectedType.name = 'expected_type';
+	expectedType.value = 'plugin';
+	const expectedId = doc.createElement('input');
+	expectedId.name = 'expected_identifier';
+	expectedId.value = 'example/example.php';
+	const expectedRev = doc.createElement('input');
+	expectedRev.name = 'expected_source_revision';
+	expectedRev.value = '3';
+	const listBtn = doc.createElement('button');
+	listBtn.setAttribute('data-ran-booster-return-branch-list', '');
+	listBtn.textContent = 'List branches';
+
+	const pickerPanel = doc.createElement('div');
+	pickerPanel.setAttribute('data-ran-booster-return-branch-picker-panel', '');
+	pickerPanel.hidden = true;
+	const statusEl = doc.createElement('div');
+	statusEl.setAttribute('data-ran-booster-branch-picker-status', '');
+	statusEl.hidden = true;
+	const listEl = doc.createElement('ul');
+	listEl.setAttribute('data-ran-booster-branch-picker-list', '');
+	listEl.hidden = true;
+	pickerPanel.append(statusEl, listEl);
+	form.append(expectedType, expectedId, expectedRev, listBtn, pickerPanel);
+	panel.appendChild(form);
+	doc.body.appendChild(panel);
+
+	let responsePayload = {
+		successful: false,
+		code: 'credential_rejected',
+		data: {
+			reason: 'credential_rejected',
+			message:
+				'The Git provider rejected the selected credential. Replace or update it.',
+			credential_link: {
+				url: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-55',
+				label: 'Check saved credentials',
+			},
+		},
+	};
+
+	const win = {
+		location: {
+			href: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
+			origin: 'https://example.test',
+		},
+		wp: { i18n: makeWpI18n() },
+		addEventListener() {},
+		removeEventListener() {},
+		async fetch() {
+			return {
+				ok: true,
+				async json() {
+					return responsePayload;
+				},
+			};
+		},
+	};
+
+	vm.runInNewContext(releaseSource, {
+		window: win,
+		document: doc,
+		wp: win.wp,
+		URL,
+		URLSearchParams,
+		WeakSet,
+		WeakMap,
+		Set,
+		JSON,
+		setTimeout,
+		Event: class {
+			constructor(type, init = {}) {
+				this.type = type;
+				this.bubbles = Boolean(init.bubbles);
+			}
+		},
+		CustomEvent: class {
+			constructor(type, init = {}) {
+				this.type = type;
+				this.bubbles = Boolean(init.bubbles);
+			}
+		},
+	});
+
+	form.dispatchEvent(makeEvent('submit', { submitter: listBtn }));
+	await new Promise((r) => setTimeout(r, 0));
+	const anchor = statusEl.querySelector('a');
+	assert.ok(anchor);
+	assert.equal(
+		anchor.getAttribute('href'),
+		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred-55'
+	);
+	assert.equal(anchor.textContent, 'Check saved credentials');
+
+	// Cross-origin URL is dropped.
+	responsePayload = {
+		successful: false,
+		code: 'credential_rejected',
+		data: {
+			reason: 'credential_rejected',
+			message:
+				'The Git provider rejected the selected credential. Replace or update it.',
+			credential_link: {
+				url: 'https://attacker.example/wp-admin/admin.php',
+				label: 'Check saved credentials',
+			},
+		},
+	};
+	form.dispatchEvent(makeEvent('submit', { submitter: listBtn }));
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(statusEl.querySelector('a'), null);
 });

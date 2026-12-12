@@ -1,4 +1,9 @@
 <?php
+/**
+ * WordPress host adapter for admitted Branch deployments.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -25,6 +30,7 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
 use RAN\UpdaterSupport\V1\PackageDirectory;
+use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Archive\ArchiveOffer;
 use RAN\WPBranchUpdater\V1\Archive\ArchiveValidator;
@@ -629,6 +635,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		$installed->set_deployment_policy( $request->deployment_policy );
 		$result = $installed instanceof \RAN\Plugin ? $this->plugins->adopt( $installed ) : $this->themes->adopt( $installed );
 		if ( $result->is_successful() ) {
+			ManagedReleaseTargetRegistrar::invalidate_cached_offers( $installed instanceof \RAN\Plugin ? 'plugin' : 'theme' );
 			return true;
 		}
 		return 'ran_booster_storage_adoption_conflict' === $result->get_diagnostic_id()
@@ -661,6 +668,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			: $this->executor->update_theme( $artifact, $deployment->slug, $deployment->subdirectory, $baseline['identifier'] );
 	}
 
+	/** Run under Core's updater lock, translating storage errors to `AdmittedBranchRunner`'s closed `LOCK_STORAGE` failure. */
 	public function run( callable $operation ): mixed {
 		try {
 			// The owner record names this attempt, so only its own Activity page offers to release a lock it left (#1333).
@@ -1236,13 +1244,9 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 
 	/** @return array{version:string,active:bool} */
 	private function package_runtime_state( Package $package ): array {
-		$identifier = (string) $package->get_identifier();
-		$active     = $package instanceof \RAN\Plugin
-			? in_array( $identifier, (array) get_option( 'active_plugins', array() ), true )
-			: in_array( $identifier, array( (string) get_option( 'stylesheet', '' ), (string) get_option( 'template', '' ) ), true );
 		return array(
 			'version' => $package->get_version(),
-			'active'  => $active,
+			'active'  => PackageMutationGuard::is_package_active( $package instanceof \RAN\Plugin ? 'plugin' : 'theme', (string) $package->get_identifier() ),
 		);
 	}
 

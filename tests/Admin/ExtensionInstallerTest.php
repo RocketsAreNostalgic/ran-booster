@@ -24,6 +24,7 @@ final class ExtensionInstallerTest extends TestCase {
 	use CapturesBoosterLog;
 
 	private string $directory;
+	private string $temp_directory;
 	private string $zip;
 	/** @var array<string, string|bool> */
 	private array $entry;
@@ -34,9 +35,12 @@ final class ExtensionInstallerTest extends TestCase {
 	protected function setUp(): void {
 		require_once __DIR__ . '/ExtensionInstallerWordPressFunctions.php';
 		$this->start_log_capture();
-		$this->directory = sys_get_temp_dir() . '/ran-ext-installer-test-' . bin2hex( random_bytes( 8 ) );
+		$this->directory      = sys_get_temp_dir() . '/ran-ext-installer-test-' . bin2hex( random_bytes( 8 ) );
+		$this->temp_directory = $this->directory . '/tmp';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Test-only fixture custody and cleanup.
 		mkdir( $this->directory, 0700 );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Test-only fixture custody and cleanup.
+		mkdir( $this->temp_directory, 0700 );
 		define( 'WP_PLUGIN_DIR', $this->directory );
 		$this->zip = $this->directory . '/fixture.zip';
 		$zip       = new ZipArchive();
@@ -46,6 +50,8 @@ final class ExtensionInstallerTest extends TestCase {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Test-only fixture custody and cleanup.
 		$GLOBALS['ran_booster_extension_test_download']         = file_get_contents( $this->zip );
 		$GLOBALS['ran_booster_extension_test_plugins']          = array();
+		$GLOBALS['ran_booster_extension_test_temp_dir']         = $this->temp_directory;
+		$GLOBALS['ran_booster_extension_test_temp_paths']       = array();
 		$GLOBALS['ran_booster_package_mutation_guard_contexts'] = array();
 		$this->entry    = array(
 			'id'              => 'example',
@@ -62,6 +68,19 @@ final class ExtensionInstallerTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
 	protected function tearDown(): void {
+		$tracked_paths = $GLOBALS['ran_booster_extension_test_temp_paths'] ?? array();
+		if ( is_array( $tracked_paths ) ) {
+			foreach ( $tracked_paths as $path ) {
+				if ( is_string( $path ) && '' !== $path && ( is_file( $path ) || is_link( $path ) ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test-only fixture custody and cleanup.
+					unlink( $path );
+				}
+			}
+		}
+		unset(
+			$GLOBALS['ran_booster_extension_test_temp_dir'],
+			$GLOBALS['ran_booster_extension_test_temp_paths']
+		);
 		$this->stop_log_capture();
 		$iterator = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $this->directory, \FilesystemIterator::SKIP_DOTS ), \RecursiveIteratorIterator::CHILD_FIRST );
 		foreach ( $iterator as $entry ) {
@@ -80,26 +99,24 @@ final class ExtensionInstallerTest extends TestCase {
 		define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', PackageArtifactLimit::MINIMUM_ARTIFACT_BYTES );
 		$this->executor->install                       = true;
 		$GLOBALS['ran_booster_extension_test_plugins'] = array( 'example/example.php' => array( 'Version' => '1.2.3' ) );
-		$before                                        = glob( sys_get_temp_dir() . '/ran-extension-*' );
 		self::assertSame( 'installed', $this->installer()->install( 'example' ) );
 		self::assertSame( 1, $this->executor->calls );
 		self::assertSame( 1, $this->lock->acquires );
 		self::assertSame( array( 'ran-booster', 'ran-booster' ), $GLOBALS['ran_booster_package_mutation_guard_contexts'] );
 		self::assertSame( array(), $this->captured_log_lines() );
-		self::assertSame( $before, glob( sys_get_temp_dir() . '/ran-extension-*' ) );
+		self::assertSame( array(), $this->temp_files() );
 		self::assertFileExists( WP_PLUGIN_DIR . '/example/example.php' );
 		self::assertSame( PackageArtifactLimit::MINIMUM_ARTIFACT_BYTES + 1, $GLOBALS['ran_booster_extension_test_limit'] );
 	}
 
 	public function test_guard_refusal_before_download_does_not_download_and_logs_codes_only(): void {
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
-		$before = glob( sys_get_temp_dir() . '/ran-extension-*' );
 		self::assertSame( 'failed', $this->installer()->install( 'example' ) );
 		self::assertArrayNotHasKey( 'ran_booster_extension_test_url', $GLOBALS );
 		self::assertSame( 0, $this->lock->acquires );
 		self::assertSame( 0, $this->executor->calls );
 		self::assertSame( array( 'ran-booster' ), $GLOBALS['ran_booster_package_mutation_guard_contexts'] );
-		self::assertSame( $before, glob( sys_get_temp_dir() . '/ran-extension-*' ) );
+		self::assertSame( array(), $this->temp_files() );
 		$lines = $this->captured_log_lines();
 		self::assertCount( 2, $lines );
 		self::assertSame( '[ran-booster] Extension install failed. {"operation":"extension_install","outcome_code":"failed","package_slug":"example"}', $lines[1] );
@@ -107,12 +124,11 @@ final class ExtensionInstallerTest extends TestCase {
 
 	public function test_guard_refusal_inside_lock_stops_before_wordpress_install_and_cleans_temp(): void {
 		$this->lock->disallow_file_mods_on_acquire = true;
-		$before                                    = glob( sys_get_temp_dir() . '/ran-extension-*' );
 		self::assertSame( 'failed', $this->installer()->install( 'example' ) );
 		self::assertSame( 1, $this->lock->acquires );
 		self::assertSame( 0, $this->executor->calls );
 		self::assertSame( array( 'ran-booster', 'ran-booster' ), $GLOBALS['ran_booster_package_mutation_guard_contexts'] );
-		self::assertSame( $before, glob( sys_get_temp_dir() . '/ran-extension-*' ) );
+		self::assertSame( array(), $this->temp_files() );
 		$lines = $this->captured_log_lines();
 		self::assertCount( 2, $lines );
 		self::assertSame( '[ran-booster] Extension install failed. {"operation":"extension_install","outcome_code":"failed","package_slug":"example"}', $lines[1] );
@@ -140,11 +156,10 @@ final class ExtensionInstallerTest extends TestCase {
 
 	public function test_tampered_download_fails_before_mutation_and_cleans_temp(): void {
 		$GLOBALS['ran_booster_extension_test_download'] = 'modified';
-		$before = glob( sys_get_temp_dir() . '/ran-extension-*' );
 		self::assertSame( 'failed', $this->installer()->install( 'example' ) );
 		self::assertSame( 0, $this->executor->calls );
 		self::assertSame( 0, $this->lock->acquires );
-		self::assertSame( $before, glob( sys_get_temp_dir() . '/ran-extension-*' ) );
+		self::assertSame( array(), $this->temp_files() );
 	}
 
 	public function test_existing_unmanaged_directory_is_not_overwritten(): void {
@@ -152,11 +167,10 @@ final class ExtensionInstallerTest extends TestCase {
 		mkdir( WP_PLUGIN_DIR . '/example' );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Test-only fixture custody and cleanup.
 		file_put_contents( WP_PLUGIN_DIR . '/example/keep.php', 'keep' );
-		$before = glob( sys_get_temp_dir() . '/ran-extension-*' );
 		self::assertSame( 'already_installed', $this->installer()->install( 'example' ) );
 		self::assertSame( 0, $this->executor->calls );
 		self::assertSame( 'keep', file_get_contents( WP_PLUGIN_DIR . '/example/keep.php' ) );
-		self::assertSame( $before, glob( sys_get_temp_dir() . '/ran-extension-*' ) );
+		self::assertSame( array(), $this->temp_files() );
 	}
 
 	public function test_symlink_destination_is_not_overwritten(): void {
@@ -168,30 +182,46 @@ final class ExtensionInstallerTest extends TestCase {
 
 	public function test_changed_temp_identity_is_not_deleted_or_reported_as_success(): void {
 		$GLOBALS['ran_booster_extension_test_replace_file'] = true;
-		$before = glob( sys_get_temp_dir() . '/ran-extension-*' );
 		self::assertSame( 'uncertain', $this->installer()->install( 'example' ) );
 		self::assertSame( 0, $this->executor->calls );
 		self::assertSame(
 			array( '[ran-booster] Extension install failed. {"operation":"extension_install","outcome_code":"uncertain","package_slug":"example"}' ),
 			$this->captured_log_lines()
 		);
-		$after = glob( sys_get_temp_dir() . '/ran-extension-*' );
-		self::assertIsArray( $before );
-		self::assertIsArray( $after );
-		$remaining = array_values( array_diff( $after, $before ) );
-		self::assertCount( 2, $remaining );
-		foreach ( $remaining as $path ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test-only fixture custody and cleanup.
-			unlink( $path );
-		}
+		$allocated = $this->allocated_temp_path();
+		self::assertSame( array( $allocated, $allocated . '.original' ), $this->temp_files() );
+	}
+
+	public function test_cleanup_failure_after_non_attempted_outcome_reports_uncertain(): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Test-only fixture custody and cleanup.
+		mkdir( WP_PLUGIN_DIR . '/example' );
+		$swapped                = null;
+		$this->lock->on_acquire = static function () use ( &$swapped ): void {
+			$paths = $GLOBALS['ran_booster_extension_test_temp_paths'] ?? array();
+			if ( is_array( $paths ) && 1 === count( $paths ) && is_string( $paths[0] ) ) {
+				$swapped = $paths[0];
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Simulate a post-verification temp-file swap before cleanup runs.
+				rename( $swapped, $swapped . '.original' );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Leave a foreign inode at the temp path so cleanup_failed fires.
+				file_put_contents( $swapped, 'foreign' );
+			}
+		};
+		self::assertSame( 'uncertain', $this->installer()->install( 'example' ) );
+		self::assertSame( 0, $this->executor->calls );
+		self::assertSame(
+			array( '[ran-booster] Extension install failed. {"operation":"extension_install","outcome_code":"uncertain","package_slug":"example"}' ),
+			$this->captured_log_lines()
+		);
+		$allocated = $this->allocated_temp_path();
+		self::assertSame( $allocated, $swapped );
+		self::assertSame( array( $allocated, $allocated . '.original' ), $this->temp_files() );
 	}
 
 	public function test_uncertain_wordpress_failure_is_not_reported_as_success(): void {
 		$this->executor->throws = true;
-		$before                 = glob( sys_get_temp_dir() . '/ran-extension-*' );
 		self::assertSame( 'uncertain', $this->installer()->install( 'example' ) );
 		self::assertSame( 1, $this->executor->calls );
-		self::assertSame( $before, glob( sys_get_temp_dir() . '/ran-extension-*' ) );
+		self::assertSame( array(), $this->temp_files() );
 		self::assertSame(
 			array( '[ran-booster] Extension install failed. {"operation":"extension_install","outcome_code":"uncertain","package_slug":"example"}' ),
 			$this->captured_log_lines()
@@ -216,17 +246,40 @@ final class ExtensionInstallerTest extends TestCase {
 	private function installer(): ExtensionInstaller {
 		return new ExtensionInstaller( $this->lock, $this->executor, fn(): array => array( $this->entry ) );
 	}
+
+	private function allocated_temp_path(): string {
+		$paths = $GLOBALS['ran_booster_extension_test_temp_paths'] ?? null;
+		self::assertIsArray( $paths );
+		self::assertCount( 1, $paths );
+		self::assertIsString( $paths[0] );
+
+		return $paths[0];
+	}
+
+	/** @return list<string> */
+	private function temp_files(): array {
+		$files = glob( $this->temp_directory . '/ran-extension-*' );
+		self::assertIsArray( $files );
+		sort( $files );
+
+		return $files;
+	}
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused in-process lock test double.
 final class FakeExtensionLock extends WordPressUpdaterLock {
 	public int $acquires                       = 0;
 	public bool $disallow_file_mods_on_acquire = false;
+	/** @var (\Closure(): void)|null */
+	public ?\Closure $on_acquire = null;
 	public function acquire( string $owner_operation = WordPressUpdaterLock::DEFAULT_OPERATION ): string {
 		unset( $owner_operation );
 		++$this->acquires;
 		if ( $this->disallow_file_mods_on_acquire ) {
 			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+		}
+		if ( null !== $this->on_acquire ) {
+			( $this->on_acquire )();
 		}
 		return 'token'; }
 	public function release( string $token ): bool {

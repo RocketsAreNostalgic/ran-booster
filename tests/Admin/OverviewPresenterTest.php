@@ -547,7 +547,7 @@ final class OverviewPresenterTest extends TestCase {
 		foreach ( array( 'theme-a', 'theme-b' ) as $theme_slug ) {
 			$theme = new class( $theme_slug ) extends Theme {
 				public function __construct( private string $slug = '' ) {}
-				public function get_identifier(): mixed {
+				public function get_identifier(): string {
 					return $this->slug;
 				}
 			};

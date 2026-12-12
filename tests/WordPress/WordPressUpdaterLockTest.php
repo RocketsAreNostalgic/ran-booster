@@ -262,10 +262,18 @@ final class WordPressUpdaterLockTest extends TestCase {
 			$now     = time();
 			$lock    = $this->lock_at( $now );
 			$cutoff  = $now - 3600;
+			$rows    = array(
+				'live_after_cutoff' => ( $cutoff + 1 ) . '.000000000000000000000000000',
+				'fractional_cutoff' => $cutoff . '.500000000000000000000000000',
+				'integer_cutoff'    => (string) $cutoff,
+				'leading_zero'      => '0' . $cutoff,
+				'overflow_int'      => '9999999999999999999',
+			);
 			$results = array();
-			foreach ( array( $cutoff . '.500000000000000000000000000', (string) $cutoff ) as $row ) {
+			foreach ( $rows as $label => $row ) {
 				$this->database->option_rows['auto_updater.lock'] = $row;
-				$upstream_live                                    = $row === $lock->current_token();
+				$blocking      = $lock->is_occupied( false );
+				$upstream_live = $row === $lock->current_token();
 				try {
 					$lock->acquire();
 					$reclaimed = true;
@@ -274,12 +282,15 @@ final class WordPressUpdaterLockTest extends TestCase {
 					$reclaimed = false;
 				}
 				unset( $this->database->option_rows[ self::OWNER ] );
-				$results[ $row ] = array( $upstream_live, $reclaimed );
+				$results[ $label ] = array( $blocking, $upstream_live, $reclaimed );
 			}
 		} while ( time() !== $now );
-		// A row one half-second past the cutoff is live for both; a row exactly at the cutoff is expired for both.
-		self::assertSame( array( true, false ), $results[ $cutoff . '.500000000000000000000000000' ] );
-		self::assertSame( array( false, true ), $results[ (string) $cutoff ] );
+		// Integer-second cutoff: one second past the cutoff is live; exact cutoff (with or without fraction) is expired; leading-zero and overflowing tokens stay malformed and blocking.
+		self::assertSame( array( true, true, false ), $results['live_after_cutoff'] );
+		self::assertSame( array( false, false, true ), $results['fractional_cutoff'] );
+		self::assertSame( array( false, false, true ), $results['integer_cutoff'] );
+		self::assertSame( array( true, false, false ), $results['leading_zero'] );
+		self::assertSame( array( true, false, false ), $results['overflow_int'] );
 	}
 
 	public function test_every_booster_acquisition_records_its_owner_and_release_removes_it(): void {
@@ -473,6 +484,116 @@ final class WordPressUpdaterLockTest extends TestCase {
 			}
 		};
 		$this->assert_core_storage_failure( $lock->acquire( ... ) );
+	}
+
+	public function test_is_occupied_can_exclude_valid_expired_rows_while_still_blocking_live_and_malformed_rows(): void {
+		$now  = 1700000000;
+		$lock = $this->lock_at( $now );
+		self::assertFalse( $lock->is_occupied() );
+		self::assertFalse( $lock->is_occupied( false ) );
+
+		$expired = (string) ( $now - 7200 );
+		$this->database->option_rows['auto_updater.lock'] = $expired;
+		self::assertTrue( $lock->is_occupied() );
+		self::assertSame( $expired, WordPressUpdaterLock::take_refusal() );
+		self::assertFalse( $lock->is_occupied( false ) );
+		self::assertNull( WordPressUpdaterLock::take_refusal() );
+
+		foreach ( array( (string) ( $now - 60 ), 'malformed', '' ) as $blocking ) {
+			$this->database->option_rows['auto_updater.lock'] = $blocking;
+			self::assertTrue( $lock->is_occupied( false ) );
+			self::assertSame( $blocking, WordPressUpdaterLock::take_refusal() );
+		}
+	}
+
+	public function test_empty_and_null_lock_rows_are_distinguished_from_absent_rows_like_wordpress_wpdb(): void {
+		$now  = 1700000000;
+		$lock = $this->lock_at( $now );
+
+		// 1. WordPress wpdb::get_var() returns null for option_value = '', while get_row(..., 'ARRAY_A') returns the row.
+		$this->database->option_rows['auto_updater.lock'] = '';
+		$query = $this->database->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', 'wp_options', 'auto_updater.lock' );
+		self::assertNull( $this->database->get_var( $query ) );
+		self::assertSame( array( 'option_value' => '' ), $this->database->get_row( $query, 'ARRAY_A' ) );
+
+		self::assertTrue( $lock->is_occupied( true ) );
+		self::assertSame( '', WordPressUpdaterLock::take_refusal() );
+		self::assertTrue( $lock->is_occupied( false ) );
+		self::assertSame( '', WordPressUpdaterLock::take_refusal() );
+		try {
+			$lock->acquire();
+			self::fail( 'An empty auto_updater.lock row must fail closed.' );
+		} catch ( RuntimeException $failure ) {
+			self::assertSame( 'The WordPress updater is already running.', $failure->getMessage() );
+			self::assertSame( '', $this->database->option_rows['auto_updater.lock'] );
+		}
+
+		// 2. Existing row with SQL NULL or non-string option_value also fails closed, whereas null row means absent.
+		foreach ( array( null, 42 ) as $malformed_value ) {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- WordPress-faithful wpdb double for empty/NULL option_value rows.
+			$GLOBALS['wpdb'] = new class( $malformed_value ) {
+				public string $options    = 'wp_options';
+				public string $last_error = '';
+
+				public function __construct( private mixed $row_value ) {}
+
+				public function prepare( string $query, mixed ...$args ): string {
+					unset( $args );
+					return $query;
+				}
+
+				public function query( string $query ): int {
+					unset( $query );
+					return 0;
+				}
+
+				public function get_var( string $query ): null {
+					unset( $query );
+					return null;
+				}
+
+				/** @return array{option_value: mixed} */
+				public function get_row( string $query, string $output = 'OBJECT' ): array {
+					unset( $query, $output );
+					return array( 'option_value' => $this->row_value );
+				}
+			};
+
+			self::assertTrue( $lock->is_occupied( true ) );
+			self::assertSame( '', WordPressUpdaterLock::take_refusal() );
+			self::assertTrue( $lock->is_occupied( false ) );
+			self::assertSame( '', WordPressUpdaterLock::take_refusal() );
+			try {
+				$lock->acquire();
+				self::fail( 'A malformed non-string auto_updater.lock row must fail closed.' );
+			} catch ( RuntimeException $failure ) {
+				self::assertSame( 'The WordPress updater is already running.', $failure->getMessage() );
+			}
+		}
+
+		// 3. Unexpected non-row return from get_row() fails closed as a storage failure.
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated wpdb double for malformed row shape.
+		$GLOBALS['wpdb'] = new class() {
+			public string $options    = 'wp_options';
+			public string $last_error = '';
+
+			public function prepare( string $query, mixed ...$args ): string {
+				unset( $args );
+				return $query;
+			}
+
+			public function query( string $query ): int {
+				unset( $query );
+				return 0;
+			}
+
+			/** @return array<string, mixed> */
+			public function get_row( string $query, string $output = 'OBJECT' ): array {
+				unset( $query, $output );
+				return array();
+			}
+		};
+		$this->assert_core_storage_failure( static fn (): bool => $lock->is_occupied() );
 	}
 
 	/** @param callable(): mixed $operation */

@@ -532,22 +532,24 @@ class DeploymentCoordinator {
 
 	private function request_from_package( Package $package, ?int $user_id, ?string $selected_commit = null ): DeploymentRequest {
 		$this->assert_branch_source( $package );
-		$provider = $package->get_provider_code();
-		if ( null === $provider || null === $package->get_provider_repository_id() ) {
+		$repository = $package->find_repository();
+		$provider   = $package->get_provider_code();
+		$is_private = $package->get_private();
+		if ( null === $repository || null === $provider || null === $package->get_provider_repository_id() || null === $is_private ) {
 			throw new RuntimeException( 'The managed package provider identity is incomplete.' );
 		}
 		$this->assert_provider_registered( $provider );
 		return new DeploymentRequest(
-			(string) $package->get_repository(),
+			(string) $repository,
 			'' === $package->get_credential_id() ? null : $package->get_credential_id(),
-			(bool) $package->get_private(),
+			$is_private,
 			(string) $package->get_branch(),
-			(string) $package->get_slug(),
-			is_string( $package->get_subdirectory() ) ? $package->get_subdirectory() : null,
+			$package->get_slug(),
+			$package->get_subdirectory(),
 			$package->get_deployment_policy(),
 			$user_id,
 			$this->resolve_artifact_limit(),
-			(string) $package->get_identifier(),
+			$package->get_identifier(),
 			AdoptionIdentity::of( $package ) ?? throw new RuntimeException( 'The adoption identity is unavailable.' ),
 			selected_commit: $selected_commit,
 			credential_generation: $this->branch_check_evidence?->current_generation()

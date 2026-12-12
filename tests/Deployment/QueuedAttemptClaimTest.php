@@ -99,10 +99,12 @@ final class QueuedAttemptClaimTest extends TestCase {
 			'provider_repository_id' => '42',
 		);
 
-		$plugin = $this->createStub( \RAN\Plugin::class );
+		$repository = new \RAN\ManagedRepository( 'gh', 'owner/first', '42', 'main' );
+		$plugin     = $this->createStub( \RAN\Plugin::class );
 		$plugin->method( 'get_identifier' )->willReturn( $identifier );
 		$plugin->method( 'get_slug' )->willReturn( 'first' );
-		$plugin->method( 'get_repository' )->willReturn( new \RAN\ManagedRepository( 'gh', 'owner/first', '42', 'main' ) );
+		$plugin->method( 'find_repository' )->willReturn( $repository );
+		$plugin->method( 'get_repository' )->willReturn( $repository );
 		$plugin->method( 'get_branch' )->willReturn( 'main' );
 		$plugin->method( 'get_provider_code' )->willReturn( 'gh' );
 		$plugin->method( 'get_provider_repository_id' )->willReturn( '42' );

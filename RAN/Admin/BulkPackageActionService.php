@@ -1,4 +1,9 @@
 <?php
+/**
+ * Executes bulk plugin activation and deployment-policy actions under the updater lock.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -22,6 +27,7 @@ use RAN\Storage\PluginNotFound;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeNotFound;
 use RAN\Storage\ThemeRepository;
+use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\ReleaseRecheck;
 use RAN\WordPress\WordPressUpdaterLock;
 use Throwable;
@@ -63,7 +69,7 @@ final readonly class BulkPackageActionService {
 	 */
 	private function with_updater_lock( BulkPackageAction $action, callable $mutation ): BulkPackageResult {
 		try {
-			$token = $this->updater_lock->acquire();
+			$token = $this->updater_lock->acquire( 'bulk_package_action' );
 		} catch ( Throwable ) {
 			return BulkPackageResult::error( $action->operation, count( $action->identifiers ), 'unavailable' );
 		}
@@ -222,6 +228,9 @@ final readonly class BulkPackageActionService {
 		$result = 'plugin' === $action->package_type
 			? $this->plugins->set_plugin_deployment_policies( $snapshots, $policy )
 			: $this->themes->set_theme_deployment_policies( $snapshots, $policy );
+		if ( $result['changed'] > 0 ) {
+			ManagedReleaseTargetRegistrar::invalidate_cached_offers( $action->package_type );
+		}
 		if ( array() !== $resetting_identifiers && $result['changed'] > 0 ) {
 			if ( DeploymentPolicy::DISABLED === $policy ) {
 				ReleaseRecheck::evict( $action->package_type, ...$resetting_identifiers );

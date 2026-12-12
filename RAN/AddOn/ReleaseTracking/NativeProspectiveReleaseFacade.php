@@ -52,6 +52,7 @@ use RAN\Theme;
 use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\ManagedReleaseConfiguration;
+use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
@@ -1047,7 +1048,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				);
 				$user_id       = ( $this->current_user_id )();
 
-				$lock_token    = $this->updater_lock->acquire();
+				$lock_token    = $this->updater_lock->acquire( $connect ? 'release_connect' : 'release_install' );
 				$lock_released = false;
 				if ( $connect ) {
 					$outcome = $this->connect_under_lock(
@@ -1242,7 +1243,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		if ( true !== $availability ) {
 			return $this->refused( $type, false === $availability ? 'release_repository_conflict' : 'release_unavailable' );
 		}
-		if ( $this->is_installed( $type, $identifier ) || $this->has_management_record( $type, $identifier ) || $this->is_active( $type, $identifier ) ) {
+		if ( $this->is_installed( $type, $identifier ) || $this->has_management_record( $type, $identifier ) || PackageMutationGuard::is_package_active( $type, $identifier ) ) {
 			return $this->refused( $type, 'package_already_exists' );
 		}
 		$refusal = $this->install_refusal( $type, $identifier, $package_root );
@@ -1331,21 +1332,9 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		}
 	}
 
-	private function is_active( string $type, string $identifier ): bool {
-		if ( 'plugin' === $type ) {
-			return in_array( $identifier, (array) get_option( 'active_plugins', array() ), true );
-		}
-
-		return in_array(
-			$identifier,
-			array( (string) get_option( 'stylesheet', '' ), (string) get_option( 'template', '' ) ),
-			true
-		);
-	}
-
 	private function active_state_or_null( string $type, string $identifier ): ?bool {
 		try {
-			return $this->is_active( $type, $identifier );
+			return PackageMutationGuard::is_package_active( $type, $identifier );
 		} catch ( Throwable ) {
 			return null;
 		}
@@ -1410,10 +1399,18 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		int $user_id
 	): bool {
 		if ( 'plugin' === $type && $package instanceof Plugin ) {
-			return $this->plugins->adopt_release( $package, $configuration, $user_id )->is_successful();
+			$adopted = $this->plugins->adopt_release( $package, $configuration, $user_id )->is_successful();
+			if ( $adopted ) {
+				ManagedReleaseTargetRegistrar::invalidate_cached_offers( 'plugin' );
+			}
+			return $adopted;
 		}
 		if ( 'theme' === $type && $package instanceof Theme ) {
-			return $this->themes->adopt_release( $package, $configuration, $user_id )->is_successful();
+			$adopted = $this->themes->adopt_release( $package, $configuration, $user_id )->is_successful();
+			if ( $adopted ) {
+				ManagedReleaseTargetRegistrar::invalidate_cached_offers( 'theme' );
+			}
+			return $adopted;
 		}
 
 		return false;
@@ -1610,7 +1607,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		if ( $second_check instanceof ProspectiveReleaseResult ) {
 			return $second_check;
 		}
-		$was_active = $this->is_active( $type, $identifier );
+		$was_active = PackageMutationGuard::is_package_active( $type, $identifier );
 
 		try {
 			$result = 'plugin' === $type

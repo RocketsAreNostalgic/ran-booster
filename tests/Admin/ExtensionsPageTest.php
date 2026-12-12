@@ -1,4 +1,7 @@
 <?php
+/**
+ * Covers Extensions page menu registration, catalogue card states, details dialogs, and notices.
+ */
 
 declare(strict_types=1);
 
@@ -84,7 +87,7 @@ final class ExtensionsPageTest extends TestCase {
 			),
 			array_diff_key( $GLOBALS['ran_booster_extensions_page_submenus'][0], array( 'callback' => true ) )
 		);
-		self::assertSame( 'get_index', $GLOBALS['ran_booster_extensions_page_submenus'][0]['callback'][1] );
+		self::assertSame( 'get_index', ( $GLOBALS['ran_booster_extensions_page_submenus'][0]['callback'] )() );
 		self::assertSame( '', $GLOBALS['ran_booster_extensions_page_menus'][0]['callback'] );
 		self::assertSame(
 			array(
@@ -96,7 +99,7 @@ final class ExtensionsPageTest extends TestCase {
 			),
 			array_diff_key( $GLOBALS['ran_booster_extensions_page_submenus'][5], array( 'callback' => true ) )
 		);
-		self::assertSame( 'get_transporter', $GLOBALS['ran_booster_extensions_page_submenus'][5]['callback'][1] );
+		self::assertSame( 'get_transporter', ( $GLOBALS['ran_booster_extensions_page_submenus'][5]['callback'] )() );
 		self::assertSame(
 			array(
 				'parent_slug' => 'ran-booster',
@@ -164,7 +167,9 @@ final class ExtensionsPageTest extends TestCase {
 					$submenu['menu_title'],
 					$submenu['capability'],
 					$submenu['menu_slug'],
-					$submenu['callback'][1] ?? null,
+					is_array( $submenu['callback'] )
+						? ( $submenu['callback'][1] ?? null )
+						: ( is_callable( $submenu['callback'] ) ? ( $submenu['callback'] )() : null ),
 				),
 				$GLOBALS['ran_booster_extensions_page_submenus']
 			)
@@ -317,7 +322,7 @@ final class ExtensionsPageTest extends TestCase {
 		self::assertStringContainsString( wp_create_nonce( 'ran_booster_extension_install_ran-booster-bitbucket' ), $output );
 		self::assertStringContainsString( wp_create_nonce( 'ran_booster_extension_install_ran-booster-wp-pusher-migrator' ), $output );
 		self::assertStringContainsString( 'https://github.com/RocketsAreNostalgic/ran-booster-bitbucket/releases/tag/v0.1.0-beta.21', $output );
-		self::assertStringContainsString( 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/tag/v0.1.0-beta.11', $output );
+		self::assertStringContainsString( 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/tag/v0.1.0-beta.13', $output );
 		self::assertSame( 2, substr_count( $output, '>Release page</a>' ) );
 		self::assertStringNotContainsString( 'Download the attached plugin ZIP', $output );
 		self::assertStringNotContainsString( '>Sponsor install<', $output );
@@ -355,7 +360,7 @@ final class ExtensionsPageTest extends TestCase {
 		self::assertStringNotContainsString( 'ran-booster-extension-banner__image', $output );
 		self::assertSame( 2, substr_count( $output, '>Version</dt>' ) );
 		self::assertStringContainsString( '<dd>0.1.0-beta.21</dd>', $output );
-		self::assertStringContainsString( '<dd>0.1.0-beta.11</dd>', $output );
+		self::assertStringContainsString( '<dd>0.1.0-beta.13</dd>', $output );
 		self::assertStringNotContainsString( 'Installed version', $output );
 		self::assertStringContainsString( '<dd><a href="https://github.com/RocketsAreNostalgic/ran-booster-bitbucket">RocketsAreNostalgic/ran-booster-bitbucket</a></dd>', $output );
 		self::assertStringNotContainsString( '>Author<', $output );
@@ -519,7 +524,7 @@ final class ExtensionsPageTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_installed_migrator_beta_ten_is_not_presented_as_the_selected_beta_eleven_release(): void {
+	public function test_installed_migrator_beta_ten_is_not_presented_as_the_selected_release(): void {
 		$this->define_apis_compatible_with_existing_extension_catalogue();
 		$GLOBALS['ran_booster_extensions_plugins']['ran-booster-wp-pusher-migrator/ran-booster-wp-pusher-migrator.php'] = array(
 			'Name'    => 'WP Pusher Migrator',
@@ -530,7 +535,7 @@ final class ExtensionsPageTest extends TestCase {
 		$output = $this->render();
 
 		self::assertStringContainsString( '>Active<', $output );
-		self::assertStringContainsString( 'The selected version 0.1.0-beta.11 release is compatible with your version of Booster. Your installed version 0.1.0-beta.10 is older; update it in Plugins.', $output );
+		self::assertStringContainsString( 'The selected version 0.1.0-beta.13 release is compatible with your version of Booster. Your installed version 0.1.0-beta.10 is older; update it in Plugins.', $output );
 		self::assertSame( 1, substr_count( $output, 'https://example.test/wp-admin/plugins.php' ) );
 	}
 
@@ -540,12 +545,12 @@ final class ExtensionsPageTest extends TestCase {
 		$this->define_apis_compatible_with_existing_extension_catalogue();
 		$GLOBALS['ran_booster_extensions_plugins']['ran-booster-wp-pusher-migrator/ran-booster-wp-pusher-migrator.php'] = array(
 			'Name'    => 'WP Pusher Migrator',
-			'Version' => '0.1.0-beta.12',
+			'Version' => '0.1.0-beta.14',
 		);
 
 		$output = $this->render();
 
-		self::assertStringContainsString( 'The selected version 0.1.0-beta.11 release is compatible with your version of Booster. Your installed version 0.1.0-beta.12 is newer and has not been qualified for this catalogue. Review it in Plugins.', $output );
+		self::assertStringContainsString( 'The selected version 0.1.0-beta.13 release is compatible with your version of Booster. Your installed version 0.1.0-beta.14 is newer and has not been qualified for this catalogue. Review it in Plugins.', $output );
 		self::assertStringNotContainsString( 'update it in Plugins', $output );
 		self::assertSame( 1, substr_count( $output, 'https://example.test/wp-admin/plugins.php' ) );
 	}
@@ -558,7 +563,7 @@ final class ExtensionsPageTest extends TestCase {
 
 		$output = $this->render();
 
-		self::assertStringContainsString( 'The selected version 0.1.0-beta.11 release is compatible with your version of Booster. The installed extension version could not be verified; review it in Plugins before updating.', $output );
+		self::assertStringContainsString( 'The selected version 0.1.0-beta.13 release is compatible with your version of Booster. The installed extension version could not be verified; review it in Plugins before updating.', $output );
 		self::assertSame( 1, substr_count( $output, 'https://example.test/wp-admin/plugins.php' ) );
 	}
 
@@ -569,7 +574,7 @@ final class ExtensionsPageTest extends TestCase {
 		$GLOBALS['ran_booster_extensions_plugins'] = array(
 			'ran-booster-wp-pusher-migrator/ran-booster-wp-pusher-migrator.php' => array(
 				'Name'    => 'WP Pusher Migrator',
-				'Version' => '0.1.0-beta.11-dev',
+				'Version' => '0.1.0-beta.13-dev',
 			),
 			'ran-booster-bitbucket/ran-booster-bitbucket.php'                   => array(
 				'Name'    => 'Bitbucket',
@@ -579,7 +584,7 @@ final class ExtensionsPageTest extends TestCase {
 
 		$output = $this->render();
 
-		self::assertStringContainsString( 'The selected version 0.1.0-beta.11 release is compatible with your version of Booster. Your installed version 0.1.0-beta.11-dev is newer and has not been qualified for this catalogue. Review it in Plugins.', $output );
+		self::assertStringContainsString( 'The selected version 0.1.0-beta.13 release is compatible with your version of Booster. Your installed version 0.1.0-beta.13-dev is newer and has not been qualified for this catalogue. Review it in Plugins.', $output );
 		self::assertStringContainsString( 'The selected version 0.1.0-beta.21 release is compatible with your version of Booster. The installed extension version could not be verified; review it in Plugins before updating.', $output );
 		self::assertStringNotContainsString( 'update it in Plugins', $output );
 	}
@@ -595,11 +600,17 @@ final class ExtensionsPageTest extends TestCase {
 
 		$output = $this->render();
 
-		self::assertSame( 2, substr_count( $output, '>Incompatible<' ) );
-		self::assertSame( 1, substr_count( $output, '>Inactive<' ) );
+		self::assertSame( 3, substr_count( $output, '>Incompatible<' ) );
+		self::assertSame( 1, substr_count( $output, 'disabled aria-describedby="ran-booster-extension-compatibility-ran-booster-bitbucket">Incompatible</button>' ) );
+		self::assertStringContainsString( '<span id="ran-booster-extension-compatibility-ran-booster-bitbucket" class="compatibility-incompatible">', $output );
+		self::assertSame( 1, substr_count( $output, '>Manage plugin</a>' ) );
 		self::assert_badge( $output, 'Incompatible', 'high', 1 );
 		self::assertStringContainsString( 'requires a different version of Booster. Review its documentation before installing or updating.', $output );
+		self::assertStringNotContainsString( '>Inactive<', $output );
 		self::assertStringNotContainsString( '>Active<', $output );
+		self::assertStringNotContainsString( 'name="action" value="ran_booster_extension_activate"', $output );
+		self::assertStringNotContainsString( 'Active in WordPress.', $output );
+		self::assertStringNotContainsString( 'not loaded by Booster', $output );
 		// Once in the card footer and once in the dialog per card; never also in the action area.
 		self::assertSame( 4, substr_count( $output, 'requires a different version of Booster. Review its documentation before installing or updating.' ) );
 	}
@@ -618,8 +629,10 @@ final class ExtensionsPageTest extends TestCase {
 		$output = $this->render();
 
 		self::assert_badge( $output, 'Incompatible traduit', 'high', 1 );
-		self::assertSame( 2, substr_count( $output, '>Incompatible traduit<' ) );
-		self::assertStringContainsString( '>Inactive<', $output );
+		self::assertSame( 3, substr_count( $output, '>Incompatible traduit<' ) );
+		self::assertStringContainsString( 'disabled aria-describedby="ran-booster-extension-compatibility-ran-booster-bitbucket">Incompatible traduit</button>', $output );
+		self::assertStringNotContainsString( '>Inactive<', $output );
+		self::assertStringNotContainsString( '>Incompatible<', $output );
 	}
 
 	#[RunInSeparateProcess]
@@ -627,21 +640,29 @@ final class ExtensionsPageTest extends TestCase {
 	public function test_api_twelve_host_does_not_claim_compatibility_with_api_fifteen_bitbucket(): void {
 		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 12 );
 		define( 'RAN_BOOSTER_ADDON_API_VERSION', 17 );
-		define( 'RAN_BOOSTER_PORTABILITY_API_VERSION', 4 );
+		define( 'RAN_BOOSTER_PORTABILITY_API_VERSION', 5 );
 		define( 'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION', 3 );
 		$GLOBALS['ran_booster_extensions_plugins']['ran-booster-bitbucket/ran-booster-bitbucket.php'] = array( 'Name' => 'Bitbucket' );
 		$GLOBALS['ran_booster_extensions_active_plugins'] = array( 'ran-booster-bitbucket/ran-booster-bitbucket.php' );
 
 		$output = $this->render();
 
-		self::assertSame( 2, substr_count( $output, '>Incompatible<' ) );
+		self::assertSame( 3, substr_count( $output, '>Incompatible<' ) );
+		self::assert_badge( $output, 'Incompatible', 'high', 1 );
+		self::assertStringContainsString( 'disabled aria-describedby="ran-booster-extension-compatibility-ran-booster-bitbucket">Incompatible</button>', $output );
+		self::assertStringContainsString( '<p class="description">Active in WordPress. The listed release 0.1.0-beta.21 is incompatible with this version of Booster.</p>', $output );
+		self::assertStringNotContainsString( 'not loaded by Booster', $output );
+		self::assertStringContainsString( '<span id="ran-booster-extension-compatibility-ran-booster-bitbucket" class="compatibility-incompatible">', $output );
 		self::assertStringContainsString( 'requires a different version of Booster. Review its documentation before installing or updating.', $output );
-		self::assertStringContainsString( '>Active</button>', $output );
+		self::assertStringContainsString( '>Manage plugin</a>', $output );
+		self::assertStringNotContainsString( '>Active</button>', $output );
+		self::assertStringNotContainsString( '>Active<', $output );
+		self::assertSame( 1, substr_count( $output, '>Install</button>' ) );
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_api_three_host_does_not_claim_compatibility_with_api_four_migrator(): void {
+	public function test_api_three_host_does_not_claim_compatibility_with_api_five_migrator(): void {
 		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 15 );
 		define( 'RAN_BOOSTER_ADDON_API_VERSION', 17 );
 		define( 'RAN_BOOSTER_PORTABILITY_API_VERSION', 3 );
@@ -651,17 +672,139 @@ final class ExtensionsPageTest extends TestCase {
 
 		$output = $this->render();
 
-		self::assertSame( 2, substr_count( $output, '>Incompatible<' ) );
+		self::assertSame( 3, substr_count( $output, '>Incompatible<' ) );
+		self::assert_badge( $output, 'Incompatible', 'high', 1 );
+		self::assertStringContainsString( 'disabled aria-describedby="ran-booster-extension-compatibility-ran-booster-wp-pusher-migrator">Incompatible</button>', $output );
+		self::assertStringContainsString( '<p class="description">Active in WordPress. The listed release 0.1.0-beta.13 is incompatible with this version of Booster.</p>', $output );
+		self::assertStringNotContainsString( 'not loaded by Booster', $output );
+		self::assertStringContainsString( '<span id="ran-booster-extension-compatibility-ran-booster-wp-pusher-migrator" class="compatibility-incompatible">', $output );
 		self::assertStringContainsString( 'requires a different version of Booster. Review its documentation before installing or updating.', $output );
-		self::assertStringContainsString( '>Active</button>', $output );
+		self::assertStringContainsString( '>Manage plugin</a>', $output );
+		self::assertStringNotContainsString( '>Active</button>', $output );
+		self::assertStringNotContainsString( '>Active<', $output );
+		self::assertSame( 1, substr_count( $output, '>Install</button>' ) );
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_portability_api_five_host_hides_install_for_the_api_four_migrator(): void {
+	public function test_active_incompatible_card_links_status_button_to_footer_explanation_and_preserves_healthy_active_card(): void {
 		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 15 );
 		define( 'RAN_BOOSTER_ADDON_API_VERSION', 17 );
-		define( 'RAN_BOOSTER_PORTABILITY_API_VERSION', 5 );
+		define( 'RAN_BOOSTER_PORTABILITY_API_VERSION', 4 );
+		define( 'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION', 3 );
+		$bitbucket                                 = 'ran-booster-bitbucket/ran-booster-bitbucket.php';
+		$migrator                                  = 'ran-booster-wp-pusher-migrator/ran-booster-wp-pusher-migrator.php';
+		$GLOBALS['ran_booster_extensions_plugins'] = array(
+			$bitbucket => array(
+				'Name'    => 'RAN Booster Bitbucket Cloud',
+				'Version' => '0.1.0-beta.21',
+			),
+			$migrator  => array(
+				'Name'    => 'RAN Booster WP Pusher Migrator',
+				'Version' => '0.1.0-beta.13',
+			),
+		);
+		$GLOBALS['ran_booster_extensions_active_plugins'] = array( $bitbucket, $migrator );
+		$_GET['ran_booster_extension_result']             = 'activated';
+		$_GET['ran_booster_extension_id']                 = 'ran-booster-wp-pusher-migrator';
+
+		$output = $this->render();
+
+		self::assert_badge( $output, 'Active', 'stable', 1 );
+		self::assert_badge( $output, 'Incompatible', 'high', 1 );
+		self::assertStringContainsString( 'data-feedback-key="extension_activated" data-intent="success" role="status">Extension activated.</div>', $output );
+		self::assertStringNotContainsString( 'Check the current extension status in Plugins.', $output );
+		self::assertStringNotContainsString( 'not loaded by Booster', $output );
+		self::assert_plugin_search_link( $output, 'RAN Booster Bitbucket Cloud' );
+		self::assert_plugin_search_link( $output, 'RAN Booster WP Pusher Migrator' );
+
+		$document = new \DOMDocument();
+		$previous = libxml_use_internal_errors( true );
+		self::assertTrue( $document->loadHTML( '<?xml encoding="UTF-8">' . $output ) );
+		libxml_clear_errors();
+		libxml_use_internal_errors( $previous );
+		$xpath = new \DOMXPath( $document );
+
+		$migrator_buttons = $xpath->query( '//div[@id="ran-booster-extension-action-ran-booster-wp-pusher-migrator"]//button' );
+		self::assertInstanceOf( \DOMNodeList::class, $migrator_buttons );
+		self::assertSame( 1, $migrator_buttons->length );
+		$migrator_button = $migrator_buttons->item( 0 );
+		self::assertInstanceOf( \DOMElement::class, $migrator_button );
+		self::assertSame( 'Incompatible', $xpath->evaluate( 'string(.)', $migrator_button ) );
+		self::assertTrue( $migrator_button->hasAttribute( 'disabled' ) );
+		self::assertFalse( $migrator_button->hasAttribute( 'aria-disabled' ) );
+		$described_by = $migrator_button->getAttribute( 'aria-describedby' );
+		self::assertSame( 'ran-booster-extension-compatibility-ran-booster-wp-pusher-migrator', $described_by );
+
+		$descriptions = $xpath->query( '//*[@id="' . $described_by . '"]' );
+		self::assertInstanceOf( \DOMNodeList::class, $descriptions );
+		self::assertSame( 1, $descriptions->length );
+		$description = $descriptions->item( 0 );
+		self::assertInstanceOf( \DOMElement::class, $description );
+		self::assertSame( 'compatibility-incompatible', $description->getAttribute( 'class' ) );
+		self::assertStringContainsString( 'requires a different version of Booster. Review its documentation before installing or updating.', (string) $xpath->evaluate( 'string(.)', $description ) );
+		self::assertSame(
+			0.0,
+			$xpath->evaluate( 'count(//div[@data-extension="ran-booster-wp-pusher-migrator"]//div[contains(@class, "action-links")]//*[@class="description"])' )
+		);
+		self::assertSame(
+			'Active in WordPress. The listed release 0.1.0-beta.13 is incompatible with this version of Booster.',
+			$xpath->evaluate( 'string(//div[@data-extension="ran-booster-wp-pusher-migrator"]//div[contains(@class, "column-description")]/p[@class="description"])' )
+		);
+
+		$bitbucket_buttons = $xpath->query( '//div[@id="ran-booster-extension-action-ran-booster-bitbucket"]//button' );
+		self::assertInstanceOf( \DOMNodeList::class, $bitbucket_buttons );
+		self::assertSame( 1, $bitbucket_buttons->length );
+		$bitbucket_button = $bitbucket_buttons->item( 0 );
+		self::assertInstanceOf( \DOMElement::class, $bitbucket_button );
+		self::assertSame( 'Active', $xpath->evaluate( 'string(.)', $bitbucket_button ) );
+		self::assertTrue( $bitbucket_button->hasAttribute( 'disabled' ) );
+		self::assertSame( 'true', $bitbucket_button->getAttribute( 'aria-disabled' ) );
+		self::assertFalse( $bitbucket_button->hasAttribute( 'aria-describedby' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//div[@data-extension="ran-booster-bitbucket"]//div[contains(@class, "column-description")]/p[@class="description"])' ) );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_active_incompatible_note_translates_and_compatible_inactive_without_permission_preserves_inactive_state(): void {
+		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 15 );
+		define( 'RAN_BOOSTER_ADDON_API_VERSION', 17 );
+		define( 'RAN_BOOSTER_PORTABILITY_API_VERSION', 4 );
+		define( 'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION', 3 );
+		$GLOBALS['ran_booster_test_capabilities']['activate_plugin']   = false;
+		$GLOBALS['ran_booster_admin_test_translations']['ran-booster'] = array(
+			'Incompatible' => 'Non compatible',
+			'Active in WordPress. The listed release %s is incompatible with this version of Booster.' => 'Actif dans WordPress. La version listée %s est incompatible avec cette version de Booster.',
+		);
+		$bitbucket                                 = 'ran-booster-bitbucket/ran-booster-bitbucket.php';
+		$migrator                                  = 'ran-booster-wp-pusher-migrator/ran-booster-wp-pusher-migrator.php';
+		$GLOBALS['ran_booster_extensions_plugins'] = array(
+			$bitbucket => array(
+				'Name'    => 'Bitbucket',
+				'Version' => '0.1.0-beta.21',
+			),
+			$migrator  => array(
+				'Name'    => 'Migrator',
+				'Version' => '0.1.0-beta.13',
+			),
+		);
+		$GLOBALS['ran_booster_extensions_active_plugins'] = array( $migrator );
+
+		$output = $this->render();
+
+		self::assertStringContainsString( 'disabled aria-describedby="ran-booster-extension-compatibility-ran-booster-wp-pusher-migrator">Non compatible</button>', $output );
+		self::assertStringContainsString( '<p class="description">Actif dans WordPress. La version listée 0.1.0-beta.13 est incompatible avec cette version de Booster.</p>', $output );
+		self::assertStringContainsString( 'disabled aria-disabled="true">Inactive</button>', $output );
+		self::assertStringContainsString( '<span class="description">You do not have permission to activate this plugin.</span>', $output );
+		self::assertStringNotContainsString( 'name="action" value="ran_booster_extension_activate"', $output );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_portability_api_six_host_hides_install_for_the_api_five_migrator(): void {
+		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 15 );
+		define( 'RAN_BOOSTER_ADDON_API_VERSION', 17 );
+		define( 'RAN_BOOSTER_PORTABILITY_API_VERSION', 6 );
 		define( 'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION', 3 );
 
 		$output = $this->render();
@@ -671,7 +814,7 @@ final class ExtensionsPageTest extends TestCase {
 		self::assertSame( 1, substr_count( $output, \RAN\Admin\Component\NoticeIcon::status_markup( 'error' ) ) );
 		self::assertStringNotContainsString( '<span aria-hidden="true">✓</span>', $output );
 		self::assertStringNotContainsString( '<span aria-hidden="true">×</span>', $output );
-		self::assertSame( 2, substr_count( $output, 'The selected version 0.1.0-beta.11 release requires a different version of Booster. Review its documentation before installing or updating.' ) );
+		self::assertSame( 2, substr_count( $output, 'The selected version 0.1.0-beta.13 release requires a different version of Booster. Review its documentation before installing or updating.' ) );
 		self::assertSame( 1, substr_count( $output, '>Install</button>' ) );
 		self::assertStringContainsString( 'name="extension_id" value="ran-booster-bitbucket"', $output );
 		self::assertStringNotContainsString( 'name="extension_id" value="ran-booster-wp-pusher-migrator"', $output );
@@ -734,7 +877,7 @@ final class ExtensionsPageTest extends TestCase {
 			),
 			$migrator  => array(
 				'Name'    => 'RAN Booster WP Pusher Migrator',
-				'Version' => '0.1.0-beta.11',
+				'Version' => '0.1.0-beta.13',
 			),
 		);
 		$GLOBALS['ran_booster_extensions_active_plugins'] = array( $bitbucket, $migrator );
@@ -836,7 +979,7 @@ final class ExtensionsPageTest extends TestCase {
 	private function define_apis_compatible_with_existing_extension_catalogue(): void {
 		define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 15 );
 		define( 'RAN_BOOSTER_ADDON_API_VERSION', 17 );
-		define( 'RAN_BOOSTER_PORTABILITY_API_VERSION', 4 );
+		define( 'RAN_BOOSTER_PORTABILITY_API_VERSION', 5 );
 		define( 'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION', 3 );
 	}
 
@@ -908,13 +1051,27 @@ final class ExtensionsPageTest extends TestCase {
 		$container->bind(
 			'RAN\\Dashboard',
 			new class() {
-				public function get_index(): void {}
-				public function get_transporter(): void {}
-				public function get_settings(): void {}
-				public function get_plugins_create(): void {}
-				public function get_plugins(): void {}
-				public function get_themes_create(): void {}
-				public function get_themes(): void {}
+				public function get_index(): string {
+					return 'get_index';
+				}
+				public function get_transporter(): string {
+					return 'get_transporter';
+				}
+				public function get_settings(): string {
+					return 'get_settings';
+				}
+				public function get_plugins_create(): string {
+					return 'get_plugins_create';
+				}
+				public function get_plugins(): string {
+					return 'get_plugins';
+				}
+				public function get_themes_create(): string {
+					return 'get_themes_create';
+				}
+				public function get_themes(): string {
+					return 'get_themes';
+				}
 				/** @param list<array<string, mixed>> $extensions */
 				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassAfterLastUsed -- The get_extensions override preserves the View contract; the included extensions.php template reads both parameters as local variables.
 				public function get_extensions( array $extensions, string $plugins_url ): void {

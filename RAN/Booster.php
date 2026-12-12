@@ -1,4 +1,9 @@
 <?php
+/**
+ * Core WordPress hook wiring, admin menus, assets, and fixed extension catalogue.
+ *
+ * @package RAN\Booster
+ */
 
 namespace RAN; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedNamespaceFound -- Core owns the established three-character RAN namespace; WPCS requires four characters.
 
@@ -15,6 +20,9 @@ use RAN\Storage\DatabaseCompatibilityFailure;
 use RAN\Storage\DatabaseLifecycleFailure;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 
+/**
+ * Wires Core WordPress hooks, admin menus, assets, and request-scoped service callbacks.
+ */
 class Booster {
 	private CoreContainer $container;
 
@@ -74,93 +82,120 @@ class Booster {
 		$this->container = $container ?? new CoreContainer();
 	}
 
-	/** @return void */
+	/**
+	 * Whether this request should register WordPress admin hooks and controls.
+	 *
+	 * Public front-end HTTP requests return false so admin controllers remain deferred,
+	 * while admin, AJAX, WP-CLI, and non-WordPress test harnesses return true.
+	 */
+	public static function should_register_admin_hooks(): bool {
+		return ! function_exists( 'is_admin' )
+			|| is_admin()
+			|| ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() )
+			|| ( defined( 'WP_CLI' ) && WP_CLI );
+	}
+
+	/**
+	 * Register WordPress hooks for the current request context, keeping admin-only hooks off public front-end requests.
+	 *
+	 * @return void
+	 */
 	public function init() {
-		add_action( 'admin_init', $this->service_callback( \RAN\Admin\CredentialSelfDestructPurger::class, 'purge' ), 1 );
-		add_action( 'admin_init', array( $this, 'maybe_upgrade_database' ) );
+		$is_admin_request = self::should_register_admin_hooks();
+
+		if ( $is_admin_request ) {
+			add_action( 'admin_init', $this->service_callback( \RAN\Admin\CredentialSelfDestructPurger::class, 'purge' ), 1 );
+			add_action( 'admin_init', array( $this, 'maybe_upgrade_database' ) );
+		}
 		add_action( 'wp_scheduled_delete', array( $this, 'prune_activity' ) );
-		add_action( 'admin_init', array( $this, 'register_plugin_action_links' ) );
-		add_action( 'admin_init', array( $this, 'register_theme_action_links' ) );
-		add_action( 'admin_init', $this->service_callback( 'RAN\Dispatcher', 'dispatch_post_requests' ) );
-		add_action(
-			'wp_ajax_' . \RAN\Admin\RepositoryPickerController::AJAX_ACTION,
-			$this->service_callback( 'RAN\Admin\RepositoryPickerController', 'handle' )
-		);
-		add_action(
-			'wp_ajax_' . \RAN\Admin\PackageAdminController::BRANCH_LIST_AJAX_ACTION,
-			function (): void {
-				$this->service( \RAN\Admin\PackageAdminController::class )->handle_list_branches();
-			}
-		);
-		add_action(
-			'wp_ajax_' . \RAN\Admin\PackageAdminController::BRANCH_LOOKUP_AJAX_ACTION,
-			function (): void {
-				$this->service( \RAN\Admin\PackageAdminController::class )->handle_lookup_branch();
-			}
-		);
-		add_action(
-			'wp_ajax_' . \RAN\Admin\PackageAdminController::BRANCH_SWITCH_PREFLIGHT_AJAX_ACTION,
-			function (): void {
-				$this->service( \RAN\Admin\PackageAdminController::class )->handle_branch_switch_preflight();
-			}
-		);
-		\RAN\Admin\ReleaseManagement\ReleaseManagementControls::configure_branch_lister(
-			function ( string $provider_code ): bool {
-				$registry = $this->service( \RAN\RepositoryProvider\ProviderRegistry::class );
-				if ( ! $registry instanceof \RAN\RepositoryProvider\ProviderRegistry ) {
-					return false;
+		if ( $is_admin_request ) {
+			add_action( 'admin_init', array( $this, 'register_plugin_action_links' ) );
+			add_action( 'admin_init', array( $this, 'register_theme_action_links' ) );
+			add_action( 'admin_init', $this->service_callback( 'RAN\Dispatcher', 'dispatch_post_requests' ) );
+			add_action(
+				'wp_ajax_' . \RAN\Admin\RepositoryPickerController::AJAX_ACTION,
+				$this->service_callback( 'RAN\Admin\RepositoryPickerController', 'handle' )
+			);
+			add_action(
+				'wp_ajax_' . \RAN\Admin\PackageAdminController::BRANCH_LIST_AJAX_ACTION,
+				function (): void {
+					$this->service( \RAN\Admin\PackageAdminController::class )->handle_list_branches();
 				}
-				$provider = $registry->all()[ $provider_code ] ?? null;
-				return $provider instanceof \RAN\RepositoryProvider\RepositoryBranchLister;
-			},
-			function ( string $type, string $identifier, int $revision ): array {
-				$controller = $this->service( \RAN\Admin\PackageAdminController::class );
-				if ( ! $controller instanceof \RAN\Admin\PackageAdminController ) {
-					return array(
-						'success' => false,
-						'status'  => 503,
-						'data'    => array(
-							'reason'  => 'service_unavailable',
-							'message' => __( 'Booster could not list branches right now. Try again later.', 'ran-booster' ),
-						),
-					);
+			);
+			add_action(
+				'wp_ajax_' . \RAN\Admin\PackageAdminController::BRANCH_LOOKUP_AJAX_ACTION,
+				function (): void {
+					$this->service( \RAN\Admin\PackageAdminController::class )->handle_lookup_branch();
 				}
-				return $controller->list_package_branches( $type, $identifier, $revision );
-			}
-		);
-		add_action(
-			'wp_ajax_' . \RAN\Admin\DevelopmentSafetyNoticeController::AJAX_ACTION,
-			$this->service_callback( \RAN\Admin\DevelopmentSafetyNoticeController::class, 'handle' )
-		);
-		add_action(
-			'wp_ajax_' . \RAN\Admin\CredentialExpiryNoticeController::AJAX_ACTION,
-			$this->service_callback( \RAN\Admin\CredentialExpiryNoticeController::class, 'handle' )
-		);
-		add_action(
-			'wp_ajax_' . \RAN\Admin\DeploymentAdminController::AJAX_ACTION,
-			$this->service_callback( \RAN\Admin\DeploymentAdminController::class, 'handle' )
-		);
-		add_action(
-			'wp_ajax_' . \RAN\Admin\PackageUpdateProgressController::AJAX_ACTION,
-			$this->service_callback( \RAN\Admin\PackageUpdateProgressController::class, 'handle' )
-		);
-		add_action(
-			'wp_ajax_' . \RAN\Admin\PortabilityController::EXPORT_ACTION,
-			$this->service_callback( \RAN\Admin\PortabilityController::class, 'handle_export' )
-		);
-		add_action(
-			'wp_ajax_' . \RAN\Admin\PortabilityController::PREVIEW_ACTION,
-			$this->service_callback( \RAN\Admin\PortabilityController::class, 'handle_preview' )
-		);
-		add_action(
-			'wp_ajax_' . \RAN\Admin\PortabilityController::APPLY_ACTION,
-			$this->service_callback( \RAN\Admin\PortabilityController::class, 'handle_apply' )
-		);
-		add_action( 'admin_post_ran_booster_extension_install', array( $this, 'install_extension' ) );
-		add_action( 'admin_post_ran_booster_extension_activate', array( $this, 'activate_extension' ) );
+			);
+			add_action(
+				'wp_ajax_' . \RAN\Admin\PackageAdminController::BRANCH_SWITCH_PREFLIGHT_AJAX_ACTION,
+				function (): void {
+					$this->service( \RAN\Admin\PackageAdminController::class )->handle_branch_switch_preflight();
+				}
+			);
+			\RAN\Admin\ReleaseManagement\ReleaseManagementControls::configure_branch_lister(
+				function ( string $provider_code ): bool {
+					$registry = $this->service( \RAN\RepositoryProvider\ProviderRegistry::class );
+					if ( ! $registry instanceof \RAN\RepositoryProvider\ProviderRegistry ) {
+						return false;
+					}
+					$provider = $registry->all()[ $provider_code ] ?? null;
+					return $provider instanceof \RAN\RepositoryProvider\RepositoryBranchLister;
+				},
+				function ( string $type, string $identifier, int $revision ): array {
+					$controller = $this->service( \RAN\Admin\PackageAdminController::class );
+					if ( ! $controller instanceof \RAN\Admin\PackageAdminController ) {
+						return array(
+							'success' => false,
+							'status'  => 503,
+							'data'    => array(
+								'reason'  => 'service_unavailable',
+								'message' => __( 'Booster could not list branches right now. Try again later.', 'ran-booster' ),
+							),
+						);
+					}
+					return $controller->list_package_branches( $type, $identifier, $revision );
+				}
+			);
+			add_action(
+				'wp_ajax_' . \RAN\Admin\DevelopmentSafetyNoticeController::AJAX_ACTION,
+				$this->service_callback( \RAN\Admin\DevelopmentSafetyNoticeController::class, 'handle' )
+			);
+			add_action(
+				'wp_ajax_' . \RAN\Admin\CredentialExpiryNoticeController::AJAX_ACTION,
+				$this->service_callback( \RAN\Admin\CredentialExpiryNoticeController::class, 'handle' )
+			);
+			add_action(
+				'wp_ajax_' . \RAN\Admin\DeploymentAdminController::AJAX_ACTION,
+				$this->service_callback( \RAN\Admin\DeploymentAdminController::class, 'handle' )
+			);
+			add_action(
+				'wp_ajax_' . \RAN\Admin\PackageUpdateProgressController::AJAX_ACTION,
+				$this->service_callback( \RAN\Admin\PackageUpdateProgressController::class, 'handle' )
+			);
+			add_action(
+				'wp_ajax_' . \RAN\Admin\PortabilityController::EXPORT_ACTION,
+				$this->service_callback( \RAN\Admin\PortabilityController::class, 'handle_export' )
+			);
+			add_action(
+				'wp_ajax_' . \RAN\Admin\PortabilityController::PREVIEW_ACTION,
+				$this->service_callback( \RAN\Admin\PortabilityController::class, 'handle_preview' )
+			);
+			add_action(
+				'wp_ajax_' . \RAN\Admin\PortabilityController::APPLY_ACTION,
+				$this->service_callback( \RAN\Admin\PortabilityController::class, 'handle_apply' )
+			);
+			add_action( 'admin_post_ran_booster_extension_install', array( $this, 'install_extension' ) );
+			add_action( 'admin_post_ran_booster_extension_activate', array( $this, 'activate_extension' ) );
+		}
 		add_action( 'activate_plugin', array( WpPusherCoexistencePolicy::class, 'block_wp_pusher_activation' ) );
 		add_action( 'rest_api_init', array( $this, 'register_webhook_routes' ) );
 		add_action( WordPressWorkerWakeup::HOOK, array( $this, 'run_deployment_worker' ), 10, 0 );
+
+		if ( ! $is_admin_request ) {
+			return;
+		}
 
 		if ( is_multisite() ) {
 			add_action( 'network_admin_menu', array( $this, 'admin_menu' ) );
@@ -298,9 +333,25 @@ class Booster {
 	public function admin_menu() {
 		add_menu_page( $this->get_name(), $this->get_name(), 'manage_options', 'ran-booster', '', $this->get_menu_icon() );
 		add_submenu_page( 'ran-booster', $this->get_name(), __( 'Overview', 'ran-booster' ), 'manage_options', 'ran-booster', $this->service_callback( 'RAN\Dashboard', 'get_index' ) );
-		add_submenu_page( 'ran-booster', __( 'Install Plugin', 'ran-booster' ), __( 'Install Plugin', 'ran-booster' ), 'manage_options', 'ran-booster-plugins-create', $this->service_callback( 'RAN\Dashboard', 'get_plugins_create' ) );
+		$plugins_create_hook = add_submenu_page( 'ran-booster', __( 'Install Plugin', 'ran-booster' ), __( 'Install Plugin', 'ran-booster' ), 'manage_options', 'ran-booster-plugins-create', $this->service_callback( 'RAN\Dashboard', 'get_plugins_create' ) );
+		if ( is_string( $plugins_create_hook ) && '' !== $plugins_create_hook ) {
+			add_action(
+				'load-' . $plugins_create_hook,
+				function (): void {
+					$this->service( 'RAN\Dashboard' )->refresh_install_update_record( 'plugin' );
+				}
+			);
+		}
 		add_submenu_page( 'ran-booster', __( 'Managed Plugins', 'ran-booster' ), __( 'Plugins', 'ran-booster' ), 'manage_options', 'ran-booster-plugins', $this->service_callback( 'RAN\Dashboard', 'get_plugins' ) );
-		add_submenu_page( 'ran-booster', __( 'Install Theme', 'ran-booster' ), __( 'Install Theme', 'ran-booster' ), 'manage_options', 'ran-booster-themes-create', $this->service_callback( 'RAN\Dashboard', 'get_themes_create' ) );
+		$themes_create_hook = add_submenu_page( 'ran-booster', __( 'Install Theme', 'ran-booster' ), __( 'Install Theme', 'ran-booster' ), 'manage_options', 'ran-booster-themes-create', $this->service_callback( 'RAN\Dashboard', 'get_themes_create' ) );
+		if ( is_string( $themes_create_hook ) && '' !== $themes_create_hook ) {
+			add_action(
+				'load-' . $themes_create_hook,
+				function (): void {
+					$this->service( 'RAN\Dashboard' )->refresh_install_update_record( 'theme' );
+				}
+			);
+		}
 		add_submenu_page( 'ran-booster', __( 'Managed Themes', 'ran-booster' ), __( 'Themes', 'ran-booster' ), 'manage_options', 'ran-booster-themes', $this->service_callback( 'RAN\Dashboard', 'get_themes' ) );
 		add_submenu_page( 'ran-booster', __( 'Transporter', 'ran-booster' ), __( 'Transporter', 'ran-booster' ), 'manage_options', 'ran-booster-transporter', $this->service_callback( 'RAN\Dashboard', 'get_transporter' ) );
 		add_submenu_page( 'ran-booster', __( 'Extensions', 'ran-booster' ), __( 'Extensions', 'ran-booster' ), 'manage_options', 'ran-booster-extensions', array( $this, 'render_extensions_page' ) );
@@ -436,7 +487,10 @@ class Booster {
 		) )->register();
 	}
 
-	/** @internal
+	/**
+	 * Fixed first-party extension catalogue declarations, optionally skipping translation before init.
+	 *
+	 * @internal
 	 * @return list<array<string, mixed>>
 	 */
 	public static function extension_declarations( bool $translated = true ): array {
@@ -497,13 +551,13 @@ class Booster {
 				'image'                => 'wp-pusher-migrator.svg',
 				'availability'         => self::text( $translated, static fn (): string => __( 'Free', 'ran-booster' ) ),
 				'required_apis'        => array(
-					'RAN_BOOSTER_PORTABILITY_API_VERSION' => 4,
+					'RAN_BOOSTER_PORTABILITY_API_VERSION' => 5,
 					'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION' => 3,
 				),
-				'release_version'      => '0.1.0-beta.11',
-				'manual_install_url'   => 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/tag/v0.1.0-beta.11',
-				'asset_url'            => 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/download/v0.1.0-beta.11/ran-booster-wp-pusher-migrator-0.1.0-beta.11.zip',
-				'asset_sha256'         => 'ff5c581b14ea12b0ee45880c6d3e7b43785be84e39e6193e908fd2573d822d9d',
+				'release_version'      => '0.1.0-beta.13',
+				'manual_install_url'   => 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/tag/v0.1.0-beta.13',
+				'asset_url'            => 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/download/v0.1.0-beta.13/ran-booster-wp-pusher-migrator-0.1.0-beta.13.zip',
+				'asset_sha256'         => '85bd03de78d7c7588315302052a0d531f7582ded850350f5378c801fab5cb103',
 				'repository'           => 'RocketsAreNostalgic/ran-booster-wp-pusher-migrator',
 				'repository_id'        => '1316639618',
 				'canonical_update_uri' => 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator',
@@ -1755,12 +1809,20 @@ class Booster {
 	}
 
 	private function service_callback( string $alias, string $method ): callable {
-		$callback = array( $this->service( $alias ), $method );
-		if ( ! is_callable( $callback ) ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal diagnostic; escaping belongs at the output boundary.
-			throw new \LogicException( 'Core service does not provide a callable hook.' );
-		}
+		/** @var ?\Closure $callback */
+		$callback = null;
 
-		return $callback;
+		return function ( mixed ...$arguments ) use ( $alias, $method, &$callback ): mixed {
+			if ( null === $callback ) {
+				$resolved = array( $this->service( $alias ), $method );
+				if ( ! is_callable( $resolved ) ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal diagnostic; escaping belongs at the output boundary.
+					throw new \LogicException( 'Core service does not provide a callable hook.' );
+				}
+				$callback = \Closure::fromCallable( $resolved );
+			}
+
+			return $callback( ...$arguments );
+		};
 	}
 }

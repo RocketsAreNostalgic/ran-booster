@@ -1612,6 +1612,60 @@ final class PackageOperationServiceTest extends TestCase {
 		$service->connect( $operation, 'other/other.php', static fn (): bool => true );
 	}
 
+	public function test_connect_refuses_plugin_identifiers_unsupported_by_safe_identifier_policy_before_admission(): void {
+		$coordinator = new OperationCoordinator();
+		$service     = $this->service(
+			new OperationPluginRepository( $this->plugin() ),
+			new OperationThemeRepository( new OperationTheme( 'example' ) ),
+			$coordinator
+		);
+
+		foreach ( array( 'my-plugin/a&b.php', 'my-plugin/m%20ain.php' ) as $identifier ) {
+			try {
+				$service->connect(
+					PackageOperation::from_input( 'install-plugin', $this->input( 'install-plugin' ) ),
+					$identifier,
+					static fn (): bool => true
+				);
+				self::fail( 'Unsupported plugin identifier must refuse before deployment admission: ' . $identifier );
+			} catch ( \RuntimeException $failure ) {
+				self::assertSame(
+					'This plugin filename is not supported by Booster\'s safe-identifier policy and cannot be connected.',
+					$failure->getMessage(),
+					$identifier
+				);
+			}
+
+			try {
+				$service->connect(
+					PackageOperation::from_input(
+						'install-plugin',
+						$this->input(
+							'install-plugin',
+							array(
+								'dry-run'           => '1',
+								'exact_identifier'  => '1',
+								'file'              => $identifier,
+								'deployment_policy' => 'disabled',
+							)
+						)
+					),
+					$identifier,
+					static fn (): bool => true
+				);
+				self::fail( 'Link-only connect must also refuse unsupported plugin identifiers: ' . $identifier );
+			} catch ( \RuntimeException $failure ) {
+				self::assertSame(
+					'This plugin filename is not supported by Booster\'s safe-identifier policy and cannot be connected.',
+					$failure->getMessage(),
+					$identifier
+				);
+			}
+		}
+
+		self::assertSame( 0, $coordinator->calls );
+	}
+
 	public function test_already_managed_install_is_reported_as_already_managed(): void {
 		$coordinator         = new OperationCoordinator();
 		$coordinator->result = array(

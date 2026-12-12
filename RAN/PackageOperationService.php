@@ -11,6 +11,7 @@ namespace RAN; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonP
 
 use RAN\Activity\ActivityRequest;
 use RAN\Activity\ActivityStore;
+use RAN\Admin\PackageConnectionEligibility;
 use RAN\Deployment\CredentialShapedRef;
 use RAN\Deployment\DeploymentCheckFailure;
 use RAN\Deployment\DeploymentCoordinator;
@@ -36,6 +37,7 @@ use RAN\Storage\ThemeRepository;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WordPress\ManagedReleaseConfiguration;
+use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\ReleaseRecheck;
 use RuntimeException;
 
@@ -89,12 +91,20 @@ final readonly class PackageOperationService {
 	 *
 	 * @param \Closure(Package): bool $ready
 	 * @return array{status: string, package?: Package, correlation_id?: string, outcome_code?: string, resolved_ref?: string}
+	 * @throws RuntimeException When the connect operation or target identifier is unsupported.
 	 */
 	public function connect( PackageOperation $operation, string $identifier, \Closure $ready ): array {
 		PackageMutationGuard::assert_package_mutation_allowed();
 		if ( 'install' !== $operation->operation || '' === $identifier
 			|| ( $operation->link_only && ( $identifier !== $operation->identifier || DeploymentPolicy::DISABLED !== $operation->deployment_policy ) ) ) {
 			throw new RuntimeException( 'The connect operation is invalid.' );
+		}
+		if ( ! PackageConnectionEligibility::is_supported_identifier( $operation->package_type, $identifier ) ) {
+			throw new RuntimeException(
+				'plugin' === $operation->package_type
+					? 'This plugin filename is not supported by Booster\'s safe-identifier policy and cannot be connected.'
+					: 'This theme directory name is not supported by Booster\'s safe-identifier policy and cannot be connected.'
+			);
 		}
 		$existing = $this->connected_answer( $operation, $identifier );
 		if ( null !== $existing ) {
@@ -134,7 +144,8 @@ final readonly class PackageOperationService {
 				function () use ( $operation, &$write_attempted, &$write_confirmed, &$resolved_identifier ): array {
 					return $this->link_installed( $operation, $write_attempted, $write_confirmed, $resolved_identifier );
 				},
-				$lock_release_failed
+				$lock_release_failed,
+				'package_link'
 			);
 		} catch ( \Throwable $failure ) {
 			if ( ! $lock_release_failed ) {
@@ -161,7 +172,8 @@ final readonly class PackageOperationService {
 				function () use ( $operation, $identifier, $ready, &$write_attempted, &$write_confirmed ): array {
 					return $this->link_working_copy( $operation, $identifier, $ready, $write_attempted, $write_confirmed );
 				},
-				$lock_release_failed
+				$lock_release_failed,
+				'package_link'
 			);
 		} catch ( \Throwable $failure ) {
 			if ( ! $lock_release_failed ) {
@@ -270,12 +282,8 @@ final readonly class PackageOperationService {
 		}
 
 		try {
-			$token = $this->updater_lock->try_acquire_without_reclaim();
+			$token = $this->updater_lock->acquire( 'release_adoption' );
 		} catch ( \Throwable ) {
-			$this->record_adoption_target_outcome( $operation, $operation->identifier, 'failed', DeploymentOutcome::CODE_LOCK_UNAVAILABLE, __( 'Another package operation is in progress.', 'ran-booster' ) );
-			throw new RuntimeException( 'Another package operation is in progress.' );
-		}
-		if ( null === $token ) {
 			$this->record_adoption_target_outcome( $operation, $operation->identifier, 'failed', DeploymentOutcome::CODE_LOCK_UNAVAILABLE, __( 'Another package operation is in progress.', 'ran-booster' ) );
 			throw new RuntimeException( 'Another package operation is in progress.' );
 		}
@@ -468,7 +476,7 @@ final readonly class PackageOperationService {
 				: $this->themes->installed_theme_from_stylesheet( $operation->identifier ) );
 		PackageMutationGuard::assert_not_booster_plugin( $package );
 		$identifier = $package->get_identifier();
-		if ( is_string( $identifier ) && '' !== $identifier ) {
+		if ( '' !== $identifier ) {
 			$resolved_identifier = $identifier;
 		}
 		$folder = PackageDirectory::installed_slug( $operation->package_type, (string) $identifier );
@@ -491,7 +499,7 @@ final readonly class PackageOperationService {
 		}
 		$adoption->require_success();
 		$write_confirmed = true;
-		if ( ! is_string( $identifier ) || '' === $identifier ) {
+		if ( '' === $identifier ) {
 			throw new RuntimeException( 'The installed package identity is unavailable.' );
 		}
 
@@ -549,6 +557,7 @@ final readonly class PackageOperationService {
 			$write_attempted = true;
 			$adoption        = $this->themes->adopt_release( $package, $configuration, get_current_user_id() );
 		}
+		ManagedReleaseTargetRegistrar::invalidate_cached_offers( $operation->package_type );
 		$adoption->require_success();
 
 		return array(
@@ -571,7 +580,7 @@ final readonly class PackageOperationService {
 
 	private function matching_existing_target( PackageOperation $operation, Package $requested ): ?Package {
 		$identifier = $requested->get_identifier();
-		if ( ! is_string( $identifier ) || '' === $identifier ) {
+		if ( '' === $identifier ) {
 			return null;
 		}
 		try {
@@ -597,7 +606,8 @@ final readonly class PackageOperationService {
 			$prepared = $this->run_with_updater_lock(
 				function () use ( $operation, &$committed_edit ): array {
 					return $this->edit( $operation, $committed_edit );
-				}
+				},
+				owner_operation: 'package_edit'
 			);
 		} catch ( \Throwable $failure ) {
 			if ( null !== $committed_edit ) {
@@ -749,6 +759,7 @@ final readonly class PackageOperationService {
 			? $this->plugins->edit_plugin( $identifier, $this->edit_input( $operation, $repository, $existing, $release_managed ) )
 			: $this->themes->edit_theme( $identifier, $this->edit_input( $operation, $repository, $existing, $release_managed ) );
 		$result->require_success();
+		ManagedReleaseTargetRegistrar::invalidate_cached_offers( $operation->package_type );
 		if ( null !== $restore_input ) {
 			$restore_input['expected_source_revision'] = $existing->get_source_revision() + 1;
 			$committed_edit                            = array(
@@ -836,11 +847,12 @@ final readonly class PackageOperationService {
 				return array();
 			}
 			$result->require_success();
+			ManagedReleaseTargetRegistrar::invalidate_cached_offers( $operation->package_type );
 			$restore_outcome = 'restored';
 			return array();
 		};
 		try {
-			$this->run_with_updater_lock( $restore );
+			$this->run_with_updater_lock( $restore, owner_operation: 'branch_change_restore' );
 		} catch ( \Throwable $failure ) {
 			if ( null === $restore_outcome ) {
 				if ( $restore_attempted ) {
@@ -964,16 +976,13 @@ final readonly class PackageOperationService {
 	 * @param callable(): TResult $operation
 	 * @return TResult
 	 */
-	private function run_with_updater_lock( callable $operation, bool &$lock_release_failed = false ): array {
+	private function run_with_updater_lock( callable $operation, bool &$lock_release_failed = false, string $owner_operation = WordPressUpdaterLock::DEFAULT_OPERATION ): array {
 		$lock_release_failed = false;
 		try {
-			$token = $this->updater_lock->try_acquire_without_reclaim();
+			$token = $this->updater_lock->acquire( $owner_operation );
 		} catch ( \Throwable $failure ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal lock failures are not rendered; retain the original failure chain.
 			throw new RuntimeException( 'Another package operation is in progress.', 0, $failure );
-		}
-		if ( null === $token ) {
-			throw new RuntimeException( 'Another package operation is in progress.' );
 		}
 
 		try {
@@ -1005,13 +1014,19 @@ final readonly class PackageOperationService {
 				throw new RuntimeException( 'The installed plugin is unavailable.' );
 			}
 
-			return $this->plugins->adopt( $package );
+			$result = $this->plugins->adopt( $package );
+		} else {
+			if ( ! $package instanceof Theme ) {
+				throw new RuntimeException( 'The installed theme is unavailable.' );
+			}
+
+			$result = $this->themes->adopt( $package );
 		}
-		if ( ! $package instanceof Theme ) {
-			throw new RuntimeException( 'The installed theme is unavailable.' );
+		if ( $result->is_successful() ) {
+			ManagedReleaseTargetRegistrar::invalidate_cached_offers( $type );
 		}
 
-		return $this->themes->adopt( $package );
+		return $result;
 	}
 
 	/** @param array{status: string, package: Package} $result */
@@ -1030,7 +1045,7 @@ final readonly class PackageOperationService {
 		}
 		$provider   = $package->get_provider_code() ?? $operation->provider_code;
 		$identifier = $package->get_identifier();
-		if ( ! is_string( $provider ) || '' === $provider || ! is_string( $identifier ) || '' === $identifier ) {
+		if ( ! is_string( $provider ) || '' === $provider || '' === $identifier ) {
 			return;
 		}
 		$token     = AdoptionIdentity::of( $package );

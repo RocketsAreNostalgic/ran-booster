@@ -1,4 +1,9 @@
 <?php
+/**
+ * Inbound signed webhook verification, scope authorization, and deployment intake processor.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -197,7 +202,7 @@ final readonly class WebhookProcessor {
 		}
 
 		$managed_locators = $this->managed_repository_locators( $provider_code, $repository_id );
-		if ( null === $managed_locators ) {
+		if ( null === $managed_locators || array() === $managed_locators ) {
 			return array();
 		}
 		if ( null !== $payload_repository ) {
@@ -214,14 +219,13 @@ final readonly class WebhookProcessor {
 		}
 
 		// Always authorize probes against Core's trusted managed locator(s), never an unverified payload locator.
-		$authorization_locators = array() !== $managed_locators ? $managed_locators : array( '' );
-		foreach ( $authorization_locators as $locator ) {
+		foreach ( $managed_locators as $locator ) {
 			if ( ! $policy->authorize_webhook( $verification, $repository_id, $locator ) ) {
 				return array();
 			}
 		}
 
-		return $this->authorizing_secret_ids( $verification, $policy, $repository_id, $authorization_locators );
+		return $this->authorizing_secret_ids( $verification, $policy, $repository_id, $managed_locators );
 	}
 
 	/**

@@ -124,9 +124,16 @@ function install({ runtime = true, failRender = false, tabs = true } = {}) {
 			return walk(this);
 		}
 		querySelector(selector) {
-			const attribute = selector.match(/^\[([^\]]+)\]$/)?.[1];
+			const match = selector.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/);
+			const attribute = match?.[1];
+			const expected = match?.[2];
 			for (const child of this.childNodes) {
-				if (attribute && child.attributes.has(attribute)) {
+				if (
+					attribute &&
+					child.attributes.has(attribute) &&
+					(expected === undefined ||
+						child.attributes.get(attribute) === expected)
+				) {
 					return child;
 				}
 				const found = child.querySelector(selector);
@@ -208,10 +215,14 @@ function install({ runtime = true, failRender = false, tabs = true } = {}) {
 						elementsOf(tree, 'AlertDialog.Popup')[0];
 					const portal = popup?.props?.portal?.props?.container;
 					if (!mounted && portal) {
+						const dialogEl = new Node('div');
+						dialogEl.setAttribute('role', 'dialog');
+						dialogEl.setAttribute('tabindex', '-1');
 						const close = new Node('button');
 						close.setAttribute('data-wp-ui-dialog-close-icon', '');
-						portal.append(close);
-						mounted = { close, slots: new Map(), host };
+						dialogEl.append(close);
+						portal.append(dialogEl);
+						mounted = { dialogEl, close, slots: new Map(), host };
 					}
 					// Every React-owned slot receives its own element.
 					elementsOf(tree, 'div')
@@ -221,7 +232,7 @@ function install({ runtime = true, failRender = false, tabs = true } = {}) {
 							if (!mounted.slots.has(name)) {
 								const slot = new Node('div');
 								slot.className = node.props.className;
-								portal.append(slot);
+								mounted.dialogEl.append(slot);
 								mounted.slots.set(name, slot);
 							}
 							node.props.ref(mounted.slots.get(name));
@@ -230,6 +241,7 @@ function install({ runtime = true, failRender = false, tabs = true } = {}) {
 				unmount() {
 					unmounts += 1;
 					if (mounted) {
+						mounted.dialogEl.remove();
 						mounted.close.remove();
 						mounted.slots.forEach((slot) => slot.remove());
 						mounted = null;
@@ -350,11 +362,20 @@ test('opening moves the same content node into the Dialog with its title and des
 	assert.equal(page.host.childNodes.length, 3);
 });
 
-test('initial focus defaults to the close button; callers may override focus and pointer dismissal', () => {
+test('initial focus deprioritizes the tooltip-wrapped close button; callers may override focus and pointer dismissal', () => {
 	const page = install();
+	const Node = page.trigger.constructor;
+
+	// With no other focusable content, focus lands on the dialog popup rather than the tooltip-wrapped close icon.
 	page.open(page.trigger, page.content, { title: 'Details' });
-	const close = page.popup().initialFocus();
-	assert.ok(close.attributes.has('data-wp-ui-dialog-close-icon'));
+	const fallbackTarget = page.popup().initialFocus();
+	assert.equal(fallbackTarget.getAttribute('role'), 'dialog');
+
+	// With a non-close-icon tabbable stop inside the dialog (e.g. a tab or action button), focus lands there first.
+	const action = new Node('button');
+	page.content.appendChild(action);
+	page.open(page.trigger, page.content, { title: 'Details' });
+	assert.equal(page.popup().initialFocus(), action);
 
 	const custom = () => true;
 	page.open(page.trigger, page.content, {
@@ -967,4 +988,31 @@ test('confirm cleans up portal and inert siblings when AlertDialog render throws
 		(page.listeners.document.get('htmx:beforeCleanupElement') || []).length,
 		0
 	);
+});
+
+test('Shift+Tab from a focused dialog container wraps to the last tabbable control', () => {
+	const page = install();
+	const Node = page.trigger.constructor;
+	const action = new Node('button');
+	page.content.appendChild(action);
+	page.open(page.trigger, page.content, { title: 'Details' });
+	const portal = page.portals()[0];
+	const dialogEl = portal.querySelector('[role="dialog"]');
+	dialogEl.focus();
+
+	let prevented = false;
+	const onKeydown = page.listeners.document.get('keydown')[0];
+	onKeydown({
+		key: 'Tab',
+		shiftKey: true,
+		ctrlKey: false,
+		altKey: false,
+		metaKey: false,
+		preventDefault() {
+			prevented = true;
+		},
+	});
+
+	assert.equal(prevented, true);
+	assert.equal(page.doc.activeElement, action);
 });

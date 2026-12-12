@@ -310,7 +310,7 @@ final class PackageRecoverRedirectEncodingTest extends TestCase {
 		PackageRemovalGateway $gateway
 	): PackageAdminController {
 		$lock = $this->createMock( WordPressUpdaterLock::class );
-		$lock->expects( self::once() )->method( 'try_acquire_without_reclaim' )->willReturn( 'fixture-lock' );
+		$lock->expects( self::once() )->method( 'acquire' )->willReturn( 'fixture-lock' );
 		$lock->method( 'current_token' )->willReturn( 'fixture-lock' );
 		$lock->expects( self::once() )->method( 'release' )->with( 'fixture-lock' )->willReturn( true );
 

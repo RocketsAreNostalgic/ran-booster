@@ -1,4 +1,9 @@
 <?php
+/**
+ * Administrator-facing copy and closed HTML link formatter for deployment outcomes.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -390,11 +395,20 @@ final class DeploymentOutcomeMessage {
 	}
 
 	/**
-	 * The same copy as for_code() as escaped HTML, linking Troubleshooting logging, Download limits, or Secure credential storage in Settings.
+	 * The same copy as for_code() as escaped HTML, linking Troubleshooting logging, Download limits,
+	 * Secure credential storage in Settings, and — when explicitly requested by a non-Activity HTML
+	 * surface — Activity.
 	 *
-	 * Only HTML surfaces call this. Plain-text surfaces keep for_code(), and a reader who cannot open the control gets the phrase unlinked.
+	 * Only HTML surfaces call this. Plain-text surfaces keep for_code(), and a reader who lacks
+	 * authority gets the phrase unlinked.
 	 */
-	public static function for_code_html( string $code, mixed $encoded_facts = null, string $provider_label = '', ?int $now = null ): string {
+	public static function for_code_html(
+		string $code,
+		mixed $encoded_facts = null,
+		string $provider_label = '',
+		?int $now = null,
+		bool $link_activity = false
+	): string {
 		$rate_limit = self::rate_limit_facts( $code, $encoded_facts, $provider_label, $now );
 		if ( null !== $rate_limit ) {
 			return ProviderFailure::rate_limit_html( $rate_limit, $now );
@@ -403,17 +417,37 @@ final class DeploymentOutcomeMessage {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return $text;
 		}
-		$admin_url = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
-		foreach ( array(
+		$admin_url    = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+		$replacements = array(
 			self::logging_label()            => '?page=ran-booster&tab=troubleshooting&panel=logging',
 			self::download_limits_label()    => '?page=ran-booster-settings#ran-booster-general-numeric',
 			self::credential_storage_label() => '?page=ran-booster-settings#ran-booster-storage',
-		) as $label => $query ) {
+		);
+		if ( $link_activity ) {
+			if ( 'persistence_uncertain' === $code ) {
+				$replacements[ __( 'deployment activity', 'ran-booster' ) ] = '?page=ran-booster&tab=troubleshooting&panel=activity';
+			} elseif ( in_array( $code, self::ACTIVITY_OUTCOME_CODES, true ) ) {
+				$replacements[ __( 'Activity', 'ran-booster' ) ] = '?page=ran-booster&tab=troubleshooting&panel=activity';
+			}
+		}
+		foreach ( $replacements as $label => $query ) {
 			$text = str_replace( esc_html( $label ), '<a href="' . esc_url( $admin_url . $query ) . '">' . esc_html( $label ) . '</a>', $text );
 		}
 
 		return $text;
 	}
+
+	/** Closed deployment outcomes whose copy directs operators to Activity. */
+	private const ACTIVITY_OUTCOME_CODES = array(
+		'lock_unavailable',
+		'upgrader_failed',
+		'worker_stopped',
+		'interrupted',
+		'restoration_uncertain',
+		'installed_version_mismatch',
+		'deployment_destination_exists',
+		'deployment_maintenance_active',
+	);
 
 	private static function credential_storage_label(): string {
 		return __( 'Secure credential storage in Settings', 'ran-booster' );

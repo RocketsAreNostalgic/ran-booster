@@ -1,4 +1,9 @@
 <?php
+/**
+ * Confirmed package unlinking, recovery, and WordPress-native deletion service.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -7,6 +12,7 @@ namespace RAN\PackageRemoval;
 use RAN\Admin\ReleaseManagement\SwitchToReleasesCheckStore;
 use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\Deployment\DeploymentAttemptRepository;
+use RAN\Deployment\DeploymentStorageFailure;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Logging\BoosterLogger;
 use RAN\Package;
@@ -15,6 +21,7 @@ use RAN\PackageOperation;
 use RAN\Runtime\RuntimeSupport;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
 use Throwable;
 
@@ -66,10 +73,7 @@ final readonly class PackageRemovalService {
 		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) || null === $this->attempts ) {
 			throw new \RuntimeException( 'The recovery operation state is unavailable.' );
 		}
-		$lock_token = $this->updater_lock->try_acquire_without_reclaim();
-		if ( null === $lock_token ) {
-			throw new \RuntimeException( 'The updater lock requires recovery before continuing.' );
-		}
+		$lock_token = $this->acquire_recovery_lock();
 		try {
 			if ( $this->updater_lock->current_token() !== $lock_token ) {
 				throw new \RuntimeException( 'The updater lock ownership changed.' );
@@ -121,10 +125,7 @@ final readonly class PackageRemovalService {
 		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) || null === $this->attempts ) {
 			throw new \RuntimeException( 'The recovery operation state is unavailable.' );
 		}
-		$lock_token = $this->updater_lock->try_acquire_without_reclaim();
-		if ( null === $lock_token ) {
-			throw new \RuntimeException( 'The updater lock requires recovery before continuing.' );
-		}
+		$lock_token    = $this->acquire_recovery_lock();
 		$folder_absent = false;
 		try {
 			( 'plugin' === $type ? $this->plugins : $this->themes )->recover_unlink(
@@ -145,6 +146,7 @@ final readonly class PackageRemovalService {
 					$this->clear_observations( $type, $identifier, $token );
 				}
 			)->require_success();
+			ManagedReleaseTargetRegistrar::invalidate_cached_offers( $type );
 			return $folder_absent;
 		} finally {
 			if ( ! $this->updater_lock->release( $lock_token ) ) {
@@ -180,6 +182,7 @@ final readonly class PackageRemovalService {
 				$this->clear_observations( $type, $identifier, $token );
 			}
 		)->require_success();
+		ManagedReleaseTargetRegistrar::invalidate_cached_offers( $type );
 	}
 
 	private function clear_observations( string $type, string $identifier, string $token ): void {
@@ -209,12 +212,11 @@ final readonly class PackageRemovalService {
 			PackageMutationGuard::assert_filesystem_mutation_allowed();
 		}
 		try {
-			$lock_token = $this->updater_lock->try_acquire_without_reclaim();
-			if ( null === $lock_token ) {
-				return PackageRemovalResult::failed( 'operation_in_progress' );
-			}
+			$lock_token = $this->updater_lock->acquire( 'unlink' === $operation->operation ? 'package_unlink' : 'package_delete' );
 		} catch ( Throwable $failure ) {
-			$this->log_failure( $failure, 'package_removal_lock_acquire' );
+			if ( $failure instanceof DeploymentStorageFailure || ! $failure instanceof \RuntimeException ) {
+				$this->log_failure( $failure, 'package_removal_lock_acquire' );
+			}
 			return PackageRemovalResult::failed( 'operation_in_progress' );
 		}
 
@@ -337,6 +339,7 @@ final readonly class PackageRemovalService {
 			? $this->plugins->disable_plugin_for_removal( $package )
 			: $this->themes->disable_theme_for_removal( $package );
 		$result->require_success();
+		ManagedReleaseTargetRegistrar::invalidate_cached_offers( $package instanceof \RAN\Plugin ? 'plugin' : 'theme' );
 	}
 
 	private function deletion_blocker( string $type, string $identifier ): ?string {
@@ -385,8 +388,20 @@ final readonly class PackageRemovalService {
 				$this->clear_observations( $type, $identifier, $token );
 			}
 		)->require_success();
+		ManagedReleaseTargetRegistrar::invalidate_cached_offers( $type );
 	}
 
+
+	private function acquire_recovery_lock(): string {
+		try {
+			return $this->updater_lock->acquire( 'package_recovery' );
+		} catch ( DeploymentStorageFailure $failure ) {
+			throw $failure;
+		} catch ( \RuntimeException $failure ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal recovery failure text.
+			throw new \RuntimeException( 'The updater lock requires recovery before continuing.', 0, $failure );
+		}
+	}
 
 	private function log_failure( Throwable $failure, string $step ): void {
 		BoosterLogger::log_exception(

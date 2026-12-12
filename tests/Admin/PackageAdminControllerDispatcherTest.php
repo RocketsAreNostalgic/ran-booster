@@ -633,7 +633,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		$gateway->expects( $allowed ? self::once() : self::never() )->method( 'installed_fingerprint' )->with( $type, $identifier )->willReturn( 'files' );
 		$gateway->expects( $allowed ? self::once() : self::never() )->method( 'invalidate_native_target' )->with( $type, $identifier );
 		$lock = $this->createMock( WordPressUpdaterLock::class );
-		$lock->expects( $allowed ? self::once() : self::never() )->method( 'try_acquire_without_reclaim' )->willReturn( 'fixture-lock' );
+		$lock->expects( $allowed ? self::once() : self::never() )->method( 'acquire' )->willReturn( 'fixture-lock' );
 		$lock->expects( $allowed ? self::once() : self::never() )->method( 'current_token' )->willReturn( 'fixture-lock' );
 		$lock->expects( $allowed ? self::once() : self::never() )->method( 'release' )->with( 'fixture-lock' )->willReturn( true );
 		$attempts   = new \RAN\Deployment\DeploymentAttemptRepository( new \RAN\Tests\Deployment\AttemptRepositoryDatabase(), 'wp_ran_booster_attempts', database_lifecycle: $this->createStub( \RAN\Storage\Database::class ) );
@@ -702,7 +702,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			$gateway->expects( self::never() )->method( 'delete_plugin' );
 			$gateway->expects( self::never() )->method( 'delete_theme' );
 			$lock = $this->createMock( WordPressUpdaterLock::class );
-			$lock->expects( $allowed ? self::once() : self::never() )->method( 'try_acquire_without_reclaim' )->willReturn( 'fixture-lock' );
+			$lock->expects( $allowed ? self::once() : self::never() )->method( 'acquire' )->willReturn( 'fixture-lock' );
 			$lock->expects( $allowed ? self::once() : self::never() )->method( 'current_token' )->willReturn( 'fixture-lock' );
 			$lock->expects( $allowed ? self::once() : self::never() )->method( 'release' )->with( 'fixture-lock' )->willReturn( true );
 			$attempts   = new \RAN\Deployment\DeploymentAttemptRepository( new \RAN\Tests\Deployment\AttemptRepositoryDatabase(), 'wp_ran_booster_attempts', database_lifecycle: $this->createStub( \RAN\Storage\Database::class ) );
@@ -2203,7 +2203,7 @@ final class EditBoundaryPackage extends AbstractPackage {
 		return $package;
 	}
 
-	public function get_identifier(): mixed {
+	public function get_identifier(): string {
 		return $this->identifier;
 	}
 }

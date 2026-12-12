@@ -422,7 +422,7 @@ class RepositoryBranchCheckEvidenceStore {
 	}
 
 	private function key( string $type, Package $package ): string {
-		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) || ! is_string( $package->get_identifier() ) ) {
+		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
 			throw new RuntimeException( 'Booster cannot save repository branch check evidence for this package.' );
 		}
 		return hash( 'sha256', $type . "\\0" . $package->get_identifier() . "\\0" . ( AdoptionIdentity::of( $package ) ?? throw new RuntimeException( 'The adoption identity is unavailable.' ) ) );

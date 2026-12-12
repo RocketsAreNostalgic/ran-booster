@@ -1,4 +1,9 @@
 <?php
+/**
+ * Core container bindings and service wiring for RAN Booster.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -70,6 +75,9 @@ use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\ManagedReleaseUpdaterRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
 
+/**
+ * Registers Core service bindings, request-scoped shared factories, and early bootstrap guards.
+ */
 final class BoosterServiceProvider {
 	private readonly ?\Closure $secrets_factory;
 
@@ -252,7 +260,8 @@ final class BoosterServiceProvider {
 				$container->make( SecretsFile::class ),
 				$container->make( Database::class ),
 				state: $container->make( WebhookStateStore::class )
-			)
+			),
+			shared: true
 		);
 		$expiry_observations = new CredentialExpiryObservationStore();
 		$container->bind( SecretsFile::class, $secrets );
@@ -326,21 +335,24 @@ final class BoosterServiceProvider {
 		$preferences = new \RAN\Settings\GeneralPreferenceStore();
 		$container->bind( \RAN\Settings\GeneralPreferenceStore::class, $preferences );
 		$container->bind( \RAN\Admin\GitHubVisibility::class, new \RAN\Admin\GitHubVisibility( $preferences, $providers, $wpdb ) );
-		$webhook_controls = new RepositoryWebhookManagementControls(
-			$container->make( WebhookReadiness::class ),
-			$webhook_state,
-			$secrets,
-			$container->make( AdminInteractionFacade::class ),
-			$container->make( ProviderRegistry::class ),
-			(string) $runtime->booster_path,
-			(string) $runtime->booster_url,
-			new ManagedPackageWebhookAuthorityResolver(
-				$container->make( PluginRepository::class ),
-				$container->make( ThemeRepository::class )
+		$container->bind(
+			RepositoryWebhookManagementControls::class,
+			static fn ( CoreContainer $container ): RepositoryWebhookManagementControls => new RepositoryWebhookManagementControls(
+				$container->make( WebhookReadiness::class ),
+				$webhook_state,
+				$secrets,
+				$container->make( AdminInteractionFacade::class ),
+				$container->make( ProviderRegistry::class ),
+				(string) $runtime->booster_path,
+				(string) $runtime->booster_url,
+				new ManagedPackageWebhookAuthorityResolver(
+					$container->make( PluginRepository::class ),
+					$container->make( ThemeRepository::class )
+				),
+				activity: $activity
 			),
-			activity: $activity
+			shared: true
 		);
-		$container->bind( RepositoryWebhookManagementControls::class, $webhook_controls );
 		$expiry_reminders = new CredentialExpiryReminder(
 			$container->make( ProviderRegistry::class ),
 			$secrets,
@@ -353,22 +365,26 @@ final class BoosterServiceProvider {
 		$container->bind( \RAN\Admin\ProviderTabLinks::class, $provider_tab_links );
 		$container->bind( CredentialExpiryNotice::class, new CredentialExpiryNotice( $expiry_reminders, $provider_tab_links ) );
 		$container->bind( CredentialExpiryNoticeController::class, new CredentialExpiryNoticeController( $expiry_reminders ) );
-		$background_failure_monitor = new BackgroundDeploymentFailureMonitor(
-			$activity,
-			$container->make( PluginRepository::class ),
-			$container->make( ThemeRepository::class ),
-			$container->make( ProviderRegistry::class )
+		$container->bind(
+			BackgroundDeploymentFailureMonitor::class,
+			static fn ( CoreContainer $container ): BackgroundDeploymentFailureMonitor => new BackgroundDeploymentFailureMonitor(
+				$activity,
+				$container->make( PluginRepository::class ),
+				$container->make( ThemeRepository::class ),
+				$container->make( ProviderRegistry::class )
+			),
+			shared: true
 		);
-		$container->bind( BackgroundDeploymentFailureMonitor::class, $background_failure_monitor );
 		$container->bind( BackgroundDeploymentFailureEmail::class, new BackgroundDeploymentFailureEmail( $preferences ) );
 		$container->bind(
 			ManagedPluginFailureRows::class,
-			new ManagedPluginFailureRows(
+			static fn ( CoreContainer $container ): ManagedPluginFailureRows => new ManagedPluginFailureRows(
 				$container->make( PluginRepository::class ),
-				$background_failure_monitor,
+				$container->make( BackgroundDeploymentFailureMonitor::class ),
 				$provider_tab_links,
 				$container->make( ThemeRepository::class )
-			)
+			),
+			shared: true
 		);
 		$container->bind( WordPressCorePackageExecutor::class, new WordPressCorePackageExecutor() );
 		$container->bind( WordPressUpdaterLock::class, new WordPressUpdaterLock() );
@@ -386,7 +402,8 @@ final class BoosterServiceProvider {
 					$container->make( BackgroundDeploymentFailureEmail::class ),
 					branch_check_evidence: $container->make( RepositoryBranchCheckEvidenceStore::class )
 				);
-			}
+			},
+			shared: true
 		);
 		$container->bind(
 			PackageRemovalGateway::class,
@@ -396,7 +413,8 @@ final class BoosterServiceProvider {
 			SwitchToReleasesCheckStore::class,
 			static fn ( CoreContainer $container ): SwitchToReleasesCheckStore => new SwitchToReleasesCheckStore(
 				$container->make( RepositoryBranchCheckEvidenceStore::class )
-			)
+			),
+			shared: true
 		);
 		$container->bind(
 			PackageRemovalService::class,
@@ -408,7 +426,8 @@ final class BoosterServiceProvider {
 				$container->make( WordPressUpdaterLock::class ),
 				$container->make( RepositoryBranchCheckEvidenceStore::class ),
 				$container->make( SwitchToReleasesCheckStore::class )
-			)
+			),
+			shared: true
 		);
 		$container->bind(
 			PackageOperationService::class,
@@ -418,7 +437,49 @@ final class BoosterServiceProvider {
 				$container->make( DeploymentCoordinator::class ),
 				$container->make( PackageRemovalService::class ),
 				$container->make( WordPressUpdaterLock::class )
-			)
+			),
+			shared: true
+		);
+		$container->bind(
+			\RAN\Admin\DeploymentAdminPresenter::class,
+			static fn ( CoreContainer $container ): \RAN\Admin\DeploymentAdminPresenter => new \RAN\Admin\DeploymentAdminPresenter(
+				$container->make( BackgroundDeploymentFailureMonitor::class ),
+				$container->make( DeploymentAttemptRepository::class ),
+				$container->make( PluginRepository::class ),
+				$container->make( ThemeRepository::class ),
+				$container->make( \RAN\Activity\ActivityStore::class ),
+				$container->make( \RAN\Admin\ProviderTabLinks::class )
+			),
+			shared: true
+		);
+		$container->bind(
+			\RAN\Admin\PackageAdminController::class,
+			static fn ( CoreContainer $container ): \RAN\Admin\PackageAdminController => new \RAN\Admin\PackageAdminController(
+				$container->make( PackageOperationService::class ),
+				$container->make( PackageRepositoryRequestResolver::class ),
+				$container->make( PluginRepository::class ),
+				$container->make( ThemeRepository::class ),
+				$container->make( ProviderRegistry::class ),
+				$container->make( \RAN\Admin\DeploymentAdminPresenter::class ),
+				$container->make( \RAN\Admin\BulkPackageActionService::class ),
+				$container->make( PackageRemovalService::class ),
+				$container->make( PublicRepositoryLookupProfileStore::class ),
+				$container->make( \RAN\Admin\RepositoryPickerController::class ),
+				$container->make( \RAN\Admin\ProviderTabLinks::class )
+			),
+			shared: true
+		);
+		$container->bind(
+			\RAN\Admin\DeploymentAdminController::class,
+			static fn ( CoreContainer $container ): \RAN\Admin\DeploymentAdminController => new \RAN\Admin\DeploymentAdminController(
+				$container->make( Dashboard::class ),
+				$container->make( DeploymentCoordinator::class ),
+				$container->make( DeploymentAttemptRepository::class ),
+				$container->make( BackgroundDeploymentFailureMonitor::class ),
+				$container->make( NoticePreference::class ),
+				$container->make( WordPressUpdaterLock::class )
+			),
+			shared: true
 		);
 		$container->bind( \RAN\Troubleshooting\DiagnosticRunStore::class, new \RAN\Troubleshooting\DiagnosticRunStore() );
 		$installed_version = is_string( $plugin_headers['version'] ?? null ) && '' !== $plugin_headers['version']
@@ -431,7 +492,8 @@ final class BoosterServiceProvider {
 				$container->make( \RAN\Troubleshooting\CoreSelfUpdateStatus::class ),
 				$container->make( AdminAddOnRegistry::class ),
 				$installed_version
-			)
+			),
+			shared: true
 		);
 		$container->bind(
 			TroubleshootingService::class,
@@ -454,54 +516,73 @@ final class BoosterServiceProvider {
 					),
 					installation_facts: $container->make( \RAN\Troubleshooting\InstallationFacts::class )
 				);
-			}
+			},
+			shared: true
 		);
 		$container->bind(
 			PortabilityFacade::class,
 			static fn ( CoreContainer $container ): PortabilityFacade => new NativePortabilityFacade(
 				$container->make( PortabilityApplicationService::class ),
 				activity: $container->make( \RAN\Activity\ActivityStore::class )
-			)
+			),
+			shared: true
 		);
 		$release_store = new ManagedReleaseStore( null, $database );
 		$container->bind( ManagedReleaseStore::class, $release_store );
-		$release_registrar = new ManagedReleaseTargetRegistrar(
-			$container->make( PluginRepository::class ),
-			$container->make( ThemeRepository::class ),
-			$release_store,
-			$container->make( WordPressUpdaterLock::class ),
-			$container->make( ProviderRegistry::class ),
-			source_guard: new \RAN\Storage\RepositorySourceGuard( null, $database ),
-			bulk_forbidden_plugin_identifier: $self_plugin_identifier,
-			activity: $activity,
-			attempts: $container->make( DeploymentAttemptRepository::class )
+		$container->bind(
+			ManagedReleaseTargetRegistrar::class,
+			static fn ( CoreContainer $container ): ManagedReleaseTargetRegistrar => new ManagedReleaseTargetRegistrar(
+				$container->make( PluginRepository::class ),
+				$container->make( ThemeRepository::class ),
+				$release_store,
+				$container->make( WordPressUpdaterLock::class ),
+				$container->make( ProviderRegistry::class ),
+				source_guard: new \RAN\Storage\RepositorySourceGuard( null, $database ),
+				bulk_forbidden_plugin_identifier: $self_plugin_identifier,
+				activity: $activity,
+				attempts: $container->make( DeploymentAttemptRepository::class )
+			),
+			shared: true
 		);
-		$container->bind( ManagedReleaseTargetRegistrar::class, $release_registrar );
-		$release_facade = new NativeReleaseTrackingFacade(
-			$container->make( PluginRepository::class ),
-			$container->make( ThemeRepository::class ),
-			$release_store,
-			$release_registrar,
-			$container->make( WordPressUpdaterLock::class ),
-			$container->make( ProviderRegistry::class ),
-			public_lookup_profile: static fn ( string $provider ): ?string => $container->make( PublicRepositoryLookupProfileStore::class )->get( $provider ),
-			source_guard: new \RAN\Storage\RepositorySourceGuard( null, $database ),
-			switch_check_store: $container->make( SwitchToReleasesCheckStore::class )
+		$container->bind(
+			NativeReleaseTrackingFacade::class,
+			static fn ( CoreContainer $container ): NativeReleaseTrackingFacade => new NativeReleaseTrackingFacade(
+				$container->make( PluginRepository::class ),
+				$container->make( ThemeRepository::class ),
+				$release_store,
+				$container->make( ManagedReleaseTargetRegistrar::class ),
+				$container->make( WordPressUpdaterLock::class ),
+				$container->make( ProviderRegistry::class ),
+				public_lookup_profile: static fn ( string $provider ): ?string => $container->make( PublicRepositoryLookupProfileStore::class )->get( $provider ),
+				source_guard: new \RAN\Storage\RepositorySourceGuard( null, $database ),
+				switch_check_store: $container->make( SwitchToReleasesCheckStore::class )
+			),
+			shared: true
 		);
-		$container->bind( NativeReleaseTrackingFacade::class, $release_facade );
-		$container->bind( ReleaseTrackingFacade::class, $release_facade );
-		$prospective_facade = new NativeProspectiveReleaseFacade(
-			$container->make( PackageRepositoryRequestResolver::class ),
-			$container->make( WordPressCorePackageExecutor::class ),
-			$container->make( PluginRepository::class ),
-			$container->make( ThemeRepository::class ),
-			$container->make( WordPressUpdaterLock::class ),
-			$container->make( ProviderRegistry::class ),
-			source_guard: new \RAN\Storage\RepositorySourceGuard( null, $database ),
-			unresolved_attempt: static fn ( string $type, string $identifier ): bool => $container->make( DeploymentAttemptRepository::class )->has_unresolved_target_attempt( $type, $identifier, true )
+		$container->bind(
+			ReleaseTrackingFacade::class,
+			static fn ( CoreContainer $container ): ReleaseTrackingFacade => $container->make( NativeReleaseTrackingFacade::class ),
+			shared: true
 		);
-		$container->bind( NativeProspectiveReleaseFacade::class, $prospective_facade );
-		$container->bind( ProspectiveReleaseFacade::class, $prospective_facade );
+		$container->bind(
+			NativeProspectiveReleaseFacade::class,
+			static fn ( CoreContainer $container ): NativeProspectiveReleaseFacade => new NativeProspectiveReleaseFacade(
+				$container->make( PackageRepositoryRequestResolver::class ),
+				$container->make( WordPressCorePackageExecutor::class ),
+				$container->make( PluginRepository::class ),
+				$container->make( ThemeRepository::class ),
+				$container->make( WordPressUpdaterLock::class ),
+				$container->make( ProviderRegistry::class ),
+				source_guard: new \RAN\Storage\RepositorySourceGuard( null, $database ),
+				unresolved_attempt: static fn ( string $type, string $identifier ): bool => $container->make( DeploymentAttemptRepository::class )->has_unresolved_target_attempt( $type, $identifier, true )
+			),
+			shared: true
+		);
+		$container->bind(
+			ProspectiveReleaseFacade::class,
+			static fn ( CoreContainer $container ): ProspectiveReleaseFacade => $container->make( NativeProspectiveReleaseFacade::class ),
+			shared: true
+		);
 		$container->bind(
 			ReleaseManagementControls::class,
 			static fn ( CoreContainer $container ): ReleaseManagementControls => new ReleaseManagementControls(
@@ -517,8 +598,44 @@ final class BoosterServiceProvider {
 				new \RAN\Admin\ReleaseManagement\NativeManagedReleaseBrowser( $container->make( NativeReleaseTrackingFacade::class ) ),
 				links: $container->make( \RAN\Admin\ProviderTabLinks::class ),
 				confirmed_enable: $container->make( NativeReleaseTrackingFacade::class )->enable( ... ),
-				last_check: $container->make( ManagedReleaseTargetRegistrar::class )->last_check( ... )
-			)
+				last_check: $container->make( ManagedReleaseTargetRegistrar::class )->last_check( ... ),
+				package_credential_context: static function ( string $type, string $identifier ) use ( $container ): ?array {
+					try {
+						$package = 'plugin' === $type
+							? $container->make( PluginRepository::class )->booster_plugin_from_file( $identifier )
+							: ( 'theme' === $type
+								? $container->make( ThemeRepository::class )->booster_theme_from_stylesheet( $identifier )
+								: null );
+					} catch ( \RAN\Storage\PluginNotFound | \RAN\Storage\ThemeNotFound ) {
+						return null;
+					}
+					if ( null === $package ) {
+						return null;
+					}
+					$provider = (string) ( $package->get_provider_code() ?? '' );
+					$assigned = trim( $package->get_credential_id() );
+					if ( $package->is_private() || '' === $provider ) {
+						$credential_id = '' !== $assigned ? $assigned : null;
+					} else {
+						$default_lookup = trim( (string) ( $container->make( PublicRepositoryLookupProfileStore::class )->get( $provider ) ?? '' ) );
+						// Switch-to-Branch preview can try both a public repo's assigned credential and
+						// a distinct provider default lookup profile, so fall back to the general tab when uncertain.
+						$credential_id = match ( true ) {
+							'' === $assigned && '' === $default_lookup => null,
+							'' === $assigned                           => $default_lookup,
+							'' === $default_lookup                     => $assigned,
+							$assigned === $default_lookup              => $assigned,
+							default                                    => null,
+						};
+					}
+
+					return array(
+						'provider'      => $provider,
+						'credential_id' => $credential_id,
+					);
+				}
+			),
+			shared: true
 		);
 	}
 	/** @return array{subject_type:string,subject_identity:string,adoption_token:?string,context:string,purpose:?string,provenance:string,actor?:int}|null */

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Eligibility and identifier validation for "Connect to Booster" targets.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -8,6 +13,7 @@ use InvalidArgumentException;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\RepositoryLocator;
 use RAN\UpdaterSupport\V1\PackageDirectory;
+use RAN\UpdaterSupport\V1\PluginFileIdentifier;
 
 /**
  * Decides whether an installed, unmanaged package may offer "Connect to Booster" (#959).
@@ -35,16 +41,11 @@ final class PackageConnectionEligibility {
 
 	/**
 	 * Whether a plugin basename lives in its own supported folder, aligned with
-	 * PackageDirectory::is_valid_name(), PackageModel's bounds, and WordPress plugin discovery.
+	 * PackageDirectory::is_valid_name(), PluginFileIdentifier::is_valid(),
+	 * PackageModel's bounds, and WordPress plugin discovery.
 	 */
 	public static function is_supported_plugin_file( string $plugin_file ): bool {
-		if ( '' === $plugin_file
-			|| strlen( $plugin_file ) > self::MAX_PLUGIN_FILE_BYTES
-			|| trim( $plugin_file ) !== $plugin_file
-			|| str_contains( $plugin_file, '\\' )
-			|| 1 !== preg_match( '//u', $plugin_file )
-			|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $plugin_file )
-		) {
+		if ( '' === $plugin_file || strlen( $plugin_file ) > self::MAX_PLUGIN_FILE_BYTES ) {
 			return false;
 		}
 		$parts = explode( '/', $plugin_file );
@@ -54,10 +55,8 @@ final class PackageConnectionEligibility {
 		[$folder, $file] = $parts;
 
 		return PackageDirectory::is_valid_name( $folder )
-			&& trim( $file ) === $file
-			&& ! str_starts_with( $file, '.' )
-			&& str_ends_with( $file, '.php' )
-			&& 0 === preg_match( '/[<>"\'`]/', $file );
+			&& PluginFileIdentifier::is_valid( $plugin_file )
+			&& str_ends_with( $file, '.php' );
 	}
 
 	/**

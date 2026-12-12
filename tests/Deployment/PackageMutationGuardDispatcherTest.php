@@ -210,7 +210,7 @@ final class PackageMutationGuardDispatcherTest extends TestCase {
 				return str_contains( $this->identifier, '/' ) ? dirname( $this->identifier ) : $this->identifier;
 			}
 
-			public function get_identifier(): mixed {
+			public function get_identifier(): string {
 				return $this->identifier;
 			}
 		};

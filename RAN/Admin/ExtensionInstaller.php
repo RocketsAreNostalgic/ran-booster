@@ -1,4 +1,9 @@
 <?php
+/**
+ * Installs verified first-party Booster extensions from Core's fixed catalogue.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -13,6 +18,7 @@ use RAN\UpdaterSupport\V1\ArchiveSafety;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\UpdaterSupport\V1\PluginFileIdentifier;
 use RAN\UpdaterSupport\V1\TemporaryArchive;
+use RAN\UpdaterSupport\V1\TemporaryArchiveException;
 use RAN\UpdaterSupport\V1\WordPressHeaders;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -108,14 +114,17 @@ final class ExtensionInstaller {
 								return 'uncertain';
 							}
 							return 'installed';
-						}
+						},
+						owner_operation: 'extension_install'
 					);
 				},
 				$maximum_bytes,
 				$extension['asset_sha256']
 			);
 		} catch ( Throwable $failure ) {
-			$result = $attempted || 'The temporary archive could not be removed.' === $failure->getMessage() ? 'uncertain' : 'failed';
+			$uncertain_archive = $failure instanceof TemporaryArchiveException
+				&& in_array( $failure->reason(), array( 'cleanup_failed', 'archive_identity_changed' ), true );
+			$result            = $attempted || $uncertain_archive ? 'uncertain' : 'failed';
 		}
 		if ( in_array( $result, array( 'failed', 'uncertain' ), true ) ) {
 			BoosterLogger::log(

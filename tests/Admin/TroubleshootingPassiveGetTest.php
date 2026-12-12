@@ -310,15 +310,8 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 		$fixture = $this->registered_fixture();
 
 		self::assertArrayNotHasKey( 'init', $GLOBALS['ran_booster_get_test_actions'] );
-		self::assertCount(
-			1,
-			array_filter(
-				$GLOBALS['ran_booster_get_test_actions']['admin_init'],
-				static fn ( mixed $callback ): bool => is_array( $callback )
-					&& $callback[0] instanceof CredentialSelfDestructPurger
-					&& 'purge' === $callback[1]
-			)
-		);
+		self::assertNotEmpty( $GLOBALS['ran_booster_get_test_actions']['admin_init'] ?? array() );
+		self::assertSame( 0, $fixture['secrets']->purges );
 		$this->run_admin_init();
 		self::assertSame( 1, $fixture['secrets']->purges );
 	}

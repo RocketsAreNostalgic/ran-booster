@@ -1031,7 +1031,6 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$registry = new ProviderRegistry( array( $provider ), $catalog );
 		$lock     = $this->createStub( WordPressUpdaterLock::class );
 		$lock->method( 'acquire' )->willReturn( 'lock' );
-		$lock->method( 'try_acquire_without_reclaim' )->willReturn( 'lock' );
 		$lock->method( 'release' )->willReturn( 'uncertain' !== $mode );
 		$lock->method( 'current_token' )->willReturn( 'lock' );
 		$guard      = new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) );
@@ -1274,7 +1273,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			}
 		);
 		$lock = $this->createMock( WordPressUpdaterLock::class );
-		$lock->expects( self::once() )->method( 'try_acquire_without_reclaim' )->willReturn( 'test-lock' );
+		$lock->expects( self::once() )->method( 'acquire' )->willReturn( 'test-lock' );
 		$lock->expects( self::once() )->method( 'release' )->with( 'test-lock' )->willReturn( true );
 		$operations = new PackageOperationService(
 			$plugins,
@@ -1331,7 +1330,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			$lifecycle->expects( self::once() )->method( 'require_ready' );
 		}
 		$lock = $this->createMock( WordPressUpdaterLock::class );
-		$lock->expects( self::once() )->method( 'try_acquire_without_reclaim' )->willReturn( 'test-lock' );
+		$lock->expects( self::once() )->method( 'acquire' )->willReturn( 'test-lock' );
 		$lock->expects( self::once() )->method( 'release' )->with( 'test-lock' )->willReturn( true );
 		$operations = new PackageOperationService(
 			$plugins,
@@ -1388,7 +1387,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$coordinator = $this->createMock( DeploymentCoordinator::class );
 		$coordinator->expects( self::never() )->method( 'execute_manual' );
 		$lock = $this->createStub( WordPressUpdaterLock::class );
-		$lock->method( 'try_acquire_without_reclaim' )->willReturn( 'lock-token' );
+		$lock->method( 'acquire' )->willReturn( 'lock-token' );
 		$lock->method( 'release' )->willReturn( true );
 		$operations            = new PackageOperationService(
 			$plugins,
@@ -1804,7 +1803,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			$plugins->method( 'booster_plugin_from_file' )->willReturn( $plugin );
 			$plugins->method( 'adopt' )->willReturn( PackageMutationResult::changed( PackageStorageOperation::INSERT ) );
 			$lock = $this->createStub( WordPressUpdaterLock::class );
-			$lock->method( 'try_acquire_without_reclaim' )->willReturn( 'lock-token' );
+			$lock->method( 'acquire' )->willReturn( 'lock-token' );
 			$lock->method( 'release' )->willReturn( true );
 			$guard      = new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) );
 			$themes     = $this->createStub( ThemeRepository::class );
@@ -2183,7 +2182,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			$catalog  = new ProviderSecretPolicyCatalog();
 			$registry = new ProviderRegistry( array( $provider ), $catalog );
 			$lock     = $this->createStub( WordPressUpdaterLock::class );
-			$lock->method( 'try_acquire_without_reclaim' )->willReturn( 'lock' );
+			$lock->method( 'acquire' )->willReturn( 'lock' );
 			$lock->method( 'release' )->willReturn( false );
 			$lock->method( 'current_token' )->willReturn( 'lock' );
 			$guard      = new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) );

@@ -183,7 +183,7 @@ final class BoosterPluginRowTest extends TestCase {
 		self::assertSame( $connect( 'connect=private%2Fprivate.php' ), $this->row( 'private/private.php', 'false' ), 'Rule 2.' );
 		self::assertSame( $connect( 'connect=hand-built%2Fhand-built.php' ), $this->row( 'hand-built/hand-built.php' ), 'Rule 3.' );
 		self::assertSame( $connect( 'connect=no-version%2Fno-version.php' ), $this->row( 'no-version/no-version.php', '', array(), 'plugin_action_links', 'all', '' ), 'Rule 3 handles an omitted Version header when checked.' );
-		self::assertSame( $connect( 'connect=my-plugin%2F_bootstrap.php' ), $this->row( 'my-plugin/_bootstrap.php' ), 'Valid plugin basenames starting with underscore qualify.' );
+		self::assertSame( array(), $this->row( 'my-plugin/_bootstrap.php' ), 'Plugin basenames starting with underscore fail PluginFileIdentifier::is_valid().' );
 
 		$long_folder = str_repeat( 'a', 101 );
 		self::assertSame( $connect( 'connect=' . rawurlencode( $long_folder . '/main.php' ) ), $this->row( $long_folder . '/main.php', 'false' ), 'Folders over 100 chars within canonical bounds qualify.' );
@@ -237,10 +237,8 @@ final class BoosterPluginRowTest extends TestCase {
 		}
 
 		$connect_pairs = array(
-			'unmanaged/m%20ain.php' => 'unmanaged%2Fm%2520ain.php',
-			'unmanaged/main.php'    => 'unmanaged%2Fmain.php',
-			'unmanaged/a&amp;b.php' => 'unmanaged%2Fa%26amp%3Bb.php',
-			'unmanaged/a&b.php'     => 'unmanaged%2Fa%26b.php',
+			'unmanaged/main.php'           => 'unmanaged%2Fmain.php',
+			'unmanaged/v1.0_main-file.php' => 'unmanaged%2Fv1.0_main-file.php',
 		);
 		foreach ( $connect_pairs as $file => $encoded ) {
 			$links = $this->row( $file, 'false' );
@@ -252,6 +250,10 @@ final class BoosterPluginRowTest extends TestCase {
 			self::assertSame( 1, preg_match( '/href="[^"]*\?([^"]+)"/', (string) $links[0], $match ) );
 			parse_str( html_entity_decode( $match[1] ?? '', ENT_QUOTES, 'UTF-8' ), $query );
 			self::assertSame( $file, $query['connect'] ?? null );
+		}
+
+		foreach ( array( 'unmanaged/m%20ain.php', 'unmanaged/a&amp;b.php', 'unmanaged/a&b.php' ) as $unsupported_file ) {
+			self::assertSame( array(), $this->row( $unsupported_file, 'false' ), 'Unsupported plugin filename must not offer Connect: ' . $unsupported_file );
 		}
 	}
 

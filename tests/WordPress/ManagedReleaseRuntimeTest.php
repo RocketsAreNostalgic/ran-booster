@@ -8048,7 +8048,8 @@ final class RuntimeUpdaterLock extends WordPressUpdaterLock {
 
 	public ?string $token = '1700000001';
 
-	public function is_occupied(): bool {
+	public function is_occupied( bool $include_expired = true ): bool {
+		unset( $include_expired );
 		return $this->try_acquire_busy;
 	}
 
@@ -8061,7 +8062,7 @@ final class RuntimeUpdaterLock extends WordPressUpdaterLock {
 	public function acquire( string $owner_operation = WordPressUpdaterLock::DEFAULT_OPERATION ): string {
 		unset( $owner_operation );
 		++$this->acquires;
-		if ( $this->acquire_fails ) {
+		if ( $this->acquire_fails || $this->try_acquire_busy ) {
 			throw new \RuntimeException( 'busy' );
 		}
 

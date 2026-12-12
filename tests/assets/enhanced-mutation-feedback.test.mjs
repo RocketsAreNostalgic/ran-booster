@@ -796,13 +796,22 @@ test('source navigation progress belongs to the newest request', () => {
 	assert.equal(state.sourceProgress.hidden, true);
 });
 
-test('an external enhanced submitter does not continue with a native form submission', () => {
+test('an external enhanced submitter prevents native form submission only when HTMX and hx-post are present', () => {
 	const state = fixture();
+	state.window.htmx = {};
 	const init = loadFunction('initEnhancedMutationFeedback', {
 		document: state.document,
 		window: state.window,
 	});
-	const submitter = {
+	const htmxSubmitter = {
+		matches(selector) {
+			return (
+				selector === '[data-ran-booster-enhanced-mutation]' ||
+				selector === '[type="submit"][form][hx-post]'
+			);
+		},
+	};
+	const nativeOnlySubmitter = {
 		matches(selector) {
 			return (
 				selector === '[data-ran-booster-enhanced-mutation]' ||
@@ -817,10 +826,30 @@ test('an external enhanced submitter does not continue with a native form submis
 		preventDefault() {
 			prevented = true;
 		},
-		target: submitter,
+		target: htmxSubmitter,
 	});
-
 	assert.equal(prevented, true);
+
+	// Without hx-post on the external submitter, native submission is preserved.
+	prevented = false;
+	state.listeners.get('click')({
+		preventDefault() {
+			prevented = true;
+		},
+		target: nativeOnlySubmitter,
+	});
+	assert.equal(prevented, false);
+
+	// When HTMX is absent, even an hx-post submitter falls back to native submission.
+	delete state.window.htmx;
+	prevented = false;
+	state.listeners.get('click')({
+		preventDefault() {
+			prevented = true;
+		},
+		target: htmxSubmitter,
+	});
+	assert.equal(prevented, false);
 });
 
 test('enhanced mutations preserve viewport and package disclosure states', () => {

@@ -16,6 +16,7 @@ use RAN\Deployment\AdmittedBranchHostAdapter;
 use RAN\Deployment\CredentialShapedRef;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Deployment\DeploymentStorageFailure;
 use RAN\Deployment\PackageInstalledAction;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Deployment\PackageSourceGate;
@@ -951,6 +952,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 						$token
 					);
 					if ( $changed ) {
+						ManagedReleaseTargetRegistrar::invalidate_cached_offers( $type );
 						try {
 							( $this->invalidate_native )( $type, $identifier );
 						// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed channel change is authoritative; cache cleanup is best effort.
@@ -959,7 +961,8 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 					}
 
 					return $changed;
-				}
+				},
+				'release_channel_change'
 			);
 			if ( $changed instanceof ManagedReleaseSubdirectoryNotSupported ) {
 				return $this->subdirectory_not_supported();
@@ -1058,6 +1061,9 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 				$saved    = 'plugin' === $type
 					? $this->plugins->set_plugin_deployment_policies( array( $snapshot ), DeploymentPolicy::MANUAL )
 					: $this->themes->set_theme_deployment_policies( array( $snapshot ), DeploymentPolicy::MANUAL );
+				if ( $saved['changed'] > 0 ) {
+					ManagedReleaseTargetRegistrar::invalidate_cached_offers( $type );
+				}
 				if ( $saved['changed'] > 0 && ReleaseRecheck::would_reset( $package->get_source(), $previous_policy, DeploymentPolicy::MANUAL ) ) {
 					try {
 						( $this->invalidate_native )( $type, $identifier );
@@ -1067,7 +1073,8 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 				}
 				$outcome = $saved['changed'] > 0 ? 'changed' : 'unchanged';
 				return true;
-			}
+			},
+			'release_policy_change'
 		);
 
 		$result = match ( true ) {
@@ -1959,7 +1966,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		if ( null === $package ) {
 			return $this->return_failure_result( 'source_changed' );
 		}
-		$blocker = $this->return_preflight_blocker( $type, $identifier, $expected_source_revision, $package );
+		$blocker = $this->return_preflight_blocker( $type, $identifier, $expected_source_revision, $package, include_expired_lock: false );
 		if ( '' !== $blocker ) {
 			return $this->return_failure_result( $blocker );
 		}
@@ -1992,8 +1999,11 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 		}
 
 		try {
-			$lock_token = $this->updater_lock->try_acquire_without_reclaim( 'return_to_branch' );
+			$lock_token = $this->updater_lock->acquire( 'return_to_branch' );
 		} catch ( Throwable $failure ) {
+			if ( ! $failure instanceof DeploymentStorageFailure && $failure instanceof RuntimeException ) {
+				return $this->return_failure_result( DeploymentOutcome::CODE_LOCK_UNAVAILABLE );
+			}
 			BoosterLogger::log_exception(
 				'Return-to-branch updater lock acquisition failed.',
 				$failure,
@@ -2003,9 +2013,6 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 				)
 			);
 			return $this->return_failure_result( 'branch_switch_unavailable' );
-		}
-		if ( null === $lock_token ) {
-			return $this->return_failure_result( DeploymentOutcome::CODE_LOCK_UNAVAILABLE );
 		}
 
 		$deployed     = false;
@@ -2131,7 +2138,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			: null;
 	}
 
-	private function return_preflight_blocker( string $type, string $identifier, int $expected_source_revision, Package $package ): string {
+	private function return_preflight_blocker( string $type, string $identifier, int $expected_source_revision, Package $package, bool $include_expired_lock = true ): string {
 		$slug = (string) $package->get_slug();
 		if ( PackageSource::RELEASE_ASSET !== $package->get_source() || $expected_source_revision !== $package->get_source_revision() ) {
 			return 'source_changed';
@@ -2141,7 +2148,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 			if ( null !== $blocker ) {
 				return ReturnToBranchHostAdapter::blocker_code( $blocker );
 			}
-			$locked = $this->updater_lock->is_occupied();
+			$locked = $this->updater_lock->is_occupied( $include_expired_lock );
 		} catch ( Throwable ) {
 			return 'branch_switch_unavailable';
 		}
@@ -2480,19 +2487,19 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
 	 * @param callable(): bool $mutation
 	 * @return bool|ManagedReleaseSubdirectoryNotSupported|'lock_unavailable'|'management_state_uncertain'|null
 	 */
-	private function mutate_with_updater_lock( callable $mutation ): bool|ManagedReleaseSubdirectoryNotSupported|string|null {
+	private function mutate_with_updater_lock( callable $mutation, string $owner_operation = WordPressUpdaterLock::DEFAULT_OPERATION ): bool|ManagedReleaseSubdirectoryNotSupported|string|null {
 		try {
-			$token = $this->updater_lock->try_acquire_without_reclaim();
+			$token = $this->updater_lock->acquire( $owner_operation );
 		} catch ( Throwable $failure ) {
+			if ( ! $failure instanceof DeploymentStorageFailure && $failure instanceof RuntimeException ) {
+				return DeploymentOutcome::CODE_LOCK_UNAVAILABLE;
+			}
 			BoosterLogger::log_exception(
 				'Managed release mutation lock acquisition failed.',
 				$failure,
 				array( 'step' => 'managed_release_lock_acquire' )
 			);
 			return null;
-		}
-		if ( null === $token ) {
-			return DeploymentOutcome::CODE_LOCK_UNAVAILABLE;
 		}
 
 		$result   = null;

@@ -1,7 +1,7 @@
 /**
  * Release management client for managed release browsing, source switching,
- * and prospective create/connect release installs. Binds `submit`, HTMX,
- * `pageshow`, and `ran-booster:*` lifecycle events on Core package forms.
+ * direct branch-switch preflight, and prospective create/connect release installs.
+ * Binds `submit`, HTMX, `pageshow`, and `ran-booster:*` lifecycle events on Core package forms.
  */
 const managedReleaseBrowsers = new WeakSet();
 const createReleaseForms = new WeakSet();
@@ -15,6 +15,7 @@ const switchToReleasesPanels = new WeakSet();
 const switchToReleasesDocuments = new WeakSet();
 const releaseSetupGuideDocuments = new WeakSet();
 const switchLockedControls = new WeakMap();
+const directBranchPreflightSeq = new WeakMap();
 const reviewButtonStates = new WeakMap();
 const reviewButtonReappliers = new WeakMap();
 let activeCreateReleaseCleanup = null;
@@ -507,6 +508,38 @@ const appendLookupHint = (target, hint) => {
 		target.append(` ${hint.text} `, link);
 	} catch {
 		// An unusable link leaves the notice without the hint.
+	}
+};
+
+// Append a server-generated same-origin http(s) Credentials link using safe DOM APIs.
+const appendCredentialLink = (target, credentialLink) => {
+	const rawUrl =
+		typeof credentialLink?.url === 'string'
+			? credentialLink.url.trim()
+			: '';
+	const label =
+		typeof credentialLink?.label === 'string'
+			? credentialLink.label.trim()
+			: '';
+	if (!target || !rawUrl || !label) {
+		return;
+	}
+	try {
+		const parsed = new URL(rawUrl, window.location.href);
+		if (
+			(parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+			parsed.origin !== window.location.origin
+		) {
+			return;
+		}
+		const link = document.createElement('a');
+		link.href = parsed.href;
+		link.setAttribute?.('href', parsed.href);
+		link.textContent = label;
+		target.appendChild(document.createTextNode(' '));
+		target.appendChild(link);
+	} catch {
+		// An unusable link leaves the error message plain text.
 	}
 };
 
@@ -2987,6 +3020,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			}
 		}
 		target.appendChild(document.createTextNode(message));
+		appendCredentialLink(target, data?.credential_link);
 	}
 
 	// The shared package error is reused: once this check rewrites or hides it,
@@ -4463,12 +4497,12 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const review = createSwitchButton(
 			PRIMARY_BUTTON_CLASS,
 			'data-ran-booster-return-review',
-			__('Review switch', 'ran-booster')
+			__('Use branch', 'ran-booster')
 		);
 		const changeBranch = createSwitchButton(
 			OUTLINE_BUTTON_CLASS,
 			'data-ran-booster-return-change-branch',
-			__('Change branch', 'ran-booster')
+			__('Choose another branch', 'ran-booster')
 		);
 		const cancel = createSwitchButton(
 			OUTLINE_BUTTON_CLASS,
@@ -5449,14 +5483,23 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		const nonce =
 			form.getAttribute?.('data-ran-booster-return-preflight-nonce') ||
 			'';
-		if (!panel || !pickerPanel || !listEl || !url || !nonce) {
+		if (
+			!panel ||
+			!pickerPanel ||
+			!listEl ||
+			!url ||
+			!nonce ||
+			form.dataset.ranBoosterReturnChecking === '1' ||
+			button?.getAttribute?.('aria-disabled') === 'true'
+		) {
 			return false;
 		}
 		const { __ } = wp.i18n;
 		form.dataset.ranBoosterReturnChecking = '1';
 		const originalLabel = button?.textContent || '';
 		if (button) {
-			button.disabled = true;
+			button.setAttribute?.('aria-busy', 'true');
+			button.setAttribute?.('aria-disabled', 'true');
 			button.textContent =
 				button.getAttribute?.('data-ran-booster-busy-label') ||
 				__('Listing…', 'ran-booster');
@@ -5485,7 +5528,8 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			delete form.dataset.ranBoosterReturnChecking;
 			listEl.classList?.remove?.('is-checking');
 			if (button) {
-				button.disabled = false;
+				button.removeAttribute?.('aria-busy');
+				button.removeAttribute?.('aria-disabled');
 				button.textContent = originalLabel;
 			}
 		}
@@ -5503,6 +5547,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 						'ran-booster'
 					)
 				);
+				appendCredentialLink(statusEl, payload?.data?.credential_link);
 				statusEl.hidden = false;
 			}
 			return true;
@@ -5535,7 +5580,11 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		return true;
 	}
 
-	function setDirectBranchSwitchError(container, message) {
+	function setDirectBranchSwitchError(
+		container,
+		message,
+		credentialLink = null
+	) {
 		const notice = container?.querySelector?.(
 			'[data-ran-booster-branch-switch-error]'
 		);
@@ -5551,6 +5600,7 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			return;
 		}
 		text.textContent = message;
+		appendCredentialLink(text, credentialLink);
 		notice.hidden = false;
 	}
 
@@ -5601,6 +5651,46 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		);
 	}
 
+	function readDirectBranchPreflightSnapshot(form, branchInput, preview) {
+		const read = (selector) => {
+			const el = readDirectBranchFormField(form, selector);
+			return el && typeof el.value === 'string' ? el.value.trim() : '';
+		};
+		return {
+			branch: String(branchInput?.value || '').trim(),
+			savedBranch: (
+				preview?.getAttribute?.('data-ran-booster-saved-branch') || ''
+			).trim(),
+			provider: read(
+				'.ran-booster-provider-input, [name="ran_booster[provider]"]'
+			),
+			repository: read(
+				'.ran-booster-repository-input, [name="ran_booster[repository]"]'
+			),
+			credentialId: read(
+				'.ran-booster-credential-input, [name="ran_booster[credential_id]"]'
+			),
+			subdirectory: read(
+				'.ran-booster-subdirectory-input, input[name="ran_booster[subdirectory]"]'
+			),
+			deploymentPolicy: read(
+				'.ran-booster-deployment-policy-input, select[name="ran_booster[deployment_policy]"]'
+			),
+		};
+	}
+
+	function directBranchPreflightSnapshotMatches(before, after) {
+		return (
+			before.branch === after.branch &&
+			before.savedBranch === after.savedBranch &&
+			before.provider === after.provider &&
+			before.repository === after.repository &&
+			before.credentialId === after.credentialId &&
+			before.subdirectory === after.subdirectory &&
+			before.deploymentPolicy === after.deploymentPolicy
+		);
+	}
+
 	async function runDirectBranchSwitchPreflight(form, trigger) {
 		const { __, sprintf } = wp.i18n;
 		const config = window.ranBoosterRepoPicker;
@@ -5641,15 +5731,26 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			return;
 		}
 
-		if (form.dataset?.ranBoosterBranchSwitchChecking === '1') {
+		if (
+			form.dataset?.ranBoosterBranchSwitchChecking === '1' ||
+			trigger?.getAttribute?.('aria-disabled') === 'true'
+		) {
 			return;
 		}
+		const seq = (directBranchPreflightSeq.get(form) || 0) + 1;
+		directBranchPreflightSeq.set(form, seq);
+		const preflightSnapshot = readDirectBranchPreflightSnapshot(
+			form,
+			branchInput,
+			preview
+		);
 		form.dataset.ranBoosterBranchSwitchChecking = '1';
 		setDirectBranchSwitchError(field, '');
 
 		const originalLabel = trigger?.textContent || '';
 		if (trigger) {
-			trigger.disabled = true;
+			trigger.setAttribute?.('aria-busy', 'true');
+			trigger.setAttribute?.('aria-disabled', 'true');
 			trigger.textContent =
 				trigger.getAttribute?.('data-ran-booster-busy-label') ||
 				__('Checking branch…', 'ran-booster');
@@ -5722,11 +5823,29 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 		} catch {
 			response = null;
 		} finally {
-			delete form.dataset.ranBoosterBranchSwitchChecking;
-			if (trigger) {
-				trigger.disabled = false;
-				trigger.textContent = originalLabel;
+			if (directBranchPreflightSeq.get(form) === seq) {
+				delete form.dataset.ranBoosterBranchSwitchChecking;
+				if (trigger) {
+					trigger.removeAttribute?.('aria-busy');
+					trigger.removeAttribute?.('aria-disabled');
+					trigger.textContent = originalLabel;
+				}
 			}
+		}
+
+		// Discard stale preflight results when the form disconnected, became
+		// blocked, or changed branch/repository/policy while checking.
+		const stale =
+			directBranchPreflightSeq.get(form) !== seq ||
+			form.isConnected === false ||
+			branchInput.isConnected === false ||
+			directBranchSwitchBlocked(preview, form) ||
+			!directBranchPreflightSnapshotMatches(
+				preflightSnapshot,
+				readDirectBranchPreflightSnapshot(form, branchInput, preview)
+			);
+		if (stale) {
+			return;
 		}
 
 		if (!response?.ok || !payload || payload.success !== true) {
@@ -5738,7 +5857,8 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 						'The target branch could not be checked. No package was installed and no package settings were changed.',
 						'ran-booster'
 					)
-				)
+				),
+				payload?.data?.credential_link
 			);
 			return;
 		}
@@ -6265,6 +6385,15 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 							saveBtn.getAttribute?.('form') ||
 								'ran-booster-package-edit-form'
 						);
+					if (
+						saveBtn.getAttribute?.('aria-disabled') === 'true' ||
+						form?.dataset?.ranBoosterBranchSwitchChecking === '1'
+					) {
+						event.preventDefault();
+						event.stopPropagation();
+						event.stopImmediatePropagation?.();
+						return;
+					}
 					if (!shouldInterceptDirectBranchSave(form)) {
 						return;
 					}
@@ -6294,6 +6423,15 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 							saveBtn.getAttribute?.('form') ||
 								'ran-booster-package-edit-form'
 						);
+					if (
+						saveBtn.getAttribute?.('aria-disabled') === 'true' ||
+						form?.dataset?.ranBoosterBranchSwitchChecking === '1'
+					) {
+						event.preventDefault();
+						event.stopPropagation();
+						event.stopImmediatePropagation?.();
+						return;
+					}
 					if (!shouldInterceptDirectBranchSave(form)) {
 						return;
 					}
@@ -6338,6 +6476,15 @@ const initializeManagedReleaseBrowser = (managedBrowser) => {
 			return;
 		}
 		const submitter = event.submitter || null;
+		if (
+			form.dataset?.ranBoosterBranchSwitchChecking === '1' ||
+			submitter?.getAttribute?.('aria-disabled') === 'true'
+		) {
+			event.preventDefault();
+			event.stopPropagation();
+			event.stopImmediatePropagation?.();
+			return;
+		}
 		if (
 			submitter?.matches?.(
 				'[data-ran-booster-branch-lookup], [data-ran-booster-branch-list], [data-ran-booster-branch-option], [name="ran_booster[cancel_branch_switch]"], [name="ran_booster[confirm_branch_switch_submit]"], [name="ran_booster[reinstall_after_save]"]'

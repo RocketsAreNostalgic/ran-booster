@@ -281,10 +281,13 @@ final readonly class PackageOperation {
 	public static function update_from_saved_package( self $edit, Package $package ): self {
 		$identifier = $package->get_identifier();
 		$token      = AdoptionIdentity::of( $package );
+		$repository = $package->find_repository();
+		$is_private = $package->get_private();
 		if ( 'edit' !== $edit->operation
-			|| ! is_string( $identifier )
 			|| '' === $identifier
 			|| $identifier !== $edit->identifier
+			|| null === $repository
+			|| null === $is_private
 			|| null === $edit->get_expected_adoption_token()
 			|| $token !== $edit->get_expected_adoption_token()
 		) {
@@ -295,7 +298,7 @@ final readonly class PackageOperation {
 			'update',
 			$edit->package_type,
 			$identifier,
-			(string) $package->get_repository(),
+			(string) $repository,
 			null,
 			null,
 			null,
@@ -310,12 +313,12 @@ final readonly class PackageOperation {
 			array(
 				'provider'               => self::nullable_scalar( $package->get_provider_code() ),
 				'provider_repository_id' => self::nullable_opaque_scalar( $package->get_provider_repository_id() ),
-				'repository'             => self::nullable_scalar( (string) $package->get_repository() ),
+				'repository'             => self::nullable_scalar( (string) $repository ),
 				'branch'                 => self::nullable_scalar( (string) $package->get_branch() ),
 				'credential_id'          => trim( $package->get_credential_id() ),
 				'subdirectory'           => trim( (string) $package->get_subdirectory() ),
-				'private'                => (bool) $package->get_private(),
-				'package_slug'           => self::nullable_scalar( (string) $package->get_slug() ),
+				'private'                => $is_private,
+				'package_slug'           => self::nullable_scalar( $package->get_slug() ),
 				'deployment_policy'      => $package->get_deployment_policy(),
 				'source'                 => $package->get_source(),
 				'adoption_token'         => $token,

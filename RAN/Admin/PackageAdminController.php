@@ -1,4 +1,9 @@
 <?php
+/**
+ * Core package-mutation, branch tools, and signed-feedback admin controller.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -75,7 +80,8 @@ final class PackageAdminController {
 		private ?BulkPackageActionService $bulk_actions = null,
 		private ?\RAN\PackageRemoval\PackageRemovalService $removals = null,
 		private ?PublicRepositoryLookupProfileStore $public_lookup_profiles = null,
-		private ?RepositoryPickerController $repository_picker = null
+		private ?RepositoryPickerController $repository_picker = null,
+		private ?ProviderTabLinks $links = null
 	) {
 	}
 
@@ -1908,9 +1914,13 @@ final class PackageAdminController {
 			}
 		}
 
-		$provider_label = $this->providers?->metadata()[ $provider_code ]->label ?? '';
-		$lookup_profile = $this->trusted_public_lookup_profile( $repo_request, $stored_package );
-		$anonymous      = PackageRepositoryRequestResolver::anonymous_lookup( $repo_request ) && null === $lookup_profile;
+		$provider_label          = $this->providers?->metadata()[ $provider_code ]->label ?? '';
+		$lookup_profile          = $this->trusted_public_lookup_profile( $repo_request, $stored_package );
+		$anonymous               = PackageRepositoryRequestResolver::anonymous_lookup( $repo_request ) && null === $lookup_profile;
+		$requested_credential_id = is_string( $repo_request['credential_id'] ?? null ) ? trim( wp_unslash( $repo_request['credential_id'] ) ) : '';
+		$effective_credential_id = '' !== $requested_credential_id
+			? $requested_credential_id
+			: ( $lookup_profile['profile_id'] ?? '' );
 		if ( $anonymous ) {
 			$cooldown_until = AnonymousLookupCooldown::until( $provider_code );
 			if ( null !== $cooldown_until ) {
@@ -2095,7 +2105,7 @@ final class PackageAdminController {
 				),
 			);
 		} catch ( Throwable $failure ) {
-			return $this->classify_branch_failure( $failure, $operation, $provider_code, $provider_label, $anonymous );
+			return $this->classify_branch_failure( $failure, $operation, $provider_code, $provider_label, $anonymous, $effective_credential_id );
 		}
 	}
 
@@ -2551,9 +2561,11 @@ final class PackageAdminController {
 	}
 
 	/**
+	 * Classify a branch lookup/list/preflight failure into closed copy and optional authorized credential link.
+	 *
 	 * @return array{success: false, status: int, data: array<string, mixed>}
 	 */
-	private function classify_branch_failure( Throwable $failure, string $operation, string $provider_code, string $provider_label, bool $anonymous ): array {
+	private function classify_branch_failure( Throwable $failure, string $operation, string $provider_code, string $provider_label, bool $anonymous, string $credential_id = '' ): array {
 		if ( $failure instanceof InvalidProviderCode || $failure instanceof UnknownProvider ) {
 			return array(
 				'success' => false,
@@ -2653,33 +2665,30 @@ final class PackageAdminController {
 				);
 			}
 			if ( 'credential_expired' === $provider_failure?->reason ) {
-				return array(
-					'success' => false,
-					'status'  => 401,
-					'data'    => array(
-						'reason'  => 'credential_expired',
-						'message' => __( 'The selected credential has expired. Replace or update it.', 'ran-booster' ),
-					),
+				return $this->credential_branch_failure(
+					401,
+					'credential_expired',
+					__( 'The selected credential has expired. Replace or update it.', 'ran-booster' ),
+					$provider_code,
+					$credential_id
 				);
 			}
 			if ( 'credential_rejected' === $provider_failure?->reason || 401 === (int) $failure->getCode() ) {
-				return array(
-					'success' => false,
-					'status'  => 401,
-					'data'    => array(
-						'reason'  => 'credential_rejected',
-						'message' => __( 'The Git provider rejected the selected credential. Replace or update it.', 'ran-booster' ),
-					),
+				return $this->credential_branch_failure(
+					401,
+					'credential_rejected',
+					__( 'The Git provider rejected the selected credential. Replace or update it.', 'ran-booster' ),
+					$provider_code,
+					$credential_id
 				);
 			}
 			if ( 'permission_denied' === $provider_failure?->reason || 403 === (int) $failure->getCode() ) {
-				return array(
-					'success' => false,
-					'status'  => 403,
-					'data'    => array(
-						'reason'  => 'access_denied',
-						'message' => __( 'The Git provider denied access. Check credential permissions or repository access.', 'ran-booster' ),
-					),
+				return $this->credential_branch_failure(
+					403,
+					'access_denied',
+					__( 'The Git provider denied access. Check credential permissions or repository access.', 'ran-booster' ),
+					$provider_code,
+					$credential_id
 				);
 			}
 			if ( in_array( $provider_failure?->reason, array( 'repository_not_found', 'repository_not_found_or_no_access' ), true ) || 404 === (int) $failure->getCode() ) {
@@ -2693,6 +2702,15 @@ final class PackageAdminController {
 				);
 			}
 			$carried = ProviderFailure::carried( $failure )?->message();
+			if ( in_array( $provider_failure?->reason, array( 'credential_missing', 'credential_store_unavailable', 'credential_format_invalid' ), true ) ) {
+				return $this->credential_branch_failure(
+					502,
+					'credential_unavailable',
+					$carried ?? __( 'Booster could not read the saved credential.', 'ran-booster' ),
+					$provider_code,
+					$credential_id
+				);
+			}
 			return array(
 				'success' => false,
 				'status'  => 502,
@@ -2710,6 +2728,28 @@ final class PackageAdminController {
 				'reason'  => 'provider_unreachable',
 				'message' => __( 'The Git provider could not be reached or returned an invalid response. Try again later.', 'ran-booster' ),
 			),
+		);
+	}
+
+	/**
+	 * Build a branch failure payload with a closed server-generated Credentials link only when the user holds authority.
+	 *
+	 * @return array{success: false, status: int, data: array<string, mixed>}
+	 */
+	private function credential_branch_failure( int $status, string $reason, string $message, string $provider_code, string $credential_id ): array {
+		$data            = array(
+			'reason'  => $reason,
+			'message' => $message,
+		);
+		$credential_link = ProviderTabLinks::credential_link( $this->links, $provider_code, $credential_id );
+		if ( null !== $credential_link ) {
+			$data['credential_link'] = $credential_link;
+		}
+
+		return array(
+			'success' => false,
+			'status'  => $status,
+			'data'    => $data,
 		);
 	}
 
@@ -2786,7 +2826,7 @@ final class PackageAdminController {
 			return null;
 		}
 		if ( $package instanceof Package
-			&& ( $package->is_private() || $package->get_provider_code() !== $provider_code ) ) {
+			&& ( false !== $package->is_private() || $package->get_provider_code() !== $provider_code ) ) {
 			return null;
 		}
 		$provider = $this->providers?->all()[ $provider_code ] ?? null;
@@ -2847,7 +2887,7 @@ final class PackageAdminController {
 	 */
 	private function success_redirect( PackageOperation $operation, Package|string $package, array $list_arguments, bool $install_another = false, bool $return_to_settings = false, ?string $result_operation = null, bool $check_branch = false, ?array $rate_limit = null, bool $check_release = false, ?array $readopt = null ): string {
 		$identifier = $package instanceof Package ? $package->get_identifier() : $package;
-		if ( ! is_string( $identifier ) || '' === $identifier ) {
+		if ( '' === $identifier ) {
 			throw new LogicException( 'The deployed package identity is unavailable.' );
 		}
 		$type               = $operation->package_type;
@@ -3211,7 +3251,7 @@ final class PackageAdminController {
 		}
 		$message = 'package_already_exists' === $code
 			? __( 'That plugin or theme is already installed or managed. No package was overwritten.', 'ran-booster' )
-			: DeploymentOutcomeMessage::for_code_html( $code );
+			: DeploymentOutcomeMessage::for_code_html( $code, link_activity: true );
 		$add_context_message(
 			new WP_Error( 'ran_booster_refused_' . $code, $message, self::failure_feedback( $action ) ),
 			array(

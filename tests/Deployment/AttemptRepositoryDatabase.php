@@ -61,10 +61,21 @@ namespace RAN\Tests\Deployment {
 			return $value;
 		}
 
-		public function get_row( string $query ): mixed {
-			if ( preg_match( "/^SELECT option_value FROM `wp_options` WHERE option_name = '([^']+)'$/", $query ) === 1 ) {
-				$value = $this->get_var( $query );
-				return null === $value ? null : (object) array( 'option_value' => $value );
+		public function get_row( string $query, string $output = 'OBJECT' ): mixed {
+			if ( preg_match( "/^SELECT option_value FROM `wp_options` WHERE option_name = '([^']+)'$/", $query, $matches ) === 1 ) {
+				$this->before_query?->__invoke( $query );
+				$this->queries[] = $query;
+				if ( $this->fail_reads ) {
+					$this->last_error = 'database details must not escape';
+
+					return null;
+				}
+				$name = stripslashes( $matches[1] );
+				if ( ! array_key_exists( $name, $this->option_rows ) ) {
+					return null;
+				}
+				$row = array( 'option_value' => $this->option_rows[ $name ] );
+				return 'ARRAY_A' === $output ? $row : (object) $row;
 			}
 			if ( "SHOW TABLE STATUS WHERE Name = 'wp_ran_booster_activity'" === $query ) {
 				return (object) array(
@@ -384,7 +395,9 @@ namespace RAN\Tests\Deployment {
 				return null;
 			}
 			if ( preg_match( "/FROM `wp_options` WHERE option_name = '([^']+)'/", $query, $matches ) === 1 ) {
-				return $this->option_rows[ stripslashes( $matches[1] ) ] ?? null;
+				// Mirror WordPress wpdb::get_var(), which returns null for an empty-string column value.
+				$value = $this->option_rows[ stripslashes( $matches[1] ) ] ?? null;
+				return '' === $value ? null : $value;
 			}
 
 			return null;
@@ -600,6 +613,37 @@ namespace RAN\Tests\Deployment {
 				}
 
 				return array_map( static fn ( array $row ): object => (object) $row, $selected );
+			}
+			if ( str_contains( $query, 'PARTITION BY target_idx' )
+				&& preg_match( "/WHERE package_type = '([^']+)'/", $query, $type_match ) === 1 ) {
+				preg_match_all( "/WHEN package_slug = '([^']+)' AND LOCATE\\(CAST\\('((?:\\\\.|[^'])*)' AS BINARY\\), CAST\\(request_json AS BINARY\\)\\) > 0 THEN (\\d+)/", $query, $case_matches, PREG_SET_ORDER );
+				$type     = stripslashes( $type_match[1] );
+				$selected = array();
+				foreach ( $case_matches as $case ) {
+					$slug     = stripslashes( $case[1] );
+					$fragment = stripslashes( $case[2] );
+					$matching = array_values(
+						array_filter(
+							$this->rows,
+							static fn ( array $row ): bool => $type === $row['package_type']
+								&& $slug === $row['package_slug']
+								&& str_contains( (string) $row['request_json'], $fragment )
+						)
+					);
+					usort( $matching, static fn ( array $a, array $b ): int => $b['id'] <=> $a['id'] );
+					if ( isset( $matching[0] ) ) {
+						$selected[ $matching[0]['id'] ] = $matching[0];
+					}
+					foreach ( $matching as $row ) {
+						if ( 'succeeded' === $row['state'] ) {
+							$selected[ $row['id'] ] = $row;
+							break;
+						}
+					}
+				}
+				krsort( $selected, SORT_NUMERIC );
+
+				return array_map( static fn ( array $row ): object => (object) $row, array_values( $selected ) );
 			}
 			if ( str_contains( $query, 'attempts.finished_at IS NOT NULL' )
 				&& preg_match( "/attempts\\.package_type = '([^']+)'\\s+AND attempts\\.package_slug = '([^']+)'/", $query, $matches ) === 1 ) {

@@ -2,7 +2,7 @@
 
 Deploy WordPress plugins and themes directly from Git repositories you control.
 
-GitHub works out of the box, with support for public and private repositories. An alpha Bitbucket extension is also available.
+GitHub works out of the box, with support for public and private repositories. A beta Bitbucket Cloud extension is also available.
 
 RAN Booster does not require a RAN-operated licensing service, OAuth relay, or
 deployment proxy: your WordPress site connects directly to the Git provider
@@ -46,8 +46,10 @@ address in place of the site's in the payload URL.
 Setting up webhooks can be a bit daunting, so Booster brings the callback
 details, secret, repository context, and setup checks together. Where the
 credential permits it, Booster can also set up, validate, repair, and remove
-the GitHub webhook. Webhooks you create by hand at the Git provider are not
-recorded, so Booster cannot validate, repair, or remove them.
+the GitHub webhook. Booster finds the webhook by this site's exact callback URL,
+so it can also manage one you created by hand with that URL. Running **Set up**
+again repairs a webhook whose settings no longer match. If more than one webhook
+uses the URL, remove the duplicates at GitHub first.
 
 You still choose whether the package becomes Automatic; creating a webhook does
 not make that decision for you.
@@ -59,10 +61,11 @@ WordPress's native update flow. Manual does not ask WordPress to install
 releases automatically; Automatic permits WordPress's updater to install an
 eligible release.
 
-If an eligible GitHub repository is not yet set up to publish releases, Booster
-can assess it and open a draft pull request with a pre-written release workflow.
-You review and merge that pull request; Booster never merges it or changes the
-default branch itself. The
+If a GitHub repository is not yet set up to publish releases, the package's
+**Release setup guide** provides a GitHub Actions workflow to copy into
+`.github/workflows/release.yml`. You review and commit it yourself; Booster does
+not commit it for you. The guide is available when the plugin or theme is at the
+repository root. The
 [package update guide](docs/package-update-orchestration.md) explains how branch
 and release deployments differ.
 
@@ -147,21 +150,18 @@ access and webhooks on the Git provider.
 
 ### Choose GitHub support or migrate from WP Pusher
 
-[Core v1.0.0-beta.37](https://github.com/RocketsAreNostalgic/ran-booster/releases/tag/v1.0.0-beta.37)
-includes explicit GitHub replacement selection and credential-access approval.
-See [Choose GitHub support](docs/github-provider-replacement.md)
-for prerequisites, paused states, switching and return to bundled GitHub.
-Core beta.36's bundled-only behavior remains a historical baseline; check your
-installed release notes before following the replacement instructions.
+GitHub support is built in. A compatible plugin can provide it instead:
+activating that plugin replaces the bundled provider, and deactivating it
+restores the bundled one. There is no separate approval step, and the active
+plugin can use the GitHub credentials and webhook secrets saved on the site, so
+install only one you trust. See
+[Choose GitHub support](docs/github-provider-replacement.md) before switching.
 
 For retained WP Pusher packages, start with the
 [connected migration journey](docs/operator-journeys.md#migrate-retained-wp-pusher-packages)
 and the maintained [Migrator instructions](https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/blob/main/README.md).
-Published [Migrator v0.1.0-beta.11](https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/tag/v0.1.0-beta.11)
-requires Portability API 4 and Admin Interaction API 3. Its automated
-released-host certification covers immutable Core beta.37; this does not
-establish a fresh installed migration or manual acceptance. Check the maintained
-guide for the compatible pair and other prerequisites.
+Booster's **Extensions** page lists the Migrator release selected for your version
+of Booster and shows whether the two are compatible.
 
 ### Credentials and deployment evidence
 
@@ -202,7 +202,7 @@ What administrators should watch for:
 - Troubleshooting provides bounded, on-demand diagnostics; nothing persists
   raw webhook bodies, headers, or credentials.
 - If damaged management settings prevent a package’s settings from opening,
-  **Review management removal** offers an explicit **Stop managing** flow.
+  the package screen offers **Stop managing** when Booster can verify the record.
   It keeps installed files and package data; it does not repair them. Eligible
   management records can be removed only after exact-target confirmation.
   Re-adoption creates a new lifetime; stale forms and work cannot act on it.
@@ -282,12 +282,10 @@ derives the expanded limit at four times that value and retains its other ZIP,
 identity, path and free-space checks. The same policy covers every registered
 Git provider's branch-source manual installs and updates, webhook updates, and
 Transporter Blueprint installs. GitHub release inspection, installation and managed updates also receive the
-compressed limit through the released `ran/wp-release-updater` beta.19 API
-(Protocol 7); that updater has independent expanded-archive safeguards.
-Prospective release installation uses separate custody and creates no deployment attempt.
-Inspection discards its validation ZIP; installation freshly reacquires the
-selected release using its opaque `v2:` fingerprint. Earlier selections require
-reinspection. Keep committed development-only files out of the deployed
+compressed limit; the release updater has independent expanded-archive safeguards.
+Installing a release creates no deployment attempt. Booster downloads and verifies
+the release ZIP when you install it and does not reuse one from an earlier
+inspection. Keep committed development-only files out of the deployed
 ref rather than treating a higher limit as a substitute for repository hygiene.
 
 This beta rename does not migrate the old `max_archive_bytes` preference or recognize
@@ -300,7 +298,7 @@ History retention. Extension downloads and Blueprint file imports have independe
 ### Git provider add-ons
 
 Compatible Git provider add-ons can support additional Git services without
-modifying Booster Core. The alpha Bitbucket add-on currently uses manual
+modifying Booster Core. The beta Bitbucket Cloud add-on currently uses manual
 webhook setup rather than Core's guided GitHub webhook management. Third-party
 provider add-ons may have their own service dependencies and policies.
 

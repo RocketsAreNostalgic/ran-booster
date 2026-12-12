@@ -1,5 +1,45 @@
 # Changelog
 
+## [1.0.0-beta.55](https://github.com/RocketsAreNostalgic/ran-booster/compare/v1.0.0-beta.54...v1.0.0-beta.55) (2026-12-12)
+
+
+### Features
+
+* **admin-ui:** pivot installed matches and clarify copy ([#1803](https://github.com/RocketsAreNostalgic/ran-booster/issues/1803)) ([873e287](https://github.com/RocketsAreNostalgic/ran-booster/commit/873e2876cd59ec3e5e252e78e57e6742d2a1132c))
+* **extensions:** add shared ExtensionMetadata contract ([#1810](https://github.com/RocketsAreNostalgic/ran-booster/issues/1810)) ([98bc0e1](https://github.com/RocketsAreNostalgic/ran-booster/commit/98bc0e1b1c1f36793b70bb0314c0caf1ea12641b))
+* **provider:** enforce host-determining credential fields ([#1804](https://github.com/RocketsAreNostalgic/ran-booster/issues/1804)) ([af4a9fe](https://github.com/RocketsAreNostalgic/ran-booster/commit/af4a9fe313cd4f0242375f09b0e062674bcc51a7))
+* **settings:** add RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS ([#1776](https://github.com/RocketsAreNostalgic/ran-booster/issues/1776)) ([e79a12a](https://github.com/RocketsAreNostalgic/ran-booster/commit/e79a12aebcfad989996b36091a122dd59a6804ca))
+* **webhooks:** support optional standard-webhooks scheme ([#1801](https://github.com/RocketsAreNostalgic/ran-booster/issues/1801)) ([04ea32a](https://github.com/RocketsAreNostalgic/ran-booster/commit/04ea32aa06255c5a9085019d742f0fef0cc5d293))
+
+
+### Bug Fixes
+
+* **a11y:** resolve view and CSS WCAG 2.2 AA violations ([#1788](https://github.com/RocketsAreNostalgic/ran-booster/issues/1788)) ([a1680b4](https://github.com/RocketsAreNostalgic/ran-booster/commit/a1680b43a0f150b401fad2ba284b159883265193))
+* **admin-ui:** clarify credential deletion and storage guidance ([#1798](https://github.com/RocketsAreNostalgic/ran-booster/issues/1798)) ([27a8602](https://github.com/RocketsAreNostalgic/ran-booster/commit/27a8602dc471d85f35e8d977914c6441c0dba3aa))
+* **admin-ui:** clarify Switch to branch footer button labels ([#1785](https://github.com/RocketsAreNostalgic/ran-booster/issues/1785)) ([a628839](https://github.com/RocketsAreNostalgic/ran-booster/commit/a628839fd095317474762355c89e085fde85a93f))
+* **admin-ui:** disambiguate credential delete package names ([#1768](https://github.com/RocketsAreNostalgic/ran-booster/issues/1768)) ([b5c026e](https://github.com/RocketsAreNostalgic/ran-booster/commit/b5c026e07ac262ee36271c3c1c659439e368edbb))
+* **admin-ui:** fix modal HTMX state, focus and a11y ([#1765](https://github.com/RocketsAreNostalgic/ran-booster/issues/1765)) ([9538866](https://github.com/RocketsAreNostalgic/ran-booster/commit/9538866f682c20fe4006214c3d3658d518d54740))
+* **admin-ui:** link failure notices and credential errors ([#1790](https://github.com/RocketsAreNostalgic/ran-booster/issues/1790)) ([69497cd](https://github.com/RocketsAreNostalgic/ran-booster/commit/69497cdfc548edfc6cbf2179d61fc815e993500f))
+* **admin-ui:** re-measure sticky shell offset after HTMX swaps ([#1780](https://github.com/RocketsAreNostalgic/ran-booster/issues/1780)) ([218d514](https://github.com/RocketsAreNostalgic/ran-booster/commit/218d5145030160d4f3a2ea29e1ec8836599d3e00))
+* **admin:** align package/webhook caps, search URLs and logs ([#1800](https://github.com/RocketsAreNostalgic/ran-booster/issues/1800)) ([b9648e9](https://github.com/RocketsAreNostalgic/ran-booster/commit/b9648e965aff90d617cfee3d538178987aa68c82))
+* **core:** isolate duplicate providers and add-on tab loading ([#1722](https://github.com/RocketsAreNostalgic/ran-booster/issues/1722)) ([1cf2ac9](https://github.com/RocketsAreNostalgic/ran-booster/commit/1cf2ac9d596e298d936e517e4120bac80c1c89a5))
+* **credentials:** bind credential nonces to operation and target ([#1813](https://github.com/RocketsAreNostalgic/ran-booster/issues/1813)) ([a16508e](https://github.com/RocketsAreNostalgic/ran-booster/commit/a16508ec37ac485aa8cdec1ce2f7a1bcdf1aa7e7))
+* **credentials:** derive portable credential ID without secret ([#1767](https://github.com/RocketsAreNostalgic/ran-booster/issues/1767)) ([2878d1b](https://github.com/RocketsAreNostalgic/ran-booster/commit/2878d1b92b71371334a9749e820c8e5f9cc57889))
+* **deployments:** ingest branch reasons and archive errors ([#1795](https://github.com/RocketsAreNostalgic/ran-booster/issues/1795)) ([502541a](https://github.com/RocketsAreNostalgic/ran-booster/commit/502541a6fdff2c389ca1bcb7b198dfc54a9b67d7))
+* **diagnostics:** project missing updater codes and logs ([#1794](https://github.com/RocketsAreNostalgic/ran-booster/issues/1794)) ([e745c00](https://github.com/RocketsAreNostalgic/ran-booster/commit/e745c00c7627d4c8876c364dea958f8214c0ce94))
+* **extensions:** clarify incompatible extension card state ([#1786](https://github.com/RocketsAreNostalgic/ran-booster/issues/1786)) ([e2082ed](https://github.com/RocketsAreNostalgic/ran-booster/commit/e2082edaaf1645e6c047b4e779e4c718100698e6))
+* **extensions:** update WP Pusher Migrator to 0.1.0-beta.13 ([#1793](https://github.com/RocketsAreNostalgic/ran-booster/issues/1793)) ([b5ff858](https://github.com/RocketsAreNostalgic/ran-booster/commit/b5ff858ce5300e96cb8ba43300d86ec01b5db61e))
+* **notices:** verify lease ownership, analysis isolation, CI ([#1763](https://github.com/RocketsAreNostalgic/ran-booster/issues/1763)) ([c2fbb52](https://github.com/RocketsAreNostalgic/ran-booster/commit/c2fbb52a30963ce79759ad5fd2909fab8433a267))
+* **releases:** fail closed on locks, installs and paused links ([#1766](https://github.com/RocketsAreNostalgic/ran-booster/issues/1766)) ([3f519f2](https://github.com/RocketsAreNostalgic/ran-booster/commit/3f519f2ab0dab9fa288f2e1a5ddb7fa1be026241))
+* **secrets:** harden credential lifecycle and prune orphan lock ([#1792](https://github.com/RocketsAreNostalgic/ran-booster/issues/1792)) ([b7feb3d](https://github.com/RocketsAreNostalgic/ran-booster/commit/b7feb3db2cc50c25d13ec7a433065ec8cd3bcb47))
+* **webhooks:** allow manual setup before storage exists ([#1809](https://github.com/RocketsAreNostalgic/ran-booster/issues/1809)) ([9256973](https://github.com/RocketsAreNostalgic/ran-booster/commit/9256973205f5ba7cdee216c9a11fa4831fc59a92))
+* **webhooks:** authorize probe scope and share secret row ([#1764](https://github.com/RocketsAreNostalgic/ran-booster/issues/1764)) ([fc8572a](https://github.com/RocketsAreNostalgic/ran-booster/commit/fc8572aea4cefee8df236b5c0d965438a55a5617))
+
+
+### Performance
+
+* **core:** memoize container and defer admin bootstrap ([#1727](https://github.com/RocketsAreNostalgic/ran-booster/issues/1727)) ([a778e3f](https://github.com/RocketsAreNostalgic/ran-booster/commit/a778e3f9c1762926187b871c8d0afeb6b99d9c86))
+
 ## [1.0.0-beta.54](https://github.com/RocketsAreNostalgic/ran-booster/compare/v1.0.0-beta.53...v1.0.0-beta.54) (2026-12-12)
 
 

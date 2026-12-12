@@ -13,10 +13,85 @@
  * - Never prints or logs secret material or raw filesystem paths.
  */
 
+import { expect } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { wpEval } from './session.mjs';
 import { isHarnessOwnedSite } from './wp-env.mjs';
+
+/**
+ * Execute independent teardown rollback steps in isolation so a failure in one
+ * step never skips subsequent rollback steps and never hides errors.
+ *
+ * @param {Array<[string, () => void]>} steps Named synchronous teardown callbacks.
+ */
+export function runTeardownSteps(steps) {
+	const failures = [];
+	for (const [label, step] of steps) {
+		try {
+			step();
+		} catch (error) {
+			failures.push({ label, error });
+		}
+	}
+	if (failures.length === 1) {
+		throw failures[0].error;
+	}
+	if (failures.length > 1) {
+		const summary = failures
+			.map(
+				({ label, error }) =>
+					`${label}: ${error instanceof Error ? error.message : String(error)}`
+			)
+			.join('; ');
+		throw new AggregateError(
+			failures.map(({ error }) => error),
+			`Multiple teardown rollback steps failed (${failures.length}): ${summary}`
+		);
+	}
+}
+
+/**
+ * Populate a secret input without passing the raw secret string through
+ * Playwright's `locator.fill()` action call log (which prints raw fill values
+ * on timeout or action failure).
+ *
+ * @param {import('@playwright/test').Locator} locator           Target secret input locator.
+ * @param {string}                             secretValue       Synthetic secret value to set.
+ * @param {Object}                             [options]         Optional action timeout override.
+ * @param {number}                             [options.timeout] Timeout in milliseconds for visibility, editability, and evaluation checks.
+ * @return {Promise<void>} Resolves once the input value and events have been dispatched.
+ */
+export async function fillSecretInput(locator, secretValue, { timeout } = {}) {
+	const actionOptions = timeout === undefined ? {} : { timeout };
+	await locator.waitFor({ state: 'visible', ...actionOptions });
+	await expect(locator).toBeEditable(actionOptions);
+	await locator.evaluate(
+		(element, value) => {
+			const InputCtor =
+				element.ownerDocument?.defaultView?.HTMLInputElement ||
+				window.HTMLInputElement;
+			if (!InputCtor || !(element instanceof InputCtor)) {
+				throw new TypeError(
+					'Expected an HTMLInputElement for secret input.'
+				);
+			}
+			const setter = Object.getOwnPropertyDescriptor(
+				InputCtor.prototype,
+				'value'
+			)?.set;
+			if (setter) {
+				setter.call(element, value);
+			} else {
+				element.value = value;
+			}
+			element.dispatchEvent(new Event('input', { bubbles: true }));
+			element.dispatchEvent(new Event('change', { bubbles: true }));
+		},
+		secretValue,
+		actionOptions
+	);
+}
 
 /**
  * Capture lossless base64-serialized snapshots of WordPress options before mutation.
@@ -29,17 +104,17 @@ export function snapshotOptions(optionNames) {
 		wpEval(
 			`
 			$names    = json_decode( (string) getenv( 'E2E_STATE_OPTIONS' ), true );
-			$sentinel = '__ran_e2e_option_absent__';
+			$sentinel = new stdClass();
 			$result   = array();
 			foreach ( is_array( $names ) ? $names : array() as $name ) {
 				if ( ! is_string( $name ) || '' === $name ) {
 					continue;
 				}
-				$prior           = get_option( $name, $sentinel );
-				$exists          = $prior !== $sentinel;
+				$existing        = get_option( $name, $sentinel );
+				$exists          = ( $existing !== $sentinel );
 				$result[ $name ] = array(
 					'exists'           => $exists,
-					'serializedBase64' => $exists ? base64_encode( serialize( $prior ) ) : null,
+					'serializedBase64' => $exists ? base64_encode( serialize( $existing ) ) : null,
 				);
 			}
 			echo wp_json_encode( $result );
@@ -244,64 +319,82 @@ export function restoreHarnessStorage(snapshot) {
 		return;
 	}
 
-	wpEval(
-		`
-		$site_root    = realpath( ABSPATH );
-		$scratch_root = realpath( (string) getenv( 'E2E_STATE_SCRATCH_DIR' ) );
-		$marker       = false !== $site_root ? $site_root . '/.ran-booster-disposable-test-site' : '';
-		if ( false === $site_root || false === $scratch_root
-			|| ! str_starts_with( $site_root, $scratch_root . DIRECTORY_SEPARATOR )
-			|| '' === $marker || ! is_file( $marker ) || is_link( $marker )
-			|| 'RAN Booster disposable test site' !== trim( (string) file_get_contents( $marker ) ) ) {
-			throw new RuntimeException( 'Refusing to clean Secure Storage state outside a verified harness-owned site.' );
-		}
-		delete_option( 'ran_booster_secrets_key_v1' );
-		$pre_entries  = json_decode( (string) getenv( 'E2E_STATE_PRE_ENTRIES' ), true );
-		$pre_entries  = is_array( $pre_entries ) ? $pre_entries : array();
-		$base_existed = '1' === (string) getenv( 'E2E_STATE_BASE_EXISTED' );
-		$configured   = defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' )
-			? constant( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' )
-			: ( defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' )
-				? rtrim( (string) constant( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ), '/' ) . '/ran-booster-store.json'
-				: '' );
-		if ( is_string( $configured ) && '' !== $configured ) {
-			$leaf      = dirname( $configured );
-			$leaf_name = basename( $leaf );
-			$base      = dirname( $leaf );
-			$parent    = dirname( $site_root );
-			$real_leaf = realpath( $leaf );
-			if ( false !== $real_leaf && '.ran-booster' === basename( $base )
-				&& $base === $parent . '/.ran-booster'
-				&& str_starts_with( $real_leaf, $base . DIRECTORY_SEPARATOR )
-				&& str_starts_with( $real_leaf, $scratch_root . DIRECTORY_SEPARATOR )
-				&& ! is_link( $leaf )
-				&& ! in_array( $leaf_name, $pre_entries, true ) ) {
-				foreach ( glob( $real_leaf . '/{,.}[!.,!..]*', GLOB_BRACE ) ?: array() as $entry ) {
-					if ( is_file( $entry ) || is_link( $entry ) ) {
-						unlink( $entry );
+	runTeardownSteps([
+		[
+			'php-storage-leaf-rollback',
+			() => {
+				wpEval(
+					`
+					$site_root    = realpath( ABSPATH );
+					$scratch_root = realpath( (string) getenv( 'E2E_STATE_SCRATCH_DIR' ) );
+					$marker       = false !== $site_root ? $site_root . '/.ran-booster-disposable-test-site' : '';
+					if ( false === $site_root || false === $scratch_root
+						|| ! str_starts_with( $site_root, $scratch_root . DIRECTORY_SEPARATOR )
+						|| '' === $marker || ! is_file( $marker ) || is_link( $marker )
+						|| 'RAN Booster disposable test site' !== trim( (string) file_get_contents( $marker ) ) ) {
+						throw new RuntimeException( 'Refusing to clean Secure Storage state outside a verified harness-owned site.' );
 					}
-				}
-				rmdir( $real_leaf );
-				if ( ! $base_existed && is_dir( $base ) && ! is_link( $base ) ) {
-					$remaining = array_diff( scandir( $base ) ?: array(), array( '.', '..' ) );
-					if ( array() === $remaining ) {
-						rmdir( $base );
+					delete_option( 'ran_booster_secrets_key_v1' );
+					$pre_entries  = json_decode( (string) getenv( 'E2E_STATE_PRE_ENTRIES' ), true );
+					$pre_entries  = is_array( $pre_entries ) ? $pre_entries : array();
+					$base_existed = '1' === (string) getenv( 'E2E_STATE_BASE_EXISTED' );
+					$configured   = defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' )
+						? constant( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE' )
+						: ( defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' )
+							? rtrim( (string) constant( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ), '/' ) . '/ran-booster-store.json'
+							: '' );
+					if ( is_string( $configured ) && '' !== $configured ) {
+						$leaf      = dirname( $configured );
+						$leaf_name = basename( $leaf );
+						$base      = dirname( $leaf );
+						$parent    = dirname( $site_root );
+						$real_leaf = realpath( $leaf );
+						if ( false !== $real_leaf && '.ran-booster' === basename( $base )
+							&& $base === $parent . '/.ran-booster'
+							&& str_starts_with( $real_leaf, $base . DIRECTORY_SEPARATOR )
+							&& str_starts_with( $real_leaf, $scratch_root . DIRECTORY_SEPARATOR )
+							&& ! is_link( $leaf )
+							&& ! in_array( $leaf_name, $pre_entries, true ) ) {
+							foreach ( glob( $real_leaf . '/{,.}[!.,!..]*', GLOB_BRACE ) ?: array() as $entry ) {
+								if ( is_file( $entry ) || is_link( $entry ) ) {
+									unlink( $entry );
+								}
+							}
+							rmdir( $real_leaf );
+							if ( ! $base_existed && is_dir( $base ) && ! is_link( $base ) ) {
+								$remaining = array_diff( scandir( $base ) ?: array(), array( '.', '..' ) );
+								if ( array() === $remaining ) {
+									rmdir( $base );
+								}
+							}
+						}
 					}
+					`,
+					{
+						E2E_STATE_SCRATCH_DIR: snapshot.scratchDir,
+						E2E_STATE_BASE_EXISTED: snapshot.baseExisted
+							? '1'
+							: '0',
+						E2E_STATE_PRE_ENTRIES: JSON.stringify(
+							snapshot.preExistingEntries
+						),
+					}
+				);
+			},
+		],
+		[
+			'wp-config-restore',
+			() => {
+				if (fs.existsSync(snapshot.wpConfigBackup)) {
+					fs.copyFileSync(
+						snapshot.wpConfigBackup,
+						snapshot.wpConfigPath
+					);
+					fs.rmSync(snapshot.wpConfigBackup, { force: true });
 				}
-			}
-		}
-		`,
-		{
-			E2E_STATE_SCRATCH_DIR: snapshot.scratchDir,
-			E2E_STATE_BASE_EXISTED: snapshot.baseExisted ? '1' : '0',
-			E2E_STATE_PRE_ENTRIES: JSON.stringify(snapshot.preExistingEntries),
-		}
-	);
-
-	if (fs.existsSync(snapshot.wpConfigBackup)) {
-		fs.copyFileSync(snapshot.wpConfigBackup, snapshot.wpConfigPath);
-		fs.rmSync(snapshot.wpConfigBackup, { force: true });
-	}
+			},
+		],
+	]);
 }
 
 /**

@@ -2,6 +2,9 @@
  * Golden Journey J10: Troubleshooting Support Workflow (#1046).
  *
  * Full-suite journey (non-smoke) plus a dedicated `@nojs` native-PRG variant.
+ * Both variants mutate diagnostic runs, Activity rows, and invoke
+ * `TemporaryDebugCapture`, so both are strictly gated to a fresh harness-owned
+ * self-bootstrapped site (`isHarnessOwnedSite(runtime)`).
  *
  * Verifies:
  * - Human click-path navigation (WP admin sidebar -> Booster -> Troubleshooting).
@@ -35,6 +38,7 @@ import {
 	readMaxActivityId,
 	restoreHarnessStorage,
 	restoreOptions,
+	runTeardownSteps,
 	snapshotOptions,
 	waitForPaintSettle,
 } from '../helpers/harness-state.mjs';
@@ -144,36 +148,54 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 	});
 
 	test.afterEach(() => {
-		try {
-			if (didArmCleanup) {
-				cleanupActivityRows(preTestMaxActivityId, 'diagnostics.run');
-			}
-			if (storageSnapshot) {
-				restoreHarnessStorage(storageSnapshot);
-			}
-		} finally {
-			storageSnapshot = null;
-			if (optionSnapshots) {
-				restoreOptions(optionSnapshots);
-				optionSnapshots = null;
-			}
-			didArmCleanup = false;
-			preTestMaxActivityId = 0;
+		const activityId = preTestMaxActivityId;
+		const shouldCleanupActivity = didArmCleanup;
+		const currentStorageSnapshot = storageSnapshot;
+		const currentOptionSnapshots = optionSnapshots;
+
+		storageSnapshot = null;
+		optionSnapshots = null;
+		didArmCleanup = false;
+		preTestMaxActivityId = 0;
+
+		const steps = [];
+		if (shouldCleanupActivity) {
+			steps.push([
+				'activity-cleanup',
+				() => cleanupActivityRows(activityId, 'diagnostics.run'),
+			]);
 		}
+		if (currentStorageSnapshot) {
+			steps.push([
+				'harness-storage-restore',
+				() => restoreHarnessStorage(currentStorageSnapshot),
+			]);
+		}
+		if (currentOptionSnapshots) {
+			steps.push([
+				'options-restore',
+				() => restoreOptions(currentOptionSnapshots),
+			]);
+		}
+
+		runTeardownSteps(steps);
 	});
 
 	test('verifies Troubleshooting semantic nav keyboard focus retention, Diagnostics, Temporary Debug Capture, Support Report sanitization, and Documentation deep-link focus', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
-		const harnessOwned = isHarnessOwnedSite(runtime);
+		test.skip(
+			!isHarnessOwnedSite(runtime),
+			'J10 Troubleshooting mutates diagnostic runs, Activity rows, Temporary Debug Capture, and support report state; refusing to run outside a fresh harness-owned self-bootstrapped site.'
+		);
 
 		resetE2eLogs();
 		const priorOptions = snapshotOptions([DIAGNOSTIC_RUNS_OPTION]);
-		preTestMaxActivityId = readMaxActivityId();
-		if (harnessOwned) {
-			storageSnapshot = prepareCleanHarnessStorage(runtime, 'j10');
-		}
+		const priorMaxActivityId = readMaxActivityId();
+		const preparedStorage = prepareCleanHarnessStorage(runtime, 'j10');
+		preTestMaxActivityId = priorMaxActivityId;
+		storageSnapshot = preparedStorage;
 		optionSnapshots = priorOptions;
 		didArmCleanup = true;
 
@@ -183,21 +205,19 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 
 		await loginAsAdmin(page);
 
-		// On a fresh harness-owned site, provision default storage via UI first so Temporary Debug Capture is active/testable.
-		if (harnessOwned) {
-			await navigateToBoosterSection(page, 'Settings');
-			const setupStorageButton = page.getByRole('button', {
-				name: 'Set up default storage',
-				exact: true,
-			});
-			await expect(setupStorageButton).toBeVisible();
-			await setupStorageButton.click();
-			const pathConfigured = page.getByText('Path configured').first();
-			if (!(await pathConfigured.isVisible().catch(() => false))) {
-				await page.reload({ waitUntil: 'domcontentloaded' });
-			}
-			await expect(pathConfigured).toBeVisible({ timeout: 15_000 });
+		// Provision default storage via UI first so Temporary Debug Capture is active/testable.
+		await navigateToBoosterSection(page, 'Settings');
+		const setupStorageButton = page.getByRole('button', {
+			name: 'Set up default storage',
+			exact: true,
+		});
+		await expect(setupStorageButton).toBeVisible();
+		await setupStorageButton.click();
+		const pathConfigured = page.getByText('Path configured').first();
+		if (!(await pathConfigured.isVisible().catch(() => false))) {
+			await page.reload({ waitUntil: 'domcontentloaded' });
 		}
+		await expect(pathConfigured).toBeVisible({ timeout: 15_000 });
 
 		// Navigate via Booster admin nav into Troubleshooting.
 		await navigateToBoosterSection(page, 'Troubleshooting');
@@ -322,64 +342,62 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 		await expect(loggingLink).toHaveAttribute('aria-current', 'page');
 		await expect(loggingLink).toBeFocused();
 
-		if (harnessOwned) {
-			// Exercise Temporary Debug Capture lifecycle: Start -> Active -> Stop -> Retained -> Delete.
-			const startCaptureButton = page.getByRole('button', {
-				name: 'Start 60-minute capture',
+		// Exercise Temporary Debug Capture lifecycle: Start -> Active -> Stop -> Retained -> Delete.
+		const startCaptureButton = page.getByRole('button', {
+			name: 'Start 60-minute capture',
+			exact: true,
+		});
+		await expect(startCaptureButton).toBeVisible();
+		await startCaptureButton.click();
+
+		await expect(
+			page.getByText('Capture active', { exact: true })
+		).toBeVisible({ timeout: 15_000 });
+		await expect(
+			page.getByRole('button', { name: 'Stop capture', exact: true })
+		).toBeVisible();
+		await expect(
+			page.getByRole('button', {
+				name: 'Delete capture',
 				exact: true,
-			});
-			await expect(startCaptureButton).toBeVisible();
-			await startCaptureButton.click();
+			})
+		).toBeVisible();
 
-			await expect(
-				page.getByText('Capture active', { exact: true })
-			).toBeVisible({ timeout: 15_000 });
-			await expect(
-				page.getByRole('button', { name: 'Stop capture', exact: true })
-			).toBeVisible();
-			await expect(
-				page.getByRole('button', {
-					name: 'Delete capture',
-					exact: true,
-				})
-			).toBeVisible();
+		const activeCapture = inspectCaptureFilePosture();
+		expect(activeCapture.state).toBe('active');
+		expect(activeCapture.exists).toBe(true);
+		expect(activeCapture.isFile).toBe(true);
+		expect(activeCapture.mode).toBe('0600');
 
-			const activeCapture = inspectCaptureFilePosture();
-			expect(activeCapture.state).toBe('active');
-			expect(activeCapture.exists).toBe(true);
-			expect(activeCapture.isFile).toBe(true);
-			expect(activeCapture.mode).toBe('0600');
+		await scanBoosterAccessibility(page, {
+			journey: 'J10',
+			state: 'troubleshooting-logging-active',
+			media: 'default',
+		});
 
-			await scanBoosterAccessibility(page, {
-				journey: 'J10',
-				state: 'troubleshooting-logging-active',
-				media: 'default',
-			});
+		await page
+			.getByRole('button', { name: 'Stop capture', exact: true })
+			.click();
+		await expect(
+			page.getByText('Capture retained', { exact: true })
+		).toBeVisible({ timeout: 15_000 });
+		await expect(
+			page.getByRole('button', {
+				name: 'Start new capture',
+				exact: true,
+			})
+		).toBeVisible();
 
-			await page
-				.getByRole('button', { name: 'Stop capture', exact: true })
-				.click();
-			await expect(
-				page.getByText('Capture retained', { exact: true })
-			).toBeVisible({ timeout: 15_000 });
-			await expect(
-				page.getByRole('button', {
-					name: 'Start new capture',
-					exact: true,
-				})
-			).toBeVisible();
+		await page
+			.getByRole('button', { name: 'Delete capture', exact: true })
+			.click();
+		await expect(page.getByText('Inactive', { exact: true })).toBeVisible({
+			timeout: 15_000,
+		});
 
-			await page
-				.getByRole('button', { name: 'Delete capture', exact: true })
-				.click();
-			await expect(
-				page.getByText('Inactive', { exact: true })
-			).toBeVisible({ timeout: 15_000 });
-
-			const deletedCapture = inspectCaptureFilePosture();
-			expect(deletedCapture.state).toBe('inactive');
-			expect(deletedCapture.exists).toBe(false);
-		}
+		const deletedCapture = inspectCaptureFilePosture();
+		expect(deletedCapture.state).toBe('inactive');
+		expect(deletedCapture.exists).toBe(false);
 
 		// Keyboard Tab + Enter navigation: Logging -> Diagnostic report with focus retention.
 		await loggingLink.focus();
@@ -493,9 +511,15 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 		page,
 	}) => {
 		const runtime = readRuntimeState();
+		test.skip(
+			!isHarnessOwnedSite(runtime),
+			'J10 @nojs Troubleshooting mutates diagnostic runs, Activity rows, and invokes TemporaryDebugCapture during support report generation; refusing to run outside a fresh harness-owned self-bootstrapped site.'
+		);
+
 		resetE2eLogs();
 		const priorOptions = snapshotOptions([DIAGNOSTIC_RUNS_OPTION]);
-		preTestMaxActivityId = readMaxActivityId();
+		const priorMaxActivityId = readMaxActivityId();
+		preTestMaxActivityId = priorMaxActivityId;
 		optionSnapshots = priorOptions;
 		didArmCleanup = true;
 

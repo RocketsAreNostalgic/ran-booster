@@ -30,10 +30,12 @@ import { scanBoosterAccessibility } from '../helpers/axe.mjs';
 import { assertNoHorizontalOverflow, VIEWPORTS } from '../helpers/geometry.mjs';
 import {
 	cleanupActivityRows,
+	fillSecretInput,
 	prepareCleanHarnessStorage,
 	readMaxActivityId,
 	restoreHarnessStorage,
 	restoreOptions,
+	runTeardownSteps,
 	snapshotOptions,
 	waitForPaintSettle,
 } from '../helpers/harness-state.mjs';
@@ -146,6 +148,51 @@ function inspectEncryptedStorePosture(scratchDir, forbiddenTokens = []) {
 	);
 }
 
+/**
+ * Verify in constant time that a stored GitHub credential secret inside
+ * Booster's `SecretsFile` matches `expectedToken` and does not match
+ * `previousToken`, without ever printing, echoing, or returning either token.
+ *
+ * @param {string} profileId     Saved credential profile ID.
+ * @param {string} expectedToken Synthetic token expected to be stored.
+ * @param {string} previousToken Synthetic token expected NOT to be stored.
+ * @return {{ matchesExpected: boolean, matchesPrevious: boolean }} Boolean hash_equals comparison summary only.
+ */
+function verifyStoredCredentialSecret(profileId, expectedToken, previousToken) {
+	return JSON.parse(
+		wpEval(
+			`
+			$profile_id = (string) getenv( 'E2E_J05_PROFILE_ID' );
+			$expected   = (string) getenv( 'E2E_J05_EXPECTED_TOKEN' );
+			$previous   = (string) getenv( 'E2E_J05_PREVIOUS_TOKEN' );
+			if ( '' === $profile_id || '' === $expected || '' === $previous ) {
+				throw new RuntimeException( 'Missing profile ID or comparison tokens for stored secret verification.' );
+			}
+			$gh_code  = RAN\\RepositoryProvider\\ProviderCode::parse( 'gh' );
+			$policies = new RAN\\RepositoryProvider\\ProviderSecretPolicyCatalog();
+			$policies->register( $gh_code, new RAN\\BoosterGitHubProvider\\V1\\CredentialPolicy(), null );
+			$secrets  = new RAN\\Secrets\\SecretsFile(
+				provider_policies: $policies,
+				availability: new RAN\\Secrets\\SecretsRuntimeAvailability()
+			);
+			$material = $secrets->credential_material( $gh_code, $profile_id );
+			$stored   = is_array( $material ) && is_string( $material['secret'] ?? null )
+				? $material['secret']
+				: '';
+			echo wp_json_encode( array(
+				'matchesExpected' => '' !== $stored && hash_equals( $stored, $expected ),
+				'matchesPrevious' => '' !== $stored && hash_equals( $stored, $previous ),
+			) );
+			`,
+			{
+				E2E_J05_PROFILE_ID: profileId,
+				E2E_J05_EXPECTED_TOKEN: expectedToken,
+				E2E_J05_PREVIOUS_TOKEN: previousToken,
+			}
+		)
+	);
+}
+
 test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 	let storageSnapshot = null;
 	let optionSnapshots = null;
@@ -160,26 +207,42 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 	});
 
 	test.afterEach(() => {
-		try {
-			if (didArmCleanup) {
-				cleanupActivityRows(
-					preTestMaxActivityId,
-					'credential.validate',
-					'gh'
-				);
-			}
-			if (storageSnapshot) {
-				restoreHarnessStorage(storageSnapshot);
-			}
-		} finally {
-			storageSnapshot = null;
-			if (optionSnapshots) {
-				restoreOptions(optionSnapshots);
-				optionSnapshots = null;
-			}
-			didArmCleanup = false;
-			preTestMaxActivityId = 0;
+		const activityId = preTestMaxActivityId;
+		const shouldCleanupActivity = didArmCleanup;
+		const currentStorageSnapshot = storageSnapshot;
+		const currentOptionSnapshots = optionSnapshots;
+
+		storageSnapshot = null;
+		optionSnapshots = null;
+		didArmCleanup = false;
+		preTestMaxActivityId = 0;
+
+		const steps = [];
+		if (shouldCleanupActivity) {
+			steps.push([
+				'activity-cleanup',
+				() =>
+					cleanupActivityRows(
+						activityId,
+						'credential.validate',
+						'gh'
+					),
+			]);
 		}
+		if (currentStorageSnapshot) {
+			steps.push([
+				'harness-storage-restore',
+				() => restoreHarnessStorage(currentStorageSnapshot),
+			]);
+		}
+		if (currentOptionSnapshots) {
+			steps.push([
+				'options-restore',
+				() => restoreOptions(currentOptionSnapshots),
+			]);
+		}
+
+		runTeardownSteps(steps);
 	});
 
 	test('provisions first-run Secure Storage on credential save, validates dialog errors, edits/rotates, and deletes via AlertDialog', async ({
@@ -203,8 +266,10 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		});
 
 		const priorOptions = snapshotOptions(SNAPSHOTTED_OPTIONS);
-		preTestMaxActivityId = readMaxActivityId();
-		storageSnapshot = prepareCleanHarnessStorage(runtime, 'j05');
+		const priorMaxActivityId = readMaxActivityId();
+		const preparedStorage = prepareCleanHarnessStorage(runtime, 'j05');
+		preTestMaxActivityId = priorMaxActivityId;
+		storageSnapshot = preparedStorage;
 		optionSnapshots = priorOptions;
 		didArmCleanup = true;
 
@@ -329,7 +394,7 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		await autoRemoveCheckbox.uncheck();
 		await ownerInput.fill(CREDENTIAL_OWNER);
 		await expect(ownerInput).not.toHaveAttribute('aria-invalid', 'true');
-		await secretInput.fill(SYNTHETIC_TOKEN_INITIAL);
+		await fillSecretInput(secretInput, SYNTHETIC_TOKEN_INITIAL);
 		await expect(secretInput).not.toHaveAttribute('aria-invalid', 'true');
 		await saveButton.click();
 
@@ -360,6 +425,13 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 			owner: CREDENTIAL_OWNER,
 			configured: true,
 		});
+		const postCreateSecretCheck = verifyStoredCredentialSecret(
+			postCreateStore.profiles[0].id,
+			SYNTHETIC_TOKEN_INITIAL,
+			SYNTHETIC_TOKEN_ROTATED
+		);
+		expect(postCreateSecretCheck.matchesExpected).toBe(true);
+		expect(postCreateSecretCheck.matchesPrevious).toBe(false);
 
 		// Navigate via UI to GitHub -> Credentials management screen.
 		const manageCredentialsLink = page.getByRole('link', {
@@ -416,7 +488,7 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		).toBeVisible();
 
 		await editLabelInput.fill(CREDENTIAL_LABEL_ROTATED);
-		await editSecretInput.fill(SYNTHETIC_TOKEN_ROTATED);
+		await fillSecretInput(editSecretInput, SYNTHETIC_TOKEN_ROTATED);
 		await editDialog
 			.getByRole('button', { name: 'Save credential', exact: true })
 			.click();
@@ -445,11 +517,19 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		expect(postRotateStore.containsPlaintextToken).toBe(false);
 		expect(postRotateStore.profiles).toHaveLength(1);
 		expect(postRotateStore.profiles[0]).toMatchObject({
+			id: postCreateStore.profiles[0].id,
 			label: CREDENTIAL_LABEL_ROTATED,
 			kind: 'fine-grained',
 			owner: CREDENTIAL_OWNER,
 			configured: true,
 		});
+		const postRotateSecretCheck = verifyStoredCredentialSecret(
+			postRotateStore.profiles[0].id,
+			SYNTHETIC_TOKEN_ROTATED,
+			SYNTHETIC_TOKEN_INITIAL
+		);
+		expect(postRotateSecretCheck.matchesExpected).toBe(true);
+		expect(postRotateSecretCheck.matchesPrevious).toBe(false);
 
 		// Delete the synthetic credential via @wordpress/ui AlertDialog confirmation (#1296 revocation note).
 		await rotatedRow

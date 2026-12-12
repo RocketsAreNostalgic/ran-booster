@@ -69,42 +69,42 @@ $branch_committed_note   = __( 'Installs the files as committed. Booster runs no
 				)
 				: esc_html( $source_choice['description'] );
 			?>
-			<?php if ( 'edit' === $source_choice_mode ) { ?>
-				<li>
-			<?php } ?>
-			<?php if ( $is_navigation_link ) { ?>
-				<a id="<?php echo esc_attr( $tab_id ); ?>" class="<?php echo esc_attr( $classes ); ?>" href="<?php echo esc_url( $source_url . '#ran-booster-advanced-source-settings' ); ?>" hx-get="<?php echo esc_url( $source_url ); ?>" hx-target="#wpbody-content" hx-select="#wpbody-content" hx-swap="outerHTML show:none" hx-push-url="true" hx-history="false" hx-sync="closest [data-ran-booster-source-controls]:replace" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-package-mutation-error" data-ran-booster-source-choice="<?php echo esc_attr( $source_key ); ?>">
-			<?php } elseif ( $is_current_view ) { ?>
-				<span id="<?php echo esc_attr( $tab_id ); ?>" aria-current="page" tabindex="-1" class="<?php echo esc_attr( $classes ); ?>" data-ran-booster-source-choice="<?php echo esc_attr( $source_key ); ?>">
-			<?php } else { ?>
-				<button id="<?php echo esc_attr( $tab_id ); ?>" aria-pressed="<?php echo $is_selected ? 'true' : 'false'; ?>" aria-labelledby="<?php echo esc_attr( $tab_id . '-heading' ); ?>"<?php echo 'create' === $source_choice_mode ? ' aria-describedby="' . esc_attr( $described_by ) . '"' : ''; ?><?php echo $is_choice_disabled ? ' aria-disabled="true"' : ''; ?><?php echo '' !== $disabled_explanation ? ' title="' . esc_attr( $disabled_explanation ) . '"' : ''; ?> type="button" class="<?php echo esc_attr( $classes ); ?>" data-ran-booster-source-choice="<?php echo esc_attr( $source_key ); ?>" data-ran-booster-source-hydratable="<?php echo $source_choice['client_hydratable'] ? '1' : '0'; ?>">
-			<?php } ?>
-				<?php if ( 'create' === $source_choice_mode ) { ?>
+			<?php if ( 'create' === $source_choice_mode ) { ?>
+				<div class="<?php echo esc_attr( $classes ); ?>" data-ran-booster-source-card="<?php echo esc_attr( $source_key ); ?>">
 					<span class="ran-booster-source-choice__radio" aria-hidden="true"></span>
-				<?php } ?>
-				<span class="ran-booster-source-choice__content">
-					<?php if ( 'create' === $source_choice_mode ) { ?>
+					<span class="ran-booster-source-choice__content">
 						<span class="ran-booster-source-choice__header">
-							<strong id="<?php echo esc_attr( $tab_id . '-heading' ); ?>" data-ran-booster-source-heading><?php echo esc_html( $source_heading ); ?></strong>
+							<button id="<?php echo esc_attr( $tab_id ); ?>" aria-pressed="<?php echo $is_selected ? 'true' : 'false'; ?>" aria-labelledby="<?php echo esc_attr( $tab_id . '-heading' ); ?>" aria-describedby="<?php echo esc_attr( $described_by ); ?>"<?php echo $is_choice_disabled ? ' aria-disabled="true"' : ''; ?> type="button" class="ran-booster-source-choice__trigger<?php echo $is_selected ? ' is-selected' : ''; ?><?php echo $is_choice_disabled ? ' is-disabled' : ''; ?>" data-ran-booster-source-choice="<?php echo esc_attr( $source_key ); ?>" data-ran-booster-source-hydratable="<?php echo $source_choice['client_hydratable'] ? '1' : '0'; ?>">
+								<strong id="<?php echo esc_attr( $tab_id . '-heading' ); ?>" data-ran-booster-source-heading><?php echo esc_html( $source_heading ); ?></strong>
+							</button>
 							<span class="ran-booster-source-choice__badge" data-ran-booster-source-badge<?php echo $show_selected_pill ? '' : ' hidden'; ?>><?php echo $show_selected_pill ? \RAN\Admin\Component\StatusBadge::for_intent( __( 'Selected', 'ran-booster' ), 'informational' ) : ''; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- StatusBadge escapes every value. ?></span>
 						</span>
 						<small id="<?php echo esc_attr( $description_id ); ?>" data-ran-booster-source-description><?php echo $source_description_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped above with wp_kses() or esc_html(). ?></small>
 						<span id="<?php echo esc_attr( $meta_id ); ?>" class="ran-booster-source-choice__meta" data-ran-booster-source-meta<?php echo $has_branch_meta ? '' : ' hidden'; ?>><?php echo $has_branch_meta ? esc_html( $branch_committed_note ) : ''; ?></span>
-					<?php } else { ?>
-						<strong id="<?php echo esc_attr( $tab_id . '-heading' ); ?>" data-ran-booster-source-heading><?php echo esc_html( $source_heading ); ?></strong>
-					<?php } ?>
-				</span>
-				<?php if ( $is_current ) { ?>
-					<?php \RAN\Admin\Component\SectionTabs::print_in_use_marker(); ?>
-				<?php } ?>
-			<?php if ( $is_navigation_link ) { ?>
-				</a>
-			<?php } elseif ( $is_current_view ) { ?>
-				</span>
+					</span>
+				</div>
 			<?php } else { ?>
-				</button>
-			<?php } ?>
-			<?php if ( 'edit' === $source_choice_mode ) { ?>
+				<li>
+				<?php if ( $is_navigation_link ) { ?>
+					<a id="<?php echo esc_attr( $tab_id ); ?>" class="<?php echo esc_attr( $classes ); ?>" href="<?php echo esc_url( $source_url . '#ran-booster-advanced-source-settings' ); ?>" hx-get="<?php echo esc_url( $source_url ); ?>" hx-target="#wpbody-content" hx-select="#wpbody-content" hx-swap="outerHTML show:none" hx-push-url="true" hx-history="false" hx-sync="closest [data-ran-booster-source-controls]:replace" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-package-mutation-error" data-ran-booster-source-choice="<?php echo esc_attr( $source_key ); ?>">
+				<?php } elseif ( $is_current_view ) { ?>
+					<span id="<?php echo esc_attr( $tab_id ); ?>" aria-current="page" tabindex="-1" class="<?php echo esc_attr( $classes ); ?>" data-ran-booster-source-choice="<?php echo esc_attr( $source_key ); ?>">
+				<?php } else { ?>
+					<button id="<?php echo esc_attr( $tab_id ); ?>" aria-pressed="<?php echo $is_selected ? 'true' : 'false'; ?>" aria-labelledby="<?php echo esc_attr( $tab_id . '-heading' ); ?>"<?php echo $is_choice_disabled ? ' aria-disabled="true"' : ''; ?><?php echo '' !== $disabled_explanation ? ' title="' . esc_attr( $disabled_explanation ) . '"' : ''; ?> type="button" class="<?php echo esc_attr( $classes ); ?>" data-ran-booster-source-choice="<?php echo esc_attr( $source_key ); ?>" data-ran-booster-source-hydratable="<?php echo $source_choice['client_hydratable'] ? '1' : '0'; ?>">
+				<?php } ?>
+					<span class="ran-booster-source-choice__content">
+						<strong id="<?php echo esc_attr( $tab_id . '-heading' ); ?>" data-ran-booster-source-heading><?php echo esc_html( $source_heading ); ?></strong>
+					</span>
+					<?php if ( $is_current ) { ?>
+						<?php \RAN\Admin\Component\SectionTabs::print_in_use_marker(); ?>
+					<?php } ?>
+				<?php if ( $is_navigation_link ) { ?>
+					</a>
+				<?php } elseif ( $is_current_view ) { ?>
+					</span>
+				<?php } else { ?>
+					</button>
+				<?php } ?>
 				</li>
 			<?php } ?>
 		<?php } ?>

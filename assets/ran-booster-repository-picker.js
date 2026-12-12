@@ -1,7 +1,8 @@
 /**
- * Repository lookup, credential selection hints, and branch lookup/list picker controls.
- * Owns `[data-ran-booster-repository-lookup]` and `[data-ran-booster-branch-field]` forms,
- * emitting `ran-booster:repository-context-changed` when provider, repository, or credential changes.
+ * Repository lookup, credential selection hints, branch lookup/list pickers, and Connect pivot/confirmation controls.
+ * Owns `[data-ran-booster-repository-lookup]`, `[data-ran-booster-branch-field]`, and `[data-ran-booster-connect]`
+ * forms, managing lookup match pivoting/managed-match locks, Branch Connect consent dialogs, and emitting
+ * `ran-booster:repository-context-changed` / `ran-booster:install-summary-sync` events.
  */
 (function () {
 	'use strict';
@@ -1617,9 +1618,10 @@
 		return option.getAttribute('data-working-copy') ? 'working' : 'replace';
 	}
 
-	// Strong signals only (#1473): a managed package on the same provider,
-	// repository ID and subfolder, or an eligible installed package whose
-	// Update URI names this repository. No folder-name guessing.
+	// Strong signals only (#1473, #1781): a unique managed package on the same
+	// provider, repository ID and subfolder, or a unique eligible installed
+	// package whose Update URI names this repository. Ambiguous multi-matches
+	// leave target selection to the operator; no folder-name guessing.
 	function connectLookupMatch(choices, managed, repository, subdirectory) {
 		if (!repository || !repository.provider) {
 			return null;
@@ -1628,7 +1630,7 @@
 		const folder = String(subdirectory || '')
 			.trim()
 			.replace(/^\/+|\/+$/g, '');
-		const managedMatch = (Array.isArray(managed) ? managed : []).find(
+		const managedMatches = (Array.isArray(managed) ? managed : []).filter(
 			function (entry) {
 				return (
 					repositoryId !== '' &&
@@ -1638,15 +1640,18 @@
 				);
 			}
 		);
-		if (managedMatch) {
+		if (managedMatches.length === 1) {
 			return {
 				kind: 'managed',
-				name: managedMatch.name,
-				url: managedMatch.url,
+				name: managedMatches[0].name,
+				url: managedMatches[0].url,
 			};
 		}
+		if (managedMatches.length > 1) {
+			return null;
+		}
 		const locator = String(repository.locator || '').toLowerCase();
-		const installed = (Array.isArray(choices) ? choices : []).find(
+		const installedMatches = (Array.isArray(choices) ? choices : []).filter(
 			function (choice) {
 				return (
 					locator !== '' &&
@@ -1655,8 +1660,8 @@
 				);
 			}
 		);
-		return installed
-			? { kind: 'installed', identifier: installed.identifier }
+		return installedMatches.length === 1
+			? { kind: 'installed', identifier: installedMatches[0].identifier }
 			: null;
 	}
 
@@ -1723,6 +1728,14 @@
 		let linkMarker = null;
 		let confirmedReplaceSubmitInFlight = false;
 		let dialogRuntimeFailed = false;
+		const initialAutoSelectedConnect =
+			form.getAttribute?.('data-ran-booster-auto-selected-connect') || '';
+		let autoSelectedConnect =
+			initialAutoSelectedConnect !== '' &&
+			select.value === initialAutoSelectedConnect
+				? initialAutoSelectedConnect
+				: '';
+		let autoPivoting = false;
 
 		const isReleasesSelected = function () {
 			return (
@@ -1737,8 +1750,153 @@
 		const hasReplaceDialog = function () {
 			return (
 				!dialogRuntimeFailed &&
-				typeof window.ranBoosterOpenDialog?.confirm === 'function'
+				typeof window.ranBoosterOpenDialog?.consent === 'function'
 			);
+		};
+
+		const selectedProviderLabel = function () {
+			const option =
+				providerInput?.selectedOptions?.[0] ||
+				providerInput?.options?.[providerInput.selectedIndex] ||
+				Array.from(providerInput?.children || []).find(
+					function (child) {
+						return child?.value === providerInput?.value;
+					}
+				) ||
+				null;
+			const label = (
+				option?.getAttribute?.('data-label') ||
+				option?.textContent ||
+				''
+			).trim();
+			return label || __('the Git provider', 'ran-booster');
+		};
+
+		const emitInstallSummarySync = function () {
+			if (
+				typeof form.dispatchEvent !== 'function' ||
+				typeof window.CustomEvent !== 'function'
+			) {
+				return;
+			}
+			form.dispatchEvent(
+				new window.CustomEvent('ran-booster:install-summary-sync', {
+					bubbles: true,
+				})
+			);
+		};
+
+		const applyManagedMatch = function (match) {
+			form.setAttribute?.('data-ran-booster-managed-match', '1');
+			const actionsContainer =
+				primary?.parentNode ||
+				form.querySelector?.('.ran-booster-package-install-actions') ||
+				null;
+			if (primary) {
+				primary.disabled = true;
+				primary.hidden = true;
+			}
+			if (another) {
+				another.disabled = true;
+				another.hidden = true;
+			}
+			if (actionsContainer) {
+				form.querySelectorAll?.(
+					'[data-ran-booster-managed-match-link]'
+				)?.forEach(function (existing) {
+					existing.remove();
+				});
+				const manageLink = doc.createElement('a');
+				manageLink.className =
+					'ran-wp-ui-reset-a ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-solid';
+				manageLink.setAttribute(
+					'data-ran-booster-managed-match-link',
+					''
+				);
+				manageLink.href = match.url;
+				manageLink.setAttribute('href', match.url);
+				manageLink.textContent = sprintf(
+					/* translators: %s: plugin or theme name. */
+					_x('Manage %s', 'package name', 'ran-booster'),
+					match.name
+				);
+				if (
+					primary &&
+					primary.parentNode === actionsContainer &&
+					typeof actionsContainer.insertBefore === 'function'
+				) {
+					actionsContainer.insertBefore(manageLink, primary);
+				} else {
+					actionsContainer.appendChild(manageLink);
+				}
+			}
+			emitInstallSummarySync();
+		};
+
+		const clearManagedMatch = function () {
+			const hadManaged =
+				form.getAttribute?.('data-ran-booster-managed-match') === '1' ||
+				Boolean(
+					form.querySelector?.(
+						'[data-ran-booster-managed-match-link]'
+					)
+				);
+			form.removeAttribute?.('data-ran-booster-managed-match');
+			form.querySelectorAll?.(
+				'[data-ran-booster-managed-match-link]'
+			)?.forEach(function (link) {
+				link.remove();
+			});
+			if (!hadManaged) {
+				return;
+			}
+			const option = select.selectedOptions
+				? select.selectedOptions[0]
+				: null;
+			const mode = connectMode(option);
+			const canEnable =
+				form.getAttribute?.('data-ran-booster-repository-found') ===
+					'1' &&
+				form.getAttribute?.(
+					'data-ran-booster-package-mutation-available'
+				) !== '0';
+			if (primary) {
+				primary.hidden = false;
+				primary.disabled = !canEnable;
+			}
+			if (another) {
+				another.hidden = mode !== '';
+				another.disabled = !canEnable;
+			}
+			emitInstallSummarySync();
+		};
+
+		const notifyConnectSelectChange = function () {
+			autoPivoting = true;
+			try {
+				select.dispatchEvent(new Event('change', { bubbles: true }));
+			} finally {
+				autoPivoting = false;
+			}
+		};
+
+		const clearAutoSelectedConnect = function () {
+			if (!autoSelectedConnect || select.value !== autoSelectedConnect) {
+				autoSelectedConnect = '';
+				form.removeAttribute?.(
+					'data-ran-booster-auto-selected-connect'
+				);
+				return false;
+			}
+			autoSelectedConnect = '';
+			form.removeAttribute?.('data-ran-booster-auto-selected-connect');
+			select.value = '';
+			repositoryInput?.removeAttribute?.(
+				'data-ran-booster-update-uri-locked'
+			);
+			sync(false);
+			notifyConnectSelectChange();
+			return true;
 		};
 
 		const olderBlock = function () {
@@ -1751,6 +1909,10 @@
 			return (
 				confirmReplace?.closest?.('.ran-booster-settings-field') || null
 			);
+		};
+
+		const confirmReplaceLabel = function () {
+			return confirmReplace?.closest?.('label') || null;
 		};
 
 		const readDowngradeTargetSnapshot = function () {
@@ -1821,6 +1983,92 @@
 			return Boolean(olderBlock());
 		};
 
+		// Only name a commit hash when the submission itself pins that verified SHA (older-build retry).
+		const boundBranchShortCommit = function () {
+			if (!hasActiveOlderConsent()) {
+				return '';
+			}
+			const commitInput = olderBlock()?.querySelector?.(
+				'input[name="ran_booster[connect_older_commit]"]'
+			);
+			if (!commitInput || commitInput.disabled) {
+				return '';
+			}
+			const sha = String(commitInput.value || '').trim();
+			if (/^[a-f0-9]{40}$|^[a-f0-9]{64}$/i.test(sha)) {
+				return sha.slice(0, 7);
+			}
+			return '';
+		};
+
+		const branchReplaceBodyText = function () {
+			const providerLabel = selectedProviderLabel();
+			const branchName = (branchInput?.value || '').trim();
+			const shortSha = boundBranchShortCommit();
+			const isTheme = type === 'theme';
+			if (branchName && shortSha) {
+				return isTheme
+					? sprintf(
+							/* translators: 1: Git provider label, 2: repository branch name, 3: short commit hash. */
+							__(
+								'When connecting an already installed theme, Booster downloads and replaces its files from %1$s (branch %2$s, commit %3$s). Any file changes you have made locally will be lost.',
+								'ran-booster'
+							),
+							providerLabel,
+							branchName,
+							shortSha
+						)
+					: sprintf(
+							/* translators: 1: Git provider label, 2: repository branch name, 3: short commit hash. */
+							__(
+								'When connecting an already installed plugin, Booster downloads and replaces its files from %1$s (branch %2$s, commit %3$s). Any file changes you have made locally will be lost.',
+								'ran-booster'
+							),
+							providerLabel,
+							branchName,
+							shortSha
+						);
+			}
+			if (branchName) {
+				return isTheme
+					? sprintf(
+							/* translators: 1: Git provider label, 2: repository branch name. */
+							__(
+								'When connecting an already installed theme, Booster downloads and replaces its files from %1$s (branch %2$s). Any file changes you have made locally will be lost.',
+								'ran-booster'
+							),
+							providerLabel,
+							branchName
+						)
+					: sprintf(
+							/* translators: 1: Git provider label, 2: repository branch name. */
+							__(
+								'When connecting an already installed plugin, Booster downloads and replaces its files from %1$s (branch %2$s). Any file changes you have made locally will be lost.',
+								'ran-booster'
+							),
+							providerLabel,
+							branchName
+						);
+			}
+			return isTheme
+				? sprintf(
+						/* translators: %s: Git provider label. */
+						__(
+							'When connecting an already installed theme, Booster downloads and replaces its files from %s (default branch). Any file changes you have made locally will be lost.',
+							'ran-booster'
+						),
+						providerLabel
+					)
+				: sprintf(
+						/* translators: %s: Git provider label. */
+						__(
+							'When connecting an already installed plugin, Booster downloads and replaces its files from %s (default branch). Any file changes you have made locally will be lost.',
+							'ran-booster'
+						),
+						providerLabel
+					);
+		};
+
 		const choices = function () {
 			return Array.from(select.querySelectorAll('option'))
 				.filter(function (option) {
@@ -1840,13 +2088,23 @@
 			const branchReplace = mode === 'replace' && !isReleasesSelected();
 			const olderActive = hasActiveOlderConsent();
 			const replaceField = confirmReplaceField();
+			const replaceLabel = confirmReplaceLabel();
+			const replaceHelp = form.querySelector?.(
+				'#ran-booster-connect-replace-help'
+			);
+			if (replaceHelp && branchReplace) {
+				replaceHelp.textContent = branchReplaceBodyText();
+			}
 			if (hasReplaceDialog()) {
 				const showOlderConsent = branchReplace && olderActive;
 				if (confirm) {
 					confirm.hidden = !showOlderConsent;
 				}
 				if (replaceField) {
-					replaceField.hidden = showOlderConsent;
+					replaceField.hidden = false;
+				}
+				if (replaceLabel) {
+					replaceLabel.hidden = showOlderConsent;
 				}
 				if (confirmReplace) {
 					confirmReplace.required = false;
@@ -1863,6 +2121,9 @@
 			}
 			if (replaceField) {
 				replaceField.hidden = false;
+			}
+			if (replaceLabel) {
+				replaceLabel.hidden = false;
 			}
 			if (confirmReplace) {
 				confirmReplace.required = branchReplace;
@@ -1895,14 +2156,21 @@
 			).forEach(function (node) {
 				node.remove();
 			});
+			const status = form.querySelector?.(
+				'[data-ran-booster-repository-lookup-status]'
+			);
+			if (status && status.children && status.children.length === 0) {
+				status.hidden = true;
+			}
 		};
 
-		const sync = function (fromUser) {
+		const sync = function (fromUser, options) {
+			const preserveLookupMatch = options?.preserveLookupMatch === true;
 			const option = select.selectedOptions
 				? select.selectedOptions[0]
 				: null;
 			const mode = connectMode(option);
-			if (mode !== '') {
+			if (mode !== '' && !preserveLookupMatch) {
 				clearLookupMatches();
 			}
 			const repository = option?.getAttribute('data-repository') || '';
@@ -2000,7 +2268,10 @@
 				);
 			}
 			if (another) {
-				another.hidden = mode !== '';
+				another.hidden =
+					mode !== '' ||
+					form.getAttribute?.('data-ran-booster-managed-match') ===
+						'1';
 			}
 			if (fromUser && repository !== '' && repositoryInput) {
 				repositoryInput.setAttribute(
@@ -2036,6 +2307,14 @@
 		select.addEventListener(
 			'change',
 			function () {
+				if (autoPivoting) {
+					return;
+				}
+				autoSelectedConnect = '';
+				form.removeAttribute?.(
+					'data-ran-booster-auto-selected-connect'
+				);
+				clearManagedMatch();
 				sync(true);
 			},
 			{ signal }
@@ -2098,90 +2377,106 @@
 				event.stopImmediatePropagation?.();
 				return true;
 			}
-			const name = option.textContent;
+			const name = (option.textContent || '').trim();
 			const focusTarget = primary || trigger;
-			const opened = Boolean(
-				window.ranBoosterOpenDialog?.confirm?.(
-					focusTarget || form,
-					sprintf(
-						/* translators: %s: plugin or theme name. */
-						__('Replace the files of %s?', 'ran-booster'),
-						name
-					),
-					sprintf(
-						/* translators: %s is plugin or theme. */
-						__(
-							"Booster replaces this %s's files with the branch, keeps it active or inactive as it is, and then manages it. Changes made only on this site are lost.",
-							'ran-booster'
-						),
-						type
-					),
-					function () {
-						if (
-							!form.isConnected ||
-							isReleasesSelected() ||
-							primary?.disabled ||
-							confirm?.disabled ||
-							connectMode(
-								select.selectedOptions
-									? select.selectedOptions[0]
-									: null
-							) !== 'replace'
-						) {
-							return;
+			const title =
+				type === 'theme'
+					? __('Connect installed theme', 'ran-booster')
+					: __('Connect installed plugin', 'ran-booster');
+			const subheading = sprintf(
+				/* translators: %s: plugin or theme name. */
+				__('Replace the files of %s?', 'ran-booster'),
+				name
+			);
+			const executeConfirmedSubmit = function () {
+				if (
+					!form.isConnected ||
+					isReleasesSelected() ||
+					primary?.disabled ||
+					confirm?.disabled ||
+					connectMode(
+						select.selectedOptions
+							? select.selectedOptions[0]
+							: null
+					) !== 'replace'
+				) {
+					return;
+				}
+				if (
+					typeof deps.validate === 'function' &&
+					!deps.validate(form)
+				) {
+					confirmReplace.checked = false;
+					return;
+				}
+				confirmedReplaceSubmitInFlight = true;
+				confirmReplace.checked = true;
+				let capturedSubmitEvent = null;
+				const trackSubmit = function (submitEvent) {
+					capturedSubmitEvent = submitEvent;
+				};
+				form.addEventListener('submit', trackSubmit);
+				try {
+					if (typeof form.requestSubmit === 'function') {
+						if (primary && !primary.disabled) {
+							form.requestSubmit(primary);
+						} else {
+							form.requestSubmit();
 						}
-						if (
-							typeof deps.validate === 'function' &&
-							!deps.validate(form)
-						) {
-							confirmReplace.checked = false;
-							return;
-						}
-						confirmedReplaceSubmitInFlight = true;
-						confirmReplace.checked = true;
-						let capturedSubmitEvent = null;
-						const trackSubmit = function (submitEvent) {
-							capturedSubmitEvent = submitEvent;
+					} else {
+						capturedSubmitEvent = {
+							defaultPrevented: false,
 						};
-						form.addEventListener('submit', trackSubmit);
-						try {
-							if (typeof form.requestSubmit === 'function') {
-								if (primary && !primary.disabled) {
-									form.requestSubmit(primary);
-								} else {
-									form.requestSubmit();
-								}
-							} else {
-								capturedSubmitEvent = {
-									defaultPrevented: false,
-								};
-								form.submit?.();
-							}
-						} finally {
-							form.removeEventListener?.('submit', trackSubmit);
-							confirmedReplaceSubmitInFlight = false;
-							if (
-								!capturedSubmitEvent ||
-								capturedSubmitEvent.defaultPrevented
-							) {
-								confirmReplace.checked = false;
-							}
-						}
-					},
-					function () {
+						form.submit?.();
+					}
+				} finally {
+					form.removeEventListener?.('submit', trackSubmit);
+					confirmedReplaceSubmitInFlight = false;
+					if (
+						!capturedSubmitEvent ||
+						capturedSubmitEvent.defaultPrevented
+					) {
+						confirmReplace.checked = false;
+					}
+				}
+			};
+
+			const handle = window.ranBoosterOpenDialog?.consent?.(
+				focusTarget || form,
+				{
+					form,
+					document: doc,
+					hostAttribute:
+						'data-ran-booster-connect-branch-dialog-host',
+					className: 'ran-booster-connect-branch-confirmation-dialog',
+					title,
+					description: subheading,
+					summaryText: branchReplaceBodyText(),
+					consents: [
+						{
+							attribute:
+								'data-ran-booster-connect-branch-consent',
+							value: 'replace',
+							label: __(
+								'I understand this will replace the installed files.',
+								'ran-booster'
+							),
+						},
+					],
+					cancelLabel: __('Cancel', 'ran-booster'),
+					confirmLabel: __(
+						'Replace files and connect',
+						'ran-booster'
+					),
+					confirmAttribute: 'data-ran-booster-connect-branch-confirm',
+					onConfirm: executeConfirmedSubmit,
+					onCancel() {
 						confirmReplace.checked = false;
 						focusTarget?.focus?.();
 					},
-					{
-						confirmButtonText: __(
-							'Replace files and connect',
-							'ran-booster'
-						),
-						intent: 'warning',
-					}
-				)
+				}
 			);
-			if (opened) {
+			if (handle) {
 				event.preventDefault();
 				event.stopImmediatePropagation?.();
 				return true;
@@ -2275,6 +2570,14 @@
 				if (isNonReplaceSubmitter(event.submitter)) {
 					return;
 				}
+				if (
+					form.getAttribute?.('data-ran-booster-managed-match') ===
+					'1'
+				) {
+					event.preventDefault();
+					event.stopImmediatePropagation?.();
+					return;
+				}
 				openReplaceDialog(event, event.submitter || primary);
 			},
 			{ signal }
@@ -2328,21 +2631,41 @@
 			);
 		}
 
+		const clearLookupPivotOnEdit = function () {
+			clearLookupMatches();
+			clearAutoSelectedConnect();
+			clearManagedMatch();
+		};
+		[repositoryInput, providerInput, subdirectoryInput].forEach(
+			function (control) {
+				control?.addEventListener('input', clearLookupPivotOnEdit, {
+					signal,
+				});
+				control?.addEventListener('change', clearLookupPivotOnEdit, {
+					signal,
+				});
+			}
+		);
+
 		form.addEventListener(
 			'ran-booster:repository-context-changed',
 			function (event) {
 				const detail = event.detail || {};
-				if (!detail.found || select.value !== '') {
+				const hasManualConnect =
+					select.value !== '' && select.value !== autoSelectedConnect;
+				if (!detail.found) {
+					clearLookupPivotOnEdit();
+					return;
+				}
+				if (hasManualConnect) {
 					clearLookupMatches();
+					clearManagedMatch();
 					return;
 				}
 				if (!detail.repository) {
 					return;
 				}
 				clearLookupMatches();
-				const status = form.querySelector(
-					'[data-ran-booster-repository-lookup-status]'
-				);
 				const subdirectory = form.querySelector(
 					'.ran-booster-subdirectory-input, input[name="ran_booster[subdirectory]"]'
 				);
@@ -2352,18 +2675,27 @@
 					detail.repository,
 					subdirectory ? subdirectory.value : ''
 				);
-				if (
-					!status ||
-					!match ||
-					typeof window.ranBoosterNotice?.create !== 'function'
-				) {
+				if (!match) {
+					clearManagedMatch();
+					clearAutoSelectedConnect();
 					return;
 				}
-				const notice = window.ranBoosterNotice.create('info', {
-					className: 'ran-booster-repository-lookup__match',
-				});
-				const text = doc.createElement('p');
+				const status = form.querySelector(
+					'[data-ran-booster-repository-lookup-status]'
+				);
 				if (match.kind === 'managed') {
+					clearAutoSelectedConnect();
+					applyManagedMatch(match);
+					if (
+						!status ||
+						typeof window.ranBoosterNotice?.create !== 'function'
+					) {
+						return;
+					}
+					const notice = window.ranBoosterNotice.create('info', {
+						className: 'ran-booster-repository-lookup__match',
+					});
+					const text = doc.createElement('p');
 					text.textContent =
 						__('Already managed by Booster.', 'ran-booster') + ' ';
 					const link = doc.createElement('a');
@@ -2374,33 +2706,92 @@
 						match.name
 					);
 					text.appendChild(link);
-				} else {
-					text.textContent =
-						__('Already on this site.', 'ran-booster') + ' ';
-					const button = doc.createElement('button');
-					button.type = 'button';
-					button.className = 'button-link';
-					button.textContent = __(
-						'Connect it instead',
-						'ran-booster'
-					);
-					button.addEventListener('click', function () {
-						select.value = match.identifier;
-						sync(false);
-						notice.host.remove();
-						select.focus?.();
-					});
-					text.appendChild(button);
+					notice.content.replaceChildren(text);
+					status.appendChild(notice.host);
+					status.hidden = false;
+					window.ranBoosterAnnounce?.(text.textContent, 'polite');
+					return;
 				}
+
+				clearManagedMatch();
+				autoSelectedConnect = match.identifier;
+				form.setAttribute?.(
+					'data-ran-booster-auto-selected-connect',
+					match.identifier
+				);
+				select.value = match.identifier;
+				sync(false, { preserveLookupMatch: true });
+				notifyConnectSelectChange();
+
+				const matchedOption = select.selectedOptions
+					? select.selectedOptions[0]
+					: null;
+				const matchedName = (matchedOption?.textContent || '').trim();
+				const noticeMessage = matchedName
+					? sprintf(
+							/* translators: %s: installed plugin or theme name. */
+							__(
+								'%s is already on this site. Continuing will connect the installed copy instead of installing a new one.',
+								'ran-booster'
+							),
+							matchedName
+						)
+					: __(
+							'Already on this site. Continuing will connect the installed copy instead of installing a new one.',
+							'ran-booster'
+						);
+
+				if (
+					!status ||
+					typeof window.ranBoosterNotice?.create !== 'function'
+				) {
+					window.ranBoosterAnnounce?.(noticeMessage, 'polite');
+					return;
+				}
+				const notice = window.ranBoosterNotice.create('info', {
+					className: 'ran-booster-repository-lookup__match',
+				});
+				const text = doc.createElement('p');
+				text.textContent = noticeMessage + ' ';
+				const button = doc.createElement('button');
+				button.type = 'button';
+				button.className = 'button-link';
+				button.setAttribute('data-ran-booster-connect-clear', '');
+				button.textContent = __(
+					'Choose a different package',
+					'ran-booster'
+				);
+				button.addEventListener('click', function () {
+					autoSelectedConnect = '';
+					form.removeAttribute?.(
+						'data-ran-booster-auto-selected-connect'
+					);
+					select.value = '';
+					repositoryInput?.removeAttribute?.(
+						'data-ran-booster-update-uri-locked'
+					);
+					sync(false);
+					notifyConnectSelectChange();
+					notice.host.remove();
+					select.focus?.();
+					window.ranBoosterAnnounce?.(
+						__(
+							'Connect selection cleared. You can choose a different package or continue installing.',
+							'ran-booster'
+						),
+						'polite'
+					);
+				});
+				text.appendChild(button);
 				notice.content.replaceChildren(text);
 				status.appendChild(notice.host);
 				status.hidden = false;
-				window.ranBoosterAnnounce?.(text.textContent, 'polite');
+				window.ranBoosterAnnounce?.(noticeMessage, 'polite');
 			},
 			{ signal }
 		);
 
-		sync(false);
+		sync(false, { preserveLookupMatch: Boolean(autoSelectedConnect) });
 	}
 
 	function initRepositoryPicker() {

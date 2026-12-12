@@ -391,6 +391,7 @@ final class PackageAdminController {
 		array $list_arguments,
 		\Closure $add_context_message
 	): bool|string {
+		$operation = null;
 		try {
 			if ( null === $this->operations ) {
 				throw new LogicException( 'Package operations are not configured.' );
@@ -453,7 +454,7 @@ final class PackageAdminController {
 			return $this->coded_refusal( $action, DeploymentOutcome::CODE_DEPLOYMENT_MULTISITE_UNSUPPORTED, $add_context_message );
 		} catch ( DeploymentCheckFailure $failure ) {
 			// Refused before admission with a closed code whose copy exists; nothing was recorded.
-			return $this->coded_refusal( $action, $failure->outcome_code, $add_context_message );
+			return $this->coded_refusal( $action, $failure->outcome_code, $add_context_message, $operation );
 		} catch ( Throwable $failure ) {
 
 			return $this->manual_failure( $dashboard, $add_context_message, $failure, $action );
@@ -565,7 +566,7 @@ final class PackageAdminController {
 		}
 		if ( 'failed' === $status && is_string( $result['outcome_code'] ?? null ) ) {
 			if ( 'install' === $operation->operation ) {
-				return $this->coded_refusal( $action, $result['outcome_code'], $add_context_message );
+				return $this->coded_refusal( $action, $result['outcome_code'], $add_context_message, $operation );
 			}
 
 			$this->removal_failure( $operation, $result['outcome_code'], $add_context_message );
@@ -3179,6 +3180,14 @@ final class PackageAdminController {
 		if ( true === ( $result['branch_restore_failed'] ?? false ) && is_string( $notice['message']['message'] ?? null ) ) {
 			$notice['message']['message'] .= ' ' . esc_html__( 'Booster could not restore the previous stored branch automatically. Review the package settings before retrying.', 'ran-booster' );
 		}
+		if ( 'install' === $operation->operation
+			&& DeploymentOutcome::CODE_DEPLOYMENT_DESTINATION_EXISTS === $outcome_code
+			&& is_string( $notice['message']['message'] ?? null ) ) {
+			$connect_link = $this->unmanaged_connect_link_html( $operation );
+			if ( null !== $connect_link ) {
+				$notice['message']['message'] .= ' ' . $connect_link;
+			}
+		}
 		$add_context_message( self::coded_notice( $notice['message'], $action ), $notice['context'] );
 		return false;
 	}
@@ -3247,7 +3256,7 @@ final class PackageAdminController {
 	 *
 	 * @param \Closure(WP_Error|array<string, mixed>, array<string, string>): void $add_context_message
 	 */
-	private function coded_refusal( string $action, string $code, \Closure $add_context_message ): bool {
+	private function coded_refusal( string $action, string $code, \Closure $add_context_message, ?PackageOperation $operation = null ): bool {
 		status_header( 400 );
 		if ( 'source_paused' === $code ) {
 			// The pause gate runs before any file is touched; Save and reinstall has already saved the settings, so the notice speaks of files.
@@ -3274,9 +3283,19 @@ final class PackageAdminController {
 			);
 			return false;
 		}
-		$message = 'package_already_exists' === $code
-			? __( 'That plugin or theme is already installed or managed. No package was overwritten.', 'ran-booster' )
-			: DeploymentOutcomeMessage::for_code_html( $code, link_activity: true );
+		if ( 'package_already_exists' === $code ) {
+			$base_message = __( 'That plugin or theme is already installed or managed. No package was overwritten.', 'ran-booster' );
+			$connect_link = null !== $operation ? $this->unmanaged_connect_link_html( $operation ) : null;
+			$message      = null !== $connect_link ? esc_html( $base_message ) . ' ' . $connect_link : $base_message;
+		} else {
+			$message = DeploymentOutcomeMessage::for_code_html( $code, link_activity: true );
+			if ( DeploymentOutcome::CODE_DEPLOYMENT_DESTINATION_EXISTS === $code && null !== $operation ) {
+				$connect_link = $this->unmanaged_connect_link_html( $operation );
+				if ( null !== $connect_link ) {
+					$message .= ' ' . $connect_link;
+				}
+			}
+		}
 		$add_context_message(
 			new WP_Error( 'ran_booster_refused_' . $code, $message, self::failure_feedback( $action ) ),
 			array(
@@ -3286,6 +3305,167 @@ final class PackageAdminController {
 			)
 		);
 		return false;
+	}
+
+	/**
+	 * Build an escaped "Connect <Package Name> instead" link when a direct install hits an unmanaged eligible package (#1781).
+	 */
+	private function unmanaged_connect_link_html( PackageOperation $operation ): ?string {
+		$connect_target = $this->unmanaged_connect_target( $operation );
+		if ( null === $connect_target ) {
+			return null;
+		}
+		$link_label = sprintf(
+			/* translators: %s: installed plugin or theme name. */
+			__( 'Connect %s instead', 'ran-booster' ),
+			$connect_target['name']
+		);
+
+		return '<a href="' . esc_url( $connect_target['url'] ) . '">' . esc_html( $link_label ) . '</a>';
+	}
+
+	/**
+	 * Resolve an actionable Connect link when a direct install refusal hits an unmanaged, eligible package at the target slug (#1781).
+	 *
+	 * @return array{name: string, url: string}|null
+	 */
+	private function unmanaged_connect_target( PackageOperation $operation ): ?array {
+		$slug = $operation->package_slug;
+		if ( 'install' !== $operation->operation || null === $slug || '' === $slug ) {
+			return null;
+		}
+		$type = $operation->package_type;
+		if ( ! current_user_can( 'manage_options' )
+			|| ! current_user_can( 'theme' === $type ? 'install_themes' : 'install_plugins' )
+			|| PackageMutationGuard::is_booster_folder( $type, $slug ) ) {
+			return null;
+		}
+		$repository = 'plugin' === $type ? $this->plugins : $this->themes;
+		if ( null === $repository ) {
+			return null;
+		}
+		try {
+			if ( $repository->has_managed_folder( $slug ) ) {
+				return null;
+			}
+		} catch ( Throwable ) {
+			return null;
+		}
+
+		$installed = $this->installed_headers_for_slug( $type, $slug );
+		if ( null === $installed || ! PackageConnectionEligibility::is_supported_identifier( $type, $installed['identifier'] ) ) {
+			return null;
+		}
+		$connection = $this->connection(
+			$type,
+			$installed['identifier'],
+			array(
+				'update_uri'   => $installed['update_uri'],
+				'version'      => $installed['version'],
+				'working_copy' => false,
+			)
+		);
+		if ( null === $connection ) {
+			return null;
+		}
+		if ( '' !== $connection['repository']
+			&& null !== $operation->provider_code
+			&& null !== $operation->repository
+			&& ( $connection['provider'] !== $operation->provider_code
+				|| 0 !== strcasecmp( $connection['repository'], $operation->repository ) ) ) {
+			return null;
+		}
+
+		$admin_url = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+		$url       = $admin_url . '?page=ran-booster-' . ( 'theme' === $type ? 'themes' : 'plugins' ) . '-create&connect=' . rawurlencode( $installed['identifier'] );
+		if ( null !== $operation->provider_code && '' !== $operation->provider_code ) {
+			$url .= '&provider=' . rawurlencode( $operation->provider_code );
+		}
+		if ( null !== $operation->repository && '' !== $operation->repository ) {
+			$url .= '&repository=' . rawurlencode( $operation->repository );
+		}
+		if ( null !== $operation->subdirectory && '' !== $operation->subdirectory ) {
+			$url .= '&subdirectory=' . rawurlencode( $operation->subdirectory );
+		}
+
+		return array(
+			'name' => $installed['name'],
+			'url'  => $url,
+		);
+	}
+
+	/**
+	 * Read unambiguous installed headers at `$slug` for Connect link eligibility.
+	 *
+	 * @return array{identifier: string, name: string, update_uri: string, version: ?string}|null
+	 */
+	private function installed_headers_for_slug( string $type, string $slug ): ?array {
+		if ( 'plugin' === $type ) {
+			if ( ! function_exists( 'get_plugins' ) && ! function_exists( __NAMESPACE__ . '\\get_plugins' ) && defined( 'ABSPATH' ) && is_readable( ABSPATH . 'wp-admin/includes/plugin.php' ) ) {
+				include_once ABSPATH . 'wp-admin/includes/plugin.php';
+			}
+			if ( ! function_exists( 'get_plugins' ) && ! function_exists( __NAMESPACE__ . '\\get_plugins' ) ) {
+				return null;
+			}
+			$matches = array();
+			foreach ( get_plugins() as $plugin_file => $headers ) {
+				if ( is_string( $plugin_file )
+					&& str_contains( $plugin_file, '/' )
+					&& is_array( $headers )
+					&& PackageDirectory::names_collide( PackageDirectory::installed_slug( 'plugin', $plugin_file ), $slug ) ) {
+					$matches[ $plugin_file ] = $headers;
+				}
+			}
+			if ( 1 !== count( $matches ) ) {
+				return null;
+			}
+			$identifier = (string) array_key_first( $matches );
+			$headers    = $matches[ $identifier ];
+
+			return array(
+				'identifier' => $identifier,
+				'name'       => is_string( $headers['Name'] ?? null ) && '' !== trim( $headers['Name'] ) ? trim( $headers['Name'] ) : $slug,
+				'update_uri' => is_string( $headers['UpdateURI'] ?? null ) ? $headers['UpdateURI'] : '',
+				'version'    => is_string( $headers['Version'] ?? null ) ? $headers['Version'] : null,
+			);
+		}
+
+		$matches = array();
+		if ( function_exists( 'wp_get_themes' ) || function_exists( __NAMESPACE__ . '\\wp_get_themes' ) ) {
+			foreach ( wp_get_themes() as $stylesheet => $candidate ) {
+				if ( is_string( $stylesheet )
+					&& '' !== $stylesheet
+					&& PackageDirectory::names_collide( $stylesheet, $slug )
+					&& $candidate->exists()
+					&& false === $candidate->errors() ) {
+					$matches[ $stylesheet ] = $candidate;
+				}
+			}
+			if ( count( $matches ) > 1 ) {
+				return null;
+			}
+		}
+		if ( array() === $matches && ( function_exists( 'wp_get_theme' ) || function_exists( __NAMESPACE__ . '\\wp_get_theme' ) ) ) {
+			$candidate = wp_get_theme( $slug );
+			if ( $candidate->exists() && false === $candidate->errors() ) {
+				$matches[ $slug ] = $candidate;
+			}
+		}
+		if ( 1 !== count( $matches ) ) {
+			return null;
+		}
+		$identifier = (string) array_key_first( $matches );
+		$theme      = $matches[ $identifier ];
+		$raw_name   = $theme->get( 'Name' );
+		$raw_uri    = $theme->get( 'UpdateURI' );
+		$raw_ver    = $theme->get( 'Version' );
+
+		return array(
+			'identifier' => $identifier,
+			'name'       => is_string( $raw_name ) && '' !== trim( $raw_name ) ? trim( $raw_name ) : $identifier,
+			'update_uri' => is_string( $raw_uri ) ? $raw_uri : '',
+			'version'    => is_string( $raw_ver ) ? $raw_ver : null,
+		);
 	}
 
 	/** @param \Closure(WP_Error|array<string, mixed>, array<string, string>): void $add_context_message */

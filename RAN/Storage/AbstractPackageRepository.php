@@ -455,6 +455,18 @@ abstract class AbstractPackageRepository {
 	}
 
 	/**
+	 * Whether any persisted management row owns or collides with `$slug`'s folder.
+	 *
+	 * Matches deployment admission's folder-ownership check without filtering out
+	 * rows whose installed main file is missing or renamed.
+	 *
+	 * @phpstan-impure
+	 */
+	public function has_managed_folder( string $slug ): bool {
+		return $this->has_colliding_managed_row( $slug, $this->package_rows() );
+	}
+
+	/**
 	 * Atomically fence every stale package command before destructive removal.
 	 */
 	protected function disable_package_for_removal( Package $package ): PackageMutationResult {

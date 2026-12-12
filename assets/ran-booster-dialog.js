@@ -17,6 +17,11 @@
 	// section is still a tab list with one selected tab. Optional banner,
 	// aside and footer nodes fill a banner header behind the title, a column
 	// beside the body and a Dialog footer.
+	//
+	// ranBoosterOpenDialog.confirm opens a two-button AlertDialog;
+	// ranBoosterOpenDialog.consent builds a checkbox-gated confirmation
+	// dialog inside a hidden host outside the triggering form so Branch and
+	// Release Connect confirmations share one modal contract.
 
 	const parts = [
 		'Root',
@@ -700,6 +705,154 @@
 		return handle;
 	}
 
+	function openConsentDialog(trigger, options = {}) {
+		const opener =
+			typeof window.ranBoosterOpenDialog === 'function'
+				? window.ranBoosterOpenDialog
+				: openDialog;
+		const form = options.form || trigger?.form || null;
+		const doc =
+			options.document ||
+			form?.ownerDocument ||
+			trigger?.ownerDocument ||
+			(typeof document !== 'undefined' ? document : null);
+		if (typeof opener !== 'function' || !doc) {
+			return null;
+		}
+		const dialogContainer = form?.parentNode || doc.body || form;
+		const hostAttribute =
+			options.hostAttribute || 'data-ran-booster-consent-dialog-host';
+		let dialogHost = dialogContainer?.querySelector?.(`[${hostAttribute}]`);
+		if (!dialogHost && dialogContainer?.appendChild) {
+			dialogHost = doc.createElement('div');
+			dialogHost.hidden = true;
+			dialogHost.setAttribute(hostAttribute, '');
+			dialogContainer.appendChild(dialogHost);
+		}
+
+		const body = doc.createElement('div');
+		body.className =
+			options.bodyClassName || 'ran-booster-connect-release-dialog';
+		if (options.summaryText) {
+			const summary = doc.createElement('p');
+			summary.textContent = options.summaryText;
+			body.appendChild(summary);
+		}
+		(Array.isArray(options.extraNodes) ? options.extraNodes : []).forEach(
+			function (node) {
+				if (node) {
+					body.appendChild(node);
+				}
+			}
+		);
+
+		const checkboxes = (
+			Array.isArray(options.consents) ? options.consents : []
+		).map(function (consent) {
+			const consentLabel = doc.createElement('label');
+			consentLabel.className = 'ran-booster-switch-confirmation__consent';
+			const checkbox = doc.createElement('input');
+			checkbox.type = 'checkbox';
+			checkbox.required = true;
+			if (consent.attribute) {
+				checkbox.setAttribute(consent.attribute, consent.value ?? '');
+			}
+			const consentText = doc.createElement('span');
+			consentText.textContent = consent.label;
+			consentLabel.appendChild(checkbox);
+			consentLabel.appendChild(consentText);
+			body.appendChild(consentLabel);
+			return checkbox;
+		});
+
+		const footer = doc.createElement('div');
+		footer.className = 'ran-booster-switch-dialog__actions';
+		const cancelButton = doc.createElement('button');
+		cancelButton.type = 'button';
+		cancelButton.className =
+			'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-neutral is-outline';
+		cancelButton.textContent = options.cancelLabel || 'Cancel';
+
+		const confirmButton = doc.createElement('button');
+		confirmButton.type = 'button';
+		confirmButton.className =
+			'ran-wp-ui-reset-button ran-wp-ui-box-sizing ran-wp-ui-outset-ring--focus-except-active ran-wp-ui-button is-brand is-solid';
+		confirmButton.disabled = checkboxes.length > 0;
+		confirmButton.setAttribute(
+			'aria-disabled',
+			checkboxes.length > 0 ? 'true' : 'false'
+		);
+		if (options.confirmAttribute) {
+			confirmButton.setAttribute(options.confirmAttribute, '');
+		}
+		confirmButton.textContent = options.confirmLabel || 'Confirm';
+
+		const allChecked = function () {
+			return checkboxes.every(function (box) {
+				return box.checked === true;
+			});
+		};
+		const syncConfirmReady = function () {
+			const ready = allChecked();
+			confirmButton.disabled = !ready;
+			confirmButton.setAttribute(
+				'aria-disabled',
+				ready ? 'false' : 'true'
+			);
+		};
+		checkboxes.forEach(function (checkbox) {
+			checkbox.addEventListener('change', syncConfirmReady);
+		});
+
+		let handle = null;
+		let confirmed = false;
+		let cancelled = false;
+		const notifyCancel = function () {
+			if (cancelled || confirmed) {
+				return;
+			}
+			cancelled = true;
+			options.onCancel?.();
+		};
+		cancelButton.addEventListener('click', function () {
+			handle?.close?.();
+			notifyCancel();
+		});
+		confirmButton.addEventListener('click', function () {
+			if (confirmed || !allChecked()) {
+				return;
+			}
+			confirmed = true;
+			handle?.close?.();
+			options.onConfirm?.();
+		});
+
+		footer.appendChild(cancelButton);
+		footer.appendChild(confirmButton);
+		dialogHost?.replaceChildren?.(body, footer);
+		const dialogOptions = {
+			title: options.title,
+			size: options.size || 'medium',
+			footer,
+			className: options.className,
+			disablePointerDismissal: true,
+			onClose() {
+				dialogHost?.replaceChildren?.();
+				notifyCancel();
+			},
+		};
+		if (options.description) {
+			dialogOptions.description = options.description;
+		}
+		handle = opener(trigger || form, body, dialogOptions);
+		if (handle) {
+			return handle;
+		}
+		dialogHost?.replaceChildren?.();
+		return null;
+	}
+
 	openDialog.confirm = confirmAction;
+	openDialog.consent = openConsentDialog;
 	window.ranBoosterOpenDialog = openDialog;
 })();

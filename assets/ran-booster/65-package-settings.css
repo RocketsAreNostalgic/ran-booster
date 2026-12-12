@@ -271,6 +271,7 @@
 }
 
 .ran-booster-source-choice:not(.ran-booster-source-choice--navigation) {
+	position: relative;
 	display: grid;
 	grid-template-columns: 22px minmax(0, 1fr);
 	align-items: start;
@@ -287,6 +288,28 @@
 	text-decoration: none;
 }
 
+/* Stretched card trigger keeps the button accessible name on the short heading only (WCAG 2.5.3). */
+.ran-booster-source-choice__trigger {
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: start;
+	cursor: inherit;
+}
+
+.ran-booster-source-choice__trigger::after {
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	content: "";
+}
+
+.ran-booster-source-choice__trigger:focus-visible {
+	outline: 2px solid transparent;
+}
+
 .ran-booster-source-choice.is-disabled {
 	background: var(--ran-booster-surface-subtle);
 	color: var(--ran-booster-text-subtle);
@@ -294,7 +317,8 @@
 	opacity: 1;
 }
 
-.ran-booster-source-choice.is-disabled:hover {
+.ran-booster-source-choice.is-disabled:hover,
+.ran-booster-source-choice.is-disabled:focus-within {
 	border-color: var(--ran-booster-strong-divider);
 	background: var(--ran-booster-surface-subtle);
 }
@@ -327,9 +351,19 @@
 }
 
 .ran-booster-source-choice:not(.ran-booster-source-choice--navigation):focus,
+.ran-booster-source-choice:not(
+		.ran-booster-source-choice--navigation
+	):focus-within,
 .ran-booster-source-choice:not(.ran-booster-source-choice--navigation):hover {
 	background: var(--ran-booster-surface-info);
 	color: var(--ran-booster-text-muted);
+}
+
+.ran-booster-source-choice:not(.ran-booster-source-choice--navigation):has(
+		.ran-booster-source-choice__trigger:focus-visible
+	) {
+	outline: 2px solid var(--ran-booster-link);
+	outline-offset: 2px;
 }
 
 .ran-booster-source-choice:not(
@@ -507,6 +541,11 @@
 	color: var(--ran-booster-text);
 }
 
+/* Keep [hidden] authoritative when JS hides an inline checkbox label while preserving its description text. */
+.ran-booster-admin .ran-booster-settings-field > label[hidden] {
+	display: none;
+}
+
 .ran-booster-admin .ran-booster-settings-field :is(input[type="text"], select) {
 	inline-size: 100%;
 	max-inline-size: none;
@@ -532,6 +571,15 @@
 	.description {
 	margin-inline-start: var(--ran-booster-space-24);
 	font-size: var(--ran-booster-font-size-md);
+}
+
+/* Drop checkbox-alignment indent when the inline replace checkbox is hidden during enhanced older-build retry. */
+.ran-booster-admin
+	.ran-booster-package-link-choice
+	.ran-booster-settings-field
+	label[hidden]
+	+ .description {
+	margin-inline-start: 0;
 }
 
 /* The two help sentences read as one statement, so they sit without a gap. */

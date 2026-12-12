@@ -1821,41 +1821,84 @@ final class PortabilityControllerTest extends TestCase {
 			self::assertSame( 'Blueprint reviewed.', $initial['portability_native_preview_message'] ?? null );
 			self::assertSame( array( 0 => '' ), $initial['portability_native_review_lookups'] ?? null );
 			self::assertStringContainsString( '<label class="ran-booster-portability__toolbar-select" hidden>', (string) ( $initial['portability_native_review_html'] ?? '' ) );
-			$initial_rows  = is_array( $initial['portability_native_review_rows'] ?? null ) ? $initial['portability_native_review_rows'] : array();
-			$initial_nonce = $initial_rows[0]['review_nonce'] ?? '';
+			self::assertSame( 1, preg_match( '/name="lookup_decisions\[0\]\[review_nonce\]" value="([^"]+)"/', (string) ( $initial['portability_native_review_html'] ?? '' ), $initial_lookup_nonce_match ) );
+			$initial_lookup_nonce = $initial_lookup_nonce_match[1] ?? '';
+			$initial_rows         = is_array( $initial['portability_native_review_rows'] ?? null ) ? $initial['portability_native_review_rows'] : array();
+			$initial_nonce        = $initial_rows[0]['review_nonce'] ?? '';
 			self::assertIsString( $initial_nonce );
 			self::assertSame( 'adopt', $initial_rows[0]['action'] ?? null );
 			self::assertSame( 'managed', $initial_rows[1]['action'] ?? null );
 			self::assertArrayNotHasKey( 'credential_recovery', $initial_rows[1] ?? array() );
 
-			// 2. Native Update review via preview_nonce: choose "Import this credential" (with enabled select submitting empty target_id) + public lookup target.
+			// 2. Native Update review via preview_nonce: choose "Import this credential" (with enabled select submitting empty target_id) + public lookup target, and uncheck Row 0.
 			$_POST   = array(
-				'action'               => PortabilityController::PREVIEW_ACTION,
-				'preview_nonce'        => 'preview-nonce',
-				'nonce'                => 'apply-nonce',
-				'password'             => $password,
-				'credential_decisions' => array(
+				'action'                  => PortabilityController::PREVIEW_ACTION,
+				'preview_nonce'           => 'preview-nonce',
+				'nonce'                   => 'apply-nonce',
+				'password'                => $password,
+				'selected_rows_submitted' => '1',
+				'selected_rows'           => array( '1' ),
+				'credential_decisions'    => array(
 					0 => array(
 						'action'    => 'import',
 						'target_id' => '',
 					),
 				),
-				'lookup_decisions'     => array(
+				'lookup_decisions'        => array(
 					0 => array(
-						'action'    => 'target',
-						'target_id' => 'saved-profile',
-						'expected'  => '',
+						'action'       => 'target',
+						'target_id'    => 'saved-profile',
+						'expected'     => '',
+						'review_nonce' => $initial_lookup_nonce,
 					),
 				),
 			);
 			$updated = $controller->handle_native_request();
 			self::assertSame( 'Blueprint reviewed.', $updated['portability_native_preview_message'] ?? null );
 			$updated_rows = is_array( $updated['portability_native_review_rows'] ?? null ) ? $updated['portability_native_review_rows'] : array();
+			$updated_html = (string) ( $updated['portability_native_review_html'] ?? '' );
 			self::assertNotSame( $initial_nonce, $updated_rows[0]['review_nonce'] ?? '' );
 			self::assertTrue( (bool) ( $updated_rows[1]['credential_recovery'] ?? false ) );
 			self::assertIsString( $updated_rows[1]['review_nonce'] ?? null );
-			self::assertStringContainsString( 'name="lookup_decisions[0][action]" value="target" data-portability-lookup-action checked', (string) ( $updated['portability_native_review_html'] ?? '' ) );
-			self::assertStringContainsString( 'value="saved-profile" selected', (string) ( $updated['portability_native_review_html'] ?? '' ) );
+			self::assertSame( 1, preg_match( '/name="lookup_decisions\[0\]\[review_nonce\]" value="([^"]+)"/', $updated_html, $updated_lookup_nonce_match ) );
+			$updated_lookup_nonce = $updated_lookup_nonce_match[1] ?? '';
+			self::assertNotSame( '', $updated_lookup_nonce );
+			self::assertNotSame( $initial_lookup_nonce, $updated_lookup_nonce );
+			self::assertStringContainsString( 'name="lookup_decisions[0][action]" value="target" data-portability-lookup-action checked', $updated_html );
+			self::assertStringContainsString( 'value="saved-profile" selected', $updated_html );
+			// Submitted selected_rows[]=1 is preserved: Row 0 unchecked, Row 1 checked.
+			self::assertStringContainsString( 'name="selected_rows[]" data-portability-select value="0">', $updated_html );
+			self::assertStringContainsString( 'name="selected_rows[]" data-portability-select value="1" checked', $updated_html );
+			self::assertStringContainsString( '<span data-portability-selected-count>1 selected</span>', $updated_html );
+
+			// 2b. Native Update review with selected_rows_submitted=1 and NO selected_rows[] keeps all actionable rows unchecked.
+			$_POST             = array(
+				'action'                  => PortabilityController::PREVIEW_ACTION,
+				'preview_nonce'           => 'preview-nonce',
+				'nonce'                   => 'apply-nonce',
+				'password'                => $password,
+				'selected_rows_submitted' => '1',
+				'credential_decisions'    => array(
+					0 => array(
+						'action'    => 'import',
+						'target_id' => '',
+					),
+				),
+				'lookup_decisions'        => array(
+					0 => array(
+						'action'       => 'target',
+						'target_id'    => 'saved-profile',
+						'expected'     => '',
+						'review_nonce' => $updated_lookup_nonce,
+					),
+				),
+			);
+			$all_unchecked     = $controller->handle_native_request();
+			$all_unchecked_htm = (string) ( $all_unchecked['portability_native_review_html'] ?? '' );
+			self::assertSame( 'Blueprint reviewed.', $all_unchecked['portability_native_preview_message'] ?? null );
+			self::assertStringContainsString( 'name="selected_rows[]" data-portability-select value="0">', $all_unchecked_htm );
+			self::assertStringContainsString( 'name="selected_rows[]" data-portability-select value="1">', $all_unchecked_htm );
+			self::assertStringContainsString( '<span data-portability-selected-count>0 selected</span>', $all_unchecked_htm );
 
 			// 3. Native Update review also accepts "Use a saved credential" submitted directly from the enabled <select>.
 			$_POST            = array(
@@ -1898,6 +1941,93 @@ final class PortabilityControllerTest extends TestCase {
 			$stale_resp = $controller->handle_native_request();
 			self::assertSame( 'skipped', $stale_resp['portability_native_apply_results'][0]['status'] ?? null );
 
+			// 4b. Native Apply refuses switched Blueprint ZIP for BOTH package rows AND public lookup with zero credential writes.
+			$replacement_credential = new BlueprintCredential(
+				'gh',
+				'Replacement PAT',
+				'classic',
+				array( 'owner' => '' ),
+				'ghp_' . str_repeat( 'z', 36 ),
+				array(
+					array(
+						'type'       => 'plugin',
+						'identifier' => 'zeta/zeta.php',
+					),
+				),
+				true
+			);
+			$replacement_file       = $this->blueprint_archive( new PackageBlueprint( array( $public_package, $managed_package ), array( $replacement_credential ) ), $password );
+			$this->set_uploaded_blueprint( $replacement_file );
+			try {
+				$_POST         = array(
+					'action'               => PortabilityController::APPLY_ACTION,
+					'nonce'                => 'apply-nonce',
+					'password'             => $password,
+					'selected_rows'        => array( '1' ),
+					'row_actions'          => array(
+						0 => 'adopt',
+						1 => 'managed',
+					),
+					'row_review_nonces'    => array(
+						0 => $updated_rows[0]['review_nonce'],
+						1 => $updated_rows[1]['review_nonce'],
+					),
+					'credential_decisions' => array(
+						0 => array(
+							'action'    => 'import',
+							'target_id' => '',
+						),
+					),
+					'lookup_decisions'     => array(
+						0 => array(
+							'action'       => 'target',
+							'target_id'    => 'saved-profile',
+							'expected'     => '',
+							'review_nonce' => $updated_lookup_nonce,
+						),
+					),
+				);
+				$switched_resp = $controller->handle_native_request();
+				$switched_rows = is_array( $switched_resp['portability_native_apply_results'] ?? null ) ? $switched_resp['portability_native_apply_results'] : array();
+				self::assertCount( 2, $switched_rows );
+				self::assertSame( 'skipped', $switched_rows[0]['status'] ?? null );
+				self::assertSame( 'skipped', $switched_rows[1]['status'] ?? null );
+				self::assertSame( 0, $secrets->import_calls );
+				self::assertNull( $lookups->get( 'gh' ) );
+			} finally {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test temporary archive is outside WordPress media handling.
+				unlink( $replacement_file );
+				$this->set_uploaded_blueprint( $file );
+			}
+
+			// 4c. Native Apply also refuses a lookup choice tampered after review or missing review_nonce with zero writes.
+			foreach ( array(
+				array(
+					'action'       => 'import',
+					'target_id'    => '',
+					'expected'     => '',
+					'review_nonce' => $updated_lookup_nonce,
+				),
+				array(
+					'action'    => 'target',
+					'target_id' => 'saved-profile',
+					'expected'  => '',
+				),
+			) as $tampered_lookup ) {
+				$_POST            = array(
+					'action'           => PortabilityController::APPLY_ACTION,
+					'nonce'            => 'apply-nonce',
+					'password'         => $password,
+					'lookup_decisions' => array( 0 => $tampered_lookup ),
+				);
+				$tampered_choice  = $controller->handle_native_request();
+				$tampered_results = is_array( $tampered_choice['portability_native_apply_results'] ?? null ) ? $tampered_choice['portability_native_apply_results'] : array();
+				self::assertCount( 1, $tampered_results );
+				self::assertSame( 'skipped', $tampered_results[0]['status'] ?? null );
+				self::assertSame( 0, $secrets->import_calls );
+				self::assertNull( $lookups->get( 'gh' ) );
+			}
+
 			// 5. Native Apply with Step 2 fresh nonces, selecting ONLY Row 1 (Row 0 unchecked) + public lookup target.
 			$_POST   = array(
 				'action'               => PortabilityController::APPLY_ACTION,
@@ -1920,9 +2050,10 @@ final class PortabilityControllerTest extends TestCase {
 				),
 				'lookup_decisions'     => array(
 					0 => array(
-						'action'    => 'target',
-						'target_id' => 'saved-profile',
-						'expected'  => '',
+						'action'       => 'target',
+						'target_id'    => 'saved-profile',
+						'expected'     => '',
+						'review_nonce' => $updated_lookup_nonce,
 					),
 				),
 			);

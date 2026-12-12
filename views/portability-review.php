@@ -5,6 +5,7 @@
  *
  * @var list<array<string, mixed>> $portability_review_rows
  * @var list<array<string, mixed>> $portability_credential_rows
+ * @var list<int>|null             $portability_selected_rows
  */
 
 defined( 'WPINC' ) || die;
@@ -82,17 +83,25 @@ $portability_review_rows          = is_array( $portability_review_rows ?? null )
 $portability_credential_rows      = is_array( $portability_credential_rows ?? null )
 	? array_values( array_filter( $portability_credential_rows, 'is_array' ) )
 	: array();
-$has_actionable_rows              = array() !== array_filter(
+$portability_actionable_rows      = array_filter(
 	$portability_review_rows,
 	static fn( array $row ): bool => in_array( $row['action'], array( 'install', 'adopt' ), true ) || true === ( $row['credential_recovery'] ?? false )
 );
+$has_actionable_rows              = array() !== $portability_actionable_rows;
 $portability_review_count         = count( $portability_review_rows );
+$portability_selected_rows        = is_array( $portability_selected_rows ?? null )
+	? array_values( array_filter( $portability_selected_rows, 'is_int' ) )
+	: null;
+$portability_row_is_selected      = static fn( int $row_index, array $row ): bool => ( in_array( $row['action'], array( 'install', 'adopt' ), true ) || true === ( $row['credential_recovery'] ?? false ) )
+	&& ( null === $portability_selected_rows || in_array( $row_index, $portability_selected_rows, true ) );
 $portability_review_selected      = count(
 	array_filter(
 		$portability_review_rows,
-		static fn( array $row ): bool => in_array( $row['action'], array( 'install', 'adopt' ), true ) || true === ( $row['credential_recovery'] ?? false )
+		static fn( array $row, int $row_index ): bool => $portability_row_is_selected( $row_index, $row ),
+		ARRAY_FILTER_USE_BOTH
 	)
 );
+$all_actionable_selected          = $has_actionable_rows && count( $portability_actionable_rows ) === $portability_review_selected;
 $has_credential_decisions         = array() !== array_filter(
 	$portability_credential_rows,
 	static fn( array $credential ): bool => (bool) ( $credential['decision_required'] ?? true )
@@ -315,6 +324,10 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 					<span class="description"><?php esc_html_e( 'Public repository lookup is unavailable for this Git provider on this site.', 'ran-booster' ); ?></span>
 				</div>
 			<?php else : ?>
+				<?php $lookup_review_nonce = is_string( $lookup['review_nonce'] ?? null ) ? $lookup['review_nonce'] : ''; ?>
+				<?php if ( '' !== $lookup_review_nonce ) : ?>
+					<input type="hidden" name="lookup_decisions[<?php echo esc_attr( (string) $ordinal ); ?>][review_nonce]" value="<?php echo esc_attr( $lookup_review_nonce ); ?>">
+				<?php endif; ?>
 				<div class="ran-booster-portability__credential-actions">
 					<?php foreach ( $lookup_actions as $lookup_action => $lookup_label ) : ?>
 					<div class="ran-booster-portability__credential-action<?php echo 'target' === $lookup_action ? ' ran-booster-portability__credential-action--target' : ''; ?>">
@@ -365,7 +378,7 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 			<span aria-hidden="true">&middot;</span>
 			<span data-portability-selected-count><?php echo esc_html( sprintf( /* translators: %d: number of selected items. */ __( '%d selected', 'ran-booster' ), $portability_review_selected ) ); ?></span>
 		</p>
-		<label class="ran-booster-portability__toolbar-select" hidden><input type="checkbox" data-portability-select-all aria-label="<?php esc_attr_e( 'Select all actionable changes', 'ran-booster' ); ?>"<?php checked( $has_actionable_rows ); ?><?php disabled( ! $has_actionable_rows ); ?>> <?php esc_html_e( 'Select all actionable changes', 'ran-booster' ); ?></label>
+		<label class="ran-booster-portability__toolbar-select" hidden><input type="checkbox" data-portability-select-all aria-label="<?php esc_attr_e( 'Select all actionable changes', 'ran-booster' ); ?>"<?php checked( $all_actionable_selected ); ?><?php disabled( ! $has_actionable_rows ); ?>> <?php esc_html_e( 'Select all actionable changes', 'ran-booster' ); ?></label>
 	</div>
 	<div class="ran-booster-data-table-wrap" role="region" aria-label="<?php esc_attr_e( 'Package list', 'ran-booster' ); ?>" tabindex="0">
 	<table class="ran-booster-data-table ran-booster-portability__table ran-booster-portability__review-table">
@@ -503,9 +516,9 @@ $portability_lookup_oob = implode( ',', array_map( static fn( array $lookup ): s
 					</td>
 					<td data-label="<?php esc_attr_e( 'Apply plan', 'ran-booster' ); ?>">
 					<?php if ( true === ( $row['credential_recovery'] ?? false ) ) : ?>
-						<label class="ran-booster-portability__apply-choice"><input type="checkbox" name="selected_rows[]" data-portability-select value="<?php echo esc_attr( (string) $row_index ); ?>" checked> <?php esc_html_e( 'Import credential only', 'ran-booster' ); ?></label>
+						<label class="ran-booster-portability__apply-choice"><input type="checkbox" name="selected_rows[]" data-portability-select value="<?php echo esc_attr( (string) $row_index ); ?>"<?php checked( $portability_row_is_selected( $row_index, $row ) ); ?>> <?php esc_html_e( 'Import credential only', 'ran-booster' ); ?></label>
 					<?php elseif ( in_array( $review_action, array( 'install', 'adopt' ), true ) ) : ?>
-						<label class="ran-booster-portability__apply-choice"><input type="checkbox" name="selected_rows[]" data-portability-select value="<?php echo esc_attr( (string) $row_index ); ?>" checked> <?php echo esc_html( $portability_action_labels[ $review_action ][1] ); ?></label>
+						<label class="ran-booster-portability__apply-choice"><input type="checkbox" name="selected_rows[]" data-portability-select value="<?php echo esc_attr( (string) $row_index ); ?>"<?php checked( $portability_row_is_selected( $row_index, $row ) ); ?>> <?php echo esc_html( $portability_action_labels[ $review_action ][1] ); ?></label>
 					<?php else : ?>
 						<?php echo esc_html( $portability_action_labels[ $review_action ][1] ); ?>
 					<?php endif; ?>

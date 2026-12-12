@@ -900,6 +900,7 @@ final class PortabilityViewTest extends TestCase {
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form and @method="post" and @enctype="multipart/form-data" and contains(@action, "page=ran-booster-transporter#ran-booster-portability-import")])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//input[@type="hidden" and @name="preview_nonce" and string-length(@value) > 0])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//input[@type="hidden" and @name="nonce" and string-length(@value) > 0])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//input[@type="hidden" and @name="selected_rows_submitted" and @value="1"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//button[@type="submit" and @name="action" and @value="ran_booster_preview_blueprint" and @data-portability-native-preview-submit])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//button[@type="submit" and @name="action" and @value="ran_booster_apply_blueprint" and @data-portability-native-apply-submit and not(@disabled)])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//label[contains(@class,"ran-booster-portability__toolbar-select") and @hidden]//input[@data-portability-select-all])' ) );
@@ -972,6 +973,7 @@ final class PortabilityViewTest extends TestCase {
 				'current_label'     => 'Current lookup',
 				'action'            => 'target',
 				'target_id'         => 'saved-profile',
+				'review_nonce'      => 'nonce-lookup-0',
 				'target_choices'    => array(
 					array(
 						'id'     => 'saved-profile',
@@ -1028,12 +1030,52 @@ final class PortabilityViewTest extends TestCase {
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//input[@name="lookup_decisions[0][action]" and @value="target" and @checked])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//select[@name="lookup_decisions[0][target_id]" and not(@disabled)]/option[@value="saved-profile" and @selected])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//input[@type="hidden" and @name="lookup_decisions[0][expected]" and @value="current-lookup"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-portability-native-apply-form]//input[@type="hidden" and @name="lookup_decisions[0][review_nonce]" and @value="nonce-lookup-0"])' ) );
 
 		// Non-error statuses (credential_available, lookup_set) render as success notices, changed as warning, failed as error alert.
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@data-portability-apply-results]//div[@data-ran-booster-ui-notice-intent="success" and @role="status" and contains(., "Repository credential is now available on this site.")])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@data-portability-apply-results]//div[@data-ran-booster-ui-notice-intent="success" and @role="status" and contains(., "Public repository lookup now uses this credential.")])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@data-portability-apply-results]//div[@data-ran-booster-ui-notice-intent="warning" and @role="status" and contains(., "Public repository lookup changed on this site.")])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@data-portability-apply-results]//div[@data-ran-booster-ui-notice-intent="error" and @role="alert" and contains(., "Install failed.")])' ) );
+	}
+
+	public function test_review_preserves_submitted_selected_rows_including_empty_selection(): void {
+		$rows = array(
+			$this->row( 'First', 'first/first.php', 'install', 'Ready' ),
+			$this->row( 'Second', 'second/second.php', 'managed', 'Matching' ) + array( 'credential_recovery' => true ),
+		);
+
+		$render_review = static function ( ?array $selected_rows ) use ( $rows ): \DOMXPath {
+			$portability_review_rows   = $rows;
+			$portability_selected_rows = $selected_rows;
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/portability-review.php';
+			$document = new \DOMDocument();
+			$document->loadHTML( '<?xml encoding="utf-8" ?>' . (string) ob_get_clean(), LIBXML_NOERROR | LIBXML_NOWARNING );
+
+			return new \DOMXPath( $document );
+		};
+
+		// Default (initial preview): both actionable rows checked.
+		$default = $render_review( null );
+		self::assertSame( 1.0, $default->evaluate( 'count(//input[@name="selected_rows[]" and @value="0" and @checked])' ) );
+		self::assertSame( 1.0, $default->evaluate( 'count(//input[@name="selected_rows[]" and @value="1" and @checked])' ) );
+		self::assertSame( 1.0, $default->evaluate( 'count(//input[@data-portability-select-all and @checked])' ) );
+		self::assertSame( '2 selected', trim( (string) $default->evaluate( 'string(//*[@data-portability-selected-count])' ) ) );
+
+		// Partial selection (only row 1 checked): row 0 unchecked, row 1 checked.
+		$partial = $render_review( array( 1 ) );
+		self::assertSame( 1.0, $partial->evaluate( 'count(//input[@name="selected_rows[]" and @value="0" and not(@checked)])' ) );
+		self::assertSame( 1.0, $partial->evaluate( 'count(//input[@name="selected_rows[]" and @value="1" and @checked])' ) );
+		self::assertSame( 1.0, $partial->evaluate( 'count(//input[@data-portability-select-all and not(@checked)])' ) );
+		self::assertSame( '1 selected', trim( (string) $partial->evaluate( 'string(//*[@data-portability-selected-count])' ) ) );
+
+		// Empty selection (all actionable rows unchecked): both unchecked.
+		$empty = $render_review( array() );
+		self::assertSame( 1.0, $empty->evaluate( 'count(//input[@name="selected_rows[]" and @value="0" and not(@checked)])' ) );
+		self::assertSame( 1.0, $empty->evaluate( 'count(//input[@name="selected_rows[]" and @value="1" and not(@checked)])' ) );
+		self::assertSame( 1.0, $empty->evaluate( 'count(//input[@data-portability-select-all and not(@checked)])' ) );
+		self::assertSame( '0 selected', trim( (string) $empty->evaluate( 'string(//*[@data-portability-selected-count])' ) ) );
 	}
 
 	/**

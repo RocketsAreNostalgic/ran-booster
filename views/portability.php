@@ -556,6 +556,7 @@ $portability_migration             = ( static function (): array {
 		<form class="ran-booster-portability__native-apply" method="post" action="<?php echo esc_url( $portability_import_url ); ?>" enctype="multipart/form-data" data-portability-native-apply-form aria-labelledby="ran-booster-portability-review-heading">
 			<input type="hidden" name="preview_nonce" value="<?php echo esc_attr( wp_create_nonce( \RAN\Admin\PortabilityController::PREVIEW_NONCE_ACTION ) ); ?>">
 			<input type="hidden" name="nonce" value="<?php echo esc_attr( wp_create_nonce( \RAN\Admin\PortabilityController::APPLY_NONCE_ACTION ) ); ?>">
+			<input type="hidden" name="selected_rows_submitted" value="1">
 			<?php foreach ( $portability_native_review_rows as $native_row_index => $native_row ) : ?>
 				<?php if ( is_array( $native_row ) && is_string( $native_row['action'] ?? null ) ) : ?>
 					<input type="hidden" name="row_actions[<?php echo esc_attr( (string) $native_row_index ); ?>]" value="<?php echo esc_attr( $native_row['action'] ); ?>">

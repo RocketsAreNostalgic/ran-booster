@@ -823,52 +823,23 @@ class SecretsStorageProvisioner {
 	}
 
 	private function automatic_storage_base( string $current ): ?string {
-		$directory = dirname( $current );
-		$base      = dirname( $directory );
-
-		return 'ran-booster-store.json' === basename( $current )
-			&& PosixFilesystemProbe::is_managed_leaf_name( basename( $directory ) )
-			&& '.ran-booster' === basename( $base )
-			? $base
-			: null;
+		return EncryptedSecretsStore::automatic_storage_base_for( $current );
 	}
 
 	/**
-	 * Remove a superseded automatic .ran-booster/ leaf directory after confirmed recovery retargeting.
+	 * Remove a vacated automatic .ran-booster/ leaf directory after recovery retargets wp-config.php.
 	 *
-	 * Only removes the empty/lock/temp-only leaf replaced by $adopted inside the verified automatic base;
+	 * Delegates to EncryptedSecretsStore's shared lock-protected leaf-custody cleanup;
 	 * never touches ciphertext, custom paths, symlinks or unrelated files.
 	 */
 	private function cleanup_superseded_automatic_leaf( string $superseded, string $adopted ): void {
+		$expected_base = $this->expected_automatic_storage_base();
+		if ( null === $expected_base ) {
+			return;
+		}
+
 		try {
-			$base          = $this->automatic_storage_base( $superseded );
-			$adopted_base  = $this->automatic_storage_base( $adopted );
-			$expected_base = $this->expected_automatic_storage_base();
-			if ( null === $base
-				|| null === $adopted_base
-				|| null === $expected_base
-				|| ! hash_equals( $expected_base, $base )
-				|| ! hash_equals( $base, $adopted_base )
-			) {
-				return;
-			}
-
-			$leaf = dirname( $superseded );
-			if ( dirname( $adopted ) === $leaf
-				|| dirname( $leaf ) !== $base
-				|| file_exists( $superseded )
-				|| is_link( $superseded )
-				|| PosixLockedFile::has_symlink_component( $leaf )
-			) {
-				return;
-			}
-
-			$leaf_stat = EncryptedSecretsStore::verified_private_directory_stat( $leaf );
-			if ( null === $leaf_stat ) {
-				return;
-			}
-
-			EncryptedSecretsStore::cleanup_empty_automatic_leaf( $superseded, $leaf_stat );
+			EncryptedSecretsStore::cleanup_vacated_automatic_leaf( $superseded, $adopted, $expected_base );
 		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Best-effort superseded leaf cleanup must never fail an already-committed recovery.
 		} catch ( Throwable ) {
 		}

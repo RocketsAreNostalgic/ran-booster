@@ -56,6 +56,10 @@ final class InMemorySiteKeyStore extends SiteKeyStore {
 		return true;
 	}
 
+	public function seed( #[\SensitiveParameter] string $key ): void {
+		self::$keys[ $this->identity ] = $key;
+	}
+
 	public static function reset( ?string $identity = null ): void {
 		if ( null === $identity ) {
 			self::$keys = array();

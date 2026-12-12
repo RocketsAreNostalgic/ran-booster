@@ -15,7 +15,6 @@ namespace RAN\Secrets;
 final class EncryptedSecretsStore {
 
 	public const int STALE_TEMP_TTL_SECONDS  = 300;
-	private const int AUTOMATIC_SCAN_LIMIT   = 64;
 	private const array AUTOMATIC_DENY_STUBS = array(
 		'.htaccess' => "Require all denied\n",
 		'index.php' => "<?php\n// Silence is golden.\n",
@@ -194,17 +193,24 @@ final class EncryptedSecretsStore {
 	}
 
 	/**
-	 * Remove Booster-managed secrets files, key and temporary files; optionally cleans up Booster-created automatic .ran-booster/ sets.
+	 * Remove this site's Booster-managed secrets files, key and temporary files; optionally cleans up its empty automatic .ran-booster/ leaf and root.
 	 */
 	public function delete_managed_storage( bool $remove_automatic_storage = false ): void {
 		$this->assert_managed_storage_deletable();
 		$has_lock = $this->deletion_lock_state( false );
-		if ( null === $has_lock ) {
-			if ( is_string( $this->path ) && '' !== $this->path ) {
-				$this->sweep_configured_temporaries( 0 );
-				if ( $remove_automatic_storage ) {
-					$this->remove_empty_automatic_storage_tree( $this->path );
-				}
+		if ( ! is_string( $this->path ) || '' === $this->path ) {
+			return;
+		}
+		if ( false === $has_lock ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
+			throw $this->unavailable( 'The encrypted Booster secrets store is incomplete because its lock is missing.', SecretsStorageUnavailable::REASON_LOCK_MISSING );
+		}
+
+		$directory = dirname( $this->path );
+		clearstatcache( true, $directory );
+		if ( null === $has_lock && ! file_exists( $directory ) && ! is_link( $directory ) ) {
+			if ( $remove_automatic_storage ) {
+				$this->remove_empty_automatic_storage_tree( $this->path );
 			}
 
 			return;
@@ -212,21 +218,25 @@ final class EncryptedSecretsStore {
 
 		$this->with_lock(
 			LOCK_EX,
-			! $has_lock,
+			null === $has_lock,
 			function ( mixed $lock ) use ( $remove_automatic_storage ): void {
+				$directory = dirname( (string) $this->path );
+				$dir_stat  = self::verified_private_directory_stat( $directory, $this->effective_user_id, false );
+				if ( null === $dir_stat ) {
+					throw $this->unavailable( 'The encrypted Booster secrets directory is not secure and writable.' );
+				}
+
 				$key      = $this->load_key( false );
 				$has_file = $this->has_file();
-				if ( $has_file ) {
-					if ( null === $key ) {
-						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Component presence selects one fixed pathless failure.
-						throw $this->incomplete_store( $has_file );
-					}
-					$authenticated = $this->deletable_file_stat( (string) $this->path, 'encrypted Booster secrets file' );
-					$this->read_encrypted_document( $key );
-					$this->delete_exact_file( (string) $this->path, $authenticated, 'Could not remove the encrypted Booster secrets file safely.' );
+				if ( ( null !== $key ) !== $has_file ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Component presence selects one fixed pathless failure.
+					throw $this->incomplete_store( $has_file );
 				}
-				if ( $remove_automatic_storage && null !== $key && is_string( $this->path ) ) {
-					$this->remove_authenticated_automatic_siblings( $this->path, $key );
+				if ( $has_file ) {
+					$this->assert_available();
+					$authenticated = $this->deletable_file_stat( (string) $this->path, 'encrypted Booster secrets file' );
+					$this->read_encrypted_document( (string) $key );
+					$this->delete_exact_file( (string) $this->path, $authenticated, 'Could not remove the encrypted Booster secrets file safely.' );
 				}
 				if ( null !== $key ) {
 					$this->delete_managed_key( $key );
@@ -235,18 +245,16 @@ final class EncryptedSecretsStore {
 				$this->sweep_configured_temporaries( 0 );
 
 				$lock_path = $this->lock_path();
-				self::assert_handle_matches_path( $lock, $lock_path, 'secrets lock' );
-				if ( ! ( $this->remove_file )( $lock_path ) ) {
+				if ( ! self::unlink_verified_lock( $lock, $lock_path, $this->remove_file ) ) {
 					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 					throw $this->unavailable( 'Could not remove the encrypted Booster secrets lock safely.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
 				}
-				clearstatcache( true, $lock_path );
+
+				if ( $remove_automatic_storage ) {
+					$this->remove_empty_automatic_storage_tree( (string) $this->path, $dir_stat );
+				}
 			}
 		);
-
-		if ( $remove_automatic_storage && is_string( $this->path ) ) {
-			$this->remove_empty_automatic_storage_tree( $this->path );
-		}
 	}
 
 	/** @return SecretsDocument */
@@ -415,46 +423,51 @@ final class EncryptedSecretsStore {
 	}
 
 	/**
-	 * Sweep stale Booster crash-temporary files (.ran-booster-<hex>) inside a verified 0700 private directory.
+	 * Sweep stale Booster crash-temporary files (.ran-booster-<24-hex>) inside a verified 0700 private directory.
 	 *
-	 * Skips fresh files (when $min_age_seconds > 0), symlinks, hard links, directories, foreign-owned files and unrelated names.
+	 * Skips fresh files (when $min_age_seconds > 0), symlinks, hard links, directories, foreign-owned files,
+	 * unexpected permission bits (special, execute, read-only or group/world-writable modes — accepting 0600
+	 * plus pre-chmod crash modes 0640/0644 under umask 0022/0027/0077) and unrelated names.
 	 *
-	 * @internal Shared by lock-protected store maintenance, confirmed recovery cleanup and uninstall.
 	 * @param (\Closure(string): bool)|null $remove_file
 	 * @param (\Closure(): ?int)|null       $effective_user_id
 	 */
-	public static function sweep_temporary_files_in(
+	private static function sweep_temporary_files_in(
 		string $directory,
 		int $min_age_seconds = self::STALE_TEMP_TTL_SECONDS,
 		?\Closure $remove_file = null,
 		?\Closure $effective_user_id = null
-	): void {
+	): bool {
 		if ( ! PosixLockedFile::is_absolute_canonical_path( $directory )
 			|| null === self::verified_private_directory_stat( $directory, $effective_user_id, false )
 		) {
-			return;
+			return false;
 		}
 
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Failed directory enumeration skips best-effort temp cleanup without leaking paths.
 		$entries = @scandir( $directory );
 		if ( false === $entries ) {
-			return;
+			return false;
 		}
 
-		$uid    = null !== $effective_user_id ? $effective_user_id() : null;
-		$cutoff = $min_age_seconds > 0 ? time() - $min_age_seconds : null;
+		$uid         = null !== $effective_user_id ? $effective_user_id() : null;
+		$cutoff      = $min_age_seconds > 0 ? time() - $min_age_seconds : null;
+		$all_removed = true;
 		foreach ( $entries as $entry ) {
-			if ( 1 !== preg_match( '/\A\.ran-booster-[a-f0-9]{16,64}\z/D', $entry ) ) {
+			if ( 1 !== preg_match( '/\A\.ran-booster-[0-9a-f]{24}\z/', $entry ) ) {
 				continue;
 			}
 			$candidate = $directory . '/' . $entry;
+			clearstatcache( true, $candidate );
 			if ( is_link( $candidate ) || ! file_exists( $candidate ) ) {
 				continue;
 			}
-			clearstatcache( true, $candidate );
-			$stat = lstat( $candidate );
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Concurrent removal during sweep skips the entry without leaking paths.
+			$stat = @lstat( $candidate );
 			if ( false === $stat
 				|| ! PosixLockedFile::is_regular_single_link( $stat )
+				|| 0600 !== ( $stat['mode'] & 0600 )
+				|| 0 !== ( $stat['mode'] & 07133 )
 				|| ! PosixLockedFile::owned_by_process( $stat, false, $uid )
 			) {
 				continue;
@@ -462,41 +475,77 @@ final class EncryptedSecretsStore {
 			if ( null !== $cutoff && $stat['mtime'] > $cutoff ) {
 				continue;
 			}
-			PosixLockedFile::unlink_exact( $candidate, $stat, $remove_file );
-		}
-	}
-
-	/**
-	 * Remove a verified private lock file, crash temporary files and empty leaf directory for a non-active automatic leaf.
-	 *
-	 * @internal Shared by uninstall sibling cleanup and confirmed recovery superseded-leaf cleanup.
-	 * @param array{dev:int,ino:int}        $leaf_stat
-	 * @param (\Closure(string): bool)|null $remove_file
-	 * @param (\Closure(): ?int)|null       $effective_user_id
-	 */
-	public static function cleanup_empty_automatic_leaf(
-		string $leaf_store_path,
-		array $leaf_stat,
-		?\Closure $remove_file = null,
-		?\Closure $effective_user_id = null
-	): void {
-		$leaf = dirname( $leaf_store_path );
-		$lock = $leaf_store_path . '.lock';
-		$uid  = null !== $effective_user_id ? $effective_user_id() : null;
-		if ( ! is_link( $lock ) && file_exists( $lock ) ) {
-			clearstatcache( true, $lock );
-			$lock_stat = lstat( $lock );
-			if ( false !== $lock_stat
-				&& PosixLockedFile::is_regular_single_link( $lock_stat )
-				&& 0600 === ( $lock_stat['mode'] & 0777 )
-				&& PosixLockedFile::owned_by_process( $lock_stat, false, $uid )
-			) {
-				PosixLockedFile::unlink_exact( $lock, $lock_stat, $remove_file );
+			if ( ! PosixLockedFile::unlink_exact( $candidate, $stat, $remove_file ) ) {
+				$all_removed = false;
 			}
 		}
 
-		self::sweep_temporary_files_in( $leaf, 0, $remove_file, $effective_user_id );
-		self::remove_directory_if_empty( $leaf, $leaf_stat );
+		return $all_removed;
+	}
+
+	/**
+	 * Remove a vacated automatic .ran-booster/ leaf after recovery retargeting under that leaf's own LOCK_EX.
+	 *
+	 * Re-verifies directory identity and ciphertext absence under the vacated leaf's lock before sweeping
+	 * verified crash temporary files, unlinking the lock and removing the empty leaf directory.
+	 *
+	 * @internal Shared leaf-custody cleanup called by SecretsStorageProvisioner after recovery retargeting.
+	 * @param (\Closure(string): bool)|null $remove_file
+	 * @param (\Closure(): ?int)|null       $effective_user_id
+	 */
+	public static function cleanup_vacated_automatic_leaf(
+		string $superseded_path,
+		string $adopted_path,
+		string $expected_base,
+		?\Closure $remove_file = null,
+		?\Closure $effective_user_id = null
+	): void {
+		$base         = self::automatic_storage_base_for( $superseded_path );
+		$adopted_base = self::automatic_storage_base_for( $adopted_path );
+		if ( null === $base
+			|| null === $adopted_base
+			|| ! hash_equals( $expected_base, $base )
+			|| ! hash_equals( $base, $adopted_base )
+		) {
+			return;
+		}
+
+		$leaf = dirname( $superseded_path );
+		if ( dirname( $adopted_path ) === $leaf || dirname( $leaf ) !== $base ) {
+			return;
+		}
+
+		$leaf_stat = self::verified_private_directory_stat( $leaf, $effective_user_id, true );
+		if ( null === $leaf_stat || file_exists( $superseded_path ) || is_link( $superseded_path ) ) {
+			return;
+		}
+
+		$lock_path = $superseded_path . '.lock';
+		self::with_locked_path(
+			$lock_path,
+			LOCK_EX,
+			true,
+			static function ( mixed $lock ) use ( $superseded_path, $leaf, $leaf_stat, $lock_path, $remove_file, $effective_user_id ): void {
+				$current_leaf_stat = self::verified_private_directory_stat( $leaf, $effective_user_id, true );
+				if ( null === $current_leaf_stat || ! PosixLockedFile::same_inode( $leaf_stat, $current_leaf_stat ) ) {
+					return;
+				}
+				clearstatcache( true, $superseded_path );
+				if ( file_exists( $superseded_path ) || is_link( $superseded_path ) ) {
+					return;
+				}
+
+				self::sweep_temporary_files_in( $leaf, 0, $remove_file, $effective_user_id );
+
+				if ( ! self::unlink_verified_lock( $lock, $lock_path, $remove_file ) ) {
+					return;
+				}
+
+				self::remove_directory_if_empty( $leaf, $current_leaf_stat );
+			},
+			null,
+			$effective_user_id
+		);
 	}
 
 	/** @param LOCK_EX|LOCK_SH $operation */
@@ -650,19 +699,15 @@ final class EncryptedSecretsStore {
 			throw $this->path_not_configured();
 		}
 
-		return $this->read_bounded_file_at( $this->path );
-	}
-
-	private function read_bounded_file_at( string $path ): string {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Native read handles permit bounded reads and handle/path inode validation before trusting local bytes.
-		$handle = fopen( $path, 'rb' );
+		$handle = fopen( $this->path, 'rb' );
 		if ( false === $handle ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
 			throw $this->unavailable( 'The encrypted Booster secrets file is not readable.', SecretsStorageUnavailable::REASON_FILE_UNUSABLE );
 		}
 
 		try {
-			self::assert_handle_matches_path( $handle, $path, 'secrets file' );
+			self::assert_handle_matches_path( $handle, $this->path, 'secrets file' );
 			$stat = fstat( $handle );
 			if ( false === $stat
 				|| 0600 !== ( $stat['mode'] & 0777 )
@@ -693,36 +738,87 @@ final class EncryptedSecretsStore {
 	 */
 	private function with_lock( int $operation, bool $create, #[\SensitiveParameter] callable $callback ): mixed {
 		$this->assert_configured_location();
-		$lock_path = $this->lock_path();
+
+		return self::with_locked_path(
+			$this->lock_path(),
+			$operation,
+			$create,
+			$callback,
+			$this->change_permissions,
+			$this->effective_user_id
+		);
+	}
+
+	/**
+	 * Run $callback while holding a verified, non-symlink POSIX flock on $lock_path.
+	 *
+	 * When $create is true, exclusive creation ('x+b') is attempted first so chmod(0600)
+	 * runs only on a lock created by this call; any pre-existing lock must already be 0600.
+	 *
+	 * @template TResult
+	 * @param LOCK_EX|LOCK_SH                    $operation
+	 * @param callable(resource): TResult        $callback
+	 * @param (\Closure(string, int): bool)|null $change_permissions
+	 * @param (\Closure(): ?int)|null            $effective_user_id
+	 * @return TResult
+	 */
+	private static function with_locked_path(
+		string $lock_path,
+		int $operation,
+		bool $create,
+		#[\SensitiveParameter] callable $callback,
+		?\Closure $change_permissions = null,
+		?\Closure $effective_user_id = null
+	): mixed {
 		if ( is_link( $lock_path ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
-			throw $this->unavailable( 'Refusing to use an invalid encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
+			throw new SecretsStorageUnavailable( 'Refusing to use an invalid encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
 		}
 
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- The lock requires a native handle for flock and fstat without truncating existing bytes.
-		$lock = fopen( $lock_path, $create ? 'c+b' : 'r+b' );
+		$created = false;
+		$lock    = false;
+		if ( $create && ! file_exists( $lock_path ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen, WordPress.PHP.NoSilencedErrors.Discouraged -- Exclusive creation never follows symlinks and distinguishes newly created locks from concurrent existing locks.
+			$lock    = @fopen( $lock_path, 'x+b' );
+			$created = false !== $lock;
+		}
+		if ( false === $lock ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen, WordPress.PHP.NoSilencedErrors.Discouraged -- The lock requires a native handle for flock and fstat without truncating existing bytes or leaking paths on absence.
+			$lock = @fopen( $lock_path, 'r+b' );
+		}
 		if ( false === $lock ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
-			throw $this->unavailable( 'Could not open the encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
+			throw new SecretsStorageUnavailable( 'Could not open the encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
 		}
 
+		$uid = null !== $effective_user_id ? $effective_user_id() : null;
 		try {
 			self::assert_handle_matches_path( $lock, $lock_path, 'secrets lock' );
 			$lock_stat = fstat( $lock );
 			if ( false === $lock_stat ) {
-				throw $this->unavailable( 'Could not inspect the encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
+				throw new SecretsStorageUnavailable( 'Could not inspect the encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
 			}
 			if ( 0600 !== ( $lock_stat['mode'] & 0777 ) ) {
-				if ( ! $create || ! ( $this->change_permissions )( $lock_path, 0600 ) ) {
-					throw $this->unavailable( 'Could not secure the encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
+				if ( ! $created ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
+					throw new SecretsStorageUnavailable( 'Could not secure the encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
+				}
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Secure only a newly created native lock file before exposing it to flock callers.
+				$secured = null !== $change_permissions ? $change_permissions( $lock_path, 0600 ) : chmod( $lock_path, 0600 );
+				if ( ! $secured ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
+					throw new SecretsStorageUnavailable( 'Could not secure the encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
 				}
 				$lock_stat = fstat( $lock );
 			}
-			if ( false === $lock_stat || 0600 !== ( $lock_stat['mode'] & 0777 ) || ! $this->owned_by_process( $lock_stat ) ) {
-				throw $this->unavailable( 'Could not secure the encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
+			if ( false === $lock_stat || 0600 !== ( $lock_stat['mode'] & 0777 ) || ! PosixLockedFile::owned_by_process( $lock_stat, false, $uid ) ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
+				throw new SecretsStorageUnavailable( 'Could not secure the encrypted Booster secrets lock.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
 			}
 			if ( ! flock( $lock, $operation ) ) {
-				throw $this->unavailable( 'Could not lock the encrypted Booster secrets store.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed pathless operator message and closed reason constant; escaped at the admin boundary.
+				throw new SecretsStorageUnavailable( 'Could not lock the encrypted Booster secrets store.', SecretsStorageUnavailable::REASON_LOCK_UNUSABLE );
 			}
 			self::assert_handle_matches_path( $lock, $lock_path, 'secrets lock' );
 
@@ -910,68 +1006,24 @@ final class EncryptedSecretsStore {
 	}
 
 	/**
-	 * Remove earlier automatic .ran-booster/ sibling sets whose ciphertext authenticates with this site's key.
+	 * Remove the verified empty active automatic leaf and, when only unmodified Booster deny stubs remain, the empty .ran-booster root.
+	 *
+	 * @param array{dev:int,ino:int}|null $expected_leaf_stat
 	 */
-	private function remove_authenticated_automatic_siblings( string $active_path, #[\SensitiveParameter] string $key ): void {
+	private function remove_empty_automatic_storage_tree( string $active_path, ?array $expected_leaf_stat = null ): void {
 		$base = self::automatic_storage_base_for( $active_path );
-		if ( null === $base
-			|| PosixLockedFile::has_symlink_component( $base )
-			|| null === self::verified_private_directory_stat( $base, $this->effective_user_id )
-		) {
+		if ( null === $base ) {
 			return;
 		}
-
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Failed directory enumeration skips sibling cleanup without disclosing paths.
-		$entries = @scandir( $base );
-		if ( false === $entries || count( $entries ) > self::AUTOMATIC_SCAN_LIMIT + 2 ) {
-			return;
-		}
-
-		$active_leaf_name = basename( dirname( $active_path ) );
-		foreach ( $entries as $entry ) {
-			if ( $entry === $active_leaf_name || ! PosixFilesystemProbe::is_managed_leaf_name( $entry ) ) {
-				continue;
-			}
-
-			$sibling_dir  = $base . '/' . $entry;
-			$sibling_stat = self::verified_private_directory_stat( $sibling_dir, $this->effective_user_id );
-			if ( null === $sibling_stat || dirname( $sibling_dir ) !== $base ) {
-				continue;
-			}
-
-			$sibling_store = $sibling_dir . '/ran-booster-store.json';
-			if ( is_link( $sibling_store ) || ! file_exists( $sibling_store ) ) {
-				continue;
-			}
-			try {
-				$store_stat = $this->deletable_file_stat( $sibling_store, 'encrypted Booster secrets file' );
-				$this->codec->decrypt( $this->read_bounded_file_at( $sibling_store ), $key );
-			} catch ( \Throwable ) {
-				continue;
-			}
-
-			PosixLockedFile::unlink_exact( $sibling_store, $store_stat, $this->remove_file );
-			self::cleanup_empty_automatic_leaf( $sibling_store, $sibling_stat, $this->remove_file, $this->effective_user_id );
-		}
-	}
-
-	/**
-	 * Remove the empty active automatic leaf and, when only unmodified Booster deny stubs remain, the empty .ran-booster root.
-	 */
-	private function remove_empty_automatic_storage_tree( string $active_path ): void {
-		$base = self::automatic_storage_base_for( $active_path );
-		if ( null === $base || PosixLockedFile::has_symlink_component( $base ) ) {
-			return;
-		}
-		$base_stat = self::verified_private_directory_stat( $base, $this->effective_user_id );
+		$base_stat = self::verified_private_directory_stat( $base, $this->effective_user_id, true );
 		if ( null === $base_stat ) {
 			return;
 		}
 
 		$leaf = dirname( $active_path );
-		if ( dirname( $leaf ) === $base && file_exists( $leaf ) && ! is_link( $leaf ) ) {
-			$leaf_stat = self::verified_private_directory_stat( $leaf, $this->effective_user_id );
-			if ( null !== $leaf_stat ) {
+		if ( null !== $expected_leaf_stat && dirname( $leaf ) === $base ) {
+			$leaf_stat = self::verified_private_directory_stat( $leaf, $this->effective_user_id, true );
+			if ( null !== $leaf_stat && PosixLockedFile::same_inode( $expected_leaf_stat, $leaf_stat ) ) {
 				self::remove_directory_if_empty( $leaf, $leaf_stat );
 			}
 		}
@@ -1006,7 +1058,12 @@ final class EncryptedSecretsStore {
 		self::remove_directory_if_empty( $base, $base_stat );
 	}
 
-	private static function automatic_storage_base_for( string $path ): ?string {
+	/**
+	 * Return the parent .ran-booster base directory for a canonical automatic storage path.
+	 *
+	 * @internal Shared by automatic storage cleanup and recovery provisioning.
+	 */
+	public static function automatic_storage_base_for( string $path ): ?string {
 		if ( ! PosixLockedFile::is_absolute_canonical_path( $path ) || 'ran-booster-store.json' !== basename( $path ) ) {
 			return null;
 		}
@@ -1019,22 +1076,41 @@ final class EncryptedSecretsStore {
 	}
 
 	/**
+	 * Verify $lock still matches $lock_path and unlink that exact inode.
+	 *
+	 * @param resource                      $lock
+	 * @param (\Closure(string): bool)|null $remove_file
+	 */
+	private static function unlink_verified_lock( mixed $lock, string $lock_path, ?\Closure $remove_file ): bool {
+		self::assert_handle_matches_path( $lock, $lock_path, 'secrets lock' );
+		$lock_stat = fstat( $lock );
+
+		return false !== $lock_stat && PosixLockedFile::unlink_exact( $lock_path, $lock_stat, $remove_file );
+	}
+
+	/**
 	 * Verify a real, owner-only 0700 directory owned by PHP and return its lstat identity.
 	 *
-	 * @internal Shared by automatic storage cleanup and temp-file sweeping.
 	 * @param (\Closure(): ?int)|null $effective_user_id
 	 * @return array{dev:int,ino:int,mode:int,uid:int,nlink:int}|null
 	 */
-	public static function verified_private_directory_stat(
+	private static function verified_private_directory_stat(
 		string $directory,
 		?\Closure $effective_user_id = null,
 		bool $require_canonical = true
 	): ?array {
 		clearstatcache( true, $directory );
-		if ( is_link( $directory ) || ! is_dir( $directory ) || ( $require_canonical && realpath( $directory ) !== $directory ) ) {
+		if ( ! file_exists( $directory ) && ! is_link( $directory ) ) {
 			return null;
 		}
-		$stat = lstat( $directory );
+		if ( is_link( $directory )
+			|| ! is_dir( $directory )
+			|| ( $require_canonical && ( PosixLockedFile::has_symlink_component( $directory ) || realpath( $directory ) !== $directory ) )
+		) {
+			return null;
+		}
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Concurrent removal fails closed without emitting path-bearing lstat warnings.
+		$stat = @lstat( $directory );
 		$uid  = null !== $effective_user_id ? $effective_user_id() : null;
 		if ( false === $stat
 			|| 0040000 !== ( $stat['mode'] & 0170000 )
@@ -1084,17 +1160,17 @@ final class EncryptedSecretsStore {
 	/**
 	 * Remove a verified local directory only when it is empty and still matches its observed inode.
 	 *
-	 * @internal Shared by uninstall and confirmed recovery leaf cleanup.
 	 * @param array{dev:int,ino:int} $expected_stat
 	 */
-	public static function remove_directory_if_empty( string $directory, array $expected_stat ): void {
+	private static function remove_directory_if_empty( string $directory, array $expected_stat ): void {
 		clearstatcache( true, $directory );
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Only remove a verified empty directory; raced or non-empty directories remain intact.
 		$entries = @scandir( $directory );
 		if ( array( '.', '..' ) !== $entries || is_link( $directory ) ) {
 			return;
 		}
-		$current = lstat( $directory );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Concurrent removal fails closed without emitting path-bearing lstat warnings.
+		$current = @lstat( $directory );
 		if ( false === $current || ! PosixLockedFile::same_inode( $expected_stat, $current ) ) {
 			return;
 		}

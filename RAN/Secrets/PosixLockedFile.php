@@ -168,7 +168,8 @@ final class PosixLockedFile {
 				$stat = $stat_fn( $current );
 			} else {
 				clearstatcache( true, $current );
-				$stat = lstat( $current );
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently removed components fail closed without emitting path-bearing lstat warnings.
+				$stat = ( file_exists( $current ) || is_link( $current ) ) ? @lstat( $current ) : false;
 			}
 			if ( ! is_array( $stat ) || 0120000 === ( $stat['mode'] & 0170000 ) ) {
 				return true;
@@ -272,7 +273,9 @@ final class PosixLockedFile {
 	}
 
 	/**
-	 * Create a private temporary file exclusively inside $directory without /tmp fallback.
+	 * Create a private temporary file (<prefix><24-lowercase-hex><suffix>) exclusively inside $directory without /tmp fallback.
+	 *
+	 * Callers must apply and verify private 0600 permissions before writing sensitive bytes.
 	 *
 	 * @return array{0: string, 1: resource}|null
 	 */
@@ -348,7 +351,8 @@ final class PosixLockedFile {
 	 */
 	public static function unlink_exact( string $path, array $expected, ?callable $remover = null ): bool {
 		clearstatcache( true, $path );
-		$current = lstat( $path );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Missing or concurrently removed targets fail closed without emitting path-bearing lstat warnings.
+		$current = ( file_exists( $path ) || is_link( $path ) ) ? @lstat( $path ) : false;
 		if ( false === $current || ! self::is_exact_file_stat( $expected, $current ) ) {
 			return false;
 		}

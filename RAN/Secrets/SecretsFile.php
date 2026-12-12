@@ -605,7 +605,7 @@ class SecretsFile {
 	}
 
 	/**
-	 * Delete Booster-managed secrets files, key and temporary files; optionally removes Booster-created automatic .ran-booster/ sets.
+	 * Delete this site's Booster-managed secrets files, key and temporary files; optionally removes its empty automatic .ran-booster/ leaf and root.
 	 */
 	public function delete_managed_storage( bool $remove_automatic_storage = false ): void {
 		$this->store->delete_managed_storage( $remove_automatic_storage );

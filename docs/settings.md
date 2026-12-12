@@ -215,25 +215,40 @@ key, authenticated decryption fails closed; if a full backup restores an earlier
 matching file-and-key pair, Booster cannot detect that rollback locally, which
 is why revoking retired tokens at the Git provider remains mandatory.
 
-### Crash temporary files and earlier automatic storage sets
+### Crash temporary files and automatic storage directories
 
-Stale `.ran-booster-<hex>` temporary files left behind by crashed writes are
+Stale `.ran-booster-<24-hex>` temporary files left behind by crashed writes are
 swept automatically under the exclusive POSIX lock during store write and
-maintenance operations (fresh files, symlinks, hard links, and unrelated files
-are never touched). Verified `.ran-booster-<hex>` temporary files of any age
-are also swept on uninstall.
+maintenance operations. Sweeping only removes regular, single-link, PHP-owned
+files matching the exact 24-hex temporary name and safe non-executable,
+non-group/world-writable modes (`0600`, or pre-`chmod` crash modes under
+standard umasks); fresh files, symlinks, hard links, unexpected modes, and
+unrelated files are never touched. Verified `.ran-booster-<24-hex>` temporary
+files of any age are also swept under the active leaf's exclusive POSIX lock on
+uninstall.
 
-After a confirmed automatic storage recovery, Booster removes the superseded
-automatic `.ran-booster/` leaf directory along with its lock and crash
-temporary files (preserving any unrelated files). On uninstall of a site using
-Booster-created automatic `.ran-booster/` storage, Booster removes the active
-storage set, any earlier automatic `.ran-booster/` sibling sets authenticated
-with this site's database key, crash temporary files, and — when no other
-site's storage or custom files remain — Booster's unmodified deny stubs
-(`.htaccess`, `index.php`) and the empty `.ran-booster` directory.
-Operator-configured custom directories (`RAN_BOOSTER_ENCRYPTED_SECRETS_DIR`)
-and non-Booster parent directories are never removed or modified beyond
-Booster's own managed files.
+After automatic recovery retargets `wp-config.php` (while the next request
+still verifies the adopted configuration), Booster acquires the vacated
+automatic leaf's own exclusive POSIX lock, re-confirms its directory identity
+and that no ciphertext is present, sweeps its verified crash temporary files,
+removes its lock, and removes the vacated leaf directory when empty (preserving
+any unrelated files).
+
+On uninstall of a site using Booster-created automatic `.ran-booster/` storage,
+Booster acquires the active leaf's exclusive POSIX lock, removes only this
+site's active storage set (ciphertext, database key, verified crash temporary
+files, and lock), removes the empty active leaf directory, and — when no other
+sibling directories or custom files remain — removes Booster's unmodified deny
+stubs (`.htaccess`, `index.php`) and the empty `.ran-booster` directory.
+Sibling directories under `.ran-booster/` (including stores from other sites or
+staging clones that may share a database key) are never scanned or deleted on
+uninstall and remain intact alongside the `.ran-booster` root and its deny
+stubs. If ciphertext removal fails during uninstall, Booster stops immediately
+and preserves the lock file, database encryption key, and `wp-config.php`
+storage configuration so the operator can resolve the filesystem error and
+retry uninstall cleanly. Operator-configured custom directories
+(`RAN_BOOSTER_ENCRYPTED_SECRETS_DIR`) and non-Booster parent directories are
+never removed or modified beyond Booster's own managed files.
 
 ### Automatic sidecar placement boundaries
 

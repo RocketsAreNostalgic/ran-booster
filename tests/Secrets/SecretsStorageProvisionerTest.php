@@ -1238,6 +1238,8 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		self::assertNotFalse( file_put_contents( $keep_file, 'keep-me' ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed crash temp file alongside unrelated operator file.
 		self::assertNotFalse( file_put_contents( $second_temp, 'crashed-write' ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set private 0600 permissions on simulated crash temp file.
+		self::assertTrue( chmod( $second_temp, 0600 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Reset wp-config.php to point to the second superseded leaf.
 		self::assertNotFalse( file_put_contents( $this->config_path, "<?php\n\ndefine( 'DB_NAME', 'example' );\n\n/* That's all, stop editing! Happy publishing. */\n" ) );
 		( new WpConfigSecretsPathWriter() )->write( $this->config_path, $second_superseded );
@@ -1252,6 +1254,95 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		self::assertFileDoesNotExist( $second_temp );
 		self::assertFileExists( $keep_file );
 		self::assertDirectoryExists( $second_dir );
+	}
+
+	public function test_vacated_automatic_leaf_cleanup_locks_target_leaf_and_preserves_ciphertext_or_untrusted_locks(): void {
+		$base    = dirname( dirname( $this->candidate ) );
+		$adopted = $this->recovery_store( 'abcdef0123456789' );
+
+		// 1. Target leaf LOCK_EX must be held before any temporary file or lock is unlinked.
+		$locked_store = $base . '/2233445566778899/ran-booster-store.json';
+		$locked_dir   = dirname( $locked_store );
+		$locked_temp  = $locked_dir . '/.ran-booster-0123456789abcdef01234567';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create vacated leaf fixture for LOCK_EX verification.
+		self::assertTrue( mkdir( $locked_dir, 0700, true ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed vacated leaf lock file.
+		self::assertNotFalse( file_put_contents( $locked_store . '.lock', '' ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set required 0600 permissions on vacated leaf lock.
+		self::assertTrue( chmod( $locked_store . '.lock', 0600 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed crash temporary file in vacated leaf.
+		self::assertNotFalse( file_put_contents( $locked_temp, 'crashed' ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set private 0600 permissions on simulated crash temp file.
+		self::assertTrue( chmod( $locked_temp, 0600 ) );
+
+		$lock_held_during_temp_unlink = false;
+		\RAN\Secrets\EncryptedSecretsStore::cleanup_vacated_automatic_leaf(
+			$locked_store,
+			$adopted,
+			$base,
+			static function ( string $target ) use ( $locked_temp, $locked_store, &$lock_held_during_temp_unlink ): bool {
+				if ( $target === $locked_temp ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Probe non-blocking flock on vacated leaf lock during sweep.
+					$probe = fopen( $locked_store . '.lock', 'r+b' );
+					if ( false !== $probe ) {
+						$lock_held_during_temp_unlink = ! flock( $probe, LOCK_EX | LOCK_NB );
+						if ( ! $lock_held_during_temp_unlink ) {
+							flock( $probe, LOCK_UN );
+						}
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close non-blocking flock probe handle.
+						fclose( $probe );
+					}
+				}
+
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Perform exact unlink for the test's instrumented remover closure.
+				return unlink( $target );
+			}
+		);
+		self::assertTrue( $lock_held_during_temp_unlink );
+		self::assertDirectoryDoesNotExist( $locked_dir );
+
+		// 2. A vacated leaf that still has ciphertext must keep both ciphertext and lock untouched.
+		$live_store = $base . '/33445566778899aa/ran-booster-store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create leaf containing live ciphertext.
+		self::assertTrue( mkdir( dirname( $live_store ), 0700, true ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed ciphertext that must never be deleted by vacated-leaf cleanup.
+		self::assertNotFalse( file_put_contents( $live_store, 'ciphertext' ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set 0600 permissions on live ciphertext.
+		self::assertTrue( chmod( $live_store, 0600 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed matching lock file.
+		self::assertNotFalse( file_put_contents( $live_store . '.lock', '' ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set 0600 permissions on matching lock file.
+		self::assertTrue( chmod( $live_store . '.lock', 0600 ) );
+
+		\RAN\Secrets\EncryptedSecretsStore::cleanup_vacated_automatic_leaf( $live_store, $adopted, $base );
+		self::assertFileExists( $live_store );
+		self::assertFileExists( $live_store . '.lock' );
+
+		// 3. An untrusted non-0600 existing lock must not be chmodded or deleted.
+		$untrusted_store = $base . '/445566778899aabb/ran-booster-store.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create leaf containing an untrusted non-0600 lock file.
+		self::assertTrue( mkdir( dirname( $untrusted_store ), 0700, true ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed untrusted lock file.
+		self::assertNotFalse( file_put_contents( $untrusted_store . '.lock', '' ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set unsafe 0660 mode that cleanup must refuse.
+		self::assertTrue( chmod( $untrusted_store . '.lock', 0660 ) );
+
+		try {
+			\RAN\Secrets\EncryptedSecretsStore::cleanup_vacated_automatic_leaf( $untrusted_store, $adopted, $base );
+			self::fail( 'Untrusted non-0600 lock must fail closed.' );
+		} catch ( \RAN\Secrets\SecretsStorageUnavailable $failure ) {
+			self::assertSame( \RAN\Secrets\SecretsStorageUnavailable::REASON_LOCK_UNUSABLE, $failure->reason() );
+		}
+		self::assertFileExists( $untrusted_store . '.lock' );
+		clearstatcache( true, $untrusted_store . '.lock' );
+		self::assertSame( 0660, fileperms( $untrusted_store . '.lock' ) & 0777 );
+
+		// 4. An absent superseded leaf returns cleanly with zero PHP warnings.
+		\RAN\Secrets\EncryptedSecretsStore::cleanup_vacated_automatic_leaf(
+			$base . '/5566778899aabbcc/ran-booster-store.json',
+			$adopted,
+			$base
+		);
 	}
 
 	public function test_recovery_retarget_refusal_requires_attention(): void {

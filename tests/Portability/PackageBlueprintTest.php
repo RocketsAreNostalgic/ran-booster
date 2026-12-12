@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for PackageBlueprint canonical encoding, validation, and secret-free artifact identity.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -286,7 +291,7 @@ final class PackageBlueprintTest extends TestCase {
 		self::assertStringContainsString( '"version":3', $json );
 		self::assertSame( 1, substr_count( $json, '"public_lookup":true' ) );
 		self::assertSame( $json, $read->canonical_json() );
-		self::assertSame( array( false, true ), array_map( static fn ( BlueprintCredential $credential ): bool => $credential->public_lookup, $read->credentials ) );
+		self::assertSame( array( true, false ), array_map( static fn ( BlueprintCredential $credential ): bool => $credential->public_lookup, $read->credentials ) );
 		self::assertArrayNotHasKey( 'public_lookup', $plain->to_array() );
 		foreach ( array(
 			str_replace( '"public_lookup":true', '"public_lookup":false', $json ),
@@ -304,12 +309,16 @@ final class PackageBlueprintTest extends TestCase {
 		new BlueprintCredential( 'gh', 'Lookup token', 'classic', array(), 'lookup-secret', array() );
 	}
 
-	public function test_v2_documents_keep_their_bytes_and_artifact_identity(): void {
+	public function test_v2_documents_keep_their_bytes_and_secret_free_artifact_identity(): void {
 		$credential = new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'secret', array( $this->identity() ) );
 		$v2         = str_replace( '"version":3', '"version":2', ( new PackageBlueprint( array( $this->package() ), array( $credential ) ) )->canonical_json() );
+		$rotated    = str_replace( '"secret":"secret"', '"secret":"rotated-secret"', $v2 );
 		$read       = PackageBlueprint::from_json( $v2 );
+		$read_other = PackageBlueprint::from_json( $rotated );
 
-		self::assertSame( hash( 'sha256', $v2 ), $read->artifact_identity() );
+		self::assertSame( hash( 'sha256', str_replace( ',"secret":"secret"', '', $v2 ) ), $read->artifact_identity() );
+		self::assertSame( $read->artifact_identity(), $read_other->artifact_identity() );
+		self::assertNotSame( $read->artifact_identity(), ( new PackageBlueprint( array( $this->package() ), array( $credential ) ) )->artifact_identity() );
 		self::assertFalse( $read->credentials[0]->public_lookup );
 		self::assertStringContainsString( '"version":3', $read->canonical_json() );
 	}
@@ -400,20 +409,213 @@ final class PackageBlueprintTest extends TestCase {
 		self::assertSame( $previous, ini_get( 'zend.exception_ignore_args' ) );
 	}
 
-	public function test_secret_changes_remain_distinct_for_blueprint_membership_and_canonical_identity(): void {
+	public function test_secret_changes_keep_artifact_identity_while_remaining_distinct_for_canonical_json_and_membership(): void {
 		$known     = new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'first-secret-marker', array( $this->identity() ) );
 		$different = new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'second-secret-marker', array( $this->identity() ) );
 		$blueprint = new PackageBlueprint( array( $this->package() ), array( $known ) );
 		$changed   = new PackageBlueprint( array( $this->package() ), array( $different ) );
 
 		self::assertNotSame( $blueprint->canonical_json(), $changed->canonical_json() );
-		self::assertNotSame( $blueprint->artifact_identity(), $changed->artifact_identity() );
+		self::assertSame( $blueprint->artifact_identity(), $changed->artifact_identity() );
+		self::assertSame(
+			$blueprint->artifact_identity(),
+			PackageBlueprint::from_json( $changed->canonical_json() )->artifact_identity()
+		);
 
 		try {
 			( new SecretsFile( null, array() ) )->import_credentials_if_absent( $blueprint, $different );
 			self::fail( 'A credential with different secret material must not match blueprint membership.' );
 		} catch ( RuntimeException $exception ) {
 			self::assertSame( 'The portability credential is not part of this blueprint.', $exception->getMessage() );
+		}
+	}
+
+	public function test_separately_scoped_credentials_with_shared_non_secret_profile_roundtrip_and_keep_secret_free_identity(): void {
+		$packages = array( $this->package(), $this->package( 'theme', 'example-theme', 'Example Theme' ) );
+		$first    = new PackageBlueprint(
+			$packages,
+			array(
+				new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'first-secret', array( $this->identity() ) ),
+				new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'second-secret', array( $this->identity( 'theme', 'example-theme' ) ) ),
+			)
+		);
+		$rotated  = new PackageBlueprint(
+			$packages,
+			array(
+				new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'zzz-rotated-first-secret', array( $this->identity() ) ),
+				new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'aaa-rotated-second-secret', array( $this->identity( 'theme', 'example-theme' ) ) ),
+			)
+		);
+
+		$first_read   = PackageBlueprint::from_json( $first->canonical_json() );
+		$rotated_read = PackageBlueprint::from_json( $rotated->canonical_json() );
+
+		self::assertCount( 2, $first_read->credentials );
+		self::assertSame( $first->canonical_json(), $first_read->canonical_json() );
+		self::assertSame( $first->artifact_identity(), $first_read->artifact_identity() );
+		self::assertSame( $first_read->artifact_identity(), $rotated_read->artifact_identity() );
+		self::assertSame(
+			array_map( static fn ( BlueprintCredential $credential ): array => $credential->packages, $first_read->credentials ),
+			array_map( static fn ( BlueprintCredential $credential ): array => $credential->packages, $rotated_read->credentials )
+		);
+
+		// A lookup-only credential with the same non-secret profile as a package credential also round-trips cleanly.
+		$with_lookup = new PackageBlueprint(
+			array( $this->package() ),
+			array(
+				new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'package-secret', array( $this->identity() ) ),
+				new BlueprintCredential( 'gh', 'Token', 'classic', array(), 'lookup-secret', array(), true ),
+			)
+		);
+		self::assertCount( 2, PackageBlueprint::from_json( $with_lookup->canonical_json() )->credentials );
+	}
+
+	public function test_numeric_string_labels_and_themes_sort_by_strict_byte_order_without_secret_leakage_across_v2_and_v3(): void {
+		$packages   = array(
+			$this->package( 'theme', '1', 'Theme One' ),
+			$this->package( 'theme', '01', 'Theme Zero One' ),
+		);
+		$original   = new PackageBlueprint(
+			$packages,
+			array(
+				new BlueprintCredential( 'gh', '1', 'classic', array(), 'secret-mmm', array( $this->identity( 'theme', '1' ) ) ),
+				new BlueprintCredential( 'gh', '01', 'classic', array(), 'secret-zzz', array( $this->identity( 'theme', '01' ) ) ),
+			)
+		);
+		$rotated_01 = new PackageBlueprint(
+			$packages,
+			array(
+				new BlueprintCredential( 'gh', '1', 'classic', array(), 'secret-mmm', array( $this->identity( 'theme', '1' ) ) ),
+				new BlueprintCredential( 'gh', '01', 'classic', array(), 'secret-aaa', array( $this->identity( 'theme', '01' ) ) ),
+			)
+		);
+		$rotated_1  = new PackageBlueprint(
+			$packages,
+			array(
+				new BlueprintCredential( 'gh', '1', 'classic', array(), 'secret-zzz-2', array( $this->identity( 'theme', '1' ) ) ),
+				new BlueprintCredential( 'gh', '01', 'classic', array(), 'secret-zzz', array( $this->identity( 'theme', '01' ) ) ),
+			)
+		);
+
+		foreach ( array( 2, 3 ) as $version ) {
+			$encode = static fn ( PackageBlueprint $blueprint ): string => 2 === $version
+				? str_replace( '"version":3', '"version":2', $blueprint->canonical_json() )
+				: $blueprint->canonical_json();
+
+			$read_original   = PackageBlueprint::from_json( $encode( $original ) );
+			$read_rotated_01 = PackageBlueprint::from_json( $encode( $rotated_01 ) );
+			$read_rotated_1  = PackageBlueprint::from_json( $encode( $rotated_1 ) );
+
+			self::assertSame( array( '01', '1' ), array_column( $read_original->packages, 'identifier' ), 'v' . $version );
+			self::assertSame( array( '01', '1' ), array_column( $read_original->credentials, 'label' ), 'v' . $version );
+			self::assertSame( array( '01', '1' ), array_column( $read_rotated_01->credentials, 'label' ), 'v' . $version );
+			self::assertSame( array( '01', '1' ), array_column( $read_rotated_1->credentials, 'label' ), 'v' . $version );
+			self::assertSame( $read_original->artifact_identity(), $read_rotated_01->artifact_identity(), 'v' . $version );
+			self::assertSame( $read_original->artifact_identity(), $read_rotated_1->artifact_identity(), 'v' . $version );
+		}
+	}
+
+	public function test_legacy_writer_v2_and_v3_credential_orders_still_import_with_identical_secret_free_identity(): void {
+		// 1. Legacy V2: two different credential profiles where old `<=>` ordered by `provider` (`bb` before `gh`)
+		// while new canonical JSON `strcmp()` orders by `configuration` (`{"owner":"acme"}` before `{"username":"alice"}`).
+		$v2_packages = array(
+			$this->package(),
+			new BlueprintPackage( 'theme', 'bb-theme', 'Bitbucket Theme', 'bb', '456', 'workspace/theme', 'main', null ),
+		);
+		$gh_cred     = new BlueprintCredential( 'gh', 'GitHub token', 'fine-grained', array( 'owner' => 'acme' ), 'gh-secret-one', array( $this->identity() ) );
+		$bb_cred     = new BlueprintCredential( 'bb', 'Bitbucket token', 'app-password', array( 'username' => 'alice' ), 'bb-secret-one', array( $this->identity( 'theme', 'bb-theme' ) ) );
+		$v2_new      = new PackageBlueprint( $v2_packages, array( $gh_cred, $bb_cred ) );
+		$v2_new_json = str_replace( '"version":3', '"version":2', $v2_new->canonical_json() );
+		$v2_decoded  = json_decode( $v2_new_json, true, flags: JSON_THROW_ON_ERROR );
+		self::assertSame( array( 'gh', 'bb' ), array_column( $v2_decoded['credentials'], 'provider' ) );
+		$v2_decoded['credentials'] = array_reverse( $v2_decoded['credentials'] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure canonical contract fixture reproducing legacy writer output.
+		$v2_legacy_json = json_encode( $v2_decoded, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+		self::assertNotSame( $v2_new_json, $v2_legacy_json );
+
+		$v2_read_legacy  = PackageBlueprint::from_json( $v2_legacy_json );
+		$v2_read_new     = PackageBlueprint::from_json( $v2_new_json );
+		$v2_read_rotated = PackageBlueprint::from_json( str_replace( 'gh-secret-one', 'gh-secret-rotated', $v2_legacy_json ) );
+
+		self::assertSame( array( 'bb', 'gh' ), array_column( $v2_read_legacy->credentials, 'provider' ) );
+		self::assertSame( $v2_read_new->artifact_identity(), $v2_read_legacy->artifact_identity() );
+		self::assertSame( $v2_read_legacy->artifact_identity(), $v2_read_rotated->artifact_identity() );
+
+		// 2. Legacy V3: one package credential (6 keys) and one lookup credential (7 keys) where old `<=>` ordered
+		// the 6-key record first (`[false, true]`), while new canonical JSON `strcmp()` orders `'Lookup token'` first (`[true, false]`).
+		$v3_plain    = new BlueprintCredential( 'gh', 'Package token', 'classic', array( 'owner' => '' ), 'package-secret-one', array( $this->identity() ) );
+		$v3_lookup   = new BlueprintCredential( 'gh', 'Lookup token', 'classic', array( 'owner' => '' ), 'lookup-secret-one', array(), true );
+		$v3_new      = new PackageBlueprint( array( $this->package() ), array( $v3_lookup, $v3_plain ) );
+		$v3_new_json = $v3_new->canonical_json();
+		$v3_decoded  = json_decode( $v3_new_json, true, flags: JSON_THROW_ON_ERROR );
+		self::assertSame( array( 'Lookup token', 'Package token' ), array_column( $v3_decoded['credentials'], 'label' ) );
+		$v3_decoded['credentials'] = array_reverse( $v3_decoded['credentials'] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure canonical contract fixture reproducing legacy writer output.
+		$v3_legacy_json = json_encode( $v3_decoded, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+		self::assertNotSame( $v3_new_json, $v3_legacy_json );
+
+		$v3_read_legacy  = PackageBlueprint::from_json( $v3_legacy_json );
+		$v3_read_new     = PackageBlueprint::from_json( $v3_new_json );
+		$v3_read_rotated = PackageBlueprint::from_json( str_replace( 'lookup-secret-one', 'lookup-secret-rotated', $v3_legacy_json ) );
+
+		self::assertSame( array( false, true ), array_map( static fn ( BlueprintCredential $credential ): bool => $credential->public_lookup, $v3_read_legacy->credentials ) );
+		self::assertSame( $v3_read_new->artifact_identity(), $v3_read_legacy->artifact_identity() );
+		self::assertSame( $v3_read_legacy->artifact_identity(), $v3_read_rotated->artifact_identity() );
+
+		// 3. Legacy V2 and V3: one credential bound to themes '1' and '01' in legacy `<=>` order (`['1', '01']`),
+		// whereas new `strcmp()` writes `['01', '1']`.
+		$numeric_packages = array(
+			$this->package( 'theme', '1', 'Theme One' ),
+			$this->package( 'theme', '01', 'Theme Zero One' ),
+		);
+		$numeric_cred     = new BlueprintCredential(
+			'gh',
+			'Shared theme token',
+			'classic',
+			array( 'owner' => '' ),
+			'numeric-secret-one',
+			array(
+				$this->identity( 'theme', '1' ),
+				$this->identity( 'theme', '01' ),
+			)
+		);
+		$numeric_v3_new   = ( new PackageBlueprint( $numeric_packages, array( $numeric_cred ) ) )->canonical_json();
+		foreach ( array( 2, 3 ) as $version ) {
+			$new_json = 2 === $version ? str_replace( '"version":3', '"version":2', $numeric_v3_new ) : $numeric_v3_new;
+			$decoded  = json_decode( $new_json, true, flags: JSON_THROW_ON_ERROR );
+			self::assertSame( array( '01', '1' ), array_column( $decoded['packages'], 'identifier' ), 'v' . $version );
+			self::assertSame( array( '01', '1' ), array_column( $decoded['credentials'][0]['packages'], 'identifier' ), 'v' . $version );
+			$decoded['packages']                   = array_reverse( $decoded['packages'] );
+			$decoded['credentials'][0]['packages'] = array_reverse( $decoded['credentials'][0]['packages'] );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure canonical contract fixture reproducing legacy `<=>` theme-binding order.
+			$legacy_json  = json_encode( $decoded, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+			$read_new     = PackageBlueprint::from_json( $new_json );
+			$read_legacy  = PackageBlueprint::from_json( $legacy_json );
+			$read_rotated = PackageBlueprint::from_json( str_replace( 'numeric-secret-one', 'numeric-secret-rotated', $legacy_json ) );
+
+			self::assertSame( array( '1', '01' ), array_column( $read_legacy->credentials[0]->packages, 'identifier' ), 'v' . $version );
+			self::assertSame( $read_new->artifact_identity(), $read_legacy->artifact_identity(), 'v' . $version );
+			self::assertSame( $read_legacy->artifact_identity(), $read_rotated->artifact_identity(), 'v' . $version );
+		}
+	}
+
+	public function test_artifact_identity_changes_for_every_non_secret_credential_metadata_field(): void {
+		$packages = array( $this->package(), $this->package( 'theme', 'example-theme', 'Example Theme' ) );
+		$base     = new PackageBlueprint(
+			$packages,
+			array( new BlueprintCredential( 'gh', 'Token', 'classic', array( 'owner' => 'team' ), 'secret-one', array( $this->identity() ) ) )
+		);
+		$variants = array(
+			'label'         => new BlueprintCredential( 'gh', 'Renamed', 'classic', array( 'owner' => 'team' ), 'secret-one', array( $this->identity() ) ),
+			'kind'          => new BlueprintCredential( 'gh', 'Token', 'fine-grained', array( 'owner' => 'team' ), 'secret-one', array( $this->identity() ) ),
+			'configuration' => new BlueprintCredential( 'gh', 'Token', 'classic', array( 'owner' => 'other' ), 'secret-one', array( $this->identity() ) ),
+			'packages'      => new BlueprintCredential( 'gh', 'Token', 'classic', array( 'owner' => 'team' ), 'secret-one', array( $this->identity( 'theme', 'example-theme' ) ) ),
+			'public_lookup' => new BlueprintCredential( 'gh', 'Token', 'classic', array( 'owner' => 'team' ), 'secret-one', array( $this->identity() ), true ),
+		);
+
+		foreach ( $variants as $field => $credential ) {
+			$candidate = new PackageBlueprint( $packages, array( $credential ) );
+			self::assertNotSame( $base->artifact_identity(), $candidate->artifact_identity(), 'Expected artifact_identity() to change when ' . $field . ' changes.' );
 		}
 	}
 

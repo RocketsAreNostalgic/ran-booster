@@ -65,7 +65,7 @@ final readonly class BlueprintCredential {
 	public function to_array(): array {
 		$configuration = self::canonical_configuration( $this->configuration );
 		$packages      = $this->packages;
-		usort( $packages, static fn( array $left, array $right ): int => array( $left['type'], $left['identifier'] ) <=> array( $right['type'], $right['identifier'] ) );
+		usort( $packages, static fn( array $left, array $right ): int => strcmp( $left['type'] . "\0" . $left['identifier'], $right['type'] . "\0" . $right['identifier'] ) );
 
 		return array(
 			'provider'      => $this->provider,

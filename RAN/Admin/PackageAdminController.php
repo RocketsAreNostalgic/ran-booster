@@ -115,7 +115,7 @@ final class PackageAdminController {
 		if ( array() === $capabilities ) {
 			return false;
 		}
-		foreach ( $capabilities as $capability ) {
+		foreach ( array( 'manage_options', ...$capabilities ) as $capability ) {
 			if ( ! current_user_can( $capability ) ) {
 				wp_die( esc_html__( 'You do not have sufficient permissions to access this page.', 'ran-booster' ) );
 			}
@@ -158,6 +158,7 @@ final class PackageAdminController {
 		try {
 			PackageMutationGuard::assert_admin_action_allowed( $action, $request );
 		} catch ( RuntimeException $failure ) {
+			status_header( 403 );
 			$dashboard->add_failure_message(
 				new WP_Error( 'ran_booster_unsupported_package_operation', $failure->getMessage(), self::failure_feedback( $action ) ),
 				$failure,
@@ -191,6 +192,7 @@ final class PackageAdminController {
 			// Choosing a saved credential needs secret authority; a package keeps its own under its capabilities (#1318).
 			if ( PackageRepositoryRequestResolver::chooses_credential( $request, $stored_package )
 				&& ! CredentialAuthority::held() ) {
+				status_header( 403 );
 				$dashboard->add_message( new WP_Error( 'ran_booster_credential_authority_missing', __( 'You do not have permission to choose a repository credential. Nothing was saved.', 'ran-booster' ), self::failure_feedback( $action ) ) );
 				return false;
 			}
@@ -239,7 +241,7 @@ final class PackageAdminController {
 	/** @param array<string, mixed> $request */
 	private function recover( Dashboard $dashboard, string $action, array $request ): bool|string {
 		$type = 'recover-plugin' === $action ? 'plugin' : 'theme';
-		if ( ! current_user_can( 'update_' . $type . 's' ) ) {
+		if ( ! current_user_can( 'manage_options' ) || ! current_user_can( 'update_' . $type . 's' ) ) {
 			wp_die( esc_html__( 'You do not have sufficient permissions to manage this package.', 'ran-booster' ) );
 		}
 		try {
@@ -262,6 +264,7 @@ final class PackageAdminController {
 				? self::unregistered_recovery_action( $type, $fields['identifier'], $fields['adoption_token'], $fields['digest'] )
 				: self::recovery_action( $type, $fields['identifier'], $fields['adoption_token'], $fields['digest'], $installed_digest );
 		} catch ( Throwable $failure ) {
+			status_header( 400 );
 			$dashboard->add_failure_message( new WP_Error( 'ran_booster_recovery_failed', __( 'Booster could not confirm safe management removal. Refresh this page and review the current management and operation state before trying again.', 'ran-booster' ), self::failure_feedback( $action ) ), $failure, array( 'step' => 'package_recovery' ) );
 			return false;
 		}
@@ -297,6 +300,7 @@ final class PackageAdminController {
 				is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' )
 			);
 		} catch ( Throwable $failure ) {
+			status_header( 400 );
 			$dashboard->add_failure_message( new WP_Error( 'ran_booster_recovery_failed', __( 'Booster could not confirm safe management removal. Refresh this page and review the current management and operation state before trying again.', 'ran-booster' ), self::failure_feedback( $action ) ), $failure, array( 'step' => 'package_recovery' ) );
 		}
 		return false;
@@ -331,7 +335,7 @@ final class PackageAdminController {
 				default => 'update_plugins',
 			}
 			: 'update_themes';
-		if ( ! current_user_can( $capability ) ) {
+		if ( ! current_user_can( 'manage_options' ) || ! current_user_can( $capability ) ) {
 			wp_die( esc_html__( 'You do not have sufficient permissions to manage these packages.', 'ran-booster' ) );
 		}
 		$this->assert_htmx_nonce( $action );
@@ -967,6 +971,7 @@ final class PackageAdminController {
 		} catch ( Throwable $failure ) {
 			$message = __( 'Booster could not verify the managed package Git provider. No changes were made.', 'ran-booster' );
 		}
+		status_header( 409 );
 		$dashboard->add_failure_message(
 			new WP_Error( 'ran_booster_unavailable_package_provider', $message, self::failure_feedback( $action ) ),
 			$failure,
@@ -1091,6 +1096,7 @@ final class PackageAdminController {
 		if ( is_string( $request['provider'] ?? null ) && preg_match( '/^[a-z0-9][a-z0-9_-]{0,31}$/D', $request['provider'] ) === 1 ) {
 			$context['provider'] = $request['provider'];
 		}
+		status_header( 400 );
 		$dashboard->add_failure_message( new WP_Error( 'ran_booster_repository_error', $message, self::failure_feedback( $action ) ), $failure, $context );
 		return null;
 	}
@@ -2064,7 +2070,8 @@ final class PackageAdminController {
 								),
 							);
 						}
-					} catch ( Throwable ) {
+					} catch ( Throwable $failure ) {
+						$this->log_branch_exception( 'branch switch preflight subdirectory check failed', $failure, 'branch_switch_preflight', 'subdirectory_check', $provider_code );
 						$subdirectory_unverified = true;
 					}
 				}
@@ -2105,6 +2112,7 @@ final class PackageAdminController {
 				),
 			);
 		} catch ( Throwable $failure ) {
+			$this->log_branch_exception( 'branch tool provider request failed', $failure, 'branch_' . $operation, 'branch_tool', $provider_code );
 			return $this->classify_branch_failure( $failure, $operation, $provider_code, $provider_label, $anonymous, $effective_credential_id );
 		}
 	}
@@ -2212,9 +2220,10 @@ final class PackageAdminController {
 		if ( '' !== $subdirectory && null !== $this->providers ) {
 			$provider_instance = $this->providers->all()[ $provider_code ] ?? null;
 			if ( $provider_instance instanceof RepositoryPathInspector ) {
+				$lookup_profile   = $this->trusted_public_lookup_profile( $request, $stored_package );
 				$inspect_cred     = is_string( $request['credential_id'] ?? null ) && '' !== $request['credential_id']
 					? $request['credential_id']
-					: null;
+					: ( $lookup_profile['profile_id'] ?? null );
 				$resolved_private = $request['private'] ?? '0';
 				$ref_target       = new RepositoryReference(
 					is_string( $request['repository'] ?? null ) ? $request['repository'] : (string) $stored_package->get_repository(),
@@ -2241,7 +2250,8 @@ final class PackageAdminController {
 						$dashboard->add_message( new WP_Error( 'ran_booster_branch_switch_subdirectory_unavailable', $message, self::failure_feedback( $action ) ) );
 						return null;
 					}
-				} catch ( Throwable ) {
+				} catch ( Throwable $failure ) {
+					$this->log_branch_exception( 'branch switch confirmation subdirectory check failed', $failure, $action, 'subdirectory_check', $provider_code );
 					$subdirectory_unverified = true;
 				}
 			}
@@ -2421,7 +2431,8 @@ final class PackageAdminController {
 						),
 					);
 				}
-			} catch ( Throwable ) {
+			} catch ( Throwable $failure ) {
+				$this->log_branch_exception( 'branch switch updater lock check failed', $failure, 'branch_switch', 'updater_lock_check' );
 				return array(
 					'success' => false,
 					'status'  => 409,
@@ -2434,6 +2445,20 @@ final class PackageAdminController {
 		}
 
 		return null;
+	}
+
+	private function log_branch_exception( string $message, Throwable $failure, string $operation, string $step, string $provider = '' ): void {
+		\RAN\Logging\BoosterLogger::log_exception(
+			$message,
+			$failure,
+			array_filter(
+				array(
+					'operation' => $operation,
+					'provider'  => $provider,
+					'step'      => $step,
+				)
+			)
+		);
 	}
 
 	private function is_package_working_copy( string $package_type, string $identifier ): bool {

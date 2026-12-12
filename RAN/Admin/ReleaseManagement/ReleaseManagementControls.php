@@ -618,7 +618,7 @@ final class ReleaseManagementControls {
 			? $package->provider_code()
 			: '';
 		$manage_credentials_url = ( $release_pane || $package_is_branch ) && '' !== $provider_code && current_user_can( 'manage_options' )
-			? ProviderTabLinks::link( $this->links, admin_url( 'admin.php' ), $provider_code, '&view=credentials' )
+			? ProviderTabLinks::link( $this->links, $this->admin_page_url( 'admin.php' ), $provider_code, '&view=credentials' )
 			: null;
 
 		$last_check         = $release_pane && null !== $status ? $this->tracking->last_check( $type, $status->identifier() ) : null;
@@ -986,7 +986,7 @@ final class ReleaseManagementControls {
 			$this->process_prospective_request( 'install', $request ),
 			$request
 		);
-		$create_url      = admin_url( 'admin.php?page=ran-booster-' . ( 'plugin' === $outcome['type'] ? 'plugins' : 'themes' ) . '-create' );
+		$create_url      = $this->admin_page_url( 'admin.php?page=ran-booster-' . ( 'plugin' === $outcome['type'] ? 'plugins' : 'themes' ) . '-create' );
 		$connect         = $this->requested_connect_identifier( $request, $outcome['type'] );
 		$install_another = ( is_scalar( $request['ran_booster_release_install_another'] ?? null ) && '1' === (string) $request['ran_booster_release_install_another'] )
 			|| ( is_array( $request['ran_booster'] ?? null ) && is_scalar( $request['ran_booster']['install_another'] ?? null ) && '1' === (string) $request['ran_booster']['install_another'] );
@@ -1577,7 +1577,7 @@ final class ReleaseManagementControls {
 
 		$provider_code          = is_string( $check['provider_code'] ?? null ) ? $check['provider_code'] : '';
 		$manage_credentials_url = '' !== $provider_code && current_user_can( 'manage_options' )
-			? ProviderTabLinks::link( $this->links, admin_url( 'admin.php' ), $provider_code, '&view=credentials' )
+			? ProviderTabLinks::link( $this->links, $this->admin_page_url( 'admin.php' ), $provider_code, '&view=credentials' )
 			: null;
 		$readiness              = \RAN\Admin\PackageStatusProjection::release_readiness(
 			'switch_panel',
@@ -2578,7 +2578,7 @@ final class ReleaseManagementControls {
 		$provider = $data['rate_limited_provider'] ?? null;
 		unset( $data['rate_limited_provider'] );
 		if ( 'unable_to_check' === $code && is_string( $provider ) ) {
-			$data['lookup_hint'] = ProviderTabLinks::lookup_hint( $this->links, admin_url( 'admin.php' ), $provider );
+			$data['lookup_hint'] = ProviderTabLinks::lookup_hint( $this->links, $this->admin_page_url( 'admin.php' ), $provider );
 		}
 
 		return $data;
@@ -2667,7 +2667,7 @@ final class ReleaseManagementControls {
 		$packages = array_map(
 			fn ( array $other ): array => array(
 				'name' => $this->conflict_package_name( (int) $other['type'], (string) $other['identifier'] ),
-				'url'  => admin_url( 'admin.php?page=ran-booster-' . ( 2 === $other['type'] ? 'themes' : 'plugins' ) . '&package=' . rawurlencode( (string) $other['identifier'] ) ),
+				'url'  => $this->admin_page_url( 'admin.php?page=ran-booster-' . ( 2 === $other['type'] ? 'themes' : 'plugins' ) . '&package=' . rawurlencode( (string) $other['identifier'] ) ),
 				'type' => 2 === $other['type'] ? 'theme' : 'plugin',
 			),
 			$result['other_packages']
@@ -2682,7 +2682,7 @@ final class ReleaseManagementControls {
 						'panel'      => 'repositories',
 						'repository' => rawurlencode( $status->provider_repository_id() ),
 					),
-					admin_url( 'admin.php' )
+					$this->admin_page_url( 'admin.php' )
 				),
 				'type'     => '',
 				'view_all' => true,
@@ -2867,7 +2867,11 @@ final class ReleaseManagementControls {
 			$args['package'] = $identifier;
 		}
 
-		return add_query_arg( $args, is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) );
+		return add_query_arg( $args, $this->admin_page_url( 'admin.php' ) );
+	}
+
+	private function admin_page_url( string $path ): string {
+		return is_multisite() ? network_admin_url( $path ) : admin_url( $path );
 	}
 
 	/**

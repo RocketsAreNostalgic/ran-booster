@@ -147,7 +147,7 @@ final class PackageMutationGuardDispatcherTest extends TestCase {
 			self::assertSame( 'Invalid nonce.', $exception->getMessage() );
 		}
 
-		self::assertSame( array( $capability ), $GLOBALS['ran_booster_test_capability_checks'] );
+		self::assertSame( array( 'manage_options', $capability ), $GLOBALS['ran_booster_test_capability_checks'] );
 		self::assertSame( array( $action ), $GLOBALS['ran_booster_test_nonce_checks'] );
 	}
 
@@ -169,7 +169,7 @@ final class PackageMutationGuardDispatcherTest extends TestCase {
 			self::assertStringContainsString( 'sufficient permissions', $exception->getMessage() );
 		}
 
-		self::assertSame( array( $capability ), $GLOBALS['ran_booster_test_capability_checks'] );
+		self::assertSame( array( 'manage_options', $capability ), $GLOBALS['ran_booster_test_capability_checks'] );
 		self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'] );
 	}
 
@@ -304,7 +304,7 @@ final class PackageMutationGuardDispatcherTest extends TestCase {
 		}
 
 		self::assertSame( DeploymentPolicy::DISABLED, $package->get_deployment_policy() );
-		self::assertSame( array( 'plugin' === $type ? 'update_plugins' : 'update_themes' ), $GLOBALS['ran_booster_test_capability_checks'] );
+		self::assertSame( array( 'manage_options', 'plugin' === $type ? 'update_plugins' : 'update_themes' ), $GLOBALS['ran_booster_test_capability_checks'] );
 		self::assertSame( array( $action ), $GLOBALS['ran_booster_test_nonce_checks'] );
 	}
 
@@ -411,7 +411,7 @@ final class PackageMutationGuardDispatcherTest extends TestCase {
 			self::assertSame( 'Invalid nonce.', $exception->getMessage() );
 		}
 
-		self::assertSame( $capabilities, $GLOBALS['ran_booster_test_capability_checks'] );
+		self::assertSame( array( 'manage_options', ...$capabilities ), $GLOBALS['ran_booster_test_capability_checks'] );
 		self::assertSame( array( $action ), $GLOBALS['ran_booster_test_nonce_checks'] );
 	}
 
@@ -432,16 +432,16 @@ final class PackageMutationGuardDispatcherTest extends TestCase {
 			self::assertStringContainsString( 'sufficient permissions', $exception->getMessage() );
 		}
 
-		self::assertSame( array( $denied_capability ), $GLOBALS['ran_booster_test_capability_checks'] );
+		self::assertSame( array( 'manage_options', $denied_capability ), $GLOBALS['ran_booster_test_capability_checks'] );
 		self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'] );
 	}
 
 	/** @return array<string, array{string, list<string>, string}> */
 	public static function later_capability_denials(): array {
 		return array(
-			'plugin delete'     => array( 'unlink-delete-plugin', array( 'update_plugins', 'delete_plugins' ), 'delete_plugins' ),
-			'plugin activation' => array( 'unlink-delete-plugin', array( 'update_plugins', 'delete_plugins', 'activate_plugins' ), 'activate_plugins' ),
-			'theme delete'      => array( 'unlink-delete-theme', array( 'update_themes', 'delete_themes' ), 'delete_themes' ),
+			'plugin delete'     => array( 'unlink-delete-plugin', array( 'manage_options', 'update_plugins', 'delete_plugins' ), 'delete_plugins' ),
+			'plugin activation' => array( 'unlink-delete-plugin', array( 'manage_options', 'update_plugins', 'delete_plugins', 'activate_plugins' ), 'activate_plugins' ),
+			'theme delete'      => array( 'unlink-delete-theme', array( 'manage_options', 'update_themes', 'delete_themes' ), 'delete_themes' ),
 		);
 	}
 
@@ -496,7 +496,7 @@ final class PackageMutationGuardDispatcherTest extends TestCase {
 			self::assertSame( 'Invalid nonce.', $exception->getMessage() );
 		}
 
-		self::assertSame( array( $capability ), $GLOBALS['ran_booster_test_capability_checks'] );
+		self::assertSame( array( 'manage_options', $capability ), $GLOBALS['ran_booster_test_capability_checks'] );
 		self::assertSame( array( $action, $update_action ), $GLOBALS['ran_booster_test_nonce_checks'] );
 	}
 
@@ -555,7 +555,7 @@ final class PackageMutationGuardDispatcherTest extends TestCase {
 
 		$this->dispatcher( $dashboard, true )->dispatch_post_requests();
 
-		self::assertSame( array( 'update_themes' ), $GLOBALS['ran_booster_test_capability_checks'] );
+		self::assertSame( array( 'manage_options', 'update_themes' ), $GLOBALS['ran_booster_test_capability_checks'] );
 	}
 
 	private function dispatcher(

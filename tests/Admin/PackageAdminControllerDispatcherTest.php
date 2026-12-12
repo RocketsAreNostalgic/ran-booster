@@ -588,7 +588,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		self::assertFalse( $controller->manage( $dashboard, 'recover-plugin', $request, false ) );
 		self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'] );
 		self::assertFalse( $controller->manage( $dashboard, 'recover-plugin', $request, true ) );
-		self::assertSame( array( 'update_plugins' ), $GLOBALS['ran_booster_test_capability_checks'] );
+		self::assertSame( array( 'manage_options', 'update_plugins' ), $GLOBALS['ran_booster_test_capability_checks'] );
 		self::assertSame( array( PackageAdminController::recovery_action( 'plugin', $request['identifier'], $request['adoption_token'], 'row', 'files' ) ), $GLOBALS['ran_booster_test_nonce_checks'] );
 	}
 
@@ -667,7 +667,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			self::assertSame( 'capability', $boundary );
 		}
 		self::assertSame( $allowed ? null : $original, $record );
-		self::assertSame( array( 'update_' . $type . 's' ), $GLOBALS['ran_booster_test_capability_checks'] );
+		self::assertSame( array( 'manage_options', 'update_' . $type . 's' ), $GLOBALS['ran_booster_test_capability_checks'] );
 		self::assertSame( 'capability' === $boundary ? array() : array( PackageAdminController::recovery_action( $type, $identifier, $token, 'row', 'files' ) ), $GLOBALS['ran_booster_test_nonce_checks'] );
 	}
 
@@ -737,7 +737,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			} catch ( \RuntimeException ) {
 				self::assertSame( 'capability', $boundary );
 			}
-			self::assertSame( array( 'update_' . $type . 's' ), $GLOBALS['ran_booster_test_capability_checks'] );
+			self::assertSame( array( 'manage_options', 'update_' . $type . 's' ), $GLOBALS['ran_booster_test_capability_checks'] );
 			self::assertSame(
 				'capability' === $boundary ? array() : array( PackageAdminController::unregistered_recovery_action( $type, $identifier, $token, 'row' ) ),
 				$GLOBALS['ran_booster_test_nonce_checks']
@@ -846,7 +846,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		string $identifier
 	): void {
 		$GLOBALS['ran_booster_test_capabilities'] = array(
-			'manage_options'   => false,
+			'manage_options'   => true,
 			'activate_plugins' => false,
 		);
 		$package                                  = EditBoundaryPackage::make( $identifier, 'temporarily-offline', true, 'deployment-profile' );
@@ -1606,15 +1606,24 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 	/** @param array<string, string> $choice */
 	#[DataProvider( 'package_credential_choices' )]
 	public function test_choosing_a_package_credential_needs_secret_authority( string $action, ?string $own, array $choice, bool $chooses ): void {
-		$_POST['_ran_booster_reinstall_nonce'] = 'test-nonce'; // The reinstall form carries its own nonce field.
-		foreach ( array( 'manage_options', 'activate_plugins', null ) as $missing ) {
-			$GLOBALS['ran_booster_test_capabilities'] = null === $missing ? array() : array( $missing => false );
-			$case                                     = ( $missing ?? 'authorized' ) . ': ' . $action;
-			[ $result, $lookups, $messages ]          = $this->manage_package_credential( $action, $own, $choice );
-			$refused                                  = $chooses && null !== $missing;
+		$_POST['_ran_booster_reinstall_nonce']    = 'test-nonce'; // The reinstall form carries its own nonce field.
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
+		try {
+			$this->manage_package_credential( $action, $own, $choice );
+			self::fail( 'manage_options=false must deny package mutation before credential checks: ' . $action );
+		} catch ( \RuntimeException $denied ) {
+			self::assertStringContainsString( 'You do not have sufficient permissions', $denied->getMessage() );
+		}
+		foreach ( array( 'activate_plugins', null ) as $missing ) {
+			$GLOBALS['ran_booster_test_capabilities']  = null === $missing ? array() : array( $missing => false );
+			$GLOBALS['ran_booster_test_status_header'] = null;
+			$case                                      = ( $missing ?? 'authorized' ) . ': ' . $action;
+			[ $result, $lookups, $messages ]           = $this->manage_package_credential( $action, $own, $choice );
+			$refused                                   = $chooses && null !== $missing;
 
 			self::assertSame( $refused ? false : 'https://example.test/redirect', $result, $case );
 			self::assertSame( $refused ? 0 : 1, $lookups, $case );
+			self::assertSame( $refused ? 403 : null, $GLOBALS['ran_booster_test_status_header'], $case );
 			$this->assert_credential_refusal( $refused, $action, $messages, $case );
 		}
 	}
@@ -2157,6 +2166,174 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			unset( $_POST['_wpnonce'], $GLOBALS['ran_booster_test_capabilities'] );
 			$GLOBALS['ran_booster_test_nonce_valid'] = true;
 		}
+	}
+
+	public function test_manage_recover_and_manage_bulk_reject_missing_manage_options_capability(): void {
+		$controller = new PackageAdminController();
+		$dashboard  = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'post_package_operation' );
+		$dashboard->expects( self::never() )->method( 'bulk_package_redirect' );
+
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'     => false,
+			'install_plugins'    => true,
+			'install_themes'     => true,
+			'update_plugins'     => true,
+			'update_themes'      => true,
+			'delete_plugins'     => true,
+			'delete_themes'      => true,
+			'activate_plugins'   => true,
+			'deactivate_plugins' => true,
+		);
+
+		$manage_actions = array(
+			'install-plugin',
+			'install-theme',
+			'edit-plugin',
+			'edit-theme',
+			'update-plugin',
+			'update-theme',
+			'unlink-plugin',
+			'unlink-theme',
+			'unlink-delete-plugin',
+			'unlink-delete-theme',
+			'recover-plugin',
+			'recover-theme',
+		);
+		foreach ( $manage_actions as $action ) {
+			$GLOBALS['ran_booster_test_nonce_checks'] = array();
+			try {
+				$controller->manage( $dashboard, $action, array( 'action' => $action ), true );
+				self::fail( 'Expected manage_options denial for action: ' . $action );
+			} catch ( \RuntimeException $denied ) {
+				self::assertStringContainsString( 'You do not have sufficient permissions', $denied->getMessage(), $action );
+				self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'], $action );
+			}
+		}
+
+		foreach ( array( 'bulk-plugin', 'bulk-theme' ) as $bulk_action ) {
+			$GLOBALS['ran_booster_test_nonce_checks'] = array();
+			try {
+				$controller->manage_bulk(
+					$dashboard,
+					$bulk_action,
+					array(
+						'bulk_action' => \RAN\Admin\BulkPackageAction::QUEUE_UPDATE,
+						'identifiers' => array( 'example/example.php' ),
+					),
+					true
+				);
+				self::fail( 'Expected manage_options denial for bulk action: ' . $bulk_action );
+			} catch ( \RuntimeException $denied ) {
+				self::assertStringContainsString( 'You do not have sufficient permissions', $denied->getMessage(), $bulk_action );
+				self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'], $bulk_action );
+			}
+		}
+	}
+
+	public function test_package_post_error_paths_emit_non_200_http_status_headers(): void {
+		$dashboard = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'post_package_operation' );
+
+		// 1. PackageMutationGuard refusal -> 403.
+		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = true;
+		$GLOBALS['ran_booster_test_status_header']               = null;
+		try {
+			$controller = new PackageAdminController();
+			self::assertFalse( $controller->manage( $dashboard, 'install-plugin', array( 'action' => 'install-plugin' ), true ) );
+			self::assertSame( 403, $GLOBALS['ran_booster_test_status_header'] );
+		} finally {
+			unset( $GLOBALS['ran_booster_package_mutation_guard_multisite'] );
+		}
+
+		// 2. Credential authority missing -> 403.
+		$GLOBALS['ran_booster_test_capabilities']  = array(
+			'manage_options'   => true,
+			'activate_plugins' => false,
+		);
+		$GLOBALS['ran_booster_test_status_header'] = null;
+		$providers                                 = new ProviderRegistry( array( new ExternalFixtureProvider( 'gh' ) ) );
+		$controller                                = new PackageAdminController(
+			repositories: new PackageRepositoryRequestResolver( $providers ),
+			providers: $providers
+		);
+		self::assertFalse(
+			$controller->manage(
+				$dashboard,
+				'install-plugin',
+				array(
+					'action'        => 'install-plugin',
+					'provider'      => 'gh',
+					'repository'    => 'owner/repo',
+					'credential_id' => 'saved-profile',
+				),
+				true
+			)
+		);
+		self::assertSame( 403, $GLOBALS['ran_booster_test_status_header'] );
+
+		// 3. Recovery failures (missing fields and missing confirmation checkbox) -> 400.
+		$GLOBALS['ran_booster_test_capabilities']  = array();
+		$GLOBALS['ran_booster_test_status_header'] = null;
+		self::assertFalse( $controller->manage( $dashboard, 'recover-plugin', array(), true ) );
+		self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'] );
+
+		$GLOBALS['ran_booster_test_status_header'] = null;
+		self::assertFalse(
+			$controller->manage(
+				$dashboard,
+				'recover-plugin',
+				array(
+					'identifier'       => 'example/example.php',
+					'adoption_token'   => 'gh:1:11111111-1111-4111-8111-111111111111',
+					'digest'           => 'row',
+					'installed_digest' => 'files',
+				),
+				true
+			)
+		);
+		self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'] );
+
+		// 4. Stored package with unavailable provider -> 409.
+		$package                                   = EditBoundaryPackage::make( 'fixture/fixture.php', 'temporarily-offline' );
+		$edit_controller                           = new PackageAdminController(
+			repositories: new PackageRepositoryRequestResolver( $providers ),
+			plugins: new EditBoundaryPluginRepository( $package ),
+			themes: new EditBoundaryThemeRepository( $package ),
+			providers: $providers
+		);
+		$GLOBALS['ran_booster_test_status_header'] = null;
+		self::assertFalse(
+			$edit_controller->manage(
+				$dashboard,
+				'edit-plugin',
+				array(
+					'action'            => 'edit-plugin',
+					'file'              => 'fixture/fixture.php',
+					'provider'          => 'gh',
+					'repository'        => 'owner/original',
+					'deployment_policy' => 'manual',
+				),
+				true
+			)
+		);
+		self::assertSame( 409, $GLOBALS['ran_booster_test_status_header'] );
+
+		// 5. Repository resolution failure (unknown provider) -> 400.
+		$GLOBALS['ran_booster_test_status_header'] = null;
+		self::assertFalse(
+			$controller->manage(
+				$dashboard,
+				'install-plugin',
+				array(
+					'action'     => 'install-plugin',
+					'provider'   => 'missing-provider',
+					'repository' => 'owner/repo',
+				),
+				true
+			)
+		);
+		self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'] );
 	}
 
 	/** @return array<string, mixed> */

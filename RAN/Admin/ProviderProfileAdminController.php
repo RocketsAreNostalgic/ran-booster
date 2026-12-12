@@ -1380,6 +1380,8 @@ class ProviderProfileAdminController {
 	}
 
 	protected function complete_install_return( string $return_url, string $message ): never {
+		// The response ends the request inside the dispatcher's hold, so held Activity listeners run first.
+		\RAN\Activity\ActivityStore::announce_held();
 		if ( $this->is_htmx_request() ) {
 			$this->emit_htmx_status( 200 );
 			$this->emit_success_header( $message );
@@ -1395,6 +1397,8 @@ class ProviderProfileAdminController {
 			$this->dashboard->add_message( $message );
 			return;
 		}
+		// The signed interaction response ends the request inside the dispatcher's hold, so held Activity listeners run first.
+		\RAN\Activity\ActivityStore::announce_held();
 		$this->interaction->respond_to_provider_profile_success( $request, $message );
 	}
 	/** @param array<string, mixed> $submitted_request Untrusted request fields, sanitized before capture. */
@@ -1610,13 +1614,23 @@ class ProviderProfileAdminController {
 				}
 			}
 		} catch ( \Throwable $failure ) {
-			unset( $failure );
+			BoosterLogger::log_exception(
+				'credential expiry badge projection failed after validation',
+				$failure,
+				array_filter(
+					array(
+						'operation' => 'credential_validation',
+						'provider'  => $this->validation_response_provider?->value,
+						'step'      => 'credential_expiry_badge',
+					)
+				)
+			);
 			// The validation result remains useful even when expiry cannot be read back.
 		}
 		// The result fills its own row; the Health cell's short label is replaced out of band.
 		require dirname( __DIR__, 2 ) . '/views/provider-credential-health.php';
 		require dirname( __DIR__, 2 ) . '/views/provider-credential-health-label.php';
-		exit;
+		$this->terminate_htmx_response();
 	}
 	protected function respond_to_htmx_credential_validation_expired( string $credential_id, string $error ): never {
 		$this->emit_htmx_status( 422 );

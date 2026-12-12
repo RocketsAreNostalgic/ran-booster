@@ -1,4 +1,9 @@
 <?php
+/**
+ * Evaluates local site/repository webhook readiness and credential-gated profile choices.
+ *
+ * @package RAN\Booster
+ */
 
 declare( strict_types = 1 );
 
@@ -6,6 +11,7 @@ namespace RAN\Admin\WebhookManagement;
 
 use Closure;
 use RAN\Admin\AdminRoutes;
+use RAN\Admin\CredentialAuthority;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ProviderCode;
@@ -200,7 +206,7 @@ final class WebhookReadiness {
 	/** @return list<array{id:string,label:string,kind:string,destroy_on:?string}> */
 	public function credential_choices( string $provider_code ): array {
 		$provider_code = ProviderCode::parse( $provider_code )->value;
-		if ( ! ( $this->can_manage )() || ! $this->managed_storage_available() ) {
+		if ( ! $this->can_manage_credentials() || ! $this->managed_storage_available() ) {
 			return array();
 		}
 
@@ -246,7 +252,7 @@ final class WebhookReadiness {
 	/** @return list<array{id:string,label:string,scope:string}> */
 	public function webhook_profile_choices( string $provider_code, string $repository_id ): array {
 		$provider_code = ProviderCode::parse( $provider_code )->value;
-		if ( ! ( $this->can_manage )() || ! $this->managed_storage_available() || ! $this->valid_repository_id( $repository_id ) ) {
+		if ( ! $this->can_manage_credentials() || ! $this->managed_storage_available() || ! $this->valid_repository_id( $repository_id ) ) {
 			return array();
 		}
 
@@ -375,6 +381,10 @@ final class WebhookReadiness {
 		}
 	}
 
+	private function can_manage_credentials(): bool {
+		return ( $this->can_manage )() && CredentialAuthority::held();
+	}
+
 	/**
 	 * Preselect the package credential when the repository's Branch packages
 	 * reference exactly one stored, mutable credential profile (#974).
@@ -382,6 +392,9 @@ final class WebhookReadiness {
 	 * @param list<string> $credential_ids
 	 */
 	private function preselected_credential_id( string $provider_code, array $credential_ids ): ?string {
+		if ( ! $this->can_manage_credentials() ) {
+			return null;
+		}
 		$distinct = array_values(
 			array_unique(
 				array_filter(

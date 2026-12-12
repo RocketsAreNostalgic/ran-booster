@@ -1,5 +1,12 @@
 <?php // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Included view bindings are supplied by the caller; declarations and hooks still require prefixes.
 
+/**
+ * Core admin notice and feedback-flash view rendered from Dashboard messages.
+ *
+ * @var list<array<string, mixed>> $messages
+ * @var array<string, mixed>|null  $updater_lock_owner
+ */
+
 // If this file is called directly, abort.
 if ( ! defined( 'WPINC' ) ) {
 	die;
@@ -51,7 +58,7 @@ foreach ( $notice_messages as $message ) {
 		<?php } ?>
 		<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p<?php echo $is_bulk_queue_notice ? ' aria-live="polite" data-ran-booster-update-summary-message' : ''; ?>><?php echo wp_kses_post( $message['message'] ); ?></p></div>
 		<?php if ( $is_bulk_queue_notice ) : ?>
-			<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions><a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link ran-booster-feedback__activity" href="<?php echo esc_url( admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=activity' ) ); ?>"><?php esc_html_e( 'View Activity', 'ran-booster' ); ?></a></div>
+			<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions><a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link ran-booster-feedback__activity" href="<?php echo esc_url( ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . '?page=ran-booster&tab=troubleshooting&panel=activity' ); ?>"><?php esc_html_e( 'View Activity', 'ran-booster' ); ?></a></div>
 		<?php endif; ?>
 		<?php \RAN\Admin\Component\NoticeIcon::print_intent( $notice_intent ); ?>
 		</div>

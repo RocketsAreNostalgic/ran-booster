@@ -2343,7 +2343,7 @@ final class ReleaseManagementDisplay {
 				'key'           => $native_key,
 				'label'         => __( 'Open WordPress updates', 'ran-booster' ),
 				'type'          => 'link',
-				'url'           => admin_url( 'update-core.php' ),
+				'url'           => is_multisite() ? network_admin_url( 'update-core.php' ) : admin_url( 'update-core.php' ),
 				'disabled'      => false,
 				'external'      => false,
 				'described_by'  => '',

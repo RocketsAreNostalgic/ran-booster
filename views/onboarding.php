@@ -11,8 +11,9 @@ if ( ! defined( 'WPINC' ) ) {
 	die;
 }
 
+$admin_base    = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
 $overview_view = ( $onboarding['view'] ?? 'onboarding' ) === 'dashboard' ? 'dashboard' : 'onboarding';
-$overview_url  = $onboarding['overview_url'] ?? admin_url( 'admin.php?page=ran-booster&tab=overview' );
+$overview_url  = $onboarding['overview_url'] ?? $admin_base . '?page=ran-booster&tab=overview';
 
 $provider_summaries = $onboarding['provider_summaries'] ?? array_map(
 	static fn( array $link ): array => array(
@@ -45,7 +46,7 @@ $overview_attention            = $onboarding['attention'] ?? array(
 );
 $overview_inventory_incomplete = isset( $onboarding['inventory'] ) && empty( $onboarding['inventory']['complete'] );
 $overview_storage_summary      = $onboarding['storage_summary'] ?? null;
-$overview_storage_url          = $overview_storage_summary['url'] ?? admin_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' );
+$overview_storage_url          = $overview_storage_summary['url'] ?? $admin_base . '?page=ran-booster-settings#ran-booster-storage';
 $overview_storage_status       = is_array( $overview_storage_summary ) ? (string) ( $overview_storage_summary['status'] ?? '' ) : '';
 $overview_storage_labels       = array(
 	'path_configured'         => __( 'Path configured', 'ran-booster' ),

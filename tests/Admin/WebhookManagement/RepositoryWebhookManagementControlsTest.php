@@ -1159,6 +1159,49 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 			$no_authority_html = (string) ob_get_clean();
 			self::assertStringContainsString( 'Shared org hook', $no_authority_html );
 			self::assertStringNotContainsString( 'Edit secret', $no_authority_html );
+			self::assertStringNotContainsString( 'Primary token', $no_authority_html );
+			self::assertStringNotContainsString( 'value="cred_1"', $no_authority_html );
+			self::assertStringNotContainsString( 'value="' . $owner_secret_id . '"', $no_authority_html );
+			self::assertStringNotContainsString( 'value="' . $repo_secret_id . '"', $no_authority_html );
+			self::assertStringContainsString( 'You are not permitted to manage this repository webhook.', $no_authority_html );
+			self::assertMatchesRegularExpression( '/name="repository_webhook_management_operation" value="upsert"[^>]*aria-disabled="true"/', $no_authority_html );
+			self::assertMatchesRegularExpression( '/name="repository_webhook_management_operation" value="validate"[^>]*aria-disabled="true"/', $no_authority_html );
+			self::assertMatchesRegularExpression( '/name="repository_webhook_management_operation" value="remove"[^>]*aria-disabled="true"/', $no_authority_html );
+
+			// 6. Releases-only cleanup panel also hides credential ID and disables Remove without CredentialAuthority::held().
+			$release_controls = $this->controls(
+				$registry,
+				array(
+					'gh:101' => array(
+						'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
+						'last_verified_at'        => '2026-09-05T12:00:05Z',
+						'last_verified_secret_id' => $owner_secret_id,
+						'created_secret_id'       => null,
+						'created_secret_revision' => null,
+					),
+				),
+				array( $this->release_package( 'owner/one.php', 'owner/repo', '101', 'cred_1' ) ),
+				$creds,
+				array(
+					$owner_secret_id => array(
+						'label'      => 'Shared org hook',
+						'scope'      => 'owner',
+						'target'     => 'owner',
+						'origin'     => 'manual',
+						'source'     => 'file',
+						'immutable'  => false,
+						'configured' => true,
+					),
+				)
+			);
+			$release_controls->register();
+			ob_start();
+			$release_controls->render_repository_webhook_setup( 'gh', '101', $return_url, false, 'owner/repo', array(), '', true );
+			$cleanup_html = (string) ob_get_clean();
+			self::assertStringContainsString( 'name="booster_credential_id" value=""', $cleanup_html );
+			self::assertStringNotContainsString( 'cred_1', $cleanup_html );
+			self::assertStringContainsString( 'You are not permitted to manage this repository webhook.', $cleanup_html );
+			self::assertMatchesRegularExpression( '/name="repository_webhook_management_operation" value="remove"[^>]*aria-disabled="true"/', $cleanup_html );
 		} finally {
 			if ( null === $previous_caps ) {
 				unset( $GLOBALS['ran_booster_test_capabilities'] );

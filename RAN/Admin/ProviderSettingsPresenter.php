@@ -573,7 +573,8 @@ final readonly class ProviderSettingsPresenter {
 				'The package operation lock could not be released.',
 				'branch_check'
 			);
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			$this->log_branch_check_exception( 'repository branch check failed', $failure, $package, 'branch_check' );
 			$result = 'unable_to_check';
 		}
 		// A ran_booster_activity_recorded listener runs after the check's result is settled, never inside its recording.
@@ -590,7 +591,8 @@ final readonly class ProviderSettingsPresenter {
 			$provider = $this->providers->get( (string) $package->get_provider_code() );
 		} catch ( UnknownProvider ) {
 			return 'provider_unavailable';
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			$this->log_branch_check_exception( 'repository branch check provider lookup failed', $failure, $package, 'provider_lookup' );
 			return 'unable_to_check';
 		}
 
@@ -626,7 +628,8 @@ final readonly class ProviderSettingsPresenter {
 						$result = $provider->repository_path_exists( $repository, $resolved_ref, $subdirectory )
 							? 'verified'
 							: 'subdirectory_unavailable';
-					} catch ( Throwable ) {
+					} catch ( Throwable $failure ) {
+						$this->log_branch_check_exception( 'repository branch check subdirectory inspection failed', $failure, $package, 'subdirectory_check' );
 						$result = 'subdirectory_unverified';
 					}
 				} elseif ( is_string( $subdirectory ) && '' !== $subdirectory ) {
@@ -636,12 +639,14 @@ final readonly class ProviderSettingsPresenter {
 				}
 			}
 		} catch ( Throwable $failure ) {
+			$this->log_branch_check_exception( 'repository branch check failed', $failure, $package, 'prepare_archive' );
 			$result = RepositoryBranchCheckEvidenceStore::outcome_from_failure( ProviderFailure::from_throwable( $failure ) );
 		} finally {
 			if ( null !== $archive ) {
 				try {
 					$archive->cleanup();
-				} catch ( Throwable ) {
+				} catch ( Throwable $failure ) {
+					$this->log_branch_check_exception( 'repository branch check archive cleanup failed', $failure, $package, 'archive_cleanup' );
 					$result = 'unable_to_check';
 				}
 			}
@@ -669,11 +674,26 @@ final readonly class ProviderSettingsPresenter {
 			if ( null !== $exact_at ) {
 				$checked_at = $exact_at;
 			}
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			$this->log_branch_check_exception( 'repository branch check evidence recording failed', $failure, $package, 'record_evidence' );
 			return 'unable_to_check';
 		}
 
 		return $outcome;
+	}
+
+	private function log_branch_check_exception( string $message, Throwable $failure, Package $package, string $step ): void {
+		BoosterLogger::log_exception(
+			$message,
+			$failure,
+			array_filter(
+				array(
+					'operation' => 'branch_check',
+					'provider'  => (string) ( $package->get_provider_code() ?? '' ),
+					'step'      => $step,
+				)
+			)
+		);
 	}
 
 	/**
@@ -1885,7 +1905,13 @@ final readonly class ProviderSettingsPresenter {
 			: __( 'Owner', 'ran-booster' );
 		$admin_base     = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
 		$base_url       = $admin_base . '?page=ran-booster&tab=' . rawurlencode( $provider_code );
-		$provider_url   = static fn ( array $args = array() ): string => add_query_arg( $args, $base_url );
+		$provider_url   = static fn ( array $args = array() ): string => add_query_arg(
+			array_map(
+				static fn ( mixed $value ): string|false => false === $value ? false : rawurlencode( (string) $value ),
+				$args
+			),
+			$base_url
+		);
 		$kind_labels    = array_column( is_array( $provider['credential_kinds'] ?? null ) ? $provider['credential_kinds'] : array(), 'short_label', 'code' );
 		$kind_full      = array_column( is_array( $provider['credential_kinds'] ?? null ) ? $provider['credential_kinds'] : array(), 'label', 'code' );
 		$scope_labels   = array_column( is_array( $provider['webhook_scopes'] ?? null ) ? $provider['webhook_scopes'] : array(), 'label', 'code' );

@@ -1,7 +1,11 @@
 <?php // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Included view bindings are supplied by the caller; declarations and hooks still require prefixes.
 
-/** @var list<array<string, mixed>> $extensions */
-/** @var string $plugins_url */
+/**
+ * Curated Extensions catalogue grid and per-extension details dialog hosts.
+ *
+ * @var list<array<string, mixed>> $extensions
+ * @var string $plugins_url
+ */
 
 defined( 'ABSPATH' ) || exit;
 
@@ -50,7 +54,7 @@ foreach ( $extensions as $candidate ) {
 	<div class="ran-booster-page-shell__body ran-booster-extensions__body">
 		<?php if ( null !== $result_extension && isset( $result_messages[ $result ] ) ) : ?>
 			<?php
-			$confirmed = ( 'activated' === $result && $result_extension['active'] )
+			$confirmed = ( 'activated' === $result && $result_extension['active'] && $result_extension['compatible'] )
 				|| ( 'installed' === $result && 'Installed, inactive' === $result_extension['state'] && ( $result_extension['selected_release_is_installed'] ?? false ) );
 			if ( $confirmed ) {
 				// A confirmed success goes to the snackbar host; without JavaScript it is this static notice.
@@ -68,6 +72,7 @@ foreach ( $extensions as $candidate ) {
 			<?php
 			$details_id           = 'ran-booster-extension-details-' . $extension['id'];
 			$details_url          = '#' . $details_id;
+			$compatibility_id     = 'ran-booster-extension-compatibility-' . $extension['id'];
 			$availability_label   = $extension['availability'];
 			$state_label          = $extension_state_labels[ $extension['state'] ] ?? $extension['state'];
 			$manual_install_url   = is_string( $extension['manual_install_url'] ?? null ) ? $extension['manual_install_url'] : '';
@@ -92,7 +97,12 @@ foreach ( $extensions as $candidate ) {
 					<div class="action-links">
 						<ul class="plugin-action-buttons">
 								<li><div id="<?php echo esc_attr( 'ran-booster-extension-action-' . $extension['id'] ); ?>" class="ran-booster-extension-card__action">
-								<?php if ( $extension['active'] ) : ?>
+								<?php if ( $extension['installed'] && ! $extension['compatible'] ) : ?>
+									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $compatibility_id ); ?>"><?php esc_html_e( 'Incompatible', 'ran-booster' ); ?></button>
+									<?php if ( $extension['active'] ) : ?>
+										<span class="description"><?php esc_html_e( 'Active in WordPress; not loaded by Booster.', 'ran-booster' ); ?></span>
+									<?php endif; ?>
+								<?php elseif ( $extension['active'] ) : ?>
 									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true"><?php esc_html_e( 'Active', 'ran-booster' ); ?></button>
 								<?php elseif ( 'Installed, inactive' === $extension['state'] && current_user_can( 'activate_plugin', $extension['plugin'] ) && ! ( is_multisite() && is_network_only_plugin( $extension['plugin'] ) ) ) : ?>
 									<form method="post" class="ran-booster-extension-action" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
@@ -103,9 +113,7 @@ foreach ( $extensions as $candidate ) {
 									</form>
 								<?php elseif ( $extension['installed'] ) : ?>
 									<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true"><?php esc_html_e( 'Inactive', 'ran-booster' ); ?></button>
-									<?php if ( $extension['compatible'] ) : ?>
-										<span class="description"><?php echo esc_html( is_multisite() && is_network_only_plugin( $extension['plugin'] ) ? __( 'A network administrator must activate this plugin.', 'ran-booster' ) : __( 'You do not have permission to activate this plugin.', 'ran-booster' ) ); ?></span>
-									<?php endif; ?>
+									<span class="description"><?php echo esc_html( is_multisite() && is_network_only_plugin( $extension['plugin'] ) ? __( 'A network administrator must activate this plugin.', 'ran-booster' ) : __( 'You do not have permission to activate this plugin.', 'ran-booster' ) ); ?></span>
 								<?php elseif ( $extension['compatible'] && '' !== $manual_install_url && current_user_can( 'install_plugins' ) ) : ?>
 									<form method="post" class="ran-booster-extension-action" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 										<input type="hidden" name="action" value="ran_booster_extension_install">
@@ -156,7 +164,7 @@ else :
 	?>
 							<?php echo esc_html( $compatibility_label ); ?><?php endif; ?></span>
 					<?php else : ?>
-						<span class="compatibility-incompatible"><?php echo esc_html( $compatibility_label ); ?></span>
+						<span id="<?php echo esc_attr( $compatibility_id ); ?>" class="compatibility-incompatible"><?php echo esc_html( $compatibility_label ); ?></span>
 					<?php endif; ?>
 					</div>
 				</div>

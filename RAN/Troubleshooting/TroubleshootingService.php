@@ -1,4 +1,9 @@
 <?php
+/**
+ * Bounded interactive and support-report troubleshooting orchestration.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -131,7 +136,14 @@ final class TroubleshootingService {
 		$started = $this->now();
 		try {
 			$local = $this->local->diagnose_for_support_report();
-		} catch ( \Throwable ) {
+		} catch ( \Throwable $exception ) {
+			BoosterLogger::log_exception(
+				'local diagnostic operation failed',
+				$exception,
+				array(
+					'step' => 'support_report_local_diagnostics',
+				)
+			);
 			return array(
 				'state'           => 'local_incomplete',
 				'local'           => array(),
@@ -178,7 +190,15 @@ final class TroubleshootingService {
 			} catch ( ProviderDiagnosticBudgetExceeded $failure ) {
 				$groups[ $metadata->code->value ] = array();
 				$states[ $metadata->code->value ] = ProviderDiagnosticBudgetExceeded::DEADLINE === $failure->get_reason() ? 'deadline_exhausted' : 'remote_calls_exhausted';
-			} catch ( \Throwable ) {
+			} catch ( \Throwable $exception ) {
+				BoosterLogger::log_exception(
+					'provider diagnostic operation failed',
+					$exception,
+					array(
+						'provider' => $metadata->code->value,
+						'step'     => 'support_report_provider_diagnostics',
+					)
+				);
 				$groups[ $metadata->code->value ] = array();
 				$states[ $metadata->code->value ] = 'provider_unavailable';
 			} finally {

@@ -1,4 +1,10 @@
 /*
+ * Booster Documentation screen layout, sticky table-of-contents, disclosure
+ * articles, and print stylesheet. Loaded after 00-foundations.css and
+ * 25-admin-primitives.css inside .ran-booster-admin.
+ */
+
+/*
  * The page itself scrolls, so only the root element can make in-page links
  * glide. Scoped to pages that contain Documentation, and only when motion is
  * welcome; anchor offsets still come from scroll-margin on the target.
@@ -125,6 +131,16 @@
 .ran-booster-admin .ran-booster-documentation__section {
 	margin: 0;
 	scroll-margin-block-start: var(--ran-admin-shell-scroll-margin, 192px);
+}
+
+.ran-booster-admin
+	.ran-booster-documentation__section[tabindex="-1"]:focus-visible,
+.ran-booster-admin
+	.ran-booster-documentation__content
+	[id][tabindex="-1"]:focus-visible {
+	border-radius: var(--ran-booster-radius-control);
+	outline: 2px solid var(--ran-booster-color-blue-300);
+	outline-offset: 2px;
 }
 
 .ran-booster-admin .ran-booster-documentation__section summary {

@@ -114,6 +114,8 @@ final class NoJsConfirmActionTest extends TestCase {
 			$in_use['replacement_options'] ?? array()
 		);
 		$xpath = $this->xpath( $this->render_confirm( $in_use, false, true ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//div[@aria-labelledby])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[contains(@class, "ran-booster-delete-credential-packages") and @aria-labelledby])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[@data-ran-booster-confirm-submit][@disabled])' ) );
 		self::assertSame( 'Acme Plugin', trim( (string) $xpath->evaluate( 'string(//a[contains(@class, "ran-booster-delete-credential-package-link")])' ) ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="' . ProviderProfileAdminController::DEFAULT_PUBLIC_REPLACEMENT . '"])' ) );

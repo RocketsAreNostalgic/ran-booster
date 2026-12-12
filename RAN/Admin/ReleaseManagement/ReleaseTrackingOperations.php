@@ -1,4 +1,9 @@
 <?php
+/**
+ * Release tracking admin operations and closed check-result code projection.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -247,7 +252,7 @@ final class ReleaseTrackingOperations {
 			'succeeded' => match ( true ) {
 				'newer_release_observed' === $check['reason'], $updates_off && 'update_available' === $check['reason'] => 'refresh_newer_while_off',
 				'update_available' === $check['reason'] => 'release_update_available',
-				in_array( $check['reason'], array( 'no_newer_candidate', 'no_candidates' ), true ) => $updates_off ? 'refresh_current_while_off' : 'release_current',
+				in_array( $check['reason'], array( 'no_newer_candidate', 'candidate_not_newer', 'no_candidates' ), true ) => $updates_off ? 'refresh_current_while_off' : 'release_current',
 				default => 'refresh_unchecked',
 			},
 			'rejected' => 'refresh_rejected',

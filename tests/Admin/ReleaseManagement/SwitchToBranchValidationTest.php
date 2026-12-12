@@ -39,6 +39,14 @@ final class SwitchToBranchValidationTest extends TestCase {
 
 	public function test_switch_to_branch_renders_hidden_validity_indicator_directly_above_hint_and_status_below(): void {
 		$tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) );
+		ReleaseManagementControls::configure_branch_lister(
+			static fn (): bool => true,
+			static fn (): array => array(
+				'success' => true,
+				'status'  => 200,
+				'data'    => array( 'branches' => array( 'main' ) ),
+			)
+		);
 		$controls = ReleaseManagementFixture::controls( $tracking );
 		$package  = new PackageProjection( 'release_asset', 'plugin', 3, '', 'main' );
 
@@ -63,6 +71,17 @@ final class SwitchToBranchValidationTest extends TestCase {
 				'count(//div[contains(@class,"ran-booster-release-return__branch-row")]/following-sibling::*[1][self::p and @id="ran-booster-return-target-branch-error"]/following-sibling::*[1][self::span and @id="ran-booster-release-return-branch-hint"]/following-sibling::*[1][self::p and @data-ran-booster-return-lookup-status])'
 			)
 		);
+
+		// Dynamic Return-to-Branch lookup and picker status hosts must not hardcode role="status"/aria-live so ranBoosterAnnounce() owns assertive errors.
+		$lookup_status = $this->first_element( $xpath, '//p[@data-ran-booster-return-lookup-status]' );
+		self::assertTrue( $lookup_status->hasAttribute( 'hidden' ) );
+		self::assertFalse( $lookup_status->hasAttribute( 'role' ) );
+		self::assertFalse( $lookup_status->hasAttribute( 'aria-live' ) );
+
+		$picker_status = $this->first_element( $xpath, '//div[@data-ran-booster-branch-picker-status]' );
+		self::assertTrue( $picker_status->hasAttribute( 'hidden' ) );
+		self::assertFalse( $picker_status->hasAttribute( 'role' ) );
+		self::assertFalse( $picker_status->hasAttribute( 'aria-live' ) );
 	}
 
 	public function test_no_js_field_caused_lookup_and_preflight_errors_render_validity_indicator_above_hint_with_aria_and_autofocus(): void {

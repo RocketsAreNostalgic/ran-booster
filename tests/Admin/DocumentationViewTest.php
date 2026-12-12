@@ -82,15 +82,15 @@ final class DocumentationViewTest extends TestCase {
 		self::assertStringContainsString( 'do not assume it remains stable across automatic attempts', $html );
 		self::assertStringContainsString( 'Git provider request ID shown on a webhook attempt in Booster Activity', $html );
 		self::assertStringContainsString( 'Host, Origin, Referer, forwarded headers, reverse DNS, hidden paths and in-WordPress IP checks do not prove webhook identity', $html );
-		self::assertStringContainsString( '<h4 id="ran-booster-webhook-cleanup">Retained webhook setup and cleanup</h4>', $html );
-		self::assertStringContainsString( '<h4 id="ran-booster-skipped-releases">Why published releases may be skipped</h4>', $html );
-		self::assertStringContainsString( '<h4 id="ran-booster-release-runtime">Published release runtime and protocol conflicts</h4>', $html );
+		self::assertStringContainsString( '<h4 id="ran-booster-webhook-cleanup" tabindex="-1">Retained webhook setup and cleanup</h4>', $html );
+		self::assertStringContainsString( '<h4 id="ran-booster-skipped-releases" tabindex="-1">Why published releases may be skipped</h4>', $html );
+		self::assertStringContainsString( '<h4 id="ran-booster-release-runtime" tabindex="-1">Published release runtime and protocol conflicts</h4>', $html );
 		self::assertStringContainsString( 'panel=installation">Open Troubleshooting installation</a>', $html );
 		self::assertStringContainsString( 'at most two candidates', $html );
 		self::assertStringContainsString( 'Troubleshooting does not fetch or retain that list.', $html );
 		self::assertStringContainsString( '?page=ran-booster-plugins', $html );
 		self::assertStringContainsString( '?page=ran-booster-themes', $html );
-		self::assertStringContainsString( '<h4 id="ran-booster-deployment-recovery">When a deployment stops part-way</h4>', $html );
+		self::assertStringContainsString( '<h4 id="ran-booster-deployment-recovery" tabindex="-1">When a deployment stops part-way</h4>', $html );
 		self::assertStringContainsString( 'Switching a package to Published releases does not remove any existing remote webhook or local webhook-secret setup', $html );
 		self::assertStringContainsString( 'any branch-managed package using the same repository can continue to need the webhook', $html );
 		self::assertStringContainsString( 'Remove the remote Git provider webhook first, then remove only a local webhook secret that is no longer used', $html );
@@ -103,7 +103,14 @@ final class DocumentationViewTest extends TestCase {
 		self::assertStringContainsString( '<summary>Protect your files and know what actually moves</summary>', $html );
 		self::assertStringContainsString( '<summary>Credential storage, retention and removal</summary>', $html );
 		self::assertStringContainsString( 'id="ran-booster-credential-storage"', $html );
-		self::assertStringContainsString( '<h4 id="ran-booster-manual-storage-override">Use a different storage location</h4>', $html );
+		self::assertStringContainsString( '<h4 id="ran-booster-manual-storage-override" tabindex="-1">Use a different storage location</h4>', $html );
+		$deep_link_targets = $xpath->query( '//details[@data-ran-booster-documentation-section and @id] | //h4[@id]' );
+		self::assertInstanceOf( \DOMNodeList::class, $deep_link_targets );
+		self::assertGreaterThanOrEqual( 15, $deep_link_targets->length );
+		foreach ( $deep_link_targets as $target ) {
+			self::assertInstanceOf( \DOMElement::class, $target );
+			self::assertSame( '-1', $target->getAttribute( 'tabindex' ), 'Documentation deep-link target #' . $target->getAttribute( 'id' ) . ' must be programmatically focusable.' );
+		}
 		self::assertStringContainsString( "define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/absolute/private/path' );", $html );
 		self::assertStringNotContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_FILE', $html );
 		self::assertStringContainsString( 'Do not add group access as a workaround', $html );

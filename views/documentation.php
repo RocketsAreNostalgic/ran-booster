@@ -284,7 +284,7 @@ unset( $chapter );
 		<section class="ran-booster-documentation__chapter" aria-labelledby="<?php echo esc_attr( $chapters['core']['heading_id'] ); ?>">
 			<h3 id="<?php echo esc_attr( $chapters['core']['heading_id'] ); ?>"><?php echo esc_html( $chapters['core']['title'] ); ?></h3>
 		<div class="ran-booster-card" data-ran-booster-card="documentation"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-		<details id="ran-booster-quick-start" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation"<?php echo $documentation_initial_open ? '' : ' open'; ?>>
+		<details id="ran-booster-quick-start" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation" tabindex="-1"<?php echo $documentation_initial_open ? '' : ' open'; ?>>
 			<summary><?php esc_html_e( 'Quick start', 'ran-booster' ); ?></summary>
 			<div class="ran-booster-documentation__content ran-booster-disclosure__body">
 				<p><a href="#ran-booster-requirements"><?php esc_html_e( 'Check the requirements before you start.', 'ran-booster' ); ?></a></p>
@@ -326,7 +326,7 @@ unset( $chapter );
 		</div></div></div>
 
 		<div class="ran-booster-card" data-ran-booster-card="documentation"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-		<details id="ran-booster-requirements" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation">
+		<details id="ran-booster-requirements" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation" tabindex="-1">
 			<summary><?php esc_html_e( 'Requirements', 'ran-booster' ); ?></summary>
 			<div class="ran-booster-documentation__content ran-booster-disclosure__body">
 				<p><strong><?php esc_html_e( 'Current limitation:', 'ran-booster' ); ?></strong> <?php esc_html_e( 'This plugin currently supports single-site WordPress installations only. Multisite and network activation are not yet supported.', 'ran-booster' ); ?></p>
@@ -338,7 +338,7 @@ unset( $chapter );
 		</div></div></div>
 
 		<div class="ran-booster-card" data-ran-booster-card="documentation"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-		<details id="ran-booster-portability-guidance" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation">
+		<details id="ran-booster-portability-guidance" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation" tabindex="-1">
 			<summary><?php esc_html_e( 'Move packages between sites', 'ran-booster' ); ?></summary>
 			<div class="ran-booster-documentation__content ran-booster-disclosure__body">
 				<h4><?php esc_html_e( 'Move managed packages without copying a development checkout', 'ran-booster' ); ?></h4>
@@ -379,7 +379,7 @@ unset( $chapter );
 		</div></div></div>
 
 		<div class="ran-booster-card" data-ran-booster-card="documentation"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-		<details id="ran-booster-file-protection" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation">
+		<details id="ran-booster-file-protection" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation" tabindex="-1">
 			<summary><?php esc_html_e( 'Protect your files and know what actually moves', 'ran-booster' ); ?></summary>
 			<div class="ran-booster-documentation__content ran-booster-disclosure__body">
 				<h4><?php esc_html_e( 'Local development', 'ran-booster' ); ?></h4>
@@ -440,7 +440,7 @@ unset( $chapter );
 				<p><?php esc_html_e( 'These settings govern Booster-managed replacement paths; they do not lock files against other tools. Manual and Automatic can replace local edits. Choose Disabled for each package you are editing.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'Incoming branch-deployment webhooks are generally unavailable on local or private domains. A public tunnel can make a local site reachable when the actual configured callback meets the existing public HTTPS requirements. URL acceptance is not a reachability test or proof of authenticated delivery.', 'ran-booster' ); ?> <a href="<?php echo esc_url( admin_url( 'admin.php?page=ran-booster&tab=documentation#ran-booster-push-to-deploy' ) ); ?>"><?php esc_html_e( 'Read the Push-to-Deploy guide.', 'ran-booster' ); ?></a></p>
 
-				<h4 id="ran-booster-working-copies"><?php esc_html_e( 'Working copies', 'ran-booster' ); ?></h4>
+				<h4 id="ran-booster-working-copies" tabindex="-1"><?php esc_html_e( 'Working copies', 'ran-booster' ); ?></h4>
 				<p>
 					<?php
 					echo wp_kses_post(
@@ -505,7 +505,7 @@ unset( $chapter );
 		</div></div></div>
 
 		<div class="ran-booster-card" data-ran-booster-card="documentation"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-		<details id="ran-booster-credential-storage" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation">
+		<details id="ran-booster-credential-storage" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation" tabindex="-1">
 			<summary><?php esc_html_e( 'Credential storage, retention and removal', 'ran-booster' ); ?></summary>
 			<div class="ran-booster-documentation__content ran-booster-disclosure__body">
 				<h4><?php esc_html_e( 'Where credentials are stored', 'ran-booster' ); ?></h4>
@@ -536,7 +536,7 @@ unset( $chapter );
 
 				<p><?php esc_html_e( 'Each administrator can dismiss their own credential expiry reminders. A five-day snooze is available only when every credential in the reminder expires more than five days from now. A new or replaced expiry will warn you again. Acknowledging a deployment failure banner does not resolve the incident.', 'ran-booster' ); ?></p>
 
-					<h4 id="ran-booster-manual-storage-override"><?php esc_html_e( 'Use a different storage location', 'ran-booster' ); ?></h4>
+					<h4 id="ran-booster-manual-storage-override" tabindex="-1"><?php esc_html_e( 'Use a different storage location', 'ran-booster' ); ?></h4>
 				<p><?php esc_html_e( 'When you configure credential storage yourself, you are responsible for keeping it private. Choose a directory outside every location the web server serves, including aliases, and verify it stays private.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'Use a durable directory owned by the same PHP process user used by WordPress web, cron and CLI requests. The directory must use mode 0700. Do not add group access as a workaround: Booster deliberately requires owner-only access. Define the preferred directory constant in wp-config.php before WordPress loads plugins; Booster creates and manages ran-booster-store.json and ran-booster-store.json.lock inside it with mode 0600:', 'ran-booster' ); ?></p>
 				<pre tabindex="0" role="region" aria-label="<?php esc_attr_e( 'Code example: storage directory constant', 'ran-booster' ); ?>"><code>define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/absolute/private/path' );</code></pre>
@@ -561,7 +561,7 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 		</div></div></div>
 
 		<div class="ran-booster-card" data-ran-booster-card="documentation"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-		<details id="ran-booster-installing-and-managing-packages" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation">
+		<details id="ran-booster-installing-and-managing-packages" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation" tabindex="-1">
 			<summary><?php esc_html_e( 'Installing and managing packages', 'ran-booster' ); ?></summary>
 			<div class="ran-booster-documentation__content ran-booster-disclosure__body">
 				<p><?php esc_html_e( 'Choose a Git provider, then search for a repository or enter its account and name manually. Booster resolves repository visibility, stable identity, and the default branch before installation.', 'ran-booster' ); ?></p>
@@ -573,7 +573,7 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 				</ul>
 				<p><?php esc_html_e( 'A saved credential is required only when the selected repository is private or otherwise inaccessible anonymously. Keep the configured branch aligned with the branch you intend to deploy.', 'ran-booster' ); ?></p>
 
-				<h4 id="ran-booster-connecting-packages"><?php esc_html_e( 'Connecting an installed plugin or theme', 'ran-booster' ); ?></h4>
+				<h4 id="ran-booster-connecting-packages" tabindex="-1"><?php esc_html_e( 'Connecting an installed plugin or theme', 'ran-booster' ); ?></h4>
 				<p><?php esc_html_e( 'Use the optional Connect an installed plugin or Connect an installed theme selector on Add a plugin or Add a theme to connect a package that is already installed on this site. On a normal installation, connecting replaces the installed files from the verified branch or release package; for a version-controlled working copy, connecting leaves files untouched with Updates locked to Disabled.', 'ran-booster' ); ?> <a href="#ran-booster-working-copies"><?php esc_html_e( 'Read about working copies.', 'ran-booster' ); ?></a></p>
 				<p><?php esc_html_e( 'When connecting on Branch, Booster verifies that the chosen branch contains the installed plugin’s main .php file (matching its WordPress plugin basename) or the theme’s style.css at the repository root or in the configured Subfolder. If Booster reports that the main file is missing, check three things:', 'ran-booster' ); ?></p>
 				<ul>
@@ -620,7 +620,7 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 				<pre tabindex="0" role="region" aria-label="<?php esc_attr_e( 'Code example: download limit constant', 'ran-booster' ); ?>"><code>define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', 150 * 1024 * 1024 );</code></pre>
 				<p><?php esc_html_e( 'The value may range from 1 MiB through 536,870,911 bytes (just under 512 MiB). Booster derives a separate expanded-content limit four times as large and still applies entry-count, path, identity and free-space checks. It does not set installed size or History retention. It affects branch-source manual installs and updates, webhook updates, and package installation from a Transporter Blueprint. GitHub release inspection, installation and managed updates also use the compressed limit; the release updater has separate expansion safeguards. Extension downloads and Blueprint file imports have independent bounds.', 'ran-booster' ); ?></p>
 
-				<h4 id="ran-booster-package-requirements"><?php esc_html_e( 'Plugin and theme requirements', 'ran-booster' ); ?></h4>
+				<h4 id="ran-booster-package-requirements" tabindex="-1"><?php esc_html_e( 'Plugin and theme requirements', 'ran-booster' ); ?></h4>
 				<ul>
 					<li><strong><?php esc_html_e( 'Owned directory required:', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Plugins must live in their own folder (wp-content/plugins/<folder>/<main-file>.php). A single-file plugin inside its own folder is supported; loose single-file plugins placed directly in wp-content/plugins/my-plugin.php with no folder are not supported because Booster deploys, verifies, locks and rolls back an owned directory. Themes must live in their own folder (wp-content/themes/<folder>/style.css).', 'ran-booster' ); ?></li>
 					<li><strong><?php esc_html_e( 'Folder name and repository alignment:', 'ran-booster' ); ?></strong> <?php esc_html_e( 'For new installs, Booster creates a valid package folder derived from the repository name (or the configured Branch subfolder name). When connecting an installed package on Branch, the installed folder name does not need to match the repository name; Booster targets the installed package’s own folder. For Published releases, the release ZIP’s single top-level folder must match the installed folder name, as WordPress requires.', 'ran-booster' ); ?></li>
@@ -651,7 +651,7 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 					</li>
 				</ul>
 
-				<h4 id="ran-booster-release-requirements"><?php esc_html_e( 'Published release requirements', 'ran-booster' ); ?></h4>
+				<h4 id="ran-booster-release-requirements" tabindex="-1"><?php esc_html_e( 'Published release requirements', 'ran-booster' ); ?></h4>
 				<p><?php esc_html_e( 'Booster accepts a GitHub release when:', 'ran-booster' ); ?></p>
 				<ol>
 					<li><?php esc_html_e( 'The plugin or theme is at the repository root. Managed Published releases and connecting a version-controlled working copy without replacing files require an exact Update URI of https://github.com/owner/repo on the installed copy as well as inside the release ZIP. When connecting an installed plugin or theme by replacing its files from a release, Booster validates that exact Update URI inside the release ZIP rather than requiring it on the existing files beforehand.', 'ran-booster' ); ?></li>
@@ -664,12 +664,12 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 				<p><?php esc_html_e( 'Immutable releases, manifests, checksums and signatures are not required. GitHub’s automatic source archives are not used, so a release without an uploaded ZIP is not accepted. If your workflow builds the ZIP, attach it with:', 'ran-booster' ); ?></p>
 				<pre tabindex="0" role="region" aria-label="<?php esc_attr_e( 'Code example: attach the release ZIP', 'ran-booster' ); ?>"><code>gh release upload "$TAG" my-package.zip</code></pre>
 				<p><?php esc_html_e( 'For a GitHub repository-root package, its package settings also offer an optional Set up automated releases with GitHub Actions workflow you can copy into .github/workflows/release.yml. Pushing a v* tag builds a ZIP from committed files only, verifies the package headers and PHP syntax, and publishes the GitHub release (marking hyphenated tags such as v1.2.3-rc.1 as prereleases). Adapt its build step if your package needs Composer dependencies or compiled assets, or use any release workflow that attaches one valid ZIP.', 'ran-booster' ); ?></p>
-				<h4 id="ran-booster-skipped-releases"><?php esc_html_e( 'Why published releases may be skipped', 'ran-booster' ); ?></h4>
+				<h4 id="ran-booster-skipped-releases" tabindex="-1"><?php esc_html_e( 'Why published releases may be skipped', 'ran-booster' ); ?></h4>
 				<p><?php esc_html_e( 'The release picker shows observations from its current bounded search, including skipped releases and whether the search stopped early. An empty search does not prove that the repository has no releases.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'Listing checks release metadata. Selecting a release inspects its exact ZIP, including its published digest. Automatic preflight considers at most two candidates and continues only after incompatibility.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'Open a managed package’s Releases settings or choose Releases while adding a package to see its current search. Troubleshooting does not fetch or retain that list.', 'ran-booster' ); ?></p>
 				<p><a href="<?php echo esc_url( $manage_plugins_url ); ?>"><?php esc_html_e( 'Manage plugins', 'ran-booster' ); ?></a> · <a href="<?php echo esc_url( $manage_themes_url ); ?>"><?php esc_html_e( 'Manage themes', 'ran-booster' ); ?></a></p>
-				<h4 id="ran-booster-release-runtime"><?php esc_html_e( 'Published release runtime and protocol conflicts', 'ran-booster' ); ?></h4>
+				<h4 id="ran-booster-release-runtime" tabindex="-1"><?php esc_html_e( 'Published release runtime and protocol conflicts', 'ran-booster' ); ?></h4>
 				<p><?php esc_html_e( 'Booster shares one published-release updater runtime with WordPress and any other plugin bundling a compatible RAN updater library. If another active plugin loads an incompatible updater protocol, or if runtime selection or handoff fails, Booster keeps published-release updates inactive for affected packages instead of running a conflicting update.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'No package setting can clear a runtime or protocol conflict. Confirm this site meets PHP and WordPress requirements, update Booster and any plugin bundling a RAN updater to compatible versions, and review Troubleshooting → Installation for active component versions.', 'ran-booster' ); ?> <a href="<?php echo esc_url( add_query_arg( 'panel', 'installation', $troubleshooting_url ) ); ?>"><?php esc_html_e( 'Open Troubleshooting installation', 'ran-booster' ); ?></a>.</p>
 				<h4><?php esc_html_e( 'Branch sources, preview releases and older releases', 'ran-booster' ); ?></h4>
@@ -687,7 +687,7 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 				</p>
 				<pre tabindex="0" role="region" aria-label="<?php esc_attr_e( 'Code example: branch sources constant', 'ran-booster' ); ?>"><code>define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', false );</code></pre>
 				<p><?php esc_html_e( 'Published releases — including Preview releases — are never paused by a site setting. Preview releases work on every site by enabling Include preview releases on the package. To install an older release from a package’s release list, set Updates to Manual and confirm the “I understand the database won’t be rolled back.” checkbox at the moment of choice, because replacing code cannot roll back database schema or option changes.', 'ran-booster' ); ?></p>
-				<h4 id="ran-booster-deployment-recovery"><?php esc_html_e( 'When a deployment stops part-way', 'ran-booster' ); ?></h4>
+				<h4 id="ran-booster-deployment-recovery" tabindex="-1"><?php esc_html_e( 'When a deployment stops part-way', 'ran-booster' ); ?></h4>
 				<p><?php esc_html_e( 'WordPress creates a .maintenance file in the WordPress root directory while it updates and deletes it when it finishes. A stopped update can leave the file behind. WordPress ignores one older than ten minutes, but Booster will not deploy while it exists.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'Treat the file as in use if it is less than ten minutes old or Activity shows a running deployment. Otherwise delete it, then check the package. Deleting the file does not repair the package.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'If this keeps happening, turn on Logging in Troubleshooting, try again, then review the captured events using the reference from Activity.', 'ran-booster' ); ?> <a href="<?php echo esc_url( $troubleshooting_url ); ?>"><?php esc_html_e( 'Open Troubleshooting', 'ran-booster' ); ?></a>.</p>
@@ -696,7 +696,7 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 		</div></div></div>
 
 		<div class="ran-booster-card" data-ran-booster-card="documentation"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-		<details id="ran-booster-push-to-deploy" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation">
+		<details id="ran-booster-push-to-deploy" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation" tabindex="-1">
 			<summary><?php esc_html_e( 'Push-to-Deploy', 'ran-booster' ); ?></summary>
 			<div class="ran-booster-documentation__content ran-booster-disclosure__body">
 				<p><?php esc_html_e( 'Push-to-Deploy is optional and configured separately on every target site. Use the matching Git provider tab as the source of truth for the secret scope, payload URL, content type and event. Follow that Git provider’s webhook instructions, test delivery, and only then deliberately set the installed package to Automatic. The Push-to-Deploy tab shows one shared receiver: Automated setup opens a repository’s webhook controls, and Manual setup lists the payload URL, content type, event and detailed instructions.', 'ran-booster' ); ?></p>
@@ -721,7 +721,7 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 				<p><?php esc_html_e( 'Do not cache, challenge, redirect or transform either accepted callback form: the pretty /wp-json/ route or the equivalent ?rest_route= query route. Proxies must preserve the raw body and signature headers. WordPress may already have buffered the body before Booster runs, so Core enforces its measured 256 KiB limit but does not trust or parse Content-Length as transport protection.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'A Git provider can time out after Booster has durably admitted work. Git provider delivery history remains authoritative for request duration, response status and redelivery. Compare the Git provider identifier with the Git provider request ID shown on a webhook attempt in Booster Activity. Probes, ignored events and zero-target deliveries may create no attempt, so absence from Activity is inconclusive.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'At a trusted edge or host, you may bound body and header size, read time and connections for both callback forms. IP ranges published by the Git provider are optional defence in depth only where the real peer address is trustworthy; keep them current and retain HMAC. Host, Origin, Referer, forwarded headers, reverse DNS, hidden paths and in-WordPress IP checks do not prove webhook identity.', 'ran-booster' ); ?></p>
-				<h4 id="ran-booster-webhook-cleanup"><?php esc_html_e( 'Retained webhook setup and cleanup', 'ran-booster' ); ?></h4>
+				<h4 id="ran-booster-webhook-cleanup" tabindex="-1"><?php esc_html_e( 'Retained webhook setup and cleanup', 'ran-booster' ); ?></h4>
 				<p><?php esc_html_e( 'Switching a package to Published releases does not remove any existing remote webhook or local webhook-secret setup. That package ignores pushes while it remains release-managed, while any branch-managed package using the same repository can continue to need the webhook. Keeping the setup is useful for a temporary switch back and forth.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'For a long-term move to Published releases, a retired site or repository, or a changed callback or credential, review the retained setup. Confirm that no branch-managed package still needs the repository hook or its shared owner secret. Remove the remote Git provider webhook first, then remove only a local webhook secret that is no longer used. Never remove an owner-shared secret merely because one package changed source.', 'ran-booster' ); ?></p>
 				<p><?php esc_html_e( 'Open the repository webhook settings from the Git provider screen, remove the hook at the Git provider, then use Manage webhook secrets to remove an unused local secret. If ownership or remaining use is uncertain, leave the setup in place.', 'ran-booster' ); ?></p>
@@ -730,7 +730,7 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 					<?php if ( ! empty( $provider_guide['setup_available'] ) && isset( $provider_guide['code'], $provider_guide['label'], $provider_guide['webhook'] ) && is_array( $provider_guide['webhook'] ) ) { ?>
 						<?php $webhook = $provider_guide['webhook']; ?>
 						<section class="ran-booster-documentation__provider-webhook" aria-labelledby="ran-booster-documentation-webhook-<?php echo esc_attr( $provider_guide['code'] ); ?>">
-							<h4 id="ran-booster-documentation-webhook-<?php echo esc_attr( $provider_guide['code'] ); ?>">
+							<h4 id="ran-booster-documentation-webhook-<?php echo esc_attr( $provider_guide['code'] ); ?>" tabindex="-1">
 								<?php
 								/* translators: %s: Repository provider name. */
 								echo esc_html( sprintf( __( '%s webhook settings', 'ran-booster' ), $provider_guide['label'] ) );
@@ -775,7 +775,7 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 			<section class="ran-booster-documentation__chapter" aria-labelledby="<?php echo esc_attr( $chapters[ 'provider-' . $provider_code ]['heading_id'] ); ?>">
 				<h3 id="<?php echo esc_attr( $chapters[ 'provider-' . $provider_code ]['heading_id'] ); ?>"><?php echo esc_html( $provider_label ); ?></h3>
 			<div class="ran-booster-card" data-ran-booster-card="documentation"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-			<details class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation" id="ran-booster-documentation-provider-<?php echo esc_attr( $provider_code ); ?>">
+			<details class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation" id="ran-booster-documentation-provider-<?php echo esc_attr( $provider_code ); ?>" tabindex="-1">
 				<summary>
 					<?php
 					/* translators: %s: Repository provider name. */
@@ -834,7 +834,7 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 			<?php $documentation_hooks->render_prepared_sections( $chapters['reference']['sections'] ); ?>
 
 			<div class="ran-booster-card" data-ran-booster-card="documentation"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
-			<details id="ran-booster-about" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation">
+			<details id="ran-booster-about" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation" tabindex="-1">
 			<summary><?php esc_html_e( 'About Booster', 'ran-booster' ); ?></summary>
 			<div class="ran-booster-documentation__content ran-booster-disclosure__body">
 				<h4><?php esc_html_e( 'Where this came from', 'ran-booster' ); ?></h4>

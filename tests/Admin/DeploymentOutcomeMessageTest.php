@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for closed deployment and Activity outcome copy formatting.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -58,6 +63,22 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 	public function test_a_rate_limited_release_check_reads_as_the_check_releases_notice(): void {
 		self::assertSame( 'The Git provider rate-limited this lookup. Try again later.', DeploymentOutcomeMessage::for_activity( 'failed', 'rate_limited' ) );
 		self::assertSame( 'The available releases could not be retrieved.', DeploymentOutcomeMessage::for_activity( 'failed', 'release_list_failed' ) );
+	}
+
+	public function test_release_check_candidate_completion_reasons_return_operator_friendly_copy(): void {
+		$cases = array(
+			'candidate_admission_rejected' => 'The release candidate was not admitted for installation.',
+			'candidate_list_invalid'       => 'The available release list could not be validated.',
+			'candidate_not_newer'          => 'The release candidate is not newer than the installed version.',
+		);
+		foreach ( $cases as $reason => $expected ) {
+			foreach ( array( 'failed', 'rejected', 'skipped' ) as $status ) {
+				$copy = DeploymentOutcomeMessage::for_activity( $status, $reason );
+				self::assertSame( $expected, $copy, $status . ':' . $reason );
+				self::assertNotSame( 'Check could not complete.', $copy );
+				self::assertNotSame( 'Unknown', $copy );
+			}
+		}
 	}
 
 	public function test_branch_check_provider_failure_activity_reasons_reuse_actionable_outcome_messages(): void {

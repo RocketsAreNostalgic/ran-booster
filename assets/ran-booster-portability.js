@@ -547,7 +547,52 @@
 			indicator.hidden = true;
 		}
 
+		function revealSelectAll(scope = review) {
+			const master = scope?.querySelector?.(
+				'[data-portability-select-all]'
+			);
+			const control = master?.closest?.(
+				'.ran-booster-portability__toolbar-select'
+			);
+			if (control) {
+				control.hidden = false;
+			}
+		}
+
+		function syncTargetSelectStates(scope = review) {
+			scope
+				?.querySelectorAll?.('[data-portability-credential-group]')
+				?.forEach?.(function (group) {
+					const target = group.querySelector?.(
+						'[data-portability-credential-target]'
+					);
+					if (!target) {
+						return;
+					}
+					const selected = group.querySelector?.(
+						'[data-portability-credential-action]:checked'
+					)?.value;
+					target.disabled = selected !== 'target';
+				});
+			scope
+				?.querySelectorAll?.('[data-portability-lookup]')
+				?.forEach?.(function (card) {
+					const target = card.querySelector?.(
+						'[data-portability-lookup-target]'
+					);
+					if (!target) {
+						return;
+					}
+					const selected = card.querySelector?.(
+						'[data-portability-lookup-action]:checked'
+					)?.value;
+					target.disabled = selected !== 'target';
+				});
+		}
+
 		function prepareCredentialRefresh(scope = review) {
+			revealSelectAll(scope);
+			syncTargetSelectStates(scope);
 			if (!window.htmx?.process) {
 				return;
 			}
@@ -701,6 +746,7 @@
 			reviewConfirmed = false;
 			reviewDisabledControls.clear();
 			swapRegionHtml(review, emptyReview);
+			revealSelectAll();
 			review.removeAttribute('aria-busy');
 			review.classList.remove('is-updating');
 			if (apply) {
@@ -795,6 +841,7 @@
 				);
 			}
 			if (master) {
+				revealSelectAll();
 				master.checked =
 					choices.length > 0 && selected === choices.length;
 				master.indeterminate =

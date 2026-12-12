@@ -80,6 +80,11 @@ final class RepeatPackageViewTest extends TestCase {
 				if ( 'edit' === $operation ) {
 					self::assertStringContainsString( 'return_type=' . $package_view->get_type(), $html );
 				}
+				$dom = new \DOMDocument();
+				@$dom->loadHTML( '<?xml encoding="utf-8" ?>' . $html ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Legacy DOM parser does not recognize HTML5 view elements.
+				$xpath = new \DOMXPath( $dom );
+				self::assertSame( 0.0, $xpath->evaluate( 'count(//summary//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6])' ), $operation );
+				self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@hidden and (@role="alert" or @role="status")])' ), $operation );
 			}
 		}
 	}
@@ -1070,8 +1075,13 @@ final class RepeatPackageViewTest extends TestCase {
 			self::assertStringNotContainsString( 'id="ran-booster-advanced-source-settings"', $edit_form );
 			self::assertStringNotContainsString( 'id="ran-booster-package-operation-heading"', $edit_form );
 			self::assertSame(
-				array( 'Repository', 'Updates', 'Danger zone' ),
+				array( 'Repository', 'Updates' ),
 				$this->h3_headings( $html ),
+				$package_view->get_type()
+			);
+			self::assertStringContainsString(
+				'id="ran-booster-package-danger-zone-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label" data-ran-booster-ui-disclosure-heading="h3">Danger zone</span>',
+				$html,
 				$package_view->get_type()
 			);
 			self::assertStringContainsString(
@@ -2136,11 +2146,11 @@ final class RepeatPackageViewTest extends TestCase {
 			);
 			self::assertDoesNotMatchRegularExpression( '/id="ran-booster-repository-branch"[^>]*disabled="disabled"/', $html, $package_view->get_type() );
 			self::assertDoesNotMatchRegularExpression( '/id="ran-booster-repository-subdirectory"[^>]*disabled="disabled"/', $html, $package_view->get_type() );
-			self::assertSame( 1, substr_count( $html, '<h4 id="ran-booster-branch-readiness-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label">Branch readiness</h4>' ), $package_view->get_type() );
+			self::assertSame( 1, substr_count( $html, '<span id="ran-booster-branch-readiness-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label" data-ran-booster-ui-disclosure-heading="h4">Branch readiness</span>' ), $package_view->get_type() );
 			self::assertStringContainsString( 'aria-labelledby="ran-booster-branch-readiness-heading"', $html, $package_view->get_type() );
 			self::assertStringContainsString( 'data-ran-booster-ui-disclosure="package-branch-settings" data-ran-booster-ui-disclosure-density="compact"', $html, $package_view->get_type() );
 			self::assertDoesNotMatchRegularExpression( '/<details id="ran-booster-branch-settings-disclosure"[^>]* open\b/', $html, $package_view->get_type() );
-			self::assertSame( 1, substr_count( $html, '<h4 id="ran-booster-branch-settings-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label">Branch deployment settings</h4>' ), $package_view->get_type() );
+			self::assertSame( 1, substr_count( $html, '<span id="ran-booster-branch-settings-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label" data-ran-booster-ui-disclosure-heading="h4">Branch deployment settings</span>' ), $package_view->get_type() );
 			self::assertStringContainsString( 'class="screen-reader-text">Branch deployment settings</legend>', $html, $package_view->get_type() );
 			self::assertStringContainsString( 'id="ran-booster-branch-readiness"', $html, $package_view->get_type() );
 			$readiness_position         = strpos( $html, 'id="ran-booster-branch-readiness"' );

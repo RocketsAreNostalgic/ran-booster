@@ -98,9 +98,11 @@ check_failed, claim_lost, cooldown_active, claim_unavailable, target_unavailable
 unexpected_failure, runtime_identity_invalid,
 policy_disabled, policy_forced_off, filesystem_unavailable,
 discovery_not_admitted, candidate_not_eligible, offer_token_unavailable,
-update_available, release_list_failed, candidate_invalid, candidate_rejected,
-candidate_inspection_failed, candidate_descriptor_mismatch,
-candidate_validation_failed, no_candidates and no_newer_candidate. On-screen
+update_available, release_list_failed, candidate_list_invalid,
+candidate_not_newer, candidate_admission_rejected, candidate_invalid,
+candidate_rejected, candidate_inspection_failed, candidate_descriptor_mismatch,
+candidate_validation_failed, no_candidates, no_newer_candidate,
+repository_identity_changed and rate_limited. On-screen
 codes additionally accept pathless lowercase/underscore codes up to 64 bytes;
 the shared export policy remains the closed list above.
 
@@ -118,8 +120,13 @@ collectors and cannot interrupt a blocking call. Output is at most 1 MiB UTF-8;
 retain metadata and omit whole section data from the end when the encoded limit is reached. No recursive
 serialization of arbitrary source objects is permitted.
 
-Provider source codes may appear in screened logs and Activity, but the support
-report's fixed projections omit them, including codes that pass screening.
+Provider source codes may appear in screened local logs and Activity. Exported
+support-report log entries project only the closed public `source_code`
+vocabulary (`github.sso_required`, `release_updater.rate_limited`,
+`wp_http.http_api_curl`, `wp_http.http_api_failed`, `wp_http.http_failure`,
+`wp_http.http_request_failed`, `wp_http.http_request_not_executed`) and omit
+all other values, including unlisted codes that pass screening; non-log
+support-report sections omit `source_code` altogether.
 
 | Source | Allowed fields and bounds | Cost / effect |
 | --- | --- | --- |
@@ -313,6 +320,8 @@ The support report's existing log projection may omit this new record; this
 slice adds no report exporter or durable diagnostic entry.
 
 Provider failure logs may contain a screened optional `source_code` alongside
-existing provider and operation context. This diagnostic reference is omitted
-from the fixed support-report projection, even when the code is valid. It does
-not change the closed failure reason or the support report allowlist.
+existing provider and operation context. Allowlisted log entries in the support
+report project closed `reason`, bounded `http_status`, closed `step`, and only
+the closed public `source_code` vocabulary listed above (omitting unlisted or
+unsafe values even when they pass screening); non-log report sections (Activity
+facts and diagnostic results) omit `source_code`.

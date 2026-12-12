@@ -109,7 +109,7 @@ class LocalDataRemover {
 		$this->assert_no_recorded_custody();
 
 		$this->debug_capture->delete_managed_storage();
-		$this->secrets->delete_managed_storage();
+		$this->secrets->delete_managed_storage( $owned_definition );
 		$this->clear_scheduled_work();
 		$this->clear_updater_state();
 		$this->clear_user_metadata();

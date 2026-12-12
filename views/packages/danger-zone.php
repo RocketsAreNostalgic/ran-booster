@@ -23,7 +23,7 @@ $delete_description  = 'plugin' === $package_view->get_type()
 ?>
 <div id="ran-booster-danger-zone" data-ran-booster-ui-disclosure="package-danger-zone" data-ran-booster-ui-disclosure-density="prominent" data-ran-booster-ui-disclosure-tone="danger">
 <details id="ran-booster-package-danger-zone" class="ran-booster-settings-disclosure ran-booster-package-danger-zone ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback data-ran-booster-package-disclosure <?php echo $package_danger_open ? 'open' : ''; ?><?php echo $package_readopt ? ' data-ran-booster-force-open' : ''; ?> aria-labelledby="ran-booster-package-danger-zone-heading">
-	<summary><h3 id="ran-booster-package-danger-zone-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label"><?php esc_html_e( 'Danger zone', 'ran-booster' ); ?></h3></summary>
+	<summary><span id="ran-booster-package-danger-zone-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label" data-ran-booster-ui-disclosure-heading="h3"><?php esc_html_e( 'Danger zone', 'ran-booster' ); ?></span></summary>
 	<div data-ran-booster-ui-disclosure-content class="ran-booster-settings-disclosure__body ran-booster-package-danger-zone__actions ran-booster-disclosure__body">
 		<form action="" method="POST" data-ran-booster-confirmed-package-removal data-ran-booster-unlink-form data-ran-booster-package-mutation data-ran-booster-native-submit data-ran-booster-submit-busy>
 			<?php \RAN\Admin\Component\NonceField::print( $package_view->get_action( 'unlink' ) ); ?>

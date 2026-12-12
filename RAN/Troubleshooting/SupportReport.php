@@ -1,4 +1,9 @@
 <?php
+/**
+ * Fixed, redacted JSON support-report exporter for Booster troubleshooting surfaces.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -9,6 +14,7 @@ use RAN\Activity\ActivityStore;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Logging\TemporaryDebugCapture;
+use RAN\RepositoryProvider\ProviderFailure;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
@@ -105,6 +111,9 @@ final class SupportReport {
 		'filesystem_unavailable',
 		'offer_token_unavailable',
 		'release_list_failed',
+		'candidate_list_invalid',
+		'candidate_not_newer',
+		'candidate_admission_rejected',
 		'candidate_invalid',
 		'candidate_inspection_failed',
 		'candidate_descriptor_mismatch',
@@ -154,23 +163,150 @@ final class SupportReport {
 		'acquisition_failed',
 		'acquisition_identity_invalid',
 		'archive_changed_before_extraction',
+		'archive_encrypted',
+		'archive_entry_limit',
+		'archive_entry_unreadable',
+		'archive_file_identity_mismatch',
+		'archive_header_duplicate',
+		'archive_header_missing',
+		'archive_header_unreadable',
+		'archive_metadata_identity_mismatch',
+		'archive_path_duplicate',
+		'archive_path_unsafe',
 		'archive_php_requirement_incompatible',
+		'archive_root_mismatch',
+		'archive_size_limit',
+		'archive_target_policy_invalid',
+		'archive_unreadable',
+		'archive_update_uri_mismatch',
+		'archive_version_mismatch',
 		'archive_wordpress_requirement_incompatible',
+		'archive_zip_extension_unavailable',
 		'binding_fence_lost',
 		'descriptor_admission_rejected',
 		'download_digest_mismatch',
 		'download_size_mismatch',
+		'installed_file_changed',
+		'installed_file_missing',
+		'installed_file_not_regular',
+		'installed_file_outside_root',
+		'installed_file_symlink',
+		'installed_file_unreadable',
+		'installed_header_ambiguous',
+		'installed_header_invalid',
+		'installed_header_missing',
+		'installed_requirement_incompatible',
+		'installed_update_uri_mismatch',
 		'outcome_uncertain',
+		'policy_blocked',
 		'remote_release_changed',
 		'runtime_liveness_lost',
 		'runtime_package_identity_invalid',
 		'staged_package_identity_invalid',
+		'target_is_working_copy',
 		'unverified_install_result',
 		'unverified_pre_download',
 		'unverified_pre_download_result',
 		'unverified_pre_install',
 	);
-	private const LOG_MESSAGES  = array( 'attempt admitted (manual)', 'attempt queued (manual batch)', 'attempt queued (webhook)', 'attempt claimed from queue', 'deployment execution started', 'attempt finished', 'attempt reconciled as stopped', 'mutation guard blocked deployment', 'branch archive preparation failed', 'deployment worker failed', 'deployment worker storage failure', 'admin error notice emitted' );
+
+	/** Closed Core-owned log message prefixes allowed into exported support reports. */
+	private const array LOG_MESSAGES = array(
+		'attempt admitted (manual)',
+		'attempt queued (manual batch)',
+		'attempt queued (webhook)',
+		'attempt claimed from queue',
+		'deployment execution started',
+		'attempt finished',
+		'attempt reconciled as stopped',
+		'mutation guard blocked deployment',
+		'branch archive preparation failed',
+		'branch provider archive request failed',
+		'branch head verification failed',
+		'branch archive redirect refused',
+		'branch archive download rate limited',
+		'connected package adoption failed',
+		'deployment execution threw',
+		'deployment attempt left running',
+		'background deployment failure notification unavailable',
+		'deployment worker failed',
+		'deployment worker storage failure',
+		'prospective release install failed',
+		'prospective release install refused',
+		'prospective release artifact cleanup failed',
+		'prospective release Core artifact cleanup failed',
+		'prospective release updater lock release failed',
+		'prospective release connect update failed',
+		'release read failed',
+		'release candidate read failed',
+		'release inspection failed',
+		'release acquisition failed',
+		'local diagnostic operation failed',
+		'provider diagnostic operation failed',
+		'credential validation failed',
+		'credential check after save failed',
+		'repository lookup failed',
+		'repository browse failed',
+		'provider registration credential store factory failed',
+		'provider registration delivery evidence factory failed',
+		'provider registration provider factory failed',
+		'provider registration diagnostics unavailable',
+		'provider registration credential policy unavailable',
+		'provider registration webhook policy unavailable',
+		'provider registration metadata unavailable',
+		'GitHub provider claim refused.',
+		'GitHub provider registration failed.',
+		'Repository provider registration failed.',
+		'Repository provider claim refused.',
+		'admin error notice emitted',
+	);
+
+	/** Closed Core-owned log step identifiers projected on allowlisted log lines. */
+	private const array LOG_STEPS = array(
+		'prepare_archive',
+		'verify_current_head',
+		'connect_adopt',
+		'execute_running',
+		'attempt_finished',
+		'background_failure_notification',
+		'deployment_worker',
+		'plugin_file_guard',
+		'filesystem_mutation_guard',
+		'target_count_guard',
+		'single_site_guard',
+		'prospective_release_admission',
+		'prospective_release_install',
+		'prospective_release_cleanup',
+		'prospective_release_lock_release',
+		'prospective_release_connect',
+		'provider_diagnostics',
+		'provider_webhook_readiness',
+		'support_report_local_diagnostics',
+		'support_report_provider_diagnostics',
+		'provider_credential_store_factory',
+		'provider_delivery_evidence_factory',
+		'provider_factory',
+		'provider_credential_policy',
+		'provider_webhook_policy',
+		'provider_metadata',
+		'provider_registration',
+		'manual_package_operation',
+		'package_storage',
+		'database_compatibility',
+		'debug_capture',
+		'secrets_sidecar_validation',
+	);
+
+	/** Closed public diagnostic source codes projected on allowlisted log lines; all others are omitted. */
+	private const array LOG_SOURCE_CODES = array(
+		'github.sso_required',
+		'release_updater.rate_limited',
+		'wp_http.http_api_curl',
+		'wp_http.http_api_failed',
+		'wp_http.http_failure',
+		'wp_http.http_request_failed',
+		'wp_http.http_request_not_executed',
+	);
 	/** @var array<string,array<string,string>> */
 	private array $identities = array();
 
@@ -326,7 +462,7 @@ final class SupportReport {
 			$lines[ $key ] = ( is_int( $value ) && $value > 0 && $value <= 253402300799 ? gmdate( 'c', $value ) : 'Unknown' );
 		}
 		$lines['last_check_outcome'] = self::choice( $core['last_check_outcome'] ?? null, array( 'success', 'failed', 'unknown', 'rejected', 'skipped' ) );
-		$lines['last_check_code']    = self::choice( $core['last_check_code'] ?? null, array( 'native_discovery_disabled', 'refresh_rejected', 'orchestration_failed', 'check_not_observed', 'check_succeeded', 'check_rejected', 'check_failed', 'claim_lost', 'unexpected_failure', 'runtime_identity_invalid', 'policy_disabled', 'policy_forced_off', 'filesystem_unavailable', 'discovery_not_admitted', 'candidate_not_eligible', 'offer_token_unavailable', 'update_available', 'release_list_failed', 'candidate_invalid', 'candidate_rejected', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed', 'no_candidates', 'no_newer_candidate', 'cooldown_active', 'claim_unavailable', 'target_unavailable', 'repository_identity_changed', 'rate_limited' ) );
+		$lines['last_check_code']    = self::choice( $core['last_check_code'] ?? null, array( 'native_discovery_disabled', 'refresh_rejected', 'orchestration_failed', 'check_not_observed', 'check_succeeded', 'check_rejected', 'check_failed', 'claim_lost', 'unexpected_failure', 'runtime_identity_invalid', 'policy_disabled', 'policy_forced_off', 'filesystem_unavailable', 'discovery_not_admitted', 'candidate_not_eligible', 'offer_token_unavailable', 'update_available', 'release_list_failed', 'candidate_list_invalid', 'candidate_not_newer', 'candidate_admission_rejected', 'candidate_invalid', 'candidate_rejected', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed', 'no_candidates', 'no_newer_candidate', 'cooldown_active', 'claim_unavailable', 'target_unavailable', 'repository_identity_changed', 'rate_limited' ) );
 		return $lines;
 	}
 
@@ -588,6 +724,7 @@ final class SupportReport {
 		);
 	}
 
+	/** Project one Booster log line into a redacted summary string, or null when omitted by the sharing policy. */
 	public static function safe_log( string $line ): ?string {
 		$data = self::safe_log_data( $line );
 		if ( null === $data ) {
@@ -596,10 +733,24 @@ final class SupportReport {
 		if ( ! isset( $data['attempt'] ) ) {
 			return $data['message'];
 		}
-		return $data['message'] . '; attempt=' . $data['attempt'] . '; correlation=' . $data['correlation'] . '; outcome=' . $data['outcome'] . ( 'Unknown' === $data['cause'] ? '' : '; cause_code=' . $data['cause'] );
+		$parts = array(
+			$data['message'],
+			'attempt=' . $data['attempt'],
+			'correlation=' . $data['correlation'],
+			'outcome=' . $data['outcome'],
+		);
+		if ( 'Unknown' !== $data['cause'] ) {
+			$parts[] = 'cause_code=' . $data['cause'];
+		}
+		foreach ( array( 'reason', 'http_status', 'source_code', 'step' ) as $key ) {
+			if ( isset( $data[ $key ] ) ) {
+				$parts[] = $key . '=' . $data[ $key ];
+			}
+		}
+		return implode( '; ', $parts );
 	}
 
-	/** @return array{message:string}|array{message:string,attempt:string,correlation:string,outcome:string,cause:string}|null */
+	/** @return array{message:string}|array{message:string,attempt:string,correlation:string,outcome:string,cause:string,reason?:string,http_status?:string,source_code?:string,step?:string}|null */
 	private static function safe_log_data( string $line ): ?array {
 		if ( strlen( $line ) > 4096 || preg_match( '//u', $line ) !== 1 ) {
 			return null;
@@ -620,13 +771,30 @@ final class SupportReport {
 			if ( ! is_array( $context ) ) {
 				return null;
 			}
-			return array(
+			$data   = array(
 				'message'     => $message,
 				'attempt'     => self::positive( $context['attempt_id'] ?? null ),
 				'correlation' => self::hex( $context['correlation_id'] ?? null, 32 ),
 				'outcome'     => self::reason( $context['outcome_code'] ?? null ),
 				'cause'       => self::cause_code( $context['exception_code'] ?? null ),
 			);
+			$reason = $context['reason'] ?? null;
+			if ( is_string( $reason ) && in_array( $reason, ProviderFailure::REASONS, true ) ) {
+				$data['reason'] = $reason;
+			}
+			$http_status = self::http_status( $context['http_status'] ?? null );
+			if ( null !== $http_status ) {
+				$data['http_status'] = $http_status;
+			}
+			$source_code = $context['source_code'] ?? null;
+			if ( is_string( $source_code ) && in_array( $source_code, self::LOG_SOURCE_CODES, true ) ) {
+				$data['source_code'] = $source_code;
+			}
+			$step = $context['step'] ?? null;
+			if ( is_string( $step ) && in_array( $step, self::LOG_STEPS, true ) ) {
+				$data['step'] = $step;
+			}
+			return $data;
 		}
 		return null;
 	}
@@ -704,6 +872,10 @@ final class SupportReport {
 
 	private static function cause_code( mixed $value ): string {
 		return is_string( $value ) && 1 === preg_match( '/\A[0-9]{1,6}\z/', $value ) ? $value : 'Unknown';
+	}
+
+	private static function http_status( mixed $value ): ?string {
+		return ( is_int( $value ) || is_string( $value ) ) && 1 === preg_match( '/\A[1-5][0-9]{2}\z/', (string) $value ) ? (string) $value : null;
 	}
 
 	private static function hex( mixed $value, int $length ): string {

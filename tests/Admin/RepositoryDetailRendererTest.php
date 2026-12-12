@@ -466,6 +466,10 @@ final class RepositoryDetailRendererTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-manual-saved-hint>Saved secrets can’t be shown again.</p>', $html );
 		self::assertStringContainsString( 'data-ran-booster-manual-secret-editor data-webhook-secret-tools data-copy-value-tools hidden>', $html );
 		self::assertStringContainsString( 'id="ran-booster-manual-webhook-secret" type="password"', $html );
+		$dom = new \DOMDocument();
+		@$dom->loadHTML( '<?xml encoding="utf-8" ?>' . $html ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Legacy DOM parser does not recognize HTML5 view elements.
+		$xpath = new \DOMXPath( $dom );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-manual-webhook-secret" and @required])' ) );
 		self::assertStringContainsString( 'data-webhook-secret-visibility', $html );
 		self::assertStringContainsString( 'hidden disabled><span class="dashicons dashicons-visibility" data-webhook-secret-visibility-icon', $html );
 		self::assertStringContainsString( 'aria-label="Copy secret" title="Copy secret" disabled', $html );

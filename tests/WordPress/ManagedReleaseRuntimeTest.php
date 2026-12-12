@@ -1,4 +1,9 @@
 <?php
+/**
+ * Runtime integration tests for ManagedReleaseTargetRegistrar and release check Activity rows.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -5852,6 +5857,119 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 		$count            = count( $connection->queries );
 		$registrar->activity_check_completed( $missing );
 		self::assertCount( $count, $connection->queries );
+	}
+
+	public function test_producer_shaped_candidate_validation_codes_complete_activity_and_project_into_messages_and_support_report(): void {
+		[$registrar, , $connection] = $this->recording_world();
+		$cases                      = array(
+			array(
+				'check_id'                  => str_repeat( '1', 32 ),
+				'status'                    => 'rejected',
+				'reason'                    => 'candidate_rejected',
+				'relationship'              => 'newer',
+				'installed_version'         => '1.0.0',
+				'candidate_version'         => '2.0.0',
+				'offered_version'           => null,
+				'candidate_validation_code' => 'candidate_admission_rejected',
+				'expected_reason'           => 'candidate_admission_rejected',
+				'expected_message'          => 'The release candidate was not admitted for installation.',
+				'expected_check_code'       => 'refresh_rejected',
+			),
+			array(
+				'check_id'                  => str_repeat( '2', 32 ),
+				'status'                    => 'failed',
+				'reason'                    => 'candidate_invalid',
+				'relationship'              => null,
+				'installed_version'         => '1.0.0',
+				'candidate_version'         => null,
+				'offered_version'           => null,
+				'candidate_validation_code' => 'candidate_list_invalid',
+				'expected_reason'           => 'candidate_list_invalid',
+				'expected_message'          => 'The available release list could not be validated.',
+				'expected_check_code'       => 'refresh_check_failed',
+			),
+			array(
+				'check_id'                  => str_repeat( '3', 32 ),
+				'status'                    => 'succeeded',
+				'reason'                    => 'no_newer_candidate',
+				'relationship'              => 'same',
+				'installed_version'         => '1.0.0',
+				'candidate_version'         => '1.0.0',
+				'offered_version'           => null,
+				'candidate_validation_code' => 'candidate_not_newer',
+				'expected_reason'           => 'candidate_not_newer',
+				'expected_message'          => 'The release candidate is not newer than the installed version.',
+				'expected_check_code'       => 'release_current',
+			),
+		);
+
+		foreach ( $cases as $index => $case ) {
+			$registrar->activity_check_started(
+				array(
+					'check_id'            => $case['check_id'],
+					'network_id'          => 1,
+					'blog_id'             => 1,
+					'target_type'         => 'plugin',
+					'installed_identity'  => self::NATIVE_PLUGIN,
+					'provider_code'       => 'github',
+					'repository_identity' => '123456789',
+					'channel'             => 'stable',
+					'binding_hash'        => str_repeat( 'b', 64 ),
+				)
+			);
+			$registrar->activity_check_completed(
+				array(
+					'check_id'                  => $case['check_id'],
+					'status'                    => $case['status'],
+					'reason'                    => $case['reason'],
+					'relationship'              => $case['relationship'],
+					'installed_version'         => $case['installed_version'],
+					'candidate_version'         => $case['candidate_version'],
+					'offered_version'           => $case['offered_version'],
+					'candidate_validation_code' => $case['candidate_validation_code'],
+				)
+			);
+
+			self::assertSame(
+				array(
+					'status' => $case['status'],
+					'reason' => $case['expected_reason'],
+				),
+				$registrar->check_outcome( 'plugin', self::NATIVE_PLUGIN )
+			);
+			$row = $connection->rows[ $index ];
+			self::assertSame( $case['status'], $row['status'] );
+			self::assertSame( $case['expected_reason'], $row['reason'] );
+			self::assertSame( $case['expected_message'], \RAN\Admin\DeploymentOutcomeMessage::for_activity( (string) $row['status'], (string) $row['reason'] ) );
+			self::assertSame(
+				$case['expected_check_code'],
+				\RAN\Admin\ReleaseManagement\ReleaseTrackingOperations::check_code(
+					array(
+						'status' => (string) $row['status'],
+						'reason' => (string) $row['reason'],
+					)
+				)
+			);
+		}
+
+		$read_connection               = new \RAN\Tests\Activity\ActivityConnection();
+		$read_connection->read_results = array(
+			array_map( static fn ( array $row ): object => (object) $row, $connection->rows ),
+		);
+		$report                        = new \RAN\Troubleshooting\SupportReport(
+			new \RAN\Troubleshooting\InstallationFacts( new \RAN\RepositoryProvider\ProviderRegistry() ),
+			activity: new \RAN\Activity\ActivityStore( $read_connection )
+		);
+		$decoded                       = json_decode( $report->generate( array() )['text'], true, 512, JSON_THROW_ON_ERROR );
+		$records                       = $decoded['sections']['activity']['data']['records'];
+		self::assertSame(
+			array( 'candidate_admission_rejected', 'candidate_list_invalid', 'candidate_not_newer' ),
+			array_column( $records, 'reason' )
+		);
+		self::assertSame(
+			array( 'rejected', 'failed', 'succeeded' ),
+			array_column( $records, 'status' )
+		);
 	}
 
 	public function test_unmanaged_and_removed_targets_do_not_create_native_check_history(): void {

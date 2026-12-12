@@ -273,6 +273,23 @@ final class PosixLockedFileTest extends TestCase {
 		}
 	}
 
+	public function test_has_symlink_component_and_unlink_exact_fail_closed_on_absent_paths_without_warnings(): void {
+		$missing = $this->root . '/absent-leaf/ran-booster-store.json';
+		self::assertTrue( PosixLockedFile::has_symlink_component( $missing ) );
+		self::assertFalse(
+			PosixLockedFile::unlink_exact(
+				$missing,
+				array(
+					'dev'   => 1,
+					'ino'   => 1,
+					'mode'  => 0100600,
+					'uid'   => (int) posix_geteuid(),
+					'nlink' => 1,
+				)
+			)
+		);
+	}
+
 	private function remove_tree( string $path ): void {
 		if ( is_link( $path ) || is_file( $path ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native entries owned by this test.

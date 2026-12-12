@@ -567,6 +567,13 @@ function importFixture(fetchResponse, rowSets = {}, options = {}) {
 			if (selector === '[data-portability-credential-target]') {
 				return credentialTarget;
 			}
+			if (selector === '[data-portability-credential-action]:checked') {
+				return (
+					Object.values(credentialActions).find(
+						(action) => action.checked
+					) || null
+				);
+			}
 			const match = selector.match(
 				/^\[data-portability-credential-action\]\[value="(import|target|leave)"\]$/
 			);
@@ -631,11 +638,19 @@ function importFixture(fetchResponse, rowSets = {}, options = {}) {
 			return match ? lookupActions[match[1]] : null;
 		},
 	};
+	let masterWrapper = null;
 	function setRows(rows) {
 		currentRows = rows.map((item) => row(...item));
 		master = currentRows.some((item) => item.choice)
 			? checkbox('[data-portability-select-all]')
 			: null;
+		masterWrapper = master ? { hidden: true } : null;
+		if (master) {
+			master.closest = (candidate) =>
+				candidate === '.ran-booster-portability__toolbar-select'
+					? masterWrapper
+					: null;
+		}
 	}
 	const review = {
 		classList: {
@@ -678,6 +693,9 @@ function importFixture(fetchResponse, rowSets = {}, options = {}) {
 			}
 			if (selector === '[data-portability-lookup]') {
 				return options.lookup ? [lookupCard] : [];
+			}
+			if (selector === '[data-portability-credential-group]') {
+				return options.credentialGroup ? [group] : [];
 			}
 			if (selector === '[data-portability-credential-refresh]') {
 				return [
@@ -934,6 +952,7 @@ function importFixture(fetchResponse, rowSets = {}, options = {}) {
 		lookupCard,
 		lookupTarget,
 		master: () => master,
+		masterWrapper: () => masterWrapper,
 		selectedCount,
 		noticeCalls,
 		message,
@@ -3096,6 +3115,77 @@ test('import preview renders Blueprint ZIP errors in a field ValidityIndicator w
 		assert.equal(state.password.getAttribute('aria-invalid'), null);
 		assert.equal(state.message.hidden, false);
 		assert.equal(state.message.textContent, nextMessage);
+	} finally {
+		cleanup();
+	}
+});
+
+test('import preview JS unhides bulk-selection toggle, wires row toggling, and manages saved-credential select disabled state', async () => {
+	const state = importFixture(
+		async () => ({
+			json: async () => ({
+				success: true,
+				data: { html: 'reviewed' },
+			}),
+		}),
+		{
+			reviewed: [
+				[0, 'install', true],
+				[1, 'adopt', true],
+			],
+		},
+		{ lookup: true, credentialGroup: true }
+	);
+
+	// Server HTML renders both saved-credential selects enabled for no-JS usability.
+	state.credentialTarget.disabled = false;
+	state.lookupTarget.disabled = false;
+
+	try {
+		loadFunction('initPortabilityPreview')();
+		// On init with JS, unselected saved-credential selects become disabled until their "target" radio is chosen.
+		assert.equal(state.credentialTarget.disabled, true);
+		assert.equal(state.lookupTarget.disabled, true);
+
+		state.listeners.get('form:submit')({ preventDefault() {} });
+		await tick();
+
+		// JS reveals the server-hidden bulk-selection wrapper and keeps selects disabled while non-target radios stand.
+		assert.equal(state.masterWrapper().hidden, false);
+		assert.equal(state.credentialTarget.disabled, true);
+		assert.equal(state.lookupTarget.disabled, true);
+
+		// Clearing Select all actionable changes unchecks every actionable row and disables Apply.
+		state.master().checked = false;
+		state.listeners.get('root:change')({ target: state.master() });
+		assert.deepEqual(
+			state.rows().map((item) => item.choice.checked),
+			[false, false]
+		);
+		assert.equal(state.apply.disabled, true);
+
+		// Re-checking Select all actionable changes re-checks every actionable row and re-enables Apply.
+		state.master().checked = true;
+		state.listeners.get('root:change')({ target: state.master() });
+		assert.deepEqual(
+			state.rows().map((item) => item.choice.checked),
+			[true, true]
+		);
+		assert.equal(state.apply.disabled, false);
+
+		// Choosing "Use a saved credential" enables the select; switching back to "Import" disables it again.
+		state.credentialActions.target.checked = true;
+		state.listeners.get('root:change')({
+			target: state.credentialActions.target,
+		});
+		assert.equal(state.credentialTarget.disabled, false);
+		state.credentialActions.target.checked = false;
+		state.credentialActions.import.checked = true;
+		state.listeners.get('root:change')({
+			target: state.credentialActions.import,
+		});
+		assert.equal(state.credentialTarget.disabled, true);
+		await tick();
 	} finally {
 		cleanup();
 	}

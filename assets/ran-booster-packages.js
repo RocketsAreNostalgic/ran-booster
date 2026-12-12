@@ -1355,6 +1355,20 @@
 		const useReleases = document.querySelector(
 			'[data-ran-booster-use-releases]'
 		);
+		const revealUnsavedNotice = function () {
+			if (!notice) {
+				return;
+			}
+			const wasHidden = notice.hidden;
+			notice.hidden = false;
+			if (wasHidden && typeof window !== 'undefined') {
+				window.ranBoosterAnnounce?.(
+					notice.textContent,
+					'assertive',
+					notice
+				);
+			}
+		};
 		const syncUseReleases = function () {
 			if (
 				!useReleases ||
@@ -1366,7 +1380,7 @@
 			useReleases.disabled = dirty;
 			useReleases.setAttribute('aria-disabled', dirty ? 'true' : 'false');
 			if (dirty && notice) {
-				notice.hidden = false;
+				revealUnsavedNotice();
 				useReleases.setAttribute('aria-describedby', notice.id);
 			} else {
 				useReleases.removeAttribute('aria-describedby');
@@ -1386,9 +1400,7 @@
 
 			event.preventDefault();
 			event.stopImmediatePropagation?.();
-			if (notice) {
-				notice.hidden = false;
-			}
+			revealUnsavedNotice();
 			return true;
 		};
 		controls.forEach(function (control) {

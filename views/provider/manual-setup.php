@@ -143,8 +143,10 @@ $manual_provider_markup     = null !== $manual_webhooks_url
 						$secret_field_add_placeholder = $secret_field_placeholder;
 						$secret_field_show_generate   = false;
 						$secret_field_disabled        = ! $manual_initial_editable;
+						$secret_field_required        = true;
 						ob_start();
 						require __DIR__ . '/secret-field.php';
+						unset( $secret_field_required );
 						$manual_secret_field_html = (string) ob_get_clean();
 						if ( $manual_has_secret_error ) {
 							$manual_secret_field_html = (string) preg_replace(

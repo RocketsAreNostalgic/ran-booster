@@ -61,7 +61,6 @@ if ( array() !== $environment_details ) {
 }
 $entry_body  = (string) ob_get_clean();
 $entry_title = esc_html__( 'Environment', 'ran-booster' );
-$entry_label = __( 'Environment', 'ran-booster' );
 $entry_badge = '';
 $entry_id    = '';
 $entry_open  = false;
@@ -98,7 +97,6 @@ if ( null !== $database_status ) {
 	<?php
 	$entry_body  = (string) ob_get_clean();
 	$entry_title = esc_html__( 'Database storage', 'ran-booster' );
-	$entry_label = __( 'Database storage', 'ran-booster' );
 	$entry_badge = \RAN\Admin\Component\StatusBadge::for_intent( (string) $database_badge[0], (string) $database_badge[1] );
 	$entry_id    = 'ran-booster-installation-database';
 	$entry_open  = 'ready' !== $database_state;
@@ -133,7 +131,6 @@ if ( null !== $package_inventory ) {
 	<?php
 	$entry_body  = (string) ob_get_clean();
 	$entry_title = esc_html__( 'Managed package inventory', 'ran-booster' );
-	$entry_label = __( 'Managed package inventory', 'ran-booster' );
 	$entry_badge = \RAN\Admin\Component\StatusBadge::for_intent( (string) $inventory_badge[0], (string) $inventory_badge[1] );
 	$entry_id    = 'ran-booster-installation-package-inventory';
 	$entry_open  = 'ready' !== $inventory_state;
@@ -179,7 +176,6 @@ ob_start();
 <?php
 $entry_body  = (string) ob_get_clean();
 $entry_title = esc_html__( 'Secure credential storage', 'ran-booster' );
-$entry_label = __( 'Secure credential storage', 'ran-booster' );
 $entry_badge = \RAN\Admin\Component\StatusBadge::for_intent( (string) $storage_status[0], 'ok' === $storage_status[1] ? 'stable' : ( 'warning' === $storage_status[1] ? 'medium' : ( 'error' === $storage_status[1] ? 'high' : 'none' ) ) );
 $entry_id    = '';
 $entry_open  = false;
@@ -222,7 +218,6 @@ require __DIR__ . '/troubleshooting-installation-entry.php';
 			}
 			$entry_body        = (string) ob_get_clean();
 			$entry_title       = esc_html__( 'Core updates', 'ran-booster' );
-			$entry_label       = __( 'Core updates', 'ran-booster' );
 			$entry_description = esc_html( $self_update_message );
 			$entry_badge       = \RAN\Admin\Component\StatusBadge::for_intent( (string) $self_update_label, 'enabled' === $self_update_mode ? 'stable' : 'none' );
 			$entry_id          = '';
@@ -289,7 +284,6 @@ foreach ( $components as $component ) {
 	}
 	$entry_body        = (string) ob_get_clean();
 	$entry_title       = esc_html( $component_name ) . $version_markup;
-	$entry_label       = is_string( $version ) && '' !== $version ? $component_name . ' • ' . $version : $component_name;
 	$entry_description = null !== $source || isset( $component['Provider'] ) ? esc_html( $source ?? __( 'Provider source unknown', 'ran-booster' ) ) : '';
 	$entry_badge       = \RAN\Admin\Component\StatusBadge::for_intent( (string) $component_status, 'ok' === $tone ? 'stable' : 'none' );
 	$entry_id          = $is_github ? 'ran-booster-github-provider-diagnostics' : '';

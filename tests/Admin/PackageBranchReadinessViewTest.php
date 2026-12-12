@@ -106,7 +106,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
 		$html = (string) ob_get_clean();
 
-		self::assertSame( 1, substr_count( $html, '<h4 id="ran-booster-branch-readiness-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label">Branch readiness</h4>' ) );
+		self::assertSame( 1, substr_count( $html, '<span id="ran-booster-branch-readiness-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label" data-ran-booster-ui-disclosure-heading="h4">Branch readiness</span>' ) );
 		self::assertStringContainsString( 'aria-labelledby="ran-booster-branch-readiness-heading"', $html );
 		self::assertStringContainsString( 'Repository subdirectory', $html );
 		self::assertStringContainsString( 'Repository root (no subdirectory).', $html );
@@ -1147,7 +1147,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 
 		unset( $GLOBALS['ran_booster_package_view_translations'] );
 		self::assertStringContainsString( '<span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-high-intent" data-ran-booster-badge data-ran-booster-badge-intent="high">Attention &amp; &quot;review&quot;</span>', $html );
-		self::assertSame( 1, substr_count( $html, '<h4 id="ran-booster-branch-readiness-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label">Branch readiness</h4>' ) );
+		self::assertSame( 1, substr_count( $html, '<span id="ran-booster-branch-readiness-heading" class="ran-booster-section__title ran-booster-settings-disclosure__label" data-ran-booster-ui-disclosure-heading="h4">Branch readiness</span>' ) );
 		self::assertStringContainsString( 'Local webhook requirements need attention.', $html );
 	}
 
@@ -1188,7 +1188,7 @@ final class PackageBranchReadinessViewTest extends TestCase {
 		self::assertSame( '' !== $message ? 'warning' : 'error', $notice->getAttribute( 'data-ran-booster-ui-notice-intent' ) );
 		self::assertSame( '' === $message, $notice->hasAttribute( 'hidden' ) );
 		self::assertSame( '' !== $message, $notice->hasAttribute( 'data-ran-booster-repository-branch-check' ) );
-		self::assertSame( 'alert', $notice->getAttribute( 'role' ) );
+		self::assertSame( '' !== $message ? 'alert' : '', $notice->getAttribute( 'role' ) );
 		self::assertSame( '-1', $notice->getAttribute( 'tabindex' ) );
 		$intent = '' !== $message ? 'warning' : 'error';
 		self::assertSame( 'notice notice-' . $intent . ' inline ran-wp-ui-notice ran-wp-ui-box-sizing is-' . $intent, $notice->getAttribute( 'class' ) );

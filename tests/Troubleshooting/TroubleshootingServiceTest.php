@@ -804,11 +804,11 @@ final class TroubleshootingServiceTest extends TestCase {
 
 	public function test_standing_installation_facts_never_enumerate_credentials_or_execute_operations(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		$previous_raw    = $GLOBALS['ran_booster_general_preference_raw'] ?? null;
-		$has_raw         = array_key_exists( 'ran_booster_general_preference_raw', $GLOBALS );
-		$previous_cached = $GLOBALS['ran_booster_general_preference_cached_option'] ?? null;
-		$has_cached      = array_key_exists( 'ran_booster_general_preference_cached_option', $GLOBALS );
-		unset( $GLOBALS['ran_booster_general_preference_raw'], $GLOBALS['ran_booster_general_preference_cached_option'] );
+		$options_read                                    = array();
+		$previous_option_read                            = $GLOBALS['ran_booster_storage_test_option_read'] ?? null;
+		$GLOBALS['ran_booster_storage_test_option_read'] = static function ( string $option ) use ( &$options_read ): void {
+			$options_read[] = $option;
+		};
 		try {
 			$provider                  = new TroubleshootingProviderFixture( 'gh', static fn (): array => array() );
 			$registry                  = new ProviderRegistry( array( $provider ) );
@@ -820,7 +820,8 @@ final class TroubleshootingServiceTest extends TestCase {
 			self::assertSame( array(), $facts['credentials'] );
 			self::assertSame( array( 'status' => 'not_checked' ), $facts['storage'] );
 			self::assertArrayHasKey( 'PHP', $facts['environment'] );
-			self::assertSame( 'Enabled; source=default', $facts['environment']['RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS'] );
+			self::assertSame( 'Not set', $facts['environment']['RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS'] );
+			self::assertNotContains( \RAN\Settings\GeneralPreferenceStore::OPTION_NAME, $options_read );
 			self::assertFalse( $facts['ran'] );
 			self::assertSame( 0, $local->runs );
 			self::assertSame( 0, $provider->runs );
@@ -829,17 +830,44 @@ final class TroubleshootingServiceTest extends TestCase {
 			self::assertNull( $facts['github_supplier'] );
 			self::assertSame( 'GitHub is provided by Alpha.', $service->installation_payload( array( 'message' => 'GitHub is provided by Alpha.' ), array() )['github_supplier'] );
 		} finally {
-			if ( $has_raw ) {
-				$GLOBALS['ran_booster_general_preference_raw'] = $previous_raw;
+			if ( null === $previous_option_read ) {
+				unset( $GLOBALS['ran_booster_storage_test_option_read'] );
 			} else {
-				unset( $GLOBALS['ran_booster_general_preference_raw'] );
-			}
-			if ( $has_cached ) {
-				$GLOBALS['ran_booster_general_preference_cached_option'] = $previous_cached;
-			} else {
-				unset( $GLOBALS['ran_booster_general_preference_cached_option'] );
+				$GLOBALS['ran_booster_storage_test_option_read'] = $previous_option_read;
 			}
 		}
+	}
+
+	/** @return array<string,array{bool,mixed,string}> */
+	public static function installation_failure_email_constant_cases(): array {
+		return array(
+			'unset'          => array( false, null, 'Not set' ),
+			'true constant'  => array( true, true, 'Enabled; source=code; locked' ),
+			'false constant' => array( true, false, 'Disabled; source=code; locked' ),
+			'invalid string' => array( true, 'yes', 'Invalid; effective default Enabled' ),
+		);
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'installation_failure_email_constant_cases' )]
+	public function test_installation_payload_reports_deployment_failure_emails_constant_without_reading_preferences_option( bool $define_constant, mixed $constant_value, string $expected ): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		if ( $define_constant ) {
+			define( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS', $constant_value );
+		}
+		$options_read                                    = array();
+		$GLOBALS['ran_booster_storage_test_option_read'] = static function ( string $option ) use ( &$options_read ): void {
+			$options_read[] = $option;
+		};
+		$service = new TroubleshootingService(
+			new TroubleshootingLocalFixture( $this->local_results() ),
+			new ProviderRegistry()
+		);
+		$facts   = $service->installation_payload( array( 'message' => null ), array( 'status' => 'not_checked' ) );
+
+		self::assertSame( $expected, $facts['environment']['RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS'] );
+		self::assertNotContains( \RAN\Settings\GeneralPreferenceStore::OPTION_NAME, $options_read );
 	}
 
 	public function test_diagnostics_preserve_immediate_results_if_the_initiating_scope_changes(): void {

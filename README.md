@@ -262,8 +262,9 @@ define( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS', false ); // true or false.
 ```
 
 A defined boolean overrides and locks the saved setting; any non-boolean value locks
-the setting as invalid and falls back to enabled (`true`). Both Settings and
-**Troubleshooting → Installation** report the active value and source.
+the setting as invalid and falls back to enabled (`true`). Settings and the support
+report show the active value and source, and **Troubleshooting → Installation**
+reports the constant state.
 
 ### Repository download limits
 

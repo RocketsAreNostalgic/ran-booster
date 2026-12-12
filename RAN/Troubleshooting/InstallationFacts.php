@@ -207,6 +207,19 @@ final class InstallationFacts {
 		return $rows;
 	}
 
+	/** Constant-only observation of RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS without option reads. */
+	public static function deployment_failure_emails_constant(): string {
+		if ( ! defined( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS' ) ) {
+			return 'Not set';
+		}
+		$value = constant( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS' );
+		if ( ! is_bool( $value ) ) {
+			return 'Invalid; effective default Enabled';
+		}
+
+		return ( $value ? 'Enabled' : 'Disabled' ) . '; source=code; locked';
+	}
+
 	private static function exact_integer_constant( string $name, int $expected ): string {
 		return defined( $name ) && constant( $name ) === $expected ? (string) $expected : ( defined( $name ) ? 'Invalid' : 'Undefined' );
 	}

@@ -155,8 +155,9 @@ update failures email the site administrator; turning it off suppresses those em
 while leaving admin notices active. `RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS` in
 `wp-config.php`, set to `true` or `false`, overrides the saved value and locks the
 setting; any non-boolean value locks the setting with an invalid-configuration error
-and falls back to the on (`true`) default. Troubleshooting → Installation reports its
-effective state and source.
+and falls back to the on (`true`) default. Troubleshooting → Installation reports the
+constant state (`Not set`, active code override, or invalid), and the support report
+includes the effective preference state and source.
 
 Secure credential storage is the sole setup/adoption/reset/manual-instruction
 home. Operations keep their existing stronger capabilities, purpose nonces,

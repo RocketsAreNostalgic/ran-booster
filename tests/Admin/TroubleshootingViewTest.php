@@ -5421,6 +5421,10 @@ final class TroubleshootingViewTest extends TestCase {
 	public function test_installation_panel_renders_deployment_failure_emails_constant_from_installation_payload(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		define( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS', false );
+		$options_read                                    = array();
+		$GLOBALS['ran_booster_storage_test_option_read'] = static function ( string $option ) use ( &$options_read ): void {
+			$options_read[] = $option;
+		};
 		$local                 = new class() extends \RAN\Troubleshooting\LocalTroubleshootingService {
 			public function __construct() {
 			}
@@ -5443,7 +5447,8 @@ final class TroubleshootingViewTest extends TestCase {
 				'message' => 'Storage is ready.',
 			)
 		);
-		$core_self_update      = array();
+		self::assertNotContains( \RAN\Settings\GeneralPreferenceStore::OPTION_NAME, $options_read );
+		$core_self_update = array();
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/troubleshooting.php';
 		$html     = (string) ob_get_clean();

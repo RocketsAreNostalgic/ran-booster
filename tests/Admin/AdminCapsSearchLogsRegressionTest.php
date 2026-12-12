@@ -13,6 +13,7 @@ namespace RAN\Tests\Admin;
 require_once __DIR__ . '/Interaction/AdminInteractionWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
 
 use DomainException;
@@ -108,6 +109,8 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 			$GLOBALS['ran_booster_activity_listeners'],
 			$GLOBALS['ran_booster_activity_fired'],
 			$GLOBALS['ran_booster_interaction_test_meta'],
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'],
+			$GLOBALS['ran_booster_package_mutation_guard_contexts'],
 			$GLOBALS['wpdb']
 		);
 		foreach ( $this->temp_directories as $directory ) {
@@ -551,6 +554,11 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 				'configured'   => true,
 				'editable'     => true,
 				'retired'      => false,
+				'usage'        => array(
+					'available' => true,
+					'total'     => 1,
+					'packages'  => array(),
+				),
 			),
 			array(
 				'id'           => $owner_secret_id,
@@ -564,16 +572,52 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 				'configured'   => true,
 				'editable'     => true,
 				'retired'      => false,
+				'usage'        => array(
+					'available' => true,
+					'total'     => 0,
+					'packages'  => array(),
+				),
 			),
 		);
 
-		$render_provider_view = function ( string $provider_view, string $requested_repository_id = '' ) use ( $views_root, $webhook_profiles, $repo_secret_id ): string {
+		$credential_profiles = array(
+			array(
+				'id'            => 'cred_saved_1',
+				'label'         => 'Deploy PAT',
+				'kind'          => 'api-key',
+				'configuration' => array(),
+				'source'        => 'file',
+				'immutable'     => false,
+				'configured'    => true,
+				'editable'      => true,
+				'usage'         => array(
+					'available' => true,
+					'total'     => 0,
+					'packages'  => array(),
+				),
+			),
+		);
+
+		$render_provider_view = function ( string $provider_view, string $requested_repository_id = '', bool $file_mods_disabled = false ) use ( $views_root, $webhook_profiles, $credential_profiles, $repo_secret_id ): string {
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = ! $file_mods_disabled;
+
 			$provider  = array(
 				'code'             => 'fixture',
 				'label'            => 'Fixture',
 				'owner_label'      => 'Owner',
 				'trust_notice'     => null,
-				'credential_kinds' => array(),
+				'credential_kinds' => 'credentials' === $provider_view
+					? array(
+						array(
+							'code'               => 'api-key',
+							'label'              => 'Fixture API key',
+							'short_label'        => 'API key',
+							'secret_label'       => 'API key',
+							'secret_placeholder' => 'Paste API key',
+							'fields'             => array(),
+						),
+					)
+					: array(),
 				'webhook_scopes'   => array(
 					array(
 						'code'               => 'repository',
@@ -598,7 +642,7 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 					'delivery_documentation_url' => 'https://example.test/docs/webhooks',
 				),
 				'capabilities'     => array(
-					'credentials'       => false,
+					'credentials'       => 'credentials' === $provider_view,
 					'webhooks'          => true,
 					'webhook_lifecycle' => false,
 				),
@@ -624,7 +668,7 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 						'per_page' => 20,
 						'paged'    => 1,
 					),
-					'credential_profiles' => array(),
+					'credential_profiles' => 'credentials' === $provider_view ? $credential_profiles : array(),
 					'webhook_profiles'    => $webhook_profiles,
 				)
 			);
@@ -727,16 +771,47 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 		self::assertStringContainsString( 'Signed delivery received', $detail_unauthorized );
 		self::assertStringContainsString( 'https://example.com/wp-json/ran-booster/v1/webhooks/fixture', $detail_unauthorized );
 
-		// 2b. Signing-secrets view without CredentialAuthority: Add, Edit, Delete, and save modal are omitted.
-		$secrets_unauthorized = $render_provider_view( 'signing-secrets' );
-		self::assertStringNotContainsString( 'Add webhook secret', $secrets_unauthorized );
-		self::assertStringNotContainsString( 'value="save-webhook-profile"', $secrets_unauthorized );
-		self::assertStringNotContainsString( 'value="delete-webhook-profile"', $secrets_unauthorized );
-		self::assertStringNotContainsString( '>Edit</a>', $secrets_unauthorized );
-		self::assertStringNotContainsString( '>Delete</button>', $secrets_unauthorized );
-		self::assertStringNotContainsString( 'id="ran-booster-webhook-editor"', $secrets_unauthorized );
+		// 2b. Signing-secrets view without CredentialAuthority (both file_mods_disabled=false and true):
+		// zero saved secret labels/scopes/targets/IDs or Add/Edit/Delete controls (enabled or disabled), while aggregate readiness remains visible.
+		foreach ( array( false, true ) as $file_mods_disabled ) {
+			$mode                 = $file_mods_disabled ? 'file_mods_disabled=true' : 'file_mods_disabled=false';
+			$secrets_unauthorized = $render_provider_view( 'signing-secrets', '', $file_mods_disabled );
+			self::assertStringContainsString( 'data-ran-booster-webhook-secrets-restricted', $secrets_unauthorized, $mode );
+			self::assertStringContainsString( 'You do not have sufficient permissions to manage Booster credentials.', $secrets_unauthorized, $mode );
+			self::assertStringContainsString( 'Ready locally', $secrets_unauthorized, $mode );
+			self::assertStringContainsString( '2 local secrets can verify signed deliveries.', $secrets_unauthorized, $mode );
+			self::assertStringNotContainsString( 'Repo manual hook', $secrets_unauthorized, $mode );
+			self::assertStringNotContainsString( 'Shared org hook', $secrets_unauthorized, $mode );
+			self::assertStringNotContainsString( $repo_secret_id, $secrets_unauthorized, $mode );
+			self::assertStringNotContainsString( $owner_secret_id, $secrets_unauthorized, $mode );
+			self::assertStringNotContainsString( 'owner/repo', $secrets_unauthorized, $mode );
+			self::assertStringNotContainsString( 'Repository ·', $secrets_unauthorized, $mode );
+			self::assertStringNotContainsString( 'Owner ·', $secrets_unauthorized, $mode );
+			self::assertStringNotContainsString( 'ran-booster-usage-list__locator', $secrets_unauthorized, $mode );
+			self::assertStringNotContainsString( 'ran-booster-secret-scope-filter', $secrets_unauthorized, $mode );
+			self::assertStringNotContainsString( 'ran-booster-secret-search', $secrets_unauthorized, $mode );
+			self::assertStringNotContainsString( 'Add webhook secret', $secrets_unauthorized, $mode );
+			self::assertStringNotContainsString( 'value="save-webhook-profile"', $secrets_unauthorized, $mode );
+			self::assertStringNotContainsString( 'value="delete-webhook-profile"', $secrets_unauthorized, $mode );
+			self::assertStringNotContainsString( '>Edit</a>', $secrets_unauthorized, $mode );
+			self::assertStringNotContainsString( '>Edit</button>', $secrets_unauthorized, $mode );
+			self::assertStringNotContainsString( '>Delete</button>', $secrets_unauthorized, $mode );
+			self::assertStringNotContainsString( 'id="ran-booster-webhook-editor"', $secrets_unauthorized, $mode );
+			self::assertStringNotContainsString( 'ran-booster-provider-file-mods-notice', $secrets_unauthorized, $mode );
 
-		// 2c. With CredentialAuthority::held() === true, secret metadata and save controls render normally.
+			// Repository credentials view without CredentialAuthority also omits Add/Edit/Delete buttons (enabled or disabled).
+			$credentials_unauthorized = $render_provider_view( 'credentials', '', $file_mods_disabled );
+			self::assertStringNotContainsString( 'Add credential', $credentials_unauthorized, $mode );
+			self::assertStringNotContainsString( '>Edit</a>', $credentials_unauthorized, $mode );
+			self::assertStringNotContainsString( '>Edit</button>', $credentials_unauthorized, $mode );
+			self::assertStringNotContainsString( '>Delete</a>', $credentials_unauthorized, $mode );
+			self::assertStringNotContainsString( '>Delete</button>', $credentials_unauthorized, $mode );
+			self::assertStringNotContainsString( 'id="ran-booster-credential-editor"', $credentials_unauthorized, $mode );
+			self::assertStringNotContainsString( 'id="ran-booster-delete-access-modal"', $credentials_unauthorized, $mode );
+			self::assertStringNotContainsString( 'ran-booster-provider-file-mods-notice', $credentials_unauthorized, $mode );
+		}
+
+		// 2c. With CredentialAuthority::held() === true, secret metadata and save controls render normally (and file_mods_disabled disables Edit/Delete).
 		$GLOBALS['ran_booster_test_capabilities'] = array(
 			'manage_options'   => true,
 			'activate_plugins' => true,
@@ -748,7 +823,16 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 
 		$secrets_authorized = $render_provider_view( 'signing-secrets' );
 		self::assertStringContainsString( 'Add webhook secret', $secrets_authorized );
+		self::assertStringContainsString( 'Repo manual hook', $secrets_authorized );
+		self::assertStringContainsString( 'Shared org hook', $secrets_authorized );
 		self::assertStringContainsString( 'id="ran-booster-webhook-editor"', $secrets_authorized );
+		self::assertStringNotContainsString( 'data-ran-booster-webhook-secrets-restricted', $secrets_authorized );
+
+		$secrets_authorized_read_only = $render_provider_view( 'signing-secrets', '', true );
+		self::assertStringContainsString( 'ran-booster-provider-file-mods-notice', $secrets_authorized_read_only );
+		self::assertStringContainsString( '>Edit</button>', $secrets_authorized_read_only );
+		self::assertStringContainsString( '>Delete</button>', $secrets_authorized_read_only );
+		self::assertStringNotContainsString( 'data-ran-booster-webhook-secrets-restricted', $secrets_authorized_read_only );
 	}
 
 	public function test_silent_catches_in_controllers_dashboard_and_presenter_emit_secret_free_exception_logs(): void {

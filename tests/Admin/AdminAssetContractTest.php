@@ -1,4 +1,9 @@
 <?php
+/**
+ * Contract tests for admin stylesheets, scripts, and shared provider view shells.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -2302,7 +2307,7 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( 'ran-booster-repository-record__actions', $renderer );
 		self::assertStringContainsString( 'AdminStatusSummaryRenderer', $dashboard );
 		self::assertStringContainsString( '$status_summary_renderer->render(', $view );
-		self::assertSame( 2, substr_count( $view, '$status_summary_renderer->render(' ) );
+		self::assertSame( 3, substr_count( $view, '$status_summary_renderer->render(' ) );
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-status-summary {', $css );
 		self::assertStringContainsString( '.ran-booster-admin .ran-booster-status-summary__heading {', $css );
 		self::assertStringNotContainsString( 'ran-booster-status-dot', $css );

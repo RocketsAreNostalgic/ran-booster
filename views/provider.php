@@ -355,13 +355,13 @@ $render_credential_cell    = static function ( array $profile, string $column ) 
 		<?php
 		return;
 	}
+	if ( ! $credential_authority_held ) {
+		return;
+	}
 	if ( $credentials_read_only ) {
 		?>
 		<button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Edit', 'ran-booster' ); ?></button><button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::for( 'danger', 'solid' ) ); ?>" disabled aria-disabled="true" aria-describedby="<?php echo esc_attr( $file_mods_notice_id ); ?>"><?php esc_html_e( 'Delete', 'ran-booster' ); ?></button>
 		<?php
-		return;
-	}
-	if ( ! $credential_authority_held ) {
 		return;
 	}
 	$delete_credential_url = add_query_arg(
@@ -428,6 +428,10 @@ $render_push_repositories = static function ( array $repositories, ?string $list
 	<?php
 };
 $render_webhook_cell      = static function ( array $profile, string $column ) use ( $render_push_repositories, $render_repository_locator, $provider, $secrets_url, $delete_webhook_interaction_values, $provider_mutation_fields, $credentials_read_only, $credential_authority_held, $file_mods_notice_id ): void {
+	if ( ! $credential_authority_held ) {
+		return;
+	}
+
 	if ( 'name' === $column ) {
 		$is_config_managed = 'constant' === ( $profile['source'] ?? null ) || empty( $profile['editable'] );
 		?>
@@ -510,10 +514,6 @@ $render_webhook_cell      = static function ( array $profile, string $column ) u
 		return;
 	}
 
-	if ( ! $credential_authority_held ) {
-		return;
-	}
-
 	if ( $can_edit_webhook ) {
 		$webhook_in_use = is_array( $profile['push_repositories'] ?? null ) && array() !== $profile['push_repositories'];
 		?>
@@ -526,7 +526,7 @@ $render_webhook_cell      = static function ( array $profile, string $column ) u
 };
 $is_repository_detail   = 'overview' === $provider_view && 'repositories' === $provider_task && '' !== $requested_repository_id;
 $provider_is_card       = in_array( $provider_view, \RAN\Admin\AdminRoutes::PROVIDER_MANAGEMENT_VIEWS, true );
-$shows_file_mods_notice = $credentials_read_only && ! $is_repository_detail && (
+$shows_file_mods_notice = $credential_authority_held && $credentials_read_only && ! $is_repository_detail && (
 	( 'overview' === $provider_view && ( $has_credential_settings || $has_webhook_settings ) )
 	|| ( 'credentials' === $provider_view && $has_credential_settings )
 	|| ( 'signing-secrets' === $provider_view && $has_webhook_settings )
@@ -590,7 +590,7 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 				);
 				?>
 			</p>
-			<?php if ( 'signing-secrets' === $provider_view && $webhook_can_add && $webhook_at_capacity ) { ?>
+			<?php if ( 'signing-secrets' === $provider_view && $webhook_can_add && $webhook_at_capacity && $credential_authority_held ) { ?>
 				<p id="ran-booster-webhook-capacity-note" class="ran-booster-page-heading__description"><?php echo esc_html( $webhook_capacity_note ); ?></p>
 			<?php } ?>
 		</div>
@@ -1378,7 +1378,24 @@ $render_webhook_delivery_notice = static function () use ( $webhook_assistance_p
 			?>
 		<?php } ?>
 	<?php } elseif ( 'signing-secrets' === $provider_view ) { ?>
-		<?php if ( $has_webhook_settings ) { ?>
+		<?php if ( $has_webhook_settings && ! $credential_authority_held ) { ?>
+			<div class="notice notice-info inline ran-booster-provider__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-webhook-secrets-restricted data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info">
+				<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
+					<p><?php esc_html_e( 'You do not have sufficient permissions to manage Booster credentials.', 'ran-booster' ); ?></p>
+				</div>
+				<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?>
+			</div>
+			<?php
+			$status_summary_renderer->render(
+				$webhook_summary['tone'],
+				$webhook_summary['heading'],
+				$webhook_summary['description'],
+				static function (): void {
+				},
+				$webhook_summary['status']
+			);
+			?>
+		<?php } elseif ( $has_webhook_settings ) { ?>
 			<div id="ran-booster-delete-webhook-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error tabindex="-1" hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
 			<?php
 			$render_secret_toolbar = static function () use ( $provider, $provider_list_action_url, $provider_list_state ): void {

@@ -8,7 +8,7 @@ require_once __DIR__ . '/WPHook.php';
 
 if ( ! function_exists( 'add_action' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
-	function add_action( string $hook, mixed $callback, int $priority = 10, int $accepted_args = 1 ): bool {
+	function add_action( string $hook, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
 		if ( ! isset( $GLOBALS['wp_filter'][ $hook ] ) ) {
 			$GLOBALS['wp_filter'][ $hook ] = new WP_Hook(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- No WordPress runtime is loaded; the double owns the hook registry.
 		}
@@ -20,7 +20,7 @@ if ( ! function_exists( 'add_action' ) ) {
 
 if ( ! function_exists( 'remove_action' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
-	function remove_action( string $hook, mixed $callback, int $priority = 10 ): bool {
+	function remove_action( string $hook, callable $callback, int $priority = 10 ): bool {
 		$removed = isset( $GLOBALS['wp_filter'][ $hook ] ) && $GLOBALS['wp_filter'][ $hook ]->remove_filter( $hook, $callback, $priority );
 		if ( $removed && array() === $GLOBALS['wp_filter'][ $hook ]->callbacks ) {
 			unset( $GLOBALS['wp_filter'][ $hook ] );
@@ -55,12 +55,7 @@ if ( ! function_exists( 'did_action' ) ) {
 if ( ! function_exists( 'doing_action' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
 	function doing_action( ?string $hook = null ): bool {
-		$stack = (array) ( $GLOBALS['wp_current_filter'] ?? array() );
-		if ( null === $hook ) {
-			return array() !== $stack;
-		}
-
-		return in_array( $hook, $stack, true );
+		return in_array( $hook, (array) ( $GLOBALS['wp_current_filter'] ?? array() ), true );
 	}
 }
 
@@ -70,12 +65,5 @@ if ( ! function_exists( 'current_filter' ) ) {
 		$stack = (array) ( $GLOBALS['wp_current_filter'] ?? array() );
 
 		return array() === $stack ? false : (string) end( $stack );
-	}
-}
-
-if ( ! function_exists( 'current_action' ) ) {
-	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
-	function current_action(): string|false {
-		return current_filter();
 	}
 }

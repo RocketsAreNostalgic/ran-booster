@@ -11,7 +11,7 @@ if ( ! class_exists( 'WP_Hook' ) ) {
 		/** @var array<int, array<string, array<string, mixed>>> */
 		public array $callbacks = array();
 
-		public function add_filter( string $hook, mixed $callback, int $priority, int $accepted_args ): void {
+		public function add_filter( string $hook, callable $callback, int $priority, int $accepted_args ): void {
 			unset( $hook );
 			$this->callbacks[ $priority ][ self::key( $callback ) ] = array(
 				'function'      => $callback,
@@ -20,7 +20,7 @@ if ( ! class_exists( 'WP_Hook' ) ) {
 			ksort( $this->callbacks, SORT_NUMERIC );
 		}
 
-		public function remove_filter( string $hook, mixed $callback, int $priority ): bool {
+		public function remove_filter( string $hook, callable $callback, int $priority ): bool {
 			unset( $hook );
 			$key = self::key( $callback );
 			if ( ! isset( $this->callbacks[ $priority ][ $key ] ) ) {
@@ -64,23 +64,17 @@ if ( ! class_exists( 'WP_Hook' ) ) {
 			}
 		}
 
-		private static function key( mixed $callback ): string {
+		private static function key( callable $callback ): string {
 			if ( is_string( $callback ) ) {
 				return $callback;
 			}
 			if ( is_object( $callback ) ) {
 				return spl_object_hash( $callback );
 			}
-			if ( is_array( $callback ) ) {
-				$target = reset( $callback );
-				$method = end( $callback );
+			$target = is_array( $callback ) ? reset( $callback ) : '';
+			$method = is_array( $callback ) ? end( $callback ) : '';
 
-				return ( is_object( $target ) ? spl_object_hash( $target ) : ( is_scalar( $target ) ? (string) $target : get_debug_type( $target ) ) )
-					. '::'
-					. ( is_string( $method ) ? $method : '' );
-			}
-
-			return get_debug_type( $callback );
+			return ( is_object( $target ) ? spl_object_hash( $target ) : (string) $target ) . '::' . ( is_string( $method ) ? $method : '' );
 		}
 	}
 }

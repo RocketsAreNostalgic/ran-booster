@@ -288,33 +288,33 @@ $ran_booster_core_development_notice->register();
 			$add_on_registry->dispatch_registration();
 			$ran_booster_container->bind( AdminAddOnRegistry::class, $add_on_registry );
 
-			AdminAddOnRegistry::dispatch_isolated_action(
-				'ran_booster_admin_interaction_ready',
-				static function () use ( $admin_interaction ): void {
-					do_action( 'ran_booster_admin_interaction_ready', $admin_interaction );
-				},
-				'add-on service listener failed',
-				array(
-					'source' => 'admin',
-					'step'   => 'add_on_service_ready',
-					'event'  => 'ran_booster_admin_interaction_ready',
-				),
-				array( $admin_interaction )
-			);
+			try {
+				do_action( 'ran_booster_admin_interaction_ready', $admin_interaction );
+			} catch ( Throwable $failure ) {
+				\RAN\Logging\BoosterLogger::log_exception(
+					'add-on service listener failed',
+					$failure,
+					array(
+						'source' => 'admin',
+						'step'   => 'add_on_service_ready',
+						'event'  => 'ran_booster_admin_interaction_ready',
+					)
+				);
+			}
 
-			AdminAddOnRegistry::dispatch_isolated_action(
-				'ran_booster_portability_ready',
-				static function () use ( $portability ): void {
-					do_action( 'ran_booster_portability_ready', $portability );
-				},
-				'add-on service listener failed',
-				array(
-					'source' => 'admin',
-					'step'   => 'add_on_service_ready',
-					'event'  => 'ran_booster_portability_ready',
-				),
-				array( $portability )
-			);
+			try {
+				do_action( 'ran_booster_portability_ready', $portability );
+			} catch ( Throwable $failure ) {
+				\RAN\Logging\BoosterLogger::log_exception(
+					'add-on service listener failed',
+					$failure,
+					array(
+						'source' => 'admin',
+						'step'   => 'add_on_service_ready',
+						'event'  => 'ran_booster_portability_ready',
+					)
+				);
+			}
 
 			$ran_booster_dashboard_factory = static function ( CoreContainer $container ) use ( $ran_booster_headers, $ran_booster_runtime ): Dashboard {
 				$dashboard = new Dashboard(

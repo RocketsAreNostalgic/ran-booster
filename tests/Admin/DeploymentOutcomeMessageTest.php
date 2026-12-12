@@ -349,6 +349,25 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			'<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-general-numeric">Download limits in Booster Settings</a>',
 			DeploymentOutcomeMessage::for_code_html( 'archive_compressed_too_large' )
 		);
+		self::assertStringContainsString(
+			'<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">Activity</a>',
+			DeploymentOutcomeMessage::for_code_html( 'lock_unavailable', link_activity: true )
+		);
+	}
+
+	public function test_opt_in_activity_links_respect_authority_and_keep_plain_text_copy(): void {
+		$lock_html = DeploymentOutcomeMessage::for_code_html( 'lock_unavailable', link_activity: true );
+		self::assertStringContainsString(
+			'check <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">Activity</a> for a pending recovery',
+			$lock_html
+		);
+		self::assertStringNotContainsString( '<a ', DeploymentOutcomeMessage::for_code( 'lock_unavailable' ) );
+
+		$persistence_html = DeploymentOutcomeMessage::for_code_html( 'persistence_uncertain', link_activity: true );
+		self::assertStringContainsString(
+			'Review the <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">deployment activity</a>',
+			$persistence_html
+		);
 	}
 
 	public function test_archive_limit_messages_explain_the_target_local_remedy(): void {

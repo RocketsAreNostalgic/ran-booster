@@ -38,7 +38,7 @@ use Throwable;
  * @phpstan-type SwitchOption array{relationship:'newer'|'same'|'older',version_relationship:'newer'|'same'|'older',channel:'stable'|'prerelease',installed_version:string,release_version:string,release_identity:string,release_tag:string,artifact_identity:string,artifact_sha256:string,confirmed_release_nonce:string,fallback_message:string,confirmed_installed_version:string}
  * @phpstan-type ReturnOption array{branch:string,commit:string,short_commit:string,branch_version:string,installed_version:string,relationship:'newer'|'same'|'older',version_relationship:'newer'|'same'|'older',is_older:bool,return_nonce:string,confirmed_return_nonce:string}
  * @phpstan-type ReturnLookupResult array{branch:string,commit:string,short_commit:string,is_default:bool,message:string}
- * @phpstan-type SwitchError array{successful:false,code:string,data:array{message:string,reason?:string,detail?:string,rate_limit?:array{provider?:mixed,retry_at?:mixed},message_suffix?:string}}
+ * @phpstan-type SwitchError array{successful:false,code:string,data:array{message:string,reason?:string,detail?:string,rate_limit?:array{provider?:mixed,retry_at?:mixed},message_suffix?:string,credential_link?:array{url:string,label:string}}}
  */
 final class ReleaseManagementControls {
 	private const RESULT_QUERY_KEY = 'ran_booster_release_result';
@@ -81,6 +81,9 @@ final class ReleaseManagementControls {
 	/** @var (\Closure(string, string, int): array{success: bool, status: int, data: array<string, mixed>})|null */
 	private ?\Closure $return_branch_list = null;
 
+	/** @var (\Closure(string, string): ?array{provider: string, credential_id: ?string})|null */
+	private ?\Closure $package_credential_context = null;
+
 	/** @var list<string> Refresh outcomes where the provider responded without auth, rate-limit, unreachable, or 404 errors. */
 	private const IDENTITY_CHECKABLE_REFRESH_CODES = array(
 		'release_current',
@@ -107,6 +110,7 @@ final class ReleaseManagementControls {
 	 * @param (callable(string,string,int,string):string)|null $set_manual_policy
 	 * @param (callable(string):bool)|null $return_branch_lister_available
 	 * @param (callable(string,string,int):array{success:bool,status:int,data:array<string,mixed>})|null $return_branch_list
+	 * @param (callable(string,string):?array{provider:string,credential_id:?string})|null $package_credential_context
 	 */
 	public function __construct(
 		ReleaseTrackingFacade $releases,
@@ -128,7 +132,8 @@ final class ReleaseManagementControls {
 		?callable $switch_readiness_checker = null,
 		?callable $set_manual_policy = null,
 		?callable $return_branch_lister_available = null,
-		?callable $return_branch_list = null
+		?callable $return_branch_list = null,
+		?callable $package_credential_context = null
 	) {
 		$this->display  = new ReleaseManagementDisplay();
 		$this->tracking = new ReleaseTrackingOperations(
@@ -157,6 +162,7 @@ final class ReleaseManagementControls {
 		$this->updates_forced_off             = null === $updates_forced_off ? static fn (): bool => PackageMutationGuard::file_mods_disabled() : \Closure::fromCallable( $updates_forced_off );
 		$this->return_branch_lister_available = null === $return_branch_lister_available ? null : \Closure::fromCallable( $return_branch_lister_available );
 		$this->return_branch_list             = null === $return_branch_list ? null : \Closure::fromCallable( $return_branch_list );
+		$this->package_credential_context     = null === $package_credential_context ? null : \Closure::fromCallable( $package_credential_context );
 	}
 
 	/**
@@ -457,6 +463,9 @@ final class ReleaseManagementControls {
 			&& null !== $status && in_array( $status->failure_code(), array( 'release_repository_conflict', 'repository_release_owner_exists' ), true )
 			&& ( $release_pane || $package_is_branch );
 		$return_pane               = $release_pane && $package_is_release;
+		$package_provider_code     = null !== $package && is_callable( array( $package, 'provider_code' ) ) && is_string( $package->provider_code() )
+			? $package->provider_code()
+			: '';
 		if ( 'edit' === $mode && null !== $result && '' !== $code && ! $duplicate_conflict ) {
 			if ( 'switch_choose' === $code ) {
 				if ( $package_is_branch ) {
@@ -500,20 +509,20 @@ final class ReleaseManagementControls {
 						$blocker = 'unable_to_check';
 					}
 					if ( '' !== $blocker ) {
-						$return_notice_html = $this->capture_operation_notice( $blocker, false, $type, $result['identifier'] );
+						$return_notice_html = $this->capture_operation_notice( $blocker, false, $type, $result['identifier'], provider_code: $package_provider_code );
 					} elseif ( null !== $status ) {
 						$preview = $this->return_preview_payload( $type, $status->identifier(), $status->source_revision(), $target_branch, $nonces['return_preflight'], $nonces['return_to_branch'] );
 						if ( $preview['successful'] ) {
 							$return_confirmation = $preview['data'];
 						} else {
-							$return_notice_html = $this->capture_operation_notice( $preview['code'], false, $type, $result['identifier'] );
+							$return_notice_html = $this->capture_operation_notice( $preview['code'], false, $type, $result['identifier'], provider_code: $package_provider_code );
 						}
 					}
 				}
 			} elseif ( ! $this->is_top_level_switch_outcome( $code ) ) {
 				[ $code, $successful ] = ReleaseTrackingOperations::settled( $code, $result['successful'], $status, $result['detail'] );
 				$reload_url            = '' !== $result['identifier'] ? $this->return_url( $result['type'], $result['identifier'], true ) : '';
-				$captured              = $this->capture_operation_notice( $code, $successful, $result['type'], $result['identifier'], $result['channel'], $status, $result['reason'], $result['detail'], $reload_url );
+				$captured              = $this->capture_operation_notice( $code, $successful, $result['type'], $result['identifier'], $result['channel'], $status, $result['reason'], $result['detail'], $reload_url, $package_provider_code );
 				if ( $return_pane && $this->is_return_panel_code( $code, $result['return_branch'] ) ) {
 					$return_notice_html = $captured;
 				} else {
@@ -876,7 +885,8 @@ final class ReleaseManagementControls {
 			return;
 		}
 		$reload_url = '' !== $result['identifier'] ? $this->return_url( $result['type'], $result['identifier'], true ) : '';
-		\RAN\Admin\BoosterNoticeScope::render( fn () => $this->request_boundary( fn () => $this->display->render_operation_notice( $code, $successful, $result['type'], $result['identifier'], $result['channel'], $status, $result['reason'], $result['detail'], $reload_url ), null ) );
+		$context    = $this->resolve_package_credential_context( $result['type'], $result['identifier'] );
+		\RAN\Admin\BoosterNoticeScope::render( fn () => $this->request_boundary( fn () => $this->display->render_operation_notice( $code, $successful, $result['type'], $result['identifier'], $result['channel'], $status, $result['reason'], $result['detail'], $reload_url, $context['provider'], $context['credential_id'], $this->links ), null ) );
 	}
 
 	/**
@@ -1134,10 +1144,12 @@ final class ReleaseManagementControls {
 		?ReleaseTrackingStatus $status = null,
 		string $reason = '',
 		string $detail = '',
-		string $reload_url = ''
+		string $reload_url = '',
+		string $provider_code = ''
 	): string {
+		$context = $this->resolve_package_credential_context( $type, $identifier, $provider_code );
 		ob_start();
-		$this->request_boundary( fn () => $this->display->render_operation_notice( $code, $successful, $type, $identifier, $channel, $status, $reason, $detail, $reload_url ), null );
+		$this->request_boundary( fn () => $this->display->render_operation_notice( $code, $successful, $type, $identifier, $channel, $status, $reason, $detail, $reload_url, $context['provider'], $context['credential_id'], $this->links ), null );
 		return (string) ob_get_clean();
 	}
 
@@ -1790,7 +1802,7 @@ final class ReleaseManagementControls {
 				return $this->rate_limited_payload( $lookup['rate_limit'] ?? null, isset( $lookup['rate_limited_provider'] ) );
 			}
 
-			return $this->preflight_error_payload( $code );
+			return $this->preflight_error_payload( $code, type: $type, identifier: $identifier );
 		}
 
 		$branch       = trim( (string) ( $lookup['branch'] ?? '' ) );
@@ -1883,7 +1895,7 @@ final class ReleaseManagementControls {
 				return $this->rate_limited_payload( $preview['rate_limit'] ?? null, isset( $preview['rate_limited_provider'] ) );
 			}
 
-			return $this->preflight_error_payload( $code );
+			return $this->preflight_error_payload( $code, type: $type, identifier: $identifier );
 		}
 
 		$branch            = trim( (string) ( $preview['branch'] ?? '' ) );
@@ -2092,7 +2104,7 @@ final class ReleaseManagementControls {
 	}
 
 	/** @return SwitchError */
-	private function preflight_error_payload( string $code, string $reason = '', string $detail = '' ): array {
+	private function preflight_error_payload( string $code, string $reason = '', string $detail = '', string $type = '', string $identifier = '' ): array {
 		$data = array(
 			'message' => $this->display->preflight_failure_message( $code, $reason, $detail ),
 		);
@@ -2102,11 +2114,41 @@ final class ReleaseManagementControls {
 		if ( '' !== $detail ) {
 			$data['detail'] = $detail;
 		}
+		if ( '' !== $type && '' !== $identifier
+			&& in_array( $code, array( 'provider_credential_unavailable', 'provider_credential_rejected', 'provider_access_denied' ), true ) ) {
+			$context         = $this->resolve_package_credential_context( $type, $identifier );
+			$credential_link = ProviderTabLinks::credential_link( $this->links, $context['provider'], $context['credential_id'] );
+			if ( null !== $credential_link ) {
+				$data['credential_link'] = $credential_link;
+			}
+		}
 
 		return array(
 			'successful' => false,
 			'code'       => $code,
 			'data'       => $data,
+		);
+	}
+
+	/**
+	 * Resolve a stored package's provider code and unambiguous credential ID for closed Core links.
+	 *
+	 * @return array{provider: string, credential_id: ?string}
+	 */
+	private function resolve_package_credential_context( string $type, string $identifier, string $fallback_provider = '' ): array {
+		$resolved = '' !== $type && '' !== $identifier && null !== $this->package_credential_context
+			? $this->request_boundary( fn (): ?array => ( $this->package_credential_context )( $type, $identifier ), null )
+			: null;
+		$provider = is_array( $resolved ) && is_string( $resolved['provider'] ?? null ) && '' !== $resolved['provider']
+			? $resolved['provider']
+			: $fallback_provider;
+		$cred_id  = is_array( $resolved ) && is_string( $resolved['credential_id'] ?? null ) && '' !== trim( $resolved['credential_id'] )
+			? trim( $resolved['credential_id'] )
+			: null;
+
+		return array(
+			'provider'      => $provider,
+			'credential_id' => $cred_id,
 		);
 	}
 

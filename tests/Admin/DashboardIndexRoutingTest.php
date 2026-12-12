@@ -991,6 +991,115 @@ final class DashboardIndexRoutingTest extends TestCase {
 		self::assertSame( array(), $dashboard->messages );
 	}
 
+	public function test_a_save_whose_branch_check_rejects_the_credential_links_credentials_only_with_authority(): void {
+		$package = $this->managed_package( 'example/example.php', 'Example', 'repo-42', credential_id: 'cred-77' );
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+
+		$run = function ( bool $activate_plugins ) use ( $package, $plugins ): string {
+			$GLOBALS['ran_booster_dashboard_test_transients']             = array();
+			$GLOBALS['ran_booster_test_capabilities']['manage_options']   = true;
+			$GLOBALS['ran_booster_test_capabilities']['update_plugins']   = true;
+			$GLOBALS['ran_booster_test_capabilities']['activate_plugins'] = $activate_plugins;
+			$provider  = new DashboardBranchCheckProvider( prepare_failure: 'credential_rejected' );
+			$registry  = GitHubSupplierState::apply( new ProviderRegistry( array( $provider ) ), ProviderRegistry::GITHUB_BUNDLED );
+			$dashboard = $this->dashboard(
+				$this->throwing_secrets(),
+				plugins: $plugins,
+				providers: $registry
+			);
+			$check     = \RAN\Admin\PackageAdminController::repository_branch_check_args( $package, 'plugin' );
+			$_GET      = array(
+				'package'                   => 'example/example.php',
+				'ran_booster_result'        => 'edit',
+				'ran_booster_package'       => 'example/example.php',
+				'_ran_booster_notice_nonce' => \RAN\wp_create_nonce( 'ran-booster-package-success|plugin|edit|example/example.php' ),
+			) + $check;
+			$dashboard->get_plugins();
+			self::assertCount( 2, $dashboard->messages );
+			return (string) $dashboard->messages[1]['message'];
+		};
+
+		try {
+			$authorized = $run( true );
+			self::assertStringContainsString(
+				'Replace or update it. <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials&amp;replace_credential=cred-77">Check saved credentials</a>',
+				$authorized
+			);
+
+			$unauthorized = $run( false );
+			self::assertStringContainsString( 'Replace or update it.', $unauthorized );
+			self::assertStringNotContainsString( 'view=credentials', $unauthorized );
+			self::assertStringNotContainsString( 'cred-77', $unauthorized );
+		} finally {
+			unset( $GLOBALS['ran_booster_test_capabilities']['activate_plugins'] );
+		}
+	}
+
+	public function test_post_save_branch_check_links_unavailable_credential_and_survives_non_english_translations(): void {
+		$package = $this->managed_package( 'example/example.php', 'Example', 'repo-42', credential_id: 'cred-88' );
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+
+		$run = function ( string $prepare_failure, bool $activate_plugins ) use ( $package, $plugins ): string {
+			$GLOBALS['ran_booster_dashboard_test_transients']             = array();
+			$GLOBALS['ran_booster_test_capabilities']['manage_options']   = true;
+			$GLOBALS['ran_booster_test_capabilities']['update_plugins']   = true;
+			$GLOBALS['ran_booster_test_capabilities']['activate_plugins'] = $activate_plugins;
+			$provider  = new DashboardBranchCheckProvider( prepare_failure: $prepare_failure );
+			$registry  = GitHubSupplierState::apply( new ProviderRegistry( array( $provider ) ), ProviderRegistry::GITHUB_BUNDLED );
+			$dashboard = $this->dashboard(
+				$this->throwing_secrets(),
+				plugins: $plugins,
+				providers: $registry
+			);
+			$check     = \RAN\Admin\PackageAdminController::repository_branch_check_args( $package, 'plugin' );
+			$_GET      = array(
+				'package'                   => 'example/example.php',
+				'ran_booster_result'        => 'edit',
+				'ran_booster_package'       => 'example/example.php',
+				'_ran_booster_notice_nonce' => \RAN\wp_create_nonce( 'ran-booster-package-success|plugin|edit|example/example.php' ),
+			) + $check;
+			$dashboard->get_plugins();
+			self::assertCount( 2, $dashboard->messages );
+			return (string) $dashboard->messages[1]['message'];
+		};
+
+		$previous_translations = $GLOBALS['ran_booster_admin_test_translations'] ?? null;
+		try {
+			// Single-sentence credential_unavailable (from provider_credential_unavailable) still gets the link when authorized.
+			$unavailable_authorized = $run( 'credential_store_unavailable', true );
+			self::assertStringContainsString( 'Booster could not read the saved credential.', $unavailable_authorized );
+			self::assertStringContainsString(
+				'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials&amp;replace_credential=cred-88">Check saved credentials</a>',
+				$unavailable_authorized
+			);
+
+			$unavailable_unauthorized = $run( 'credential_store_unavailable', false );
+			self::assertStringContainsString( 'Booster could not read the saved credential.', $unavailable_unauthorized );
+			self::assertStringNotContainsString( 'view=credentials', $unavailable_unauthorized );
+			self::assertStringNotContainsString( 'cred-88', $unavailable_unauthorized );
+
+			// Non-English translated sentence without the English substring still renders the standalone link cleanly.
+			$GLOBALS['ran_booster_admin_test_translations']['ran-booster'] = array(
+				'Replace or update it.'   => 'Ersetzen oder aktualisieren Sie die Zugangsdaten.',
+				'Check saved credentials' => 'Gespeicherte Zugangsdaten prüfen',
+			);
+			$translated_authorized = $run( 'credential_rejected', true );
+			self::assertStringContainsString(
+				'Ersetzen oder aktualisieren Sie die Zugangsdaten. <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials&amp;replace_credential=cred-88">Gespeicherte Zugangsdaten prüfen</a>',
+				$translated_authorized
+			);
+		} finally {
+			unset( $GLOBALS['ran_booster_test_capabilities']['activate_plugins'] );
+			if ( null === $previous_translations ) {
+				unset( $GLOBALS['ran_booster_admin_test_translations'] );
+			} else {
+				$GLOBALS['ran_booster_admin_test_translations'] = $previous_translations;
+			}
+		}
+	}
+
 	public function test_anonymous_public_package_not_found_save_and_check_notice_does_not_mention_selected_credential(): void {
 		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = true;
 		$provider = new DashboardBranchCheckProvider( prepare_failure: 'repository_not_found_or_no_access' );
@@ -1248,17 +1357,27 @@ final class DashboardIndexRoutingTest extends TestCase {
 					self::assertSame( 'package_release_check', $dashboard->messages[1]['feedback'] );
 					$release_notice_check = \RAN\Admin\Feedback\FeedbackFlash::check_result( $outcome_code );
 					if ( is_array( $release_notice_check ) && '' !== $release_notice_check[2] ) {
+						$expected_detail_html = \RAN\Admin\Feedback\FeedbackFlash::check_result_detail_html(
+							$outcome_code,
+							(string) ( $package->get_provider_code() ?? '' ),
+							$type,
+							$identifier
+						);
 						self::assertIsString( $dashboard->messages[1]['title'] ?? null );
 						self::assertStringContainsString( '#ran-booster-advanced-source-settings', (string) $dashboard->messages[1]['title'] );
 						self::assertStringContainsString( $expected_snippet, (string) $dashboard->messages[1]['title'] . ' ' . (string) $dashboard->messages[1]['message'] );
-						self::assertSame( esc_html( $release_notice_check[2] ), $dashboard->messages[1]['message'] );
+						self::assertSame( $expected_detail_html, $dashboard->messages[1]['message'] );
+						if ( in_array( $outcome_code, array( 'refresh_rejected', 'refresh_check_failed' ), true ) ) {
+							self::assertStringContainsString( 'panel=activity&amp;activity_package=', $dashboard->messages[1]['message'] );
+							self::assertStringContainsString( '>Activity</a>', $dashboard->messages[1]['message'] );
+						}
 
 						ob_start();
 						$messages = array( $dashboard->messages[1] );
 						require dirname( __DIR__, 2 ) . '/views/notices.php';
 						$rendered_notice = (string) ob_get_clean();
 						self::assertMatchesRegularExpression(
-							'/<div[^>]*class="notice notice-' . preg_quote( $expected_notice_type, '/' ) . ' inline ran-wp-ui-notice ran-wp-ui-box-sizing is-' . preg_quote( $expected_notice_type, '/' ) . '"[^>]*>\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><a href="[^"]*#ran-booster-advanced-source-settings">' . preg_quote( $release_notice_check[1], '/' ) . '<\/a><\/div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>' . preg_quote( esc_html( $release_notice_check[2] ), '/' ) . '<\/p>\s*<\/div>/',
+							'/<div[^>]*class="notice notice-' . preg_quote( $expected_notice_type, '/' ) . ' inline ran-wp-ui-notice ran-wp-ui-box-sizing is-' . preg_quote( $expected_notice_type, '/' ) . '"[^>]*>\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><a href="[^"]*#ran-booster-advanced-source-settings">' . preg_quote( $release_notice_check[1], '/' ) . '<\/a><\/div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>' . preg_quote( $expected_detail_html, '/' ) . '<\/p>\s*<\/div>/',
 							$rendered_notice
 						);
 					} else {

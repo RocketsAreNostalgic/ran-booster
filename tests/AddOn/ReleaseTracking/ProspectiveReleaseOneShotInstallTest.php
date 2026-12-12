@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for one-shot prospective release acquisition and installation.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -556,6 +561,38 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		self::assertSame( array(), Recorder::fired() );
 		foreach ( $this->captured_log_lines() as $line ) {
 			self::assertStringNotContainsString( 'ghp_secret_raw_upstream_message', $line );
+		}
+	}
+
+	public function test_one_shot_acquisition_preserves_carried_provider_failure_and_rate_limit_cooldown(): void {
+		$GLOBALS['ran_booster_cooldown_transients'] = array();
+		try {
+			$plugins  = new OneShotPluginRepository();
+			$executor = new OneShotExecutor( $plugins );
+			$lock     = new OneShotUpdaterLock();
+			$provider = new OneShotReleaseProvider();
+
+			$provider->one_shot_result = new \RAN\RepositoryProvider\ProviderRequestFailed( new ProviderFailure( 'permission_denied', 403 ) );
+			$facade                    = $this->facade( $plugins, $executor, $provider, $lock );
+			$denied                    = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+			self::assertFalse( $denied->successful() );
+			self::assertSame( 'unable_to_check', $denied->code() );
+			self::assertSame( array( 'provider_failure' => 'permission_denied' ), $denied->data() );
+
+			$provider->one_shot_result = new \RAN\RepositoryProvider\ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 240 ) );
+			$rate_limited              = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+			self::assertFalse( $rate_limited->successful() );
+			self::assertSame( 'unable_to_check', $rate_limited->code() );
+			self::assertSame( 'rate_limited', $rate_limited->data()['provider_failure'] ?? null );
+			self::assertSame( 'gh', $rate_limited->data()['rate_limited_provider'] ?? null );
+			self::assertSame( 'One-shot provider', $rate_limited->data()['rate_limit']['provider'] ?? null );
+			self::assertIsInt( $rate_limited->data()['rate_limit']['retry_at'] ?? null );
+			self::assertSame(
+				$rate_limited->data()['rate_limit']['retry_at'],
+				$GLOBALS['ran_booster_cooldown_transients']['ran_booster_anonymous_cooldown_gh']['value'] ?? null
+			);
+		} finally {
+			unset( $GLOBALS['ran_booster_cooldown_transients'] );
 		}
 	}
 

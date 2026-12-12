@@ -1,4 +1,9 @@
 <?php
+/**
+ * Untrusted prospective release input normalization and exact facade projection.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -10,6 +15,7 @@ use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
 use RAN\Admin\PackageConnectionEligibility;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\RepositoryProvider\Admin\MetadataRules;
+use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
 use Throwable;
 
@@ -78,21 +84,9 @@ final class ProspectiveReleaseOperations {
 			if ( 'no_releases' === $result->code() && isset( $data['candidates'] ) && array() === $data['candidates'] && ( $data['channel'] ?? $channel ) === $channel ) {
 				return $outcome( 'no_releases', false, $data );
 			}
-			$provider   = $result->data()['rate_limited_provider'] ?? null;
-			$rate_limit = $result->data()['rate_limit'] ?? null;
-			$facts      = array();
-			if ( 'unable_to_check' === $result->code() && is_string( $provider ) && 1 === preg_match( '/\A[a-z0-9][a-z0-9_-]{0,31}\z/D', $provider ) ) {
-				$facts['rate_limited_provider'] = $provider;
-			}
-			if ( 'unable_to_check' === $result->code() && is_array( $rate_limit ) && ( null === ( $rate_limit['retry_at'] ?? null ) || is_int( $rate_limit['retry_at'] ) ) ) {
-				// A label outside the registry's metadata contract is dropped, not the retry time; the
-				// browser then names "the Git provider" and writes the sentence as text.
-				$label               = $rate_limit['provider'] ?? null;
-				$facts['rate_limit'] = array(
-					'provider' => is_string( $label ) && strlen( $label ) <= MetadataRules::LABEL_LENGTH && 1 !== preg_match( '/[\x00-\x1F\x7F]/', $label ) ? $label : '',
-					'retry_at' => $rate_limit['retry_at'] ?? null,
-				);
-			}
+			$facts = 'unable_to_check' === $result->code()
+				? $this->normalize_unable_to_check_data( $result->data() )
+				: array();
 
 			return $outcome( $result->code(), false, $facts );
 		}
@@ -235,6 +229,9 @@ final class ProspectiveReleaseOperations {
 			if ( in_array( $rejection_reason, $allowed_reasons, true ) ) {
 				$data['rejection_reason'] = $rejection_reason;
 			}
+		}
+		if ( ! $successful && 'unable_to_check' === $code ) {
+			$data += $this->normalize_unable_to_check_data( $result->data() );
 		}
 
 		if ( 'inspect' === $operation && $successful ) {
@@ -411,6 +408,36 @@ final class ProspectiveReleaseOperations {
 		}
 
 		return $safe;
+	}
+
+	/**
+	 * Normalize closed provider-failure and rate-limit metadata carried on an unable_to_check result.
+	 *
+	 * @param array<mixed> $raw_data
+	 * @return array<string, mixed>
+	 */
+	private function normalize_unable_to_check_data( array $raw_data ): array {
+		$facts            = array();
+		$provider_failure = $raw_data['provider_failure'] ?? null;
+		if ( is_string( $provider_failure ) && in_array( $provider_failure, ProviderFailure::REASONS, true ) ) {
+			$facts['provider_failure'] = $provider_failure;
+		}
+		$provider = $raw_data['rate_limited_provider'] ?? null;
+		if ( is_string( $provider ) && 1 === preg_match( '/\A[a-z0-9][a-z0-9_-]{0,31}\z/D', $provider ) ) {
+			$facts['rate_limited_provider'] = $provider;
+		}
+		$rate_limit = $raw_data['rate_limit'] ?? null;
+		if ( is_array( $rate_limit ) && ( null === ( $rate_limit['retry_at'] ?? null ) || is_int( $rate_limit['retry_at'] ) ) ) {
+			// A label outside the registry's metadata contract is dropped, not the retry time; the
+			// browser then names "the Git provider" and writes the sentence as text.
+			$label               = $rate_limit['provider'] ?? null;
+			$facts['rate_limit'] = array(
+				'provider' => is_string( $label ) && strlen( $label ) <= MetadataRules::LABEL_LENGTH && 1 !== preg_match( '/[\x00-\x1F\x7F]/', $label ) ? $label : '',
+				'retry_at' => $rate_limit['retry_at'] ?? null,
+			);
+		}
+
+		return $facts;
 	}
 
 	/**

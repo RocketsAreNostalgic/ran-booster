@@ -1,9 +1,15 @@
 <?php
+/**
+ * Bounded value object representing a read-only release artifact preflight result.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
 namespace RAN\AddOn\ReleaseTracking;
 
+use RAN\RepositoryProvider\ProviderFailure;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use InvalidArgumentException;
 
@@ -148,16 +154,17 @@ final readonly class ReleaseTrackingPreflight {
 	public static function reason_codes(): array {
 		return array(
 			'provider_unavailable',
-			'rate_limited',
-			'repository_identity_changed',
+			...ProviderFailure::REQUEST_REASONS,
 			'operation_in_progress',
 			'no_releases',
 			'invalid_release',
 			'release_identity_mismatch',
 			'release_incompatible',
 			'digest_missing',
+			'download_digest_mismatch',
 			'package_asset_missing',
 			'package_asset_ambiguous',
+			'package_type_mismatch',
 			'release_version_mismatch',
 			'package_header_missing',
 			'package_header_invalid',

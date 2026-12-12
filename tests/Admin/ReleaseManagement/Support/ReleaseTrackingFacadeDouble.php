@@ -35,6 +35,7 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 	public bool $lookup_rate_limited                       = false;
 
 	public ?string $anonymous_rate_limit_provider = null;
+	public ?string $lookup_provider_failure       = null;
 	/** @var array{provider:string,retry_at:int|null} */
 	public array $lookup_rate_limit = array(
 		'provider' => 'GitHub',
@@ -134,6 +135,10 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 	/** @return array{provider:string,retry_at:int|null}|null */
 	public function lookup_rate_limit(): ?array {
 		return $this->lookup_rate_limited ? $this->lookup_rate_limit : null;
+	}
+
+	public function lookup_provider_failure(): ?string {
+		return $this->lookup_provider_failure;
 	}
 
 	/** @var list<array{0:string,1:string,2:int,3:string}> */

@@ -2,7 +2,7 @@
 /**
  * Runtime integration tests for ManagedReleaseTargetRegistrar and release check Activity rows.
  *
- * @package RAN\Booster
+ * @package RAN\Booster\Tests
  */
 
 declare(strict_types=1);
@@ -5970,6 +5970,392 @@ final class ManagedReleaseRuntimeTest extends TestCase {
 			array( 'rejected', 'failed', 'succeeded' ),
 			array_column( $records, 'status' )
 		);
+	}
+
+	public function test_direct_candidate_admission_rejected_reason_completes_activity_and_records_outcome(): void {
+		[$registrar, , $connection] = $this->recording_world();
+		$check_id                   = str_repeat( '4', 32 );
+		$registrar->activity_check_started(
+			array(
+				'check_id'            => $check_id,
+				'network_id'          => 1,
+				'blog_id'             => 1,
+				'target_type'         => 'plugin',
+				'installed_identity'  => self::NATIVE_PLUGIN,
+				'provider_code'       => 'github',
+				'repository_identity' => '123456789',
+				'channel'             => 'stable',
+				'binding_hash'        => str_repeat( 'b', 64 ),
+			)
+		);
+		$registrar->activity_check_completed(
+			array(
+				'check_id'                  => $check_id,
+				'status'                    => 'rejected',
+				'reason'                    => 'candidate_admission_rejected',
+				'relationship'              => 'newer',
+				'installed_version'         => '1.0.0',
+				'candidate_version'         => '2.0.0',
+				'offered_version'           => null,
+				'candidate_validation_code' => 'candidate_admission_rejected',
+			)
+		);
+
+		self::assertSame(
+			array(
+				'status' => 'rejected',
+				'reason' => 'candidate_admission_rejected',
+			),
+			$registrar->check_outcome( 'plugin', self::NATIVE_PLUGIN )
+		);
+		self::assertCount( 1, $connection->rows );
+		self::assertSame( 'rejected', $connection->rows[0]['status'] );
+		self::assertSame( 'candidate_admission_rejected', $connection->rows[0]['reason'] );
+	}
+
+	public function test_inspect_candidate_preserves_all_20_concrete_rejection_details_and_provider_failures(): void {
+		$package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL );
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+		$themes    = $this->createStub( ThemeRepository::class );
+		$store     = new RuntimeReleaseStore(
+			array(
+				"plugin\0example/example.php" => new ManagedReleaseConfiguration( 'example', 'example.php' ),
+			)
+		);
+		$lock      = new RuntimeUpdaterLock();
+		$rejection = new class() {
+			public ?\Throwable $throwable = null;
+		};
+		$providers = $this->release_metadata_registry(
+			list_releases: static function () use ( $rejection ): RepositoryReleaseCandidateList {
+				if ( $rejection->throwable instanceof \Throwable ) {
+					throw $rejection->throwable;
+				}
+				return new RepositoryReleaseCandidateList(
+					array(
+						new RepositoryReleaseCandidate( '101', 'v2.0.0', '2.0.0', false, '2026-01-01T00:00:00Z', array( 'example.zip' ) ),
+					)
+				);
+			},
+			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The release-runtime fixture callback retains the registered inspect callable signature.
+			inspect: static function ( string $type, RepositoryReference $repository, string $release_id, string $tag ) use ( $rejection ): RepositoryReleaseInspection {
+				unset( $type, $repository );
+				if ( $rejection->throwable instanceof \Throwable ) {
+					throw $rejection->throwable;
+				}
+				return new RepositoryReleaseInspection( $release_id, $tag, '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v2:' . str_repeat( 'b', 64 ) );
+			}
+		);
+		$facade = $this->facade(
+			$plugins,
+			$themes,
+			$store,
+			$this->registrar( $plugins, $themes, $store, $lock, $providers ),
+			$lock,
+			$providers,
+			static fn (): bool => true,
+			static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
+			metadata_eligible: static fn (): bool => true
+		);
+		$nonce  = $facade->nonce_action( 'inspect_candidate', 'plugin', 'example/example.php', 1, 'stable' );
+
+		$details = array(
+			'digest_missing',
+			'download_digest_mismatch',
+			'package_asset_missing',
+			'package_asset_ambiguous',
+			'package_type_mismatch',
+			'package_header_missing',
+			'package_header_invalid',
+			'package_header_ambiguous',
+			'release_version_mismatch',
+			'release_version_invalid',
+			'package_update_uri_missing',
+			'package_update_uri_invalid',
+			'package_compatibility_invalid',
+			'package_archive_too_large',
+			'package_archive_size_invalid',
+			'package_archive_unreadable',
+			'package_archive_entry_limit',
+			'package_archive_path_unsafe',
+			'package_archive_path_duplicate',
+			'package_archive_root_invalid',
+		);
+		self::assertCount( 20, $details );
+
+		foreach ( $details as $detail ) {
+			$rejection->throwable = RepositoryReleaseInspectionRejected::incompatible( $detail );
+			$preflight            = $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '101', 'v2.0.0', 'stable', $nonce );
+
+			self::assertNotNull( $preflight, $detail );
+			self::assertSame( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, $preflight->code(), $detail );
+			self::assertSame( $detail, $preflight->reason_code(), $detail );
+		}
+
+		// Unknown rejection details are still stripped to null.
+		$rejection->throwable = RepositoryReleaseInspectionRejected::incompatible( 'unknown_future_detail' );
+		self::assertNull( $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '102', 'v2.0.0', 'stable', $nonce ) );
+
+		// Non-rate-limit ProviderFailure reasons are preserved across managed list, inspect, and browser operations.
+		$operations = new \RAN\Admin\ReleaseManagement\ManagedReleaseBrowserOperations(
+			new \RAN\Admin\ReleaseManagement\NativeManagedReleaseBrowser( $facade ),
+			$facade
+		);
+		$list_nonce = $facade->nonce_action( 'list_candidates', 'plugin', 'example/example.php', 1, 'stable' );
+		foreach ( array( 'credential_expired', 'permission_denied', 'http_5xx' ) as $reason ) {
+			$rejection->throwable = new \RAN\RepositoryProvider\ProviderRequestFailed( new ProviderFailure( $reason ) );
+
+			$listed = $operations->list_candidates( 'plugin', 'example/example.php', 1, 'stable', $list_nonce );
+			self::assertSame( 'unable_to_check', $listed['code'], $reason );
+			self::assertSame( array( 'provider_failure' => $reason ), $listed['data'], $reason );
+			self::assertSame( $reason, $facade->lookup_provider_failure(), $reason );
+
+			$inspected = $operations->inspect( 'plugin', 'example/example.php', 1, '103', 'v2.0.0', 'stable', $nonce, $nonce );
+			self::assertSame( 'unable_to_check', $inspected['code'], $reason );
+			self::assertSame( array( 'provider_failure' => $reason ), $inspected['data'], $reason );
+			self::assertSame( $reason, $facade->lookup_provider_failure(), $reason );
+		}
+
+		// Branch preflight also preserves closed non-rate-limit ProviderFailure reasons.
+		$branch_package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH, source_revision: 2 );
+		$branch_plugins = $this->createStub( PluginRepository::class );
+		$branch_plugins->method( 'booster_plugin_from_file' )->willReturn( $branch_package );
+		$branch_facade        = $this->facade(
+			$branch_plugins,
+			$themes,
+			$store,
+			$this->registrar( $branch_plugins, $themes, $store, $lock, $providers ),
+			$lock,
+			$providers,
+			static fn (): bool => true,
+			static fn ( string $nonce_value, string $action ): bool => hash_equals( $action, $nonce_value ),
+			metadata_eligible: static fn (): bool => true
+		);
+		$preflight_nonce      = $branch_facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 2, 'stable' );
+		$rejection->throwable = new \RAN\RepositoryProvider\ProviderRequestFailed( new ProviderFailure( 'credential_expired' ) );
+		$branch_preflight     = $branch_facade->preflight( 'plugin', 'example/example.php', 2, 'stable', $preflight_nonce );
+		self::assertNotNull( $branch_preflight );
+		self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $branch_preflight->code() );
+		self::assertSame( 'credential_expired', $branch_preflight->reason_code() );
+		self::assertSame( 'credential_expired', $branch_facade->lookup_provider_failure() );
+
+		// ProviderRequestFailed with rate_limited preserves cooldown metadata and returns rate_limited preflight.
+		$GLOBALS['ran_booster_cooldown_transients'] = array();
+		try {
+			$rejection->throwable = new \RAN\RepositoryProvider\ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 180 ) );
+			$rate_limited         = $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '103', 'v2.0.0', 'stable', $nonce );
+
+			self::assertNotNull( $rate_limited );
+			self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $rate_limited->code() );
+			self::assertSame( 'rate_limited', $rate_limited->reason_code() );
+			self::assertSame( 'rate_limited', $facade->lookup_provider_failure() );
+			self::assertSame( 'gh', $facade->anonymous_rate_limit_provider() );
+			self::assertIsInt( $facade->lookup_rate_limit()['retry_at'] ?? null );
+		} finally {
+			unset( $GLOBALS['ran_booster_cooldown_transients'] );
+		}
+
+		// Plain legacy provider exceptions (e.g., locked GitHub provider RuntimeException with HTTP status code 502/503)
+		// preserve closed ProviderFailure reasons across managed list, inspect, and branch preflight without synthesizing cooldowns.
+		$GLOBALS['ran_booster_cooldown_transients'] = array();
+		try {
+			foreach ( array(
+				401 => 'credential_rejected',
+				403 => 'permission_denied',
+				404 => 'repository_not_found_or_no_access',
+				502 => 'http_5xx',
+				503 => 'http_5xx',
+			) as $status_code => $expected_reason ) {
+				$rejection->throwable = new \RuntimeException( 'Upstream failed', $status_code );
+
+				$listed = $operations->list_candidates( 'plugin', 'example/example.php', 1, 'stable', $list_nonce );
+				self::assertSame( 'unable_to_check', $listed['code'], (string) $status_code );
+				self::assertSame( array( 'provider_failure' => $expected_reason ), $listed['data'], (string) $status_code );
+				self::assertSame( $expected_reason, $facade->lookup_provider_failure(), (string) $status_code );
+				self::assertNull( $facade->lookup_rate_limit(), (string) $status_code );
+				self::assertNull( $facade->anonymous_rate_limit_provider(), (string) $status_code );
+				self::assertSame( array(), $GLOBALS['ran_booster_cooldown_transients'], (string) $status_code );
+
+				$inspected = $operations->inspect( 'plugin', 'example/example.php', 1, '103', 'v2.0.0', 'stable', $nonce, $nonce );
+				self::assertSame( 'unable_to_check', $inspected['code'], (string) $status_code );
+				self::assertSame( array( 'provider_failure' => $expected_reason ), $inspected['data'], (string) $status_code );
+				self::assertSame( $expected_reason, $facade->lookup_provider_failure(), (string) $status_code );
+				self::assertNull( $facade->lookup_rate_limit(), (string) $status_code );
+				self::assertNull( $facade->anonymous_rate_limit_provider(), (string) $status_code );
+				self::assertSame( array(), $GLOBALS['ran_booster_cooldown_transients'], (string) $status_code );
+
+				$legacy_preflight = $branch_facade->preflight( 'plugin', 'example/example.php', 2, 'stable', $preflight_nonce );
+				self::assertNotNull( $legacy_preflight, (string) $status_code );
+				self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $legacy_preflight->code(), (string) $status_code );
+				self::assertSame( $expected_reason, $legacy_preflight->reason_code(), (string) $status_code );
+				self::assertSame( $expected_reason, $branch_facade->lookup_provider_failure(), (string) $status_code );
+				self::assertNull( $branch_facade->lookup_rate_limit(), (string) $status_code );
+				self::assertNull( $branch_facade->anonymous_rate_limit_provider(), (string) $status_code );
+				self::assertSame( array(), $GLOBALS['ran_booster_cooldown_transients'], (string) $status_code );
+			}
+
+			// Plain legacy 429 RuntimeException classifies as rate_limited without inventing a cooldown timestamp.
+			$rejection->throwable = new \RuntimeException( 'Rate limited', 429 );
+			$listed_429           = $operations->list_candidates( 'plugin', 'example/example.php', 1, 'stable', $list_nonce );
+			self::assertSame( 'unable_to_check', $listed_429['code'] );
+			self::assertSame( 'rate_limited', $listed_429['data']['provider_failure'] ?? null );
+			self::assertSame( 'rate_limited', $listed_429['data']['rejection_reason'] ?? null );
+			self::assertSame( 'gh', $listed_429['data']['rate_limited_provider'] ?? null );
+			$rate_limit_429 = $listed_429['data']['rate_limit'] ?? null;
+			self::assertIsArray( $rate_limit_429 );
+			self::assertNull( $rate_limit_429['retry_at'] );
+			self::assertSame( array(), $GLOBALS['ran_booster_cooldown_transients'] );
+
+			// Unrecognized plain RuntimeException (code 0) is never misclassified as a provider failure.
+			$rejection->throwable = new \RuntimeException( 'Unexpected internal error', 0 );
+			$listed_unrecognized  = $operations->list_candidates( 'plugin', 'example/example.php', 1, 'stable', $list_nonce );
+			self::assertSame( 'unable_to_check', $listed_unrecognized['code'] );
+			self::assertSame( array(), $listed_unrecognized['data'] );
+			self::assertNull( $facade->lookup_provider_failure() );
+
+			$inspected_unrecognized = $operations->inspect( 'plugin', 'example/example.php', 1, '103', 'v2.0.0', 'stable', $nonce, $nonce );
+			self::assertSame( 'unable_to_check', $inspected_unrecognized['code'] );
+			self::assertSame( array(), $inspected_unrecognized['data'] );
+			self::assertNull( $facade->lookup_provider_failure() );
+
+			$preflight_unrecognized = $branch_facade->preflight( 'plugin', 'example/example.php', 2, 'stable', $preflight_nonce );
+			self::assertNotNull( $preflight_unrecognized );
+			self::assertSame( 'provider_unavailable', $preflight_unrecognized->reason_code() );
+			self::assertNull( $branch_facade->lookup_provider_failure() );
+		} finally {
+			unset( $GLOBALS['ran_booster_cooldown_transients'] );
+		}
+	}
+
+	public function test_two_credential_branch_preflight_resets_lookup_failure_before_each_attempt(): void {
+		$package = $this->package(
+			'plugin',
+			'example/example.php',
+			'example',
+			DeploymentPolicy::MANUAL,
+			credential_id: 'package-profile',
+			source: PackageSource::BRANCH,
+			source_revision: 2
+		);
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+		$themes = $this->createStub( ThemeRepository::class );
+		$store  = new RuntimeReleaseStore();
+		$lock   = new RuntimeUpdaterLock();
+		$state  = new class() {
+			/** @var list<string|null> */
+			public array $attempts             = array();
+			public bool $succeed_second_lookup = false;
+		};
+
+		$providers = $this->release_metadata_registry(
+			list_releases: static function ( string $type, RepositoryReference $repository, string $channel ) use ( $state ): RepositoryReleaseCandidateList {
+				unset( $type, $channel );
+				$state->attempts[] = $repository->credential_id;
+				if ( 'package-profile' === $repository->credential_id ) {
+					throw new \RuntimeException( 'Upstream', 503 );
+				}
+				if ( ! $state->succeed_second_lookup ) {
+					throw new \RuntimeException( 'Unexpected', 0 );
+				}
+				return new RepositoryReleaseCandidateList(
+					array(
+						new RepositoryReleaseCandidate( '101', 'v2.0.0', '2.0.0', false, '2026-01-01T00:00:00Z', array( 'example.zip' ) ),
+					)
+				);
+			},
+			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The release-runtime fixture callback retains the registered inspect callable signature.
+			inspect: static function ( string $type, RepositoryReference $repository, string $release_id, string $tag ): RepositoryReleaseInspection {
+				unset( $type, $repository );
+				return new RepositoryReleaseInspection( $release_id, $tag, '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v2:' . str_repeat( 'b', 64 ) );
+			}
+		);
+		$facade = $this->facade(
+			$plugins,
+			$themes,
+			$store,
+			$this->registrar( $plugins, $themes, $store, $lock, $providers ),
+			$lock,
+			$providers,
+			static fn (): bool => true,
+			static fn ( string $nonce_value, string $action ): bool => hash_equals( $action, $nonce_value ),
+			metadata_eligible: static fn (): bool => true,
+			public_lookup_profile: static fn (): string => 'public-profile'
+		);
+		$nonce  = $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 2, 'stable' );
+
+		// Attempt 1 fails with legacy HTTP 503, Attempt 2 fails with unclassified code-0 exception -> lookup_provider_failure() is cleared to null.
+		$preflight = $facade->preflight( 'plugin', 'example/example.php', 2, 'stable', $nonce );
+		self::assertNotNull( $preflight );
+		self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $preflight->code() );
+		self::assertSame( 'provider_unavailable', $preflight->reason_code() );
+		self::assertNull( $facade->lookup_provider_failure() );
+		self::assertNull( $facade->lookup_rate_limit() );
+		self::assertNull( $facade->anonymous_rate_limit_provider() );
+		self::assertSame( array( 'package-profile', 'public-profile' ), $state->attempts );
+
+		// Attempt 1 fails with legacy HTTP 503, Attempt 2 succeeds -> READY with cleared lookup failure state.
+		$state->attempts              = array();
+		$state->succeed_second_lookup = true;
+		$recovered                    = $facade->preflight( 'plugin', 'example/example.php', 2, 'stable', $nonce );
+		self::assertNotNull( $recovered );
+		self::assertTrue( $recovered->ready() );
+		self::assertNull( $facade->lookup_provider_failure() );
+		self::assertNull( $facade->lookup_rate_limit() );
+		self::assertNull( $facade->anonymous_rate_limit_provider() );
+		self::assertSame( array( 'package-profile', 'public-profile' ), $state->attempts );
+	}
+
+	public function test_native_download_and_mutation_fence_catches_log_secret_free_exceptions(): void {
+		$directory = sys_get_temp_dir() . '/ran-registrar-catches-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$capture = new \RAN\Logging\TemporaryDebugCapture( $directory . '/secrets.json' );
+		$capture->start();
+		\RAN\Logging\BoosterLogger::configure_capture( $capture );
+		try {
+			$throwing_plugins = $this->createStub( PluginRepository::class );
+			$throwing_plugins->method( 'booster_plugin_from_file' )->willThrowException( new \RuntimeException( 'ghp_secret_snapshot_failure_1234567890' ) );
+			$registrar  = new ManagedReleaseTargetRegistrar(
+				$throwing_plugins,
+				$this->createStub( ThemeRepository::class ),
+				new RuntimeReleaseStore(),
+				new RuntimeUpdaterLock(),
+				new ProviderRegistry()
+			);
+			$hook_extra = array(
+				'action' => 'update',
+				'type'   => 'plugin',
+				'plugin' => self::NATIVE_PLUGIN,
+			);
+
+			$download_reply = $registrar->authorize_native_download( false, 'token', new \stdClass(), $hook_extra );
+			$fence_reply    = $registrar->fence_native_mutation( true, $hook_extra );
+
+			self::assertInstanceOf( \WP_Error::class, $download_reply );
+			self::assertSame( 'ran_booster_native_update_authority_changed', $download_reply->get_error_code() );
+			self::assertInstanceOf( \WP_Error::class, $fence_reply );
+			self::assertSame( 'ran_booster_native_update_authority_changed', $fence_reply->get_error_code() );
+
+			$lines = array_column( $capture->snapshot()['entries'], 'line' );
+			self::assertCount( 2, $lines );
+			self::assertStringContainsString( '"step":"authorize_native_download"', $lines[0] );
+			self::assertStringContainsString( '"step":"fence_native_mutation"', $lines[1] );
+			foreach ( $lines as $line ) {
+				self::assertStringContainsString( '"operation":"plugin"', $line );
+				self::assertStringContainsString( '"exception_class":"RuntimeException"', $line );
+				self::assertStringNotContainsString( 'ghp_secret_snapshot_failure', $line );
+			}
+		} finally {
+			\RAN\Logging\BoosterLogger::configure_capture( null );
+			foreach ( (array) glob( $directory . '/*' ) as $file ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+				unlink( (string) $file );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+			rmdir( $directory );
+		}
 	}
 
 	public function test_unmanaged_and_removed_targets_do_not_create_native_check_history(): void {

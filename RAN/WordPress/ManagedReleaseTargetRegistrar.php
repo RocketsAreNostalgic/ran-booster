@@ -567,7 +567,15 @@ final class ManagedReleaseTargetRegistrar {
 			return isset( $this->registered_authorities[ $key ] ) || isset( $this->targets[ $key ] )
 				? $this->native_update_error( 'authority_changed' )
 				: $reply;
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'native release download authority snapshot failed',
+				$failure,
+				array(
+					'operation' => $target['type'],
+					'step'      => 'authorize_native_download',
+				)
+			);
 			return $this->native_update_error( 'authority_changed' );
 		}
 		if ( ! $snapshot['release'] ) {
@@ -587,7 +595,15 @@ final class ManagedReleaseTargetRegistrar {
 			if ( null !== $guard && ! $guard() ) {
 				throw new \RuntimeException( 'The chosen release permission changed.' );
 			}
-		} catch ( Throwable ) {
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				'native release download guard failed',
+				$failure,
+				array(
+					'operation' => $target['type'],
+					'step'      => 'authorize_native_download',
+				)
+			);
 			return $this->native_update_error( 'authority_changed' );
 		}
 		if ( $bulk && ! $single_target_bulk ) {
@@ -604,7 +620,15 @@ final class ManagedReleaseTargetRegistrar {
 		if ( $automatic ) {
 			try {
 				$outer_lock = $this->updater_lock->current_token();
-			} catch ( Throwable ) {
+			} catch ( Throwable $failure ) {
+				BoosterLogger::log_exception(
+					'native release automatic lock check failed',
+					$failure,
+					array(
+						'operation' => $target['type'],
+						'step'      => 'authorize_native_download',
+					)
+				);
 				$outer_lock = null;
 			}
 			if ( null === $outer_lock ) {
@@ -617,7 +641,15 @@ final class ManagedReleaseTargetRegistrar {
 			// WordPress clears the shared upgrades directory before pre-install runs.
 			try {
 				$outer_lock = $this->updater_lock->acquire( 'release_switch' );
-			} catch ( Throwable ) {
+			} catch ( Throwable $failure ) {
+				BoosterLogger::log_exception(
+					'native release switch lock acquisition failed',
+					$failure,
+					array(
+						'operation' => $target['type'],
+						'step'      => 'authorize_native_download',
+					)
+				);
 				return $this->native_update_error( 'authority_changed' );
 			}
 		}
@@ -681,7 +713,15 @@ final class ManagedReleaseTargetRegistrar {
 				return isset( $this->registered_authorities[ $key ] ) || isset( $this->targets[ $key ] )
 					? $this->native_update_error( 'authority_changed' )
 					: $reply;
-			} catch ( Throwable ) {
+			} catch ( Throwable $failure ) {
+				BoosterLogger::log_exception(
+					'native release mutation authority snapshot failed',
+					$failure,
+					array(
+						'operation' => $target['type'],
+						'step'      => 'fence_native_mutation',
+					)
+				);
 				return $this->native_update_error( 'authority_changed' );
 			}
 			if ( ! $snapshot['release'] && ! $this->has_native_target_state( $key ) ) {

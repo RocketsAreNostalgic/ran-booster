@@ -1078,6 +1078,105 @@ final class PortabilityViewTest extends TestCase {
 		self::assertSame( '0 selected', trim( (string) $empty->evaluate( 'string(//*[@data-portability-selected-count])' ) ) );
 	}
 
+	public function test_review_surfaces_storage_recovery_guidance_for_blocked_package_rows_and_public_lookup_cards(): void {
+		$storage_url                 = 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage';
+		$blocked_storage_row         = $this->row(
+			'Private Plugin',
+			'private/plugin.php',
+			'blocked',
+			'Target credential storage is unavailable. Configure secure storage, then review and apply this row again.'
+		) + array( 'storage_settings_url' => $storage_url );
+		$other_blocked_row           = $this->row( 'Other Blocked', 'other/plugin.php', 'blocked', 'Destination conflict.' );
+		$portability_review_rows     = array( $blocked_storage_row, $other_blocked_row );
+		$portability_credential_rows = array(
+			array(
+				'ordinal'              => 0,
+				'role'                 => 'lookup',
+				'provider'             => 'gh',
+				'provider_label'       => 'GitHub',
+				'label'                => 'Unset Lookup Token',
+				'decision_required'    => true,
+				'import_unavailable'   => true,
+				'storage_settings_url' => $storage_url,
+				'current_id'           => '',
+				'current_label'        => '',
+				'action'               => 'import',
+				'target_id'            => null,
+				'target_choices'       => array(),
+			),
+			array(
+				'ordinal'              => 1,
+				'role'                 => 'lookup',
+				'provider'             => 'bb',
+				'provider_label'       => 'Bitbucket',
+				'label'                => 'Configured Lookup Token',
+				'decision_required'    => true,
+				'import_unavailable'   => true,
+				'storage_settings_url' => $storage_url,
+				'current_id'           => 'current-profile',
+				'current_label'        => 'Current profile',
+				'action'               => null,
+				'target_id'            => null,
+				'target_choices'       => array(
+					array(
+						'id'     => 'constant',
+						'label'  => 'From wp-config',
+						'source' => 'constant',
+					),
+				),
+			),
+			array(
+				'ordinal'            => 2,
+				'role'               => 'lookup',
+				'provider'           => 'gh',
+				'provider_label'     => 'GitHub',
+				'label'              => 'Ready Lookup Token',
+				'decision_required'  => true,
+				'import_unavailable' => false,
+				'current_id'         => '',
+				'current_label'      => '',
+				'action'             => null,
+				'target_id'          => null,
+				'target_choices'     => array(),
+			),
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/portability-review.php';
+		$html = (string) ob_get_clean();
+
+		$document = new \DOMDocument();
+		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $document );
+
+		// Blocked storage package row shows guidance + direct Settings -> Secure credential storage link and no Apply checkbox.
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//tr[@data-portability-row="0" and @data-portability-action="blocked"]//td[contains(@class,"ran-booster-portability__review-state")]/p[@class="description"]/a[@href="' . $storage_url . '" and .="Review Secure credential storage in Settings"])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//tr[@data-portability-row="0"]//input[@data-portability-select])' ) );
+		// Unrelated blocked package row does not show the storage recovery link.
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//tr[@data-portability-row="1"]//a[@href="' . $storage_url . '"])' ) );
+
+		// Lookup card 0 (no saved choices, storage unavailable): import disabled and not checked even when submitted as 'import', leave checked, Settings link rendered.
+		$lookup_0 = '//fieldset[@id="ran-booster-portability-credentials-lookup-0"]';
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $lookup_0 . '//input[@name="lookup_decisions[0][action]" and @value="import" and @disabled and not(@checked) and @aria-describedby="ran-booster-portability-credential-lookup-storage-0"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $lookup_0 . '//p[@id="ran-booster-portability-credential-lookup-storage-0" and contains(@class,"ran-booster-portability__credential-unavailable") and contains(.,"Target credential storage is unavailable")]/a[@href="' . $storage_url . '" and .="Review Secure credential storage in Settings"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $lookup_0 . '//input[@name="lookup_decisions[0][action]" and @value="target" and @disabled])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $lookup_0 . '//input[@name="lookup_decisions[0][action]" and @value="leave" and @checked and not(@disabled)])' ) );
+
+		// Lookup card 1 (saved/constant choice available, storage unavailable): import disabled with link, target remains selectable, leave checked.
+		$lookup_1 = '//fieldset[@id="ran-booster-portability-credentials-lookup-1"]';
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $lookup_1 . '//input[@name="lookup_decisions[1][action]" and @value="import" and @disabled and not(@checked) and @aria-describedby="ran-booster-portability-credential-lookup-storage-1"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $lookup_1 . '//p[@id="ran-booster-portability-credential-lookup-storage-1"]/a[@href="' . $storage_url . '" and .="Review Secure credential storage in Settings"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $lookup_1 . '//input[@name="lookup_decisions[1][action]" and @value="target" and not(@disabled)])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $lookup_1 . '//select[@name="lookup_decisions[1][target_id]"]/option[@value="constant" and .="From wp-config"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $lookup_1 . '//input[@name="lookup_decisions[1][action]" and @value="leave" and @checked])' ) );
+
+		// Lookup card 2 (storage ready / auto-provisionable): import stays enabled without storage-unavailable guidance.
+		$lookup_2 = '//fieldset[@id="ran-booster-portability-credentials-lookup-2"]';
+		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $lookup_2 . '//input[@name="lookup_decisions[2][action]" and @value="import" and not(@disabled) and not(@aria-describedby)])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $lookup_2 . '//p[@id="ran-booster-portability-credential-lookup-storage-2"])' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(' . $lookup_2 . '//a[@href="' . $storage_url . '"])' ) );
+	}
+
 	/**
 	 * @param array<int, array<string, mixed>> $rows Review rows.
 	 * @param list<array<string, mixed>>|null $export_rows Export rows.

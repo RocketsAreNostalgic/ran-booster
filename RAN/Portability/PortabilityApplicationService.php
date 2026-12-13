@@ -925,7 +925,10 @@ final readonly class PortabilityApplicationService {
 		}
 	}
 
-	private function credential_storage_ready(): bool {
+	/**
+	 * Reports whether managed encrypted storage is ready or can be auto-provisioned on first write, without writing anything.
+	 */
+	public function credential_storage_ready(): bool {
 		try {
 			$this->assert_local_secret_store_ready( provision: false );
 

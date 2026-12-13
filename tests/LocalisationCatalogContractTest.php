@@ -39,6 +39,8 @@ final class LocalisationCatalogContractTest extends TestCase {
 		self::assertSame( 2, substr_count( $script, "--package-name='RAN Booster'" ) );
 		self::assertSame( 2, substr_count( $script, "--file-comment=\$'Copyright (C) 2026 Rockets Are Nostalgic\\nThis file is distributed under the GPL-2.0-only.'" ) );
 		self::assertSame( 2, substr_count( $script, '"Project-Id-Version":"RAN Booster"' ) );
+		self::assertSame( 2, substr_count( $script, '"Report-Msgid-Bugs-To":"https://github.com/RocketsAreNostalgic/ran-booster/issues"' ) );
+		self::assertStringNotContainsString( 'wordpress.org/support/plugin/ran-booster', $script );
 		self::assertStringContainsString( '--include=ran-booster.php,autoload.php,index.php,uninstall.php,RAN,views,assets', $script );
 		self::assertStringContainsString( '--exclude=assets/lib,tests,vendor,build,node_modules,ran-booster-workbench,.git,.github,.agents,.dex,scripts', $script );
 
@@ -84,5 +86,6 @@ final class LocalisationCatalogContractTest extends TestCase {
 		self::assertStringContainsString( "'ran-booster/languages/ran-booster.pot'", $verifier );
 		self::assertStringContainsString( 'git -c core.autocrlf=false -c core.eol=lf archive --format=tar "$commit" -- "${committed_entries[@]}"', $verifier );
 		self::assertStringContainsString( 'archived translation template does not match one regenerated from the release ref.', $verifier );
+		self::assertStringContainsString( 'release ref contains committed files under languages/; committed translations are not packaged by the release build.', $verifier );
 	}
 }

@@ -1068,8 +1068,26 @@
 		);
 	}
 
+	function escapeCssId(id) {
+		if (!id) {
+			return '';
+		}
+		if (
+			typeof window !== 'undefined' &&
+			typeof window.CSS?.escape === 'function'
+		) {
+			return window.CSS.escape(String(id));
+		}
+		return String(id)
+			.replace(/([^\w-])/g, '\\$1')
+			.replace(/^(\d)/, '\\3$1 ');
+	}
+
 	function clearFormSummaryError(form, errorId) {
-		const notice = form?.querySelector?.('#' + errorId);
+		const escapedId = escapeCssId(errorId);
+		const notice = escapedId
+			? form?.querySelector?.('#' + escapedId)
+			: null;
 		if (notice) {
 			notice.hidden = true;
 			notice.removeAttribute?.('role');
@@ -1089,7 +1107,10 @@
 	}
 
 	function showValidationSummary(form, errorId, errors) {
-		const notice = form?.querySelector?.('#' + errorId);
+		const escapedId = escapeCssId(errorId);
+		const notice = escapedId
+			? form?.querySelector?.('#' + escapedId)
+			: null;
 		if (!notice) {
 			return;
 		}
@@ -1458,7 +1479,10 @@
 					setFieldError(control, message);
 				});
 				showValidationSummary(form, errorId, errors);
-				const errorNotice = form.querySelector?.('#' + errorId) || null;
+				const escapedId = escapeCssId(errorId);
+				const errorNotice =
+					(escapedId && form.querySelector?.('#' + escapedId)) ||
+					null;
 				const announcement =
 					errors.length > 1
 						? __(
@@ -3090,8 +3114,18 @@
 								}
 							}
 							const helpId = input.id ? input.id + '-help' : '';
+							let escapedHelpId = '';
+							if (helpId) {
+								escapedHelpId =
+									typeof window !== 'undefined' &&
+									typeof window.CSS?.escape === 'function'
+										? window.CSS.escape(helpId)
+										: helpId
+												.replace(/([^\w-])/g, '\\$1')
+												.replace(/^(\d)/, '\\3$1 ');
+							}
 							const help = helpId
-								? field.querySelector?.('#' + helpId) ||
+								? field.querySelector?.('#' + escapedHelpId) ||
 									(
 										field.ownerDocument || document
 									)?.getElementById?.(helpId)

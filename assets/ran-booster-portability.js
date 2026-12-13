@@ -217,9 +217,17 @@
 				control = form.querySelector?.('[data-portability-password]');
 			}
 			const id = control?.getAttribute?.('data-error-target');
+			const escapedId =
+				id &&
+				(typeof window !== 'undefined' &&
+				typeof window.CSS?.escape === 'function'
+					? window.CSS.escape(id)
+					: id
+							.replace(/([^\w-])/g, '\\$1')
+							.replace(/^(\d)/, '\\3$1 '));
 			const indicator =
 				(id && document.getElementById?.(id)) ||
-				(id && form.querySelector?.('#' + id)) ||
+				(escapedId && form.querySelector?.('#' + escapedId)) ||
 				null;
 			if (!control || !indicator) {
 				return false;
@@ -465,15 +473,45 @@
 		const applyIdleLabel = applyLabel?.textContent || '';
 		form.noValidate = true;
 
+		function escapeSelectorValue(value) {
+			const text = String(value);
+			if (
+				typeof window !== 'undefined' &&
+				typeof window.CSS?.escape === 'function'
+			) {
+				return window.CSS.escape(text);
+			}
+			return text.replace(/[\\"'\n\r\f\0]/g, (character) => {
+				if (character === '\0') {
+					return '\uFFFD';
+				}
+				if (
+					character === '\n' ||
+					character === '\r' ||
+					character === '\f'
+				) {
+					return '\\' + character.charCodeAt(0).toString(16) + ' ';
+				}
+				return '\\' + character;
+			});
+		}
+
 		function findFieldErrorIndicator(control) {
 			if (!control) {
 				return null;
 			}
 			const id = control.getAttribute?.('data-error-target');
 			if (id) {
+				const escapedId =
+					typeof window !== 'undefined' &&
+					typeof window.CSS?.escape === 'function'
+						? window.CSS.escape(id)
+						: id
+								.replace(/([^\w-])/g, '\\$1')
+								.replace(/^(\d)/, '\\3$1 ');
 				const byId =
 					document.getElementById?.(id) ||
-					form.querySelector?.('#' + id) ||
+					form.querySelector?.('#' + escapedId) ||
 					null;
 				if (byId) {
 					return byId;
@@ -1011,10 +1049,10 @@
 						'data-portability-lookup-ordinal'
 					);
 					const decision = lookups.get(ordinal);
-					const choice = decision
+					const choice = decision?.action
 						? card.querySelector(
 								'[data-portability-lookup-action][value="' +
-									decision.action +
+									escapeSelectorValue(decision.action) +
 									'"]'
 							)
 						: null;
@@ -1210,21 +1248,29 @@
 				prepareCredentialRefresh();
 				reviewConfirmed = true;
 				restoreSelections();
-				if (focus) {
+				if (
+					focus &&
+					focus.ordinal !== null &&
+					focus.ordinal !== undefined &&
+					focus.ordinal !== ''
+				) {
 					const group = review.querySelector(
 						'[data-portability-credential-ordinal="' +
-							focus.ordinal +
+							escapeSelectorValue(focus.ordinal) +
 							'"]'
 					);
-					const control = focus.target
-						? group?.querySelector(
-								'[data-portability-credential-target]'
-							)
-						: group?.querySelector(
-								'[data-portability-credential-action][value="' +
-									focus.action +
-									'"]'
-							);
+					let control = null;
+					if (focus.target) {
+						control = group?.querySelector(
+							'[data-portability-credential-target]'
+						);
+					} else if (focus.action) {
+						control = group?.querySelector(
+							'[data-portability-credential-action][value="' +
+								escapeSelectorValue(focus.action) +
+								'"]'
+						);
+					}
 					try {
 						control?.focus({ preventScroll: true });
 					} catch {
@@ -1611,7 +1657,9 @@
 						break;
 					}
 					const card = review.querySelector(
-						'[data-portability-lookup-ordinal="' + ordinal + '"]'
+						'[data-portability-lookup-ordinal="' +
+							escapeSelectorValue(ordinal) +
+							'"]'
 					);
 					const rendered = renderResult(
 						{

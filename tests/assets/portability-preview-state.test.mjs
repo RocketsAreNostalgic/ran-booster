@@ -3260,3 +3260,96 @@ test('import preview JS unhides bulk-selection toggle, wires row toggling, and m
 		cleanup();
 	}
 });
+
+test('import preview focus restoration escapes special selector characters with and without CSS.escape', async () => {
+	const queriedReview = [];
+	const queriedGroup = [];
+	const focused = [];
+	const state = importFixture(
+		async () => ({
+			json: async () => ({
+				success: true,
+				data: { html: 'reviewed' },
+			}),
+		}),
+		{ reviewed: [] },
+		{ credentialGroup: true }
+	);
+	const fakeControl = {
+		focus() {
+			focused.push('control');
+		},
+	};
+	const fakeGroup = {
+		getAttribute(name) {
+			return name === 'data-portability-credential-ordinal'
+				? '0"quoted'
+				: null;
+		},
+		querySelector(selector) {
+			queriedGroup.push(selector);
+			return fakeControl;
+		},
+	};
+	const originalReviewQuerySelector = state.review.querySelector;
+	state.review.querySelector = (selector) => {
+		queriedReview.push(selector);
+		if (selector.startsWith('[data-portability-credential-ordinal=')) {
+			return fakeGroup;
+		}
+		return originalReviewQuerySelector(selector);
+	};
+
+	const quotedAction = {
+		checked: true,
+		disabled: false,
+		value: 'im"port\\action',
+		closest(candidate) {
+			return candidate === '[data-portability-credential-group]'
+				? fakeGroup
+				: null;
+		},
+		matches(candidate) {
+			return (
+				candidate === '[data-portability-credential-action]' ||
+				candidate === '[data-portability-credential-refresh]'
+			);
+		},
+	};
+
+	try {
+		loadFunction('initPortabilityPreview')();
+		state.listeners.get('form:submit')({ preventDefault() {} });
+		await tick();
+
+		// Fallback escaping when window.CSS.escape is unavailable.
+		state.listeners.get('root:change')({ target: quotedAction });
+		await tick();
+		assert.equal(
+			queriedReview.at(-1),
+			'[data-portability-credential-ordinal="0\\"quoted"]'
+		);
+		assert.equal(
+			queriedGroup.at(-1),
+			'[data-portability-credential-action][value="im\\"port\\\\action"]'
+		);
+
+		// Uses window.CSS.escape when available in the browser.
+		globalThis.window.CSS = {
+			escape: (value) => 'ESC_' + String(value).replace(/"/g, '\\"'),
+		};
+		state.listeners.get('root:change')({ target: quotedAction });
+		await tick();
+		assert.equal(
+			queriedReview.at(-1),
+			'[data-portability-credential-ordinal="ESC_0\\"quoted"]'
+		);
+		assert.equal(
+			queriedGroup.at(-1),
+			'[data-portability-credential-action][value="ESC_im\\"port\\action"]'
+		);
+		assert.equal(focused.length, 2);
+	} finally {
+		cleanup();
+	}
+});

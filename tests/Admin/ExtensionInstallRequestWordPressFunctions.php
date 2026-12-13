@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace RAN; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedNamespaceFound -- WordPress functions resolve in the production namespace.
+namespace RAN\Admin;
 
 function current_user_can( string $capability, mixed ...$args ): bool {
 	$GLOBALS['ran_booster_extension_request_capability_args'] = $args;
@@ -10,12 +10,15 @@ function current_user_can( string $capability, mixed ...$args ): bool {
 }
 // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress signature.
 function esc_html__( string $message, string $domain = 'default' ): string {
-	return $message; }
+	return $message;
+}
 // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress signature.
 function __( string $message, string $domain = 'default' ): string {
-	return $message; }
+	return $message;
+}
 function wp_die( string $message ): never {
-	throw new \RuntimeException( 'denied:' . $message ); }
+	throw new \RuntimeException( 'denied:' . $message );
+}
 if ( ! function_exists( __NAMESPACE__ . '\\wp_unslash' ) ) {
 	function wp_unslash( mixed $value ): mixed {
 		if ( is_array( $value ) ) {
@@ -26,12 +29,14 @@ if ( ! function_exists( __NAMESPACE__ . '\\wp_unslash' ) ) {
 	}
 }
 function sanitize_key( string $value ): string {
-	return strtolower( preg_replace( '/[^a-z0-9_\-]/', '', strtolower( $value ) ) ?? '' ); }
+	return strtolower( preg_replace( '/[^a-z0-9_\-]/', '', strtolower( $value ) ) ?? '' );
+}
 function check_admin_referer( string $action, string $query_arg = '_wpnonce' ): bool {
 	$GLOBALS['ran_booster_extension_request_nonce_action'] = $action;
 	// phpcs:ignore WordPress.Security.NonceVerification.Missing -- This stub implements the nonce check itself.
 	if ( ( $_POST[ $query_arg ] ?? null ) !== 'good:' . $action ) {
-		throw new \RuntimeException( 'bad nonce' ); }
+		throw new \RuntimeException( 'bad nonce' );
+	}
 	return true;
 }
 /** @return array<string, array<string, string>> */
@@ -45,11 +50,14 @@ function is_plugin_active( string $plugin ): bool {
 }
 // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- Fixed inactive test state.
 function is_plugin_active_for_network( string $plugin ): bool {
-	return false; }
+	return false;
+}
 function trailingslashit( string $value ): string {
-	return rtrim( $value, '/' ) . '/'; }
+	return rtrim( $value, '/' ) . '/';
+}
 function admin_url( string $path ): string {
-	return 'http://example.test/wp-admin/' . $path; }
+	return 'http://example.test/wp-admin/' . $path;
+}
 function network_admin_url( string $path ): string {
 	return admin_url( 'network/' . $path );
 }
@@ -76,4 +84,5 @@ function is_wp_error( mixed $value ): bool {
 	return is_object( $value ) && method_exists( $value, 'get_error_code' );
 }
 function wp_safe_redirect( string $location ): never {
-	throw new \RuntimeException( 'redirect:' . $location ); }
+	throw new \RuntimeException( 'redirect:' . $location );
+}

@@ -8,33 +8,26 @@
 declare(strict_types=1);
 
 // Internal exception values are control-flow/diagnostic transport, not rendered output.
-// Trust-boundary URL parsing and local writability probes intentionally use PHP primitives.
+// Local writability probes intentionally use PHP primitives.
 
 namespace RAN\Deployment;
 
-use RAN\ManagedRepository;
 use RAN\Logging\BoosterLogger;
+use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\RepositoryProvider\ArchiveRequest;
-use RAN\RepositoryProvider\AuthenticatedPreparedArchive;
 use RAN\RepositoryProvider\PreparedArchive as ProviderPreparedArchive;
 use RAN\RepositoryProvider\ProviderCode;
-use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryReference;
-use RAN\RepositoryProvider\StaleDeployment;
 use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
 use RAN\UpdaterSupport\V1\PackageDirectory;
-use RAN\UpdaterSupport\V1\TemporaryArchiveException;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
-use RAN\WPBranchUpdater\V1\Archive\ArchiveOffer;
-use RAN\WPBranchUpdater\V1\Archive\ArchiveValidator;
 use RAN\WPBranchUpdater\V1\Archive\PreparedArchive;
 use RAN\WPBranchUpdater\V1\Contract\AdmittedArchiveSource;
 use RAN\WPBranchUpdater\V1\Contract\AdmittedAttemptReasonJournal;
@@ -43,14 +36,13 @@ use RAN\WPBranchUpdater\V1\Contract\AdmittedPackageExecutor;
 use RAN\WPBranchUpdater\V1\Contract\AdmittedTargetFacts;
 use RAN\WPBranchUpdater\V1\Contract\MutationLock;
 use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchDurabilityFailure;
-use RAN\WPBranchUpdater\V1\Runtime\AdmittedFailureReason;
-use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchStageFailure;
+use RAN\WPBranchUpdater\V1\Runtime\AdmittedFailureReason;
 use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
 use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentLockReleaseFailure;
 use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentLockStorageFailure;
 use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
-use RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RuntimeException;
 use Throwable;
@@ -65,62 +57,6 @@ use ZipArchive;
  * @internal Branch deployment composition only.
  */
 final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, AdmittedArchiveSource, AdmittedTargetFacts, AdmittedPackageExecutor, MutationLock {
-	private const VALIDATOR_OUTCOMES = array(
-		ArchiveValidator::CODE_ZIP_UNAVAILABLE           => DeploymentOutcome::CODE_DEPLOYMENT_ZIP_EXTENSION_MISSING,
-		ArchiveValidator::CODE_ZIP_INVALID               => DeploymentOutcome::CODE_ARCHIVE_ZIP_INVALID,
-		ArchiveValidator::CODE_ENTRY_LIMIT               => DeploymentOutcome::CODE_ARCHIVE_ENTRY_LIMIT,
-		ArchiveValidator::CODE_ENTRY_INVALID             => DeploymentOutcome::CODE_ARCHIVE_ENTRY_INVALID,
-		ArchiveValidator::CODE_PATH_UNSAFE               => DeploymentOutcome::CODE_ARCHIVE_PATH_UNSAFE,
-		ArchiveValidator::CODE_PATH_COLLISION            => DeploymentOutcome::CODE_ARCHIVE_PATH_COLLISION,
-		ArchiveValidator::CODE_LAYOUT_INVALID            => DeploymentOutcome::CODE_ARCHIVE_LAYOUT_INVALID,
-		ArchiveValidator::CODE_ENTRY_UNSUPPORTED         => DeploymentOutcome::CODE_ARCHIVE_ENTRY_UNSUPPORTED,
-		ArchiveValidator::CODE_ENTRY_ENCRYPTED           => DeploymentOutcome::CODE_ARCHIVE_ENCRYPTED,
-		ArchiveValidator::CODE_COMPRESSED_TOO_LARGE      => DeploymentOutcome::CODE_ARCHIVE_COMPRESSED_TOO_LARGE,
-		ArchiveValidator::CODE_SUBDIRECTORY_MISSING      => DeploymentOutcome::CODE_PACKAGE_SUBDIRECTORY_MISSING,
-		ArchiveValidator::CODE_PACKAGE_IDENTITY          => DeploymentOutcome::CODE_PACKAGE_IDENTITY_MISMATCH,
-		ArchiveValidator::CODE_HEADER_UNREADABLE         => DeploymentOutcome::CODE_PACKAGE_HEADER_UNREADABLE,
-		ArchiveValidator::CODE_VERSION_INVALID           => DeploymentOutcome::CODE_PACKAGE_VERSION_INVALID,
-		ArchiveValidator::CODE_COMPATIBILITY_INVALID     => DeploymentOutcome::CODE_PACKAGE_COMPATIBILITY_INVALID,
-		ArchiveValidator::CODE_REQUIRES_NEWER_PHP        => DeploymentOutcome::CODE_PACKAGE_REQUIRES_NEWER_PHP,
-		ArchiveValidator::CODE_REQUIRES_NEWER_WP         => DeploymentOutcome::CODE_PACKAGE_REQUIRES_NEWER_WORDPRESS,
-		ArchiveValidator::CODE_EXPANDED_TOO_LARGE        => DeploymentOutcome::CODE_ARCHIVE_EXPANDED_TOO_LARGE,
-		ArchiveValidator::CODE_PLUGIN_MISSING            => DeploymentOutcome::CODE_PACKAGE_PLUGIN_MISSING,
-		ArchiveValidator::CODE_THEME_MISSING             => DeploymentOutcome::CODE_PACKAGE_THEME_MISSING,
-		ArchiveValidator::CODE_MULTIPLE_PLUGINS          => DeploymentOutcome::CODE_PACKAGE_MULTIPLE_PLUGINS,
-		ArchiveValidator::CODE_HEADER_MISSING            => DeploymentOutcome::CODE_PACKAGE_HEADER_MISSING,
-		ArchiveValidator::CODE_VERSION_MISSING           => DeploymentOutcome::CODE_PACKAGE_VERSION_MISSING,
-		ArchiveValidator::CODE_MULTIPLE_ROOTS            => DeploymentOutcome::CODE_ARCHIVE_LAYOUT_INVALID,
-		ArchiveValidator::CODE_PACKAGE_DIRECTORY_MISSING => DeploymentOutcome::CODE_ARCHIVE_LAYOUT_INVALID,
-		ArchiveValidator::CODE_THEME_IDENTITY_MISMATCH   => DeploymentOutcome::CODE_PACKAGE_IDENTITY_MISMATCH,
-		ArchiveValidator::CODE_FILE_PARENT_COLLISION     => DeploymentOutcome::CODE_ARCHIVE_PATH_COLLISION,
-		ArchiveValidator::CODE_PACKAGE_TYPE_MISMATCH     => DeploymentOutcome::CODE_PACKAGE_TYPE_MISMATCH,
-	);
-
-
-	private const DOWNLOAD_TIMEOUT  = 120;
-	private const DOWNLOAD_ATTEMPTS = 2;
-	private const RETRY_AFTER_CAP   = 5;
-
-	/** Core follows one archive redirect and keeps no provider host list, so a longer chain is refused. */
-	private const ARCHIVE_REDIRECT_LIMIT = 1;
-
-	/** Fixed PreparedArchive cleanup failure messages until wp-branch-updater emits typed cleanup exceptions. */
-	private const PREPARED_ARCHIVE_CLEANUP_MESSAGES = array(
-		'Rejected archive could not be cleaned safely.',
-		'Rejected archive replacement could not be cleaned safely.',
-		'Cannot safely remove archive.',
-	);
-
-	/** Fixed PreparedArchive staging-directory and temp-file creation failure messages. */
-	private const PREPARED_ARCHIVE_TEMP_FILE_MESSAGES = array(
-		'Archive directory is unsafe.',
-		'Cannot create private archive directory.',
-		'Archive directory ownership is invalid.',
-		'Archive directory is not private.',
-		'Archive directory is not writable.',
-		'Cannot create private archive file.',
-		'Private archive identity is invalid.',
-	);
 
 	private ?ProviderPreparedArchive $provider_archive = null;
 	private ?string $mutation_lock_token               = null;
@@ -149,6 +85,56 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		$data = $attempt->safe_data();
 		if ( null !== $connect_ready && ( 'install' !== $data['operation'] || 'manual' !== $data['source'] || null === $attempt->get_request()->connect_identifier ) ) {
 			throw new RuntimeException( 'The connect attempt is invalid.' );
+		}
+	}
+
+	/**
+	 * Verify local ZIP extension, temp directory, filesystem method/writability, and compressed download space.
+	 *
+	 * @internal Shared with BranchArchiveTransfer during archive preparation.
+	 */
+	public static function assert_local_readiness( BranchDeploymentDeclaration $deployment, int $maximum_artifact_bytes, bool $check_destination_readiness = true ): void {
+		if ( ! class_exists( ZipArchive::class ) ) {
+			BranchArchiveTransfer::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_ZIP_EXTENSION_MISSING );
+		}
+		$temp_root = self::canonical_writable_directory( get_temp_dir() );
+		if ( null === $temp_root ) {
+			BranchArchiveTransfer::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_DIRECTORY_UNWRITABLE );
+		}
+		if ( $check_destination_readiness ) {
+			require_once ABSPATH . 'wp-admin/includes/file.php';
+			if ( 'direct' === get_filesystem_method() ) {
+				$content_root = defined( 'WP_CONTENT_DIR' ) ? self::canonical_writable_directory( WP_CONTENT_DIR ) : null;
+				$destination  = self::canonical_writable_directory( self::destination_root( $deployment ) );
+				if ( null === $content_root || null === $destination ) {
+					BranchArchiveTransfer::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_DIRECTORY_UNWRITABLE );
+				}
+			} elseif ( true !== WP_Filesystem() ) {
+				BranchArchiveTransfer::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_FILESYSTEM_UNSUPPORTED );
+			}
+		}
+		$available = disk_free_space( $temp_root );
+		if ( false === $available || $available < $maximum_artifact_bytes ) {
+			BranchArchiveTransfer::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_DISK_SPACE_LOW );
+		}
+	}
+
+	/**
+	 * Verify expanded destination and upgrade capacity (2x expanded bytes + 10% overhead).
+	 *
+	 * @internal Shared with BranchArchiveTransfer during archive preparation.
+	 */
+	public static function assert_artifact_capacity( PreparedArchive $artifact, BranchDeploymentDeclaration $deployment ): void {
+		$expanded = $artifact->expanded_bytes();
+		$overhead = intdiv( $expanded, 10 ) + ( 0 === $expanded % 10 ? 0 : 1 );
+		if ( $expanded > intdiv( PHP_INT_MAX - $overhead, 2 ) ) {
+			BranchArchiveTransfer::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_DISK_SPACE_LOW );
+		}
+		$required              = ( $expanded * 2 ) + $overhead;
+		$upgrade_available     = defined( 'WP_CONTENT_DIR' ) ? disk_free_space( WP_CONTENT_DIR ) : false;
+		$destination_available = disk_free_space( self::destination_root( $deployment ) );
+		if ( false === $upgrade_available || false === $destination_available || $upgrade_available < $required || $destination_available < $required ) {
+			BranchArchiveTransfer::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_DISK_SPACE_LOW );
 		}
 	}
 
@@ -278,6 +264,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			throw new AdmittedBranchDurabilityFailure( previous: $failure );
 		}
 	}
+
 	public function terminal_attempt(): DeploymentAttempt {
 		if ( ! $this->attempt->get_state()->is_terminal() || null === $this->attempt->get_outcome() ) {
 			throw DeploymentStorageFailure::inconsistent();
@@ -293,17 +280,10 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			throw new RuntimeException( 'The admitted archive source is already consumed.' );
 		}
 
-		$data                   = $this->attempt->safe_data();
-		$request                = $this->attempt->get_request();
-		$maximum_artifact_bytes = $request->maximum_artifact_bytes;
-		$provider               = ProviderCode::parse( (string) $data['provider'] );
-		$reference              = new RepositoryReference(
-			$request->repository,
-			(string) $data['provider_repository_id'],
-			$request->is_private,
-			$request->credential_id
-		);
-		$archive_request        = new ArchiveRequest(
+		$data            = $this->attempt->safe_data();
+		$request         = $this->attempt->get_request();
+		$reference       = new RepositoryReference( $request->repository, (string) $data['provider_repository_id'], $request->is_private, $request->credential_id );
+		$archive_request = new ArchiveRequest(
 			$reference,
 			(string) $data['requested_ref'],
 			'webhook' === $data['source'] ? $request->configured_branch : null,
@@ -311,16 +291,14 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		);
 
 		$this->displaced_outcome = null;
-		$prepared                = self::prepare_validated_archive(
+		$prepared                = BranchArchiveTransfer::prepare_validated_archive(
 			$this->providers,
-			$provider,
+			ProviderCode::parse( (string) $data['provider'] ),
 			$archive_request,
 			$deployment,
-			$maximum_artifact_bytes,
+			$request->maximum_artifact_bytes,
 			$this->attempt->log_context(),
-			function ( Throwable $failure ): never {
-				$this->stage_provider_failure( $failure );
-			},
+			$this->stage_provider_failure( ... ),
 			true,
 			function ( ProviderPreparedArchive $provider_archive ): void {
 				$this->provider_archive = $provider_archive;
@@ -330,191 +308,14 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			}
 		);
 
-		$this->provider_archive = $prepared['provider_archive'];
-
 		return $prepared['artifact'];
-	}
-
-	/**
-	 * Download and validate one branch archive through PreparedArchive::download_and_validate().
-	 *
-	 * @internal Shared by branch deployments and Return-to-Branch preview/execution.
-	 * @param array<string, mixed> $log_context
-	 * @param (callable(Throwable): never)|null $on_provider_failure
-	 * @param (callable(ProviderPreparedArchive): void)|null $on_provider_archive
-	 * @param (callable(string): void)|null $on_cleanup_displacement
-	 * @return array{artifact: PreparedArchive, provider_archive: ProviderPreparedArchive}
-	 */
-	public static function prepare_validated_archive(
-		ProviderRegistry $providers,
-		ProviderCode $provider,
-		ArchiveRequest $archive_request,
-		BranchDeploymentDeclaration $deployment,
-		int $maximum_artifact_bytes,
-		array $log_context = array(),
-		?callable $on_provider_failure = null,
-		bool $check_destination_readiness = true,
-		?callable $on_provider_archive = null,
-		?callable $on_cleanup_displacement = null
-	): array {
-		$fail_provider = static function ( Throwable $failure ) use ( $on_provider_failure ): never {
-			if ( null !== $on_provider_failure ) {
-				$on_provider_failure( $failure );
-			}
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Only the closed outcome code is transported.
-			throw new AdmittedBranchStageFailure( DeploymentOutcome::from_provider_failure( $failure )->get_code() );
-		};
-
-		try {
-			$provider_archive = $providers->get( $provider )->prepare_archive( $archive_request );
-		} catch ( Throwable $failure ) {
-			BoosterLogger::log_provider_failure( 'branch provider archive request failed', $failure, $log_context + array( 'step' => 'prepare_archive' ) );
-			$fail_provider( $failure );
-		}
-
-		if ( null !== $on_provider_archive ) {
-			$on_provider_archive( $provider_archive );
-		}
-
-		$record_displacement      = static function ( ?string $displaced ) use ( $on_cleanup_displacement ): void {
-			if ( null !== $on_cleanup_displacement && null !== $displaced && DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED !== $displaced && DeploymentOutcome::is_valid_code( $displaced ) ) {
-				$on_cleanup_displacement( $displaced );
-			}
-		};
-		$provider_archive_cleaned = false;
-		$cleanup_provider_archive = static function ( ?string $displaced = null ) use ( $provider_archive, &$provider_archive_cleaned, $record_displacement ): void {
-			if ( $provider_archive_cleaned ) {
-				return;
-			}
-			$provider_archive_cleaned = true;
-			try {
-				$provider_archive->cleanup();
-			} catch ( Throwable ) {
-				$record_displacement( $displaced );
-				self::stage_outcome( DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED );
-			}
-		};
-
-		try {
-			$resolved_ref = $provider_archive->get_resolved_ref();
-			if ( '' === $resolved_ref || trim( $resolved_ref ) !== $resolved_ref || strlen( $resolved_ref ) > 191 || preg_match( '/[[:cntrl:]]/', $resolved_ref ) === 1 ) {
-				self::stage_outcome( DeploymentOutcome::CODE_ARCHIVE_REVISION_INVALID );
-			}
-			if ( ( null !== $deployment->expected_head && ! hash_equals( $deployment->expected_head, $resolved_ref ) ) || ( null !== $archive_request->selected_commit && ! hash_equals( $archive_request->selected_commit, $resolved_ref ) ) ) {
-				self::stage_outcome( DeploymentOutcome::CODE_ARCHIVE_REVISION_INVALID );
-			}
-		} catch ( AdmittedBranchStageFailure $failure ) {
-			$cleanup_provider_archive( $failure->outcome_code );
-			throw $failure;
-		} catch ( Throwable $failure ) {
-			$cleanup_provider_archive( DeploymentOutcome::from_provider_failure( $failure )->get_code() );
-			$fail_provider( $failure );
-		}
-
-		try {
-			self::assert_local_readiness( $deployment, $maximum_artifact_bytes, $check_destination_readiness );
-		} catch ( Throwable $failure ) {
-			$cleanup_provider_archive( $failure instanceof AdmittedBranchStageFailure ? $failure->outcome_code : null );
-			throw $failure;
-		}
-
-		$offer = new ArchiveOffer(
-			$provider->value,
-			$deployment->repository_id,
-			$resolved_ref,
-			static function ( string $destination, int $provider_maximum_artifact_bytes ) use ( $provider_archive, $archive_request, $maximum_artifact_bytes, $resolved_ref, $log_context, $cleanup_provider_archive, $fail_provider ): void {
-				if ( $provider_maximum_artifact_bytes !== $maximum_artifact_bytes ) {
-					self::stage_outcome( DeploymentOutcome::CODE_ARCHIVE_LIMIT_INVALID );
-				}
-				self::download_provider_archive( $provider_archive, $archive_request->repository, $destination, $maximum_artifact_bytes, $resolved_ref, $log_context, $cleanup_provider_archive, $fail_provider );
-			},
-			static function () use ( $provider_archive, $log_context, $fail_provider ): void {
-				self::verify_provider_head_static( $provider_archive, $log_context, $fail_provider );
-			}
-		);
-
-		$artifact = null;
-		try {
-			$artifact = PreparedArchive::download_and_validate(
-				$offer,
-				$deployment,
-				self::archive_directory(),
-				$maximum_artifact_bytes
-			);
-			if ( $check_destination_readiness ) {
-				self::assert_artifact_capacity( $artifact, $deployment );
-			}
-			return array(
-				'artifact'         => $artifact,
-				'provider_archive' => $provider_archive,
-			);
-		} catch ( AdmittedBranchStageFailure $failure ) {
-			$cleanup_provider_archive( $failure->outcome_code );
-			if ( $artifact instanceof PreparedArchive ) {
-				self::cleanup_artifact_after_host_failure( $artifact, $failure->outcome_code, $record_displacement );
-			}
-			throw $failure;
-		} catch ( Throwable $failure ) {
-			$outcome   = self::archive_failure_outcome( $failure );
-			$previous  = $failure->getPrevious();
-			$displaced = DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED === $outcome && null !== $previous
-				? ( $previous instanceof AdmittedBranchStageFailure ? $previous->outcome_code : self::archive_failure_outcome( $previous ) )
-				: $outcome;
-			$cleanup_provider_archive( $displaced );
-			if ( $artifact instanceof PreparedArchive ) {
-				self::cleanup_artifact_after_host_failure( $artifact, $displaced, $record_displacement );
-			}
-			for ( $cause = $failure; null !== $cause; $cause = $cause->getPrevious() ) {
-				BoosterLogger::log_exception( 'branch archive preparation failed', $cause, $log_context + array( 'step' => 'prepare_archive' ) );
-			}
-			if ( DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED === $outcome ) {
-				$record_displacement( $displaced );
-			}
-			$reason = DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED === $outcome ? null : ReasonedFailure::find( $failure )?->reason;
-			self::stage_outcome( $outcome, $reason );
-		}
-	}
-
-	/** Map typed archive/validator exceptions and PreparedArchive's closed staging/cleanup failures to reserved outcomes. */
-	private static function archive_failure_outcome( Throwable $failure ): string {
-		if ( $failure instanceof TemporaryArchiveException ) {
-			return match ( $failure->reason() ) {
-				'allocation_failed'     => DeploymentOutcome::CODE_ARCHIVE_TEMPORARY_FILE_FAILED,
-				'cleanup_failed'        => DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED,
-				'archive_size_exceeded' => DeploymentOutcome::CODE_ARCHIVE_COMPRESSED_TOO_LARGE,
-				default                 => DeploymentOutcome::CODE_ARCHIVE_INTEGRITY_FAILED,
-			};
-		}
-		if ( $failure instanceof ReasonedFailure ) {
-			if ( FailureReason::CLEANUP_ALSO_FAILED->value === $failure->reason ) {
-				return DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED;
-			}
-			if ( FailureReason::ARCHIVE_PREPARE_FAILED->value === $failure->reason ) {
-				return DeploymentOutcome::CODE_ARCHIVE_TEMPORARY_FILE_FAILED;
-			}
-			return self::VALIDATOR_OUTCOMES[ $failure->getCode() ] ?? DeploymentOutcome::CODE_ARCHIVE_INTEGRITY_FAILED;
-		}
-		if ( ! $failure instanceof RuntimeException ) {
-			return DeploymentOutcome::CODE_ARCHIVE_INTEGRITY_FAILED;
-		}
-		if ( isset( self::VALIDATOR_OUTCOMES[ $failure->getCode() ] ) ) {
-			return self::VALIDATOR_OUTCOMES[ $failure->getCode() ];
-		}
-		$message = $failure->getMessage();
-		if ( in_array( $message, self::PREPARED_ARCHIVE_CLEANUP_MESSAGES, true ) ) {
-			return DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED;
-		}
-		if ( in_array( $message, self::PREPARED_ARCHIVE_TEMP_FILE_MESSAGES, true ) ) {
-			return DeploymentOutcome::CODE_ARCHIVE_TEMPORARY_FILE_FAILED;
-		}
-		return DeploymentOutcome::CODE_ARCHIVE_INTEGRITY_FAILED;
 	}
 
 	public function verify_current_head(): void {
 		if ( null === $this->provider_archive ) {
 			$this->stage( DeploymentOutcome::CODE_PROVIDER_FAILED );
 		}
-		$this->verify_provider_head( $this->provider_archive );
+		BranchArchiveTransfer::verify_provider_head( $this->provider_archive, $this->attempt->log_context(), $this->stage_provider_failure( ... ) );
 	}
 
 	public function assert_mutation_allowed(): void {
@@ -523,8 +324,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 
 	public function target_directory( BranchDeploymentDeclaration $deployment ): string {
 		$this->assert_declaration( $deployment );
-		$root = 'plugin' === $deployment->package_type ? WP_PLUGIN_DIR : get_theme_root( $deployment->installed_identifier ?? $deployment->slug );
-		return rtrim( $root, '/\\' ) . '/' . $deployment->slug;
+		return rtrim( self::destination_root( $deployment ), '/\\' ) . '/' . $deployment->slug;
 	}
 
 	public function frozen_target( BranchDeploymentDeclaration $deployment, bool $defer_existing ): ?array {
@@ -629,11 +429,9 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		$this->assert_declaration( $deployment );
 		$known = $deployment->installed_identifier;
 		// An update reads its exact admitted target, so a sibling in a shared folder is never read; an install looks up by folder.
-		$package = match ( true ) {
-			null === $known => $this->installed_package( $deployment->package_type, $deployment->slug ),
-			'plugin' === $deployment->package_type => $this->plugins->installed_plugin_from_file( $known ),
-			default => $this->themes->installed_theme_from_stylesheet( $known ),
-		};
+		$package    = null === $known
+			? $this->installed_package( $deployment->package_type, $deployment->slug )
+			: $this->installed_package_from_identifier( $deployment->package_type, $known );
 		$identifier = (string) $package->get_identifier();
 		// Exact identity, so a case-only folder drift on a case-insensitive filesystem is refused here.
 		if ( '' === $identifier || ( null !== $known && $identifier !== $known ) || ( null !== $this->attempt->get_request()->expected_identifier && $identifier !== $this->attempt->get_request()->expected_identifier ) ) {
@@ -645,11 +443,9 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 
 	public function baseline_now( BranchDeploymentDeclaration $deployment, array $baseline ): ?array {
 		try {
-			$current = match ( true ) {
-				null === $this->connect_identifier() => $this->package_from_identifier( $deployment->package_type, $baseline['identifier'] ),
-				'plugin' === $deployment->package_type => $this->plugins->installed_plugin_from_file( $baseline['identifier'] ),
-				default => $this->themes->installed_theme_from_stylesheet( $baseline['identifier'] ),
-			};
+			$current = null === $this->connect_identifier()
+				? $this->package_from_identifier( $deployment->package_type, $baseline['identifier'] )
+				: $this->installed_package_from_identifier( $deployment->package_type, $baseline['identifier'] );
 			return array( 'identifier' => (string) $current->get_identifier() ) + $this->package_runtime_state( $current );
 		} catch ( Throwable ) {
 			return null;
@@ -659,12 +455,10 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 	public function adopt( BranchDeploymentDeclaration $deployment ): bool {
 		$this->assert_declaration( $deployment );
 		$connect   = $this->connect_identifier();
-		$installed = match ( true ) {
-			null === $connect => $this->installed_package( $deployment->package_type, $deployment->slug ),
-			'plugin' === $deployment->package_type => $this->plugins->installed_plugin_from_file( $connect ),
-			default => $this->themes->installed_theme_from_stylesheet( $connect ),
-		};
-		$request = $this->attempt->get_request();
+		$installed = null === $connect
+			? $this->installed_package( $deployment->package_type, $deployment->slug )
+			: $this->installed_package_from_identifier( $deployment->package_type, $connect );
+		$request   = $this->attempt->get_request();
 		if ( ( null !== $connect && $installed->get_identifier() !== $connect )
 			|| ( null !== $request->expected_identifier && $installed->get_identifier() !== $request->expected_identifier ) ) {
 			return false;
@@ -787,11 +581,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 					throw new RuntimeException( 'The WordPress updater lock could not be released.' );
 				}
 			} catch ( Throwable $failure ) {
-				BoosterLogger::log_exception(
-					'branch update deferred lock release failed',
-					$failure,
-					$log_context
-				);
+				BoosterLogger::log_exception( 'branch update deferred lock release failed', $failure, $log_context );
 			}
 		};
 		// Mirror ManagedReleaseTargetRegistrar: release after restore_temp_backup (10) and delete_temp_backup (100),
@@ -825,7 +615,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		if ( ! $repository->is_installed( $identifier ) || $repository->has_management_record( $identifier ) ) {
 			$this->stage( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED );
 		}
-		$package = 'plugin' === $type ? $this->plugins->installed_plugin_from_file( $identifier ) : $this->themes->installed_theme_from_stylesheet( $identifier );
+		$package = $this->installed_package_from_identifier( $type, $identifier );
 		$ready   = $this->connect_ready;
 		if ( ! hash_equals( $identifier, (string) $package->get_identifier() ) || null === $ready || true !== $ready( $package ) ) {
 			$this->stage( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED );
@@ -842,421 +632,10 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		}
 	}
 
-	/** Return null if the effective authorization cannot be determined safely. */
-	private static function archive_authorization( #[\SensitiveParameter] mixed $headers ): ?bool {
-		$raw = is_string( $headers );
-		if ( $raw ) {
-			// WordPress accepts raw fields and unfolds continuation lines before transport.
-			$lines   = str_replace( "\r\n", "\n", $headers );
-			$headers = explode( "\n", str_replace( array( "\n ", "\n\t" ), ' ', $lines ) );
-		}
-		if ( ! is_array( $headers ) ) {
-			return null;
-		}
-		$authenticated = false;
-		foreach ( $headers as $name => $value ) {
-			if ( $raw ) {
-				if ( '' === $value ) {
-					continue;
-				}
-				list( $name, $value ) = array_pad( explode( ':', $value, 2 ), 2, null );
-			}
-			if ( ! is_string( $name ) || 1 !== preg_match( "/\A[!#$%&'*+.^_`|~a-zA-Z0-9-]+\z/", $name ) || ! is_scalar( $value ) || false !== strpbrk( (string) $value, "\r\n" ) ) {
-				return null;
-			}
-			if ( 0 === strcasecmp( $name, 'Authorization' ) ) {
-				if ( $authenticated || ! is_string( $value ) || '' === trim( $value ) ) {
-					return null;
-				}
-				$authenticated = true;
-			}
-		}
-		return $authenticated;
-	}
-
-	/**
-	 * @param array<string, mixed>       $log_context
-	 * @param callable(?string): void    $cleanup_provider_archive
-	 * @param callable(Throwable): never $fail_provider
-	 */
-	private static function download_provider_archive( ProviderPreparedArchive $archive, RepositoryReference $repository, string $destination, int $maximum_artifact_bytes, string $resolved_ref, array $log_context, callable $cleanup_provider_archive, callable $fail_provider ): void {
-		$retry_outcome  = null;
-		$failed_outcome = null;
-		$initial_hop    = true;
-		// A nested request from a WordPress HTTP filter runs one or more hooks deeper.
-		$hook_depth     = count( $GLOBALS['wp_current_filter'] ?? array() ) + 1;
-		$owns_call      = static fn (): bool => count( $GLOBALS['wp_current_filter'] ?? array() ) === $hook_depth;
-		$call_token     = new \stdClass();
-		$stream_matches = static fn ( #[\SensitiveParameter] array $args ): bool => ( $args['ran_booster_stream'] ?? null ) === $call_token
-			&& true === ( $args['stream'] ?? null ) && ( $args['filename'] ?? null ) === $destination && 0 === ( $args['redirection'] ?? null )
-			&& true === ( $args['reject_unsafe_urls'] ?? null ) && ( $args['limit_response_size'] ?? null ) === $maximum_artifact_bytes + 1;
-		try {
-			$authorize_retry = $archive instanceof AuthenticatedPreparedArchive ? $archive->reserve_download_retry( static fn ( #[\SensitiveParameter] array $args ): bool => $owns_call() && $stream_matches( $args ) ) : null;
-			$url             = $archive->get_url();
-			self::assert_safe_https_url( $url );
-			$redirects = 0;
-			for ( $attempt = 1; $attempt <= self::DOWNLOAD_ATTEMPTS; ++$attempt ) {
-				while ( true ) {
-					$authenticated = false;
-					$guard         = static function ( mixed $preempt, #[\SensitiveParameter] array $arguments, string $request_url ) use ( $url, $owns_call, $stream_matches, &$authenticated, $retry_outcome, $initial_hop, $authorize_retry ): mixed {
-						if ( ! $owns_call() ) {
-							return $preempt;
-						}
-						if ( $request_url !== $url || ! $stream_matches( $arguments ) ) {
-							self::stage_outcome( $retry_outcome ?? DeploymentOutcome::CODE_ARCHIVE_URL_INVALID );
-						}
-						$authenticated = self::archive_authorization( $arguments['headers'] ?? array() );
-						if ( null === $authenticated || ( ! $initial_hop && $authenticated ) ) {
-							self::stage_outcome( $retry_outcome ?? DeploymentOutcome::CODE_ARCHIVE_URL_INVALID );
-						}
-						if ( null !== $retry_outcome && null !== $authorize_retry && ! $authenticated ) {
-							self::stage_outcome( $retry_outcome );
-						}
-						return $preempt;
-					};
-					try {
-						if ( null !== $retry_outcome && null !== $authorize_retry ) {
-							$authorize_retry( $url, $resolved_ref );
-						}
-						add_filter( 'pre_http_request', $guard, PHP_INT_MAX, 3 );
-						$response = wp_safe_remote_get(
-							$url,
-							array(
-								'ran_booster_stream'  => $call_token,
-								'timeout'             => self::DOWNLOAD_TIMEOUT,
-								'redirection'         => 0,
-								'reject_unsafe_urls'  => true,
-								'stream'              => true,
-								'filename'            => $destination,
-								'limit_response_size' => $maximum_artifact_bytes + 1,
-							)
-						);
-					} catch ( AdmittedBranchStageFailure $failure ) {
-						throw $failure;
-					} catch ( Throwable $failure ) {
-						if ( null === $retry_outcome ) {
-							throw $failure;
-						}
-						self::stage_outcome( $retry_outcome );
-					} finally {
-						remove_filter( 'pre_http_request', $guard, PHP_INT_MAX );
-						unset( $guard );
-					}
-					$status = (int) wp_remote_retrieve_response_code( $response );
-					if ( ! in_array( $status, array( 301, 302, 303, 307, 308 ), true ) ) {
-						break;
-					}
-					// The redirect status itself then settles as the closed provider failure below.
-					if ( self::ARCHIVE_REDIRECT_LIMIT <= $redirects ) {
-						BoosterLogger::log(
-							'branch archive redirect refused',
-							$log_context + array(
-								'step'        => 'prepare_archive',
-								'event'       => 'archive_redirect_limit',
-								'reason'      => 'redirect_blocked',
-								'http_status' => (string) $status,
-							)
-						);
-						break;
-					}
-					++$redirects;
-					$location = wp_remote_retrieve_header( $response, 'location' );
-					if ( ! is_string( $location ) ) {
-						self::stage_outcome( DeploymentOutcome::CODE_ARCHIVE_URL_INVALID );
-					}
-					self::assert_safe_https_url( $location );
-					$url             = $location;
-					$initial_hop     = false;
-					$authorize_retry = null;
-					$retry_outcome   = null;
-				}
-
-				if ( is_wp_error( $response ) ) {
-					BoosterLogger::log_wp_http_error(
-						'branch archive download failed',
-						$response,
-						$log_context + array(
-							'step'         => 'prepare_archive',
-							'outcome_code' => DeploymentOutcome::CODE_ARCHIVE_DOWNLOAD_FAILED,
-						)
-					);
-					self::stage_outcome( DeploymentOutcome::CODE_ARCHIVE_DOWNLOAD_FAILED );
-				}
-				$status             = (int) wp_remote_retrieve_response_code( $response );
-				$retry_after_values = self::response_header_values( $response, 'retry-after' );
-				$remaining_values   = self::response_header_values( $response, 'x-ratelimit-remaining' );
-				// A rate limit on the archive request arrives as 403 with an exhausted quota or a Retry-After header.
-				if ( 403 === $status && ( array() !== $retry_after_values || 0 === self::bounded_header_int( $remaining_values, 0, 0 ) ) ) {
-					self::fail_archive_rate_limit( $status, $response, $retry_after_values, $log_context, $fail_provider );
-				}
-				$fail_http = static function ( int $http_status, ?string $outcome_override = null ) use ( $log_context ): never {
-					$http_failure = new RuntimeException( '', $http_status );
-					if ( ! in_array( $http_status, array( 301, 302, 303, 307, 308 ), true ) ) {
-						BoosterLogger::log_provider_failure( 'branch archive download failed', $http_failure, $log_context + array( 'step' => 'prepare_archive' ) );
-					}
-					self::stage_outcome( $outcome_override ?? DeploymentOutcome::from_provider_failure( $http_failure )->get_code() );
-				};
-				if ( 429 === $status || in_array( $status, array( 502, 503, 504 ), true ) ) {
-					$short_retry = self::bounded_header_int( $retry_after_values, self::RETRY_AFTER_CAP, 0 );
-					// One retry, only after a numeric Retry-After no longer than the cap; any other answer is not waited for.
-					if ( $attempt < self::DOWNLOAD_ATTEMPTS && null !== $short_retry ) {
-						$retry_outcome = DeploymentOutcome::from_provider_failure( new RuntimeException( '', $status ) )->get_code();
-						if ( $initial_hop && null === $authorize_retry && ( $authenticated || $repository->private || null !== $repository->credential_id ) ) {
-							if ( 429 === $status ) {
-								self::fail_archive_rate_limit( $status, $response, $retry_after_values, $log_context, $fail_provider );
-							}
-							$fail_http( $status, $retry_outcome );
-						}
-						sleep( $short_retry );
-						continue;
-					}
-					if ( 429 === $status ) {
-						self::fail_archive_rate_limit( $status, $response, $retry_after_values, $log_context, $fail_provider );
-					}
-					$fail_http( $status );
-				}
-				if ( $status < 200 || $status >= 300 ) {
-					$fail_http( $status );
-				}
-				// The size limit truncates a longer response silently, so a file past the limit is over-size, not corrupt.
-				clearstatcache( true, $destination );
-				if ( filesize( $destination ) > $maximum_artifact_bytes ) {
-					self::stage_outcome( DeploymentOutcome::CODE_ARCHIVE_COMPRESSED_TOO_LARGE );
-				}
-				return;
-			}
-		} catch ( Throwable $failure ) {
-			if ( $failure instanceof AdmittedBranchStageFailure ) {
-				$failed_outcome = $failure->outcome_code;
-			}
-			throw $failure;
-		} finally {
-			$cleanup_provider_archive( $failed_outcome );
-		}
-	}
-
-	/**
-	 * Attach bounded rate-limit delay/reset facts from an archive download response and fail through the provider path (#853).
-	 *
-	 * @param array<string, mixed>       $response
-	 * @param list<string>               $retry_after_values
-	 * @param array<string, mixed>       $log_context
-	 * @param callable(Throwable): never $fail_provider
-	 */
-	private static function fail_archive_rate_limit( int $status, array $response, array $retry_after_values, array $log_context, callable $fail_provider ): never {
-		$delay        = self::bounded_header_int( $retry_after_values, 86400, 1 );
-		$header_reset = self::bounded_header_int( self::response_header_values( $response, 'x-ratelimit-reset' ), PHP_INT_MAX, 1 );
-		$date_reset   = null === $delay ? self::header_http_date_timestamp( $retry_after_values ) : null;
-		$now          = time();
-		$reset_usable = static fn ( ?int $timestamp ): bool => null !== $timestamp && $timestamp > $now && $timestamp <= $now + 86400;
-		if ( null === $header_reset ) {
-			$reset_at = $date_reset;
-		} elseif ( null === $date_reset ) {
-			$reset_at = $header_reset;
-		} elseif ( $reset_usable( $header_reset ) ) {
-			$reset_at = $header_reset;
-		} elseif ( $reset_usable( $date_reset ) ) {
-			$reset_at = $date_reset;
-		} else {
-			$reset_at = max( $header_reset, $date_reset );
-		}
-		$failure = new ProviderRequestFailed( new ProviderFailure( 'rate_limited', http_status: $status, retry_after: $delay, reset_at: $reset_at ) );
-		BoosterLogger::log_provider_failure( 'branch archive download rate limited', $failure, $log_context + array( 'step' => 'prepare_archive' ) );
-		$fail_provider( $failure );
-	}
-
-	/**
-	 * Read all trimmed non-empty raw header values, preferring Requests::getValues() so duplicate
-	 * headers (including RFC 9110 HTTP-dates containing commas) are preserved without loss.
-	 *
-	 * @param array<string, mixed> $response
-	 * @return list<string>
-	 */
-	private static function response_header_values( array $response, string $name ): array {
-		$headers = $response['headers'] ?? null;
-		$raw     = null;
-		if ( is_object( $headers ) && is_callable( array( $headers, 'getValues' ) ) ) {
-			$raw = $headers->getValues( $name );
-		}
-		if ( null === $raw ) {
-			$raw = wp_remote_retrieve_header( $response, $name );
-		}
-		$items  = is_array( $raw ) ? $raw : array( $raw );
-		$values = array();
-		foreach ( $items as $item ) {
-			if ( ! is_string( $item ) && ! is_int( $item ) ) {
-				continue;
-			}
-			$trimmed = trim( (string) $item );
-			if ( '' !== $trimmed ) {
-				$values[] = $trimmed;
-			}
-		}
-
-		return $values;
-	}
-
-	/**
-	 * Parse a numeric header across raw or comma-joined duplicate values, normalizing leading zeros.
-	 *
-	 * @param list<string> $values
-	 */
-	private static function bounded_header_int( array $values, int $maximum, int $minimum = 1 ): ?int {
-		$parsed = null;
-		foreach ( $values as $value ) {
-			foreach ( explode( ',', $value ) as $part ) {
-				$token = trim( $part );
-				if ( '' === $token || 1 !== preg_match( '/\A[0-9]+\z/', $token ) ) {
-					return null;
-				}
-				$normalized = ltrim( $token, '0' );
-				$normalized = '' === $normalized ? '0' : $normalized;
-				$number     = filter_var(
-					$normalized,
-					FILTER_VALIDATE_INT,
-					array(
-						'options' => array(
-							'min_range' => $minimum,
-							'max_range' => $maximum,
-						),
-					)
-				);
-				if ( false === $number ) {
-					return null;
-				}
-				$parsed = null === $parsed ? $number : max( $parsed, $number );
-			}
-		}
-
-		return $parsed;
-	}
-
-	/**
-	 * Parse RFC 9110 IMF-fixdate Retry-After values without splitting the weekday comma.
-	 *
-	 * @param list<string> $values
-	 */
-	private static function header_http_date_timestamp( array $values ): ?int {
-		$parsed_timestamp = null;
-		foreach ( $values as $value ) {
-			$parts = preg_split( '/(?<=GMT),\s*/', $value );
-			if ( ! is_array( $parts ) ) {
-				return null;
-			}
-			foreach ( $parts as $part ) {
-				$candidate = trim( $part );
-				$parsed    = \DateTimeImmutable::createFromFormat( '!D, d M Y H:i:s \G\M\T', $candidate, new \DateTimeZone( 'GMT' ) );
-				if ( ! $parsed instanceof \DateTimeImmutable || $parsed->format( 'D, d M Y H:i:s \G\M\T' ) !== $candidate || $parsed->getTimestamp() <= 0 ) {
-					return null;
-				}
-				$timestamp        = $parsed->getTimestamp();
-				$parsed_timestamp = null === $parsed_timestamp ? $timestamp : max( $parsed_timestamp, $timestamp );
-			}
-		}
-
-		return $parsed_timestamp;
-	}
-
-	private function verify_provider_head( ProviderPreparedArchive $archive ): void {
-		self::verify_provider_head_static(
-			$archive,
-			$this->attempt->log_context(),
-			function ( Throwable $failure ): never {
-				$this->stage_provider_failure( $failure );
-			}
-		);
-	}
-
-	/**
-	 * @param array<string, mixed> $log_context
-	 * @param callable(Throwable): never $fail_provider
-	 */
-	private static function verify_provider_head_static( ProviderPreparedArchive $archive, array $log_context, callable $fail_provider ): void {
-		try {
-			$archive->verify_current_head();
-		} catch ( AdmittedBranchStageFailure $failure ) {
-			throw $failure;
-		} catch ( StaleDeployment ) {
-			self::stage_outcome( DeploymentOutcome::CODE_STALE_EVENT );
-		} catch ( Throwable $failure ) {
-			BoosterLogger::log_provider_failure( 'branch head verification failed', $failure, $log_context + array( 'step' => 'verify_current_head' ) );
-			$fail_provider( $failure );
-		}
-	}
-
-	private static function assert_local_readiness( BranchDeploymentDeclaration $deployment, int $maximum_artifact_bytes, bool $check_destination_readiness = true ): void {
-		if ( ! class_exists( ZipArchive::class ) ) {
-			self::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_ZIP_EXTENSION_MISSING );
-		}
-		$temp_root = self::canonical_writable_directory( get_temp_dir() );
-		if ( null === $temp_root ) {
-			self::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_DIRECTORY_UNWRITABLE );
-		}
-		if ( $check_destination_readiness ) {
-			require_once ABSPATH . 'wp-admin/includes/file.php';
-			if ( 'direct' === get_filesystem_method() ) {
-				$content_root = defined( 'WP_CONTENT_DIR' ) ? self::canonical_writable_directory( WP_CONTENT_DIR ) : null;
-				$destination  = self::canonical_writable_directory( self::destination_root( $deployment ) );
-				if ( null === $content_root || null === $destination ) {
-					self::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_DIRECTORY_UNWRITABLE );
-				}
-			} elseif ( true !== WP_Filesystem() ) {
-				self::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_FILESYSTEM_UNSUPPORTED );
-			}
-		}
-		$available = disk_free_space( $temp_root );
-		if ( false === $available || $available < $maximum_artifact_bytes ) {
-			self::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_DISK_SPACE_LOW );
-		}
-	}
-
-	private static function assert_artifact_capacity( PreparedArchive $artifact, BranchDeploymentDeclaration $deployment ): void {
-		$expanded = $artifact->expanded_bytes();
-		$overhead = intdiv( $expanded, 10 ) + ( 0 === $expanded % 10 ? 0 : 1 );
-		if ( $expanded > intdiv( PHP_INT_MAX - $overhead, 2 ) ) {
-			self::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_DISK_SPACE_LOW );
-		}
-		$required              = ( $expanded * 2 ) + $overhead;
-		$upgrade_available     = defined( 'WP_CONTENT_DIR' ) ? disk_free_space( WP_CONTENT_DIR ) : false;
-		$destination_available = disk_free_space( self::destination_root( $deployment ) );
-		if ( false === $upgrade_available || false === $destination_available || $upgrade_available < $required || $destination_available < $required ) {
-			self::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_DISK_SPACE_LOW );
-		}
-	}
-
-	/**
-	 * @param (callable(?string): void)|null $record_displacement
-	 */
-	private static function cleanup_artifact_after_host_failure( PreparedArchive $artifact, ?string $displaced = null, ?callable $record_displacement = null ): void {
-		try {
-			$artifact->cleanup();
-		} catch ( Throwable ) {
-			if ( null !== $record_displacement ) {
-				$record_displacement( $displaced );
-			}
-			self::stage_outcome( DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED );
-		}
-	}
-
-	private static function assert_safe_https_url( mixed $url ): void {
-		if ( ! is_string( $url ) || '' === $url || trim( $url ) !== $url ) {
-			self::stage_outcome( DeploymentOutcome::CODE_ARCHIVE_URL_INVALID );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Trust-boundary validation rejects malformed URLs using native parse_url semantics before admitting HTTPS artifacts.
-		$parts = parse_url( $url );
-		if ( false === filter_var( $url, FILTER_VALIDATE_URL ) || ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || '' === (string) ( $parts['host'] ?? '' ) || isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['fragment'] ) ) {
-			self::stage_outcome( DeploymentOutcome::CODE_ARCHIVE_URL_INVALID );
-		}
-	}
-
-	private static function archive_directory(): string {
-		return rtrim( get_temp_dir(), '/\\' ) . DIRECTORY_SEPARATOR . 'ran-booster-branch-updater';
-	}
-
 	private static function destination_root( BranchDeploymentDeclaration $deployment ): string {
 		if ( 'plugin' === $deployment->package_type ) {
 			if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
-				self::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_DIRECTORY_UNWRITABLE );
+				BranchArchiveTransfer::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_DIRECTORY_UNWRITABLE );
 			}
 			return WP_PLUGIN_DIR;
 		}
@@ -1268,11 +647,6 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		$canonical = realpath( $path );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- Admission requires a real canonical directory writable by the local PHP process before WordPress installation.
 		return false !== $canonical && is_dir( $canonical ) && is_writable( $canonical ) ? $canonical : null;
-	}
-
-	private static function stage_outcome( string $code, ?string $reason = null ): never {
-		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed failure text preserves durable failure mapping; it is not output.
-		throw new AdmittedBranchStageFailure( $code, $reason );
 	}
 
 	private function existing_management_matches_install_target(): bool {
@@ -1368,6 +742,11 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 	/** @return \RAN\Plugin|\RAN\Theme */
 	private function installed_package( string $type, string $slug ): Package {
 		return 'plugin' === $type ? $this->plugins->from_slug( $slug ) : $this->themes->from_slug( $slug );
+	}
+
+	/** @return \RAN\Plugin|\RAN\Theme */
+	private function installed_package_from_identifier( string $type, string $identifier ): Package {
+		return 'plugin' === $type ? $this->plugins->installed_plugin_from_file( $identifier ) : $this->themes->installed_theme_from_stylesheet( $identifier );
 	}
 
 	private function package_from_identifier( string $type, string $identifier ): Package {

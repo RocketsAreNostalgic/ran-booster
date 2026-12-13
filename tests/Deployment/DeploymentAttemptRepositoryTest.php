@@ -293,7 +293,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$repository                              = new DeploymentAttemptRepository( $this->database, 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->database_lifecycle, activity: new ActivityStore( $connection, 'wp_ran_booster_activity' ) );
 		$keys                                    = array();
 		foreach ( \RAN\Deployment\DeploymentCoordinator::UNMATCHED_REASONS as $reason ) {
-			$repository->record_unmatched_push( 'gh', 'owner/example', 'R_example', $reason );
+			$repository->activity_journal()->record_unmatched_push( 'gh', 'owner/example', 'R_example', $reason );
 			$row      = $connection->inserted[ count( $connection->inserted ) - 1 ];
 			$complete = $connection->prepared[ count( $connection->prepared ) - 1 ];
 			self::assertSame( array( 'repository', 'owner/example', null, null, 'webhook.push' ), array( $row['subject_type'], $row['subject_identity'], $row['adoption_token'], $row['purpose'], $row['operation'] ), $reason );
@@ -315,7 +315,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 				),
 			),
 		);
-		$repository->record_unmatched_push( 'gh', 'owner/example', 'R_example', 'branch_mismatch' );
+		$repository->activity_journal()->record_unmatched_push( 'gh', 'owner/example', 'R_example', 'branch_mismatch' );
 		$hours[]       = gmdate( 'YmdH' );
 		$debounce_read = $connection->prepared[ count( $connection->prepared ) - 1 ];
 		self::assertStringContainsString( 'WHERE context_key = %s ORDER BY id DESC LIMIT 1', $debounce_read['sql'] );
@@ -324,7 +324,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		self::assertSame( array( $connection->queries[ $queries_before ] ), array_slice( $connection->queries, $queries_before ) );
 		self::assertStringStartsWith( 'SELECT status,reason,started_at FROM', $connection->queries[ $queries_before ] );
 
-		$repository->record_unmatched_push( 'gh', 'owner/example', 'R_example', 'not_a_reason' );
+		$repository->activity_journal()->record_unmatched_push( 'gh', 'owner/example', 'R_example', 'not_a_reason' );
 		self::assertCount( 7, $connection->inserted );
 	}
 
@@ -333,7 +333,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$connection                              = new \RAN\Tests\Activity\ActivityConnection();
 		$repository                              = new DeploymentAttemptRepository( $this->database, 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->database_lifecycle, activity: new ActivityStore( $connection, 'wp_ran_booster_activity' ) );
 		foreach ( \RAN\Deployment\DeploymentCoordinator::REJECTED_DELIVERY_REASONS as $reason ) {
-			$repository->record_rejected_delivery( 'gh', $reason );
+			$repository->activity_journal()->record_rejected_delivery( 'gh', $reason );
 			$row      = $connection->inserted[ count( $connection->inserted ) - 1 ];
 			$complete = $connection->prepared[ count( $connection->prepared ) - 1 ];
 			self::assertSame( array( 'provider', 'gh', null, null, 'webhook.delivery' ), array( $row['subject_type'], $row['subject_identity'], $row['adoption_token'], $row['purpose'], $row['operation'] ), $reason );
@@ -353,14 +353,14 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 				),
 			),
 		);
-		$repository->record_rejected_delivery( 'gh', 'secret_invalid' );
+		$repository->activity_journal()->record_rejected_delivery( 'gh', 'secret_invalid' );
 		self::assertCount( $recorded, $connection->inserted );
 		self::assertSame( array( $connection->queries[ $queries_before ] ), array_slice( $connection->queries, $queries_before ) );
 		self::assertStringStartsWith( 'SELECT status,reason,started_at FROM', $connection->queries[ $queries_before ] );
 
 		// Any sender can cause these, so they never reach Activity.
 		foreach ( array( 'signature_mismatch', 'signature_missing', 'signature_malformed', 'scope_mismatch', 'profiles_missing' ) as $reason ) {
-			$repository->record_rejected_delivery( 'gh', $reason );
+			$repository->activity_journal()->record_rejected_delivery( 'gh', $reason );
 		}
 		self::assertCount( $recorded, $connection->inserted );
 	}
@@ -405,15 +405,15 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$expected_rows = 0;
 		foreach ( \RAN\Deployment\DeploymentCoordinator::REJECTED_DELIVERY_REASONS as $reason ) {
 			// First hit in the hour records one completed Activity row.
-			$repository->record_rejected_delivery( 'gh', $reason );
+			$repository->activity_journal()->record_rejected_delivery( 'gh', $reason );
 			++$expected_rows;
 			self::assertCount( $expected_rows, $inner->rows, $reason );
 			self::assertCount( $expected_rows, $write_counting->inserts, $reason );
 			$queries_after_first = count( $write_counting->queries );
 
 			// Repeat degraded-store hits in the same hour perform zero SQL writes (no INSERT, UPDATE, or DELETE).
-			$repository->record_rejected_delivery( 'gh', $reason );
-			$repository->record_rejected_delivery( 'gh', $reason );
+			$repository->activity_journal()->record_rejected_delivery( 'gh', $reason );
+			$repository->activity_journal()->record_rejected_delivery( 'gh', $reason );
 			self::assertCount( $expected_rows, $inner->rows, $reason );
 			self::assertCount( $expected_rows, $write_counting->inserts, 'Repeat degraded-store hit must not INSERT: ' . $reason );
 			self::assertCount( $queries_after_first, $write_counting->queries, 'Repeat degraded-store hit must not UPDATE or DELETE: ' . $reason );
@@ -423,7 +423,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$inserts_before    = count( $write_counting->inserts );
 		$queries_before    = count( $write_counting->queries );
 		$inner->fail_reads = true;
-		$repository->record_rejected_delivery( 'bb', 'secret_store_unavailable' );
+		$repository->activity_journal()->record_rejected_delivery( 'bb', 'secret_store_unavailable' );
 		self::assertCount( $inserts_before, $write_counting->inserts );
 		self::assertCount( $queries_before, $write_counting->queries );
 	}

@@ -7,7 +7,9 @@ namespace RAN\Tests;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\ExtensionsController;
 use RAN\Booster;
+use RAN\Internal\CoreContainer;
 
 /**
  * The extension catalogue is read while the plugin file loads (to register native updates for installed
@@ -70,11 +72,7 @@ final class BoosterExtensionCatalogueEarlyTranslationTest extends TestCase {
 
 	/** @return list<array<string, mixed>> */
 	private function cards( bool $translated ): array {
-		$method = new \ReflectionMethod( Booster::class, 'extension_cards' );
-		$cards  = $method->invoke( new Booster(), array(), $translated );
-		self::assertIsArray( $cards );
-
-		return array_values( $cards );
+		return ( new ExtensionsController( new CoreContainer() ) )->cards( array(), $translated );
 	}
 
 	private function define_wordpress_functions( bool $init_has_run ): void {

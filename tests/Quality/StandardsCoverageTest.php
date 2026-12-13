@@ -156,7 +156,7 @@ final class StandardsCoverageTest extends TestCase {
 			array( 'RAN/Admin/DeploymentAdminPresenter.php', 'WordPress.Security.NonceVerification.Recommended', "\$query_probe = \$_GET['probe'];\n" ),
 			array( 'tests/Uninstall/UninstallWordPressFunctions.php', 'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound', "function unrelated_probe() {}\n" ),
 			array( 'RAN/Secrets/PosixLockedFile.php', 'WordPress.WP.AlternativeFunctions.file_system_operations_fopen', "fopen( '/tmp/unused-probe', 'rb' );\n" ),
-			array( 'RAN/Deployment/AdmittedBranchHostAdapter.php', 'WordPress.WP.AlternativeFunctions.parse_url_parse_url', "parse_url( 'https://example.invalid/' );\n" ),
+			array( 'RAN/Deployment/BranchArchiveTransfer.php', 'WordPress.WP.AlternativeFunctions.parse_url_parse_url', "parse_url( 'https://example.invalid/' );\n" ),
 		);
 		foreach ( $cases as list( $path, $diagnostic, $probe ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Use each real narrowed annotation as the fixture; never execute its source.

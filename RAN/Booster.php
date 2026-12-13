@@ -1,12 +1,13 @@
 <?php
 /**
- * Core WordPress hook wiring, admin menus, assets, and fixed extension catalogue.
+ * Core WordPress hook wiring, admin menus, assets, and fixed extension catalogue declarations.
  *
  * @package RAN\Booster
  */
 
 namespace RAN; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedNamespaceFound -- Core owns the established three-character RAN namespace; WPCS requires four characters.
 
+use RAN\Admin\ExtensionsController;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentWorker;
 use RAN\Deployment\WordPressWorkerWakeup;
@@ -18,7 +19,6 @@ use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Storage\DatabaseCompatibilityFailure;
 use RAN\Storage\DatabaseLifecycleFailure;
-use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 
 /**
  * Wires Core WordPress hooks, admin menus, assets, and request-scoped service callbacks.
@@ -186,8 +186,8 @@ class Booster {
 				'wp_ajax_' . \RAN\Admin\PortabilityController::APPLY_ACTION,
 				$this->service_callback( \RAN\Admin\PortabilityController::class, 'handle_apply' )
 			);
-			add_action( 'admin_post_ran_booster_extension_install', array( $this, 'install_extension' ) );
-			add_action( 'admin_post_ran_booster_extension_activate', array( $this, 'activate_extension' ) );
+			add_action( 'admin_post_ran_booster_extension_install', fn () => $this->extensions_controller()->install() );
+			add_action( 'admin_post_ran_booster_extension_activate', fn () => $this->extensions_controller()->activate() );
 		}
 		add_action( 'activate_plugin', array( WpPusherCoexistencePolicy::class, 'block_wp_pusher_activation' ) );
 		add_action( 'rest_api_init', array( $this, 'register_webhook_routes' ) );
@@ -214,36 +214,23 @@ class Booster {
 				$this->load_native_update_error_script( $hook );
 			}
 		);
-		$expiry_renderer = $this->service_callback( \RAN\Admin\CredentialExpiryNotice::class, 'render' );
-		$expiry_notice   = static function () use ( $expiry_renderer ): void {
-			\RAN\Admin\BoosterNoticeScope::render( $expiry_renderer );
-		};
-		add_action( 'admin_notices', $expiry_notice );
-		add_action( 'network_admin_notices', $expiry_notice );
-		$failure_renderer = $this->service_callback( \RAN\Admin\DeploymentAdminPresenter::class, 'render' );
-		$failure_notice   = static function () use ( $failure_renderer ): void {
-			\RAN\Admin\BoosterNoticeScope::render( $failure_renderer );
-		};
-		add_action( 'admin_notices', $failure_notice );
-		add_action( 'network_admin_notices', $failure_notice );
-		$runtime_renderer = $this->service_callback( \RAN\Admin\SecretsRuntimeAvailabilityNotice::class, 'render' );
-		$runtime_notice   = static function () use ( $runtime_renderer ): void {
-			\RAN\Admin\BoosterNoticeScope::render( $runtime_renderer );
-		};
-		add_action( 'admin_notices', $runtime_notice );
-		add_action( 'network_admin_notices', $runtime_notice );
-		$database_renderer = $this->service_callback( \RAN\Admin\DatabaseCompatibilityNotice::class, 'render' );
-		$database_notice   = static function () use ( $database_renderer ): void {
-			\RAN\Admin\BoosterNoticeScope::render( $database_renderer );
-		};
-		add_action( 'admin_notices', $database_notice );
-		add_action( 'network_admin_notices', $database_notice );
-		$supplier_renderer = $this->service_callback( \RAN\Admin\GitHubSupplierNotice::class, 'render' );
-		$supplier_notice   = static function () use ( $supplier_renderer ): void {
-			\RAN\Admin\BoosterNoticeScope::render( $supplier_renderer );
-		};
-		// Per-site option, so not on network screens.
-		add_action( 'admin_notices', $supplier_notice );
+		foreach ( array(
+			\RAN\Admin\CredentialExpiryNotice::class      => true,
+			\RAN\Admin\DeploymentAdminPresenter::class    => true,
+			\RAN\Admin\SecretsRuntimeAvailabilityNotice::class => true,
+			\RAN\Admin\DatabaseCompatibilityNotice::class => true,
+			// Per-site option, so not on network screens.
+			\RAN\Admin\GitHubSupplierNotice::class        => false,
+		) as $notice_class => $network ) {
+			$renderer = $this->service_callback( $notice_class, 'render' );
+			$notice   = static function () use ( $renderer ): void {
+				\RAN\Admin\BoosterNoticeScope::render( $renderer );
+			};
+			add_action( 'admin_notices', $notice );
+			if ( $network ) {
+				add_action( 'network_admin_notices', $notice );
+			}
+		}
 		add_action( 'load-plugins.php', $this->service_callback( \RAN\Admin\ManagedPluginFailureRows::class, 'register' ) );
 		add_action( 'load-themes.php', $this->service_callback( \RAN\Admin\ManagedPluginFailureRows::class, 'register_themes' ) );
 	}
@@ -354,7 +341,7 @@ class Booster {
 		}
 		add_submenu_page( 'ran-booster', __( 'Managed Themes', 'ran-booster' ), __( 'Themes', 'ran-booster' ), 'manage_options', 'ran-booster-themes', $this->service_callback( 'RAN\Dashboard', 'get_themes' ) );
 		add_submenu_page( 'ran-booster', __( 'Transporter', 'ran-booster' ), __( 'Transporter', 'ran-booster' ), 'manage_options', 'ran-booster-transporter', $this->service_callback( 'RAN\Dashboard', 'get_transporter' ) );
-		add_submenu_page( 'ran-booster', __( 'Extensions', 'ran-booster' ), __( 'Extensions', 'ran-booster' ), 'manage_options', 'ran-booster-extensions', array( $this, 'render_extensions_page' ) );
+		add_submenu_page( 'ran-booster', __( 'Extensions', 'ran-booster' ), __( 'Extensions', 'ran-booster' ), 'manage_options', 'ran-booster-extensions', fn () => $this->extensions_controller()->render_page() );
 		add_submenu_page( 'ran-booster', __( 'Settings', 'ran-booster' ), __( 'Settings', 'ran-booster' ), 'manage_options', 'ran-booster-settings', $this->service_callback( 'RAN\Dashboard', 'get_settings' ) );
 		add_submenu_page( 'ran-booster', __( 'Troubleshooting', 'ran-booster' ), __( 'Troubleshooting', 'ran-booster' ), 'manage_options', 'admin.php?page=ran-booster&tab=troubleshooting' );
 		add_filter(
@@ -372,157 +359,8 @@ class Booster {
 		);
 	}
 
-	/**
-	 * Render the fixed, release-bundled Extensions catalogue.
-	 */
-	public function render_extensions_page(): void {
-		if ( ! current_user_can( 'manage_options' ) ) {
-			return;
-		}
-
-		try {
-			if ( ! function_exists( __NAMESPACE__ . '\\get_plugins' ) && ! function_exists( 'get_plugins' ) ) {
-				require_once ABSPATH . 'wp-admin/includes/plugin.php';
-			}
-
-			$installed_plugins = get_plugins();
-			$extensions        = $this->extension_cards( is_array( $installed_plugins ) ? $installed_plugins : array() );
-			$plugins_url       = is_multisite() ? network_admin_url( 'plugins.php' ) : admin_url( 'plugins.php' );
-			$this->service( 'RAN\Dashboard' )->get_extensions( $extensions, $plugins_url );
-		} catch ( \Throwable $failure ) {
-			BoosterLogger::log_exception(
-				'Extensions page unavailable',
-				$failure,
-				array(
-					'source' => 'admin',
-					'step'   => 'extensions_page',
-				)
-			);
-			?>
-			<div class="wrap ran-booster-admin">
-				<h1><?php esc_html_e( 'Booster Extensions', 'ran-booster' ); ?></h1>
-				<?php
-				\RAN\Admin\Component\AdminNotice::print_text(
-					'error',
-					__( 'Extensions are temporarily unavailable. Reload the page or check the Booster installation.', 'ran-booster' ),
-					array(
-						'inline' => false,
-						'global' => true,
-					)
-				);
-				?>
-			</div>
-			<?php
-		}
-	}
-
-	/** Install only a selected, fixed-catalogue extension. */
-	public function install_extension(): void {
-		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || ! current_user_can( 'manage_options' ) || ! current_user_can( 'install_plugins' ) ) {
-			wp_die( esc_html__( 'You cannot install plugins.', 'ran-booster' ) );
-		}
-		$id = isset( $_POST['extension_id'] ) && is_string( $_POST['extension_id'] ) ? sanitize_key( wp_unslash( $_POST['extension_id'] ) ) : '';
-		check_admin_referer( 'ran_booster_extension_install_' . $id );
-		require_once ABSPATH . 'wp-admin/includes/plugin.php';
-		$installer = new \RAN\Admin\ExtensionInstaller(
-			$this->service( \RAN\WordPress\WordPressUpdaterLock::class ),
-			$this->service( \RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor::class ),
-			fn(): array => $this->extension_cards( get_plugins() )
-		);
-		$result    = $installer->install( $id );
-		$url       = add_query_arg(
-			array(
-				'page'                         => 'ran-booster-extensions',
-				'ran_booster_extension_id'     => $id,
-				'ran_booster_extension_result' => $result,
-			),
-			is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' )
-		);
-		wp_safe_redirect( $url );
-		exit;
-	}
-
-
-	/** Activate only an installed catalogue extension using WordPress's native checks. */
-	public function activate_extension(): void {
-		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || ! current_user_can( 'manage_options' ) ) {
-			wp_die( esc_html__( 'You cannot activate plugins.', 'ran-booster' ) );
-		}
-		$id = isset( $_POST['extension_id'] ) && is_string( $_POST['extension_id'] ) ? sanitize_key( wp_unslash( $_POST['extension_id'] ) ) : '';
-		require_once ABSPATH . 'wp-admin/includes/plugin.php';
-		$extension = null;
-		foreach ( $this->extension_cards( get_plugins() ) as $candidate ) {
-			if ( $candidate['id'] === $id ) {
-				$extension = $candidate;
-				break;
-			}
-		}
-		if ( null === $extension || ! current_user_can( 'activate_plugin', $extension['plugin'] ) ) {
-			wp_die( esc_html__( 'You cannot activate this plugin.', 'ran-booster' ) );
-		}
-		check_admin_referer( 'activate-plugin_' . $extension['plugin'] );
-		$url = add_query_arg(
-			array(
-				'page'                         => 'ran-booster-extensions',
-				'ran_booster_extension_id'     => $id,
-				'ran_booster_extension_result' => 'activation_failed',
-			),
-			is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' )
-		);
-		if ( $extension['active'] ) {
-			$url = add_query_arg( 'ran_booster_extension_result', 'activated', $url );
-		} elseif ( 'Installed, inactive' === $extension['state'] && ! ( is_multisite() && is_network_only_plugin( $extension['plugin'] ) ) ) {
-			$result = activate_plugin( $extension['plugin'], $url, false );
-			if ( is_wp_error( $result ) && in_array( $result->get_error_code(), array( 'plugin_php_incompatible', 'plugin_wp_incompatible', 'plugin_wp_php_incompatible', 'plugin_missing_dependencies' ), true ) ) {
-				$url = add_query_arg( 'ran_booster_extension_result', $result->get_error_code(), $url );
-			} elseif ( ! is_wp_error( $result ) && is_plugin_active( $extension['plugin'] ) ) {
-				$url = add_query_arg( 'ran_booster_extension_result', 'activated', $url );
-			}
-		}
-		wp_safe_redirect( $url );
-		exit;
-	}
-
-	/** Register native updates for installed fixed-catalogue extensions under the shared request-local operation guard. */
-	public function register_extension_updates(): void {
-		if ( ! function_exists( 'get_plugins' ) ) {
-			require_once ABSPATH . 'wp-admin/includes/plugin.php';
-		}
-		( new \RAN\WordPress\ExtensionUpdates(
-			$this->service( \RAN\WordPress\ManagedReleaseUpdaterRegistrar::class ),
-			fn ( string $plugin ): bool => null !== $this->service( 'RAN\\Storage\\PluginRepository' )->native_recovery_record( $plugin ),
-			// Registers during plugin load, so it must not translate display text.
-			fn (): array => $this->extension_cards( get_plugins(), false ),
-			$this->service( \RAN\RepositoryProvider\ProviderRegistrationContext::class )->operation_allowed( ... ),
-			self::register_extension_updates_unavailable_notice( ... )
-		) )->register();
-	}
-
-	/** Register the admin-shell warning shown when native extension updates are unavailable in this build. */
-	public static function register_extension_updates_unavailable_notice(): void {
-		if ( ! function_exists( 'add_action' ) ) {
-			return;
-		}
-		add_action(
-			'admin_notices',
-			static function (): void {
-				$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
-				if ( ! is_object( $screen ) || ! in_array( $screen->id, array( 'plugins', \RAN\Admin\AdminRoutes::submenu_hook( 'ran-booster-extensions' ) ), true ) ) {
-					return;
-				}
-				\RAN\Admin\BoosterNoticeScope::render(
-					static function (): void {
-						$message = __( 'Native extension updates are unavailable in this Booster build. Update Booster, or download the selected ZIP from More Details for manual replacement.', 'ran-booster' );
-						// The Extensions screen loads static Notice CSS; Plugins uses a native WordPress admin notice.
-						if ( \RAN\Admin\BoosterNoticeScope::is_booster_screen() ) {
-							\RAN\Admin\Component\AdminNotice::print_text( 'warning', $message, array( 'global' => true ) );
-						} else {
-							wp_admin_notice( esc_html( $message ), array( 'type' => 'warning' ) );
-						}
-					}
-				);
-			}
-		);
+	private function extensions_controller(): ExtensionsController {
+		return new ExtensionsController( $this->container, $this->booster_path ?? '', $this->booster_url ?? '' );
 	}
 
 	/**
@@ -616,112 +454,6 @@ class Booster {
 	 */
 	private static function texts( bool $translated, \Closure $translate ): array {
 		return $translated ? $translate() : array();
-	}
-
-	/** @param array<string, array<string, mixed>> $installed_plugins
-	 *  @param bool $translated False when called while the plugin loads, before translations are available;
-	 *                          the catalogue facts and state are complete, only display text is left empty.
-	 *  @return list<array<string, mixed>>
-	 */
-	private function extension_cards( array $installed_plugins, bool $translated = true ): array {
-		$catalogue = self::extension_declarations( $translated );
-
-		foreach ( $catalogue as &$extension ) {
-			$installed                = array_key_exists( $extension['plugin'], $installed_plugins );
-			$installed_version        = $installed && is_string( $installed_plugins[ $extension['plugin'] ]['Version'] ?? null ) ? $installed_plugins[ $extension['plugin'] ]['Version'] : '';
-			$release_version          = $extension['release_version'];
-			$network_active_available = function_exists( __NAMESPACE__ . '\\is_plugin_active_for_network' ) || function_exists( 'is_plugin_active_for_network' );
-			$active                   = $installed && ( is_plugin_active( $extension['plugin'] ) || ( $network_active_available && is_plugin_active_for_network( $extension['plugin'] ) ) );
-			$compatible               = true;
-			foreach ( $extension['required_apis'] as $marker => $version ) {
-				if ( ! defined( $marker ) || constant( $marker ) !== $version ) {
-					$compatible = false;
-					break;
-				}
-			}
-
-			$installed_release_status = ! $installed
-				? 'selected'
-				: ( ! class_exists( ReleaseVersion::class, false )
-					? 'unknown'
-					: match ( ReleaseVersion::relationship( $installed_version, $release_version ) ) {
-						ReleaseVersion::RELATIONSHIP_SAME  => 'selected',
-						ReleaseVersion::RELATIONSHIP_OLDER => 'older',
-						ReleaseVersion::RELATIONSHIP_NEWER => 'newer',
-						default                            => 'unknown',
-					} );
-
-			$extension['installed_name']                = $installed && is_string( $installed_plugins[ $extension['plugin'] ]['Name'] ?? null ) ? $installed_plugins[ $extension['plugin'] ]['Name'] : $extension['name'];
-			$extension['installed']                     = $installed;
-			$extension['active']                        = $active;
-			$extension['image_url']                     = trailingslashit( $this->booster_url ?? '' ) . 'assets/extensions/' . $extension['image'];
-			$extension['banner_url']                    = $this->extension_banner_url( $extension['id'], '772x250' );
-			$extension['banner_2x_url']                 = '' === $extension['banner_url'] ? '' : $this->extension_banner_url( $extension['id'], '1544x500' );
-			$extension['compatible']                    = $compatible;
-			$extension['installed_version']             = $installed_version;
-			$extension['installed_release_status']      = $installed_release_status;
-			$extension['selected_release_is_installed'] = 'selected' === $installed_release_status;
-			$extension['compatibility_label']           = $translated
-				? $this->extension_compatibility_label( $compatible, $installed_release_status, $release_version, $installed_version )
-				: '';
-			$extension['state']                         = ! $installed
-				? 'Not installed'
-				: ( ! $compatible ? 'Incompatible' : ( $active ? 'Active' : 'Installed, inactive' ) );
-			$extension['state_kind']                    = $installed && ! $compatible ? 'error' : ( $active ? 'ok' : 'neutral' );
-		}
-		unset( $extension );
-
-		return $catalogue;
-	}
-
-	private function extension_compatibility_label( bool $compatible, string $installed_release_status, string $release_version, string $installed_version ): string {
-		if ( ! $compatible ) {
-			return sprintf(
-				/* translators: %s: Selected extension release version. */
-				__( 'The selected version %s release requires a different version of Booster. Review its documentation before installing or updating.', 'ran-booster' ),
-				$release_version
-			);
-		}
-		if ( 'older' === $installed_release_status ) {
-			return sprintf(
-				/* translators: 1: Selected extension release version, 2: Installed extension version. */
-				__( 'The selected version %1$s release is compatible with your version of Booster. Your installed version %2$s is older; update it in Plugins.', 'ran-booster' ),
-				$release_version,
-				$installed_version
-			);
-		}
-		if ( 'newer' === $installed_release_status ) {
-			return sprintf(
-				/* translators: 1: Selected extension release version, 2: Installed extension version. */
-				__( 'The selected version %1$s release is compatible with your version of Booster. Your installed version %2$s is newer and has not been qualified for this catalogue. Review it in Plugins.', 'ran-booster' ),
-				$release_version,
-				$installed_version
-			);
-		}
-		if ( 'unknown' === $installed_release_status ) {
-			return sprintf(
-				/* translators: %s: Selected extension release version. */
-				__( 'The selected version %s release is compatible with your version of Booster. The installed extension version could not be verified; review it in Plugins before updating.', 'ran-booster' ),
-				$release_version
-			);
-		}
-
-		return __( 'Compatible with your version of Booster', 'ran-booster' );
-	}
-
-	/**
-	 * Optional marketing banner shipped at
-	 * assets/extensions/<id>/banner-<size>.<webp|png|jpg>; empty when absent.
-	 */
-	private function extension_banner_url( string $id, string $size ): string {
-		$relative = 'assets/extensions/' . $id . '/banner-' . $size . '.';
-		foreach ( array( 'webp', 'png', 'jpg' ) as $format ) {
-			if ( is_file( trailingslashit( $this->booster_path ?? '' ) . $relative . $format ) ) {
-				return trailingslashit( $this->booster_url ?? '' ) . $relative . $format;
-			}
-		}
-
-		return '';
 	}
 
 	/** @return string */
@@ -1240,14 +972,7 @@ class Booster {
 		}
 
 		if ( current_user_can( 'manage_options' ) ) {
-			$menu_style_path = trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster-menu.css';
-			wp_register_style(
-				'ran-booster-menu',
-				trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-booster-menu.css',
-				array(),
-				$this->asset_version( $menu_style_path )
-			);
-			wp_enqueue_style( 'ran-booster-menu' );
+			$this->register_style( 'ran-booster-menu', 'assets/ran-booster-menu.css', enqueue: true );
 		}
 
 		$page_slug = 'toplevel_page_ran-booster' === $hook ? 'ran-booster' : null;
@@ -1265,29 +990,12 @@ class Booster {
 			return;
 		}
 
-		$script_path = trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster.js';
-
-		$secure_inputs_script_path = trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster-secure-inputs.js';
-
-		$portability_script_path = trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster-portability.js';
-
-		$enhanced_mutation_script_path = trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster-enhanced-mutations.js';
-
-		$package_script_path = trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster-packages.js';
-
-		$repository_picker_script_path    = trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster-repository-picker.js';
-		$script_version                   = $this->asset_version( $script_path );
-		$secure_inputs_script_version     = $this->asset_version( $secure_inputs_script_path );
-		$portability_script_version       = $this->asset_version( $portability_script_path );
-		$enhanced_mutation_script_version = $this->asset_version( $enhanced_mutation_script_path );
-		$package_script_version           = $this->asset_version( $package_script_path );
-		$repository_picker_script_version = $this->asset_version( $repository_picker_script_path );
-		$script_dependencies              = array();
-		$requested_tab                    = null;
-		$is_transporter_page              = 'ran-booster-transporter' === $page_slug;
-		$is_package_page                  = in_array( $page_slug, self::PACKAGE_PAGE_SLUGS, true );
-		$should_enqueue_portability       = false;
-		$should_enqueue_htmx              = $is_transporter_page || 'ran-booster-settings' === $page_slug || $is_package_page;
+		$script_dependencies        = array();
+		$requested_tab              = null;
+		$is_transporter_page        = 'ran-booster-transporter' === $page_slug;
+		$is_package_page            = in_array( $page_slug, self::PACKAGE_PAGE_SLUGS, true );
+		$should_enqueue_portability = false;
+		$should_enqueue_htmx        = $is_transporter_page || 'ran-booster-settings' === $page_slug || $is_package_page;
 
 		if ( 'ran-booster' === $page_slug || $is_transporter_page ) {
 			// Read-only allowlisted navigation state; no action is performed from this value.
@@ -1295,8 +1003,8 @@ class Booster {
 				$requested_tab = 'portability';
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only bounded list/navigation state does not authorize a mutation.
 			} elseif ( isset( $_GET['tab'] ) && is_string( $_GET['tab'] ) ) {
-					// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only bounded list/navigation state does not authorize a mutation.
-					$requested_tab = sanitize_key( wp_unslash( $_GET['tab'] ) );
+				// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only bounded list/navigation state does not authorize a mutation.
+				$requested_tab = sanitize_key( wp_unslash( $_GET['tab'] ) );
 			}
 
 			if ( $this->is_provider_admin_tab( $requested_tab ) || in_array( $requested_tab, array( 'portability', 'troubleshooting' ), true ) ) {
@@ -1305,56 +1013,25 @@ class Booster {
 		}
 
 		if ( $should_enqueue_htmx ) {
-
-			$htmx_path    = trailingslashit( $this->booster_path ?? '' ) . 'assets/lib/htmx/htmx.min.js';
-			$htmx_version = $this->asset_version( $htmx_path );
-
-			wp_register_script(
-				'ran-booster-htmx',
-				trailingslashit( $this->booster_url ?? '' ) . 'assets/lib/htmx/htmx.min.js',
-				array(),
-				$htmx_version,
-				true
-			);
+			$this->register_script( 'ran-booster-htmx', 'assets/lib/htmx/htmx.min.js' );
 			wp_enqueue_script( 'ran-booster-htmx' );
 			$script_dependencies[] = 'ran-booster-htmx';
 		}
 
-		$style_dependencies = array();
-
-		$admin_shell_style_path = trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-admin-shell.css';
-		wp_register_style(
-			'ran-booster-admin-shell',
-			trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-admin-shell.css',
-			array(),
-			$this->asset_version( $admin_shell_style_path )
-		);
-		wp_enqueue_style( 'ran-booster-admin-shell' );
-		$style_dependencies[] = 'ran-booster-admin-shell';
+		$this->register_style( 'ran-booster-admin-shell', 'assets/ran-admin-shell.css', enqueue: true );
+		$style_dependencies = array( 'ran-booster-admin-shell' );
 		foreach ( self::ADMIN_STYLE_COMPONENTS as $style_component ) {
-
-			$style_component_path = trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster/' . $style_component;
-			$style_handle         = '80-responsive.css' === $style_component
+			$style_handle = '80-responsive.css' === $style_component
 				? 'ran-booster-styles'
 				: 'ran-booster-' . basename( $style_component, '.css' );
-
-			wp_register_style(
-				$style_handle,
-				trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-booster/' . $style_component,
-				'ran-booster-styles' === $style_handle ? array_merge( $style_dependencies, array( 'ran-booster-wp-ui-static' ) ) : $style_dependencies,
-				$this->asset_version( $style_component_path )
-			);
+			$deps         = 'ran-booster-styles' === $style_handle ? array_merge( $style_dependencies, array( 'ran-booster-wp-ui-static' ) ) : $style_dependencies;
+			$this->register_style( $style_handle, 'assets/ran-booster/' . $style_component, $deps );
 			$style_dependencies = array( $style_handle );
 		}
-		$wp_ui_static_path = trailingslashit( $this->booster_path ?? '' ) . 'assets/lib/ran-booster-wp-ui-static.css';
-		wp_register_style(
-			'ran-booster-wp-ui-static',
-			trailingslashit( $this->booster_url ?? '' ) . 'assets/lib/ran-booster-wp-ui-static.css',
-			array( $this->design_tokens_handle() ),
-			$this->asset_version( $wp_ui_static_path )
-		);
+		$this->register_style( 'ran-booster-wp-ui-static', 'assets/lib/ran-booster-wp-ui-static.css', array( $this->design_tokens_handle() ) );
 		wp_enqueue_style( 'ran-booster-styles' );
 		wp_enqueue_style( 'wp-components' );
+
 		$provider_dialog = 'ran-booster' === $page_slug && $this->is_provider_admin_tab( $requested_tab );
 		// Settings, Troubleshooting and Transporter background hints use the shared Popover (#783).
 		$popover_screen = $is_transporter_page || 'ran-booster-settings' === $page_slug || ( 'ran-booster' === $page_slug && 'troubleshooting' === $requested_tab );
@@ -1363,100 +1040,39 @@ class Booster {
 			wp_enqueue_script( 'ran-booster-dialog' );
 		}
 		if ( $popover_screen ) {
-			$popover_script_path = trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster-popover.js';
-			wp_enqueue_script( 'ran-booster-popover', trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-booster-popover.js', array( 'wp-element' ), $this->asset_version( $popover_script_path ), true );
+			$this->register_script( 'ran-booster-popover', 'assets/ran-booster-popover.js', array( 'wp-element' ), enqueue: true );
 		}
 		if ( 'ran-booster-settings' === $page_slug ) {
-			wp_enqueue_script( 'ran-booster-settings', trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-booster-settings.js', array( 'wp-i18n', 'ran-booster-cards', 'ran-booster-announce' ), $this->asset_version( trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster-settings.js' ), true );
-			wp_set_script_translations( 'ran-booster-settings', 'ran-booster', trailingslashit( $this->booster_path ?? '' ) . 'languages' );
+			$this->register_script( 'ran-booster-settings', 'assets/ran-booster-settings.js', array( 'wp-i18n', 'ran-booster-cards', 'ran-booster-announce' ), translated: true, enqueue: true );
 		}
 
 		if ( 'ran-booster-extensions' === $page_slug ) {
 			// More Details opens its server-rendered section in the shared Dialog.
-			$extensions_script_path = trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster-extensions.js';
 			$this->register_announce_script();
 			$this->register_feedback_script();
-			wp_enqueue_script(
-				'ran-booster-extensions',
-				trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-booster-extensions.js',
-				array( 'ran-booster-dialog', 'ran-booster-announce', 'ran-booster-feedback' ),
-				$this->asset_version( $extensions_script_path ),
-				true
-			);
+			$this->register_script( 'ran-booster-extensions', 'assets/ran-booster-extensions.js', array( 'ran-booster-dialog', 'ran-booster-announce', 'ran-booster-feedback' ), enqueue: true );
 			return;
 		}
 
 		$this->register_announce_script();
-		$this->register_notice_script();
+		$this->register_script( 'ran-booster-notice', 'assets/ran-booster-notice.js' );
 		$this->register_rate_limit_script();
-		wp_register_script( 'ran-booster-js', trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-booster.js', array_merge( $script_dependencies, array( 'wp-i18n', 'ran-booster-rate-limit' ) ), $script_version, true );
-
-		wp_set_script_translations( 'ran-booster-js', 'ran-booster', trailingslashit( $this->booster_path ?? '' ) . 'languages' );
-		wp_register_script(
-			'ran-booster-secure-inputs',
-			trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-booster-secure-inputs.js',
-			array( 'ran-booster-js', 'wp-i18n' ),
-			$secure_inputs_script_version,
-			true
-		);
-
-		wp_set_script_translations( 'ran-booster-secure-inputs', 'ran-booster', trailingslashit( $this->booster_path ?? '' ) . 'languages' );
+		$this->register_script( 'ran-booster-js', 'assets/ran-booster.js', array_merge( $script_dependencies, array( 'wp-i18n', 'ran-booster-rate-limit' ) ), translated: true );
+		$this->register_script( 'ran-booster-secure-inputs', 'assets/ran-booster-secure-inputs.js', array( 'ran-booster-js', 'wp-i18n' ), translated: true );
 		$this->register_feedback_script();
-		wp_register_script(
-			'ran-booster-enhanced-mutations',
-			trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-booster-enhanced-mutations.js',
-			array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-feedback', 'ran-booster-notice', 'wp-i18n' ),
-			$enhanced_mutation_script_version,
-			true
-		);
-
-		wp_set_script_translations( 'ran-booster-enhanced-mutations', 'ran-booster', trailingslashit( $this->booster_path ?? '' ) . 'languages' );
-		wp_register_script(
-			'ran-booster-packages',
-			trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-booster-packages.js',
-			array( 'ran-booster-enhanced-mutations', 'ran-booster-notice', 'wp-i18n', 'ran-booster-cards' ),
-			$package_script_version,
-			true
-		);
-
-		wp_set_script_translations( 'ran-booster-packages', 'ran-booster', trailingslashit( $this->booster_path ?? '' ) . 'languages' );
-		wp_register_script(
-			'ran-booster-repository-picker',
-			trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-booster-repository-picker.js',
-			array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-notice', 'ran-booster-rate-limit', 'wp-i18n' ),
-			$repository_picker_script_version,
-			true
-		);
-
-		wp_set_script_translations( 'ran-booster-repository-picker', 'ran-booster', trailingslashit( $this->booster_path ?? '' ) . 'languages' );
+		$this->register_script( 'ran-booster-enhanced-mutations', 'assets/ran-booster-enhanced-mutations.js', array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-feedback', 'ran-booster-notice', 'wp-i18n' ), translated: true );
+		$this->register_script( 'ran-booster-packages', 'assets/ran-booster-packages.js', array( 'ran-booster-enhanced-mutations', 'ran-booster-notice', 'wp-i18n', 'ran-booster-cards' ), translated: true );
+		$this->register_script( 'ran-booster-repository-picker', 'assets/ran-booster-repository-picker.js', array( 'ran-booster-js', 'ran-booster-announce', 'ran-booster-notice', 'ran-booster-rate-limit', 'wp-i18n' ), translated: true );
 
 		if ( 'ran-booster' === $page_slug || $is_transporter_page || 'ran-booster-settings' === $page_slug ) {
-
-			$onboarding_path    = trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster-onboarding.css';
-			$onboarding_version = $this->asset_version( $onboarding_path );
-
-			wp_register_style( 'ran-booster-onboarding', trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-booster-onboarding.css', array( 'ran-booster-styles' ), $onboarding_version );
-			wp_enqueue_style( 'ran-booster-onboarding' );
+			$this->register_style( 'ran-booster-onboarding', 'assets/ran-booster-onboarding.css', array( 'ran-booster-styles' ), enqueue: true );
 
 			if ( 'documentation' === $requested_tab ) {
-
-				$documentation_path    = trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster-documentation.css';
-				$documentation_version = $this->asset_version( $documentation_path );
-
-				wp_register_style( 'ran-booster-documentation', trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-booster-documentation.css', array( 'ran-booster-styles' ), $documentation_version );
-				wp_enqueue_style( 'ran-booster-documentation' );
+				$this->register_style( 'ran-booster-documentation', 'assets/ran-booster-documentation.css', array( 'ran-booster-styles' ), enqueue: true );
 			}
 
 			if ( 'portability' === $requested_tab ) {
-				wp_register_script(
-					'ran-booster-portability',
-					trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-booster-portability.js',
-					array( 'ran-booster-secure-inputs', 'ran-booster-enhanced-mutations', 'ran-booster-notice', 'wp-i18n' ),
-					$portability_script_version,
-					true
-				);
-
-				wp_set_script_translations( 'ran-booster-portability', 'ran-booster', trailingslashit( $this->booster_path ?? '' ) . 'languages' );
+				$this->register_script( 'ran-booster-portability', 'assets/ran-booster-portability.js', array( 'ran-booster-secure-inputs', 'ran-booster-enhanced-mutations', 'ran-booster-notice', 'wp-i18n' ), translated: true );
 				wp_localize_script(
 					'ran-booster-portability',
 					'ranBoosterPortability',
@@ -1468,15 +1084,7 @@ class Booster {
 			}
 		}
 
-		if ( in_array(
-			$page_slug,
-			array(
-				'ran-booster',
-				'ran-booster-plugins-create',
-				'ran-booster-themes-create',
-			),
-			true
-		) ) {
+		if ( in_array( $page_slug, array( 'ran-booster', 'ran-booster-plugins-create', 'ran-booster-themes-create' ), true ) ) {
 			$this->load_notice_preference_script(
 				'ranBoosterDevelopmentSafetyNotice',
 				\RAN\Admin\DevelopmentSafetyNoticeController::AJAX_ACTION,
@@ -1571,21 +1179,8 @@ class Booster {
 		$tokens = $this->design_tokens_handle();
 		wp_enqueue_style( $tokens );
 		// The global notices are static Notices drawn with the public Notice's own CSS.
-		$static_path = 'assets/lib/ran-booster-wp-ui-static.css';
-		wp_register_style(
-			'ran-booster-wp-ui-static',
-			trailingslashit( $this->booster_url ?? '' ) . $static_path,
-			array(),
-			$this->asset_version( trailingslashit( $this->booster_path ?? '' ) . $static_path )
-		);
-		$path = 'assets/ran-booster/25-admin-primitives.css';
-		wp_register_style(
-			'ran-booster-25-admin-primitives',
-			trailingslashit( $this->booster_url ?? '' ) . $path,
-			array( $tokens, 'ran-booster-wp-ui-static' ),
-			$this->asset_version( trailingslashit( $this->booster_path ?? '' ) . $path )
-		);
-		wp_enqueue_style( 'ran-booster-25-admin-primitives' );
+		$this->register_style( 'ran-booster-wp-ui-static', 'assets/lib/ran-booster-wp-ui-static.css' );
+		$this->register_style( 'ran-booster-25-admin-primitives', 'assets/ran-booster/25-admin-primitives.css', array( $tokens, 'ran-booster-wp-ui-static' ), enqueue: true );
 	}
 
 	/**
@@ -1597,14 +1192,8 @@ class Booster {
 		if ( wp_style_is( 'wp-theme', 'registered' ) ) {
 			return 'wp-theme';
 		}
-		$path = 'assets/lib/ran-booster-wpds-tokens.css';
 		if ( ! wp_style_is( 'ran-booster-wpds-tokens', 'registered' ) ) {
-			wp_register_style(
-				'ran-booster-wpds-tokens',
-				trailingslashit( $this->booster_url ?? '' ) . $path,
-				array(),
-				$this->asset_version( trailingslashit( $this->booster_path ?? '' ) . $path )
-			);
+			$this->register_style( 'ran-booster-wpds-tokens', 'assets/lib/ran-booster-wpds-tokens.css' );
 		}
 
 		return 'ran-booster-wpds-tokens';
@@ -1623,21 +1212,15 @@ class Booster {
 			wp_enqueue_script( 'react-jsx-runtime' );
 			wp_enqueue_script( 'wp-i18n' );
 			wp_enqueue_script( 'wp-a11y' );
-			$ui_url = trailingslashit( $this->booster_url ?? '' ) . 'assets/lib/';
+			$ui_url = $this->asset_url( 'assets/lib/' );
 			wp_enqueue_script_module( 'ran-booster-ui', $ui_url . $ui_manifest['foundation'], array(), null );
 			if ( $has_ui_overlay ) {
 				wp_enqueue_script_module( 'ran-booster-ui-overlay', $ui_url . $ui_manifest['overlay'], array( 'ran-booster-ui' ), null );
 			}
 		}
-		wp_enqueue_script(
-			'ran-booster-cards',
-			trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-booster-cards.js',
-			array( 'wp-element', 'react-jsx-runtime', 'wp-i18n', 'wp-a11y' ),
-			$this->asset_version( trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster-cards.js' ),
-			true
-		);
+		$this->register_script( 'ran-booster-cards', 'assets/ran-booster-cards.js', array( 'wp-element', 'react-jsx-runtime', 'wp-i18n', 'wp-a11y' ), enqueue: true );
 		if ( $has_ui_overlay ) {
-			$this->register_dialog_script();
+			$this->register_script( 'ran-booster-dialog', 'assets/ran-booster-dialog.js', array( 'wp-element' ) );
 		}
 	}
 
@@ -1740,48 +1323,24 @@ class Booster {
 
 	/** The one snackbar host, shared by the package screens and the Extensions result. */
 	private function register_feedback_script(): void {
-		$feedback_script_path = trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster-feedback.js';
-		wp_register_script(
-			'ran-booster-feedback',
-			trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-booster-feedback.js',
-			array( 'wp-a11y', 'wp-i18n', 'wp-element', 'wp-components' ),
-			$this->asset_version( $feedback_script_path ),
-			true
-		);
-		wp_set_script_translations( 'ran-booster-feedback', 'ran-booster', trailingslashit( $this->booster_path ?? '' ) . 'languages' );
+		$this->register_script( 'ran-booster-feedback', 'assets/ran-booster-feedback.js', array( 'wp-a11y', 'wp-i18n', 'wp-element', 'wp-components' ), translated: true );
 	}
 
 	/** Register the one announcement path for Booster status and error messages. */
 	private function register_announce_script(): void {
-		$path = trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster-announce.js';
-		wp_register_script( 'ran-booster-announce', trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-booster-announce.js', array( 'wp-a11y' ), $this->asset_version( $path ), true );
-	}
-
-	/** Register the helper that changes a static Notice's intent in place. */
-	private function register_notice_script(): void {
-		$path = trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster-notice.js';
-		wp_register_script( 'ran-booster-notice', trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-booster-notice.js', array(), $this->asset_version( $path ), true );
+		$this->register_script( 'ran-booster-announce', 'assets/ran-booster-announce.js', array( 'wp-a11y' ) );
 	}
 
 	/** Register the shared rate-limit sentence, which shows a provider's retry time on the visitor's clock. */
 	private function register_rate_limit_script(): void {
-		$path = trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster-rate-limit.js';
-		wp_register_script( 'ran-booster-rate-limit', trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-booster-rate-limit.js', array( 'wp-i18n' ), $this->asset_version( $path ), true );
-		wp_set_script_translations( 'ran-booster-rate-limit', 'ran-booster', trailingslashit( $this->booster_path ?? '' ) . 'languages' );
-	}
-
-	/** Register the shared Dialog helper; it stays inert until the overlay module publishes Dialog. */
-	private function register_dialog_script(): void {
-		$path = trailingslashit( $this->booster_path ?? '' ) . 'assets/ran-booster-dialog.js';
-		wp_register_script( 'ran-booster-dialog', trailingslashit( $this->booster_url ?? '' ) . 'assets/ran-booster-dialog.js', array( 'wp-element' ), $this->asset_version( $path ), true );
+		$this->register_script( 'ran-booster-rate-limit', 'assets/ran-booster-rate-limit.js', array( 'wp-i18n' ), translated: true );
 	}
 
 	private function load_notice_preference_script( string $object_name, string $action, string $nonce_action ): void {
 		// The dismissal script only loads beside a visible Booster notice, so
 		// its announcement helper loads only there too.
 		$this->register_announce_script();
-		$path = trailingslashit( $this->booster_path ?? '' ) . 'assets/notice-preference.js';
-		wp_register_script( 'ran-booster-notice-preference', trailingslashit( $this->booster_url ?? '' ) . 'assets/notice-preference.js', array( 'ran-booster-announce' ), $this->asset_version( $path ), true );
+		$this->register_script( 'ran-booster-notice-preference', 'assets/notice-preference.js', array( 'ran-booster-announce' ) );
 		wp_localize_script(
 			'ran-booster-notice-preference',
 			$object_name,
@@ -1805,15 +1364,53 @@ class Booster {
 			return;
 		}
 
-		$script_path = trailingslashit( $this->booster_path ?? '' ) . 'assets/native-update-error.js';
-		wp_enqueue_script(
-			'ran-booster-native-update-error',
-			trailingslashit( $this->booster_url ?? '' ) . 'assets/native-update-error.js',
-			array( 'jquery', 'updates', 'wp-i18n', 'wp-a11y' ),
-			$this->asset_version( $script_path ),
-			true
-		);
-		wp_set_script_translations( 'ran-booster-native-update-error', 'ran-booster', trailingslashit( $this->booster_path ?? '' ) . 'languages' );
+		$this->register_script( 'ran-booster-native-update-error', 'assets/native-update-error.js', array( 'jquery', 'updates', 'wp-i18n', 'wp-a11y' ), translated: true, enqueue: true );
+	}
+
+	/**
+	 * @param non-empty-string       $handle
+	 * @param non-empty-string       $relative
+	 * @param list<non-empty-string> $dependencies
+	 */
+	private function register_script( string $handle, string $relative, array $dependencies = array(), bool $translated = false, bool $enqueue = false ): void {
+		$source  = $this->asset_url( $relative );
+		$version = $this->asset_version( $this->asset_path( $relative ) );
+		if ( $enqueue ) {
+			wp_enqueue_script( $handle, $source, $dependencies, $version, true );
+		} else {
+			wp_register_script( $handle, $source, $dependencies, $version, true );
+		}
+		if ( $translated ) {
+			wp_set_script_translations( $handle, 'ran-booster', $this->asset_path( 'languages' ) );
+		}
+	}
+
+	/**
+	 * @param non-empty-string $handle
+	 * @param non-empty-string $relative
+	 * @param list<string>     $dependencies
+	 */
+	private function register_style( string $handle, string $relative, array $dependencies = array(), bool $enqueue = false ): void {
+		wp_register_style( $handle, $this->asset_url( $relative ), $dependencies, $this->asset_version( $this->asset_path( $relative ) ) );
+		if ( $enqueue ) {
+			wp_enqueue_style( $handle );
+		}
+	}
+
+	/**
+	 * @param non-empty-string $relative
+	 * @return non-empty-string
+	 */
+	private function asset_path( string $relative ): string {
+		return trailingslashit( $this->booster_path ?? '' ) . $relative;
+	}
+
+	/**
+	 * @param non-empty-string $relative
+	 * @return non-empty-string
+	 */
+	private function asset_url( string $relative ): string {
+		return trailingslashit( $this->booster_url ?? '' ) . $relative;
 	}
 
 	/** Preserve WordPress's false/null fallbacks while supplying string cache tokens. */

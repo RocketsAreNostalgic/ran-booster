@@ -87,7 +87,7 @@ final class TypeContractRegressionTest extends TestCase {
 	private function consumer_source(): string {
 		return <<<'PHP'
 <?php
-use RAN\Deployment\DeploymentAttemptRepository;
+use RAN\Deployment\DeploymentAttemptSqlSession;
 use RAN\Deployment\DeploymentAttempt;
 use RAN\Secrets\SecretsDocumentCodec;
 use RAN\Secrets\SecretsFile;
@@ -98,18 +98,18 @@ use RAN\Package;
 /** @return list<Closure|null> */
 function ran_private_contracts(): array {
     return [
-        Closure::bind(static function (DeploymentAttemptRepository $repository): int {
-            return $repository->transaction(static fn(): int => 1);
-        }, null, DeploymentAttemptRepository::class),
-        Closure::bind(static function (DeploymentAttemptRepository $repository, DeploymentAttempt $attempt): DeploymentAttempt {
-            return $repository->transaction(static fn(): DeploymentAttempt => $attempt);
-        }, null, DeploymentAttemptRepository::class),
-        Closure::bind(static function (DeploymentAttemptRepository $repository, DeploymentAttempt $attempt): DeploymentAttempt {
-            return $repository->transaction(static fn(): array => [$attempt])[0];
-        }, null, DeploymentAttemptRepository::class),
-        Closure::bind(static function (DeploymentAttemptRepository $repository, ?DeploymentAttempt $attempt): ?DeploymentAttempt {
-            return $repository->transaction(static fn(): ?DeploymentAttempt => $attempt);
-        }, null, DeploymentAttemptRepository::class),
+        Closure::bind(static function (DeploymentAttemptSqlSession $session): int {
+            return $session->transaction(static fn(): int => 1);
+        }, null, DeploymentAttemptSqlSession::class),
+        Closure::bind(static function (DeploymentAttemptSqlSession $session, DeploymentAttempt $attempt): DeploymentAttempt {
+            return $session->transaction(static fn(): DeploymentAttempt => $attempt);
+        }, null, DeploymentAttemptSqlSession::class),
+        Closure::bind(static function (DeploymentAttemptSqlSession $session, DeploymentAttempt $attempt): DeploymentAttempt {
+            return $session->transaction(static fn(): array => [$attempt])[0];
+        }, null, DeploymentAttemptSqlSession::class),
+        Closure::bind(static function (DeploymentAttemptSqlSession $session, ?DeploymentAttempt $attempt): ?DeploymentAttempt {
+            return $session->transaction(static fn(): ?DeploymentAttempt => $attempt);
+        }, null, DeploymentAttemptSqlSession::class),
         Closure::bind(static function (SecretsFile $secrets): string {
             return $secrets->mutate(static fn(array $document): array => [$document, 'saved']);
         }, null, SecretsFile::class),
@@ -166,9 +166,9 @@ function ran_presenter_contract(ProviderSettingsPresenter $settings, PackagePage
 /** @return list<Closure|null> */
 function ran_wrong_results(): array {
     return [
-        Closure::bind(static function (DeploymentAttemptRepository $repository): string {
-            return $repository->transaction(static fn(): int => 1); // expect: return.type
-        }, null, DeploymentAttemptRepository::class),
+        Closure::bind(static function (DeploymentAttemptSqlSession $session): string {
+            return $session->transaction(static fn(): int => 1); // expect: return.type
+        }, null, DeploymentAttemptSqlSession::class),
         Closure::bind(static function (SecretsFile $secrets): int {
             return $secrets->mutate(static fn(array $document): array => [$document, 'saved']); // expect: return.type
         }, null, SecretsFile::class),

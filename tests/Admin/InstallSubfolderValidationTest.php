@@ -20,7 +20,7 @@ use RAN\Admin\PackageAdminController;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\PackageRepositoryRequestResolver;
 use RAN\Dashboard;
-use RAN\Deployment\AdmittedBranchHostAdapter;
+use RAN\Deployment\BranchArchiveTransfer;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\PackageOperation;
@@ -709,7 +709,7 @@ final class InstallSubfolderValidationTest extends TestCase {
 					$subdirectory,
 					'update' === $operation->operation ? $operation->identifier : null
 				);
-				$outcomes     = ( new ReflectionClassConstant( AdmittedBranchHostAdapter::class, 'VALIDATOR_OUTCOMES' ) )->getValue();
+				$outcomes     = ( new ReflectionClassConstant( BranchArchiveTransfer::class, 'VALIDATOR_OUTCOMES' ) )->getValue();
 				$map          = is_array( $outcomes ) ? $outcomes : array();
 
 				try {

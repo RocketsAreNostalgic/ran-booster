@@ -8,7 +8,7 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
-use RAN\Booster;
+use RAN\Admin\ExtensionsController;
 use RAN\Internal\CoreContainer;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -29,6 +29,7 @@ final class ExtensionInstallRequestTest extends TestCase {
 		file_put_contents( $this->root . '/wp-admin/includes/plugin.php', '<?php' );
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated WordPress test root.
 		define( 'ABSPATH', $this->root . '/' );
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$_SERVER['REQUEST_METHOD'] = 'POST';
 		$_POST                     = array(
 			'extension_id' => 'unknown',
@@ -68,7 +69,7 @@ final class ExtensionInstallRequestTest extends TestCase {
 
 	private function activation_response(): string {
 		try {
-			( new Booster() )->activate_extension();
+			( new ExtensionsController( new CoreContainer() ) )->activate();
 			self::fail( 'Expected denial or redirect.' );
 		} catch ( RuntimeException $failure ) {
 			return $failure->getMessage();
@@ -175,7 +176,7 @@ final class ExtensionInstallRequestTest extends TestCase {
 	public function test_get_never_runs_nonce_or_install(): void {
 		$_SERVER['REQUEST_METHOD'] = 'GET';
 		try {
-			( new Booster() )->install_extension();
+			( new ExtensionsController( new CoreContainer() ) )->install();
 			self::fail( 'Expected denial.' ); } catch ( RuntimeException $failure ) {
 			self::assertStringStartsWith( 'denied:', $failure->getMessage() );
 			}
@@ -186,7 +187,7 @@ final class ExtensionInstallRequestTest extends TestCase {
 	public function test_both_capabilities_are_required_before_nonce(): void {
 		$GLOBALS['ran_booster_extension_request_capabilities']['install_plugins'] = false;
 		try {
-			( new Booster() )->install_extension();
+			( new ExtensionsController( new CoreContainer() ) )->install();
 			self::fail( 'Expected denial.' ); } catch ( RuntimeException $failure ) {
 			self::assertStringStartsWith( 'denied:', $failure->getMessage() );
 			}
@@ -197,7 +198,7 @@ final class ExtensionInstallRequestTest extends TestCase {
 	public function test_manage_options_is_required_before_nonce(): void {
 		$GLOBALS['ran_booster_extension_request_capabilities']['manage_options'] = false;
 		try {
-			( new Booster() )->install_extension();
+			( new ExtensionsController( new CoreContainer() ) )->install();
 			self::fail( 'Expected denial.' );
 		} catch ( RuntimeException $failure ) {
 			self::assertStringStartsWith( 'denied:', $failure->getMessage() );
@@ -209,7 +210,7 @@ final class ExtensionInstallRequestTest extends TestCase {
 	public function test_nonce_is_bound_to_the_requested_id(): void {
 		$_POST['_wpnonce'] = 'good:ran_booster_extension_install_other';
 		try {
-			( new Booster() )->install_extension();
+			( new ExtensionsController( new CoreContainer() ) )->install();
 			self::fail( 'Expected nonce failure.' ); } catch ( RuntimeException $failure ) {
 			self::assertSame( 'bad nonce', $failure->getMessage() );
 			}
@@ -225,7 +226,7 @@ final class ExtensionInstallRequestTest extends TestCase {
 		$container->bind( WordPressUpdaterLock::class, new WordPressUpdaterLock() );
 		$container->bind( WordPressCorePackageExecutor::class, new WordPressCorePackageExecutor() );
 		try {
-			( new Booster( $container ) )->install_extension();
+			( new ExtensionsController( $container ) )->install();
 			self::fail( 'Expected redirect.' );
 		} catch ( RuntimeException $failure ) {
 			self::assertStringStartsWith( 'redirect:http://example.test' . $expected_path . '?page=ran-booster-extensions&', $failure->getMessage() );

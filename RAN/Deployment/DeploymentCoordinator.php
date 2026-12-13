@@ -305,7 +305,7 @@ class DeploymentCoordinator {
 			}
 			foreach ( $unmatched as list( $event, $reason ) ) {
 				BoosterLogger::capture_webhook( $reason );
-				$this->attempts->record_unmatched_push( $provider, $event->repository, $event->provider_repository_id, $reason );
+				$this->attempts->activity_journal()->record_unmatched_push( $provider, $event->repository, $event->provider_repository_id, $reason );
 			}
 			return $this->admission( 'accepted', substr( hash( 'sha256', $provider . "\0" . $delivery_id ), 0, 32 ), 0, 'not_required' );
 		}
@@ -323,7 +323,7 @@ class DeploymentCoordinator {
 
 	/** Best effort: records a refused delivery whose cause the operator can fix. */
 	public function record_rejected_delivery( string $provider, string $reason ): void {
-		$this->attempts->record_rejected_delivery( $provider, $reason );
+		$this->attempts->activity_journal()->record_rejected_delivery( $provider, $reason );
 	}
 
 	/** Execute one queued row claimed by the real WordPress cron worker. */

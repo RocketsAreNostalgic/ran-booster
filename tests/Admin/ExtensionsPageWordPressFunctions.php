@@ -40,26 +40,6 @@ if ( ! function_exists( __NAMESPACE__ . '\\add_filter' ) ) {
 	}
 }
 
-/**
- * @return array<string, array<string, string>>
- */
-function get_plugins(): array {
-	$failure = $GLOBALS['ran_booster_extensions_plugins_failure'] ?? null;
-	if ( $failure instanceof \Throwable ) {
-		throw $failure;
-	}
-
-	return $GLOBALS['ran_booster_extensions_plugins'] ?? array();
-}
-
-function is_plugin_active( string $plugin ): bool {
-	return in_array( $plugin, $GLOBALS['ran_booster_extensions_active_plugins'] ?? array(), true );
-}
-
-function is_plugin_active_for_network( string $plugin ): bool {
-	return in_array( $plugin, $GLOBALS['ran_booster_extensions_network_active_plugins'] ?? array(), true );
-}
-
 if ( ! function_exists( __NAMESPACE__ . '\\trailingslashit' ) ) {
 	function trailingslashit( string $value ): string {
 		return rtrim( $value, '/\\' ) . '/';

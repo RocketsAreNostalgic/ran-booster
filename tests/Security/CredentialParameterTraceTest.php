@@ -6,6 +6,7 @@ namespace RAN\Tests\Security;
 
 use PHPUnit\Framework\TestCase;
 use RAN\Deployment\AdmittedBranchHostAdapter;
+use RAN\Deployment\BranchArchiveTransfer;
 use RAN\RepositoryProvider\AuthenticatedPreparedArchive;
 use ReflectionClass;
 use SensitiveParameter;
@@ -32,7 +33,7 @@ final class CredentialParameterTraceTest extends TestCase {
 	public function test_every_credential_carrying_parameter_is_marked_sensitive(): void {
 		$checked  = array();
 		$unmarked = array();
-		foreach ( array( AuthenticatedPreparedArchive::class, AdmittedBranchHostAdapter::class ) as $class ) {
+		foreach ( array( AuthenticatedPreparedArchive::class, AdmittedBranchHostAdapter::class, BranchArchiveTransfer::class ) as $class ) {
 			$reflection = new ReflectionClass( $class );
 			foreach ( $reflection->getMethods() as $method ) {
 				foreach ( $method->getParameters() as $parameter ) {

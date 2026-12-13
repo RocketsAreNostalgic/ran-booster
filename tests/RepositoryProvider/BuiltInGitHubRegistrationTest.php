@@ -13,6 +13,7 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\AbstractPackage;
+use RAN\Activity\ActivityStore;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
@@ -32,6 +33,7 @@ use RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader;
 use RAN\ManagedRepository;
 use RAN\PackageArtifactLimit;
 use RAN\PackageSource;
+use RAN\Plugin;
 use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
 use RAN\RepositoryProvider\Admin\ProviderNavigationPlacement;
 use RAN\RepositoryProvider\RepositoryBrowser;
@@ -59,10 +61,18 @@ use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Activity\InMemoryActivityConnection;
 use RAN\Tests\Admin\ReleaseManagement\Support\PackageProjection;
 use RAN\Tests\RepositoryProvider\Support\EmptyAuthenticatedWebhookDeliveryEvidenceReader;
 use RAN\Tests\RepositoryProvider\Support\RepositoryResolverSecretsStub;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
+use RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact;
+use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
+use RAN\WPReleaseUpdater\V1\Contract\ReleaseAdapter;
+use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService;
+use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
+use RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater;
+use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\ManagedReleaseStore;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -1083,6 +1093,349 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		self::assertStringContainsString( 'The release ZIP has no published digest.', $html );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_bundled_git_hub_managed_check_multi_rejection_persists_and_renders_without_extra_http(): void {
+		$plugin_dir = sys_get_temp_dir() . '/ran-managed-e2e-' . bin2hex( random_bytes( 6 ) );
+		try {
+			[ , $registrar, $facade, $connection ] = $this->real_github_managed_world( $plugin_dir );
+
+			$observed_rejections = null;
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Observe the real pinned wp-release-updater 3-arg completion hook.
+			add_action(
+				'ran_wp_release_updater_check_completed_v1',
+				static function ( array $event, mixed $rate_limited = false, mixed $rejections = array() ) use ( &$observed_rejections ): void {
+					unset( $event, $rate_limited );
+					$observed_rejections = $rejections;
+				},
+				2,
+				3
+			);
+
+			$repo_json    = '{"id":123456,"full_name":"owner/example","private":false,"default_branch":"main"}';
+			$release_json = '{"id":42,"tag_name":"v1.2.3","html_url":"https://github.com/owner/example/releases/tag/v1.2.3","draft":false,"prerelease":false,"published_at":"2026-12-10T00:00:00Z","immutable":true,"assets":[{"id":55,"name":"example.zip","state":"uploaded","size":60000000,"digest":null,"url":"https://api.github.com/repos/owner/example/releases/assets/55","browser_download_url":"https://github.com/owner/example/releases/download/v1.2.3/example.zip"}]}';
+
+			$GLOBALS['ran_booster_test_safe_http_responses'] = array(
+				array(
+					'response' => array( 'code' => 200 ),
+					'headers'  => array(),
+					'body'     => '[' . $release_json . ']',
+				),
+				array(
+					'response' => array( 'code' => 200 ),
+					'headers'  => array(),
+					'body'     => $repo_json,
+				),
+				array(
+					'response' => array( 'code' => 200 ),
+					'headers'  => array(),
+					'body'     => $release_json,
+				),
+			);
+
+			// 1. Execute a real managed update check through the actual pinned NativePackageUpdater (v1.0.0-beta.30) + real GitHubReleaseService.
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise the real pinned wp-release-updater scoped refresh hook.
+			$report = apply_filters( 'ran_wp_release_updater_refresh_target_v1', null, 'plugin', 'example/example.php' );
+			self::assertIsArray( $report );
+			self::assertSame( 'rejected', $report['status'] ?? null );
+			self::assertSame( 'candidate_rejected', $report['reason'] ?? null );
+			self::assertSame( array( 'asset_too_large', 'digest_missing' ), $observed_rejections );
+			self::assertSame( array(), $GLOBALS['ran_booster_test_safe_http_responses'] );
+
+			$http_calls_after_check = count( $GLOBALS['ran_booster_test_safe_http_requests'] );
+			self::assertSame( 3, $http_calls_after_check );
+
+			// 2. Verify real 3-arg firing persisted mapped multi-rejections to ActivityStore and reads back via ManagedReleaseTargetRegistrar::last_check().
+			self::assertCount( 1, $connection->rows );
+			self::assertSame( 'rejected', $connection->rows[0]['status'] );
+			$stored_facts = json_decode( (string) $connection->rows[0]['facts'], true );
+			self::assertIsArray( $stored_facts );
+			self::assertSame( 'package_archive_too_large,digest_missing', $stored_facts['rejections'] ?? null );
+
+			$last_check = $registrar->last_check( 'plugin', 'example/example.php' );
+			self::assertIsArray( $last_check );
+			self::assertSame( 'rejected', $last_check['status'] );
+			self::assertSame( 'candidate_rejected', $last_check['reason'] );
+			self::assertSame( array( 'package_archive_too_large', 'digest_missing' ), $last_check['rejections'] ?? null );
+
+			// 3. Fresh package-page projection and ReleaseManagementDisplay render must make ZERO additional provider/HTTP calls.
+			$status    = $facade->status( 'plugin', 'example/example.php' );
+			$readiness = PackageStatusProjection::release_readiness(
+				'package_page',
+				'plugin',
+				$status->eligibility(),
+				$status,
+				$last_check,
+				DeploymentPolicy::MANUAL
+			);
+			self::assertFalse( $readiness['is_ready'] );
+			self::assertSame( '3 of 8 ready', $readiness['badge_label'] );
+			self::assertSame( 'single_zip', $readiness['gates'][3]['key'] );
+			self::assertSame( 'is-error', $readiness['gates'][3]['state'] );
+			self::assertSame( 'The latest release does not have one valid package ZIP asset.', $readiness['gates'][3]['message'] );
+			self::assertSame( 'zip_folder', $readiness['gates'][4]['key'] );
+			self::assertSame( 'is-pending', $readiness['gates'][4]['state'] );
+			self::assertFalse( $readiness['gates'][4]['passed'] );
+
+			$projection = new PackageProjection( 'release_asset', 'plugin', 3, '', 'main' );
+			$display    = new ReleaseManagementDisplay();
+			ob_start();
+			$display->render_settings(
+				$projection,
+				$status,
+				$projection->settings_url(),
+				'stable',
+				last_check: $last_check
+			);
+			$html = (string) ob_get_clean();
+
+			self::assertStringContainsString( '3 of 8 ready', $html );
+			self::assertStringContainsString( 'class="ran-booster-readiness-item is-error" data-ran-booster-readiness-gate="single_zip"', $html );
+			self::assertStringContainsString( 'The latest release does not have one valid package ZIP asset.', $html );
+			self::assertStringContainsString( 'class="ran-booster-readiness-item is-pending" data-ran-booster-readiness-gate="zip_folder"', $html );
+			self::assertCount( $http_calls_after_check, $GLOBALS['ran_booster_test_safe_http_requests'] );
+		} finally {
+			$this->remove_temp_tree( $plugin_dir );
+		}
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_bundled_git_hub_managed_check_header_multi_rejection_renders_all_gates_without_marking_zip_folder_passed(): void {
+		$plugin_dir = sys_get_temp_dir() . '/ran-managed-headers-e2e-' . bin2hex( random_bytes( 6 ) );
+		try {
+			[ , $registrar, $facade, $connection ] = $this->real_github_managed_world( $plugin_dir );
+
+			// 1. Exercise real GitHubReleaseService::inspect_prospective() on a multi-failing ZIP to capture the exact live ReleaseFailure with all 4 header rejection codes.
+			$bad_zip      = $this->zip_bytes(
+				'wrong/wrong.php',
+				"<?php\n/*\n * Plugin Name: Wrong Folder Plugin\n * Version: 9.9.9\n * Update URI: https://github.com/other/example\n * Requires at least: 99.0\n * Requires PHP: 99.0\n */\n"
+			);
+			$bad_sha      = hash( 'sha256', $bad_zip );
+			$repo_json    = '{"id":123456,"full_name":"owner/example","private":false,"default_branch":"main"}';
+			$release_json = sprintf(
+				'{"id":42,"tag_name":"v1.2.3","html_url":"https://github.com/owner/example/releases/tag/v1.2.3","draft":false,"prerelease":false,"published_at":"2026-12-10T00:00:00Z","immutable":true,"assets":[{"id":55,"name":"wrong.zip","state":"uploaded","size":%d,"digest":"sha256:%s","url":"https://api.github.com/repos/owner/example/releases/assets/55","browser_download_url":"https://github.com/owner/example/releases/download/v1.2.3/wrong.zip"}]}',
+				strlen( $bad_zip ),
+				$bad_sha
+			);
+			$GLOBALS['ran_booster_test_safe_http_responses'] = array(
+				array(
+					'response' => array( 'code' => 200 ),
+					'headers'  => array(),
+					'body'     => $repo_json,
+				),
+				array(
+					'response' => array( 'code' => 200 ),
+					'headers'  => array(),
+					'body'     => $release_json,
+				),
+				array(
+					'response' => array( 'code' => 200 ),
+					'headers'  => array(),
+					'body'     => str_repeat( 'b', 40 ),
+				),
+				array(
+					'response'     => array( 'code' => 200 ),
+					'headers'      => array(),
+					'body'         => '',
+					'stream_bytes' => $bad_zip,
+				),
+			);
+
+			$service      = new GitHubReleaseService(
+				array(
+					'canonical_repository_locator' => 'owner/example',
+					'canonical_update_uri'         => 'https://github.com/owner/example',
+					'maximum_artifact_bytes'       => 52_428_800,
+					'php_runtime_version'          => PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . '.' . PHP_RELEASE_VERSION,
+					'release_channel'              => 'stable',
+					'stable_repository_identity'   => '123456',
+					'target_type'                  => 'plugin',
+					'wordpress_runtime_version'    => '6.8.0',
+				)
+			);
+			$live_failure = null;
+			try {
+				$service->inspect_prospective( '42', 'v1.2.3' );
+				self::fail( 'inspect_prospective must reject all four header/compatibility failures together.' );
+			} catch ( ReleaseFailure $caught ) {
+				$live_failure = $caught;
+			}
+			self::assertInstanceOf( ReleaseFailure::class, $live_failure );
+			self::assertSame(
+				array(
+					'header_update_uri_mismatch',
+					'header_version_mismatch',
+					'header_requires_php_unmet',
+					'header_requires_wp_unmet',
+				),
+				array_column( $live_failure->rejections, 'reason' )
+			);
+
+			// 2. Drive the actual pinned NativePackageUpdater (v1.0.0-beta.30) through a managed check emitting that exact live ReleaseFailure via 3-arg ran_wp_release_updater_check_completed_v1.
+			$adapter = new class( $live_failure ) implements ReleaseAdapter {
+				public int $calls = 0;
+
+				public function __construct( private ReleaseFailure $failure ) {}
+
+				/** @return array<string, mixed> */
+				public function list_releases( array $conditional = array() ): array {
+					unset( $conditional );
+					++$this->calls;
+
+					return array(
+						'candidates'       => array(
+							array(
+								'release_identity' => '42',
+								'tag'              => 'v1.2.3',
+								'version'          => '1.2.3',
+							),
+						),
+						'not_modified'     => false,
+						'search_exhausted' => false,
+					);
+				}
+
+				public function inspect( string $release_identity, ?string $expected_tag = null ): IdentityDescriptor {
+					unset( $release_identity, $expected_tag );
+					++$this->calls;
+					throw $this->failure;
+				}
+
+				public function acquire( IdentityDescriptor $descriptor ): TemporaryArtifact {
+					unset( $descriptor );
+					throw new \LogicException( 'Acquire must not run for a rejected candidate.' );
+				}
+			};
+
+			$php_runtime = PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . '.' . PHP_RELEASE_VERSION;
+			$updater     = NativePackageUpdater::from_configuration(
+				array(
+					'installed_directory'        => $plugin_dir . '/example',
+					'headers'                    => array(
+						'Author'      => '',
+						'Description' => '',
+						'Name'        => 'Example Plugin',
+						'PluginURI'   => '',
+						'RequiresPHP' => '',
+						'RequiresWP'  => '',
+						'UpdateURI'   => 'https://github.com/owner/example',
+						'Version'     => '1.0.0',
+					),
+					'installed_package_identity' => 'example/example.php',
+					'policy'                     => 'manual',
+					'target_type'                => 'plugin',
+					'update_uri'                 => 'https://github.com/owner/example',
+				),
+				array(
+					'canonical_repository_locator' => 'owner/example',
+					'canonical_update_uri'         => 'https://github.com/owner/example',
+					'installed_package_identity'   => 'example/example.php',
+					'maximum_artifact_bytes'       => 52_428_800,
+					'network_id'                   => 1,
+					'php_runtime_version'          => $php_runtime,
+					'provider_code'                => 'github',
+					'release_channel'              => 'stable',
+					'stable_repository_identity'   => '123456',
+					'target_type'                  => 'plugin',
+					'theme_template'               => '',
+					'update_policy'                => 'manual',
+					'wordpress_runtime_version'    => '6.8.0',
+				),
+				$adapter,
+				$GLOBALS['wpdb'],
+				array(
+					'archive_root'               => 'example',
+					'configuration_update_uri'   => 'https://github.com/owner/example',
+					'header_file'                => 'example.php',
+					'installed_package_identity' => 'example/example.php',
+					'maximum_artifact_bytes'     => 52_428_800,
+					'metadata_name'              => 'Example Plugin',
+					'offer_update_uri'           => 'https://github.com/owner/example',
+					'php_runtime_version'        => $php_runtime,
+					'provider_code'              => 'github',
+					'repository_identity'        => '123456',
+					'repository_locator'         => 'owner/example',
+					'staged_package_update_uri'  => 'https://github.com/owner/example',
+					'target_type'                => 'plugin',
+					'theme_template'             => '',
+					'wordpress_runtime_version'  => '6.8.0',
+				)
+			);
+			self::assertInstanceOf( NativePackageUpdater::class, $updater );
+
+			$report = $updater->filter_refresh_target( null, 'plugin', 'example/example.php' );
+			self::assertIsArray( $report );
+			self::assertSame( 'rejected', $report['status'] ?? null );
+			self::assertSame( 'candidate_rejected', $report['reason'] ?? null );
+
+			$http_calls_after_check    = count( $GLOBALS['ran_booster_test_safe_http_requests'] );
+			$adapter_calls_after_check = $adapter->calls;
+			self::assertSame( 4, $http_calls_after_check );
+			self::assertSame( 2, $adapter_calls_after_check );
+
+			$expected_rejections = array(
+				'package_update_uri_invalid',
+				'release_version_mismatch',
+				'archive_php_requirement_incompatible',
+				'archive_wordpress_requirement_incompatible',
+			);
+
+			self::assertCount( 1, $connection->rows );
+			$last_check = $registrar->last_check( 'plugin', 'example/example.php' );
+			self::assertIsArray( $last_check );
+			self::assertSame( 'rejected', $last_check['status'] );
+			self::assertSame( 'candidate_rejected', $last_check['reason'] );
+			self::assertSame( $expected_rejections, $last_check['rejections'] ?? null );
+
+			// 3. Fresh package-page render from stored last_check makes ZERO additional provider/HTTP calls, displays all Group 6 failures together, and never marks Gate 5 (zip_folder) passed.
+			$status    = $facade->status( 'plugin', 'example/example.php' );
+			$readiness = PackageStatusProjection::release_readiness(
+				'package_page',
+				'plugin',
+				$status->eligibility(),
+				$status,
+				$last_check,
+				DeploymentPolicy::MANUAL
+			);
+			self::assertFalse( $readiness['is_ready'] );
+			self::assertSame( '4 of 8 ready', $readiness['badge_label'] );
+			self::assertSame( 'zip_folder', $readiness['gates'][4]['key'] );
+			self::assertSame( 'is-pending', $readiness['gates'][4]['state'] );
+			self::assertFalse( $readiness['gates'][4]['passed'] );
+			self::assertSame( 'update_uri_header', $readiness['gates'][5]['key'] );
+			self::assertSame( 'is-error', $readiness['gates'][5]['state'] );
+			self::assertSame( 'version_header', $readiness['gates'][6]['key'] );
+			self::assertSame( 'is-error', $readiness['gates'][6]['state'] );
+			self::assertSame( 'site_compatibility', $readiness['gates'][7]['key'] );
+			self::assertSame( 'is-error', $readiness['gates'][7]['state'] );
+			self::assertSame( 'The release ZIP requires a different WordPress and PHP version.', $readiness['gates'][7]['message'] );
+
+			$projection = new PackageProjection( 'release_asset', 'plugin', 3, '', 'main' );
+			$display    = new ReleaseManagementDisplay();
+			ob_start();
+			$display->render_settings(
+				$projection,
+				$status,
+				$projection->settings_url(),
+				'stable',
+				last_check: $last_check
+			);
+			$html = (string) ob_get_clean();
+
+			self::assertStringContainsString( '4 of 8 ready', $html );
+			self::assertStringContainsString( 'class="ran-booster-readiness-item is-pending" data-ran-booster-readiness-gate="zip_folder"', $html );
+			self::assertStringContainsString( 'class="ran-booster-readiness-item is-error" data-ran-booster-readiness-gate="update_uri_header"', $html );
+			self::assertStringContainsString( 'class="ran-booster-readiness-item is-error" data-ran-booster-readiness-gate="version_header"', $html );
+			self::assertStringContainsString( 'class="ran-booster-readiness-item is-error" data-ran-booster-readiness-gate="site_compatibility"', $html );
+			self::assertStringContainsString( 'The release ZIP requires a different WordPress and PHP version.', $html );
+			self::assertCount( $http_calls_after_check, $GLOBALS['ran_booster_test_safe_http_requests'] );
+			self::assertSame( $adapter_calls_after_check, $adapter->calls );
+		} finally {
+			$this->remove_temp_tree( $plugin_dir );
+		}
+	}
+
 	/** @return array{0: GitHubProvider, 1: NativeReleaseTrackingFacade} */
 	private function real_github_switch_world(): array {
 		if ( ! defined( 'RAN_BOOSTER_GITHUB_REAL_BROKER_TEST' ) ) {
@@ -1214,6 +1567,158 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		);
 
 		return array( $provider, $facade );
+	}
+
+	/**
+	 * Wire a real release-managed plugin package, real wp-release-updater broker, real GitHubProvider,
+	 * real ActivityStore, and registered ManagedReleaseTargetRegistrar in an isolated process.
+	 *
+	 * @return array{0: GitHubProvider, 1: ManagedReleaseTargetRegistrar, 2: NativeReleaseTrackingFacade, 3: InMemoryActivityConnection}
+	 */
+	private function real_github_managed_world( string $plugin_dir ): array {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp plugin fixture directory.
+		mkdir( $plugin_dir . '/example', 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create isolated installed plugin header fixture.
+		file_put_contents(
+			$plugin_dir . '/example/example.php',
+			"<?php\n/*\n * Plugin Name: Example Plugin\n * Version: 1.0.0\n * Update URI: https://github.com/owner/example\n */\n"
+		);
+		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated process defines WordPress plugin root for the fixture.
+			define( 'WP_PLUGIN_DIR', $plugin_dir );
+		}
+		if ( ! defined( 'RAN_BOOSTER_GITHUB_REAL_BROKER_TEST' ) ) {
+			define( 'RAN_BOOSTER_GITHUB_REAL_BROKER_TEST', true );
+		}
+		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
+		require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Admin/ReleaseManagement/Support/ReleaseManagementWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
+		require __DIR__ . '/GitHubExternalExtensionWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated broker activation requires WordPress globals.
+		$GLOBALS['wp_version'] = '6.8.0';
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated hook registry requires WordPress globals.
+		$GLOBALS['wp_filter'] = array();
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated hook registry requires WordPress globals.
+		$GLOBALS['wp_actions'] = array();
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated hook registry requires WordPress globals.
+		$GLOBALS['wp_current_filter'] = array();
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated source guard requires the WordPress table prefix.
+		$GLOBALS['wpdb']                                 = new \RAN\Tests\RepositoryProvider\HostSelectionDatabase();
+		$GLOBALS['ran_booster_test_temp_files']          = array();
+		$GLOBALS['ran_booster_test_safe_http_requests']  = array();
+		$GLOBALS['ran_booster_test_safe_http_responses'] = array();
+		$GLOBALS['ran_booster_prospective_options']      = array();
+		$GLOBALS['ran_booster_activity_options']         = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+
+		$updater = require dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/bootstrap.php';
+		self::assertIsObject( $updater );
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise the WordPress core after_setup_theme hook that activates the release-updater broker.
+		do_action( 'after_setup_theme' );
+
+		$provider = GitHubProvider::create(
+			new RepositoryResolverSecretsStub(),
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
+			$updater,
+			static fn (): int => 52_428_800
+		);
+		self::assertInstanceOf( GitHubProvider::class, $provider );
+
+		$package = new class() extends Plugin {
+			public function __construct() {
+				$this->file       = 'example/example.php';
+				$this->version    = '1.0.0';
+				$this->repository = new ManagedRepository( 'gh', 'owner/example', '123456', 'main' );
+				$this->set_source( PackageSource::RELEASE_ASSET, 3 );
+				$this->set_deployment_policy( DeploymentPolicy::MANUAL );
+				$this->set_adoption_token( 'gh:123456:11111111-1111-4111-8111-111111111111' );
+			}
+		};
+
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( array( $package ) );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+		$plugins->method( 'installed_plugin_from_file' )->willReturn( $package );
+		$themes = $this->createStub( ThemeRepository::class );
+		$themes->method( 'all_deployment_themes' )->willReturn( array() );
+
+		$configuration = new ManagedReleaseConfiguration( 'example', 'example.php', 'stable' );
+		$store         = new class( $configuration ) extends ManagedReleaseStore {
+			public function __construct( private ManagedReleaseConfiguration $config ) {
+			}
+
+			public function configuration( string $type, string $identifier ): ?ManagedReleaseConfiguration {
+				return 'plugin' === $type && 'example/example.php' === $identifier ? $this->config : null;
+			}
+		};
+
+		$lock     = $this->createStub( WordPressUpdaterLock::class );
+		$registry = new ProviderRegistry( array( $provider ) );
+		$registry->seal();
+		$source_guard_db = new class() {
+			public string $last_error = '';
+
+			public function prepare( string $query, mixed ...$arguments ): string {
+				unset( $arguments );
+				return $query;
+			}
+
+			/** @return list<object> */
+			public function get_results( string $query ): array {
+				unset( $query );
+				return array();
+			}
+		};
+		$guard           = new RepositorySourceGuard( $source_guard_db, $this->createStub( Database::class ) );
+		$connection      = new InMemoryActivityConnection();
+		$activity        = new ActivityStore( $connection );
+		$registrar       = new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $registry, $guard, activity: $activity );
+		$registrar->register();
+		self::assertTrue( true === $registrar->status( 'plugin', 'example/example.php' )?->active );
+
+		$facade = new NativeReleaseTrackingFacade(
+			$plugins,
+			$themes,
+			$store,
+			$registrar,
+			$lock,
+			$registry,
+			can_manage: static fn (): bool => true,
+			verify_nonce: static fn ( string $nonce, string $action ): bool => hash_equals( 'nonce-for-' . $action, $nonce ),
+			metadata_eligible: static fn (): bool => true,
+			source_guard: $guard
+		);
+
+		return array( $provider, $registrar, $facade, $connection );
+	}
+
+	private function remove_temp_tree( string $directory ): void {
+		if ( ! is_dir( $directory ) ) {
+			return;
+		}
+		$items = scandir( $directory );
+		if ( is_array( $items ) ) {
+			foreach ( $items as $item ) {
+				if ( '.' === $item || '..' === $item ) {
+					continue;
+				}
+				$path = $directory . '/' . $item;
+				if ( is_dir( $path ) ) {
+					$this->remove_temp_tree( $path );
+				} else {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up test-owned temp fixture file.
+					unlink( $path );
+				}
+			}
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up test-owned temp fixture directory.
+		rmdir( $directory );
 	}
 
 	private function zip_bytes( string $entry_path, string $contents ): string {

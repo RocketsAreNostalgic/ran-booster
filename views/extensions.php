@@ -63,9 +63,18 @@ foreach ( $extensions as $candidate ) {
 				$unconfirmed = in_array( $result, array( 'installed', 'activated' ), true );
 				$intent      = $unconfirmed ? 'info' : 'warning';
 				$message     = $unconfirmed ? __( 'Check the current extension status in Plugins.', 'ran-booster' ) : $result_messages[ $result ];
-				?>
-			<div data-feedback-key="extension_result" class="notice inline notice-<?php echo esc_attr( $intent ); ?> ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $intent ); ?>" role="status" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $intent ); ?>"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $message ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( $intent ); ?></div>
-			<?php } ?>
+				\RAN\Admin\Component\AdminNotice::print_text(
+					$intent,
+					$message,
+					array(
+						'attributes' => array(
+							'data-feedback-key' => 'extension_result',
+							'role'              => 'status',
+						),
+					)
+				);
+			}
+			?>
 		<?php endif; ?>
 		<div id="the-list" class="plugin-group ran-booster-extensions__grid">
 		<?php foreach ( $extensions as $extension ) : ?>
@@ -106,7 +115,7 @@ foreach ( $extensions as $candidate ) {
 									<form method="post" class="ran-booster-extension-action" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 										<input type="hidden" name="action" value="ran_booster_extension_activate">
 										<input type="hidden" name="extension_id" value="<?php echo esc_attr( $extension['id'] ); ?>">
-										<input type="hidden" name="_wpnonce" value="<?php echo esc_attr( wp_create_nonce( 'activate-plugin_' . $extension['plugin'] ) ); ?>">
+										<?php \RAN\Admin\Component\NonceField::print( 'activate-plugin_' . $extension['plugin'] ); ?>
 										<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-pending="<?php esc_attr_e( 'Activating…', 'ran-booster' ); ?>" aria-label="<?php echo esc_attr( sprintf( /* translators: %s: Extension name. */ _x( 'Activate %s', 'extension action', 'ran-booster' ), $extension['name'] ) ); ?>"><?php esc_html_e( 'Activate', 'ran-booster' ); ?></button>
 									</form>
 								<?php elseif ( $extension['installed'] ) : ?>
@@ -116,7 +125,7 @@ foreach ( $extensions as $candidate ) {
 									<form method="post" class="ran-booster-extension-action" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 										<input type="hidden" name="action" value="ran_booster_extension_install">
 										<input type="hidden" name="extension_id" value="<?php echo esc_attr( $extension['id'] ); ?>">
-										<input type="hidden" name="_wpnonce" value="<?php echo esc_attr( wp_create_nonce( 'ran_booster_extension_install_' . $extension['id'] ) ); ?>">
+										<?php \RAN\Admin\Component\NonceField::print( 'ran_booster_extension_install_' . $extension['id'] ); ?>
 										<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-pending="<?php esc_attr_e( 'Installing…', 'ran-booster' ); ?>" aria-label="<?php echo esc_attr( sprintf( /* translators: %s: Extension name. */ _x( 'Install %s', 'extension action', 'ran-booster' ), $extension['name'] ) ); ?>"><?php esc_html_e( 'Install', 'ran-booster' ); ?></button>
 									</form>
 								<?php elseif ( $extension['compatible'] && '' !== $manual_install_url ) : ?>

@@ -165,16 +165,6 @@ const coverage = {
 		);
 		assert.ok(declarationFor(mirrorBlock(), [fallback]));
 	},
-	// Static notices carry the static utility and never mount; a mounted
-	// notice is only the core-screen global notice.
-	notice: () => {
-		const unclassed = linesWithClass('notice').filter(
-			([, line]) =>
-				!line.includes('ran-wp-ui-box-sizing') &&
-				!line.includes("staticNotice = '.ran-wp-ui-notice'")
-		);
-		assert.deepEqual(unclassed, [], 'a static Notice lacks box-sizing');
-	},
 	// The Switch renders into an empty server mount; no server markup moves
 	// into it.
 	'form/primitives/switch': () => {

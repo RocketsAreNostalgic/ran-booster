@@ -401,7 +401,16 @@ class Booster {
 			?>
 			<div class="wrap ran-booster-admin">
 				<h1><?php esc_html_e( 'Booster Extensions', 'ran-booster' ); ?></h1>
-				<div class="notice notice-error ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'Extensions are temporarily unavailable. Reload the page or check the Booster installation.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+				<?php
+				\RAN\Admin\Component\AdminNotice::print_text(
+					'error',
+					__( 'Extensions are temporarily unavailable. Reload the page or check the Booster installation.', 'ran-booster' ),
+					array(
+						'inline' => false,
+						'global' => true,
+					)
+				);
+				?>
 			</div>
 			<?php
 		}
@@ -503,9 +512,13 @@ class Booster {
 				}
 				\RAN\Admin\BoosterNoticeScope::render(
 					static function (): void {
-						// The Extensions screen always loads the static Notice CSS; Plugins keeps the mounted markup.
-						$booster = \RAN\Admin\BoosterNoticeScope::is_booster_screen();
-						echo '<div class="' . esc_attr( 'notice notice-warning' . ( $booster ? ' inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning' : '' ) ) . '" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning" data-ran-booster-ui-notice-scope="global"><div' . ( $booster ? ' class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description"' : '' ) . ' data-ran-booster-ui-notice-content><p>' . esc_html__( 'Native extension updates are unavailable in this Booster build. Update Booster, or download the selected ZIP from More Details for manual replacement.', 'ran-booster' ) . '</p></div>' . ( $booster ? \RAN\Admin\Component\NoticeIcon::markup( 'warning' ) : '' ) . '</div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- NoticeIcon::markup() escapes its path data; every other value is escaped here.
+						$message = __( 'Native extension updates are unavailable in this Booster build. Update Booster, or download the selected ZIP from More Details for manual replacement.', 'ran-booster' );
+						// The Extensions screen loads static Notice CSS; Plugins uses a native WordPress admin notice.
+						if ( \RAN\Admin\BoosterNoticeScope::is_booster_screen() ) {
+							\RAN\Admin\Component\AdminNotice::print_text( 'warning', $message, array( 'global' => true ) );
+						} else {
+							wp_admin_notice( esc_html( $message ), array( 'type' => 'warning' ) );
+						}
 					}
 				);
 			}
@@ -1543,7 +1556,7 @@ class Booster {
 		}
 	}
 
-	/** Load only the existing Notice profile and runtime for an eligible owned host. */
+	/** Load only the static Notice stylesheets and design tokens for an eligible owned off-page notice. */
 	private function load_global_notice_assets(): void {
 		if ( ! $this->service( \RAN\Admin\CredentialExpiryNotice::class )->should_render()
 			&& ! $this->service( \RAN\Admin\DeploymentAdminPresenter::class )->should_render()
@@ -1573,7 +1586,6 @@ class Booster {
 			$this->asset_version( trailingslashit( $this->booster_path ?? '' ) . $path )
 		);
 		wp_enqueue_style( 'ran-booster-25-admin-primitives' );
-		$this->load_ui_assets( false );
 	}
 
 	/**

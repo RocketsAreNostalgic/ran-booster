@@ -106,7 +106,20 @@ $repository_placeholder = array() === $locator_examples
 	</header>
 
 	<div class="ran-booster-page-shell__body">
-		<div class="notice notice-error inline ran-booster-provider-task-error ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-provider-task-error tabindex="-1" hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'Booster could not load that Troubleshooting view. The current view is unchanged; choose the view again to retry.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+		<?php
+		\RAN\Admin\Component\AdminNotice::print_text(
+			'error',
+			__( 'Booster could not load that Troubleshooting view. The current view is unchanged; choose the view again to retry.', 'ran-booster' ),
+			array(
+				'classes'    => array( 'ran-booster-provider-task-error' ),
+				'attributes' => array(
+					'data-ran-booster-provider-task-error' => true,
+					'tabindex'                             => '-1',
+					'hidden'                               => true,
+				),
+			)
+		);
+		?>
 		<nav class="<?php echo esc_attr( \RAN\Admin\Component\SectionTabs::STRIP_CLASS ); ?> ran-booster-troubleshooting__tabs" aria-label="<?php echo esc_attr( __( 'Troubleshooting views', 'ran-booster' ) ); ?>" hx-boost="true" hx-target="#ran-booster-troubleshooting-diagnostics-region" hx-select="#ran-booster-troubleshooting-diagnostics-region" hx-swap="outerHTML transition:false show:none" hx-push-url="true" hx-history="false" hx-sync="#ran-booster-troubleshooting-diagnostics-region:replace">
 			<ul class="<?php echo esc_attr( \RAN\Admin\Component\SectionTabs::LIST_CLASS ); ?>">
 			<?php foreach ( $secondary_navigation as $secondary_item ) { ?>
@@ -150,7 +163,20 @@ $repository_placeholder = array() === $locator_examples
 	<form method="post" action="" class="ran-booster-troubleshooting__form" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-troubleshooting-diagnostics-error" hx-post="" hx-target="#ran-booster-troubleshooting-diagnostics-region" hx-swap="outerHTML transition:true show:none" hx-sync="#ran-booster-troubleshooting-diagnostics-region:drop">
 		<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-run-troubleshooting' ); ?>
 		<input type="hidden" name="ran_booster[action]" value="run-troubleshooting">
-		<div id="ran-booster-troubleshooting-diagnostics-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error tabindex="-1" hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+		<?php
+		\RAN\Admin\Component\AdminNotice::print(
+			'error',
+			'<p data-ran-booster-ui-notice-primary></p>',
+			array(
+				'id'         => 'ran-booster-troubleshooting-diagnostics-error',
+				'attributes' => array(
+					'data-ran-booster-admin-mutation-error' => true,
+					'tabindex' => '-1',
+					'hidden'   => true,
+				),
+			)
+		);
+		?>
 
 		<div class="ran-booster-troubleshooting__fields ran-booster-troubleshooting__provider-field">
 			<p>
@@ -213,7 +239,7 @@ $repository_placeholder = array() === $locator_examples
 			?>
 		<div class="ran-booster-card ran-booster-troubleshooting__results-card" data-ran-booster-card="troubleshooting"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
 			<?php if ( isset( $troubleshooting['retention_available'] ) && ! $troubleshooting['retention_available'] ) { ?>
-			<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'These results remain available below, but could not be retained for a later diagnostic report.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
+				<?php \RAN\Admin\Component\AdminNotice::print_text( 'warning', __( 'These results remain available below, but could not be retained for a later diagnostic report.', 'ran-booster' ) ); ?>
 			<?php } ?>
 			<div id="ran-booster-troubleshooting-results" class="ran-booster-troubleshooting__results" aria-live="polite">
 				<h3 class="ran-booster-section__title"><?php esc_html_e( 'Diagnostic results', 'ran-booster' ); ?></h3>
@@ -232,7 +258,7 @@ $repository_placeholder = array() === $locator_examples
 				</p>
 				<?php } ?>
 			<?php if ( ! empty( $troubleshooting['partial'] ) ) { ?>
-				<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $partial_messages[ $troubleshooting['partial_reason'] ?? '' ] ?? __( 'Diagnostics finished with partial results.', 'ran-booster' ) ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
+				<?php \RAN\Admin\Component\AdminNotice::print_text( 'warning', $partial_messages[ $troubleshooting['partial_reason'] ?? '' ] ?? __( 'Diagnostics finished with partial results.', 'ran-booster' ) ); ?>
 			<?php } ?>
 
 			<div class="ran-booster-collection">

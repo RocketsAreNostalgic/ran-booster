@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/AdminNoticeWordPressFunctions.php';
+
 
 $GLOBALS['ran_booster_bootstrap_actions']      = array();
 $GLOBALS['ran_booster_bootstrap_filters']      = array();

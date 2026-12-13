@@ -90,7 +90,21 @@ if ( 'active' === $capture_state && '' !== $capture_until ) {
 			<span class="ran-booster-debug-capture__deadline description"><?php echo $deadline_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Built from esc_html__() and PackageStatusProjection::site_time_html(). ?></span>
 		<?php } ?>
 	</div>
-	<div id="ran-booster-debug-capture-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error<?php echo null === $debug_capture_error ? ' hidden' : ' role="alert"'; ?> tabindex="-1" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><?php echo null === $debug_capture_error ? '' : esc_html( $debug_capture_error ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+	<?php
+	\RAN\Admin\Component\AdminNotice::print(
+		'error',
+		'<p data-ran-booster-ui-notice-primary>' . ( null === $debug_capture_error ? '' : esc_html( $debug_capture_error ) ) . '</p>',
+		array(
+			'id'         => 'ran-booster-debug-capture-error',
+			'attributes' => array(
+				'data-ran-booster-admin-mutation-error' => true,
+				'hidden'                                => null === $debug_capture_error,
+				'role'                                  => null === $debug_capture_error ? null : 'alert',
+				'tabindex'                              => '-1',
+			),
+		)
+	);
+	?>
 
 	<div class="ran-booster-debug-capture__panel ran-booster-panel">
 		<div class="ran-booster-debug-capture__body">
@@ -117,9 +131,9 @@ if ( 'active' === $capture_state && '' !== $capture_until ) {
 				</div>
 			</div>
 			<?php if ( 'malformed' === $capture_state ) { ?>
-				<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'The temporary capture file could not be read safely. Booster left it unchanged.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+				<?php \RAN\Admin\Component\AdminNotice::print_text( 'error', __( 'The temporary capture file could not be read safely. Booster left it unchanged.', 'ran-booster' ) ); ?>
 			<?php } elseif ( 'unavailable' === $capture_state ) { ?>
-				<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'Temporary logging capture is unavailable because Booster cannot safely use its capture file location.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+				<?php \RAN\Admin\Component\AdminNotice::print_text( 'error', __( 'Temporary logging capture is unavailable because Booster cannot safely use its capture file location.', 'ran-booster' ) ); ?>
 			<?php } ?>
 			<div data-ran-booster-ui-disclosure="troubleshooting-logging" data-ran-booster-ui-disclosure-density="compact">
 			<details data-ran-booster-ui-disclosure-fallback id="ran-booster-logging-details" data-ran-booster-logging-disclosure class="ran-booster-debug-capture__wordpress-help ran-booster-troubleshooting__disclosure ran-booster-disclosure">

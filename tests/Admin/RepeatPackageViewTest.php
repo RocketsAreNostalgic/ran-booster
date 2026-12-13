@@ -472,7 +472,7 @@ final class RepeatPackageViewTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_create_view_warns_under_updates_when_branch_installs_are_paused( PackagePagePresenter $package_view, bool $explicit_provider, bool $open_repository_picker ): void {
 		$package_provider_settings = $this->provider_settings( true );
-		$notice                    = '/id="ran-booster-package-operation-heading".*id="ran-booster-deployment-policy".*<\/p>\s*<\/div>\s*<div class="notice notice-warning inline ran-wp-ui-notice [^"]*"[^>]*data-ran-booster-policy-source="branch" id="ran-booster-branch-paused-warning"><div [^>]*><p>\s*Branch installs and connections are paused by a <a href="[^"]*page=ran-booster-settings#ran-booster-general-branch_sources">site setting<\/a>\.\s*<\/p><\/div><svg\b[^>]*>.*?<\/svg><\/div>\s*<div class="notice[^"]*"[^>]*data-ran-booster-local-development-warning[^>]*>\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Making local edits\? Choose Disabled\.<\/div>.*<div data-ran-booster-branch-install-actions>\s*<div data-ran-booster-branch-link-choice>\s*<fieldset class="ran-booster-package-link-choice"[^>]*>\s*<div class="ran-booster-settings-fields">\s*<div class="ran-booster-settings-field ran-booster-settings-field--wide">.*name="ran_booster\[confirm_replace\]".*id="ran-booster-connect-replace-help"[^<]*<\/p>\s*<\/div>\s*<\/div>\s*<\/fieldset>\s*<\/div>\s*<div class="notice notice-error inline [^"]*"[^>]*data-ran-booster-release-install-error[^>]*hidden>.*?<\/div>\s*<span[^>]*data-ran-booster-submit-busy-status><\/span>\s*<div class="ran-booster-card-footer ran-booster-package-install-actions"/s';
+		$notice                    = '/id="ran-booster-package-operation-heading".*id="ran-booster-deployment-policy".*<\/p>\s*<\/div>\s*<div id="ran-booster-branch-paused-warning" class="notice notice-warning inline ran-wp-ui-notice [^"]*"[^>]*data-ran-booster-policy-source="branch"[^>]*><div [^>]*><p>\s*Branch installs and connections are paused by a <a href="[^"]*page=ran-booster-settings#ran-booster-general-branch_sources">site setting<\/a>\.\s*<\/p><\/div><svg\b[^>]*>.*?<\/svg><\/div>\s*<div class="notice[^"]*"[^>]*data-ran-booster-local-development-warning[^>]*>\s*<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Making local edits\? Choose Disabled\.<\/div>.*<div data-ran-booster-branch-install-actions>\s*<div data-ran-booster-branch-link-choice>\s*<fieldset class="ran-booster-package-link-choice"[^>]*>\s*<div class="ran-booster-settings-fields">\s*<div class="ran-booster-settings-field ran-booster-settings-field--wide">.*name="ran_booster\[confirm_replace\]".*id="ran-booster-connect-replace-help"[^<]*<\/p>\s*<\/div>\s*<\/div>\s*<\/fieldset>\s*<\/div>\s*<div class="notice notice-error inline [^"]*"[^>]*data-ran-booster-release-install-error[^>]*\bhidden\b[^>]*>.*?<\/div>\s*<span[^>]*data-ran-booster-submit-busy-status><\/span>\s*<div class="ran-booster-card-footer ran-booster-package-install-actions"/s';
 
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
@@ -601,7 +601,7 @@ final class RepeatPackageViewTest extends TestCase {
 
 			return (string) ob_get_clean();
 		} )( $package_view, $mixed_provider_settings, $explicit_provider, $open_repository_picker );
-		self::assertStringContainsString( 'data-ran-booster-provider-trust-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info" hidden>', $mixed_html, 'When bundled GitHub is selected alongside an add-on provider, the trust notice host stays hidden until switched.' );
+		self::assertStringContainsString( 'data-ran-booster-provider-trust-notice hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info">', $mixed_html, 'When bundled GitHub is selected alongside an add-on provider, the trust notice host stays hidden until switched.' );
 		self::assertStringNotContainsString( $trust_guidance, $mixed_html );
 		$repository_position = strpos( $html, 'id="ran-booster-package-configuration-heading"' );
 		$advanced_position   = strpos( $html, '<section id="ran-booster-advanced-source-settings" class="ran-booster-settings-section ran-booster-package-source-section"' );
@@ -1404,7 +1404,7 @@ final class RepeatPackageViewTest extends TestCase {
 			}
 			self::assertStringContainsString( 'name="ran_booster[repository]"', $repository[1] );
 			self::assertStringContainsString( 'value="owner/example"', $repository[1] );
-			self::assertMatchesRegularExpression( '/ readonly[ >]/', $repository[1] . ' ' );
+			self::assertMatchesRegularExpression( '/ readonly(?:=["\']readonly["\'])?[ >]/', $repository[1] . ' ' );
 			self::assertStringNotContainsString( 'disabled', $repository[1], 'The repository stays focusable and copyable.' );
 			self::assertStringNotContainsString( ' required', $repository[1] );
 			self::assertStringContainsString( 'aria-describedby="ran-booster-repository-fixed-description"', $repository[1] );

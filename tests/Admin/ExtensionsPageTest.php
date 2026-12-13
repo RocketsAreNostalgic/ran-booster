@@ -319,8 +319,8 @@ final class ExtensionsPageTest extends TestCase {
 		self::assertSame( 2, substr_count( $output, 'name="action" value="ran_booster_extension_install"' ) );
 		self::assertStringContainsString( 'name="extension_id" value="ran-booster-bitbucket"', $output );
 		self::assertStringContainsString( 'name="extension_id" value="ran-booster-wp-pusher-migrator"', $output );
-		self::assertStringContainsString( wp_create_nonce( 'ran_booster_extension_install_ran-booster-bitbucket' ), $output );
-		self::assertStringContainsString( wp_create_nonce( 'ran_booster_extension_install_ran-booster-wp-pusher-migrator' ), $output );
+		self::assertStringContainsString( 'name="_wpnonce" value="ran_booster_extension_install_ran-booster-bitbucket"', $output );
+		self::assertStringContainsString( 'name="_wpnonce" value="ran_booster_extension_install_ran-booster-wp-pusher-migrator"', $output );
 		self::assertStringContainsString( 'https://github.com/RocketsAreNostalgic/ran-booster-bitbucket/releases/tag/v0.1.0-beta.21', $output );
 		self::assertStringContainsString( 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/tag/v0.1.0-beta.13', $output );
 		self::assertSame( 2, substr_count( $output, '>Release page</a>' ) );
@@ -405,7 +405,7 @@ final class ExtensionsPageTest extends TestCase {
 		$_GET['ran_booster_extension_id']     = 'ran-booster-bitbucket';
 		$output                               = $this->render();
 		self::assertStringNotContainsString( 'Extension installed.', $output );
-		self::assertStringContainsString( 'data-feedback-key="extension_result" class="notice inline notice-info', $output );
+		self::assertStringContainsString( 'class="notice notice-info inline ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-feedback-key="extension_result"', $output );
 		self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info"', $output );
 		self::assertStringContainsString( '<p>Check the current extension status in Plugins.</p>', $output );
 		$plugin = 'ran-booster-bitbucket/ran-booster-bitbucket.php';
@@ -433,9 +433,9 @@ final class ExtensionsPageTest extends TestCase {
 		$_GET['ran_booster_extension_result'] = 'failed';
 		$output                               = $this->render();
 		self::assertStringContainsString( 'The extension could not be installed.', $output );
-		self::assertStringContainsString( 'class="notice inline notice-warning ran-wp-ui-notice ran-wp-ui-box-sizing is-warning"', $output );
+		self::assertStringContainsString( 'class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning"', $output );
 		// The inline notice is the one element and the record; the host reads its key and text from it.
-		self::assertStringContainsString( 'data-feedback-key="extension_result" class="notice inline notice-warning', $output );
+		self::assertStringContainsString( 'class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-feedback-key="extension_result"', $output );
 		self::assertSame( 1, substr_count( $output, 'extension_result' ) );
 		self::assertStringNotContainsString( 'data-intent="success"', $output );
 		self::assertStringNotContainsString( 'data-ran-booster-feedback', $output );
@@ -830,7 +830,7 @@ final class ExtensionsPageTest extends TestCase {
 		);
 		$output = $this->render();
 		self::assertStringContainsString( 'name="action" value="ran_booster_extension_activate"', $output );
-		self::assertStringContainsString( wp_create_nonce( 'activate-plugin_ran-booster-bitbucket/ran-booster-bitbucket.php' ), $output );
+		self::assertStringContainsString( 'name="_wpnonce" value="activate-plugin_ran-booster-bitbucket/ran-booster-bitbucket.php"', $output );
 		self::assert_plugin_search_link( $output, 'RAN Booster Bitbucket Cloud' );
 		self::assertSame( 2, substr_count( $output, '>More details</a>' ) );
 		self::assertSame( 1, substr_count( $output, '>Installed version</dt>' ) );
@@ -903,7 +903,7 @@ final class ExtensionsPageTest extends TestCase {
 		$_GET['ran_booster_extension_id']                     = 'ran-booster-bitbucket';
 		$output = $this->render();
 		self::assertStringNotContainsString( 'Extension activated.', $output );
-		self::assertStringContainsString( 'data-feedback-key="extension_result" class="notice inline notice-info', $output );
+		self::assertStringContainsString( 'class="notice notice-info inline ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-feedback-key="extension_result"', $output );
 		self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info"', $output );
 		self::assertStringContainsString( '<p>Check the current extension status in Plugins.</p>', $output );
 

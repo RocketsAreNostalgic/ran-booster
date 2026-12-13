@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
-use RAN\Admin\Component\NoticeIcon;
+use RAN\Admin\Component\AdminNotice;
 use RAN\RepositoryProvider\ProviderRegistry;
 
 /**
@@ -109,11 +109,14 @@ final class GitHubSupplierNotice {
 	}
 
 	private function print_notice( string $intent, string $message ): void {
-		?>
-		<div class="notice notice-<?php echo esc_attr( $intent ); ?><?php echo BoosterNoticeScope::is_booster_screen() ? ' inline' : ''; ?> ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $intent ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $intent ); ?>" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-			<p><?php echo esc_html( $message ); ?></p>
-		</div><?php NoticeIcon::print_intent( $intent ); ?></div>
-		<?php
+		AdminNotice::print_text(
+			$intent,
+			$message,
+			array(
+				'inline' => BoosterNoticeScope::is_booster_screen(),
+				'global' => true,
+			)
+		);
 	}
 
 	private function can_render(): bool {

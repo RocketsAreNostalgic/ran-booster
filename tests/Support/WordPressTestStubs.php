@@ -56,6 +56,13 @@ if ( ! function_exists( 'esc_url' ) ) {
 	}
 }
 
+if ( ! function_exists( 'esc_url_raw' ) ) {
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
+	function esc_url_raw( mixed $value ): string {
+		return trim( (string) $value );
+	}
+}
+
 if ( ! function_exists( '__' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
 	function __( string $text, string $domain = 'default' ): string {
@@ -282,10 +289,30 @@ if ( ! function_exists( 'checked' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_readonly' ) ) {
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
+	function wp_readonly( mixed $readonly_value, mixed $current = true, bool $display = true ): string {
+		$result = (string) $readonly_value === (string) $current ? ' readonly="readonly"' : '';
+		if ( $display ) {
+			echo $result; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Fixed test attribute.
+		}
+
+		return $result;
+	}
+}
+
+require_once __DIR__ . '/AdminNoticeWordPressFunctions.php';
+
 if ( ! function_exists( 'wp_nonce_field' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
-	function wp_nonce_field( string $action ): void {
-		echo '<input type="hidden" name="_wpnonce" value="' . esc_attr( $action ) . '">';
+	function wp_nonce_field( string|int $action = -1, string $name = '_wpnonce', bool $referer = true, bool $display = true ): string {
+		unset( $referer );
+		$field = '<input type="hidden" id="' . esc_attr( $name ) . '" name="' . esc_attr( $name ) . '" value="' . esc_attr( (string) $action ) . '">';
+		if ( $display ) {
+			echo $field; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped above.
+		}
+
+		return $field;
 	}
 }
 

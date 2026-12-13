@@ -561,8 +561,14 @@ function wp_create_nonce( string $action ): string {
 	return 'wp-nonce-' . hash( 'sha256', $action );
 }
 
-function wp_nonce_field( string $action ): void {
-	echo '<input type="hidden" id="_wpnonce" name="_wpnonce" value="' . esc_attr( wp_create_nonce( $action ) ) . '">';
+function wp_nonce_field( string|int $action = -1, string $name = '_wpnonce', bool $referer = true, bool $display = true ): string {
+	unset( $referer );
+	$field = '<input type="hidden" id="' . esc_attr( $name ) . '" name="' . esc_attr( $name ) . '" value="' . esc_attr( wp_create_nonce( (string) $action ) ) . '">';
+	if ( $display ) {
+		echo $field;
+	}
+
+	return $field;
 }
 
 function wp_verify_nonce( string $nonce, string $action ): int|false {

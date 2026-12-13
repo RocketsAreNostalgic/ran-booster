@@ -46,15 +46,15 @@ test('manifest identifies two canonical assets and separate page budgets', () =>
 	assert.match(entries.foundation, /^ran-booster-ui-foundation-[\w-]+\.js$/);
 	assert.match(entries.overlay, /^ran-booster-ui-overlay-[\w-]+\.js$/);
 	assert.ok(
-		foundation.length + adapter.length <= 140500,
+		foundation.length + adapter.length <= 114000,
 		'foundation and adapter raw'
 	);
 	assert.ok(
-		gzipSync(foundation).length + gzipSync(adapter).length <= 30200,
+		gzipSync(foundation).length + gzipSync(adapter).length <= 27000,
 		'foundation and adapter gzip sum'
 	);
-	assert.ok(overlay.length <= 375000, 'overlay raw');
-	assert.ok(gzipSync(overlay).length <= 96000, 'overlay gzip');
+	assert.ok(overlay.length <= 382000, 'overlay raw');
+	assert.ok(gzipSync(overlay).length <= 97000, 'overlay gzip');
 	assert.ok(
 		overlay.toString('utf8').includes(`./${entries.foundation}`),
 		'overlay imports canonical foundation'
@@ -87,8 +87,6 @@ test('host React loads the foundation once and overlay extends the same object',
 		assert.deepEqual(Object.keys(ui).sort(), [
 			'Button',
 			'CollapsibleCard',
-			'NoticeDescription',
-			'NoticeRoot',
 			'Switch',
 			'createRepositoryNavigationBridge',
 			'createSectionNavigation',
@@ -159,16 +157,6 @@ test('host React loads the foundation once and overlay extends the same object',
 		assert.match(button, /name="mode"/);
 		assert.match(button, /value="compact"/);
 		assert.match(button, /disabled=""/);
-		const content = React.createElement(
-			ui.NoticeDescription,
-			{ render: React.createElement('div') },
-			React.createElement('p', null, 'Error details')
-		);
-		const html = render(
-			React.createElement(ui.NoticeRoot, { intent: 'error' }, content)
-		);
-		assert.match(html, /<div[^>]*><p>Error details<\/p><\/div>/);
-		assert.doesNotMatch(html, /role="alert"/);
 		// Server markup only: Base UI links tabs to panels after mount,
 		// which the browser checks cover.
 		const tabsMarkup = (ids) => {

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\Admin;
 
-use RAN\Admin\Component\NoticeIcon;
+use RAN\Admin\Component\AdminNotice;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Secrets\SecretsStorageUnavailable;
 
@@ -114,49 +114,51 @@ final class CredentialExpiryNotice {
 		$scope         = BoosterNoticeScope::is_booster_screen() ? 'booster' : 'global';
 		$state         = wp_create_nonce( $this->reminders->state_action( $affected, $scope ) );
 		$primary       = $affected[0];
-		$class         = 'warning' === $primary['stage'] ? 'notice-warning' : 'notice-error';
-		$intent        = substr( $class, 7 );
+		$intent        = 'warning' === $primary['stage'] ? 'warning' : 'error';
 		$base_url      = function_exists( 'is_network_admin' ) && is_network_admin()
 			? network_admin_url( 'admin.php' )
 			: admin_url( 'admin.php' );
 		$writable      = ! PackageMutationGuard::file_mods_disabled();
 		$can_snooze    = $this->reminders->can_snooze( $affected );
 		$inline_snooze = $can_snooze && 1 === count( $affected );
-		?>
-		<div class="notice <?php echo esc_attr( $class ); ?><?php echo BoosterNoticeScope::is_booster_screen() ? ' inline' : ''; ?> is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $intent ); ?>" data-ran-booster-credential-expiry-notice data-ran-booster-notice-preference="expiry" data-ran-booster-notice-state="<?php echo esc_attr( $state ); ?>" data-ran-booster-notice-scope="<?php echo esc_attr( $scope ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $intent ); ?>" data-ran-booster-ui-notice-scope="global">
-			<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'Credential expiry reminder', 'ran-booster' ); ?></div>
-			<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-				<ul>
-					<?php foreach ( $affected as $status ) { ?>
-						<li>
-							<?php
-							/* translators: 1: credential label. 2: repository provider label. 3: credential expiry status. */
-							echo esc_html( sprintf( __( '%1$s (%2$s): %3$s.', 'ran-booster' ), $status['label'], $status['provider_label'], $status['badge_label'] ) );
-							?>
-							<?php if ( $writable && $status['editable'] ) { ?>
-								<a href="<?php echo esc_url( ProviderTabLinks::link( $this->links, $base_url, $status['provider'], '&view=credentials&replace_credential=' . rawurlencode( $status['id'] ) ) ); ?>"><?php /* translators: %s is the credential label. */ echo esc_html( sprintf( __( 'Replace %s', 'ran-booster' ), $status['label'] ) ); ?></a>
-							<?php } elseif ( ! $status['editable'] ) { ?>
-								<span><?php esc_html_e( 'This credential is managed by deployment configuration; update it there.', 'ran-booster' ); ?></span>
-							<?php } else { ?>
-								<a href="<?php echo esc_url( ProviderTabLinks::link( $this->links, $base_url, $status['provider'], '&view=credentials' ) ); ?>"><?php /* translators: %s is a repository provider label. */ echo esc_html( sprintf( __( 'Review %s credentials', 'ran-booster' ), $status['provider_label'] ) ); ?></a>
-							<?php } ?>
-							<?php if ( $inline_snooze ) { ?>
-								<span class="ran-booster-notice-action-sep hide-if-no-js" aria-hidden="true">|</span>
-								<button type="button" class="ran-booster-notice-snooze-link hide-if-no-js" data-ran-booster-notice-preference-mode="snooze"><?php esc_html_e( 'Remind me in 5 days', 'ran-booster' ); ?></button>
-							<?php } ?>
-						</li>
-					<?php } ?>
-				</ul>
-			</div>
-			<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions<?php echo ( $can_snooze && ! $inline_snooze ) ? '' : ' hidden'; ?>>
-				<?php if ( $can_snooze && ! $inline_snooze ) { ?>
-					<button type="button" class="ran-booster-notice-snooze-link hide-if-no-js" data-ran-booster-notice-preference-mode="snooze"><?php esc_html_e( 'Remind me in 5 days', 'ran-booster' ); ?></button>
-				<?php } ?>
-			</div>
-			<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text"><?php esc_html_e( 'Dismiss this notice.', 'ran-booster' ); ?></span></button>
-			<?php NoticeIcon::print_intent( $intent ); ?>
-		</div>
-		<?php
+		$items_html    = '';
+		foreach ( $affected as $status ) {
+			/* translators: 1: credential label. 2: repository provider label. 3: credential expiry status. */
+			$line = esc_html( sprintf( __( '%1$s (%2$s): %3$s.', 'ran-booster' ), $status['label'], $status['provider_label'], $status['badge_label'] ) );
+			if ( $writable && $status['editable'] ) {
+				/* translators: %s is the credential label. */
+				$line .= ' <a href="' . esc_url( ProviderTabLinks::link( $this->links, $base_url, $status['provider'], '&view=credentials&replace_credential=' . rawurlencode( $status['id'] ) ) ) . '">' . esc_html( sprintf( __( 'Replace %s', 'ran-booster' ), $status['label'] ) ) . '</a>';
+			} elseif ( ! $status['editable'] ) {
+				$line .= ' <span>' . esc_html__( 'This credential is managed by deployment configuration; update it there.', 'ran-booster' ) . '</span>';
+			} else {
+				/* translators: %s is a repository provider label. */
+				$line .= ' <a href="' . esc_url( ProviderTabLinks::link( $this->links, $base_url, $status['provider'], '&view=credentials' ) ) . '">' . esc_html( sprintf( __( 'Review %s credentials', 'ran-booster' ), $status['provider_label'] ) ) . '</a>';
+			}
+			if ( $inline_snooze ) {
+				$line .= ' <span class="ran-booster-notice-action-sep hide-if-no-js" aria-hidden="true">|</span> <button type="button" class="ran-booster-notice-snooze-link hide-if-no-js" data-ran-booster-notice-preference-mode="snooze">' . esc_html__( 'Remind me in 5 days', 'ran-booster' ) . '</button>';
+			}
+			$items_html .= '<li>' . $line . '</li>';
+		}
+		$show_footer_snooze = $can_snooze && ! $inline_snooze;
+		AdminNotice::print(
+			$intent,
+			'<ul>' . $items_html . '</ul>',
+			array(
+				'title'          => __( 'Credential expiry reminder', 'ran-booster' ),
+				'actions'        => $show_footer_snooze ? '<button type="button" class="ran-booster-notice-snooze-link hide-if-no-js" data-ran-booster-notice-preference-mode="snooze">' . esc_html__( 'Remind me in 5 days', 'ran-booster' ) . '</button>' : '',
+				'actions_hidden' => ! $show_footer_snooze,
+				'inline'         => BoosterNoticeScope::is_booster_screen(),
+				'dismissible'    => true,
+				'dismiss_button' => true,
+				'global'         => true,
+				'attributes'     => array(
+					'data-ran-booster-credential-expiry-notice' => true,
+					'data-ran-booster-notice-preference' => 'expiry',
+					'data-ran-booster-notice-state'      => $state,
+					'data-ran-booster-notice-scope'      => $scope,
+				),
+			)
+		);
 	}
 
 	/** @return list<array{provider:string,provider_label:string,id:string,label:string,editable:bool,effective_expires_at:string,source:string,observed_at:?string,stage:string,days:int,badge_tone:string,badge_label:string,event_marker:string}> */
@@ -223,17 +225,16 @@ final class CredentialExpiryNotice {
 		$base_url = function_exists( 'is_network_admin' ) && is_network_admin()
 			? network_admin_url( 'admin.php' )
 			: admin_url( 'admin.php' );
-		?>
-		<div class="notice notice-error<?php echo BoosterNoticeScope::is_booster_screen() ? ' inline' : ''; ?> ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-secrets-storage-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global">
-			<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'Booster cannot read saved credentials.', 'ran-booster' ); ?></div>
-			<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-				<p><?php esc_html_e( 'Credential-backed operations remain paused.', 'ran-booster' ); ?></p>
-			</div>
-			<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>
-				<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="<?php echo esc_url( $base_url . '?page=ran-booster-settings#ran-booster-storage' ); ?>"><?php esc_html_e( 'Review Secure credential storage in Settings', 'ran-booster' ); ?></a>
-			</div>
-			<?php NoticeIcon::print_intent( 'error' ); ?>
-		</div>
-		<?php
+		AdminNotice::print_text(
+			'error',
+			__( 'Credential-backed operations remain paused.', 'ran-booster' ),
+			array(
+				'title'      => __( 'Booster cannot read saved credentials.', 'ran-booster' ),
+				'actions'    => '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( $base_url . '?page=ran-booster-settings#ran-booster-storage' ) . '">' . esc_html__( 'Review Secure credential storage in Settings', 'ran-booster' ) . '</a>',
+				'inline'     => BoosterNoticeScope::is_booster_screen(),
+				'global'     => true,
+				'attributes' => array( 'data-ran-booster-secrets-storage-notice' => true ),
+			)
+		);
 	}
 }

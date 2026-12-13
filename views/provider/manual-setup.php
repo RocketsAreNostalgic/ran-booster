@@ -124,7 +124,22 @@ $manual_provider_markup     = null !== $manual_webhooks_url
 					<p class="description ran-booster-manual-setup__saved-hint"><?php echo esc_html( $manual_disabled_reason ); ?></p>
 				<?php } elseif ( $manual_has_editable_option ) { ?>
 				<form id="<?php echo esc_attr( $manual_form_id ); ?>" method="post" action="" class="ran-booster-manual-setup__secret-form" autocomplete="off" novalidate data-ran-booster-manual-secret-form data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-manual-webhook-profile-error" hx-post="" hx-target="#ran-booster-provider-profile-region" hx-select="#ran-booster-provider-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-request='{"timeout":30000}' hx-vals="<?php echo esc_attr( $manual_interaction_values ); ?>">
-					<div id="ran-booster-manual-webhook-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error tabindex="-1"<?php echo $manual_has_form_error ? ' role="alert"' : ' hidden'; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><?php echo esc_html( $manual_has_form_error ? $manual_form_error : '' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+					<?php
+					\RAN\Admin\Component\AdminNotice::print(
+						'error',
+						'<p data-ran-booster-ui-notice-primary>' . esc_html( $manual_has_form_error ? $manual_form_error : '' ) . '</p>',
+						array(
+							'id'         => 'ran-booster-manual-webhook-profile-error',
+							'global'     => true,
+							'attributes' => array(
+								'data-ran-booster-admin-mutation-error' => true,
+								'tabindex' => '-1',
+								'role'     => $manual_has_form_error ? 'alert' : null,
+								'hidden'   => ! $manual_has_form_error,
+							),
+						)
+					);
+					?>
 					<?php
 					\RAN\Admin\Component\NonceField::print(
 						\RAN\Admin\ProviderProfileAdminController::nonce_action(
@@ -198,7 +213,16 @@ $manual_provider_markup     = null !== $manual_webhooks_url
 				<?php } else { ?>
 				<div class="ran-booster-manual-setup__secret-form">
 					<?php if ( $manual_has_form_error ) { ?>
-						<div id="ran-booster-manual-webhook-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" role="alert" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><?php echo esc_html( $manual_form_error ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+						<?php
+						\RAN\Admin\Component\AdminNotice::print(
+							'error',
+							'<p data-ran-booster-ui-notice-primary>' . esc_html( $manual_form_error ) . '</p>',
+							array(
+								'id'         => 'ran-booster-manual-webhook-profile-error',
+								'attributes' => array( 'role' => 'alert' ),
+							)
+						);
+						?>
 					<?php } ?>
 					<select id="<?php echo esc_attr( $manual_select_id ); ?>" class="ran-booster-manual-setup__secret-select" data-ran-booster-manual-secret-select data-initial-value="<?php echo esc_attr( $manual_initial_select ); ?>">
 						<?php if ( array() === $manual_profiles ) { ?>

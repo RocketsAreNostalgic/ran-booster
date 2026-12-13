@@ -30,16 +30,16 @@ final class NonceField {
 	private static ?\Closure $htmx_expired_responder = null;
 
 	/**
-	 * Prints the nonce field and referer field for an action, without an id.
+	 * Prints the nonce field and optional referer field for an action, without an id.
 	 *
-	 * @param string $action Nonce action.
+	 * @param string $action  Nonce action.
+	 * @param string $name    Nonce field name.
+	 * @param bool   $referer Whether to also output the hidden referer field.
 	 */
-	public static function print( string $action ): void {
-		ob_start();
-		wp_nonce_field( $action );
-		$field = (string) ob_get_clean();
+	public static function print( string $action, string $name = '_wpnonce', bool $referer = true ): void {
+		$field = wp_nonce_field( $action, $name, $referer, false );
 
-		echo str_replace( ' id="_wpnonce"', '', $field ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Markup produced and escaped by wp_nonce_field().
+		echo str_replace( ' id="' . esc_attr( $name ) . '"', '', $field ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Markup produced and escaped by wp_nonce_field().
 	}
 
 	/**
@@ -187,12 +187,27 @@ final class NonceField {
 
 	/** Build the escaped inline notice fragment for a retargeted HTMX error region. */
 	public static function scoped_error_notice_markup( string $error_region_id, string $message, ?string $error_field = null ): string {
-		$field_attr = is_string( $error_field ) && 1 === preg_match( '/\A[a-zA-Z0-9_.-]{1,128}\z/D', $error_field )
-			? ' data-ran-booster-error-field="' . esc_attr( $error_field ) . '"'
-			: '';
-		$role_attr  = '' !== $field_attr || in_array( $error_region_id, self::JS_ANNOUNCED_ERROR_REGIONS, true ) ? '' : ' role="alert"';
+		$valid_field = is_string( $error_field ) && 1 === preg_match( '/\A[a-zA-Z0-9_.-]{1,128}\z/D', $error_field );
+		$attributes  = array(
+			'data-ran-booster-admin-mutation-error' => true,
+		);
+		if ( $valid_field ) {
+			$attributes['data-ran-booster-error-field'] = $error_field;
+		}
+		if ( ! $valid_field && ! in_array( $error_region_id, self::JS_ANNOUNCED_ERROR_REGIONS, true ) ) {
+			$attributes['role'] = 'alert';
+		}
+		$attributes['tabindex'] = '-1';
 
-		return '<div id="' . esc_attr( $error_region_id ) . '" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error' . $field_attr . ' data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" data-ran-booster-ui-notice-scope="global"' . $role_attr . ' tabindex="-1"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary>' . esc_html( $message ) . '</p></div>' . NoticeIcon::markup( 'error' ) . '</div>';
+		return AdminNotice::markup(
+			'error',
+			'<p data-ran-booster-ui-notice-primary>' . esc_html( $message ) . '</p>',
+			array(
+				'id'         => $error_region_id,
+				'global'     => true,
+				'attributes' => $attributes,
+			)
+		);
 	}
 
 	public static function expired_notice_markup( string $error_region_id, string $message ): string {

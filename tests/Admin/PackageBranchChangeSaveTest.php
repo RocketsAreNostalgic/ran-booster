@@ -1264,7 +1264,7 @@ final class PackageBranchChangeSaveTest extends TestCase {
 			self::assertStringContainsString( 'id="ran-booster-branch-change-preview"', $html_hidden );
 			self::assertStringContainsString( 'data-ran-booster-saved-branch="main"', $html_hidden );
 			self::assertStringContainsString( 'data-ran-booster-deployed-commit="a1b2c3d"', $html_hidden );
-			self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info" hidden>', $html_hidden );
+			self::assertMatchesRegularExpression( '/<div id="ran-booster-branch-change-preview"[^>]*\bhidden\b[^>]*data-ran-booster-ui-notice-intent="info"[^>]*>/', $html_hidden );
 			self::assertStringContainsString( 'Booster can&#039;t tell whether this is newer than what&#039;s installed until it downloads the branch.', $html_hidden );
 			self::assertStringContainsString( 'Installs immediately. Changing the branch or subdirectory replaces the code, but it cannot roll back database changes. If this matters, have a recent database backup ready.', $html_hidden );
 			self::assertStringContainsString( 'data-ran-booster-saved-subdirectory=""', $html_hidden );
@@ -1273,7 +1273,8 @@ final class PackageBranchChangeSaveTest extends TestCase {
 			// Failed POST repopulating a changed branch: visible immediately with exact preview sentence.
 			$_POST        = array( 'ran_booster' => array( 'branch' => 'develop' ) );
 			$html_visible = $this->render_edit_view( $presenter, $package, 'a1b2c3d' );
-			self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info">', $html_visible );
+			self::assertMatchesRegularExpression( '/<div id="ran-booster-branch-change-preview"[^>]*data-ran-booster-ui-notice-intent="info"[^>]*>/', $html_visible );
+			self::assertDoesNotMatchRegularExpression( '/<div id="ran-booster-branch-change-preview"[^>]*\bhidden\b[^>]*>/', $html_visible );
 			self::assertStringContainsString( 'Saving installs the develop branch now, replacing main @ a1b2c3d.', $html_visible );
 			self::assertStringContainsString( 'data-ran-booster-subdirectory-change-warning hidden>', $html_visible );
 
@@ -1342,7 +1343,7 @@ final class PackageBranchChangeSaveTest extends TestCase {
 			$html_hidden = $this->render_edit_view( $presenter, $package, 'a1b2c3d' );
 			self::assertStringContainsString( 'class="regular-text ran-booster-subdirectory-input"', $html_hidden );
 			self::assertStringContainsString( 'data-ran-booster-saved-subdirectory="packages/old"', $html_hidden );
-			self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info" hidden>', $html_hidden );
+			self::assertMatchesRegularExpression( '/<div id="ran-booster-branch-change-preview"[^>]*\bhidden\b[^>]*data-ran-booster-ui-notice-intent="info"[^>]*>/', $html_hidden );
 
 			$_POST                = array(
 				'ran_booster' => array(
@@ -1351,7 +1352,7 @@ final class PackageBranchChangeSaveTest extends TestCase {
 				),
 			);
 			$html_normalized_same = $this->render_edit_view( $presenter, $package, 'a1b2c3d' );
-			self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info" hidden>', $html_normalized_same );
+			self::assertMatchesRegularExpression( '/<div id="ran-booster-branch-change-preview"[^>]*\bhidden\b[^>]*data-ran-booster-ui-notice-intent="info"[^>]*>/', $html_normalized_same );
 
 			// Subdirectory-only change (named -> named): visible, honest next-deploy copy, immediate warnings hidden.
 			$_POST       = array(
@@ -1361,7 +1362,8 @@ final class PackageBranchChangeSaveTest extends TestCase {
 				),
 			);
 			$html_subdir = $this->render_edit_view( $presenter, $package, 'a1b2c3d' );
-			self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info">', $html_subdir );
+			self::assertMatchesRegularExpression( '/<div id="ran-booster-branch-change-preview"[^>]*data-ran-booster-ui-notice-intent="info"[^>]*>/', $html_subdir );
+			self::assertDoesNotMatchRegularExpression( '/<div id="ran-booster-branch-change-preview"[^>]*\bhidden\b[^>]*>/', $html_subdir );
 			self::assertStringContainsString( 'Saving updates the subdirectory to packages/new. It takes effect on the next deploy.', $html_subdir );
 			self::assertStringNotContainsString( 'Saving installs', $html_subdir );
 			self::assertStringContainsString( 'data-ran-booster-branch-change-warning hidden>', $html_subdir );
@@ -1375,7 +1377,8 @@ final class PackageBranchChangeSaveTest extends TestCase {
 				),
 			);
 			$html_to_root = $this->render_edit_view( $presenter, $package, 'a1b2c3d' );
-			self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info">', $html_to_root );
+			self::assertMatchesRegularExpression( '/<div id="ran-booster-branch-change-preview"[^>]*data-ran-booster-ui-notice-intent="info"[^>]*>/', $html_to_root );
+			self::assertDoesNotMatchRegularExpression( '/<div id="ran-booster-branch-change-preview"[^>]*\bhidden\b[^>]*>/', $html_to_root );
 			self::assertStringContainsString( 'Saving updates the subdirectory to the repository root. It takes effect on the next deploy.', $html_to_root );
 			self::assertStringContainsString( 'data-ran-booster-subdirectory-change-warning>', $html_to_root );
 
@@ -1387,7 +1390,8 @@ final class PackageBranchChangeSaveTest extends TestCase {
 				),
 			);
 			$html_both = $this->render_edit_view( $presenter, $package, 'a1b2c3d' );
-			self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info">', $html_both );
+			self::assertMatchesRegularExpression( '/<div id="ran-booster-branch-change-preview"[^>]*data-ran-booster-ui-notice-intent="info"[^>]*>/', $html_both );
+			self::assertDoesNotMatchRegularExpression( '/<div id="ran-booster-branch-change-preview"[^>]*\bhidden\b[^>]*>/', $html_both );
 			self::assertStringContainsString( 'Saving installs the develop branch now, replacing main @ a1b2c3d.', $html_both );
 			self::assertStringContainsString( 'data-ran-booster-branch-change-warning>Installs immediately. Changing the branch or subdirectory replaces the code, but it cannot roll back database changes. If this matters, have a recent database backup ready.', $html_both );
 			self::assertStringContainsString( 'data-ran-booster-subdirectory-change-warning hidden>', $html_both );

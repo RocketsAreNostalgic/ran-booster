@@ -120,8 +120,14 @@ function selected( mixed $selected, mixed $current = true, bool $display = true 
 	return $result;
 }
 
-function wp_nonce_field( string $action, string $name ): void {
-	echo '<input type="hidden" name="' . esc_attr( $name ) . '" value="' . esc_attr( wp_create_nonce( $action ) ) . '">';
+function wp_nonce_field( string|int $action = -1, string $name = '_wpnonce', bool $referer = true, bool $display = true ): string {
+	unset( $referer );
+	$field = '<input type="hidden" id="' . esc_attr( $name ) . '" name="' . esc_attr( $name ) . '" value="' . esc_attr( wp_create_nonce( (string) $action ) ) . '">';
+	if ( $display ) {
+		echo $field; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Every dynamic value is escaped above.
+	}
+
+	return $field;
 }
 
 function wp_create_nonce( string $action ): string {

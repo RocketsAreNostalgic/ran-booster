@@ -36,23 +36,19 @@ if ( array() === $provider_options ) {
 	$extensions_link = current_user_can( 'manage_options' ) ? '<a href="' . esc_url( add_query_arg( $package_provider_settings['restore_args'] ?? array( 'page' => 'ran-booster-extensions' ), $package_view->get_admin_url() ) ) . '">' : '';
 	?>
 <h2 id="ran-booster-package-create-heading" class="ran-booster-package-settings__heading ran-booster-page-heading__title"><?php echo esc_html( sprintf( /* translators: %s is Plugin or Theme. */ __( 'Install New %s', 'ran-booster' ), $package_view->get_singular_label() ) ); ?></h2>
-<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning">
-	<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-		<p>
-		<?php
-		echo wp_kses_post(
+	<?php
+	\RAN\Admin\Component\AdminNotice::print(
+		'warning',
+		'<p>' . wp_kses_post(
 			sprintf(
-				/* translators: 1: opening link tag to Extensions, or nothing; 2: closing link tag, or nothing. */
+			/* translators: 1: opening link tag to Extensions, or nothing; 2: closing link tag, or nothing. */
 				esc_html__( 'No Git provider is available. %1$sRestore one%2$s before installing a package.', 'ran-booster' ),
 				$extensions_link,
 				'' === $extensions_link ? '' : '</a>'
 			)
-		);
-		?>
-		</p>
-	</div>
-	<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
-</div>
+		) . '</p>'
+	);
+	?>
 	<?php
 	return;
 }
@@ -344,17 +340,22 @@ $managed_package_url        = '' === $managed_package_identifier
 <div class="ran-booster-package-settings ran-booster-package-settings--create">
 	<div class="ran-booster-package-settings__main">
 		<?php if ( ! empty( $install_local_development_notice ) ) { ?>
-			<div class="notice notice-info inline is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-development-safety data-ran-booster-notice-state="<?php echo esc_attr( \RAN\Admin\DevelopmentSafetyNoticeController::INSTALL_NOTICE_STATE ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info">
-				<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php esc_html_e( 'Local development detected', 'ran-booster' ); ?></div>
-				<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-					<p><?php esc_html_e( 'Booster never overwrites a folder under version control. Set Updates to Disabled for other packages you edit.', 'ran-booster' ); ?></p>
-				</div>
-				<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>
-					<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="<?php echo esc_url( $admin_url . '?page=ran-booster&tab=documentation#ran-booster-file-protection' ); ?>"><?php esc_html_e( 'Learn about local development', 'ran-booster' ); ?></a>
-				</div>
-				<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text"><?php esc_html_e( 'Dismiss this notice.', 'ran-booster' ); ?></span></button>
-				<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?>
-			</div>
+			<?php
+			\RAN\Admin\Component\AdminNotice::print_text(
+				'info',
+				__( 'Booster never overwrites a folder under version control. Set Updates to Disabled for other packages you edit.', 'ran-booster' ),
+				array(
+					'title'          => __( 'Local development detected', 'ran-booster' ),
+					'actions'        => '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( $admin_url . '?page=ran-booster&tab=documentation#ran-booster-file-protection' ) . '">' . esc_html__( 'Learn about local development', 'ran-booster' ) . '</a>',
+					'dismissible'    => true,
+					'dismiss_button' => true,
+					'attributes'     => array(
+						'data-ran-booster-development-safety' => true,
+						'data-ran-booster-notice-state' => \RAN\Admin\DevelopmentSafetyNoticeController::INSTALL_NOTICE_STATE,
+					),
+				)
+			);
+			?>
 		<?php } ?>
 		<form
 			id="ran-booster-package-create-form"
@@ -378,17 +379,24 @@ $managed_package_url        = '' === $managed_package_identifier
 			<?php } ?>
 		>
 			<?php if ( array() !== $package_summary_errors ) { ?>
-				<div id="ran-booster-package-error-summary" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" role="alert" tabindex="-1" data-ran-booster-package-error-summary data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error">
-					<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-						<p data-ran-booster-ui-notice-primary><?php esc_html_e( 'Review the highlighted fields before saving.', 'ran-booster' ); ?></p>
-						<ul data-ran-booster-field-error-summary>
-							<?php foreach ( $package_summary_errors as $error_target_id => $summary_message ) { ?>
-								<li><a href="#<?php echo esc_attr( $error_target_id ); ?>"><?php echo esc_html( $summary_message ); ?></a></li>
-							<?php } ?>
-						</ul>
-					</div>
-					<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?>
-				</div>
+				<?php
+				$package_error_items = '';
+				foreach ( $package_summary_errors as $error_target_id => $summary_message ) {
+					$package_error_items .= '<li><a href="#' . esc_attr( $error_target_id ) . '">' . esc_html( $summary_message ) . '</a></li>';
+				}
+				\RAN\Admin\Component\AdminNotice::print(
+					'error',
+					'<p data-ran-booster-ui-notice-primary>' . esc_html__( 'Review the highlighted fields before saving.', 'ran-booster' ) . '</p><ul data-ran-booster-field-error-summary>' . $package_error_items . '</ul>',
+					array(
+						'id'         => 'ran-booster-package-error-summary',
+						'attributes' => array(
+							'role'     => 'alert',
+							'tabindex' => '-1',
+							'data-ran-booster-package-error-summary' => true,
+						),
+					)
+				);
+				?>
 			<?php } ?>
 			<?php \RAN\Admin\Component\NonceField::print( $package_view->get_action( 'install' ) ); ?>
 			<?php if ( $package_mutation_available && '' === $managed_package_identifier && ! $is_managed_lookup_match ) { ?>
@@ -419,23 +427,22 @@ $managed_package_url        = '' === $managed_package_identifier
 							$package_policy_labelled_by    = 'ran-booster-package-operation-heading';
 							$package_operation_notice_html = '';
 							if ( true === ( $package_branch_paused ?? false ) ) {
-								ob_start();
-								?>
-							<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning" data-ran-booster-policy-source="branch" id="ran-booster-branch-paused-warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>
-								<?php
-								$package_settings_linked = current_user_can( 'manage_options' );
-								echo wp_kses_post(
-									sprintf(
-										/* translators: 1: opening link tag to the setting, or nothing; 2: closing link tag, or nothing. */
-										esc_html__( 'Branch installs and connections are paused by a %1$ssite setting%2$s.', 'ran-booster' ),
-										$package_settings_linked ? '<a href="' . esc_url( add_query_arg( 'page', 'ran-booster-settings', $package_view->get_admin_url() ) . '#ran-booster-general-branch_sources' ) . '">' : '',
-										$package_settings_linked ? '</a>' : ''
+								$package_settings_linked       = current_user_can( 'manage_options' );
+								$package_operation_notice_html = \RAN\Admin\Component\AdminNotice::markup(
+									'warning',
+									'<p>' . wp_kses_post(
+										sprintf(
+											/* translators: 1: opening link tag to the setting, or nothing; 2: closing link tag, or nothing. */
+											esc_html__( 'Branch installs and connections are paused by a %1$ssite setting%2$s.', 'ran-booster' ),
+											$package_settings_linked ? '<a href="' . esc_url( add_query_arg( 'page', 'ran-booster-settings', $package_view->get_admin_url() ) . '#ran-booster-general-branch_sources' ) . '">' : '',
+											$package_settings_linked ? '</a>' : ''
+										)
+									) . '</p>',
+									array(
+										'id'         => 'ran-booster-branch-paused-warning',
+										'attributes' => array( 'data-ran-booster-policy-source' => 'branch' ),
 									)
 								);
-								?>
-							</p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
-								<?php
-								$package_operation_notice_html = (string) ob_get_clean();
 							}
 							require __DIR__ . '/fields/deployment-policy.php';
 							unset( $package_operation_layout, $package_policy_source_toggle, $package_policy_labelled_by, $package_operation_notice_html );
@@ -514,10 +521,18 @@ $managed_package_url        = '' === $managed_package_identifier
 								</div>
 							</fieldset>
 						</div>
-						<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-release-install-error data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error" hidden>
-							<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content></div>
-							<?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?>
-						</div>
+						<?php
+						\RAN\Admin\Component\AdminNotice::print(
+							'error',
+							'',
+							array(
+								'attributes' => array(
+									'data-ran-booster-release-install-error' => true,
+									'hidden' => true,
+								),
+							)
+						);
+						?>
 						<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
 						<?php $package_paused_ids = true === ( $package_branch_paused ?? false ) ? ' ran-booster-branch-paused-warning' : ''; // While paused the script disables Install unless linking; the warning says why. ?>
 						<div class="ran-booster-card-footer ran-booster-package-install-actions" role="group" aria-label="<?php esc_attr_e( 'Installation actions', 'ran-booster' ); ?>">

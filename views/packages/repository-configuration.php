@@ -78,23 +78,66 @@ if ( ! $repository_read_only && ! $has_non_bundled_provider ) {
 							<?php } ?>
 						</select>
 						<p id="ran-booster-connect-help" class="description"><a href="<?php echo esc_url( $connect_docs_url ); ?>"><?php echo esc_html( 'theme' === $connect_type_label ? __( 'Which themes can be connected?', 'ran-booster' ) : __( 'Which plugins can be connected?', 'ran-booster' ) ); ?></a></p>
-						<div class="notice notice-info inline ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-connect-repository-hint data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"<?php echo is_array( $selected_connect_choice ) && '' === $selected_connect_choice['repository'] ? '' : ' hidden'; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-							<p><?php echo esc_html( 'theme' === $connect_type_label ? __( 'This theme doesn\'t name its repository. Enter the repository it comes from.', 'ran-booster' ) : __( 'This plugin doesn\'t name its repository. Enter the repository it comes from.', 'ran-booster' ) ); ?></p>
-							<p class="hide-if-no-js" data-ran-booster-connect-suggestion<?php echo is_array( $selected_connect_choice ) && '' === $selected_connect_choice['repository'] && '' !== $selected_connect_choice['suggest_repository'] ? '' : ' hidden'; ?>><button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' hide-if-no-js' ); ?>" data-ran-booster-connect-suggest data-provider="<?php echo esc_attr( is_array( $selected_connect_choice ) ? $selected_connect_choice['suggest_provider'] : '' ); ?>" data-repository="<?php echo esc_attr( is_array( $selected_connect_choice ) ? $selected_connect_choice['suggest_repository'] : '' ); ?>"><?php echo esc_html( sprintf( /* translators: %s: owner/repository suggested by the package's own URI header. */ __( 'Use %s', 'ran-booster' ), is_array( $selected_connect_choice ) ? $selected_connect_choice['suggest_repository'] : '' ) ); ?></button></p>
-						</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?></div>
-						<div class="notice notice-info inline ran-wp-ui-notice ran-wp-ui-box-sizing is-info" id="ran-booster-connect-working-copy" data-ran-booster-connect-working-copy-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"<?php echo '' !== $connect_working_copy ? '' : ' hidden'; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
-							<p data-ran-booster-connect-working-copy-text><?php echo esc_html( sprintf( /* translators: 1: plugin or theme, 2: version-control folder such as .git. */ __( 'This %1$s is a working copy (%2$s). Booster will connect it without changing its files, with Updates set to Disabled.', 'ran-booster' ), $connect_type_label, '' !== $connect_working_copy ? $connect_working_copy : '.git' ) ); ?></p>
-						</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?></div>
+						<?php
+						$connect_repo_hint_visible = is_array( $selected_connect_choice ) && '' === $selected_connect_choice['repository'];
+						$connect_suggestion_hidden = ! ( $connect_repo_hint_visible && '' !== $selected_connect_choice['suggest_repository'] );
+						\RAN\Admin\Component\AdminNotice::print(
+							'info',
+							'<p>' . esc_html( 'theme' === $connect_type_label ? __( 'This theme doesn\'t name its repository. Enter the repository it comes from.', 'ran-booster' ) : __( 'This plugin doesn\'t name its repository. Enter the repository it comes from.', 'ran-booster' ) ) . '</p>'
+								. '<p class="hide-if-no-js" data-ran-booster-connect-suggestion' . ( $connect_suggestion_hidden ? ' hidden' : '' ) . '>'
+								. '<button type="button" class="' . esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() . ' hide-if-no-js' ) . '" data-ran-booster-connect-suggest data-provider="' . esc_attr( is_array( $selected_connect_choice ) ? $selected_connect_choice['suggest_provider'] : '' ) . '" data-repository="' . esc_attr( is_array( $selected_connect_choice ) ? $selected_connect_choice['suggest_repository'] : '' ) . '">'
+								. esc_html( sprintf( /* translators: %s: owner/repository suggested by the package's own URI header. */ __( 'Use %s', 'ran-booster' ), is_array( $selected_connect_choice ) ? $selected_connect_choice['suggest_repository'] : '' ) )
+								. '</button></p>',
+							array(
+								'attributes' => array(
+									'data-ran-booster-connect-repository-hint' => true,
+									'hidden' => ! $connect_repo_hint_visible,
+								),
+							)
+						);
+						\RAN\Admin\Component\AdminNotice::print(
+							'info',
+							'<p data-ran-booster-connect-working-copy-text>' . esc_html( sprintf( /* translators: 1: plugin or theme, 2: version-control folder such as .git. */ __( 'This %1$s is a working copy (%2$s). Booster will connect it without changing its files, with Updates set to Disabled.', 'ran-booster' ), $connect_type_label, '' !== $connect_working_copy ? $connect_working_copy : '.git' ) ) . '</p>',
+							array(
+								'id'         => 'ran-booster-connect-working-copy',
+								'attributes' => array(
+									'data-ran-booster-connect-working-copy-notice' => true,
+									'hidden' => '' === $connect_working_copy,
+								),
+							)
+						);
+						?>
 					</div>
 				<?php } ?>
 				<?php require __DIR__ . '/fields/provider.php'; ?>
 				<?php require __DIR__ . '/fields/credential.php'; ?>
 				<?php if ( ! $repository_read_only && $has_non_bundled_provider ) { ?>
-					<div class="notice notice-info inline ran-booster-settings-fields__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-provider-trust-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"<?php echo '' === $provider_trust_notice ? ' hidden' : ''; ?>><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-provider-trust-notice-text><?php echo esc_html( $provider_trust_notice ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?></div>
+					<?php
+					\RAN\Admin\Component\AdminNotice::print(
+						'info',
+						'<p data-ran-booster-provider-trust-notice-text>' . esc_html( $provider_trust_notice ) . '</p>',
+						array(
+							'classes'    => array( 'ran-booster-settings-fields__notice' ),
+							'attributes' => array(
+								'data-ran-booster-provider-trust-notice' => true,
+								'hidden' => '' === $provider_trust_notice,
+							),
+						)
+					);
+					?>
 				<?php } ?>
 				<?php require __DIR__ . '/fields/repository.php'; ?>
 				<?php if ( $repository_read_only ) { ?>
-					<div id="ran-booster-repository-fixed-description" class="notice notice-info inline ran-booster-settings-fields__notice ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'Provider and repository can\'t be changed after install.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?></div>
+					<?php
+					\RAN\Admin\Component\AdminNotice::print_text(
+						'info',
+						__( 'Provider and repository can\'t be changed after install.', 'ran-booster' ),
+						array(
+							'id'      => 'ran-booster-repository-fixed-description',
+							'classes' => array( 'ran-booster-settings-fields__notice' ),
+						)
+					);
+					?>
 				<?php } ?>
 			</div>
 		</fieldset>

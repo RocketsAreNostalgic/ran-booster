@@ -32,7 +32,21 @@ $public_lookup_profile       = isset( $public_lookup_profile ) && is_array( $pub
 	</header>
 	<div class="ran-booster-provider-section__body">
 		<div class="ran-booster-public-lookup-profile__panel ran-booster-panel">
-			<div id="ran-booster-public-lookup-profile-error" class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error tabindex="-1"<?php echo null === $public_lookup_profile_error ? ' hidden' : ' role="alert"'; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary><?php echo null === $public_lookup_profile_error ? '' : esc_html( $public_lookup_profile_error ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+			<?php
+			\RAN\Admin\Component\AdminNotice::print(
+				'error',
+				'<p data-ran-booster-ui-notice-primary>' . ( null === $public_lookup_profile_error ? '' : esc_html( $public_lookup_profile_error ) ) . '</p>',
+				array(
+					'id'         => 'ran-booster-public-lookup-profile-error',
+					'attributes' => array(
+						'data-ran-booster-admin-mutation-error' => true,
+						'tabindex' => '-1',
+						'hidden'   => null === $public_lookup_profile_error,
+						'role'     => null === $public_lookup_profile_error ? null : 'alert',
+					),
+				)
+			);
+			?>
 			<div class="ran-booster-public-lookup-profile__layout">
 				<form method="post" action="" class="ran-booster-public-lookup-profile__form" data-ran-booster-enhanced-mutation data-ran-booster-error-target="#ran-booster-public-lookup-profile-error" hx-post="" hx-target="#ran-booster-public-lookup-profile-region" hx-swap="outerHTML transition:true show:none" hx-sync="this:drop" hx-request='{"timeout":30000}'>
 					<?php \RAN\Admin\Component\NonceField::print( \RAN\Admin\ProviderProfileAdminController::public_lookup_nonce_action( (string) ( $provider['code'] ?? '' ) ) ); ?>
@@ -48,7 +62,7 @@ $public_lookup_profile       = isset( $public_lookup_profile ) && is_array( $pub
 								<?php } ?>
 							<?php } ?>
 							<?php if ( $public_lookup_profile['stale'] ) { ?>
-								<option value="<?php echo esc_attr( $public_lookup_profile['configured_id'] ); ?>" selected><?php echo esc_html( 'Missing profile (' . $public_lookup_profile['configured_id'] . ')' ); ?></option>
+								<option value="<?php echo esc_attr( $public_lookup_profile['configured_id'] ); ?>"<?php selected( true ); ?>><?php echo esc_html( 'Missing profile (' . $public_lookup_profile['configured_id'] . ')' ); ?></option>
 							<?php } ?>
 						</select>
 						<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>"><?php esc_html_e( 'Save', 'ran-booster' ); ?></button>
@@ -60,7 +74,7 @@ $public_lookup_profile       = isset( $public_lookup_profile ) && is_array( $pub
 				</div>
 			</div>
 			<?php if ( $public_lookup_profile['stale'] ) { ?>
-				<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'The configured public lookup profile is missing. Choose Anonymous or another saved profile, then save the preference.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
+				<?php \RAN\Admin\Component\AdminNotice::print_text( 'warning', __( 'The configured public lookup profile is missing. Choose Anonymous or another saved profile, then save the preference.', 'ran-booster' ) ); ?>
 			<?php } ?>
 		</div>
 	</div>

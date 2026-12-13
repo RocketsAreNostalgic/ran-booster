@@ -240,6 +240,17 @@ $portability_migration             = ( static function (): array {
 	return $migration;
 } )();
 
+$print_apply_result = static function ( string $intent, string $message ): void {
+	\RAN\Admin\Component\AdminNotice::print_text(
+		$intent,
+		$message,
+		array(
+			'classes'    => array( 'ran-booster-portability__apply-result' ),
+			'attributes' => array( 'role' => 'error' === $intent ? 'alert' : 'status' ),
+		)
+	);
+};
+
 ?>
 <section class="ran-booster-page-shell ran-booster-portability" aria-labelledby="ran-booster-portability-heading">
 	<header class="ran-booster-page-shell__header ran-booster-portability__header">
@@ -301,13 +312,13 @@ $portability_migration             = ( static function (): array {
 		</header>
 		<form class="ran-booster-portability__export-form" method="post" action="<?php echo esc_url( admin_url( 'admin-ajax.php' ) ); ?>" novalidate data-portability-export-form>
 			<input type="hidden" name="action" value="ran_booster_export_blueprint">
-			<?php wp_nonce_field( \RAN\Admin\PortabilityController::EXPORT_NONCE_ACTION, 'nonce' ); ?>
+			<?php \RAN\Admin\Component\NonceField::print( \RAN\Admin\PortabilityController::EXPORT_NONCE_ACTION, 'nonce' ); ?>
 		<div class="ran-booster-portability__export-review">
 		<section class="ran-booster-portability__credential-option" aria-labelledby="ran-booster-portability-export-credentials-heading">
 			<h4 id="ran-booster-portability-export-credentials-heading" class="ran-booster-portability__subsection-title ran-booster-portability__credentials-title"><?php esc_html_e( 'Repository credentials', 'ran-booster' ); ?></h4>
 			<p><?php esc_html_e( 'Select only credentials that should be copied. Their permissions have not been assessed.', 'ran-booster' ); ?></p>
 			<?php if ( $portability_export_credentials_unavailable ) : ?>
-				<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'Booster could not load repository credential choices. You can still create a package-only Blueprint.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?></div>
+				<?php \RAN\Admin\Component\AdminNotice::print_text( 'warning', __( 'Booster could not load repository credential choices. You can still create a package-only Blueprint.', 'ran-booster' ) ); ?>
 			<?php elseif ( array() === $portability_export_credential_groups ) : ?>
 				<p class="description"><?php esc_html_e( 'No saved repository credentials are available on this site.', 'ran-booster' ); ?></p>
 			<?php else : ?>
@@ -515,7 +526,18 @@ $portability_migration             = ( static function (): array {
 			</div>
 		</section>
 		</div>
-		<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-portability-export-message hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-portability-export-message-text></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+		<?php
+		\RAN\Admin\Component\AdminNotice::print(
+			'error',
+			'<p data-portability-export-message-text></p>',
+			array(
+				'attributes' => array(
+					'data-portability-export-message' => true,
+					'hidden'                          => true,
+				),
+			)
+		);
+		?>
 		<div class="ran-booster-card-footer ran-booster-portability__export-footer">
 			<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() ); ?>" data-portability-export-submit<?php disabled( $portability_export_unavailable || array() === $portability_export_rows ); ?>><?php esc_html_e( 'Download Blueprint', 'ran-booster' ); ?></button>
 			<p class="ran-booster-portability__export-summary" data-portability-export-summary data-package-singular="<?php esc_attr_e( '1 package', 'ran-booster' ); ?>" data-package-plural="<?php echo esc_attr( $portability_package_plural ); ?>" data-credential-singular="<?php esc_attr_e( '1 credential', 'ran-booster' ); ?>" data-credential-plural="<?php echo esc_attr( $portability_credential_plural ); ?>" data-protected-template="<?php echo esc_attr( $portability_protected_summary ); ?>" data-package-only-template="<?php echo esc_attr( $portability_package_only_summary ); ?>" aria-live="polite"><?php echo esc_html( sprintf( $portability_package_only_summary, $portability_initial_package_count ) ); ?></p>
@@ -530,7 +552,7 @@ $portability_migration             = ( static function (): array {
 		</header>
 		<form class="ran-booster-portability__upload" method="post" action="<?php echo esc_url( $portability_import_url ); ?>" enctype="multipart/form-data" data-portability-preview data-portability-apply-nonce="<?php echo esc_attr( wp_create_nonce( \RAN\Admin\PortabilityController::APPLY_NONCE_ACTION ) ); ?>" aria-labelledby="ran-booster-portability-import-heading">
 			<input type="hidden" name="action" value="ran_booster_preview_blueprint">
-			<input type="hidden" name="nonce" value="<?php echo esc_attr( wp_create_nonce( \RAN\Admin\PortabilityController::PREVIEW_NONCE_ACTION ) ); ?>">
+			<?php \RAN\Admin\Component\NonceField::print( \RAN\Admin\PortabilityController::PREVIEW_NONCE_ACTION, 'nonce', false ); ?>
 			<div class="ran-booster-portability__import-fields">
 				<div class="ran-booster-portability__import-field">
 					<label for="ran-booster-portability-file"><?php esc_html_e( 'Blueprint ZIP (required)', 'ran-booster' ); ?></label>
@@ -543,19 +565,21 @@ $portability_migration             = ( static function (): array {
 				</div>
 				<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::primary() . ' ran-booster-portability__progress-button' ); ?>" data-portability-preview-submit data-idle-label="<?php esc_attr_e( 'Review Blueprint', 'ran-booster' ); ?>" data-busy-label="<?php esc_attr_e( 'Reviewing…', 'ran-booster' ); ?>"><span data-portability-preview-label><?php esc_html_e( 'Review Blueprint', 'ran-booster' ); ?></span></button>
 			</div>
-			<?php if ( '' !== $portability_native_preview_error ) : ?>
-				<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" role="alert" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-portability-preview-message><?php echo esc_html( $portability_native_preview_error ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
-			<?php elseif ( '' !== $portability_native_preview_message ) : ?>
-				<div class="notice notice-success inline ran-wp-ui-notice ran-wp-ui-box-sizing is-success" role="status" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="success"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-portability-preview-message><?php echo esc_html( $portability_native_preview_message ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'success' ); ?></div>
-			<?php else : ?>
-				<div class="notice notice-info inline ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="info" hidden><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-portability-preview-message hidden></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'info' ); ?></div>
-			<?php endif; ?>
+			<?php
+			if ( '' !== $portability_native_preview_error ) {
+				\RAN\Admin\Component\AdminNotice::print( 'error', '<p data-portability-preview-message>' . esc_html( $portability_native_preview_error ) . '</p>', array( 'attributes' => array( 'role' => 'alert' ) ) );
+			} elseif ( '' !== $portability_native_preview_message ) {
+				\RAN\Admin\Component\AdminNotice::print( 'success', '<p data-portability-preview-message>' . esc_html( $portability_native_preview_message ) . '</p>', array( 'attributes' => array( 'role' => 'status' ) ) );
+			} else {
+				\RAN\Admin\Component\AdminNotice::print( 'info', '<p data-portability-preview-message hidden></p>', array( 'attributes' => array( 'hidden' => true ) ) );
+			}
+			?>
 		</form>
 
 		<?php if ( $portability_has_native_review ) : ?>
 		<form class="ran-booster-portability__native-apply" method="post" action="<?php echo esc_url( $portability_import_url ); ?>" enctype="multipart/form-data" data-portability-native-apply-form aria-labelledby="ran-booster-portability-review-heading">
-			<input type="hidden" name="preview_nonce" value="<?php echo esc_attr( wp_create_nonce( \RAN\Admin\PortabilityController::PREVIEW_NONCE_ACTION ) ); ?>">
-			<input type="hidden" name="nonce" value="<?php echo esc_attr( wp_create_nonce( \RAN\Admin\PortabilityController::APPLY_NONCE_ACTION ) ); ?>">
+			<?php \RAN\Admin\Component\NonceField::print( \RAN\Admin\PortabilityController::PREVIEW_NONCE_ACTION, 'preview_nonce', false ); ?>
+			<?php \RAN\Admin\Component\NonceField::print( \RAN\Admin\PortabilityController::APPLY_NONCE_ACTION, 'nonce', false ); ?>
 			<input type="hidden" name="selected_rows_submitted" value="1">
 			<?php foreach ( $portability_native_review_rows as $native_row_index => $native_row ) : ?>
 				<?php if ( is_array( $native_row ) && is_string( $native_row['action'] ?? null ) ) : ?>
@@ -579,7 +603,19 @@ $portability_migration             = ( static function (): array {
 				<h4 id="ran-booster-portability-review-heading" class="ran-booster-portability__review-title"><?php esc_html_e( 'Blueprint review', 'ran-booster' ); ?></h4>
 				<span id="ran-booster-portability-review-progress" class="ran-booster-portability__review-progress htmx-indicator" role="status" aria-live="polite"><?php esc_html_e( 'Rechecking repository access…', 'ran-booster' ); ?></span>
 			</div>
-			<div class="notice notice-error inline ran-booster-portability__review-error ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-portability-review-error hidden data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php esc_html_e( 'The review could not be updated. Choose again or review the Blueprint before applying.', 'ran-booster' ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+			<?php
+			\RAN\Admin\Component\AdminNotice::print_text(
+				'error',
+				__( 'The review could not be updated. Choose again or review the Blueprint before applying.', 'ran-booster' ),
+				array(
+					'classes'    => array( 'ran-booster-portability__review-error' ),
+					'attributes' => array(
+						'data-portability-review-error' => true,
+						'hidden'                        => true,
+					),
+				)
+			);
+			?>
 			<div data-portability-review>
 			<?php
 			if ( '' !== $portability_native_review_html ) {
@@ -616,34 +652,23 @@ $portability_migration             = ( static function (): array {
 			<?php else : ?>
 			<div data-portability-apply-results>
 				<?php if ( '' !== $portability_native_apply_error ) : ?>
-					<div class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error ran-booster-portability__apply-result" role="alert" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="error"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( $portability_native_apply_error ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'error' ); ?></div>
+					<?php $print_apply_result( 'error', $portability_native_apply_error ); ?>
 				<?php endif; ?>
 				<?php foreach ( $portability_native_apply_results as $native_apply_result ) : ?>
 					<?php
 					if ( ! is_array( $native_apply_result ) ) {
 						continue;
 					}
-					$native_result_status  = is_string( $native_apply_result['status'] ?? null ) ? $native_apply_result['status'] : 'failed';
-					$native_result_intents = array(
-						'installed'            => 'success',
-						'adopted'              => 'success',
-						'credential_available' => 'success',
-						'lookup_set'           => 'success',
-						'lookup_replaced'      => 'success',
-						'unchanged'            => 'success',
-						'succeeded'            => 'success',
-						'updated'              => 'success',
-						'skipped'              => 'warning',
-						'changed'              => 'warning',
-						'unconfirmed'          => 'warning',
-						'pending'              => 'info',
-					);
-					$native_result_intent  = $native_result_intents[ $native_result_status ] ?? 'error';
-					$native_result_role    = 'error' === $native_result_intent ? 'alert' : 'status';
-					$native_result_label   = is_string( $native_apply_result['label'] ?? null ) ? $native_apply_result['label'] : '';
-					$native_result_text    = is_string( $native_apply_result['message'] ?? null ) ? $native_apply_result['message'] : '';
+					$native_result_status = is_string( $native_apply_result['status'] ?? null ) ? $native_apply_result['status'] : 'failed';
+					$native_result_intent = in_array( $native_result_status, array( 'installed', 'adopted', 'credential_available', 'lookup_set', 'lookup_replaced', 'unchanged', 'succeeded', 'updated' ), true )
+						? 'success'
+						: ( in_array( $native_result_status, array( 'skipped', 'changed', 'unconfirmed' ), true )
+							? 'warning'
+							: ( 'pending' === $native_result_status ? 'info' : 'error' ) );
+					$native_result_label  = is_string( $native_apply_result['label'] ?? null ) ? $native_apply_result['label'] : '';
+					$native_result_text   = is_string( $native_apply_result['message'] ?? null ) ? $native_apply_result['message'] : '';
+					$print_apply_result( $native_result_intent, '' !== $native_result_label ? $native_result_label . ' — ' . $native_result_text : $native_result_text );
 					?>
-					<div class="notice notice-<?php echo esc_attr( $native_result_intent ); ?> inline ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $native_result_intent ); ?> ran-booster-portability__apply-result" role="<?php echo esc_attr( $native_result_role ); ?>" data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $native_result_intent ); ?>"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p><?php echo esc_html( '' !== $native_result_label ? $native_result_label . ' — ' . $native_result_text : $native_result_text ); ?></p></div><?php \RAN\Admin\Component\NoticeIcon::print_intent( $native_result_intent ); ?></div>
 				<?php endforeach; ?>
 			</div>
 			<?php endif; ?>

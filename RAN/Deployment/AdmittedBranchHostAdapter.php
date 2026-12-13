@@ -124,6 +124,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 
 	private ?ProviderPreparedArchive $provider_archive = null;
 	private ?string $mutation_lock_token               = null;
+	private bool $lock_release_deferred                = false;
 	private ?DeploymentOutcome $provider_observation   = null;
 	private ?string $displaced_outcome                 = null;
 	/** @var array{identifier:string,version:string,active:bool}|null The in-lock baseline and the verified installed state. */
@@ -131,6 +132,10 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 	/** @var array{identifier:string,version:string,active:bool}|null */
 	private ?array $installed_state = null;
 
+	/**
+	 * @param (\Closure(Package): bool)|null $connect_ready
+	 * @param (\Closure(): void)|null        $on_deferred_lock_released
+	 */
 	public function __construct(
 		private DeploymentAttempt $attempt,
 		private readonly DeploymentAttemptRepository $attempts,
@@ -141,7 +146,8 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		private readonly WordPressUpdaterLock $updater_lock,
 		private readonly WordPressCorePackageExecutor $executor,
 		private readonly string $maintenance_path,
-		private readonly ?\Closure $connect_ready = null
+		private readonly ?\Closure $connect_ready = null,
+		private readonly ?\Closure $on_deferred_lock_released = null
 	) {
 		if ( '' === trim( $maintenance_path ) ) {
 			throw new RuntimeException( 'The WordPress maintenance path is invalid.' );
@@ -716,7 +722,15 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			: $this->executor->update_theme( $artifact, $deployment->slug, $deployment->subdirectory, $baseline['identifier'] );
 	}
 
-	/** Run under Core's updater lock, translating storage errors to `AdmittedBranchRunner`'s closed `LOCK_STORAGE` failure. */
+	/** Whether the most recent run() deferred updater lock release until `shutdown` finishes restoring a temporary backup. */
+	public function lock_release_deferred(): bool {
+		return $this->lock_release_deferred;
+	}
+
+	/**
+	 * Run under Core's updater lock, translating storage errors to `AdmittedBranchRunner`'s closed `LOCK_STORAGE`
+	 * failure and deferring release until `shutdown` when WordPress leaves a temp-backup restore pending.
+	 */
 	public function run( callable $operation ): mixed {
 		try {
 			// The owner record names this attempt, so only its own Activity page offers to release a lock it left (#1333).
@@ -724,6 +738,20 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		} catch ( DeploymentStorageFailure $failure ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed failure text and chained exceptions preserve durable failure mapping; they are not output.
 			throw new BranchDeploymentLockStorageFailure( 'The WordPress updater lock storage is uncertain.', 0, $failure );
+		}
+
+		$this->lock_release_deferred = false;
+		$pending_temp_backup_restore = false;
+		$observe_install_result      = null;
+		if ( function_exists( 'add_filter' ) && function_exists( 'remove_filter' ) ) {
+			$observe_install_result = static function ( mixed $result, mixed $hook_extra = array() ) use ( &$pending_temp_backup_restore ): mixed {
+				if ( $result instanceof \WP_Error && is_array( $hook_extra ) && ! empty( $hook_extra['temp_backup'] ) ) {
+					$pending_temp_backup_restore = true;
+				}
+
+				return $result;
+			};
+			\add_filter( 'upgrader_install_package_result', $observe_install_result, PHP_INT_MAX, 2 );
 		}
 
 		$this->mutation_lock_token = $token;
@@ -736,16 +764,57 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			return $outcome;
 		} finally {
 			$this->mutation_lock_token = null;
-			try {
-				$released = $this->updater_lock->release( $token );
-			} catch ( DeploymentStorageFailure $failure ) {
-				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed failure text and chained exceptions preserve durable failure mapping; they are not output.
-				throw new BranchDeploymentLockStorageFailure( 'The WordPress updater lock storage is uncertain.', 0, $failure );
+			if ( null !== $observe_install_result ) {
+				\remove_filter( 'upgrader_install_package_result', $observe_install_result, PHP_INT_MAX );
 			}
-			if ( ! $released ) {
-				throw new BranchDeploymentLockReleaseFailure( 'The WordPress updater lock could not be released.' );
+			if ( $pending_temp_backup_restore
+				&& function_exists( 'add_action' )
+				&& ( ! function_exists( 'doing_action' ) || ! \doing_action( 'shutdown' ) ) ) {
+				$this->defer_lock_release_until_shutdown( $token );
+			} else {
+				try {
+					$released = $this->updater_lock->release( $token );
+				} catch ( DeploymentStorageFailure $failure ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed failure text and chained exceptions preserve durable failure mapping; they are not output.
+					throw new BranchDeploymentLockStorageFailure( 'The WordPress updater lock storage is uncertain.', 0, $failure );
+				}
+				if ( ! $released ) {
+					throw new BranchDeploymentLockReleaseFailure( 'The WordPress updater lock could not be released.' );
+				}
 			}
 		}
+	}
+
+	private function defer_lock_release_until_shutdown( #[\SensitiveParameter] string $token ): void {
+		$lock        = $this->updater_lock;
+		$log_context = $this->attempt->log_context() + array( 'step' => 'branch_update_lock_release' );
+		$on_released = $this->on_deferred_lock_released;
+		$released    = false;
+		$release     = static function () use ( $lock, $token, $log_context, $on_released, &$released ): void {
+			if ( $released ) {
+				return;
+			}
+			$released = true;
+			try {
+				if ( ! $lock->release( $token ) ) {
+					throw new RuntimeException( 'The WordPress updater lock could not be released.' );
+				}
+			} catch ( Throwable $failure ) {
+				BoosterLogger::log_exception(
+					'branch update deferred lock release failed',
+					$failure,
+					$log_context
+				);
+			} finally {
+				if ( null !== $on_released ) {
+					$on_released();
+				}
+			}
+		};
+		// Mirror ManagedReleaseTargetRegistrar: release after restore_temp_backup (10) and delete_temp_backup (100),
+		// and before PHP_INT_MAX listeners so a listener exception cannot skip lock release.
+		\add_action( 'shutdown', $release, PHP_INT_MAX - 1, 0 );
+		$this->lock_release_deferred = true;
 	}
 
 	private function adopt_connected(): bool {

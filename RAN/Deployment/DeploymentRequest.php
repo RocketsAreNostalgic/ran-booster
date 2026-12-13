@@ -1,4 +1,9 @@
 <?php
+/**
+ * Closed, secret-free deployment execution snapshot stored with a deployment attempt.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -6,9 +11,9 @@ namespace RAN\Deployment;
 
 use InvalidArgumentException;
 use JsonException;
-use RAN\Admin\PackageConnectionEligibility;
 use RAN\AdoptionIdentity;
 use RAN\PackageArtifactLimit;
+use RAN\PackageConnectionEligibility;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 
 /**

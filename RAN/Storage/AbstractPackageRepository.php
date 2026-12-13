@@ -1,23 +1,32 @@
 <?php
+/**
+ * Shared SQL persistence, recovery, and package hydration base for plugin and theme repositories.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Storage;
 
 use InvalidArgumentException;
-use RAN\AdoptionIdentity;
 use RAN\AbstractPackage;
+use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;
 use RAN\Package;
-use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\PackageSource;
 use RAN\Runtime\RuntimeSupport;
 use RAN\Settings\GeneralPreferenceStore;
+use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use Throwable;
 
-/** @template TPackage of Package */
+/**
+ * Persists, verifies, recovers, and hydrates managed plugin and theme rows in `ran_booster_packages`.
+ *
+ * @template TPackage of Package
+ */
 abstract class AbstractPackageRepository {
 
 	private ?Database $database_lifecycle = null;
@@ -196,13 +205,13 @@ abstract class AbstractPackageRepository {
 	 * Caller owns the selection transaction when requesting the locking form. Callers supplying
 	 * $execute must verify storage readiness via require_recovery_ready() before starting the transaction.
 	 *
-	 * @param (callable(string, list<int|string>, 'affected'|'var'|'results'): (int|string|list<object>|null))|null $execute
+	 * @param (callable(string, list<int|string>, 'affected'|'var'|'results'): (int|string|list<mixed>|null))|null $execute
 	 * @return array{id:string,package:string,type:int,adoption_token:string,source:string,digest:string}|null
 	 */
 	public function native_recovery_record( string $identifier, bool $for_update = false, ?callable $execute = null ): ?array {
 		new PackageModel( array( 'package' => $identifier ) );
 		// A plugin directory can contain more than one main file. Never unlink an unreviewed sibling.
-		$scope = 1 === $this->package_type() ? explode( '/', $identifier )[0] : $identifier;
+		$scope = $this->package_folder( $identifier );
 		if ( null !== $execute ) {
 			$rows = $execute(
 				'SELECT p.*, p.package_type AS type FROM %i p WHERE package_type = %d' . ( $for_update ? ' FOR UPDATE' : '' ),
@@ -217,34 +226,27 @@ abstract class AbstractPackageRepository {
 			$wpdb    = $storage['connection'];
 			$query   = $wpdb->prepare( 'SELECT p.*, p.package_type AS type FROM %i.%i p WHERE package_type = %d', $storage['database'], $storage['table'], $this->package_type() );
 			$query  .= $for_update ? ' FOR UPDATE' : '';
-			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Prepared package-type scope; locking suffix is a closed boolean choice.
-			$rows  = $wpdb->get_results( $query );
-			$error = property_exists( $wpdb, 'last_error' ) ? trim( (string) $wpdb->last_error ) : '';
-			if ( '' !== $error || ! is_array( $rows ) ) {
-				throw PackageStorageFailure::query_failed();
-			}
+			$rows    = $this->package_query_rows( $wpdb, $query );
 		}
 		// Decided in PHP, not by LOWER(package): a Turkish or Azeri collation could miss a row and let recovery remove a folder still managed.
 		// The nested-path prefix folds a whole identifier, the documented collision_key() exception.
-		$rows = array_values(
+		$scope_prefix = PackageDirectory::collision_key( $scope ) . '/';
+		$rows         = array_values(
 			array_filter(
 				$rows,
 				static fn ( mixed $row ): bool => ! is_object( $row ) || ! is_string( $row->package ?? null )
 					|| PackageDirectory::names_collide( $row->package, $scope )
-					|| str_starts_with( PackageDirectory::collision_key( $row->package ), PackageDirectory::collision_key( $scope ) . '/' )
+					|| str_starts_with( PackageDirectory::collision_key( $row->package ), $scope_prefix )
 			)
 		);
-		if ( count( $rows ) > 1 ) {
-			throw PackageStorageFailure::query_failed();
-		}
 		if ( array() === $rows ) {
 			return null;
 		}
-		$row = reset( $rows );
-		if ( ! is_object( $row ) ) {
+		if ( 1 !== count( $rows ) || ! is_object( $rows[0] ) ) {
 			throw PackageStorageFailure::query_failed();
 		}
-		return $this->recovery_snapshot( $identifier, array( $row ) );
+
+		return $this->recovery_snapshot( $identifier, array( $rows[0] ) );
 	}
 
 	/**
@@ -287,12 +289,20 @@ abstract class AbstractPackageRepository {
 				}
 				$query = $wpdb->prepare( 'DELETE FROM %i.%i WHERE id = %s AND package_type = %d AND package = %s AND CAST(package AS BINARY) = CAST(%s AS BINARY) AND CAST(adoption_token AS BINARY) = CAST(%s AS BINARY)', $database, $table, $snapshot['id'], $this->package_type(), $identifier, $identifier, $expected_token );
 				if ( 1 !== $execute( $query ) ) {
-					return $this->delete_failure_result();
+					return PackageMutationResult::failed(
+						PackageStorageOperation::DELETE,
+						'ran_booster_storage_delete_failed',
+						__( 'Booster could not remove the package management record. No success was reported.', 'ran-booster' )
+					);
 				}
-				$verified = $this->verify_package_deletion( $identifier, $wpdb, $database, $table, $read );
+				try {
+					$remaining = $this->recovery_package_rows( $identifier, $wpdb, $database, $table, $read );
+				} catch ( PackageStorageFailure ) {
+					return $this->post_write_verification_failure( PackageStorageOperation::DELETE );
+				}
 
-				return $verified->is_successful()
-					? $verified
+				return array() === $remaining
+					? PackageMutationResult::changed( PackageStorageOperation::DELETE )
 					: $this->post_write_verification_failure( PackageStorageOperation::DELETE );
 			},
 			fn (): PackageMutationResult => $this->failure_result( PackageStorageFailure::transaction_unavailable() ),
@@ -489,7 +499,7 @@ abstract class AbstractPackageRepository {
 
 		return $this->mutation_transaction(
 			function () use ( $wpdb, $model, $data, $package, $revision, $token ): PackageMutationResult {
-				$rows = $this->locked_package_rows( (string) $model->package );
+				$rows = $this->package_rows( $model->package, null, true );
 				if ( 1 !== count( $rows ) || ( $rows[0]->package ?? null ) !== $model->package || $this->row_adoption_token( $rows[0] ) !== $token ) {
 					return $this->source_conflict_result();
 				}
@@ -507,7 +517,7 @@ abstract class AbstractPackageRepository {
 				);
 
 				return $this->verify_package_mutation(
-					(string) $model->package,
+					$model->package,
 					$data,
 					$result,
 					PackageStorageOperation::UPDATE
@@ -538,54 +548,34 @@ abstract class AbstractPackageRepository {
 		} catch ( InvalidArgumentException ) {
 			return $this->source_conflict_result();
 		}
-		if ( ! in_array( $expected_source->source, array( PackageSource::BRANCH->value, PackageSource::RELEASE_ASSET->value ), true )
-			|| PHP_INT_MAX === $expected_source->source_revision ) {
+		if ( PHP_INT_MAX === $expected_source->source_revision ) {
 			return $this->source_conflict_result();
 		}
 
-		$repository = $input['repository'] instanceof ManagedRepository ? $input['repository'] : null;
+		$repository = ( $input['repository'] ?? null ) instanceof ManagedRepository ? $input['repository'] : null;
 		if ( null === $repository ) {
-			return $this->invalid_provider_identity_result( PackageStorageOperation::UPDATE );
+			return PackageMutationResult::failed(
+				PackageStorageOperation::UPDATE,
+				'ran_booster_storage_invalid_provider_identity',
+				__( 'Booster could not save this package because its Git provider identity is incomplete.', 'ran-booster' )
+			);
 		}
 
 		try {
-			$model = new PackageModel(
-				array(
-					'package'                => $identifier,
-					'repository'             => (string) $input['repository'],
-					'branch'                 => $repository->branch,
-					'deployment_policy'      => $input['deployment_policy'] ?? DeploymentPolicy::MANUAL->value,
-					'subdirectory'           => $input['subdirectory'],
-					'private'                => $repository->reference->private,
-					'credential_id'          => $repository->reference->credential_id ?? '',
-					'provider'               => $repository->provider->value,
-					'provider_repository_id' => $repository->reference->provider_repository_id,
-				)
+			[$model, $data] = $this->build_package_record(
+				$identifier,
+				$repository,
+				$input['deployment_policy'] ?? DeploymentPolicy::MANUAL->value,
+				$expected_source->source,
+				$expected_source->source_revision + 1,
+				$input['subdirectory'] ?? null
 			);
 		} catch ( InvalidArgumentException ) {
-			return $this->invalid_package_identity_result( PackageStorageOperation::UPDATE );
-		}
-		// ManagedRepository supplies validated non-empty identities that PackageModel preserves.
-		/** @var PackageModel<array{package: mixed, repository: string, branch: string, deployment_policy: mixed, subdirectory: mixed, private: bool, credential_id: string, provider: string, provider_repository_id: string|null}>&object{provider: non-empty-string, provider_repository_id: non-empty-string} $model */
-		if ( ! $this->package_exists( (string) $model->package ) ) {
 			return $this->invalid_package_identity_result( PackageStorageOperation::UPDATE );
 		}
 		if ( PackageSource::RELEASE_ASSET->value === $expected_source->source && null !== $model->subdirectory ) {
 			return $this->source_conflict_result();
 		}
-		$data = array(
-			'repository'        => $model->repository,
-			'branch'            => $model->branch,
-			'deployment_policy' => $model->deployment_policy,
-			'subdirectory'      => $model->subdirectory,
-			'private'           => $model->private,
-			'credential_id'     => $model->credential_id,
-			'source'            => $expected_source->source,
-			'source_revision'   => $expected_source->source_revision + 1,
-		);
-
-		$data['provider']               = $model->provider;
-		$data['provider_repository_id'] = $model->provider_repository_id;
 
 		$where = array(
 			'package'         => $model->package,
@@ -614,7 +604,7 @@ abstract class AbstractPackageRepository {
 		try {
 			$verified = $this->mutation_transaction(
 				function () use ( $wpdb, $model, $input, $expected_source, $data, $where ): PackageMutationResult {
-					$rows  = $this->locked_package_rows( $model->package );
+					$rows  = $this->package_rows( $model->package, null, true );
 					$token = $input['expected_adoption_token'] ?? null;
 					if ( 1 !== count( $rows ) || ! is_string( $token ) || $this->row_adoption_token( $rows[0] ) !== $token
 						|| ( $rows[0]->package ?? null ) !== $model->package || ! AdoptionIdentity::matches( $token, $model->provider, $model->provider_repository_id ) ) {
@@ -635,11 +625,7 @@ abstract class AbstractPackageRepository {
 			return $this->failure_result( PackageStorageFailure::query_failed() );
 		}
 
-		if ( $verified->is_successful() ) {
-			$this->complete_post_commit_preferences( $model->provider, false );
-		}
-
-		return $verified;
+		return $this->finish_committed_mutation( $verified, $model->provider, false );
 	}
 
 	/**
@@ -660,27 +646,23 @@ abstract class AbstractPackageRepository {
 
 		$normalized = array();
 		foreach ( $snapshots as $snapshot ) {
-			$identifier = is_string( $snapshot['package'] ?? null ) ? $snapshot['package'] : '';
-			$model      = new PackageModel( array( 'package' => $identifier ) );
-			if ( '' === (string) $model->package || isset( $normalized[ (string) $model->package ] ) ) {
+			$model = new PackageModel(
+				array(
+					'package'           => $snapshot['package'] ?? null,
+					'deployment_policy' => $snapshot['deployment_policy'] ?? null,
+					'source'            => $snapshot['source'] ?? null,
+					'source_revision'   => $snapshot['source_revision'] ?? null,
+				)
+			);
+			if ( isset( $normalized[ $model->package ] ) ) {
 				throw new InvalidArgumentException( 'The bulk package selection is invalid.' );
 			}
 			AdoptionIdentity::parse( is_string( $snapshot['adoption_token'] ?? null ) ? $snapshot['adoption_token'] : '' );
-			$snapshot['package']                    = (string) $model->package;
-			$snapshot['deployment_policy']          = DeploymentPolicy::from_database(
-				is_string( $snapshot['deployment_policy'] ?? null )
-					? $snapshot['deployment_policy']
-					: ''
-			)->value;
-			$source                                 = new PackageModel(
-				array(
-					'source'          => $snapshot['source'] ?? null,
-					'source_revision' => $snapshot['source_revision'] ?? null,
-				)
-			);
-			$snapshot['source']                     = $source->source;
-			$snapshot['source_revision']            = $source->source_revision;
-			$normalized[ (string) $model->package ] = $snapshot;
+			$snapshot['package']           = $model->package;
+			$snapshot['deployment_policy'] = $model->deployment_policy;
+			$snapshot['source']            = $model->source;
+			$snapshot['source_revision']   = $model->source_revision;
+			$normalized[ $model->package ] = $snapshot;
 		}
 		ksort( $normalized, SORT_STRING );
 
@@ -689,7 +671,7 @@ abstract class AbstractPackageRepository {
 			function () use ( $wpdb, $normalized, $policy ): array {
 				$changed = 0;
 				foreach ( $normalized as $identifier => $snapshot ) {
-					$rows = $this->locked_package_rows( $identifier );
+					$rows = $this->package_rows( $identifier, null, true );
 					if ( 1 !== count( $rows ) || $this->row_adoption_token( $rows[0] ) !== $snapshot['adoption_token'] || ! $this->row_matches( $rows[0], $snapshot ) ) {
 						throw PackageStorageFailure::duplicate_package_rows();
 					}
@@ -722,7 +704,7 @@ abstract class AbstractPackageRepository {
 				}
 
 				foreach ( array_keys( $normalized ) as $identifier ) {
-					$rows = $this->locked_package_rows( $identifier );
+					$rows = $this->package_rows( $identifier, null, true );
 					if ( 1 !== count( $rows ) || (string) ( $rows[0]->deployment_policy ?? '' ) !== $policy->value ) {
 						$failure = PackageStorageFailure::after_write_could_not_be_verified( PackageStorageOperation::UPDATE );
 						throw $failure;
@@ -759,7 +741,7 @@ abstract class AbstractPackageRepository {
 
 		$row = $rows[0] ?? null;
 
-		if ( ! is_object( $row ) || ( $row->package ?? null ) !== $model->package || ! $this->package_exists( $this->string_from_row( $row, 'package' ) ) ) {
+		if ( null === $row || ( $row->package ?? null ) !== $model->package || ! $this->package_exists( $model->package ) ) {
 			throw $this->not_found_exception();
 		}
 
@@ -791,7 +773,7 @@ abstract class AbstractPackageRepository {
 					if ( null !== $rejected ) {
 						return $rejected;
 					}
-					$existing_rows = $this->locked_package_rows( $model->package );
+					$existing_rows = $this->package_rows( $model->package, null, true );
 					if ( count( $existing_rows ) > 1 ) {
 						return PackageMutationResult::conflict( PackageStorageOperation::QUERY, 'ran_booster_storage_duplicate_package', __( 'Booster found conflicting package management records. No package changes were made.', 'ran-booster' ) );
 					}
@@ -834,14 +816,7 @@ abstract class AbstractPackageRepository {
 			return $this->failure_result( PackageStorageFailure::query_failed() );
 		}
 
-		if ( $verified->is_successful() ) {
-			$this->complete_post_commit_preferences( $model->provider, true );
-			if ( $package instanceof AbstractPackage && is_string( $adopted_token ) ) {
-				$package->set_adoption_token( $adopted_token );
-			}
-		}
-
-		return $verified;
+		return $this->finish_committed_mutation( $verified, $model->provider, true, $package, $adopted_token );
 	}
 
 	/** Store an installed package only when no management row exists yet. */
@@ -925,7 +900,7 @@ abstract class AbstractPackageRepository {
 					return $rejected;
 				}
 				try {
-					if ( $this->has_colliding_managed_row( (string) $model->package, $this->locked_type_package_rows() ) ) {
+					if ( $this->has_colliding_managed_row( $model->package, $this->package_rows( null, null, true ) ) ) {
 						return $this->adoption_conflict();
 					}
 				} catch ( PackageStorageFailure $failure ) {
@@ -964,7 +939,7 @@ abstract class AbstractPackageRepository {
 		// Re-read outside the rolled-back SERIALIZABLE transaction so concurrently committed rows are visible.
 		if ( $insert_failed ) {
 			try {
-				if ( $this->has_colliding_managed_row( (string) $model->package, $this->package_rows() ) ) {
+				if ( $this->has_colliding_managed_row( $model->package, $this->package_rows() ) ) {
 					return $this->adoption_conflict();
 				}
 			} catch ( PackageStorageFailure ) {
@@ -974,14 +949,7 @@ abstract class AbstractPackageRepository {
 			return $verified;
 		}
 
-		if ( $verified->is_successful() ) {
-			$this->complete_post_commit_preferences( $model->provider, true );
-			if ( $package instanceof AbstractPackage && is_string( $adopted_token ) ) {
-				$package->set_adoption_token( $adopted_token );
-			}
-		}
-
-		return $verified;
+		return $this->finish_committed_mutation( $verified, $model->provider, true, $package, $adopted_token );
 	}
 
 	/**
@@ -1000,10 +968,20 @@ abstract class AbstractPackageRepository {
 	}
 
 	/**
-	 * Best-effort post-commit admin UI preference updates (hide_github and overview presentation).
+	 * Apply best-effort post-commit admin UI preferences and attach any newly issued adoption token.
 	 * Failures here never roll back an already committed package mutation.
 	 */
-	private function complete_post_commit_preferences( string $provider, bool $complete_presentation ): void {
+	private function finish_committed_mutation(
+		PackageMutationResult $result,
+		string $provider,
+		bool $complete_presentation,
+		?Package $package = null,
+		?string $adopted_token = null
+	): PackageMutationResult {
+		if ( ! $result->is_successful() ) {
+			return $result;
+		}
+
 		if ( 'gh' === $provider ) {
 			try {
 				if ( ( new GeneralPreferenceStore() )->clear_confirmed_github_hide_request() ) {
@@ -1018,39 +996,63 @@ abstract class AbstractPackageRepository {
 		if ( $complete_presentation ) {
 			try {
 				AtomicStorage::compare_and_swap_raw_option(
-					\RAN\Admin\OnboardingPresenter::PRESENTATION_OPTION,
+					GeneralPreferenceStore::OVERVIEW_PRESENTATION_OPTION,
 					'automatic',
 					'dashboard',
 					false
 				);
-			} catch ( Throwable ) {
+			} catch ( Throwable $exception ) {
 				// Best-effort UI preference cannot undo a committed package write.
-				return;
+				unset( $exception );
 			}
 		}
+
+		if ( $package instanceof AbstractPackage && is_string( $adopted_token ) ) {
+			$package->set_adoption_token( $adopted_token );
+		}
+
+		return $result;
 	}
 
 	/** @return array{0: PackageModel<array{package: mixed}>&object{provider: non-empty-string, provider_repository_id: non-empty-string}, 1: array<string, mixed>} */
 	private function package_record( Package $package ): array {
-		$repository = $package->get_repository();
-		$model      = new PackageModel(
+		return $this->build_package_record(
+			$package->get_identifier(),
+			$package->get_repository(),
+			$package->get_deployment_policy()->value,
+			$package->get_source()->value,
+			$package->get_source_revision(),
+			$package->get_subdirectory()
+		);
+	}
+
+	/** @return array{0: PackageModel<array{package: mixed}>&object{provider: non-empty-string, provider_repository_id: non-empty-string}, 1: array<string, mixed>} */
+	private function build_package_record(
+		mixed $identifier,
+		ManagedRepository $repository,
+		mixed $deployment_policy,
+		string $source,
+		int $source_revision,
+		mixed $subdirectory
+	): array {
+		$model = new PackageModel(
 			array(
-				'package'                => $package->get_identifier(),
+				'package'                => $identifier,
 				'repository'             => (string) $repository,
 				'branch'                 => $repository->branch,
 				'provider'               => $repository->provider->value,
 				'provider_repository_id' => $repository->reference->provider_repository_id,
 				'private'                => $repository->reference->private,
-				'deployment_policy'      => $package->get_deployment_policy()->value,
-				'source'                 => $package->get_source()->value,
-				'source_revision'        => $package->get_source_revision(),
-				'subdirectory'           => $package->get_subdirectory(),
+				'deployment_policy'      => $deployment_policy,
+				'source'                 => $source,
+				'source_revision'        => $source_revision,
+				'subdirectory'           => $subdirectory,
 				'credential_id'          => $repository->reference->credential_id ?? '',
 			)
 		);
 		// ManagedRepository supplies validated non-empty identities that PackageModel preserves.
-		/** @var PackageModel<array{package: string, repository: string, branch: string, provider: string, provider_repository_id: string|null, private: bool, deployment_policy: mixed, source: mixed, source_revision: int, subdirectory: string|null, credential_id: string}>&object{provider: non-empty-string, provider_repository_id: non-empty-string} $model */
-		if ( ! $this->package_exists( (string) $model->package ) ) {
+		/** @var PackageModel<array{package: mixed, repository: string, branch: string, provider: string, provider_repository_id: string|null, private: bool, deployment_policy: mixed, source: string, source_revision: int, subdirectory: mixed, credential_id: string}>&object{provider: non-empty-string, provider_repository_id: non-empty-string} $model */
+		if ( ! $this->package_exists( $model->package ) ) {
 			throw new InvalidArgumentException( 'The managed package identity is invalid.' );
 		}
 		$data = array(
@@ -1093,14 +1095,9 @@ abstract class AbstractPackageRepository {
 			$source,
 			true
 		);
-
-		return $assessment['allowed'] ? null : $this->repository_source_result( $assessment, $operation );
-	}
-
-	/**
-	 * @param array{code: string} $assessment
-	 */
-	private function repository_source_result( array $assessment, PackageStorageOperation $operation ): PackageMutationResult {
+		if ( $assessment['allowed'] ) {
+			return null;
+		}
 		if ( 'repository_source_unavailable' === $assessment['code'] ) {
 			return PackageMutationResult::failed(
 				$operation,
@@ -1122,7 +1119,7 @@ abstract class AbstractPackageRepository {
 	 * @return list<object>
 	 * @phpstan-impure
 	 */
-	private function package_rows( ?string $identifier = null, ?PackageSource $source = null ): array {
+	private function package_rows( ?string $identifier = null, ?PackageSource $source = null, bool $for_update = false ): array {
 		$this->require_storage_support( PackageStorageOperation::QUERY );
 		$wpdb  = $GLOBALS['wpdb'];
 		$table = ran_booster_table_name();
@@ -1148,39 +1145,10 @@ abstract class AbstractPackageRepository {
 				$this->package_type()
 			);
 		}
-		return $this->package_query_rows( $wpdb, $query );
-	}
+		if ( $for_update ) {
+			$query .= ' FOR UPDATE';
+		}
 
-	/**
-	 * @return list<object>
-	 */
-	private function locked_package_rows( string $identifier ): array {
-		$this->require_storage_support( PackageStorageOperation::QUERY );
-		$wpdb  = $GLOBALS['wpdb'];
-		$query = $wpdb->prepare(
-			'SELECT p.*, p.package_type AS type FROM %i p WHERE package_type = %d AND package = %s AND CAST(package AS BINARY) = CAST(%s AS BINARY) FOR UPDATE',
-			ran_booster_table_name(),
-			$this->package_type(),
-			$identifier,
-			$identifier
-		);
-		return $this->package_query_rows( $wpdb, $query );
-	}
-
-	/**
-	 * Lock every managed row for this package type so folder-level collisions
-	 * cannot race past adoption.
-	 *
-	 * @return list<object>
-	 */
-	private function locked_type_package_rows(): array {
-		$this->require_storage_support( PackageStorageOperation::QUERY );
-		$wpdb  = $GLOBALS['wpdb'];
-		$query = $wpdb->prepare(
-			'SELECT p.*, p.package_type AS type FROM %i p WHERE package_type = %d FOR UPDATE',
-			ran_booster_table_name(),
-			$this->package_type()
-		);
 		return $this->package_query_rows( $wpdb, $query );
 	}
 
@@ -1283,29 +1251,6 @@ abstract class AbstractPackageRepository {
 			: PackageMutationResult::changed( $operation );
 	}
 
-	/** @param callable(string): mixed $read Readback on the pinned recovery session. */
-	private function verify_package_deletion( string $identifier, \wpdb|SchemaConnection $connection, string $database, string $table, callable $read ): PackageMutationResult {
-		try {
-			$rows = $this->recovery_package_rows( $identifier, $connection, $database, $table, $read );
-		} catch ( PackageStorageFailure ) {
-			return $this->post_write_verification_failure( PackageStorageOperation::DELETE );
-		}
-
-		if ( array() !== $rows ) {
-			return $this->delete_conflict_result();
-		}
-
-		return PackageMutationResult::changed( PackageStorageOperation::DELETE );
-	}
-
-	private function delete_failure_result(): PackageMutationResult {
-		return PackageMutationResult::failed(
-			PackageStorageOperation::DELETE,
-			'ran_booster_storage_delete_failed',
-			__( 'Booster could not remove the package management record. No success was reported.', 'ran-booster' )
-		);
-	}
-
 	private function delete_conflict_result(): PackageMutationResult {
 		return PackageMutationResult::conflict(
 			PackageStorageOperation::DELETE,
@@ -1318,19 +1263,13 @@ abstract class AbstractPackageRepository {
 		return PackageMutationResult::failed(
 			$failure->get_operation(),
 			$failure->get_diagnostic_id(),
-			$failure->getMessage()
+			$failure->getMessage(),
+			$failure->is_recovery_required()
 		);
 	}
 
 	private function post_write_verification_failure( PackageStorageOperation $operation ): PackageMutationResult {
-		$failure = PackageStorageFailure::after_write_could_not_be_verified( $operation );
-
-		return PackageMutationResult::failed(
-			$failure->get_operation(),
-			$failure->get_diagnostic_id(),
-			$failure->getMessage(),
-			true
-		);
+		return $this->failure_result( PackageStorageFailure::after_write_could_not_be_verified( $operation ) );
 	}
 
 	private function source_conflict_result(): PackageMutationResult {
@@ -1347,14 +1286,6 @@ abstract class AbstractPackageRepository {
 				'source'          => $this->value_from_row( $row, 'source' ),
 				'source_revision' => $this->value_from_row( $row, 'source_revision' ),
 			)
-		);
-	}
-
-	private function invalid_provider_identity_result( PackageStorageOperation $operation ): PackageMutationResult {
-		return PackageMutationResult::failed(
-			$operation,
-			'ran_booster_storage_invalid_provider_identity',
-			__( 'Booster could not save this package because its Git provider identity is incomplete.', 'ran-booster' )
 		);
 	}
 
@@ -1417,12 +1348,7 @@ abstract class AbstractPackageRepository {
 		$package->set_deployment_policy(
 			DeploymentPolicy::from_database( $this->value_from_row( $row, 'deployment_policy', DeploymentPolicy::MANUAL->value ) )
 		);
-		$source = new PackageModel(
-			array(
-				'source'          => $this->value_from_row( $row, 'source' ),
-				'source_revision' => $this->value_from_row( $row, 'source_revision' ),
-			)
-		);
+		$source = $this->source_model_from_row( $row );
 		$package->set_source( PackageSource::from_database( $source->source ), $source->source_revision );
 		$package->set_subdirectory( $this->value_from_row( $row, 'subdirectory' ) );
 

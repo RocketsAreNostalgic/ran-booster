@@ -227,6 +227,33 @@ final class PackageDeploymentPolicyTest extends RANBoosterTestCase {
 		self::assertContains( 'ROLLBACK', $wpdb->queries );
 	}
 
+	public function test_bulk_policy_rejects_duplicate_and_malformed_snapshots_before_transaction(): void {
+		global $wpdb;
+
+		$row        = $this->stored_row( 1, 'alpha/alpha.php', DeploymentPolicy::MANUAL );
+		$snapshot   = $this->snapshot( $row );
+		$wpdb->rows = array( $row );
+
+		$invalid_batches = array(
+			'duplicate'        => array( $snapshot, $snapshot ),
+			'invalid-policy'   => array( array_replace( $snapshot, array( 'deployment_policy' => 'enabled' ) ) ),
+			'invalid-source'   => array( array_replace( $snapshot, array( 'source' => 'tag' ) ) ),
+			'invalid-revision' => array( array_replace( $snapshot, array( 'source_revision' => 0 ) ) ),
+		);
+
+		foreach ( $invalid_batches as $label => $batch ) {
+			try {
+				$this->storage()->set_policies_for_test( $batch, DeploymentPolicy::DISABLED );
+				self::fail( 'Expected invalid bulk snapshot batch to fail closed: ' . $label );
+			} catch ( \InvalidArgumentException ) {
+				self::addToAssertionCount( 1 );
+			}
+		}
+
+		self::assertSame( array(), $wpdb->queries );
+		self::assertSame( array(), $wpdb->updates );
+	}
+
 	private function storage(): DeploymentPolicyTestRepository {
 		$lifecycle = new class() extends Database {
 			public function require_ready(): void {

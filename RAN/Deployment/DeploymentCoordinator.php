@@ -11,7 +11,6 @@ namespace RAN\Deployment;
 
 use InvalidArgumentException;
 use RAN\Activity\ActivityStore;
-use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\AdoptionIdentity;
 use RAN\Logging\BoosterLogger;
 use RAN\Package;

@@ -1,14 +1,19 @@
 <?php
+/**
+ * Core-owned authorization facade over the canonical Portability application service.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
 namespace RAN\AddOn\Portability;
 
 use RAN\Activity\ActivityStore;
-use RAN\Admin\CredentialAuthority;
 use RAN\Logging\BoosterLogger;
 use RAN\Portability\PortabilityApplicationService;
 use RAN\Runtime\RuntimeSupport;
+use RAN\Secrets\CredentialAuthority;
 use Throwable;
 
 /** Core-owned authorization adapter over the canonical Portability service. */

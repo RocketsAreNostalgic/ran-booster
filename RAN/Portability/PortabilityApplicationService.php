@@ -17,13 +17,13 @@ use RAN\AddOn\Portability\PortabilityCandidate;
 use RAN\AddOn\Portability\PortabilityReviewResult;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
-use RAN\Admin\PublicRepositoryLookupProfileStore;
-use RAN\Admin\RepositoryBranchCheckEvidenceStore;
 use RAN\Deployment\DeploymentCheckFailure;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentStorageFailure;
+use RAN\Deployment\PackageMutationGuard;
 use RAN\Deployment\PackageSourceGate;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\Logging\BoosterLogger;
 use RAN\Package;
 use RAN\PackageOperation;
@@ -35,6 +35,9 @@ use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Runtime\UnsupportedRuntimeException;
 use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageProvisioner;
+use RAN\Secrets\SecretsStorageUnavailable;
+use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Theme;
 use RAN\WordPress\ManagedReleaseStore;
 use RuntimeException;
@@ -58,7 +61,8 @@ final readonly class PortabilityApplicationService {
 		private ?ProviderRegistry $providers = null,
 		private PublicRepositoryLookupProfileStore $public_lookup_profiles = new PublicRepositoryLookupProfileStore(),
 		private RepositoryBranchCheckEvidenceStore $branch_check_evidence = new RepositoryBranchCheckEvidenceStore(),
-		private ?ActivityStore $activity = null
+		private ?ActivityStore $activity = null,
+		private ?SecretsStorageProvisioner $secrets_storage = null
 	) {
 	}
 
@@ -69,6 +73,8 @@ final readonly class PortabilityApplicationService {
 	 * change is kept, as package Apply keeps one, so it is never deleted from under another request.
 	 *
 	 * @return array{status:string,message:string,credential_state:string}
+	 * @throws InvalidArgumentException When the lookup decision references an invalid credential.
+	 * @throws LocalSecretStoreUnavailable When credential import requires unavailable or unprovisionable encrypted storage.
 	 */
 	public function apply_public_lookup( PackageBlueprint $blueprint, int $ordinal, BlueprintCredentialAction $action, ?string $target_id, string $expected_current_id ): array {
 		$credential = $blueprint->credentials[ $ordinal ] ?? null;
@@ -89,7 +95,7 @@ final readonly class PortabilityApplicationService {
 			return $changed;
 		}
 		if ( BlueprintCredentialAction::IMPORT === $action ) {
-			$this->assert_local_secret_store_ready();
+			$this->assert_local_secret_store_ready( provision: true );
 			$profile_id = $this->secrets->import_credentials_if_absent( $blueprint, $credential )[0] ?? throw new InvalidArgumentException();
 		} elseif ( BlueprintCredentialAction::TARGET === $action && null !== $target_id && $this->accepts_lookup_profile( $credential->provider, $target_id ) ) {
 			$profile_id = $target_id;
@@ -158,14 +164,17 @@ final readonly class PortabilityApplicationService {
 	}
 
 	/**
+	 * Reviews every Blueprint package against live local and provider state without writing to storage or wp-config.php.
+	 *
 	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string}> $credential_decisions
 	 * @param array<int, string> $target_credential_ids
 	 * @return list<BlueprintPlanItem>
 	 */
 	public function review( PackageBlueprint $blueprint, array $credential_decisions = array(), array $target_credential_ids = array() ): array {
-		$items    = $this->reviewer->review( $blueprint );
-		$verified = array();
-		$verifier = $this->verifier->for_preview();
+		$items         = $this->reviewer->review( $blueprint );
+		$verified      = array();
+		$verifier      = $this->verifier->for_preview();
+		$storage_ready = null;
 
 		foreach ( $items as $index => $item ) {
 			if ( ! $this->selected_operation_supported( $item ) ) {
@@ -176,20 +185,25 @@ final readonly class PortabilityApplicationService {
 			$credential = $this->credential_for( $blueprint, $item, $ordinal );
 			$decision   = null === $ordinal ? null : ( $credential_decisions[ $ordinal ] ?? null );
 			$action     = $decision['action'] ?? null;
-			$verified[] = BlueprintCredentialAction::IMPORT === $action && $this->can_import_credential( $item ) && ! $this->credential_storage_ready()
-				? new BlueprintPlanItem(
-					$item->package,
-					TargetPackageAction::BLOCKED,
-					TargetPackageReason::LOCAL_SECRET_STORE_UNAVAILABLE
-				)
-				: $verifier->verify(
-					$item,
-					$credential,
-					$action,
-					$decision['target_id'] ?? ( null === $credential ? ( $target_credential_ids[ $index ] ?? null ) : null ),
-					$repository_private,
-					fn ( BlueprintPlanItem $verified, ?string $credential_id ): BlueprintPlanItem => $this->review_release_install( $verified, $credential_id )
-				);
+			if ( BlueprintCredentialAction::IMPORT === $action && $this->can_import_credential( $item ) ) {
+				$storage_ready ??= $this->credential_storage_ready();
+				if ( ! $storage_ready ) {
+					$verified[] = new BlueprintPlanItem(
+						$item->package,
+						TargetPackageAction::BLOCKED,
+						TargetPackageReason::LOCAL_SECRET_STORE_UNAVAILABLE
+					);
+					continue;
+				}
+			}
+			$verified[] = $verifier->verify(
+				$item,
+				$credential,
+				$action,
+				$decision['target_id'] ?? ( null === $credential ? ( $target_credential_ids[ $index ] ?? null ) : null ),
+				$repository_private,
+				fn ( BlueprintPlanItem $verified, ?string $credential_id ): BlueprintPlanItem => $this->review_release_install( $verified, $credential_id )
+			);
 		}
 
 		return $verified;
@@ -340,10 +354,15 @@ final readonly class PortabilityApplicationService {
 	}
 
 	/**
+	 * Re-verifies and applies one reviewed Blueprint package row, provisioning default credential storage on first import write.
+	 *
 	 * @param array<int, array{action:BlueprintCredentialAction,target_id:?string}> $credential_decisions
 	 * @param array<array-key,mixed>|null $selected_rows Untrusted request selection, validated before local reads.
-	 * @return array{status:string,message:string,credential_state:string}
 	 * @param array{release_id:string,tag:string,version:string,channel:string,fingerprint:string,package_root:string,main_file:string}|null $release_review
+	 * @return array{status:string,message:string,credential_state:string}
+	 * @throws InvalidArgumentException When the row index or selected rows are invalid.
+	 * @throws LocalSecretStoreUnavailable When credential import requires unavailable or unprovisionable encrypted storage.
+	 * @throws Throwable When local storage reads, repository verification, or package operations fail.
 	 */
 	public function apply(
 		PackageBlueprint $blueprint,
@@ -418,7 +437,8 @@ final readonly class PortabilityApplicationService {
 			return $this->result( 'skipped', __( 'This installed package was not selected for adoption.', 'ran-booster' ) );
 		}
 		if ( BlueprintCredentialAction::IMPORT === $credential_action && ! $release_install ) {
-			$this->assert_local_secret_store_ready_for_package( $package );
+			// Fail fast before provider verification when storage is unavailable and cannot auto-provision; defer writes until verification passes.
+			$this->assert_local_secret_store_ready_for_package( $package, provision: false );
 		}
 		$repository_private = null;
 		try {
@@ -460,9 +480,6 @@ final readonly class PortabilityApplicationService {
 			if ( TargetPackageAction::INSTALL !== $fresh->action ) {
 				return $this->result( 'skipped', __( 'This package appeared on the target during review. Review the Blueprint again before making any change.', 'ran-booster' ) );
 			}
-			if ( BlueprintCredentialAction::IMPORT === $credential_action ) {
-				$this->assert_local_secret_store_ready_for_package( $package );
-			}
 		}
 
 		$source = $credential_action->value ?? ( null !== $target_credential_id && '' !== $target_credential_id ? 'target' : null );
@@ -485,18 +502,20 @@ final readonly class PortabilityApplicationService {
 			}
 
 			try {
-				$this->credential_id( $blueprint, $credential, $source, $target_credential_id );
+				$this->credential_id( $blueprint, $item->package, $credential, $source, $target_credential_id );
 
 				return $this->result(
 					'credential_available',
 					__( 'The repository credential is available on this site. The managed package settings were not changed.', 'ran-booster' ),
 					'transferred_available'
 				);
+			} catch ( LocalSecretStoreUnavailable $failure ) {
+				throw $failure;
 			} catch ( Throwable $failure ) {
 				$this->record_package_apply_activity(
 					$item->package,
 					'failed',
-					$failure instanceof LocalSecretStoreUnavailable ? 'credential_store_unavailable' : 'credential_import_failed',
+					'credential_import_failed',
 					__( 'Booster could not import the repository credential for this Blueprint package.', 'ran-booster' )
 				);
 				return $this->result(
@@ -517,7 +536,7 @@ final readonly class PortabilityApplicationService {
 		$verification_recorded = false;
 		$step                  = 'credential';
 		try {
-			$credential_id    = $this->credential_id( $blueprint, $credential, $source, $target_credential_id );
+			$credential_id    = $this->credential_id( $blueprint, $item->package, $credential, $source, $target_credential_id );
 			$credential_state = 'import' === $source ? 'transferred_available' : ( 'target' === $source ? 'target_selected' : 'none' );
 			$step             = 'verify_private';
 			if ( null === $repository_private ) {
@@ -555,6 +574,8 @@ final readonly class PortabilityApplicationService {
 			}
 
 			return $this->deployment_result( $result ) + array( 'credential_state' => $credential_state );
+		} catch ( LocalSecretStoreUnavailable $failure ) {
+			throw $failure;
 		} catch ( Throwable $failure ) {
 			if ( ! $verification_recorded ) {
 				$this->record_apply_exception( $item, $failure, $delegated, $step );
@@ -797,7 +818,7 @@ final readonly class PortabilityApplicationService {
 		$reference    = is_string( $result['correlation_id'] ?? null ) && 1 === preg_match( '/^[a-f0-9]{32}$/D', $result['correlation_id'] )
 			? $result['correlation_id']
 			: null;
-		$message      = \RAN\Admin\DeploymentOutcomeMessage::for_code( $outcome_code );
+		$message      = DeploymentOutcome::message_for_code( $outcome_code );
 		if ( null !== $reference ) {
 			$message = sprintf(
 				/* translators: 1: safe deployment failure reason, 2: random reference. */
@@ -807,13 +828,14 @@ final readonly class PortabilityApplicationService {
 			);
 		}
 		return array(
-			'status'  => \RAN\Admin\DeploymentOutcomeMessage::display_state( 'failed', $outcome_code ),
+			'status'  => DeploymentOutcome::display_state( 'failed', $outcome_code ),
 			'message' => $message,
 		);
 	}
 
 	private function credential_id(
 		PackageBlueprint $blueprint,
+		BlueprintPackage $package,
 		?BlueprintCredential $credential,
 		?string $source,
 		?string $target_credential_id
@@ -825,7 +847,7 @@ final readonly class PortabilityApplicationService {
 			return null;
 		}
 
-		$this->assert_local_secret_store_ready();
+		$this->assert_local_secret_store_ready_for_package( $package, provision: true );
 
 		return $this->secrets->import_credentials_if_absent( $blueprint, $credential )[0] ?? throw new InvalidArgumentException();
 	}
@@ -888,9 +910,24 @@ final readonly class PortabilityApplicationService {
 		return null;
 	}
 
+	private function secrets_storage(): SecretsStorageProvisioner {
+		return $this->secrets_storage ?? new SecretsStorageProvisioner( secrets: $this->secrets );
+	}
+
+	private function can_auto_provision_storage(): bool {
+		if ( PackageMutationGuard::file_mods_disabled() ) {
+			return false;
+		}
+		try {
+			return $this->secrets_storage()->status()->can_provision_automatically();
+		} catch ( Throwable ) {
+			return false;
+		}
+	}
+
 	private function credential_storage_ready(): bool {
 		try {
-			$this->secrets->assert_managed_storage_ready();
+			$this->assert_local_secret_store_ready( provision: false );
 
 			return true;
 		} catch ( Throwable ) {
@@ -898,13 +935,83 @@ final readonly class PortabilityApplicationService {
 		}
 	}
 
-	private function assert_local_secret_store_ready(): void {
+	/**
+	 * Verify managed encrypted storage is ready, optionally provisioning default storage on first import write.
+	 *
+	 * @throws LocalSecretStoreUnavailable When storage is unavailable, needs attention, or automatic provisioning fails.
+	 */
+	private function assert_local_secret_store_ready( bool $provision ): void {
 		try {
 			$this->secrets->assert_managed_storage_ready();
+			return;
+		} catch ( SecretsStorageUnavailable $failure ) {
+			if ( SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED !== $failure->reason() ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The typed exception is caught by the controller and never rendered directly.
+				throw LocalSecretStoreUnavailable::for_portability( $failure );
+			}
 		} catch ( Throwable $failure ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The typed exception is caught by the controller and never rendered directly.
 			throw LocalSecretStoreUnavailable::for_portability( $failure );
 		}
+
+		if ( $provision ) {
+			$this->provision_local_secret_store( $failure );
+			return;
+		}
+		if ( ! $this->can_auto_provision_storage() ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The typed exception is caught by the controller and never rendered directly.
+			throw LocalSecretStoreUnavailable::for_portability( $failure );
+		}
+	}
+
+	private function provision_local_secret_store( SecretsStorageUnavailable $cause ): void {
+		if ( PackageMutationGuard::file_mods_disabled() ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The typed exception is caught by the controller and never rendered directly.
+			throw LocalSecretStoreUnavailable::for_portability( $cause );
+		}
+		$provisioner = $this->secrets_storage();
+		$step_error  = 'storage_status_failed';
+		try {
+			$status = $provisioner->status();
+			if ( ! $status->can_provision_automatically() ) {
+				$this->log_storage_setup_failure( 'Blueprint storage setup refused.', $status->code() );
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The typed exception is caught by the controller and never rendered directly.
+				throw LocalSecretStoreUnavailable::for_portability( $cause );
+			}
+			$step_error = 'provisioning_failed';
+			$result     = $provisioner->provision();
+			$candidate  = $result->candidate_path();
+			if ( ! $result->requires_next_request_verification() || ! is_string( $candidate ) || '' === $candidate ) {
+				$this->log_storage_setup_failure( 'Blueprint storage setup did not complete.', $result->code() );
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The typed exception is caught by the controller and never rendered directly.
+				throw LocalSecretStoreUnavailable::for_portability( $cause );
+			}
+			$this->secrets->bind_provisioned_path( $candidate );
+			$this->secrets->assert_managed_storage_ready();
+		} catch ( LocalSecretStoreUnavailable $failure ) {
+			throw $failure;
+		} catch ( Throwable $failure ) {
+			$this->log_storage_setup_failure(
+				'storage_status_failed' === $step_error ? 'Blueprint storage setup status check failed.' : 'Blueprint storage setup failed.',
+				$step_error,
+				$failure
+			);
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The typed exception is caught by the controller and never rendered directly.
+			throw LocalSecretStoreUnavailable::for_portability( $failure );
+		}
+	}
+
+	private function log_storage_setup_failure( string $message, string $outcome_code, ?Throwable $failure = null ): void {
+		$context = array(
+			'operation'    => 'portability_apply',
+			'outcome_code' => $outcome_code,
+			'step'         => 'storage_setup',
+		);
+		if ( null !== $failure ) {
+			BoosterLogger::log_exception( $message, $failure, $context );
+			return;
+		}
+		BoosterLogger::log( $message, $context );
 	}
 
 	private function is_actionable( BlueprintPlanItem $item ): bool {
@@ -924,9 +1031,9 @@ final readonly class PortabilityApplicationService {
 		);
 	}
 
-	private function assert_local_secret_store_ready_for_package( BlueprintPackage $package ): void {
+	private function assert_local_secret_store_ready_for_package( BlueprintPackage $package, bool $provision ): void {
 		try {
-			$this->assert_local_secret_store_ready();
+			$this->assert_local_secret_store_ready( provision: $provision );
 		} catch ( LocalSecretStoreUnavailable $failure ) {
 			$this->record_package_apply_activity( $package, 'failed', 'credential_store_unavailable', __( 'Encrypted credential storage is unavailable for this Blueprint package.', 'ran-booster' ) );
 			throw $failure;

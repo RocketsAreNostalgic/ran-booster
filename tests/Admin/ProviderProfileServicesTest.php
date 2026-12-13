@@ -13,8 +13,8 @@ require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.ph
 
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\{CredentialProfileService, CredentialRequestException, CredentialStorageBootstrapper, ManagedPackageWebhookAuthorityResolver, RepositoryBranchCheckEvidenceStore, WebhookProfileService};
-use RAN\RepositoryProvider\{ArchiveRequest, PreparedArchive, ProviderCode, ProviderDiagnosticResult, ProviderDiagnostics, ProviderMetadata, ProviderRegistry, ProviderWebhookPolicy, PublicRepositoryBrowseMetadata, RepositoryBrowser, RepositoryBrowseRequest, RepositoryBrowseResult, RepositoryDescriptor, RepositoryLookupRequest, RepositoryProvider, WebhookEnvelope, WebhookNormalizer, WebhookRequest};
-use RAN\RepositoryProvider\Admin\{ProviderAdminMetadata, WebhookScopeMetadata};
+use RAN\RepositoryProvider\{ArchiveRequest, PreparedArchive, ProviderCode, ProviderCredentialPolicy, ProviderCredentialPolicySupplier, ProviderDiagnosticResult, ProviderDiagnostics, ProviderMetadata, ProviderRegistry, ProviderWebhookPolicy, PublicRepositoryBrowseMetadata, RepositoryBrowser, RepositoryBrowseRequest, RepositoryBrowseResult, RepositoryDescriptor, RepositoryLookupRequest, RepositoryProvider, WebhookEnvelope, WebhookNormalizer, WebhookRequest};
+use RAN\RepositoryProvider\Admin\{CredentialFieldMetadata, CredentialKindMetadata, ProviderAdminMetadata, WebhookScopeMetadata};
 use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner, SecretsStorageProvisioningResult, SecretsStorageUnavailable};
 use RAN\Storage\{CredentialUsageReader, PluginRepository, ThemeRepository};
 use RAN\Tests\Support\{InMemoryCredentialExpiryObservationStore, InMemoryPublicRepositoryLookupProfileStore};
@@ -210,22 +210,178 @@ final class ProviderProfileServicesTest extends TestCase {
 		$service->assert_swappable( $provider, 'cred_missing' );
 	}
 
-	private function webhook_and_browser_provider( ProviderCode $code ): RepositoryProvider {
-		$admin       = new ProviderAdminMetadata(
-			array(),
+	public function test_credential_profile_service_accepts_blank_and_whitespace_optional_email_fields(): void {
+		$provider = ProviderCode::parse( 'fixture' );
+		$registry = $this->email_field_provider_registry( $provider, false );
+		$cases    = array(
+			array( array(), '' ),
+			array( array( 'account_email' => '' ), '' ),
+			array( array( 'account_email' => '   ' ), '' ),
+			array( array( 'account_email' => 'ops@example.com' ), 'ops@example.com' ),
+		);
+
+		foreach ( $cases as list( $submitted_configuration, $expected_email ) ) {
+			$saved_profiles = array();
+			$secrets        = $this->createMock( SecretsFile::class );
+			$secrets->expects( self::once() )
+				->method( 'save_credential' )
+				->with(
+					$provider,
+					null,
+					array(
+						'label'         => 'Fixture token',
+						'kind'          => 'api-token',
+						'configuration' => array( 'account_email' => $expected_email ),
+						'self_destruct' => false,
+						'destroy_on'    => null,
+					),
+					'secret-token',
+					true,
+					false
+				)
+				->willReturnCallback(
+					static function ( ProviderCode $code, ?string $id, array $metadata ) use ( &$saved_profiles ): string {
+						unset( $code, $id );
+						$saved_profiles['cred_saved'] = array(
+							'label'         => $metadata['label'],
+							'kind'          => $metadata['kind'],
+							'configuration' => $metadata['configuration'],
+							'self_destruct' => $metadata['self_destruct'],
+							'destroy_on'    => $metadata['destroy_on'],
+							'configured'    => true,
+						);
+
+						return 'cred_saved';
+					}
+				);
+			$secrets->method( 'credential_profiles' )
+				->willReturnCallback(
+					static function () use ( &$saved_profiles ): array {
+						return $saved_profiles;
+					}
+				);
+
+			$service = $this->credential_profile_service( $registry, $secrets );
+			$saved   = $service->save(
+				$provider,
+				null,
+				'Fixture token',
+				'api-token',
+				$submitted_configuration,
+				'secret-token'
+			);
+
+			self::assertSame(
+				array(
+					'id'      => 'cred_saved',
+					'message' => 'Repository credential saved.',
+				),
+				$saved
+			);
+		}
+	}
+
+	public function test_credential_profile_service_rejects_invalid_non_empty_optional_email_field(): void {
+		$provider = ProviderCode::parse( 'fixture' );
+		$registry = $this->email_field_provider_registry( $provider, false );
+		$secrets  = $this->createMock( SecretsFile::class );
+		$secrets->expects( self::never() )->method( 'save_credential' );
+
+		$service = $this->credential_profile_service( $registry, $secrets );
+
+		try {
+			$service->save(
+				$provider,
+				null,
+				'Fixture token',
+				'api-token',
+				array( 'account_email' => 'not-an-email' ),
+				'secret-token'
+			);
+			self::fail( 'Expected invalid non-empty optional email field to fail validation.' );
+		} catch ( CredentialRequestException $exception ) {
+			self::assertSame( 'Enter a valid account email address.', $exception->getMessage() );
+			self::assertSame( 'configuration.account_email', $exception->field );
+		}
+	}
+
+	public function test_credential_profile_service_rejects_blank_required_email_field(): void {
+		$provider = ProviderCode::parse( 'fixture' );
+		$registry = $this->email_field_provider_registry( $provider, true );
+		$secrets  = $this->createMock( SecretsFile::class );
+		$secrets->expects( self::never() )->method( 'save_credential' );
+
+		$service = $this->credential_profile_service( $registry, $secrets );
+
+		foreach ( array( '', '   ' ) as $blank_email ) {
+			try {
+				$service->save(
+					$provider,
+					null,
+					'Fixture token',
+					'api-token',
+					array( 'account_email' => $blank_email ),
+					'secret-token'
+				);
+				self::fail( 'Expected blank required email field to fail validation.' );
+			} catch ( CredentialRequestException $exception ) {
+				self::assertSame( 'Complete every required credential field.', $exception->getMessage() );
+				self::assertSame( 'configuration.account_email', $exception->field );
+			}
+		}
+	}
+
+	private function email_field_provider_registry( ProviderCode $provider, bool $required ): ProviderRegistry {
+		$kind = new CredentialKindMetadata(
+			'api-token',
+			'API token',
+			'API token',
+			'',
+			array(
+				new CredentialFieldMetadata( 'account_email', 'Account email', 'email', $required ),
+			)
+		);
+
+		return new ProviderRegistry( array( $this->webhook_and_browser_provider( $provider, array( $kind ) ) ) );
+	}
+
+	private function credential_profile_service( ProviderRegistry $registry, SecretsFile $secrets ): CredentialProfileService {
+		$lock = $this->createStub( WordPressUpdaterLock::class );
+		$lock->method( 'acquire' )->willReturn( 'lock-token' );
+		$lock->method( 'release' )->willReturn( true );
+
+		return new CredentialProfileService(
+			$registry,
+			$secrets,
+			$lock,
+			new CredentialUsageReader(),
+			new InMemoryPublicRepositoryLookupProfileStore(),
+			new InMemoryCredentialExpiryObservationStore(),
+			$this->createStub( RepositoryBranchCheckEvidenceStore::class ),
+			new CredentialStorageBootstrapper( $secrets )
+		);
+	}
+
+	/** @param list<CredentialKindMetadata> $credential_kinds */
+	private function webhook_and_browser_provider( ProviderCode $code, array $credential_kinds = array() ): RepositoryProvider {
+		$admin             = new ProviderAdminMetadata(
+			$credential_kinds,
 			array(
 				new WebhookScopeMetadata( 'owner', 'Owner', true, 'Owner', 'acme', 'Owner scope.', false ),
 			)
 		);
-		$diagnostics = $this->createStub( ProviderDiagnostics::class );
-		$policy      = $this->createStub( ProviderWebhookPolicy::class );
+		$diagnostics       = $this->createStub( ProviderDiagnostics::class );
+		$credential_policy = $this->createStub( ProviderCredentialPolicy::class );
+		$credential_policy->method( 'get_provider' )->willReturn( $code );
+		$policy = $this->createStub( ProviderWebhookPolicy::class );
 		$policy->method( 'get_provider' )->willReturn( $code );
 
-		return new class( $code, $admin, $diagnostics, $policy ) implements RepositoryProvider, WebhookNormalizer, RepositoryBrowser {
+		return new class( $code, $admin, $diagnostics, $credential_policy, $policy ) implements RepositoryProvider, ProviderCredentialPolicySupplier, WebhookNormalizer, RepositoryBrowser {
 			public function __construct(
 				private readonly ProviderCode $code,
 				private readonly ProviderAdminMetadata $admin,
 				private readonly ProviderDiagnostics $diagnostics,
+				private readonly ProviderCredentialPolicy $credential_policy,
 				private readonly ProviderWebhookPolicy $policy
 			) {}
 
@@ -237,6 +393,11 @@ final class ProviderProfileServicesTest extends TestCase {
 			#[\Override]
 			public function get_provider_diagnostics(): ProviderDiagnostics {
 				return $this->diagnostics;
+			}
+
+			#[\Override]
+			public function get_credential_policy(): ProviderCredentialPolicy {
+				return $this->credential_policy;
 			}
 
 			#[\Override]

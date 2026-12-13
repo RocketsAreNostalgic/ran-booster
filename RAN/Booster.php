@@ -493,8 +493,36 @@ class Booster {
 			fn ( string $plugin ): bool => null !== $this->service( 'RAN\\Storage\\PluginRepository' )->native_recovery_record( $plugin ),
 			// Registers during plugin load, so it must not translate display text.
 			fn (): array => $this->extension_cards( get_plugins(), false ),
-			$this->service( \RAN\RepositoryProvider\ProviderRegistrationContext::class )->operation_allowed( ... )
+			$this->service( \RAN\RepositoryProvider\ProviderRegistrationContext::class )->operation_allowed( ... ),
+			self::register_extension_updates_unavailable_notice( ... )
 		) )->register();
+	}
+
+	/** Register the admin-shell warning shown when native extension updates are unavailable in this build. */
+	public static function register_extension_updates_unavailable_notice(): void {
+		if ( ! function_exists( 'add_action' ) ) {
+			return;
+		}
+		add_action(
+			'admin_notices',
+			static function (): void {
+				$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+				if ( ! is_object( $screen ) || ! in_array( $screen->id, array( 'plugins', \RAN\Admin\AdminRoutes::submenu_hook( 'ran-booster-extensions' ) ), true ) ) {
+					return;
+				}
+				\RAN\Admin\BoosterNoticeScope::render(
+					static function (): void {
+						$message = __( 'Native extension updates are unavailable in this Booster build. Update Booster, or download the selected ZIP from More Details for manual replacement.', 'ran-booster' );
+						// The Extensions screen loads static Notice CSS; Plugins uses a native WordPress admin notice.
+						if ( \RAN\Admin\BoosterNoticeScope::is_booster_screen() ) {
+							\RAN\Admin\Component\AdminNotice::print_text( 'warning', $message, array( 'global' => true ) );
+						} else {
+							wp_admin_notice( esc_html( $message ), array( 'type' => 'warning' ) );
+						}
+					}
+				);
+			}
+		);
 	}
 
 	/**

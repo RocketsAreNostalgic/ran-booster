@@ -107,7 +107,6 @@ final class PackageMagicReadTest extends TestCase {
 			$package->set_repository( $repository );
 			$package->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
 			$package->set_source( PackageSource::RELEASE_ASSET, 7 );
-			$package->set_deployment_ref( 'v2.0.0' );
 			$package->set_subdirectory( 'packages/installation' );
 			$expected = array(
 				'identifier'           => $identifier,
@@ -120,7 +119,6 @@ final class PackageMagicReadTest extends TestCase {
 				'sourceRevision'       => 7,
 				'repository'           => $repository,
 				'branch'               => 'release',
-				'deploymentRef'        => 'v2.0.0',
 				'credentialId'         => 'credential-one',
 				'providerCode'         => 'gh',
 				'providerRepositoryId' => 'repository-id',
@@ -128,16 +126,16 @@ final class PackageMagicReadTest extends TestCase {
 			);
 			foreach ( $expected as $property => $value ) {
 				foreach ( array( $property, ucfirst( $property ), strtoupper( $property ), strtolower( $property ) ) as $case ) {
-					// @phpstan-ignore property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.protected, property.protected, property.protected (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
+					// @phpstan-ignore property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.protected, property.protected, property.protected (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
 					self::assertSame( $value, $package->$case, $class . '::$' . $case );
 				}
 				$snake = strtolower( (string) preg_replace( '/(?<!^)[A-Z]/', '_$0', $property ) );
 				self::assertNull( $package->{'_' . $snake} );
 				if ( $snake !== $property ) {
-					// @phpstan-ignore property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
+					// @phpstan-ignore property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound, property.notFound (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
 					self::assertNull( $package->{'_' . $property} );
-					if ( in_array( $snake, array( 'deployment_policy', 'source_revision', 'deployment_ref' ), true ) ) {
-						// @phpstan-ignore property.protected, property.protected, property.protected (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
+					if ( in_array( $snake, array( 'deployment_policy', 'source_revision' ), true ) ) {
+						// @phpstan-ignore property.protected, property.protected (Exercise actual PHP magic dispatch for inaccessible and unmapped names without replacing property access with a direct method call.)
 						self::assertSame( $value, $package->$snake );
 					} else {
 						self::assertNull( $package->$snake );

@@ -14,7 +14,6 @@ use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\Admin\PackageRepositoryRequestResolver;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentPolicy;
-use RAN\Deployment\PreparedArtifact;
 use RAN\ManagedRepository;
 use RAN\PackageSource;
 use RAN\Plugin;
@@ -1676,23 +1675,11 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		self::assertIsString( $path );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Test-only synthetic release archive fixture.
 		file_put_contents( $path, 'synthetic-release-archive' );
-		$identity = PreparedArtifact::regular_file_identity( $path );
-		self::assertNotNull( $identity );
-		$prepared = new PreparedArtifact(
-			$path,
-			str_repeat( 'c', 40 ),
-			$version,
-			hash( 'sha256', 'synthetic-release-archive' ),
-			$identity['device'],
-			$identity['inode'],
-			$identity['size'],
-			$identity['permissions'],
-			$identity['links']
-		);
+		$custody = \RAN\Tests\Support\TestReleaseArtifactCustody::from_path( $path, str_repeat( 'c', 40 ), $version );
 
-		return new class( $prepared, $package_root, $main_file, $version ) implements RepositoryReleaseArtifact {
+		return new class( $custody, $package_root, $main_file, $version ) implements RepositoryReleaseArtifact {
 			public function __construct(
-				private readonly PreparedArtifact $prepared,
+				private readonly RepositoryReleaseArtifactCustody $custody,
 				private readonly string $package_root,
 				private readonly string $main_file,
 				private readonly string $version
@@ -1716,12 +1703,11 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			}
 
 			public function handoff_to_core(): RepositoryReleaseArtifactCustody {
-				return $this->prepared;
+				return $this->custody;
 			}
 
 			public function discard(): bool {
-				$this->prepared->cleanup();
-				return true;
+				return $this->custody->discard();
 			}
 		};
 	}

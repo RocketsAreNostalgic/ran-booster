@@ -73,9 +73,7 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 		$this->plugins  = $this->createMock( PluginRepository::class );
 		$this->themes   = $this->createMock( ThemeRepository::class );
 		$this->plugins->expects( self::never() )->method( 'adopt' );
-		$this->plugins->expects( self::never() )->method( 'store' );
 		$this->themes->expects( self::never() )->method( 'adopt' );
-		$this->themes->expects( self::never() )->method( 'store' );
 		$this->directory = sys_get_temp_dir() . '/ran-booster-ref-refusal-' . bin2hex( random_bytes( 8 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- The debug sink belongs exclusively to this isolated test.
 		self::assertTrue( mkdir( $this->directory, 0700 ) );

@@ -115,10 +115,10 @@ final class ReleaseManagementControls {
 			$confirmed_enable,
 			$last_check,
 			$confirmed_return,
-			$return_preview ?? ( $managed_browser instanceof NativeManagedReleaseBrowser ? $managed_browser->preview_return_to_branch( ... ) : null ),
+			$return_preview ?? ( $managed_browser instanceof NativeReleaseTrackingFacade ? $managed_browser->preview_return_to_branch( ... ) : null ),
 			$return_provider_available,
 			$has_unresolved_attempt,
-			$return_branch_lookup ?? ( $managed_browser instanceof NativeManagedReleaseBrowser ? $managed_browser->lookup_return_branch( ... ) : null ),
+			$return_branch_lookup ?? ( $managed_browser instanceof NativeReleaseTrackingFacade ? $managed_browser->lookup_return_branch( ... ) : null ),
 			$switch_check_reader,
 			$switch_check_writer,
 			$switch_readiness_checker

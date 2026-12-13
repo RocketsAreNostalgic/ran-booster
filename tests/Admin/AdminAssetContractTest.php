@@ -527,8 +527,8 @@ final class AdminAssetContractTest extends TestCase {
 		$offenders   = array();
 		$stylesheets = glob( dirname( __DIR__, 2 ) . '/assets/{ran-booster/*.css,*.css}', GLOB_BRACE );
 		foreach ( false === $stylesheets ? array() : $stylesheets as $file ) {
-			// The foundations define the scale, and the notice compat sheet only loads where the design-system tokens are absent.
-			if ( str_ends_with( $file, '00-foundations.css' ) || str_ends_with( $file, 'ran-booster-notice-compat.css' ) ) {
+			// The foundations define the shared type scale.
+			if ( str_ends_with( $file, '00-foundations.css' ) ) {
 				continue;
 			}
 			$css = (string) file_get_contents( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads repository source in a contract test.
@@ -615,8 +615,7 @@ final class AdminAssetContractTest extends TestCase {
 	 */
 	public function test_every_radius_value_comes_from_a_shared_token(): void {
 		$allowed_files     = array(
-			'ran-admin-shell.css'           => 'Standalone shell sheet with its own fallbacks; its button radius follows core buttons.',
-			'ran-booster-notice-compat.css' => 'Loads only where the design-system tokens are absent, so it restates the Card radius as a length.',
+			'ran-admin-shell.css' => 'Standalone shell sheet with its own fallbacks; its button radius follows core buttons.',
 		);
 		$allowed_selectors = array(
 			'ran-booster-status-dot' => 'Status dot circle, owned by the status indicator rules.',
@@ -2285,7 +2284,6 @@ final class AdminAssetContractTest extends TestCase {
 		self::assertStringContainsString( 'hx-history="false"', $view );
 		self::assertStringContainsString( 'hx-sync="this:replace"', $view );
 		self::assertStringContainsString( 'aria-controls="ran-booster-provider-task-panel"', $view );
-		self::assertStringContainsString( 'ran-booster-provider-task-tabs', $view );
 		self::assertStringContainsString( 'ran-booster-provider-disclosure', $view );
 		self::assertStringContainsString( 'ran-booster-provider-repository-tools', $view );
 		self::assertStringContainsString( 'RepositoryTableRenderer', $dashboard );
@@ -2950,7 +2948,7 @@ final class AdminAssetContractTest extends TestCase {
 		$offenders   = array();
 		$stylesheets = glob( dirname( __DIR__, 2 ) . '/assets/{ran-booster/*.css,*.css}', GLOB_BRACE );
 		foreach ( false === $stylesheets ? array() : $stylesheets as $file ) {
-			if ( str_ends_with( $file, '25-admin-primitives.css' ) || str_ends_with( $file, '00-foundations.css' ) || str_ends_with( $file, 'ran-booster-notice-compat.css' ) ) {
+			if ( str_ends_with( $file, '25-admin-primitives.css' ) || str_ends_with( $file, '00-foundations.css' ) ) {
 				continue;
 			}
 			$css = (string) file_get_contents( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads repository source in a contract test.

@@ -1,3 +1,9 @@
+/*
+ * Native WordPress Plugins-table update-error handler.
+ * Replaces only the default `wp.updates.updatePluginError` callback on Plugins
+ * screens to render Booster's failure message, update the matching `tr[data-plugin]`
+ * or `tr[data-slug]` row safely, and announce the failure via `wp.a11y.speak`.
+ */
 (function ($, window, document) {
 	'use strict';
 
@@ -28,26 +34,36 @@
 				__('Update failed: %s', 'ran-booster'),
 				response.errorMessage
 			);
-			const $row = response.plugin
-				? $('tr[data-plugin="' + response.plugin + '"]')
-				: $('tr[data-slug="' + response.slug + '"]');
-			$row.removeClass('is-enqueued');
-			const $message = $row
-				.find('.update-message')
-				.removeClass('updating-message notice-warning')
-				.addClass('notice-error')
-				.find('p')
-				.html(message);
+			let rowSelector = '';
+			if (response.plugin) {
+				rowSelector =
+					'tr[data-plugin="' +
+					window.CSS.escape(response.plugin) +
+					'"]';
+			} else if (response.slug) {
+				rowSelector =
+					'tr[data-slug="' + window.CSS.escape(response.slug) + '"]';
+			}
+			if (rowSelector) {
+				const $row = $(rowSelector);
+				$row.removeClass('is-enqueued');
+				const $message = $row
+					.find('.update-message')
+					.removeClass('updating-message notice-warning')
+					.addClass('notice-error')
+					.find('p')
+					.html(message);
 
-			if (response.pluginName) {
-				const ariaLabel = sprintf(
-					/* translators: %s: Plugin name and version. */
-					_x('%s update failed.', 'plugin', 'ran-booster'),
-					response.pluginName
-				);
-				$message.attr('aria-label', ariaLabel);
-			} else {
-				$message.removeAttr('aria-label');
+				if (response.pluginName) {
+					const ariaLabel = sprintf(
+						/* translators: %s: Plugin name and version. */
+						_x('%s update failed.', 'plugin', 'ran-booster'),
+						response.pluginName
+					);
+					$message.attr('aria-label', ariaLabel);
+				} else {
+					$message.removeAttr('aria-label');
+				}
 			}
 
 			$('#wp-admin-bar-updates').removeClass('spin');

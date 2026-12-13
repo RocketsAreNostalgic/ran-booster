@@ -56,6 +56,7 @@ final class DeploymentAttemptRepository {
 	/** @var array{valid: bool, maximum_rows: int, source: 'configured'|'default'}|null */
 	private ?array $retention_configuration               = null;
 	private bool $last_webhook_admission_commit_attempted = false;
+	private bool $last_webhook_admission_replayed         = false;
 
 	public function __construct(
 		private ?object $database = null,
@@ -245,6 +246,7 @@ final class DeploymentAttemptRepository {
 	 */
 	public function admit_webhook_batch( string $provider, string $delivery_id, string $delivery_digest, array $targets ): array {
 		$this->last_webhook_admission_commit_attempted = false;
+		$this->last_webhook_admission_replayed         = false;
 		RuntimeSupport::assert_managed_operations_allowed();
 
 		$this->assert_provider( $provider );
@@ -383,6 +385,7 @@ final class DeploymentAttemptRepository {
 			record_webhook_commit: true
 		);
 
+		$this->last_webhook_admission_replayed = $result['replayed'];
 		if ( ! $result['replayed'] ) {
 			foreach ( $result['attempts'] as $attempt ) {
 				BoosterLogger::log( 'attempt queued (webhook)', $attempt->log_context() + array( 'transition' => 'new->queued' ) );
@@ -401,6 +404,7 @@ final class DeploymentAttemptRepository {
 						'source'                  => 'webhook',
 					)
 				);
+				$this->record_held_push( $provider, $target );
 			}
 		}
 
@@ -410,6 +414,11 @@ final class DeploymentAttemptRepository {
 	/** Whether the most recent admit_webhook_batch() transaction attempted or completed COMMIT. */
 	public function last_webhook_admission_commit_attempted(): bool {
 		return $this->last_webhook_admission_commit_attempted;
+	}
+
+	/** Whether the most recent admit_webhook_batch() call matched an already-admitted delivery replay. */
+	public function last_webhook_admission_replayed(): bool {
+		return $this->last_webhook_admission_replayed;
 	}
 
 	/**
@@ -825,10 +834,11 @@ final class DeploymentAttemptRepository {
 	}
 
 	/**
-	 * Read the newest attempt and newest successful attempt for one package.
+	 * Read the newest attempt and newest successful attempt for one package, surfacing any
+	 * unresolved needs_attention attempt as `'latest'` ahead of newer drained rows.
 	 *
-	 * The two scalar subqueries keep this to one bounded database read even when
-	 * the most recent activity is newer than the last successful deployment.
+	 * The three scalar subqueries keep this to one bounded database read even when
+	 * the most recent activity is newer than the last successful or blocking deployment.
 	 *
 	 * @return array{latest: DeploymentAttempt|null, last_successful: DeploymentAttempt|null}
 	 */
@@ -849,8 +859,10 @@ final class DeploymentAttemptRepository {
 				SELECT MAX(latest.id) FROM %i AS latest WHERE latest.package_type = %s AND latest.package_slug = %s AND LOCATE(CAST(%s AS BINARY), CAST(latest.request_json AS BINARY)) > 0
 			) OR attempts.id = (
 				SELECT MAX(success.id) FROM %i AS success WHERE success.package_type = %s AND success.package_slug = %s AND success.state = %s AND LOCATE(CAST(%s AS BINARY), CAST(success.request_json AS BINARY)) > 0
+			) OR attempts.id = (
+				SELECT MAX(attention.id) FROM %i AS attention WHERE attention.package_type = %s AND attention.package_slug = %s AND attention.state = %s AND (attention.resolved_at IS NULL OR attention.resolved_by IS NULL) AND LOCATE(CAST(%s AS BINARY), CAST(attention.request_json AS BINARY)) > 0
 			)
-			ORDER BY attempts.id DESC LIMIT 2',
+			ORDER BY attempts.id DESC LIMIT 3',
 			$this->table_name,
 			$this->table_name,
 			$package_type,
@@ -860,13 +872,23 @@ final class DeploymentAttemptRepository {
 			$package_type,
 			$package_slug,
 			DeploymentState::SUCCEEDED->value,
+			$fragment,
+			$this->table_name,
+			$package_type,
+			$package_slug,
+			DeploymentState::NEEDS_ATTENTION->value,
 			$fragment
 		);
 		$attempts = array_map( array( DeploymentAttempt::class, 'from_database' ), $this->read_rows( $query ) );
+		$latest   = null;
 		$success  = null;
 		foreach ( $attempts as $attempt ) {
 			if ( $attempt->get_request()->adoption_token !== $adoption_token ) {
 				throw DeploymentStorageFailure::inconsistent();
+			}
+			if ( null === $latest
+				|| ( $attempt->requires_operator_resolution() && ! $latest->requires_operator_resolution() ) ) {
+				$latest = $attempt;
 			}
 			if ( null === $success && DeploymentState::SUCCEEDED === $attempt->get_state() ) {
 				$success = $attempt;
@@ -874,13 +896,14 @@ final class DeploymentAttemptRepository {
 		}
 
 		return array(
-			'latest'          => $attempts[0] ?? null,
+			'latest'          => $latest,
 			'last_successful' => $success,
 		);
 	}
 
 	/**
-	 * Read the newest attempt and newest successful attempt for a batch of packages.
+	 * Read the newest attempt and newest successful attempt for a batch of packages, surfacing
+	 * any unresolved needs_attention attempt as `'latest'` ahead of newer drained rows.
 	 *
 	 * Chunks requests in groups of 50 so package overview screens stay bounded to one
 	 * SQL query per chunk regardless of how many packages are managed.
@@ -932,7 +955,8 @@ final class DeploymentAttemptRepository {
 			$case_args = array();
 			$slug_set  = array();
 			$chunk_map = array();
-			$by_pair   = array();
+			/** @var array<string, array{latest: DeploymentAttempt|null, last_successful: DeploymentAttempt|null}> $by_pair */
+			$by_pair = array();
 			foreach ( $chunk as $index => $pair ) {
 				$cases[]                   = 'WHEN package_slug = %s AND LOCATE(CAST(%s AS BINARY), CAST(request_json AS BINARY)) > 0 THEN %d';
 				$case_args[]               = $pair['slug'];
@@ -955,20 +979,23 @@ final class DeploymentAttemptRepository {
 					SELECT id FROM (
 						SELECT id,
 							ROW_NUMBER() OVER (PARTITION BY target_idx ORDER BY id DESC) AS latest_rn,
-							CASE WHEN state = %s THEN ROW_NUMBER() OVER (PARTITION BY target_idx, state ORDER BY id DESC) ELSE 0 END AS success_rn
+							CASE WHEN state = %s THEN ROW_NUMBER() OVER (PARTITION BY target_idx, state ORDER BY id DESC) ELSE 0 END AS success_rn,
+							CASE WHEN unresolved_attention = 1 THEN ROW_NUMBER() OVER (PARTITION BY target_idx, unresolved_attention ORDER BY id DESC) ELSE 0 END AS attention_rn
 						FROM (
 							SELECT id, state,
+								CASE WHEN state = %s AND (resolved_at IS NULL OR resolved_by IS NULL) THEN 1 ELSE 0 END AS unresolved_attention,
 								CASE $case_sql END AS target_idx
 							FROM %i
 							WHERE package_type = %s AND package_slug IN ($slug_placeholders)
 						) AS scoped
 						WHERE target_idx IS NOT NULL
 					) AS ranked
-					WHERE latest_rn = 1 OR success_rn = 1
+					WHERE latest_rn = 1 OR success_rn = 1 OR attention_rn = 1
 				)
 				ORDER BY attempts.id DESC", // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Placeholders are generated from the validated target batch.
 				$this->table_name,
 				DeploymentState::SUCCEEDED->value,
+				DeploymentState::NEEDS_ATTENTION->value,
 				...$case_args,
 				...array( $this->table_name, $package_type ),
 				...$slugs
@@ -977,10 +1004,11 @@ final class DeploymentAttemptRepository {
 			foreach ( $attempts as $attempt ) {
 				$request  = $attempt->get_request();
 				$pair_key = $request->package_slug . "\0" . (string) $request->adoption_token;
-				if ( null === $request->adoption_token || ! isset( $chunk_map[ $pair_key ] ) ) {
+				if ( null === $request->adoption_token || ! isset( $chunk_map[ $pair_key ], $by_pair[ $pair_key ] ) ) {
 					throw DeploymentStorageFailure::inconsistent();
 				}
-				if ( null === $by_pair[ $pair_key ]['latest'] ) {
+				if ( null === $by_pair[ $pair_key ]['latest']
+					|| ( $attempt->requires_operator_resolution() && ! $by_pair[ $pair_key ]['latest']->requires_operator_resolution() ) ) {
 					$by_pair[ $pair_key ]['latest'] = $attempt;
 				}
 				if ( null === $by_pair[ $pair_key ]['last_successful'] && DeploymentState::SUCCEEDED === $attempt->get_state() ) {
@@ -1238,18 +1266,56 @@ final class DeploymentAttemptRepository {
 	/** Best effort: records that a signed push matched no managed package. The delivery is already admitted. */
 	public function record_unmatched_push( string $provider, string $repository, string $repository_id, string $reason ): void {
 		if ( in_array( $reason, DeploymentCoordinator::UNMATCHED_REASONS, true ) ) {
-			$this->record_webhook_activity( $provider, 'webhook.push', 'repository', $repository, $repository_id . "\0" . $reason, 'skipped', 'webhook.unmatched.' . $reason );
+			$this->record_webhook_activity( $provider, new ActivityRequest( 'webhook.push' ), 'repository', $repository, $repository_id . "\0" . $reason, 'skipped', 'webhook.unmatched.' . $reason );
 		}
 	}
 
 	/** Best effort: records a refused delivery the operator can fix. Its subject is the provider, never a repository named by an unauthenticated payload. */
 	public function record_rejected_delivery( string $provider, string $reason ): void {
 		if ( in_array( $reason, DeploymentCoordinator::REJECTED_DELIVERY_REASONS, true ) ) {
-			$this->record_webhook_activity( $provider, 'webhook.delivery', 'provider', $provider, $provider . "\0" . $reason, 'rejected', 'webhook.rejected.' . $reason );
+			$this->record_webhook_activity( $provider, new ActivityRequest( 'webhook.delivery' ), 'provider', $provider, $provider . "\0" . $reason, 'rejected', 'webhook.rejected.' . $reason );
 		}
 	}
 
-	private function record_webhook_activity( string $provider, string $operation, string $subject_type, string $subject, string $key, string $status, string $code ): void {
+	/**
+	 * Best effort: records that a signed push for one Automatic package was held while an earlier deployment needs review.
+	 *
+	 * @param array{operation: string, package_type: string, provider_repository_id: string, requested_ref: string, package_source: string, package_source_revision: int, request: DeploymentRequest} $target
+	 */
+	private function record_held_push( string $provider, array $target ): void {
+		if ( null === $this->activity ) {
+			return;
+		}
+		$request = $target['request'];
+		$subject = $request->installed_identifier ?? $request->package_slug;
+		$repo    = new \RAN\RepositoryProvider\RepositoryReference(
+			$request->repository,
+			$target['provider_repository_id'],
+			$request->is_private,
+			$request->credential_id
+		);
+		$this->record_webhook_activity(
+			$provider,
+			new ActivityRequest( 'webhook.push', $repo, $target['package_type'], $subject ),
+			$target['package_type'],
+			$subject,
+			$target['provider_repository_id'] . "\0" . $target['package_type'] . "\0" . $subject . "\0needs_attention",
+			'skipped',
+			'webhook.skipped.needs_attention',
+			$request->adoption_token
+		);
+	}
+
+	private function record_webhook_activity(
+		string $provider,
+		ActivityRequest $request,
+		string $subject_type,
+		string $subject,
+		string $key,
+		string $status,
+		string $code,
+		?string $adoption_token = null
+	): void {
 		if ( null === $this->activity ) {
 			return;
 		}
@@ -1257,7 +1323,7 @@ final class DeploymentAttemptRepository {
 			$capture = array(
 				'subject_type'     => $subject_type,
 				'subject_identity' => $subject,
-				'adoption_token'   => null,
+				'adoption_token'   => $adoption_token,
 				// The debounce: with the clock hour in the context, the first observation per key and hour starts a
 				// new context and is kept; has_recent_outcome() avoids SQL writes on repeats and discard_repeated_skip()
 				// drops any concurrent race repeat inside the same hour.
@@ -1270,7 +1336,7 @@ final class DeploymentAttemptRepository {
 			}
 			$id = $this->activity->begin(
 				$provider,
-				new ActivityRequest( $operation ),
+				$request,
 				$capture
 			);
 			if ( null !== $id && ! $this->activity->discard_repeated_skip( $id, $code, $status ) ) {

@@ -883,6 +883,13 @@ final class SupportReportTest extends TestCase {
 						'operation'    => 'webhook.push',
 						'reason'       => 'webhook.unmatched.branch_mismatch',
 					),
+					(object) array(
+						'id'           => '31',
+						'subject_type' => 'plugin',
+						'operation'    => 'webhook.push',
+						'status'       => 'skipped',
+						'reason'       => 'webhook.skipped.needs_attention',
+					),
 				),
 				array_map(
 					static fn ( string $reason ): object => (object) array(
@@ -900,9 +907,10 @@ final class SupportReportTest extends TestCase {
 		$text                     = ( new SupportReport( new InstallationFacts( new ProviderRegistry() ), activity: new ActivityStore( $connection ) ) )->generate( array() )['text'];
 		$records                  = json_decode( $text, true, 512, JSON_THROW_ON_ERROR )['sections']['activity']['data']['records'];
 		self::assertSame( array( 'webhook.push', 'webhook.unmatched.branch_mismatch' ), array( $records[0]['operation'], $records[0]['reason'] ) );
-		self::assertSame( array_fill( 0, count( $rejected ), 'webhook.delivery' ), array_column( array_slice( $records, 1 ), 'operation' ) );
-		self::assertSame( array_fill( 0, count( $rejected ), 'rejected' ), array_column( array_slice( $records, 1 ), 'status' ) );
-		self::assertSame( $rejected, array_column( array_slice( $records, 1 ), 'reason' ) );
+		self::assertSame( array( 'webhook.push', 'skipped', 'webhook.skipped.needs_attention' ), array( $records[1]['operation'], $records[1]['status'], $records[1]['reason'] ) );
+		self::assertSame( array_fill( 0, count( $rejected ), 'webhook.delivery' ), array_column( array_slice( $records, 2 ), 'operation' ) );
+		self::assertSame( array_fill( 0, count( $rejected ), 'rejected' ), array_column( array_slice( $records, 2 ), 'status' ) );
+		self::assertSame( $rejected, array_column( array_slice( $records, 2 ), 'reason' ) );
 	}
 
 	public function test_a_blueprint_export_site_row_is_labelled_without_its_facts(): void {

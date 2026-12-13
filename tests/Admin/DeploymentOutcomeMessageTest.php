@@ -108,6 +108,10 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		}
 		self::assertCount( 7, array_unique( $sentences ) );
 		self::assertStringNotContainsString( $note, DeploymentOutcomeMessage::for_activity( 'skipped', 'policy_disabled' ) );
+		self::assertSame(
+			'Push received; an earlier deployment needs review first.' . $note,
+			DeploymentOutcomeMessage::for_activity( 'skipped', 'webhook.skipped.needs_attention' )
+		);
 	}
 
 	public function test_each_recorded_delivery_refusal_has_its_approved_sentence_and_the_shared_note(): void {

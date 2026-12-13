@@ -616,7 +616,7 @@ final class OperatorActionDispatcherTest extends TestCase {
 		$dashboard            = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::once() )
 			->method( 'add_message' )
-			->with( 'Retry is allowed. No package files or settings were changed.' );
+			->with( 'Retry is allowed. No package files or settings were changed. Pushes received while this package needed attention were skipped and will not replay automatically; use Reinstall or push again to catch up.' );
 
 		$this->dispatcher( $dashboard, attempts: $attempts )->dispatch_post_requests();
 

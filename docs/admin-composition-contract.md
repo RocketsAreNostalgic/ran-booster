@@ -953,9 +953,10 @@ markup and is not on that list.
   flash and no focus move, and the page looks the same without JavaScript.
 - A static notice has no `Notice.List` live region and no
   `data-wp-ui-notice-politeness`. Announcements go through `wp.a11y.speak`.
-- The fallback rules in `25-admin-primitives.css` and
-  `ran-booster-notice-compat.css` exclude `.ran-wp-ui-notice`; the compatibility
-  sheet stays until Booster requires the WordPress 7.1 `wp-theme` styles.
+- The fallback rules in `25-admin-primitives.css` exclude `.ran-wp-ui-notice`,
+  and `design_tokens_handle()` supplies `--wpds-*` via `wp-theme` or the bundled
+  `assets/lib/ran-booster-wpds-tokens.css` stylesheet wherever Notice styles
+  load.
 
 Hosts that stay mounted by `ran-booster-cards.js`:
 

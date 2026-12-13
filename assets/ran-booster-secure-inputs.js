@@ -1069,7 +1069,9 @@
 	}
 
 	function clearFormSummaryError(form, errorId) {
-		const notice = form?.querySelector?.('#' + errorId);
+		const notice = errorId
+			? form?.querySelector?.('#' + window.CSS.escape(errorId))
+			: null;
 		if (notice) {
 			notice.hidden = true;
 			notice.removeAttribute?.('role');
@@ -1089,7 +1091,9 @@
 	}
 
 	function showValidationSummary(form, errorId, errors) {
-		const notice = form?.querySelector?.('#' + errorId);
+		const notice = errorId
+			? form?.querySelector?.('#' + window.CSS.escape(errorId))
+			: null;
 		if (!notice) {
 			return;
 		}
@@ -1458,7 +1462,12 @@
 					setFieldError(control, message);
 				});
 				showValidationSummary(form, errorId, errors);
-				const errorNotice = form.querySelector?.('#' + errorId) || null;
+				const errorNotice =
+					(errorId &&
+						form.querySelector?.(
+							'#' + window.CSS.escape(errorId)
+						)) ||
+					null;
 				const announcement =
 					errors.length > 1
 						? __(
@@ -3091,7 +3100,9 @@
 							}
 							const helpId = input.id ? input.id + '-help' : '';
 							const help = helpId
-								? field.querySelector?.('#' + helpId) ||
+								? field.querySelector?.(
+										'#' + window.CSS.escape(helpId)
+									) ||
 									(
 										field.ownerDocument || document
 									)?.getElementById?.(helpId)

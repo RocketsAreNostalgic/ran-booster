@@ -895,6 +895,9 @@ function importFixture(fetchResponse, rowSets = {}, options = {}) {
 		}
 	};
 	globalThis.window = {
+		CSS: {
+			escape: (value) => String(value).replace(/([^\w-])/g, '\\$1'),
+		},
 		wp: {
 			a11y: {
 				speak(text, politeness) {
@@ -3256,6 +3259,83 @@ test('import preview JS unhides bulk-selection toggle, wires row toggling, and m
 		});
 		assert.equal(state.credentialTarget.disabled, true);
 		await tick();
+	} finally {
+		cleanup();
+	}
+});
+
+test('import preview focus restoration escapes special selector characters via CSS.escape', async () => {
+	const queriedReview = [];
+	const queriedGroup = [];
+	const focused = [];
+	const state = importFixture(
+		async () => ({
+			json: async () => ({
+				success: true,
+				data: { html: 'reviewed' },
+			}),
+		}),
+		{ reviewed: [] },
+		{ credentialGroup: true }
+	);
+	const fakeControl = {
+		focus() {
+			focused.push('control');
+		},
+	};
+	const fakeGroup = {
+		getAttribute(name) {
+			return name === 'data-portability-credential-ordinal'
+				? '0"quoted'
+				: null;
+		},
+		querySelector(selector) {
+			queriedGroup.push(selector);
+			return fakeControl;
+		},
+	};
+	const originalReviewQuerySelector = state.review.querySelector;
+	state.review.querySelector = (selector) => {
+		queriedReview.push(selector);
+		if (selector.startsWith('[data-portability-credential-ordinal=')) {
+			return fakeGroup;
+		}
+		return originalReviewQuerySelector(selector);
+	};
+
+	const quotedAction = {
+		checked: true,
+		disabled: false,
+		value: 'im"port\\action',
+		closest(candidate) {
+			return candidate === '[data-portability-credential-group]'
+				? fakeGroup
+				: null;
+		},
+		matches(candidate) {
+			return (
+				candidate === '[data-portability-credential-action]' ||
+				candidate === '[data-portability-credential-refresh]'
+			);
+		},
+	};
+
+	try {
+		loadFunction('initPortabilityPreview')();
+		state.listeners.get('form:submit')({ preventDefault() {} });
+		await tick();
+
+		state.listeners.get('root:change')({ target: quotedAction });
+		await tick();
+		assert.equal(
+			queriedReview.at(-1),
+			'[data-portability-credential-ordinal="0\\"quoted"]'
+		);
+		assert.equal(
+			queriedGroup.at(-1),
+			'[data-portability-credential-action][value="im\\"port\\\\action"]'
+		);
+		assert.equal(focused.length, 1);
 	} finally {
 		cleanup();
 	}

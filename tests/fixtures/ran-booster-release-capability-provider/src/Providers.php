@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace RAN_Booster_ReleaseCapabilityFixture;
 
-use RAN\Deployment\PreparedArtifact;
 use RAN\Provider\ProviderCapability;
 use RAN\RepositoryProvider\ArchiveRequest;
 use RAN\RepositoryProvider\PreparedArchive;
@@ -17,6 +16,7 @@ use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\RepositoryReleaseArtifact;
+use RAN\RepositoryProvider\RepositoryReleaseArtifactCustody;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
 use RAN\RepositoryProvider\RepositoryReleaseInspection;
@@ -241,28 +241,64 @@ final class FixtureReleaseArtifact implements RepositoryReleaseArtifact {
 		return unlink( $this->path );
 	}
 
-	public function handoff_to_core(): PreparedArtifact {
+	public function handoff_to_core(): RepositoryReleaseArtifactCustody {
 		if ( $this->handed_off ) {
 			throw new RuntimeException( 'The fixture artifact was already handed off.' );
 		}
-		$identity = PreparedArtifact::regular_file_identity( $this->path );
-		$digest   = hash_file( 'sha256', $this->path );
-		if ( null === $identity || ! is_string( $digest ) ) {
+		clearstatcache( true, $this->path );
+		$size   = is_file( $this->path ) && ! is_link( $this->path ) ? filesize( $this->path ) : false;
+		$digest = is_int( $size ) ? hash_file( 'sha256', $this->path ) : false;
+		if ( ! is_int( $size ) || ! is_string( $digest ) ) {
 			throw new RuntimeException( 'The fixture artifact identity is invalid.' );
 		}
 		$this->handed_off = true;
+		$path             = $this->path;
 
-		return new PreparedArtifact(
-			$this->path,
-			str_repeat( 'a', 40 ),
-			'2.0.0',
-			$digest,
-			$identity['device'],
-			$identity['inode'],
-			$identity['size'],
-			$identity['permissions'],
-			$identity['links']
-		);
+		return new class( $path, $size, $digest ) implements RepositoryReleaseArtifactCustody {
+			private bool $discarded = false;
+
+			public function __construct(
+				private readonly string $path,
+				private readonly int $size,
+				private readonly string $digest
+			) {
+			}
+
+			/** @param callable(string): mixed $inspection */
+			public function inspect( callable $inspection ): mixed {
+				if ( $this->discarded || ! is_file( $this->path ) ) {
+					throw new RuntimeException( 'The fixture artifact is unavailable.' );
+				}
+
+				return $inspection( $this->path );
+			}
+
+			public function discard(): bool {
+				if ( $this->discarded ) {
+					return true;
+				}
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test-only single-file artifact cleanup.
+				$this->discarded = ! file_exists( $this->path ) || unlink( $this->path );
+
+				return $this->discarded;
+			}
+
+			public function resolved_ref(): string {
+				return str_repeat( 'a', 40 );
+			}
+
+			public function version(): string {
+				return '2.0.0';
+			}
+
+			public function size(): int {
+				return $this->size;
+			}
+
+			public function sha256(): string {
+				return $this->digest;
+			}
+		};
 	}
 
 	public function version(): string {

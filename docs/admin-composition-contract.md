@@ -2090,11 +2090,9 @@ one registered provider aggregate supplies the complete release capability set
 required by the operation. It does not publish a prospective-release marker or
 deliver the internal facade to another plugin.
 
-The internal `ProspectiveReleaseFacade::API_VERSION` is **11** for explicit initial
-installation intent; this is not a public plugin-delivery marker. API 11 removed
-the API 10 provider-expectation argument: inspection no longer returns a
-`provider_expectation`, the install nonce no longer binds one, and installation
-no longer refuses with `provider_selection_changed`.
+The internal `ProspectiveReleaseFacade` does not carry a separate provider-expectation
+argument: inspection returns no `provider_expectation`, the install nonce binds none,
+and installation does not refuse with `provider_selection_changed`.
 
 The facade accepts exactly:
 

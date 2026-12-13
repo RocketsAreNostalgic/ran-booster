@@ -7,11 +7,11 @@ namespace RAN\AddOn\ReleaseTracking;
 use RAN\Deployment\DeploymentPolicy;
 
 /**
- * Versioned Core boundary for installing a not-yet-managed published release.
+ * Internal Core boundary for installing a not-yet-managed published release.
+ *
+ * @internal Not delivered to external plugins.
  */
 interface ProspectiveReleaseFacade {
-
-	public const API_VERSION = 11;
 
 	public function nonce_action( string $operation, string $type, ?string $expected_identifier = null, DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL ): string;
 

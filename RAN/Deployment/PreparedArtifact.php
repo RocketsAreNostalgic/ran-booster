@@ -5,14 +5,13 @@ declare(strict_types=1);
 namespace RAN\Deployment;
 
 use RAN\Logging\BoosterLogger;
-use RAN\RepositoryProvider\RepositoryReleaseArtifactCustody;
 use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
 use RuntimeException;
 
 /**
  * One locally downloaded archive whose identity is frozen for mutation.
  */
-final class PreparedArtifact implements RepositoryReleaseArtifactCustody, PreparedPackageArtifact {
+final class PreparedArtifact implements PreparedPackageArtifact {
 
 	private bool $cleaned = false;
 
@@ -48,39 +47,8 @@ final class PreparedArtifact implements RepositoryReleaseArtifactCustody, Prepar
 	public function get_path(): string {
 		return $this->path;
 	}
-	public function get_resolved_ref(): string {
-		return $this->resolved_ref;
-	}
 	public function get_expected_version(): string {
 		return $this->expected_version;
-	}
-
-	/** @param callable(string): mixed $inspection */
-	public function inspect( callable $inspection ): mixed {
-		$this->assert_unchanged();
-
-		return $inspection( $this->path );
-	}
-
-	public function discard(): bool {
-		$this->cleanup();
-
-		return true;
-	}
-	public function resolved_ref(): string {
-		return $this->resolved_ref;
-	}
-
-	public function version(): string {
-		return $this->expected_version;
-	}
-
-	public function size(): int {
-		return $this->size;
-	}
-
-	public function sha256(): string {
-		return $this->digest;
 	}
 
 	/**

@@ -15,8 +15,4 @@ final class DeploymentCheckFailure extends RuntimeException {
 		}
 		parent::__construct( $message );
 	}
-
-	public static function provider_status( int $status, string $message ): self {
-		return new self( DeploymentOutcome::from_provider_failure( new RuntimeException( '', $status ) )->get_code(), $message );
-	}
 }

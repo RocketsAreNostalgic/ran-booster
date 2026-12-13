@@ -207,7 +207,7 @@ final class CredentialMaterialTagTest extends TestCase {
 		$this->start_log_capture();
 		self::assertSame( $manual_only, $unbound->get( 'gh', 'cred_1' ) );
 		self::assertFalse( $unbound->record_provider_expiry( 'gh', 'cred_1', CredentialExpiryReport::unknown(), '2026-11-28T00:00:00Z', $this->tag() ) );
-		self::assertSame( array( 'gh' => array( 'cred_1' => $manual_only ) ), $throwing->observations() );
+		self::assertSame( $manual_only, $throwing->get( 'gh', 'cred_1' ) );
 		// A malformed tag from the reader is never written; a numeric one would become an integer key.
 		$malformed = clone $unbound;
 		$malformed->read_material_tags_with( static fn (): string => '123' );

@@ -8,7 +8,6 @@ require_once __DIR__ . '/WebhookManagement/Display/WebhookDisplayModelWordPressF
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use RAN\Admin\WebhookCleanupContext;
 use RAN\Deployment\DeploymentPolicy;
 
 final class PackageBranchReadinessViewTest extends TestCase {
@@ -252,24 +251,6 @@ final class PackageBranchReadinessViewTest extends TestCase {
 				return 'plugin';
 			}
 		};
-		$package_webhook_cleanup    = array(
-			'context' => new WebhookCleanupContext(
-				'plugin',
-				'example/example.php',
-				'gh',
-				'101',
-				'example/example',
-				'repository',
-				true,
-				true,
-				array(),
-				'https://example.test/webhooks',
-				'https://example.test/secrets',
-				'https://example.test/docs',
-				'https://example.test/settings'
-			),
-			'actions' => array(),
-		);
 		$package_branch_readiness   = array(
 			'retained'   => true,
 			'site'       => array(

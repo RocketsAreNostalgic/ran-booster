@@ -1040,8 +1040,8 @@ final class ManagedReleaseTargetRegistrar {
 			'trigger'          => $switched ? 'switch' : ( isset( self::$exact_installs[ $key ] ) ? 'manual' : 'update' ),
 			'version'          => $version,
 			'previous_version' => $pending['previous'],
-			// The offer authorized at download names the release only when its header version is the one installed.
-			'release_tag'      => array() !== $offer && null !== $version && '' !== $offer[1] && $offer[0] === $version ? $offer[1] : null,
+			// The offer authorized at download names the release only when its header version matches the installed one.
+			'release_tag'      => array() !== $offer && null !== $version && '' !== $offer[1] && self::installed_version_matches( $offer[0], $version ) ? $offer[1] : null,
 		);
 		if ( isset( self::$exact_installs[ $key ] ) ) {
 			self::$exact_installs[ $key ] = $arguments;
@@ -1050,6 +1050,12 @@ final class ManagedReleaseTargetRegistrar {
 		} else {
 			PackageInstalledAction::announce( ...$arguments );
 		}
+	}
+
+	private static function installed_version_matches( string $expected, string $actual ): bool {
+		return class_exists( ReleaseVersion::class, false )
+			? 0 === ReleaseVersion::compare( $expected, $actual )
+			: '' !== $expected && '' !== $actual && hash_equals( $expected, $actual );
 	}
 
 	private function installed_version( string $type, string $identifier ): ?string {

@@ -1158,7 +1158,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				} elseif ( null !== $package ) {
 					$actual_version = $package->get_version();
 					if ( ! $result->is_successful()
-						|| ! hash_equals( $version, $actual_version )
+						|| ! self::installed_version_matches( $version, $actual_version )
 						|| ! $activation_unchanged ) {
 						$outcome = $this->installed_but_unmanaged( $identifier, $actual_version );
 					} else {
@@ -1698,7 +1698,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 
 			return $this->installed_but_unmanaged( $identifier, $actual_version );
 		}
-		if ( ! hash_equals( $version, $actual_version ) || ! $activation_unchanged ) {
+		if ( ! self::installed_version_matches( $version, $actual_version ) || ! $activation_unchanged ) {
 			return $this->installed_but_unmanaged( $identifier, $actual_version );
 		}
 
@@ -1854,6 +1854,12 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		$folder = 'plugin' === $type ? explode( '/', $identifier )[0] : $identifier;
 
 		return ! PackageMutationGuard::is_booster_folder( $type, $folder );
+	}
+
+	private static function installed_version_matches( string $expected, string $actual ): bool {
+		return class_exists( ReleaseVersion::class, false )
+			? 0 === ReleaseVersion::compare( $expected, $actual )
+			: '' !== $expected && '' !== $actual && hash_equals( $expected, $actual );
 	}
 
 	private function requires_older_consent( string $release_version, ?string $installed_version ): bool {

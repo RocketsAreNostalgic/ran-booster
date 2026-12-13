@@ -108,21 +108,18 @@ final class CodeHealthRatchetTest extends TestCase {
 	);
 
 	/**
-	 * Frozen baseline of tests/Admin/ test files calling file_get_contents()
-	 * (includes legacy UI/CSS source-scanning tests queued for #1047 plus five
-	 * disposable sidecar/ZIP fixture readers).
+	 * Frozen baseline of tests/Admin/ PHP files reading views/ or assets/
+	 * source files via file_get_contents(), file(), readfile(), fopen(), or
+	 * SplFileObject. Disposable sidecar/ZIP fixture and non-UI readers are
+	 * excluded by AST scoping; prune entries as #1047 retires source scanners.
 	 */
-	private const ADMIN_TEST_FILE_GET_CONTENTS_ALLOWLIST = array(
+	private const ADMIN_UI_SOURCE_SCANNER_ALLOWLIST = array(
 		'tests/Admin/AdminAssetContractTest.php',
-		'tests/Admin/CredentialExpiryReminderTest.php',
-		'tests/Admin/CredentialMaterialTagTest.php',
-		'tests/Admin/CredentialProfileInteractionDispatcherTest.php',
 		'tests/Admin/DocumentationViewTest.php',
-		'tests/Admin/ExtensionInstallerTest.php',
 		'tests/Admin/ExternalLinkMarkerTest.php',
 		'tests/Admin/Feedback/FeedbackFlashTest.php',
+		'tests/Admin/HtmxRequestTimeoutContractTest.php',
 		'tests/Admin/InstallSubfolderValidationTest.php',
-		'tests/Admin/Interaction/CoreAdminInteractionFacadeTest.php',
 		'tests/Admin/InvalidFieldBorderContractTest.php',
 		'tests/Admin/ManagementHistoryDetailsTest.php',
 		'tests/Admin/NonceFieldTest.php',
@@ -131,17 +128,15 @@ final class CodeHealthRatchetTest extends TestCase {
 		'tests/Admin/PackageControlContractTest.php',
 		'tests/Admin/PackageIndexNoticePlacementTest.php',
 		'tests/Admin/PopoverTest.php',
-		'tests/Admin/PortabilityControllerTest.php',
 		'tests/Admin/PortabilityMigrationHooksTest.php',
 		'tests/Admin/ReleaseManagement/ReleaseManagementControlsTest.php',
 		'tests/Admin/ReleaseManagement/ReleaseManagementProspectiveAdministrationTest.php',
-		'tests/Admin/ReleaseManagement/TagReleaseWorkflowSnippetTest.php',
 		'tests/Admin/RepeatPackageViewTest.php',
 		'tests/Admin/SettingsPageTest.php',
 		'tests/Admin/StatusToneVocabularyTest.php',
-		'tests/Admin/TroubleshootingViewTest.php',
-		'tests/Admin/WebhookManagement/WebhookManagementCurrentRuntimeBoundaryTest.php',
 	);
+
+	private const UI_SOURCE_PATH_PATTERN = '~^(?:\.\.?/|/)?(?:views|assets)(?:/|$)~';
 
 	private ?Parser $parser = null;
 
@@ -187,14 +182,13 @@ final class CodeHealthRatchetTest extends TestCase {
 	public function test_admin_ui_source_scanning_is_confined_to_frozen_allowlist(): void {
 		$actual = $this->matching_php_files(
 			array( 'tests/Admin' ),
-			fn ( array $nodes ): bool => $this->calls_file_get_contents( $nodes ),
-			static fn ( string $relative ): bool => str_ends_with( $relative, 'Test.php' )
+			fn ( array $nodes ): bool => $this->scans_admin_ui_sources( $nodes )
 		);
 
 		$this->assert_ratchet_matches(
 			$actual,
-			self::ADMIN_TEST_FILE_GET_CONTENTS_ALLOWLIST,
-			'file_get_contents() calls in tests/Admin/*Test.php'
+			self::ADMIN_UI_SOURCE_SCANNER_ALLOWLIST,
+			'views/ or assets/ source-reading calls in tests/Admin/'
 		);
 	}
 
@@ -224,25 +218,55 @@ final class CodeHealthRatchetTest extends TestCase {
 		self::assertFalse( $this->references_admin_namespace( $non_admin_alias ) );
 
 		$aliased_file_read = $this->parse_resolved_ast(
-			"<?php\nnamespace RAN\\Tests\\Admin;\nuse function file_get_contents as read_file;\n\$css = read_file( '/tmp/probe.css' );\n",
+			"<?php\nnamespace RAN\\Tests\\Admin;\nuse function file_get_contents as read_file;\n\$css = read_file( dirname( __DIR__, 2 ) . '/assets/ran-booster.css' );\n",
 			'aliased-file-read-probe.php'
 		);
-		self::assertTrue( $this->calls_file_get_contents( $aliased_file_read ) );
+		self::assertTrue( $this->scans_admin_ui_sources( $aliased_file_read ) );
 
 		$namespaced_file_read = $this->parse_resolved_ast(
-			"<?php\nnamespace RAN\\Tests\\Admin;\nuse function RAN\\Tests\\Admin\\file_get_contents;\n\$css = file_get_contents( '/tmp/probe.css' );\n",
+			"<?php\nnamespace RAN\\Tests\\Admin;\nuse function RAN\\Tests\\Admin\\file_get_contents;\n\$css = file_get_contents( dirname( __DIR__, 2 ) . '/assets/ran-booster.css' );\n",
 			'namespaced-file-read-probe.php'
 		);
-		self::assertFalse( $this->calls_file_get_contents( $namespaced_file_read ) );
+		self::assertFalse( $this->scans_admin_ui_sources( $namespaced_file_read ) );
+
+		foreach ( array(
+			"file( dirname( __DIR__, 2 ) . '/views/base.php' )",
+			"readfile( dirname( __DIR__, 2 ) . '/views/base.php' )",
+			"fopen( dirname( __DIR__, 2 ) . '/assets/ran-booster.css', 'r' )",
+			"new \\SplFileObject( dirname( __DIR__, 2 ) . '/assets/ran-booster-dialog.js' )",
+		) as $read_expr ) {
+			$probe = $this->parse_resolved_ast(
+				"<?php\nnamespace RAN\\Tests\\Admin;\n\$res = {$read_expr};\n",
+				'alt-ui-read-probe.php'
+			);
+			self::assertTrue( $this->scans_admin_ui_sources( $probe ), $read_expr );
+		}
+
+		$helper_ui_read = $this->parse_resolved_ast(
+			"<?php\nnamespace RAN\\Tests\\Admin;\nfinal class ProbeTest {\n\tpublic function test_css(): void {\n\t\t\$this->read( 'assets/ran-booster.css' );\n\t}\n\tprivate function read( string \$path ): string {\n\t\treturn (string) file_get_contents( dirname( __DIR__, 2 ) . '/' . \$path );\n\t}\n}\n",
+			'helper-ui-read-probe.php'
+		);
+		self::assertTrue( $this->scans_admin_ui_sources( $helper_ui_read ) );
+
+		$manifest_and_asset_hash = $this->parse_resolved_ast(
+			"<?php\nnamespace RAN\\Tests\\Admin;\n\$asset = \$root . '/assets/logo.svg';\n\$lines = file( \$root . '/release-files.txt' );\n",
+			'manifest-and-asset-hash-probe.php'
+		);
+		self::assertFalse( $this->scans_admin_ui_sources( $manifest_and_asset_hash ) );
+
+		$sidecar_and_view_require = $this->parse_resolved_ast(
+			"<?php\nnamespace RAN\\Tests\\Admin;\nrequire dirname( __DIR__, 2 ) . '/views/settings.php';\nself::assertStringContainsString( '/assets/app.css', \$html );\n\$bytes = file_get_contents( \$this->temp_sidecar_path );\n",
+			'sidecar-and-view-require-probe.php'
+		);
+		self::assertFalse( $this->scans_admin_ui_sources( $sidecar_and_view_require ) );
 	}
 
 	/**
-	 * @param list<string>                  $directories
-	 * @param callable(array<Node>): bool   $matcher
-	 * @param (callable(string): bool)|null $path_filter
+	 * @param list<string>                $directories
+	 * @param callable(array<Node>): bool $matcher
 	 * @return list<string>
 	 */
-	private function matching_php_files( array $directories, callable $matcher, ?callable $path_filter = null ): array {
+	private function matching_php_files( array $directories, callable $matcher ): array {
 		$root    = dirname( __DIR__, 2 );
 		$matches = array();
 
@@ -255,9 +279,6 @@ final class CodeHealthRatchetTest extends TestCase {
 					continue;
 				}
 				$relative = str_replace( '\\', '/', substr( $file->getPathname(), strlen( $root ) + 1 ) );
-				if ( null !== $path_filter && ! $path_filter( $relative ) ) {
-					continue;
-				}
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect local owned PHP source AST for code-health ratchets.
 				$source = file_get_contents( $file->getPathname() );
 				self::assertIsString( $source, 'Unable to read ' . $relative );
@@ -376,16 +397,76 @@ final class CodeHealthRatchetTest extends TestCase {
 	}
 
 	/**
+	 * Detects files reading views/ or assets/ sources via file_get_contents(),
+	 * file(), readfile(), fopen(), or SplFileObject. Concrete non-UI path reads
+	 * (e.g. '/release-files.txt') are ignored; dynamic reads only match when a
+	 * views/ or assets/ path literal appears outside include/require/assert*.
+	 *
 	 * @param array<Node> $nodes
 	 */
-	private function calls_file_get_contents( array $nodes ): bool {
-		$finder = new NodeFinder();
-		return null !== $finder->findFirst(
+	private function scans_admin_ui_sources( array $nodes ): bool {
+		$finder        = new NodeFinder();
+		$has_open_read = false;
+
+		foreach ( $finder->find(
 			$nodes,
-			static fn ( Node $node ): bool => $node instanceof Node\Expr\FuncCall
+			static fn ( Node $node ): bool => ( $node instanceof Node\Expr\FuncCall
 				&& $node->name instanceof Node\Name
-				&& 'file_get_contents' === strtolower( $node->name->toString() )
-		);
+				&& in_array( strtolower( $node->name->toString() ), array( 'file_get_contents', 'file', 'readfile', 'fopen' ), true ) )
+				|| ( $node instanceof Node\Expr\New_
+					&& $node->class instanceof Node\Name
+					&& 'splfileobject' === strtolower( ltrim( $node->class->toString(), '\\' ) ) )
+		) as $read ) {
+			if ( ! $read instanceof Node\Expr\FuncCall && ! $read instanceof Node\Expr\New_ ) {
+				continue;
+			}
+			$first_arg = $read->args[0] ?? null;
+			if ( ! $first_arg instanceof Node\Arg ) {
+				$has_open_read = true;
+				continue;
+			}
+			$only_separators = true;
+			foreach ( $finder->findInstanceOf( array( $first_arg->value ), Node\Scalar\String_::class ) as $literal ) {
+				if ( 1 === preg_match( self::UI_SOURCE_PATH_PATTERN, $literal->value ) ) {
+					return true;
+				}
+				if ( '/' !== $literal->value ) {
+					$only_separators = false;
+				}
+			}
+			$has_open_read = $has_open_read || $only_separators;
+		}
+
+		return $has_open_read && $this->contains_ui_source_path( $nodes );
+	}
+
+	/**
+	 * @param array<mixed> $nodes
+	 */
+	private function contains_ui_source_path( array $nodes ): bool {
+		foreach ( $nodes as $node ) {
+			if ( ! $node instanceof Node || $node instanceof Node\Expr\Include_ ) {
+				continue;
+			}
+			if (
+				( $node instanceof Node\Expr\StaticCall || $node instanceof Node\Expr\MethodCall )
+				&& $node->name instanceof Node\Identifier
+				&& str_starts_with( strtolower( $node->name->toString() ), 'assert' )
+			) {
+				continue;
+			}
+			if ( $node instanceof Node\Scalar\String_ && 1 === preg_match( self::UI_SOURCE_PATH_PATTERN, $node->value ) ) {
+				return true;
+			}
+			foreach ( $node->getSubNodeNames() as $sub_name ) {
+				$sub = $node->$sub_name;
+				if ( $this->contains_ui_source_path( is_array( $sub ) ? $sub : array( $sub ) ) ) {
+					return true;
+				}
+			}
+		}
+
+		return false;
 	}
 
 	/**

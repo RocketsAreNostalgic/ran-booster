@@ -1,0 +1,262 @@
+<?php
+/**
+ * Admin POST controller for General Settings, Core update checks, Secure credential storage, and Overview presentation.
+ *
+ * @package RAN\Booster
+ */
+
+declare(strict_types=1);
+
+namespace RAN\Admin;
+
+use Closure;
+use RAN\Admin\Component\NonceField;
+use RAN\Dashboard;
+use RAN\Deployment\PackageMutationGuard;
+use RAN\Logging\BoosterLogger;
+use RAN\Secrets\SecretsStorageProvisioner;
+use RAN\Secrets\SecretsStorageProvisioningResult;
+use Throwable;
+use WP_Error;
+
+/**
+ * Handles authenticated admin POST actions for Settings, Secure credential storage, and Overview presentation.
+ *
+ * @internal Owned by RAN\Dispatcher; verifies capabilities, nonces, and route shapes before delegating mutations.
+ */
+final readonly class SettingsAdminController {
+	/** @var list<string> */
+	public const array ACTIONS = array(
+		'save-general-settings',
+		'check-core-updates',
+		'overview-presentation',
+		'create-secure-storage',
+		'adopt-secure-storage',
+		'reset-empty-storage',
+	);
+
+	/**
+	 * @param Closure(string): never                 $redirect
+	 * @param Closure(string, ?string): void         $assert_htmx_nonce
+	 * @param Closure(bool, string, int): never      $respond_general_settings
+	 */
+	public function __construct(
+		private Dashboard $dashboard,
+		private ?SecretsStorageProvisioner $secrets_storage,
+		private Closure $redirect,
+		private Closure $assert_htmx_nonce,
+		private Closure $respond_general_settings
+	) {}
+
+	/**
+	 * Dispatch one Settings, Secure Storage, or Overview presentation POST action.
+	 *
+	 * @param array<string, mixed> $request
+	 */
+	public function handle( string $action, array $request, bool $is_post, bool $is_htmx ): void {
+		if ( ! $is_post ) {
+			return;
+		}
+		match ( $action ) {
+			'save-general-settings', 'check-core-updates' => $this->general_settings_action( $action, $request, $is_htmx ),
+			'overview-presentation' => $this->overview_presentation( $request ),
+			'create-secure-storage', 'adopt-secure-storage', 'reset-empty-storage' => $this->secure_storage_action( $action, $request ),
+			default => null,
+		};
+	}
+
+	/** @param array<string, mixed> $request */
+	private function overview_presentation( array $request ): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'You cannot change the Overview preference.', 'ran-booster' ) );
+		}
+		( $this->assert_htmx_nonce )( 'ran-booster-overview-presentation', 'ran-booster-package-mutation-error' );
+		check_admin_referer( 'ran-booster-overview-presentation' );
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- The purpose nonce above protects this fixed destination.
+		if ( 'ran-booster' !== ( $_GET['page'] ?? null ) || ! in_array( $request['presentation'] ?? null, array( 'dashboard', 'onboarding' ), true )
+			|| array() !== array_diff( array_keys( $request ), array( 'action', 'presentation' ) ) ) {
+			wp_die( esc_html__( 'Invalid Overview preference. Reload Overview and try again.', 'ran-booster' ) );
+		}
+		$value = $request['presentation'];
+		update_option( OnboardingPresenter::PRESENTATION_OPTION, $value, false );
+		if ( get_option( OnboardingPresenter::PRESENTATION_OPTION, null ) !== $value ) {
+			wp_die( esc_html__( 'The Overview preference could not be saved. Try again.', 'ran-booster' ) );
+		}
+		( $this->redirect )( $this->admin_base_url() . '?page=ran-booster&tab=overview' );
+	}
+
+	/** @param array<string, mixed> $request */
+	private function secure_storage_action( string $action, array $request ): void {
+		$config = match ( $action ) {
+			'create-secure-storage' => array(
+				'denied'           => __( 'You do not have sufficient permissions to configure Booster storage.', 'ran-booster' ),
+				'nonce'            => 'ran-booster-create-secure-storage',
+				'unavailable_text' => __( 'Automatic secure storage setup is unavailable.', 'ran-booster' ),
+				'log_message'      => 'secrets storage setup failed',
+				'diagnostic_id'    => 'provisioning_failed',
+				'event'            => 'secrets_storage_setup_failed',
+				'operation'        => 'create_secure_storage',
+				'step'             => 'provision',
+				'failure_text'     => __( 'Automatic secure storage setup could not be completed.', 'ran-booster' ),
+				'fields'           => array( 'action' ),
+			),
+			'adopt-secure-storage' => array(
+				'denied'           => __( 'You do not have sufficient permissions to recover Booster storage.', 'ran-booster' ),
+				'nonce'            => 'ran-booster-adopt-secure-storage',
+				'unavailable_text' => __( 'Automatic storage recovery is unavailable.', 'ran-booster' ),
+				'log_message'      => 'secrets storage recovery failed',
+				'diagnostic_id'    => 'recovery_failed',
+				'event'            => 'secrets_storage_recovery_failed',
+				'operation'        => 'adopt_secure_storage',
+				'step'             => 'adopt',
+				'failure_text'     => __( 'Automatic storage recovery could not be completed.', 'ran-booster' ),
+				'fields'           => array( 'action', 'recovery_token' ),
+			),
+			'reset-empty-storage' => array(
+				'denied'           => __( 'You do not have sufficient permissions to reset Booster storage.', 'ran-booster' ),
+				'nonce'            => 'ran-booster-reset-empty-storage',
+				'unavailable_text' => __( 'Empty credential storage reset is unavailable.', 'ran-booster' ),
+				'log_message'      => 'secrets storage reset failed',
+				'diagnostic_id'    => 'storage_reset_failed',
+				'event'            => 'secrets_storage_reset_failed',
+				'operation'        => 'reset_empty_storage',
+				'step'             => 'reset',
+				'failure_text'     => __( 'Empty credential storage could not be reset safely.', 'ran-booster' ),
+				'fields'           => array( 'action', 'reset_confirmation' ),
+			),
+			default => null,
+		};
+		if ( null === $config ) {
+			return;
+		}
+
+		foreach ( array( 'manage_options', 'activate_plugins' ) as $capability ) {
+			if ( ! current_user_can( $capability ) ) {
+				wp_die( esc_html( $config['denied'] ) );
+			}
+		}
+		if ( PackageMutationGuard::file_mods_disabled() ) {
+			wp_die( esc_html__( 'This site does not allow file changes, so Booster cannot change its secure storage.', 'ran-booster' ) );
+		}
+
+		( $this->assert_htmx_nonce )( $config['nonce'], 'ran-booster-package-mutation-error' );
+		check_admin_referer( $config['nonce'] );
+		if ( ! $this->storage_route_is_current( $request, $config['fields'] ) ) {
+			return;
+		}
+		$unslashed = wp_unslash( $request );
+
+		try {
+			if ( null === $this->secrets_storage ) {
+				$result = SecretsStorageProvisioningResult::manual_required( 'provisioner_unavailable', $config['unavailable_text'] );
+			} elseif ( 'create-secure-storage' === $action ) {
+				$result = $this->secrets_storage->provision();
+			} elseif ( 'adopt-secure-storage' === $action ) {
+				$token  = is_string( $unslashed['recovery_token'] ?? null ) ? sanitize_text_field( $unslashed['recovery_token'] ) : '';
+				$result = $this->secrets_storage->adopt_recovery( $token );
+			} else {
+				$confirmation = is_string( $unslashed['reset_confirmation'] ?? null ) ? $unslashed['reset_confirmation'] : '';
+				$result       = $this->secrets_storage->reset_orphaned_storage( $confirmation );
+			}
+		} catch ( Throwable $failure ) {
+			BoosterLogger::log_exception(
+				$config['log_message'],
+				$failure,
+				array(
+					'diagnostic_id' => $config['diagnostic_id'],
+					'event'         => $config['event'],
+					'operation'     => $config['operation'],
+					'outcome_code'  => $config['diagnostic_id'],
+					'source'        => 'admin',
+					'state'         => 'failed',
+					'step'          => $config['step'],
+				)
+			);
+			$result = SecretsStorageProvisioningResult::manual_required( $config['diagnostic_id'], $config['failure_text'] );
+		}
+
+		$should_redirect = 'reset-empty-storage' === $action
+			? 'storage_reset' === $result->code()
+			: $result->requires_next_request_verification();
+		if ( $should_redirect ) {
+			( $this->redirect )( $this->admin_base_url() . '?page=ran-booster-settings#ran-booster-storage' );
+		}
+
+		// Keep a failed attempt local to this protected POST response. Paths and
+		// failure details never enter redirects, logs, transients or global notices.
+		$this->dashboard->set_secrets_storage_provisioning_result( $result );
+	}
+
+	/** @param array<string, mixed> $request */
+	private function general_settings_action( string $action, array $request, bool $is_htmx ): void {
+		if ( ! current_user_can( 'manage_options' ) || ( 'check-core-updates' === $action && ! current_user_can( 'update_plugins' ) ) ) {
+			wp_die( esc_html__( 'You cannot perform this Settings action.', 'ran-booster' ) );
+		}
+		$is_save      = 'save-general-settings' === $action;
+		$nonce_action = $is_save ? 'ran-booster-save-general-settings' : 'ran-booster-check-core-updates';
+		if ( $is_save ) {
+			$requested_scope = is_string( $request['scope'] ?? null ) && in_array( $request['scope'], GeneralSettingsAdminService::SCOPED_SAVE_TARGETS, true )
+				? $request['scope']
+				: 'all';
+			NonceField::assert_htmx_nonce(
+				$nonce_action,
+				'_wpnonce',
+				'all' === $requested_scope ? 'ran-booster-general-error' : 'ran-booster-general-' . $requested_scope . '-error',
+				function ( string $message ) use ( $requested_scope ): never {
+					$this->dashboard->record_general_settings_failure( $requested_scope, $message );
+					( $this->respond_general_settings )( false, $requested_scope, 422 );
+				}
+			);
+		} else {
+			( $this->assert_htmx_nonce )( $nonce_action, 'ran-booster-package-mutation-error' );
+		}
+		check_admin_referer( $nonce_action );
+		$keys = $is_save ? array( 'action', 'token', 'preferences' ) : array( 'action' );
+		if ( $is_save && array_key_exists( 'scope', $request ) ) {
+			if ( ! is_string( $request['scope'] ) || ! in_array( $request['scope'], GeneralSettingsAdminService::SCOPED_SAVE_TARGETS, true ) ) {
+				wp_die( esc_html__( 'Invalid Settings request. Reload Settings and try again.', 'ran-booster' ) );
+			}
+			$keys[] = 'scope';
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- The purpose nonce protects the fixed Settings route.
+		if ( 'ran-booster-settings' !== ( $_GET['page'] ?? null ) || array() !== array_diff( array_keys( $request ), $keys ) || count( $request ) !== count( $keys ) ) {
+			wp_die( esc_html__( 'Invalid Settings request. Reload Settings and try again.', 'ran-booster' ) );
+		}
+		if ( ! $is_save ) {
+			$this->dashboard->post_check_core_updates();
+			return;
+		}
+		$scope = $request['scope'] ?? 'all';
+		$saved = $this->dashboard->post_save_general_settings( wp_unslash( $request ) );
+		if ( $is_htmx ) {
+			( $this->respond_general_settings )( $saved, is_string( $scope ) ? $scope : 'all', 200 );
+		}
+		if ( $saved ) {
+			( $this->redirect )( $this->admin_base_url() . '?page=ran-booster-settings&general_saved=1#ran-booster-general-heading' );
+		}
+	}
+
+	/**
+	 * @param array<string, mixed> $request
+	 * @param list<string>         $fields
+	 */
+	private function storage_route_is_current( array $request, array $fields ): bool {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Each storage action verified its purpose nonce before this route/payload check.
+		if ( 'ran-booster-settings' === ( $_GET['page'] ?? null )
+			&& array() === array_diff( array_keys( $request ), $fields )
+			&& count( $request ) === count( array_filter( $request, 'is_string' ) ) ) {
+			return true;
+		}
+		$this->dashboard->add_message(
+			new WP_Error(
+				'ran_booster_storage_route_changed',
+				__( 'Storage controls have moved. Open Settings → Secure credential storage and submit a fresh form.', 'ran-booster' ) . ' <a href="' . esc_url( $this->admin_base_url() . '?page=ran-booster-settings#ran-booster-storage' ) . '">' . esc_html__( 'Open secure credential storage', 'ran-booster' ) . '</a>'
+			)
+		);
+		return false;
+	}
+
+	private function admin_base_url(): string {
+		return is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+	}
+}

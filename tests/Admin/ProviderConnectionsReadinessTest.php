@@ -11,8 +11,8 @@ use RAN\Admin\Component\AdminStatusSummaryRenderer;
 use RAN\Admin\Component\ProviderManagementTableRenderer;
 use RAN\Admin\Component\RepositoryDetailRenderer;
 use RAN\Admin\Component\RepositoryTableRenderer;
+use RAN\Admin\ProviderProfileListPresenter;
 use RAN\Admin\ProviderRepositoryRowsNormalizer;
-use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\Package;
 use RAN\PackageSource;
@@ -103,18 +103,19 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 
 		// Without update_plugins capability: presenter omits settings_url and renderer prints plain text.
 		$GLOBALS['ran_booster_test_capabilities']['update_plugins'] = false;
-		$presenter       = ( new \ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor();
-		$package_summary = new \ReflectionMethod( $presenter, 'package_summary' );
-		$package         = $this->createStub( \RAN\Package::class );
+		$inventory = new \RAN\Admin\ProviderRepositoryInventoryPresenter(
+			new \RAN\RepositoryProvider\ProviderRegistry(),
+			$this->createStub( \RAN\Secrets\SecretsFile::class )
+		);
+		$package   = $this->createStub( \RAN\Package::class );
 		$package->method( 'get_identifier' )->willReturn( 'pkg-1/pkg.php' );
 		$package->method( 'get_display_name' )->willReturn( 'Package 1' );
 		$package->method( 'get_source_revision' )->willReturn( 1 );
 		$package->method( 'get_branch' )->willReturn( 'main' );
 		$package->method( 'get_subdirectory' )->willReturn( '' );
 		$package->method( 'get_deployment_policy' )->willReturn( \RAN\Deployment\DeploymentPolicy::MANUAL );
-		$denied_summary = $package_summary->invoke( $presenter, $package, \RAN\PackageSource::BRANCH, 'plugin' );
-		self::assertIsArray( $denied_summary );
-		self::assertSame( '', $denied_summary['settings_url'] ?? null );
+		$denied_summary = $inventory->package_summary( $package, \RAN\PackageSource::BRANCH, 'plugin' );
+		self::assertSame( '', $denied_summary['settings_url'] );
 
 		ob_start();
 		$renderer->render(
@@ -371,10 +372,11 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 
 		// Without update_plugins capability, presenter omits edit_url and Used by renders plain text without "(not installed)" or "Plugin:".
 		$GLOBALS['ran_booster_test_capabilities']['update_plugins'] = false;
-		$presenter  = ( new \ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor();
-		$usage_link = new \ReflectionMethod( $presenter, 'package_usage_link' );
-		$denied_pkg = $usage_link->invoke(
-			$presenter,
+		$inventory  = new \RAN\Admin\ProviderRepositoryInventoryPresenter(
+			new \RAN\RepositoryProvider\ProviderRegistry(),
+			$this->createStub( \RAN\Secrets\SecretsFile::class )
+		);
+		$denied_pkg = $inventory->package_usage_link(
 			array(
 				'type'       => 'plugin',
 				'identifier' => 'pkg-1/pkg.php',
@@ -384,7 +386,6 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 				"plugin\0pkg-1/pkg.php" => 'RAN Duplicate Detector',
 			)
 		);
-		self::assertIsArray( $denied_pkg );
 		self::assertArrayHasKey( 'edit_url', $denied_pkg );
 		self::assertNull( $denied_pkg['edit_url'] );
 		self::assertSame( 'RAN Duplicate Detector', $denied_pkg['display_name'] );
@@ -449,21 +450,16 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		$themes = $this->createStub( ThemeRepository::class );
 		$themes->method( 'all_deployment_themes' )->willReturn( array( 'ran-theme' => $theme ) );
 
-		$presenter = new ProviderSettingsPresenter(
+		$inventory = new \RAN\Admin\ProviderRepositoryInventoryPresenter(
 			new \RAN\RepositoryProvider\ProviderRegistry(),
-			( new \ReflectionClass( \RAN\Secrets\SecretsFile::class ) )->newInstanceWithoutConstructor(),
-			( new \ReflectionClass( \RAN\Storage\CredentialUsageReader::class ) )->newInstanceWithoutConstructor(),
-			plugins: $plugins,
-			themes: $themes
+			$this->createStub( \RAN\Secrets\SecretsFile::class ),
+			$plugins,
+			$themes
 		);
 
-		$names_method = new \ReflectionMethod( $presenter, 'provider_package_display_names' );
-		$link_method  = new \ReflectionMethod( $presenter, 'package_usage_link' );
-		$names        = $names_method->invoke( $presenter, 'gh' );
-		self::assertIsArray( $names );
+		$names = $inventory->package_display_names( 'gh' );
 
-		$single_site = $link_method->invoke(
-			$presenter,
+		$single_site = $inventory->package_usage_link(
 			array(
 				'type'       => 'plugin',
 				'identifier' => 'dup/duplicate.php',
@@ -471,15 +467,13 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 			),
 			$names
 		);
-		self::assertIsArray( $single_site );
 		self::assertSame( 'RAN Duplicate Detector', $single_site['display_name'] );
 		self::assertSame(
 			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=dup%2Fduplicate.php',
 			$single_site['edit_url']
 		);
 
-		$uninstalled = $link_method->invoke(
-			$presenter,
+		$uninstalled = $inventory->package_usage_link(
 			array(
 				'type'       => 'theme',
 				'identifier' => 'missing-theme',
@@ -487,13 +481,11 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 			),
 			$names
 		);
-		self::assertIsArray( $uninstalled );
 		self::assertSame( 'missing-theme', $uninstalled['display_name'] );
 		self::assertNull( $uninstalled['edit_url'] );
 
 		$GLOBALS['ran_booster_package_view_multisite'] = true;
-		$multisite                                     = $link_method->invoke(
-			$presenter,
+		$multisite                                     = $inventory->package_usage_link(
 			array(
 				'type'       => 'theme',
 				'identifier' => 'ran-theme',
@@ -501,7 +493,6 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 			),
 			$names
 		);
-		self::assertIsArray( $multisite );
 		self::assertSame( 'RAN Starter Theme', $multisite['display_name'] );
 		self::assertSame(
 			'https://example.test/wp-admin/network/admin.php?page=ran-booster-themes&package=ran-theme',
@@ -1604,8 +1595,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 	 * @param array<string, mixed> $overrides
 	 */
 	private function render_provider_view( array $overrides ): string {
-		$presenter = ( new \ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor();
-		$data      = array_merge(
+		$data = array_merge(
 			array(
 				'provider'                     => $this->provider(),
 				'credential_profiles'          => array(),
@@ -1642,7 +1632,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		$data      = array_merge( $data, ( new ProviderRepositoryRowsNormalizer() )->project_page( $data ) );
 		$projected = array_merge(
 			$data,
-			$presenter->build_profile_list_projection( $data ),
+			( new ProviderProfileListPresenter() )->project( $data ),
 			array(
 				'webhook_management'                 => $overrides['webhook_management'] ?? null,
 				'status_summary_renderer'            => new AdminStatusSummaryRenderer(),

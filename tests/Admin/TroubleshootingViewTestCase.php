@@ -73,7 +73,7 @@ abstract class TroubleshootingViewTestCase extends TestCase {
 
 		return array_merge(
 			$data,
-			$presenter->build_profile_list_projection( $data ),
+			$presenter->profile_list()->project( $data ),
 			( new ProviderRepositoryRowsNormalizer() )->project_page( $data ),
 			array(
 				'webhook_management'                 => null,

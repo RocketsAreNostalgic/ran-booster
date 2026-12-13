@@ -23,7 +23,6 @@ use RAN\WordPress\WordPressUpdaterLock;
 use RAN\Dashboard;
 use RAN\AbstractPackage;
 use RAN\PackageSource;
-use ReflectionClass;
 use ReflectionMethod;
 use ReflectionProperty;
 
@@ -240,17 +239,26 @@ final class DashboardBranchCheckCacheTest extends TestCase {
 		}
 		$profiles = $this->createStub( PublicRepositoryLookupProfileStore::class );
 		$profiles->method( 'get' )->willReturn( null );
-		$presenter = ( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor();
-		foreach ( array(
-			'branch_check_lock'      => $lock,
-			'branch_check_evidence'  => $evidence,
-			'public_lookup_profiles' => $profiles,
-		) as $name => $dependency ) {
-			( new ReflectionProperty( ProviderSettingsPresenter::class, $name ) )->setValue( $presenter, $dependency );
-		}
-		$dashboard = ( new ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
-		( new ReflectionProperty( Dashboard::class, 'provider_settings' ) )->setValue( $dashboard, $presenter );
-		$_GET = array(
+		$presenter = new ProviderSettingsPresenter(
+			new \RAN\RepositoryProvider\ProviderRegistry(),
+			$this->createStub( \RAN\Secrets\SecretsFile::class ),
+			new \RAN\Storage\CredentialUsageReader(),
+			$profiles,
+			branch_check_evidence: $evidence,
+			branch_check_lock: $lock
+		);
+		$dashboard = new Dashboard(
+			$this->createStub( \RAN\Storage\Database::class ),
+			$this->createStub( \RAN\Storage\PluginRepository::class ),
+			$this->createStub( \RAN\Booster::class ),
+			$this->createStub( \RAN\Storage\ThemeRepository::class ),
+			$presenter,
+			new \RAN\Troubleshooting\TroubleshootingService(
+				new \RAN\Troubleshooting\LocalTroubleshootingService( $this->createStub( \RAN\Secrets\SecretsFile::class ) ),
+				new \RAN\RepositoryProvider\ProviderRegistry()
+			)
+		);
+		$_GET      = array(
 			'ran_booster_repository_branch_check'  => '1',
 			'_ran_booster_repository_branch_nonce' => \RAN\wp_create_nonce( PackageAdminController::repository_branch_check_action( $package, 'plugin' ) ),
 		);

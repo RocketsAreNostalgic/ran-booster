@@ -883,6 +883,18 @@ if ( ! function_exists( 'set_transient' ) ) {
 	}
 }
 
+if ( ! function_exists( 'delete_transient' ) ) {
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
+	function delete_transient( string $key ): bool {
+		if ( ! array_key_exists( $key, $GLOBALS['ran_booster_dashboard_test_transients'] ?? array() ) ) {
+			return false;
+		}
+		unset( $GLOBALS['ran_booster_dashboard_test_transients'][ $key ] );
+
+		return true;
+	}
+}
+
 if ( ! function_exists( 'get_site_transient' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
 	function get_site_transient( string $name ): mixed {
@@ -1083,6 +1095,13 @@ if ( ! function_exists( 'apply_filters' ) ) {
 			$value = $callback( $value, ...$arguments );
 		}
 		foreach ( $GLOBALS['ran_booster_documentation_test_filters'][ $hook ] ?? array() as $callback ) {
+			if ( in_array( $callback, $ran, true ) ) {
+				continue;
+			}
+			$ran[] = $callback;
+			$value = $callback( $value, ...$arguments );
+		}
+		foreach ( $GLOBALS['ran_booster_dashboard_test_filters'][ $hook ] ?? array() as $callback ) {
 			if ( in_array( $callback, $ran, true ) ) {
 				continue;
 			}

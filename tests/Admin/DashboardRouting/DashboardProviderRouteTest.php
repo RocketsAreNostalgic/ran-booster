@@ -933,8 +933,7 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 		$plugins->method( 'all_deployment_plugins' )->willReturn( $packages );
 		$themes = $this->createStub( ThemeRepository::class );
 		$themes->method( 'all_deployment_themes' )->willReturn( array() );
-		$presenter = new ProviderSettingsPresenter( $this->providers(), $this->throwing_secrets(), new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_ran_booster_packages' ), new InMemoryPublicRepositoryLookupProfileStore(), new \RAN\Tests\Support\InMemoryCredentialExpiryObservationStore(), null, $plugins, $themes );
-		$others    = new ReflectionMethod( ProviderSettingsPresenter::class, 'identity_conflict_packages' );
+		$inventory = new \RAN\Admin\ProviderRepositoryInventoryPresenter( $this->providers(), $this->throwing_secrets(), $plugins, $themes );
 
 		self::assertSame(
 			array(
@@ -947,10 +946,10 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 					'settings_url' => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=plugin%2Felsewhere.php',
 				),
 			),
-			$others->invoke( $presenter, 'gh', $packages[0] )
+			$inventory->identity_conflict_packages( 'gh', $packages[0] )
 		);
-		self::assertSame( array( 'Old Install' ), array_column( $others->invoke( $presenter, 'gh', $packages[1] ), 'display_name' ) );
-		self::assertSame( array(), $others->invoke( $presenter, 'gh', $packages[3] ) );
+		self::assertSame( array( 'Old Install' ), array_column( $inventory->identity_conflict_packages( 'gh', $packages[1] ), 'display_name' ) );
+		self::assertSame( array(), $inventory->identity_conflict_packages( 'gh', $packages[3] ) );
 	}
 
 	public function test_repository_list_and_readiness_treat_case_spellings_of_one_id_as_one_ready_repository(): void {

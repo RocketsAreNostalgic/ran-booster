@@ -181,7 +181,7 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 			'confirm_id'          => 'cred_1',
 		);
 
-		$projection = $presenter->build_profile_list_projection(
+		$projection = $presenter->profile_list()->project(
 			array(
 				'provider'            => array(
 					'code'             => 'fixture',
@@ -656,7 +656,7 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 				new InMemoryPublicRepositoryLookupProfileStore(),
 				new InMemoryCredentialExpiryObservationStore()
 			);
-			$projected = $presenter->build_profile_list_projection(
+			$projected = $presenter->profile_list()->project(
 				array(
 					'provider'            => $provider,
 					'provider_view'       => $provider_view,
@@ -964,7 +964,7 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 				new InMemoryCredentialExpiryObservationStore(),
 				interaction: $interaction
 			);
-			$projected                    = $presenter->build_profile_list_projection(
+			$projected                    = $presenter->profile_list()->project(
 				array(
 					'provider'                     => $provider,
 					'provider_view'                => $provider_view,
@@ -1318,7 +1318,7 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 		$dashboard_instance->render_general_settings_region( false, 'numeric' );
 		unset( $GLOBALS['wpdb'] );
 
-		// 4. ProviderSettingsPresenter: check_package_repository_branch catches log.
+		// 4. PackageRepositoryBranchCheckService: check catches log.
 		$failing_path->throw_on_resolve = false;
 		$failing_path->throw_on_archive = true;
 		$throwing_evidence              = $this->createStub( RepositoryBranchCheckEvidenceStore::class );
@@ -1341,7 +1341,7 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 			branch_check_lock: $branch_lock
 		);
 
-		$presenter->check_package_repository_branch( 'plugin', $stored_plugin );
+		$presenter->branch_checks()->check( 'plugin', $stored_plugin );
 
 		$lines = implode( "\n", array_column( $capture->snapshot()['entries'], 'line' ) );
 		self::assertStringContainsString( 'branch switch preflight subdirectory check failed', $lines );

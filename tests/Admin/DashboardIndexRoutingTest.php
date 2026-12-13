@@ -688,7 +688,6 @@ final class DashboardIndexRoutingTest extends DashboardIndexRoutingTestCase {
 		$visibility = new \RAN\Admin\GitHubVisibility( new \RAN\Settings\GeneralPreferenceStore(), $providers, new GitHubVisibilityConnection() );
 		$providers->seal();
 		self::assertSame( 'gh', $visibility->hidden_navigation_key() );
-		self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh', $this->dashboard( $this->throwing_secrets(), providers: $providers, github_visibility: $visibility )->provider_tab_url( 'gh' ), 'Post-action redirects target the provider.' );
 		$links = new \RAN\Admin\ProviderTabLinks( static fn (): AdminTabRegistry => new AdminTabRegistry( $providers ) );
 		$base  = 'https://example.test/wp-admin/admin.php';
 		self::assertSame( $base . '?page=ran-booster&tab=gh&view=credentials', $links->url( $base, 'gh', '&view=credentials' ) );
@@ -706,8 +705,6 @@ final class DashboardIndexRoutingTest extends DashboardIndexRoutingTestCase {
 			self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=saved', $credential_url->invoke( $instance, $failure ), $emitter );
 			self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=bb&view=credentials&replace_credential=saved', $credential_url->invoke( $instance, array( 'provider' => 'bb' ) + $failure ), $emitter );
 		}
-		$hidden_dashboard = $this->dashboard( $this->throwing_secrets(), providers: $providers, github_visibility: $visibility );
-		self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh', $hidden_dashboard->provider_tab_url( 'gh' ) );
 		$_GET = array( 'tab' => 'gh' );
 
 		$secrets = $this->createMock( SecretsFile::class );
@@ -754,9 +751,8 @@ final class DashboardIndexRoutingTest extends DashboardIndexRoutingTestCase {
 		self::assertSame( 'active_github_replacement', $visibility->projection()['reason'] );
 
 		$dashboard = $this->dashboard( $this->throwing_secrets(), providers: $providers, github_supplier: new \RAN\Admin\GitHubSupplierNotice( $providers ), github_visibility: $visibility );
-		self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh', $dashboard->provider_tab_url( 'gh' ) );
-		$_GET = array( 'tab' => 'gh' );
-		$data = $dashboard->get_index()['data'];
+		$_GET      = array( 'tab' => 'gh' );
+		$data      = $dashboard->get_index()['data'];
 		self::assertArrayNotHasKey( 'route_not_found', $data );
 		self::assertSame( 'provider.php', $data['tab_view'] );
 		self::assertSame( 'gh', $data['selected_provider'] );
@@ -848,16 +844,6 @@ final class DashboardIndexRoutingTest extends DashboardIndexRoutingTestCase {
 
 		self::assertTrue( $data['route_not_found'] );
 		self::assertSame( 'https://example.test/wp-admin/network/admin.php?page=ran-booster&tab=overview', $data['route_not_found_url'] );
-	}
-
-	public function test_multisite_provider_redirects_target_the_network_admin(): void {
-		$GLOBALS['ran_booster_dashboard_test_multisite'] = true;
-		$dashboard                                       = $this->dashboard( $this->throwing_secrets() );
-
-		self::assertSame(
-			'https://example.test/wp-admin/network/admin.php?page=ran-booster&tab=gh',
-			$dashboard->provider_tab_url( 'gh' )
-		);
 	}
 
 	/** @param array<string, mixed> $data */

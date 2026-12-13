@@ -156,7 +156,7 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_mid_install_wp_error_with_temp_backup_holds_lock_until_shutdown_and_stops_worker_loop(): void {
+	public function test_mid_install_wp_error_with_temp_backup_holds_lock_until_shutdown_and_blocks_contending_attempt(): void {
 		$this->prepare_wordpress_fixture();
 
 		$provider = $this->provider_with_archives();
@@ -220,25 +220,16 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		$first       = $this->queued_update( 'example/example.php', 'example', 'R_example', 'owner/example' );
 		$second      = $this->queued_update( 'second/second.php', 'second', 'R_second', 'owner/second' );
 
-		$processed_ids = array();
-		while ( ! $coordinator->lock_release_deferred() ) {
-			$claimed = $this->attempts->claim_next();
-			if ( null === $claimed ) {
-				break;
-			}
-			$processed_ids[] = $claimed->get_id();
-			$outcome         = $coordinator->execute_claimed( $claimed );
-			self::assertSame( DeploymentOutcome::CODE_RESTORATION_UNCERTAIN, $outcome->get_code() );
-			self::assertSame( DeploymentState::NEEDS_ATTENTION, $outcome->get_state() );
-		}
+		$claimed_first = $this->attempts->claim_next();
+		self::assertNotNull( $claimed_first );
+		self::assertSame( $first->get_id(), $claimed_first->get_id() );
 
-		// Worker loop stopped after the first attempt; the second remains queued untouched.
-		self::assertSame( array( $first->get_id() ), $processed_ids );
+		$outcome = $coordinator->execute_claimed( $claimed_first );
+		self::assertSame( DeploymentOutcome::CODE_RESTORATION_UNCERTAIN, $outcome->get_code() );
+		self::assertSame( DeploymentState::NEEDS_ATTENTION, $outcome->get_state() );
 		self::assertSame( DeploymentState::QUEUED, $this->attempts->find_exact( $second->get_id() )?->get_state() );
-		self::assertSame( 1, $provider->prepare_calls );
 
 		// Lock and its owner record remain held until shutdown restores the temporary backup.
-		self::assertTrue( $coordinator->lock_release_deferred() );
 		self::assertTrue( $lock->is_occupied() );
 		self::assertNotNull( $lock->recorded_attempt_owner( $first->get_id() ) );
 
@@ -246,16 +237,15 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		self::assertFalse( $this->has_registered_hook( 'upgrader_install_package_result' ) );
 		self::assertTrue( $this->has_registered_hook( 'shutdown', PHP_INT_MAX - 1 ) );
 
-		// Even if a caller directly invokes execute_claimed() on the second attempt before shutdown,
-		// the coordinator refuses immediately without calling the provider or executor.
-		$forced_second = $this->attempts->claim_next();
-		self::assertNotNull( $forced_second );
-		self::assertSame( $second->get_id(), $forced_second->get_id() );
-		$second_outcome = $coordinator->execute_claimed( $forced_second );
+		// Natural contention against the held auto_updater.lock fails a second attempt closed without invoking the executor.
+		$claimed_second = $this->attempts->claim_next();
+		self::assertNotNull( $claimed_second );
+		self::assertSame( $second->get_id(), $claimed_second->get_id() );
+		$second_outcome = $coordinator->execute_claimed( $claimed_second );
 		self::assertSame( DeploymentOutcome::CODE_LOCK_UNAVAILABLE, $second_outcome->get_code() );
-		self::assertSame( 1, $provider->prepare_calls );
 		self::assertSame( array( 'executor:first' ), $events );
 		self::assertTrue( $lock->is_occupied() );
+		self::assertNotNull( $lock->recorded_attempt_owner( $first->get_id() ) );
 
 		// Shutdown runs restore (10) and delete (100) while locked, then releases at PHP_INT_MAX - 1 before PHP_INT_MAX.
 		$this->fire_shutdown();
@@ -271,7 +261,6 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		);
 		self::assertFalse( $lock->is_occupied() );
 		self::assertNull( $lock->recorded_owner() );
-		self::assertFalse( $coordinator->lock_release_deferred() );
 
 		// Deferred shutdown callback is idempotent if shutdown fires again (no extra DELETE against wp_options).
 		$deletes_before_replay = count(
@@ -292,7 +281,7 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_normal_success_releases_lock_immediately_and_worker_loop_continues(): void {
+	public function test_normal_success_releases_lock_immediately(): void {
 		$this->prepare_wordpress_fixture();
 
 		$provider = $this->provider_with_archives();
@@ -335,32 +324,26 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		$first       = $this->queued_update( 'example/example.php', 'example', 'R_example', 'owner/example' );
 		$second      = $this->queued_update( 'second/second.php', 'second', 'R_second', 'owner/second' );
 
-		$processed = array();
-		while ( ! $coordinator->lock_release_deferred() ) {
-			$claimed = $this->attempts->claim_next();
-			if ( null === $claimed ) {
-				break;
-			}
-			$outcome     = $coordinator->execute_claimed( $claimed );
-			$processed[] = array( $claimed->get_id(), $outcome->get_code() );
-			self::assertFalse( $lock->is_occupied() );
-			self::assertFalse( $this->has_registered_hook( 'upgrader_install_package_result' ) );
-		}
+		$claimed_first = $this->attempts->claim_next();
+		self::assertNotNull( $claimed_first );
+		self::assertSame( $first->get_id(), $claimed_first->get_id() );
+		self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $coordinator->execute_claimed( $claimed_first )->get_code() );
+		self::assertFalse( $lock->is_occupied() );
+		self::assertFalse( $this->has_registered_hook( 'upgrader_install_package_result' ) );
+		self::assertFalse( $this->has_registered_hook( 'shutdown' ) );
 
-		self::assertSame(
-			array(
-				array( $first->get_id(), DeploymentOutcome::CODE_DEPLOYED ),
-				array( $second->get_id(), DeploymentOutcome::CODE_DEPLOYED ),
-			),
-			$processed
-		);
-		self::assertFalse( $coordinator->lock_release_deferred() );
+		$claimed_second = $this->attempts->claim_next();
+		self::assertNotNull( $claimed_second );
+		self::assertSame( $second->get_id(), $claimed_second->get_id() );
+		self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $coordinator->execute_claimed( $claimed_second )->get_code() );
+		self::assertFalse( $lock->is_occupied() );
+		self::assertFalse( $this->has_registered_hook( 'upgrader_install_package_result' ) );
 		self::assertFalse( $this->has_registered_hook( 'shutdown' ) );
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_non_backup_failure_releases_lock_immediately_and_worker_loop_continues(): void {
+	public function test_non_backup_failure_releases_lock_immediately(): void {
 		$this->prepare_wordpress_fixture();
 
 		$provider = $this->provider_with_archives();
@@ -398,26 +381,20 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		$first       = $this->queued_update( 'example/example.php', 'example', 'R_example', 'owner/example' );
 		$second      = $this->queued_update( 'second/second.php', 'second', 'R_second', 'owner/second' );
 
-		$processed = array();
-		while ( ! $coordinator->lock_release_deferred() ) {
-			$claimed = $this->attempts->claim_next();
-			if ( null === $claimed ) {
-				break;
-			}
-			$outcome     = $coordinator->execute_claimed( $claimed );
-			$processed[] = array( $claimed->get_id(), $outcome->get_code() );
-			self::assertFalse( $lock->is_occupied() );
-			self::assertFalse( $this->has_registered_hook( 'upgrader_install_package_result' ) );
-		}
+		$claimed_first = $this->attempts->claim_next();
+		self::assertNotNull( $claimed_first );
+		self::assertSame( $first->get_id(), $claimed_first->get_id() );
+		self::assertSame( DeploymentOutcome::CODE_UPGRADER_FAILED, $coordinator->execute_claimed( $claimed_first )->get_code() );
+		self::assertFalse( $lock->is_occupied() );
+		self::assertFalse( $this->has_registered_hook( 'upgrader_install_package_result' ) );
+		self::assertFalse( $this->has_registered_hook( 'shutdown' ) );
 
-		self::assertSame(
-			array(
-				array( $first->get_id(), DeploymentOutcome::CODE_UPGRADER_FAILED ),
-				array( $second->get_id(), DeploymentOutcome::CODE_DEPLOYED ),
-			),
-			$processed
-		);
-		self::assertFalse( $coordinator->lock_release_deferred() );
+		$claimed_second = $this->attempts->claim_next();
+		self::assertNotNull( $claimed_second );
+		self::assertSame( $second->get_id(), $claimed_second->get_id() );
+		self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $coordinator->execute_claimed( $claimed_second )->get_code() );
+		self::assertFalse( $lock->is_occupied() );
+		self::assertFalse( $this->has_registered_hook( 'upgrader_install_package_result' ) );
 		self::assertFalse( $this->has_registered_hook( 'shutdown' ) );
 	}
 
@@ -443,7 +420,7 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		}
 		self::assertFalse( $this->has_registered_hook( 'upgrader_install_package_result' ) );
 		self::assertFalse( $lock->is_occupied() );
-		self::assertFalse( $adapter->lock_release_deferred() );
+		self::assertFalse( $this->has_registered_hook( 'shutdown' ) );
 
 		// When a temp-backup WP_Error occurs before an exception escapes, the hook is still removed
 		// and lock release is still deferred to shutdown while the exception propagates.
@@ -467,8 +444,8 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 			self::assertSame( 'boom after temp backup', $failure->getMessage() );
 		}
 		self::assertFalse( $this->has_registered_hook( 'upgrader_install_package_result' ) );
-		self::assertTrue( $adapter->lock_release_deferred() );
 		self::assertTrue( $lock->is_occupied() );
+		self::assertTrue( $this->has_registered_hook( 'shutdown', PHP_INT_MAX - 1 ) );
 
 		$this->fire_shutdown();
 		self::assertFalse( $lock->is_occupied() );
@@ -505,7 +482,6 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		}
 
 		self::assertSame( DeploymentOutcome::CODE_RESTORATION_UNCERTAIN, $result );
-		self::assertFalse( $adapter->lock_release_deferred() );
 		self::assertFalse( $lock->is_occupied() );
 		self::assertFalse( $this->has_registered_hook( 'shutdown' ) );
 	}
@@ -515,16 +491,9 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 	public function test_deferred_shutdown_release_swallows_replaced_lock_without_breaking_shutdown(): void {
 		require_once __DIR__ . '/BranchUpdaterShutdownLockWordPressFunctions.php';
 
-		$lock     = new WordPressUpdaterLock();
-		$released = false;
-		$attempt  = $this->running_update( 'example/example.php', 'example', 'R_example', 'owner/example' );
-		$adapter  = $this->adapter(
-			$attempt,
-			$lock,
-			static function () use ( &$released ): void {
-				$released = true;
-			}
-		);
+		$lock    = new WordPressUpdaterLock();
+		$attempt = $this->running_update( 'example/example.php', 'example', 'R_example', 'owner/example' );
+		$adapter = $this->adapter( $attempt, $lock );
 
 		$adapter->run(
 			function (): string {
@@ -542,7 +511,8 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 			}
 		);
 
-		self::assertTrue( $adapter->lock_release_deferred() );
+		self::assertTrue( $lock->is_occupied() );
+		self::assertTrue( $this->has_registered_hook( 'shutdown', PHP_INT_MAX - 1 ) );
 		// Simulate an external replacement of auto_updater.lock before shutdown fires.
 		$this->database->option_rows['auto_updater.lock'] = '1999999999';
 
@@ -558,7 +528,6 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 
 		$this->fire_shutdown();
 
-		self::assertTrue( $released );
 		self::assertTrue( $after_ran );
 		self::assertSame( '1999999999', $this->database->option_rows['auto_updater.lock'] );
 	}
@@ -636,11 +605,9 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		);
 	}
 
-	/** @param (\Closure(): void)|null $on_deferred_lock_released */
 	private function adapter(
 		DeploymentAttempt $attempt,
-		WordPressUpdaterLock $lock,
-		?\Closure $on_deferred_lock_released = null
+		WordPressUpdaterLock $lock
 	): AdmittedBranchHostAdapter {
 		return new AdmittedBranchHostAdapter(
 			$attempt,
@@ -651,9 +618,7 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 			new RepositorySourceGuard( $this->database, $this->createStub( Database::class ) ),
 			$lock,
 			new WordPressCorePackageExecutor(),
-			$this->temp_root . '/.maintenance',
-			null,
-			$on_deferred_lock_released
+			$this->temp_root . '/.maintenance'
 		);
 	}
 
@@ -835,8 +800,6 @@ final class ShutdownLockPluginRepository extends PluginRepository {
 final class ShutdownLockProvider implements RepositoryProvider {
 	use SuppliesProviderDiagnostics;
 
-	public int $prepare_calls = 0;
-
 	/** @param array<string, string> $archive_urls Map of repository slug to fixture download URL. */
 	public function __construct( private readonly array $archive_urls ) {
 	}
@@ -851,7 +814,6 @@ final class ShutdownLockProvider implements RepositoryProvider {
 	}
 
 	public function prepare_archive( ArchiveRequest $request ): ProviderPreparedArchive {
-		++$this->prepare_calls;
 		$repo = $request->repository->locator;
 		$url  = $this->archive_urls[ $repo ] ?? '';
 		if ( '' === $url ) {

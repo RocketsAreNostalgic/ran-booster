@@ -57,8 +57,6 @@ class DeploymentCoordinator {
 
 	private bool $last_webhook_admission_committed = false;
 
-	private bool $shutdown_lock_release_pending = false;
-
 	public function __construct(
 		private DeploymentAttemptRepository $attempts,
 		private PluginRepository $plugins,
@@ -126,11 +124,6 @@ class DeploymentCoordinator {
 	/** Whether the most recent accept_webhook() call attempted or completed durable admission COMMIT before returning or throwing. */
 	public function last_webhook_admission_committed(): bool {
 		return $this->last_webhook_admission_committed;
-	}
-
-	/** Whether a prior attempt in this request deferred updater lock release until `shutdown` finishes restoring a temporary backup. */
-	public function lock_release_deferred(): bool {
-		return $this->shutdown_lock_release_pending;
 	}
 
 	/**
@@ -222,7 +215,7 @@ class DeploymentCoordinator {
 		$this->last_manual_attempt_admitted = true;
 		$resolved_ref                       = null;
 		$outcome                            = $this->execute_running( $attempt, 'manual', $connect_ready, $resolved_ref );
-		if ( DeploymentState::NEEDS_ATTENTION !== $outcome->get_state() && ! $this->shutdown_lock_release_pending ) {
+		if ( DeploymentState::NEEDS_ATTENTION !== $outcome->get_state() ) {
 			$this->request_worker();
 		}
 
@@ -368,8 +361,8 @@ class DeploymentCoordinator {
 				}
 			}
 		);
-		// The runner released the updater lock before it returned (unless deferred to shutdown for backup restoration), and Activity has announced the outcome.
-		if ( ! $this->shutdown_lock_release_pending && null !== $installed && DeploymentOutcome::CODE_DEPLOYED === $outcome->get_code() ) {
+		// The runner released the updater lock before it returned, and Activity has announced the outcome.
+		if ( null !== $installed && DeploymentOutcome::CODE_DEPLOYED === $outcome->get_code() ) {
 			$data = $attempt->safe_data();
 			PackageInstalledAction::announce(
 				$data['package_type'],
@@ -444,16 +437,8 @@ class DeploymentCoordinator {
 			$this->updater_lock,
 			$this->branch_executor,
 			$this->maintenance_path,
-			$connect_ready,
-			function (): void {
-				$this->shutdown_lock_release_pending = false;
-			}
+			$connect_ready
 		);
-
-		if ( $this->shutdown_lock_release_pending ) {
-			$host->finish( DeploymentOutcome::CODE_LOCK_UNAVAILABLE );
-			return $this->finished_outcome( $host->terminal_attempt(), $unattended );
-		}
 
 		try {
 			$declaration = $host->declaration();
@@ -462,8 +447,8 @@ class DeploymentCoordinator {
 			return $this->finished_outcome( $host->terminal_attempt(), $unattended );
 		}
 
-		$updater    = BranchUpdater::for_admitted_attempt( $declaration, $host, $host, $host, $host, $host );
-		$deployment = 'plugin' === $declaration->package_type
+		$updater      = BranchUpdater::for_admitted_attempt( $declaration, $host, $host, $host, $host, $host );
+		$deployment   = 'plugin' === $declaration->package_type
 			? $updater->plugin(
 				$declaration->repository,
 				$declaration->repository_id,
@@ -479,13 +464,7 @@ class DeploymentCoordinator {
 				$declaration->slug,
 				$declaration->subdirectory
 			);
-		try {
-			$code = $deployment->deploy();
-		} finally {
-			if ( $host->lock_release_deferred() ) {
-				$this->shutdown_lock_release_pending = true;
-			}
-		}
+		$code         = $deployment->deploy();
 		$terminal     = $host->terminal_attempt();
 		$outcome      = $this->finished_outcome( $terminal, $unattended );
 		$terminal_ref = $terminal->safe_data()['resolved_ref'];
@@ -567,7 +546,7 @@ class DeploymentCoordinator {
 
 	private function request_worker( bool $spawn = false ): string {
 		$status = $this->wakeup->request();
-		if ( $spawn && ! $this->shutdown_lock_release_pending && 'unavailable' !== $status && function_exists( 'spawn_cron' ) ) {
+		if ( $spawn && 'unavailable' !== $status && function_exists( 'spawn_cron' ) ) {
 			spawn_cron();
 		}
 		return $status;

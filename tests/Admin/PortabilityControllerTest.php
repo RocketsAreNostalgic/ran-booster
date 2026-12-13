@@ -5679,18 +5679,17 @@ PHP;
 	}
 
 	public function test_lookup_apply_runs_without_package_rows_and_refuses_unauthorised_or_changed_decisions(): void {
-		$file = $this->blueprint_archive(
-			new PackageBlueprint(
-				array( $this->blueprint_package() ),
-				array( new BlueprintCredential( 'gh', 'Lookup token', 'classic', array( 'owner' => '' ), 'ghp_' . str_repeat( 'a', 36 ), array(), true ) )
-			),
-			'correct-horse-battery-staple'
+		$credential = new BlueprintCredential( 'gh', 'Lookup token', 'classic', array( 'owner' => '' ), 'ghp_' . str_repeat( 'a', 36 ), array(), true );
+		$blueprint  = new PackageBlueprint(
+			array( $this->blueprint_package() ),
+			array( $credential )
 		);
+		$file       = $this->blueprint_archive( $blueprint, 'correct-horse-battery-staple' );
 		$this->set_uploaded_blueprint( $file );
 		$secrets = $this->createStub( SecretsFile::class );
 		$secrets->method( 'has_available_credential' )->willReturn( true );
-		$lookups           = new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore();
-		$evidence          = new class() extends \RAN\Admin\RepositoryBranchCheckEvidenceStore {
+		$lookups             = new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore();
+		$evidence            = new class() extends \RAN\Admin\RepositoryBranchCheckEvidenceStore {
 			public int $bumps = 0;
 
 			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture keeps the production contract and only counts calls.
@@ -5700,7 +5699,7 @@ PHP;
 				throw new \RuntimeException( 'Fixture evidence store unavailable.' );
 			}
 		};
-		$provider          = new class() implements \RAN\RepositoryProvider\RepositoryProvider, \RAN\RepositoryProvider\RepositoryBrowser {
+		$provider            = new class() implements \RAN\RepositoryProvider\RepositoryProvider, \RAN\RepositoryProvider\RepositoryBrowser {
 
 			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
@@ -5717,8 +5716,8 @@ PHP;
 				return new \RAN\RepositoryProvider\RepositoryBrowseResult( array() );
 			}
 		};
-		$registry          = new ProviderRegistry( array( $provider ), new ProviderSecretPolicyCatalog() );
-		$controller        = new PortabilityController(
+		$registry            = new ProviderRegistry( array( $provider ), new ProviderSecretPolicyCatalog() );
+		$controller          = new PortabilityController(
 			( new ReflectionClass( ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
 			new BlueprintArchive(),
 			new PortabilityApplicationService(
@@ -5732,9 +5731,10 @@ PHP;
 			),
 			( new ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor()
 		);
-		$_POST['password'] = 'correct-horse-battery-staple';
-		$_POST['lookup']   = '0';
-		$outcomes          = array();
+		$review_nonce_method = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'ajax_lookup_review_nonce_action' );
+		$_POST['password']   = 'correct-horse-battery-staple';
+		$_POST['lookup']     = '0';
+		$outcomes            = array();
 		$this->start_log_capture();
 		try {
 			foreach ( array(
@@ -5750,6 +5750,9 @@ PHP;
 				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $file_mods;
 				$_POST['lookup_action']                                  = $action;
 				$_POST['lookup_expected']                                = $expected;
+				$nonce_action = $review_nonce_method->invoke( $controller, $blueprint, 0, $credential, $expected );
+				self::assertIsString( $nonce_action );
+				$_POST['lookup_review_nonce'] = \wp_create_nonce( $nonce_action );
 				unset( $_POST['lookup_target_id'] );
 				if ( null !== $target ) {
 					$_POST['lookup_target_id'] = $target;
@@ -5781,6 +5784,234 @@ PHP;
 			),
 			$lines
 		);
+	}
+
+	public function test_ajax_lookup_review_nonce_admits_reviewed_apply_and_refuses_missing_tampered_or_cross_scope_nonces(): void {
+		$password     = 'correct-horse-battery-staple';
+		$credential_0 = new BlueprintCredential( 'gh', 'GitHub lookup', 'classic', array( 'owner' => '' ), 'ghp_' . str_repeat( 'a', 36 ), array(), true );
+		$credential_1 = new BlueprintCredential( 'bb', 'Bitbucket lookup', 'token', array( 'workspace' => 'acme' ), 'bb_' . str_repeat( 'b', 36 ), array(), true );
+		$blueprint    = new PackageBlueprint( array( $this->blueprint_package() ), array( $credential_0, $credential_1 ) );
+		$file         = $this->blueprint_archive( $blueprint, $password );
+
+		$variants = array(
+			'changed package'             => $this->blueprint_archive(
+				new PackageBlueprint( array( $this->blueprint_package( 'plugin', 'other/other.php' ) ), array( $credential_0, $credential_1 ) ),
+				$password
+			),
+			'secret-only credential swap' => $this->blueprint_archive(
+				new PackageBlueprint(
+					array( $this->blueprint_package() ),
+					array(
+						new BlueprintCredential( 'gh', 'GitHub lookup', 'classic', array( 'owner' => '' ), 'ghp_' . str_repeat( 'z', 36 ), array(), true ),
+						$credential_1,
+					)
+				),
+				$password
+			),
+			'changed provider'            => $this->blueprint_archive(
+				new PackageBlueprint(
+					array( $this->blueprint_package() ),
+					array(
+						new BlueprintCredential( 'bb', 'GitHub lookup', 'classic', array( 'owner' => '' ), 'ghp_' . str_repeat( 'a', 36 ), array(), true ),
+					)
+				),
+				$password
+			),
+		);
+
+		$catalog       = new ProviderSecretPolicyCatalog();
+		$secrets       = new class( $catalog ) extends SecretsFile {
+			public int $import_calls = 0;
+
+			public function __construct( ProviderSecretPolicyCatalog $catalog ) {
+				parent::__construct( null, array(), $catalog );
+			}
+
+			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassBeforeLastUsed -- Fixture reports saved lookup profiles available.
+			public function has_available_credential( ProviderCode|string $provider, ?string $id = null ): bool {
+				return is_string( $id ) && in_array( $id, array( 'saved-profile', 'saved-bb' ), true );
+			}
+
+			/** @return list<string> */
+			public function import_credentials_if_absent( #[\SensitiveParameter] PackageBlueprint $blueprint, #[\SensitiveParameter] BlueprintCredential ...$credentials ): array {
+				++$this->import_calls;
+
+				return parent::import_credentials_if_absent( $blueprint, ...$credentials );
+			}
+		};
+		$make_provider = static function ( string $code, string $label ) use ( $secrets ): \RAN\RepositoryProvider\RepositoryProvider&\RAN\RepositoryProvider\RepositoryBrowser {
+			$policy = ( new TemporaryCredentialProvider( $secrets->credentials_for( $code ), 0, 'repo-public', provider_code: $code ) )->get_credential_policy();
+			return new class( $code, $label, $policy ) implements \RAN\RepositoryProvider\RepositoryProvider, \RAN\RepositoryProvider\ProviderCredentialPolicySupplier, \RAN\RepositoryProvider\RepositoryBrowser {
+
+				use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+
+				public function __construct(
+					private readonly string $code,
+					private readonly string $label,
+					private readonly \RAN\RepositoryProvider\ProviderCredentialPolicy $policy
+				) {}
+
+				public function get_metadata(): \RAN\RepositoryProvider\ProviderMetadata {
+					return new \RAN\RepositoryProvider\ProviderMetadata(
+						ProviderCode::parse( $this->code ),
+						$this->label,
+						'https://example.test/',
+						'Owner',
+						new \RAN\RepositoryProvider\Admin\ProviderAdminMetadata(
+							array(
+								new \RAN\RepositoryProvider\Admin\CredentialKindMetadata(
+									'classic',
+									'Classic token',
+									'Classic',
+									'',
+									array()
+								),
+							),
+							array()
+						)
+					);
+				}
+
+				public function get_credential_policy(): \RAN\RepositoryProvider\ProviderCredentialPolicy {
+					return $this->policy;
+				}
+
+				public function get_public_repository_browse_metadata(): \RAN\RepositoryProvider\PublicRepositoryBrowseMetadata {
+					return new \RAN\RepositoryProvider\PublicRepositoryBrowseMetadata( true );
+				}
+
+				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Fixture retains production browse contract.
+				public function browse_repositories( \RAN\RepositoryProvider\RepositoryBrowseRequest $request ): \RAN\RepositoryProvider\RepositoryBrowseResult {
+					return new \RAN\RepositoryProvider\RepositoryBrowseResult( array() );
+				}
+			};
+		};
+		$registry      = new ProviderRegistry( array( $make_provider( 'gh', 'GitHub' ), $make_provider( 'bb', 'Bitbucket' ) ), $catalog );
+		$lookups       = new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore();
+		$evidence      = new class() extends \RAN\Admin\RepositoryBranchCheckEvidenceStore {
+			public int $bumps = 0;
+
+			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Fixture counts invalidations only.
+			public function bump_provider_generation( string $provider ): void {
+				++$this->bumps;
+			}
+		};
+		$presenter     = new ProviderSettingsPresenter(
+			$registry,
+			$secrets,
+			new \RAN\Storage\CredentialUsageReader( new \RAN\Tests\Support\CredentialUsageDatabase(), 'wp_ran_booster_packages' ),
+			$lookups,
+			new \RAN\Tests\Support\InMemoryCredentialExpiryObservationStore()
+		);
+		$controller    = new PortabilityController(
+			( new ReflectionClass( ManagedPackageBlueprintExporter::class ) )->newInstanceWithoutConstructor(),
+			new BlueprintArchive(),
+			new PortabilityApplicationService(
+				new BlueprintReviewer( $this->createStub( PluginRepository::class ), $this->createStub( ThemeRepository::class ) ),
+				new BlueprintRepositoryVerifier( $registry, $secrets ),
+				( new ReflectionClass( PackageOperationService::class ) )->newInstanceWithoutConstructor(),
+				$secrets,
+				providers: $registry,
+				public_lookup_profiles: $lookups,
+				branch_check_evidence: $evidence
+			),
+			$presenter
+		);
+
+		$html = ( new ReflectionClass( PortabilityController::class ) )->getMethod( 'review_blueprint' )->invoke( $controller, $blueprint, array(), array() );
+		self::assertIsString( $html );
+		self::assertSame(
+			1,
+			preg_match( '/id="ran-booster-portability-credentials-lookup-0"[^>]*\sdata-portability-lookup-review-nonce="([^"]+)"/', $html, $card_nonce_match )
+		);
+		self::assertSame(
+			1,
+			preg_match( '/name="lookup_decisions\[0\]\[review_nonce\]" value="([^"]+)"/', $html, $native_nonce_match )
+		);
+		$card_nonce_0 = html_entity_decode( $card_nonce_match[1] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
+		$native_nonce = html_entity_decode( $native_nonce_match[1] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
+		self::assertNotSame( '', $card_nonce_0 );
+		self::assertNotSame( $native_nonce, $card_nonce_0 );
+
+		$reviewed = static fn (): array => array(
+			'password'            => $password,
+			'lookup'              => '0',
+			'lookup_action'       => 'target',
+			'lookup_target_id'    => 'saved-profile',
+			'lookup_expected'     => '',
+			'lookup_review_nonce' => $card_nonce_0,
+		);
+		$apply    = function ( array $post, ?string $upload = null ) use ( $controller, $file ): array {
+			$this->set_uploaded_blueprint( $upload ?? $file );
+			$_POST = $post;
+			$res   = $controller->handle_apply();
+			self::assertIsArray( $res );
+			return $res;
+		};
+
+		try {
+			// 1. Fail-closed rejections: missing, non-string, forged, native-nonce replay, cross-expected, cross-ordinal, and cross-blueprint variants.
+			$changes = array(
+				'missing nonce'              => static function ( array $post ): array {
+					unset( $post['lookup_review_nonce'] );
+					return $post;
+				},
+				'non-string nonce'           => static fn ( array $post ): array => array( 'lookup_review_nonce' => array( $post['lookup_review_nonce'] ) ) + $post,
+				'forged nonce'               => static fn ( array $post ): array => array( 'lookup_review_nonce' => 'forged-lookup-review-nonce' ) + $post,
+				'native lookup review nonce' => static fn ( array $post ): array => array( 'lookup_review_nonce' => $native_nonce ) + $post,
+				'cross-expected setting'     => static fn ( array $post ): array => array( 'lookup_expected' => 'other-profile' ) + $post,
+				'missing expected setting'   => static function ( array $post ): array {
+					unset( $post['lookup_expected'] );
+					return $post;
+				},
+				'cross-ordinal replay'       => static fn ( array $post ): array => array(
+					'lookup'           => '1',
+					'lookup_target_id' => 'saved-bb',
+				) + $post,
+			);
+			foreach ( $changes as $label => $change ) {
+				$refused = $apply( $change( $reviewed() ) );
+				self::assertTrue( $refused['success'], $label );
+				self::assertSame( 'skipped', $refused['data']['status'] ?? null, $label );
+				self::assertSame( 'The reviewed selection changed or expired. Review the Blueprint again.', $refused['data']['message'] ?? null, $label );
+				self::assertSame( 'none', $refused['data']['credential_state'] ?? null, $label );
+				self::assertSame( array(), $lookups->profiles, $label );
+				self::assertSame( 0, $secrets->import_calls, $label );
+				self::assertSame( 0, $evidence->bumps, $label );
+			}
+			foreach ( $variants as $label => $variant_file ) {
+				$refused = $apply( $reviewed(), $variant_file );
+				self::assertTrue( $refused['success'], $label );
+				self::assertSame( 'skipped', $refused['data']['status'] ?? null, $label );
+				self::assertSame( 'The reviewed selection changed or expired. Review the Blueprint again.', $refused['data']['message'] ?? null, $label );
+				self::assertSame( 'none', $refused['data']['credential_state'] ?? null, $label );
+				self::assertSame( array(), $lookups->profiles, $label );
+				self::assertSame( 0, $secrets->import_calls, $label );
+				self::assertSame( 0, $evidence->bumps, $label );
+			}
+
+			// 2. Valid rendered review nonce succeeds on tick 1, tick 2, and the real nonce double.
+			foreach ( array( 1, 2, null ) as $tick ) {
+				$lookups->profiles = array();
+				$evidence->bumps   = 0;
+				if ( null === $tick ) {
+					unset( $GLOBALS['ran_booster_repository_admin_nonce_result'] );
+				} else {
+					$GLOBALS['ran_booster_repository_admin_nonce_result'] = $tick;
+				}
+				$accepted = $apply( $reviewed() );
+				self::assertTrue( $accepted['success'] );
+				self::assertSame( 'lookup_set', $accepted['data']['status'] ?? null );
+				self::assertSame( array( 'gh' => 'saved-profile' ), $lookups->profiles );
+				self::assertSame( 1, $evidence->bumps );
+			}
+		} finally {
+			unset( $GLOBALS['ran_booster_repository_admin_nonce_result'] );
+			foreach ( array( $file, ...array_values( $variants ) ) as $path ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test archive is outside WordPress media handling.
+				unlink( $path );
+			}
+		}
 	}
 
 	private function controller(): PortabilityController {

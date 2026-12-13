@@ -193,6 +193,17 @@ class ProviderProfileAdminController {
 	}
 
 	/**
+	 * Build the provider-bound WordPress nonce action for saving a provider's default public lookup profile.
+	 */
+	public static function public_lookup_nonce_action( string $provider ): string {
+		if ( 1 !== preg_match( '/\A[a-z][a-z0-9-]{0,31}\z/D', $provider ) ) {
+			return 'ran-booster-save-public-lookup-profile|invalid|' . hash( 'sha256', $provider );
+		}
+
+		return 'ran-booster-save-public-lookup-profile|' . $provider;
+	}
+
+	/**
 	 * Derive the expected target-bound nonce action from an untrusted admin request.
 	 *
 	 * @param array<string, mixed> $request Untrusted request fields.
@@ -531,7 +542,13 @@ class ProviderProfileAdminController {
 
 	/** @param array<string, mixed> $request Untrusted request fields, validated before use. */
 	public function manage_public_lookup_profile( array $request, bool $htmx_request ): void {
-		$this->authorize( 'ran-booster-save-public-lookup-profile', 'ran-booster-public-lookup-profile-error' );
+		$provider_input = is_string( $request['provider'] ?? null )
+			? wp_unslash( $request['provider'] )
+			: '';
+		$this->authorize(
+			self::public_lookup_nonce_action( $provider_input ),
+			'ran-booster-public-lookup-profile-error'
+		);
 		$provider = null;
 		$message  = null;
 		$error    = null;
@@ -1361,8 +1378,12 @@ class ProviderProfileAdminController {
 	 * @param (callable(string): never)|null $on_expired      Optional custom HTMX expired-session responder.
 	 */
 	private function authorize( string $nonce, ?string $error_region_id = null, ?callable $on_expired = null ): void {
+		$request_method = $_SERVER['REQUEST_METHOD'] ?? null;
+		if ( ! is_string( $request_method ) || 'POST' !== strtoupper( $request_method ) ) {
+			wp_die( esc_html__( 'Invalid request method.', 'ran-booster' ), '', array( 'response' => 405 ) );
+		}
 		if ( ! CredentialAuthority::held() ) {
-			$message = 'ran-booster-save-public-lookup-profile' === $nonce
+			$message = str_starts_with( $nonce, 'ran-booster-save-public-lookup-profile|' )
 				? esc_html__( 'You do not have sufficient permissions to manage Booster Git provider settings.', 'ran-booster' )
 				: esc_html__( 'You do not have sufficient permissions to manage Booster credentials.', 'ran-booster' );
 			wp_die( $message ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Both closed branches are escaped immediately above.

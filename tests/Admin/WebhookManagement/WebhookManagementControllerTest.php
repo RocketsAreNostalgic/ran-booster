@@ -36,7 +36,7 @@ final class WebhookManagementControllerTest extends WebhookManagementControllerT
 		$request                  = $this->post_request( 'upsert', 'cred_1', self::SECRET_ID );
 		$request['repository_id'] = $repository_id;
 		$request['return_url']    = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=' . rawurlencode( $repository_id );
-		$query                    = $this->query_of( $controller->handle_admin_post( $request, 'nonce:ran_booster_repository_webhook_upsert_gh_' . $repository_id ) );
+		$query                    = $this->query_of( $controller->handle_admin_post( $request, $this->nonce_for_action( 'ran_booster_repository_webhook_upsert_gh_' . $repository_id ) ) );
 
 		self::assertSame( array( 'upsert', 'ping' ), $provider->calls );
 		self::assertSame( $repository_id, $query['repository'] ?? null );
@@ -52,7 +52,7 @@ final class WebhookManagementControllerTest extends WebhookManagementControllerT
 					'provider_code' => 'gh',
 					'repository_id' => $repository_id,
 					'since'         => $since,
-					'_wpnonce'      => 'nonce:' . WebhookManagementController::delivery_nonce_action( 'gh', $repository_id, $since ),
+					'_wpnonce'      => $this->nonce_for_action( WebhookManagementController::delivery_nonce_action( 'gh', $repository_id, $since ) ),
 				)
 			)
 		);
@@ -385,7 +385,7 @@ final class WebhookManagementControllerTest extends WebhookManagementControllerT
 		);
 
 		$since = '2026-09-05T12:00:00Z';
-		$nonce = 'nonce:' . WebhookManagementController::delivery_nonce_action( 'gh', '101', $since );
+		$nonce = $this->nonce_for_action( WebhookManagementController::delivery_nonce_action( 'gh', '101', $since ) );
 		self::assertTrue(
 			$harness['controller']->delivery_status(
 				array(

@@ -74,11 +74,6 @@ final class OperationPluginRepository extends PluginRepository {
 			: $this->package;
 	}
 
-	public function store( Plugin $plugin ): PackageMutationResult {
-		$this->stored = $plugin;
-		return PackageMutationResult::changed( PackageStorageOperation::INSERT );
-	}
-
 	public function adopt( Plugin $plugin ): PackageMutationResult {
 		$this->stored = $plugin;
 		return $this->adoption_result ?? PackageMutationResult::changed( PackageStorageOperation::INSERT );

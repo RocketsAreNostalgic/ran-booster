@@ -14,7 +14,7 @@ use Throwable;
  */
 final class ReleaseArtifactCustodian {
 	public static function claim( RepositoryReleaseArtifactCustody $custody ): PreparedArtifact {
-		$prepared                  = $custody instanceof PreparedArtifact ? $custody : null;
+		$prepared                  = null;
 		$inspection_invoked        = false;
 		$source_discard_attempted  = false;
 		$source_discard_successful = false;
@@ -31,15 +31,6 @@ final class ReleaseArtifactCustodian {
 				|| $size > $maximum_artifact_bytes
 				|| 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $sha256 ) ) {
 				throw new RuntimeException( 'The release artifact custody evidence is invalid.' );
-			}
-
-			// API-10 providers may still return PreparedArtifact covariantly. Keep
-			// those implementations load-compatible while new providers can return
-			// provider-owned custody without importing this Core concrete type.
-			if ( $custody instanceof PreparedArtifact ) {
-				$custody->assert_unchanged();
-
-				return $custody;
 			}
 
 			$result = $custody->inspect(

@@ -30,8 +30,6 @@ interface Package extends RepositoryPackageIdentity {
 
 	public function get_subdirectory(): ?string;
 
-	public function has_subdirectory(): bool;
-
 	public function set_subdirectory( mixed $subdirectory ): void;
 
 	public function get_deployment_policy(): DeploymentPolicy;
@@ -55,10 +53,6 @@ interface Package extends RepositoryPackageIdentity {
 	public function get_repository(): ManagedRepository;
 
 	public function get_branch(): ?string;
-
-	public function get_deployment_ref(): ?string;
-
-	public function set_deployment_ref( ?string $deployment_ref ): void;
 
 	public function get_credential_id(): string;
 

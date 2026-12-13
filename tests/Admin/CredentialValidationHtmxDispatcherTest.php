@@ -577,7 +577,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 		} finally {
 			unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
 		}
-		self::assertSame( '2027-04-30T12:34:56Z', $expiry->observations()['bb']['credential_1']['provider_expires_at'] ?? null );
+		self::assertSame( '2027-04-30T12:34:56Z', $expiry->get( 'bb', 'credential_1' )['provider_expires_at'] ?? null );
 	}
 
 	public function test_a_configured_constant_validates_with_advisory_expiry_and_no_storage_mutation(): void {

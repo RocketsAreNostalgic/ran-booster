@@ -1098,10 +1098,7 @@ final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementC
 			$coordinator,
 			$display,
 			$registry,
-			new ManagedPackageWebhookAuthorityResolver( $plugin_repo, $theme_repo ),
-			static fn (): bool => true,
-			static fn ( string $nonce, string $action ): bool => hash_equals( 'nonce:' . $action, $nonce ),
-			static fn ( string $action ): string => 'nonce:' . $action
+			new ManagedPackageWebhookAuthorityResolver( $plugin_repo, $theme_repo )
 		);
 
 		return array(

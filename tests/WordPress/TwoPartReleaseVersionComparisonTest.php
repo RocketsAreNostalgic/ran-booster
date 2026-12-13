@@ -26,7 +26,6 @@ use RAN\AbstractPackage;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\Admin\PackageRepositoryRequestResolver;
 use RAN\Deployment\DeploymentPolicy;
-use RAN\Deployment\PreparedArtifact;
 use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\PackageSource;
@@ -43,6 +42,7 @@ use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\RepositoryReleaseArtifact;
+use RAN\RepositoryProvider\RepositoryReleaseArtifactCustody;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
 use RAN\RepositoryProvider\RepositoryReleaseInspection;
@@ -759,26 +759,11 @@ final class TwoPartReleaseArtifact implements RepositoryReleaseArtifact {
 		return $this->discarded;
 	}
 
-	public function handoff_to_core(): PreparedArtifact {
-		$identity = PreparedArtifact::regular_file_identity( $this->path );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_hash_file -- Test-only immutable artifact evidence.
-		$digest = hash_file( 'sha256', $this->path );
-		if ( null === $identity || ! is_string( $digest ) ) {
-			throw new RuntimeException( 'The test release artifact could not be prepared.' );
-		}
+	public function handoff_to_core(): RepositoryReleaseArtifactCustody {
+		$custody          = \RAN\Tests\Support\TestReleaseArtifactCustody::from_path( $this->path, str_repeat( 'a', 40 ), $this->release_version );
 		$this->handed_off = true;
 
-		return new PreparedArtifact(
-			$this->path,
-			str_repeat( 'a', 40 ),
-			$this->release_version,
-			$digest,
-			$identity['device'],
-			$identity['inode'],
-			$identity['size'],
-			$identity['permissions'],
-			$identity['links']
-		);
+		return $custody;
 	}
 
 	public function version(): string {

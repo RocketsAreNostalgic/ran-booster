@@ -88,6 +88,7 @@ final readonly class AdminAddOnContext {
 	/**
 	 * Render the canonical managed-repository table.
 	 *
+	 * @internal Retained for frozen Add-on API 18 binary compatibility.
 	 * @param list<array<string, mixed>> $rows Display-safe repository rows.
 	 */
 	public function render_repository_table( string $labelled_by, array $rows ): void {

@@ -2158,12 +2158,10 @@ final class PortabilityControllerTest extends TestCase {
 		$plugins->method( 'booster_plugin_from_file' )->willReturnCallback(
 			static fn ( string $id ): ?Plugin => 'zeta/zeta.php' === $id ? $managed : null
 		);
-		$plugins->expects( self::never() )->method( 'store' );
 		$plugins->expects( self::never() )->method( 'adopt' );
 		$plugins->expects( self::never() )->method( 'adopt_release' );
 		$plugins->expects( self::never() )->method( 'edit_plugin' );
 		$themes = $this->createMock( ThemeRepository::class );
-		$themes->expects( self::never() )->method( 'store' );
 		$themes->expects( self::never() )->method( 'adopt' );
 		$coordinator = $this->createMock( \RAN\Deployment\DeploymentCoordinator::class );
 		$coordinator->expects( self::never() )->method( 'execute_manual' );

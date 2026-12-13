@@ -47,11 +47,6 @@ class CredentialExpiryObservationStore {
 		return $this->trusted( $provider, $profile_id, $this->all( $this->read_option() )[ $provider ][ $profile_id ] ?? array() );
 	}
 
-	/** @return array<string, array<string, Observation>> */
-	public function observations(): array {
-		return $this->all( $this->read_option(), true );
-	}
-
 	public function set_manual_expiry( string $provider, string $profile_id, ?string $expires_on ): void {
 		$this->require_provider_id( $provider );
 		$this->require_profile_id( $profile_id );
@@ -107,8 +102,8 @@ class CredentialExpiryObservationStore {
 		return AtomicStorage::compare_and_swap_option( self::OPTION_NAME, $expected, $replacement );
 	}
 
-	/** @return ($trusted is true ? array<string, array<string, Observation>> : array<string, array<string, StoredObservation>>) */
-	private function all( mixed $document, bool $trusted = false ): array {
+	/** @return array<string, array<string, StoredObservation>> */
+	private function all( mixed $document ): array {
 		if ( ! is_array( $document ) || self::SCHEMA_VERSION !== ( $document['version'] ?? null )
 			|| ! is_array( $document['profiles'] ?? null )
 		) {
@@ -133,9 +128,6 @@ class CredentialExpiryObservationStore {
 				}
 
 				$record = $this->normalise_record( $candidate, $this->observation_bound( $profile_id ) );
-				if ( $trusted ) {
-					$record = $this->trusted( $provider, $profile_id, $record );
-				}
 				if ( array() !== $record ) {
 					$profiles[ $provider ][ $profile_id ] = $record;
 				}

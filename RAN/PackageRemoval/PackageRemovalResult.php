@@ -51,9 +51,4 @@ final readonly class PackageRemovalResult {
 	public static function failed( string $outcome_code ): self {
 		return new self( 'failed', $outcome_code );
 	}
-
-	/** @return list<string> */
-	public static function outcome_codes(): array {
-		return self::OUTCOME_CODES;
-	}
 }

@@ -324,7 +324,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 
 		// PHP-only and WordPress-only incompatibility stay distinct through both inspect_candidate() and ManagedReleaseBrowserOperations::inspect().
 		$operations = new \RAN\Admin\ReleaseManagement\ManagedReleaseBrowserOperations(
-			new \RAN\Admin\ReleaseManagement\NativeManagedReleaseBrowser( $facade ),
+			$facade,
 			$facade
 		);
 		foreach ( array( 'archive_php_requirement_incompatible', 'archive_wordpress_requirement_incompatible' ) as $compat_reason ) {

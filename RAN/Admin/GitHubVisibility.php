@@ -89,16 +89,6 @@ final class GitHubVisibility {
 		return $operation();
 	}
 
-	/**
-	 * Called only after a GitHub management row was verified, before its package
-	 * transaction commits. A successful no-op returns true for an absent or false
-	 * preference and must never seed a constant-only installation; false means the
-	 * preference could not be safely read or cleared.
-	 */
-	public function confirmed_management(): bool {
-		return $this->preferences->clear_confirmed_github_hide_request();
-	}
-
 	private function hide_requested(): bool {
 		if ( defined( 'RAN_BOOSTER_HIDE_GITHUB_UI' ) ) {
 			return true === constant( 'RAN_BOOSTER_HIDE_GITHUB_UI' );

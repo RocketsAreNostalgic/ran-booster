@@ -382,7 +382,7 @@ try {
 	$ran_booster_fixture_plugin = $ran_booster_packages->installed_plugin_from_file( $ran_booster_identifier );
 	$ran_booster_fixture_plugin->set_repository( new ManagedRepository( 'gh', 'example/database-smoke', 'database-smoke', 'main' ) );
 	$ran_booster_fixture_plugin->set_deployment_policy( DeploymentPolicy::DISABLED );
-	$ran_booster_packages->store( $ran_booster_fixture_plugin )->require_success();
+	$ran_booster_packages->adopt( $ran_booster_fixture_plugin )->require_success();
 	$ran_booster_stored = $ran_booster_packages->booster_plugin_from_file( $ran_booster_identifier );
 	if ( DeploymentPolicy::DISABLED !== $ran_booster_stored->get_deployment_policy() ) {
 		throw new RuntimeException( 'The database smoke could not verify its package record.' );

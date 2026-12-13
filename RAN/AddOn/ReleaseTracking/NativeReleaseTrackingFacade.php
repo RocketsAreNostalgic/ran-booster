@@ -12,6 +12,7 @@ namespace RAN\AddOn\ReleaseTracking;
 use InvalidArgumentException;
 use RAN\Admin\CredentialAuthority;
 use RAN\Admin\PackageRepositoryRequestResolver;
+use RAN\Admin\ReleaseManagement\ManagedReleaseBrowser;
 use RAN\Admin\ReleaseManagement\SwitchToReleasesCheckStore;
 use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentOutcome;
@@ -43,7 +44,7 @@ use Throwable;
  * @phpstan-import-type LookupFailure from ReleaseTrackingReadService
  * @phpstan-import-type SwitchReadinessResult from ReleaseTrackingReadService
  */
-final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade {
+final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade, ManagedReleaseBrowser {
 	/** @var \Closure(string): bool */
 	private readonly \Closure $can_manage;
 

@@ -575,6 +575,14 @@ final class BoosterServiceProvider {
 			shared: true
 		);
 		$container->bind(
+			ProspectiveReleaseCandidateReader::class,
+			static fn ( CoreContainer $container ): ProspectiveReleaseCandidateReader => new ProspectiveReleaseCandidateReader(
+				$container->make( PackageRepositoryRequestResolver::class ),
+				$container->make( ProviderRegistry::class )
+			),
+			shared: true
+		);
+		$container->bind(
 			NativeProspectiveReleaseFacade::class,
 			static fn ( CoreContainer $container ): NativeProspectiveReleaseFacade => new NativeProspectiveReleaseFacade(
 				$container->make( PackageRepositoryRequestResolver::class ),
@@ -584,7 +592,8 @@ final class BoosterServiceProvider {
 				$container->make( WordPressUpdaterLock::class ),
 				$container->make( ProviderRegistry::class ),
 				source_guard: new \RAN\Storage\RepositorySourceGuard( null, $database ),
-				unresolved_attempt: static fn ( string $type, string $identifier ): bool => $container->make( DeploymentAttemptRepository::class )->has_unresolved_target_attempt( $type, $identifier, true )
+				unresolved_attempt: static fn ( string $type, string $identifier ): bool => $container->make( DeploymentAttemptRepository::class )->has_unresolved_target_attempt( $type, $identifier, true ),
+				candidate_reader: $container->make( ProspectiveReleaseCandidateReader::class )
 			),
 			shared: true
 		);
@@ -598,14 +607,8 @@ final class BoosterServiceProvider {
 			static fn ( CoreContainer $container ): ReleaseManagementControls => new ReleaseManagementControls(
 				$container->make( ReleaseTrackingFacade::class ),
 				$container->make( ProspectiveReleaseFacade::class ),
-				array(
-					new ProspectiveReleaseCandidateReader(
-						$container->make( PackageRepositoryRequestResolver::class ),
-						$container->make( ProviderRegistry::class )
-					),
-					'read',
-				),
-				new \RAN\Admin\ReleaseManagement\NativeManagedReleaseBrowser( $container->make( NativeReleaseTrackingFacade::class ) ),
+				$container->make( ProspectiveReleaseCandidateReader::class )->read( ... ),
+				$container->make( NativeReleaseTrackingFacade::class ),
 				links: $container->make( \RAN\Admin\ProviderTabLinks::class ),
 				confirmed_enable: $container->make( NativeReleaseTrackingFacade::class )->enable( ... ),
 				last_check: $container->make( ManagedReleaseTargetRegistrar::class )->last_check( ... ),

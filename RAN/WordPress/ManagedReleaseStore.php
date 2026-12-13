@@ -171,7 +171,7 @@ class ManagedReleaseStore {
 			function () use ( $database, $type, $identifier, $expected_revision, $channel, $user_id, $expected_adoption_token ): bool {
 				$before = $this->row( $type, $identifier, true, $expected_adoption_token );
 				if ( ! is_string( $before->provider ?? null ) || ! is_string( $before->provider_repository_id ?? null ) ) {
-					throw new ManagedReleaseRepositorySourceUnavailable( 'The repository source relationship is unavailable.' );
+					throw new RuntimeException( 'The repository source relationship is unavailable.' );
 				}
 				if ( ! $this->repository_source_allowed( $before->provider, $before->provider_repository_id, $type, $identifier, PackageSource::RELEASE_ASSET ) ) {
 					return false;
@@ -325,7 +325,7 @@ class ManagedReleaseStore {
 			true
 		);
 		if ( ! $assessment['allowed'] && 'repository_source_unavailable' === $assessment['code'] ) {
-			throw new ManagedReleaseRepositorySourceUnavailable( 'The repository source relationship is unavailable.' );
+			throw new RuntimeException( 'The repository source relationship is unavailable.' );
 		}
 
 		return $assessment['allowed'];

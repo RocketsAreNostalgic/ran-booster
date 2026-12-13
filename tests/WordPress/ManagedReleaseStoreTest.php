@@ -16,7 +16,6 @@ use RAN\Storage\Database;
 use RAN\Storage\DatabaseCompatibilityFailure;
 use RAN\Storage\DatabaseLifecycleFailure;
 use RAN\WordPress\ManagedReleaseConfiguration;
-use RAN\WordPress\ManagedReleaseRepositorySourceUnavailable;
 use RAN\WordPress\ManagedReleaseStore;
 use RAN\WordPress\ManagedReleaseSubdirectoryNotSupported;
 use RuntimeException;
@@ -269,7 +268,7 @@ final class ManagedReleaseStoreTest extends TestCase {
 				'gh:fixture-repository:11111111-1111-4111-8111-111111111111'
 			);
 			self::fail( 'An unavailable repository source guard must not be reported as a stale transition.' );
-		} catch ( ManagedReleaseRepositorySourceUnavailable $failure ) {
+		} catch ( RuntimeException $failure ) {
 			self::assertStringContainsString( 'repository source relationship', $failure->getMessage() );
 		}
 
@@ -293,7 +292,7 @@ final class ManagedReleaseStoreTest extends TestCase {
 		try {
 			$store->change_channel( 'plugin', 'installed/example.php', 4, 'prerelease', 7, 'gh:fixture-repository:11111111-1111-4111-8111-111111111111' );
 			self::fail( 'An unavailable repository source guard must not be reported as a stale channel change.' );
-		} catch ( ManagedReleaseRepositorySourceUnavailable $failure ) {
+		} catch ( RuntimeException $failure ) {
 			self::assertStringContainsString( 'repository source relationship', $failure->getMessage() );
 		}
 

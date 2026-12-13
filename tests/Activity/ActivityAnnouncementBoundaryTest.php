@@ -23,7 +23,7 @@ final class ActivityAnnouncementBoundaryTest extends TestCase {
 		yield 'diagnostics response' => array( \RAN\Dispatcher::class, 'respond_to_htmx_diagnostics', 'ActivityStore::announce_held()' );
 		yield 'credential validation response' => array( \RAN\Admin\ProviderProfileAdminController::class, 'manage_credential_validation', 'ActivityStore::announce_held()' );
 		yield 'branch check result' => array( \RAN\Admin\PackageRepositoryBranchCheckService::class, 'check', 'ActivityStore::announce_after(' );
-		yield 'release refresh' => array( \RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade::class, 'refresh', 'ActivityStore::announce_after(' );
+		yield 'release refresh' => array( \RAN\AddOn\ReleaseTracking\ReleaseTrackingMutationService::class, 'refresh', 'ActivityStore::announce_after(' );
 		yield 'release management result' => array( \RAN\Admin\ReleaseManagement\ReleaseManagementControls::class, 'handle_admin_post', 'ActivityStore::announce_after(' );
 		yield 'release check after a package save' => array( \RAN\Admin\ReleaseManagement\ReleaseManagementControls::class, 'filter_post_save_release_check', 'ActivityStore::announce_after(' );
 		yield 'WordPress update loop' => array( \RAN\WordPress\ManagedReleaseTargetRegistrar::class, 'activity_check_completed', 'ActivityStore::defer_update_checks()' );

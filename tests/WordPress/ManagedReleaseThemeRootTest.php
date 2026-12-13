@@ -7,7 +7,7 @@ namespace RAN\Tests\WordPress;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
-use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
+use RAN\AddOn\ReleaseTracking\ReleaseTrackingReadService;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use ReflectionClass;
@@ -53,9 +53,9 @@ final class ManagedReleaseThemeRootTest extends TestCase {
 	}
 
 	public function test_update_uri_is_read_from_the_theme_own_root(): void {
-		$facade = ( new ReflectionClass( NativeReleaseTrackingFacade::class ) )->newInstanceWithoutConstructor();
+		$reader = ( new ReflectionClass( ReleaseTrackingReadService::class ) )->newInstanceWithoutConstructor();
 
-		self::assertSame( 'https://updates.example.test/registered', ( new ReflectionMethod( $facade, 'update_uri' ) )->invoke( $facade, 'theme', 'registered' ) );
+		self::assertSame( 'https://updates.example.test/registered', ( new ReflectionMethod( $reader, 'update_uri' ) )->invoke( $reader, 'theme', 'registered' ) );
 	}
 
 	public function test_working_copy_auto_update_filter_blocks_registered_working_copy_only(): void {

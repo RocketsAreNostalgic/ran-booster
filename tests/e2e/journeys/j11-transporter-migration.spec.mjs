@@ -937,6 +937,44 @@ async function assertViewportAndAxeClean(
 }
 
 /**
+ * Read non-secret DOM state for the Blueprint export password visibility toggle
+ * without ever returning password input values or running locator assertions
+ * while any password field is revealed (`type="text"`).
+ *
+ * @param {import('@playwright/test').Page} page Active Playwright page.
+ * @return {Promise<{passwordType: string|null, confirmType: string|null, togglePressed: string|null, toggleLabel: string|null}>} Safe primitive toggle state.
+ */
+async function readPasswordVisibilityState(page) {
+	return page.evaluate(() => {
+		const password = document.querySelector('[data-portability-password]');
+		const confirmation = document.querySelector(
+			'[data-portability-password-confirmation]'
+		);
+		const toggle = document.querySelector(
+			'[data-portability-password-visibility]'
+		);
+		return {
+			passwordType:
+				password instanceof window.HTMLInputElement
+					? password.type
+					: null,
+			confirmType:
+				confirmation instanceof window.HTMLInputElement
+					? confirmation.type
+					: null,
+			togglePressed:
+				toggle instanceof window.HTMLButtonElement
+					? toggle.getAttribute('aria-pressed')
+					: null,
+			toggleLabel:
+				toggle instanceof window.HTMLButtonElement
+					? toggle.getAttribute('aria-label')
+					: null,
+		};
+	});
+}
+
+/**
  * Re-mask and clear all password/secret inputs in the browser DOM before
  * Playwright can capture any failure accessibility snapshot or error-context
  * artifact.
@@ -1342,8 +1380,14 @@ test.describe('J11: Transporter End-to-End Site-to-Site Migration', () => {
 			).toBeVisible();
 
 			// Exercise Generate password & Show password visibility toggle (stable accessible name + aria-pressed).
-			// Wrap the reveal step in try/finally so secret inputs are always re-masked and cleared
-			// before Playwright can capture any failure accessibility snapshot / error-context artifact.
+			// Never run Playwright locator assertions while any password field is type="text":
+			// Playwright captures an accessibility snapshot into error-context.md during a
+			// failing expect(locator) before try/finally can run. Collect only safe primitive
+			// DOM state inside try/finally, let sanitizeSecretInputs(page) re-mask and clear
+			// all password inputs, and run primitive expect(...) assertions only afterward.
+			let generatedPasswordCheck;
+			let revealedState;
+			let hiddenState;
 			try {
 				await generatePasswordButton.click();
 				await expect(
@@ -1351,7 +1395,7 @@ test.describe('J11: Transporter End-to-End Site-to-Site Migration', () => {
 						'A secure 32-character password was generated.'
 					)
 				).toBeVisible();
-				const generatedPasswordCheck = await page.evaluate(() => {
+				generatedPasswordCheck = await page.evaluate(() => {
 					const password = document.querySelector(
 						'[data-portability-password]'
 					);
@@ -1371,33 +1415,31 @@ test.describe('J11: Transporter End-to-End Site-to-Site Migration', () => {
 						nonEmpty: value.length > 0,
 					};
 				});
-				expect(generatedPasswordCheck).toEqual({
-					equal: true,
-					length: 32,
-					nonEmpty: true,
-				});
 
 				await passwordVisibilityButton.click();
-				await expect(passwordVisibilityButton).toHaveAttribute(
-					'aria-pressed',
-					'true'
-				);
-				await expect(exportPasswordInput).toHaveAttribute(
-					'type',
-					'text'
-				);
+				revealedState = await readPasswordVisibilityState(page);
 				await passwordVisibilityButton.click();
-				await expect(passwordVisibilityButton).toHaveAttribute(
-					'aria-pressed',
-					'false'
-				);
-				await expect(exportPasswordInput).toHaveAttribute(
-					'type',
-					'password'
-				);
+				hiddenState = await readPasswordVisibilityState(page);
 			} finally {
 				await sanitizeSecretInputs(page);
 			}
+			expect(generatedPasswordCheck).toEqual({
+				equal: true,
+				length: 32,
+				nonEmpty: true,
+			});
+			expect(revealedState).toEqual({
+				passwordType: 'text',
+				confirmType: 'password',
+				togglePressed: 'true',
+				toggleLabel: 'Show password',
+			});
+			expect(hiddenState).toEqual({
+				passwordType: 'password',
+				confirmType: 'password',
+				togglePressed: 'false',
+				toggleLabel: 'Show password',
+			});
 
 			// Fill deterministic strong passphrase via fillSecretInput and scan Export desktop + mobile.
 			await fillSecretInput(exportPasswordInput, SYNTHETIC_PASSPHRASE);
@@ -1506,26 +1548,35 @@ test.describe('J11: Transporter End-to-End Site-to-Site Migration', () => {
 				await wrongPassphraseResponsePromise;
 			expect(wrongPassphraseResponse.status()).toBe(400);
 
-			const wrongPassphraseNotice = importSection
-				.locator('[data-ran-booster-ui-notice]')
-				.filter({ hasText: wrongPassphraseMessage })
-				.first();
-			await expect(wrongPassphraseNotice).toBeVisible({
+			const wrongPassphraseError = importSection.getByText(
+				wrongPassphraseMessage,
+				{ exact: true }
+			);
+			await expect(wrongPassphraseError).toBeVisible({
 				timeout: 15_000,
 			});
-			await expect(wrongPassphraseNotice).toHaveAttribute(
-				'data-ran-booster-ui-notice-intent',
-				'error'
-			);
-			await expect(wrongPassphraseNotice).toMatchAriaSnapshot(
+			await expect(wrongPassphraseError).toMatchAriaSnapshot(
 				`- paragraph: ${wrongPassphraseMessage}`
 			);
-			await expect(
-				page
-					.locator('[role="alert"], [aria-live="assertive"]')
-					.filter({ hasText: wrongPassphraseMessage })
-					.first()
-			).toContainText(wrongPassphraseMessage);
+			// Booster routes dynamic error announcements through WordPress Core's
+			// wp.a11y.speak(..., 'assertive') (#a11y-speak-assertive) rather than
+			// adding role="alert" to updated notice containers (ran-booster-announce.js).
+			// toMatchAriaSnapshot verifies exposure in Chromium's accessibility tree
+			// (failing if hidden or aria-hidden="true").
+			const wrongPassphraseAnnouncement = page.locator(
+				'#a11y-speak-assertive'
+			);
+			await expect(wrongPassphraseAnnouncement).toHaveAttribute(
+				'aria-live',
+				'assertive'
+			);
+			await expect(wrongPassphraseAnnouncement).toHaveAttribute(
+				'aria-atomic',
+				'true'
+			);
+			await expect(wrongPassphraseAnnouncement).toMatchAriaSnapshot(
+				`- text: ${wrongPassphraseMessage}`
+			);
 			await expect(applyButton).toBeDisabled();
 			// Account strictly for Chromium's single expected console entry from the intentional 400 refusal.
 			expect(errors.pageErrors).toEqual([]);

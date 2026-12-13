@@ -717,4 +717,36 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 		self::assertSame( 0, $executor->install_calls );
 		self::assertSame( 0, $plugins->adoption_calls );
 	}
+
+	public function test_fresh_inspect_and_install_reject_non_target_positional_arguments_as_forbidden(): void {
+		$plugins  = new ProspectivePluginRepository();
+		$executor = new ProspectiveExecutor();
+		$facade   = $this->facade( $plugins, $executor );
+		$this->set_ready_release();
+
+		// Passing a nonce-shaped string into the 6th inspect() / 7th install() slot shifts it into
+		// $connect_identifier / $expected_identifier and must fail closed as forbidden.
+		$shifted_inspect = $facade->inspect( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'a1b2c3d4e5' );
+		self::assertFalse( $shifted_inspect->successful() );
+		self::assertSame( 'forbidden', $shifted_inspect->code() );
+
+		$shifted_install = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'a1b2c3d4e5' );
+		self::assertFalse( $shifted_install->successful() );
+		self::assertSame( 'forbidden', $shifted_install->code() );
+		self::assertSame( 0, $executor->install_calls );
+		self::assertSame( 0, $plugins->adoption_calls );
+
+		// Omitting optional target identifiers completes a fresh prospective inspect-then-install cleanly.
+		$review = $facade->inspect( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
+		self::assertTrue( $review->successful() );
+		self::assertSame( 'release_ready', $review->code() );
+		$fingerprint = $review->data()['fingerprint'] ?? '';
+		self::assertIsString( $fingerprint );
+
+		$install = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', $fingerprint, 'stable' );
+		self::assertTrue( $install->successful() );
+		self::assertSame( 'installed', $install->code() );
+		self::assertSame( 1, $executor->install_calls );
+		self::assertSame( 1, $plugins->adoption_calls );
+	}
 }

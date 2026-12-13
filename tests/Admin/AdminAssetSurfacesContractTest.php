@@ -409,7 +409,7 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 
 	public function test_credential_table_shapes_own_their_desktop_column_widths(): void {
 		$css        = $this->asset( 'ran-booster.css' );
-		$view       = $this->view( 'provider.php' );
+		$view       = $this->view( 'provider/credentials.php' ) . $this->view( 'provider/signing-secrets.php' );
 		$modals     = $this->view( 'provider/modals.php' );
 		$renderer   = $this->source( 'RAN/Admin/Component/ProviderManagementTableRenderer.php' );
 		$dashboard  = $this->source( 'RAN/Dashboard.php' );
@@ -652,7 +652,12 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 		$css        = $this->asset( 'ran-booster.css' );
 		$onboarding = $this->asset( 'ran-booster-onboarding.css' );
 		$primitives = $this->asset( 'ran-booster/25-admin-primitives.css' );
-		$view       = $this->view( 'provider.php' ) . $this->view( 'provider-public-lookup-profile.php' );
+		$view       = $this->view( 'provider.php' )
+			. $this->view( 'provider/overview.php' )
+			. $this->view( 'provider/repository-detail.php' )
+			. $this->view( 'provider/credentials.php' )
+			. $this->view( 'provider/signing-secrets.php' )
+			. $this->view( 'provider-public-lookup-profile.php' );
 		$script     = $this->asset( 'ran-booster.js' );
 		$renderer   = $this->source( 'RAN/Admin/Component/RepositoryTableRenderer.php' );
 		$dashboard  = $this->source( 'RAN/Dashboard.php' );

@@ -48,7 +48,7 @@ final class AdminAssetControlsAndFormsContractTest extends AdminAssetContractTes
 		foreach (
 			array(
 				'views/onboarding.php',
-				'views/provider.php',
+				'views/provider/overview.php',
 				'views/troubleshooting-installation.php',
 			) as $file
 		) {
@@ -329,7 +329,7 @@ final class AdminAssetControlsAndFormsContractTest extends AdminAssetContractTes
 		self::assertStringContainsString( "button.getAttribute('data-provider-expires-on') || ''", $script );
 		self::assertStringContainsString( 'expiryInput.dataset.originalValue = expiryInput.value;', $script );
 		self::assertStringContainsString( "expiryInput.dataset.replacementStarted = 'true';", $script );
-		self::assertStringContainsString( 'data-provider-expires-on=', $this->view( 'provider.php' ) );
+		self::assertStringContainsString( 'data-provider-expires-on=', $this->view( 'provider/credentials.php' ) );
 		self::assertMatchesRegularExpression( '/:is\(\.ran-booster-admin, \.ran-booster-ui-dialog-portal\)\s+\.ran-booster-credential-modal__field-row \{/', $dialog );
 		self::assertStringContainsString( 'grid-template-columns: minmax(0, 1fr) minmax(180px, 0.7fr);', $dialog );
 		self::assertStringContainsString( "\$kind['short_label'] ?? \$kind['label']", $modals );

@@ -4,15 +4,14 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin\ReleaseManagement\Support;
 
-use RAN\AddOn\ReleaseTracking\ReleaseTrackingFacade;
-use RAN\Admin\ReleaseManagement\ManagedReleaseBrowser;
+use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingResult;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
 use RuntimeException;
 
-final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, ManagedReleaseBrowser {
+final class ReleaseTrackingFacadeDouble extends NativeReleaseTrackingFacade {
 	public string $adoption_scope = '';
 
 	public int $status_reads = 0;
@@ -113,14 +112,14 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 			. $this->adoption_scope . ( '' === $channel ? '' : '-' . $channel );
 	}
 
-	public function preflight( string $type, string $identifier, int $expected_source_revision, string $channel, string $nonce ): ?ReleaseTrackingPreflight {
-		$this->calls[] = array( 'preflight', $type, $identifier, $expected_source_revision, $channel, $nonce );
+	public function preflight( string $type, string $identifier, int $expected_source_revision, string $channel ): ?ReleaseTrackingPreflight {
+		$this->calls[] = array( 'preflight', $type, $identifier, $expected_source_revision, $channel );
 
 		return $this->preflight ?? $this->release_status->preflight();
 	}
 
-	public function list_candidates( string $type, string $identifier, int $expected_source_revision, string $channel, string $nonce ): ?RepositoryReleaseCandidateList {
-		$this->calls[] = array( 'list_candidates', $type, $identifier, $expected_source_revision, $channel, $nonce );
+	public function list_candidates( string $type, string $identifier, int $expected_source_revision, string $channel ): ?RepositoryReleaseCandidateList {
+		$this->calls[] = array( 'list_candidates', $type, $identifier, $expected_source_revision, $channel );
 		if ( is_callable( $this->after_candidate_list ) ) {
 			( $this->after_candidate_list )();
 		}
@@ -183,8 +182,8 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 		$this->release_status = $status;
 	}
 
-	public function inspect_candidate( string $type, string $identifier, int $expected_source_revision, string $release_id, string $tag, string $channel, string $nonce ): ?ReleaseTrackingPreflight {
-		$this->calls[] = array( 'inspect_candidate', $type, $identifier, $expected_source_revision, $release_id, $tag, $channel, $nonce );
+	public function inspect_candidate( string $type, string $identifier, int $expected_source_revision, string $release_id, string $tag, string $channel ): ?ReleaseTrackingPreflight {
+		$this->calls[] = array( 'inspect_candidate', $type, $identifier, $expected_source_revision, $release_id, $tag, $channel );
 		if ( is_callable( $this->after_candidate_inspection ) ) {
 			( $this->after_candidate_inspection )();
 		}
@@ -192,21 +191,25 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 		return $this->candidate_inspection;
 	}
 
-	/** @param array{identity:string,tag:string,version:string}|null $confirmed_release Confirmed release tuple, when present. */
-	public function enable( string $type, string $identifier, int $expected_source_revision, string $channel, string $nonce, string $confirmed_older_release_identity = '', string $confirmed_older_release_tag = '', ?array $confirmed_release = null ): ReleaseTrackingResult {
-		$this->calls[] = array( 'enable', $type, $identifier, $expected_source_revision, $channel, $nonce, $confirmed_older_release_identity, $confirmed_older_release_tag, $confirmed_release );
+	/** @param array{identity:string,tag:string,version:string,installed_version?:string,confirmation?:array{artifact_identity:string,artifact_sha256:string,installed_version:string}}|null $confirmed_release Confirmed release tuple, when present. */
+	public function enable( string $type, string $identifier, int $expected_source_revision, string $channel, string $confirmed_older_release_identity = '', string $confirmed_older_release_tag = '', ?array $confirmed_release = null ): ReleaseTrackingResult {
+		$this->calls[] = array( 'enable', $type, $identifier, $expected_source_revision, $channel, $confirmed_older_release_identity, $confirmed_older_release_tag, $confirmed_release );
 
 		return $this->enable_result ?? ReleaseTrackingResult::succeeded( 'release_enabled', 'Release tracking enabled.' );
 	}
 
-	public function change_channel( string $type, string $identifier, int $expected_source_revision, string $channel, string $nonce ): ReleaseTrackingResult {
-		$this->calls[] = array( 'change_channel', $type, $identifier, $expected_source_revision, $channel, $nonce );
+	public function change_channel( string $type, string $identifier, int $expected_source_revision, string $channel ): ReleaseTrackingResult {
+		$this->calls[] = array( 'change_channel', $type, $identifier, $expected_source_revision, $channel );
 
 		return ReleaseTrackingResult::succeeded( 'release_channel_changed', 'Release track changed.' );
 	}
 
-	public function refresh( string $type, string $identifier, int $expected_source_revision, string $nonce ): ReleaseTrackingResult {
-		$this->calls[] = array( 'refresh', $type, $identifier, $expected_source_revision, $nonce );
+	public function refresh_after_save( string $type, string $identifier, int $expected_source_revision ): ReleaseTrackingResult {
+		return $this->refresh( $type, $identifier, $expected_source_revision );
+	}
+
+	public function refresh( string $type, string $identifier, int $expected_source_revision ): ReleaseTrackingResult {
+		$this->calls[] = array( 'refresh', $type, $identifier, $expected_source_revision );
 		$result        = $this->refresh_result ?? ReleaseTrackingResult::succeeded( 'release_refreshed', 'Release status refreshed.' );
 		// By default a successful check whose status carries a check time stores its row, as the updater's observation does.
 		$stored = $this->refresh_stores ?? ( $result->successful() && '' !== $this->release_status->last_checked_at()
@@ -279,8 +282,8 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 	/**
 	 * @return array{successful:bool,code:string,branch?:string,commit?:string,branch_version?:string,installed_version?:string,relationship?:'newer'|'same'|'older',rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string}
 	 */
-	public function preview_return_to_branch( string $type, string $identifier, int $expected_source_revision, string $target_branch, string $nonce ): array {
-		$this->calls[] = array( 'preview_return_to_branch', $type, $identifier, $expected_source_revision, $target_branch, $nonce );
+	public function preview_return_to_branch( string $type, string $identifier, int $expected_source_revision, string $target_branch ): array {
+		$this->calls[] = array( 'preview_return_to_branch', $type, $identifier, $expected_source_revision, $target_branch );
 
 		return $this->return_preview_result ?? array(
 			'successful'        => true,
@@ -296,8 +299,8 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 	/**
 	 * @return array{successful:bool,code:string,branch?:string,commit?:string,short_commit?:string,is_default?:bool,rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string}
 	 */
-	public function lookup_return_branch( string $type, string $identifier, int $expected_source_revision, string $target_branch, string $nonce ): array {
-		$this->calls[] = array( 'lookup_return_branch', $type, $identifier, $expected_source_revision, $target_branch, $nonce );
+	public function lookup_return_branch( string $type, string $identifier, int $expected_source_revision, string $target_branch ): array {
+		$this->calls[] = array( 'lookup_return_branch', $type, $identifier, $expected_source_revision, $target_branch );
 
 		return $this->return_lookup_result ?? array(
 			'successful'   => true,
@@ -316,7 +319,7 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 	public ?array $switch_check_result = null;
 
 	/** @return array{checked_at:int,channel:'stable'|'prerelease',release_tag:string,release_version:string,passed_count:int,total_count:int,is_ready:bool,gates:list<array{key:string,label:string,state:'is-ok'|'is-warning'|'is-error'|'is-pending'|'is-neutral',passed:bool,message:string,fix_url:?string,fix_label:?string}>}|null */
-	public function read_switch_check( string $type, string $identifier ): ?array {
+	public function read_switch_readiness_check( string $type, string $identifier ): ?array {
 		unset( $type, $identifier );
 
 		return $this->kept_switch_check;
@@ -326,7 +329,7 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 	 * @param array<string, mixed>                        $record
 	 * @param array{target: string, profile: string}|null $expected_context
 	 */
-	public function save_switch_check(
+	public function save_switch_readiness_check(
 		string $type,
 		string $identifier,
 		array $record,
@@ -339,8 +342,8 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 	}
 
 	/** @return array<string, mixed> */
-	public function check_switch_readiness( string $type, string $identifier, int $expected_source_revision, string $channel, string $nonce ): array {
-		$this->calls[] = array( 'check_switch_readiness', $type, $identifier, $expected_source_revision, $channel, $nonce );
+	public function check_switch_readiness( string $type, string $identifier, int $expected_source_revision, string $channel ): array {
+		$this->calls[] = array( 'check_switch_readiness', $type, $identifier, $expected_source_revision, $channel );
 
 		return $this->switch_check_result ?? array(
 			'successful'      => true,
@@ -353,8 +356,8 @@ final class ReleaseTrackingFacadeDouble implements ReleaseTrackingFacade, Manage
 	/**
 	 * @param array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}|null $confirmed_return
 	 */
-	public function return_to_branch( string $type, string $identifier, int $expected_source_revision, string $nonce, ?array $confirmed_return = null ): ReleaseTrackingResult {
-		$this->calls[]               = array( 'return_to_branch', $type, $identifier, $expected_source_revision, $nonce );
+	public function return_to_branch( string $type, string $identifier, int $expected_source_revision, ?array $confirmed_return = null ): ReleaseTrackingResult {
+		$this->calls[]               = array( 'return_to_branch', $type, $identifier, $expected_source_revision );
 		$this->last_confirmed_return = $confirmed_return;
 
 		return ReleaseTrackingResult::succeeded( 'branch_restored', 'Branch management restored.' );

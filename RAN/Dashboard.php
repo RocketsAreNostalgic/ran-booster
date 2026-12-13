@@ -1862,7 +1862,8 @@ class Dashboard {
 			$this->themes,
 			$this->deployment_attempts,
 			$this->removals,
-			null !== $this->admin_tabs ? $this->tab_links() : null
+			null !== $this->admin_tabs ? $this->tab_links() : null,
+			$this->release_management
 		);
 	}
 }

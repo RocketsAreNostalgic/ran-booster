@@ -184,9 +184,7 @@ final class ReleaseManagementDisplay {
 		);
 		$package_policy             = $status_available
 			? $status->deployment_policy()
-			: ( is_callable( array( $package, 'deployment_policy' ) ) && is_string( $package->deployment_policy() )
-				? $package->deployment_policy()
-				: null );
+			: $package->deployment_policy();
 		$readiness                  = PackageStatusProjection::release_readiness(
 			'package_page',
 			'theme' === $package->type() ? 'theme' : 'plugin',
@@ -379,18 +377,6 @@ final class ReleaseManagementDisplay {
 					<span class="ran-booster-readiness-actions__end" data-ran-booster-readiness-actions-end>
 						<?php TagReleaseWorkflowSnippet::render_trigger_button( $package, $status, 'readiness' ); ?>
 					</span>
-					<?php
-					ob_start();
-					if ( $status_available ) {
-						do_action( 'ran_booster_admin_package_release_readiness_actions', $package, $status );
-					}
-					$add_on_actions = trim( (string) ob_get_clean() );
-					?>
-					<?php if ( '' !== $add_on_actions ) { ?>
-						<span class="ran-booster-readiness-actions__links">
-							<?php echo $add_on_actions; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Add-on hook output is rendered as-is, as before. ?>
-						</span>
-					<?php } ?>
 				</div>
 				<?php TagReleaseWorkflowSnippet::render_dialog_source( $package, $status ); ?>
 				</div>
@@ -582,18 +568,14 @@ final class ReleaseManagementDisplay {
 		$branch_view_url           = add_query_arg( array( 'source_view' => 'branch' ), $settings_url );
 		$cancel_href               = $branch_view_url . '#ran-booster-advanced-source-settings';
 		$cancel_class              = \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', false, true );
-		$tracked_branch            = is_callable( array( $package, 'branch' ) ) && is_string( $package->branch() )
-			? trim( $package->branch() )
-			: '';
+		$tracked_branch            = trim( $package->branch() );
 		$deployed_commit           = is_callable( array( $package, 'deployed_commit' ) ) && is_string( $package->deployed_commit() )
 			? trim( $package->deployed_commit() )
 			: '';
 
 		$package_policy = $status_available
 			? $status->deployment_policy()
-			: ( is_callable( array( $package, 'deployment_policy' ) ) && is_string( $package->deployment_policy() )
-				? $package->deployment_policy()
-				: null );
+			: $package->deployment_policy();
 		if ( $has_kept ) {
 			$gates        = $kept_switch_check['gates'];
 			$is_ready     = $kept_switch_check['is_ready'];
@@ -939,9 +921,7 @@ final class ReleaseManagementDisplay {
 			)
 			: $bare_release;
 		$relationship = $confirmation['relationship'];
-		$branch       = is_callable( array( $package, 'branch' ) ) && is_string( $package->branch() )
-			? trim( $package->branch() )
-			: '';
+		$branch       = trim( $package->branch() );
 		$commit       = is_callable( array( $package, 'deployed_commit' ) ) && is_string( $package->deployed_commit() )
 			? trim( $package->deployed_commit() )
 			: '';
@@ -1548,12 +1528,8 @@ final class ReleaseManagementDisplay {
 		$blocked               = ! $enabled || $updates_forced_off || $policy_disabled || $provider_unavailable || $source_paused || $repository_changed_blocked;
 		$ready                 = ! $blocked;
 		$has_preflight         = $ready && '' !== $return_preflight_nonce;
-		$retained_branch       = is_callable( array( $package, 'branch' ) ) && is_string( $package->branch() )
-			? trim( (string) $package->branch() )
-			: '';
-		$retained_subdirectory = is_callable( array( $package, 'subdirectory' ) ) && is_string( $package->subdirectory() )
-			? trim( (string) $package->subdirectory() )
-			: '';
+		$retained_branch       = trim( $package->branch() );
+		$retained_subdirectory = trim( $package->subdirectory() );
 		$branch_value          = '' !== trim( $return_branch_input )
 			? trim( $return_branch_input )
 			: ( null !== $return_lookup && '' !== trim( $return_lookup['branch'] ) ? trim( $return_lookup['branch'] ) : $retained_branch );
@@ -1880,9 +1856,8 @@ final class ReleaseManagementDisplay {
 		}
 
 		if ( 'branch' === $status->source() ) {
-			$subdirectory = is_callable( array( $package, 'subdirectory' ) )
-				&& is_string( $package->subdirectory() )
-				? trim( (string) $package->subdirectory() )
+			$subdirectory = $package instanceof PackageDisplayProjection
+				? trim( $package->subdirectory() )
 				: '';
 			$badges       = array();
 			if ( '' !== $subdirectory ) {

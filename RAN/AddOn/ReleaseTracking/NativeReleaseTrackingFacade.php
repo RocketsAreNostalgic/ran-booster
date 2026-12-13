@@ -12,7 +12,6 @@ namespace RAN\AddOn\ReleaseTracking;
 use InvalidArgumentException;
 use RAN\Secrets\CredentialAuthority;
 use RAN\PackageRepositoryRequestResolver;
-use RAN\Admin\ReleaseManagement\ManagedReleaseBrowser;
 use RAN\WordPress\SwitchToReleasesCheckStore;
 use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentOutcome;
@@ -35,21 +34,20 @@ use RuntimeException;
 use Throwable;
 
 /**
- * Administrator facade over Core-owned source state and native update runtime.
+ * Core-owned service over release tracking state, candidate reads, and source transitions.
  *
- * Enforces capability/nonce authorization and delegates read projection and release/branch
- * mutations to HTTP-free internal CQS collaborators.
+ * Enforces capability and runtime guards and delegates read projection and release/branch
+ * mutations to HTTP-free internal CQS collaborators. HTTP/CSRF nonces are verified once at
+ * the Admin controller boundary using {@see self::nonce_action()}.
  *
+ * @internal Core-owned service; not published to external add-ons.
  * @phpstan-import-type StoredSwitchCheckRecord from SwitchToReleasesCheckStore
  * @phpstan-import-type LookupFailure from ReleaseTrackingReadService
  * @phpstan-import-type SwitchReadinessResult from ReleaseTrackingReadService
  */
-final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade, ManagedReleaseBrowser {
+class NativeReleaseTrackingFacade {
 	/** @var \Closure(string): bool */
 	private readonly \Closure $can_manage;
-
-	/** @var \Closure(string, string): bool */
-	private readonly \Closure $verify_nonce;
 
 	private readonly ManagedReleaseTargetRegistrar $registrar;
 	private readonly ?SwitchToReleasesCheckStore $switch_check_store;
@@ -63,7 +61,6 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade, Manage
 
 	/**
 	 * @param callable(string): bool|null                                                                                                         $can_manage
-	 * @param callable(string, string): bool|null                                                                                                 $verify_nonce
 	 * @param callable(string, string): mixed|null                                                                                                $refresh_target
 	 * @param callable(): bool|null                                                                                                               $metadata_eligible
 	 * @param callable(string, string): void|null                                                                                                 $invalidate_native
@@ -79,7 +76,6 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade, Manage
 		WordPressUpdaterLock $updater_lock,
 		ProviderRegistry $providers,
 		?callable $can_manage = null,
-		?callable $verify_nonce = null,
 		?callable $refresh_target = null,
 		?callable $metadata_eligible = null,
 		?callable $invalidate_native = null,
@@ -98,13 +94,10 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade, Manage
 			? $maintenance_path
 			: ( ( defined( 'ABSPATH' ) ? ABSPATH : sys_get_temp_dir() . '/' ) . '.maintenance' );
 
-		$this->can_manage   = null === $can_manage
+		$this->can_manage = null === $can_manage
 			? static fn ( string $type ): bool => current_user_can( 'manage_options' )
 				&& current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' )
 			: \Closure::fromCallable( $can_manage );
-		$this->verify_nonce = null === $verify_nonce
-			? static fn ( string $nonce, string $action ): bool => false !== wp_verify_nonce( $nonce, $action )
-			: \Closure::fromCallable( $verify_nonce );
 
 		// The default lookup profile is a saved credential: without secret authority, reads stay anonymous (#1329).
 		$effective_lookup_profile = null === $public_lookup_profile
@@ -141,19 +134,21 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade, Manage
 		$this->mutations = new ReleaseTrackingMutationService( $plugins, $themes, $store, $registrar, $updater_lock, $providers, $branch_executor ?? new WordPressCorePackageExecutor(), $this->reader, $refresh_target, $invalidate_native, $check_without_offer, $check_cooldown, $switch_install, $resolved_maintenance );
 	}
 
-	#[\Override]
+	/** Return Core's purpose-specific, adoption- and source-revision-bound nonce action string for Admin controllers. */
 	public function nonce_action( string $operation, string $type, string $identifier, int $source_revision, string $channel = '' ): string {
 		return $this->nonce_scope( $operation, $type, $identifier, $source_revision, $channel, $this->reader->package( $type, $identifier ) );
 	}
 
-	#[\Override]
 	public function status( string $type, string $identifier ): ReleaseTrackingStatus {
 		RuntimeSupport::assert_managed_operations_allowed();
 
 		return $this->reader->project_status( $type, $identifier );
 	}
 
-	#[\Override]
+	/**
+	 * @param list<string> $identifiers
+	 * @return array<string, ReleaseTrackingStatus>
+	 */
 	public function statuses( string $type, array $identifiers ): array {
 		RuntimeSupport::assert_managed_operations_allowed();
 		if ( count( $identifiers ) > 100 ) {
@@ -172,17 +167,16 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade, Manage
 
 	/**
 	 * Check an in-memory adoption target using the same native release gates as
-	 * the management UI. This is deliberately concrete: Transporter must not
-	 * widen the add-on interface with a package-mutation capability.
+	 * the management UI.
 	 */
 	public function release_adoption_ready( string $type, Package $package, ManagedReleaseConfiguration $configuration ): bool {
 		return $this->reader->release_adoption_ready( $type, $package, $configuration );
 	}
 
-	#[\Override]
-	public function preflight( string $type, string $identifier, int $expected_source_revision, string $channel, string $nonce ): ?ReleaseTrackingPreflight {
+	/** Run the exact release verifier without changing package or updater state. */
+	public function preflight( string $type, string $identifier, int $expected_source_revision, string $channel ): ?ReleaseTrackingPreflight {
 		$this->reset_lookup_failure();
-		$package = $this->authorized( 'preflight', $type, $identifier, $expected_source_revision, $nonce, $channel );
+		$package = $this->authorized( $type, $identifier, $expected_source_revision );
 		if ( ! RuntimeSupport::current()->allows_managed_operations() || ! $this->reader->valid_channel( $channel ) || null === $package ) {
 			return null;
 		}
@@ -198,9 +192,9 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade, Manage
 	}
 
 	/** List published release candidates for an authorized managed package. */
-	public function list_candidates( string $type, string $identifier, int $expected_source_revision, string $channel, string $nonce ): ?RepositoryReleaseCandidateList {
+	public function list_candidates( string $type, string $identifier, int $expected_source_revision, string $channel ): ?RepositoryReleaseCandidateList {
 		$this->reset_lookup_failure();
-		$package = $this->authorized( 'list_candidates', $type, $identifier, $expected_source_revision, $nonce, $channel );
+		$package = $this->authorized( $type, $identifier, $expected_source_revision );
 		if ( ! RuntimeSupport::current()->allows_managed_operations() || ! $this->reader->valid_channel( $channel ) || null === $package ) {
 			return null;
 		}
@@ -231,9 +225,9 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade, Manage
 	}
 
 	/** Inspect one chosen published release candidate for an authorized managed package. */
-	public function inspect_candidate( string $type, string $identifier, int $expected_source_revision, string $release_id, string $tag, string $channel, string $nonce ): ?ReleaseTrackingPreflight {
+	public function inspect_candidate( string $type, string $identifier, int $expected_source_revision, string $release_id, string $tag, string $channel ): ?ReleaseTrackingPreflight {
 		$this->reset_lookup_failure();
-		$package = $this->authorized( 'inspect_candidate', $type, $identifier, $expected_source_revision, $nonce, $channel );
+		$package = $this->authorized( $type, $identifier, $expected_source_revision );
 		if ( ! RuntimeSupport::current()->allows_managed_operations() || '' === $release_id || '' === $tag || ! $this->reader->valid_channel( $channel ) || null === $package ) {
 			return null;
 		}
@@ -245,13 +239,12 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade, Manage
 	}
 
 	/** @param array{identity:string,tag:string,version:string,installed_version?:string,confirmation?:array{artifact_identity:string,artifact_sha256:string,installed_version:string}}|null $confirmed_release Core confirmation, bound by the admin nonce. */
-	#[\Override]
-	public function enable( string $type, string $identifier, int $expected_source_revision, string $channel, string $nonce, string $confirmed_older_release_identity = '', string $confirmed_older_release_tag = '', ?array $confirmed_release = null ): ReleaseTrackingResult {
+	public function enable( string $type, string $identifier, int $expected_source_revision, string $channel, string $confirmed_older_release_identity = '', string $confirmed_older_release_tag = '', ?array $confirmed_release = null ): ReleaseTrackingResult {
 		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
 			return self::multisite_unavailable();
 		}
 
-		$package = $this->authorized( 'enable', $type, $identifier, $expected_source_revision, $nonce );
+		$package = $this->authorized( $type, $identifier, $expected_source_revision );
 		if ( ! $this->reader->valid_channel( $channel ) || null === $package ) {
 			return ReleaseTrackingResult::failed( 'forbidden', 'Release tracking could not be enabled.' );
 		}
@@ -265,13 +258,12 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade, Manage
 	 * Fails closed with management_state_uncertain whenever the updater lock cannot be released,
 	 * even if the storage change committed, so callers never treat an occupied lock as clean success.
 	 */
-	#[\Override]
-	public function change_channel( string $type, string $identifier, int $expected_source_revision, string $channel, string $nonce ): ReleaseTrackingResult {
+	public function change_channel( string $type, string $identifier, int $expected_source_revision, string $channel ): ReleaseTrackingResult {
 		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
 			return self::multisite_unavailable();
 		}
 
-		$package = $this->authorized( 'change_channel', $type, $identifier, $expected_source_revision, $nonce );
+		$package = $this->authorized( $type, $identifier, $expected_source_revision );
 		if ( ! $this->reader->valid_channel( $channel ) || null === $package ) {
 			return ReleaseTrackingResult::failed( 'forbidden', 'The release track could not be changed.' );
 		}
@@ -297,13 +289,12 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade, Manage
 	}
 
 	/** @internal Refresh releases right after a non-skipped settings save, bypassing the standalone read-only cooldown. */
-	public function refresh_after_save( string $type, string $identifier, int $expected_source_revision, string $nonce ): ReleaseTrackingResult {
-		return $this->checked_refresh( $type, $identifier, $expected_source_revision, $nonce, true );
+	public function refresh_after_save( string $type, string $identifier, int $expected_source_revision ): ReleaseTrackingResult {
+		return $this->checked_refresh( $type, $identifier, $expected_source_revision, true );
 	}
 
-	#[\Override]
-	public function refresh( string $type, string $identifier, int $expected_source_revision, string $nonce ): ReleaseTrackingResult {
-		return $this->checked_refresh( $type, $identifier, $expected_source_revision, $nonce, false );
+	public function refresh( string $type, string $identifier, int $expected_source_revision ): ReleaseTrackingResult {
+		return $this->checked_refresh( $type, $identifier, $expected_source_revision, false );
 	}
 
 	/**
@@ -357,8 +348,8 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade, Manage
 	 *
 	 * @return SwitchReadinessResult
 	 */
-	public function check_switch_readiness( string $type, string $identifier, int $expected_source_revision, string $channel, string $nonce ): array {
-		$result = $this->evaluate_switch_readiness( $type, $identifier, $expected_source_revision, $channel, $nonce );
+	public function check_switch_readiness( string $type, string $identifier, int $expected_source_revision, string $channel ): array {
+		$result = $this->evaluate_switch_readiness( $type, $identifier, $expected_source_revision, $channel );
 		$code   = match ( true ) {
 			'ready' === $result['code'] => 'ready',
 			'' !== $result['failure_reason'] => $result['failure_reason'],
@@ -392,11 +383,11 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade, Manage
 	 *
 	 * @return array{successful:bool,code:string,branch?:string,commit?:string,branch_version?:string,installed_version?:string,relationship?:'newer'|'same'|'older',rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string}
 	 */
-	public function preview_return_to_branch( string $type, string $identifier, int $expected_source_revision, string $target_branch, string $nonce ): array {
+	public function preview_return_to_branch( string $type, string $identifier, int $expected_source_revision, string $target_branch ): array {
 		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
 			return ReleaseTrackingReadService::preview_error( UnsupportedRuntimeException::ERROR_CODE );
 		}
-		$package = $this->authorized( 'return_preflight', $type, $identifier, $expected_source_revision, $nonce );
+		$package = $this->authorized( $type, $identifier, $expected_source_revision );
 		if ( null === $package ) {
 			return ReleaseTrackingReadService::preview_error( 'forbidden' );
 		}
@@ -410,11 +401,11 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade, Manage
 	 *
 	 * @return array{successful:bool,code:string,branch?:string,commit?:string,short_commit?:string,is_default?:bool,rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string}
 	 */
-	public function lookup_return_branch( string $type, string $identifier, int $expected_source_revision, string $target_branch, string $nonce ): array {
+	public function lookup_return_branch( string $type, string $identifier, int $expected_source_revision, string $target_branch ): array {
 		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
 			return ReleaseTrackingReadService::preview_error( UnsupportedRuntimeException::ERROR_CODE );
 		}
-		$package = $this->authorized( 'return_preflight', $type, $identifier, $expected_source_revision, $nonce );
+		$package = $this->authorized( $type, $identifier, $expected_source_revision );
 		if ( null === $package ) {
 			return ReleaseTrackingReadService::preview_error( 'forbidden' );
 		}
@@ -425,13 +416,12 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade, Manage
 	/**
 	 * @param array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}|null $confirmed_return
 	 */
-	#[\Override]
-	public function return_to_branch( string $type, string $identifier, int $expected_source_revision, string $nonce, ?array $confirmed_return = null ): ReleaseTrackingResult {
+	public function return_to_branch( string $type, string $identifier, int $expected_source_revision, ?array $confirmed_return = null ): ReleaseTrackingResult {
 		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
 			return self::multisite_unavailable();
 		}
 
-		$package = $this->authorized( 'return_to_branch', $type, $identifier, $expected_source_revision, $nonce );
+		$package = $this->authorized( $type, $identifier, $expected_source_revision );
 		if ( null === $package ) {
 			return ReleaseTrackingMutationService::failure_result( 'forbidden' );
 		}
@@ -439,12 +429,12 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade, Manage
 		return $this->mutations->execute_return( $type, $identifier, $expected_source_revision, $package, $confirmed_return, self::current_actor_user_id() );
 	}
 
-	private function checked_refresh( string $type, string $identifier, int $expected_source_revision, string $nonce, bool $bypass_check_cooldown ): ReleaseTrackingResult {
+	private function checked_refresh( string $type, string $identifier, int $expected_source_revision, bool $bypass_check_cooldown ): ReleaseTrackingResult {
 		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
 			return self::multisite_unavailable();
 		}
 
-		$package = $this->authorized( 'refresh', $type, $identifier, $expected_source_revision, $nonce );
+		$package = $this->authorized( $type, $identifier, $expected_source_revision );
 		if ( null === $package ) {
 			return ReleaseTrackingResult::failed( 'forbidden', 'Release tracking could not be refreshed.' );
 		}
@@ -453,7 +443,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade, Manage
 	}
 
 	/** @return SwitchReadinessResult */
-	private function evaluate_switch_readiness( string $type, string $identifier, int $expected_source_revision, string $channel, string $nonce ): array {
+	private function evaluate_switch_readiness( string $type, string $identifier, int $expected_source_revision, string $channel ): array {
 		$this->reset_lookup_failure();
 		$base = ReleaseTrackingReadService::switch_readiness_base( $channel );
 
@@ -463,7 +453,7 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade, Manage
 		if ( ! $this->reader->valid_channel( $channel ) ) {
 			return array_merge( $base, array( 'code' => 'invalid_request' ) );
 		}
-		$package = $this->authorized( 'preflight', $type, $identifier, $expected_source_revision, $nonce, $channel );
+		$package = $this->authorized( $type, $identifier, $expected_source_revision );
 		if ( null === $package ) {
 			return array_merge( $base, array( 'code' => 'forbidden' ) );
 		}
@@ -491,14 +481,17 @@ final class NativeReleaseTrackingFacade implements ReleaseTrackingFacade, Manage
 		return $preflight ? $action . '-' . $channel : $action;
 	}
 
-	private function authorized( string $operation, string $type, string $identifier, int $source_revision, string $nonce, string $channel = '' ): ?Package {
+	private function authorized( string $type, string $identifier, int $source_revision ): ?Package {
 		try {
-			if ( ! RuntimeSupport::current()->allows_managed_operations() || ! ( $this->can_manage )( $type ) ) {
+			if ( ! RuntimeSupport::current()->allows_managed_operations()
+				|| ! in_array( $type, array( 'plugin', 'theme' ), true )
+				|| '' === $identifier
+				|| $source_revision < 1
+				|| ! ( $this->can_manage )( $type ) ) {
 				return null;
 			}
-			$package = $this->reader->package( $type, $identifier );
 
-			return ( $this->verify_nonce )( $nonce, $this->nonce_scope( $operation, $type, $identifier, $source_revision, $channel, $package ) ) ? $package : null;
+			return $this->reader->package( $type, $identifier );
 		} catch ( Throwable ) {
 			return null;
 		}

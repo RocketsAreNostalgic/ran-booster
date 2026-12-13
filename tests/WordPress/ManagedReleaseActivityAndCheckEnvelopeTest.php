@@ -280,10 +280,9 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 			$lock,
 			$providers,
 			static fn (): bool => true,
-			static fn ( string $nonce, string $action ): bool => hash_equals( $action, $nonce ),
 			metadata_eligible: static fn (): bool => true
 		);
-		$nonce  = $facade->nonce_action( 'inspect_candidate', 'plugin', 'example/example.php', 1, 'stable' );
+		$scope  = $facade->nonce_action( 'inspect_candidate', 'plugin', 'example/example.php', 1, 'stable' );
 
 		$details = array(
 			'digest_missing',
@@ -311,7 +310,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 
 		foreach ( $details as $detail ) {
 			$rejection->throwable = RepositoryReleaseRejected::for_reason( $detail );
-			$preflight            = $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '101', 'v2.0.0', 'stable', $nonce );
+			$preflight            = $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '101', 'v2.0.0', 'stable' );
 
 			self::assertNotNull( $preflight, $detail );
 			self::assertSame( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, $preflight->code(), $detail );
@@ -320,38 +319,34 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 
 		// Generic release_incompatible without a gate-specific code still fails closed to null.
 		$rejection->throwable = RepositoryReleaseRejected::for_reason( 'release_incompatible' );
-		self::assertNull( $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '102', 'v2.0.0', 'stable', $nonce ) );
+		self::assertNull( $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '102', 'v2.0.0', 'stable' ) );
 
 		// PHP-only and WordPress-only incompatibility stay distinct through both inspect_candidate() and ManagedReleaseBrowserOperations::inspect().
-		$operations = new \RAN\Admin\ReleaseManagement\ManagedReleaseBrowserOperations(
-			$facade,
-			$facade
-		);
+		$operations = new \RAN\Admin\ReleaseManagement\ManagedReleaseBrowserOperations( $facade );
 		foreach ( array( 'archive_php_requirement_incompatible', 'archive_wordpress_requirement_incompatible' ) as $compat_reason ) {
 			$rejection->throwable = RepositoryReleaseRejected::for_reason( $compat_reason );
 
-			$preflight = $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '104', 'v2.0.0', 'stable', $nonce );
+			$preflight = $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '104', 'v2.0.0', 'stable' );
 			self::assertNotNull( $preflight, $compat_reason );
 			self::assertSame( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, $preflight->code(), $compat_reason );
 			self::assertSame( $compat_reason, $preflight->reason_code(), $compat_reason );
 
-			$inspected = $operations->inspect( 'plugin', 'example/example.php', 1, '104', 'v2.0.0', 'stable', $nonce, $nonce );
+			$inspected = $operations->inspect( 'plugin', 'example/example.php', 1, '104', 'v2.0.0', 'stable', $scope );
 			self::assertFalse( $inspected['successful'], $compat_reason );
 			self::assertSame( 'unable_to_check', $inspected['code'], $compat_reason );
 			self::assertSame( array( 'rejection_reason' => $compat_reason ), $inspected['data'], $compat_reason );
 		}
 
 		// Non-rate-limit ProviderFailure reasons are preserved across managed list, inspect, and browser operations.
-		$list_nonce = $facade->nonce_action( 'list_candidates', 'plugin', 'example/example.php', 1, 'stable' );
 		foreach ( array( 'credential_expired', 'permission_denied', 'http_5xx' ) as $reason ) {
 			$rejection->throwable = new \RAN\RepositoryProvider\ProviderRequestFailed( new ProviderFailure( $reason ) );
 
-			$listed = $operations->list_candidates( 'plugin', 'example/example.php', 1, 'stable', $list_nonce );
+			$listed = $operations->list_candidates( 'plugin', 'example/example.php', 1, 'stable' );
 			self::assertSame( 'unable_to_check', $listed['code'], $reason );
 			self::assertSame( array( 'provider_failure' => $reason ), $listed['data'], $reason );
 			self::assertSame( $reason, $facade->lookup_provider_failure(), $reason );
 
-			$inspected = $operations->inspect( 'plugin', 'example/example.php', 1, '103', 'v2.0.0', 'stable', $nonce, $nonce );
+			$inspected = $operations->inspect( 'plugin', 'example/example.php', 1, '103', 'v2.0.0', 'stable', $scope );
 			self::assertSame( 'unable_to_check', $inspected['code'], $reason );
 			self::assertSame( array( 'provider_failure' => $reason ), $inspected['data'], $reason );
 			self::assertSame( $reason, $facade->lookup_provider_failure(), $reason );
@@ -369,12 +364,10 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 			$lock,
 			$providers,
 			static fn (): bool => true,
-			static fn ( string $nonce_value, string $action ): bool => hash_equals( $action, $nonce_value ),
 			metadata_eligible: static fn (): bool => true
 		);
-		$preflight_nonce      = $branch_facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 2, 'stable' );
 		$rejection->throwable = new \RAN\RepositoryProvider\ProviderRequestFailed( new ProviderFailure( 'credential_expired' ) );
-		$branch_preflight     = $branch_facade->preflight( 'plugin', 'example/example.php', 2, 'stable', $preflight_nonce );
+		$branch_preflight     = $branch_facade->preflight( 'plugin', 'example/example.php', 2, 'stable' );
 		self::assertNotNull( $branch_preflight );
 		self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $branch_preflight->code() );
 		self::assertSame( 'credential_expired', $branch_preflight->reason_code() );
@@ -384,7 +377,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 		$GLOBALS['ran_booster_cooldown_transients'] = array();
 		try {
 			$rejection->throwable = new \RAN\RepositoryProvider\ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 180 ) );
-			$rate_limited         = $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '103', 'v2.0.0', 'stable', $nonce );
+			$rate_limited         = $facade->inspect_candidate( 'plugin', 'example/example.php', 1, '103', 'v2.0.0', 'stable' );
 
 			self::assertNotNull( $rate_limited );
 			self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $rate_limited->code() );
@@ -409,7 +402,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 			) as $status_code => $expected_reason ) {
 				$rejection->throwable = new \RuntimeException( 'Upstream failed', $status_code );
 
-				$listed = $operations->list_candidates( 'plugin', 'example/example.php', 1, 'stable', $list_nonce );
+				$listed = $operations->list_candidates( 'plugin', 'example/example.php', 1, 'stable' );
 				self::assertSame( 'unable_to_check', $listed['code'], (string) $status_code );
 				self::assertSame( array( 'provider_failure' => $expected_reason ), $listed['data'], (string) $status_code );
 				self::assertSame( $expected_reason, $facade->lookup_provider_failure(), (string) $status_code );
@@ -417,7 +410,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 				self::assertNull( $facade->anonymous_rate_limit_provider(), (string) $status_code );
 				self::assertSame( array(), $GLOBALS['ran_booster_cooldown_transients'], (string) $status_code );
 
-				$inspected = $operations->inspect( 'plugin', 'example/example.php', 1, '103', 'v2.0.0', 'stable', $nonce, $nonce );
+				$inspected = $operations->inspect( 'plugin', 'example/example.php', 1, '103', 'v2.0.0', 'stable', $scope );
 				self::assertSame( 'unable_to_check', $inspected['code'], (string) $status_code );
 				self::assertSame( array( 'provider_failure' => $expected_reason ), $inspected['data'], (string) $status_code );
 				self::assertSame( $expected_reason, $facade->lookup_provider_failure(), (string) $status_code );
@@ -425,7 +418,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 				self::assertNull( $facade->anonymous_rate_limit_provider(), (string) $status_code );
 				self::assertSame( array(), $GLOBALS['ran_booster_cooldown_transients'], (string) $status_code );
 
-				$legacy_preflight = $branch_facade->preflight( 'plugin', 'example/example.php', 2, 'stable', $preflight_nonce );
+				$legacy_preflight = $branch_facade->preflight( 'plugin', 'example/example.php', 2, 'stable' );
 				self::assertNotNull( $legacy_preflight, (string) $status_code );
 				self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $legacy_preflight->code(), (string) $status_code );
 				self::assertSame( $expected_reason, $legacy_preflight->reason_code(), (string) $status_code );
@@ -437,7 +430,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 
 			// Plain legacy 429 RuntimeException classifies as rate_limited without inventing a cooldown timestamp.
 			$rejection->throwable = new \RuntimeException( 'Rate limited', 429 );
-			$listed_429           = $operations->list_candidates( 'plugin', 'example/example.php', 1, 'stable', $list_nonce );
+			$listed_429           = $operations->list_candidates( 'plugin', 'example/example.php', 1, 'stable' );
 			self::assertSame( 'unable_to_check', $listed_429['code'] );
 			self::assertSame( 'rate_limited', $listed_429['data']['provider_failure'] ?? null );
 			self::assertSame( 'rate_limited', $listed_429['data']['rejection_reason'] ?? null );
@@ -449,17 +442,17 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 
 			// Unrecognized plain RuntimeException (code 0) is never misclassified as a provider failure.
 			$rejection->throwable = new \RuntimeException( 'Unexpected internal error', 0 );
-			$listed_unrecognized  = $operations->list_candidates( 'plugin', 'example/example.php', 1, 'stable', $list_nonce );
+			$listed_unrecognized  = $operations->list_candidates( 'plugin', 'example/example.php', 1, 'stable' );
 			self::assertSame( 'unable_to_check', $listed_unrecognized['code'] );
 			self::assertSame( array(), $listed_unrecognized['data'] );
 			self::assertNull( $facade->lookup_provider_failure() );
 
-			$inspected_unrecognized = $operations->inspect( 'plugin', 'example/example.php', 1, '103', 'v2.0.0', 'stable', $nonce, $nonce );
+			$inspected_unrecognized = $operations->inspect( 'plugin', 'example/example.php', 1, '103', 'v2.0.0', 'stable', $scope );
 			self::assertSame( 'unable_to_check', $inspected_unrecognized['code'] );
 			self::assertSame( array(), $inspected_unrecognized['data'] );
 			self::assertNull( $facade->lookup_provider_failure() );
 
-			$preflight_unrecognized = $branch_facade->preflight( 'plugin', 'example/example.php', 2, 'stable', $preflight_nonce );
+			$preflight_unrecognized = $branch_facade->preflight( 'plugin', 'example/example.php', 2, 'stable' );
 			self::assertNotNull( $preflight_unrecognized );
 			self::assertSame( 'provider_unavailable', $preflight_unrecognized->reason_code() );
 			self::assertNull( $branch_facade->lookup_provider_failure() );
@@ -519,14 +512,12 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 			$lock,
 			$providers,
 			static fn (): bool => true,
-			static fn ( string $nonce_value, string $action ): bool => hash_equals( $action, $nonce_value ),
 			metadata_eligible: static fn (): bool => true,
 			public_lookup_profile: static fn (): string => 'public-profile'
 		);
-		$nonce  = $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 2, 'stable' );
 
 		// Attempt 1 fails with legacy HTTP 503, Attempt 2 fails with unclassified code-0 exception -> lookup_provider_failure() is cleared to null.
-		$preflight = $facade->preflight( 'plugin', 'example/example.php', 2, 'stable', $nonce );
+		$preflight = $facade->preflight( 'plugin', 'example/example.php', 2, 'stable' );
 		self::assertNotNull( $preflight );
 		self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $preflight->code() );
 		self::assertSame( 'provider_unavailable', $preflight->reason_code() );
@@ -538,7 +529,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 		// Attempt 1 fails with legacy HTTP 503, Attempt 2 succeeds -> READY with cleared lookup failure state.
 		$state->attempts              = array();
 		$state->succeed_second_lookup = true;
-		$recovered                    = $facade->preflight( 'plugin', 'example/example.php', 2, 'stable', $nonce );
+		$recovered                    = $facade->preflight( 'plugin', 'example/example.php', 2, 'stable' );
 		self::assertNotNull( $recovered );
 		self::assertTrue( $recovered->ready() );
 		self::assertNull( $facade->lookup_provider_failure() );

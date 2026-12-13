@@ -401,7 +401,7 @@ final class WebhookDisplayModel {
 		} catch ( \Throwable ) {
 			return null;
 		}
-		if ( null === $target || ! hash_equals( $repository_id, $target['repository_id'] ) ) {
+		if ( null === $target ) {
 			return null;
 		}
 
@@ -518,9 +518,6 @@ final class WebhookDisplayModel {
 			try {
 				$target = $this->readiness->target( $provider_code, $repository_id, true );
 			} catch ( \Throwable ) {
-				$target = null;
-			}
-			if ( null !== $target && ! hash_equals( $repository_id, $target['repository_id'] ) ) {
 				$target = null;
 			}
 		}
@@ -1286,14 +1283,8 @@ final class WebhookDisplayModel {
 
 		$repositories = array();
 		foreach ( $projection['repositories'] as $repository ) {
-			if ( ! is_array( $repository )
-				|| ( $repository['provider_code'] ?? null ) !== $provider_code
-				|| ! is_bool( $repository['eligible'] ?? null ) ) {
-				continue;
-			}
-			$id = $repository['repository_id'] ?? null;
-			if ( is_string( $id ) && '' !== trim( $id ) && strlen( $id ) <= 191 && 0 === preg_match( '/[\x00-\x1F\x7F]/', $id ) ) {
-				$repositories[ $id ] = array( 'eligible' => $repository['eligible'] );
+			if ( null !== $repository['repository_id'] ) {
+				$repositories[ $repository['repository_id'] ] = array( 'eligible' => $repository['eligible'] );
 			}
 		}
 

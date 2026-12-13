@@ -95,7 +95,6 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		$branch_store   = new SwitchFacadeInMemoryBranchEvidence();
 		$check_store    = new SwitchFacadeInMemoryCheckStore( $branch_store );
 		$facade         = $this->make_facade( $package, $provider, $check_store );
-		$nonce          = 'nonce-for-' . $facade->nonce_action( 'preflight', 'plugin', self::PLUGIN_ID, 3, 'stable' );
 
 		$capture_dir = sys_get_temp_dir() . '/ran-booster-switch-check-log-' . bin2hex( random_bytes( 6 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary debug capture directory.
@@ -104,7 +103,7 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		$capture->start();
 		BoosterLogger::configure_capture( $capture );
 		try {
-			$result = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable', $nonce );
+			$result = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 			$lines  = array_column( $capture->snapshot()['entries'], 'line' );
 		} finally {
 			BoosterLogger::configure_capture( null );
@@ -201,14 +200,13 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		);
 		// Pass check_without_offer: null so the default 60s check cooldown is active.
 		$facade = $this->make_facade( $package, $provider, new SwitchFacadeInMemoryCheckStore(), enable_cooldown: true );
-		$nonce  = 'nonce-for-' . $facade->nonce_action( 'preflight', 'plugin', self::PLUGIN_ID, 3, 'stable' );
 
-		$first = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable', $nonce );
+		$first = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertSame( 'ready', $first['code'] );
 		self::assertFalse( $first['cooldown_active'] );
 		self::assertSame( 1, $provider_calls );
 
-		$second = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable', $nonce );
+		$second = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertTrue( $second['successful'] );
 		self::assertSame( 'cooldown_active', $second['code'] );
 		self::assertTrue( $second['cooldown_active'] );
@@ -239,9 +237,8 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 			}
 		);
 		$facade   = $this->make_facade( $package, $provider );
-		$nonce    = 'nonce-for-' . $facade->nonce_action( 'preflight', 'plugin', self::PLUGIN_ID, 3, 'stable' );
 
-		$result = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable', $nonce );
+		$result = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertTrue( $result['successful'] );
 		self::assertSame( 'checked', $result['code'] );
 		self::assertSame( $expected_code, $result['failure_code'] );
@@ -271,9 +268,8 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 			}
 		);
 		$facade   = $this->make_facade( $package, $provider );
-		$nonce    = 'nonce-for-' . $facade->nonce_action( 'preflight', 'plugin', self::PLUGIN_ID, 3, 'stable' );
 
-		$result = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable', $nonce );
+		$result = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertSame( 'ready', $result['code'] );
 		self::assertSame( 'v2.0.0', $result['release_tag'] );
 		self::assertSame( '2.0.0', $result['release_version'] );
@@ -297,8 +293,7 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 			}
 		);
 		$facade         = $this->make_facade( $package, $provider, attempts: $attempts );
-		$nonce          = 'nonce-for-' . $facade->nonce_action( 'preflight', 'plugin', self::PLUGIN_ID, 3, 'stable' );
-		$busy           = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable', $nonce );
+		$busy           = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertSame( 'checked', $busy['code'] );
 		self::assertSame( 'preflight_unavailable', $busy['failure_code'] );
 		self::assertSame( 'operation_in_progress', $busy['failure_reason'] );
@@ -311,7 +306,7 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 			}
 		);
 		$rejected_facade   = $this->make_facade( $package, $rejected_provider );
-		$rejected          = $rejected_facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable', $nonce );
+		$rejected          = $rejected_facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertSame( 'checked', $rejected['code'] );
 		self::assertSame( 'package_update_uri_missing', $rejected['failure_reason'] );
 		self::assertSame( array( 'package_update_uri_missing' ), $rejected['failure_reasons'] );
@@ -320,7 +315,7 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		$mismatch_provider = new SwitchFacadeReleaseProvider(
 			inspect: static fn (): RepositoryReleaseInspection => new RepositoryReleaseInspection( 'different-id', 'v2.0.0', '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v1:' . str_repeat( 'b', 64 ) )
 		);
-		$mismatch          = $this->make_facade( $package, $mismatch_provider )->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable', $nonce );
+		$mismatch          = $this->make_facade( $package, $mismatch_provider )->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertSame( 'checked', $mismatch['code'] );
 		self::assertSame( 'release_identity_mismatch', $mismatch['failure_reason'] );
 
@@ -328,14 +323,14 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		$layout_provider = new SwitchFacadeReleaseProvider(
 			inspect: static fn (): RepositoryReleaseInspection => new RepositoryReleaseInspection( 'rel-2', 'v2.0.0', '2.0.0', str_repeat( 'a', 40 ), 'other-folder', 'other.php', 'v1:' . str_repeat( 'b', 64 ) )
 		);
-		$layout          = $this->make_facade( $package, $layout_provider )->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable', $nonce );
+		$layout          = $this->make_facade( $package, $layout_provider )->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertSame( 'checked', $layout['code'] );
 		self::assertSame( 'release_identity_mismatch', $layout['failure_reason'] );
 		self::assertSame( 'other-folder/other.php', $layout['failure_detail'] );
 
 		// 5. Uncomparable installed version fails closed via ReleaseVersion::relationship().
 		$uncomparable_pkg = new SwitchFacadeTestPackage( version: '' );
-		$uncomparable     = $this->make_facade( $uncomparable_pkg, new SwitchFacadeReleaseProvider() )->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable', $nonce );
+		$uncomparable     = $this->make_facade( $uncomparable_pkg, new SwitchFacadeReleaseProvider() )->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertSame( 'checked', $uncomparable['code'] );
 		self::assertSame( 'preflight_unavailable', $uncomparable['failure_code'] );
 		self::assertSame( 'unable_to_check', $uncomparable['failure_reason'] );
@@ -345,9 +340,8 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		$package  = new SwitchFacadeTestPackage();
 		$provider = new SwitchFacadeReleaseProvider( release_url: '' );
 		$facade   = $this->make_facade( $package, $provider );
-		$nonce    = 'nonce-for-' . $facade->nonce_action( 'preflight', 'plugin', self::PLUGIN_ID, 3, 'stable' );
 
-		$result = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable', $nonce );
+		$result = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertSame( 'checked', $result['code'] );
 		self::assertSame( 'preflight_unavailable', $result['failure_code'] );
 		self::assertSame( 'unable_to_check', $result['failure_reason'] );
@@ -359,9 +353,8 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		// Case 1: Provider registered without release capabilities (UnsupportedProviderCapability).
 		$partial_provider = new SwitchFacadeNonReleaseProvider();
 		$partial_facade   = $this->make_facade( $package, $partial_provider );
-		$nonce            = 'nonce-for-' . $partial_facade->nonce_action( 'preflight', 'plugin', self::PLUGIN_ID, 3, 'stable' );
 
-		$partial = $partial_facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable', $nonce );
+		$partial = $partial_facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertTrue( $partial['successful'] );
 		self::assertSame( 'checked', $partial['code'] );
 		self::assertSame( 'provider_unavailable', $partial['failure_code'] );
@@ -388,7 +381,7 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 
 		// Case 2: Unregistered provider (UnknownProvider).
 		$unknown_facade = $this->make_facade( $package, null );
-		$unknown        = $unknown_facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable', $nonce );
+		$unknown        = $unknown_facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertTrue( $unknown['successful'] );
 		self::assertSame( 'checked', $unknown['code'] );
 		self::assertSame( 'provider_unavailable', $unknown['failure_code'] );
@@ -402,10 +395,9 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		$branch_store = new SwitchFacadeInMemoryBranchEvidence();
 		$check_store  = new SwitchFacadeInMemoryCheckStore( $branch_store );
 		$facade       = $this->make_facade( $package, new SwitchFacadeReleaseProvider(), $check_store );
-		$nonce        = 'nonce-for-' . $facade->nonce_action( 'preflight', 'plugin', self::PLUGIN_ID, 3, 'stable' );
 
 		// 1. Source revision changes while check is in flight -> save refused.
-		$first = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable', $nonce );
+		$first = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertSame( 'ready', $first['code'] );
 		$first_context = $first['check_context'] ?? null;
 		self::assertIsArray( $first_context );
@@ -420,8 +412,7 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		self::assertNull( $facade->read_switch_readiness_check( 'plugin', self::PLUGIN_ID ) );
 
 		// 2. Credential replacement bumps generation while check is in flight -> save refused, never stamps new generation.
-		$nonce_rev4 = 'nonce-for-' . $facade->nonce_action( 'preflight', 'plugin', self::PLUGIN_ID, 4, 'stable' );
-		$in_flight  = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 4, 'stable', $nonce_rev4 );
+		$in_flight = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 4, 'stable' );
 		self::assertSame( 'ready', $in_flight['code'] );
 		$in_flight_context = $in_flight['check_context'] ?? null;
 		self::assertIsArray( $in_flight_context );
@@ -438,7 +429,7 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		self::assertSame( array(), $check_store->records, 'Stale in-flight check must not write to the option store.' );
 
 		// 3. Positive control: matching revision and unchanged generation persists cleanly.
-		$fresh = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 4, 'stable', $nonce_rev4 );
+		$fresh = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 4, 'stable' );
 		self::assertSame( 'ready', $fresh['code'] );
 		$fresh_context = $fresh['check_context'] ?? null;
 		self::assertIsArray( $fresh_context );
@@ -468,13 +459,11 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		$facade->save_switch_readiness_check( 'plugin', self::PLUGIN_ID, self::sample_record( 'stable', 'v2.0.0', '2.0.0', 8 ) );
 		self::assertNotNull( $facade->read_switch_readiness_check( 'plugin', self::PLUGIN_ID ) );
 
-		$enable_nonce = 'nonce-for-' . $facade->nonce_action( 'enable', 'plugin', self::PLUGIN_ID, 3 );
-		$enabled      = $facade->enable(
+		$enabled = $facade->enable(
 			'plugin',
 			self::PLUGIN_ID,
 			3,
 			'stable',
-			$enable_nonce,
 			confirmed_release: array(
 				'identity'          => 'rel-2',
 				'tag'               => 'v2.0.0',
@@ -515,9 +504,8 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 			}
 		);
 		$facade         = $this->make_facade( $package, $provider, metadata_eligible: false );
-		$nonce          = 'nonce-for-' . $facade->nonce_action( 'preflight', 'plugin', self::PLUGIN_ID, 3, 'stable' );
 
-		$result = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable', $nonce );
+		$result = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertTrue( $result['successful'] );
 		self::assertSame( 'checked', $result['code'] );
 		self::assertTrue( $result['checked'] );
@@ -557,7 +545,6 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 			$lock,
 			$providers,
 			can_manage: static fn (): bool => true,
-			verify_nonce: static fn ( string $nonce, string $action ): bool => hash_equals( 'nonce-for-' . $action, $nonce ),
 			metadata_eligible: static fn (): bool => $metadata_eligible,
 			public_lookup_profile: $public_lookup_profile,
 			source_guard: $guard,

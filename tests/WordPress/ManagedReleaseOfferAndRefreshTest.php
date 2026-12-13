@@ -545,7 +545,6 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 			$lock,
 			$this->release_metadata_registry(),
 			static fn (): bool => true,
-			static fn (): bool => true,
 			static function ( string $type, string $identifier ) use ( &$refreshes, $answer ): mixed {
 				$refreshes[] = array( $type, $identifier );
 				return $answer->value;
@@ -561,7 +560,7 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		self::assertSame( 'stable', $status->channel() );
 		self::assertTrue( $status->update_available() );
 		// This fixture's updater emits no observation, so even its success report is not a completed check.
-		self::assertSame( 'refresh_unchecked', $facade->refresh( 'theme', 'example-theme', 1, 'nonce' )->code() );
+		self::assertSame( 'refresh_unchecked', $facade->refresh( 'theme', 'example-theme', 1 )->code() );
 		self::assertSame( array( array( 'theme', 'example-theme' ) ), $refreshes );
 		$target = $registrar->target( 'theme', 'example-theme' );
 		self::assertInstanceOf( RuntimeUpdaterFacade::class, $target );
@@ -570,10 +569,10 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		// An updater that does not answer, or answers without a report, fails with no type-wide fallback.
 		foreach ( array( null, 'yes', array( 'status' => 'succeeded' ), array( 'reason' => 'update_available' ) ) as $unanswered ) {
 			$answer->value = $unanswered;
-			self::assertSame( 'refresh_failed', $facade->refresh( 'theme', 'example-theme', 1, 'nonce' )->code() );
+			self::assertSame( 'refresh_failed', $facade->refresh( 'theme', 'example-theme', 1 )->code() );
 		}
 		self::assertCount( 5, $refreshes );
-		self::assertFalse( $facade->refresh( 'theme', 'example-theme', 2, 'nonce' )->successful() );
+		self::assertFalse( $facade->refresh( 'theme', 'example-theme', 2 )->successful() );
 		self::assertCount( 5, $refreshes );
 		self::assertSame( 0, $target->refreshes() );
 		self::assertSame( 0, $lock->acquires );
@@ -662,7 +661,6 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 			new RuntimeUpdaterLock(),
 			$this->release_metadata_registry(),
 			static fn (): bool => true,
-			static fn (): bool => true,
 			static function () use ( $registrar, $status, $reason, $rate_limited ): array {
 				$check_id = str_repeat( 'c', 32 );
 				$registrar->activity_check_started(
@@ -698,7 +696,7 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 			static fn (): bool => true
 		);
 
-		$result = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' );
+		$result = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( $code, $result->code() );
@@ -721,7 +719,6 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 			$registrar,
 			new RuntimeUpdaterLock(),
 			$this->release_metadata_registry(),
-			static fn (): bool => true,
 			static fn (): bool => true,
 			static function () use ( $registrar, $updater ): array {
 				if ( null === $updater->observed ) {
@@ -760,13 +757,13 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 			static fn (): bool => true
 		);
 
-		self::assertSame( 'refresh_skipped_disabled', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' )->code() );
+		self::assertSame( 'refresh_skipped_disabled', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 )->code() );
 
 		// A success the updater observed completes the check.
 		foreach ( array( 'update_available', 'no_newer_candidate', 'no_candidates' ) as $success ) {
 			$updater->observed = array( 'succeeded', $success );
 			$updater->report   = self::scoped_report( 'succeeded', $success );
-			self::assertSame( 'release_refreshed', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' )->code(), $success );
+			self::assertSame( 'release_refreshed', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 )->code(), $success );
 		}
 
 		// An unobserved, mismatched or unknown success never reads as a completed check, and the previous outcome is not reused.
@@ -777,20 +774,20 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		) as $case => [ $observed, $reported ] ) {
 			$updater->observed = $observed;
 			$updater->report   = self::scoped_report( 'succeeded', $reported );
-			$unchecked         = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' );
+			$unchecked         = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );
 			self::assertSame( array( 'refresh_unchecked', 'check_not_observed' ), array( $unchecked->code(), $unchecked->check_reason() ), $case );
 		}
 		$updater->observed = null;
 
 		// A busy runtime emits no observation; its report is the answer.
 		$updater->report = self::scoped_report( 'failed', 'runtime_busy' );
-		$busy            = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' );
+		$busy            = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );
 		self::assertSame( array( 'refresh_check_failed', 'runtime_busy' ), array( $busy->code(), $busy->check_reason() ) );
 
 		// A runtime displaced after observing a success reports the loss, which wins.
 		$updater->observed = array( 'succeeded', 'no_newer_candidate' );
 		$updater->report   = self::scoped_report( 'failed', 'runtime_liveness_lost' );
-		$lost              = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' );
+		$lost              = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );
 		self::assertSame( array( 'refresh_check_failed', 'runtime_liveness_lost' ), array( $lost->code(), $lost->check_reason() ) );
 	}
 
@@ -863,7 +860,6 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 			new RuntimeUpdaterLock(),
 			$this->release_metadata_registry(),
 			static fn (): bool => true,
-			static fn (): bool => true,
 			static function () use ( &$native, $registrar, $identity ): array {
 				++$native;
 				// The scoped refresh emits its own observation, as a native check does.
@@ -910,7 +906,7 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 			}
 		);
 
-		$result = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' );
+		$result = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );
 
 		self::assertSame( $code, $result->code() );
 		self::assertSame( $check_reason, $result->check_reason() );
@@ -971,7 +967,7 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		$plugins                                = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
 		$store  = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
-		$facade = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $registrar, new RuntimeUpdaterLock(), $this->release_metadata_registry(), static fn (): bool => true, static fn (): bool => true, self::observed_refresh( $registrar ), null, static fn (): bool => true );
+		$facade = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $registrar, new RuntimeUpdaterLock(), $this->release_metadata_registry(), static fn (): bool => true, self::observed_refresh( $registrar ), null, static fn (): bool => true );
 		$state  = &$GLOBALS['ran_booster_read_only_check'];
 
 		// An updater that does not answer, or answers with something that is not a report, is not
@@ -987,7 +983,7 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		);
 		foreach ( $unanswered as $answer ) {
 			$state['answer'] = $answer;
-			self::assertSame( 'release_refreshed', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' )->code() );
+			self::assertSame( 'release_refreshed', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 )->code() );
 		}
 		self::assertCount( 4, $state['calls'] );
 		self::assertSame( array(), $state['transients'] );
@@ -1009,8 +1005,8 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 				)
 			);
 
-			$failed = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' );
-			$retry  = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' );
+			$failed = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );
+			$retry  = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );
 			self::assertSame( $code, $failed->code() );
 			self::assertSame( $code, $retry->code() );
 		}
@@ -1063,8 +1059,8 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 				);
 			};
 
-			$first  = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' );
-			$second = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' );
+			$first  = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );
+			$second = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );
 
 			self::assertSame( $code, $first->code() );
 			self::assertCount( 13 + ( 2 * $index ), $state['calls'], 'The second click inside the minute never reaches the updater.' );
@@ -1074,8 +1070,8 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 			self::assertSame( 'cooldown_active', $second->check_reason() );
 
 			// A non-skipped settings save bypasses the standalone cooldown to verify its saved inputs, then keeps the standalone cooldown active.
-			$after_save  = $facade->refresh_after_save( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' );
-			$third_click = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' );
+			$after_save  = $facade->refresh_after_save( 'plugin', self::NATIVE_PLUGIN, 1 );
+			$third_click = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );
 
 			self::assertSame( $code, $after_save->code() );
 			self::assertCount( 14 + ( 2 * $index ), $state['calls'], 'A post-save refresh must bypass the updates-off cooldown and reach the updater.' );
@@ -1098,14 +1094,14 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		$plugins                                = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
 		$store  = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
-		$facade = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $registrar, new RuntimeUpdaterLock(), $this->release_metadata_registry(), static fn (): bool => true, static fn (): bool => true, metadata_eligible: static fn (): bool => true );
+		$facade = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $registrar, new RuntimeUpdaterLock(), $this->release_metadata_registry(), static fn (): bool => true, metadata_eligible: static fn (): bool => true );
 
-		self::assertSame( 'release_refreshed', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' )->code() );
+		self::assertSame( 'release_refreshed', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 )->code() );
 		self::assertSame( array( array( 'ran_wp_release_updater_refresh_target_v1', null, 'plugin', self::NATIVE_PLUGIN ) ), $GLOBALS['ran_booster_read_only_check']['calls'] );
 
 		// An older or absent updater leaves the filter unanswered: a failure, never a whole-type check.
 		$GLOBALS['ran_booster_read_only_check']['answer'] = null;
-		self::assertSame( 'refresh_failed', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' )->code() );
+		self::assertSame( 'refresh_failed', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 )->code() );
 		self::assertCount( 2, $GLOBALS['ran_booster_read_only_check']['calls'] );
 	}
 
@@ -1116,7 +1112,7 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
 		$store   = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
 		$answer  = new \stdClass();
-		$facade  = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $registrar, new RuntimeUpdaterLock(), $this->release_metadata_registry(), static fn (): bool => true, static fn (): bool => true, static fn (): mixed => $answer->value, null, static fn (): bool => true );
+		$facade  = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $registrar, new RuntimeUpdaterLock(), $this->release_metadata_registry(), static fn (): bool => true, static fn (): mixed => $answer->value, null, static fn (): bool => true );
 		$reports = array(
 			'empty reason'        => array_replace( self::scoped_report( 'failed' ), array( 'reason' => '' ) ),
 			'empty success'       => array_replace( self::scoped_report(), array( 'reason' => '' ) ),
@@ -1135,7 +1131,7 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		try {
 			foreach ( $reports as $case => $report ) {
 				$answer->value = $report;
-				self::assertSame( 'refresh_failed', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' )->code(), $case );
+				self::assertSame( 'refresh_failed', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 )->code(), $case );
 			}
 			$entries = array_column( $capture->snapshot()['entries'], 'line' );
 		} finally {
@@ -1165,7 +1161,6 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 			new RuntimeUpdaterLock(),
 			$this->release_metadata_registry(),
 			static fn (): bool => true,
-			static fn (): bool => true,
 			// The scoped refresh claims the same success but emits no observation of its own.
 			static fn (): array => self::scoped_report( 'succeeded', 'no_newer_candidate' ),
 			null,
@@ -1174,7 +1169,7 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 			check_without_offer: static fn (): array => array_replace( ( self::observed_refresh( $registrar ) )(), array( 'offered' => true ) )
 		);
 
-		$result = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1, 'nonce' );
+		$result = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );
 
 		self::assertSame( array( 'refresh_unchecked', 'check_not_observed' ), array( $result->code(), $result->check_reason() ) );
 	}

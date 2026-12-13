@@ -2008,60 +2008,49 @@ pair survives, Core shows its own link to Extensions in place of the add-on
 tiles.
 
 Core's release-management controls obtain each mutation's purpose-specific
-nonce action from the internal `ReleaseTrackingFacade`. The action is bound to
-the operation, package type, exact identifier and current source revision. The
-controls create the WordPress nonce, render it only in the matching form and
-verify the protected `admin_post_*` request before passing the same nonce to the
-coordinator. Core independently derives the action again and rechecks the
-administrator capability and nonce before it considers package identity,
-eligibility or a source transition. Obtaining an action string or rendering a
-nonce authorizes nothing.
+nonce action from the internal `NativeReleaseTrackingFacade`. The action is
+bound to the operation, package type, exact identifier, adoption identity and
+current source revision. The controls create the WordPress nonce, render it only
+in the matching form and verify the protected `admin_post_*` or AJAX request
+once at the HTTP boundary before invoking the internal service. The internal
+service still rechecks the administrator capability, runtime support, package
+identity, eligibility and source revision before performing any read or source
+transition. Obtaining an action string or rendering a nonce authorizes nothing.
 
 Release tracking uses explicit channels:
 
 ```php
-$preflight_nonce = wp_create_nonce(
-	$release_tracking->nonce_action(
-		'preflight',
-		$type,
-		$identifier,
-		$expected_source_revision,
-		$channel
-	)
-);
 $preflight = $release_tracking->preflight(
 	$type,
 	$identifier,
 	$expected_source_revision,
-	$channel,
-	$preflight_nonce
+	$channel
 );
 $release_tracking->enable(
 	$type,
 	$identifier,
 	$expected_source_revision,
-	$channel,
-	$nonce
+	$channel
 );
 $release_tracking->change_channel(
 	$type,
 	$identifier,
 	$expected_source_revision,
-	$channel,
-	$nonce
+	$channel
 );
 ```
 
-`preflight()` is the read-only counterpart to enablement's exact verifier. It
-requires the current administrator capability and a nonce bound to the package
-type, identifier, source revision and channel. It accepts only an eligible
-branch-managed plugin or theme at that exact revision, performs no source
-transition, cache invalidation or package mutation, and returns `null` when
-authorization or binding cannot be proved. A non-null bounded result reports
-the existing verifier outcome; it does not authorize later enablement.
+`preflight()` is the read-only counterpart to enablement's exact verifier. The
+HTTP boundary verifies the nonce derived from `nonce_action()` for the package
+type, identifier, adoption identity, source revision and channel, and the
+internal service rechecks the current administrator capability. It accepts only
+an eligible branch-managed plugin or theme at that exact revision, performs no
+source transition, cache invalidation or package mutation, and returns `null`
+when authorization or binding cannot be proved. A non-null bounded result
+reports the existing verifier outcome; it does not authorize later enablement.
 
-The internal typed contract is
-[`ReleaseTrackingFacade`](../RAN/AddOn/ReleaseTracking/ReleaseTrackingFacade.php),
+The internal Core-owned service is
+[`NativeReleaseTrackingFacade`](../RAN/AddOn/ReleaseTracking/NativeReleaseTrackingFacade.php),
 whose `preflight()` return type is `?ReleaseTrackingPreflight`, together with
 the immutable
 [`ReleaseTrackingPreflight`](../RAN/AddOn/ReleaseTracking/ReleaseTrackingPreflight.php)
@@ -2090,24 +2079,23 @@ one registered provider aggregate supplies the complete release capability set
 required by the operation. It does not publish a prospective-release marker or
 deliver the internal facade to another plugin.
 
-The internal `ProspectiveReleaseFacade` does not carry a separate provider-expectation
+The internal `NativeProspectiveReleaseFacade` does not carry a separate provider-expectation
 argument: inspection returns no `provider_expectation`, the install nonce binds none,
 and installation does not refuse with `provider_selection_changed`.
 
-The facade accepts exactly:
+The internal service accepts:
 
 ```php
 $provider_codes = $prospective->supported_provider_codes( $type );
-$prospective->list_candidates( $type, $repository, $channel, $nonce );
-$prospective->inspect( $type, $repository, $release_id, $tag, $channel, $nonce );
+$prospective->list_candidates( $type, $repository, $channel );
+$prospective->inspect( $type, $repository, $release_id, $tag, $channel );
 $prospective->install(
 	$type,
 	$repository,
 	$release_id,
 	$tag,
 	$expected_fingerprint,
-	$channel,
-	$nonce
+	$channel
 );
 ```
 
@@ -2145,8 +2133,11 @@ registration. `stable` accepts stable releases only. `prerelease` accepts
 prereleases and a later stable promotion. Stable remains the default for
 existing saved configuration.
 
-All three operations recheck `manage_options`, the applicable WordPress install
-capability and the operation/type nonce derived from `nonce_action()`.
+The HTTP controller verifies the operation/type nonce derived from
+`nonce_action()` once at the HTTP boundary; all three internal service
+operations still recheck `manage_options`, the applicable WordPress install
+capability, runtime support and secret authority (`CredentialAuthority::held()`
+when credentials are used).
 Candidate listing returns at most eight display-safe summaries without
 downloading a ZIP. Inspection downloads, validates and discards the exact ZIP,
 then returns bounded metadata and an opaque `v2:` continuity fingerprint.

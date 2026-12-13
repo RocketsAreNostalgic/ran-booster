@@ -740,7 +740,6 @@ final class ManagedReleaseRuntimeTest extends ManagedReleaseRuntimeTestCase {
 			new RuntimeUpdaterLock(),
 			$this->release_metadata_registry(),
 			static fn (): bool => true,
-			static fn (): bool => true
 		);
 
 		$offer = $facade->status( 'theme', 'example-theme' );
@@ -802,10 +801,9 @@ final class ManagedReleaseRuntimeTest extends ManagedReleaseRuntimeTestCase {
 			new RuntimeUpdaterLock(),
 			$this->release_metadata_registry(),
 			static fn (): bool => true,
-			static fn (): bool => true
 		);
 
-		$result = $facade->refresh( 'theme', 'example-theme', 1, 'nonce' );
+		$result = $facade->refresh( 'theme', 'example-theme', 1 );
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'release_configuration_invalid', $result->code() );
@@ -834,10 +832,9 @@ final class ManagedReleaseRuntimeTest extends ManagedReleaseRuntimeTestCase {
 			new RuntimeUpdaterLock(),
 			$this->release_metadata_registry(),
 			static fn (): bool => true,
-			static fn (): bool => true
 		);
 
-		$result = $facade->refresh( 'theme', 'example-theme', 1, 'nonce' );
+		$result = $facade->refresh( 'theme', 'example-theme', 1 );
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'source_changed', $result->code() );
@@ -967,7 +964,6 @@ final class ManagedReleaseRuntimeTest extends ManagedReleaseRuntimeTestCase {
 			new RuntimeUpdaterLock(),
 			$this->release_metadata_registry(),
 			static fn (): bool => true,
-			static fn (): bool => true,
 			metadata_eligible: static fn (): bool => true
 		);
 
@@ -1016,7 +1012,6 @@ final class ManagedReleaseRuntimeTest extends ManagedReleaseRuntimeTestCase {
 			$registrar,
 			new RuntimeUpdaterLock(),
 			$this->release_metadata_registry(),
-			static fn (): bool => true,
 			static fn (): bool => true,
 			metadata_eligible: static fn (): bool => true
 		);

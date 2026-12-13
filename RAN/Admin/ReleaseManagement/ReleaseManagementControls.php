@@ -10,24 +10,29 @@ declare(strict_types=1);
 namespace RAN\Admin\ReleaseManagement;
 
 use RAN\WordPress\SwitchToReleasesCheckStore;
+use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
-use RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade;
+use RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
-use RAN\AddOn\ReleaseTracking\ReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingReadService;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
+use RAN\Admin\PackageDisplayProjection;
 use RAN\Secrets\CredentialAuthority;
 use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\PackageConnectionEligibility;
 use RAN\PackageRepositoryRequestResolver;
 use RAN\Admin\ProviderTabLinks;
+use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\PackageMutationGuard;
 use RAN\Deployment\PackageSourceGate;
 use RAN\PackageSource;
+use RAN\RepositoryProvider\Admin\MetadataRules;
 use RAN\RepositoryProvider\ProviderFailure;
+use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
+use Throwable;
 
 /**
  * @internal Fixed Core placement for repository release capabilities.
@@ -49,7 +54,8 @@ final class ReleaseManagementControls {
 	private const string OTHER_PROVIDER_QUERY_KEY = 'ran_booster_release_other_provider';
 	private const string OTHER_REPO_QUERY_KEY     = 'ran_booster_release_other_repository';
 
-	private readonly ProspectiveReleaseOperations $prospective_operations;
+	/** @var \Closure(string, array<string, mixed>, string): ProspectiveReleaseResult */
+	private readonly \Closure $read_candidates;
 	private readonly ReleaseTrackingOperations $tracking;
 	private readonly ManagedReleaseBrowserOperations $managed_browser;
 	private readonly ReleaseManagementDisplay $display;
@@ -71,71 +77,33 @@ final class ReleaseManagementControls {
 	private ?array $request_repository_state = null;
 
 	/**
-	 * @param (callable(): bool)|null $updates_forced_off
-	 * @param (callable(string,string,int,string,string,string,string,?array{identity:string,tag:string,version:string,installed_version?:string,confirmation?:array{artifact_identity:string,artifact_sha256:string,installed_version:string}}):\RAN\AddOn\ReleaseTracking\ReleaseTrackingResult)|null $confirmed_enable
+	 * @param callable(string, array<string, mixed>, string): ProspectiveReleaseResult                                          $read_candidates
+	 * @param (callable(): bool)|null                                                                                           $updates_forced_off
 	 * @param (callable(string,string):(array{id:int,status:string,reason:string,checked_at:int,rejections?:list<string>}|false|null))|null $last_check The stored release check reader.
-	 * @param (callable(string,string,int,string,?array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}):\RAN\AddOn\ReleaseTracking\ReleaseTrackingResult)|null $confirmed_return
-	 * @param (callable(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,branch_version?:string,installed_version?:string,relationship?:'newer'|'same'|'older',rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null $return_preview
-	 * @param (callable(string,string):bool)|null $return_provider_available
-	 * @param (callable(string,string):bool)|null $has_unresolved_attempt
-	 * @param (callable(string,string,int,string,string):array{successful:bool,code:string,branch?:string,commit?:string,short_commit?:string,is_default?:bool,rate_limit?:array{provider:string,retry_at:int|null},rate_limited_provider?:string})|null $return_branch_lookup
-	 * @param (callable(string,string):?StoredSwitchCheckRecord)|null $switch_check_reader
-	 * @param (callable(string,string,array<string,mixed>,?int,?array{target:string,profile:string}):void)|null $switch_check_writer
-	 * @param (callable(string,string,int,string,string):array<string,mixed>)|null $switch_readiness_checker
-	 * @param (callable(string,string,int,string):string)|null $set_manual_policy
-	 * @param (callable(string):bool)|null $return_branch_lister_available
-	 * @param (callable(string,string,int):array{success:bool,status:int,data:array<string,mixed>})|null $return_branch_list
-	 * @param (callable(string,string):?array{provider:string,credential_id:?string})|null $package_credential_context
+	 * @param (callable(string):bool)|null                                                                                      $return_branch_lister_available
+	 * @param (callable(string,string,int):array{success:bool,status:int,data:array<string,mixed>})|null                        $return_branch_list
+	 * @param (callable(string,string):?array{provider:string,credential_id:?string})|null                                      $package_credential_context
 	 */
 	public function __construct(
-		ReleaseTrackingFacade $releases,
-		ProspectiveReleaseFacade $prospective,
+		private readonly NativeReleaseTrackingFacade $releases,
+		private readonly NativeProspectiveReleaseFacade $prospective,
 		callable $read_candidates,
-		ManagedReleaseBrowser $managed_browser,
 		?RepositorySourceGuard $source_guard = null,
 		private readonly ?ProviderTabLinks $links = null,
 		?callable $updates_forced_off = null,
-		?callable $confirmed_enable = null,
 		?callable $last_check = null,
-		?callable $confirmed_return = null,
-		?callable $return_preview = null,
-		?callable $return_provider_available = null,
-		?callable $has_unresolved_attempt = null,
-		?callable $return_branch_lookup = null,
-		?callable $switch_check_reader = null,
-		?callable $switch_check_writer = null,
-		?callable $switch_readiness_checker = null,
-		?callable $set_manual_policy = null,
 		?callable $return_branch_lister_available = null,
 		?callable $return_branch_list = null,
 		?callable $package_credential_context = null
 	) {
-		$this->display  = new ReleaseManagementDisplay();
-		$this->tracking = new ReleaseTrackingOperations(
-			$releases,
-			$confirmed_enable,
-			$last_check,
-			$confirmed_return,
-			$return_preview ?? ( $managed_browser instanceof NativeReleaseTrackingFacade ? $managed_browser->preview_return_to_branch( ... ) : null ),
-			$return_provider_available,
-			$has_unresolved_attempt,
-			$return_branch_lookup ?? ( $managed_browser instanceof NativeReleaseTrackingFacade ? $managed_browser->lookup_return_branch( ... ) : null ),
-			$switch_check_reader,
-			$switch_check_writer,
-			$switch_readiness_checker
-		);
-
-		$this->managed_browser = new ManagedReleaseBrowserOperations(
-			$managed_browser,
-			$releases,
-			$set_manual_policy ?? ( $releases instanceof NativeReleaseTrackingFacade ? $releases->set_deployment_policy_manual( ... ) : null )
-		);
-
-		$this->prospective_operations = new ProspectiveReleaseOperations( $prospective, $read_candidates );
-
+		$this->read_candidates    = \Closure::fromCallable( $read_candidates );
+		$this->display            = new ReleaseManagementDisplay();
+		$this->tracking           = new ReleaseTrackingOperations( $releases, $last_check );
+		$this->managed_browser    = new ManagedReleaseBrowserOperations( $releases );
 		$this->source_guard       = $source_guard ?? new RepositorySourceGuard();
 		$this->updates_forced_off = null === $updates_forced_off ? static fn (): bool => PackageMutationGuard::file_mods_disabled() : \Closure::fromCallable( $updates_forced_off );
 		$this->switch_workflow    = new ReleaseSwitchWorkflowController(
+			$releases,
 			$this->tracking,
 			$this->managed_browser,
 			$this->display,
@@ -204,7 +172,6 @@ final class ReleaseManagementControls {
 		add_filter( 'ran_booster_admin_package_source_choices', array( $this, 'filter_source_choices' ), 10, 5 );
 		add_filter( 'ran_booster_admin_package_advanced_source_summary', array( $this, 'filter_advanced_source_summary' ), 10, 5 );
 		add_filter( 'ran_booster_admin_package_advanced_source_summary_projection', array( $this, 'filter_advanced_source_summary_projection' ), 10, 5 );
-		add_filter( 'ran_booster_admin_package_save_release_check', array( $this, 'filter_post_save_release_check' ), 10, 4 );
 		add_filter( 'ran_booster_documentation_sections_before_about', array( $this, 'filter_documentation_sections' ), 10, 3 );
 		add_action( 'ran_booster_admin_package_advanced_source_sections', array( $this, 'render_advanced_source_section' ), 10, 5 );
 		add_action( 'ran_booster_admin_update_source_actions', array( $this, 'render_update_source_actions' ), 10, 5 );
@@ -298,10 +265,9 @@ final class ReleaseManagementControls {
 				'client_hydratable' => 'create' === $mode,
 			)
 		);
-		if ( 'edit' === $mode && null !== $package ) {
+		if ( 'edit' === $mode && $package instanceof PackageDisplayProjection ) {
 			$status                    = $this->package_status( $package );
-			$release_source_is_current = is_callable( array( $package, 'source' ) )
-				&& 'release_asset' === $package->source();
+			$release_source_is_current = 'release_asset' === $package->source();
 			if ( ! $release_source_is_current
 				&& ReleaseTrackingEligibility::SUBDIRECTORY_NOT_SUPPORTED === $status?->eligibility()->code() ) {
 				$choices['release_asset']['description'] = __( 'Published releases require this plugin or theme to be at the repository root. This package uses a repository subdirectory, so continue using Branch deployments.', 'ran-booster' );
@@ -328,11 +294,11 @@ final class ReleaseManagementControls {
 			$updates_forced_off     = $this->switch_workflow->updates_forced_off_for_display();
 			$nonce_actions          = null === $status ? array() : array(
 				'list_candidates'   => ReleaseSwitchWorkflowController::request_boundary(
-					fn (): string => $this->tracking->nonce_action( 'list_candidates', $status->type(), $status->identifier(), $status->source_revision(), $status->channel() ),
+					fn (): string => $this->releases->nonce_action( 'list_candidates', $status->type(), $status->identifier(), $status->source_revision(), $status->channel() ),
 					''
 				),
 				'inspect_candidate' => ReleaseSwitchWorkflowController::request_boundary(
-					fn (): string => $this->tracking->nonce_action( 'inspect_candidate', $status->type(), $status->identifier(), $status->source_revision(), $status->channel() ),
+					fn (): string => $this->releases->nonce_action( 'inspect_candidate', $status->type(), $status->identifier(), $status->source_revision(), $status->channel() ),
 					''
 				),
 			);
@@ -399,20 +365,21 @@ final class ReleaseManagementControls {
 		string $page_url
 	): void {
 
-		$result = $this->requested_result();
-		if ( null !== $result && ( 'edit' !== $mode || null === $package
-			|| $result['type'] !== $type || ! is_callable( array( $package, 'identifier' ) )
-			|| $result['identifier'] !== $package->identifier() ) ) {
+		$projection = $package instanceof PackageDisplayProjection ? $package : null;
+		$result     = $this->requested_result();
+		if ( null !== $result && ( 'edit' !== $mode || null === $projection
+			|| $result['type'] !== $type
+			|| $result['identifier'] !== $projection->identifier() ) ) {
 			$result = null;
 		}
 		$code = $result['code'] ?? '';
 
-		$status               = null === $package ? null : $this->package_status( $package );
+		$status               = null === $projection ? null : $this->package_status( $projection );
 		$authoritative_source = null !== $status
 			? $status->source()
-			: ( null !== $package && is_callable( array( $package, 'source' ) ) && is_string( $package->source() ) ? $package->source() : '' );
+			: ( null !== $projection ? $projection->source() : '' );
 		$package_is_release   = 'edit' === $mode && 'release_asset' === $authoritative_source;
-		$package_is_branch    = 'edit' === $mode && null !== $package && 'branch' === $authoritative_source;
+		$package_is_branch    = 'edit' === $mode && null !== $projection && 'branch' === $authoritative_source;
 		$release_pane         = $package_is_release && 'release_asset' === $selected_source;
 		if ( $release_pane ) {
 			?>
@@ -424,13 +391,13 @@ final class ReleaseManagementControls {
 			<?php
 		}
 
-		$repository_conflict       = null === $package ? array() : $this->repository_conflict_packages( $package, $status );
-		$nonces                    = null === $package ? array() : $this->package_nonce_actions( $package, $status );
+		$repository_conflict       = null === $projection ? array() : $this->repository_conflict_packages( $projection, $status );
+		$nonces                    = null === $projection ? array() : $this->package_nonce_actions( $projection, $status );
 		$policy_read               = ReleaseSwitchWorkflowController::request_boundary( $this->updates_forced_off, null );
 		$updates_forced_off        = false !== $policy_read;
-		$return_provider_available = null === $package || ! is_callable( array( $package, 'identifier' ) ) || ! is_string( $package->identifier() )
+		$return_provider_available = null === $projection
 			? true
-			: ReleaseSwitchWorkflowController::request_boundary( fn (): bool => $this->tracking->return_provider_available( $type, $package->identifier() ), false );
+			: ReleaseSwitchWorkflowController::request_boundary( fn (): bool => $this->releases->return_provider_available( $type, $projection->identifier() ), false );
 		$switch_confirmation       = null;
 		$return_confirmation       = null;
 		$return_lookup             = null;
@@ -440,9 +407,7 @@ final class ReleaseManagementControls {
 			&& null !== $status && in_array( $status->failure_code(), array( 'release_repository_conflict', 'repository_release_owner_exists' ), true )
 			&& ( $release_pane || $package_is_branch );
 		$return_pane               = $release_pane && $package_is_release;
-		$package_provider_code     = null !== $package && is_callable( array( $package, 'provider_code' ) ) && is_string( $package->provider_code() )
-			? $package->provider_code()
-			: '';
+		$package_provider_code     = null !== $projection ? $projection->provider_code() : '';
 		if ( 'edit' === $mode && null !== $result && '' !== $code && ! $duplicate_conflict ) {
 			if ( 'switch_choose' === $code ) {
 				if ( $package_is_branch ) {
@@ -504,13 +469,13 @@ final class ReleaseManagementControls {
 					if ( '' === $blocker && ( null === $status || hash( 'sha256', ( $nonces['return_to_branch'] ?? '' ) . '|' . $status->installed_version() . '|' . $target_branch ) !== $result['detail'] ) ) {
 						$blocker = 'branch_selection_changed';
 					}
-					if ( '' === $blocker && ( '' === ( $nonces['return_to_branch'] ?? '' ) || '' === ( $nonces['return_preflight'] ?? '' ) ) ) {
+					if ( '' === $blocker && '' === ( $nonces['return_to_branch'] ?? '' ) ) {
 						$blocker = 'unable_to_check';
 					}
 					if ( '' !== $blocker ) {
 						$return_notice_html = $this->capture_operation_notice( $blocker, false, $type, $result['identifier'], provider_code: $package_provider_code );
 					} elseif ( null !== $status ) {
-						$preview = $this->switch_workflow->return_preview_payload( $type, $status->identifier(), $status->source_revision(), $target_branch, $nonces['return_preflight'], $nonces['return_to_branch'] );
+						$preview = $this->switch_workflow->return_preview_payload( $type, $status->identifier(), $status->source_revision(), $target_branch, $nonces['return_to_branch'] );
 						if ( $preview['successful'] ) {
 							$return_confirmation = $preview['data'];
 						} else {
@@ -561,13 +526,13 @@ final class ReleaseManagementControls {
 			$channel     = sanitize_key( wp_unslash( $requested_track ) );
 			$list_nonces = $_GET['_ran_booster_release_list_nonce'] ?? array();
 			$nonce       = is_array( $list_nonces ) ? ( $list_nonces[ $channel ] ?? null ) : null;
-			$action      = in_array( $channel, array( 'stable', 'prerelease' ), true ) ? $this->package_nonce_action( 'list_candidates', $package, $channel ) : null;
+			$action      = in_array( $channel, array( 'stable', 'prerelease' ), true ) && null !== $projection ? $this->package_nonce_action( 'list_candidates', $projection, $channel ) : null;
 			$label       = 'stable' === $channel ? __( 'Stable', 'ran-booster' ) : __( 'Preview', 'ran-booster' );
 			/* translators: Track name and, where applicable, a version or release tags. */
 			$message = sprintf( __( '%s track: release lookup unavailable. Refresh the page and try again.', 'ran-booster' ), $label );
 			if ( null !== $action && is_string( $nonce ) && current_user_can( 'manage_options' ) && current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' )
 				&& false !== wp_verify_nonce( sanitize_text_field( wp_unslash( $nonce ) ), $action ) && '' === ReleaseTrackingOperations::repository_blocker( $status ) ) {
-				$listing = ReleaseSwitchWorkflowController::request_boundary( fn () => $this->managed_browser->list_candidates( $type, $status->identifier(), $status->source_revision(), $channel, sanitize_text_field( wp_unslash( $nonce ) ), 'branch' === $status->source() ), null );
+				$listing = ReleaseSwitchWorkflowController::request_boundary( fn () => $this->managed_browser->list_candidates( $type, $status->identifier(), $status->source_revision(), $channel, 'branch' === $status->source() ), null );
 				/* translators: Track name and, where applicable, a version or release tags. */
 				$message = sprintf( __( '%s track: Booster could not list releases. Try again.', 'ran-booster' ), $label );
 				if ( null !== $listing && $listing['successful'] && is_array( $listing['data']['candidates'] ?? null ) ) {
@@ -622,25 +587,19 @@ final class ReleaseManagementControls {
 
 		$prospective            = $this->prospective_projection( $type );
 		$browse_channel         = 'prerelease' === $list_request ? 'prerelease' : 'stable';
-		$provider_code          = null !== $package && is_callable( array( $package, 'provider_code' ) ) && is_string( $package->provider_code() )
-			? $package->provider_code()
-			: '';
+		$provider_code          = $package_provider_code;
 		$manage_credentials_url = ( $release_pane || $package_is_branch ) && '' !== $provider_code && current_user_can( 'manage_options' )
 			? ProviderTabLinks::link( $this->links, ReleaseSwitchWorkflowController::admin_page_url( 'admin.php' ), $provider_code, '&view=credentials' )
 			: null;
 
 		$last_check         = $release_pane && null !== $status ? $this->tracking->last_check( $type, $status->identifier() ) : null;
-		$package_identifier = null !== $package && is_callable( array( $package, 'identifier' ) ) && is_string( $package->identifier() )
-			? $package->identifier()
-			: ( $status?->identifier() ?? '' );
+		$package_identifier = null !== $projection ? $projection->identifier() : ( $status?->identifier() ?? '' );
 		$package_revision   = null !== $status
 			? $status->source_revision()
-			: ( null !== $package && is_callable( array( $package, 'source_revision' ) ) && is_int( $package->source_revision() )
-				? $package->source_revision()
-				: 0 );
+			: ( null !== $projection ? $projection->source_revision() : 0 );
 		$repository_state   = $this->request_repository_state( $type, $package_identifier, $package_revision );
 		$kept_switch_check  = $package_is_branch && '' !== $package_identifier
-			? $this->tracking->read_switch_check( $type, $package_identifier )
+			? $this->releases->read_switch_readiness_check( $type, $package_identifier )
 			: null;
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only disclosure open hint after a no-JS switch check or validation redirect.
 		$switch_releases_open         = $package_is_branch && '1' === ( is_string( $_GET[ ReleaseSwitchWorkflowController::SWITCH_OPEN_QUERY_KEY ] ?? null ) ? wp_unslash( $_GET[ ReleaseSwitchWorkflowController::SWITCH_OPEN_QUERY_KEY ] ) : '' );
@@ -677,12 +636,10 @@ final class ReleaseManagementControls {
 			}
 		}
 		$working_copy_blocked   = 'edit' === $mode
-			&& null !== $package
-			&& is_callable( array( $package, 'identifier' ) )
-			&& is_string( $package->identifier() )
-			&& PackageMutationGuard::is_working_copy_identifier( $type, $package->identifier() );
+			&& null !== $projection
+			&& PackageMutationGuard::is_working_copy_identifier( $type, $projection->identifier() );
 		$working_copy_notice_id = $working_copy_blocked ? 'ran-booster-working-copy-reason' : '';
-		ReleaseSwitchWorkflowController::request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $package, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, null, $return_notice_html, $return_lookup, $return_branch_input, $repository_state, $kept_switch_check, $switch_releases_open, $return_branch_list_available, $return_branch_list, $working_copy_blocked, $working_copy_notice_id ), null );
+		ReleaseSwitchWorkflowController::request_boundary( fn () => $this->display->render_advanced_source_section( $mode, $type, $selected_source, $projection, $status, $page_url, $result['channel'] ?? '', $nonces, $prospective, $recheck_request, $operation_notice_html, $repository_conflict, $updates_forced_off, $switch_confirmation, $browse_message, $readiness_message, $browse_channel, $browse_candidates, $last_check, $return_provider_available, $return_confirmation, $manage_credentials_url, $recheck_outcome, null, $return_notice_html, $return_lookup, $return_branch_input, $repository_state, $kept_switch_check, $switch_releases_open, $return_branch_list_available, $return_branch_list, $working_copy_blocked, $working_copy_notice_id ), null );
 		if ( $release_pane ) {
 			?>
 			</div>
@@ -733,8 +690,7 @@ final class ReleaseManagementControls {
 	 *
 	 * @return array{type:string,identifier:string,code:string,successful:bool,reason?:string,check_reason?:string,detail?:string}|null
 	 */
-	public function filter_post_save_release_check( mixed $outcome, string $type, string $identifier, int $revision ): ?array {
-		unset( $outcome );
+	public function post_save_release_check( string $type, string $identifier, int $revision ): ?array {
 		if ( ! in_array( $type, array( 'plugin', 'theme' ), true )
 			|| '' === $identifier
 			|| $revision < 1
@@ -758,16 +714,10 @@ final class ReleaseManagementControls {
 			return ReleaseSwitchWorkflowController::package_outcome( $type, $identifier, ReleaseTrackingEligibility::SUBDIRECTORY_NOT_SUPPORTED, false );
 		}
 
-		$nonce_action = ReleaseSwitchWorkflowController::request_boundary( fn (): string => $this->tracking->nonce_action( 'refresh', $type, $identifier, $revision ), '' );
-		if ( '' === $nonce_action ) {
-			return ReleaseSwitchWorkflowController::package_outcome( $type, $identifier, 'refresh_failed', false );
-		}
-
-		$nonce = wp_create_nonce( $nonce_action );
 		// Listeners run after the boundary has returned the refresh result, outside its failure conversion.
 		return \RAN\Activity\ActivityStore::announce_after(
 			fn (): array => ReleaseSwitchWorkflowController::request_boundary(
-				fn (): array => $this->tracking->execute( 'refresh', $type, $identifier, $revision, '', $nonce, after_save: true ),
+				fn (): array => $this->tracking->execute( 'refresh', $type, $identifier, $revision, after_save: true ),
 				ReleaseSwitchWorkflowController::package_outcome( $type, $identifier, 'refresh_failed', false )
 			)
 		);
@@ -824,22 +774,18 @@ final class ReleaseManagementControls {
 			&& '' !== ReleaseManagementDisplay::preview_version( $status->installed_version() ) ) {
 			$go_back_stable = ReleaseManagementDisplay::go_back_stable_version( $status, array(), true );
 			if ( '' === $go_back_stable ) {
-				$list_action = $this->package_nonce_action( 'list_candidates', $package, 'stable' );
-				if ( null !== $list_action ) {
-					$listing = ReleaseSwitchWorkflowController::request_boundary(
-						fn () => $this->managed_browser->list_candidates(
-							$type,
-							$status->identifier(),
-							$status->source_revision(),
-							'stable',
-							wp_create_nonce( $list_action ),
-							false
-						),
-						null
-					);
-					if ( is_array( $listing ) && ! empty( $listing['successful'] ) && is_array( $listing['data']['candidates'] ?? null ) ) {
-						$go_back_stable = ReleaseManagementDisplay::go_back_stable_version( $status, $listing['data']['candidates'], true );
-					}
+				$listing = ReleaseSwitchWorkflowController::request_boundary(
+					fn () => $this->managed_browser->list_candidates(
+						$type,
+						$status->identifier(),
+						$status->source_revision(),
+						'stable',
+						false
+					),
+					null
+				);
+				if ( is_array( $listing ) && ! empty( $listing['successful'] ) && is_array( $listing['data']['candidates'] ?? null ) ) {
+					$go_back_stable = ReleaseManagementDisplay::go_back_stable_version( $status, $listing['data']['candidates'], true );
 				}
 			}
 		}
@@ -1045,20 +991,20 @@ final class ReleaseManagementControls {
 			&& ! ( $this->updates_forced_off )();
 		$projection           = ReleaseSwitchWorkflowController::request_boundary(
 			function () use ( $type, $can_install_one_shot ): array {
-				$one_shot_providers = $this->prospective_operations->one_shot_provider_codes( $type );
+				$one_shot_providers = $this->prospective->one_shot_provider_codes( $type );
 				$one_shot_nonces    = array();
 				if ( $can_install_one_shot && array() !== $one_shot_providers ) {
-					foreach ( \RAN\Deployment\DeploymentPolicy::cases() as $policy ) {
-						$one_shot_nonces[ $policy->value ] = $this->prospective_operations->nonce_action( 'install_one_shot', $type, $policy );
+					foreach ( DeploymentPolicy::cases() as $policy ) {
+						$one_shot_nonces[ $policy->value ] = $this->prospective->nonce_action( 'install_one_shot', $type, null, $policy );
 					}
 				}
 
 				return array(
-					'providers'          => $this->prospective_operations->supported_provider_codes( $type ),
+					'providers'          => $this->prospective->supported_provider_codes( $type ),
 					'one_shot_providers' => $one_shot_providers,
 					'nonces'             => array(
-						'listCandidates' => $this->prospective_operations->nonce_action( 'list_candidates', $type ),
-						'inspect'        => $this->prospective_operations->nonce_action( 'inspect', $type ),
+						'listCandidates' => $this->prospective->nonce_action( 'list_candidates', $type ),
+						'inspect'        => $this->prospective->nonce_action( 'inspect', $type ),
 						'install'        => '',
 					),
 					'one_shot_nonces'    => $one_shot_nonces,
@@ -1199,7 +1145,7 @@ final class ReleaseManagementControls {
 			if ( ! current_user_can( 'manage_options' ) || ! current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' ) ) {
 				$outcome = ReleaseSwitchWorkflowController::package_outcome( $type, $identifier, 'forbidden', false );
 			} else {
-				$nonce_action = ReleaseSwitchWorkflowController::request_boundary( fn (): string => $this->tracking->nonce_action( $operation, $type, $identifier, $revision ), '' );
+				$nonce_action = ReleaseSwitchWorkflowController::request_boundary( fn (): string => $this->releases->nonce_action( $operation, $type, $identifier, $revision ), '' );
 				if ( '' === $nonce_action ) {
 					$outcome = ReleaseSwitchWorkflowController::package_outcome( $type, $identifier, 'service_unavailable', false );
 				} elseif ( '' !== $nonce && false !== wp_verify_nonce( $nonce, $nonce_action ) ) {
@@ -1237,12 +1183,12 @@ final class ReleaseManagementControls {
 							}
 						}
 						$outcome = ReleaseSwitchWorkflowController::request_boundary(
-							fn (): array => $this->tracking->execute( $operation, $type, $identifier, $revision, $channel, $nonce ),
+							fn (): array => $this->tracking->execute( $operation, $type, $identifier, $revision, $channel ),
 							ReleaseSwitchWorkflowController::package_outcome( $type, $identifier, 'service_unavailable', false )
 						);
 					} elseif ( ! in_array( $operation, array( 'enable', 'change_channel' ), true ) || '' !== $channel ) {
 						$outcome = ReleaseSwitchWorkflowController::request_boundary(
-							fn (): array => $this->tracking->execute( $operation, $type, $identifier, $revision, $channel, $nonce ),
+							fn (): array => $this->tracking->execute( $operation, $type, $identifier, $revision, $channel ),
 							ReleaseSwitchWorkflowController::package_outcome( $type, $identifier, 'service_unavailable', false )
 						);
 					}
@@ -1460,7 +1406,7 @@ final class ReleaseManagementControls {
 				'data'       => array(),
 			);
 		}
-		$action = ReleaseSwitchWorkflowController::request_boundary( fn (): string => $this->tracking->nonce_action( $operation, $type, $identifier, $revision, $channel ), '' );
+		$action = ReleaseSwitchWorkflowController::request_boundary( fn (): string => $this->releases->nonce_action( $operation, $type, $identifier, $revision, $channel ), '' );
 		if ( '' === $action || '' === $nonce || false === wp_verify_nonce( $nonce, $action ) ) {
 			return $fallback;
 		}
@@ -1471,8 +1417,8 @@ final class ReleaseManagementControls {
 		$updates_forced_off = $this->switch_workflow->updates_forced_off_for_display();
 		$outcome            = ReleaseSwitchWorkflowController::request_boundary(
 			fn (): array => 'list_candidates' === $operation
-				? $this->managed_browser->list_candidates( $type, $identifier, $revision, $channel, $nonce, 'branch' === $view_source )
-				: $this->managed_browser->inspect( $type, $identifier, $revision, $release_id, $tag, $channel, $nonce, $action, $updates_forced_off ),
+				? $this->managed_browser->list_candidates( $type, $identifier, $revision, $channel, 'branch' === $view_source )
+				: $this->managed_browser->inspect( $type, $identifier, $revision, $release_id, $tag, $channel, $action, $updates_forced_off ),
 			array(
 				'code'       => 'unable_to_check',
 				'successful' => false,
@@ -1529,7 +1475,7 @@ final class ReleaseManagementControls {
 			|| ( null !== $connect && ! current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' ) ) ) {
 			return $this->prospective_outcome( $type, 'forbidden' );
 		}
-		$nonce_policy = \RAN\Deployment\DeploymentPolicy::MANUAL;
+		$nonce_policy = DeploymentPolicy::MANUAL;
 		if ( $is_install ) {
 			$requested_policy = $this->requested_initial_policy( $request );
 			if ( null === $requested_policy ) {
@@ -1539,7 +1485,7 @@ final class ReleaseManagementControls {
 		}
 		$nonce_identifier = 'install' === $operation ? $connect : null;
 		$nonce_connect    = 'install' === $operation && null !== $connect;
-		$nonce_action     = ReleaseSwitchWorkflowController::request_boundary( fn (): string => $this->prospective_operations->nonce_action( $operation, $type, $nonce_policy, $nonce_identifier, $nonce_connect ), null );
+		$nonce_action     = ReleaseSwitchWorkflowController::request_boundary( fn (): string => $this->prospective->nonce_action( $operation, $type, $nonce_identifier, $nonce_policy, $nonce_connect ), null );
 		if ( null === $nonce_action || '' === $nonce_action ) {
 			return $this->prospective_outcome( $type, 'service_unavailable' );
 		}
@@ -1594,7 +1540,9 @@ final class ReleaseManagementControls {
 		}
 
 		$outcome         = ReleaseSwitchWorkflowController::request_boundary(
-			fn (): array => 'list_candidates' === $operation ? $this->prospective_operations->list_candidates( $type, $repository, $channel ) : $this->prospective_operations->execute( $operation, $type, $repository, $release_id, $tag, $fingerprint, $channel, $nonce, $initial_policy, $connect, $confirm_older, $confirm_replace, $artifact_id, $artifact_sha256, $listing_proof ),
+			fn (): array => 'list_candidates' === $operation
+				? $this->list_prospective_candidates( $type, $repository, $channel )
+				: $this->execute_prospective_operation( $operation, $type, $repository, $release_id, $tag, $fingerprint, $channel, $initial_policy, $connect, $confirm_older, $confirm_replace, $artifact_id, $artifact_sha256, $listing_proof ),
 			$this->prospective_outcome( $type, 'service_unavailable' )
 		);
 		$outcome['data'] = $this->lookup_data( $outcome['code'], $outcome['data'] );
@@ -1779,34 +1727,24 @@ final class ReleaseManagementControls {
 
 	/** Read tracking status from a validated package projection. */
 	private function package_status( object $package ): ?ReleaseTrackingStatus {
-		return ReleaseSwitchWorkflowController::request_boundary(
-			function () use ( $package ): ?ReleaseTrackingStatus {
-				if ( ! is_callable( array( $package, 'type' ) )
-					|| ! is_callable( array( $package, 'identifier' ) ) || ! is_callable( array( $package, 'source_revision' ) ) ) {
-					return null;
-				}
-				$type       = $package->type();
-				$identifier = $package->identifier();
-				$revision   = $package->source_revision();
-				if ( ! is_string( $type ) || ! is_string( $identifier ) || ! is_int( $revision ) ) {
-					return null;
-				}
+		if ( ! $package instanceof PackageDisplayProjection ) {
+			return null;
+		}
 
-				return $this->tracking->status( $type, $identifier, $revision );
-			},
+		return ReleaseSwitchWorkflowController::request_boundary(
+			fn (): ?ReleaseTrackingStatus => $this->tracking->status( $package->type(), $package->identifier(), $package->source_revision() ),
 			null
 		);
 	}
 
 	/** @return list<array{name:string,url:string,type:string}> */
-	private function repository_conflict_packages( object $package, ?ReleaseTrackingStatus $status ): array {
-		if ( null === $status || ! in_array( $status->failure_code(), array( 'release_repository_conflict', 'repository_release_owner_exists' ), true )
-			|| ! is_callable( array( $package, 'provider_code' ) ) ) {
+	private function repository_conflict_packages( PackageDisplayProjection $package, ?ReleaseTrackingStatus $status ): array {
+		if ( null === $status || ! in_array( $status->failure_code(), array( 'release_repository_conflict', 'repository_release_owner_exists' ), true ) ) {
 			return array();
 		}
 		$provider = $package->provider_code();
 		$type_id  = 'plugin' === $status->type() ? 1 : ( 'theme' === $status->type() ? 2 : 0 );
-		if ( ! is_string( $provider ) || '' === $provider || 0 === $type_id ) {
+		if ( '' === $provider || 0 === $type_id ) {
 			return array();
 		}
 		$result = ReleaseSwitchWorkflowController::request_boundary(
@@ -1865,21 +1803,11 @@ final class ReleaseManagementControls {
 	}
 
 	private function package_nonce_action( string $operation, object $package, string $channel = '' ): ?string {
+		if ( ! $package instanceof PackageDisplayProjection || $package->source_revision() < 1 ) {
+			return null;
+		}
 		$action = ReleaseSwitchWorkflowController::request_boundary(
-			function () use ( $operation, $package, $channel ): string {
-				if ( ! is_callable( array( $package, 'type' ) )
-					|| ! is_callable( array( $package, 'identifier' ) ) || ! is_callable( array( $package, 'source_revision' ) ) ) {
-					return '';
-				}
-				$type       = $package->type();
-				$identifier = $package->identifier();
-				$revision   = $package->source_revision();
-				if ( ! is_string( $type ) || ! is_string( $identifier ) || ! is_int( $revision ) || $revision < 1 ) {
-					return '';
-				}
-
-				return $this->tracking->nonce_action( $operation, $type, $identifier, $revision, $channel );
-			},
+			fn (): string => $this->releases->nonce_action( $operation, $package->type(), $package->identifier(), $package->source_revision(), $channel ),
 			''
 		);
 
@@ -1895,18 +1823,13 @@ final class ReleaseManagementControls {
 		$identifiers = array();
 		$revisions   = array();
 		foreach ( $packages as $package ) {
-			if ( ! is_object( $package ) || ! is_callable( array( $package, 'type' ) ) || ! is_callable( array( $package, 'source' ) )
-				|| ! is_callable( array( $package, 'identifier' ) ) || ! is_callable( array( $package, 'source_revision' ) ) ) {
+			if ( ! $package instanceof PackageDisplayProjection ) {
 				continue;
 			}
-			$type       = $package->type();
-			$source     = $package->source();
 			$identifier = $package->identifier();
-			$revision   = $package->source_revision();
-			if ( $surface === $type && 'release_asset' === $source && is_string( $identifier )
-				&& is_int( $revision ) && isset( $rows[ $identifier ] ) ) {
+			if ( $surface === $package->type() && 'release_asset' === $package->source() && isset( $rows[ $identifier ] ) ) {
 				$identifiers[]            = $identifier;
-				$revisions[ $identifier ] = $revision;
+				$revisions[ $identifier ] = $package->source_revision();
 			}
 		}
 
@@ -1917,7 +1840,7 @@ final class ReleaseManagementControls {
 	}
 
 	/** @return array<string,string> */
-	private function package_nonce_actions( object $package, ?ReleaseTrackingStatus $status ): array {
+	private function package_nonce_actions( PackageDisplayProjection $package, ?ReleaseTrackingStatus $status ): array {
 		$actions = array();
 		foreach ( array( 'enable', 'refresh', 'change_channel', 'return_to_branch' ) as $operation ) {
 			$nonce = $this->package_nonce_action( $operation, $package );
@@ -1966,13 +1889,296 @@ final class ReleaseManagementControls {
 
 		return ReleaseSwitchWorkflowController::request_boundary(
 			fn (): array => array(
-				'providers'       => $this->prospective_operations->supported_provider_codes( $type ),
-				'list_candidates' => wp_create_nonce( $this->prospective_operations->nonce_action( 'list_candidates', $type ) ),
-				'inspect'         => wp_create_nonce( $this->prospective_operations->nonce_action( 'inspect', $type ) ),
+				'providers'       => $this->prospective->supported_provider_codes( $type ),
+				'list_candidates' => wp_create_nonce( $this->prospective->nonce_action( 'list_candidates', $type ) ),
+				'inspect'         => wp_create_nonce( $this->prospective->nonce_action( 'inspect', $type ) ),
 				'install'         => '',
 			),
 			array()
 		);
+	}
+
+	/**
+	 * Normalize untrusted prospective repository inputs and attach stateless per-user listing proofs (#1434).
+	 *
+	 * @param array<string, mixed> $repository
+	 * @return array{type:string,identifier:string,code:string,successful:bool,data:array<mixed>}
+	 */
+	private function list_prospective_candidates( string $type, array $repository, string $channel ): array {
+		$repository = $this->normalize_prospective_repository( $repository );
+		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) || null === $repository || ! in_array( $channel, array( 'stable', 'prerelease' ), true ) ) {
+			return $this->prospective_outcome( $type, 'invalid_request' );
+		}
+		try {
+			$result = ( $this->read_candidates )( $type, $repository, $channel );
+		} catch ( Throwable ) {
+			return $this->prospective_outcome( $type, 'unable_to_check' );
+		}
+		$raw = $result->data();
+		if ( ! $result->successful() ) {
+			$code = $result->code();
+			if ( ! in_array( $code, array( 'runtime_unsupported', 'unsupported_provider', 'no_releases', 'unable_to_check' ), true ) ) {
+				return $this->prospective_outcome( $type, 'operation_failed' );
+			}
+			if ( 'no_releases' === $code && array() === ( $raw['candidates'] ?? null ) && ( $raw['channel'] ?? $channel ) === $channel ) {
+				return array(
+					'type'       => $type,
+					'identifier' => '',
+					'code'       => 'no_releases',
+					'successful' => false,
+					'data'       => array(
+						'candidates'       => array(),
+						'search_exhausted' => is_bool( $raw['search_exhausted'] ?? null ) ? $raw['search_exhausted'] : null,
+						'diagnostics'      => RepositoryReleaseCandidateList::normalize_diagnostics( $raw['diagnostics'] ?? null, projected: true ),
+						'channel'          => $channel,
+					),
+				);
+			}
+			$facts = 'unable_to_check' === $code ? $this->normalize_unable_to_check_data( $raw ) : array();
+
+			return array(
+				'type'       => $type,
+				'identifier' => '',
+				'code'       => $code,
+				'successful' => false,
+				'data'       => $facts,
+			);
+		}
+		$raw_candidates = is_array( $raw['candidates'] ?? null ) ? $raw['candidates'] : null;
+		if ( 'release_candidates_available' !== $result->code()
+			|| null === $raw_candidates
+			|| array() === $raw_candidates
+			|| count( $raw_candidates ) > 8
+			|| ( isset( $raw['channel'] ) && ( ! is_string( $raw['channel'] ) || ! hash_equals( $channel, $raw['channel'] ) ) ) ) {
+			return $this->prospective_outcome( $type, 'operation_failed' );
+		}
+		$candidates = array();
+		foreach ( $raw_candidates as $raw_candidate ) {
+			if ( ! is_array( $raw_candidate ) || ! is_string( $raw_candidate['release_id'] ?? null ) || '' === $raw_candidate['release_id'] || ! is_string( $raw_candidate['tag'] ?? null ) || '' === $raw_candidate['tag'] ) {
+				return $this->prospective_outcome( $type, 'operation_failed' );
+			}
+			$artifact_identity = is_string( $raw_candidate['artifact_identity'] ?? null ) ? $raw_candidate['artifact_identity'] : '';
+			$artifact_sha256   = is_string( $raw_candidate['artifact_sha256'] ?? null ) ? $raw_candidate['artifact_sha256'] : '';
+			$proof             = $this->prospective_listing_proof( $type, $repository, $channel, $raw_candidate['release_id'], $raw_candidate['tag'], $artifact_identity, $artifact_sha256 );
+			if ( '' === $proof ) {
+				return $this->prospective_outcome( $type, 'operation_failed' );
+			}
+			$projected                  = array_intersect_key(
+				$raw_candidate,
+				array_flip( array( 'release_id', 'tag', 'version', 'prerelease', 'published_at', 'expected_asset_names', 'artifact_identity', 'artifact_sha256', 'publication_immutable', 'provenance_verified' ) )
+			);
+			$projected['listing_proof'] = $proof;
+			$candidates[]               = $projected;
+		}
+		$data = array(
+			'candidates'       => $candidates,
+			'search_exhausted' => is_bool( $raw['search_exhausted'] ?? null ) ? $raw['search_exhausted'] : null,
+			'diagnostics'      => RepositoryReleaseCandidateList::normalize_diagnostics( $raw['diagnostics'] ?? null, projected: true ),
+		);
+		if ( isset( $raw['channel'] ) && is_string( $raw['channel'] ) ) {
+			$data['channel'] = $raw['channel'];
+		}
+
+		return array(
+			'type'       => $type,
+			'identifier' => '',
+			'code'       => 'release_candidates_available',
+			'successful' => true,
+			'data'       => $data,
+		);
+	}
+
+	/**
+	 * Validate untrusted prospective inspect/install inputs and invoke the Core prospective service directly.
+	 *
+	 * @param array<string, mixed> $untrusted_repository
+	 * @return array{type:string,identifier:string,code:string,successful:bool,data:array<string,mixed>}
+	 */
+	private function execute_prospective_operation(
+		string $operation,
+		string $type,
+		array $untrusted_repository,
+		string $release_id,
+		string $tag,
+		string $fingerprint,
+		string $channel,
+		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL,
+		?string $connect_identifier = null,
+		bool $confirm_older = false,
+		bool $confirm_replace = false,
+		string $expected_artifact_identity = '',
+		string $expected_artifact_sha256 = '',
+		string $listing_proof = ''
+	): array {
+		$repository = $this->normalize_prospective_repository( $untrusted_repository );
+		if ( ! in_array( $operation, array( 'inspect', 'install', 'install_one_shot' ), true )
+			|| ! in_array( $type, array( 'plugin', 'theme' ), true )
+			|| null === $repository
+			|| ! in_array( $channel, array( 'stable', 'prerelease' ), true )
+			|| 1 !== preg_match( '/\A[^\x00-\x1F\x7F]{1,191}\z/D', $release_id )
+			|| 1 !== preg_match( '/\A[^\x00-\x1F\x7F]{1,100}\z/D', $tag )
+			|| ( 'install' === $operation && 1 !== preg_match( '/\Av2:[a-f0-9]{64}\z/D', $fingerprint ) )
+			|| ( 'install_one_shot' === $operation && null !== $connect_identifier )
+			|| ( 'install_one_shot' !== $operation && ( '' !== $expected_artifact_identity || '' !== $expected_artifact_sha256 || '' !== $listing_proof ) )
+			|| ( '' !== $expected_artifact_identity && 1 !== preg_match( '/\A[^\x00-\x1F\x7F]{1,191}\z/D', $expected_artifact_identity ) )
+			|| ( '' !== $expected_artifact_sha256 && 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $expected_artifact_sha256 ) )
+			|| ( null !== $connect_identifier && ! PackageConnectionEligibility::is_supported_identifier( $type, $connect_identifier ) ) ) {
+			return $this->prospective_outcome( $type, 'invalid_request' );
+		}
+
+		if ( 'install_one_shot' === $operation ) {
+			if ( ! in_array( $repository['provider'], $this->prospective->one_shot_provider_codes( $type ), true ) ) {
+				return $this->prospective_outcome( $type, 'unsupported_provider' );
+			}
+			$expected_proof = $this->prospective_listing_proof( $type, $repository, $channel, $release_id, $tag, $expected_artifact_identity, $expected_artifact_sha256 );
+			if ( '' === $listing_proof || strlen( $listing_proof ) > 128 || '' === $expected_proof || ! hash_equals( $expected_proof, $listing_proof ) ) {
+				return $this->prospective_outcome( $type, 'invalid_request' );
+			}
+			$result = $this->prospective->install_one_shot(
+				$type,
+				$repository,
+				$release_id,
+				$tag,
+				$channel,
+				null,
+				$initial_policy,
+				'' === $expected_artifact_identity ? null : $expected_artifact_identity,
+				'' === $expected_artifact_sha256 ? null : $expected_artifact_sha256
+			);
+		} else {
+			$result = match ( $operation ) {
+				'inspect' => $this->prospective->inspect( $type, $repository, $release_id, $tag, $channel, $connect_identifier, $initial_policy ),
+				'install' => $this->prospective->install( $type, $repository, $release_id, $tag, $fingerprint, $channel, $connect_identifier, $initial_policy, null !== $connect_identifier, $confirm_older, $confirm_replace ),
+			};
+		}
+
+		$code       = $result->code();
+		$successful = $result->successful();
+		$raw_data   = $result->data();
+		$data       = array_intersect_key(
+			$raw_data,
+			array_flip( array( 'release_id', 'tag', 'version', 'installed_version', 'commit', 'details_url', 'package_root', 'main_file', 'fingerprint', 'identifier', 'channel' ) )
+		);
+		if ( ! $successful && 'release_invalid' === $code ) {
+			$rejection_reason = $raw_data['rejection_reason'] ?? null;
+			if ( is_string( $rejection_reason ) && in_array( $rejection_reason, NativeProspectiveReleaseFacade::INSPECTION_REJECTION_REASONS, true ) ) {
+				$data['rejection_reason'] = $rejection_reason;
+			}
+		}
+		if ( ! $successful && 'unable_to_check' === $code ) {
+			$data += $this->normalize_unable_to_check_data( $raw_data );
+		}
+		if ( 'inspect' === $operation && $successful ) {
+			if ( null !== $connect_identifier ) {
+				$data['working_copy'] = true === ( $raw_data['working_copy'] ?? false );
+				$data['is_older']     = true === ( $raw_data['is_older'] ?? false );
+			}
+			$data['install_nonce'] = wp_create_nonce( $this->prospective->nonce_action( 'install', $type, $connect_identifier, $initial_policy, null !== $connect_identifier ) );
+		}
+
+		return array(
+			'type'       => $type,
+			'identifier' => is_string( $data['identifier'] ?? null ) ? $data['identifier'] : '',
+			'code'       => $code,
+			'successful' => $successful,
+			'data'       => $data,
+		);
+	}
+
+	/**
+	 * Stateless HMAC binding a listed candidate's identity and artifact evidence to the current user (#1434).
+	 *
+	 * @param array<string, string> $repository
+	 */
+	private function prospective_listing_proof(
+		string $type,
+		array $repository,
+		string $channel,
+		string $release_id,
+		string $tag,
+		string $artifact_identity,
+		string $artifact_sha256
+	): string {
+		$payload = wp_json_encode(
+			array(
+				'v1',
+				get_current_user_id(),
+				$type,
+				$repository['provider'] ?? '',
+				strtolower( trim( wp_unslash( $repository['repository'] ?? '' ) ) ),
+				trim( wp_unslash( $repository['provider_repository_id'] ?? '' ) ),
+				$channel,
+				$release_id,
+				$tag,
+				$artifact_identity,
+				$artifact_sha256,
+			)
+		);
+
+		return is_string( $payload ) ? wp_hash( 'ran_booster_prospective_listing_proof|' . $payload, 'nonce' ) : '';
+	}
+
+	/**
+	 * @param array<string, mixed> $repository
+	 * @return array<string, string>|null
+	 */
+	private function normalize_prospective_repository( array $repository ): ?array {
+		$allowed = array(
+			'provider'                            => 32,
+			'repository'                          => 201,
+			'credential_id'                       => 64,
+			'branch'                              => 191,
+			'provider_repository_id'              => 191,
+			'provider_repository_identity_source' => 16,
+		);
+		$safe    = array();
+		foreach ( $allowed as $key => $maximum_bytes ) {
+			if ( ! array_key_exists( $key, $repository ) ) {
+				continue;
+			}
+			$value = $repository[ $key ];
+			if ( ! is_string( $value ) || strlen( $value ) > $maximum_bytes || 1 === preg_match( '/[\x00-\x1F\x7F]/', $value ) ) {
+				return null;
+			}
+			$safe[ $key ] = $value;
+		}
+		if ( ! isset( $safe['provider'], $safe['repository'] )
+			|| 1 !== preg_match( '/\A[a-z][a-z0-9_-]{0,31}\z/D', $safe['provider'] )
+			|| '' === $safe['repository']
+			|| ( isset( $safe['credential_id'] ) && '' !== $safe['credential_id'] && 1 !== preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/D', $safe['credential_id'] ) )
+			|| ( isset( $safe['provider_repository_identity_source'] ) && ! in_array( $safe['provider_repository_identity_source'], array( 'manual', 'picker' ), true ) ) ) {
+			return null;
+		}
+
+		return $safe;
+	}
+
+	/**
+	 * Normalize closed provider-failure and rate-limit metadata carried on an unable_to_check result.
+	 *
+	 * @param array<mixed> $raw_data
+	 * @return array<string, mixed>
+	 */
+	private function normalize_unable_to_check_data( array $raw_data ): array {
+		$facts            = array();
+		$provider_failure = $raw_data['provider_failure'] ?? null;
+		if ( is_string( $provider_failure ) && in_array( $provider_failure, ProviderFailure::REASONS, true ) ) {
+			$facts['provider_failure'] = $provider_failure;
+		}
+		$provider = $raw_data['rate_limited_provider'] ?? null;
+		if ( is_string( $provider ) && 1 === preg_match( '/\A[a-z0-9][a-z0-9_-]{0,31}\z/D', $provider ) ) {
+			$facts['rate_limited_provider'] = $provider;
+		}
+		$rate_limit = $raw_data['rate_limit'] ?? null;
+		if ( is_array( $rate_limit ) && ( null === ( $rate_limit['retry_at'] ?? null ) || is_int( $rate_limit['retry_at'] ) ) ) {
+			$label               = $rate_limit['provider'] ?? null;
+			$facts['rate_limit'] = array(
+				'provider' => is_string( $label ) && strlen( $label ) <= MetadataRules::LABEL_LENGTH && 1 !== preg_match( '/[\x00-\x1F\x7F]/', $label ) ? $label : '',
+				'retry_at' => $rate_limit['retry_at'] ?? null,
+			);
+		}
+
+		return $facts;
 	}
 
 	/**

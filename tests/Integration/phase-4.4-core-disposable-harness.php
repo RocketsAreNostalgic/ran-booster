@@ -527,18 +527,18 @@ function ran_booster_phase44_prospective( string $root, string $site, string $ty
 	$archive      = ran_booster_phase44_archive( $site, $type, $package_root, '2.0.0', 'https://p2.invalid/fixtures/' . $type );
 	update_option( 'ran_booster_p2_' . $type . '_archive', $archive, false );
 	$container = require $root . '/tests/WordPress/core-container-fixture.php';
-	$facade    = $container->make( RAN\AddOn\ReleaseTracking\ProspectiveReleaseFacade::class );
+	$facade    = $container->make( RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade::class );
 	$request   = array(
 		'provider'      => 'p2-release',
 		'repository'    => 'fixtures/' . $type,
 		'credential_id' => '',
 		'branch'        => 'main',
 	);
-	$list      = $facade->list_candidates( $type, $request, 'stable', wp_create_nonce( $facade->nonce_action( 'list_candidates', $type ) ) );
+	$list      = $facade->list_candidates( $type, $request, 'stable' );
 	if ( ! $list->successful() ) {
 		throw new RuntimeException( 'Prospective listing failed.' );
 	}
-	$inspection = $facade->inspect( $type, $request, '42', 'v2.0.0', 'stable', wp_create_nonce( $facade->nonce_action( 'inspect', $type ) ) );
+	$inspection = $facade->inspect( $type, $request, '42', 'v2.0.0', 'stable' );
 	if ( ! $inspection->successful() ) {
 		throw new RuntimeException( 'Prospective inspection failed.' );
 	}
@@ -569,7 +569,7 @@ function ran_booster_phase44_prospective( string $root, string $site, string $ty
 		add_filter( 'upgrader_source_selection', $veto, 5, 4 );
 	}
 	try {
-		$result = $facade->install( $type, $request, '42', 'v2.0.0', $fingerprint, 'stable', wp_create_nonce( $facade->nonce_action( 'install', $type ) ) );
+		$result = $facade->install( $type, $request, '42', 'v2.0.0', $fingerprint, 'stable' );
 	} finally {
 		if ( isset( $veto ) ) {
 			remove_filter( 'upgrader_source_selection', $veto, 5 );

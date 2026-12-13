@@ -38,8 +38,6 @@ final class CoreAdminBoundaryTest extends TestCase {
 	 * RAN\Admin\*, RAN\Dashboard, or RAN\Dispatcher.
 	 */
 	private const ADMIN_REFERENCE_ALLOWLIST = array(
-		'RAN/AddOn/ReleaseTracking/NativeProspectiveReleaseFacade.php',
-		'RAN/AddOn/ReleaseTracking/NativeReleaseTrackingFacade.php',
 		'RAN/Booster.php',
 		'RAN/BoosterServiceProvider.php',
 		'RAN/Troubleshooting/InstallationFacts.php',
@@ -52,8 +50,6 @@ final class CoreAdminBoundaryTest extends TestCase {
 	 */
 	private const HTTP_AND_NONCE_ALLOWLIST = array(
 		'RAN/AddOn/Portability/NativePortabilityFacade.php',
-		'RAN/AddOn/ReleaseTracking/NativeProspectiveReleaseFacade.php',
-		'RAN/AddOn/ReleaseTracking/NativeReleaseTrackingFacade.php',
 		'RAN/Booster.php',
 		'RAN/BoosterServiceProvider.php',
 		'RAN/WordPress/ManagedReleaseTargetRegistrar.php',

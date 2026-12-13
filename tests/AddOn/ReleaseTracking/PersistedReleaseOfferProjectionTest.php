@@ -190,7 +190,6 @@ final class PersistedReleaseOfferProjectionTest extends TestCase {
 			$lock,
 			$providers,
 			static fn (): bool => true,
-			static fn (): bool => true,
 			$reads,
 			static fn (): bool => $eligible,
 			source_guard: $guard

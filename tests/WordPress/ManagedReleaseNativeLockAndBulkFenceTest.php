@@ -95,7 +95,7 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 				$invalidated->append( "{$type} {$identifier}" );
 			}
 		);
-		self::assertFalse( $facade->enable( 'plugin', 'example/example.php', 1, 'stable', 'valid' )->successful() );
+		self::assertFalse( $facade->enable( 'plugin', 'example/example.php', 1, 'stable' )->successful() );
 		// An outcome still held at shutdown, whose listener throws.
 		$seen = new \ArrayObject();
 		( new \ReflectionProperty( \RAN\Activity\ActivityStore::class, 'held' ) )->setValue(

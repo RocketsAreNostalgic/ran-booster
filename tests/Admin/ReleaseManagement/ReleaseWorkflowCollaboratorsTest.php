@@ -40,9 +40,10 @@ final class ReleaseWorkflowCollaboratorsTest extends TestCase {
 		$tracking->enable_result = ReleaseTrackingResult::succeeded( 'release_enabled', 'Release tracking enabled' );
 
 		$display    = new ReleaseManagementDisplay();
-		$operations = new ReleaseTrackingOperations( $tracking, array( $tracking, 'enable' ) );
-		$browser    = new ManagedReleaseBrowserOperations( $tracking, $tracking );
+		$operations = new ReleaseTrackingOperations( $tracking );
+		$browser    = new ManagedReleaseBrowserOperations( $tracking );
 		$controller = new ReleaseSwitchWorkflowController(
+			$tracking,
 			$operations,
 			$browser,
 			$display,
@@ -53,7 +54,7 @@ final class ReleaseWorkflowCollaboratorsTest extends TestCase {
 			null
 		);
 
-		$enable_nonce      = \RAN\Admin\ReleaseManagement\wp_create_nonce( $operations->nonce_action( 'enable', 'plugin', 'example/example.php', 3 ) );
+		$enable_nonce      = \RAN\Admin\ReleaseManagement\wp_create_nonce( $tracking->nonce_action( 'enable', 'plugin', 'example/example.php', 3 ) );
 		$artifact_identity = "asset'101";
 		$artifact_sha256   = str_repeat( 'a', 64 );
 		$facts             = array( 'plugin', 'example/example.php', 3, 'stable', 'rel-1', 'v1.1.0', '1.1.0', false, '1.0.0', $enable_nonce, $artifact_identity, $artifact_sha256 );

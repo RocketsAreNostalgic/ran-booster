@@ -120,17 +120,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 			$artifact
 		);
 
-		$expected_action = '';
-		$facade          = $this->facade(
-			$plugins,
-			$executor,
-			$provider,
-			$lock,
-			verify_nonce: static function ( string $nonce, string $action ) use ( &$expected_action ): bool {
-				return 'one-shot-nonce' === $nonce && $action === $expected_action;
-			}
-		);
-		$expected_action = $facade->nonce_action( 'install_one_shot', 'plugin', null, DeploymentPolicy::AUTOMATIC );
+		$facade = $this->facade( $plugins, $executor, $provider, $lock );
 
 		$result = $facade->install_one_shot(
 			'plugin',
@@ -138,7 +128,6 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 			'42',
 			'v1.2.3',
 			'stable',
-			'one-shot-nonce',
 			null,
 			DeploymentPolicy::AUTOMATIC
 		);
@@ -212,7 +201,6 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 			'99',
 			'v2.0.0-beta.1',
 			'prerelease',
-			'valid-nonce',
 			'example-theme',
 			DeploymentPolicy::DISABLED
 		);
@@ -235,19 +223,11 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		self::assertFileDoesNotExist( (string) $this->artifact_path );
 	}
 
-	public function test_one_shot_nonce_scope_is_isolated_from_reviewed_install_and_refuses_replay(): void {
-		$plugins         = new OneShotPluginRepository();
-		$executor        = new OneShotExecutor( $plugins );
-		$provider        = new OneShotReleaseProvider();
-		$accepted_action = '';
-		$facade          = $this->facade(
-			$plugins,
-			$executor,
-			$provider,
-			verify_nonce: static function ( string $nonce, string $action ) use ( &$accepted_action ): bool {
-				return 'valid-nonce' === $nonce && $action === $accepted_action;
-			}
-		);
+	public function test_one_shot_nonce_scope_is_isolated_from_reviewed_install(): void {
+		$plugins  = new OneShotPluginRepository();
+		$executor = new OneShotExecutor( $plugins );
+		$provider = new OneShotReleaseProvider();
+		$facade   = $this->facade( $plugins, $executor, $provider );
 
 		$reviewed_action = $facade->nonce_action( 'install', 'plugin', null, DeploymentPolicy::MANUAL );
 		$one_shot_action = $facade->nonce_action( 'install_one_shot', 'plugin', null, DeploymentPolicy::MANUAL );
@@ -255,23 +235,6 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		self::assertNotSame( $one_shot_action, $facade->nonce_action( 'install_one_shot', 'theme', null, DeploymentPolicy::MANUAL ) );
 		self::assertNotSame( $one_shot_action, $facade->nonce_action( 'install_one_shot', 'plugin', null, DeploymentPolicy::AUTOMATIC ) );
 		self::assertNotSame( $one_shot_action, $facade->nonce_action( 'install_one_shot', 'plugin', 'example/example.php', DeploymentPolicy::MANUAL ) );
-
-		// A reviewed-install nonce cannot bypass expected-fingerprint verification via install_one_shot().
-		$accepted_action = $reviewed_action;
-		$replay_one_shot = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
-		self::assertFalse( $replay_one_shot->successful() );
-		self::assertSame( 'forbidden', $replay_one_shot->code() );
-
-		// Conversely, a one-shot nonce cannot be replayed on reviewed install().
-		$accepted_action = $one_shot_action;
-		$replay_reviewed = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
-		self::assertFalse( $replay_reviewed->successful() );
-		self::assertSame( 'forbidden', $replay_reviewed->code() );
-
-		self::assertSame( 0, $provider->resolve_calls );
-		self::assertSame( 0, $provider->one_shot_acquire_calls );
-		self::assertSame( 0, $provider->reviewed_acquire_calls );
-		self::assertSame( 0, $executor->install_calls );
 	}
 
 	public function test_one_shot_enforces_multisite_capability_credential_authority_and_file_mod_guards(): void {
@@ -282,7 +245,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 
 		// Multisite / unsupported runtime refuses before any provider call.
 		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = true;
-		$multisite = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+		$multisite = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 		self::assertFalse( $multisite->successful() );
 		self::assertSame( 'runtime_unsupported', $multisite->code() );
 		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
@@ -297,8 +260,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 			$this->repository_request( credential_id: 'saved-profile' ),
 			'42',
 			'v1.2.3',
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 		self::assertFalse( $credentialed->successful() );
 		self::assertSame( 'forbidden', $credentialed->code() );
@@ -306,18 +268,18 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 
 		// Disallowed file modifications refuse before repository resolution or acquisition.
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
-		$file_mods = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+		$file_mods = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 		self::assertFalse( $file_mods->successful() );
 		self::assertSame( 'install_failed', $file_mods->code() );
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
 
 		// Invalid release_id / tag / channel / expected_identifier fail closed.
-		self::assertSame( 'forbidden', $facade->install_one_shot( 'plugin', $this->repository_request(), '', 'v1.2.3', 'stable', 'valid-nonce' )->code() );
-		self::assertSame( 'forbidden', $facade->install_one_shot( 'plugin', $this->repository_request(), '42', "v1\nbad", 'stable', 'valid-nonce' )->code() );
-		$invalid_channel = ( new \ReflectionMethod( $facade, 'install_one_shot' ) )->invoke( $facade, 'plugin', $this->repository_request(), '42', 'v1.2.3', 'beta', 'valid-nonce' );
+		self::assertSame( 'forbidden', $facade->install_one_shot( 'plugin', $this->repository_request(), '', 'v1.2.3', 'stable' )->code() );
+		self::assertSame( 'forbidden', $facade->install_one_shot( 'plugin', $this->repository_request(), '42', "v1\nbad", 'stable' )->code() );
+		$invalid_channel = ( new \ReflectionMethod( $facade, 'install_one_shot' ) )->invoke( $facade, 'plugin', $this->repository_request(), '42', 'v1.2.3', 'beta' );
 		self::assertInstanceOf( \RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult::class, $invalid_channel );
 		self::assertSame( 'forbidden', $invalid_channel->code() );
-		self::assertSame( 'forbidden', $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce', '../bad.php' )->code() );
+		self::assertSame( 'forbidden', $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', '../bad.php' )->code() );
 
 		self::assertSame( 0, $provider->resolve_calls );
 		self::assertSame( 0, $provider->one_shot_acquire_calls );
@@ -330,7 +292,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		$provider = new NonReleaseProvider();
 		$facade   = $this->facade( $plugins, $executor, $provider );
 
-		$one_shot = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+		$one_shot = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 
 		self::assertFalse( $one_shot->successful() );
 		self::assertSame( 'unsupported_provider', $one_shot->code() );
@@ -338,7 +300,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		self::assertSame( 0, $provider->resolve_calls );
 		self::assertSame( 0, $executor->install_calls );
 
-		$reviewed = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'valid-nonce' );
+		$reviewed = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 		self::assertFalse( $reviewed->successful() );
 		self::assertSame( 'unsupported_provider', $reviewed->code() );
 		self::assertSame( 0, $provider->resolve_calls );
@@ -356,8 +318,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 			$this->repository_request( expected_repository_id: 'repo-expected' ),
 			'42',
 			'v1.2.3',
-			'stable',
-			'valid-nonce'
+			'stable'
 		);
 		self::assertFalse( $reassigned->successful() );
 		self::assertSame( 'install_failed', $reassigned->code() );
@@ -375,7 +336,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 			),
 		);
 		$conflict_facade   = $this->facade( $plugins, $executor, $provider, source_guard: new RepositorySourceGuard( $conflict_db, $this->createStub( Database::class ) ) );
-		$conflict          = $conflict_facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+		$conflict          = $conflict_facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 		self::assertFalse( $conflict->successful() );
 		self::assertSame( 'release_repository_conflict', $conflict->code() );
 		self::assertSame( 0, $provider->one_shot_acquire_calls );
@@ -433,7 +394,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		$provider->one_shot_result = new RepositoryReleaseOneShotAcquisition( $inspection, $artifact );
 
 		$facade = $this->facade( $plugins, $executor, $provider, $lock );
-		$result = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+		$result = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( $expected_code, $result->code() );
@@ -459,7 +420,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		);
 
 		$facade = $this->facade( $plugins, $executor, $provider, $lock );
-		$result = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+		$result = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'installation_cleanup_failed', $result->code() );
@@ -546,7 +507,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		$provider->one_shot_result = $failure;
 
 		$facade = $this->facade( $plugins, $executor, $provider, $lock );
-		$result = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+		$result = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( $expected_code, $result->code() );
@@ -570,13 +531,13 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 
 			$provider->one_shot_result = new \RAN\RepositoryProvider\ProviderRequestFailed( new ProviderFailure( 'permission_denied', 403 ) );
 			$facade                    = $this->facade( $plugins, $executor, $provider, $lock );
-			$denied                    = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+			$denied                    = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 			self::assertFalse( $denied->successful() );
 			self::assertSame( 'unable_to_check', $denied->code() );
 			self::assertSame( array( 'provider_failure' => 'permission_denied' ), $denied->data() );
 
 			$provider->one_shot_result = new \RAN\RepositoryProvider\ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 240 ) );
-			$rate_limited              = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+			$rate_limited              = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 			self::assertFalse( $rate_limited->successful() );
 			self::assertSame( 'unable_to_check', $rate_limited->code() );
 			self::assertSame( 'rate_limited', $rate_limited->data()['provider_failure'] ?? null );
@@ -600,7 +561,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		$provider->inspect_result  = $this->inspection( '42', 'v1.2.3', '1.2.3', 'example', 'style.css', self::FINGERPRINT );
 
 		$facade  = $this->facade( $plugins, $executor, $provider );
-		$browser = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+		$browser = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 		self::assertFalse( $browser->successful() );
 		self::assertSame( 'release_invalid', $browser->code() );
 		self::assertSame( array( 'rejection_reason' => 'package_type_mismatch' ), $browser->data() );
@@ -621,7 +582,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		);
 
 		$facade = $this->facade( $plugins, $executor, $provider, $lock );
-		$result = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+		$result = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'install_failed', $result->code() );
@@ -647,7 +608,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		);
 
 		$facade  = $this->facade( $plugins, $executor, $provider );
-		$partial = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+		$partial = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 		self::assertFalse( $partial->successful() );
 		self::assertSame( 'installed_but_unmanaged', $partial->code() );
 		self::assertSame( 0, $plugins->adoption_calls );
@@ -662,7 +623,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 			$this->create_artifact( 'example', 'example.php', '1.2.3' )
 		);
 		$facade                               = $this->facade( $plugins, $executor, $provider );
-		$uncertain                            = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+		$uncertain                            = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 		self::assertFalse( $uncertain->successful() );
 		self::assertSame( 'management_state_uncertain', $uncertain->code() );
 		self::assertSame( 0, $plugins->adoption_calls );
@@ -679,7 +640,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 			$this->create_artifact( 'example', 'example.php', '1.2.3' )
 		);
 		$facade                    = $this->facade( $plugins, $executor, $provider );
-		$activated                 = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+		$activated                 = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 		self::assertFalse( $activated->successful() );
 		self::assertSame( 'installed_but_unmanaged', $activated->code() );
 		self::assertSame( 0, $plugins->adoption_calls );
@@ -702,7 +663,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		);
 
 		$facade   = $this->facade( $plugins, $executor, $provider, $lock );
-		$replaced = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+		$replaced = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 		self::assertFalse( $replaced->successful() );
 		self::assertSame( 'installation_cleanup_failed', $replaced->code() );
 		self::assertSame( 0, $executor->install_calls );
@@ -719,22 +680,18 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 			$this->create_artifact( 'example', 'example.php', '1.2.3' )
 		);
 		$facade                    = $this->facade( $plugins, $executor, $provider, $lock );
-		$release_failed            = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', 'valid-nonce' );
+		$release_failed            = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 		self::assertFalse( $release_failed->successful() );
 		self::assertSame( 'installation_cleanup_failed', $release_failed->code() );
 		self::assertSame( self::FINGERPRINT, $release_failed->data()['fingerprint'] ?? null );
 		self::assertSame( array(), Recorder::fired() );
 	}
 
-	/**
-	 * @param callable(string, string): bool|null $verify_nonce
-	 */
 	private function facade(
 		OneShotPluginRepository $plugins,
 		OneShotExecutor $executor,
 		RepositoryProvider $provider,
 		?OneShotUpdaterLock $lock = null,
-		?callable $verify_nonce = null,
 		?RepositorySourceGuard $source_guard = null,
 		?ThemeRepository $themes = null
 	): NativeProspectiveReleaseFacade {
@@ -749,7 +706,6 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 			$lock ?? new OneShotUpdaterLock(),
 			$registry,
 			can_manage: static fn (): bool => true,
-			verify_nonce: $verify_nonce ?? static fn ( string $nonce ): bool => '' !== $nonce,
 			current_user_id: static fn (): int => 7,
 			source_guard: $source_guard ?? new RepositorySourceGuard( $this->guard_db, $this->createStub( Database::class ) ),
 			unresolved_attempt: static fn (): bool => false,

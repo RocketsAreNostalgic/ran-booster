@@ -13,7 +13,6 @@ use InvalidArgumentException;
 use RAN\Activity\ActivityRequest;
 use RAN\Activity\ActivityStore;
 use RAN\Secrets\CredentialAuthority;
-use RAN\Admin\PackageAdminController;
 use RAN\PackageConnectionEligibility;
 use RAN\PackageRepositoryRequestResolver;
 use RAN\AdoptionIdentity;
@@ -58,9 +57,13 @@ use Throwable;
 /**
  * Core-owned prospective release validation, installation and adoption.
  *
+ * Enforces capability, secret-authority, and runtime guards. HTTP/CSRF nonces are
+ * verified once at the Admin controller boundary using {@see self::nonce_action()}.
+ *
+ * @internal Core-owned service; not published to external add-ons.
  * @phpstan-import-type DecodedRepositoryRequest from PackageRepositoryRequestResolver
  */
-final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
+class NativeProspectiveReleaseFacade {
 	/**
 	 * Closed set of prospective inspection rejection reasons surfaced to the Install UI.
 	 *
@@ -112,9 +115,6 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	/** @var \Closure(string): bool */
 	private \Closure $can_manage_connect;
 
-	/** @var \Closure(string, string): bool */
-	private \Closure $verify_nonce;
-
 	/** @var \Closure(): int */
 	private \Closure $current_user_id;
 
@@ -132,7 +132,6 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 
 	/**
 	 * @param callable(string): bool|null                                                                    $can_manage
-	 * @param callable(string, string): bool|null                                                            $verify_nonce
 	 * @param callable(): int|null                                                                           $current_user_id
 	 * @param callable(string, string): bool|null                                                            $unresolved_attempt Whether unresolved Branch work blocks this type and identifier; none refuses.
 	 * @param (callable(string, string): (?bool))|null                                                       $destination_exists Whether anything occupies this type's install folder, or null when unverifiable.
@@ -147,7 +146,6 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		private WordPressUpdaterLock $updater_lock,
 		private ProviderRegistry $providers,
 		?callable $can_manage = null,
-		?callable $verify_nonce = null,
 		?callable $current_user_id = null,
 		?RepositorySourceGuard $source_guard = null,
 		?callable $unresolved_attempt = null,
@@ -165,7 +163,6 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		$this->can_manage = null === $can_manage
 			? static fn ( string $type ): bool => current_user_can( 'manage_options' )
 				&& current_user_can( 'plugin' === $type ? 'install_plugins' : 'install_themes' )
-
 			: \Closure::fromCallable( $can_manage );
 
 		$this->can_manage_connect = null === $can_manage
@@ -174,14 +171,8 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 				&& current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' )
 			: \Closure::fromCallable( $can_manage );
 
-		$this->verify_nonce = null === $verify_nonce
-			? static fn ( string $nonce, string $action ): bool => false !== wp_verify_nonce( $nonce, $action )
-
-			: \Closure::fromCallable( $verify_nonce );
-
 		$this->current_user_id = null === $current_user_id
 			? static fn (): int => get_current_user_id()
-
 			: \Closure::fromCallable( $current_user_id );
 
 		$this->unresolved_attempt = null === $unresolved_attempt ? static fn (): bool => true : \Closure::fromCallable( $unresolved_attempt );
@@ -190,7 +181,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 			: \Closure::fromCallable( $destination_exists );
 
 		$this->connect_facts_reader = null === $connect_facts
-			? static fn ( string $type, string $identifier, bool $fresh ): ?array => PackageAdminController::connect_facts( $type, $identifier, $fresh )
+			? static fn ( string $type, string $identifier, bool $fresh ): ?array => PackageConnectionEligibility::connect_facts( $type, $identifier, $fresh )
 			: \Closure::fromCallable( $connect_facts );
 
 		$this->update_record_reader = null === $update_record
@@ -220,6 +211,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	}
 
 
+	/** @return list<string> */
 	public function supported_provider_codes( string $type ): array {
 		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
 			return array();
@@ -262,13 +254,16 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	}
 
 
+	/**
+	 * @param array<string, mixed>  $repository_request
+	 * @param 'stable'|'prerelease' $channel
+	 */
 	public function list_candidates(
 		string $type,
 		array $repository_request,
-		string $channel,
-		string $nonce
+		string $channel
 	): ProspectiveReleaseResult {
-		$refusal = $this->admit( 'list_candidates', $type, $channel, PackageRepositoryRequestResolver::chooses_credential( $repository_request, null ), $nonce );
+		$refusal = $this->admit( $type, $channel, PackageRepositoryRequestResolver::chooses_credential( $repository_request, null ) );
 		if ( null !== $refusal ) {
 			return $refusal;
 		}
@@ -302,7 +297,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		?string $expected_repository_id = null,
 		bool $public_picker = false
 	): ProspectiveReleaseResult {
-		$refusal = $this->admit( 'list_candidates', $type, $channel, self::uses_credential( $credential_id ) );
+		$refusal = $this->admit( $type, $channel, self::uses_credential( $credential_id ) );
 		if ( null !== $refusal ) {
 			return $refusal;
 		}
@@ -322,13 +317,16 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		}
 	}
 
+	/**
+	 * @param array<string, mixed>  $repository_request
+	 * @param 'stable'|'prerelease' $channel
+	 */
 	public function inspect(
 		string $type,
 		array $repository_request,
 		string $release_id,
 		string $tag,
 		string $channel,
-		string $nonce,
 		?string $connect_identifier = null,
 		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL
 	): ProspectiveReleaseResult {
@@ -336,7 +334,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		if ( $connecting && ! $this->valid_connect_target_identifier( $type, $connect_identifier ) ) {
 			return ProspectiveReleaseResult::failure( 'forbidden' );
 		}
-		$refusal = $this->admit( 'inspect', $type, $channel, PackageRepositoryRequestResolver::chooses_credential( $repository_request, null ), $nonce, $release_id, $tag, connect: $connecting );
+		$refusal = $this->admit( $type, $channel, PackageRepositoryRequestResolver::chooses_credential( $repository_request, null ), $release_id, $tag, connect: $connecting );
 		if ( null !== $refusal ) {
 			return $refusal;
 		}
@@ -379,7 +377,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		?string $expected_repository_id = null,
 		bool $public_picker = false
 	): ProspectiveReleaseResult {
-		$refusal = $this->admit( 'inspect', $type, $channel, self::uses_credential( $credential_id ), null, $release_id, $tag );
+		$refusal = $this->admit( $type, $channel, self::uses_credential( $credential_id ), $release_id, $tag );
 		if ( null !== $refusal ) {
 			return $refusal;
 		}
@@ -563,7 +561,6 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		string $tag,
 		string $expected_fingerprint,
 		string $channel,
-		string $nonce,
 		?string $expected_identifier = null,
 		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL,
 		bool $connect = false,
@@ -573,7 +570,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		if ( $connect && ( null === $expected_identifier || ! $this->valid_connect_target_identifier( $type, $expected_identifier ) ) ) {
 			return ProspectiveReleaseResult::failure( 'forbidden' );
 		}
-		$refusal = $this->admit( 'install', $type, $channel, PackageRepositoryRequestResolver::chooses_credential( $repository_request, null ), $nonce, $release_id, $tag, $expected_fingerprint, $expected_identifier, $initial_policy, $connect );
+		$refusal = $this->admit( $type, $channel, PackageRepositoryRequestResolver::chooses_credential( $repository_request, null ), $release_id, $tag, $expected_fingerprint, $expected_identifier, $connect );
 		if ( null !== $refusal ) {
 			return $refusal;
 		}
@@ -611,7 +608,7 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL,
 		bool $public_picker = false
 	): ProspectiveReleaseResult {
-		$refusal = $this->admit( 'install', $type, $channel, self::uses_credential( $credential_id ), null, $release_id, $tag, $expected_fingerprint, $expected_identifier, $initial_policy );
+		$refusal = $this->admit( $type, $channel, self::uses_credential( $credential_id ), $release_id, $tag, $expected_fingerprint, $expected_identifier );
 		if ( null !== $refusal ) {
 			return $refusal;
 		}
@@ -635,13 +632,12 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		string $release_id,
 		string $tag,
 		string $channel,
-		string $nonce,
 		?string $expected_identifier = null,
 		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL,
 		?string $expected_artifact_identity = null,
 		?string $expected_artifact_sha256 = null
 	): ProspectiveReleaseResult {
-		$refusal = $this->admit( 'install_one_shot', $type, $channel, PackageRepositoryRequestResolver::chooses_credential( $repository_request, null ), $nonce, $release_id, $tag, null, $expected_identifier, $initial_policy );
+		$refusal = $this->admit( $type, $channel, PackageRepositoryRequestResolver::chooses_credential( $repository_request, null ), $release_id, $tag, null, $expected_identifier );
 		if ( null !== $refusal ) {
 			return $refusal;
 		}
@@ -1492,16 +1488,13 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 	}
 
 	private function admit(
-		string $operation,
 		string $type,
 		string $channel,
 		bool $uses_credential,
-		?string $nonce = null,
 		?string $release_id = null,
 		?string $tag = null,
 		?string $expected_fingerprint = null,
 		?string $expected_identifier = null,
-		DeploymentPolicy $initial_policy = DeploymentPolicy::MANUAL,
 		bool $connect = false
 	): ?ProspectiveReleaseResult {
 		if ( ! RuntimeSupport::current()->allows_managed_operations() ) {
@@ -1519,9 +1512,6 @@ final class NativeProspectiveReleaseFacade implements ProspectiveReleaseFacade {
 		}
 		try {
 			$this->assert_install_intent( $type, $expected_identifier );
-			if ( null !== $nonce && ( '' === $nonce || ! ( $this->verify_nonce )( $nonce, $this->nonce_action( $operation, $type, $expected_identifier, $initial_policy, 'install' === $operation && $connect ) ) ) ) {
-				return ProspectiveReleaseResult::failure( 'forbidden' );
-			}
 		} catch ( InvalidArgumentException ) {
 			return ProspectiveReleaseResult::failure( 'forbidden' );
 		}

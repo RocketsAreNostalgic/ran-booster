@@ -1278,7 +1278,7 @@ final class PackageAdminController {
 			$older_commit = '';
 		}
 		unset( $request['connect'], $request['connect_older_commit'], $request['dry-run'], $request['exact_identifier'], $request['expected_identifier'], $request['selected_commit'], $request['install_another'], $request['file'], $request['stylesheet'] );
-		$facts   = self::connect_facts( $type, $identifier );
+		$facts   = PackageConnectionEligibility::connect_facts( $type, $identifier );
 		$refusal = null;
 		if ( null === $facts || null === $this->connection( $type, $identifier, $facts ) ) {
 			$refusal = 'plugin' === $type
@@ -1321,7 +1321,7 @@ final class PackageAdminController {
 			if ( ! hash_equals( $identifier, (string) $package->get_identifier() ) ) {
 				return false;
 			}
-			$facts = self::connect_facts( $type, $identifier, true );
+			$facts = PackageConnectionEligibility::connect_facts( $type, $identifier, true );
 
 			return null !== $facts
 				&& null !== $this->connection( $type, $identifier, $facts )
@@ -1335,54 +1335,6 @@ final class PackageAdminController {
 					)
 				);
 		};
-	}
-
-	/**
-	 * Installed headers Connect needs, or null when the package is missing, Booster itself, or
-	 * outside its own folder.
-	 *
-	 * @return array{update_uri: string, version: ?string, working_copy: bool}|null
-	 */
-	public static function connect_facts( string $type, string $identifier, bool $fresh = false ): ?array {
-		if ( ! PackageConnectionEligibility::is_supported_identifier( $type, $identifier ) ) {
-			return null;
-		}
-		if ( 'plugin' === $type ) {
-			if ( PackageMutationGuard::is_booster_folder( 'plugin', PackageDirectory::installed_slug( 'plugin', $identifier ) ) || ! defined( 'WP_PLUGIN_DIR' ) ) {
-				return null;
-			}
-			if ( ! function_exists( 'get_plugins' ) && ! function_exists( __NAMESPACE__ . '\\get_plugins' ) && defined( 'ABSPATH' ) && is_readable( ABSPATH . 'wp-admin/includes/plugin.php' ) ) {
-				include_once ABSPATH . 'wp-admin/includes/plugin.php';
-			}
-			if ( $fresh && function_exists( 'wp_clean_plugins_cache' ) ) {
-				wp_clean_plugins_cache( false );
-			}
-			$headers = get_plugins()[ $identifier ] ?? null;
-			if ( ! is_array( $headers ) ) {
-				return null;
-			}
-
-			return array(
-				'update_uri'   => is_string( $headers['UpdateURI'] ?? null ) ? $headers['UpdateURI'] : '',
-				'version'      => is_string( $headers['Version'] ?? null ) ? $headers['Version'] : null,
-				'working_copy' => \RAN\UpdaterSupport\V1\TargetWorkingCopy::is_working_copy( rtrim( WP_PLUGIN_DIR, '/\\' ) . '/' . PackageDirectory::installed_slug( 'plugin', $identifier ) ),
-			);
-		}
-		if ( $fresh && function_exists( 'wp_clean_themes_cache' ) ) {
-			wp_clean_themes_cache( false );
-		}
-		$theme = wp_get_theme( $identifier );
-		if ( ! $theme->exists() || false !== $theme->errors() ) {
-			return null;
-		}
-		$update_uri = $theme->get( 'UpdateURI' );
-		$version    = $theme->get( 'Version' );
-
-		return array(
-			'update_uri'   => is_string( $update_uri ) ? $update_uri : '',
-			'version'      => is_string( $version ) ? $version : null,
-			'working_copy' => \RAN\UpdaterSupport\V1\TargetWorkingCopy::is_working_copy( rtrim( (string) get_theme_root( $identifier ), '/\\' ) . '/' . $identifier ),
-		);
 	}
 
 	/**
